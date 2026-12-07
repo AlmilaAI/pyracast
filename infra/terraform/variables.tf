@@ -168,13 +168,13 @@ variable "origin_pull_ca" {
 variable "github_repository" {
   description = "Repository name used to bind the exact release workflow. Numeric IDs are the identity boundary."
   type        = string
-  default     = "erkurtharun/pyracast"
+  default     = "AlmilaAI/pyracast"
 }
 
 variable "github_repository_id" {
   description = "Immutable GitHub repository ID."
   type        = string
-  default     = "1451399734"
+  default     = "1486631987"
 
   validation {
     condition     = can(regex("^[0-9]+$", var.github_repository_id))
@@ -185,7 +185,7 @@ variable "github_repository_id" {
 variable "github_owner_id" {
   description = "Immutable GitHub owner ID."
   type        = string
-  default     = "49256548"
+  default     = "309729192"
 
   validation {
     condition     = can(regex("^[0-9]+$", var.github_owner_id))

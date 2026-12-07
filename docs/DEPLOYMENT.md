@@ -134,7 +134,8 @@ Edit `terraform.tfvars`: `project_id`, `domain`, `acme_email` (also the alert ad
 settings need its domain to be dot-separated labels) and your
 account in `operator_members`; keep region and zone consistent. Secret replication is
 immutable: when moving an existing deployment, set `secret_replica_location` to its original
-region. A fork changes `github_repository`, `github_repository_id` and `github_owner_id`.
+region. Set `github_repository`, `github_repository_id` and `github_owner_id` for a fork.
+The defaults are in [the Terraform input declarations](../infra/terraform/variables.tf).
 
 ```bash
 terraform -chdir=infra/terraform init \
@@ -229,7 +230,8 @@ Google's branding names the homepage `https://DOMAIN/`, the privacy policy
 authorized. Rotate the client secrets before they expire.
 
 In GitHub, create the environment **production**, restrict its deployment branches to `main`
-and add reviewers if you want a human gate. Protect `main` with the `CI result` check. Add the
+and add reviewers if you want a human gate. Configure `main` protection and squash settings
+according to the [landing rule](flows/developer-quality-gate.md#landing-a-pull-request). Add the
 values of `terraform -chdir=infra/terraform output -json github_environment_variables` as
 production environment variables. `PYRACAST_PUBLIC_ORIGIN` makes each release request
 `/api/session/` and `/app/` through Cloudflare once it is installed; while it is empty the run
@@ -258,8 +260,8 @@ when that commit is already the one serving. To redeploy `main`
    **Actions → Release → Run workflow → main** while that CI run's artifact is unexpired.
 
 The checkout action leaves those unshipped paths out of the checkout of every workflow job that
-checks out code, except those that test, analyse or report on the whole repository (patterns: output of `python3 deploy/release_scope.py sparse-patterns`). The CI of a pull request that is ready for
-review (for a draft only a failing `CI result` runs) builds, scans and smoke-tests the images from that checkout, so an image build that needs a listed path fails there;
+checks out code, except those that test, analyse or report on the whole repository (patterns: output of `python3 deploy/release_scope.py sparse-patterns`). CI builds, scans and smoke-tests the
+images from that checkout on ready pull requests, so an image build that needs a listed path fails there;
 such a path does not belong on the list. Release's own jobs use the same checkout but first run in
 the release after a merge. The images a release ships come from a CI run on `main`, which builds
 them without importing the shared build cache and is the only run that writes it; pull request
