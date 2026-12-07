@@ -27,7 +27,7 @@ dependencies = [
 
 [dependency-groups]
 dev = [
-    "coverage==7.17.2",
+    "coverage==7.18.0",
     "django-stubs[compatible-mypy]>=6.1.2",
     "django-stubs-ext>=6.1.2",
     "djangorestframework-stubs>=3.18.2",
