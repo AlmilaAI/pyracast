@@ -1,0 +1,3 @@
+<div class="field{% if wide %} field--wide{% endif %}{% if field.errors %} field--error{% endif %}">{{ field.as_field_group }}{% if coordinate_error %}
+  <span class="errorlist" id="{{ field.auto_id }}_paste_error" role="alert" data-coordinate-error="{{ coordinate_error }}"></span>
+{% endif %}</div>

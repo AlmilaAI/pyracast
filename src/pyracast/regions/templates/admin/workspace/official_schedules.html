@@ -1,0 +1,88 @@
+{% extends "admin/workspace/base.html" %}
+{% load i18n l10n %}
+{% block title %}{% translate "Plant schedule (KGÜP)" %}{% endblock %}
+{% block heading %}{% translate "Plant schedule (KGÜP)" %}{% endblock %}
+{% block backlink %}<a class="back-link" href="{% url 'admin:workspace_plant' region.pk %}">{% translate "Back to plant" %}</a>{% endblock %}
+{% block lead %}<p class="lead">{{ region.tenant.name }} · {{ plant.name }}{% if plant.name != region.name %} · {{ region.name }}{% endif %}</p>{% endblock %}
+{% block content %}
+  {% if unplaced_basis_form %}
+    <div class="notice notice--error" role="alert" tabindex="-1" data-error-summary>
+      {% include "admin/workspace/form_errors.html" with form=unplaced_basis_form hide_field_links=True %}
+    </div>
+  {% endif %}
+  {% if attention %}
+    {% with action_title=show_history|yesno:"schedule-action-title,history-title" %}
+    <section class="panel panel--narrow" aria-labelledby="{{ action_title }}">
+      <h2 id="{{ action_title }}" tabindex="-1">{% translate "Action needed" %}</h2>
+      {% if review_mapping %}
+        <h3>{% translate "Market unit" %}</h3>
+        <p>{% if collection.status == "stopped" %}{% translate "The market unit could not be verified." %}{% else %}{% translate "The market unit needs review." %}{% endif %}</p>
+        <a class="text-link" href="{{ advanced_url }}#catalog-title">{% translate "Review mapping" %}</a>
+      {% elif collection.status == "disconnected" %}
+        <h3>{% translate "EPİAŞ connection" %}</h3>
+        <p>{% translate "No active EPİAŞ connection." %}</p>
+        <a class="text-link" href="{% url 'admin:workspace_plant' region.pk %}#epias-title">{% translate "Open EPİAŞ settings" %}</a>
+      {% endif %}
+      {% for item, last, form in basis_items %}
+        <h3{% if forloop.first %} id="basis-title" tabindex="-1"{% endif %}>{% translate "Confirm what the plan measures" %}</h3>
+        <p>{% blocktranslate count count=item.days %}{{ count }} stored plan day is not compared with measured energy until you confirm this.{% plural %}{{ count }} stored plan days are not compared with measured energy until you confirm this.{% endblocktranslate %}</p>
+        <p>{% if last %}{% blocktranslate with first=item.starts_on|date:"j M Y" last=last|date:"j M Y" %}Applies to {{ first }} – {{ last }}.{% endblocktranslate %}{% else %}{% blocktranslate with first=item.starts_on|date:"j M Y" %}Applies from {{ first }}.{% endblocktranslate %}{% endif %}</p>
+        <form method="post" class="form">
+          {% csrf_token %}
+          {% if form.errors %}
+            <div class="notice notice--error" role="alert" tabindex="-1" data-error-summary>
+              {% include "admin/workspace/form_errors.html" with error_target=form.basis.0.id_for_label %}
+            </div>
+          {% endif %}
+          <input type="hidden" name="action" value="confirm_stored_basis">
+          {{ form.mapping }}
+          {% include "admin/workspace/field.html" with field=form.basis %}
+          {% if plant.current_configuration %}
+            <p class="row-meta">{% blocktranslate with basis=plant.current_configuration.get_measurement_basis_display %}Plant meter: {{ basis }}.{% endblocktranslate %}</p>
+          {% endif %}
+          <div class="form-actions"><button class="btn btn--primary" type="submit">{% translate "Confirm basis" %}</button></div>
+        </form>
+      {% endfor %}
+      {% if missed_count %}
+        <h3 id="missed-title" tabindex="-1">{% translate "Plans not received" %}</h3>
+        {% for unpublished, days, remaining in missed_lines %}
+          <p>{% if unpublished %}{% blocktranslate %}EPİAŞ did not publish a complete plan: {{ days }}{% endblocktranslate %}{% else %}{% blocktranslate %}Could not collect the plan: {{ days }}{% endblocktranslate %}{% endif %}{% if remaining %} {% blocktranslate count count=remaining %}and {{ count }} more{% plural %}and {{ count }} more{% endblocktranslate %}{% endif %}</p>
+        {% endfor %}
+        <p>{% translate "These days are not tried again automatically." %}</p>
+        <form method="post" class="form">
+          {% csrf_token %}
+          <input type="hidden" name="action" value="retry">
+          <div class="form-actions"><button class="btn btn--primary" type="submit">{% blocktranslate count count=missed_count %}Try {{ count }} day again{% plural %}Try {{ count }} days again{% endblocktranslate %}</button></div>
+        </form>
+      {% endif %}
+    </section>
+    {% endwith %}
+  {% endif %}
+  {% if show_history %}
+    <section class="panel panel--narrow" aria-labelledby="history-title">
+      <h2 id="history-title" tabindex="-1">{% translate "Past plans" %}</h2>
+      {% if collection.status == "verified" %}<p>{% translate "Plans are collected automatically from your EPİAŞ connection." %}</p>
+      {% elif collection.status == "manual" %}<p>{% translate "Verified market unit in use" %}</p>
+      {% elif collection.status == "unavailable" %}<p>{% translate "EPİAŞ verification is currently unavailable." %}</p>
+      {% elif collection.status == "pending" %}<p>{% translate "Verifying the EPİAŞ connection." %}</p>
+      {% elif collection.status == "historical" %}<p>{% translate "Collection is available for previously verified dates." %}</p>
+      {% endif %}
+      {% if coverage %}
+        <p id="plans-received">
+          {% if coverage.received == coverage.expected %}
+            {% blocktranslate count total=coverage.expected with first=coverage.first|date:"j M Y" %}The {{ total }} day since {{ first }} is received.{% plural %}All {{ total }} days since {{ first }} received.{% endblocktranslate %}
+          {% else %}
+            {% blocktranslate count total=coverage.expected with received=coverage.received first=coverage.first|date:"j M Y" %}Received {{ received }} of {{ total }} day since {{ first }}.{% plural %}Received {{ received }} of {{ total }} days since {{ first }}.{% endblocktranslate %}
+          {% endif %}
+        </p>
+        {% if show_progress %}
+          <progress value="{{ coverage.received|unlocalize }}" max="{{ coverage.expected|unlocalize }}" aria-label="{% translate 'Plans received' %}" aria-describedby="plans-received"></progress>
+          <p>{% translate "Collection continues in the background." %}</p>
+        {% endif %}
+      {% endif %}
+    </section>
+  {% endif %}
+  {% if not review_mapping %}
+    <p><a class="text-link" href="{{ advanced_url }}">{% translate "Advanced options" %}</a></p>
+  {% endif %}
+{% endblock %}

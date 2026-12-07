@@ -1,0 +1,473 @@
+{% extends "admin/workspace/base.html" %}
+{% load i18n %}
+{% load l10n %}
+{% block title %}{% firstof plant_summary.plant_name region.name %} {% translate "· Plant review" %}{% endblock %}
+{% block backlink %}<a class="back-link" href="{% url 'admin:workspace_plants' %}">{% translate "Back to plants" %}</a>{% endblock %}
+{% block heading %}{% firstof plant_summary.plant_name region.name %}{% endblock %}
+{% block lead %}
+  <p class="lead"><a href="{% url 'admin:workspace_tenant' region.tenant_id %}">{{ region.tenant.name }}</a>{% if plant_summary.plant_name and plant_summary.plant_name != region.name %} · {{ region.name }}{% endif %}</p>
+  <dl class="state-strip">
+    <div><dt>{% translate "Review" context "review status" %}</dt><dd><span class="badge badge--{{ region.status|slugify }}">{{ region.get_status_display }}</span></dd></div>
+    {% if plant_summary.connection %}<div><dt>{% translate "Connection" %}</dt><dd><span class="badge badge--{{ plant_summary.connection|slugify }}">{% translate plant_summary.connection %}</span></dd></div>{% endif %}
+    <div>
+      <dt>{% translate "Latest forecast" %}</dt>
+      <dd>
+        {% if plant_summary.latest_issue_at %}<time datetime="{{ plant_summary.latest_issue_at|date:'c' }}">{{ plant_summary.latest_issue_at|date:"j M Y, H:i T" }}</time>{% else %}<span class="muted">{% translate "No forecast yet." %}</span>{% endif %}
+        {% if fixed_forecasts_unavailable %}<p class="callout callout--warn">{% translate "Forecasts are not yet available for fixed panels." %}</p>
+        {% elif forecast_details_missing %}<p class="callout callout--warn">{% translate "Forecast details missing." %}</p>{% endif %}
+      </dd>
+    </div>
+  </dl>
+{% endblock %}
+{% block content %}
+  {% if setup_form.errors or action_form.errors or epias_form.errors or epias_revision_form.errors or facts_form.errors %}
+    <section class="notice notice--error" role="alert" tabindex="-1" data-error-summary aria-labelledby="errors-title">
+      <h2 id="errors-title">{% translate "Review the changes" %}</h2>
+      {% if setup_form.errors %}
+        {% if review_reload or not has_provider_history %}{% include "admin/workspace/form_errors.html" with form=setup_form %}
+        {% else %}<p><a href="#provider-title">{% translate "Check the connection fields and messages below." %}</a></p>{% endif %}
+      {% endif %}
+      {% if action_form.errors %}{% include "admin/workspace/form_errors.html" with form=action_form %}{% endif %}
+      {% if facts_form.errors %}
+        {% if forecast_details %}{% include "admin/workspace/form_errors.html" with form=facts_form %}
+        {% else %}{% include "admin/workspace/form_errors.html" with form=facts_form hide_field_links=True %}{% endif %}
+      {% endif %}
+      {% if show_stale_facts_values and not forecast_details %}
+        <dl class="facts">
+          <div><dt>{{ facts_form.altitude_m.label }}</dt><dd>{{ facts_form.altitude_m.value }}</dd></div>
+          <div><dt>{{ facts_form.history_from.label }}</dt><dd>{{ facts_form.history_from.value }}</dd></div>
+          <div><dt>{{ facts_form.reason.label }}</dt><dd>{{ facts_form.reason.value }}</dd></div>
+        </dl>
+      {% endif %}
+      {% if review_reload %}<p><a href="{% url 'admin:workspace_plant' region.pk %}">{% translate "Reload plant" %}</a></p>{% endif %}
+      {% if epias_form.errors or epias_revision_form.errors %}<p><a href="#production-data-title">{% translate "Check the EPİAŞ identifiers and message below." %}</a></p>{% endif %}
+    </section>
+  {% endif %}
+  {% with decision=review_history.decision %}{% if decision.reason or review_history.resubmitted_at %}
+    <section class="panel" aria-labelledby="review-history-title">
+      <div class="panel-head"><h2 id="review-history-title">{% translate "Last review decision" %}</h2></div>
+      <dl class="facts">
+        {% if decision %}<div><dt>{{ decision.label }}</dt><dd><time datetime="{{ decision.created_at|date:'c' }}">{{ decision.created_at|date:"j M Y, H:i T" }}</time></dd></div>{% endif %}
+        {% if decision.reason %}<div class="facts-wide"><dt>{% translate "Reason shown to the customer" %}</dt><dd>{{ decision.reason }}</dd></div>{% endif %}
+        {% if review_history.resubmitted_at %}<div><dt>{% translate "Sent for approval again by the customer" %}</dt><dd><time datetime="{{ review_history.resubmitted_at|date:'c' }}">{{ review_history.resubmitted_at|date:"j M Y, H:i T" }}</time></dd></div>{% endif %}
+      </dl>
+    </section>
+  {% endif %}{% endwith %}
+
+  <section class="panel" aria-labelledby="progress-title">
+    <div class="panel-head"><h2 id="progress-title">{% translate "Review progress" %}</h2></div>
+    <ol class="steps{% if not binding %} steps--plant{% endif %}">
+      <li class="step{% if plants %} step--done{% endif %}"><span class="step-state">{% if plants %}{% translate "Done" %}{% else %}{% translate "To do" %}{% endif %}</span><span class="step-name">{% translate "Plant sent for approval" %}</span></li>
+      {% if binding %}
+        <li class="step step--done"><span class="step-state">{% translate "Done" %}</span><span class="step-name">{% translate "Private connection saved" %}</span></li>
+        <li class="step{% if not approval_blockers %} step--done{% endif %}"><span class="step-state">{% if not approval_blockers %}{% translate "Done" %}{% else %}{% translate "To do" %}{% endif %}</span><span class="step-name">{% translate "Connection validated" %}</span></li>
+      {% endif %}
+      <li class="step{% if region.status == "approved" %} step--done{% endif %}"><span class="step-state">{% if region.status == "approved" %}{% translate "Done" %}{% elif region.status == "pending" %}{% translate "To do" %}{% else %}{{ region.get_status_display }}{% endif %}</span><span class="step-name">{% translate "Plant approved" %}</span></li>
+    </ol>
+  </section>
+
+  <section class="panel" aria-labelledby="details-title">
+    <div class="panel-head"><h2 id="details-title">{% translate "Plant" %}</h2>{% if can_edit_plant %}<a class="btn btn--quiet" href="{% url 'admin:workspace_plant_details' region.pk %}">{% translate "Edit plant" %}</a>{% endif %}</div>
+    <dl class="facts">
+      <div><dt>{% translate "Workspace" %}</dt><dd>{{ region.tenant.name }}</dd></div>
+      <div><dt>{% translate "Location" %}</dt><dd>{{ region.name }} · {{ region.latitude }}°, {{ region.longitude }}°</dd></div>
+      <div><dt>{% translate "Time zone" %}</dt><dd>{{ region.timezone }}</dd></div>
+      <div><dt>{% translate "Location revision" %}</dt><dd>{{ region.revision }}</dd></div>
+    </dl>
+    {% for plant, record, submitted in declarations %}
+      <h3>{% translate "Technical details" %}{% if submitted %} <span class="badge">{% translate "In review" %}</span>{% endif %}</h3>
+      {% if record %}
+        <dl class="facts">
+          {% if record.inverter_capacity_mw is not None %}<div><dt>{% translate "Inverter capacity (MW AC)" %}</dt><dd>{{ record.inverter_capacity_mw }}</dd></div>{% endif %}
+          <div><dt>{% translate "Meter point" %}</dt><dd>{{ record.get_measurement_basis_display }}</dd></div>
+          <div><dt>{% translate "Mounting" %}</dt><dd>{{ record.get_mounting_type_display }}</dd></div>
+          <div><dt>{% translate "Production start date" %}</dt><dd>{{ record.production_start|date:"j F Y" }}</dd></div>
+          {% if record.eic %}<div><dt>{% translate "EIC code" %}</dt><dd>{{ record.eic }}</dd></div>{% endif %}
+          {% if submitted %}
+            <div><dt>{% translate "Submitted by" %}</dt><dd>{{ record.submitted_by.username }} · <time datetime="{{ record.created_at|date:'c' }}">{{ record.created_at|date:"j M Y, H:i T" }}</time></dd></div>
+            <div><dt>{% translate "Last changed" %}</dt><dd><time datetime="{{ record.updated_at|date:'c' }}">{{ record.updated_at|date:"j M Y, H:i T" }}</time></dd></div>
+          {% else %}
+            <div><dt>{% translate "Technical details revision" %}</dt><dd>{{ record.revision }}</dd></div>
+            <div><dt>{% translate "Saved" %}</dt><dd><time datetime="{{ record.created_at|date:'c' }}">{{ record.created_at|date:"j M Y, H:i T" }}</time></dd></div>
+          {% endif %}
+        </dl>
+      {% else %}
+        <p class="empty">{% translate "No saved technical details or customer submission." %}</p>
+      {% endif %}
+    {% empty %}
+      <p class="empty">{% translate "No plant has been submitted for this location." %}</p>
+    {% endfor %}
+    {% include "admin/workspace/capacity_table.html" %}
+    {% if not binding and approvable and can_approve and not stale_review %}
+      {% if fixed_panels %}<p class="callout callout--warn" id="fixed-panel-forecast-hint">{% translate "Forecasts are not yet available for fixed panels." %}</p>{% endif %}
+      {% if weather_approval %}
+        <p class="row-meta" id="weather-approval-estimate">{{ weather_approval.notice }}{% if weather_approval.limit %} {{ weather_approval.limit }}{% endif %}</p>
+      {% endif %}
+      {% if production.eic %}{% include "admin/regions/region/production_state.html" with approval_summary=True %}{% endif %}
+      <form method="post" class="form-actions">
+        {% csrf_token %}
+        {% for field in action_form.hidden_fields %}{{ field }}{% endfor %}
+        <button type="submit" name="action" value="approve" class="btn btn--primary"{% if approval_descriptions %} aria-describedby="{{ approval_descriptions }}"{% endif %}>{% translate "Approve plant" %}</button>
+      </form>
+    {% endif %}
+  </section>
+
+  {% if binding and not stale_review %}
+  <section class="panel" aria-labelledby="approval-title">
+    <div class="panel-head"><h2 id="approval-title">{% translate "Validate and approve" %}</h2></div>
+    <ul class="plain-list">
+      <li><strong>{% translate "Validate" %}</strong> {% translate "sends a real Solcast request and uses the selected account's daily quota." %}</li>
+      {% if weather_approval %}
+        <li id="weather-approval-estimate">{{ weather_approval.notice }}{% if weather_approval.limit %} {{ weather_approval.limit }}{% endif %}</li>
+      {% endif %}
+    </ul>
+    {% if approvable and fixed_panels %}<p class="callout callout--warn" id="fixed-panel-forecast-hint">{% translate "Forecasts are not yet available for fixed panels." %}</p>{% endif %}
+    {% if approvable and production.eic %}{% include "admin/regions/region/production_state.html" with approval_summary=True %}{% endif %}
+      <form method="post" class="form-actions">
+        {% csrf_token %}
+        {% for field in action_form.hidden_fields %}{{ field }}{% endfor %}
+        <button type="submit" name="action" value="validate" class="btn btn--quiet">{% translate "Validate connection" %}</button>
+        {% if approvable %}<button type="submit" name="action" value="approve" class="btn btn--primary"{% if not can_approve %} disabled{% endif %}{% if approval_descriptions %} aria-describedby="{{ approval_descriptions }}"{% endif %}>{% translate "Approve plant" %}</button>{% endif %}
+      </form>
+      {% if approvable and approval_blockers %}<ul class="plain-list row-meta" id="approve-hint">{% for blocker in approval_blockers %}<li>{{ blocker }}</li>{% endfor %}</ul>{% endif %}
+  </section>
+  {% endif %}
+
+  {% if forecast_details %}
+  <section class="panel" aria-labelledby="forecast-details-title">
+    <div class="panel-head"><h2 id="forecast-details-title">{% translate "Forecast details" %}</h2></div>
+    <p class="row-meta">{% if forecast_altitude %}{% translate "Altitude (m)" %}: {{ forecast_altitude }} · {% endif %}{% translate "Use data from" %}: {{ forecast_details.history_from|date:"j F Y" }}</p>
+    <details class="disclosure"{% if facts_form.errors %} open{% endif %}>
+      <summary>{% translate "Edit forecast details" %}</summary>
+      <form method="post" class="form">
+        {% csrf_token %}
+        <input type="hidden" name="action" value="save_forecast_details">
+        {% for field in facts_form.hidden_fields %}{{ field }}{% endfor %}
+        {{ facts_form.non_field_errors }}
+        <div class="field-grid">
+          {% include "admin/workspace/field.html" with field=facts_form.altitude_m %}
+          {% include "admin/workspace/field.html" with field=facts_form.history_from %}
+          {% include "admin/workspace/field.html" with field=facts_form.reason wide=True %}
+        </div>
+        <div class="form-actions"><button type="submit" class="btn btn--primary">{% translate "Save" %}</button></div>
+      </form>
+    </details>
+  </section>
+  {% endif %}
+
+  {% if location_changes %}
+    <section class="panel" aria-labelledby="location-title">
+      <div class="panel-head"><h2 id="location-title">{% translate "Location change requests" %}</h2></div>
+      <p class="row-meta">{% translate "Current location:" %} {{ region.latitude }}°, {{ region.longitude }}° {% translate "· revision" %} {{ region.revision }}</p>
+      <ul class="rows">
+        {% for change in location_changes %}
+          <li class="row row--block">
+            <dl class="facts">
+              <div><dt>{% translate "Requested location" %}</dt><dd>{{ change.latitude }}°, {{ change.longitude }}°</dd></div>
+              <div><dt>{% translate "Requested by" %}</dt><dd>{{ change.requested_by|default:_("Unknown") }} · <time datetime="{{ change.created_at|date:'c' }}">{{ change.created_at|date:"j M Y, H:i T" }}</time></dd></div>
+              <div><dt>{% translate "Based on revision" %}</dt><dd>{{ change.base_revision }}</dd></div>
+              <div><dt>{% translate "Distance of the move" %}</dt><dd>{{ change.distance_km|floatformat:1 }} km</dd></div>
+              <div class="facts-wide"><dt>{% translate "Reason" %}</dt><dd>{{ change.reason|default:_("No reason given") }}</dd></div>
+            </dl>
+            <div class="callout callout--warn">
+              <p>{% translate "The plant will need approval again at its new location." %}</p>
+            </div>
+            <form method="post" action="{% url 'admin:workspace_decision' region.pk %}">
+              {% csrf_token %}
+              <input type="hidden" name="{{ review_form.expected_revision.html_name }}" value="{{ review_form.expected_revision.value|unlocalize }}">
+              <input type="hidden" name="{{ review_form.expected_status.html_name }}" value="{{ review_form.expected_status.value }}">
+              <input type="hidden" name="{{ review_form.location_change_id.html_name }}" value="{{ change.id|unlocalize }}">
+              <label class="field" for="decision-reason-{{ change.id|unlocalize }}">{{ review_form.decision_reason.label }}</label>
+              <textarea id="decision-reason-{{ change.id|unlocalize }}" name="{{ review_form.decision_reason.html_name }}" rows="2" maxlength="500"></textarea>
+              <div class="form-actions">
+                <button type="submit" name="{{ review_form.action.html_name }}" value="approve_location" class="btn btn--primary">{% translate "Approve location change" %}</button>
+                <button type="submit" name="{{ review_form.action.html_name }}" value="reject_location" class="btn btn--quiet">{% translate "Reject location change" %}</button>
+              </div>
+            </form>
+          </li>
+        {% endfor %}
+      </ul>
+    </section>
+  {% endif %}
+
+  {% if official_schedules_available %}
+    <section class="panel">
+      <a class="btn btn--quiet" href="{% url 'admin:workspace_official_schedules' region.pk %}">{% translate "Plant schedule (KGÜP)" %}</a>
+    </section>
+  {% endif %}
+  {% if retrospective_available %}
+    <section class="panel">
+      <a class="btn btn--quiet" href="{% url 'admin:workspace_retrospective' region.pk %}">{% translate "Generation estimates for past days" %}</a>
+    </section>
+  {% endif %}
+  {% if has_provider_history %}
+  <section class="panel" aria-labelledby="historical-title">
+    <div class="panel-head"><h2 id="historical-title">{% translate "Historical Solcast data" %}</h2></div>
+    <p class="row-meta">{% translate "Check and import an authorized historical JSON or CSV export for this plant." %}</p>
+    <a class="btn btn--quiet" href="{% url 'admin:workspace_historical_import' region.pk %}">{% translate "Import historical data" %}</a>
+    {% if imports %}<ul>{% for record in imports %}<li>{{ record.source_name }} · {% translate "Intervals" %}: {{ record.interval_count }} · <time datetime="{{ record.created_at|date:'c' }}">{{ record.created_at|date:"j M Y, H:i T" }}</time> · {{ record.imported_by.get_username }}</li>{% endfor %}</ul>{% endif %}
+  </section>
+  {% endif %}
+
+  {% if has_provider_history %}
+  <section class="panel" aria-labelledby="provider-title">
+    <div class="panel-head"><h2 id="provider-title">{% translate "Solcast setup for this plant" %}</h2><p class="row-meta">{% translate "Private connection" %}</p></div>
+    {% if binding %}
+      <h3>{% translate "Saved connection" %}</h3>
+      <dl class="facts facts--tinted">
+        <div><dt>{% translate "Account" %}</dt><dd><a href="{% url 'admin:workspace_provider_account' binding.provider_account_id %}">{{ binding.provider_account.provider }} · {{ binding.provider_account.external_account_id }}</a></dd></div>
+        <div><dt>{% translate "Resource ID" %}</dt><dd>{{ binding.site_id }}</dd></div>
+        <div><dt>{% translate "Connection" %}</dt><dd>{% translate plant_summary.connection %} {% translate "· key revision" %} {{ binding.provider_account.credential_revision }}</dd></div>
+        <div><dt>{% translate "Last validation" %}</dt><dd>{% if binding.validated_at %}<time datetime="{{ binding.validated_at|date:'c' }}">{{ binding.validated_at|date:"j M Y, H:i T" }}</time>{% else %}{% translate "Not validated" %}{% endif %}</dd></div>
+      </dl>
+      {% if active_provider_delay %}
+        <div class="callout callout--warn">
+          <h3>{% translate "Provider request delay" %}</h3>
+          <p>{% translate "Requests wait until" %} <time datetime="{{ binding.provider_account.request_blocked_until|date:'c' }}">{{ binding.provider_account.request_blocked_until|date:"j M Y, H:i T" }}</time>.</p>
+          <a class="btn btn--quiet" href="{% url 'admin:workspace_provider_account' binding.provider_account_id %}">{% translate "Manage the provider account" %}</a>
+        </div>
+      {% endif %}
+    {% endif %}
+
+    {% if binding %}<details class="disclosure"{% if setup_form.is_bound %} open{% endif %}><summary>{% translate "Replace connection" %}</summary>{% endif %}
+    <form method="post" class="form" data-setup-form data-account-mode-name="{{ setup_form.account_mode.html_name }}">
+      {% csrf_token %}
+      <input type="hidden" name="action" value="configure">
+      {% for field in setup_form.hidden_fields %}{{ field }}{{ field.errors }}{% endfor %}
+      {% if not review_reload %}{{ setup_form.non_field_errors }}{% endif %}
+      <p class="callout">{% if binding %}{% translate "Saving a changed setup creates a new pending revision that must be validated and approved again. Saving the same setup changes nothing." %} {% translate "The selected account's key and daily quota are shared by every plant using that account." %}{% else %}{% translate "Saving creates a pending revision that must be validated and approved." %}{% endif %}</p>
+
+      <fieldset class="group">
+        <legend>{% translate "Solcast account" %}</legend>
+        <div class="field{% if setup_form.account_mode.errors %} field--error{% endif %}">
+          {{ setup_form.account_mode.as_field_group }}
+        </div>
+        <div class="subgroup" data-account-group="existing">
+          <p class="subgroup-title">{% translate "Existing account" %}</p>
+          <div class="field{% if setup_form.existing_account.errors %} field--error{% endif %}">
+            {{ setup_form.existing_account.as_field_group }}
+          </div>
+        </div>
+        <div class="subgroup" data-account-group="new">
+          <p class="subgroup-title">{% translate "New account" %}</p>
+          <div class="field-grid">
+            <div class="field{% if setup_form.external_account_id.errors %} field--error{% endif %}" data-new-account-required>
+              {{ setup_form.external_account_id.as_field_group }}
+            </div>
+            <div class="field{% if setup_form.daily_quota.errors %} field--error{% endif %}" data-new-account-required>
+              {{ setup_form.daily_quota.as_field_group }}
+            </div>
+            <div class="field field--wide{% if setup_form.authorization_reference.errors %} field--error{% endif %}" data-new-account-required>
+              {{ setup_form.authorization_reference.as_field_group }}
+            </div>
+            <div class="field field--wide{% if setup_form.api_key.errors %} field--error{% endif %}" data-new-account-required>
+              {{ setup_form.api_key.as_field_group }}
+            </div>
+          </div>
+        </div>
+      </fieldset>
+
+      <fieldset class="group">
+        <legend>{% translate "Reference site" %}</legend>
+        <div class="field-grid">
+          <div class="field{% if setup_form.site_id.errors %} field--error{% endif %}">
+            {{ setup_form.site_id.as_field_group }}
+          </div>
+          <div class="field{% if setup_form.installation_date.errors %} field--error{% endif %}">
+            {{ setup_form.installation_date.as_field_group }}
+          </div>
+          <div class="field{% if setup_form.capacity_kw.errors %} field--error{% endif %}">
+            {{ setup_form.capacity_kw.as_field_group }}
+          </div>
+          <div class="field{% if setup_form.power_basis.errors %} field--error{% endif %}">
+            {{ setup_form.power_basis.as_field_group }}
+          </div>
+        </div>
+        <details class="disclosure"{% if setup_form.dc_capacity_kw.errors or setup_form.azimuth_degrees.errors or setup_form.losses_percent.errors %} open{% endif %}>
+          <summary>{% translate "Advanced reference settings" %}</summary>
+          <div class="field-grid">
+            <div class="field{% if setup_form.dc_capacity_kw.errors %} field--error{% endif %}">
+              {{ setup_form.dc_capacity_kw.as_field_group }}
+            </div>
+            <div class="field{% if setup_form.azimuth_degrees.errors %} field--error{% endif %}">
+              {{ setup_form.azimuth_degrees.as_field_group }}
+            </div>
+            <div class="field{% if setup_form.losses_percent.errors %} field--error{% endif %}">
+              {{ setup_form.losses_percent.as_field_group }}
+            </div>
+          </div>
+        </details>
+      </fieldset>
+
+      <fieldset class="group">
+        <legend>{% translate "Verification" %}</legend>
+        <div class="field{% if setup_form.settings_verification_reference.errors %} field--error{% endif %}">
+          {{ setup_form.settings_verification_reference.as_field_group }}
+        </div>
+        <div class="field field--check{% if setup_form.capacity_semantics_verified.errors %} field--error{% endif %}">
+          {{ setup_form.capacity_semantics_verified.as_field_group }}
+        </div>
+      </fieldset>
+
+      <div class="form-actions">
+        <button type="submit" class="btn btn--primary">{% translate "Save private setup" %}</button>
+      </div>
+    </form>
+    {% if binding %}</details>{% endif %}
+  </section>
+  {% endif %}
+
+  {% if weather_progress %}
+  <section class="panel production-data" id="weather-history" tabindex="-1" aria-labelledby="preparation-title">
+    <div class="panel-head"><h2 id="preparation-title">{% translate "Preparation" %}</h2></div>
+    {% include "admin/workspace/weather_history_panel.html" %}
+    <section aria-labelledby="production-data-title">
+    <h3 id="production-data-title" tabindex="-1">{% translate "Production data" %}</h3>
+  {% else %}
+  <section class="panel production-data" aria-labelledby="production-data-title">
+    <div class="panel-head"><h2 id="production-data-title" tabindex="-1">{% translate "Production data" %}</h2></div>
+  {% endif %}
+    {% include "admin/regions/region/production_state.html" %}
+    {% if production.detail %}<p class="row-meta">{{ production.detail }}</p>{% endif %}
+    {% if production.imported %}<p class="row-meta">{{ production.imported }}</p>{% endif %}
+    {% if production.error %}<p class="callout callout--warn">{{ production.error }}</p>{% endif %}
+    {{ epias_form.non_field_errors }}
+    {% for field in epias_form.hidden_fields %}{{ field.errors }}{% endfor %}
+    {{ epias_revision_form.non_field_errors }}
+    {% for field in epias_revision_form.hidden_fields %}{{ field.errors }}{% endfor %}
+    {% for option in production.recovery %}
+      <form method="post" class="form">
+        {% csrf_token %}
+        <input type="hidden" name="action" value="{{ option.action }}">
+        <input type="hidden" name="epias-parameters_revision" value="{{ plant.parameters_revision|unlocalize }}">
+        {% if epias_connection %}<input type="hidden" name="epias-connection_revision" value="{{ epias_connection.revision|unlocalize }}">{% endif %}
+        {% if option.directory %}
+          <div id="production-candidate-{{ forloop.counter }}">
+            {% if production.reviews_connection %}
+              {% if option.candidate_name %}<p>{{ option.candidate_name }}</p>{% endif %}
+              <p><span class="row-meta">{% translate "Real-time" %}</span> · {% blocktranslate with current=epias_connection.provider_plant_id|unlocalize candidate=option.realtime_id|unlocalize %}Now: {{ current }} · Found: {{ candidate }}{% endblocktranslate %}</p>
+              {% if option.settlement_id %}<p><span class="row-meta">{% translate "Settlement" %}</span> · {% blocktranslate with current=epias_connection.settlement_plant_id|default_if_none:"—"|unlocalize candidate=option.settlement_id|unlocalize %}Now: {{ current }} · Found: {{ candidate }}{% endblocktranslate %}</p>{% endif %}
+            {% elif option.directory == "settlement" %}
+              <p><span class="row-meta">{% translate "Settlement" %}</span>{% if option.candidate_name %} · {{ option.candidate_name }}{% endif %} · {{ option.settlement_id|unlocalize }}</p>
+            {% else %}
+              <p><span class="row-meta">{% translate "Real-time" %}</span>{% if option.candidate_name %} · {{ option.candidate_name }}{% endif %} · {{ option.realtime_id|unlocalize }}</p>
+              {% if option.settlement_id %}<p><span class="row-meta">{% translate "Settlement" %}</span> · {{ option.settlement_id|unlocalize }}</p>{% endif %}
+            {% endif %}
+          </div>
+        {% endif %}
+        {% if option.settlement_id %}<input type="hidden" name="epias-settlement_plant_id" value="{{ option.settlement_id|unlocalize }}">{% endif %}
+        {% if option.action == "epias_connect" %}
+          <input type="hidden" name="{{ epias_form.expected_eic.html_name }}" value="{{ production.eic }}"{% if not option.realtime_id %} id="{{ epias_form.expected_eic.auto_id }}"{% endif %}>
+          {% if option.realtime_id %}
+            <input type="hidden" name="epias-provider_plant_id" value="{{ option.realtime_id|unlocalize }}">
+          {% else %}
+            <p>{{ epias_form.expected_eic.label }}: {{ production.eic }}</p>
+            <div class="field">{{ epias_form.provider_plant_id.as_field_group }}</div>
+          {% endif %}
+        {% endif %}
+        <button type="submit" class="btn btn--quiet"{% if option.directory %} aria-describedby="production-candidate-{{ forloop.counter }}"{% endif %}>{% if production.reviews_connection %}{% translate "Use this match" %}{% elif option.action == "epias_retry" %}{% translate "Retry" context "production lookup" %}{% elif option.action == "epias_reconnect" %}{% translate "Reconnect" %}{% else %}{% translate "Connect" %}{% endif %}</button>
+      </form>
+    {% endfor %}
+  </section>
+  {% if weather_progress %}</section>{% endif %}
+
+  {% if epias_connection %}
+    <section class="panel production-data" aria-labelledby="epias-title">
+      <div class="panel-head"><h2 id="epias-title">{% translate "EPİAŞ production connection" %}</h2></div>
+      <dl class="facts facts--tinted">
+        {% if not production.shows_connection_status %}<div><dt>{% translate "Status" %}</dt><dd>{% if epias_connection.enabled %}{% translate "Connected" %}{% else %}{% translate "Disconnected" %}{% endif %}</dd></div>{% endif %}
+        <div><dt>{% translate "Real-time" %}</dt><dd>{{ epias_connection.name }} · {{ epias_connection.provider_plant_id|unlocalize }}</dd></div>
+        {% if epias_connection.settlement_plant_id %}<div><dt>{% translate "Settlement" %}</dt><dd>{{ epias_connection.settlement_plant_id|unlocalize }}</dd></div>{% endif %}
+        <div><dt>EIC</dt><dd>{{ epias_connection.eic }}</dd></div>
+      </dl>
+      {% if epias_connection.enabled %}
+        <form method="post" class="form-actions">
+          {% csrf_token %}
+          <input type="hidden" name="action" value="epias_disconnect">
+          <input type="hidden" name="epias-parameters_revision" value="{{ plant.parameters_revision|unlocalize }}">
+          <input type="hidden" name="epias-connection_revision" value="{{ epias_connection.revision|unlocalize }}">
+          <button type="submit" class="btn btn--quiet">{% translate "Disconnect" %}</button>
+        </form>
+      {% endif %}
+    </section>
+  {% endif %}
+
+  <section class="panel" aria-labelledby="outcomes-title">
+    <div class="panel-head"><h2 id="outcomes-title">{% translate "Recent outcomes" %}</h2><a class="text-link" href="{% url 'admin:workspace_operations' %}">{% translate "All operations" %}</a></div>
+    <div class="outcome-columns">
+      {% if has_provider_history %}
+      <div>
+        <h3>{% translate "Data collection" %}</h3>
+        {% if recent_collections %}<ul class="rows rows--tight">
+          {% for job in recent_collections %}<li class="row row--block">
+            <p><span class="badge badge--{{ job.status|slugify }}">{{ job.status_label }}</span> <time class="row-meta" datetime="{{ job.scheduled_for|date:'c' }}">{{ job.scheduled_for|date:"j M Y, H:i T" }}</time></p>
+            <p class="row-meta">{{ job.kind }} · {{ job.target_date|date:"j M Y" }}</p>
+            {% if job.error_label %}<p class="row-meta">{{ job.error_label }}</p>{% endif %}
+          </li>{% endfor %}
+        </ul>{% else %}<p class="empty">{% translate "No collection jobs yet." %}</p>{% endif %}
+      </div>
+      {% endif %}
+      <div>
+        <h3>{% translate "Forecast email history" %}</h3>
+        {% if recent_deliveries %}<ul class="rows rows--tight">
+          {% for delivery in recent_deliveries %}<li class="row row--block">
+            <p><span class="badge badge--{{ delivery.status|slugify }}">{{ delivery.status_label }}</span> <time class="row-meta" datetime="{{ delivery.scheduled_for|date:'c' }}">{{ delivery.scheduled_for|date:"j M Y, H:i T" }}</time></p>
+            <p class="row-meta">{% if delivery.recipient_count %}{% blocktranslate count counter=delivery.recipient_count %}{{ counter }} recipient{% plural %}{{ counter }} recipients{% endblocktranslate %}{% else %}{% translate "No recipients" %}{% endif %}</p>
+            {% if delivery.status == "uncertain" %}
+              <p class="row-meta">{% translate "The mail server's acceptance is unknown. Confirm with the mail provider before a manual resend." %}</p>
+            {% elif delivery.error_label %}
+              {% if delivery.recipient_count or delivery.last_error != "no_recipients" %}<p class="row-meta">{{ delivery.error_label }}</p>{% endif %}
+            {% endif %}
+          </li>{% endfor %}
+        </ul>{% else %}<p class="empty">{% translate "No forecast emails yet." %}</p>{% endif %}
+      </div>
+    </div>
+    <p class="row-meta">{% translate "Records:" %} {% for label, url in region_records %}<a class="text-link" href="{{ url }}">{{ label }}</a>{% if not forloop.last %} · {% endif %}{% endfor %}</p>
+    {% if recent_activity %}<details class="disclosure">
+      <summary>{% translate "Recent activity" %}</summary>
+      <ul class="rows rows--tight">
+        {% for event in recent_activity %}<li class="row row--block">
+          <p class="row-title-plain">{{ event.action_label }}</p>
+          <p class="row-meta">{% if event.actor__username %}{{ event.actor__username }} · {% endif %}<time datetime="{{ event.created_at|date:'c' }}">{{ event.created_at|date:"j M Y, H:i T" }}</time></p>
+        </li>{% endfor %}
+      </ul>
+    </details>{% endif %}
+  </section>
+
+  {% if review_form %}
+    {% if region.status == "pending" or region.status == "approved" %}
+      <section class="panel" aria-labelledby="decision-title">
+        <div class="panel-head"><h2 id="decision-title">{% translate "Other decisions" %}</h2></div>
+        {% if region.status == "pending" %}
+          <details class="disclosure">
+            <summary>{% translate "Reject this plant" %}</summary>
+            <p>{% translate "Rejecting closes this review without approval." %}</p>
+            <form method="post" action="{% url 'admin:workspace_decision' region.pk %}" class="form">
+              {% csrf_token %}
+              <input type="hidden" name="{{ review_form.expected_revision.html_name }}" value="{{ review_form.expected_revision.value|unlocalize }}">
+              <input type="hidden" name="{{ review_form.expected_status.html_name }}" value="{{ review_form.expected_status.value }}">
+              <input type="hidden" name="{{ review_form.action.html_name }}" value="reject">
+              <label class="field" for="reject-reason">{% translate "Reason shown to the customer" %}</label>
+              <textarea id="reject-reason" name="{{ review_form.decision_reason.html_name }}" required rows="3" maxlength="500"></textarea>
+              <div class="form-actions"><button type="submit" class="btn btn--danger">{% translate "Reject plant" %}</button></div>
+            </form>
+          </details>
+        {% else %}
+          <details class="disclosure">
+            <summary>{% translate "Suspend this plant" %}</summary>
+            <p>{% translate "Suspending withdraws approval." %}</p>
+            <form method="post" action="{% url 'admin:workspace_decision' region.pk %}" class="form">
+              {% csrf_token %}
+              <input type="hidden" name="{{ review_form.expected_revision.html_name }}" value="{{ review_form.expected_revision.value|unlocalize }}">
+              <input type="hidden" name="{{ review_form.expected_status.html_name }}" value="{{ review_form.expected_status.value }}">
+              <input type="hidden" name="{{ review_form.action.html_name }}" value="suspend">
+              <label class="field" for="suspend-reason">{% translate "Reason shown to the customer" %}</label>
+              <textarea id="suspend-reason" name="{{ review_form.decision_reason.html_name }}" required rows="3" maxlength="500"></textarea>
+              <div class="form-actions"><button type="submit" class="btn btn--danger">{% translate "Suspend plant" %}</button></div>
+            </form>
+          </details>
+        {% endif %}
+      </section>
+    {% endif %}
+  {% endif %}
+{% endblock %}

@@ -1,0 +1,259 @@
+from dataclasses import dataclass
+from datetime import timedelta
+
+import pytest
+from allauth.account.models import EmailAddress
+from django.contrib.auth.models import User
+from django.test import Client
+
+from pyracast.accounts.authorization import Member
+from pyracast.accounts.models import Membership, Tenant, WorkspaceInvitation
+from pyracast.api.permissions import PLANT, REGION, TENANT
+from pyracast.change_requests.models import ChangeRequest
+from pyracast.change_requests.operations import reject_request
+from pyracast.incidents.models import OutageCandidate, PlantIncident
+from pyracast.incidents.operations import create_incident
+from pyracast.metering.models import EpiasConnection
+from pyracast.notifications.models import (
+    DeliveryRecipient,
+    NotificationDelivery,
+    ReminderMemberRole,
+    ReminderRecipient,
+    ReminderSchedule,
+)
+from pyracast.plants.capacity import Values
+from pyracast.plants.models import Plant, ProductionObservation
+from pyracast.plants.operations import create_plant
+from pyracast.plants.parameters import PlantParameters
+from pyracast.regions.models import Region, RegionLocationChangeRequest
+from pyracast.regions.operations import submit_region
+from tests.support.change_request_boundaries import (
+    RequestCase,
+    incident_request,
+    incident_values,
+    make_request_case,
+    production_request,
+)
+from tests.support.domain import NOW, plant_today
+
+ADDRESS = "support-parity-forecast-operations-overnight-distribution@example.test"
+VIEWER_ADDRESS = "support-parity-viewer@example.test"
+OUTAGE_TITLE = "West inverter isolation at breaker 781"
+LOCATION_NOTE = "Keep the coordinates on the approved connection record"
+
+
+@dataclass(frozen=True)
+class WorkspaceScreens:
+    tenant: Tenant
+    admin: User
+    viewer: User
+    plant: Plant
+    second: Plant
+    proposal: ChangeRequest
+    decided: ChangeRequest
+    outage: PlantIncident
+    candidate: OutageCandidate
+    invitation: WorkspaceInvitation
+    trash: Region
+    location: RegionLocationChangeRequest
+
+    @property
+    def base(self) -> str:
+        return f"/api/tenants/{self.tenant.pk}/"
+
+    def region_path(self, plant: Plant) -> str:
+        return f"{self.base}regions/{plant.region_id}/"
+
+    @property
+    def plant_path(self) -> str:
+        return f"{self.region_path(self.plant)}plants/{self.plant.pk}/"
+
+    def paths(self) -> dict[str, str]:
+        region = self.region_path(self.plant)
+        return {
+            "pending": self.base + "change-requests/?scope=pending",
+            "history": self.base + "change-requests/?scope=history",
+            "mine": self.base + "change-requests/?scope=mine",
+            "proposal": self.base + f"change-requests/{self.proposal.pk}/",
+            "decided": self.base + f"change-requests/{self.decided.pk}/",
+            "invitations": self.base + "invitations/",
+            "members": self.base + "members/",
+            "sites": self.base + "sites/",
+            "trash": self.base + "trash/regions/",
+            "location": region + "location-change-requests/",
+            "email": region + "reminders/",
+            "hidden_email": self.region_path(self.second) + "reminders/",
+            "candidates": self.plant_path + "outage-candidates/",
+            "outages": self.plant_path + "outages/",
+            "production": self.plant_path + "production/?start_date=2026-11-09&end_date=2026-11-09",
+            "source": self.plant_path + "production-source/",
+            "forecast": self.plant_path + "forecast/?date=2026-11-09",
+            "comparison": self.plant_path + "performance/",
+        }
+
+    def route_reads(self) -> dict[str, tuple[str, ...]]:
+        paths = self.paths()
+        plant = self.plant_path
+        return {
+            TENANT + "change-requests/": (paths["pending"], paths["history"], paths["mine"]),
+            TENANT + "change-requests/<int:request_id>/": (paths["proposal"], paths["decided"]),
+            TENANT + "invitations/": (paths["invitations"],),
+            TENANT + "members/": (paths["members"],),
+            TENANT + "sites/": (paths["sites"],),
+            TENANT + "trash/regions/": (paths["trash"],),
+            REGION + "location-change-requests/": (paths["location"],),
+            REGION + "plants/": (self.region_path(self.plant) + "plants/",),
+            REGION + "reminders/": (paths["email"], paths["hidden_email"]),
+            PLANT + "days/": (plant + "days/",),
+            PLANT + "forecast/": (paths["forecast"],),
+            PLANT + "outage-candidates/": (paths["candidates"],),
+            PLANT + "outages/": (paths["outages"],),
+            PLANT + "performance/": (paths["comparison"],),
+            PLANT + "performance/export/": (plant + "performance/export/",),
+            PLANT + "production-source/": (paths["source"],),
+            PLANT + "production/": (paths["production"],),
+        }
+
+
+def client_for(user: User) -> Client:
+    client = Client()
+    client.force_login(user)
+    return client
+
+
+def _region(tenant: Tenant, admin: User, name: str, latitude: float) -> Region:
+    return submit_region(Member(admin), tenant.pk, name=name, latitude=latitude, longitude=29)
+
+
+def _reminders(case: RequestCase, second: Plant, viewer: Membership) -> None:
+    schedule = ReminderSchedule.objects.create(
+        region=case.system.region,
+        enabled=True,
+        include_workspace_members=True,
+        hide_recipients=False,
+        times=["09:15", "13:30"],
+        language="tr",
+        effective_from=NOW - timedelta(days=1),
+        configured_by=case.system.member,
+        revision=1,
+    )
+    ReminderRecipient.objects.create(schedule=schedule, address=ADDRESS, key=ADDRESS, role="cc")
+    ReminderMemberRole.objects.create(schedule=schedule, membership=viewer, role="bcc")
+    delivery = NotificationDelivery.objects.create(
+        schedule=schedule,
+        scheduled_for=NOW - timedelta(hours=6),
+        available_at=NOW - timedelta(hours=6),
+        preparation_deadline=NOW - timedelta(hours=5),
+        transmit_started_at=NOW - timedelta(hours=6),
+        sent_at=NOW - timedelta(hours=6),
+        status="sent",
+        region_revision=case.system.region.revision,
+        language="tr",
+    )
+    DeliveryRecipient.objects.create(delivery=delivery, address=ADDRESS, key=ADDRESS, role="to")
+    hidden = ReminderSchedule.objects.create(
+        region_id=second.region_id,
+        enabled=True,
+        hide_recipients=True,
+        times=["09:15"],
+        effective_from=NOW,
+        configured_by=case.system.member,
+        revision=1,
+    )
+    ReminderRecipient.objects.create(schedule=hidden, address=ADDRESS, key=ADDRESS)
+
+
+def workspace_screens(monkeypatch: pytest.MonkeyPatch) -> WorkspaceScreens:
+    case = make_request_case(monkeypatch)
+    system, plant = case.system, case.plant
+    case.proposer.email = VIEWER_ADDRESS
+    case.proposer.save(update_fields=["email"])
+    EmailAddress.objects.create(
+        user=case.proposer, email=VIEWER_ADDRESS, verified=True, primary=True
+    )
+    viewer = Membership.objects.get(tenant=system.tenant, user=case.proposer)
+    second_region = _region(system.tenant, system.member, "Second site", 41)
+    second = create_plant(
+        Member(system.member),
+        system.tenant.pk,
+        second_region.pk,
+        PlantParameters(name="Second plant", production_start=plant_today(), mounting_type="fixed"),
+        Values(10, 10),
+    )
+    proposal = production_request(case)
+    decided = reject_request(
+        Member(system.member), system.tenant.pk, incident_request(case).pk, reason="Scheduled work"
+    )
+    start = NOW - timedelta(hours=4)
+    finish = NOW - timedelta(hours=3)
+    outage = create_incident(
+        *case.scope(system.member),
+        **(incident_values() | {"title": OUTAGE_TITLE, "starts_at": start, "ends_at": finish}),
+    )
+    candidate = OutageCandidate.objects.create(
+        plant=plant,
+        kind="short_stop",
+        status="ongoing",
+        priority="yellow",
+        starts_at=start,
+        observed_through=finish,
+        actual_mwh=1,
+        expected_mwh=10,
+        severity=0.9,
+        evidence={"compared_hours": 1, "expected_lower_mwh": 7},
+        evidence_start=start,
+        evidence_end=finish,
+        evaluated_at=NOW,
+        algorithm_version="fixture",
+        tracked_from=start,
+        tracked_through=finish,
+    )
+    assert plant.current_configuration_id is not None
+    ProductionObservation.objects.create(
+        plant=plant,
+        configuration_id=plant.current_configuration_id,
+        starts_at=start,
+        ends_at=finish,
+        energy_mwh=7.25,
+        source="Manual",
+        recorded_by=system.member,
+    )
+    EpiasConnection.objects.create(
+        plant=plant, provider_plant_id=781, name="EPİAŞ", connected_by=system.admin
+    )
+    location = RegionLocationChangeRequest.objects.create(
+        region=system.region,
+        requested_by=system.member,
+        base_revision=system.region.revision,
+        latitude=40.1,
+        longitude=29.1,
+        timezone="Europe/Istanbul",
+        status="rejected",
+        reviewed_by=system.admin,
+        reviewed_at=NOW,
+        decision_reason=LOCATION_NOTE,
+    )
+    _reminders(case, second, viewer)
+    invitation = WorkspaceInvitation.objects.create(
+        tenant=system.tenant,
+        created_by=system.member,
+        email="invited-maintainer@example.test",
+        expires_at=NOW + timedelta(days=3),
+    )
+    trash = _region(system.tenant, system.member, "Retired site", 40.5)
+    trash.deleted_at = NOW - timedelta(days=1)
+    trash.save(update_fields=["deleted_at"])
+    return WorkspaceScreens(
+        system.tenant,
+        system.member,
+        case.proposer,
+        plant,
+        second,
+        proposal,
+        decided,
+        outage,
+        candidate,
+        invitation,
+        trash,
+        location,
+    )

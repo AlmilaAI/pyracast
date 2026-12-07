@@ -1,0 +1,91 @@
+from typing import TYPE_CHECKING
+
+from django.db import models
+from django.db.models.functions import Cast, Coalesce
+
+from pyracast.db import choices_check
+from pyracast.json_transforms import KeyTextTransform
+from pyracast.metering.models import EpiasConnectionRevision
+
+if TYPE_CHECKING:
+    from pyracast.plants.models import Plant, PlantConfiguration
+
+
+def current_outage_meter_revisions(
+    configuration: PlantConfiguration | None,
+) -> models.QuerySet[EpiasConnectionRevision]:
+    if configuration is None or configuration.measurement_basis != "net_export":
+        return EpiasConnectionRevision.objects.none()
+    return EpiasConnectionRevision.objects.filter(
+        connection__plant_id=configuration.plant_id,
+        connection__enabled=True,
+        revision=models.F("connection__revision"),
+    )
+
+
+class DetectionDataStatus(models.TextChoices):
+    PENDING = "pending", "Pending"
+    AVAILABLE = "available", "Evidence available"
+    REFERENCE_UNVERIFIED = "reference_unverified", "Outage reference unverified"
+    MISSING_REFERENCE = "missing_reference", "Selected outage reference unavailable"
+    MISSING_PRODUCTION = "missing_production", "Measured production unavailable"
+    MISSING_WEATHER = "missing_weather", "Snow and frost conditions unavailable"
+    INSUFFICIENT_SUPPORT = "insufficient_support", "Insufficient comparable intervals"
+    UNSUPPORTED_CONFIGURATION = "unsupported_configuration", "Technical details unavailable"
+
+
+class OutageDetectionScan(models.Model):
+    plant = models.OneToOneField("plants.Plant", on_delete=models.CASCADE)
+    configuration = models.ForeignKey("plants.PlantConfiguration", on_delete=models.CASCADE)
+    next_scan_at = models.DateTimeField(db_index=True)
+    claimed_until = models.DateTimeField(null=True)
+    processed_through = models.DateField(null=True)
+    evaluated_at = models.DateTimeField(null=True)
+    last_usable_at = models.DateTimeField(null=True)
+    data_status = models.CharField(
+        max_length=30, choices=DetectionDataStatus, default=DetectionDataStatus.PENDING
+    )
+    checkpoint = models.JSONField(default=dict)
+
+    class Meta:
+        constraints = (choices_check("data_status", DetectionDataStatus),)
+
+
+def current_scan(plant: Plant) -> models.QuerySet[OutageDetectionScan]:
+    active_meter = current_outage_meter_revisions(plant.current_configuration).values("pk")[:1]
+    return (
+        OutageDetectionScan.objects.filter(
+            plant=plant, configuration_id=plant.current_configuration_id
+        )
+        .alias(
+            scan_meter=Coalesce(
+                KeyTextTransform("meter_identity", "checkpoint"),
+                models.Value(""),
+                output_field=models.CharField(),
+            )
+        )
+        .filter(
+            configuration_id=models.F("plant__current_configuration_id"),
+            scan_meter=Coalesce(
+                Cast(models.Subquery(active_meter), models.CharField()), models.Value("")
+            ),
+        )
+    )
+
+
+class OutageReferenceSource(models.TextChoices):
+    SOLCAST = "solcast_estimated_actuals", "Solcast estimated actuals"
+    SATELLITE = "dwd_mtg_open_meteo", "DWD satellite radiation"
+
+
+class OutageReferenceDecision(models.Model):
+    configuration = models.ForeignKey("plants.PlantConfiguration", on_delete=models.PROTECT)
+    meter_identity = models.ForeignKey(
+        "metering.EpiasConnectionRevision", null=True, on_delete=models.PROTECT
+    )
+    source = models.CharField(max_length=30, choices=OutageReferenceSource)
+    decided_at = models.DateTimeField(auto_now_add=True)
+    evidence = models.JSONField()
+
+    class Meta:
+        constraints = (choices_check("source", OutageReferenceSource),)

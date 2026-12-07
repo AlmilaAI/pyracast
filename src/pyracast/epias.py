@@ -1,0 +1,740 @@
+import json
+import re
+import time
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
+from dataclasses import dataclass
+from datetime import UTC, date, datetime, timedelta
+from decimal import Decimal
+from enum import StrEnum
+from threading import Lock
+from typing import Literal, NoReturn
+from zoneinfo import ZoneInfo
+
+import httpx
+
+from pyracast import provider_retry
+from pyracast.outbound import TIMEOUT, UnboundedResponseError, read_bounded
+
+MAX_MARKET_ID = 2**63 - 1
+AUTH_URL = "https://giris.epias.com.tr/cas/v1/tickets"
+# A plant list holds up to 100,000 plants.
+MAX_RESPONSE_BYTES = 32 * 1024 * 1024
+SERVICE_URL = "https://seffaflik.epias.com.tr/electricity-service/v1"
+BASE_URL = f"{SERVICE_URL}/generation/data"
+PMS_URL = f"{SERVICE_URL}/markets/data"
+SCHEDULE_ORG_BATCH = 500
+MAX_SCHEDULE_ORGANIZATIONS = 10_000
+TIMEZONE = ZoneInfo("Europe/Istanbul")
+FIRST_KGUP_ENDPOINT = "dpp-first-version"
+SourceKind = Literal["realtime_generation", "settlement_injection"]
+Transport = Literal["timeout", "network", "too_large", "slow_body"]
+CREDENTIALS_MISSING = "epias_credentials_missing"
+CREDENTIALS_REJECTED = "epias_credentials_rejected"
+
+
+class EpiasCall(StrEnum):
+    REALTIME_DIRECTORY = "realtime_directory"
+    SETTLEMENT_DIRECTORY = "settlement_directory"
+    REALTIME_GENERATION = "realtime_generation"
+    SETTLEMENT_INJECTION = "settlement_injection"
+    SIGN_IN = "sign_in"
+    PLANT_LIST = "plant_list"
+    UNITS_BY_PLANT = "units_by_plant"
+    UNITS_BY_ORG = "units_by_org"
+    ORGANIZATION_LIST = "organization_list"
+    UNIT_CHECK = "unit_check"
+    PLAN = "plan"
+
+
+class EpiasError(Exception):
+    def __init__(
+        self,
+        code: str,
+        *,
+        retry_after_seconds: int | None = None,
+        retryable: bool = True,
+        http_status: int | None = None,
+        call: EpiasCall | None = None,
+        transport: Transport | None = None,
+    ) -> None:
+        super().__init__(code)
+        self.retry_after_seconds = retry_after_seconds
+        self.retryable = retryable
+        self.http_status = http_status
+        self.call = call
+        self.transport = transport
+
+
+class EpiasCredentialsError(EpiasError):
+    def __init__(
+        self, code: str, *, call: EpiasCall | None = None, http_status: int | None = None
+    ) -> None:
+        super().__init__(code, retryable=False, call=call, http_status=http_status)
+
+
+@dataclass(frozen=True)
+class EpiasPlant:
+    id: int
+    eic: str | None
+    name: str
+    short_name: str
+
+
+def matching_plants(plants: tuple[EpiasPlant, ...], eic: str | None) -> tuple[EpiasPlant, ...]:
+    return tuple(plant for plant in plants if plant.eic == eic)
+
+
+@dataclass(frozen=True)
+class EpiasReading:
+    timestamp: datetime
+    hour: str
+    total: Decimal | None
+    sun: Decimal | None
+
+    @property
+    def period_start(self) -> datetime:
+        return self.timestamp
+
+    @property
+    def period_end(self) -> datetime:
+        return self.timestamp + timedelta(hours=1)
+
+
+@dataclass(frozen=True)
+class EpiasDay:
+    plant: EpiasPlant
+    day: date
+    readings: tuple[EpiasReading, ...]
+    collected_at: datetime
+    raw_payload: str
+    endpoint: str = f"{BASE_URL}/realtime-generation"
+    source_kind: SourceKind = "realtime_generation"
+    end_day: date | None = None
+
+
+@dataclass(frozen=True)
+class EpiasScheduleUnit:
+    id: int
+    eic: str | None
+    name: str | None
+
+
+@dataclass(frozen=True)
+class OfficialKgupHour:
+    interval_start: datetime
+    planned_mwh: Decimal
+
+
+@dataclass(frozen=True)
+class OfficialKgupDay:
+    organization_id: int
+    uevcb_id: int
+    target_date: date
+    retrieved_at: datetime
+    hours: tuple[OfficialKgupHour, ...]
+
+
+def kgup_day_bounds(target_date: date) -> tuple[datetime, datetime]:
+    return (
+        datetime.combine(target_date, datetime.min.time(), TIMEZONE),
+        datetime.combine(target_date + timedelta(days=1), datetime.min.time(), TIMEZONE),
+    )
+
+
+_request_guard: ContextVar[Callable[[], None] | None] = ContextVar(
+    "epias_request_guard", default=None
+)
+
+
+@contextmanager
+def guard_requests(check: Callable[[], None]) -> Iterator[None]:
+    handle = _request_guard.set(check)
+    try:
+        yield
+    finally:
+        _request_guard.reset(handle)
+
+
+def _before(deadline: float | None) -> None:
+    if check := _request_guard.get():
+        check()
+    if deadline is not None and time.monotonic() >= deadline:
+        raise EpiasError("epias_deadline_exceeded")
+
+
+def _has_secret(value: object, secrets: tuple[str, ...]) -> bool:
+    if isinstance(value, str):
+        return any(secret in value for secret in secrets)
+    if isinstance(value, list):
+        return any(_has_secret(item, secrets) for item in value)
+    if isinstance(value, dict):
+        return any(
+            _has_secret(key, secrets) or _has_secret(item, secrets) for key, item in value.items()
+        )
+    return False
+
+
+def _object(value: object) -> dict[str, object]:
+    if not isinstance(value, dict):
+        raise EpiasError("invalid_epias_schema")
+    return value
+
+
+def _integer(value: object) -> int:
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        raise EpiasError("invalid_epias_schema")
+    return value
+
+
+def _text(value: object) -> str:
+    if not isinstance(value, str) or not value.strip():
+        raise EpiasError("invalid_epias_schema")
+    return value
+
+
+def _energy(value: object) -> Decimal | None:
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, int | float | Decimal):
+        raise EpiasError("invalid_epias_energy")
+    result = Decimal(str(value))
+    if not result.is_finite() or result < 0:
+        raise EpiasError("invalid_epias_energy")
+    return result
+
+
+def _reading(
+    row: dict[str, object],
+    day: date,
+    plant: EpiasPlant,
+    source_kind: SourceKind = "realtime_generation",
+    end_day: date | None = None,
+) -> EpiasReading:
+    try:
+        start = datetime.fromisoformat(_text(row.get("date")))
+    except ValueError:
+        raise EpiasError("invalid_epias_interval") from None
+    if start.utcoffset() is None:
+        raise EpiasError("invalid_epias_interval")
+    start = start.astimezone(TIMEZONE)
+    if (
+        not day <= start.date() <= (end_day or day)
+        or start.minute
+        or start.second
+        or start.microsecond
+    ):
+        raise EpiasError("invalid_epias_interval")
+    settlement = source_kind == "settlement_injection"
+    hour = _integer(row.get("hour")) if settlement else row.get("hour")
+    if hour != (start.hour if settlement else start.strftime("%H:%M")):
+        raise EpiasError("invalid_epias_interval")
+    identity_key = "powerplantId" if settlement else "powerPlantId"
+    if identity_key in row and _integer(row[identity_key]) != plant.id:
+        raise EpiasError("invalid_epias_plant")
+    return EpiasReading(
+        start,
+        start.strftime("%H:%M"),
+        _energy(row.get("total")),
+        _energy(row.get("sun")),
+    )
+
+
+def _schedule_id(value: object) -> int:
+    identity = _integer(value)
+    if not 1 <= identity < 2**63:
+        raise EpiasError("invalid_epias_schedule_identity")
+    return identity
+
+
+def _catalog_rows(payload: dict[str, object]) -> list[object]:
+    items = payload.get("items")
+    if not isinstance(items, list) or len(items) > 100_000:
+        raise EpiasError("invalid_epias_schema")
+    page = payload.get("page")
+    if page is not None and _integer(_object(page).get("total")) != len(items):
+        raise EpiasError("invalid_epias_pagination")
+    return items
+
+
+def _catalog_unit(row: dict[str, object]) -> EpiasScheduleUnit:
+    eic, name = row.get("eic"), row.get("name")
+    return EpiasScheduleUnit(
+        _schedule_id(row.get("id")),
+        None if eic is None else _text(eic),
+        None if name is None else _text(name),
+    )
+
+
+def _day_query(target_date: date) -> dict[str, object]:
+    start, end = kgup_day_bounds(target_date)
+    return {
+        "startDate": start.isoformat(),
+        "endDate": (end.astimezone(UTC) - timedelta(hours=1)).astimezone(TIMEZONE).isoformat(),
+    }
+
+
+def _kgup_hour(
+    row: dict[str, object], target_date: date, organization_id: int, uevcb_id: int
+) -> OfficialKgupHour | None:
+    if any(
+        _schedule_id(row[key]) != expected
+        for key, expected in (("organizationId", organization_id), ("uevcbId", uevcb_id))
+        if key in row
+    ):
+        raise EpiasError("epias_schedule_identity_mismatch")
+    try:
+        stamp = datetime.fromisoformat(_text(row.get("date")))
+    except ValueError:
+        raise EpiasError("invalid_epias_interval") from None
+    clock = row.get("time")
+    if (
+        stamp.utcoffset() is None
+        or not isinstance(clock, str)
+        or not re.fullmatch(r"(?:[01][0-9]|2[0-3]):00", clock)
+    ):
+        raise EpiasError("invalid_epias_interval")
+    stamp = stamp.astimezone(TIMEZONE)
+    if stamp.date() != target_date or stamp.minute or stamp.second or stamp.microsecond:
+        raise EpiasError("invalid_epias_interval")
+    if stamp.hour == 0:
+        stamp = stamp.replace(hour=int(clock[:2]))
+    elif stamp.strftime("%H:%M") != clock:
+        raise EpiasError("invalid_epias_interval")
+    total = _energy(row.get("toplam"))
+    solar = _energy(row.get("gunes"))
+    other_fields = (
+        "akarsu",
+        "barajli",
+        "biokutle",
+        "diger",
+        "dogalgaz",
+        "fuelOil",
+        "ithalKomur",
+        "jeotermal",
+        "linyit",
+        "nafta",
+        "ruzgar",
+        "tasKomur",
+    )
+    if any(_energy(row.get(key)) not in (None, 0) for key in other_fields) or (
+        total is not None and solar is not None and total != solar
+    ):
+        raise EpiasError("epias_schedule_not_solar_only", retryable=False)
+    if solar is None or total is None:
+        return None
+    if solar >= Decimal("1e9") or solar != solar.quantize(Decimal("0.000001")):
+        raise EpiasError("invalid_epias_energy")
+    return OfficialKgupHour(stamp.astimezone(UTC), solar)
+
+
+class EpiasClient:
+    def __init__(
+        self, client: httpx.Client, *, username: str, password: str, page_size: int = 100
+    ) -> None:
+        if not username or not password:
+            raise EpiasCredentialsError(CREDENTIALS_MISSING)
+        if isinstance(page_size, bool) or not 1 <= page_size <= 100:
+            raise EpiasError("invalid_epias_page_size")
+        self._client = client
+        self._username = username
+        self._password = password
+        self._page_size = page_size
+        self._ticket = ""
+        self._ticket_expires = 0.0
+        self._ticket_lock = Lock()
+        self._rejected = False
+
+    def _request(
+        self,
+        method: str,
+        url: str,
+        *,
+        call: EpiasCall | None,
+        headers: dict[str, str],
+        body: dict[str, object] | None = None,
+        form: dict[str, str] | None = None,
+        expected_status: int = 200,
+    ) -> bytes:
+        started = time.monotonic()
+        try:
+            with self._client.stream(
+                method,
+                url,
+                headers=headers,
+                json=body,
+                data=form,
+                timeout=TIMEOUT,
+                follow_redirects=False,
+                auth=None,
+            ) as response:
+                if response.status_code != expected_status:
+                    self._refuse(url, response, call)
+                return read_bounded(response, started, limit=MAX_RESPONSE_BYTES)
+        except UnboundedResponseError as error:
+            raise EpiasError(
+                "epias_response_too_large" if error.too_large else "epias_request_failed",
+                retryable=not error.too_large,
+                call=call,
+                transport="too_large" if error.too_large else "slow_body",
+            ) from None
+        except httpx.HTTPError as error:
+            raise EpiasError(
+                "epias_request_failed",
+                call=call,
+                transport="timeout" if isinstance(error, httpx.TimeoutException) else "network",
+            ) from None
+
+    def _refuse(self, url: str, response: httpx.Response, call: EpiasCall | None) -> NoReturn:
+        if response.status_code in (401, 403):
+            self._ticket = ""
+            if url == AUTH_URL:
+                self._rejected = True
+                raise EpiasCredentialsError(
+                    CREDENTIALS_REJECTED, call=call, http_status=response.status_code
+                )
+        raise EpiasError(
+            "epias_request_failed",
+            retryable=provider_retry.retryable_status(response.status_code)
+            or response.status_code == 401,
+            http_status=response.status_code,
+            call=call,
+            retry_after_seconds=(
+                provider_retry.retry_after_seconds(response.headers.get("Retry-After"))
+                if response.status_code in (429, 503)
+                else None
+            ),
+        )
+
+    def _tgt(self, deadline: float | None) -> str:
+        with self._ticket_lock:
+            if self._rejected:
+                raise EpiasCredentialsError(CREDENTIALS_REJECTED)
+            if self._ticket and time.monotonic() < self._ticket_expires:
+                return self._ticket
+            _before(deadline)
+            answer = self._request(
+                "POST",
+                AUTH_URL,
+                call=EpiasCall.SIGN_IN,
+                headers={"Accept": "text/plain"},
+                form={"username": self._username, "password": self._password},
+                expected_status=201,
+            )
+            ticket = answer.decode("utf-8", "replace").strip()
+            if not re.fullmatch(r"TGT-[A-Za-z0-9._-]{1,4090}", ticket):
+                raise EpiasError("invalid_epias_ticket")
+            self._ticket = ticket
+            self._ticket_expires = time.monotonic() + 7140
+            return ticket
+
+    def _data(
+        self,
+        endpoint: str,
+        body: dict[str, object] | None = None,
+        deadline: float | None = None,
+        *,
+        call: EpiasCall | None = None,
+        pms: bool = False,
+    ) -> dict[str, object]:
+        """``deadline`` is a ``time.monotonic()`` value after which no request is sent."""
+        _before(deadline)
+        ticket = self._tgt(deadline)
+        _before(deadline)
+        answer = self._request(
+            "GET" if body is None else "POST",
+            f"{PMS_URL if pms else BASE_URL}/{endpoint}",
+            call=call,
+            headers={"TGT": ticket, "Accept": "application/json"},
+            body=body,
+        )
+        try:
+            payload: object = json.loads(answer)
+        except ValueError, UnicodeDecodeError:
+            raise EpiasError("invalid_epias_schema") from None
+        if _has_secret(payload, (self._username, self._password, ticket)):
+            raise EpiasError("unsafe_epias_response")
+        return _object(payload)
+
+    def schedule_units(
+        self, organization_id: int, target_date: date, *, deadline: float | None = None
+    ) -> tuple[EpiasScheduleUnit, ...]:
+        start = datetime.combine(target_date, datetime.min.time(), TIMEZONE)
+        payload = self._data(
+            "uevcb-list",
+            {"organizationId": _schedule_id(organization_id), "startDate": start.isoformat()},
+            deadline,
+            call=EpiasCall.UNITS_BY_ORG,
+        )
+        units: dict[int, EpiasScheduleUnit] = {}
+        for item in _catalog_rows(payload):
+            unit = _catalog_unit(_object(item))
+            if unit.id in units:
+                raise EpiasError("ambiguous_epias_schedule_identity")
+            units[unit.id] = unit
+        return tuple(units.values())
+
+    def pms_plant_id(
+        self, plant_eic: str, target_date: date, *, deadline: float | None = None
+    ) -> int:
+        payload = self._data(
+            "power-plant-list-by-organization-id",
+            _day_query(target_date),
+            deadline,
+            call=EpiasCall.PLANT_LIST,
+            pms=True,
+        )
+        rows = (_object(item) for item in _catalog_rows(payload))
+        matches = [row for row in rows if row.get("eic") == plant_eic]
+        if not matches:
+            raise EpiasError("epias_schedule_discovery_unmatched", retryable=False)
+        if len(matches) != 1:
+            raise EpiasError("epias_schedule_discovery_ambiguous", retryable=False)
+        return _schedule_id(matches[0].get("id"))
+
+    def pms_schedule_units(
+        self, pms_plant_id: int, target_date: date, *, deadline: float | None = None
+    ) -> tuple[EpiasScheduleUnit, ...]:
+        start = datetime.combine(target_date, datetime.min.time(), TIMEZONE)
+        payload = self._data(
+            "uevcb-list-by-power-plant-id",
+            {"powerPlantId": _schedule_id(pms_plant_id), "startDate": start.isoformat()},
+            deadline,
+            call=EpiasCall.UNITS_BY_PLANT,
+            pms=True,
+        )
+        return tuple(_catalog_unit(_object(item)) for item in _catalog_rows(payload))
+
+    def schedule_organizations(
+        self, target_date: date, *, deadline: float | None = None
+    ) -> tuple[int, ...]:
+        payload = self._data(
+            "organization-list", _day_query(target_date), deadline, call=EpiasCall.ORGANIZATION_LIST
+        )
+        entries = _catalog_rows(payload)
+        if len(entries) > MAX_SCHEDULE_ORGANIZATIONS:
+            raise EpiasError("epias_schedule_discovery_budget_exceeded", retryable=False)
+        organizations = tuple(_schedule_id(_object(item).get("organizationId")) for item in entries)
+        if len(set(organizations)) != len(organizations):
+            raise EpiasError("epias_schedule_discovery_ambiguous", retryable=False)
+        return organizations
+
+    def bulk_schedule_units(
+        self,
+        organization_ids: tuple[int, ...],
+        target_date: date,
+        *,
+        deadline: float | None = None,
+    ) -> tuple[tuple[int, EpiasScheduleUnit], ...]:
+        ids = {_schedule_id(identifier) for identifier in organization_ids}
+        if not 1 <= len(ids) == len(organization_ids) <= SCHEDULE_ORG_BATCH:
+            raise EpiasError("invalid_epias_schedule_identity", retryable=False)
+        start = datetime.combine(target_date, datetime.min.time(), TIMEZONE)
+        payload = self._data(
+            "uevcb-list-bulk",
+            {"organizationIds": list(organization_ids), "startDate": start.isoformat()},
+            deadline,
+            call=EpiasCall.UNIT_CHECK,
+        )
+        result = []
+        for item in _catalog_rows(payload):
+            row = _object(item)
+            organization_id = _schedule_id(row.get("orgId"))
+            if organization_id not in ids:
+                raise EpiasError("epias_schedule_identity_mismatch")
+            result.append((organization_id, _catalog_unit(row)))
+        return tuple(result)
+
+    def first_kgup(
+        self,
+        organization_id: int,
+        uevcb_id: int,
+        target_date: date,
+        *,
+        deadline: float | None = None,
+    ) -> OfficialKgupDay:
+        start, end = kgup_day_bounds(target_date)
+        expected = (end.astimezone(UTC) - start.astimezone(UTC)) // timedelta(hours=1)
+        body: dict[str, object] = {
+            "startDate": start.isoformat(),
+            "endDate": (end.astimezone(UTC) - timedelta(hours=1)).astimezone(TIMEZONE).isoformat(),
+            "region": "TR1",
+            "organizationId": _schedule_id(organization_id),
+            "uevcbId": _schedule_id(uevcb_id),
+        }
+        hours: dict[datetime, OfficialKgupHour] = {}
+        seen = 0
+        number = 1
+        total: int | None = None
+        while True:
+            body["page"] = {"number": number, "size": self._page_size}
+            payload = self._data(FIRST_KGUP_ENDPOINT, body, deadline, call=EpiasCall.PLAN)
+            items = payload.get("items")
+            if number == 1 and payload.get("page") is None and items == []:
+                break
+            page = _object(payload.get("page"))
+            count = page.get("total")
+            if number == 1 and count is None and items == []:
+                count = 0
+            count = _integer(count)
+            if (
+                _integer(page.get("number")) != number
+                or _integer(page.get("size")) != self._page_size
+                or count > expected
+                or (total is not None and count != total)
+                or not isinstance(items, list)
+                or len(items) != min(self._page_size, count - seen)
+            ):
+                raise EpiasError("invalid_epias_pagination")
+            total = count
+            for item in items:
+                hour = _kgup_hour(_object(item), target_date, organization_id, uevcb_id)
+                if hour is not None:
+                    if hour.interval_start in hours:
+                        raise EpiasError("duplicate_epias_timestamps")
+                    hours[hour.interval_start] = hour
+            seen += len(items)
+            if seen == total:
+                break
+            number += 1
+        if seen and len(hours) != expected:
+            raise EpiasError("epias_official_schedule_partial")
+        return OfficialKgupDay(
+            organization_id,
+            uevcb_id,
+            target_date,
+            datetime.now(UTC),
+            tuple(hours[stamp] for stamp in sorted(hours)),
+        )
+
+    def list_plants(self, *, deadline: float | None = None) -> tuple[EpiasPlant, ...]:
+        return self._list_plants("powerplant-list", EpiasCall.REALTIME_DIRECTORY, deadline)
+
+    def list_settlement_plants(self, *, deadline: float | None = None) -> tuple[EpiasPlant, ...]:
+        return self._list_plants(
+            "injection-quantity-powerplant-list", EpiasCall.SETTLEMENT_DIRECTORY, deadline
+        )
+
+    def resolve_settlement_plant(self, eic: str) -> EpiasPlant | None:
+        matches = matching_plants(self.list_settlement_plants(), eic)
+        if len(matches) > 1:
+            raise EpiasError("ambiguous_epias_eic")
+        return matches[0] if matches else None
+
+    def _list_plants(
+        self, endpoint: str, call: EpiasCall, deadline: float | None
+    ) -> tuple[EpiasPlant, ...]:
+        items = self._data(endpoint, deadline=deadline, call=call).get("items")
+        if not isinstance(items, list) or len(items) > 100_000:
+            raise EpiasError("invalid_epias_schema")
+        result: list[EpiasPlant] = []
+        ids: set[int] = set()
+        for item in items:
+            row = _object(item)
+            eic = row.get("eic")
+            plant = EpiasPlant(
+                _integer(row.get("id")),
+                _text(eic) if eic is not None else None,
+                _text(row.get("name")),
+                _text(row.get("shortName")),
+            )
+            if plant.id == 0 or plant.id in ids:
+                raise EpiasError("invalid_epias_plant")
+            ids.add(plant.id)
+            result.append(plant)
+        return tuple(result)
+
+    def fetch_day(self, plant: EpiasPlant, day: date, *, deadline: float | None = None) -> EpiasDay:
+        return self._fetch_period(plant, day, day, "realtime_generation", deadline)
+
+    def fetch_settlement(
+        self, plant: EpiasPlant, start_day: date, end_day: date, *, deadline: float | None = None
+    ) -> EpiasDay:
+        if end_day < start_day or (end_day - start_day).days > 30:
+            raise EpiasError("invalid_epias_period")
+        return self._fetch_period(plant, start_day, end_day, "settlement_injection", deadline)
+
+    def _fetch_period(
+        self,
+        plant: EpiasPlant,
+        day: date,
+        end_day: date,
+        source_kind: SourceKind,
+        deadline: float | None,
+    ) -> EpiasDay:
+        if _integer(plant.id) == 0:
+            raise EpiasError("invalid_epias_plant")
+        start = datetime.combine(day, datetime.min.time(), TIMEZONE)
+        stop = datetime.combine(end_day + timedelta(days=1), datetime.min.time(), TIMEZONE)
+        settlement = source_kind == "settlement_injection"
+        endpoint = "injection-quantity" if settlement else "realtime-generation"
+        expected_hours = int((stop.astimezone(UTC) - start.astimezone(UTC)).total_seconds() / 3600)
+        readings: list[EpiasReading] = []
+        safe_rows: list[dict[str, object]] = []
+        total: int | None = None
+        number = 1
+        while True:
+            payload = self._data(
+                endpoint,
+                {
+                    "startDate": start.isoformat(),
+                    "endDate": (stop - timedelta(hours=1)).isoformat(),
+                    "powerplantId" if settlement else "powerPlantId": plant.id,
+                    "page": {"number": number, "size": self._page_size},
+                },
+                deadline,
+                call=EpiasCall(source_kind),
+            )
+            page = _object(payload.get("page"))
+            if (
+                _integer(page.get("number")) != number
+                or _integer(page.get("size")) != self._page_size
+            ):
+                raise EpiasError("invalid_epias_pagination")
+            items = payload.get("items")
+            current_total = (
+                0
+                if settlement
+                and number == 1
+                and "total" in page
+                and page["total"] is None
+                and items == []
+                else _integer(page.get("total"))
+            )
+            if current_total > expected_hours or (total is not None and current_total != total):
+                raise EpiasError("invalid_epias_pagination")
+            total = current_total
+            expected_count = min(self._page_size, total - len(readings))
+            if not isinstance(items, list) or len(items) != expected_count:
+                raise EpiasError("invalid_epias_pagination")
+            for item in items:
+                row = _object(item)
+                readings.append(_reading(row, day, plant, source_kind, end_day))
+                safe_rows.append(
+                    {
+                        key: row[key]
+                        for key in (
+                            ("date", "hour", "total", "sun", "powerplantId")
+                            if settlement
+                            else ("date", "hour", "total", "sun", "powerPlantId")
+                        )
+                        if key in row
+                    }
+                )
+            if len(readings) == total:
+                break
+            number += 1
+        ordered = tuple(sorted(readings, key=lambda reading: reading.timestamp))
+        if len({reading.timestamp for reading in ordered}) != len(ordered):
+            raise EpiasError("duplicate_epias_timestamps")
+        return EpiasDay(
+            plant,
+            day,
+            ordered,
+            datetime.now(UTC),
+            json.dumps({"items": safe_rows}, ensure_ascii=False, allow_nan=False),
+            endpoint=f"{BASE_URL}/{endpoint}",
+            source_kind=source_kind,
+            end_day=end_day if settlement else None,
+        )

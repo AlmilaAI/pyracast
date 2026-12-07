@@ -1,0 +1,183 @@
+from datetime import date, datetime, timedelta
+from typing import Any
+
+import pytest
+from django.db import transaction
+from django.utils import timezone
+
+from pyracast.accounts.authorization import Member, Platform
+from pyracast.forecasts.history import HISTORY_SELECTION_POLICY
+from pyracast.forecasts.models import CollectionJob, ForecastResult, ForecastSnapshot
+from pyracast.irradiance import local_day_bounds
+from pyracast.plants.capacity import Values
+from pyracast.plants.models import (
+    CalibrationRun,
+    Plant,
+)
+from pyracast.plants.numerics import POLICY_VERSION
+from pyracast.plants.operations import (
+    create_plant,
+    request_calibration,
+)
+from pyracast.plants.parameters import PlantParameters
+from tests.support.domain import NOW, System, make_system
+from tests.support.invariants import stored_again
+
+
+def make_plant(monkeypatch: pytest.MonkeyPatch, *, eic: str = "") -> tuple[System, Plant]:
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
+    system = make_system(approved=True)
+    with monkeypatch.context() as clock:
+        clock.setattr(timezone, "now", lambda: NOW - timedelta(days=100))
+        plant = create_plant(
+            Member(system.member),
+            system.tenant.pk,
+            system.region.pk,
+            PlantParameters(
+                production_start=date(2025, 10, 23),
+                mounting_type="fixed",
+                name="Plant",
+                eic=eic,
+            ),
+            Values(100, 130, date(2025, 10, 23)),
+        )
+    return system, plant
+
+
+def half_hours(start: datetime, end: datetime, power_kw: float) -> list[dict[str, Any]]:
+    rows = []
+    cursor = start
+    while cursor < end:
+        rows.append(
+            {
+                "start": cursor.isoformat(),
+                "end": (cursor + timedelta(minutes=30)).isoformat(),
+                "power_kw": power_kw,
+            }
+        )
+        cursor += timedelta(minutes=30)
+    return rows
+
+
+def snapshot_for(
+    system: System,
+    day: date,
+    *,
+    power_kw: float = 0.4,
+    collected_at: datetime | None = None,
+    scheduled_for: datetime | None = None,
+    issued_at: datetime | None = None,
+    source_kind: str = "forecast",
+    **stored: Any,
+) -> ForecastSnapshot:
+    """An acquisition stored with its coverage, as the collection stores it. Stored snapshots
+    refuse updates: another shape is given here through `stored` or by `stored_again`."""
+    start, end = local_day_bounds(day, system.binding.timezone)
+    collected_at = start - timedelta(hours=1) if collected_at is None else collected_at
+    job = CollectionJob.objects.create(
+        binding=system.binding,
+        target_date=day,
+        scheduled_for=(
+            collected_at + timedelta(microseconds=CollectionJob.objects.count())
+            if scheduled_for is None
+            else scheduled_for
+        ),
+        available_at=collected_at,
+    )
+    rows = stored.pop("normalized_intervals", None)
+    rows = half_hours(start, end, power_kw) if rows is None else rows
+    return ForecastSnapshot.objects.create(
+        **{
+            "job": job,
+            "binding": system.binding,
+            "raw_payload": {},
+            "normalized_intervals": rows,
+            "collected_at": collected_at,
+            "issued_at": issued_at,
+            "source_kind": source_kind,
+            "coverage_start": min(
+                (datetime.fromisoformat(row["start"]) for row in rows), default=None
+            ),
+            "coverage_end": max((datetime.fromisoformat(row["end"]) for row in rows), default=None),
+        }
+        | stored
+    )
+
+
+def publish_snapshot(
+    snapshot: ForecastSnapshot, *, published_at: datetime | None = None
+) -> ForecastSnapshot:
+    from pyracast.calculation import calculate
+    from pyracast.forecasts.projections import prepare_daily_payloads
+    from pyracast.forecasts.sources import snapshot_data
+    from pyracast.plants.forecast_archive import (
+        prepare_forecast_issuances,
+        save_forecast_issuances,
+    )
+
+    snapshot.coverage_start = datetime.fromisoformat(snapshot.normalized_intervals[0]["start"])
+    snapshot.coverage_end = datetime.fromisoformat(snapshot.normalized_intervals[-1]["end"])
+    published_at = published_at or snapshot.collected_at
+    snapshot.available_at = published_at
+    stored_again(snapshot)
+    prepared = prepare_forecast_issuances(snapshot)
+    data = snapshot_data(snapshot)
+    payload = calculate(snapshot.binding, snapshot.job.target_date, data)
+    daily_payloads = prepare_daily_payloads(
+        snapshot.binding, snapshot.job.target_date, data, calculate, payload
+    )
+    with transaction.atomic():
+        plant = (
+            Plant.objects.select_for_update().filter(region_id=snapshot.binding.region_id).first()
+        )
+        snapshot.job.status = "succeeded"
+        snapshot.job.save(update_fields=["status"])
+        ForecastResult.objects.create(
+            snapshot=snapshot,
+            payload=payload,
+            daily_payloads=daily_payloads,
+            published_at=published_at,
+        )
+        save_forecast_issuances(prepared, snapshot, published_at, plant=plant)
+    return snapshot
+
+
+def request_run(system: System, plant: Plant) -> CalibrationRun:
+    assert plant.current_configuration_id is not None
+    return request_calibration(
+        Platform(system.admin),
+        system.tenant.pk,
+        system.region.pk,
+        plant.pk,
+        configuration_id=plant.current_configuration_id,
+        start_date=date(2026, 11, 2),
+        end_date=date(2026, 11, 8),
+    )
+
+
+def saved_actuals(system: System, day: date) -> ForecastSnapshot:
+    _, end = local_day_bounds(day, system.binding.timezone)
+    acquired = end + timedelta(hours=1)
+    source = snapshot_for(
+        system, day, collected_at=acquired, source_kind="estimated_actuals", available_at=acquired
+    )
+    source.job.endpoint, source.job.status = "estimated_actuals", "succeeded"
+    source.job.save()
+    return source
+
+
+def ready_run(system: System, plant: Plant) -> CalibrationRun:
+    run = request_run(system, plant)
+    run.status, run.factor, run.assessment, run.completed_at = "ready", 0.5, "provisional", NOW
+    run.result = {
+        "policy_version": POLICY_VERSION,
+        "holdout_days": 2,
+        "baseline": {"daily_mae_mwh": 2},
+        "candidate": {"daily_mae_mwh": 1},
+    }
+    run.dataset_manifest = {
+        "selection_policy": HISTORY_SELECTION_POLICY,
+        "source_kind": "estimated_actuals",
+    }
+    run.save()
+    return run

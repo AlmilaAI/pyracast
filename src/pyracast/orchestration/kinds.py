@@ -1,0 +1,100 @@
+from collections.abc import Callable
+from dataclasses import dataclass
+from functools import partial
+
+from dramatiq import Actor, Broker
+
+from pyracast.background.actor import fresh_connections, job_actor
+from pyracast.forecasts.revalidation import deliver_revalidation
+from pyracast.forecasts.runtime import deliver
+from pyracast.metering.lookup import run_eic_lookup
+from pyracast.metering.official_schedule_discovery import (
+    DISCOVERY_ACTOR,
+    deliver_official_schedule_discovery,
+)
+from pyracast.metering.official_schedule_runtime import ACTOR, deliver_official_schedule
+from pyracast.metering.runtime import deliver_epias
+from pyracast.metering.settlement_directory import deliver_settlement_directory
+from pyracast.method_forecasts.background_admission import admit_production
+from pyracast.method_forecasts.outage_runtime import deliver_outage_detection
+from pyracast.method_forecasts.outage_shadow_runtime import deliver_outage_shadow
+from pyracast.method_forecasts.retrospective_runtime import deliver_retrospective_unit
+from pyracast.method_forecasts.runtime import deliver_method_issue
+from pyracast.method_forecasts.weather_history_delivery import deliver_weather_history
+from pyracast.notifications.runtime import deliver_notification, deliver_outbound_mail
+from pyracast.plants.publication import PUBLICATION
+from pyracast.plants.runtime import deliver_calibration
+
+
+@dataclass(frozen=True)
+class JobKind:
+    # The actor name is also the job's key in background.deadlines.ACTORS.
+    actor: str
+    queue: str
+    deliver: Callable[[int], None]
+
+    def make_actor(self, broker: Broker) -> Actor[[int], None]:
+        return job_actor(broker, self.actor, self.queue, self.deliver)
+
+
+MAIL_QUEUE = "notifications"
+COLLECTION = JobKind("collect_forecast", "default", partial(deliver, hooks=PUBLICATION))
+CALIBRATION = JobKind("calibrate_plant", "calibration", deliver_calibration)
+REMINDER = JobKind("send_forecast_reminder", MAIL_QUEUE, deliver_notification)
+OUTBOUND_MAIL = JobKind("send_outbound_mail", MAIL_QUEUE, deliver_outbound_mail)
+METERING = JobKind(
+    "collect_epias", "epias", partial(deliver_epias, admit_background=admit_production)
+)
+
+
+def deliver_lookup(lookup_id: int) -> None:
+    run_eic_lookup(lookup_id)
+
+
+EIC_LOOKUP = JobKind("look_up_eic", METERING.queue, fresh_connections(deliver_lookup))
+SETTLEMENT_DIRECTORY = JobKind(
+    "refresh_settlement_directory", METERING.queue, deliver_settlement_directory
+)
+OFFICIAL_SCHEDULE = JobKind(ACTOR, METERING.queue, deliver_official_schedule)
+OFFICIAL_SCHEDULE_DISCOVERY = JobKind(
+    DISCOVERY_ACTOR, METERING.queue, deliver_official_schedule_discovery
+)
+REVALIDATION = JobKind("revalidate_provider_account", "default", deliver_revalidation)
+METHOD_ISSUE = JobKind("issue_method_forecast", "method", deliver_method_issue)
+RETROSPECTIVE_UNIT = JobKind(
+    "compute_retrospective_unit", "retrospective", fresh_connections(deliver_retrospective_unit)
+)
+WEATHER_HISTORY = JobKind(
+    "load_weather_history", "retrospective", fresh_connections(deliver_weather_history)
+)
+OUTAGE_DETECTION = JobKind("detect_outages", "outages", fresh_connections(deliver_outage_detection))
+OUTAGE_SHADOW = JobKind(
+    "evaluate_outage_shadow", "outages", fresh_connections(deliver_outage_shadow)
+)
+MARKET_KINDS = (
+    METERING,
+    EIC_LOOKUP,
+    SETTLEMENT_DIRECTORY,
+    OFFICIAL_SCHEDULE,
+    OFFICIAL_SCHEDULE_DISCOVERY,
+)
+KINDS = (
+    COLLECTION,
+    CALIBRATION,
+    REMINDER,
+    OUTBOUND_MAIL,
+    *MARKET_KINDS,
+    REVALIDATION,
+    METHOD_ISSUE,
+    RETROSPECTIVE_UNIT,
+    WEATHER_HISTORY,
+    OUTAGE_DETECTION,
+    OUTAGE_SHADOW,
+)
+QUEUES = tuple(dict.fromkeys(kind.queue for kind in KINDS))
+# The mail queue has a worker service of its own (deploy/compose.yaml).
+WORKER_QUEUES = tuple(queue for queue in QUEUES if queue != MAIL_QUEUE)
+
+
+def register_actors(broker: Broker) -> dict[str, Actor[[int], None]]:
+    return {kind.actor: kind.make_actor(broker) for kind in KINDS}

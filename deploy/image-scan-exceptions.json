@@ -1,0 +1,30 @@
+[
+  {
+    "service": "backend",
+    "vulnerability": "CVE-2026-124709",
+    "package": "libssl3t64",
+    "reason": "Not affected: the flaw is in OpenSSL's QUIC server, and nothing in this image uses it: the only users of this library are CPython's ssl and hashlib modules, which have no QUIC API; Gunicorn serves plain HTTP over TCP behind the gateway; outbound HTTP, AMQP and PostgreSQL clients use TCP. Rechecked 2026-12-04. Fixed in Debian 3.5.10-1~deb13u1 (DSA-6682-1, 2026-12-04); a distroless digest carrying it is expected by 2026-12-08.",
+    "expires": "2027-01-08"
+  },
+  {
+    "service": "web",
+    "vulnerability": "CVE-2026-124709",
+    "package": "libssl3t64",
+    "reason": "Not affected: no process in this image loads this library: the image runs only the official Node.js binary, which links its own OpenSSL statically and is built without QUIC. Rechecked 2026-12-04. Fixed in Debian 3.5.10-1~deb13u1 (DSA-6682-1, 2026-12-04); a distroless digest carrying it is expected by 2026-12-08.",
+    "expires": "2027-01-08"
+  },
+  {
+    "service": "backend",
+    "vulnerability": "CVE-2026-107494",
+    "package": "libssl3t64",
+    "reason": "Not affected: the flaw is in OpenSSL's QUIC stack, and nothing in this image uses it: the only users of this library are CPython's ssl and hashlib modules, which have no QUIC API; Gunicorn serves plain HTTP over TCP behind the gateway; outbound HTTP, AMQP and PostgreSQL clients use TCP. Rechecked 2026-12-04. Fixed in Debian 3.5.10-1~deb13u1 (DSA-6682-1, 2026-12-04); a distroless digest carrying it is expected by 2026-12-08.",
+    "expires": "2027-01-08"
+  },
+  {
+    "service": "web",
+    "vulnerability": "CVE-2026-107494",
+    "package": "libssl3t64",
+    "reason": "Not affected: no process in this image loads this library: the image runs only the official Node.js binary, which links its own OpenSSL statically and is built without QUIC. Rechecked 2026-12-04. Fixed in Debian 3.5.10-1~deb13u1 (DSA-6682-1, 2026-12-04); a distroless digest carrying it is expected by 2026-12-08.",
+    "expires": "2027-01-08"
+  }
+]

@@ -1,0 +1,953 @@
+from datetime import datetime, timedelta
+from html import unescape
+from re import findall
+from typing import Any, cast
+from zoneinfo import ZoneInfo
+
+import pytest
+from allauth.mfa.models import Authenticator
+from django.contrib import messages
+from django.contrib.auth.models import User
+from django.test import Client
+from django.urls import reverse
+from django.utils import timezone
+from django.utils.formats import date_format
+from django.utils.html import strip_tags
+from dramatiq import Message
+from dramatiq.brokers.stub import StubBroker
+
+from pyracast.accounts.authorization import Member
+from pyracast.accounts.models import Membership
+from pyracast.connections.models import SiteBinding
+from pyracast.epias import (
+    CREDENTIALS_MISSING,
+    CREDENTIALS_REJECTED,
+    EpiasCredentialsError,
+    EpiasError,
+    EpiasPlant,
+)
+from pyracast.errors import DomainError, ErrorCode
+from pyracast.metering import lookup as lookup_module
+from pyracast.metering.models import (
+    EicLookup,
+    EpiasCollectionJob,
+    EpiasConnection,
+    EpiasConnectionRevision,
+    EpiasSnapshot,
+    EpiasSourceKind,
+)
+from pyracast.orchestration import dispatcher
+from pyracast.orchestration.kinds import register_actors
+from pyracast.plants.approval import approve_region
+from pyracast.plants.capacity import Values
+from pyracast.plants.models import Plant, PlantEvent
+from pyracast.plants.operations import create_plant
+from pyracast.plants.parameters import PlantParameters
+from pyracast.plants.production_changes import (
+    AuditContext,
+    ObservationInput,
+    ProductionChange,
+    change_production,
+    import_observations,
+)
+from pyracast.plants.sites import submit_site
+from tests.support.admin_setup import admin_system, form_fields, submitted_plant
+from tests.support.api import verified_admin
+from tests.support.domain import NOW, System, make_system
+from tests.support.metering import PROVIDER_PLANT, FixtureClient
+from tests.support.plant_operations import make_plant, saved_actuals
+
+pytestmark = pytest.mark.django_db(transaction=True)
+
+OTHER_PLANT = EpiasPlant(8, "40X0000000000002", "Other plant", "Other")
+
+
+def connection_input(plant: Plant | None = None, /, **changes: Any) -> dict[str, Any]:
+    return {
+        "action": "epias_connect",
+        "epias-provider_plant_id": PROVIDER_PLANT.id,
+        "epias-expected_eic": PROVIDER_PLANT.eic,
+        "epias-parameters_revision": plant.parameters_revision if plant is not None else 1,
+        **changes,
+    }
+
+
+def _deliver_check(monkeypatch: pytest.MonkeyPatch, provider: FixtureClient) -> None:
+    monkeypatch.setattr(lookup_module, "get_epias_client", lambda: provider)
+    broker = StubBroker()
+    actors = register_actors(broker)
+    result = dict(dispatcher.phases(actors, NOW))["metering"]()
+    assert result.error == ""
+    [message] = [
+        message
+        for data in broker.queues["epias"].queue
+        if (message := Message.decode(data)).actor_name == "look_up_eic"
+    ]
+    actors["look_up_eic"](*message.args)
+
+
+def _not_found(plant: Plant) -> None:
+    lookup = _lookup_for(plant)
+    lookup.outcome = "not_found"
+    lookup.looked_up_at = NOW
+    lookup.save()
+
+
+def test_a_lowercase_market_code_connects_to_the_verified_epias_plant(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system, plant = _console_plant(monkeypatch, approved=True, eic=CONSOLE_EIC)
+    _not_found(plant)
+    client, _ = verified_admin()
+    url = reverse("admin:workspace_plant", args=(system.region.pk,))
+    eic = cast(str, PROVIDER_PLANT.eic)
+
+    response = client.post(
+        url, connection_input(plant, **{"epias-expected_eic": f" {eic.lower()} "})
+    )
+
+    assert response.status_code == 302, response.content
+    assert not EpiasConnection.objects.exists()
+    _deliver_check(monkeypatch, FixtureClient())
+    assert EpiasConnection.objects.get(plant=plant).eic == eic
+
+
+def test_admin_connects_without_membership_and_disconnects_after_approval_is_withdrawn(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system, plant = _console_plant(monkeypatch, approved=True, eic=CONSOLE_EIC)
+    _not_found(plant)
+    provider = FixtureClient()
+    client, actor = verified_admin()
+    assert not Membership.objects.filter(user=actor).exists()
+    url = reverse("admin:workspace_plant", args=(system.region.pk,))
+    before = client.get(url)
+    assert before.status_code == 200
+    assert b"EIC not found" in before.content
+    assert b'id="id_epias-provider_plant_id"' in before.content
+    assert b'id="id_epias-expected_eic"' in before.content
+    assert provider.calls == 0
+    response = client.post(url, connection_input(plant))
+    assert (response.status_code, response.headers["Location"]) == (
+        302,
+        f"{url}#production-data-title",
+    )
+    assert not EpiasConnection.objects.exists()
+    _deliver_check(monkeypatch, provider)
+    connection = EpiasConnection.objects.get(plant=plant)
+    assert connection.enabled
+    assert connection.connected_by == actor
+    assert connection.provider_plant_id == PROVIDER_PLANT.id
+    assert connection.eic == PROVIDER_PLANT.eic
+    assert EpiasCollectionJob.objects.filter(connection=connection, status="pending").count() == 2
+    connected = PlantEvent.objects.get(plant=plant, action="epias_connected")
+    assert connected.actor == actor
+    assert connected.details["origin"] == "platform"
+    page = client.get(url)
+    assert b"Connected" in page.content
+    assert b"Solar plant" in page.content
+    assert b"40X0000000000001" in page.content
+    assert provider.calls == 1
+
+    system.region.status = "suspended"
+    system.region.save(update_fields=("status",))
+    page = client.get(url)
+    assert not _production_controls(page.content.decode())
+    fields = form_fields(page.content, "epias_disconnect") | {"action": "epias_disconnect"}
+    response = client.post(url, fields)
+    assert response.status_code == 302
+    closed = EpiasConnection.objects.get(pk=connection.pk)
+    assert not closed.enabled
+    assert closed.disconnected_by == actor
+    assert closed.reconnect_required
+    assert not EpiasCollectionJob.objects.filter(status__in=("pending", "running")).exists()
+    disconnected = PlantEvent.objects.get(plant=plant, action="epias_disconnected")
+    assert disconnected.actor == actor
+    assert disconnected.details["origin"] == "platform"
+    page = client.get(url)
+    assert b"Disconnected" in page.content
+    assert b'value="epias_disconnect"' not in page.content
+    assert b'value="epias_reconnect"' not in page.content
+    assert provider.calls == 1
+
+
+def test_a_double_submitted_disconnect_reports_it_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    system, plant = _console_plant(monkeypatch, approved=True, eic="")
+    client, operator = verified_admin()
+    url = reverse("admin:workspace_plant", args=(system.region.pk,))
+    EpiasConnection.objects.create(
+        plant=plant,
+        provider_plant_id=PROVIDER_PLANT.id,
+        eic=CONSOLE_EIC,
+        name=PROVIDER_PLANT.name,
+        connected_by=operator,
+    )
+    fields = form_fields(client.get(url).content, "epias_disconnect") | {
+        "action": "epias_disconnect"
+    }
+
+    notices = [
+        [notice.level for notice in client.post(url, fields, follow=True).context["messages"]]
+        for _ in range(2)
+    ]
+
+    assert notices == [[messages.SUCCESS], [messages.INFO]]
+    event = PlantEvent.objects.get(plant=plant, action="epias_disconnected")
+    assert event.actor == operator
+
+
+def test_identical_connection_posts_queue_one_verification_and_one_batch(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system, plant = _console_plant(monkeypatch, approved=True, eic=CONSOLE_EIC)
+    _not_found(plant)
+    client, _ = verified_admin()
+    url = reverse("admin:workspace_plant", args=(system.region.pk,))
+    payload = connection_input(plant)
+
+    assert client.post(url, payload).status_code == 302
+    assert client.post(url, payload).status_code == 302
+    assert not EpiasConnection.objects.exists()
+    provider = FixtureClient()
+    _deliver_check(monkeypatch, provider)
+
+    assert PlantEvent.objects.filter(plant=plant, action="epias_connected").count() == 1
+    assert list(EpiasConnectionRevision.objects.values_list("revision", "provider_plant_id")) == [
+        (1, PROVIDER_PLANT.id)
+    ]
+    jobs = set(EpiasCollectionJob.objects.values_list("pk", "status"))
+    assert len(jobs) == 2
+    assert {status for _, status in jobs} == {"pending"}
+    assert client.post(url, payload).status_code == 400
+    assert set(EpiasCollectionJob.objects.values_list("pk", "status")) == jobs
+    assert provider.calls == 1
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"epias-provider_plant_id": 0},
+        {"epias-provider_plant_id": 2**63},
+        {"epias-settlement_plant_id": 2**63},
+        {"epias-provider_plant_id": "not-an-id"},
+        {"epias-expected_eic": "short"},
+        {"epias-expected_eic": "40X000000000000!"},
+    ],
+)
+def test_invalid_epias_fields_never_reach_provider(
+    monkeypatch: pytest.MonkeyPatch, changes: dict[str, object]
+) -> None:
+    system, _ = make_plant(monkeypatch)
+    provider = FixtureClient()
+    monkeypatch.setattr("pyracast.metering.lookup.get_epias_client", lambda: provider)
+    client, _ = verified_admin()
+    data = connection_input(**changes)
+    response = client.post(reverse("admin:workspace_plant", args=(system.region.pk,)), data)
+    assert response.status_code == 400
+    assert set(response.context["epias_form"].errors) == {
+        key.removeprefix("epias-") for key in changes
+    }
+    for field, value in data.items():
+        assert response.context["epias_form"].data[field] == str(value)
+    assert not response.context["action_form"].is_bound
+    assert provider.calls == 0
+    assert not EpiasConnection.objects.exists()
+    assert not EpiasCollectionJob.objects.exists()
+
+
+@pytest.mark.parametrize(
+    "error",
+    ["provider", "credentials", "rejected", "mismatch", "configuration", "stale", "missing"],
+)
+def test_connection_errors_are_safe_and_preserve_input(
+    monkeypatch: pytest.MonkeyPatch, error: str
+) -> None:
+    system, plant = _console_plant(monkeypatch, approved=True, eic=CONSOLE_EIC)
+    _not_found(plant)
+    private_detail = "private-password-and-provider-response"
+    raised = {
+        "credentials": EpiasCredentialsError(CREDENTIALS_MISSING),
+        "rejected": EpiasCredentialsError(CREDENTIALS_REJECTED),
+    }
+
+    def unavailable() -> None:
+        raise raised.get(error, EpiasError(private_detail, retryable=False))
+
+    provider = FixtureClient(
+        unavailable if error in {"provider", "credentials", "rejected"} else lambda: None
+    )
+    monkeypatch.setattr("pyracast.metering.lookup.get_epias_client", lambda: provider)
+    if error == "missing":
+
+        def removed_plant(*args: object, **kwargs: object) -> None:
+            raise Plant.DoesNotExist(private_detail)
+
+        monkeypatch.setattr("pyracast.platform_admin.plant_review.connect_epias", removed_plant)
+    if error == "configuration":
+        system.region.status = "suspended"
+        system.region.save(update_fields=("status",))
+    if error == "stale":
+
+        def configuration_changed(*args: object, **kwargs: object) -> None:
+            raise DomainError(ErrorCode.CONFIGURATION_CHANGED, private_detail)
+
+        monkeypatch.setattr(lookup_module, "_apply_verified_connection", configuration_changed)
+    data = connection_input(
+        plant, **{"epias-provider_plant_id": PROVIDER_PLANT.id if error == "stale" else 99}
+    )
+    client, _ = verified_admin()
+    url = reverse("admin:workspace_plant", args=(system.region.pk,))
+    response = client.post(url, data)
+    assert provider.calls == 0
+    refused = error in {"configuration", "missing"}
+    if refused:
+        assert response.status_code == 400
+        for field, value in data.items():
+            assert response.context["epias_form"].data[field] == str(value)
+    else:
+        assert response.status_code == 302
+        _deliver_check(monkeypatch, provider)
+        response = client.get(url)
+    expected = {
+        "provider": "EPİAŞ is currently unavailable",
+        "credentials": "Checking EIC",
+        "rejected": "Checking EIC",
+        "mismatch": "plant ID and EIC did not match",
+        "configuration": "technical details changed",
+        "stale": "technical details changed",
+        "missing": "technical details are unavailable or changed",
+    }
+    assert expected[error].encode() in response.content
+    assert private_detail.encode() not in response.content
+    assert not EpiasConnection.objects.exists()
+    assert not EpiasCollectionJob.objects.exists()
+    assert provider.calls == (0 if refused else 1)
+
+
+@pytest.mark.parametrize("action", ["epias_connect", "epias_disconnect"])
+@pytest.mark.parametrize(
+    "identity",
+    ["anonymous", "member", "staff", "unverified_admin", "inactive", "revoked_mfa"],
+)
+def test_connection_mutations_require_live_verified_admin(
+    monkeypatch: pytest.MonkeyPatch, action: str, identity: str
+) -> None:
+    system, plant = make_plant(monkeypatch)
+    connection = EpiasConnection.objects.create(
+        plant=plant,
+        provider_plant_id=8,
+        eic="40X0000000000002",
+        name="Saved plant",
+        connected_by=system.admin,
+    )
+    provider = FixtureClient()
+    monkeypatch.setattr("pyracast.metering.lookup.get_epias_client", lambda: provider)
+    client = Client()
+    if identity in {"inactive", "revoked_mfa"}:
+        client, actor = verified_admin()
+        if identity == "inactive":
+            actor.is_active = False
+            actor.save(update_fields=("is_active",))
+        else:
+            Authenticator.objects.filter(user=actor).delete()
+    elif identity == "member":
+        client.force_login(system.member)
+    elif identity != "anonymous":
+        actor = User.objects.create_user(
+            username=identity, is_staff=True, is_superuser=identity == "unverified_admin"
+        )
+        client.force_login(actor)
+    response = client.post(
+        reverse("admin:workspace_plant", args=(system.region.pk,)),
+        connection_input(action=action),
+    )
+    assert response.status_code == 302
+    assert provider.calls == 0
+    connection.refresh_from_db()
+    assert connection.enabled
+    assert connection.provider_plant_id == 8
+    assert connection.eic == "40X0000000000002"
+    assert not PlantEvent.objects.filter(action__startswith="epias_").exists()
+
+
+@pytest.mark.parametrize("action", ["epias_connect", "epias_disconnect"])
+def test_connection_mutations_enforce_csrf(monkeypatch: pytest.MonkeyPatch, action: str) -> None:
+    system, plant = make_plant(monkeypatch)
+    connection = EpiasConnection.objects.create(
+        plant=plant,
+        provider_plant_id=8,
+        eic="40X0000000000002",
+        name="Saved plant",
+        connected_by=system.admin,
+    )
+    provider = FixtureClient()
+    monkeypatch.setattr("pyracast.metering.lookup.get_epias_client", lambda: provider)
+    client, _ = verified_admin(enforce_csrf_checks=True)
+    response = client.post(
+        reverse("admin:workspace_plant", args=(system.region.pk,)),
+        connection_input(action=action),
+    )
+    assert response.status_code == 403
+    assert provider.calls == 0
+    connection.refresh_from_db()
+    assert connection.enabled
+    assert connection.provider_plant_id == 8
+    assert not PlantEvent.objects.filter(action__startswith="epias_").exists()
+
+
+def test_pending_or_missing_plant_disables_connection_without_provider_io() -> None:
+    system = admin_system()
+    client, _ = verified_admin()
+    url = reverse("admin:workspace_plant", args=(system.region.pk,))
+    page = client.get(url)
+    assert not _production_controls(page.content.decode())
+    assert client.post(url, connection_input()).status_code == 400
+    submitted_plant(system)
+    page = client.get(url)
+    assert not _production_controls(page.content.decode())
+    assert client.post(url, connection_input()).status_code == 400
+    assert not EpiasConnection.objects.exists()
+    assert client.put(url).status_code == 405
+
+
+CONSOLE_EIC = "40X0000000000001"
+LONG_DIRECTORY_NAME = "Northern Ridge Solar Production and Grid Connection Station " * 4
+PRODUCTION_ACTIONS = ("epias_connect", "epias_reconnect", "epias_retry")
+
+
+def _console_plant(
+    monkeypatch: pytest.MonkeyPatch, *, approved: bool, eic: str
+) -> tuple[System, Plant]:
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
+    system = make_system(approved=approved)
+    start = NOW.date() - timedelta(days=2)
+    plant = create_plant(
+        Member(system.member),
+        system.tenant.pk,
+        system.region.pk,
+        PlantParameters(production_start=start, mounting_type="fixed", name="Array", eic=eic),
+        Values(100, 130, start),
+    )
+    return system, plant
+
+
+def _production_controls(html: str) -> list[str]:
+    return [
+        action for action in findall(r'value="(epias_\w+)"', html) if action in PRODUCTION_ACTIONS
+    ]
+
+
+def _lookup_for(plant: Plant) -> EicLookup:
+    return EicLookup.objects.get(plant=plant, parameters_revision=plant.parameters_revision)
+
+
+@pytest.mark.parametrize("site_bound", [False, True], ids=["site-free", "provider-site"])
+@pytest.mark.parametrize(
+    ("outcome", "message"),
+    [
+        ("blank", "Not connected"),
+        ("pending", "Checking EIC"),
+        ("matched", f"EIC matched: {LONG_DIRECTORY_NAME.strip()}"),
+        ("not_found", "EIC not found"),
+        ("ambiguous", "EIC matches several plants"),
+        ("failed", "EIC check failed"),
+    ],
+)
+def test_both_approval_forms_show_current_eic_without_controlling_approval(
+    monkeypatch: pytest.MonkeyPatch, site_bound: bool, outcome: str, message: str
+) -> None:
+    system, plant = _console_plant(
+        monkeypatch, approved=False, eic="" if outcome == "blank" else CONSOLE_EIC
+    )
+    if site_bound:
+        SiteBinding.objects.filter(pk=system.binding.pk).update(
+            validated_at=NOW,
+            validated_credential_revision=system.account.credential_revision,
+        )
+    else:
+        system.binding.delete()
+    client, _ = verified_admin()
+    url = reverse("admin:workspace_plant", args=(plant.region_id,))
+    provider = FixtureClient(lambda: pytest.fail("Review and approval must not read directories."))
+    monkeypatch.setattr("pyracast.metering.lookup.get_epias_client", lambda: provider)
+
+    first = client.get(url)
+    assert first.status_code == 200, first.content
+    assert b"Production data" in first.content
+    lookup = None
+    if outcome != "blank":
+        lookup = _lookup_for(plant)
+        if outcome != "pending":
+            lookup.outcome = outcome
+            lookup.looked_up_at = NOW
+            if outcome == "matched":
+                lookup.provider_plant_id = PROVIDER_PLANT.id
+                lookup.epias_name = LONG_DIRECTORY_NAME.strip()
+            elif outcome == "ambiguous":
+                lookup.candidates = [
+                    {"directory": "realtime", "id": item.id, "name": item.name}
+                    for item in (PROVIDER_PLANT, OTHER_PLANT)
+                ]
+            lookup.save()
+
+    page = client.get(url)
+    assert page.status_code == 200, page.content
+    assert page.content.count(b'value="approve"') == 1
+    html = unescape(page.content.decode())
+    assert html.count(message) == (1 if outcome == "blank" else 2)
+    approval_link = f'<a href="#production-data-title">Production data: {message}</a>'
+    if outcome == "blank":
+        assert 'href="#production-data-title"' not in html
+    else:
+        assert approval_link in html
+    assert _production_controls(html) == (["epias_retry"] if outcome == "failed" else [])
+    assert not EpiasCollectionJob.objects.filter(plant=plant).exists()
+    fields = form_fields(page.content, "approve")
+    assert form_fields(client.get(url).content, "approve") == fields
+    stale = client.post(url, fields | {"action": "approve", "expected_revision": "99"})
+    assert stale.status_code == 400, stale.content
+    response = client.post(url, fields | {"action": "approve"})
+    assert response.status_code == 302, response.content
+    system.region.refresh_from_db()
+    assert system.region.status == "approved"
+    if lookup is not None:
+        refreshed = _lookup_for(plant)
+        assert (refreshed.pk, refreshed.outcome) == (lookup.pk, outcome)
+    assert provider.calls == 0
+
+
+@pytest.mark.parametrize("reconnect", [False, True], ids=["connect", "legacy-reconnect"])
+def test_console_submits_verification_before_any_directory_work(
+    monkeypatch: pytest.MonkeyPatch, reconnect: bool
+) -> None:
+    _, plant = _console_plant(monkeypatch, approved=True, eic="" if reconnect else CONSOLE_EIC)
+    client, operator = verified_admin()
+    url = reverse("admin:workspace_plant", args=(plant.region_id,))
+    provider = FixtureClient()
+    monkeypatch.setattr("pyracast.metering.lookup.get_epias_client", lambda: provider)
+    connection = None
+    if reconnect:
+        connection = EpiasConnection.objects.create(
+            plant=plant,
+            provider_plant_id=PROVIDER_PLANT.id,
+            eic=CONSOLE_EIC,
+            name=PROVIDER_PLANT.name,
+            enabled=False,
+            reconnect_required=True,
+            connected_by=operator,
+        )
+        action = "epias_reconnect"
+    else:
+        action = "epias_connect"
+
+    page = client.get(url)
+    assert b"Production data" in page.content
+    if not reconnect:
+        lookup = _lookup_for(plant)
+        lookup.outcome = "not_found"
+        lookup.looked_up_at = NOW
+        lookup.save()
+        page = client.get(url)
+        assert b"EIC not found" in page.content
+    assert _production_controls(page.content.decode()) == [action]
+    fields = form_fields(page.content, action)
+    assert fields["epias-parameters_revision"] == str(plant.parameters_revision)
+    if not reconnect:
+        fields.update(
+            {"epias-provider_plant_id": str(PROVIDER_PLANT.id), "epias-expected_eic": CONSOLE_EIC}
+        )
+    payload = fields | {"action": action}
+
+    response = client.post(url, payload)
+    assert response.status_code == 302
+    assert response.headers["Location"] == f"{url}#production-data-title"
+    assert provider.calls == 0
+    assert not EpiasConnection.objects.filter(plant=plant, enabled=True).exists()
+    assert not EpiasCollectionJob.objects.filter(plant=plant).exists()
+    pending = client.get(url)
+    assert pending.content.count(b"Checking EIC") == 1
+    assert not _production_controls(pending.content.decode())
+
+    _deliver_check(monkeypatch, provider)
+    assert provider.calls == 1
+    enabled = EpiasConnection.objects.get(plant=plant, enabled=True)
+    assert enabled.connected_by == operator
+    assert enabled.provider_plant_id == PROVIDER_PLANT.id
+    if connection is not None:
+        assert connection.pk == enabled.pk
+    completed = client.get(url)
+    assert b"Waiting for production readings" in completed.content
+    assert b"Checking EIC" not in completed.content
+    assert not _production_controls(completed.content.decode())
+    stale = client.post(url, payload)
+    assert stale.status_code in {400, 409}, stale.content
+    assert provider.calls == 1
+
+
+def test_console_retry_returns_to_checking_without_reading_the_directory(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _, plant = _console_plant(monkeypatch, approved=True, eic=CONSOLE_EIC)
+    client, _ = verified_admin()
+    url = reverse("admin:workspace_plant", args=(plant.region_id,))
+    page = client.get(url)
+    assert b"Production data" in page.content
+    lookup = _lookup_for(plant)
+    lookup.outcome = "failed"
+    lookup.attempts = 6
+    lookup.looked_up_at = NOW
+    lookup.save()
+    provider = FixtureClient(lambda: pytest.fail("Retry must submit without a directory request."))
+    monkeypatch.setattr("pyracast.metering.lookup.get_epias_client", lambda: provider)
+    action = "epias_retry"
+    page = client.get(url)
+    assert b"EIC check failed" in page.content
+    assert _production_controls(page.content.decode()) == [action]
+    fields = form_fields(page.content, action) | {"action": action}
+
+    response = client.post(url, fields)
+    assert (response.status_code, response.headers["Location"]) == (
+        302,
+        f"{url}#production-data-title",
+    )
+    pending = _lookup_for(plant)
+    assert (pending.pk, pending.outcome) == (lookup.pk, "pending")
+    page = client.get(url)
+    assert page.content.count(b"Checking EIC") == 1
+    assert not _production_controls(page.content.decode())
+    response = client.post(url, fields)
+    assert response.status_code in {302, 400, 409}, response.content
+    after_repeat = _lookup_for(plant)
+    assert (after_repeat.pk, after_repeat.available_at, after_repeat.outcome) == (
+        pending.pk,
+        pending.available_at,
+        "pending",
+    )
+    assert provider.calls == 0
+
+
+def test_console_counts_distinct_current_file_days_from_both_import_routes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system, plant = make_plant(monkeypatch)
+    client, operator = verified_admin()
+    url = reverse("admin:workspace_plant", args=(plant.region_id,))
+    assert plant.current_configuration_id is not None
+    scope = (Member(system.member), system.tenant.pk, plant.region_id, plant.pk)
+    hour = timedelta(hours=1)
+    first = NOW - timedelta(days=2)
+    second = first + timedelta(days=1)
+    zone = ZoneInfo(system.binding.timezone)
+    saved_actuals(system, first.astimezone(zone).date())
+    saved_actuals(system, second.astimezone(zone).date())
+    import_observations(
+        *scope,
+        configuration_id=plant.current_configuration_id,
+        unit="MWh",
+        observations=[
+            ObservationInput(first, first + hour, 0, source="Imported meter"),
+            ObservationInput(first + hour, first + 2 * hour, 1, source="Imported meter"),
+        ],
+    )
+    change_production(
+        *scope,
+        configuration_id=plant.current_configuration_id,
+        unit="MWh",
+        changes=[ProductionChange(second, second + hour, None, "set", 1, source="CSV import")],
+    )
+    page = client.get(url)
+    assert page.status_code == 200, page.content
+    assert b"1 day from file" in page.content
+    assert b"2 days from file" not in page.content
+
+    change_production(
+        *scope,
+        configuration_id=plant.current_configuration_id,
+        unit="MWh",
+        changes=[ProductionChange(second + hour, second + 2 * hour, None, "set", 0)],
+        audit=AuditContext(origin="csv_import", file_name="readings.csv", file_sha256="a" * 64),
+    )
+    english = client.get(url)
+    assert english.content.count(b"2 days from file") == 1
+    turkish = client.get(url, headers={"Accept-Language": "tr"})
+    assert "Dosyadan 2 gün" in turkish.content.decode()
+
+    connection = EpiasConnection.objects.create(
+        plant=plant,
+        provider_plant_id=PROVIDER_PLANT.id,
+        settlement_plant_id=891,
+        eic=CONSOLE_EIC,
+        name=PROVIDER_PLANT.name,
+        connected_by=operator,
+    )
+    configuration_start = plant.current_configuration
+    assert configuration_start is not None
+    before_start = datetime.combine(
+        configuration_start.production_start - timedelta(days=1), datetime.min.time(), zone
+    )
+    _archive_day(
+        connection,
+        first,
+        EpiasSourceKind.REALTIME_GENERATION,
+        provider_id=7,
+        value="0",
+        other_readings=(
+            {"total_mwh": 1},
+            {
+                "total_mwh": "-1",
+                "period_start": second.isoformat(),
+                "period_end": (second + hour).isoformat(),
+            },
+            {
+                "total_mwh": "1",
+                "period_start": before_start.isoformat(),
+                "period_end": (before_start + hour).isoformat(),
+            },
+        ),
+    )
+    _archive_day(
+        connection, first, EpiasSourceKind.SETTLEMENT_INJECTION, provider_id=891, value="1"
+    )
+    _archive_day(connection, second, EpiasSourceKind.REALTIME_GENERATION, provider_id=7, value=None)
+    _archive_day(
+        connection, second, EpiasSourceKind.SETTLEMENT_INJECTION, provider_id=903, value="1"
+    )
+
+    page = client.get(url)
+    held = date_format(first.astimezone(zone).date(), "j M Y")
+    assert f"1 day · latest {held}" in page.content.decode()
+    assert page.content.count(b"2 days from file") == 1
+
+
+def _archive_day(
+    connection: EpiasConnection,
+    starts: datetime,
+    source: EpiasSourceKind,
+    *,
+    provider_id: int,
+    value: str | None,
+    other_readings: tuple[dict[str, object], ...] = (),
+) -> None:
+    configuration = connection.plant.current_configuration
+    assert configuration is not None
+    identity = {"id": provider_id, "eic": connection.eic}
+    day = starts.astimezone(ZoneInfo(configuration.timezone)).date()
+    job = EpiasCollectionJob.objects.create(
+        connection=connection,
+        plant=connection.plant,
+        configuration=configuration,
+        connection_revision=connection.revision,
+        source_kind=source,
+        target_date=day,
+        provider_plant=identity,
+        scheduled_for=NOW,
+        available_at=NOW,
+        status="succeeded",
+    )
+    EpiasSnapshot.objects.create(
+        job=job,
+        connection=connection,
+        configuration=configuration,
+        source_kind=source,
+        target_date=day,
+        provider_plant=identity,
+        attempt=1,
+        collected_at=NOW,
+        available_at=NOW,
+        readings=[
+            {
+                "period_start": starts.isoformat(),
+                "period_end": (starts + timedelta(hours=1)).isoformat(),
+                "total_mwh": value,
+            },
+            *other_readings,
+        ],
+        raw_payload={},
+        content_sha256="a" * 64,
+    )
+
+
+@pytest.mark.parametrize("owner_connected", [True, False], ids=["owned", "also-declared"])
+def test_console_links_the_other_eic_claimant_and_limits_recovery(
+    monkeypatch: pytest.MonkeyPatch, owner_connected: bool
+) -> None:
+    system, plant = _console_plant(monkeypatch, approved=True, eic=CONSOLE_EIC)
+    client, operator = verified_admin()
+    url = reverse("admin:workspace_plant", args=(plant.region_id,))
+    assert b"Production data" in client.get(url).content
+    start = NOW.date() - timedelta(days=2)
+    other_region = submit_site(
+        Member(system.member),
+        system.tenant.pk,
+        PlantParameters(
+            production_start=start, mounting_type="fixed", name="Other array", eic=CONSOLE_EIC
+        ),
+        Values(100, 130, start),
+        latitude=41,
+        longitude=29,
+    )
+    approve_region(operator, other_region.pk, None, NOW)
+    other = Plant.objects.get(region=other_region)
+    for claimant in (plant, other):
+        lookup = _lookup_for(claimant)
+        lookup.outcome = "matched"
+        lookup.provider_plant_id = PROVIDER_PLANT.id
+        lookup.epias_name = PROVIDER_PLANT.name
+        lookup.looked_up_at = NOW
+        lookup.save()
+    if owner_connected:
+        EpiasConnection.objects.create(
+            plant=other,
+            provider_plant_id=PROVIDER_PLANT.id,
+            eic=CONSOLE_EIC,
+            name=PROVIDER_PLANT.name,
+            connected_by=operator,
+        )
+    html = unescape(client.get(url).content.decode())
+    other_url = reverse("admin:workspace_plant", args=(other_region.pk,))
+    assert f'href="{other_url}">Other array</a>' in html
+    if owner_connected:
+        assert "EIC connected to another plant:" in html
+        assert not _production_controls(html)
+    else:
+        assert "EIC also declared for:" in html
+        assert _production_controls(html) == ["epias_connect"]
+
+
+def test_console_reviews_conflicting_verified_identity_without_changing_the_feed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _, plant = _console_plant(monkeypatch, approved=True, eic=CONSOLE_EIC)
+    client, operator = verified_admin()
+    url = reverse("admin:workspace_plant", args=(plant.region_id,))
+    assert b"Production data" in client.get(url).content
+    connection = EpiasConnection.objects.create(
+        plant=plant,
+        provider_plant_id=716,
+        eic=CONSOLE_EIC,
+        name=PROVIDER_PLANT.name,
+        connected_by=operator,
+    )
+    lookup = _lookup_for(plant)
+    lookup.outcome = "matched"
+    lookup.provider_plant_id = 916
+    lookup.epias_name = OTHER_PLANT.name
+    lookup.looked_up_at = NOW
+    lookup.save()
+
+    page = client.get(url)
+    html = unescape(page.content.decode())
+    assert "Connected · Review EIC match" in html
+    assert "Now: 716 · Found: 916" in html
+    assert ">Use this match</button>" in html
+    assert _production_controls(html) == ["epias_connect"]
+    connection.refresh_from_db()
+    assert connection.enabled
+    assert connection.provider_plant_id == 716
+    assert not EpiasCollectionJob.objects.filter(plant=plant).exists()
+
+    lookup.outcome = "ambiguous"
+    lookup.provider_plant_id = connection.provider_plant_id
+    lookup.candidates = [
+        {"directory": "settlement", "id": 716, "name": "Settlement A"},
+        {"directory": "settlement", "id": 834, "name": "Settlement B"},
+    ]
+    lookup.save()
+    candidates = unescape(client.get(url).content.decode())
+    assert "Connected · Review EIC match" in candidates
+    candidate_text = " ".join(strip_tags(candidates).split())
+    for name, settlement_id in (("Settlement A", 716), ("Settlement B", 834)):
+        assert (
+            f"{name} Real-time · Now: 716 · Found: 716 Settlement · Now: — · Found: {settlement_id}"
+            in candidate_text
+        )
+    assert candidates.count(">Use this match</button>") == 2
+    assert _production_controls(candidates) == ["epias_connect", "epias_connect"]
+    assert candidates.count('name="epias-provider_plant_id" value="716"') == 2
+    assert 'name="epias-settlement_plant_id" value="716"' in candidates
+    assert 'name="epias-settlement_plant_id" value="834"' in candidates
+
+    lookup.outcome = "matched"
+    lookup.candidates = []
+    lookup.manual_error = "provider_failure"
+    lookup.save()
+    recovered = unescape(client.get(url).content.decode())
+    assert "Connected" in recovered
+    assert "EPİAŞ is currently unavailable" not in recovered
+
+
+@pytest.mark.parametrize(
+    ("realtime", "settlement", "message", "choices"),
+    [
+        ([], [], "EIC not found", []),
+        ([7], [81, 82], "EIC matches several plants", [81, 82]),
+        ([7, 8], [], "EIC matches several plants", [7, 8]),
+    ],
+)
+def test_manual_identity_mismatch_shows_the_verified_recovery_choices(
+    monkeypatch: pytest.MonkeyPatch,
+    realtime: list[int],
+    settlement: list[int],
+    message: str,
+    choices: list[int],
+) -> None:
+    _, plant = _console_plant(monkeypatch, approved=True, eic=CONSOLE_EIC)
+    lookup = _lookup_for(plant)
+    lookup.manual_error = ErrorCode.EPIAS_PLANT_IDENTITY_MISMATCH
+    lookup.manual_candidates = [
+        {"id": identifier, "directory": directory, "name": f"Unit {identifier}"}
+        for directory, ids in (("realtime", realtime), ("settlement", settlement))
+        for identifier in ids
+    ]
+    lookup.save()
+    client, _ = verified_admin()
+    url = reverse("admin:workspace_plant", args=(plant.region_id,))
+    page = client.get(url)
+    assert page.status_code == 200
+    html = page.content.decode()
+    assert message in html
+    assert _production_controls(html) == ["epias_connect"] * max(1, len(choices))
+    for identifier in choices:
+        assert f"Unit {identifier}" in html
+
+
+def test_a_declaration_waiting_for_its_first_lookup_shows_checking(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _, plant = _console_plant(monkeypatch, approved=True, eic=CONSOLE_EIC)
+    _lookup_for(plant).delete()
+    client, _ = verified_admin()
+    page = client.get(reverse("admin:workspace_plant", args=(plant.region_id,)))
+    assert b"Checking EIC" in page.content
+    assert not EicLookup.objects.filter(plant=plant).exists()
+
+
+def test_connected_feed_exposes_each_ambiguous_settlement_identity_to_the_operator(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _, plant = _console_plant(monkeypatch, approved=True, eic=CONSOLE_EIC)
+    client, operator = verified_admin()
+    EpiasConnection.objects.create(
+        plant=plant,
+        provider_plant_id=716,
+        eic=CONSOLE_EIC,
+        connected_by=operator,
+        settlement_candidates=[
+            {"id": value, "name": f"Settlement {value}", "directory": "settlement"}
+            for value in (81, 82)
+        ],
+    )
+    url = reverse("admin:workspace_plant", args=(plant.region_id,))
+    html = client.get(url).content.decode()
+    assert "Review EIC match" in html
+    for value in (81, 82):
+        assert f'name="epias-settlement_plant_id" value="{value}"' in html
+    response = client.post(
+        url,
+        {
+            "action": "epias_reconnect",
+            "epias-parameters_revision": plant.parameters_revision,
+        },
+    )
+    assert response.status_code == 400
+    assert not EicLookup.objects.filter(verification__isnull=False).exists()

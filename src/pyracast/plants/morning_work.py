@@ -1,0 +1,39 @@
+from datetime import datetime
+
+from django.db import models
+from django.db.models import Q
+
+from pyracast.plants.models import Plant, active_plant
+from pyracast.regions.models import approved_at_current_revision
+from pyracast.update_clock import QUALIFIED_ZONES
+
+
+class SlotStatus(models.TextChoices):
+    PENDING = "pending", "Pending"
+    RUNNING = "running", "Running"
+    RETRY = "retry", "Retry"
+    SUCCEEDED = "succeeded", "Succeeded"
+    FAILED = "failed", "Failed"
+    STALE = "stale", "Stale"
+
+
+def issuable_plant(path: str = "") -> Q:
+    return (
+        active_plant(path)
+        & approved_at_current_revision(f"{path}region__")
+        & Q(**{f"{path}region__timezone__in": QUALIFIED_ZONES})
+    )
+
+
+def available_slots(at: datetime, path: str = "") -> Q:
+    pending = Q(**{f"{path}status__in": (SlotStatus.PENDING, SlotStatus.RETRY)})
+    expired = Q(**{f"{path}status": SlotStatus.RUNNING, f"{path}lease_expires_at__lte": at})
+    return (pending | expired) & Q(**{f"{path}available_at__lte": at})
+
+
+def method_work_due(now: datetime, lookahead: datetime) -> bool:
+    return Plant.objects.filter(
+        issuable_plant(),
+        Q(methodslotjob__status=SlotStatus.RUNNING, methodslotjob__lease_expires_at__gt=now)
+        | available_slots(lookahead, "methodslotjob__"),
+    ).exists()

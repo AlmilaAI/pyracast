@@ -1,0 +1,298 @@
+import logging
+import time
+from collections.abc import Callable, Mapping
+from datetime import datetime
+from functools import partial
+from pathlib import Path
+
+from django.core.management.base import CommandError
+from django.db import close_old_connections
+from django.utils import timezone
+from dramatiq import Actor
+
+from pyracast.background.broker import make_broker
+from pyracast.background.failures import (
+    ItemsFailedError,
+    PhaseOutcome,
+    broker_answers,
+    log_failure,
+    publish_after_scheduling,
+    queue_full,
+)
+from pyracast.forecasts.models import DispatcherStatus
+from pyracast.forecasts.revalidation import dispatch_revalidations
+from pyracast.forecasts.runtime import dispatch_collections
+from pyracast.metering.jobs import expire_meter_jobs
+from pyracast.metering.market_admission import reserve
+from pyracast.metering.official_schedule_discovery import enqueue_discovery
+from pyracast.metering.official_schedule_scheduler import enqueue_official_schedule_jobs
+from pyracast.metering.scheduler import enqueue_due_epias_jobs
+from pyracast.method_forecasts.background_admission import BackgroundKind
+from pyracast.method_forecasts.outage_runtime import dispatch_outage_detection
+from pyracast.method_forecasts.outage_shadow_runtime import dispatch_outage_shadow
+from pyracast.method_forecasts.scheduler import awaiting_method_issue, dispatch_method_issues
+from pyracast.notifications.runtime import dispatch_notifications, publish_outbound_mail
+from pyracast.orchestration.background import dispatch_background
+from pyracast.orchestration.kinds import (
+    CALIBRATION,
+    COLLECTION,
+    MARKET_KINDS,
+    METERING,
+    METHOD_ISSUE,
+    OUTAGE_DETECTION,
+    OUTAGE_SHADOW,
+    OUTBOUND_MAIL,
+    REMINDER,
+    RETROSPECTIVE_UNIT,
+    REVALIDATION,
+    WEATHER_HISTORY,
+    register_actors,
+)
+from pyracast.orchestration.onboarding import reconcile_production
+from pyracast.orchestration.reconcile import reconcile
+from pyracast.plants.runtime import dispatch_calibrations
+from pyracast.purge_warning import warn_before_purge
+from pyracast.retention import RETENTION
+from pyracast.shutdown import ShutdownRequest
+from pyracast.trash import purge_expired
+
+logger = logging.getLogger(__name__)
+# Mail waits for a code in an open browser, so it is published between the regular cycles too.
+MAIL_TICK_SECONDS = 2.0
+Phase = tuple[str, Callable[[], PhaseOutcome]]
+
+
+def record_dispatch_phase(
+    phase: str,
+    now: datetime,
+    error: str = "",
+    *,
+    duration_ms: int | None = None,
+    published: int | None = None,
+) -> None:
+    values: dict[str, object] = {
+        "attempted_at": now,
+        "last_error": error,
+        "duration_ms": duration_ms,
+        "published": published,
+    }
+    if not error:
+        values["succeeded_at"] = now
+    DispatcherStatus.objects.update_or_create(phase=phase, defaults=values)
+
+
+def _published(operation: Callable[[], int]) -> Callable[[], PhaseOutcome]:
+    return lambda: PhaseOutcome(published=operation())
+
+
+def _collection(
+    actor: Actor[[int], None], revalidation_actor: Actor[[int], None], now: datetime
+) -> PhaseOutcome:
+    outcome = dispatch_collections(actor, now=now, held_back=awaiting_method_issue)
+    try:
+        published = dispatch_revalidations(revalidation_actor)
+    except Exception as error:
+        log_failure(logger, "revalidation_publish_failed", error)
+        close_old_connections()
+        return PhaseOutcome(
+            published=outcome.published, error=outcome.error or type(error).__name__
+        )
+    return PhaseOutcome(published=(outcome.published or 0) + published, error=outcome.error)
+
+
+def _retention() -> PhaseOutcome:
+    # Item failures of one step do not skip the others; a step that fails as a whole outranks
+    # them because its items are already logged one by one.
+    now = timezone.now()
+    failed = 0
+    steps: list[Callable[[datetime], object]] = [purge_expired, warn_before_purge]
+    for step in (*steps, *(entry.run for entry in RETENTION)):
+        try:
+            step(now)
+        except ItemsFailedError as error:
+            failed += error.count
+    if failed:
+        raise ItemsFailedError(failed)
+    return PhaseOutcome()
+
+
+def _schedule_market(now: datetime) -> None:
+    failed = 0
+    for schedule in (
+        reconcile_production,
+        partial(enqueue_due_epias_jobs, now=now),
+        partial(enqueue_official_schedule_jobs, now),
+        partial(enqueue_discovery, now),
+        partial(expire_meter_jobs, now),
+    ):
+        try:
+            schedule()
+        except ItemsFailedError as error:
+            failed += error.count
+            close_old_connections()
+        except Exception as error:
+            log_failure(logger, "metering_scheduling_failed", error)
+            failed += 1
+            close_old_connections()
+    if failed:
+        raise ItemsFailedError(failed)
+
+
+def _publish_market(actors: Mapping[str, Actor[[int], None]], now: datetime) -> int:
+    if queue_full(actors[METERING.actor], logger) or not (chosen := reserve(now)):
+        return 0
+    kind, work_id = chosen
+    actors[kind].send(work_id)
+    return 1
+
+
+def dispatch_epias(actors: Mapping[str, Actor[[int], None]], *, now: datetime) -> int:
+    return publish_after_scheduling(
+        partial(_schedule_market, now),
+        partial(_publish_market, actors, now),
+        logger=logger,
+        phase="metering",
+    )
+
+
+def _outages(
+    detector: Actor[[int], None], shadow: Actor[[int], None], now: datetime
+) -> PhaseOutcome:
+    published = 0
+    failure = ""
+    for dispatch, actor in (
+        (dispatch_outage_detection, detector),
+        (dispatch_outage_shadow, shadow),
+    ):
+        try:
+            published += dispatch(actor, now=now)
+        except Exception as error:
+            failure = failure or type(error).__name__
+            log_failure(logger, "outage_publish_failed", error, actor=actor.actor_name)
+            close_old_connections()
+    return PhaseOutcome(published=published, error=failure)
+
+
+def phases(actors: Mapping[str, Actor[[int], None]], now: datetime) -> tuple[Phase, ...]:
+    return (
+        ("method", partial(dispatch_method_issues, actors[METHOD_ISSUE.actor], now=now)),
+        (
+            "notifications",
+            _published(
+                partial(
+                    dispatch_notifications,
+                    actors[REMINDER.actor],
+                    actors[OUTBOUND_MAIL.actor],
+                    now=now,
+                )
+            ),
+        ),
+        (
+            "collection",
+            partial(_collection, actors[COLLECTION.actor], actors[REVALIDATION.actor], now),
+        ),
+        ("calibration", _published(partial(dispatch_calibrations, actors[CALIBRATION.actor]))),
+        ("retention", _retention),
+        (
+            "metering",
+            _published(
+                partial(
+                    dispatch_epias,
+                    {kind.actor: actors[kind.actor] for kind in MARKET_KINDS},
+                    now=now,
+                )
+            ),
+        ),
+        ("reconcile", partial(reconcile, now)),
+        (
+            "background",
+            _published(
+                partial(
+                    dispatch_background,
+                    {
+                        BackgroundKind.WEATHER: actors[WEATHER_HISTORY.actor],
+                        BackgroundKind.PRODUCTION: actors[METERING.actor],
+                        BackgroundKind.PAST_DAY: actors[RETROSPECTIVE_UNIT.actor],
+                    },
+                )
+            ),
+        ),
+        (
+            "outage_detection",
+            partial(_outages, actors[OUTAGE_DETECTION.actor], actors[OUTAGE_SHADOW.actor], now),
+        ),
+    )
+
+
+def _run_phase(name: str, operation: Callable[[], PhaseOutcome]) -> list[str]:
+    started = time.monotonic()
+    try:
+        close_old_connections()
+        outcome = operation()
+    except ItemsFailedError as error:
+        outcome = PhaseOutcome(published=error.published, error=f"items_failed:{error.count}")
+    except Exception as error:
+        log_failure(logger, "dispatch_phase_failed", error, phase=name)
+        outcome = PhaseOutcome(error=type(error).__name__)
+    duration_ms = round((time.monotonic() - started) * 1000)
+    logger.info(
+        "dispatch_phase_finished phase=%s duration_ms=%s published=%s error=%s",
+        name,
+        duration_ms,
+        outcome.published,
+        outcome.error,
+    )
+    failures = [name] if outcome.error else []
+    try:
+        close_old_connections()
+        record_dispatch_phase(
+            name,
+            timezone.now(),
+            outcome.error,
+            duration_ms=duration_ms,
+            published=outcome.published,
+        )
+    except Exception as error:
+        failures.append("monitoring")
+        log_failure(logger, "dispatch_monitoring_failed", error, phase=name)
+    return failures
+
+
+def _wait_publishing_mail(
+    shutdown: ShutdownRequest, interval: float, publish: Callable[[], object]
+) -> bool:
+    deadline = time.monotonic() + interval
+    while (remaining := deadline - time.monotonic()) > 0:
+        if shutdown.wait(min(MAIL_TICK_SECONDS, remaining)):
+            return True
+        try:
+            close_old_connections()
+            publish()
+        except Exception as error:
+            log_failure(logger, "mail_publication_failed", error)
+    return False
+
+
+def run(shutdown: ShutdownRequest, *, loop: bool, interval: float, heartbeat: Path | None) -> None:
+    broker = make_broker()
+    try:
+        actors = register_actors(broker)
+        while not shutdown.requested:
+            # Without a broker answer the heartbeat ages, so the container turns unhealthy
+            # within BROKER_OUTAGE_RESTART and the watchdog restarts it.
+            if heartbeat is not None and broker_answers(actors[COLLECTION.actor], logger):
+                heartbeat.touch()
+            cycle = phases(actors, timezone.now())
+            failures = [
+                failure for name, operation in cycle for failure in _run_phase(name, operation)
+            ]
+            if failures and not loop:
+                raise CommandError("Failed dispatch phase(s): " + ", ".join(failures))
+            if not loop or _wait_publishing_mail(
+                shutdown, interval, partial(publish_outbound_mail, actors[OUTBOUND_MAIL.actor])
+            ):
+                break
+    except KeyboardInterrupt:
+        pass
+    finally:
+        broker.close()

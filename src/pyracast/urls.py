@@ -1,0 +1,101 @@
+from django.urls import include, path
+
+from pyracast import health
+from pyracast.accounts.social_views import provider_callback
+from pyracast.api import error_pages
+from pyracast.api.csp_reports import CSPReportView
+from pyracast.api.session import (
+    SessionLanguageView,
+    SessionSupportEditingView,
+    SessionSupportEndView,
+    SessionView,
+)
+from pyracast.api.trash import RestoreRegionView, TrashedRegionsView
+from pyracast.api.views import (
+    LocationChangeRequestsView,
+    LocationChangeWithdrawView,
+    RegionResubmitView,
+    RegionView,
+    TenantsView,
+)
+from pyracast.api.workspaces import (
+    InvitationAcceptanceView,
+    InvitationPreviewView,
+    WorkspaceInvitationResendView,
+    WorkspaceInvitationsView,
+    WorkspaceInvitationView,
+    WorkspaceMembersView,
+    WorkspaceMemberView,
+)
+from pyracast.plants.site_api import SiteLocationCheckView, SitesView
+from pyracast.platform_admin.site import site
+
+handler400 = error_pages.bad_request
+handler403 = error_pages.permission_denied
+handler404 = error_pages.page_not_found
+handler500 = error_pages.server_error
+
+urlpatterns = [
+    path("health/live/", health.live),
+    path("health/ready/", health.ready),
+    path("admin/", site.urls),
+    path("api/auth/browser/v1/", include("pyracast.accounts.auth_urls")),
+    path(
+        "api/accounts/google/login/callback/",
+        provider_callback,
+        {"provider": "google"},
+        name="google_callback",
+    ),
+    path(
+        "api/accounts/microsoft/login/callback/",
+        provider_callback,
+        {"provider": "microsoft"},
+        name="microsoft_callback",
+    ),
+    path("api/csp-reports/", CSPReportView.as_view()),
+    path("api/session/", SessionView.as_view()),
+    path("api/session/language/", SessionLanguageView.as_view()),
+    path("api/session/support/end/", SessionSupportEndView.as_view()),
+    path("api/session/support/editing/", SessionSupportEditingView.as_view()),
+    path("api/", include("pyracast.notifications.urls")),
+    path("api/tenants/", TenantsView.as_view()),
+    path("api/tenants/<int:tenant_id>/change-requests/", include("pyracast.change_requests.urls")),
+    path("api/tenants/<int:tenant_id>/members/", WorkspaceMembersView.as_view()),
+    path("api/tenants/<int:tenant_id>/members/<int:user_id>/", WorkspaceMemberView.as_view()),
+    path("api/tenants/<int:tenant_id>/invitations/", WorkspaceInvitationsView.as_view()),
+    path(
+        "api/tenants/<int:tenant_id>/invitations/<int:invitation_id>/",
+        WorkspaceInvitationView.as_view(),
+    ),
+    path(
+        "api/tenants/<int:tenant_id>/invitations/<int:invitation_id>/resend/",
+        WorkspaceInvitationResendView.as_view(),
+    ),
+    path("api/invitations/accept/", InvitationAcceptanceView.as_view()),
+    path("api/invitations/preview/", InvitationPreviewView.as_view()),
+    path("api/tenants/<int:tenant_id>/sites/", SitesView.as_view()),
+    path("api/tenants/<int:tenant_id>/sites/location-check/", SiteLocationCheckView.as_view()),
+    path("api/tenants/<int:tenant_id>/trash/regions/", TrashedRegionsView.as_view()),
+    path("api/tenants/<int:tenant_id>/regions/<int:region_id>/", RegionView.as_view()),
+    path(
+        "api/tenants/<int:tenant_id>/regions/<int:region_id>/location-change-requests/",
+        LocationChangeRequestsView.as_view(),
+    ),
+    path(
+        "api/tenants/<int:tenant_id>/regions/<int:region_id>/location-change-requests/"
+        "<int:request_id>/withdraw/",
+        LocationChangeWithdrawView.as_view(),
+    ),
+    path(
+        "api/tenants/<int:tenant_id>/regions/<int:region_id>/restore/",
+        RestoreRegionView.as_view(),
+    ),
+    path(
+        "api/tenants/<int:tenant_id>/regions/<int:region_id>/resubmit/",
+        RegionResubmitView.as_view(),
+    ),
+    path(
+        "api/tenants/<int:tenant_id>/regions/<int:region_id>/plants/",
+        include("pyracast.plants.urls"),
+    ),
+]

@@ -1,0 +1,97 @@
+version: "1.0"
+linter: qodana-js
+withinDocker: false
+
+# Run as `qodana scan --only-directory web --config qodana-js.yaml`.
+# The scan looks for defects that ESLint, the type check and knip do not report; layout and
+# naming stay with the formatter and ESLint.
+failureConditions:
+  severityThresholds:
+    critical: 0
+    high: 0
+
+profile:
+  base:
+    name: qodana.recommended
+  inspections:
+    - inspection: VulnerableLibrariesLocal
+      enabled: true
+    - inspection: JSUnresolvedReference
+      enabled: true
+    - inspection: JSValidateTypes
+      enabled: true
+    - inspection: JSCheckFunctionSignatures
+      enabled: true
+    - inspection: JSDeprecatedSymbols
+      enabled: true
+    - group: "category:JavaScript and TypeScript/Unused symbols"
+      enabled: true
+    - group: "category:JavaScript and TypeScript/Probable bugs"
+      enabled: true
+    - group: "category:JavaScript and TypeScript/Bitwise operation issues"
+      enabled: true
+    - inspection: ConditionalExpressionWithIdenticalBranchesJS
+      enabled: true
+    - inspection: DuplicateConditionJS
+      enabled: true
+    - inspection: IfStatementWithIdenticalBranchesJS
+      enabled: true
+    - inspection: SuspiciousTypeOfGuard
+      enabled: true
+    - group: "category:RegExp"
+      enabled: true
+    # Prefers relative paths that the import boundaries in eslint.config.mjs refuse.
+    - inspection: ES6PreferShortImport
+      enabled: false
+    # A failed response thrown into its handler's catch shares the failure path by design.
+    - inspection: ExceptionCaughtLocallyJS
+      enabled: false
+    # A naming preference that is off by default; the RegExp group would switch it on.
+    - inspection: RegExpAnonymousGroup
+      enabled: false
+    # The static quality gate runs ESLint for the web app and the Django console scripts.
+    - inspection: Eslint
+      enabled: false
+
+exclude:
+  - name: All
+    paths:
+      - web/src/lib/schema.d.ts
+  - name: DuplicatedCode
+    paths:
+      - web/tests
+      - web/integration
+  - name: JSUnusedGlobalSymbols
+    paths:
+      # ESLint dispatches the browser-clock and design-tokens visitors by AST node type.
+      - web/eslint/browser-clock.mjs
+      - web/eslint/design-tokens.mjs
+      # React invokes this private DevTools hook in the production hydration probe.
+      - web/production-tests/app-worker.spec.ts
+      # The two model tests invoke every event through Object.entries(events).
+      - web/tests/production-screen-model.spec.ts
+  - name: JSUnresolvedReference
+    paths:
+      # The web ESLint stage checks both classic scripts with service-worker globals.
+      - web/public/app/sw.js
+      - web/testing/sw-withdraw.js
+  - name: JSCheckFunctionSignatures
+    paths:
+      # Node supports readFileSync(path, "utf8").
+      - web/testing/check-bundle-budget.mjs
+      # Node supports spawnSync(command, args, options).
+      - web/testing/combine-parts.mjs
+  - name: RegExpUnnecessaryNonCapturingGroup
+    paths:
+      # The group bounds the interpolated alternatives before the surrounding lookarounds.
+      - web/eslint/design-tokens.mjs
+      # The HTML Standard wraps the input pattern in a group before anchoring it.
+      - web/tests/site-forms-model.spec.ts
+  - name: PointlessBitwiseExpressionJS
+    paths:
+      # RFC 4226 truncates to 31 bits before reducing the result modulo a power of ten.
+      - web/integration/support/totp.ts
+  - name: ObjectAllocationIgnoredJS
+    paths:
+      # The DateTimeFormat constructor validates the time zone, including aliases.
+      - web/public/app/sw.js

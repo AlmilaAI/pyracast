@@ -1,0 +1,398 @@
+from datetime import datetime
+
+from django.conf import settings
+from django.contrib.auth.models import User
+from django.db import models
+from django.db.models import F, Q
+from django.utils.translation import gettext_lazy
+
+from pyracast.db import choices_check, lease_check
+from pyracast.metering.lookup_models import EicLookup as EicLookup
+from pyracast.metering.lookup_models import EicVerification as EicVerification
+from pyracast.metering.market_calls import MarketCall
+from pyracast.metering.official_schedule_models import (
+    OfficialScheduleBasis as OfficialScheduleBasis,
+)
+from pyracast.metering.official_schedule_models import (
+    OfficialScheduleHour as OfficialScheduleHour,
+)
+from pyracast.metering.official_schedule_models import (
+    OfficialScheduleMapping as OfficialScheduleMapping,
+)
+from pyracast.metering.official_schedule_models import (
+    OfficialScheduleSnapshot as OfficialScheduleSnapshot,
+)
+from pyracast.metering.official_schedule_models import (
+    OfficialScheduleSource as OfficialScheduleSource,
+)
+from pyracast.metering.official_schedule_models import (
+    OfficialScheduleUnit as OfficialScheduleUnit,
+)
+from pyracast.plants.events import record_plant_event
+from pyracast.plants.models import PlantEventAction
+
+
+class EpiasSourceKind(models.TextChoices):
+    REALTIME_GENERATION = "realtime_generation", "Real-time generation"
+    SETTLEMENT_INJECTION = "settlement_injection", "Settlement injection"
+
+
+class EpiasJobStatus(models.TextChoices):
+    PENDING = "pending", gettext_lazy("Pending")
+    RUNNING = "running", gettext_lazy("Running")
+    SUCCEEDED = "succeeded", gettext_lazy("Succeeded")
+    FAILED = "failed", gettext_lazy("Failed")
+    SUPERSEDED = "superseded", gettext_lazy("Superseded")
+    AWAITING_PUBLICATION = "awaiting_publication", gettext_lazy("Awaiting publication")
+
+
+class EpiasState(models.TextChoices):
+    NEVER_CONNECTED = "never_connected", "Never connected"
+    CONNECTED = "connected", "Connected"
+    DISCONNECTED = "disconnected", "Disconnected"
+
+
+class EpiasHealth(models.TextChoices):
+    UP_TO_DATE = "up_to_date", "Up to date"
+    COLLECTING = "collecting", "Collecting"
+    WAITING_FOR_PUBLICATION = "waiting_for_publication", "Waiting for publication"
+    NEEDS_ATTENTION = "needs_attention", "Needs attention"
+
+
+class EpiasConnection(models.Model):
+    plant = models.OneToOneField("plants.Plant", on_delete=models.PROTECT)
+    provider_plant_id = models.PositiveBigIntegerField()
+    settlement_plant_id = models.PositiveBigIntegerField(null=True)
+    settlement_candidates = models.JSONField(default=list)
+    settlement_checked_at = models.DateTimeField(null=True)
+    eic = models.CharField(max_length=100)
+    name = models.CharField(max_length=300)
+    enabled = models.BooleanField(default=True)
+    revision = models.PositiveIntegerField(default=1)
+    reconnect_required = models.BooleanField(default=False)
+    disconnected_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL, related_name="+"
+    )
+    connected_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.PROTECT)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    def record_event(self, action: PlantEventAction, actor: User | None) -> datetime:
+        return record_plant_event(
+            plant_id=self.plant_id,
+            actor=actor,
+            action=action,
+            details={
+                "provider_plant_id": self.provider_plant_id,
+                "eic": self.eic,
+                "revision": self.revision,
+                "origin": "system" if actor is None else "platform",
+            },
+        ).created_at
+
+    def supersede_open_jobs(self) -> None:
+        EpiasCollectionJob.objects.filter(
+            connection=self,
+            status__in=(EpiasJobStatus.PENDING, EpiasJobStatus.RUNNING),
+        ).update(status=EpiasJobStatus.SUPERSEDED, lease_token=None, lease_expires_at=None)
+
+    def disable(self, *, actor: User | None = None, require_reconnect: bool = False) -> bool:
+        if not self.enabled and (actor is None or self.reconnect_required):
+            return False
+        self.enabled = False
+        if actor is not None or require_reconnect:
+            self.reconnect_required = True
+            self.disconnected_by = actor
+        self.save(update_fields=("enabled", "updated_at", "reconnect_required", "disconnected_by"))
+        self.record_event(PlantEventAction.EPIAS_DISCONNECTED, actor)
+        self.supersede_open_jobs()
+        return True
+
+    def release_declaration(self) -> None:
+        self.disable()
+        if self.reconnect_required:
+            self.reconnect_required = False
+            self.disconnected_by = None
+            self.save(update_fields=("reconnect_required", "disconnected_by"))
+
+    class Meta:
+        constraints = (
+            models.UniqueConstraint(fields=("id", "plant"), name="%(class)s_id_plant_uniq"),
+            models.CheckConstraint(condition=Q(revision__gte=1), name="%(class)s_revision_chk"),
+        )
+
+
+class EpiasConnectionRevision(models.Model):
+    """The provider identity a connection collected under from ``connected_at`` on."""
+
+    connection = models.ForeignKey(EpiasConnection, on_delete=models.PROTECT)
+    revision = models.PositiveIntegerField()
+    provider_plant_id = models.PositiveBigIntegerField()
+    eic = models.CharField(max_length=100)
+    connected_at = models.DateTimeField()
+
+    class Meta:
+        constraints = (
+            models.UniqueConstraint(
+                fields=("connection", "revision"), name="%(class)s_connection_revision_uniq"
+            ),
+            models.CheckConstraint(condition=Q(revision__gte=1), name="%(class)s_revision_chk"),
+            models.CheckConstraint(
+                condition=Q(provider_plant_id__gte=1), name="%(class)s_provider_plant_id_chk"
+            ),
+            models.CheckConstraint(condition=~Q(eic=""), name="%(class)s_eic_chk"),
+        )
+
+
+class EpiasJobError(models.TextChoices):
+    RETRY_WINDOW_EXPIRED = "retry_window_expired", gettext_lazy("Retry window expired")
+    ATTEMPTS_EXHAUSTED = "attempts_exhausted", gettext_lazy("Attempts exhausted")
+    PROVIDER_FAILURE = "epias_provider_failure", gettext_lazy("Epias provider failure")
+    CREDENTIALS_MISSING = "epias_credentials_missing", gettext_lazy("EPIAS credentials missing")
+    CREDENTIALS_REJECTED = "epias_credentials_rejected", gettext_lazy("EPIAS credentials rejected")
+    UNPUBLISHED_DATA = "unpublished_data", gettext_lazy("Unpublished data")
+    PARTIAL_DATA = "partial_data", gettext_lazy("Partial data")
+
+
+class OfficialScheduleCall(models.TextChoices):
+    SIGN_IN = "sign_in", "Sign-in"
+    PLANT_LIST = "plant_list", "Plant list"
+    UNITS_BY_PLANT = "units_by_plant", "Units by plant"
+    UNITS_BY_ORG = "units_by_org", "Units by organization"
+    ORGANIZATION_LIST = "organization_list", "Organization list"
+    UNIT_CHECK = "unit_check", "Unit check"
+    PLAN = "plan", "Plan"
+
+
+def refusal_constraints() -> tuple[models.CheckConstraint, ...]:
+    return (
+        choices_check("last_call", MarketCall, blank=True),
+        models.CheckConstraint(
+            condition=Q(
+                last_call_status__regex=r"^([1-9][0-9]{2}|timeout|network|too_large|slow_body)?$"
+            ),
+            name="%(class)s_last_call_status_chk",
+        ),
+        models.CheckConstraint(
+            condition=Q(last_call="", last_call_status="")
+            | (~Q(last_call="") & ~Q(last_call_status="")),
+            name="%(class)s_last_call_pair_chk",
+        ),
+    )
+
+
+class MarketAccount(models.Model):
+    kind = models.CharField(max_length=32, blank=True, default="")
+    work_id = models.PositiveBigIntegerField(null=True)
+    reserved_until = models.DateTimeField(null=True)
+    lease_token = models.UUIDField(null=True)
+    lease_expires_at = models.DateTimeField(null=True)
+    provider_pause_until = models.DateTimeField(null=True)
+    last_call = models.CharField(max_length=20, choices=MarketCall, blank=True, default="")
+    last_call_status = models.CharField(max_length=12, blank=True, default="")
+
+    class Meta:
+        constraints = (
+            models.CheckConstraint(condition=Q(pk=1), name="marketaccount_singleton_chk"),
+            models.CheckConstraint(
+                condition=Q(lease_token__isnull=True, lease_expires_at__isnull=True)
+                | Q(lease_token__isnull=False, lease_expires_at__isnull=False),
+                name="marketaccount_paired_lease_chk",
+            ),
+            *refusal_constraints(),
+        )
+
+
+class EpiasCollectionJob(models.Model):
+    background = models.BooleanField(default=False)
+    dispatched_at = models.DateTimeField(null=True)
+    connection = models.ForeignKey(EpiasConnection, on_delete=models.PROTECT)
+    plant = models.ForeignKey("plants.Plant", on_delete=models.PROTECT)
+    configuration = models.ForeignKey("plants.PlantConfiguration", on_delete=models.PROTECT)
+    connection_revision = models.PositiveIntegerField()
+    provider_plant = models.JSONField()
+    target_date = models.DateField()
+    period_end_day = models.DateField(null=True)
+    source_kind = models.CharField(
+        max_length=30, choices=EpiasSourceKind, default=EpiasSourceKind.REALTIME_GENERATION
+    )
+    scheduled_for = models.DateTimeField()
+    status = models.CharField(max_length=20, choices=EpiasJobStatus, default=EpiasJobStatus.PENDING)
+    lease_token = models.UUIDField(null=True)
+    lease_expires_at = models.DateTimeField(null=True)
+    attempts = models.PositiveSmallIntegerField(default=0)
+    available_at = models.DateTimeField()
+    retry_until = models.DateTimeField(null=True)
+    last_error = models.CharField(max_length=40, choices=EpiasJobError, blank=True, default="")
+    last_call = models.CharField(max_length=20, choices=MarketCall, blank=True, default="")
+    last_call_status = models.CharField(max_length=12, blank=True, default="")
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    @classmethod
+    def supersede_configuration(cls, configuration_id: int) -> None:
+        cls.objects.filter(configuration_id=configuration_id, status=EpiasJobStatus.PENDING).update(
+            status=EpiasJobStatus.SUPERSEDED,
+        )
+
+    class Meta:
+        constraints = (
+            *refusal_constraints(),
+            models.UniqueConstraint(
+                fields=(
+                    "connection",
+                    "connection_revision",
+                    "configuration",
+                    "source_kind",
+                    "target_date",
+                    "scheduled_for",
+                ),
+                name="%(class)s_slot_uniq",
+            ),
+            models.UniqueConstraint(
+                fields=("id", "connection", "configuration"),
+                name="%(class)s_id_connection_configuration_uniq",
+            ),
+            models.CheckConstraint(
+                condition=Q(period_end_day__isnull=True) | Q(period_end_day__gte=F("target_date")),
+                name="%(class)s_period_end_day_chk",
+            ),
+            models.CheckConstraint(
+                condition=Q(connection_revision__gte=1), name="%(class)s_connection_revision_chk"
+            ),
+            choices_check("source_kind", EpiasSourceKind),
+            choices_check("status", EpiasJobStatus),
+            choices_check("last_error", EpiasJobError, blank=True),
+            lease_check((EpiasJobStatus.RUNNING,)),
+        )
+        indexes = (models.Index(fields=("status", "available_at"), name="%(class)s_due_idx"),)
+
+
+class EpiasSnapshot(models.Model):
+    job = models.ForeignKey(EpiasCollectionJob, on_delete=models.PROTECT)
+    attempt = models.PositiveSmallIntegerField()
+    connection = models.ForeignKey(EpiasConnection, on_delete=models.PROTECT)
+    configuration = models.ForeignKey("plants.PlantConfiguration", on_delete=models.PROTECT)
+    target_date = models.DateField()
+    source_kind = models.CharField(
+        max_length=30, choices=EpiasSourceKind, default=EpiasSourceKind.REALTIME_GENERATION
+    )
+    provider_plant = models.JSONField(default=dict)
+    endpoint = models.URLField(default="")
+    normalization_policy = models.CharField(max_length=40, default="hour-start-istanbul-v1")
+    collected_at = models.DateTimeField()
+    available_at = models.DateTimeField()
+    raw_payload = models.JSONField()
+    readings = models.JSONField()
+    content_sha256 = models.CharField(max_length=64)
+    complete = models.BooleanField(default=False)
+
+    class Meta:
+        constraints = (
+            models.UniqueConstraint(
+                fields=("job", "attempt", "target_date"),
+                name="%(class)s_job_attempt_target_date_uniq",
+            ),
+            models.CheckConstraint(condition=Q(attempt__gte=1), name="%(class)s_attempt_chk"),
+            choices_check("source_kind", EpiasSourceKind),
+        )
+        indexes = (
+            models.Index(
+                fields=("connection", "target_date", "available_at"),
+                name="%(class)s_connection_idx",
+            ),
+        )
+
+
+class OfficialScheduleJob(models.Model):
+    mapping = models.ForeignKey(
+        OfficialScheduleMapping, on_delete=models.CASCADE, related_name="collection_jobs"
+    )
+    target_date = models.DateField()
+    available_at = models.DateTimeField()
+    retry_until = models.DateTimeField(null=True)
+    dispatched_at = models.DateTimeField(null=True)
+    provider_pause_until = models.DateTimeField(null=True, db_index=True)
+    recheck_requested_at = models.DateTimeField(null=True)
+    lease_token = models.UUIDField(null=True)
+    lease_expires_at = models.DateTimeField(null=True)
+    status = models.CharField(max_length=20, choices=EpiasJobStatus, default=EpiasJobStatus.PENDING)
+    last_error = models.CharField(max_length=40, choices=EpiasJobError, blank=True, default="")
+    last_call = models.CharField(
+        max_length=20, choices=OfficialScheduleCall, blank=True, default="", db_default=""
+    )
+    last_call_status = models.CharField(max_length=12, blank=True, default="", db_default="")
+    attempts = models.PositiveSmallIntegerField(default=0)
+    automatic_returns = models.PositiveSmallIntegerField(default=0)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        indexes = (
+            models.Index(
+                fields=("available_at", "id"),
+                condition=Q(status__in=(EpiasJobStatus.PENDING, EpiasJobStatus.RUNNING)),
+                name="%(class)s_due_idx",
+            ),
+        )
+        constraints = (
+            models.UniqueConstraint(
+                fields=("mapping", "target_date"), name="%(class)s_mapping_day_uniq"
+            ),
+            choices_check("status", EpiasJobStatus),
+            choices_check("last_error", EpiasJobError, blank=True),
+            choices_check("last_call", OfficialScheduleCall, blank=True),
+            models.CheckConstraint(
+                condition=Q(
+                    last_call_status__regex=r"^([1-9][0-9]{2}|timeout|network|too_large|slow_body)?$"
+                ),
+                name="%(class)s_last_call_status_chk",
+            ),
+            models.CheckConstraint(
+                condition=Q(last_call="", last_call_status="")
+                | (~Q(last_call="") & ~Q(last_call_status="")),
+                name="%(class)s_last_call_pair_chk",
+            ),
+            lease_check((EpiasJobStatus.RUNNING,)),
+        )
+
+
+class OfficialScheduleDiscoveryError(models.TextChoices):
+    UNMATCHED = "unmatched", gettext_lazy("No verified market unit matched")
+    AMBIGUOUS = "ambiguous", gettext_lazy("Multiple market units or organizations matched")
+    MAPPING_CHANGED = "mapping_changed", gettext_lazy("The verified market unit mapping changed")
+    PROVIDER_FAILURE = "provider_failure", gettext_lazy("Market catalog request failed")
+    CREDENTIALS_UNAVAILABLE = "credentials_unavailable", gettext_lazy("EPİAŞ access unavailable")
+
+
+class ScheduleDiscoveryJob(models.Model):
+    connection_revision = models.OneToOneField(
+        EpiasConnectionRevision,
+        on_delete=models.PROTECT,
+        related_name="official_schedule_discovery",
+    )
+    available_at = models.DateTimeField()
+    dispatched_at = models.DateTimeField(null=True)
+    last_call = models.CharField(max_length=20, choices=MarketCall, blank=True, default="")
+    last_call_status = models.CharField(max_length=12, blank=True, default="")
+    provider_pause_until = models.DateTimeField(null=True, db_index=True)
+    lease_token = models.UUIDField(null=True)
+    lease_expires_at = models.DateTimeField(null=True)
+    status = models.CharField(max_length=20, choices=EpiasJobStatus, default=EpiasJobStatus.PENDING)
+    last_error = models.CharField(
+        max_length=24, choices=OfficialScheduleDiscoveryError, blank=True, default=""
+    )
+    attempts = models.PositiveSmallIntegerField(default=0)
+
+    class Meta:
+        indexes = (
+            models.Index(
+                fields=("available_at", "id"),
+                condition=Q(status__in=(EpiasJobStatus.PENDING, EpiasJobStatus.RUNNING)),
+                name="schedulediscoveryjob_due_idx",
+            ),
+        )
+        constraints = (
+            *refusal_constraints(),
+            choices_check("status", EpiasJobStatus),
+            choices_check("last_error", OfficialScheduleDiscoveryError, blank=True),
+            lease_check((EpiasJobStatus.RUNNING,)),
+        )

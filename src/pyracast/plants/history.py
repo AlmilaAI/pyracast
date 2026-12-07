@@ -1,0 +1,93 @@
+from datetime import date, datetime
+
+from django.core.exceptions import ValidationError
+from django.utils import timezone
+
+from pyracast.accounts.authorization import WorkspaceAccess, authorize
+from pyracast.db import read_snapshot
+from pyracast.errors import UNEXPECTED, DomainError, ErrorCode
+from pyracast.forecasts.faults import DamagedStoredDataError, log_fault, stored_data
+from pyracast.forecasts.selection import RequestedMode
+from pyracast.plants.forecasting import require_resolution
+from pyracast.plants.issue_choice import Chosen, chosen_days
+from pyracast.plants.issued_forecasts import retrospective_days
+from pyracast.plants.method_outlook import method_outlook, retrospective_value
+from pyracast.plants.models import Plant
+from pyracast.plants.production import plant_today, production_total
+from pyracast.regions.models import Region
+
+FORECAST_DAYS = range(-366, 3)
+
+
+def plant_outlook(
+    access: WorkspaceAccess,
+    tenant_id: int,
+    region_id: int,
+    plant_id: int,
+    *,
+    target_date: date,
+    resolution_minutes: int,
+    forecast_id: int | None = None,
+    mode: RequestedMode = "auto",
+) -> dict[str, object]:
+    with read_snapshot():
+        authorize(access, tenant_id)
+        region = Region.objects.active().get(pk=region_id, tenant_id=tenant_id)
+        plant = Plant.objects.get(pk=plant_id, region=region)
+        plant.region = region
+        now = timezone.now()
+        today = plant_today(plant, now)
+        require_resolution(resolution_minutes)
+        if (target_date - today).days not in FORECAST_DAYS:
+            raise DomainError(ErrorCode.DATE_OUT_OF_RANGE)
+        if mode == "best" and target_date >= today:
+            raise ValidationError({"selection_mode": [UNEXPECTED]})
+        with stored_data("plant", plant.pk, target_date, "outlook"):
+            selections = chosen_days(
+                plant,
+                target_date,
+                target_date,
+                now=now,
+                production=lambda day: production_total(plant, day, now),
+                mode=mode,
+                forecast_id=forecast_id,
+            )
+            chosen = selections[target_date]
+            outlook = day_outlook(plant, target_date, resolution_minutes, now, chosen=chosen)
+            outlook["retrospective"] = None
+            if (
+                mode == "auto"
+                and forecast_id is None
+                and target_date < today
+                and chosen.issue is None
+            ):
+                issue = retrospective_days(plant.pk, target_date, target_date, today).get(
+                    target_date
+                )
+                if issue is not None:
+                    try:
+                        outlook["retrospective"] = retrospective_value(issue, resolution_minutes)
+                    except DamagedStoredDataError as damage:
+                        log_fault("plant", plant.pk, target_date, "retrospective", damage)
+                    else:
+                        outlook["unavailable_reason"] = "forecast_unavailable"
+            return outlook
+
+
+def day_outlook(
+    plant: Plant,
+    target_date: date,
+    resolution_minutes: int,
+    now: datetime,
+    *,
+    chosen: Chosen,
+) -> dict[str, object]:
+    return method_outlook(
+        plant,
+        chosen.issue,
+        target_date,
+        resolution_minutes,
+        now,
+        past=target_date < plant_today(plant, now),
+        selection=chosen.selection,
+    )

@@ -1,0 +1,1122 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  merge_proof:
+    name: Proof from PR run
+    if: github.event_name == 'push'
+    runs-on: ubuntu-slim
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    outputs:
+      proven: ${{ steps.decision.outputs.proven }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          # The output of: python3 deploy/release_scope.py sparse-patterns
+          sparse-checkout: &shipped-paths |
+            /*
+            !/docs/
+            !/tests/
+            !/scripts/
+            !/web/tests/
+            !/web/integration/
+            !/web/production-tests/
+            !/.agents/
+            !/AGENTS.md
+            !/CLAUDE.md
+            !/.claude/settings.json
+            !/.codex/hooks.json
+            !/.github/dependabot.yml
+            !/qodana.yaml
+            !/qodana-js.yaml
+            !/sonar-project.properties
+            !/.gitignore
+            !/web/.gitignore
+            !/web/.prettierignore
+      - name: Collect the pull request run that tested the tree of this commit
+        continue-on-error: true
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        env:
+          SONAR_ENABLED: ${{ vars.SONAR_ENABLED }}
+        with:
+          script: |
+            const collect = require('./.github/scripts/merge_proof_facts.cjs');
+            const proof = await collect({ github, context });
+            require('fs').writeFileSync(`${process.env.RUNNER_TEMP}/merge-proof.json`, JSON.stringify(proof));
+      - name: Decide whether that run passed every job on this tree
+        id: decision
+        run: python3 deploy/release_authorization.py prove "$RUNNER_TEMP/merge-proof.json"
+
+  same_tree:
+    name: Check each tree once
+    if: ${{ github.event_name == 'pull_request' && !github.event.pull_request.draft }}
+    runs-on: ubuntu-slim
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      duplicate: ${{ steps.classify.outputs.duplicate }}
+    steps:
+      - id: checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+          sparse-checkout: /scripts/same_tree.py
+          sparse-checkout-cone-mode: false
+      - &read-tested-tree
+        name: Read the tree this pull request run tested
+        id: tested
+        env:
+          PULL_REQUEST_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          mapfile -t parents < <(git cat-file commit HEAD | sed -n '/^$/q; s/^parent //p')
+          if [[ ${#parents[@]} -eq 2 && "${parents[1]}" == "$PULL_REQUEST_HEAD" ]]; then
+            git rev-parse 'HEAD^{tree}' > "$RUNNER_TEMP/pr-tested.txt"
+            echo "base=${parents[0]}" >> "$GITHUB_OUTPUT"
+            echo "tree=$(cat "$RUNNER_TEMP/pr-tested.txt")" >> "$GITHUB_OUTPUT"
+          else
+            echo '::warning::HEAD is not the merge of this pull request; no tested tree is recorded.'
+          fi
+      - name: Require the tested tree
+        id: require_tree
+        if: ${{ !cancelled() && steps.tested.outcome == 'success' }}
+        env:
+          TESTED_TREE: ${{ steps.tested.outputs.tree }}
+        run: |
+          if [[ ! "$TESTED_TREE" =~ ^[0-9a-f]{40}$ ]]; then
+            exit 1
+          fi
+      - name: Publish this run's tree marker
+        id: marker
+        if: ${{ !cancelled() && steps.require_tree.outcome == 'success' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ci-tree-${{ steps.tested.outputs.tree }}
+          path: ${{ runner.temp }}/pr-tested.txt
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 1
+      - name: Read earlier runs with this tree marker
+        id: lookup
+        if: ${{ !cancelled() && steps.marker.outcome == 'success' }}
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        env:
+          MARKER: ci-tree-${{ steps.tested.outputs.tree }}
+        with:
+          script: |
+            const fs = require('node:fs');
+            const current = {
+              number: context.issue.number, run_id: context.runId,
+              base_ref: context.payload.pull_request?.base?.ref,
+            };
+            const expected = process.env.MARKER;
+            const facts = { current, runs: [] };
+            const { data: workflow } = await github.rest.actions.getWorkflow({
+              ...context.repo, workflow_id: 'ci.yml',
+            });
+            const artifacts = await github.paginate(github.rest.actions.listArtifactsForRepo, {
+              ...context.repo, name: expected, per_page: 100,
+            });
+            const ids = new Set();
+            for (const marker of artifacts) {
+              if (marker.name !== expected || marker.expired) continue;
+              const id = marker.workflow_run?.id;
+              if (!Number.isSafeInteger(id) || id < 1) throw new Error('Marker has no workflow run');
+              if (id < current.run_id) ids.add(id);
+            }
+            for (const id of ids) {
+              const { data: run } = await github.rest.actions.getWorkflowRun({
+                ...context.repo, run_id: id,
+              });
+              if (run.workflow_id !== workflow.id || run.event !== 'pull_request') continue;
+              facts.runs.push({
+                id: run.id, status: run.status, conclusion: run.conclusion,
+                pulls: run.pull_requests?.map(pull => pull.number),
+                base_ref: run.pull_requests?.[0]?.base?.ref,
+              });
+            }
+            fs.writeFileSync(`${process.env.RUNNER_TEMP}/same-tree.json`, JSON.stringify(facts));
+      - name: Classify the tested tree
+        id: classify
+        if: ${{ !cancelled() && steps.lookup.outcome == 'success' }}
+        run: python3 scripts/same_tree.py "$RUNNER_TEMP/same-tree.json"
+      - name: Fail the tree check when an earlier run already checks it
+        id: reject_duplicate
+        if: ${{ !cancelled() && steps.classify.outputs.duplicate == 'true' }}
+        run: exit 1
+      - name: Report why the tree check could not run
+        id: report_lookup_failure
+        if: ${{ !cancelled() && failure() && steps.classify.outcome == 'skipped' }}
+        shell: 'python3 {0}'
+        env:
+          OUTCOME_checkout: ${{ steps.checkout.outcome }}
+          OUTCOME_tested: ${{ steps.tested.outcome }}
+          OUTCOME_require_tree: ${{ steps.require_tree.outcome }}
+          OUTCOME_marker: ${{ steps.marker.outcome }}
+          OUTCOME_lookup: ${{ steps.lookup.outcome }}
+        run: |
+          import os
+          from pathlib import Path
+
+          message = ('Could not check earlier runs of this tree. Independent checks continue. '
+                     'The tree check failed.')
+          steps = ('checkout', 'tested', 'require_tree', 'marker', 'lookup')
+          failed = [step for step in steps if os.environ[f'OUTCOME_{step}'] == 'failure']
+          lines = [message, f"Failed steps: {', '.join(failed)}",
+                   'Use Re-run failed jobs to repeat the tree check and CI result.']
+          print('\n'.join(lines))
+          with Path(os.environ['GITHUB_STEP_SUMMARY']).open('a', encoding='utf-8') as summary:
+              summary.write('\n\n'.join(lines) + '\n')
+
+  deployment:
+    name: Deployment checks
+    if: &not-a-draft ${{ !github.event.pull_request.draft }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    env:
+      DOCKER_BUILD_RECORD_UPLOAD: 'false'
+      RELEASE_BUILD: ${{ github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') }}
+    steps:
+      - id: checkout
+        uses: &checkout-action actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: *shipped-paths
+      - id: uv
+        if: &after-checkout ${{ !cancelled() && steps.checkout.outcome == 'success' }}
+        uses: &setup-uv astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: 0.13.10
+          enable-cache: false
+      - name: Validate GitHub workflows
+        id: actionlint
+        if: *after-checkout
+        run: >-
+          docker run --rm -v "$PWD:/repo" -w /repo --entrypoint sh
+          rhysd/actionlint:1.7.12@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667
+          -c 'actionlint -color'
+      - name: Check deployment shell scripts
+        id: shellcheck
+        if: *after-checkout
+        run: >-
+          docker run --rm -v "$PWD:/repo" -w /repo --entrypoint sh
+          rhysd/actionlint:1.7.12@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667
+          -c 'shellcheck deploy/*.sh'
+      - name: Verify release failure recovery without cloud access
+        id: release_recovery
+        if: *after-checkout
+        run: >-
+          docker run --rm --network none --cap-drop ALL --entrypoint bash
+          -v "$PWD/deploy:/source:ro"
+          python:3.15.2-slim-trixie@sha256:65a65fc7b30b06cb6df4930fd4650697cb23f4c2698ab81fc87e4b031bc36928
+          /source/test-release.sh
+      - name: Verify the boot script on a stubbed host without cloud access
+        id: boot
+        if: *after-checkout
+        run: >-
+          docker run --rm --network none --entrypoint bash
+          -v "$PWD/deploy:/source:ro" -v "$PWD/infra/terraform/templates:/templates:ro"
+          python:3.15.2-slim-trixie@sha256:65a65fc7b30b06cb6df4930fd4650697cb23f4c2698ab81fc87e4b031bc36928
+          /source/test-boot.sh
+      - name: Verify the systemd units a release installs
+        id: systemd
+        if: *after-checkout
+        run: systemd-analyze verify deploy/systemd/*.service deploy/systemd/*.timer
+      - id: terraform
+        if: *after-checkout
+        uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: 1.17.2
+          terraform_wrapper: false
+      - name: Check Terraform formatting
+        id: terraform_fmt
+        if: &after-terraform ${{ !cancelled() && steps.terraform.outcome == 'success' }}
+        working-directory: infra/terraform
+        run: terraform fmt -check -recursive
+      - name: Initialize Terraform without cloud credentials or backend access
+        id: terraform_init
+        if: *after-terraform
+        working-directory: infra/terraform
+        run: terraform init -backend=false -input=false -lockfile=readonly
+      - name: Validate Terraform
+        id: terraform_validate
+        if: ${{ !cancelled() && steps.terraform_init.outcome == 'success' }}
+        working-directory: infra/terraform
+        run: terraform validate
+      - id: buildx
+        if: *after-checkout
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          version: v0.39.0
+          cache-binary: false
+          driver-opts: image=moby/buildkit:v0.35.0@sha256:aa632b921ef07411d2cb77292cd34213d4f7b384001d6fceef1e1f25bf9752bb
+      - id: archive
+        if: *after-checkout
+        run: mkdir -p "$RUNNER_TEMP/release-images"
+      - name: Build the production backend without cloud credentials
+        id: backend
+        if: &build-image ${{ !cancelled() && steps.checkout.outcome == 'success' && steps.buildx.outcome == 'success' && steps.archive.outcome == 'success' }}
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: Dockerfile
+          platforms: linux/amd64
+          tags: pyracast-backend:ci
+          outputs: type=oci,dest=${{ runner.temp }}/release-images/backend.oci.tar
+          provenance: mode=max
+          sbom: generator=docker/buildkit-syft-scanner:stable-1@sha256:873a7458c3c8ac8e32c7b796c10e1600b07b963d2aa000a72a2d97aaaa2d6315
+          labels: org.opencontainers.image.revision=${{ github.sha }}
+          cache-from: ${{ env.RELEASE_BUILD != 'true' && 'type=gha,scope=backend-linux-amd64,timeout=2m' || '' }}
+          cache-to: ${{ env.RELEASE_BUILD == 'true' && 'type=gha,scope=backend-linux-amd64,mode=max,ignore-error=true,timeout=2m' || '' }}
+      - name: Build the production web without cloud credentials
+        id: web
+        if: *build-image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: web
+          file: web/Dockerfile
+          platforms: linux/amd64
+          tags: pyracast-web:ci
+          outputs: type=oci,dest=${{ runner.temp }}/release-images/web.oci.tar
+          provenance: mode=max
+          sbom: generator=docker/buildkit-syft-scanner:stable-1@sha256:873a7458c3c8ac8e32c7b796c10e1600b07b963d2aa000a72a2d97aaaa2d6315
+          labels: org.opencontainers.image.revision=${{ github.sha }}
+          cache-from: ${{ env.RELEASE_BUILD != 'true' && 'type=gha,scope=web-linux-amd64,timeout=2m' || '' }}
+          cache-to: ${{ env.RELEASE_BUILD == 'true' && 'type=gha,scope=web-linux-amd64,mode=max,ignore-error=true,timeout=2m' || '' }}
+      - name: Build the production gateway
+        id: gateway
+        if: *build-image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: deploy/gateway
+          platforms: linux/amd64
+          tags: pyracast-gateway:ci
+          outputs: type=oci,dest=${{ runner.temp }}/release-images/gateway.oci.tar
+          provenance: mode=max
+          sbom: generator=docker/buildkit-syft-scanner:stable-1@sha256:873a7458c3c8ac8e32c7b796c10e1600b07b963d2aa000a72a2d97aaaa2d6315
+          labels: org.opencontainers.image.revision=${{ github.sha }}
+          cache-from: ${{ env.RELEASE_BUILD != 'true' && 'type=gha,scope=gateway-linux-amd64,timeout=2m' || '' }}
+          cache-to: ${{ env.RELEASE_BUILD == 'true' && 'type=gha,scope=gateway-linux-amd64,mode=max,ignore-error=true,timeout=2m' || '' }}
+      - name: Build the production PostgreSQL image
+        id: postgres
+        if: *build-image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: deploy/postgres
+          platforms: linux/amd64
+          tags: pyracast-postgres:ci
+          outputs: type=oci,dest=${{ runner.temp }}/release-images/postgres.oci.tar
+          provenance: mode=max
+          sbom: generator=docker/buildkit-syft-scanner:stable-1@sha256:873a7458c3c8ac8e32c7b796c10e1600b07b963d2aa000a72a2d97aaaa2d6315
+          labels: org.opencontainers.image.revision=${{ github.sha }}
+          cache-from: ${{ env.RELEASE_BUILD != 'true' && 'type=gha,scope=postgres-linux-amd64,timeout=2m' || '' }}
+          cache-to: ${{ env.RELEASE_BUILD == 'true' && 'type=gha,scope=postgres-linux-amd64,mode=max,ignore-error=true,timeout=2m' || '' }}
+      - name: Build the production RabbitMQ image
+        id: rabbitmq
+        if: *build-image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: deploy/rabbitmq
+          platforms: linux/amd64
+          tags: pyracast-rabbitmq:ci
+          outputs: type=oci,dest=${{ runner.temp }}/release-images/rabbitmq.oci.tar
+          provenance: mode=max
+          sbom: generator=docker/buildkit-syft-scanner:stable-1@sha256:873a7458c3c8ac8e32c7b796c10e1600b07b963d2aa000a72a2d97aaaa2d6315
+          labels: org.opencontainers.image.revision=${{ github.sha }}
+          cache-from: ${{ env.RELEASE_BUILD != 'true' && 'type=gha,scope=rabbitmq-linux-amd64,timeout=2m' || '' }}
+          cache-to: ${{ env.RELEASE_BUILD == 'true' && 'type=gha,scope=rabbitmq-linux-amd64,mode=max,ignore-error=true,timeout=2m' || '' }}
+      - name: Bind the image archives to this exact CI run
+        id: bind
+        if: >-
+          ${{ !cancelled() && steps.uv.outcome == 'success' && steps.backend.outcome == 'success' &&
+          steps.web.outcome == 'success' && steps.gateway.outcome == 'success' &&
+          steps.postgres.outcome == 'success' && steps.rabbitmq.outcome == 'success' }}
+        env:
+          BACKEND_DIGEST: ${{ steps.backend.outputs.digest }}
+          WEB_DIGEST: ${{ steps.web.outputs.digest }}
+          GATEWAY_DIGEST: ${{ steps.gateway.outputs.digest }}
+          POSTGRES_DIGEST: ${{ steps.postgres.outputs.digest }}
+          RABBITMQ_DIGEST: ${{ steps.rabbitmq.outputs.digest }}
+        run: |
+          for image in backend web gateway postgres rabbitmq; do
+            variable="${image^^}_DIGEST"
+            printf '%s\n' "${!variable}" > "$RUNNER_TEMP/release-images/$image.digest"
+          done
+          uv run --no-project --python 3.15.2 python deploy/ci_images.py prepare "$RUNNER_TEMP/release-images" "$GITHUB_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT"
+          bash deploy/oci-images.sh load "$RUNNER_TEMP/release-images" "$GITHUB_SHA"
+          POSTGRES_IMAGE=$(docker image inspect pyracast-postgres:ci --format '{{.Id}}')
+          RABBITMQ_IMAGE=$(docker image inspect pyracast-rabbitmq:ci --format '{{.Id}}')
+          [[ "$POSTGRES_IMAGE" =~ ^sha256:[0-9a-f]{64}$ ]]
+          [[ "$RABBITMQ_IMAGE" =~ ^sha256:[0-9a-f]{64}$ ]]
+          echo "POSTGRES_IMAGE=$POSTGRES_IMAGE" >> "$GITHUB_ENV"
+          echo "RABBITMQ_IMAGE=$RABBITMQ_IMAGE" >> "$GITHUB_ENV"
+      - name: Scan every image; block every high or critical vulnerability
+        id: scan
+        if: &after-binding ${{ !cancelled() && steps.bind.outcome == 'success' }}
+        run: bash deploy/scan-images.sh pyracast-backend:ci pyracast-web:ci pyracast-gateway:ci "$POSTGRES_IMAGE" "$RABBITMQ_IMAGE"
+      - name: Exercise the production images and Compose boundary
+        id: smoke
+        if: *after-binding
+        run: bash deploy/smoke.sh pyracast-backend:ci pyracast-web:ci pyracast-gateway:ci "$POSTGRES_IMAGE" "$RABBITMQ_IMAGE"
+      - name: Rehearse the PostgreSQL 18 to 19 upgrade in disposable clusters
+        id: postgres_upgrade
+        if: *after-binding
+        timeout-minutes: 8
+        run: bash deploy/test-postgres-upgrade.sh pyracast-backend:ci "$POSTGRES_IMAGE"
+      - name: Move queued work to the built broker and back to the previous public broker
+        id: broker_rollback
+        if: *after-binding
+        run: bash deploy/test-broker-rollback.sh pyracast-backend:ci "$RABBITMQ_IMAGE"
+      - name: Retain tested main images for the release
+        id: retain
+        if: ${{ success() && env.RELEASE_BUILD == 'true' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-images-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/release-images/
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 1
+      - name: Summarize step outcomes
+        id: summary
+        if: &not-cancelled ${{ !cancelled() }}
+        shell: python
+        env:
+          OUTCOME_checkout: ${{ steps.checkout.outcome }}
+          OUTCOME_uv: ${{ steps.uv.outcome }}
+          OUTCOME_actionlint: ${{ steps.actionlint.outcome }}
+          OUTCOME_shellcheck: ${{ steps.shellcheck.outcome }}
+          OUTCOME_release_recovery: ${{ steps.release_recovery.outcome }}
+          OUTCOME_boot: ${{ steps.boot.outcome }}
+          OUTCOME_systemd: ${{ steps.systemd.outcome }}
+          OUTCOME_terraform: ${{ steps.terraform.outcome }}
+          OUTCOME_terraform_fmt: ${{ steps.terraform_fmt.outcome }}
+          OUTCOME_terraform_init: ${{ steps.terraform_init.outcome }}
+          OUTCOME_terraform_validate: ${{ steps.terraform_validate.outcome }}
+          OUTCOME_buildx: ${{ steps.buildx.outcome }}
+          OUTCOME_archive: ${{ steps.archive.outcome }}
+          OUTCOME_backend: ${{ steps.backend.outcome }}
+          OUTCOME_web: ${{ steps.web.outcome }}
+          OUTCOME_gateway: ${{ steps.gateway.outcome }}
+          OUTCOME_postgres: ${{ steps.postgres.outcome }}
+          OUTCOME_rabbitmq: ${{ steps.rabbitmq.outcome }}
+          OUTCOME_bind: ${{ steps.bind.outcome }}
+          OUTCOME_scan: ${{ steps.scan.outcome }}
+          OUTCOME_smoke: ${{ steps.smoke.outcome }}
+          OUTCOME_postgres_upgrade: ${{ steps.postgres_upgrade.outcome }}
+          OUTCOME_broker_rollback: ${{ steps.broker_rollback.outcome }}
+          OUTCOME_retain: ${{ steps.retain.outcome }}
+          NOT_APPLICABLE_STEP: ${{ env.RELEASE_BUILD != 'true' && 'retain' || '' }}
+          PREREQUISITES: >-
+            {"checkout": [], "uv": ["checkout"], "actionlint": ["checkout"],
+            "shellcheck": ["checkout"], "release_recovery": ["checkout"], "boot": ["checkout"],
+            "systemd": ["checkout"], "terraform": ["checkout"], "terraform_fmt": ["terraform"],
+            "terraform_init": ["terraform"], "terraform_validate": ["terraform_init"],
+            "buildx": ["checkout"], "archive": ["checkout"],
+            "backend": ["checkout", "buildx", "archive"], "web": ["checkout", "buildx", "archive"],
+            "gateway": ["checkout", "buildx", "archive"], "postgres": ["checkout", "buildx", "archive"],
+            "rabbitmq": ["checkout", "buildx", "archive"],
+            "bind": ["uv", "backend", "web", "gateway", "postgres", "rabbitmq"],
+            "scan": ["bind"], "smoke": ["bind"], "postgres_upgrade": ["bind"],
+            "broker_rollback": ["bind"],
+            "retain": ["checkout", "uv", "actionlint", "shellcheck", "release_recovery", "boot",
+            "systemd", "terraform", "terraform_fmt", "terraform_init", "terraform_validate", "buildx",
+            "archive", "backend", "web", "gateway", "postgres", "rabbitmq", "bind", "scan", "smoke",
+            "postgres_upgrade", "broker_rollback"]}
+        run: &report-step-outcomes |
+          import json
+          import os
+          from pathlib import Path
+
+          prerequisites = json.loads(os.environ.get('PREREQUISITES', '{}'))
+          steps = prerequisites or sorted(
+              key.removeprefix('OUTCOME_').lower() for key in os.environ if key.startswith('OUTCOME_')
+          )
+          outcomes = {step: os.environ[f'OUTCOME_{step}'] or 'skipped' for step in steps}
+          failed = [step for step, outcome in outcomes.items() if outcome == 'failure']
+          skipped = [step for step, outcome in outcomes.items() if outcome == 'skipped']
+          not_applicable = os.environ.get('NOT_APPLICABLE_STEP')
+          if not failed and skipped == [not_applicable]:
+              skipped = []
+          lines = []
+          if failed:
+              lines.append(f"Failed steps: {', '.join(failed)}")
+          if skipped:
+              lines.append(f"Skipped steps: {', '.join(skipped)}")
+          for step in skipped:
+              if step == not_applicable:
+                  lines.append(f'{step}: Not applicable on this event')
+              else:
+                  blocked = [item for item in prerequisites.get(step, ()) if outcomes[item] != 'success']
+                  if blocked:
+                      lines.append(f"{step}: Not run: needs {', '.join(blocked)}")
+          if lines and (part := os.environ.get('MATRIX_PART')):
+              lines.insert(0, f'### Part {part} step outcomes')
+              lines.append('Open each failed step in this job to read its log.')
+          if lines:
+              with Path(os.environ['GITHUB_STEP_SUMMARY']).open('a', encoding='utf-8') as summary:
+                  summary.write('\n\n'.join(lines) + '\n')
+
+  web_production:
+    name: Web production build
+    if: *not-a-draft
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      NEXT_TELEMETRY_DISABLED: '1'
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - &checkout
+        name: Check out the source
+        id: checkout
+        uses: *checkout-action
+        with:
+          persist-credentials: false
+      - &cached-node
+        name: Set up Node.js
+        id: node
+        if: *after-checkout
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 26.13.1
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - id: web_dependencies
+        if: ${{ !cancelled() && steps.node.outcome == 'success' }}
+        run: npm ci --ignore-scripts
+      - id: chromium
+        if: &after-web-dependencies ${{ !cancelled() && steps.web_dependencies.outcome == 'success' }}
+        run: npx --no-install playwright install --with-deps chromium
+      - id: build
+        if: *after-web-dependencies
+        run: npm run build
+      - name: Build the same source a second time for the release scenarios
+        id: second_build
+        if: *after-web-dependencies
+        run: npm run build
+        env:
+          NEXT_DIST_DIR: .next-second
+      - name: Run the worker scenarios against the production web build
+        id: worker
+        if: ${{ !cancelled() && steps.chromium.outcome == 'success' && steps.build.outcome == 'success' && steps.second_build.outcome == 'success' }}
+        run: npm run test:production
+      - name: Run the mocked browser suite against the production web build
+        id: mocked
+        if: >-
+          ${{ !cancelled() && steps.chromium.outcome == 'success' && steps.build.outcome == 'success' &&
+          github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') }}
+        run: npm test
+        env:
+          PLAYWRIGHT_ACCEPT_PASS_ON_RETRY: '1'
+      - name: Upload Playwright failure traces
+        id: traces
+        if: *not-cancelled
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: playwright-production-results-${{ github.run_attempt }}
+          path: |
+            web/production-results/**/trace.zip
+            web/production-results/**/error-context.md
+            web/test-results/**/trace.zip
+            web/test-results/**/error-context.md
+          if-no-files-found: ignore
+          retention-days: 3
+      - name: Summarize step outcomes
+        id: summary
+        if: *not-cancelled
+        shell: python
+        working-directory: .
+        env:
+          OUTCOME_checkout: ${{ steps.checkout.outcome }}
+          OUTCOME_node: ${{ steps.node.outcome }}
+          OUTCOME_web_dependencies: ${{ steps.web_dependencies.outcome }}
+          OUTCOME_chromium: ${{ steps.chromium.outcome }}
+          OUTCOME_build: ${{ steps.build.outcome }}
+          OUTCOME_second_build: ${{ steps.second_build.outcome }}
+          OUTCOME_worker: ${{ steps.worker.outcome }}
+          OUTCOME_mocked: ${{ steps.mocked.outcome }}
+          OUTCOME_traces: ${{ steps.traces.outcome }}
+          NOT_APPLICABLE_STEP: >-
+            ${{ !(github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')) && 'mocked' || '' }}
+          PREREQUISITES: >-
+            {"checkout": [], "node": ["checkout"], "web_dependencies": ["node"],
+            "chromium": ["web_dependencies"], "build": ["web_dependencies"],
+            "second_build": ["web_dependencies"], "worker": ["chromium", "build", "second_build"],
+            "mocked": ["chromium", "build"], "traces": []}
+        run: *report-step-outcomes
+
+  audit:
+    name: Dependency audit
+    if: *not-a-draft
+    runs-on: ubuntu-slim
+    timeout-minutes: 10
+    steps:
+      - *checkout
+      - &cached-uv
+        name: Set up uv
+        id: uv
+        if: *after-checkout
+        uses: *setup-uv
+        with:
+          version: 0.13.10
+          enable-cache: true
+      - name: Set up Node.js
+        id: node
+        if: *after-checkout
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 26.13.1
+      - name: Sync locked Python dependencies
+        id: sync
+        if: &after-uv ${{ !cancelled() && steps.uv.outcome == 'success' }}
+        run: uv sync --locked --no-build
+      - name: Export locked Python requirements
+        id: export
+        if: *after-uv
+        run: uv export --locked --all-groups --all-extras --no-emit-project --no-hashes --output-file audit-requirements.txt
+      - name: Audit locked Python dependencies
+        id: python
+        if: ${{ !cancelled() && steps.sync.outcome == 'success' && steps.export.outcome == 'success' }}
+        run: uv run --locked --no-sync --no-build pip-audit --strict --no-deps --disable-pip --requirement audit-requirements.txt
+      - name: Audit web dependencies against dated exceptions
+        id: web
+        if: ${{ !cancelled() && steps.uv.outcome == 'success' && steps.node.outcome == 'success' }}
+        run: uv run --no-config --locked --no-build --script scripts/npm_audit.py web
+
+  static:
+    name: Static checks
+    needs: merge_proof
+    if: &unproven ${{ !cancelled() && !github.event.pull_request.draft && needs.merge_proof.outputs.proven != 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    env: &test-database
+      PGHOST: 127.0.0.1
+      PGPORT: 55432
+      PGUSER: pyracast
+      PGDATABASE: pyracast
+      PYRACAST_SECRET_KEY: ci-only-key-not-for-deployment
+      NEXT_TELEMETRY_DISABLED: '1'
+    steps:
+      - *checkout
+      - *cached-uv
+      - *cached-node
+      - &sync-project
+        name: Sync locked Python dependencies
+        id: sync
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' && steps.uv.outcome == 'success' }}
+        run: uv sync --locked --no-build
+      - name: Install web dependencies
+        id: web_dependencies
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' && steps.node.outcome == 'success' }}
+        run: npm --prefix web ci --ignore-scripts
+      - &start-postgres
+        name: Start PostgreSQL
+        id: database
+        if: &after-sync ${{ !cancelled() && steps.sync.outcome == 'success' }}
+        run: uv run --locked --no-sync --no-build python -m scripts.start_postgres --ephemeral --non-durable
+      - name: Run source checks
+        id: source_checks
+        if: *after-sync
+        env:
+          PYRACAST_WEB_DEPENDENCIES: ${{ steps.web_dependencies.outcome }}
+        run: uv run --locked --no-sync --no-build python scripts/check.py --static-only
+      - name: Apply database migrations
+        id: migrate
+        if: &after-database ${{ !cancelled() && steps.sync.outcome == 'success' && steps.database.outcome == 'success' }}
+        run: uv run --locked --no-sync --no-build pyracast migrate --noinput
+      - name: Check for unapplied migrations
+        id: migration_check
+        if: *after-database
+        run: uv run --locked --no-sync --no-build pyracast migrate --check
+      - name: Check the application against the prepared database
+        id: application_check
+        if: *after-database
+        run: uv run --locked --no-sync --no-build pyracast check
+      - name: Build the wheel
+        id: wheel
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' && steps.uv.outcome == 'success' }}
+        run: uv build --no-sources
+      - name: Check wheel in an isolated environment
+        id: wheel_import
+        if: ${{ !cancelled() && steps.wheel.outcome == 'success' }}
+        shell: python
+        run: |
+          import os
+          import pathlib
+          import subprocess
+          import tempfile
+          wheel, = pathlib.Path('dist').glob('*.whl')
+          with tempfile.TemporaryDirectory() as directory:
+              root = pathlib.Path(directory)
+              env = root / 'venv'
+              python = env / 'bin/python'
+              variables = os.environ.copy()
+              variables['UV_PROJECT_ENVIRONMENT'] = str(env)
+              subprocess.run(['uv', 'sync', '--locked', '--no-build', '--no-dev', '--no-install-project'],
+                             env=variables, check=True)
+              subprocess.run(['uv', 'pip', 'install', '--python', str(python), '--no-deps',
+                              '--no-build', str(wheel.resolve())], cwd=pathlib.Path.home(), check=True)
+              subprocess.run([str(python), '-I', '-c', 'import pyracast; print(pyracast.__version__)'],
+                             cwd=pathlib.Path.home(), check=True)
+      - name: Summarize step outcomes
+        id: summary
+        if: *not-cancelled
+        shell: python
+        env:
+          OUTCOME_checkout: ${{ steps.checkout.outcome }}
+          OUTCOME_uv: ${{ steps.uv.outcome }}
+          OUTCOME_node: ${{ steps.node.outcome }}
+          OUTCOME_sync: ${{ steps.sync.outcome }}
+          OUTCOME_web_dependencies: ${{ steps.web_dependencies.outcome }}
+          OUTCOME_database: ${{ steps.database.outcome }}
+          OUTCOME_source_checks: ${{ steps.source_checks.outcome }}
+          OUTCOME_migrate: ${{ steps.migrate.outcome }}
+          OUTCOME_migration_check: ${{ steps.migration_check.outcome }}
+          OUTCOME_application_check: ${{ steps.application_check.outcome }}
+          OUTCOME_wheel: ${{ steps.wheel.outcome }}
+          OUTCOME_wheel_import: ${{ steps.wheel_import.outcome }}
+          PREREQUISITES: >-
+            {"checkout": [], "uv": ["checkout"], "node": ["checkout"], "sync": ["checkout", "uv"],
+            "web_dependencies": ["checkout", "node"], "database": ["sync"], "source_checks": ["sync"],
+            "migrate": ["sync", "database"], "migration_check": ["sync", "database"],
+            "application_check": ["sync", "database"], "wheel": ["checkout", "uv"], "wheel_import": ["wheel"]}
+        run: *report-step-outcomes
+
+  python_part:
+    name: Python tests (part ${{ matrix.part }})
+    needs: merge_proof
+    if: *unproven
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4]
+    env: *test-database
+    steps:
+      - *checkout
+      - *cached-uv
+      - *sync-project
+      - *start-postgres
+      - name: Start RabbitMQ
+        id: rabbitmq
+        run: |
+          RABBITMQ_DEFAULT_PASS="$(openssl rand -hex 24)"
+          echo "::add-mask::${RABBITMQ_DEFAULT_PASS}"
+          export RABBITMQ_DEFAULT_PASS
+          docker run -d --name pyracast-rabbitmq -p 127.0.0.1:5672:5672 -e RABBITMQ_DEFAULT_USER=pyracast -e RABBITMQ_DEFAULT_PASS rabbitmq:4.4.1@sha256:183272aa2ff82718cabeef343de8d9a900931ea65fda4e563fed2a6d9efde578
+          for _ in $(seq 1 90); do
+            if docker exec --user rabbitmq pyracast-rabbitmq rabbitmq-diagnostics -q check_running; then
+              echo 'PYRACAST_LIVE_QUEUE=1' >> "$GITHUB_ENV"
+              echo "PYRACAST_RABBITMQ_URL=amqp://pyracast:${RABBITMQ_DEFAULT_PASS}@127.0.0.1:5672/%2F" >> "$GITHUB_ENV"
+              exit 0
+            fi
+            sleep 1
+          done
+          docker logs pyracast-rabbitmq
+          exit 1
+      - name: Run the Python tests
+        id: tests
+        env:
+          PYTEST_XDIST_AUTO_NUM_WORKERS: '2'
+        run: >-
+          uv run --locked --no-sync --no-build python scripts/check.py --tests-only --shard ${{ matrix.part }}/${{ strategy.job-total }}
+          --shard-output "$RUNNER_TEMP/python-part"
+      - name: Upload the part's verified execution and coverage data
+        id: evidence
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: python-part-${{ matrix.part }}
+          path: |
+            ${{ runner.temp }}/python-part/manifest.json
+            ${{ runner.temp }}/python-part/results.json
+            ${{ runner.temp }}/python-part/coverage.dat
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 1
+      - name: Summarize failures in this Python part
+        id: summary
+        if: &report-matrix-failure ${{ !cancelled() && failure() }}
+        shell: python
+        env:
+          MATRIX_PART: ${{ matrix.part }}
+          OUTCOME_checkout: ${{ steps.checkout.outcome }}
+          OUTCOME_uv: ${{ steps.uv.outcome }}
+          OUTCOME_sync: ${{ steps.sync.outcome }}
+          OUTCOME_database: ${{ steps.database.outcome }}
+          OUTCOME_rabbitmq: ${{ steps.rabbitmq.outcome }}
+          OUTCOME_tests: ${{ steps.tests.outcome }}
+          OUTCOME_evidence: ${{ steps.evidence.outcome }}
+        run: *report-step-outcomes
+
+  web_part:
+    name: Web tests (part ${{ matrix.part }})
+    needs: merge_proof
+    if: *unproven
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2]
+    env:
+      NEXT_TELEMETRY_DISABLED: '1'
+    steps:
+      - *checkout
+      - *cached-node
+      - name: Install web dependencies
+        id: web_dependencies
+        run: npm ci --ignore-scripts
+        working-directory: web
+      - name: Install Chromium
+        id: chromium
+        run: npx --no-install playwright install --with-deps chromium
+        working-directory: web
+      - name: Build and run the web coverage tests
+        id: build_and_test
+        run: npm run test:coverage -- --shard=${{ matrix.part }}/${{ strategy.job-total }}
+        env:
+          CI_WEB_TEST_BUILD: '1'
+        working-directory: web
+      - name: Upload Playwright failure traces
+        id: traces
+        if: *not-cancelled
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: playwright-results-web-${{ matrix.part }}-${{ github.run_attempt }}
+          path: |
+            web/coverage/test-results/**/trace.zip
+            web/coverage/test-results/**/error-context.md
+          if-no-files-found: ignore
+          retention-days: 3
+      - name: Upload the part's verified execution and coverage data
+        id: evidence
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: web-part-${{ matrix.part }}
+          path: web/coverage/part.json
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 1
+      - name: Summarize failures in this web part
+        id: summary
+        if: *report-matrix-failure
+        shell: python
+        env:
+          MATRIX_PART: ${{ matrix.part }}
+          OUTCOME_checkout: ${{ steps.checkout.outcome }}
+          OUTCOME_node: ${{ steps.node.outcome }}
+          OUTCOME_web_dependencies: ${{ steps.web_dependencies.outcome }}
+          OUTCOME_chromium: ${{ steps.chromium.outcome }}
+          OUTCOME_build_and_test: ${{ steps.build_and_test.outcome }}
+          OUTCOME_traces: ${{ steps.traces.outcome }}
+          OUTCOME_evidence: ${{ steps.evidence.outcome }}
+        run: *report-step-outcomes
+
+  browser_scenarios:
+    name: Browser scenarios
+    needs: merge_proof
+    if: *unproven
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    env: *test-database
+    steps:
+      - *checkout
+      - *cached-uv
+      - *cached-node
+      - *sync-project
+      - *start-postgres
+      - name: Compile translations
+        id: catalogs
+        if: *after-sync
+        run: uv run --locked --no-sync --no-build python scripts/translations.py
+      - name: Install web dependencies
+        id: web_dependencies
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' && steps.node.outcome == 'success' }}
+        working-directory: web
+        run: npm ci --ignore-scripts
+      - name: Install Chromium
+        id: chromium
+        if: *after-web-dependencies
+        working-directory: web
+        run: npx --no-install playwright install --with-deps chromium
+      - name: Build the app for the browser scenarios
+        id: build
+        if: *after-web-dependencies
+        env:
+          CI_WEB_TEST_BUILD: '1'
+        working-directory: web
+        run: npm run build
+      - name: Run the browser scenarios against Django and PostgreSQL
+        id: scenarios
+        if: >-
+          ${{ !cancelled() && steps.database.outcome == 'success' && steps.catalogs.outcome == 'success' &&
+          steps.chromium.outcome == 'success' && steps.build.outcome == 'success' }}
+        run: uv run --locked --no-sync --no-build python -m pytest -p scripts.pytest_shard tests/e2e -m browser -n 1 --no-cov
+      - name: Upload Playwright failure traces
+        id: traces
+        if: *not-cancelled
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: playwright-results-browser-${{ github.run_attempt }}
+          path: |
+            web/integration-results/**/trace.zip
+            web/integration-results/**/error-context.md
+          if-no-files-found: ignore
+          retention-days: 3
+      - name: Summarize step outcomes
+        id: summary
+        if: *not-cancelled
+        shell: python
+        env:
+          OUTCOME_checkout: ${{ steps.checkout.outcome }}
+          OUTCOME_uv: ${{ steps.uv.outcome }}
+          OUTCOME_node: ${{ steps.node.outcome }}
+          OUTCOME_sync: ${{ steps.sync.outcome }}
+          OUTCOME_database: ${{ steps.database.outcome }}
+          OUTCOME_catalogs: ${{ steps.catalogs.outcome }}
+          OUTCOME_web_dependencies: ${{ steps.web_dependencies.outcome }}
+          OUTCOME_chromium: ${{ steps.chromium.outcome }}
+          OUTCOME_build: ${{ steps.build.outcome }}
+          OUTCOME_scenarios: ${{ steps.scenarios.outcome }}
+          OUTCOME_traces: ${{ steps.traces.outcome }}
+          PREREQUISITES: >-
+            {"checkout": [], "uv": ["checkout"], "node": ["checkout"], "sync": ["checkout", "uv"],
+            "database": ["sync"], "catalogs": ["sync"], "web_dependencies": ["checkout", "node"],
+            "chromium": ["web_dependencies"], "build": ["web_dependencies"],
+            "scenarios": ["database", "catalogs", "chromium", "build"], "traces": []}
+        run: *report-step-outcomes
+
+  scientific:
+    name: Scientific libraries
+    needs: merge_proof
+    if: *unproven
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - *checkout
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: 0.13.10
+          enable-cache: true
+          cache-suffix: scientific
+      - name: Check scientific dependencies
+        shell: python
+        run: |
+          import subprocess
+          subprocess.run(['uv', 'python', 'install', '3.15.2'], check=True)
+          python = subprocess.check_output(['uv', 'python', 'find', '3.15.2'], text=True).strip()
+          subprocess.run([python, 'scripts/check_scientific.py'], check=True)
+
+  python_coverage:
+    name: Python coverage
+    needs: python_part
+    if: ${{ !cancelled() && needs.python_part.result == 'success' }}
+    runs-on: ubuntu-slim
+    timeout-minutes: 10
+    permissions: &read-artifacts
+      contents: read
+      actions: read
+    outputs:
+      coverage: ${{ steps.coverage.outputs.artifact-id }}
+    env: *test-database
+    steps:
+      - *checkout
+      - *cached-uv
+      - run: uv sync --locked --no-build
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: python-part-*
+          path: ${{ runner.temp }}/python-parts
+          github-token: ${{ github.token }}
+          run-id: ${{ github.run_id }}
+          digest-mismatch: error
+      - id: combine
+        run: uv run --locked --no-sync --no-build python scripts/check.py --combine-shards "$RUNNER_TEMP/python-parts"
+      - id: coverage
+        if: &after-combine ${{ !cancelled() && steps.combine.outcome == 'success' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coverage
+          path: coverage.xml
+          overwrite: true
+          if-no-files-found: error
+          retention-days: 7
+      - id: test-results
+        if: *after-combine
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: test-results
+          path: test-results.json
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 7
+      - id: test-durations
+        if: *after-combine
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: test-durations
+          path: test-durations.json
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 7
+
+  web_coverage:
+    name: Web coverage
+    needs: web_part
+    if: ${{ !cancelled() && needs.web_part.result == 'success' }}
+    runs-on: ubuntu-slim
+    timeout-minutes: 10
+    permissions: *read-artifacts
+    outputs:
+      web-coverage: ${{ steps.web-coverage.outputs.artifact-id }}
+    steps:
+      - *checkout
+      - *cached-node
+      - run: npm ci --ignore-scripts
+        working-directory: web
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: web-part-*
+          path: ${{ runner.temp }}/web-parts
+          github-token: ${{ github.token }}
+          run-id: ${{ github.run_id }}
+          digest-mismatch: error
+      - id: combine
+        run: npm run test:coverage-combine -- "$RUNNER_TEMP/web-parts"
+        working-directory: web
+      - id: web-coverage
+        if: *after-combine
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: web-coverage
+          path: web/coverage/lcov.info
+          overwrite: true
+          if-no-files-found: error
+          retention-days: 7
+
+  sonar:
+    name: Sonar quality gate
+    needs: [python_coverage, web_coverage]
+    if: >-
+      vars.SONAR_ENABLED == 'true' &&
+      !cancelled() &&
+      needs.python_coverage.result == 'success' &&
+      needs.web_coverage.result == 'success' &&
+      github.actor != 'dependabot[bot]' &&
+      (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
+    env:
+      COVERAGE_ARTIFACT: ${{ needs.python_coverage.outputs.coverage }}
+      WEB_COVERAGE_ARTIFACT: ${{ needs.web_coverage.outputs.web-coverage }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Require the artifacts the producing jobs uploaded
+        run: |
+          [[ $COVERAGE_ARTIFACT =~ ^[0-9]+$ ]]
+          [[ $WEB_COVERAGE_ARTIFACT =~ ^[0-9]+$ ]]
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ env.COVERAGE_ARTIFACT }}
+          github-token: ${{ github.token }}
+          run-id: ${{ github.run_id }}
+          digest-mismatch: error
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ env.WEB_COVERAGE_ARTIFACT }}
+          path: web/coverage
+          github-token: ${{ github.token }}
+          run-id: ${{ github.run_id }}
+          digest-mismatch: error
+      - name: Validate Sonar configuration
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+          SONAR_PROJECT_KEY: ${{ vars.SONAR_PROJECT_KEY }}
+          SONAR_ORGANIZATION: ${{ vars.SONAR_ORGANIZATION }}
+        run: python3 scripts/sonar_configuration.py
+      - uses: SonarSource/sonarqube-scan-action@70bad232163b09d998ea0707ee80c0ec80798c16 # v8.5.1
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+          SONAR_PROJECT_KEY: ${{ vars.SONAR_PROJECT_KEY }}
+          SONAR_ORGANIZATION: ${{ vars.SONAR_ORGANIZATION }}
+
+  ci_result:
+    name: CI result
+    needs: [merge_proof, same_tree, deployment, web_production, audit, static, python_part, web_part, browser_scenarios, scientific, python_coverage, web_coverage, sonar]
+    if: *not-cancelled
+    runs-on: ubuntu-slim
+    timeout-minutes: 5
+    steps:
+      - *checkout
+      - name: Require every CI job
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+          PULL_REQUEST_DRAFT: ${{ github.event.pull_request.draft }}
+        run: python3 scripts/ci_result.py
+
+  # Outside CI result, and no repository code runs here: the push of the squash merge compares this
+  # record of the tested base and tree with its own commit. Without it that push runs every job.
+  pr_tested:
+    name: Record the tested tree
+    needs: ci_result
+    if: ${{ !cancelled() && github.event_name == 'pull_request' && !github.event.pull_request.draft && needs.ci_result.result == 'success' }}
+    runs-on: ubuntu-slim
+    timeout-minutes: 5
+    continue-on-error: true
+    steps:
+      - *checkout
+      - *read-tested-tree
+      - name: Record the tested tree for the push of its squash merge
+        if: steps.tested.outputs.tree != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pr-tested-${{ github.event.pull_request.number }}-${{ steps.tested.outputs.base }}-${{ steps.tested.outputs.tree }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/pr-tested.txt
+          if-no-files-found: error
+          retention-days: 7
+
+  stop_after_same_tree:
+    name: Stop on tree check
+    needs: same_tree
+    if: ${{ !cancelled() && github.event_name == 'pull_request' && !github.event.pull_request.draft && needs.same_tree.outputs.duplicate == 'true' }}
+    runs-on: ubuntu-slim
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: Cancel the duplicate run
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: 'await github.rest.actions.cancelWorkflowRun({ ...context.repo, run_id: context.runId });'

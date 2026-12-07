@@ -1,0 +1,4189 @@
+{
+ "invitation": {
+  "resent": [
+   201,
+   {
+    "created_at": "2026-11-09T13:00:00Z",
+    "delivery_status": "pending",
+    "email": "new-viewer@example.test",
+    "expires_at": "2026-11-16T13:00:00Z",
+    "id": 3,
+    "role": "viewer",
+    "state": "pending"
+   },
+   {
+    "en": {
+     "html": "<!doctype html>\n<html lang=\"en\" dir=\"ltr\">\n<head>\n  <meta charset=\"utf-8\">\n  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n  <meta name=\"x-apple-disable-message-reformatting\">\n  <meta name=\"format-detection\" content=\"telephone=no,date=no,address=no,email=no\">\n  <meta name=\"color-scheme\" content=\"light dark\">\n  <meta name=\"supported-color-schemes\" content=\"light dark\">\n  <title>Workspace invitation</title>\n  <style>\n    :root { color-scheme: light dark; supported-color-schemes: light dark; }\n    @media (prefers-color-scheme: dark) {\n      .mail-page { background-color: #0f1a1f !important; }\n      .mail-card { background-color: #16252c !important; border-color: #2b3f49 !important; }\n      .mail-content, .mail-content *, .mail-wordmark { color: #e6edf0 !important; }\n      .mail-content .mail-muted { color: #a9b8c0 !important; }\n      .mail-rule { border-color: #2b3f49 !important; }\n      .mail-content .mail-code { background-color: #0f1a1f !important; border-color: #2b3f49 !important; color: #e6edf0 !important; }\n      .mail-content .mail-notice { background-color: #fdf6e7 !important; }\n      .mail-content .mail-notice, .mail-content .mail-notice * { color: #172b36 !important; }\n      .mail-button { background-color: #d7ebe6 !important; }\n      .mail-content .mail-button a { color: #09383a !important; }\n    }\n  </style>\n</head>\n<body class=\"mail-page\" style=\"margin:0;padding:0;background-color:#f9f7f2;color:#172b36;font-family:Arial,Helvetica,sans-serif;font-size:16px;line-height:1.5;\">\n  <div role=\"article\" aria-roledescription=\"email\" aria-label=\"Pyracast workspace invitation\" lang=\"en\" dir=\"ltr\">\n  <table role=\"presentation\" class=\"mail-page\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" style=\"border-collapse:collapse;background-color:#f9f7f2;\">\n    <tr><td align=\"center\" style=\"padding:20px 12px;\">\n      <!--[if mso]><table role=\"presentation\" width=\"600\" cellpadding=\"0\" cellspacing=\"0\"><tr><td><![endif]-->\n      <table role=\"presentation\" class=\"mail-card\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" style=\"max-width:600px;border-collapse:collapse;background-color:#ffffff;border:1px solid #dce3e8;font-family:Arial,Helvetica,sans-serif;font-size:16px;line-height:1.5;\">\n        <tr><td class=\"mail-wordmark mail-rule\" style=\"padding:18px 24px;border-bottom:1px solid #dce3e8;font-family:Arial,Helvetica,sans-serif;font-size:18px;line-height:1.3;font-weight:bold;color:#09383a;\">pyracast</td></tr>\n        <tr><td class=\"mail-content\" style=\"padding:24px;font-family:Arial,Helvetica,sans-serif;font-size:16px;line-height:1.5;color:#172b36;overflow-wrap:anywhere;word-wrap:break-word;\">\n<h1 style=\"font-family:Arial,Helvetica,sans-serif;margin:0 0 16px;font-size:22px;line-height:1.3;\">Workspace invitation</h1>\n<p style=\"font-family:Arial,Helvetica,sans-serif;margin:0 0 12px;\">You are invited to Tenant.</p>\n<p style=\"font-family:Arial,Helvetica,sans-serif;margin:0 0 12px;\"><strong>Invited role:</strong> Member<br><strong>Invitation expires:</strong> 16 Nov 2026, 16:00 (UTC+3)</p>\n<p style=\"font-family:Arial,Helvetica,sans-serif;margin:0;\">Sign in or create an account with new-viewer@example.test, then verify your email to accept the invitation.</p>\n\n<table role=\"presentation\" cellpadding=\"0\" cellspacing=\"0\" style=\"margin:24px 0;border-collapse:collapse;\">\n  <tr><td class=\"mail-button\" bgcolor=\"#09383a\" style=\"mso-padding-alt:12px 22px;border-radius:4px;background-color:#09383a;text-align:center;\">\n    <a href=\"https://testserver/app/invitation/#token=<token>\" style=\"display:block;padding:12px 22px;font-family:Arial,Helvetica,sans-serif;font-size:16px;line-height:20px;font-weight:bold;color:#ffffff;text-decoration:none;\">Review invitation</a>\n  </td></tr>\n</table>\n<p class=\"mail-muted\" style=\"margin:0 0 6px;font-family:Arial,Helvetica,sans-serif;color:#526370;font-size:13px;\">Or copy this link into your browser:</p>\n<p style=\"margin:0;font-family:Arial,Helvetica,sans-serif;font-size:13px;word-break:break-all;\"><a href=\"https://testserver/app/invitation/#token=<token>\" style=\"color:#09383a;text-decoration:underline;\">https://testserver/app/invitation/#token=<token></a></p>\n\n</td></tr>\n      </table>\n      <!--[if mso]></td></tr></table><![endif]-->\n    </td></tr>\n  </table>\n  </div>\n</body>\n</html>\n",
+     "subject": "Pyracast workspace invitation",
+     "text": "Pyracast\n\nWorkspace invitation\n\nYou are invited to Tenant.\n\nInvited role: Member\nInvitation expires: 16 Nov 2026, 16:00 (UTC+3)\n\nSign in or create an account with new-viewer@example.test, then verify your email to accept the invitation.\n\nReview invitation: https://testserver/app/invitation/#token=<token>"
+    },
+    "tr": {
+     "html": "<!doctype html>\n<html lang=\"tr\" dir=\"ltr\">\n<head>\n  <meta charset=\"utf-8\">\n  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n  <meta name=\"x-apple-disable-message-reformatting\">\n  <meta name=\"format-detection\" content=\"telephone=no,date=no,address=no,email=no\">\n  <meta name=\"color-scheme\" content=\"light dark\">\n  <meta name=\"supported-color-schemes\" content=\"light dark\">\n  <title>Çalışma alanı daveti</title>\n  <style>\n    :root { color-scheme: light dark; supported-color-schemes: light dark; }\n    @media (prefers-color-scheme: dark) {\n      .mail-page { background-color: #0f1a1f !important; }\n      .mail-card { background-color: #16252c !important; border-color: #2b3f49 !important; }\n      .mail-content, .mail-content *, .mail-wordmark { color: #e6edf0 !important; }\n      .mail-content .mail-muted { color: #a9b8c0 !important; }\n      .mail-rule { border-color: #2b3f49 !important; }\n      .mail-content .mail-code { background-color: #0f1a1f !important; border-color: #2b3f49 !important; color: #e6edf0 !important; }\n      .mail-content .mail-notice { background-color: #fdf6e7 !important; }\n      .mail-content .mail-notice, .mail-content .mail-notice * { color: #172b36 !important; }\n      .mail-button { background-color: #d7ebe6 !important; }\n      .mail-content .mail-button a { color: #09383a !important; }\n    }\n  </style>\n</head>\n<body class=\"mail-page\" style=\"margin:0;padding:0;background-color:#f9f7f2;color:#172b36;font-family:Arial,Helvetica,sans-serif;font-size:16px;line-height:1.5;\">\n  <div role=\"article\" aria-roledescription=\"email\" aria-label=\"Pyracast çalışma alanı daveti\" lang=\"tr\" dir=\"ltr\">\n  <table role=\"presentation\" class=\"mail-page\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" style=\"border-collapse:collapse;background-color:#f9f7f2;\">\n    <tr><td align=\"center\" style=\"padding:20px 12px;\">\n      <!--[if mso]><table role=\"presentation\" width=\"600\" cellpadding=\"0\" cellspacing=\"0\"><tr><td><![endif]-->\n      <table role=\"presentation\" class=\"mail-card\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" style=\"max-width:600px;border-collapse:collapse;background-color:#ffffff;border:1px solid #dce3e8;font-family:Arial,Helvetica,sans-serif;font-size:16px;line-height:1.5;\">\n        <tr><td class=\"mail-wordmark mail-rule\" style=\"padding:18px 24px;border-bottom:1px solid #dce3e8;font-family:Arial,Helvetica,sans-serif;font-size:18px;line-height:1.3;font-weight:bold;color:#09383a;\">pyracast</td></tr>\n        <tr><td class=\"mail-content\" style=\"padding:24px;font-family:Arial,Helvetica,sans-serif;font-size:16px;line-height:1.5;color:#172b36;overflow-wrap:anywhere;word-wrap:break-word;\">\n<h1 style=\"font-family:Arial,Helvetica,sans-serif;margin:0 0 16px;font-size:22px;line-height:1.3;\">Çalışma alanı daveti</h1>\n<p style=\"font-family:Arial,Helvetica,sans-serif;margin:0 0 12px;\">Tenant çalışma alanına davet edildiniz.</p>\n<p style=\"font-family:Arial,Helvetica,sans-serif;margin:0 0 12px;\"><strong>Davet edildiğiniz rol:</strong> Üye<br><strong>Davetin son geçerlilik zamanı:</strong> 16 Kasım 2026, 16:00 (UTC+3)</p>\n<p style=\"font-family:Arial,Helvetica,sans-serif;margin:0;\">new-viewer@example.test adresiyle giriş yapın veya hesap oluşturun, ardından daveti kabul etmek için e-posta adresinizi doğrulayın.</p>\n\n<table role=\"presentation\" cellpadding=\"0\" cellspacing=\"0\" style=\"margin:24px 0;border-collapse:collapse;\">\n  <tr><td class=\"mail-button\" bgcolor=\"#09383a\" style=\"mso-padding-alt:12px 22px;border-radius:4px;background-color:#09383a;text-align:center;\">\n    <a href=\"https://testserver/app/invitation/#token=<token>\" style=\"display:block;padding:12px 22px;font-family:Arial,Helvetica,sans-serif;font-size:16px;line-height:20px;font-weight:bold;color:#ffffff;text-decoration:none;\">Daveti incele</a>\n  </td></tr>\n</table>\n<p class=\"mail-muted\" style=\"margin:0 0 6px;font-family:Arial,Helvetica,sans-serif;color:#526370;font-size:13px;\">Ya da bu bağlantıyı tarayıcınıza kopyalayın:</p>\n<p style=\"margin:0;font-family:Arial,Helvetica,sans-serif;font-size:13px;word-break:break-all;\"><a href=\"https://testserver/app/invitation/#token=<token>\" style=\"color:#09383a;text-decoration:underline;\">https://testserver/app/invitation/#token=<token></a></p>\n\n</td></tr>\n      </table>\n      <!--[if mso]></td></tr></table><![endif]-->\n    </td></tr>\n  </table>\n  </div>\n</body>\n</html>\n",
+     "subject": "Pyracast çalışma alanı daveti",
+     "text": "Pyracast\n\nÇalışma alanı daveti\n\nTenant çalışma alanına davet edildiniz.\n\nDavet edildiğiniz rol: Üye\nDavetin son geçerlilik zamanı: 16 Kasım 2026, 16:00 (UTC+3)\n\nnew-viewer@example.test adresiyle giriş yapın veya hesap oluşturun, ardından daveti kabul etmek için e-posta adresinizi doğrulayın.\n\nDaveti incele: https://testserver/app/invitation/#token=<token>"
+    }
+   }
+  ],
+  "sent": [
+   201,
+   {
+    "created_at": "2026-11-09T13:00:00Z",
+    "delivery_status": "pending",
+    "email": "new-viewer@example.test",
+    "expires_at": "2026-11-16T13:00:00Z",
+    "id": 2,
+    "role": "viewer",
+    "state": "pending"
+   },
+   {
+    "en": {
+     "html": "<!doctype html>\n<html lang=\"en\" dir=\"ltr\">\n<head>\n  <meta charset=\"utf-8\">\n  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n  <meta name=\"x-apple-disable-message-reformatting\">\n  <meta name=\"format-detection\" content=\"telephone=no,date=no,address=no,email=no\">\n  <meta name=\"color-scheme\" content=\"light dark\">\n  <meta name=\"supported-color-schemes\" content=\"light dark\">\n  <title>Workspace invitation</title>\n  <style>\n    :root { color-scheme: light dark; supported-color-schemes: light dark; }\n    @media (prefers-color-scheme: dark) {\n      .mail-page { background-color: #0f1a1f !important; }\n      .mail-card { background-color: #16252c !important; border-color: #2b3f49 !important; }\n      .mail-content, .mail-content *, .mail-wordmark { color: #e6edf0 !important; }\n      .mail-content .mail-muted { color: #a9b8c0 !important; }\n      .mail-rule { border-color: #2b3f49 !important; }\n      .mail-content .mail-code { background-color: #0f1a1f !important; border-color: #2b3f49 !important; color: #e6edf0 !important; }\n      .mail-content .mail-notice { background-color: #fdf6e7 !important; }\n      .mail-content .mail-notice, .mail-content .mail-notice * { color: #172b36 !important; }\n      .mail-button { background-color: #d7ebe6 !important; }\n      .mail-content .mail-button a { color: #09383a !important; }\n    }\n  </style>\n</head>\n<body class=\"mail-page\" style=\"margin:0;padding:0;background-color:#f9f7f2;color:#172b36;font-family:Arial,Helvetica,sans-serif;font-size:16px;line-height:1.5;\">\n  <div role=\"article\" aria-roledescription=\"email\" aria-label=\"Pyracast workspace invitation\" lang=\"en\" dir=\"ltr\">\n  <table role=\"presentation\" class=\"mail-page\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" style=\"border-collapse:collapse;background-color:#f9f7f2;\">\n    <tr><td align=\"center\" style=\"padding:20px 12px;\">\n      <!--[if mso]><table role=\"presentation\" width=\"600\" cellpadding=\"0\" cellspacing=\"0\"><tr><td><![endif]-->\n      <table role=\"presentation\" class=\"mail-card\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" style=\"max-width:600px;border-collapse:collapse;background-color:#ffffff;border:1px solid #dce3e8;font-family:Arial,Helvetica,sans-serif;font-size:16px;line-height:1.5;\">\n        <tr><td class=\"mail-wordmark mail-rule\" style=\"padding:18px 24px;border-bottom:1px solid #dce3e8;font-family:Arial,Helvetica,sans-serif;font-size:18px;line-height:1.3;font-weight:bold;color:#09383a;\">pyracast</td></tr>\n        <tr><td class=\"mail-content\" style=\"padding:24px;font-family:Arial,Helvetica,sans-serif;font-size:16px;line-height:1.5;color:#172b36;overflow-wrap:anywhere;word-wrap:break-word;\">\n<h1 style=\"font-family:Arial,Helvetica,sans-serif;margin:0 0 16px;font-size:22px;line-height:1.3;\">Workspace invitation</h1>\n<p style=\"font-family:Arial,Helvetica,sans-serif;margin:0 0 12px;\">You are invited to Tenant.</p>\n<p style=\"font-family:Arial,Helvetica,sans-serif;margin:0 0 12px;\"><strong>Invited role:</strong> Member<br><strong>Invitation expires:</strong> 16 Nov 2026, 16:00 (UTC+3)</p>\n<p style=\"font-family:Arial,Helvetica,sans-serif;margin:0;\">Sign in or create an account with new-viewer@example.test, then verify your email to accept the invitation.</p>\n\n<table role=\"presentation\" cellpadding=\"0\" cellspacing=\"0\" style=\"margin:24px 0;border-collapse:collapse;\">\n  <tr><td class=\"mail-button\" bgcolor=\"#09383a\" style=\"mso-padding-alt:12px 22px;border-radius:4px;background-color:#09383a;text-align:center;\">\n    <a href=\"https://testserver/app/invitation/#token=<token>\" style=\"display:block;padding:12px 22px;font-family:Arial,Helvetica,sans-serif;font-size:16px;line-height:20px;font-weight:bold;color:#ffffff;text-decoration:none;\">Review invitation</a>\n  </td></tr>\n</table>\n<p class=\"mail-muted\" style=\"margin:0 0 6px;font-family:Arial,Helvetica,sans-serif;color:#526370;font-size:13px;\">Or copy this link into your browser:</p>\n<p style=\"margin:0;font-family:Arial,Helvetica,sans-serif;font-size:13px;word-break:break-all;\"><a href=\"https://testserver/app/invitation/#token=<token>\" style=\"color:#09383a;text-decoration:underline;\">https://testserver/app/invitation/#token=<token></a></p>\n\n</td></tr>\n      </table>\n      <!--[if mso]></td></tr></table><![endif]-->\n    </td></tr>\n  </table>\n  </div>\n</body>\n</html>\n",
+     "subject": "Pyracast workspace invitation",
+     "text": "Pyracast\n\nWorkspace invitation\n\nYou are invited to Tenant.\n\nInvited role: Member\nInvitation expires: 16 Nov 2026, 16:00 (UTC+3)\n\nSign in or create an account with new-viewer@example.test, then verify your email to accept the invitation.\n\nReview invitation: https://testserver/app/invitation/#token=<token>"
+    },
+    "tr": {
+     "html": "<!doctype html>\n<html lang=\"tr\" dir=\"ltr\">\n<head>\n  <meta charset=\"utf-8\">\n  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n  <meta name=\"x-apple-disable-message-reformatting\">\n  <meta name=\"format-detection\" content=\"telephone=no,date=no,address=no,email=no\">\n  <meta name=\"color-scheme\" content=\"light dark\">\n  <meta name=\"supported-color-schemes\" content=\"light dark\">\n  <title>Çalışma alanı daveti</title>\n  <style>\n    :root { color-scheme: light dark; supported-color-schemes: light dark; }\n    @media (prefers-color-scheme: dark) {\n      .mail-page { background-color: #0f1a1f !important; }\n      .mail-card { background-color: #16252c !important; border-color: #2b3f49 !important; }\n      .mail-content, .mail-content *, .mail-wordmark { color: #e6edf0 !important; }\n      .mail-content .mail-muted { color: #a9b8c0 !important; }\n      .mail-rule { border-color: #2b3f49 !important; }\n      .mail-content .mail-code { background-color: #0f1a1f !important; border-color: #2b3f49 !important; color: #e6edf0 !important; }\n      .mail-content .mail-notice { background-color: #fdf6e7 !important; }\n      .mail-content .mail-notice, .mail-content .mail-notice * { color: #172b36 !important; }\n      .mail-button { background-color: #d7ebe6 !important; }\n      .mail-content .mail-button a { color: #09383a !important; }\n    }\n  </style>\n</head>\n<body class=\"mail-page\" style=\"margin:0;padding:0;background-color:#f9f7f2;color:#172b36;font-family:Arial,Helvetica,sans-serif;font-size:16px;line-height:1.5;\">\n  <div role=\"article\" aria-roledescription=\"email\" aria-label=\"Pyracast çalışma alanı daveti\" lang=\"tr\" dir=\"ltr\">\n  <table role=\"presentation\" class=\"mail-page\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" style=\"border-collapse:collapse;background-color:#f9f7f2;\">\n    <tr><td align=\"center\" style=\"padding:20px 12px;\">\n      <!--[if mso]><table role=\"presentation\" width=\"600\" cellpadding=\"0\" cellspacing=\"0\"><tr><td><![endif]-->\n      <table role=\"presentation\" class=\"mail-card\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" style=\"max-width:600px;border-collapse:collapse;background-color:#ffffff;border:1px solid #dce3e8;font-family:Arial,Helvetica,sans-serif;font-size:16px;line-height:1.5;\">\n        <tr><td class=\"mail-wordmark mail-rule\" style=\"padding:18px 24px;border-bottom:1px solid #dce3e8;font-family:Arial,Helvetica,sans-serif;font-size:18px;line-height:1.3;font-weight:bold;color:#09383a;\">pyracast</td></tr>\n        <tr><td class=\"mail-content\" style=\"padding:24px;font-family:Arial,Helvetica,sans-serif;font-size:16px;line-height:1.5;color:#172b36;overflow-wrap:anywhere;word-wrap:break-word;\">\n<h1 style=\"font-family:Arial,Helvetica,sans-serif;margin:0 0 16px;font-size:22px;line-height:1.3;\">Çalışma alanı daveti</h1>\n<p style=\"font-family:Arial,Helvetica,sans-serif;margin:0 0 12px;\">Tenant çalışma alanına davet edildiniz.</p>\n<p style=\"font-family:Arial,Helvetica,sans-serif;margin:0 0 12px;\"><strong>Davet edildiğiniz rol:</strong> Üye<br><strong>Davetin son geçerlilik zamanı:</strong> 16 Kasım 2026, 16:00 (UTC+3)</p>\n<p style=\"font-family:Arial,Helvetica,sans-serif;margin:0;\">new-viewer@example.test adresiyle giriş yapın veya hesap oluşturun, ardından daveti kabul etmek için e-posta adresinizi doğrulayın.</p>\n\n<table role=\"presentation\" cellpadding=\"0\" cellspacing=\"0\" style=\"margin:24px 0;border-collapse:collapse;\">\n  <tr><td class=\"mail-button\" bgcolor=\"#09383a\" style=\"mso-padding-alt:12px 22px;border-radius:4px;background-color:#09383a;text-align:center;\">\n    <a href=\"https://testserver/app/invitation/#token=<token>\" style=\"display:block;padding:12px 22px;font-family:Arial,Helvetica,sans-serif;font-size:16px;line-height:20px;font-weight:bold;color:#ffffff;text-decoration:none;\">Daveti incele</a>\n  </td></tr>\n</table>\n<p class=\"mail-muted\" style=\"margin:0 0 6px;font-family:Arial,Helvetica,sans-serif;color:#526370;font-size:13px;\">Ya da bu bağlantıyı tarayıcınıza kopyalayın:</p>\n<p style=\"margin:0;font-family:Arial,Helvetica,sans-serif;font-size:13px;word-break:break-all;\"><a href=\"https://testserver/app/invitation/#token=<token>\" style=\"color:#09383a;text-decoration:underline;\">https://testserver/app/invitation/#token=<token></a></p>\n\n</td></tr>\n      </table>\n      <!--[if mso]></td></tr></table><![endif]-->\n    </td></tr>\n  </table>\n  </div>\n</body>\n</html>\n",
+     "subject": "Pyracast çalışma alanı daveti",
+     "text": "Pyracast\n\nÇalışma alanı daveti\n\nTenant çalışma alanına davet edildiniz.\n\nDavet edildiğiniz rol: Üye\nDavetin son geçerlilik zamanı: 16 Kasım 2026, 16:00 (UTC+3)\n\nnew-viewer@example.test adresiyle giriş yapın veya hesap oluşturun, ardından daveti kabul etmek için e-posta adresinizi doğrulayın.\n\nDaveti incele: https://testserver/app/invitation/#token=<token>"
+    }
+   }
+  ]
+ },
+ "reads": {
+  "administrator": {
+   "/api/session/": [
+    200,
+    {
+     "csrf_token": "<csrf_token>",
+     "expires_at": "<expires_at>",
+     "idle_seconds": "<idle_seconds>",
+     "language": "en",
+     "session_tag": "<session_tag>",
+     "support": null,
+     "user": {
+      "can_admin": false,
+      "email": "",
+      "has_usable_password": true,
+      "id": 1,
+      "is_platform_account": false,
+      "language_preference": null,
+      "mfa_required": false,
+      "username": "member"
+     }
+    }
+   ],
+   "/api/tenants/": [
+    200,
+    {
+     "count": 1,
+     "next": null,
+     "previous": null,
+     "results": [
+      {
+       "id": 1,
+       "name": "Tenant",
+       "pending_review_count": 1,
+       "role": "admin",
+       "support_changed_at": null,
+       "unread_outcome_count": 0
+      }
+     ]
+    }
+   ],
+   "/api/tenants/1/change-requests/1/": [
+    200,
+    {
+     "can_review": true,
+     "can_withdraw": false,
+     "closed_at": null,
+     "configuration_id": 1,
+     "conflict": null,
+     "created_at": "2026-11-09T13:00:00Z",
+     "decision_reason": "",
+     "former_member": false,
+     "id": 1,
+     "incident": null,
+     "incident_action": null,
+     "incident_title": null,
+     "item_count": 1,
+     "kind": "production",
+     "period_end": "2026-11-09T13:00:00Z",
+     "period_start": "2026-11-09T12:00:00Z",
+     "plant_id": 1,
+     "plant_name": "Plant",
+     "production_items": [
+      {
+       "action": "set",
+       "applied_observation_id": null,
+       "automatic": null,
+       "baseline_energy_mwh": null,
+       "baseline_source_kind": "",
+       "current": null,
+       "ends_at": "2026-11-09T13:00:00Z",
+       "energy_mwh": 1.234567,
+       "expected_revision_id": null,
+       "id": 1,
+       "proposed": {
+        "aggregated": false,
+        "energy_mwh": 1.234567,
+        "provisional": false,
+        "quality": "valid",
+        "source": "operator",
+        "source_kind": "manual"
+       },
+       "provider_intervals": [],
+       "quality": "valid",
+       "source": "operator",
+       "starts_at": "2026-11-09T12:00:00Z",
+       "warnings": []
+      }
+     ],
+     "proposed_by": {
+      "name": "support-parity-viewer@example.test"
+     },
+     "reason": "Verified meter reading",
+     "region_id": 1,
+     "review_fingerprint": "v1:24951a7574ac64efa59f2fbef9e39c5d3cf98beb6b4b7c81a06aef8e78705a94",
+     "reviewed_by": null,
+     "status": "pending",
+     "timezone": "Europe/Istanbul",
+     "unread": false
+    }
+   ],
+   "/api/tenants/1/change-requests/2/": [
+    200,
+    {
+     "can_review": false,
+     "can_withdraw": false,
+     "closed_at": "2026-11-09T13:00:00Z",
+     "configuration_id": 1,
+     "conflict": null,
+     "created_at": "2026-11-09T13:00:00Z",
+     "decision_reason": "Scheduled work",
+     "former_member": false,
+     "id": 2,
+     "incident": {
+      "action": "create",
+      "applied_revision_id": null,
+      "before": null,
+      "ends_at": null,
+      "expected_revision": null,
+      "incident_id": null,
+      "values": {
+       "available_dc_mw": 65.0,
+       "available_export_mw": null,
+       "available_inverter_mw": null,
+       "ends_at": null,
+       "kind": "inverter",
+       "notes": "Reported by the operator",
+       "starts_at": "2026-11-09T11:00:00Z",
+       "title": "Inverter maintenance"
+      }
+     },
+     "incident_action": "create",
+     "incident_title": "Inverter maintenance",
+     "item_count": 1,
+     "kind": "incident",
+     "period_end": null,
+     "period_start": "2026-11-09T11:00:00Z",
+     "plant_id": 1,
+     "plant_name": "Plant",
+     "production_items": [],
+     "proposed_by": {
+      "name": "support-parity-viewer@example.test"
+     },
+     "reason": "Observed equipment outage",
+     "region_id": 1,
+     "review_fingerprint": null,
+     "reviewed_by": {
+      "name": "member"
+     },
+     "status": "rejected",
+     "timezone": "Europe/Istanbul",
+     "unread": false
+    }
+   ],
+   "/api/tenants/1/change-requests/?scope=history": [
+    200,
+    {
+     "count": 1,
+     "next": null,
+     "previous": null,
+     "results": [
+      {
+       "can_review": false,
+       "can_withdraw": false,
+       "closed_at": "2026-11-09T13:00:00Z",
+       "configuration_id": 1,
+       "created_at": "2026-11-09T13:00:00Z",
+       "decision_reason": "Scheduled work",
+       "former_member": false,
+       "id": 2,
+       "incident_action": "create",
+       "incident_title": "Inverter maintenance",
+       "item_count": 1,
+       "kind": "incident",
+       "period_end": null,
+       "period_start": "2026-11-09T11:00:00Z",
+       "plant_id": 1,
+       "plant_name": "Plant",
+       "proposed_by": {
+        "name": "support-parity-viewer@example.test"
+       },
+       "reason": "Observed equipment outage",
+       "region_id": 1,
+       "reviewed_by": {
+        "name": "member"
+       },
+       "status": "rejected",
+       "timezone": "Europe/Istanbul",
+       "unread": false
+      }
+     ]
+    }
+   ],
+   "/api/tenants/1/change-requests/?scope=mine": [
+    200,
+    {
+     "count": 0,
+     "next": null,
+     "previous": null,
+     "results": []
+    }
+   ],
+   "/api/tenants/1/change-requests/?scope=pending": [
+    200,
+    {
+     "count": 1,
+     "next": null,
+     "previous": null,
+     "results": [
+      {
+       "can_review": true,
+       "can_withdraw": false,
+       "closed_at": null,
+       "configuration_id": 1,
+       "created_at": "2026-11-09T13:00:00Z",
+       "decision_reason": "",
+       "former_member": false,
+       "id": 1,
+       "incident_action": null,
+       "incident_title": null,
+       "item_count": 1,
+       "kind": "production",
+       "period_end": "2026-11-09T13:00:00Z",
+       "period_start": "2026-11-09T12:00:00Z",
+       "plant_id": 1,
+       "plant_name": "Plant",
+       "proposed_by": {
+        "name": "support-parity-viewer@example.test"
+       },
+       "reason": "Verified meter reading",
+       "region_id": 1,
+       "reviewed_by": null,
+       "status": "pending",
+       "timezone": "Europe/Istanbul",
+       "unread": false
+      }
+     ]
+    }
+   ],
+   "/api/tenants/1/invitations/": [
+    200,
+    {
+     "invitations": [
+      {
+       "created_at": "2026-11-09T13:00:00Z",
+       "delivery_status": "pending",
+       "email": "invited-maintainer@example.test",
+       "expires_at": "2026-11-12T13:00:00Z",
+       "id": 1,
+       "role": "viewer",
+       "state": "pending"
+      }
+     ]
+    }
+   ],
+   "/api/tenants/1/members/": [
+    200,
+    {
+     "members": [
+      {
+       "email": "",
+       "id": 1,
+       "role": "admin"
+      },
+      {
+       "email": "support-parity-viewer@example.test",
+       "id": 3,
+       "role": "viewer"
+      }
+     ],
+     "plants_at_recipient_limit": 0
+    }
+   ],
+   "/api/tenants/1/regions/1/location-change-requests/": [
+    200,
+    {
+     "count": 1,
+     "next": null,
+     "previous": null,
+     "results": [
+      {
+       "base_revision": 1,
+       "created_at": "2026-11-09T13:00:00Z",
+       "decision_reason": "Keep the coordinates on the approved connection record",
+       "id": 1,
+       "latitude": 40.1,
+       "longitude": 29.1,
+       "reason": "",
+       "reviewed_at": "2026-11-09T13:00:00Z",
+       "status": "rejected",
+       "timezone": "Europe/Istanbul"
+      }
+     ]
+    }
+   ],
+   "/api/tenants/1/regions/1/plants/": [
+    200,
+    {
+     "count": 1,
+     "next": null,
+     "previous": null,
+     "results": [
+      {
+       "capacity": {
+        "revision": 1,
+        "rows": [
+         {
+          "dc_capacity_mw": 130,
+          "entry": 1,
+          "export_limit_mw": 100,
+          "first_day": "2025-10-23",
+          "state": "current"
+         }
+        ]
+       },
+       "created_at": "2026-08-01T13:00:00Z",
+       "current_configuration": {
+        "created_at": "2026-08-01T13:00:00Z",
+        "eic": "",
+        "id": 1,
+        "inverter_capacity_mw": null,
+        "measurement_basis": "net_export",
+        "mounting_type": "fixed",
+        "production_start": "2025-10-23",
+        "revision": 1
+       },
+       "id": 1,
+       "name": "Plant",
+       "parameters": {
+        "eic": "",
+        "inverter_capacity_mw": null,
+        "measurement_basis": "net_export",
+        "mounting_type": "fixed",
+        "production_start": "2025-10-23"
+       },
+       "parameters_revision": 1,
+       "region_id": 1
+      }
+     ]
+    }
+   ],
+   "/api/tenants/1/regions/1/plants/1/days/": [
+    200,
+    {
+     "forecast": [
+      {
+       "affected": null,
+       "date": "2026-11-02",
+       "daylight_windows": null,
+       "freshness": "missing",
+       "issue": null,
+       "partial": false,
+       "rows": [],
+       "rule": null,
+       "stale_reason": null,
+       "timezone": "Europe/Istanbul",
+       "total_mwh": null,
+       "unavailable_reason": "forecast_unavailable"
+      },
+      {
+       "affected": null,
+       "date": "2026-11-03",
+       "daylight_windows": null,
+       "freshness": "missing",
+       "issue": null,
+       "partial": false,
+       "rows": [],
+       "rule": null,
+       "stale_reason": null,
+       "timezone": "Europe/Istanbul",
+       "total_mwh": null,
+       "unavailable_reason": "forecast_unavailable"
+      },
+      {
+       "affected": null,
+       "date": "2026-11-04",
+       "daylight_windows": null,
+       "freshness": "missing",
+       "issue": null,
+       "partial": false,
+       "rows": [],
+       "rule": null,
+       "stale_reason": null,
+       "timezone": "Europe/Istanbul",
+       "total_mwh": null,
+       "unavailable_reason": "forecast_unavailable"
+      },
+      {
+       "affected": null,
+       "date": "2026-11-05",
+       "daylight_windows": null,
+       "freshness": "missing",
+       "issue": null,
+       "partial": false,
+       "rows": [],
+       "rule": null,
+       "stale_reason": null,
+       "timezone": "Europe/Istanbul",
+       "total_mwh": null,
+       "unavailable_reason": "forecast_unavailable"
+      },
+      {
+       "affected": null,
+       "date": "2026-11-06",
+       "daylight_windows": null,
+       "freshness": "missing",
+       "issue": null,
+       "partial": false,
+       "rows": [],
+       "rule": null,
+       "stale_reason": null,
+       "timezone": "Europe/Istanbul",
+       "total_mwh": null,
+       "unavailable_reason": "forecast_unavailable"
+      },
+      {
+       "affected": null,
+       "date": "2026-11-07",
+       "daylight_windows": null,
+       "freshness": "missing",
+       "issue": null,
+       "partial": false,
+       "rows": [],
+       "rule": null,
+       "stale_reason": null,
+       "timezone": "Europe/Istanbul",
+       "total_mwh": null,
+       "unavailable_reason": "forecast_unavailable"
+      },
+      {
+       "affected": null,
+       "date": "2026-11-08",
+       "daylight_windows": null,
+       "freshness": "missing",
+       "issue": null,
+       "partial": false,
+       "rows": [],
+       "rule": null,
+       "stale_reason": null,
+       "timezone": "Europe/Istanbul",
+       "total_mwh": null,
+       "unavailable_reason": "forecast_unavailable"
+      },
+      {
+       "affected": null,
+       "date": "2026-11-09",
+       "daylight_windows": null,
+       "freshness": "missing",
+       "issue": null,
+       "partial": false,
+       "rows": [],
+       "rule": null,
+       "stale_reason": null,
+       "timezone": "Europe/Istanbul",
+       "total_mwh": null,
+       "unavailable_reason": "forecast_unavailable"
+      },
+      {
+       "affected": null,
+       "date": "2026-11-10",
+       "daylight_windows": null,
+       "freshness": "missing",
+       "issue": null,
+       "partial": false,
+       "rows": [],
+       "rule": null,
+       "stale_reason": null,
+       "timezone": "Europe/Istanbul",
+       "total_mwh": null,
+       "unavailable_reason": "forecast_unavailable"
+      },
+      {
+       "affected": null,
+       "date": "2026-11-11",
+       "daylight_windows": null,
+       "freshness": "missing",
+       "issue": null,
+       "partial": false,
+       "rows": [],
+       "rule": null,
+       "stale_reason": null,
+       "timezone": "Europe/Istanbul",
+       "total_mwh": null,
+       "unavailable_reason": "forecast_unavailable"
+      }
+     ],
+     "name": "Plant",
+     "plant_id": 1,
+     "production": [
+      {
+       "complete": false,
+       "date": "2026-10-10",
+       "daylight_windows": [
+        {
+         "ends_at": "2026-10-10T15:32:06.442827Z",
+         "starts_at": "2026-10-10T04:09:18.314061Z"
+        }
+       ],
+       "rows": [],
+       "timezone": "Europe/Istanbul",
+       "total_mwh": null
+      },
+      {
+       "complete": false,
+       "date": "2026-10-11",
+       "daylight_windows": [
+        {
+         "ends_at": "2026-10-11T15:30:33.629097Z",
+         "starts_at": "2026-10-11T04:10:19.635690Z"
+        }
+       ],
+       "rows": [],
+       "timezone": "Europe/Istanbul",
+       "total_mwh": null
+      },
+      {
+       "complete": false,
+       "date": "2026-10-12",
+       "daylight_windows": [
+        {
+         "ends_at": "2026-10-12T15:29:01.482104Z",
+         "starts_at": "2026-10-12T04:11:21.268060Z"
+        }
+       ],
+       "rows": [],
+       "timezone": "Europe/Istanbul",
+       "total_mwh": null
+      },
+      {
+       "complete": false,
+       "date": "2026-10-13",
+       "daylight_windows": [
+        {
+         "ends_at": "2026-10-13T15:27:30.035143Z",
+         "starts_at": "2026-10-13T04:12:23.217145Z"
+        }
+       ],
+       "rows": [],
+       "timezone": "Europe/Istanbul",
+       "total_mwh": null
+      },
+      {
+       "complete": false,
+       "date": "2026-10-14",
+       "daylight_windows": [
+        {
+         "ends_at": "2026-10-14T15:25:59.321743Z",
+         "starts_at": "2026-10-14T04:13:25.488254Z"
+        }
+       ],
+       "rows": [],
+       "timezone": "Europe/Istanbul",
+       "total_mwh": null
+      },
+      {
+       "complete": false,
+       "date": "2026-10-15",
+       "daylight_windows": [
+        {
+         "ends_at": "2026-10-15T15:24:29.375661Z",
+         "starts_at": "2026-10-15T04:14:28.085986Z"
+        }
+       ],
+       "rows": [],
+       "timezone": "Europe/Istanbul",
+       "total_mwh": null
+      },
+      {
+       "complete": false,
+       "date": "2026-10-16",
+       "daylight_windows": [
+        {
+         "ends_at": "2026-10-16T15:23:00.230878Z",
+         "starts_at": "2026-10-16T04:15:31.014179Z"
+        }
+       ],
+       "rows": [],
+       "timezone": "Europe/Istanbul",
+       "total_mwh": null
+      },
+      {
+       "complete": false,
+       "date": "2026-10-17",
+       "daylight_windows": [
+        {
+         "ends_at": "2026-10-17T15:21:31.921592Z",
+         "starts_at": "2026-10-17T04:16:34.275870Z"
+        }
+       ],
+       "rows": [],
+       "timezone": "Europe/Istanbul",
+       "total_mwh": null
+      },
+      {
+       "complete": false,
+       "date": "2026-10-18",
+       "daylight_windows": [
+        {
+         "ends_at": "2026-10-18T15:20:04.482207Z",
+         "starts_at": "2026-10-18T04:17:37.873242Z"
+        }
+       ],
+       "rows": [],
+       "timezone": "Europe/Istanbul",
+       "total_mwh": null
+      },
+      {
+       "complete": false,
+       "date": "2026-10-19",
+       "daylight_windows": [
+        {
+         "ends_at": "2026-10-19T15:18:37.947326Z",
+         "starts_at": "2026-10-19T04:18:41.807576Z"
+        }
+       ],
+       "rows": [],
+       "timezone": "Europe/Istanbul",
+       "total_mwh": null
+      },
+      {
+       "complete": false,
+       "date": "2026-10-20",
+       "daylight_windows": [
+        {
+         "ends_at": "2026-10-20T15:17:12.351740Z",
+         "starts_at": "2026-10-20T04:19:46.079207Z"
+        }
+       ],
+       "rows": [],
+       "timezone": "Europe/Istanbul",
+       "total_mwh": null
+      },
+      {
+       "complete": false,
+       "date": "2026-10-21",
+       "daylight_windows": [
+        {
+         "ends_at": "2026-10-21T15:15:47.730415Z",
+         "starts_at": "2026-10-21T04:20:50.687473Z"
+        }
+       ],
+       "rows": [],
+       "timezone": "Europe/Istanbul",
+       "total_mwh": null
+      },
+      {
+       "complete": false,
+       "date": "2026-10-22",
+       "daylight_windows": [
+        {
+         "ends_at": "2026-10-22T15:14:24.118480Z",
+         "starts_at": "2026-10-22T04:21:55.630668Z"
+        }
+       ],
+       "rows": [],
+       "timezone": "Europe/Istanbul",
+       "total_mwh": null
+      },
+      {
+       "complete": false,
+       "date": "2026-10-23",
+       "daylight_windows": [
+        {
+         "ends_at": "2026-10-23T15:13:01.551211Z",
+         "starts_at": "2026-10-23T04:23:00.905993Z"
+        }
+       ],
+       "rows": [],
+       "timezone": "Europe/Istanbul",
+       "total_mwh": null
+      },
+      {
+       "complete": false,
+       "date": "2026-10-24",
+       "daylight_windows": [
+        {
+         "ends_at": "2026-10-24T15:11:40.064018Z",
+         "starts_at": "2026-10-24T04:24:06.509513Z"
+        }
+       ],
+       "rows": [],
+       "timezone": "Europe/Istanbul",
+       "total_mwh": null
+      },
+      {
+       "complete": false,
+       "date": "2026-10-25",
+       "daylight_windows": [
+        {
+         "ends_at": "2026-10-25T15:10:19.692423Z",
+         "starts_at": "2026-10-25T04:25:12.436105Z"
+        }
+       ],
+       "rows": [],
+       "timezone": "Europe/Istanbul",
+       "total_mwh": null
+      },
+      {
+       "complete": false,
+       "date": "2026-10-26",
+       "daylight_windows": [
+        {
+         "ends_at": "2026-10-26T15:09:00.472044Z",
+         "starts_at": "2026-10-26T04:26:18.679418Z"
+        }
+       ],
+       "rows": [],
+       "timezone": "Europe/Istanbul",
+       "total_mwh": null
+      },
+      {
+       "complete": false,
+       "date": "2026-10-27",
+       "daylight_windows": [
+        {
+         "ends_at": "2026-10-27T15:07:42.438577Z",
+         "starts_at": "2026-10-27T04:27:25.231826Z"
+        }
+       ],
+       "rows": [],
+       "timezone": "Europe/Istanbul",
+       "total_mwh": null
+      },
+      {
+       "complete": false,
+       "date": "2026-10-28",
+       "daylight_windows": [
+        {
+         "ends_at": "2026-10-28T15:06:25.627769Z",
+         "starts_at": "2026-10-28T04:28:32.084383Z"
+        }
+       ],
+       "rows": [],
+       "timezone": "Europe/Istanbul",
+       "total_mwh": null
+      },
+      {
+       "complete": false,
+       "date": "2026-10-29",
+       "daylight_windows": [
+        {
+         "ends_at": "2026-10-29T15:05:10.075402Z",
+         "starts_at": "2026-10-29T04:29:39.226786Z"
+        }
+       ],
+       "rows": [],
+       "timezone": "Europe/Istanbul",
+       "total_mwh": null
+      },
+      {
+       "complete": false,
+       "date": "2026-10-30",
+       "daylight_windows": [
+        {
+         "ends_at": "2026-10-30T15:03:55.817261Z",
+         "starts_at": "2026-10-30T04:30:46.647330Z"
+        }
+       ],
+       "rows": [],
+       "timezone": "Europe/Istanbul",
+       "total_mwh": null
+      },
+      {
+       "complete": false,
+       "date": "2026-10-31",
+       "daylight_windows": [
+        {
+         "ends_at": "2026-10-31T15:02:42.889117Z",
+         "starts_at": "2026-10-31T04:31:54.332876Z"
+        }
+       ],
+       "rows": [],
+       "timezone": "Europe/Istanbul",
+       "total_mwh": null
+      },
+      {
+       "complete": false,
+       "date": "2026-11-01",
+       "daylight_windows": [
+        {
+         "ends_at": "2026-11-01T15:01:31.326690Z",
+         "starts_at": "2026-11-01T04:33:02.268809Z"
+        }
+       ],
+       "rows": [],
+       "timezone": "Europe/Istanbul",
+       "total_mwh": null
+      },
+      {
+       "complete": false,
+       "date": "2026-11-02",
+       "daylight_windows": [
+        {
+         "ends_at": "2026-11-02T15:00:21.165628Z",
+         "starts_at": "2026-11-02T04:34:10.439010Z"
+        }
+       ],
+       "rows": [],
+       "timezone": "Europe/Istanbul",
+       "total_mwh": null
+      },
+      {
+       "complete": false,
+       "date": "2026-11-03",
+       "daylight_windows": [
+        {
+         "ends_at": "2026-11-03T14:59:12.441472Z",
+         "starts_at": "2026-11-03T04:35:18.825823Z"
+        }
+       ],
+       "rows": [],
+       "timezone": "Europe/Istanbul",
+       "total_mwh": null
+      },
+      {
+       "complete": false,
+       "date": "2026-11-04",
+       "daylight_windows": [
+        {
+         "ends_at": "2026-11-04T14:58:05.189627Z",
+         "starts_at": "2026-11-04T04:36:27.410027Z"
+        }
+       ],
+       "rows": [],
+       "timezone": "Europe/Istanbul",
+       "total_mwh": null
+      },
+      {
+       "complete": false,
+       "date": "2026-11-05",
+       "daylight_windows": [
+        {
+         "ends_at": "2026-11-05T14:56:59.445324Z",
+         "starts_at": "2026-11-05T04:37:36.170815Z"
+        }
+       ],
+       "rows": [],
+       "timezone": "Europe/Istanbul",
+       "total_mwh": null
+      },
+      {
+       "complete": false,
+       "date": "2026-11-06",
+       "daylight_windows": [
+        {
+         "ends_at": "2026-11-06T14:55:55.243589Z",
+         "starts_at": "2026-11-06T04:38:45.085769Z"
+        }
+       ],
+       "rows": [],
+       "timezone": "Europe/Istanbul",
+       "total_mwh": null
+      },
+      {
+       "complete": false,
+       "date": "2026-11-07",
+       "daylight_windows": [
+        {
+         "ends_at": "2026-11-07T14:54:52.619203Z",
+         "starts_at": "2026-11-07T04:39:54.130847Z"
+        }
+       ],
+       "rows": [],
+       "timezone": "Europe/Istanbul",
+       "total_mwh": null
+      },
+      {
+       "complete": false,
+       "date": "2026-11-08",
+       "daylight_windows": [
+        {
+         "ends_at": "2026-11-08T14:53:51.606664Z",
+         "starts_at": "2026-11-08T04:41:03.280367Z"
+        }
+       ],
+       "rows": [],
+       "timezone": "Europe/Istanbul",
+       "total_mwh": null
+      }
+     ],
+     "timezone": "Europe/Istanbul",
+     "today": "2026-11-09"
+    }
+   ],
+   "/api/tenants/1/regions/1/plants/1/forecast/?date=2026-11-09": [
+    200,
+    {
+     "as_of": "2026-11-09T13:00:00+00:00",
+     "configuration_id": 1,
+     "date": "2026-11-09",
+     "freshness": "missing",
+     "issue": null,
+     "outage_scenario": null,
+     "plant_id": 1,
+     "result": null,
+     "retrospective": null,
+     "selection": null,
+     "stale_reason": null,
+     "timezone": "Europe/Istanbul",
+     "unavailable_reason": "forecast_unavailable"
+    }
+   ],
+   "/api/tenants/1/regions/1/plants/1/outage-candidates/": [
+    200,
+    {
+     "count": 1,
+     "data_status": "reference_unverified",
+     "evaluated_at": null,
+     "last_usable_at": null,
+     "next": null,
+     "previous": null,
+     "processed_through": null,
+     "results": [
+      {
+       "actual_mwh": 1.0,
+       "compared_hours": 1.0,
+       "comparison_end": null,
+       "comparison_start": null,
+       "decision_reason": "",
+       "ends_at": null,
+       "evaluated_at": "2026-11-09T13:00:00Z",
+       "evidence_end": "2026-11-09T10:00:00Z",
+       "evidence_start": "2026-11-09T09:00:00Z",
+       "expected_lower_mwh": 7.0,
+       "expected_mwh": 10.0,
+       "id": 1,
+       "incident_id": null,
+       "kind": "short_stop",
+       "meter_sources": [],
+       "observed_through": "2026-11-09T10:00:00Z",
+       "priority": "yellow",
+       "review_status": "pending",
+       "reviewed_at": null,
+       "revision": 1,
+       "severity": 0.9,
+       "starts_at": "2026-11-09T09:00:00Z",
+       "status": "ongoing"
+      }
+     ]
+    }
+   ],
+   "/api/tenants/1/regions/1/plants/1/outages/": [
+    200,
+    {
+     "can_propose": false,
+     "count": 1,
+     "next": null,
+     "previous": null,
+     "proposal_unavailable_reason": "admin_edits_directly",
+     "results": [
+      {
+       "available_dc_mw": 65.0,
+       "available_export_mw": null,
+       "available_inverter_mw": null,
+       "created_at": "2026-11-09T13:00:00Z",
+       "declared_configuration_id": 1,
+       "ends_at": "2026-11-09T10:00:00Z",
+       "id": 1,
+       "kind": "inverter",
+       "notes": "Reported by the operator",
+       "pending_request_id": null,
+       "revision": 1,
+       "starts_at": "2026-11-09T09:00:00Z",
+       "status": "resolved",
+       "title": "West inverter isolation at breaker 781",
+       "updated_at": "2026-11-09T13:00:00Z"
+      }
+     ]
+    }
+   ],
+   "/api/tenants/1/regions/1/plants/1/performance/": [
+    200,
+    {
+     "configuration_id": 1,
+     "daily_mae_mwh": null,
+     "days": [
+      {
+       "date": "2026-11-08",
+       "error_mwh": null,
+       "forecast_slot_at": null,
+       "hourly_mae_mwh": null,
+       "hours": [],
+       "issue": null,
+       "matched_hours": 0,
+       "measured_energy_mwh": null,
+       "plan_comparison": null,
+       "predicted_energy_mwh": null,
+       "provisional_production": "none",
+       "reason": "production_not_in_yet",
+       "status": "missing"
+      }
+     ],
+     "end_date": "2026-11-08",
+     "evaluated_at": "2026-11-09T13:00:00Z",
+     "forecast_time": null,
+     "forecast_times": [],
+     "hourly_mae_mwh": null,
+     "matched_days": 0,
+     "matched_hours": 0,
+     "plan_comparison": {
+      "availability": "missing_mapping",
+      "compared_hour_days": 0,
+      "compared_plan_days": 0,
+      "equal_days": 0,
+      "financial_scenario": {
+       "currency": null,
+       "matched_hours": 0,
+       "plan_cost": null,
+       "priced_hours": 0,
+       "pyracast_cost": null,
+       "reason": "no_matched_hours",
+       "savings": null,
+       "status": "unavailable"
+      },
+      "forecast_closer_days": 0,
+      "forecast_daily_mae_mwh": null,
+      "forecast_hourly_error_sum_mwh": null,
+      "forecast_hourly_mae_mwh": null,
+      "historical_assumed_days": 0,
+      "historical_forecast_days": 0,
+      "incompatible_plan_days": 0,
+      "live_forecast_days": 0,
+      "matched_hours": 0,
+      "mode": "live",
+      "plan_closer_days": 0,
+      "plan_daily_mae_mwh": null,
+      "plan_hourly_error_sum_mwh": null,
+      "plan_hourly_mae_mwh": null,
+      "planned_hours": 0,
+      "provisional_hours": 0,
+      "source": "first_kgup"
+     },
+     "plant_id": 1,
+     "requested_days": 1,
+     "start_date": "2026-11-08",
+     "timezone": "Europe/Istanbul"
+    }
+   ],
+   "/api/tenants/1/regions/1/plants/1/performance/export/": [
+    200,
+    [
+     [
+      "Daily comparison",
+      [
+       [
+        "Date",
+        "Actual (MWh)",
+        "Pyracast (MWh)",
+        "Pyracast − actual (MWh)",
+        "Forecast time"
+       ],
+       [
+        "2026-11-08 00:00:00",
+        null,
+        null,
+        null,
+        null
+       ]
+      ]
+     ],
+     [
+      "Hourly comparison",
+      [
+       [
+        "Start",
+        "End",
+        "Actual (MWh)",
+        "Pyracast (MWh)",
+        "Pyracast − actual (MWh)",
+        "Forecast time"
+       ]
+      ]
+     ]
+    ]
+   ],
+   "/api/tenants/1/regions/1/plants/1/production-source/": [
+    200,
+    {
+     "connected": true,
+     "update_failed": false
+    }
+   ],
+   "/api/tenants/1/regions/1/plants/1/production/?start_date=2026-11-09&end_date=2026-11-09": [
+    200,
+    {
+     "available_end_date": null,
+     "available_start_date": null,
+     "configuration_id": 1,
+     "daylight_policy": "astral-3.2-sea-level-v1",
+     "days": [
+      {
+       "available_count": 0,
+       "complete": false,
+       "date": "2026-11-09",
+       "daylight_status": "normal",
+       "daylight_windows": [
+        {
+         "ends_at": "2026-11-09T14:52:52.240146Z",
+         "starts_at": "2026-11-09T04:42:12.507001Z"
+        }
+       ],
+       "missing_count": 0,
+       "recorded_count": 1,
+       "sunrise": "2026-11-09T04:42:12.507001Z",
+       "sunset": "2026-11-09T14:52:52.240146Z",
+       "total_mwh": null
+      }
+     ],
+     "end_date": "2026-11-09",
+     "intervals": [
+      {
+       "can_edit": true,
+       "can_propose": false,
+       "can_propose_revert": false,
+       "can_revert": false,
+       "edit_unavailable_reason": null,
+       "effective": null,
+       "ends_at": "2026-11-08T22:00:00Z",
+       "observation": null,
+       "pending_request_id": null,
+       "previous_configuration_observations": [],
+       "proposal_unavailable_reason": null,
+       "provider_originals": [],
+       "revision_id": null,
+       "starts_at": "2026-11-08T21:00:00Z"
+      },
+      {
+       "can_edit": true,
+       "can_propose": false,
+       "can_propose_revert": false,
+       "can_revert": false,
+       "edit_unavailable_reason": null,
+       "effective": null,
+       "ends_at": "2026-11-08T23:00:00Z",
+       "observation": null,
+       "pending_request_id": null,
+       "previous_configuration_observations": [],
+       "proposal_unavailable_reason": null,
+       "provider_originals": [],
+       "revision_id": null,
+       "starts_at": "2026-11-08T22:00:00Z"
+      },
+      {
+       "can_edit": true,
+       "can_propose": false,
+       "can_propose_revert": false,
+       "can_revert": false,
+       "edit_unavailable_reason": null,
+       "effective": null,
+       "ends_at": "2026-11-09T00:00:00Z",
+       "observation": null,
+       "pending_request_id": null,
+       "previous_configuration_observations": [],
+       "proposal_unavailable_reason": null,
+       "provider_originals": [],
+       "revision_id": null,
+       "starts_at": "2026-11-08T23:00:00Z"
+      },
+      {
+       "can_edit": true,
+       "can_propose": false,
+       "can_propose_revert": false,
+       "can_revert": false,
+       "edit_unavailable_reason": null,
+       "effective": null,
+       "ends_at": "2026-11-09T01:00:00Z",
+       "observation": null,
+       "pending_request_id": null,
+       "previous_configuration_observations": [],
+       "proposal_unavailable_reason": null,
+       "provider_originals": [],
+       "revision_id": null,
+       "starts_at": "2026-11-09T00:00:00Z"
+      },
+      {
+       "can_edit": true,
+       "can_propose": false,
+       "can_propose_revert": false,
+       "can_revert": false,
+       "edit_unavailable_reason": null,
+       "effective": null,
+       "ends_at": "2026-11-09T02:00:00Z",
+       "observation": null,
+       "pending_request_id": null,
+       "previous_configuration_observations": [],
+       "proposal_unavailable_reason": null,
+       "provider_originals": [],
+       "revision_id": null,
+       "starts_at": "2026-11-09T01:00:00Z"
+      },
+      {
+       "can_edit": true,
+       "can_propose": false,
+       "can_propose_revert": false,
+       "can_revert": false,
+       "edit_unavailable_reason": null,
+       "effective": null,
+       "ends_at": "2026-11-09T03:00:00Z",
+       "observation": null,
+       "pending_request_id": null,
+       "previous_configuration_observations": [],
+       "proposal_unavailable_reason": null,
+       "provider_originals": [],
+       "revision_id": null,
+       "starts_at": "2026-11-09T02:00:00Z"
+      },
+      {
+       "can_edit": true,
+       "can_propose": false,
+       "can_propose_revert": false,
+       "can_revert": false,
+       "edit_unavailable_reason": null,
+       "effective": null,
+       "ends_at": "2026-11-09T04:00:00Z",
+       "observation": null,
+       "pending_request_id": null,
+       "previous_configuration_observations": [],
+       "proposal_unavailable_reason": null,
+       "provider_originals": [],
+       "revision_id": null,
+       "starts_at": "2026-11-09T03:00:00Z"
+      },
+      {
+       "can_edit": true,
+       "can_propose": false,
+       "can_propose_revert": false,
+       "can_revert": false,
+       "edit_unavailable_reason": null,
+       "effective": null,
+       "ends_at": "2026-11-09T05:00:00Z",
+       "observation": null,
+       "pending_request_id": null,
+       "previous_configuration_observations": [],
+       "proposal_unavailable_reason": null,
+       "provider_originals": [],
+       "revision_id": null,
+       "starts_at": "2026-11-09T04:00:00Z"
+      },
+      {
+       "can_edit": true,
+       "can_propose": false,
+       "can_propose_revert": false,
+       "can_revert": false,
+       "edit_unavailable_reason": null,
+       "effective": null,
+       "ends_at": "2026-11-09T06:00:00Z",
+       "observation": null,
+       "pending_request_id": null,
+       "previous_configuration_observations": [],
+       "proposal_unavailable_reason": null,
+       "provider_originals": [],
+       "revision_id": null,
+       "starts_at": "2026-11-09T05:00:00Z"
+      },
+      {
+       "can_edit": true,
+       "can_propose": false,
+       "can_propose_revert": false,
+       "can_revert": false,
+       "edit_unavailable_reason": null,
+       "effective": null,
+       "ends_at": "2026-11-09T07:00:00Z",
+       "observation": null,
+       "pending_request_id": null,
+       "previous_configuration_observations": [],
+       "proposal_unavailable_reason": null,
+       "provider_originals": [],
+       "revision_id": null,
+       "starts_at": "2026-11-09T06:00:00Z"
+      },
+      {
+       "can_edit": true,
+       "can_propose": false,
+       "can_propose_revert": false,
+       "can_revert": false,
+       "edit_unavailable_reason": null,
+       "effective": null,
+       "ends_at": "2026-11-09T08:00:00Z",
+       "observation": null,
+       "pending_request_id": null,
+       "previous_configuration_observations": [],
+       "proposal_unavailable_reason": null,
+       "provider_originals": [],
+       "revision_id": null,
+       "starts_at": "2026-11-09T07:00:00Z"
+      },
+      {
+       "can_edit": true,
+       "can_propose": false,
+       "can_propose_revert": false,
+       "can_revert": false,
+       "edit_unavailable_reason": null,
+       "effective": null,
+       "ends_at": "2026-11-09T09:00:00Z",
+       "observation": null,
+       "pending_request_id": null,
+       "previous_configuration_observations": [],
+       "proposal_unavailable_reason": null,
+       "provider_originals": [],
+       "revision_id": null,
+       "starts_at": "2026-11-09T08:00:00Z"
+      },
+      {
+       "can_edit": true,
+       "can_propose": false,
+       "can_propose_revert": false,
+       "can_revert": true,
+       "edit_unavailable_reason": null,
+       "effective": {
+        "aggregated": false,
+        "energy_mwh": 7.25,
+        "provisional": false,
+        "quality": "outage",
+        "source": "Manual",
+        "source_kind": "manual"
+       },
+       "ends_at": "2026-11-09T10:00:00Z",
+       "observation": {
+        "configuration_id": 1,
+        "created_at": "2026-11-09T13:00:00Z",
+        "ends_at": "2026-11-09T10:00:00Z",
+        "energy_mwh": 7.25,
+        "id": 1,
+        "is_reverted": false,
+        "quality": "valid",
+        "source": "Manual",
+        "starts_at": "2026-11-09T09:00:00Z",
+        "supersedes_id": null
+       },
+       "pending_request_id": null,
+       "previous_configuration_observations": [],
+       "proposal_unavailable_reason": null,
+       "provider_originals": [],
+       "revision_id": 1,
+       "starts_at": "2026-11-09T09:00:00Z"
+      },
+      {
+       "can_edit": true,
+       "can_propose": false,
+       "can_propose_revert": false,
+       "can_revert": false,
+       "edit_unavailable_reason": null,
+       "effective": null,
+       "ends_at": "2026-11-09T11:00:00Z",
+       "observation": null,
+       "pending_request_id": null,
+       "previous_configuration_observations": [],
+       "proposal_unavailable_reason": null,
+       "provider_originals": [],
+       "revision_id": null,
+       "starts_at": "2026-11-09T10:00:00Z"
+      },
+      {
+       "can_edit": true,
+       "can_propose": false,
+       "can_propose_revert": false,
+       "can_revert": false,
+       "edit_unavailable_reason": null,
+       "effective": null,
+       "ends_at": "2026-11-09T12:00:00Z",
+       "observation": null,
+       "pending_request_id": null,
+       "previous_configuration_observations": [],
+       "proposal_unavailable_reason": null,
+       "provider_originals": [],
+       "revision_id": null,
+       "starts_at": "2026-11-09T11:00:00Z"
+      },
+      {
+       "can_edit": true,
+       "can_propose": false,
+       "can_propose_revert": false,
+       "can_revert": false,
+       "edit_unavailable_reason": null,
+       "effective": null,
+       "ends_at": "2026-11-09T13:00:00Z",
+       "observation": null,
+       "pending_request_id": null,
+       "previous_configuration_observations": [],
+       "proposal_unavailable_reason": null,
+       "provider_originals": [],
+       "revision_id": null,
+       "starts_at": "2026-11-09T12:00:00Z"
+      },
+      {
+       "can_edit": false,
+       "can_propose": false,
+       "can_propose_revert": false,
+       "can_revert": false,
+       "edit_unavailable_reason": "interval_not_completed",
+       "effective": null,
+       "ends_at": "2026-11-09T14:00:00Z",
+       "observation": null,
+       "pending_request_id": null,
+       "previous_configuration_observations": [],
+       "proposal_unavailable_reason": "interval_not_completed",
+       "provider_originals": [],
+       "revision_id": null,
+       "starts_at": "2026-11-09T13:00:00Z"
+      },
+      {
+       "can_edit": false,
+       "can_propose": false,
+       "can_propose_revert": false,
+       "can_revert": false,
+       "edit_unavailable_reason": "interval_not_completed",
+       "effective": null,
+       "ends_at": "2026-11-09T15:00:00Z",
+       "observation": null,
+       "pending_request_id": null,
+       "previous_configuration_observations": [],
+       "proposal_unavailable_reason": "interval_not_completed",
+       "provider_originals": [],
+       "revision_id": null,
+       "starts_at": "2026-11-09T14:00:00Z"
+      },
+      {
+       "can_edit": false,
+       "can_propose": false,
+       "can_propose_revert": false,
+       "can_revert": false,
+       "edit_unavailable_reason": "interval_not_completed",
+       "effective": null,
+       "ends_at": "2026-11-09T16:00:00Z",
+       "observation": null,
+       "pending_request_id": null,
+       "previous_configuration_observations": [],
+       "proposal_unavailable_reason": "interval_not_completed",
+       "provider_originals": [],
+       "revision_id": null,
+       "starts_at": "2026-11-09T15:00:00Z"
+      },
+      {
+       "can_edit": false,
+       "can_propose": false,
+       "can_propose_revert": false,
+       "can_revert": false,
+       "edit_unavailable_reason": "interval_not_completed",
+       "effective": null,
+       "ends_at": "2026-11-09T17:00:00Z",
+       "observation": null,
+       "pending_request_id": null,
+       "previous_configuration_observations": [],
+       "proposal_unavailable_reason": "interval_not_completed",
+       "provider_originals": [],
+       "revision_id": null,
+       "starts_at": "2026-11-09T16:00:00Z"
+      },
+      {
+       "can_edit": false,
+       "can_propose": false,
+       "can_propose_revert": false,
+       "can_revert": false,
+       "edit_unavailable_reason": "interval_not_completed",
+       "effective": null,
+       "ends_at": "2026-11-09T18:00:00Z",
+       "observation": null,
+       "pending_request_id": null,
+       "previous_configuration_observations": [],
+       "proposal_unavailable_reason": "interval_not_completed",
+       "provider_originals": [],
+       "revision_id": null,
+       "starts_at": "2026-11-09T17:00:00Z"
+      },
+      {
+       "can_edit": false,
+       "can_propose": false,
+       "can_propose_revert": false,
+       "can_revert": false,
+       "edit_unavailable_reason": "interval_not_completed",
+       "effective": null,
+       "ends_at": "2026-11-09T19:00:00Z",
+       "observation": null,
+       "pending_request_id": null,
+       "previous_configuration_observations": [],
+       "proposal_unavailable_reason": "interval_not_completed",
+       "provider_originals": [],
+       "revision_id": null,
+       "starts_at": "2026-11-09T18:00:00Z"
+      },
+      {
+       "can_edit": false,
+       "can_propose": false,
+       "can_propose_revert": false,
+       "can_revert": false,
+       "edit_unavailable_reason": "interval_not_completed",
+       "effective": null,
+       "ends_at": "2026-11-09T20:00:00Z",
+       "observation": null,
+       "pending_request_id": null,
+       "previous_configuration_observations": [],
+       "proposal_unavailable_reason": "interval_not_completed",
+       "provider_originals": [],
+       "revision_id": null,
+       "starts_at": "2026-11-09T19:00:00Z"
+      },
+      {
+       "can_edit": false,
+       "can_propose": false,
+       "can_propose_revert": false,
+       "can_revert": false,
+       "edit_unavailable_reason": "interval_not_completed",
+       "effective": null,
+       "ends_at": "2026-11-09T21:00:00Z",
+       "observation": null,
+       "pending_request_id": null,
+       "previous_configuration_observations": [],
+       "proposal_unavailable_reason": "interval_not_completed",
+       "provider_originals": [],
+       "revision_id": null,
+       "starts_at": "2026-11-09T20:00:00Z"
+      }
+     ],
+     "native_intervals": false,
+     "plant_id": 1,
+     "resolution_minutes": 60,
+     "slot_scope": "full_day",
+     "start_date": "2026-11-09",
+     "timezone": "Europe/Istanbul"
+    }
+   ],
+   "/api/tenants/1/regions/1/reminders/": [
+    200,
+    {
+     "addresses": {
+      "added": [
+       {
+        "address": "support-parity-forecast-operations-overnight-distribution@example.test",
+        "eligible": true,
+        "memberships": [],
+        "placement": "cc",
+        "role": "cc"
+       }
+      ],
+      "members": [
+       {
+        "address": "support-parity-viewer@example.test",
+        "kind": "member",
+        "memberships": [
+         2
+        ],
+        "placement": "bcc",
+        "role": "bcc"
+       }
+      ],
+      "recipients": [
+       "support-parity-forecast-operations-overnight-distribution@example.test"
+      ],
+      "workspace_recipients": [
+       "support-parity-viewer@example.test"
+      ]
+     },
+     "daily_reminder_limit": 10,
+     "deliveries": [
+      {
+       "collected_at": null,
+       "forecast_complete": null,
+       "forecast_status": null,
+       "id": 1,
+       "last_error": "",
+       "late": false,
+       "recipient_count": 1,
+       "recipient_roles": [
+        {
+         "address": "support-parity-forecast-operations-overnight-distribution@example.test",
+         "role": "to"
+        }
+       ],
+       "recipients": [
+        "support-parity-forecast-operations-overnight-distribution@example.test"
+       ],
+       "scheduled_for": "2026-11-09T07:00:00Z",
+       "sent_at": "2026-11-09T07:00:00Z",
+       "source_age_seconds": null,
+       "stale": null,
+       "status": "sent"
+      }
+     ],
+     "enabled": true,
+     "hide_recipients": false,
+     "include_workspace_members": true,
+     "language": "tr",
+     "member_set": "49a64717d5d4cb19952e6eac2946415cf6879adacf9908e7d872332d32c6e684",
+     "morning_update": null,
+     "recipient_count": 2,
+     "recipient_limit": 5,
+     "recipient_limit_exceeded": false,
+     "revision": 1,
+     "state": "sending",
+     "times": [
+      "09:15",
+      "13:30"
+     ],
+     "workspace_member_count": 1
+    }
+   ],
+   "/api/tenants/1/regions/2/reminders/": [
+    200,
+    {
+     "addresses": {
+      "added": [
+       {
+        "address": "support-parity-forecast-operations-overnight-distribution@example.test",
+        "eligible": true,
+        "memberships": [],
+        "placement": "bcc",
+        "role": null
+       }
+      ],
+      "members": [
+       {
+        "address": "support-parity-viewer@example.test",
+        "kind": "member",
+        "memberships": [
+         2
+        ],
+        "placement": "bcc",
+        "role": null
+       }
+      ],
+      "recipients": [
+       "support-parity-forecast-operations-overnight-distribution@example.test"
+      ],
+      "workspace_recipients": [
+       "support-parity-viewer@example.test"
+      ]
+     },
+     "daily_reminder_limit": 10,
+     "deliveries": [],
+     "enabled": true,
+     "hide_recipients": true,
+     "include_workspace_members": false,
+     "language": "en",
+     "member_set": "49a64717d5d4cb19952e6eac2946415cf6879adacf9908e7d872332d32c6e684",
+     "morning_update": null,
+     "recipient_count": 1,
+     "recipient_limit": 5,
+     "recipient_limit_exceeded": false,
+     "revision": 1,
+     "state": "waiting_for_approval",
+     "times": [
+      "09:15"
+     ],
+     "workspace_member_count": 1
+    }
+   ],
+   "/api/tenants/1/sites/": [
+    200,
+    {
+     "count": 2,
+     "next": null,
+     "previous": null,
+     "results": [
+      {
+       "attention": null,
+       "edit_blocked_reason": null,
+       "id": 1,
+       "latitude": 40.0,
+       "longitude": 29.0,
+       "name": "Site",
+       "plant": {
+        "capacity": {
+         "revision": 1,
+         "rows": [
+          {
+           "dc_capacity_mw": 130,
+           "entry": 1,
+           "export_limit_mw": 100,
+           "first_day": "2025-10-23",
+           "state": "current"
+          }
+         ]
+        },
+        "created_at": "2026-08-01T13:00:00Z",
+        "current_configuration": {
+         "created_at": "2026-08-01T13:00:00Z",
+         "eic": "",
+         "id": 1,
+         "inverter_capacity_mw": null,
+         "measurement_basis": "net_export",
+         "mounting_type": "fixed",
+         "production_start": "2025-10-23",
+         "revision": 1
+        },
+        "id": 1,
+        "name": "Plant",
+        "parameters": {
+         "eic": "",
+         "inverter_capacity_mw": null,
+         "measurement_basis": "net_export",
+         "mounting_type": "fixed",
+         "production_start": "2025-10-23"
+        },
+        "parameters_revision": 1,
+        "region_id": 1
+       },
+       "reminder": {
+        "last_delivery": {
+         "last_error": "",
+         "scheduled_for": "2026-11-09T07:00:00Z",
+         "status": "sent"
+        },
+        "state": "sending"
+       },
+       "review_reason": null,
+       "reviewed_at": "2026-11-09T13:00:00Z",
+       "revision": 1,
+       "status": "approved",
+       "timezone": "Europe/Istanbul"
+      },
+      {
+       "attention": null,
+       "edit_blocked_reason": null,
+       "id": 2,
+       "latitude": 41.0,
+       "longitude": 29.0,
+       "name": "Second site",
+       "plant": {
+        "capacity": {
+         "revision": 1,
+         "rows": [
+          {
+           "dc_capacity_mw": 10,
+           "entry": 1,
+           "export_limit_mw": 10,
+           "first_day": "2026-11-09",
+           "state": "current"
+          }
+         ]
+        },
+        "created_at": "2026-11-09T13:00:00Z",
+        "current_configuration": null,
+        "id": 2,
+        "name": "Second plant",
+        "parameters": {
+         "eic": "",
+         "inverter_capacity_mw": null,
+         "measurement_basis": "net_export",
+         "mounting_type": "fixed",
+         "production_start": "2026-11-09"
+        },
+        "parameters_revision": 1,
+        "region_id": 2
+       },
+       "reminder": {
+        "last_delivery": null,
+        "state": "waiting_for_approval"
+       },
+       "review_reason": null,
+       "reviewed_at": null,
+       "revision": 1,
+       "status": "pending",
+       "timezone": "Europe/Istanbul"
+      }
+     ]
+    }
+   ],
+   "/api/tenants/1/trash/regions/": [
+    200,
+    {
+     "count": 1,
+     "next": null,
+     "previous": null,
+     "results": [
+      {
+       "deleted_at": "2026-11-08T13:00:00Z",
+       "id": 3,
+       "latitude": 40.5,
+       "longitude": 29.0,
+       "name": "Retired site",
+       "plant_name": "Retired site",
+       "purge_after": "2026-12-08T13:00:00Z",
+       "restore_blocker": null
+      }
+     ]
+    }
+   ]
+  },
+  "viewer": {
+   "/api/session/": [
+    200,
+    {
+     "csrf_token": "<csrf_token>",
+     "expires_at": "<expires_at>",
+     "idle_seconds": "<idle_seconds>",
+     "language": "en",
+     "session_tag": "<session_tag>",
+     "support": null,
+     "user": {
+      "can_admin": false,
+      "email": "support-parity-viewer@example.test",
+      "has_usable_password": false,
+      "id": 3,
+      "is_platform_account": false,
+      "language_preference": null,
+      "mfa_required": false,
+      "username": "proposer"
+     }
+    }
+   ],
+   "/api/tenants/": [
+    200,
+    {
+     "count": 1,
+     "next": null,
+     "previous": null,
+     "results": [
+      {
+       "id": 1,
+       "name": "Tenant",
+       "pending_review_count": null,
+       "role": "viewer",
+       "support_changed_at": null,
+       "unread_outcome_count": 1
+      }
+     ]
+    }
+   ],
+   "/api/tenants/1/change-requests/1/": [
+    200,
+    {
+     "can_review": false,
+     "can_withdraw": true,
+     "closed_at": null,
+     "configuration_id": 1,
+     "conflict": null,
+     "created_at": "2026-11-09T13:00:00Z",
+     "decision_reason": "",
+     "former_member": false,
+     "id": 1,
+     "incident": null,
+     "incident_action": null,
+     "incident_title": null,
+     "item_count": 1,
+     "kind": "production",
+     "period_end": "2026-11-09T13:00:00Z",
+     "period_start": "2026-11-09T12:00:00Z",
+     "plant_id": 1,
+     "plant_name": "Plant",
+     "production_items": [
+      {
+       "action": "set",
+       "applied_observation_id": null,
+       "automatic": null,
+       "baseline_energy_mwh": null,
+       "baseline_source_kind": "",
+       "current": null,
+       "ends_at": "2026-11-09T13:00:00Z",
+       "energy_mwh": 1.234567,
+       "expected_revision_id": null,
+       "id": 1,
+       "proposed": {
+        "aggregated": false,
+        "energy_mwh": 1.234567,
+        "provisional": false,
+        "quality": "valid",
+        "source": "operator",
+        "source_kind": "manual"
+       },
+       "provider_intervals": [],
+       "quality": "valid",
+       "source": "operator",
+       "starts_at": "2026-11-09T12:00:00Z",
+       "warnings": []
+      }
+     ],
+     "proposed_by": {
+      "name": "support-parity-viewer@example.test"
+     },
+     "reason": "Verified meter reading",
+     "region_id": 1,
+     "review_fingerprint": null,
+     "reviewed_by": null,
+     "status": "pending",
+     "timezone": "Europe/Istanbul",
+     "unread": false
+    }
+   ],
+   "/api/tenants/1/change-requests/2/": [
+    200,
+    {
+     "can_review": false,
+     "can_withdraw": false,
+     "closed_at": "2026-11-09T13:00:00Z",
+     "configuration_id": 1,
+     "conflict": null,
+     "created_at": "2026-11-09T13:00:00Z",
+     "decision_reason": "Scheduled work",
+     "former_member": false,
+     "id": 2,
+     "incident": {
+      "action": "create",
+      "applied_revision_id": null,
+      "before": null,
+      "ends_at": null,
+      "expected_revision": null,
+      "incident_id": null,
+      "values": {
+       "available_dc_mw": 65.0,
+       "available_export_mw": null,
+       "available_inverter_mw": null,
+       "ends_at": null,
+       "kind": "inverter",
+       "notes": "Reported by the operator",
+       "starts_at": "2026-11-09T11:00:00Z",
+       "title": "Inverter maintenance"
+      }
+     },
+     "incident_action": "create",
+     "incident_title": "Inverter maintenance",
+     "item_count": 1,
+     "kind": "incident",
+     "period_end": null,
+     "period_start": "2026-11-09T11:00:00Z",
+     "plant_id": 1,
+     "plant_name": "Plant",
+     "production_items": [],
+     "proposed_by": {
+      "name": "support-parity-viewer@example.test"
+     },
+     "reason": "Observed equipment outage",
+     "region_id": 1,
+     "review_fingerprint": null,
+     "reviewed_by": {
+      "name": "member"
+     },
+     "status": "rejected",
+     "timezone": "Europe/Istanbul",
+     "unread": true
+    }
+   ],
+   "/api/tenants/1/change-requests/?scope=history": [
+    200,
+    {
+     "count": 1,
+     "next": null,
+     "previous": null,
+     "results": [
+      {
+       "can_review": false,
+       "can_withdraw": false,
+       "closed_at": "2026-11-09T13:00:00Z",
+       "configuration_id": 1,
+       "created_at": "2026-11-09T13:00:00Z",
+       "decision_reason": "Scheduled work",
+       "former_member": false,
+       "id": 2,
+       "incident_action": "create",
+       "incident_title": "Inverter maintenance",
+       "item_count": 1,
+       "kind": "incident",
+       "period_end": null,
+       "period_start": "2026-11-09T11:00:00Z",
+       "plant_id": 1,
+       "plant_name": "Plant",
+       "proposed_by": {
+        "name": "support-parity-viewer@example.test"
+       },
+       "reason": "Observed equipment outage",
+       "region_id": 1,
+       "reviewed_by": {
+        "name": "member"
+       },
+       "status": "rejected",
+       "timezone": "Europe/Istanbul",
+       "unread": true
+      }
+     ]
+    }
+   ],
+   "/api/tenants/1/change-requests/?scope=mine": [
+    200,
+    {
+     "count": 2,
+     "next": null,
+     "previous": null,
+     "results": [
+      {
+       "can_review": false,
+       "can_withdraw": false,
+       "closed_at": "2026-11-09T13:00:00Z",
+       "configuration_id": 1,
+       "created_at": "2026-11-09T13:00:00Z",
+       "decision_reason": "Scheduled work",
+       "former_member": false,
+       "id": 2,
+       "incident_action": "create",
+       "incident_title": "Inverter maintenance",
+       "item_count": 1,
+       "kind": "incident",
+       "period_end": null,
+       "period_start": "2026-11-09T11:00:00Z",
+       "plant_id": 1,
+       "plant_name": "Plant",
+       "proposed_by": {
+        "name": "support-parity-viewer@example.test"
+       },
+       "reason": "Observed equipment outage",
+       "region_id": 1,
+       "reviewed_by": {
+        "name": "member"
+       },
+       "status": "rejected",
+       "timezone": "Europe/Istanbul",
+       "unread": true
+      },
+      {
+       "can_review": false,
+       "can_withdraw": true,
+       "closed_at": null,
+       "configuration_id": 1,
+       "created_at": "2026-11-09T13:00:00Z",
+       "decision_reason": "",
+       "former_member": false,
+       "id": 1,
+       "incident_action": null,
+       "incident_title": null,
+       "item_count": 1,
+       "kind": "production",
+       "period_end": "2026-11-09T13:00:00Z",
+       "period_start": "2026-11-09T12:00:00Z",
+       "plant_id": 1,
+       "plant_name": "Plant",
+       "proposed_by": {
+        "name": "support-parity-viewer@example.test"
+       },
+       "reason": "Verified meter reading",
+       "region_id": 1,
+       "reviewed_by": null,
+       "status": "pending",
+       "timezone": "Europe/Istanbul",
+       "unread": false
+      }
+     ]
+    }
+   ],
+   "/api/tenants/1/change-requests/?scope=pending": [
+    200,
+    {
+     "count": 1,
+     "next": null,
+     "previous": null,
+     "results": [
+      {
+       "can_review": false,
+       "can_withdraw": true,
+       "closed_at": null,
+       "configuration_id": 1,
+       "created_at": "2026-11-09T13:00:00Z",
+       "decision_reason": "",
+       "former_member": false,
+       "id": 1,
+       "incident_action": null,
+       "incident_title": null,
+       "item_count": 1,
+       "kind": "production",
+       "period_end": "2026-11-09T13:00:00Z",
+       "period_start": "2026-11-09T12:00:00Z",
+       "plant_id": 1,
+       "plant_name": "Plant",
+       "proposed_by": {
+        "name": "support-parity-viewer@example.test"
+       },
+       "reason": "Verified meter reading",
+       "region_id": 1,
+       "reviewed_by": null,
+       "status": "pending",
+       "timezone": "Europe/Istanbul",
+       "unread": false
+      }
+     ]
+    }
+   ],
+   "/api/tenants/1/invitations/": [
+    403,
+    {
+     "code": "workspace_admin_required",
+     "message": "Only the workspace administrator can do this."
+    }
+   ],
+   "/api/tenants/1/members/": [
+    403,
+    {
+     "code": "workspace_admin_required",
+     "message": "Only the workspace administrator can do this."
+    }
+   ],
+   "/api/tenants/1/regions/1/location-change-requests/": [
+    200,
+    {
+     "count": 1,
+     "next": null,
+     "previous": null,
+     "results": [
+      {
+       "base_revision": 1,
+       "created_at": "2026-11-09T13:00:00Z",
+       "decision_reason": "Keep the coordinates on the approved connection record",
+       "id": 1,
+       "latitude": 40.1,
+       "longitude": 29.1,
+       "reason": "",
+       "reviewed_at": "2026-11-09T13:00:00Z",
+       "status": "rejected",
+       "timezone": "Europe/Istanbul"
+      }
+     ]
+    }
+   ],
+   "/api/tenants/1/regions/1/plants/": [
+    200,
+    {
+     "count": 1,
+     "next": null,
+     "previous": null,
+     "results": [
+      {
+       "capacity": {
+        "revision": 1,
+        "rows": [
+         {
+          "dc_capacity_mw": 130,
+          "entry": 1,
+          "export_limit_mw": 100,
+          "first_day": "2025-10-23",
+          "state": "current"
+         }
+        ]
+       },
+       "created_at": "2026-08-01T13:00:00Z",
+       "current_configuration": {
+        "created_at": "2026-08-01T13:00:00Z",
+        "eic": "",
+        "id": 1,
+        "inverter_capacity_mw": null,
+        "measurement_basis": "net_export",
+        "mounting_type": "fixed",
+        "production_start": "2025-10-23",
+        "revision": 1
+       },
+       "id": 1,
+       "name": "Plant",
+       "parameters": {
+        "eic": "",
+        "inverter_capacity_mw": null,
+        "measurement_basis": "net_export",
+        "mounting_type": "fixed",
+        "production_start": "2025-10-23"
+       },
+       "parameters_revision": 1,
+       "region_id": 1
+      }
+     ]
+    }
+   ],
+   "/api/tenants/1/regions/1/plants/1/days/": [
+    200,
+    {
+     "forecast": [
+      {
+       "affected": null,
+       "date": "2026-11-02",
+       "daylight_windows": null,
+       "freshness": "missing",
+       "issue": null,
+       "partial": false,
+       "rows": [],
+       "rule": null,
+       "stale_reason": null,
+       "timezone": "Europe/Istanbul",
+       "total_mwh": null,
+       "unavailable_reason": "forecast_unavailable"
+      },
+      {
+       "affected": null,
+       "date": "2026-11-03",
+       "daylight_windows": null,
+       "freshness": "missing",
+       "issue": null,
+       "partial": false,
+       "rows": [],
+       "rule": null,
+       "stale_reason": null,
+       "timezone": "Europe/Istanbul",
+       "total_mwh": null,
+       "unavailable_reason": "forecast_unavailable"
+      },
+      {
+       "affected": null,
+       "date": "2026-11-04",
+       "daylight_windows": null,
+       "freshness": "missing",
+       "issue": null,
+       "partial": false,
+       "rows": [],
+       "rule": null,
+       "stale_reason": null,
+       "timezone": "Europe/Istanbul",
+       "total_mwh": null,
+       "unavailable_reason": "forecast_unavailable"
+      },
+      {
+       "affected": null,
+       "date": "2026-11-05",
+       "daylight_windows": null,
+       "freshness": "missing",
+       "issue": null,
+       "partial": false,
+       "rows": [],
+       "rule": null,
+       "stale_reason": null,
+       "timezone": "Europe/Istanbul",
+       "total_mwh": null,
+       "unavailable_reason": "forecast_unavailable"
+      },
+      {
+       "affected": null,
+       "date": "2026-11-06",
+       "daylight_windows": null,
+       "freshness": "missing",
+       "issue": null,
+       "partial": false,
+       "rows": [],
+       "rule": null,
+       "stale_reason": null,
+       "timezone": "Europe/Istanbul",
+       "total_mwh": null,
+       "unavailable_reason": "forecast_unavailable"
+      },
+      {
+       "affected": null,
+       "date": "2026-11-07",
+       "daylight_windows": null,
+       "freshness": "missing",
+       "issue": null,
+       "partial": false,
+       "rows": [],
+       "rule": null,
+       "stale_reason": null,
+       "timezone": "Europe/Istanbul",
+       "total_mwh": null,
+       "unavailable_reason": "forecast_unavailable"
+      },
+      {
+       "affected": null,
+       "date": "2026-11-08",
+       "daylight_windows": null,
+       "freshness": "missing",
+       "issue": null,
+       "partial": false,
+       "rows": [],
+       "rule": null,
+       "stale_reason": null,
+       "timezone": "Europe/Istanbul",
+       "total_mwh": null,
+       "unavailable_reason": "forecast_unavailable"
+      },
+      {
+       "affected": null,
+       "date": "2026-11-09",
+       "daylight_windows": null,
+       "freshness": "missing",
+       "issue": null,
+       "partial": false,
+       "rows": [],
+       "rule": null,
+       "stale_reason": null,
+       "timezone": "Europe/Istanbul",
+       "total_mwh": null,
+       "unavailable_reason": "forecast_unavailable"
+      },
+      {
+       "affected": null,
+       "date": "2026-11-10",
+       "daylight_windows": null,
+       "freshness": "missing",
+       "issue": null,
+       "partial": false,
+       "rows": [],
+       "rule": null,
+       "stale_reason": null,
+       "timezone": "Europe/Istanbul",
+       "total_mwh": null,
+       "unavailable_reason": "forecast_unavailable"
+      },
+      {
+       "affected": null,
+       "date": "2026-11-11",
+       "daylight_windows": null,
+       "freshness": "missing",
+       "issue": null,
+       "partial": false,
+       "rows": [],
+       "rule": null,
+       "stale_reason": null,
+       "timezone": "Europe/Istanbul",
+       "total_mwh": null,
+       "unavailable_reason": "forecast_unavailable"
+      }
+     ],
+     "name": "Plant",
+     "plant_id": 1,
+     "production": [
+      {
+       "complete": false,
+       "date": "2026-10-10",
+       "daylight_windows": [
+        {
+         "ends_at": "2026-10-10T15:32:06.442827Z",
+         "starts_at": "2026-10-10T04:09:18.314061Z"
+        }
+       ],
+       "rows": [],
+       "timezone": "Europe/Istanbul",
+       "total_mwh": null
+      },
+      {
+       "complete": false,
+       "date": "2026-10-11",
+       "daylight_windows": [
+        {
+         "ends_at": "2026-10-11T15:30:33.629097Z",
+         "starts_at": "2026-10-11T04:10:19.635690Z"
+        }
+       ],
+       "rows": [],
+       "timezone": "Europe/Istanbul",
+       "total_mwh": null
+      },
+      {
+       "complete": false,
+       "date": "2026-10-12",
+       "daylight_windows": [
+        {
+         "ends_at": "2026-10-12T15:29:01.482104Z",
+         "starts_at": "2026-10-12T04:11:21.268060Z"
+        }
+       ],
+       "rows": [],
+       "timezone": "Europe/Istanbul",
+       "total_mwh": null
+      },
+      {
+       "complete": false,
+       "date": "2026-10-13",
+       "daylight_windows": [
+        {
+         "ends_at": "2026-10-13T15:27:30.035143Z",
+         "starts_at": "2026-10-13T04:12:23.217145Z"
+        }
+       ],
+       "rows": [],
+       "timezone": "Europe/Istanbul",
+       "total_mwh": null
+      },
+      {
+       "complete": false,
+       "date": "2026-10-14",
+       "daylight_windows": [
+        {
+         "ends_at": "2026-10-14T15:25:59.321743Z",
+         "starts_at": "2026-10-14T04:13:25.488254Z"
+        }
+       ],
+       "rows": [],
+       "timezone": "Europe/Istanbul",
+       "total_mwh": null
+      },
+      {
+       "complete": false,
+       "date": "2026-10-15",
+       "daylight_windows": [
+        {
+         "ends_at": "2026-10-15T15:24:29.375661Z",
+         "starts_at": "2026-10-15T04:14:28.085986Z"
+        }
+       ],
+       "rows": [],
+       "timezone": "Europe/Istanbul",
+       "total_mwh": null
+      },
+      {
+       "complete": false,
+       "date": "2026-10-16",
+       "daylight_windows": [
+        {
+         "ends_at": "2026-10-16T15:23:00.230878Z",
+         "starts_at": "2026-10-16T04:15:31.014179Z"
+        }
+       ],
+       "rows": [],
+       "timezone": "Europe/Istanbul",
+       "total_mwh": null
+      },
+      {
+       "complete": false,
+       "date": "2026-10-17",
+       "daylight_windows": [
+        {
+         "ends_at": "2026-10-17T15:21:31.921592Z",
+         "starts_at": "2026-10-17T04:16:34.275870Z"
+        }
+       ],
+       "rows": [],
+       "timezone": "Europe/Istanbul",
+       "total_mwh": null
+      },
+      {
+       "complete": false,
+       "date": "2026-10-18",
+       "daylight_windows": [
+        {
+         "ends_at": "2026-10-18T15:20:04.482207Z",
+         "starts_at": "2026-10-18T04:17:37.873242Z"
+        }
+       ],
+       "rows": [],
+       "timezone": "Europe/Istanbul",
+       "total_mwh": null
+      },
+      {
+       "complete": false,
+       "date": "2026-10-19",
+       "daylight_windows": [
+        {
+         "ends_at": "2026-10-19T15:18:37.947326Z",
+         "starts_at": "2026-10-19T04:18:41.807576Z"
+        }
+       ],
+       "rows": [],
+       "timezone": "Europe/Istanbul",
+       "total_mwh": null
+      },
+      {
+       "complete": false,
+       "date": "2026-10-20",
+       "daylight_windows": [
+        {
+         "ends_at": "2026-10-20T15:17:12.351740Z",
+         "starts_at": "2026-10-20T04:19:46.079207Z"
+        }
+       ],
+       "rows": [],
+       "timezone": "Europe/Istanbul",
+       "total_mwh": null
+      },
+      {
+       "complete": false,
+       "date": "2026-10-21",
+       "daylight_windows": [
+        {
+         "ends_at": "2026-10-21T15:15:47.730415Z",
+         "starts_at": "2026-10-21T04:20:50.687473Z"
+        }
+       ],
+       "rows": [],
+       "timezone": "Europe/Istanbul",
+       "total_mwh": null
+      },
+      {
+       "complete": false,
+       "date": "2026-10-22",
+       "daylight_windows": [
+        {
+         "ends_at": "2026-10-22T15:14:24.118480Z",
+         "starts_at": "2026-10-22T04:21:55.630668Z"
+        }
+       ],
+       "rows": [],
+       "timezone": "Europe/Istanbul",
+       "total_mwh": null
+      },
+      {
+       "complete": false,
+       "date": "2026-10-23",
+       "daylight_windows": [
+        {
+         "ends_at": "2026-10-23T15:13:01.551211Z",
+         "starts_at": "2026-10-23T04:23:00.905993Z"
+        }
+       ],
+       "rows": [],
+       "timezone": "Europe/Istanbul",
+       "total_mwh": null
+      },
+      {
+       "complete": false,
+       "date": "2026-10-24",
+       "daylight_windows": [
+        {
+         "ends_at": "2026-10-24T15:11:40.064018Z",
+         "starts_at": "2026-10-24T04:24:06.509513Z"
+        }
+       ],
+       "rows": [],
+       "timezone": "Europe/Istanbul",
+       "total_mwh": null
+      },
+      {
+       "complete": false,
+       "date": "2026-10-25",
+       "daylight_windows": [
+        {
+         "ends_at": "2026-10-25T15:10:19.692423Z",
+         "starts_at": "2026-10-25T04:25:12.436105Z"
+        }
+       ],
+       "rows": [],
+       "timezone": "Europe/Istanbul",
+       "total_mwh": null
+      },
+      {
+       "complete": false,
+       "date": "2026-10-26",
+       "daylight_windows": [
+        {
+         "ends_at": "2026-10-26T15:09:00.472044Z",
+         "starts_at": "2026-10-26T04:26:18.679418Z"
+        }
+       ],
+       "rows": [],
+       "timezone": "Europe/Istanbul",
+       "total_mwh": null
+      },
+      {
+       "complete": false,
+       "date": "2026-10-27",
+       "daylight_windows": [
+        {
+         "ends_at": "2026-10-27T15:07:42.438577Z",
+         "starts_at": "2026-10-27T04:27:25.231826Z"
+        }
+       ],
+       "rows": [],
+       "timezone": "Europe/Istanbul",
+       "total_mwh": null
+      },
+      {
+       "complete": false,
+       "date": "2026-10-28",
+       "daylight_windows": [
+        {
+         "ends_at": "2026-10-28T15:06:25.627769Z",
+         "starts_at": "2026-10-28T04:28:32.084383Z"
+        }
+       ],
+       "rows": [],
+       "timezone": "Europe/Istanbul",
+       "total_mwh": null
+      },
+      {
+       "complete": false,
+       "date": "2026-10-29",
+       "daylight_windows": [
+        {
+         "ends_at": "2026-10-29T15:05:10.075402Z",
+         "starts_at": "2026-10-29T04:29:39.226786Z"
+        }
+       ],
+       "rows": [],
+       "timezone": "Europe/Istanbul",
+       "total_mwh": null
+      },
+      {
+       "complete": false,
+       "date": "2026-10-30",
+       "daylight_windows": [
+        {
+         "ends_at": "2026-10-30T15:03:55.817261Z",
+         "starts_at": "2026-10-30T04:30:46.647330Z"
+        }
+       ],
+       "rows": [],
+       "timezone": "Europe/Istanbul",
+       "total_mwh": null
+      },
+      {
+       "complete": false,
+       "date": "2026-10-31",
+       "daylight_windows": [
+        {
+         "ends_at": "2026-10-31T15:02:42.889117Z",
+         "starts_at": "2026-10-31T04:31:54.332876Z"
+        }
+       ],
+       "rows": [],
+       "timezone": "Europe/Istanbul",
+       "total_mwh": null
+      },
+      {
+       "complete": false,
+       "date": "2026-11-01",
+       "daylight_windows": [
+        {
+         "ends_at": "2026-11-01T15:01:31.326690Z",
+         "starts_at": "2026-11-01T04:33:02.268809Z"
+        }
+       ],
+       "rows": [],
+       "timezone": "Europe/Istanbul",
+       "total_mwh": null
+      },
+      {
+       "complete": false,
+       "date": "2026-11-02",
+       "daylight_windows": [
+        {
+         "ends_at": "2026-11-02T15:00:21.165628Z",
+         "starts_at": "2026-11-02T04:34:10.439010Z"
+        }
+       ],
+       "rows": [],
+       "timezone": "Europe/Istanbul",
+       "total_mwh": null
+      },
+      {
+       "complete": false,
+       "date": "2026-11-03",
+       "daylight_windows": [
+        {
+         "ends_at": "2026-11-03T14:59:12.441472Z",
+         "starts_at": "2026-11-03T04:35:18.825823Z"
+        }
+       ],
+       "rows": [],
+       "timezone": "Europe/Istanbul",
+       "total_mwh": null
+      },
+      {
+       "complete": false,
+       "date": "2026-11-04",
+       "daylight_windows": [
+        {
+         "ends_at": "2026-11-04T14:58:05.189627Z",
+         "starts_at": "2026-11-04T04:36:27.410027Z"
+        }
+       ],
+       "rows": [],
+       "timezone": "Europe/Istanbul",
+       "total_mwh": null
+      },
+      {
+       "complete": false,
+       "date": "2026-11-05",
+       "daylight_windows": [
+        {
+         "ends_at": "2026-11-05T14:56:59.445324Z",
+         "starts_at": "2026-11-05T04:37:36.170815Z"
+        }
+       ],
+       "rows": [],
+       "timezone": "Europe/Istanbul",
+       "total_mwh": null
+      },
+      {
+       "complete": false,
+       "date": "2026-11-06",
+       "daylight_windows": [
+        {
+         "ends_at": "2026-11-06T14:55:55.243589Z",
+         "starts_at": "2026-11-06T04:38:45.085769Z"
+        }
+       ],
+       "rows": [],
+       "timezone": "Europe/Istanbul",
+       "total_mwh": null
+      },
+      {
+       "complete": false,
+       "date": "2026-11-07",
+       "daylight_windows": [
+        {
+         "ends_at": "2026-11-07T14:54:52.619203Z",
+         "starts_at": "2026-11-07T04:39:54.130847Z"
+        }
+       ],
+       "rows": [],
+       "timezone": "Europe/Istanbul",
+       "total_mwh": null
+      },
+      {
+       "complete": false,
+       "date": "2026-11-08",
+       "daylight_windows": [
+        {
+         "ends_at": "2026-11-08T14:53:51.606664Z",
+         "starts_at": "2026-11-08T04:41:03.280367Z"
+        }
+       ],
+       "rows": [],
+       "timezone": "Europe/Istanbul",
+       "total_mwh": null
+      }
+     ],
+     "timezone": "Europe/Istanbul",
+     "today": "2026-11-09"
+    }
+   ],
+   "/api/tenants/1/regions/1/plants/1/forecast/?date=2026-11-09": [
+    200,
+    {
+     "as_of": "2026-11-09T13:00:00+00:00",
+     "configuration_id": 1,
+     "date": "2026-11-09",
+     "freshness": "missing",
+     "issue": null,
+     "outage_scenario": null,
+     "plant_id": 1,
+     "result": null,
+     "retrospective": null,
+     "selection": null,
+     "stale_reason": null,
+     "timezone": "Europe/Istanbul",
+     "unavailable_reason": "forecast_unavailable"
+    }
+   ],
+   "/api/tenants/1/regions/1/plants/1/outage-candidates/": [
+    200,
+    {
+     "count": 1,
+     "data_status": "reference_unverified",
+     "evaluated_at": null,
+     "last_usable_at": null,
+     "next": null,
+     "previous": null,
+     "processed_through": null,
+     "results": [
+      {
+       "actual_mwh": 1.0,
+       "compared_hours": 1.0,
+       "comparison_end": null,
+       "comparison_start": null,
+       "decision_reason": "",
+       "ends_at": null,
+       "evaluated_at": "2026-11-09T13:00:00Z",
+       "evidence_end": "2026-11-09T10:00:00Z",
+       "evidence_start": "2026-11-09T09:00:00Z",
+       "expected_lower_mwh": 7.0,
+       "expected_mwh": 10.0,
+       "id": 1,
+       "incident_id": null,
+       "kind": "short_stop",
+       "meter_sources": [],
+       "observed_through": "2026-11-09T10:00:00Z",
+       "priority": "yellow",
+       "review_status": "pending",
+       "reviewed_at": null,
+       "revision": 1,
+       "severity": 0.9,
+       "starts_at": "2026-11-09T09:00:00Z",
+       "status": "ongoing"
+      }
+     ]
+    }
+   ],
+   "/api/tenants/1/regions/1/plants/1/outages/": [
+    200,
+    {
+     "can_propose": true,
+     "count": 1,
+     "next": null,
+     "previous": null,
+     "proposal_unavailable_reason": null,
+     "results": [
+      {
+       "available_dc_mw": 65.0,
+       "available_export_mw": null,
+       "available_inverter_mw": null,
+       "created_at": "2026-11-09T13:00:00Z",
+       "declared_configuration_id": 1,
+       "ends_at": "2026-11-09T10:00:00Z",
+       "id": 1,
+       "kind": "inverter",
+       "notes": "Reported by the operator",
+       "pending_request_id": null,
+       "revision": 1,
+       "starts_at": "2026-11-09T09:00:00Z",
+       "status": "resolved",
+       "title": "West inverter isolation at breaker 781",
+       "updated_at": "2026-11-09T13:00:00Z"
+      }
+     ]
+    }
+   ],
+   "/api/tenants/1/regions/1/plants/1/performance/": [
+    200,
+    {
+     "configuration_id": 1,
+     "daily_mae_mwh": null,
+     "days": [
+      {
+       "date": "2026-11-08",
+       "error_mwh": null,
+       "forecast_slot_at": null,
+       "hourly_mae_mwh": null,
+       "hours": [],
+       "issue": null,
+       "matched_hours": 0,
+       "measured_energy_mwh": null,
+       "plan_comparison": null,
+       "predicted_energy_mwh": null,
+       "provisional_production": "none",
+       "reason": "production_not_in_yet",
+       "status": "missing"
+      }
+     ],
+     "end_date": "2026-11-08",
+     "evaluated_at": "2026-11-09T13:00:00Z",
+     "forecast_time": null,
+     "forecast_times": [],
+     "hourly_mae_mwh": null,
+     "matched_days": 0,
+     "matched_hours": 0,
+     "plan_comparison": {
+      "availability": "missing_mapping",
+      "compared_hour_days": 0,
+      "compared_plan_days": 0,
+      "equal_days": 0,
+      "financial_scenario": null,
+      "forecast_closer_days": 0,
+      "forecast_daily_mae_mwh": null,
+      "forecast_hourly_error_sum_mwh": null,
+      "forecast_hourly_mae_mwh": null,
+      "historical_assumed_days": 0,
+      "historical_forecast_days": 0,
+      "incompatible_plan_days": 0,
+      "live_forecast_days": 0,
+      "matched_hours": 0,
+      "mode": "live",
+      "plan_closer_days": 0,
+      "plan_daily_mae_mwh": null,
+      "plan_hourly_error_sum_mwh": null,
+      "plan_hourly_mae_mwh": null,
+      "planned_hours": 0,
+      "provisional_hours": 0,
+      "source": "first_kgup"
+     },
+     "plant_id": 1,
+     "requested_days": 1,
+     "start_date": "2026-11-08",
+     "timezone": "Europe/Istanbul"
+    }
+   ],
+   "/api/tenants/1/regions/1/plants/1/performance/export/": [
+    200,
+    [
+     [
+      "Daily comparison",
+      [
+       [
+        "Date",
+        "Actual (MWh)",
+        "Pyracast (MWh)",
+        "Pyracast − actual (MWh)",
+        "Forecast time"
+       ],
+       [
+        "2026-11-08 00:00:00",
+        null,
+        null,
+        null,
+        null
+       ]
+      ]
+     ],
+     [
+      "Hourly comparison",
+      [
+       [
+        "Start",
+        "End",
+        "Actual (MWh)",
+        "Pyracast (MWh)",
+        "Pyracast − actual (MWh)",
+        "Forecast time"
+       ]
+      ]
+     ]
+    ]
+   ],
+   "/api/tenants/1/regions/1/plants/1/production-source/": [
+    200,
+    {
+     "connected": true,
+     "update_failed": false
+    }
+   ],
+   "/api/tenants/1/regions/1/plants/1/production/?start_date=2026-11-09&end_date=2026-11-09": [
+    200,
+    {
+     "available_end_date": null,
+     "available_start_date": null,
+     "configuration_id": 1,
+     "daylight_policy": "astral-3.2-sea-level-v1",
+     "days": [
+      {
+       "available_count": 0,
+       "complete": false,
+       "date": "2026-11-09",
+       "daylight_status": "normal",
+       "daylight_windows": [
+        {
+         "ends_at": "2026-11-09T14:52:52.240146Z",
+         "starts_at": "2026-11-09T04:42:12.507001Z"
+        }
+       ],
+       "missing_count": 0,
+       "recorded_count": 1,
+       "sunrise": "2026-11-09T04:42:12.507001Z",
+       "sunset": "2026-11-09T14:52:52.240146Z",
+       "total_mwh": null
+      }
+     ],
+     "end_date": "2026-11-09",
+     "intervals": [
+      {
+       "can_edit": false,
+       "can_propose": true,
+       "can_propose_revert": false,
+       "can_revert": false,
+       "edit_unavailable_reason": "workspace_readonly",
+       "effective": null,
+       "ends_at": "2026-11-08T22:00:00Z",
+       "observation": null,
+       "pending_request_id": null,
+       "previous_configuration_observations": [],
+       "proposal_unavailable_reason": null,
+       "provider_originals": [],
+       "revision_id": null,
+       "starts_at": "2026-11-08T21:00:00Z"
+      },
+      {
+       "can_edit": false,
+       "can_propose": true,
+       "can_propose_revert": false,
+       "can_revert": false,
+       "edit_unavailable_reason": "workspace_readonly",
+       "effective": null,
+       "ends_at": "2026-11-08T23:00:00Z",
+       "observation": null,
+       "pending_request_id": null,
+       "previous_configuration_observations": [],
+       "proposal_unavailable_reason": null,
+       "provider_originals": [],
+       "revision_id": null,
+       "starts_at": "2026-11-08T22:00:00Z"
+      },
+      {
+       "can_edit": false,
+       "can_propose": true,
+       "can_propose_revert": false,
+       "can_revert": false,
+       "edit_unavailable_reason": "workspace_readonly",
+       "effective": null,
+       "ends_at": "2026-11-09T00:00:00Z",
+       "observation": null,
+       "pending_request_id": null,
+       "previous_configuration_observations": [],
+       "proposal_unavailable_reason": null,
+       "provider_originals": [],
+       "revision_id": null,
+       "starts_at": "2026-11-08T23:00:00Z"
+      },
+      {
+       "can_edit": false,
+       "can_propose": true,
+       "can_propose_revert": false,
+       "can_revert": false,
+       "edit_unavailable_reason": "workspace_readonly",
+       "effective": null,
+       "ends_at": "2026-11-09T01:00:00Z",
+       "observation": null,
+       "pending_request_id": null,
+       "previous_configuration_observations": [],
+       "proposal_unavailable_reason": null,
+       "provider_originals": [],
+       "revision_id": null,
+       "starts_at": "2026-11-09T00:00:00Z"
+      },
+      {
+       "can_edit": false,
+       "can_propose": true,
+       "can_propose_revert": false,
+       "can_revert": false,
+       "edit_unavailable_reason": "workspace_readonly",
+       "effective": null,
+       "ends_at": "2026-11-09T02:00:00Z",
+       "observation": null,
+       "pending_request_id": null,
+       "previous_configuration_observations": [],
+       "proposal_unavailable_reason": null,
+       "provider_originals": [],
+       "revision_id": null,
+       "starts_at": "2026-11-09T01:00:00Z"
+      },
+      {
+       "can_edit": false,
+       "can_propose": true,
+       "can_propose_revert": false,
+       "can_revert": false,
+       "edit_unavailable_reason": "workspace_readonly",
+       "effective": null,
+       "ends_at": "2026-11-09T03:00:00Z",
+       "observation": null,
+       "pending_request_id": null,
+       "previous_configuration_observations": [],
+       "proposal_unavailable_reason": null,
+       "provider_originals": [],
+       "revision_id": null,
+       "starts_at": "2026-11-09T02:00:00Z"
+      },
+      {
+       "can_edit": false,
+       "can_propose": true,
+       "can_propose_revert": false,
+       "can_revert": false,
+       "edit_unavailable_reason": "workspace_readonly",
+       "effective": null,
+       "ends_at": "2026-11-09T04:00:00Z",
+       "observation": null,
+       "pending_request_id": null,
+       "previous_configuration_observations": [],
+       "proposal_unavailable_reason": null,
+       "provider_originals": [],
+       "revision_id": null,
+       "starts_at": "2026-11-09T03:00:00Z"
+      },
+      {
+       "can_edit": false,
+       "can_propose": true,
+       "can_propose_revert": false,
+       "can_revert": false,
+       "edit_unavailable_reason": "workspace_readonly",
+       "effective": null,
+       "ends_at": "2026-11-09T05:00:00Z",
+       "observation": null,
+       "pending_request_id": null,
+       "previous_configuration_observations": [],
+       "proposal_unavailable_reason": null,
+       "provider_originals": [],
+       "revision_id": null,
+       "starts_at": "2026-11-09T04:00:00Z"
+      },
+      {
+       "can_edit": false,
+       "can_propose": true,
+       "can_propose_revert": false,
+       "can_revert": false,
+       "edit_unavailable_reason": "workspace_readonly",
+       "effective": null,
+       "ends_at": "2026-11-09T06:00:00Z",
+       "observation": null,
+       "pending_request_id": null,
+       "previous_configuration_observations": [],
+       "proposal_unavailable_reason": null,
+       "provider_originals": [],
+       "revision_id": null,
+       "starts_at": "2026-11-09T05:00:00Z"
+      },
+      {
+       "can_edit": false,
+       "can_propose": true,
+       "can_propose_revert": false,
+       "can_revert": false,
+       "edit_unavailable_reason": "workspace_readonly",
+       "effective": null,
+       "ends_at": "2026-11-09T07:00:00Z",
+       "observation": null,
+       "pending_request_id": null,
+       "previous_configuration_observations": [],
+       "proposal_unavailable_reason": null,
+       "provider_originals": [],
+       "revision_id": null,
+       "starts_at": "2026-11-09T06:00:00Z"
+      },
+      {
+       "can_edit": false,
+       "can_propose": true,
+       "can_propose_revert": false,
+       "can_revert": false,
+       "edit_unavailable_reason": "workspace_readonly",
+       "effective": null,
+       "ends_at": "2026-11-09T08:00:00Z",
+       "observation": null,
+       "pending_request_id": null,
+       "previous_configuration_observations": [],
+       "proposal_unavailable_reason": null,
+       "provider_originals": [],
+       "revision_id": null,
+       "starts_at": "2026-11-09T07:00:00Z"
+      },
+      {
+       "can_edit": false,
+       "can_propose": true,
+       "can_propose_revert": false,
+       "can_revert": false,
+       "edit_unavailable_reason": "workspace_readonly",
+       "effective": null,
+       "ends_at": "2026-11-09T09:00:00Z",
+       "observation": null,
+       "pending_request_id": null,
+       "previous_configuration_observations": [],
+       "proposal_unavailable_reason": null,
+       "provider_originals": [],
+       "revision_id": null,
+       "starts_at": "2026-11-09T08:00:00Z"
+      },
+      {
+       "can_edit": false,
+       "can_propose": true,
+       "can_propose_revert": true,
+       "can_revert": false,
+       "edit_unavailable_reason": "workspace_readonly",
+       "effective": {
+        "aggregated": false,
+        "energy_mwh": 7.25,
+        "provisional": false,
+        "quality": "outage",
+        "source": "Manual",
+        "source_kind": "manual"
+       },
+       "ends_at": "2026-11-09T10:00:00Z",
+       "observation": {
+        "configuration_id": 1,
+        "created_at": "2026-11-09T13:00:00Z",
+        "ends_at": "2026-11-09T10:00:00Z",
+        "energy_mwh": 7.25,
+        "id": 1,
+        "is_reverted": false,
+        "quality": "valid",
+        "source": "Manual",
+        "starts_at": "2026-11-09T09:00:00Z",
+        "supersedes_id": null
+       },
+       "pending_request_id": null,
+       "previous_configuration_observations": [],
+       "proposal_unavailable_reason": null,
+       "provider_originals": [],
+       "revision_id": 1,
+       "starts_at": "2026-11-09T09:00:00Z"
+      },
+      {
+       "can_edit": false,
+       "can_propose": true,
+       "can_propose_revert": false,
+       "can_revert": false,
+       "edit_unavailable_reason": "workspace_readonly",
+       "effective": null,
+       "ends_at": "2026-11-09T11:00:00Z",
+       "observation": null,
+       "pending_request_id": null,
+       "previous_configuration_observations": [],
+       "proposal_unavailable_reason": null,
+       "provider_originals": [],
+       "revision_id": null,
+       "starts_at": "2026-11-09T10:00:00Z"
+      },
+      {
+       "can_edit": false,
+       "can_propose": true,
+       "can_propose_revert": false,
+       "can_revert": false,
+       "edit_unavailable_reason": "workspace_readonly",
+       "effective": null,
+       "ends_at": "2026-11-09T12:00:00Z",
+       "observation": null,
+       "pending_request_id": null,
+       "previous_configuration_observations": [],
+       "proposal_unavailable_reason": null,
+       "provider_originals": [],
+       "revision_id": null,
+       "starts_at": "2026-11-09T11:00:00Z"
+      },
+      {
+       "can_edit": false,
+       "can_propose": true,
+       "can_propose_revert": false,
+       "can_revert": false,
+       "edit_unavailable_reason": "workspace_readonly",
+       "effective": null,
+       "ends_at": "2026-11-09T13:00:00Z",
+       "observation": null,
+       "pending_request_id": 1,
+       "previous_configuration_observations": [],
+       "proposal_unavailable_reason": null,
+       "provider_originals": [],
+       "revision_id": null,
+       "starts_at": "2026-11-09T12:00:00Z"
+      },
+      {
+       "can_edit": false,
+       "can_propose": false,
+       "can_propose_revert": false,
+       "can_revert": false,
+       "edit_unavailable_reason": "workspace_readonly",
+       "effective": null,
+       "ends_at": "2026-11-09T14:00:00Z",
+       "observation": null,
+       "pending_request_id": null,
+       "previous_configuration_observations": [],
+       "proposal_unavailable_reason": "interval_not_completed",
+       "provider_originals": [],
+       "revision_id": null,
+       "starts_at": "2026-11-09T13:00:00Z"
+      },
+      {
+       "can_edit": false,
+       "can_propose": false,
+       "can_propose_revert": false,
+       "can_revert": false,
+       "edit_unavailable_reason": "workspace_readonly",
+       "effective": null,
+       "ends_at": "2026-11-09T15:00:00Z",
+       "observation": null,
+       "pending_request_id": null,
+       "previous_configuration_observations": [],
+       "proposal_unavailable_reason": "interval_not_completed",
+       "provider_originals": [],
+       "revision_id": null,
+       "starts_at": "2026-11-09T14:00:00Z"
+      },
+      {
+       "can_edit": false,
+       "can_propose": false,
+       "can_propose_revert": false,
+       "can_revert": false,
+       "edit_unavailable_reason": "workspace_readonly",
+       "effective": null,
+       "ends_at": "2026-11-09T16:00:00Z",
+       "observation": null,
+       "pending_request_id": null,
+       "previous_configuration_observations": [],
+       "proposal_unavailable_reason": "interval_not_completed",
+       "provider_originals": [],
+       "revision_id": null,
+       "starts_at": "2026-11-09T15:00:00Z"
+      },
+      {
+       "can_edit": false,
+       "can_propose": false,
+       "can_propose_revert": false,
+       "can_revert": false,
+       "edit_unavailable_reason": "workspace_readonly",
+       "effective": null,
+       "ends_at": "2026-11-09T17:00:00Z",
+       "observation": null,
+       "pending_request_id": null,
+       "previous_configuration_observations": [],
+       "proposal_unavailable_reason": "interval_not_completed",
+       "provider_originals": [],
+       "revision_id": null,
+       "starts_at": "2026-11-09T16:00:00Z"
+      },
+      {
+       "can_edit": false,
+       "can_propose": false,
+       "can_propose_revert": false,
+       "can_revert": false,
+       "edit_unavailable_reason": "workspace_readonly",
+       "effective": null,
+       "ends_at": "2026-11-09T18:00:00Z",
+       "observation": null,
+       "pending_request_id": null,
+       "previous_configuration_observations": [],
+       "proposal_unavailable_reason": "interval_not_completed",
+       "provider_originals": [],
+       "revision_id": null,
+       "starts_at": "2026-11-09T17:00:00Z"
+      },
+      {
+       "can_edit": false,
+       "can_propose": false,
+       "can_propose_revert": false,
+       "can_revert": false,
+       "edit_unavailable_reason": "workspace_readonly",
+       "effective": null,
+       "ends_at": "2026-11-09T19:00:00Z",
+       "observation": null,
+       "pending_request_id": null,
+       "previous_configuration_observations": [],
+       "proposal_unavailable_reason": "interval_not_completed",
+       "provider_originals": [],
+       "revision_id": null,
+       "starts_at": "2026-11-09T18:00:00Z"
+      },
+      {
+       "can_edit": false,
+       "can_propose": false,
+       "can_propose_revert": false,
+       "can_revert": false,
+       "edit_unavailable_reason": "workspace_readonly",
+       "effective": null,
+       "ends_at": "2026-11-09T20:00:00Z",
+       "observation": null,
+       "pending_request_id": null,
+       "previous_configuration_observations": [],
+       "proposal_unavailable_reason": "interval_not_completed",
+       "provider_originals": [],
+       "revision_id": null,
+       "starts_at": "2026-11-09T19:00:00Z"
+      },
+      {
+       "can_edit": false,
+       "can_propose": false,
+       "can_propose_revert": false,
+       "can_revert": false,
+       "edit_unavailable_reason": "workspace_readonly",
+       "effective": null,
+       "ends_at": "2026-11-09T21:00:00Z",
+       "observation": null,
+       "pending_request_id": null,
+       "previous_configuration_observations": [],
+       "proposal_unavailable_reason": "interval_not_completed",
+       "provider_originals": [],
+       "revision_id": null,
+       "starts_at": "2026-11-09T20:00:00Z"
+      }
+     ],
+     "native_intervals": false,
+     "plant_id": 1,
+     "resolution_minutes": 60,
+     "slot_scope": "full_day",
+     "start_date": "2026-11-09",
+     "timezone": "Europe/Istanbul"
+    }
+   ],
+   "/api/tenants/1/regions/1/reminders/": [
+    200,
+    {
+     "addresses": null,
+     "daily_reminder_limit": 10,
+     "deliveries": [
+      {
+       "collected_at": null,
+       "forecast_complete": null,
+       "forecast_status": null,
+       "id": 1,
+       "last_error": "",
+       "late": false,
+       "recipient_count": 1,
+       "recipient_roles": null,
+       "recipients": null,
+       "scheduled_for": "2026-11-09T07:00:00Z",
+       "sent_at": "2026-11-09T07:00:00Z",
+       "source_age_seconds": null,
+       "stale": null,
+       "status": "sent"
+      }
+     ],
+     "enabled": true,
+     "hide_recipients": false,
+     "include_workspace_members": true,
+     "language": "tr",
+     "member_set": null,
+     "morning_update": null,
+     "recipient_count": 2,
+     "recipient_limit": 5,
+     "recipient_limit_exceeded": false,
+     "revision": 1,
+     "state": "sending",
+     "times": [
+      "09:15",
+      "13:30"
+     ],
+     "workspace_member_count": 1
+    }
+   ],
+   "/api/tenants/1/regions/2/reminders/": [
+    200,
+    {
+     "addresses": null,
+     "daily_reminder_limit": 10,
+     "deliveries": [],
+     "enabled": true,
+     "hide_recipients": true,
+     "include_workspace_members": false,
+     "language": "en",
+     "member_set": null,
+     "morning_update": null,
+     "recipient_count": 1,
+     "recipient_limit": 5,
+     "recipient_limit_exceeded": false,
+     "revision": 1,
+     "state": "waiting_for_approval",
+     "times": [
+      "09:15"
+     ],
+     "workspace_member_count": 1
+    }
+   ],
+   "/api/tenants/1/sites/": [
+    200,
+    {
+     "count": 2,
+     "next": null,
+     "previous": null,
+     "results": [
+      {
+       "attention": null,
+       "edit_blocked_reason": null,
+       "id": 1,
+       "latitude": 40.0,
+       "longitude": 29.0,
+       "name": "Site",
+       "plant": {
+        "capacity": {
+         "revision": 1,
+         "rows": [
+          {
+           "dc_capacity_mw": 130,
+           "entry": 1,
+           "export_limit_mw": 100,
+           "first_day": "2025-10-23",
+           "state": "current"
+          }
+         ]
+        },
+        "created_at": "2026-08-01T13:00:00Z",
+        "current_configuration": {
+         "created_at": "2026-08-01T13:00:00Z",
+         "eic": "",
+         "id": 1,
+         "inverter_capacity_mw": null,
+         "measurement_basis": "net_export",
+         "mounting_type": "fixed",
+         "production_start": "2025-10-23",
+         "revision": 1
+        },
+        "id": 1,
+        "name": "Plant",
+        "parameters": {
+         "eic": "",
+         "inverter_capacity_mw": null,
+         "measurement_basis": "net_export",
+         "mounting_type": "fixed",
+         "production_start": "2025-10-23"
+        },
+        "parameters_revision": 1,
+        "region_id": 1
+       },
+       "reminder": {
+        "last_delivery": {
+         "last_error": "",
+         "scheduled_for": "2026-11-09T07:00:00Z",
+         "status": "sent"
+        },
+        "state": "sending"
+       },
+       "review_reason": null,
+       "reviewed_at": "2026-11-09T13:00:00Z",
+       "revision": 1,
+       "status": "approved",
+       "timezone": "Europe/Istanbul"
+      },
+      {
+       "attention": null,
+       "edit_blocked_reason": null,
+       "id": 2,
+       "latitude": 41.0,
+       "longitude": 29.0,
+       "name": "Second site",
+       "plant": {
+        "capacity": {
+         "revision": 1,
+         "rows": [
+          {
+           "dc_capacity_mw": 10,
+           "entry": 1,
+           "export_limit_mw": 10,
+           "first_day": "2026-11-09",
+           "state": "current"
+          }
+         ]
+        },
+        "created_at": "2026-11-09T13:00:00Z",
+        "current_configuration": null,
+        "id": 2,
+        "name": "Second plant",
+        "parameters": {
+         "eic": "",
+         "inverter_capacity_mw": null,
+         "measurement_basis": "net_export",
+         "mounting_type": "fixed",
+         "production_start": "2026-11-09"
+        },
+        "parameters_revision": 1,
+        "region_id": 2
+       },
+       "reminder": {
+        "last_delivery": null,
+        "state": "waiting_for_approval"
+       },
+       "review_reason": null,
+       "reviewed_at": null,
+       "revision": 1,
+       "status": "pending",
+       "timezone": "Europe/Istanbul"
+      }
+     ]
+    }
+   ],
+   "/api/tenants/1/trash/regions/": [
+    403,
+    {
+     "code": "workspace_admin_required",
+     "message": "Only the workspace administrator can do this."
+    }
+   ]
+  }
+ },
+ "writes": {
+  "administrator": {
+   "DELETE api/tenants/<int:tenant_id>/invitations/<int:invitation_id>/": [
+    204,
+    null
+   ],
+   "DELETE api/tenants/<int:tenant_id>/members/<int:user_id>/": [
+    204,
+    null
+   ],
+   "DELETE api/tenants/<int:tenant_id>/regions/<int:region_id>/": [
+    204,
+    null
+   ],
+   "POST api/tenants/<int:tenant_id>/change-requests/<int:request_id>/approve/": [
+    400,
+    {
+     "code": "invalid_request",
+     "fields": {
+      "review_fingerprint": "This field is required."
+     },
+     "message": "Check the highlighted values and try again."
+    }
+   ],
+   "POST api/tenants/<int:tenant_id>/change-requests/<int:request_id>/reject/": [
+    400,
+    {
+     "code": "invalid_request",
+     "fields": {
+      "reason": "This field is required."
+     },
+     "message": "Check the highlighted values and try again."
+    }
+   ],
+   "POST api/tenants/<int:tenant_id>/change-requests/<int:request_id>/seen/": [
+    404,
+    {
+     "code": "not_found",
+     "message": "The requested item was not found."
+    }
+   ],
+   "POST api/tenants/<int:tenant_id>/change-requests/<int:request_id>/withdraw/": [
+    404,
+    {
+     "code": "not_found",
+     "message": "The requested item was not found."
+    }
+   ],
+   "POST api/tenants/<int:tenant_id>/change-requests/seen/": [
+    200,
+    {
+     "marked": 0
+    }
+   ],
+   "POST api/tenants/<int:tenant_id>/invitations/": [
+    400,
+    {
+     "code": "invalid_request",
+     "fields": {
+      "email": "This field is required."
+     },
+     "message": "Check the highlighted values and try again."
+    }
+   ],
+   "POST api/tenants/<int:tenant_id>/invitations/<int:invitation_id>/resend/": [
+    400,
+    {
+     "code": "invitation_unavailable",
+     "message": "This invitation is no longer valid. Ask the workspace administrator for a new one."
+    }
+   ],
+   "POST api/tenants/<int:tenant_id>/regions/<int:region_id>/location-change-requests/": [
+    404,
+    {
+     "code": "not_found",
+     "message": "The requested item was not found."
+    }
+   ],
+   "POST api/tenants/<int:tenant_id>/regions/<int:region_id>/location-change-requests/<int:request_id>/withdraw/": [
+    404,
+    {
+     "code": "not_found",
+     "message": "The requested item was not found."
+    }
+   ],
+   "POST api/tenants/<int:tenant_id>/regions/<int:region_id>/plants/": [
+    404,
+    {
+     "code": "not_found",
+     "message": "The requested item was not found."
+    }
+   ],
+   "POST api/tenants/<int:tenant_id>/regions/<int:region_id>/plants/<int:plant_id>/capacity/": [
+    400,
+    {
+     "code": "invalid_request",
+     "fields": {
+      "operation": "This field is required.",
+      "revision": "This field is required."
+     },
+     "message": "Check the highlighted values and try again."
+    }
+   ],
+   "POST api/tenants/<int:tenant_id>/regions/<int:region_id>/plants/<int:plant_id>/change-requests/incidents/": [
+    400,
+    {
+     "code": "invalid_request",
+     "fields": {
+      "action": "This field is required.",
+      "idempotency_key": "This field is required."
+     },
+     "message": "Check the highlighted values and try again."
+    }
+   ],
+   "POST api/tenants/<int:tenant_id>/regions/<int:region_id>/plants/<int:plant_id>/change-requests/production/": [
+    400,
+    {
+     "code": "invalid_request",
+     "fields": {
+      "changes": "This field is required.",
+      "configuration_id": "This field is required.",
+      "idempotency_key": "This field is required.",
+      "reason": "This field is required.",
+      "unit": "This field is required."
+     },
+     "message": "Check the highlighted values and try again."
+    }
+   ],
+   "POST api/tenants/<int:tenant_id>/regions/<int:region_id>/plants/<int:plant_id>/outage-candidates/<int:candidate_id>/confirm/": [
+    400,
+    {
+     "code": "invalid_request",
+     "fields": {
+      "expected_revision": "This field is required.",
+      "kind": "This field is required.",
+      "starts_at": "This field is required.",
+      "title": "This field is required."
+     },
+     "message": "Check the highlighted values and try again."
+    }
+   ],
+   "POST api/tenants/<int:tenant_id>/regions/<int:region_id>/plants/<int:plant_id>/outage-candidates/<int:candidate_id>/link/": [
+    400,
+    {
+     "code": "invalid_request",
+     "fields": {
+      "expected_revision": "This field is required.",
+      "incident_id": "This field is required."
+     },
+     "message": "Check the highlighted values and try again."
+    }
+   ],
+   "POST api/tenants/<int:tenant_id>/regions/<int:region_id>/plants/<int:plant_id>/outage-candidates/<int:candidate_id>/reject/": [
+    400,
+    {
+     "code": "invalid_request",
+     "fields": {
+      "expected_revision": "This field is required."
+     },
+     "message": "Check the highlighted values and try again."
+    }
+   ],
+   "POST api/tenants/<int:tenant_id>/regions/<int:region_id>/plants/<int:plant_id>/outages/": [
+    400,
+    {
+     "code": "invalid_request",
+     "fields": {
+      "kind": "This field is required.",
+      "starts_at": "This field is required.",
+      "title": "This field is required."
+     },
+     "message": "Check the highlighted values and try again."
+    }
+   ],
+   "POST api/tenants/<int:tenant_id>/regions/<int:region_id>/plants/<int:plant_id>/outages/<int:incident_id>/cancel/": [
+    400,
+    {
+     "code": "invalid_request",
+     "fields": {
+      "expected_revision": "This field is required."
+     },
+     "message": "Check the highlighted values and try again."
+    }
+   ],
+   "POST api/tenants/<int:tenant_id>/regions/<int:region_id>/plants/<int:plant_id>/outages/<int:incident_id>/resolve/": [
+    400,
+    {
+     "code": "invalid_request",
+     "fields": {
+      "ends_at": "This field is required.",
+      "expected_revision": "This field is required."
+     },
+     "message": "Check the highlighted values and try again."
+    }
+   ],
+   "POST api/tenants/<int:tenant_id>/regions/<int:region_id>/plants/<int:plant_id>/production-plan/": [
+    400,
+    {
+     "code": "invalid_request",
+     "fields": {
+      "plans": "This field is required."
+     },
+     "message": "Check the highlighted values and try again."
+    }
+   ],
+   "POST api/tenants/<int:tenant_id>/regions/<int:region_id>/plants/<int:plant_id>/production/changes/": [
+    400,
+    {
+     "code": "invalid_request",
+     "fields": {
+      "changes": "This field is required.",
+      "configuration_id": "This field is required.",
+      "unit": "This field is required."
+     },
+     "message": "Check the highlighted values and try again."
+    }
+   ],
+   "POST api/tenants/<int:tenant_id>/regions/<int:region_id>/plants/<int:plant_id>/production/preview/": [
+    400,
+    {
+     "code": "invalid_request",
+     "fields": {
+      "configuration_id": "This field is required.",
+      "observations": "This field is required.",
+      "unit": "This field is required."
+     },
+     "message": "Check the highlighted values and try again."
+    }
+   ],
+   "POST api/tenants/<int:tenant_id>/regions/<int:region_id>/reminders/preview/": [
+    400,
+    {
+     "code": "invalid_request",
+     "fields": {
+      "enabled": "This field is required.",
+      "expected_revision": "This field is required.",
+      "include_workspace_members": "This field is required.",
+      "language": "This field is required.",
+      "recipients": "This field is required.",
+      "times": "This field is required."
+     },
+     "message": "Check the highlighted values and try again."
+    }
+   ],
+   "POST api/tenants/<int:tenant_id>/regions/<int:region_id>/restore/": [
+    200,
+    {
+     "id": 1,
+     "latitude": 40.0,
+     "longitude": 29.0,
+     "name": "Site",
+     "review_reason": null,
+     "reviewed_at": "2026-11-09T13:00:00Z",
+     "revision": 1,
+     "status": "approved",
+     "timezone": "Europe/Istanbul"
+    }
+   ],
+   "POST api/tenants/<int:tenant_id>/regions/<int:region_id>/resubmit/": [
+    400,
+    {
+     "code": "invalid_request",
+     "fields": {
+      "expected_revision": "This field is required."
+     },
+     "message": "Check the highlighted values and try again."
+    }
+   ],
+   "POST api/tenants/<int:tenant_id>/sites/": [
+    400,
+    {
+     "code": "invalid_request",
+     "fields": {
+      "dc_capacity_mw": "Enter a value above 0.",
+      "export_limit_mw": "Enter a value above 0.",
+      "latitude": "Enter a value.",
+      "longitude": "Enter a value.",
+      "mounting_type": "Choose the panel mounting.",
+      "name": "This field is required.",
+      "production_start": "Choose the production start date."
+     },
+     "message": "Check the highlighted values and try again."
+    }
+   ],
+   "POST api/tenants/<int:tenant_id>/sites/location-check/": [
+    400,
+    {
+     "code": "invalid_request",
+     "fields": {
+      "latitude": "Enter a value.",
+      "longitude": "Enter a value."
+     },
+     "message": "Check the highlighted values and try again."
+    }
+   ],
+   "PUT api/tenants/<int:tenant_id>/regions/<int:region_id>/plants/<int:plant_id>/": [
+    400,
+    {
+     "code": "invalid_request",
+     "fields": {
+      "expected_revision": "This field is required.",
+      "mounting_type": "Choose the panel mounting.",
+      "name": "This field is required.",
+      "production_start": "Choose the production start date."
+     },
+     "message": "Check the highlighted values and try again."
+    }
+   ],
+   "PUT api/tenants/<int:tenant_id>/regions/<int:region_id>/plants/<int:plant_id>/outages/<int:incident_id>/": [
+    400,
+    {
+     "code": "invalid_request",
+     "fields": {
+      "expected_revision": "This field is required.",
+      "kind": "This field is required.",
+      "starts_at": "This field is required.",
+      "title": "This field is required."
+     },
+     "message": "Check the highlighted values and try again."
+    }
+   ],
+   "PUT api/tenants/<int:tenant_id>/regions/<int:region_id>/reminders/": [
+    400,
+    {
+     "code": "invalid_request",
+     "fields": {
+      "enabled": "This field is required.",
+      "expected_revision": "This field is required.",
+      "include_workspace_members": "This field is required.",
+      "language": "This field is required.",
+      "recipients": "This field is required.",
+      "times": "This field is required."
+     },
+     "message": "Check the highlighted values and try again."
+    }
+   ]
+  },
+  "viewer": {
+   "DELETE api/tenants/<int:tenant_id>/invitations/<int:invitation_id>/": [
+    403,
+    {
+     "code": "workspace_admin_required",
+     "message": "Only the workspace administrator can do this."
+    }
+   ],
+   "DELETE api/tenants/<int:tenant_id>/members/<int:user_id>/": [
+    403,
+    {
+     "code": "workspace_admin_required",
+     "message": "Only the workspace administrator can do this."
+    }
+   ],
+   "DELETE api/tenants/<int:tenant_id>/regions/<int:region_id>/": [
+    403,
+    {
+     "code": "workspace_admin_required",
+     "message": "Only the workspace administrator can do this."
+    }
+   ],
+   "POST api/tenants/<int:tenant_id>/change-requests/<int:request_id>/approve/": [
+    403,
+    {
+     "code": "workspace_admin_required",
+     "message": "Only the workspace administrator can do this."
+    }
+   ],
+   "POST api/tenants/<int:tenant_id>/change-requests/<int:request_id>/reject/": [
+    403,
+    {
+     "code": "workspace_admin_required",
+     "message": "Only the workspace administrator can do this."
+    }
+   ],
+   "POST api/tenants/<int:tenant_id>/change-requests/<int:request_id>/seen/": [
+    200,
+    {
+     "can_review": false,
+     "can_withdraw": true,
+     "closed_at": null,
+     "configuration_id": 1,
+     "created_at": "2026-11-09T13:00:00Z",
+     "decision_reason": "",
+     "former_member": false,
+     "id": 1,
+     "incident_action": null,
+     "incident_title": null,
+     "item_count": 1,
+     "kind": "production",
+     "period_end": "2026-11-09T13:00:00Z",
+     "period_start": "2026-11-09T12:00:00Z",
+     "plant_id": 1,
+     "plant_name": "Plant",
+     "proposed_by": {
+      "name": "support-parity-viewer@example.test"
+     },
+     "reason": "Verified meter reading",
+     "region_id": 1,
+     "reviewed_by": null,
+     "status": "pending",
+     "timezone": "Europe/Istanbul",
+     "unread": false
+    }
+   ],
+   "POST api/tenants/<int:tenant_id>/change-requests/<int:request_id>/withdraw/": [
+    200,
+    {
+     "can_review": false,
+     "can_withdraw": false,
+     "closed_at": "2026-11-09T13:00:00Z",
+     "configuration_id": 1,
+     "created_at": "2026-11-09T13:00:00Z",
+     "decision_reason": "",
+     "former_member": false,
+     "id": 1,
+     "incident_action": null,
+     "incident_title": null,
+     "item_count": 1,
+     "kind": "production",
+     "period_end": "2026-11-09T13:00:00Z",
+     "period_start": "2026-11-09T12:00:00Z",
+     "plant_id": 1,
+     "plant_name": "Plant",
+     "proposed_by": {
+      "name": "support-parity-viewer@example.test"
+     },
+     "reason": "Verified meter reading",
+     "region_id": 1,
+     "reviewed_by": null,
+     "status": "withdrawn",
+     "timezone": "Europe/Istanbul",
+     "unread": false
+    }
+   ],
+   "POST api/tenants/<int:tenant_id>/change-requests/seen/": [
+    200,
+    {
+     "marked": 1
+    }
+   ],
+   "POST api/tenants/<int:tenant_id>/invitations/": [
+    403,
+    {
+     "code": "workspace_admin_required",
+     "message": "Only the workspace administrator can do this."
+    }
+   ],
+   "POST api/tenants/<int:tenant_id>/invitations/<int:invitation_id>/resend/": [
+    403,
+    {
+     "code": "workspace_admin_required",
+     "message": "Only the workspace administrator can do this."
+    }
+   ],
+   "POST api/tenants/<int:tenant_id>/regions/<int:region_id>/location-change-requests/": [
+    403,
+    {
+     "code": "workspace_admin_required",
+     "message": "Only the workspace administrator can do this."
+    }
+   ],
+   "POST api/tenants/<int:tenant_id>/regions/<int:region_id>/location-change-requests/<int:request_id>/withdraw/": [
+    403,
+    {
+     "code": "workspace_admin_required",
+     "message": "Only the workspace administrator can do this."
+    }
+   ],
+   "POST api/tenants/<int:tenant_id>/regions/<int:region_id>/plants/": [
+    403,
+    {
+     "code": "workspace_admin_required",
+     "message": "Only the workspace administrator can do this."
+    }
+   ],
+   "POST api/tenants/<int:tenant_id>/regions/<int:region_id>/plants/<int:plant_id>/capacity/": [
+    403,
+    {
+     "code": "workspace_admin_required",
+     "message": "Only the workspace administrator can do this."
+    }
+   ],
+   "POST api/tenants/<int:tenant_id>/regions/<int:region_id>/plants/<int:plant_id>/change-requests/incidents/": [
+    400,
+    {
+     "code": "invalid_request",
+     "fields": {
+      "action": "This field is required.",
+      "idempotency_key": "This field is required."
+     },
+     "message": "Check the highlighted values and try again."
+    }
+   ],
+   "POST api/tenants/<int:tenant_id>/regions/<int:region_id>/plants/<int:plant_id>/change-requests/production/": [
+    400,
+    {
+     "code": "invalid_request",
+     "fields": {
+      "changes": "This field is required.",
+      "configuration_id": "This field is required.",
+      "idempotency_key": "This field is required.",
+      "reason": "This field is required.",
+      "unit": "This field is required."
+     },
+     "message": "Check the highlighted values and try again."
+    }
+   ],
+   "POST api/tenants/<int:tenant_id>/regions/<int:region_id>/plants/<int:plant_id>/outage-candidates/<int:candidate_id>/confirm/": [
+    403,
+    {
+     "code": "workspace_admin_required",
+     "message": "Only the workspace administrator can do this."
+    }
+   ],
+   "POST api/tenants/<int:tenant_id>/regions/<int:region_id>/plants/<int:plant_id>/outage-candidates/<int:candidate_id>/link/": [
+    403,
+    {
+     "code": "workspace_admin_required",
+     "message": "Only the workspace administrator can do this."
+    }
+   ],
+   "POST api/tenants/<int:tenant_id>/regions/<int:region_id>/plants/<int:plant_id>/outage-candidates/<int:candidate_id>/reject/": [
+    403,
+    {
+     "code": "workspace_admin_required",
+     "message": "Only the workspace administrator can do this."
+    }
+   ],
+   "POST api/tenants/<int:tenant_id>/regions/<int:region_id>/plants/<int:plant_id>/outages/": [
+    403,
+    {
+     "code": "workspace_admin_required",
+     "message": "Only the workspace administrator can do this."
+    }
+   ],
+   "POST api/tenants/<int:tenant_id>/regions/<int:region_id>/plants/<int:plant_id>/outages/<int:incident_id>/cancel/": [
+    403,
+    {
+     "code": "workspace_admin_required",
+     "message": "Only the workspace administrator can do this."
+    }
+   ],
+   "POST api/tenants/<int:tenant_id>/regions/<int:region_id>/plants/<int:plant_id>/outages/<int:incident_id>/resolve/": [
+    403,
+    {
+     "code": "workspace_admin_required",
+     "message": "Only the workspace administrator can do this."
+    }
+   ],
+   "POST api/tenants/<int:tenant_id>/regions/<int:region_id>/plants/<int:plant_id>/production-plan/": [
+    403,
+    {
+     "code": "workspace_admin_required",
+     "message": "Only the workspace administrator can do this."
+    }
+   ],
+   "POST api/tenants/<int:tenant_id>/regions/<int:region_id>/plants/<int:plant_id>/production/changes/": [
+    403,
+    {
+     "code": "workspace_admin_required",
+     "message": "Only the workspace administrator can do this."
+    }
+   ],
+   "POST api/tenants/<int:tenant_id>/regions/<int:region_id>/plants/<int:plant_id>/production/preview/": [
+    403,
+    {
+     "code": "workspace_admin_required",
+     "message": "Only the workspace administrator can do this."
+    }
+   ],
+   "POST api/tenants/<int:tenant_id>/regions/<int:region_id>/reminders/preview/": [
+    403,
+    {
+     "code": "workspace_admin_required",
+     "message": "Only the workspace administrator can do this."
+    }
+   ],
+   "POST api/tenants/<int:tenant_id>/regions/<int:region_id>/restore/": [
+    403,
+    {
+     "code": "workspace_admin_required",
+     "message": "Only the workspace administrator can do this."
+    }
+   ],
+   "POST api/tenants/<int:tenant_id>/regions/<int:region_id>/resubmit/": [
+    403,
+    {
+     "code": "workspace_admin_required",
+     "message": "Only the workspace administrator can do this."
+    }
+   ],
+   "POST api/tenants/<int:tenant_id>/sites/": [
+    403,
+    {
+     "code": "workspace_admin_required",
+     "message": "Only the workspace administrator can do this."
+    }
+   ],
+   "POST api/tenants/<int:tenant_id>/sites/location-check/": [
+    403,
+    {
+     "code": "workspace_admin_required",
+     "message": "Only the workspace administrator can do this."
+    }
+   ],
+   "PUT api/tenants/<int:tenant_id>/regions/<int:region_id>/plants/<int:plant_id>/": [
+    403,
+    {
+     "code": "workspace_admin_required",
+     "message": "Only the workspace administrator can do this."
+    }
+   ],
+   "PUT api/tenants/<int:tenant_id>/regions/<int:region_id>/plants/<int:plant_id>/outages/<int:incident_id>/": [
+    403,
+    {
+     "code": "workspace_admin_required",
+     "message": "Only the workspace administrator can do this."
+    }
+   ],
+   "PUT api/tenants/<int:tenant_id>/regions/<int:region_id>/reminders/": [
+    403,
+    {
+     "code": "workspace_admin_required",
+     "message": "Only the workspace administrator can do this."
+    }
+   ]
+  }
+ }
+}

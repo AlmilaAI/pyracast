@@ -1,0 +1,21 @@
+{% load i18n %}
+<p><span class="badge badge--{{ health_summary.tone }}">{{ health_summary.title }}</span></p>
+<p class="row-meta">{% translate "Checked at" %} <time datetime="{{ health_summary.checked_at|date:'c' }}">{{ health_summary.checked_at|date:"j M Y, H:i T" }}</time></p>
+{% if health_summary.checks %}
+  <ul class="health-checks">
+    {% for check in health_summary.checks %}
+      <li class="health-check health-check--{{ check.category }}">
+        <div class="health-check-heading">
+          <span>
+            <strong>{{ check.label }}</strong>
+            {% if health_summary.tone == "attention" and check.category == "review" %}<span class="badge badge--review">{% translate "For review" %}</span>{% endif %}
+          </span>
+          <span class="health-check-count">{{ check.count }}</span>
+        </div>
+        {% if check.category == "review" and check.recent %}<p class="row-meta">{% translate "Scheduled in the last 24 hours" %}</p>{% endif %}
+        <p class="row-meta">{{ check.help }}</p>
+        <a class="text-link" href="{{ check.action_url }}">{{ check.action_label }}<span class="visually-hidden"> · {{ check.label }}</span></a>
+      </li>
+    {% endfor %}
+  </ul>
+{% endif %}

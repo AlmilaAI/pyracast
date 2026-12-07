@@ -1,0 +1,248 @@
+"use strict";
+
+const consoleHeader = document.querySelector(".rail");
+if (consoleHeader instanceof HTMLElement) {
+  const syncHeaderHeight = () => {
+    document.documentElement.style.setProperty("--console-header-height", `${consoleHeader.offsetHeight}px`);
+  };
+  syncHeaderHeight();
+  const headerObserver = new ResizeObserver(syncHeaderHeight);
+  headerObserver.observe(consoleHeader, { box: "border-box" });
+}
+
+const pageFocus = document.querySelector("[data-error-summary]") ?? document.querySelector("[data-page-focus]");
+if (pageFocus instanceof HTMLElement) pageFocus.focus();
+
+// Native validation must reveal every ancestor before focusing an invalid control.
+document.addEventListener(
+  "invalid",
+  (event) => {
+    const target = event.target;
+    if (!(target instanceof Element)) return;
+    const group = target.closest("[data-account-group]");
+    if (group instanceof HTMLElement) group.hidden = false;
+    let disclosure = target.closest("details");
+    while (disclosure) {
+      disclosure.open = true;
+      disclosure = disclosure.parentElement?.closest("details");
+    }
+  },
+  true,
+);
+
+// A form is sent once. The pressed button stays enabled: disabling it would drop its
+// name and value (for example action=validate) from the submitted data.
+document.addEventListener("submit", (event) => {
+  const form = event.target;
+  if (!(form instanceof HTMLFormElement) || event.defaultPrevented) return;
+  if ("submitting" in form.dataset) {
+    event.preventDefault();
+    return;
+  }
+  form.dataset.submitting = "";
+});
+window.addEventListener("pageshow", () => {
+  document.querySelectorAll("form[data-submitting]").forEach((form) => {
+    delete form.dataset.submitting;
+  });
+});
+const setupForm = document.querySelector("[data-setup-form]");
+if (setupForm instanceof HTMLFormElement) {
+  const control = setupForm.elements.namedItem(setupForm.dataset.accountModeName);
+  if (control instanceof HTMLSelectElement) {
+    const syncAccountGroups = () => {
+      const mode = control.value;
+      setupForm.querySelectorAll("[data-account-group]").forEach((group) => {
+        const relevant = !mode || group.dataset.accountGroup === mode;
+        const hasError = group.querySelector(".errorlist, [aria-invalid='true']");
+        group.hidden = !relevant && !hasError;
+        group.querySelectorAll("input, select, textarea").forEach((field) => {
+          field.disabled = group.hidden;
+        });
+      });
+      setupForm.querySelectorAll("[data-new-account-required] input").forEach((field) => {
+        field.required = mode === "new";
+      });
+    };
+    setupForm.addEventListener("change", syncAccountGroups);
+    syncAccountGroups();
+  }
+}
+
+// The workspace uses the same coordinate rule, pinned by the shared paste cases.
+const axisDegrees = [
+  ["90", String.raw`[1-8]?\d`],
+  ["180", String.raw`(?:1[0-7]\d|[1-9]?\d)`],
+];
+const coordinateDraft = /^-?\d*(?:[.,]\d{0,6})?$/u;
+
+function coordinatePattern([limit, belowLimit], fraction) {
+  return String.raw`\s*-?(?:${limit}(?:[.,]0${fraction})?|${belowLimit}(?:[.,]\d${fraction})?)\s*`;
+}
+
+const pastedPatterns = axisDegrees.map(
+  (degrees) => new RegExp(`^${coordinatePattern(degrees, "+")}$`, "u"),
+);
+
+function coordinateNumber(axis, text) {
+  return pastedPatterns[axis].test(text) ? Number(text.replace(",", ".")) : Number.NaN;
+}
+
+function pairParts(input) {
+  if (input.includes(";")) return input.split(";").map((part) => part.trim());
+  if (/,\s/.test(input)) return input.split(/,\s+/).map((part) => part.trim());
+  if (/\s/.test(input)) return input.split(/\s+/);
+  const parts = input.split(",");
+  const splits =
+    parts.length === 2 &&
+    (parts.every((part) => part.includes(".")) || parts[1].startsWith("-"));
+  return splits ? parts : [input];
+}
+
+function parseCoordinatePair(text) {
+  const parts = pairParts(text);
+  if (parts.length !== 2) return null;
+  const pair = parts.map((part, axis) => coordinateNumber(axis, part));
+  return pair.some(Number.isNaN) ? null : pair;
+}
+
+function insertAtSelection(field, text) {
+  return field.value.slice(0, field.selectionStart) + text + field.value.slice(field.selectionEnd);
+}
+
+function trackCoordinateDraft(field) {
+  const readSelection = () => [field.selectionStart, field.selectionEnd, field.selectionDirection];
+  let draft = field.value;
+  let selection = readSelection();
+  let composing = false;
+  function rememberSelection() {
+    selection = readSelection();
+  }
+  function acceptDraft() {
+    draft = field.value;
+    rememberSelection();
+  }
+  function finishEdit() {
+    if (coordinateDraft.test(field.value)) {
+      acceptDraft();
+    } else {
+      field.value = draft;
+      field.setSelectionRange(...selection);
+    }
+  }
+  function rememberUnchangedSelection() {
+    if (!composing && field.value === draft) rememberSelection();
+  }
+
+  field.addEventListener("selectionchange", rememberUnchangedSelection);
+  field.addEventListener("drop", rememberUnchangedSelection);
+  field.addEventListener("beforeinput", (event) => {
+    if (event.isComposing || composing) return;
+    if (event.inputType !== "insertFromDrop") rememberSelection();
+    if (event.inputType === "insertText" && !coordinateDraft.test(insertAtSelection(field, event.data ?? ""))) {
+      event.preventDefault();
+    }
+  });
+  field.addEventListener("input", (event) => {
+    if (!composing && !event.isComposing) finishEdit();
+  });
+  field.addEventListener("compositionstart", () => {
+    rememberSelection();
+    composing = true;
+  });
+  field.addEventListener("compositionend", () => {
+    composing = false;
+    finishEdit();
+  });
+  return {
+    get composing() { return composing; },
+    replace(value) {
+      if (field.value !== value) field.value = value;
+      acceptDraft();
+    },
+  };
+}
+
+document.querySelectorAll("[data-coordinate-fields]").forEach((group) => {
+  const locale = document.documentElement.lang;
+  const format = new Intl.NumberFormat(locale, {
+    useGrouping: false,
+    maximumFractionDigits: 6,
+    signDisplay: "negative",
+  });
+  const decimal = format.formatToParts(1.1).find(({ type }) => type === "decimal").value;
+  const fields = [group.querySelector('[name="latitude"]'), group.querySelector('[name="longitude"]')];
+  const errors = [...group.querySelectorAll("[data-coordinate-error]")];
+  const hint = group.querySelector("[data-coordinate-hint]");
+  const serverErrors = fields.map((field) => field.getAttribute("aria-invalid") === "true");
+  const descriptions = fields.map((field) =>
+    [field.getAttribute("aria-describedby"), hint.id].filter(Boolean).join(" "),
+  );
+  hint.hidden = false;
+
+  if (group.hasAttribute("data-stored-coordinates")) {
+    const stored = new Intl.NumberFormat(locale, {
+      useGrouping: false,
+      minimumFractionDigits: 4,
+      maximumFractionDigits: 6,
+      signDisplay: "negative",
+    });
+    fields.forEach((field, axis) => {
+      field.value = stored.format(coordinateNumber(axis, field.value));
+    });
+  }
+
+  const drafts = fields.map(trackCoordinateDraft);
+  function clearPasteError(axis, reserveSpace = false) {
+    const error = errors[axis];
+    if (reserveSpace && error.textContent) {
+      error.setAttribute("aria-hidden", "true");
+    } else {
+      error.textContent = "";
+      error.removeAttribute("aria-hidden");
+    }
+    fields[axis].setAttribute("aria-describedby", descriptions[axis]);
+    if (!serverErrors[axis]) fields[axis].removeAttribute("aria-invalid");
+  }
+  function enterPaste(axis, value) {
+    drafts[axis].replace(format.format(value));
+    clearPasteError(axis);
+  }
+
+  fields.forEach((field, axis) => {
+    const error = errors[axis];
+    const draft = drafts[axis];
+    field.pattern = coordinatePattern(axisDegrees[axis], "{1,6}");
+    field.title = error.dataset.coordinateError;
+    field.setAttribute("aria-describedby", descriptions[axis]);
+
+    field.addEventListener("input", () => clearPasteError(axis));
+    field.addEventListener("blur", () => {
+      clearPasteError(axis, true);
+      if (!draft.composing && field.validity.valid) {
+        draft.replace(field.value.trim().replace(/[.,]/u, decimal));
+      }
+    });
+
+    field.addEventListener("paste", (event) => {
+      if (draft.composing) return;
+      event.preventDefault();
+      const text = event.clipboardData.getData("text/plain").trim();
+      const pair = parseCoordinatePair(text);
+      if (pair) {
+        pair.forEach((value, index) => enterPaste(index, value));
+        return;
+      }
+
+      const single = coordinateNumber(axis, text);
+      if (Number.isNaN(single)) {
+        error.removeAttribute("aria-hidden");
+        error.textContent = field.title;
+        field.setAttribute("aria-describedby", `${descriptions[axis]} ${error.id}`);
+        if (!field.validity.valid) field.setAttribute("aria-invalid", "true");
+        return;
+      }
+      enterPaste(axis, single);
+    });
+  });
+});

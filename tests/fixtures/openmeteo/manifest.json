@@ -1,0 +1,195 @@
+{
+  "lead-icon_global.json": {
+    "fetched_at": "2026-11-30T12:16:54.681536+00:00",
+    "host": "previous-runs-api.open-meteo.com",
+    "params": {
+      "cell_selection": "land",
+      "end_hour": "2026-11-30T00:00",
+      "hourly": "shortwave_radiation_previous_day1,direct_normal_irradiance_previous_day1,diffuse_radiation_previous_day1,direct_radiation_previous_day1,temperature_2m_previous_day1,wind_speed_10m_previous_day1,cloud_cover_previous_day1,cloud_cover_low_previous_day1,cloud_cover_mid_previous_day1,cloud_cover_high_previous_day1",
+      "latitude": "39.0",
+      "longitude": "35.0",
+      "models": "icon_global",
+      "start_hour": "2026-11-29T01:00",
+      "timeformat": "iso8601",
+      "timezone": "GMT",
+      "wind_speed_unit": "ms"
+    },
+    "path": "/v1/forecast",
+    "sha256": "bd107c12d9d49495bc56260d666033ae576cedaf4dbbcbe4139768dacac6a515",
+    "status": 200
+  },
+  "meta-dwd_icon.json": {
+    "fetched_at": "2026-11-30T12:16:54.088136+00:00",
+    "host": "api.open-meteo.com",
+    "params": {},
+    "path": "/data/dwd_icon/static/meta.json",
+    "sha256": "0d336a0f28ebd77892ec5c4bf68838a4d93bd0570eb164c3944f25f3ab14e8da",
+    "status": 200
+  },
+  "meta-ecmwf_aifs025_single.json": {
+    "fetched_at": "2026-11-30T12:16:54.224166+00:00",
+    "host": "api.open-meteo.com",
+    "params": {},
+    "path": "/data/ecmwf_aifs025_single/static/meta.json",
+    "sha256": "284109628a16b3a856a97d8ce07739b0e53f3117f9ffe8d7ac676bcb7264a2dd",
+    "status": 200
+  },
+  "meta-ecmwf_ifs025.json": {
+    "fetched_at": "2026-11-30T12:16:54.152266+00:00",
+    "host": "api.open-meteo.com",
+    "params": {},
+    "path": "/data/ecmwf_ifs025/static/meta.json",
+    "sha256": "b728aa3420fb8da809c7b5eef3980db38add605eacb166e727d4d324651e8a2c",
+    "status": 200
+  },
+  "meta-ncep_gfs013.json": {
+    "fetched_at": "2026-11-30T12:16:54.290319+00:00",
+    "host": "api.open-meteo.com",
+    "params": {},
+    "path": "/data/ncep_gfs013/static/meta.json",
+    "sha256": "cf3b52c5346c13b13e76e05dbee5b385cb74da645001614411592ca0079cc3b7",
+    "status": 200
+  },
+  "meta-ncep_gfs025.json": {
+    "fetched_at": "2026-11-30T12:16:54.356533+00:00",
+    "host": "api.open-meteo.com",
+    "params": {},
+    "path": "/data/ncep_gfs025/static/meta.json",
+    "sha256": "18e45f45b04f3b5a18bbf3cb02e66fced46877679005e5e1c2dbca1c010352b4",
+    "status": 200
+  },
+  "newest-ecmwf_aifs025_single.json": {
+    "fetched_at": "2026-11-30T12:16:53.957547+00:00",
+    "host": "api.open-meteo.com",
+    "params": {
+      "cell_selection": "land",
+      "end_hour": "2026-12-02T12:00",
+      "hourly": "shortwave_radiation,direct_normal_irradiance,diffuse_radiation,direct_radiation,temperature_2m,wind_speed_10m,cloud_cover,cloud_cover_low,cloud_cover_mid,cloud_cover_high",
+      "latitude": "39.0",
+      "longitude": "35.0",
+      "models": "ecmwf_aifs025_single",
+      "start_hour": "2026-11-30T13:00",
+      "timeformat": "iso8601",
+      "timezone": "GMT",
+      "wind_speed_unit": "ms"
+    },
+    "path": "/v1/forecast",
+    "sha256": "a91d08581d88db59fd304608edf0a6c89b8510d489e968b14f8442439873bae9",
+    "status": 200
+  },
+  "newest-ecmwf_ifs025.json": {
+    "fetched_at": "2026-11-30T12:16:53.886923+00:00",
+    "host": "api.open-meteo.com",
+    "params": {
+      "cell_selection": "land",
+      "end_hour": "2026-12-02T12:00",
+      "hourly": "shortwave_radiation,direct_normal_irradiance,diffuse_radiation,direct_radiation,temperature_2m,wind_speed_10m,cloud_cover,cloud_cover_low,cloud_cover_mid,cloud_cover_high",
+      "latitude": "39.0",
+      "longitude": "35.0",
+      "models": "ecmwf_ifs025",
+      "start_hour": "2026-11-30T13:00",
+      "timeformat": "iso8601",
+      "timezone": "GMT",
+      "wind_speed_unit": "ms"
+    },
+    "path": "/v1/forecast",
+    "sha256": "23513a1ca660c133ba96b98ff4cc5400a8631ce21d5b36a801aab612248b6a4a",
+    "status": 200
+  },
+  "newest-gfs_global.json": {
+    "fetched_at": "2026-11-30T12:16:54.023225+00:00",
+    "host": "api.open-meteo.com",
+    "params": {
+      "cell_selection": "land",
+      "end_hour": "2026-12-02T12:00",
+      "hourly": "shortwave_radiation,direct_normal_irradiance,diffuse_radiation,direct_radiation,temperature_2m,wind_speed_10m,cloud_cover,cloud_cover_low,cloud_cover_mid,cloud_cover_high",
+      "latitude": "39.0",
+      "longitude": "35.0",
+      "models": "gfs_global",
+      "start_hour": "2026-11-30T13:00",
+      "timeformat": "iso8601",
+      "timezone": "GMT",
+      "wind_speed_unit": "ms"
+    },
+    "path": "/v1/forecast",
+    "sha256": "53e4bc4d77a525f5c9d09a891dafb9410ec7561673e61d805a0a77b3f7d36665",
+    "status": 200
+  },
+  "newest-icon_global.json": {
+    "fetched_at": "2026-11-30T12:16:53.818332+00:00",
+    "host": "api.open-meteo.com",
+    "params": {
+      "cell_selection": "land",
+      "end_hour": "2026-12-02T12:00",
+      "hourly": "shortwave_radiation,direct_normal_irradiance,diffuse_radiation,direct_radiation,temperature_2m,wind_speed_10m,cloud_cover,cloud_cover_low,cloud_cover_mid,cloud_cover_high",
+      "latitude": "39.0",
+      "longitude": "35.0",
+      "models": "icon_global",
+      "start_hour": "2026-11-30T13:00",
+      "timeformat": "iso8601",
+      "timezone": "GMT",
+      "wind_speed_unit": "ms"
+    },
+    "path": "/v1/forecast",
+    "sha256": "63fb49a1de9ed90c2f0357f3a5ec44b5709d70626fd70440934a5cbd1fa01d01",
+    "status": 200
+  },
+  "refused.json": {
+    "fetched_at": "2026-11-30T12:16:56.399739+00:00",
+    "host": "single-runs-api.open-meteo.com",
+    "params": {
+      "cell_selection": "land",
+      "end_hour": "2026-11-30T00:00",
+      "hourly": "shortwave_radiation,direct_normal_irradiance,diffuse_radiation,direct_radiation,temperature_2m,wind_speed_10m,cloud_cover,cloud_cover_low,cloud_cover_mid,cloud_cover_high",
+      "latitude": "39.0",
+      "longitude": "35.0",
+      "models": "icon_global",
+      "run": "2026-11-29T00:00",
+      "start_hour": "2026-11-29T01:00",
+      "timeformat": "iso8601",
+      "timezone": "GMT",
+      "wind_speed_unit": "ms"
+    },
+    "path": "/v1/forecast",
+    "sha256": "3b1f3dc8d45b4663a9be0c0beebd0ebcd25a36e51d3d0663da8581f795d9527a",
+    "status": 400
+  },
+  "run-ecmwf_ifs025.json": {
+    "fetched_at": "2026-11-30T12:16:54.982945+00:00",
+    "host": "single-runs-api.open-meteo.com",
+    "params": {
+      "cell_selection": "land",
+      "forecast_hours": "31",
+      "hourly": "shortwave_radiation,direct_normal_irradiance,diffuse_radiation,direct_radiation,temperature_2m,wind_speed_10m,cloud_cover,cloud_cover_low,cloud_cover_mid,cloud_cover_high",
+      "latitude": "39.0",
+      "longitude": "35.0",
+      "models": "ecmwf_ifs025",
+      "run": "2026-11-28T18:00",
+      "timeformat": "iso8601",
+      "timezone": "GMT",
+      "wind_speed_unit": "ms"
+    },
+    "path": "/v1/forecast",
+    "sha256": "35f01217cc545c222c9dd782e49e23c9837d2cbc0579ed48326f7db89348af01",
+    "status": 200
+  },
+  "run-icon_global.json": {
+    "fetched_at": "2026-11-30T12:16:56.324399+00:00",
+    "host": "single-runs-api.open-meteo.com",
+    "params": {
+      "cell_selection": "land",
+      "forecast_hours": "25",
+      "hourly": "shortwave_radiation,direct_normal_irradiance,diffuse_radiation,direct_radiation,temperature_2m,wind_speed_10m,cloud_cover,cloud_cover_low,cloud_cover_mid,cloud_cover_high",
+      "latitude": "39.0",
+      "longitude": "35.0",
+      "models": "icon_global",
+      "run": "2026-11-29T00:00",
+      "timeformat": "iso8601",
+      "timezone": "GMT",
+      "wind_speed_unit": "ms"
+    },
+    "path": "/v1/forecast",
+    "sha256": "8e88283e0474c3bbfc1b91c8180c0311f27e1424422dc761071566cba20f2ab7",
+    "status": 200
+  }
+}

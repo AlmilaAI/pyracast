@@ -1,0 +1,419 @@
+from datetime import UTC, date, datetime, timedelta
+from importlib import import_module
+
+import pytest
+from django.contrib.auth.models import User
+from django.core.management import CommandError, call_command
+from django.test import Client
+from django.utils import timezone
+
+from pyracast.accounts.authorization import Member
+from pyracast.errors import DomainError, ErrorCode, ForbiddenError
+from pyracast.hosted_weather.models import HostedRun
+from pyracast.plants.approval import approve_region
+from pyracast.plants.capacity import Values
+from pyracast.plants.models import Plant, PlantMethodFacts
+from pyracast.plants.operations import create_plant, revise_plant
+from pyracast.plants.parameters import PlantParameters
+from pyracast.regions.operations import approve_location_change, request_location_change
+from tests.support.admin_setup import form_fields, plant_without_declaration
+from tests.support.api import verified_admin
+from tests.support.concurrency import behind_open_transaction
+from tests.support.domain import System, make_system
+
+pytestmark = pytest.mark.django_db(transaction=True)
+
+NOW = datetime(2026, 12, 10, 5, 40, tzinfo=UTC)
+START = date(2025, 10, 23)
+HISTORY = date(2025, 12, 4)
+ACTION = "save_forecast_details"
+ALTITUDE_ERROR = b"Enter the altitude in metres."
+STALE = b"This plant changed after you opened this page."
+
+
+@pytest.fixture(autouse=True)
+def plant_clock(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
+
+
+def approved_plant(
+    *, mounting_type: str = "tracking", first_day: date = START
+) -> tuple[System, Plant]:
+    system = make_system(approved=True)
+    plant = create_plant(
+        Member(system.member),
+        system.tenant.pk,
+        system.region.pk,
+        PlantParameters(
+            production_start=first_day, name="Approved plant", mounting_type=mounting_type
+        ),
+        Values(80, 100, first_day),
+    )
+    return system, plant
+
+
+def facts(plant: Plant, actor: User, revision: int = 1) -> PlantMethodFacts:
+    return PlantMethodFacts.objects.create(
+        latitude=plant.region.latitude,
+        longitude=plant.region.longitude,
+        plant=plant,
+        revision=revision,
+        altitude_m=812,
+        history_from=HISTORY,
+        recorded_at=NOW - timedelta(days=1),
+        actor=actor,
+        reason="Use the site's recorded history",
+    )
+
+
+def move(system: System, *, reapprove: bool = True) -> None:
+    change = request_location_change(
+        Member(system.member),
+        system.region.pk,
+        system.tenant.pk,
+        expected_revision=system.region.revision,
+        latitude=39.9334,
+        longitude=32.8597,
+    )
+    approve_location_change(system.admin, change.pk, expected_revision=system.region.revision)
+    if reapprove:
+        approve_region(system.admin, system.region.pk, None, NOW)
+    system.region.refresh_from_db()
+
+
+def hosted_altitude(elevation: float, fetched_at: datetime, mode: str) -> None:
+    day_start = NOW.replace(hour=0, minute=0)
+    HostedRun.objects.create(
+        model="icon_global",
+        kind="fixed_24h",
+        first_hour=day_start,
+        hour_count=24,
+        latitude="39.93",
+        longitude="32.86",
+        mode=mode,
+        cell_latitude=39.93,
+        cell_longitude=32.86,
+        elevation_m=elevation,
+        ghi=[100] * 24,
+        dni=[100] * 24,
+        dhi=[100] * 24,
+        temperature_2m=[20] * 24,
+        wind_speed_10m=[3] * 24,
+        request={},
+        fetched_at=fetched_at,
+        sha256="a" * 64,
+    )
+
+
+def shown_fields(client: Client, path: str) -> dict[str, str]:
+    page = client.get(path)
+    assert page.status_code == 200, page.content
+    return form_fields(page.content, ACTION)
+
+
+def save_values(**changes: str) -> dict[str, str]:
+    return {
+        "action": ACTION,
+        "facts-altitude_m": "812,5",
+        "facts-history_from": HISTORY.isoformat(),
+        "facts-reason": "Check the recorded details",
+        **changes,
+    }
+
+
+def test_forecast_details_show_the_existing_altitude_and_save_a_located_revision() -> None:
+    system, plant = approved_plant()
+    original = facts(plant, system.admin)
+    client, actor = verified_admin()
+    path = f"/admin/plants/{system.region.pk}/"
+    page = client.get(path)
+
+    assert b"Edit forecast details" in page.content
+    form = page.context["facts_form"]
+    assert (float(form["altitude_m"].value()), str(form["history_from"].value())) == (
+        812,
+        HISTORY.isoformat(),
+    )
+    saved = client.post(path, form_fields(page.content, ACTION) | save_values(), follow=True)
+    assert b"Forecast details saved." in saved.content
+    latest = PlantMethodFacts.objects.get(plant=plant, revision=2)
+    assert (latest.altitude_m, latest.history_from, latest.actor_id) == (812.5, HISTORY, actor.pk)
+    point = PlantMethodFacts.objects.values_list("latitude", "longitude").get(pk=latest.pk)
+    assert point == (system.region.latitude, system.region.longitude)
+    original.refresh_from_db()
+    assert (original.altitude_m, original.history_from) == (812, HISTORY)
+
+
+@pytest.mark.parametrize("weather_held", [True, False])
+def test_the_altitude_proposal_follows_the_approved_cell(weather_held: bool) -> None:
+    system, plant = approved_plant()
+    facts(plant, system.admin)
+    move(system)
+    if weather_held:
+        hosted_altitude(680, NOW, "paid")
+        hosted_altitude(640, NOW - timedelta(hours=1), "free")
+    client, _ = verified_admin()
+    path = f"/admin/plants/{system.region.pk}/"
+    page = client.get(path)
+
+    assert b"Edit forecast details" in page.content
+    form = page.context["facts_form"]
+    altitude = form["altitude_m"].value()
+    assert (None if altitude is None else float(altitude)) == (640 if weather_held else None)
+    assert str(form["history_from"].value()) == HISTORY.isoformat()
+    if not weather_held:
+        refused = client.post(
+            path, form_fields(page.content, ACTION) | save_values(**{"facts-altitude_m": ""})
+        )
+        assert refused.status_code == 400, refused.content
+        assert ALTITUDE_ERROR in refused.content
+        assert PlantMethodFacts.objects.filter(plant=plant).count() == 1
+
+
+@pytest.mark.parametrize(
+    ("language", "altitude_text", "history_text"),
+    [
+        (
+            "en",
+            "Enter the altitude in metres.",
+            "Choose 23 October 2025 or a later day, no later than today.",
+        ),
+        (
+            "tr",
+            "Rak\u0131m\u0131 metre olarak girin.",
+            "23 Ekim 2025 veya sonraki, en geç bugün olan bir gün seçin.",
+        ),
+    ],
+)
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [("altitude_m", "8e2"), ("history_from", "2025-10-22"), ("history_from", "2026-12-11")],
+)
+def test_forecast_details_refuse_an_invalid_field(
+    field: str, value: str, language: str, altitude_text: str, history_text: str
+) -> None:
+    system, plant = approved_plant()
+    facts(plant, system.admin)
+    client, _ = verified_admin()
+    path = f"/admin/plants/{system.region.pk}/"
+    refused = client.post(
+        path,
+        shown_fields(client, path) | save_values(**{f"facts-{field}": value}),
+        HTTP_ACCEPT_LANGUAGE=language,
+    )
+
+    assert refused.status_code == 400, refused.content
+    message = altitude_text if field == "altitude_m" else history_text
+    assert message.encode() in refused.content
+    assert f'href="#id_facts-{field}"'.encode() in refused.content
+    assert PlantMethodFacts.objects.filter(plant=plant).count() == 1
+
+
+@pytest.mark.parametrize(
+    ("language", "stale_text"),
+    [
+        ("en", STALE.decode()),
+        ("tr", "Bu sayfay\u0131 a\u00e7t\u0131ktan sonra santral de\u011fi\u015fti."),
+    ],
+)
+@pytest.mark.parametrize("location_changed", [True, False])
+def test_forecast_details_from_an_older_page_cannot_overwrite_a_change(
+    location_changed: bool, language: str, stale_text: str
+) -> None:
+    system, plant = approved_plant()
+    facts(plant, system.admin, revision=2)
+    client, _ = verified_admin()
+    path = f"/admin/plants/{system.region.pk}/"
+    fields = shown_fields(client, path)
+    if location_changed:
+        move(system)
+    else:
+        facts(plant, system.admin, revision=3)
+
+    refused = client.post(path, fields | save_values(), HTTP_ACCEPT_LANGUAGE=language)
+    assert refused.status_code == 400, refused.content
+    assert stale_text.encode() in refused.content
+    assert b'value="812,5"' in refused.content
+    assert PlantMethodFacts.objects.filter(plant=plant).count() == (1 if location_changed else 2)
+
+
+def test_a_forecast_details_save_keeps_the_entered_values_when_a_move_awaits_approval() -> None:
+    system, plant = approved_plant()
+    facts(plant, system.admin, revision=2)
+    client, _ = verified_admin()
+    path = f"/admin/plants/{system.region.pk}/"
+    values = shown_fields(client, path) | save_values()
+    move(system, reapprove=False)
+
+    refused = client.post(path, values)
+
+    assert refused.status_code == 400, refused.content
+    assert STALE in refused.content
+    assert b">812,5</dd>" in refused.content
+    assert b"Edit forecast details" not in refused.content
+    assert PlantMethodFacts.objects.filter(plant=plant).count() == 1
+
+
+@pytest.mark.parametrize(("mounting", "has_facts"), [("tracking", False), ("fixed", True)])
+def test_forecast_details_cannot_be_edited_before_enrolment_or_for_fixed_panels(
+    mounting: str, has_facts: bool
+) -> None:
+    system, plant = approved_plant(mounting_type=mounting)
+    if has_facts:
+        facts(plant, system.admin)
+    client, _ = verified_admin()
+    path = f"/admin/plants/{system.region.pk}/"
+
+    assert b"Edit forecast details" not in client.get(path).content
+    refused = client.post(
+        path,
+        save_values(
+            **{"facts-expected_revision": str(int(has_facts)), "facts-region_revision": "1"}
+        ),
+    )
+    assert refused.status_code == 400, refused.content
+    assert PlantMethodFacts.objects.filter(plant=plant).count() == int(has_facts)
+
+
+@pytest.mark.parametrize(
+    ("start", "expected"),
+    [(date(2025, 1, 1), date(2025, 12, 10)), (date(2026, 6, 1), date(2026, 6, 1))],
+)
+def test_initial_history_starts_within_the_last_year_and_after_production(
+    start: date, expected: date
+) -> None:
+    _, plant = approved_plant(first_day=start)
+    operator = import_module("pyracast.method_forecasts.operator")
+
+    assert operator.proposed_facts(plant, NOW.date()).history_from == expected
+
+
+def test_forecast_details_have_no_management_command() -> None:
+    with pytest.raises(CommandError, match="Unknown command: 'set_method_facts'"):
+        call_command("set_method_facts")
+
+
+def test_a_forecast_details_save_waits_for_a_demotion_and_is_refused() -> None:
+    _, plant = approved_plant()
+    _, actor = verified_admin()
+    original = facts(plant, actor)
+    store_facts = import_module("pyracast.method_forecasts.operator").store_facts
+
+    def demote() -> None:
+        User.objects.filter(pk=actor.pk).update(is_superuser=False)
+
+    def save() -> str | None:
+        try:
+            store_facts(
+                actor,
+                plant,
+                640,
+                HISTORY,
+                "Update the recorded details",
+                expected_revision=1,
+                region_revision=plant.region.revision,
+            )
+        except ForbiddenError as error:
+            return error.code
+        return None
+
+    _, refusal = behind_open_transaction(demote, save)
+
+    assert refusal == ErrorCode.PLATFORM_ADMIN_REQUIRED
+    assert list(PlantMethodFacts.objects.filter(plant=plant)) == [original]
+
+
+def test_a_forecast_details_save_asks_for_reload_after_settings_switch_to_fixed_panels() -> None:
+    system, plant = approved_plant()
+    original = facts(plant, system.admin)
+    client, _ = verified_admin()
+    path = f"/admin/plants/{system.region.pk}/"
+    opened = shown_fields(client, path) | save_values()
+    revise_plant(
+        Member(system.member),
+        system.tenant.pk,
+        system.region.pk,
+        plant.pk,
+        PlantParameters(name=plant.name, production_start=START, mounting_type="fixed"),
+        expected_revision=plant.parameters_revision,
+    )
+
+    refused = client.post(path, opened)
+
+    assert refused.status_code == 400, refused.content
+    assert STALE in refused.content
+    assert f'href="{path}">Reload plant</a>'.encode() in refused.content
+    assert b'href="#id_facts-' not in refused.content
+    assert b"Edit forecast details" not in refused.content
+    assert b"812,5" not in refused.content
+    assert list(PlantMethodFacts.objects.filter(plant=plant)) == [original]
+
+
+@pytest.mark.parametrize("language", ["en", "tr"])
+def test_forecast_altitude_displays_as_a_plain_number_and_can_be_saved_again(language: str) -> None:
+    system, plant = approved_plant()
+    facts(plant, system.admin)
+    client, _ = verified_admin()
+    path = f"/admin/plants/{system.region.pk}/"
+    saved = client.post(
+        path, shown_fields(client, path) | save_values(**{"facts-altitude_m": "0.00005"})
+    )
+    assert saved.status_code == 302, saved.content
+    reopened = client.get(path, HTTP_ACCEPT_LANGUAGE=language)
+    fields = form_fields(reopened.content, ACTION)
+    form = reopened.context["facts_form"]
+    altitude = form["altitude_m"].value()
+    assert b"0.00005" in reopened.content
+    assert reopened.content.count(b"0.00005") == 2
+    date = HISTORY + timedelta(days=1)
+
+    saved_again = client.post(
+        path,
+        fields
+        | save_values(
+            **{"facts-altitude_m": str(altitude), "facts-history_from": date.isoformat()}
+        ),
+    )
+
+    assert saved_again.status_code == 302, saved_again.content
+    latest = PlantMethodFacts.objects.get(plant=plant, revision=3)
+    assert (latest.altitude_m, latest.history_from) == (0.00005, date)
+
+
+def test_the_forecast_history_input_shows_the_plant_local_date_bounds(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system, plant = approved_plant()
+    facts(plant, system.admin)
+    client, _ = verified_admin()
+    monkeypatch.setattr(timezone, "now", lambda: NOW.replace(hour=22))
+
+    page = client.get(f"/admin/plants/{system.region.pk}/")
+
+    date_input = page.context["facts_form"]["history_from"].as_widget()
+    assert f'min="{START.isoformat()}"' in date_input
+    assert 'max="2026-12-11"' in date_input
+
+
+def test_forecast_details_are_refused_for_a_location_without_a_plant() -> None:
+    system = make_system(approved=True)
+    client, _ = verified_admin()
+
+    refused = client.post(
+        f"/admin/plants/{system.region.pk}/",
+        save_values(**{"facts-expected_revision": "0", "facts-region_revision": "1"}),
+    )
+
+    assert refused.status_code == 400, refused.content
+    assert not PlantMethodFacts.objects.exists()
+
+
+def test_a_plant_without_a_declaration_has_no_proposed_forecast_details() -> None:
+    system = make_system()
+    plant = plant_without_declaration(system, system.region, "Damaged plant")
+    operator = import_module("pyracast.method_forecasts.operator")
+
+    with pytest.raises(DomainError) as refused:
+        operator.proposed_facts(plant, NOW.date())
+
+    assert refused.value.code == ErrorCode.CONFIGURATION_UNAVAILABLE

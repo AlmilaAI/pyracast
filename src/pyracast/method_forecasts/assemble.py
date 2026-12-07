@@ -1,0 +1,246 @@
+import hashlib
+import json
+from collections.abc import Callable, Iterable, Iterator
+from dataclasses import dataclass
+from datetime import UTC, date, datetime, time
+from functools import cache, partial
+from typing import Literal
+from zoneinfo import ZoneInfo
+
+import numpy as np
+
+from pyracast.forecast_method.contract import (
+    Member,
+    MemberRun,
+    MeterHour,
+    MethodInput,
+    PlantFacts,
+    Site,
+    WeatherHour,
+)
+from pyracast.forecast_method.sun import daylight_hours
+from pyracast.method_forecasts.gate import (
+    DAY,
+    HOUR,
+    cycle_at,
+    history_candidates,
+    target_candidates,
+)
+
+
+@dataclass(frozen=True)
+class StoredWeather:
+    id: int
+    member: Member
+    kind: Literal["single_run", "fixed_24h"]
+    initialised_at: datetime | None
+    hours: tuple[WeatherHour, ...]
+    fetched_at: datetime
+    sha256: str
+    elevation_m: float
+    version: int = 1
+
+
+def slot_day(slot: datetime, zone: str) -> date:
+    return slot.astimezone(ZoneInfo(zone)).date()
+
+
+def horizons(slot: datetime, zone: str) -> tuple[date, date]:
+    today = slot_day(slot, zone)
+    return today + DAY, today + 2 * DAY
+
+
+def hours_on(day: date, zone: str) -> tuple[datetime, ...]:
+    local = ZoneInfo(zone)
+    first = datetime.combine(day, time.min, local).astimezone(UTC)
+    end = datetime.combine(day + DAY, time.min, local).astimezone(UTC)
+    if first.minute or end.minute:
+        raise ValueError("Plant timezone must use whole-hour UTC offsets")
+    return tuple(first + i * HOUR for i in range((end - first) // HOUR))
+
+
+def daylight_starts(site: Site, starts: tuple[datetime, ...]) -> frozenset[datetime]:
+    epochs = np.array([int(start.timestamp()) for start in starts], dtype="datetime64[s]")
+    return frozenset(
+        start for start, sun_up in zip(starts, daylight_hours(site, epochs), strict=True) if sun_up
+    )
+
+
+def _daylight_check(site: Site, starts: tuple[datetime, ...]) -> Callable[[datetime], bool]:
+    daytime = cache(partial(daylight_starts, site, starts))
+    return lambda start: start in daytime()
+
+
+def weather_hours_on(row: StoredWeather, starts: tuple[datetime, ...]) -> tuple[WeatherHour, ...]:
+    first = row.hours[0].start
+    return tuple(
+        row.hours[at]
+        if 0 <= (at := (start - first) // HOUR) < len(row.hours)
+        else WeatherHour(start, None, None, None, None, None)
+        for start in starts
+    )
+
+
+def missing_daylight(
+    hours: tuple[WeatherHour, ...], is_daylight: Callable[[datetime], bool]
+) -> tuple[datetime, ...]:
+    return tuple(
+        hour.start
+        for hour in hours
+        if None in (hour.ghi_wm2, hour.dni_wm2, hour.dhi_wm2, hour.temperature_c)
+        and is_daylight(hour.start)
+    )
+
+
+class WeatherIndex:
+    def __init__(self, rows: Iterable[StoredWeather]) -> None:
+        self.named: dict[tuple[Member, datetime], list[StoredWeather]] = {}
+        self.fixed: dict[tuple[Member, datetime], StoredWeather] = {}
+        for row in rows:
+            self._add(row)
+        for versions in self.named.values():
+            versions.sort(key=lambda version: (version.version, version.id), reverse=True)
+
+    def _add(self, row: StoredWeather) -> None:
+        if row.initialised_at is None:
+            self.fixed[row.member, row.hours[0].start] = row
+        else:
+            self.named.setdefault((row.member, row.initialised_at), []).append(row)
+
+    def named_run(
+        self,
+        member: Member,
+        day: date,
+        candidates: Iterable[datetime],
+        starts: tuple[datetime, ...],
+        is_daylight: Callable[[datetime], bool],
+    ) -> tuple[MemberRun, StoredWeather] | None:
+        for run in candidates:
+            for row in self.named.get((member, run), ()):
+                hours = weather_hours_on(row, starts)
+                if not missing_daylight(hours, is_daylight):
+                    return MemberRun(member, day, run, "single_run", hours), row
+        return None
+
+    def fixed_run(
+        self, member: Member, day: date, starts: tuple[datetime, ...]
+    ) -> MemberRun | None:
+        held: dict[datetime, WeatherHour] = {}
+        for utc_day in dict.fromkeys(start.date() for start in starts):
+            row = self.fixed.get((member, cycle_at(utc_day, 0)))
+            if row is not None:
+                held.update((hour.start, hour) for hour in row.hours)
+        if not held:
+            return None
+        return MemberRun(
+            member,
+            day,
+            None,
+            "fixed_24h",
+            tuple(
+                held.get(start) or WeatherHour(start, None, None, None, None, None)
+                for start in starts
+            ),
+        )
+
+
+def target_rows(
+    site: Site, zone: str, slot: datetime, days: tuple[date, ...], index: WeatherIndex
+) -> Iterator[tuple[MemberRun, StoredWeather]]:
+    for day in days:
+        starts = hours_on(day, zone)
+        sun_up = daylight_starts(site, starts)
+        for member in Member:
+            run = index.named_run(
+                member,
+                day,
+                target_candidates(member, slot, day).ordered,
+                starts,
+                sun_up.__contains__,
+            )
+            if run is not None:
+                yield run
+
+
+def select_targets(
+    site: Site, zone: str, slot: datetime, days: tuple[date, ...], rows: Iterable[StoredWeather]
+) -> tuple[MemberRun, ...]:
+    return tuple(run for run, _ in target_rows(site, zone, slot, days, WeatherIndex(rows)))
+
+
+def _history(
+    plant: PlantFacts, slot: datetime, first: date, end: date, lead_day: date, index: WeatherIndex
+) -> Iterator[MemberRun]:
+    for offset in range((end - first).days):
+        day = first + offset * DAY
+        starts = hours_on(day, plant.timezone)
+        candidates = {member: history_candidates(member, slot, day, lead_day) for member in Member}
+        is_daylight = _daylight_check(plant.site, starts)
+        for member in Member:
+            named = index.named_run(member, day, candidates[member], starts, is_daylight)
+            run = named[0] if named is not None else index.fixed_run(member, day, starts)
+            if run is not None:
+                yield run
+
+
+def assemble(
+    plant: PlantFacts,
+    slot: datetime,
+    first: date,
+    rows: Iterable[StoredWeather],
+    meter: tuple[MeterHour, ...],
+    *,
+    as_of: datetime,
+    target_days: tuple[date, ...] | None = None,
+) -> MethodInput:
+    inputs, _ = assemble_with_weather(
+        plant, slot, first, rows, meter, as_of=as_of, target_days=target_days
+    )
+    return inputs
+
+
+def assemble_with_weather(
+    plant: PlantFacts,
+    slot: datetime,
+    first: date,
+    rows: Iterable[StoredWeather],
+    meter: tuple[MeterHour, ...],
+    *,
+    as_of: datetime,
+    target_days: tuple[date, ...] | None = None,
+) -> tuple[MethodInput, tuple[tuple[MemberRun, StoredWeather], ...]]:
+    live_days = horizons(slot, plant.timezone)
+    days = live_days if target_days is None else target_days
+    index = WeatherIndex(row for row in rows if row.fetched_at <= as_of)
+    chosen = tuple(target_rows(plant.site, plant.timezone, slot, days, index))
+    inputs = MethodInput(
+        plant,
+        slot,
+        days,
+        tuple(run for run, _ in chosen),
+        tuple(_history(plant, slot, first, min(days[0], live_days[0]), live_days[0], index)),
+        tuple(sorted(meter, key=lambda hour: hour.start)),
+    )
+    return inputs, chosen
+
+
+def _iso(value: object) -> str:
+    if isinstance(value, date):
+        return value.isoformat()
+    raise TypeError(type(value).__name__)
+
+
+def canonical_json(value: object) -> str:
+    return json.dumps(value, default=_iso, sort_keys=True, separators=(",", ":"), allow_nan=False)
+
+
+def _digest(value: object) -> str:
+    return hashlib.sha256(canonical_json(value).encode()).hexdigest()
+
+
+def history_digest(history: tuple[MemberRun, ...]) -> str:
+    return _digest([vars(run) | {"hours": [vars(hour) for hour in run.hours]} for run in history])
+
+
+def meter_digest(meter: tuple[MeterHour, ...]) -> str:
+    return _digest([vars(hour) for hour in meter])

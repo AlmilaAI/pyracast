@@ -1,0 +1,5 @@
+{% for message in notices %}
+  {% if not excluded or message not in excluded %}
+    <p class="notice{% if message.level_tag %} notice--{{ message.level_tag }}{% endif %}" role="status">{{ message }}</p>
+  {% endif %}
+{% endfor %}

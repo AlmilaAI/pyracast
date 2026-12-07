@@ -1,0 +1,381 @@
+import secrets
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass, field
+from datetime import UTC, date, datetime, time, timedelta
+from typing import Any, cast
+from zoneinfo import ZoneInfo
+
+import httpx
+import pytest
+from django.apps import apps
+from django.conf import LazySettings
+from django.contrib.auth.models import User
+from django.db import models
+from django.test import Client
+from django.urls import reverse
+from django.utils import timezone
+from dramatiq import Actor, Message
+from dramatiq.brokers.stub import StubBroker
+
+from pyracast.accounts.authorization import Member
+from pyracast.accounts.models import Membership, Tenant, WorkspaceRole
+from pyracast.connections.operations import create_account
+from pyracast.epias import EpiasPlant
+from pyracast.forecasts.models import CollectionJobStatus
+from pyracast.forecasts.validation import validate_binding
+from pyracast.hosted_weather.models import HostedRun
+from pyracast.metering.models import EpiasCollectionJob, EpiasConnection, EpiasJobStatus
+from pyracast.openmeteo import fetch
+from pyracast.openmeteo.client import open_client
+from pyracast.openmeteo.series import VARIABLES, Model
+from pyracast.orchestration.dispatcher import phases
+from pyracast.orchestration.kinds import register_actors
+from pyracast.plants.approval import approve_region
+from pyracast.plants.capacity import Values
+from pyracast.plants.models import Plant
+from pyracast.plants.operations import create_plant
+from pyracast.plants.parameters import PlantParameters
+from pyracast.regions.operations import submit_region
+from tests.support.api import verified_admin
+from tests.support.domain import FakeAdapter, System, seed_binding
+from tests.support.hosted_weather import refuse_socket
+from tests.support.metering import FixtureClient, connect
+from tests.support.method_issues import recorded_access
+from tests.support.plant_operations import saved_actuals
+
+DAY = timedelta(days=1)
+HOUR = timedelta(hours=1)
+SECOND = timedelta(seconds=1)
+AS_OF = datetime(2026, 12, 10, 8, 0, 5, tzinfo=UTC)
+TODAY = AS_OF.date()
+DECLARED_START = date(2025, 1, 1)
+ANNUAL_FLOOR = date(2025, 12, 10)
+ZONE = ZoneInfo("Europe/Istanbul")
+WEATHER_ACTOR = "load_weather_history"
+MIDNIGHT_MODELS = (
+    Model.ICON_GLOBAL,
+    Model.ECMWF_IFS025,
+    Model.ECMWF_AIFS025_SINGLE,
+    Model.GFS_GLOBAL,
+)
+EVENING_MODELS = (Model.ECMWF_IFS025, Model.ECMWF_AIFS025_SINGLE)
+
+
+@dataclass(frozen=True)
+class WeatherKey:
+    model: Model
+    first_hour: datetime
+    kind: str = "single_run"
+
+
+def midnight(day: date) -> datetime:
+    return datetime.combine(day, time.min, UTC)
+
+
+def request_key(request: httpx.Request) -> WeatherKey:
+    params = request.url.params
+    model = Model(params["models"])
+    if "run" in params:
+        return WeatherKey(model, datetime.fromisoformat(params["run"]).replace(tzinfo=UTC))
+    start = datetime.fromisoformat(params["start_hour"]).replace(tzinfo=UTC) - HOUR
+    lead = params["hourly"].split(",")[0][-1]
+    return WeatherKey(model, start, f"fixed_{int(lead) * 24}h")
+
+
+def complete_horizon(first: date, final: date = TODAY) -> set[WeatherKey]:
+    named = {
+        WeatherKey(model, midnight(day) + hour * HOUR)
+        for offset in range((final - max(first - 2 * DAY, date(2026, 4, 2))).days + 1)
+        for day in (max(first - 2 * DAY, date(2026, 4, 2)) + offset * DAY,)
+        for hour, inventory in ((0, MIDNIGHT_MODELS), (18, EVENING_MODELS))
+        if hour == 0 or day < final
+        for model in inventory
+    }
+    fixed = {
+        WeatherKey(model, midnight(first - DAY + offset * DAY), "fixed_24h")
+        for offset in range((date(2026, 4, 4) - (first - DAY)).days + 1)
+        for model in MIDNIGHT_MODELS
+    }
+    return named | fixed
+
+
+def weather_answer(request: httpx.Request, *, empty: bool = False) -> httpx.Response:
+    params = request.url.params
+    if "run" in params:
+        first = datetime.fromisoformat(params["run"])
+        hours = int(params["forecast_hours"])
+    else:
+        first = datetime.fromisoformat(params["start_hour"])
+        hours = 24
+    names = params["hourly"].split(",")
+    return httpx.Response(
+        200,
+        json={
+            "latitude": float(params["latitude"]),
+            "longitude": float(params["longitude"]),
+            "elevation": 1000,
+            "utc_offset_seconds": 0,
+            "hourly_units": {
+                "time": "iso8601",
+                **{
+                    name: "undefined" if empty else variable.unit
+                    for name, variable in zip(names, VARIABLES, strict=True)
+                },
+            },
+            "hourly": {
+                "time": [(first + i * HOUR).isoformat(timespec="minutes") for i in range(hours)],
+                **{name: [None if empty else 15.0] * hours for name in names},
+            },
+        },
+    )
+
+
+def addressed_to(plant: Plant, request: httpx.Request) -> bool:
+    return float(request.url.params["longitude"]) == plant.region.longitude
+
+
+def history_rows(name: str) -> models.QuerySet[Any]:
+    app = apps.get_app_config("hosted_weather")
+    models_by_name = {model.__name__: model for model in app.get_models()}
+    assert name in models_by_name, f"Background weather history must persist {name}."
+    return models_by_name[name]._default_manager.all()
+
+
+def seed_held(
+    plant: Plant,
+    keys: Iterable[WeatherKey],
+    *,
+    fetched_at: datetime = AS_OF,
+    mode: str = "paid",
+    missing_hour: int | None = None,
+) -> None:
+    rows = []
+    for key in keys:
+        named = key.kind == "single_run"
+        count = 72 if named else 24
+        values = [15.0] * count
+        dni: list[float | None] = list(values)
+        if missing_hour is not None:
+            dni[missing_hour] = None
+        rows.append(
+            HostedRun(
+                model=key.model,
+                kind=key.kind,
+                run_time=key.first_hour if named else None,
+                first_hour=key.first_hour,
+                hour_count=count,
+                latitude=plant.region.latitude,
+                longitude=plant.region.longitude,
+                mode=mode,
+                cell_latitude=plant.region.latitude,
+                cell_longitude=plant.region.longitude,
+                elevation_m=1000,
+                ghi=values,
+                dni=dni,
+                dhi=values,
+                temperature_2m=values,
+                wind_speed_10m=values,
+                request={},
+                fetched_at=fetched_at,
+                sha256="0" * 64,
+            )
+        )
+    HostedRun.objects.bulk_create(rows)
+
+
+class WeatherPlantMeter(FixtureClient):
+    def __init__(self, plant: Plant, *, settlement: bool) -> None:
+        super().__init__()
+        self.identity = EpiasPlant(plant.pk, f"40X{plant.pk:013d}", plant.name, plant.name)
+        self.settlement = settlement
+
+    def list_plants(self, *, deadline: float | None = None) -> tuple[EpiasPlant, ...]:
+        return (self.identity,)
+
+    def resolve_settlement_plant(self, eic: str) -> EpiasPlant | None:
+        return self.identity if self.settlement else None
+
+
+@dataclass
+class Clock:
+    now: datetime = AS_OF
+    seconds: float = 0.0
+
+    def advance(self, duration: timedelta) -> None:
+        self.now += duration
+        self.seconds += duration.total_seconds()
+
+    def sleep(self, seconds: float) -> None:
+        self.advance(seconds * SECOND)
+
+    def monotonic(self) -> float:
+        return self.seconds
+
+
+@dataclass
+class WeatherScenario:
+    clock: Clock
+    admin: User
+    client: Client
+    broker: StubBroker
+    actors: dict[str, Actor[[int], None]]
+    monkeypatch: pytest.MonkeyPatch
+    requests: list[tuple[datetime, httpx.Request]] = field(default_factory=list)
+    answer: Callable[[httpx.Request], httpx.Response] = weather_answer
+
+    def transport(self, request: httpx.Request) -> httpx.Response:
+        self.requests.append((self.clock.now, request))
+        return self.answer(request)
+
+    def plant(
+        self,
+        name: str = "Tracking plant",
+        *,
+        latitude: float = 39,
+        longitude: float = 35,
+        first: date = DECLARED_START,
+        production_start: date = DECLARED_START,
+        approved: bool = True,
+        mounting: str = "tracking",
+        eic: str = "",
+        reference_days: tuple[date, ...] = (),
+    ) -> Plant:
+        tenant = Tenant.objects.create(name=name)
+        user = User.objects.create(username=f"workspace-{tenant.pk}")
+        Membership.objects.create(tenant=tenant, user=user, role=WorkspaceRole.ADMIN)
+        access = Member(user)
+        region = submit_region(access, tenant.pk, name=name, latitude=latitude, longitude=longitude)
+        plant = create_plant(
+            access,
+            tenant.pk,
+            region.pk,
+            PlantParameters(
+                name=name, production_start=production_start, mounting_type=mounting, eic=eic
+            ),
+            Values(100, 130, first),
+        )
+        binding = None
+        if reference_days:
+            account = create_account(
+                self.admin, provider="fixture", external_account_id=f"plant-{plant.pk}", api_key=""
+            )
+            binding = seed_binding(
+                self.admin, region.pk, provider_account_id=account.pk, site_id="site", capacity_kw=1
+            )
+            validate_binding(self.admin, binding.pk, FakeAdapter(), self.clock.now)
+            system = System(user, self.admin, tenant, region, account, binding)
+            for day in reference_days:
+                saved_actuals(system, day)
+        if approved:
+            approval = approve_region(
+                self.admin, region.pk, binding.pk if binding else None, self.clock.now
+            )
+            if approval.job is not None:
+                approval.job.status = CollectionJobStatus.SUCCEEDED
+                approval.job.save(update_fields=("status",))
+            plant.refresh_from_db()
+        return plant
+
+    def connect(self, plant: Plant, *, settlement: bool = True) -> EpiasConnection:
+        provider = WeatherPlantMeter(plant, settlement=settlement)
+        link = connect(plant, self.admin, provider, identity=provider.identity)
+        EpiasCollectionJob.objects.filter(connection=link).update(status=EpiasJobStatus.SUCCEEDED)
+        return link
+
+    def phase(self, phase: str) -> None:
+        operations = dict(phases(self.actors, self.clock.now))
+        assert phase in operations, f"The dispatcher must run its {phase} phase."
+        assert not operations[phase]().error
+
+    def reconcile(self) -> None:
+        self.phase("reconcile")
+
+    def messages(self, queue: str = "retrospective") -> list[Message[None]]:
+        queued = self.broker.queues[queue]
+        return [Message.decode(queued.get_nowait()) for _ in range(queued.qsize())]
+
+    def publish(self) -> list[Message[None]]:
+        self.phase("background")
+        return self.messages()
+
+    def deliver(self, identifier: int) -> None:
+        assert WEATHER_ACTOR in self.actors, "Register the weather history delivery actor."
+        actor = cast("Actor[..., None]", self.actors[WEATHER_ACTOR])
+        actor(identifier, monotonic=self.clock.monotonic, sleep=self.clock.sleep)
+
+    def slice(self, identifier: int) -> None:
+        messages = self.publish()
+        assert [(message.actor_name, tuple(message.args)) for message in messages] == [
+            (WEATHER_ACTOR, (identifier,))
+        ]
+        assert messages[0].kwargs == {}
+        self.deliver(identifier)
+
+    def loads(self, plant: Plant) -> models.QuerySet[Any]:
+        return history_rows("WeatherHistoryLoad").filter(plant=plant).order_by("pk")
+
+    def page(self, plant: Plant, language: str = "en") -> str:
+        response = self.client.get(
+            reverse("admin:workspace_plant", args=(plant.region_id,)),
+            headers={"Accept-Language": language},
+        )
+        assert response.status_code == 200
+        return response.content.decode()
+
+    def limits(self, load: int, month: int) -> None:
+        assert (
+            history_rows("WeatherHistorySettings").update(
+                calls_per_load=load, calls_per_month=month
+            )
+            == 1
+        )
+
+
+def history_load(
+    plant: Plant,
+    status: str,
+    *,
+    calls: int = 0,
+    planned: int = 1984,
+    first_day: date = ANNUAL_FLOOR,
+    **state: object,
+) -> Any:
+    return history_rows("WeatherHistoryLoad").create(
+        plant=plant,
+        region_revision=plant.region.revision,
+        latitude=plant.region.latitude,
+        longitude=plant.region.longitude,
+        mode="paid",
+        first_day=first_day,
+        until=AS_OF.replace(second=0),
+        planned=planned,
+        calls=calls,
+        status=status,
+        created_at=AS_OF,
+        **state,
+    )
+
+
+@pytest.fixture
+def weather(monkeypatch: pytest.MonkeyPatch, settings: LazySettings) -> Iterable[WeatherScenario]:
+    clock = Clock()
+    monkeypatch.setattr(timezone, "now", lambda: clock.now)
+    recorded_access(monkeypatch, settings)
+    client, admin = verified_admin()
+    broker = StubBroker()
+    scenario = WeatherScenario(clock, admin, client, broker, register_actors(broker), monkeypatch)
+    for model in apps.get_app_config("hosted_weather").get_models():
+        if model.__name__ in {"WeatherHistorySettings", "WeatherHistoryHold"}:
+            model._default_manager.get_or_create()
+    monkeypatch.setattr(secrets, "randbelow", lambda _: 0)
+    monkeypatch.setattr(
+        fetch,
+        "open_client",
+        lambda transport: open_client(transport or httpx.MockTransport(scenario.transport)),
+    )
+    for module in ("jobs", "lookup", "official_schedules", "settlement_directory"):
+        monkeypatch.setattr(f"pyracast.metering.{module}.get_epias_client", refuse_socket)
+    try:
+        yield scenario
+    finally:
+        broker.close()

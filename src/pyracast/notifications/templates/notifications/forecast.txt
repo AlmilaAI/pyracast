@@ -1,0 +1,17 @@
+{% autoescape off %}{% if heading %}{{ heading }}
+
+{% endif %}{% if no_data %}{{ no_data }}
+{% else %}{% for day in days %}{{ day.word }} ({{ day.date }}): {% if day.value %}{{ day.value }} {{ unit }}{% else %}{{ day.gap }}{% endif %}{% for note in day.text_notes %}
+{{ note }}{% endfor %}{% if day.data_line %}
+{{ day.data_line }}{% if not forloop.last %}
+{% endif %}{% endif %}
+{% endfor %}
+{% if stale %}{{ stale }}
+{% endif %}{% if data_line %}{{ data_line }}
+{% endif %}{{ attachment_line }}
+{% endif %}
+{{ action_label }}:
+{{ url }}
+
+--
+{{ footer }}{% endautoescape %}

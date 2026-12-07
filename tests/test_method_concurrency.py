@@ -1,0 +1,189 @@
+from concurrent.futures import ThreadPoolExecutor
+from datetime import timedelta
+from threading import Event
+from uuid import uuid4
+
+import pytest
+from django.conf import LazySettings
+from django.db import IntegrityError, connection, connections, transaction
+from django.utils import timezone
+
+from pyracast.accounts.authorization import Member
+from tests.support.method_issues import (
+    LIVE_SLOT as SLOT,
+)
+from tests.support.method_issues import (
+    enroll,
+    fake_version,
+    neutral_plant,
+    pending_slot,
+    recorded_access,
+    weather_transport,
+)
+
+pytestmark = pytest.mark.django_db(transaction=True)
+
+
+def test_redelivery_while_the_slot_is_running_keeps_one_set_of_issues(
+    monkeypatch: pytest.MonkeyPatch, settings: LazySettings
+) -> None:
+    from pyracast.method_forecasts.runtime import deliver_method_issue
+    from pyracast.plants.models import MethodIssue
+
+    system, plant = neutral_plant(monkeypatch)
+    enroll(system, plant, monkeypatch)
+    recorded_access(monkeypatch, settings)
+    weather_transport(monkeypatch)
+    computing, finish = Event(), Event()
+
+    def hold_computation() -> None:
+        computing.set()
+        assert finish.wait(timeout=5)
+
+    inputs = fake_version(monkeypatch, before_return=hold_computation)
+    monkeypatch.setattr(timezone, "now", lambda: SLOT)
+    job = pending_slot(plant)
+
+    def deliver() -> None:
+        try:
+            deliver_method_issue(job.pk)
+        finally:
+            connections.close_all()
+
+    with ThreadPoolExecutor(max_workers=1) as worker:
+        first = worker.submit(deliver)
+        try:
+            assert computing.wait(timeout=5)
+            deliver_method_issue(job.pk)
+            assert not MethodIssue.objects.filter(plant=plant).exists()
+        finally:
+            finish.set()
+        first.result(timeout=5)
+    job.refresh_from_db()
+    assert (len(inputs), job.attempts, job.status) == (2, 0, "succeeded")
+    assert MethodIssue.objects.filter(plant=plant).count() == 3
+
+
+def test_a_delivery_that_lost_its_lease_cannot_write_issues(
+    monkeypatch: pytest.MonkeyPatch, settings: LazySettings
+) -> None:
+    from pyracast.method_forecasts.models import MethodSlotJob
+    from pyracast.method_forecasts.runtime import deliver_method_issue
+    from pyracast.plants.models import MethodIssue
+
+    system, plant = neutral_plant(monkeypatch)
+    enroll(system, plant, monkeypatch)
+    recorded_access(monkeypatch, settings)
+    weather_transport(monkeypatch)
+    monkeypatch.setattr(timezone, "now", lambda: SLOT)
+    job = pending_slot(plant)
+    replacement = uuid4()
+
+    def take_lease() -> None:
+        assert MethodSlotJob.objects.filter(pk=job.pk).update(lease_token=replacement) == 1
+
+    fake_version(monkeypatch, before_return=take_lease)
+    deliver_method_issue(job.pk)
+    job.refresh_from_db()
+    assert (job.status, job.lease_token) == ("running", replacement)
+    assert not MethodIssue.objects.filter(plant=plant).exists()
+
+
+def test_postgresql_refuses_updates_to_facts_issues_and_checks(
+    monkeypatch: pytest.MonkeyPatch, settings: LazySettings
+) -> None:
+    from pyracast.method_forecasts.models import MethodCheck
+    from pyracast.method_forecasts.runtime import deliver_method_issue
+    from pyracast.plants.models import MethodIssue, PlantMethodFacts
+
+    system, plant = neutral_plant(monkeypatch)
+    facts = enroll(system, plant, monkeypatch)
+    recorded_access(monkeypatch, settings)
+    weather_transport(monkeypatch)
+    fake_version(monkeypatch)
+    monkeypatch.setattr(timezone, "now", lambda: SLOT)
+    deliver_method_issue(pending_slot(plant).pk)
+    issue = MethodIssue.objects.filter(plant=plant).order_by("target_date").first()
+    assert issue is not None
+
+    with pytest.raises(IntegrityError, match="immutable"), transaction.atomic():
+        PlantMethodFacts.objects.filter(pk=facts.pk).update(altitude_m=200)
+    with pytest.raises(IntegrityError, match="immutable"), transaction.atomic():
+        MethodIssue.objects.filter(pk=issue.pk).update(diagnostics={})
+    with pytest.raises(IntegrityError, match="immutable"), transaction.atomic():
+        MethodCheck.objects.filter(job__plant=plant).update(runs=[])
+    with connection.cursor() as cursor:
+        with pytest.raises(IntegrityError, match="immutable"), transaction.atomic():
+            cursor.execute(
+                "UPDATE plants_plantmethodfacts SET altitude_m = 200 WHERE id = %s", [facts.pk]
+            )
+        with pytest.raises(IntegrityError, match="immutable"), transaction.atomic():
+            cursor.execute(
+                "UPDATE plants_methodissue SET diagnostics = '{}' WHERE id = %s", [issue.pk]
+            )
+
+
+@pytest.mark.parametrize(
+    "cause", ["missing", "future", "unenrolled", "unqualified", "trashed", "empty_registry"]
+)
+def test_a_delivery_without_eligible_work_claims_no_attempt(
+    monkeypatch: pytest.MonkeyPatch, cause: str
+) -> None:
+    from pyracast.method_forecasts import issue
+    from pyracast.method_forecasts.runtime import deliver_method_issue
+    from pyracast.plants.models import MethodIssue
+    from pyracast.trash import trash_region
+
+    system, plant = neutral_plant(monkeypatch)
+    recorded = fake_version(monkeypatch)
+    if cause != "unenrolled":
+        enroll(system, plant, monkeypatch)
+    monkeypatch.setattr(timezone, "now", lambda: SLOT)
+    job = pending_slot(plant, SLOT + timedelta(minutes=1) if cause == "future" else SLOT)
+    if cause == "unqualified":
+        system.region.timezone = "Europe/Berlin"
+        system.region.save(update_fields=("timezone",))
+    if cause == "trashed":
+        trash_region(Member(system.member), system.tenant.pk, system.region.pk)
+    if cause == "empty_registry":
+        monkeypatch.setattr(issue, "VERSIONS", {})
+    deliver_method_issue(job.pk + 1 if cause == "missing" else job.pk)
+    job.refresh_from_db()
+    expected = (
+        ("stale", "region_changed", SLOT, 0)
+        if cause == "unqualified"
+        else (
+            "pending",
+            "",
+            None,
+            0,
+        )
+    )
+    assert (job.status, job.last_error, job.finished_at, job.attempts) == expected
+    assert not recorded
+    assert not MethodIssue.objects.exists()
+
+
+def test_an_interrupted_final_attempt_is_closed_without_a_sixth_attempt(
+    monkeypatch: pytest.MonkeyPatch, settings: LazySettings
+) -> None:
+    from pyracast.method_forecasts.runtime import deliver_method_issue
+    from pyracast.plants.models import MethodIssue
+
+    system, plant = neutral_plant(monkeypatch)
+    enroll(system, plant, monkeypatch)
+    recorded_access(monkeypatch, settings)
+    recorded = fake_version(monkeypatch)
+    monkeypatch.setattr(timezone, "now", lambda: SLOT)
+    job = pending_slot(plant)
+    job.status = "running"
+    job.attempts = 5
+    job.lease_token = uuid4()
+    job.lease_expires_at = SLOT
+    job.save()
+    deliver_method_issue(job.pk)
+    settled = type(job).objects.get(pk=job.pk)
+
+    assert (settled.status, settled.attempts, settled.lease_token) == ("failed", 5, None)
+    assert not recorded
+    assert list(MethodIssue.objects.values_list("status", flat=True)) == ["attempts_exhausted"] * 3

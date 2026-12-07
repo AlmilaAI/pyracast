@@ -1,0 +1,505 @@
+from collections import defaultdict
+from dataclasses import dataclass
+from datetime import date, datetime
+from typing import TYPE_CHECKING, TypedDict
+from zoneinfo import ZoneInfo
+
+from django.contrib.auth.models import User
+from django.db import IntegrityError, transaction
+from django.db.models import Case, Count, F, Q, QuerySet, When
+from django.db.models.functions import ExtractHour, ExtractMinute
+
+from pyracast.accounts.authorization import require_platform_admin
+from pyracast.background.lease import claimable
+from pyracast.db import violated_constraint
+from pyracast.errors import ConflictError, DomainError, ErrorCode
+from pyracast.forecasts.timing import update_start
+from pyracast.hosted_weather.plan import SINGLE_RUNS_FROM
+from pyracast.plants.capacity import history_start, latest_capacity
+from pyracast.plants.models import (
+    ForecastSeries,
+    MethodIssue,
+    MethodIssueOrigin,
+    MethodIssueStatus,
+    MountingType,
+    Plant,
+    PlantCapacity,
+    PlantMethodFacts,
+    active_plant,
+)
+from pyracast.regions.models import RegionStatus
+from pyracast.update_clock import MORNING_UTC, morning_clock
+
+from .gate import DAY
+from .inputs import recorded_in_cell
+from .models import (
+    MethodSlotJob,
+    RequestStatus,
+    RetrospectiveRequest,
+    RetrospectiveUnit,
+    UnitOutcome,
+    UnitStatus,
+)
+from .runtime import lock_plant_for_forecast
+
+if TYPE_CHECKING:
+    from django_stubs_ext import WithAnnotations
+
+MAX_UNITS = 1000
+RESULT_PAGE = 50
+OPEN_REQUEST_CONSTRAINT = "retrospectiverequest_open_plant_uniq"
+
+
+@dataclass(frozen=True)
+class Period:
+    first: date
+    last: date
+    times: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class Selection:
+    plant: Plant
+    facts: PlantMethodFacts
+    capacity: PlantCapacity
+    period: Period | None
+
+
+@dataclass(frozen=True)
+class Slot:
+    target_date: date
+    slot_at: datetime
+
+
+def latest_facts(plant: Plant, as_of: datetime) -> PlantMethodFacts | None:
+    return (
+        PlantMethodFacts.objects.filter(plant=plant, recorded_at__lte=as_of)
+        .order_by("-revision")
+        .first()
+    )
+
+
+def _slot_on(day: date) -> Slot:
+    return Slot(day, datetime.combine(day - DAY, MORNING_UTC))
+
+
+def _period(
+    plant: Plant, now: datetime, facts: PlantMethodFacts, capacity: PlantCapacity
+) -> Period | None:
+    configuration = plant.current_configuration
+    if configuration is None or configuration.mounting_type != MountingType.TRACKING:
+        return None
+    region = plant.region
+    if update_start(region) is None:
+        return None
+
+    zone = ZoneInfo(region.timezone)
+    first = max(
+        SINGLE_RUNS_FROM.date() + 2 * DAY, history_start(facts.history_from, capacity) + 60 * DAY
+    )
+    first_job = (
+        MethodSlotJob.objects.filter(plant=plant)
+        .order_by("slot_at")
+        .values_list("slot_at", flat=True)
+        .first()
+    )
+    boundary = facts.recorded_at if first_job is None else first_job
+    first_issue = (
+        MethodIssue.objects.filter(
+            plant=plant,
+            origin=MethodIssueOrigin.LIVE,
+            status=MethodIssueStatus.ISSUED,
+            issued_at__lt=F("cutoff_at"),
+        )
+        .order_by("target_date")
+        .values_list("target_date", flat=True)
+        .first()
+    )
+    today = now.astimezone(zone).date()
+    last = min(today - DAY, boundary.astimezone(zone).date() + DAY)
+    if first_issue is not None:
+        last = min(last, first_issue - DAY)
+    if _slot_on(last).slot_at >= boundary:
+        last -= DAY
+    if last < first:
+        return None
+    return Period(first, last, (morning_clock(today, region.timezone),))
+
+
+def computable_period(plant: Plant, now: datetime) -> Period | None:
+    if not Plant.objects.active().filter(pk=plant.pk).exists():
+        return None
+    selection = read_selection(plant, now)
+    return selection.period if selection is not None else None
+
+
+def stored_period(plant: Plant, now: datetime) -> Period | None:
+    # Saved days stay readable after a move; only a new calculation needs facts of the cell.
+    inputs = _latest_inputs(plant, now)
+    return _period(plant, now, *inputs) if inputs is not None else None
+
+
+def requested_slots(
+    plant: Plant,
+    first: date,
+    last: date,
+    times: tuple[str, ...] | None,
+    now: datetime,
+    *,
+    stored: bool = False,
+) -> tuple[Slot, ...]:
+    period = stored_period(plant, now) if stored else computable_period(plant, now)
+    return _requested_slots(period, first, last, times)
+
+
+def _requested_slots(
+    period: Period | None,
+    first: date,
+    last: date,
+    times: tuple[str, ...] | None,
+) -> tuple[Slot, ...]:
+    if period is None or first < period.first:
+        raise DomainError(ErrorCode.DATE_OUT_OF_RANGE, field="first_day")
+    if first > last or last > period.last:
+        raise DomainError(ErrorCode.DATE_OUT_OF_RANGE, field="last_day")
+    if times is not None and times != period.times:
+        raise DomainError(ErrorCode.INVALID_REQUEST, field="times")
+    days = (last - first).days + 1
+    if days > MAX_UNITS:
+        raise DomainError(ErrorCode.INVALID_REQUEST, field="last_day")
+    return tuple(_slot_on(first + offset * DAY) for offset in range(days))
+
+
+def issue_keys(plant: Plant) -> QuerySet[MethodIssue]:
+    return MethodIssue.objects.filter(plant=plant, version=ForecastSeries.OPEN_BLEND_V2)
+
+
+def _held_keys(plant: Plant, first: date, last: date) -> set[Slot]:
+    return {
+        Slot(day, update)
+        for day, update in issue_keys(plant)
+        .filter(target_date__range=(first, last))
+        .values_list("target_date", "slot_at")
+    }
+
+
+def _new_unit(request: RetrospectiveRequest, slot: Slot, held: set[Slot]) -> RetrospectiveUnit:
+    unit = RetrospectiveUnit(
+        request=request,
+        target_date=slot.target_date,
+        slot_at=slot.slot_at,
+        available_at=request.created_at,
+    )
+    if slot in held:
+        unit.status = UnitStatus.DONE
+        unit.outcome = UnitOutcome.ALREADY_THERE
+        unit.finished_at = request.created_at
+    return unit
+
+
+def _open_request_conflict() -> ConflictError:
+    return ConflictError(
+        ErrorCode.PENDING_REQUEST_LIMIT, "A retrospective request is already open for this plant."
+    )
+
+
+def start_retrospective(
+    actor: User,
+    region_id: int,
+    first: date,
+    last: date,
+    times: tuple[str, ...],
+    *,
+    expected_facts: int,
+    expected_capacity: int,
+    now: datetime,
+) -> RetrospectiveRequest:
+    require_platform_admin(actor)
+    identity = (
+        Plant.objects.active()
+        .filter(region_id=region_id)
+        .values_list("region__tenant_id", "pk")
+        .first()
+    )
+    if identity is None:
+        raise DomainError(ErrorCode.NOT_FOUND, status=404)
+    tenant_id, plant_id = identity
+    try:
+        with transaction.atomic():
+            plant = lock_plant_for_forecast(tenant_id, region_id, plant_id, nowait=True)
+            if plant is None:
+                raise DomainError(ErrorCode.NOT_FOUND, status=404)
+            selection = read_selection(plant, now)
+            if selection is None:
+                raise DomainError(ErrorCode.DATE_OUT_OF_RANGE, field="first_day")
+            facts, capacity = selection.facts, selection.capacity
+            if (facts.pk, capacity.pk) != (expected_facts, expected_capacity):
+                raise ConflictError(
+                    ErrorCode.CONFLICT,
+                    details={"expected_facts": facts.pk, "expected_capacity": capacity.pk},
+                )
+            slots = _requested_slots(selection.period, first, last, times)
+            held = _held_keys(plant, first, last)
+            finished = all(slot in held for slot in slots)
+            if (
+                finished
+                and RetrospectiveRequest.objects.filter(
+                    plant=plant, status=RequestStatus.OPEN
+                ).exists()
+            ):
+                raise _open_request_conflict()
+            request = RetrospectiveRequest.objects.create(
+                plant=plant,
+                facts=facts,
+                capacity=capacity,
+                actor=actor,
+                first_day=first,
+                last_day=last,
+                times=list(times),
+                created_at=now,
+                status=RequestStatus.FINISHED if finished else RequestStatus.OPEN,
+                finished_at=now if finished else None,
+            )
+            RetrospectiveUnit.objects.bulk_create(
+                [_new_unit(request, slot, held) for slot in slots]
+            )
+            return request
+    except IntegrityError as error:
+        if violated_constraint(error) == OPEN_REQUEST_CONSTRAINT:
+            raise _open_request_conflict() from error
+        raise
+
+
+@dataclass(frozen=True)
+class RequestProgress:
+    id: int
+    actor_name: str
+    first_day: date
+    last_day: date
+    created_at: datetime
+    status: str
+    finished_at: datetime | None
+    total: int
+    computed: int
+    already_there: int
+    not_computed_count: int
+    saved_at_start: int
+
+    @property
+    def completed(self) -> int:
+        return self.computed + self.already_there + self.not_computed_count
+
+    @property
+    def work_total(self) -> int:
+        return self.total - self.saved_at_start
+
+    @property
+    def work_done(self) -> int:
+        return self.completed - self.saved_at_start
+
+
+@dataclass(frozen=True)
+class CalculationSummary:
+    progress: RequestProgress
+    clocks: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class RetrospectivePage:
+    selection: Selection | None
+    default_days: tuple[date, date] | None
+    open_request_id: int | None
+    other_calculations: tuple[CalculationSummary, ...]
+
+    @property
+    def period(self) -> Period | None:
+        return self.selection.period if self.selection is not None else None
+
+    @property
+    def expected_facts(self) -> int | None:
+        return self.selection.facts.pk if self.selection is not None else None
+
+    @property
+    def expected_capacity(self) -> int | None:
+        return self.selection.capacity.pk if self.selection is not None else None
+
+
+def _refused_keys(selection: Selection, first: date, last: date) -> set[Slot]:
+    rows = RetrospectiveUnit.objects.filter(
+        request__facts=selection.facts,
+        request__capacity=selection.capacity,
+        outcome=UnitOutcome.NOT_COMPUTED,
+        target_date__range=(first, last),
+    )
+    return {Slot(day, slot) for day, slot in rows.values_list("target_date", "slot_at").distinct()}
+
+
+def _default_days(plant: Plant, period: Period) -> tuple[date, date] | None:
+    held = _held_keys(plant, period.first, period.last)
+    days = (period.last - period.first).days + 1
+    missing = [
+        slot.target_date
+        for offset in range(days)
+        if (slot := _slot_on(period.first + offset * DAY)) not in held
+    ]
+    if not missing:
+        return None
+    last = period.last if days <= MAX_UNITS else max(missing)
+    return max(period.first, last - (MAX_UNITS - 1) * DAY), last
+
+
+def selection_plant(region_id: int) -> Plant | None:
+    return (
+        Plant.objects.active()
+        .filter(region_id=region_id)
+        .select_related("region", "current_configuration")
+        .first()
+    )
+
+
+def _latest_inputs(plant: Plant, now: datetime) -> tuple[PlantMethodFacts, PlantCapacity] | None:
+    capacity = latest_capacity(plant.pk, as_of=now)
+    facts = latest_facts(plant, now)
+    return (facts, capacity) if capacity is not None and facts is not None else None
+
+
+def read_selection(plant: Plant | None, now: datetime) -> Selection | None:
+    if plant is None or (inputs := _latest_inputs(plant, now)) is None:
+        return None
+    facts, capacity = inputs
+    region = plant.region
+    in_cell = recorded_in_cell(facts, region.latitude, region.longitude)
+    return Selection(
+        plant, facts, capacity, _period(plant, now, facts, capacity) if in_cell else None
+    )
+
+
+@dataclass(frozen=True)
+class SelectionPreview:
+    to_calculate: int
+    saved: int
+    refused_before: int
+
+
+def selection_preview(selection: Selection, first: date, last: date) -> SelectionPreview:
+    slots = set(_requested_slots(selection.period, first, last, None))
+    missing = slots - _held_keys(selection.plant, first, last)
+    refused = _refused_keys(selection, first, last) if missing else set()
+    return SelectionPreview(len(missing), len(slots) - len(missing), len(missing & refused))
+
+
+class ProgressCounts(TypedDict):
+    total: int
+    computed: int
+    already_there: int
+    not_computed_count: int
+    saved_at_start: int
+
+
+def _requests(region_id: int) -> QuerySet[RetrospectiveRequest]:
+    return RetrospectiveRequest.objects.filter(
+        plant__in=Plant.objects.active().filter(region_id=region_id)
+    ).order_by("-created_at", "-pk")
+
+
+def due_units(now: datetime) -> QuerySet[RetrospectiveUnit]:
+    return RetrospectiveUnit.objects.filter(
+        active_plant("request__plant__"),
+        Q(status__in=(UnitStatus.PENDING, UnitStatus.RETRY), available_at__lte=now)
+        | claimable(UnitStatus.RUNNING, now),
+        request__status=RequestStatus.OPEN,
+        request__plant__region__status=RegionStatus.APPROVED,
+    ).order_by("request__created_at", "request_id", "-target_date", "-slot_at", "pk")
+
+
+def _with_counts(
+    requests: QuerySet[RetrospectiveRequest],
+) -> QuerySet[WithAnnotations[RetrospectiveRequest, ProgressCounts]]:
+    return requests.select_related("actor", "plant__region").annotate(
+        total=Count("units"),
+        computed=Count("units", filter=Q(units__outcome=UnitOutcome.COMPUTED)),
+        already_there=Count("units", filter=Q(units__outcome=UnitOutcome.ALREADY_THERE)),
+        not_computed_count=Count("units", filter=Q(units__outcome=UnitOutcome.NOT_COMPUTED)),
+        saved_at_start=Count(
+            "units",
+            filter=Q(units__outcome=UnitOutcome.ALREADY_THERE, units__finished_at=F("created_at")),
+        ),
+    )
+
+
+def _progress(request: WithAnnotations[RetrospectiveRequest, ProgressCounts]) -> RequestProgress:
+    return RequestProgress(
+        request.pk,
+        request.actor.username,
+        request.first_day,
+        request.last_day,
+        request.created_at,
+        request.status,
+        request.finished_at,
+        request.total,
+        request.computed,
+        request.already_there,
+        request.not_computed_count,
+        request.saved_at_start,
+    )
+
+
+def _clocks(request_ids: list[int], zone: ZoneInfo) -> dict[int, tuple[str, ...]]:
+    rows = (
+        RetrospectiveUnit.objects.filter(request_id__in=request_ids)
+        .annotate(
+            hour=ExtractHour("slot_at", tzinfo=zone), minute=ExtractMinute("slot_at", tzinfo=zone)
+        )
+        .values("request_id", "hour", "minute")
+        .annotate(unit_count=Count("pk"))
+        .order_by("request_id", "hour", "minute")
+        .values_list("request_id", "hour", "minute")
+    )
+    clocks: defaultdict[int, list[str]] = defaultdict(list)
+    for request_id, hour, minute in rows:
+        clocks[request_id].append(f"{hour:02}:{minute:02}")
+    return {request_id: tuple(values) for request_id, values in clocks.items()}
+
+
+def has_requests(plant: Plant) -> bool:
+    return RetrospectiveRequest.objects.filter(plant=plant).exists()
+
+
+def retrospective_page(
+    region_id: int, now: datetime, *, shown: int | None = None
+) -> RetrospectivePage | None:
+    plant = selection_plant(region_id)
+    if plant is None:
+        return None
+    selection = read_selection(plant, now)
+    requests = _requests(region_id)
+    open_id = requests.filter(status=RequestStatus.OPEN).values_list("pk", flat=True).first()
+    other = requests.exclude(pk=shown) if shown is not None else requests
+    recent = list(_with_counts(other.filter(pk__in=other.values("pk")[:10])))
+    clocks = _clocks([request.pk for request in recent], ZoneInfo(plant.region.timezone))
+    return RetrospectivePage(
+        selection,
+        (
+            _default_days(plant, selection.period)
+            if selection is not None and selection.period is not None and open_id is None
+            else None
+        ),
+        open_id,
+        tuple(
+            CalculationSummary(_progress(request), clocks.get(request.pk, ())) for request in recent
+        ),
+    )
+
+
+def _selected_request(
+    region_id: int, request_id: int | None
+) -> WithAnnotations[RetrospectiveRequest, ProgressCounts] | None:
+    requests = _requests(region_id)
+    if request_id is None:
+        preferred = requests.order_by(
+            Case(When(status=RequestStatus.OPEN, then=0), default=1), "-created_at", "-pk"
+        )
+        requests = requests.filter(pk__in=preferred.values("pk")[:1])
+    else:
+        requests = requests.filter(pk=request_id)
+    return _with_counts(requests).first()

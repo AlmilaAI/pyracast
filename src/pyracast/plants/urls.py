@@ -1,0 +1,58 @@
+from django.urls import path
+
+from pyracast.change_requests.api import IncidentRequestsView, ProductionRequestsView
+from pyracast.incidents.api import CancelView, IncidentsView, IncidentView, ResolveView
+from pyracast.incidents.candidate_api import (
+    OutageCandidateConfirmView,
+    OutageCandidateLinkView,
+    OutageCandidateRejectView,
+    OutageCandidatesView,
+)
+from pyracast.plants.api import (
+    CapacityView,
+    PerformanceExportView,
+    PerformanceView,
+    PlantDaysView,
+    PlantForecastView,
+    PlantsView,
+    PlantView,
+    ProductionChangesView,
+    ProductionPreviewView,
+    ProductionView,
+)
+from pyracast.plants.epias_api import EpiasConnectionView
+from pyracast.plants.production_plan_api import ProductionPlanImportView
+
+urlpatterns = [
+    path("", PlantsView.as_view()),
+    path("<int:plant_id>/", PlantView.as_view()),
+    path("<int:plant_id>/capacity/", CapacityView.as_view()),
+    path("<int:plant_id>/change-requests/production/", ProductionRequestsView.as_view()),
+    path("<int:plant_id>/change-requests/incidents/", IncidentRequestsView.as_view()),
+    path("<int:plant_id>/outage-candidates/", OutageCandidatesView.as_view()),
+    path(
+        "<int:plant_id>/outage-candidates/<int:candidate_id>/confirm/",
+        OutageCandidateConfirmView.as_view(),
+    ),
+    path(
+        "<int:plant_id>/outage-candidates/<int:candidate_id>/link/",
+        OutageCandidateLinkView.as_view(),
+    ),
+    path(
+        "<int:plant_id>/outage-candidates/<int:candidate_id>/reject/",
+        OutageCandidateRejectView.as_view(),
+    ),
+    path("<int:plant_id>/outages/", IncidentsView.as_view()),
+    path("<int:plant_id>/outages/<int:incident_id>/", IncidentView.as_view()),
+    path("<int:plant_id>/outages/<int:incident_id>/resolve/", ResolveView.as_view()),
+    path("<int:plant_id>/outages/<int:incident_id>/cancel/", CancelView.as_view()),
+    path("<int:plant_id>/production/", ProductionView.as_view()),
+    path("<int:plant_id>/production/changes/", ProductionChangesView.as_view()),
+    path("<int:plant_id>/production/preview/", ProductionPreviewView.as_view()),
+    path("<int:plant_id>/production-source/", EpiasConnectionView.as_view()),
+    path("<int:plant_id>/production-plan/", ProductionPlanImportView.as_view()),
+    path("<int:plant_id>/performance/", PerformanceView.as_view()),
+    path("<int:plant_id>/performance/export/", PerformanceExportView.as_view()),
+    path("<int:plant_id>/forecast/", PlantForecastView.as_view()),
+    path("<int:plant_id>/days/", PlantDaysView.as_view()),
+]

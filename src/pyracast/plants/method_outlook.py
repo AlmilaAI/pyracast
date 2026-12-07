@@ -1,0 +1,143 @@
+from copy import deepcopy
+from dataclasses import dataclass
+from datetime import UTC, date, datetime
+from typing import Any, cast
+
+from pyracast.forecasts.faults import decoding, finite_numbers
+from pyracast.forecasts.selection import ForecastSelection
+from pyracast.plants.forecasting import (
+    missing_forecast,
+    stored_figure,
+    stored_result,
+    stored_scenario,
+)
+from pyracast.plants.incident_forecasts import MethodDayPower, incident_scenario
+from pyracast.plants.issued_forecasts import capacity_for_issue, issue_is_stale
+from pyracast.plants.models import MethodIssue, Plant, PlantConfiguration
+from pyracast.plants.numerics import PowerInterval
+from pyracast.solar import daylight_window
+
+
+@dataclass(frozen=True, slots=True)
+class Issue:
+    slot_at: datetime
+    issued_at: datetime
+
+
+def past_method_issue(
+    issue: MethodIssue, resolution_minutes: int
+) -> tuple[dict[str, Any], Issue, dict[str, Any] | None]:
+    resolution = str(resolution_minutes)
+    with decoding("method_issue", issue.pk):
+        result, public_issue = _issue_result(issue, resolution)
+        return result, public_issue, _frozen_scenario(issue.outage_scenarios, resolution)
+
+
+def _issue_result(issue: MethodIssue, resolution: str) -> tuple[dict[str, Any], Issue]:
+    return _decode_issue_result(issue, resolution), Issue(issue.slot_at, issue.issued_at)
+
+
+def retrospective_value(issue: MethodIssue, resolution_minutes: int) -> dict[str, Any]:
+    with decoding("method_issue", issue.pk):
+        return _decode_issue_result(issue, str(resolution_minutes))
+
+
+def _decode_issue_result(issue: MethodIssue, resolution: str) -> dict[str, Any]:
+    payloads = cast(dict[str, object], issue.payloads)
+    result = stored_result(payloads[resolution])
+    finite_numbers(result)
+    limit = stored_figure(result["limit_mw"])
+    if limit is not None and limit <= 0:
+        raise ValueError("Stored issue limit must be positive.")
+    if "configuration" not in result:
+        raise KeyError("configuration")
+    return result
+
+
+def _current_issue(
+    issue: MethodIssue, resolution_minutes: int
+) -> tuple[dict[str, Any], Issue, tuple[PowerInterval, ...]]:
+    with decoding("method_issue", issue.pk):
+        result, public_issue = _issue_result(issue, str(resolution_minutes))
+        return result, public_issue, _issue_steps(issue.steps)
+
+
+def method_outlook(
+    plant: Plant,
+    issue: MethodIssue | None,
+    target_date: date,
+    resolution_minutes: int,
+    now: datetime,
+    *,
+    past: bool,
+    selection: ForecastSelection | None,
+) -> dict[str, Any]:
+    if issue is None:
+        return missing_forecast(plant, target_date, now)
+    if past:
+        stored, public_issue, scenario = past_method_issue(issue, resolution_minutes)
+        steps = None
+    else:
+        stored, public_issue, steps = _current_issue(issue, resolution_minutes)
+        scenario = None
+    result = deepcopy(stored)
+    configuration = cast(PlantConfiguration, issue.configuration)
+    if past:
+        result["quality_flags"].append("archived_forecast")
+    if configuration.pk != plant.current_configuration_id:
+        result["quality_flags"].append("previous_configuration")
+    stale = not past and issue_is_stale(issue, now)
+    outlook = {
+        "plant_id": plant.pk,
+        "date": target_date.isoformat(),
+        "timezone": configuration.timezone,
+        "as_of": (min(now, issue.cutoff_at) if past else now).astimezone(UTC).isoformat(),
+        "configuration_id": configuration.pk,
+        "freshness": "archived" if past else "stale" if stale else "fresh",
+        "stale_reason": "collection_overdue" if stale else None,
+        "unavailable_reason": None,
+        "result": result,
+        "selection": selection,
+        "issue": public_issue,
+        "outage_scenario": scenario,
+    }
+    if steps is not None:
+        daylight = daylight_window(
+            target_date, configuration.timezone, configuration.latitude, configuration.longitude
+        )
+        power = MethodDayPower(steps, daylight, capacity_for_issue(issue))
+        outlook["outage_scenario"] = incident_scenario(
+            outlook, target_date, resolution_minutes, now, method_day=power
+        ).scenario
+    return outlook
+
+
+def _frozen_scenario(scenarios: Any, resolution: str) -> dict[str, Any] | None:
+    scenario = scenarios[resolution]
+    if scenario is None:
+        return None
+    stored_scenario(scenario)
+    finite_numbers(scenario)
+    return cast(dict[str, Any], scenario)
+
+
+def _issue_steps(stored: object) -> tuple[PowerInterval, ...]:
+    if not isinstance(stored, list) or not stored:
+        raise TypeError("Stored issue steps are not a nonempty array.")
+    steps: list[PowerInterval] = []
+    for row in stored:
+        start, end = _step_instant(row["start"]), _step_instant(row["end"])
+        power = stored_figure(row["power_mw"])
+        if power is None or power < 0:
+            raise ValueError("Stored issue step power must be nonnegative.")
+        if end <= start or (steps and start < steps[-1].end):
+            raise ValueError("Stored issue steps must be ascending and non-overlapping.")
+        steps.append(PowerInterval(start, end, power))
+    return tuple(steps)
+
+
+def _step_instant(value: str) -> datetime:
+    moment = datetime.fromisoformat(value)
+    if moment.utcoffset() is None:
+        raise ValueError("Stored issue step has no UTC offset.")
+    return moment.astimezone(UTC)

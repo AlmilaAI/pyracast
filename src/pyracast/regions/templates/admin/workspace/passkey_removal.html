@@ -1,0 +1,25 @@
+{% extends "admin/workspace/base.html" %}
+{% load i18n l10n %}
+{% block title %}{{ title }}{% endblock %}
+{% block heading %}{{ title }}{% endblock %}
+{% block backlink %}<a href="{% url 'admin:workspace_passkeys' %}" class="back-link">{% translate "Passkeys" %}</a>{% endblock %}
+{% block content %}
+  <section class="panel panel--narrow">
+    {% if last_key %}
+      <div class="last-passkey">
+        <p class="notice notice--warning" role="status">{% translate "Add another passkey first." %}</p>
+        <a class="btn btn--primary" href="{% url 'admin:workspace_passkey_new' %}">{% translate "Add a passkey" %}</a>
+      </div>
+    {% else %}
+      <form method="post" class="form" data-passkey-action="removal" data-passkey-confirm="{{ passkey_confirm_url }}" data-passkey-fresh-for="{{ fresh_for|unlocalize }}" data-passkey-return="{{ request.path }}">
+        {% csrf_token %}
+        {% if kept_key_needed %}<p class="notice notice--warning"{% if refused %} role="alert"{% endif %}>{% translate "Confirm with a passkey you're keeping." %}</p>{% endif %}
+        {% include "admin/workspace/passkey_feedback.html" %}
+        <div class="form-actions">
+          <button type="submit" class="btn btn--danger">{% translate "Remove passkey" %}</button>
+          <a class="text-link" href="{% url 'admin:workspace_passkeys' %}">{% translate "Cancel" context "console" %}</a>
+        </div>
+      </form>
+    {% endif %}
+  </section>
+{% endblock %}

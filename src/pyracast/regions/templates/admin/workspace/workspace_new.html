@@ -1,0 +1,16 @@
+{% extends "admin/workspace/form.html" %}
+{% load i18n %}
+{% block backlink %}<a class="back-link" href="{% url 'admin:workspace_tenants' %}">{% translate "Workspaces" %}</a>{% endblock %}
+{% block fields %}
+  <fieldset class="group">
+    <legend>{% translate "Workspace" %}</legend>
+    {% include "admin/workspace/field.html" with field=form.name %}
+  </fieldset>
+  <fieldset class="group">
+    <legend>{% translate "Workspace administrator" %}</legend>
+    {% include "admin/workspace/field.html" with field=form.administrator_email %}
+    {% include "admin/workspace/field.html" with field=form.language %}
+  </fieldset>
+{% endblock %}
+{% block submit %}{% translate "Create workspace" %}{% endblock %}
+{% block cancel %}{% url 'admin:workspace_tenants' %}{% endblock %}

@@ -1,0 +1,405 @@
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { test, expect } from "./support/test";
+import { accessibilityViolations } from "./support/accessibility";
+import { languageCookieOf } from "./support/language-cookie";
+import { legalCopy } from "../src/features/public-site/legal-copy";
+import { publicMetadata } from "../src/lib/public-metadata";
+import enCore from "../messages/en/core.json";
+import trCore from "../messages/tr/core.json";
+
+const pages = [
+    {
+        path: "/",
+        language: "en",
+        alternate: "/tr/",
+        title: "Solar generation forecasts",
+    },
+    {
+        path: "/tr/",
+        language: "tr",
+        alternate: "/",
+        title: "Güneş enerjisi üretim tahmini",
+    },
+    {
+        path: "/privacy/",
+        language: "en",
+        alternate: "/tr/privacy/",
+        title: "Privacy policy",
+    },
+    {
+        path: "/tr/privacy/",
+        language: "tr",
+        alternate: "/privacy/",
+        title: "Gizlilik politikası",
+    },
+    {
+        path: "/terms/",
+        language: "en",
+        alternate: "/tr/terms/",
+        title: "Terms of use",
+    },
+    {
+        path: "/tr/terms/",
+        language: "tr",
+        alternate: "/terms/",
+        title: "Kullanım koşulları",
+    },
+] as const;
+
+for (const entry of pages) {
+    test(`public ${entry.path} is readable without JavaScript and has localized search metadata`, async ({
+        browser,
+        baseURL,
+    }) => {
+        const context = await browser.newContext({
+            baseURL,
+            javaScriptEnabled: false,
+            locale: entry.language === "en" ? "en-US" : "tr-TR",
+            viewport: { width: 320, height: 800 },
+            extraHTTPHeaders: {
+                "x-pyracast-language": entry.language === "en" ? "tr" : "en",
+            },
+        });
+        try {
+            const page = await context.newPage();
+            const apiRequests: string[] = [];
+            page.on("request", (request) => {
+                if (new URL(request.url()).pathname.startsWith("/api/"))
+                    apiRequests.push(request.url());
+            });
+            const response = await page.goto(entry.path);
+            expect(response?.status()).toBe(200);
+            expect(response?.headers()["x-robots-tag"]).toBeUndefined();
+            expect(response?.headers()["content-security-policy"]).toContain(
+                "form-action 'self'",
+            );
+            await expect(page).toHaveTitle(`${entry.title} | Pyracast`);
+            await expect(page.locator("html")).toHaveAttribute(
+                "lang",
+                entry.language,
+            );
+            await expect(page.locator("h1")).toHaveCount(1);
+            await expect(page.locator("h1")).toBeVisible();
+            expect(await response!.text()).not.toMatch(
+                /solcast|ep[iİı]a[şs]|open[\s-]?meteo/i,
+            );
+            const missingTargets = await page.evaluate(() =>
+                [...document.querySelectorAll<HTMLAnchorElement>("a[href]")]
+                    .filter(
+                        (link) =>
+                            link.origin === window.location.origin &&
+                            link.pathname === window.location.pathname &&
+                            link.hash,
+                    )
+                    .filter(
+                        (link) =>
+                            !document.getElementById(
+                                decodeURIComponent(link.hash.slice(1)),
+                            ),
+                    )
+                    .map((link) => link.hash),
+            );
+            expect(missingTargets).toEqual([]);
+            if (entry.path === "/" || entry.path === "/tr/") {
+                const schema = await page
+                    .locator('script[type="application/ld+json"]')
+                    .textContent();
+                expect(JSON.parse(schema!)).toMatchObject({
+                    "@type": "WebSite",
+                    name: "Pyracast",
+                    url: "https://pyracast.app/",
+                    inLanguage: ["en", "tr"],
+                });
+            }
+            await expect(page.locator('link[rel="canonical"]')).toHaveAttribute(
+                "href",
+                `https://pyracast.app${entry.path}`,
+            );
+            await expect(
+                page.locator(
+                    `link[rel="alternate"][hreflang="${entry.language === "en" ? "tr" : "en"}"]`,
+                ),
+            ).toHaveAttribute("href", `https://pyracast.app${entry.alternate}`);
+            await expect(
+                page.locator('meta[name="description"]'),
+            ).toHaveAttribute("content", /\S.{30,}/);
+            await expect(
+                page.locator('meta[property="og:locale"]'),
+            ).toHaveAttribute(
+                "content",
+                entry.language === "en" ? "en_US" : "tr_TR",
+            );
+            const imagePath =
+                entry.language === "tr"
+                    ? "/tr/opengraph-image"
+                    : "/opengraph-image";
+            for (const selector of [
+                'meta[property="og:image"]',
+                'meta[name="twitter:image"]',
+            ]) {
+                const imageUrl = await page
+                    .locator(selector)
+                    .getAttribute("content");
+                expect(new URL(imageUrl!).pathname).toBe(imagePath);
+            }
+            await expect(page.locator('meta[name="robots"]')).toHaveAttribute(
+                "content",
+                "index, follow",
+            );
+            await expect(
+                page.locator('a[href="mailto:info@pyracast.app"]').first(),
+            ).toBeVisible();
+            expect(
+                await page.evaluate(
+                    () =>
+                        document.documentElement.scrollWidth <=
+                        window.innerWidth,
+                ),
+            ).toBe(true);
+            expect(apiRequests).toEqual([]);
+            await page
+                .locator(
+                    `header a[hreflang="${entry.language === "en" ? "tr" : "en"}"]`,
+                )
+                .click();
+            const chosen = entry.language === "en" ? "tr" : "en";
+            await expect(page).toHaveURL(entry.alternate);
+            expect((await languageCookieOf(context))?.value).toBe(chosen);
+            await page.goto(entry.alternate);
+            await expect(page).toHaveURL(entry.alternate);
+            await expect(page.locator("html")).toHaveAttribute("lang", chosen);
+        } finally {
+            await context.close();
+        }
+    });
+}
+
+test("public pages meet accessibility checks at mobile and desktop sizes", async ({
+    page,
+}) => {
+    for (const width of [390, 1440]) {
+        await page.setViewportSize({ width, height: 900 });
+        for (const path of ["/", "/tr/privacy/", "/terms/"]) {
+            await page.goto(path);
+            const results = await accessibilityViolations(page);
+            expect(results).toEqual([]);
+        }
+    }
+});
+
+test("public home pages remain usable with enlarged text and keyboard navigation", async ({
+    page,
+}) => {
+    await page.setViewportSize({ width: 640, height: 900 });
+    for (const path of ["/", "/tr/"]) {
+        await page.goto(path);
+        await page.evaluate(() => {
+            document.documentElement.style.fontSize = "200%";
+        });
+        await page.keyboard.press("Tab");
+        await expect(page.locator('a[href="#main-content"]')).toBeFocused();
+        await page.keyboard.press("Enter");
+        await expect(page).toHaveURL(`${path}#main-content`);
+        await expect(page.locator("main")).toBeFocused();
+        expect(
+            await page.evaluate(
+                () => document.documentElement.scrollWidth <= window.innerWidth,
+            ),
+        ).toBe(true);
+        const signupLinks = page.locator('a[href*="signup=1"]');
+        await expect(signupLinks.first()).toBeVisible();
+        for (const link of await signupLinks.all()) {
+            await expect(link).toBeVisible();
+            const box = await link.boundingBox();
+            expect(box!.width).toBeLessThanOrEqual(640);
+            expect(box!.height).toBeGreaterThanOrEqual(44);
+        }
+    }
+});
+
+test("search discovery contains only public canonical pages", async ({
+    request,
+}) => {
+    const sitemap = await request.get("/sitemap.xml");
+    expect(sitemap.status()).toBe(200);
+    const xml = await sitemap.text();
+    expect(
+        [...xml.matchAll(/<loc>(.*?)<\/loc>/g)].map((match) => match[1]).sort(),
+    ).toEqual(pages.map(({ path }) => `https://pyracast.app${path}`).sort());
+    expect(xml).toContain('hreflang="tr"');
+    expect(xml).toContain('hreflang="en"');
+    const robots = await request.get("/robots.txt");
+    expect(await robots.text()).toContain(
+        "Sitemap: https://pyracast.app/sitemap.xml",
+    );
+    expect(await robots.text()).toContain("Disallow: /api/");
+    const app = await request.get("/app/");
+    expect(app.headers()["x-robots-tag"]).toBe("noindex, nofollow");
+    expect(await app.text()).toMatch(
+        /name="robots" content="noindex, nofollow"/,
+    );
+    for (const path of ["/opengraph-image", "/tr/opengraph-image"]) {
+        const image = await request.get(path);
+        expect(image.status()).toBe(200);
+        expect(image.headers()["content-type"]).toContain("image/png");
+        const data = await image.body();
+        expect(data.readUInt32BE(16)).toBe(1200);
+        expect(data.readUInt32BE(20)).toBe(630);
+    }
+});
+
+test("every page names the brand mark as its SVG favicon", async ({
+    page,
+    request,
+}) => {
+    for (const path of ["/", "/tr/", "/app/"]) {
+        await page.goto(path);
+        const link = page.locator('link[rel="icon"]');
+        await expect(link, path).toHaveAttribute("type", "image/svg+xml");
+        const href = await link.getAttribute("href");
+        expect(new URL(href!, page.url()).pathname, path).toBe("/icon.svg");
+    }
+    const icon = await request.get("/icon.svg");
+    expect(icon.status()).toBe(200);
+    expect(icon.headers()["content-type"]).toContain("image/svg+xml");
+    const mark = await icon.text();
+    expect(mark).toContain(
+        '<path fill="#FFB545" d="M0 48a48 48 0 0 1 96 0Z"/>',
+    );
+    expect(mark).toContain('aria-label="pyracast"');
+});
+
+test("discovery files are served without page headers", async ({ request }) => {
+    for (const path of [
+        "/sitemap.xml",
+        "/robots.txt",
+        "/icon.svg",
+        "/opengraph-image",
+        "/tr/opengraph-image",
+        "/identity/google.png",
+    ]) {
+        const response = await request.get(path);
+        expect(response.status(), path).toBe(200);
+        const headers = response.headers();
+        expect(headers["x-robots-tag"], path).toBeUndefined();
+        expect(headers["content-security-policy"], path).toBeUndefined();
+        expect(headers["cache-control"], path).not.toBe("private, no-store");
+    }
+});
+
+test("an unknown path answers a localized not-found page", async ({ page }) => {
+    const response = await page.goto("/tr/foo/");
+    expect(response?.status()).toBe(404);
+    expect(response?.headers()["x-robots-tag"]).toBe("noindex, nofollow");
+    await expect(page.locator("h1")).toHaveText("Page not found");
+    await expect(
+        page.getByRole("heading", { name: "Sayfa bulunamadı", exact: true }),
+    ).toBeVisible();
+    await expect(
+        page.getByRole("link", { name: "Go to the homepage", exact: true }),
+    ).toHaveAttribute("href", "/");
+    await expect(
+        page.getByRole("link", { name: "Ana sayfaya git", exact: true }),
+    ).toHaveAttribute("href", "/tr/");
+    await expect(page.locator('meta[name="robots"]').first()).toHaveAttribute(
+        "content",
+        /noindex/,
+    );
+});
+
+function retentionPeriods() {
+    const source = readFileSync(
+        path.resolve("../src/pyracast/retention.py"),
+        "utf8",
+    ).replaceAll("\r\n", "\n");
+    const table = /^RETENTION = \(\n(.*?)^\)$/ms.exec(source);
+    expect(table, "the RETENTION table").not.toBeNull();
+    return table![1]!
+        .split("\n")
+        .filter((line) => line.trim())
+        .map((line) => {
+            const entry =
+                /^ {4}Retention\("(\w+)", timedelta\((?:0|days=(\d+))\), \w+\),$/.exec(
+                    line,
+                );
+            expect(entry, line).not.toBeNull();
+            return { rows: entry![1]!, days: Number(entry![2] ?? 0) };
+        });
+}
+
+test("the privacy notice names every period of the retention table in both languages", () => {
+    const periods = retentionPeriods();
+    expect(periods.length).toBeGreaterThan(0);
+    const wording = {
+        en: { days: "days", expiry: "when they expire" },
+        tr: { days: "gün", expiry: "süresi dolduğunda" },
+    } as const;
+    for (const language of ["en", "tr"] as const) {
+        const section = legalCopy(language, "privacy").sections.find(
+            ({ id }) => id === "retention",
+        );
+        const text = section!.paragraphs.join(" ");
+        for (const { rows, days } of periods) {
+            if (days === 0)
+                expect(text, `${language} ${rows}`).toContain(
+                    wording[language].expiry,
+                );
+            else
+                expect(text, `${language} ${rows}`).toMatch(
+                    new RegExp(`(?<!\\d)${days} ${wording[language].days}`),
+                );
+        }
+    }
+});
+
+test("the privacy notice sends a disconnection to the account section that offers it in both languages", () => {
+    for (const [language, catalogue] of [
+        ["en", enCore],
+        ["tr", trCore],
+    ] as const) {
+        const section = legalCopy(language, "privacy").sections.find(
+            ({ id }) => id === "sign-in",
+        );
+        const text = section!.paragraphs.join(" ");
+        const direction = text.indexOf(
+            `${catalogue.Dashboard.account} → ${catalogue.SocialAuth.linkedAccounts}`,
+        );
+        expect(direction).toBeGreaterThan(-1);
+        const prerequisite = text.indexOf(
+            language === "en"
+                ? "You can disconnect it once your account has a password or another connected account."
+                : "Hesabınızda şifre veya başka bir bağlı hesap varsa bağlantıyı kaldırabilirsiniz.",
+        );
+        expect(prerequisite).toBeGreaterThan(-1);
+        expect(prerequisite).toBeLessThan(direction);
+    }
+});
+
+test("the legal pages name Pyracast as the actor and use the account names of the app", () => {
+    for (const kind of ["privacy", "terms"] as const) {
+        const english = JSON.stringify(legalCopy("en", kind));
+        expect(english, kind).not.toMatch(/\b(we|us|our)\b/i);
+        expect(english, kind).not.toMatch(
+            /two-factor|sign-ins|production forecasts/i,
+        );
+        expect(english, kind).not.toMatch(/(?<!active )\bsessions?\b/i);
+        const turkish = JSON.stringify(legalCopy("tr", kind));
+        expect(turkish, kind).not.toMatch(/\bbize\b|\w+(ımız|imiz)\b/i);
+        expect(turkish, kind).not.toMatch(/(?<!açık )oturum/i);
+    }
+});
+
+test("the link preview image is described as the page metadata describes it", () => {
+    for (const [language, route] of [
+        ["en", "src/app/opengraph-image.tsx"],
+        ["tr", "src/app/tr/opengraph-image.tsx"],
+    ] as const) {
+        const source = readFileSync(path.resolve(route), "utf8");
+        const alt = /export const alt = "([^"]+)";/.exec(source)?.[1];
+        expect(alt, language).toBeDefined();
+        expect(publicMetadata(language, "home").openGraph?.images).toEqual([
+            expect.objectContaining({ alt }),
+        ]);
+    }
+});

@@ -1,0 +1,64 @@
+{% extends "admin/workspace/base.html" %}
+{% load i18n %}
+{% block title %}{% translate "Settings" %}{% endblock %}
+{% block heading %}{% translate "Settings" %}{% endblock %}
+{% block content %}
+  {% if weather_history_form.errors %}
+    <section class="notice notice--error" role="alert" tabindex="-1" data-error-summary aria-labelledby="weather-errors-title">
+      <h2 id="weather-errors-title">{% translate "Review the changes" %}</h2>
+      {% include "admin/workspace/form_errors.html" with form=weather_history_form %}
+    </section>
+  {% endif %}
+  {% if settings_form.errors %}<section class="notice notice--error" role="alert" tabindex="-1" data-error-summary aria-labelledby="errors-title">
+    <h2 id="errors-title">{% translate "Review the recipient limit" %}</h2>
+    <p><a href="#reminders-title">{% translate "Check the value and messages below." %}</a></p>
+  </section>{% endif %}
+  <section class="panel panel--narrow" aria-labelledby="reminders-title">
+    <div class="panel-head"><h2 id="reminders-title">{% translate "Forecast email" %}</h2></div>
+    <dl class="facts facts--compact">
+      <div><dt>{% translate "Current limit" %}</dt><dd>{% blocktranslate count counter=recipient_limit %}{{ counter }} recipient per plant{% plural %}{{ counter }} recipients per plant{% endblocktranslate %}</dd></div>
+    </dl>
+    <form method="post" class="form" data-console-pause-review>
+      {% csrf_token %}
+      {% for field in settings_form.hidden_fields %}{{ field }}{{ field.errors }}{% endfor %}
+      {{ settings_form.non_field_errors }}
+      <div class="field{% if settings_form.max_recipients.errors %} field--error{% endif %}">
+        {{ settings_form.max_recipients.as_field_group }}
+      </div>
+      <p class="callout">{% translate "Lowering the limit pauses the forecast email of plants whose saved recipient list is over it. The lists are kept. Once a list is shortened or the limit is raised, the next forecast emails are sent at their scheduled times." %}</p>
+      {% if newly_paused %}
+        <div class="callout callout--warn">
+          <p>{% translate "This limit pauses the forecast email of these plants:" %}</p>
+          <ul class="plain-list">{% for plant in newly_paused %}<li><a href="{{ plant.review_url }}">{{ plant.name }}</a> · {{ plant.workspace }} · {% blocktranslate count counter=plant.recipients %}{{ counter }} recipient{% plural %}{{ counter }} recipients{% endblocktranslate %}</li>{% endfor %}</ul>
+          <div class="field field--check{% if settings_form.confirm_pause.errors %} field--error{% endif %}">{{ settings_form.confirm_pause.as_field_group }}</div>
+        </div>
+      {% endif %}
+      <div class="form-actions">
+        <button type="submit" class="btn btn--primary">{% translate "Save limit" %}</button>
+      </div>
+    </form>
+  </section>
+  <section class="panel panel--narrow" aria-labelledby="over-limit-title">
+    <div class="panel-head"><h2 id="over-limit-title">{% translate "Plants over the limit" %} <span class="muted">{{ crowded_plants|length }}</span></h2></div>
+    {% if crowded_plants %}<ul class="plain-list">{% for plant in crowded_plants %}<li><a href="{{ plant.review_url }}">{{ plant.name }}</a> · {{ plant.workspace }} · {% blocktranslate count counter=plant.recipients %}{{ counter }} recipient{% plural %}{{ counter }} recipients{% endblocktranslate %}</li>{% endfor %}</ul>
+    {% else %}<p class="empty">{% translate "No plant is over the limit." %}</p>{% endif %}
+  </section>
+  <section class="panel panel--narrow" id="weather-history" tabindex="-1" aria-labelledby="weather-history-title">
+    <div class="panel-head"><h2 id="weather-history-title">{% translate "Weather history" %}</h2></div>
+    {% if weather_history_notices %}<div class="notices">{% include "admin/workspace/notices.html" with notices=weather_history_notices only %}</div>{% endif %}
+    <p class="row-meta">{% blocktranslate with used=weather_calls_used limit=weather_month_limit %}Used this month: {{ used }} of {{ limit }}{% endblocktranslate %}</p>
+    <form method="post" class="form">
+      {% csrf_token %}
+      <input type="hidden" name="action" value="save_weather_history">
+      {% for field in weather_history_form.hidden_fields %}{{ field }}{{ field.errors }}{% endfor %}
+      {{ weather_history_form.non_field_errors }}
+      <div class="field{% if weather_history_form.calls_per_load.errors %} field--error{% endif %}">
+        {{ weather_history_form.calls_per_load.as_field_group }}
+      </div>
+      <div class="field{% if weather_history_form.calls_per_month.errors %} field--error{% endif %}">
+        {{ weather_history_form.calls_per_month.as_field_group }}
+      </div>
+      <div class="form-actions"><button type="submit" class="btn btn--primary">{% translate "Save call limits" %}</button></div>
+    </form>
+  </section>
+{% endblock %}

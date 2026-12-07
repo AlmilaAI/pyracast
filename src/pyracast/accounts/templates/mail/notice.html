@@ -1,0 +1,14 @@
+{% extends "mail/base.html" %}{% load i18n %}
+{% block title %}{{ title }}{% endblock %}
+{% block label %}{{ title }}{% endblock %}
+{% block content %}
+<h1 style="font-family:Arial,Helvetica,sans-serif;margin:0 0 16px;font-size:22px;line-height:1.3;">{{ title }}</h1>
+{% if sentence %}<p style="font-family:Arial,Helvetica,sans-serif;margin:0;">{{ sentence }}</p>{% endif %}
+{% if security %}
+<p style="font-family:Arial,Helvetica,sans-serif;margin:16px 0 0;color:#526370;font-size:14px;">{% translate "Time" %}: {{ time }}<br>{% translate "Device" %}: {{ device }}<br>{% translate "IP address" %}: {{ ip }}</p>
+<p style="font-family:Arial,Helvetica,sans-serif;margin:16px 0 0;">{% translate "If you did not make this change, secure your account now:" %}</p>
+{% translate "Secure your account" as label %}{% include "mail/action_link.html" with action_url=secure_url action_label=label %}
+{% elif action_url %}
+{% include "mail/action_link.html" with action_label=action_label %}
+{% endif %}
+{% endblock %}

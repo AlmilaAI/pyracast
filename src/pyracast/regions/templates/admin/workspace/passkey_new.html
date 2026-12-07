@@ -1,0 +1,28 @@
+{% extends "admin/workspace/base.html" %}
+{% load i18n l10n %}
+{% block title %}{{ title }}{% endblock %}
+{% block heading %}{{ title }}{% endblock %}
+{% block backlink %}<a href="{% url 'admin:workspace_passkeys' %}" class="back-link">{% translate "Passkeys" %}</a>{% endblock %}
+{% block content %}
+  <section class="panel panel--narrow">
+    <form method="post" action="{% url 'admin:workspace_passkey_new' %}" class="form"
+          data-passkey-action="enroll" data-passkey-options="{{ options }}" data-passkey-owner="{{ passkey_owner|unlocalize }}"
+          data-passkey-verify="{% url 'admin:workspace_passkey_verify' %}"
+          data-passkey-done="{% url 'admin:workspace_passkeys' %}"
+          data-passkey-return="{% url 'admin:workspace_passkey_new' %}">
+      {% csrf_token %}
+      {% include "admin/workspace/passkey_feedback.html" %}
+      <div class="field" data-passkey-name>
+        <label for="passkey-name">{% translate "Passkey name (optional)" %}</label>
+        <input id="passkey-name" name="name" maxlength="100">
+      </div>
+      {% if not passkey %}<p class="notice notice--warning" data-passkey-bridge>{% translate "After this, your authenticator app and recovery codes no longer work." %}</p>{% endif %}
+      <p data-passkey-finish hidden>{% translate "Use the new passkey once to finish." %}</p>
+      <div class="form-actions">
+        <button type="submit" class="btn btn--primary" data-passkey-create>{% translate "Create passkey" %}</button>
+        <button type="submit" class="btn btn--primary" data-passkey-use hidden>{% translate "Use passkey" %}</button>
+        <a class="text-link" href="{% url 'admin:workspace_passkeys' %}">{% translate "Cancel" context "console" %}</a>
+      </div>
+    </form>
+  </section>
+{% endblock %}

@@ -1,0 +1,224 @@
+from collections.abc import Iterable
+from dataclasses import dataclass
+from datetime import UTC, date, datetime, timedelta
+from math import isfinite
+
+from astral import Observer
+from astral.sun import elevation
+from django.db.models import Q
+
+from pyracast.forecasts.models import (
+    CollectionEndpoint,
+    CollectionJobStatus,
+    ForecastSnapshot,
+    SnapshotSourceKind,
+)
+from pyracast.forecasts.sources import stored_intervals
+from pyracast.forecasts.trust import reference_problems
+from pyracast.irradiance import local_day_bounds
+from pyracast.openmeteo.satellite import HOUR, SatelliteRequest, SatelliteSeries
+from pyracast.plants.capacity import Row, covering, local_day
+from pyracast.plants.measurements import Measurement
+from pyracast.plants.models import MountingType, ObservationQuality, PlantConfiguration
+from pyracast.plants.outage_signals import DetectionHour, ReferencePiece
+from pyracast.plants.transfer import reference_power_mw, transfer_model
+
+SOLCAST_SOURCE = "solcast_estimated_actuals"
+HALF_HOUR = HOUR / 2
+MIN_ELEVATION_DEGREES = 15
+SATELLITE_START = datetime(2026, 2, 14, tzinfo=UTC)
+
+
+@dataclass(frozen=True, slots=True)
+class ReferenceHours:
+    solcast: dict[datetime, tuple[ReferencePiece, ...]]
+    satellite: SatelliteSeries | None
+
+
+@dataclass(frozen=True, slots=True)
+class PowerEvidence:
+    value_mwh: float | None
+    sources: tuple[str, ...] = ()
+    observation_ids: tuple[int, ...] = ()
+    snapshot_ids: tuple[int, ...] = ()
+
+
+def solcast_hours(
+    configuration: PlantConfiguration,
+    start: datetime,
+    end: datetime,
+    cutoff: datetime,
+    rows: tuple[Row, ...],
+) -> dict[datetime, tuple[ReferencePiece, ...]]:
+    binding = configuration.binding
+    if binding is None or reference_problems(binding):
+        return {}
+    snapshots = (
+        ForecastSnapshot.objects.filter(
+            binding=binding,
+            job__binding=binding,
+            job__status=CollectionJobStatus.SUCCEEDED,
+            job__available_at__lte=cutoff,
+            source_kind=SnapshotSourceKind.ESTIMATED_ACTUALS,
+            issued_at__isnull=True,
+            coverage_start__lt=end,
+            coverage_end__gt=start,
+            available_at__lte=cutoff,
+            collected_at__lte=cutoff,
+        )
+        .filter(
+            Q(
+                job__endpoint=CollectionEndpoint.ESTIMATED_ACTUALS,
+                job__reference_import__isnull=True,
+            )
+            | Q(
+                job__endpoint=CollectionEndpoint.HISTORICAL_IMPORT,
+                job__reference_import__binding=binding,
+            )
+        )
+        .select_related("job")
+        .defer("raw_payload")
+        .order_by("job__endpoint", "-collected_at", "-pk")
+    )
+    pieces: dict[datetime, ReferencePiece] = {}
+    model = transfer_model(configuration, None)
+    for snapshot in snapshots:
+        for row in stored_intervals(snapshot):
+            left, right = row.start.astimezone(UTC), row.end.astimezone(UTC)
+            if (
+                left < start
+                or right > end
+                or right > cutoff
+                or right - left != HALF_HOUR
+                or left.minute not in (0, 30)
+                or left.second
+                or left.microsecond
+                or (row.original_start is not None and row.original_start != left)
+                or (row.original_end is not None and row.original_end != right)
+                or row.power_kw is None
+                or row.power_kw < 0
+                or left in pieces
+            ):
+                continue
+            capacity = covering(rows, local_day(left, configuration.timezone))
+            power = reference_power_mw(
+                configuration,
+                left,
+                right,
+                row.power_kw,
+                model_version=model,
+                dc_capacity_mw=capacity.dc_capacity_mw,
+            )
+            if isfinite(power) and power >= 0:
+                pieces[left] = ReferencePiece(
+                    0.5, power, snapshot.pk, row.power_kw >= 0.98 * binding.capacity_kw
+                )
+    return {
+        hour: (piece, pieces[hour + HALF_HOUR])
+        for hour, piece in pieces.items()
+        if hour.minute == 0 and hour + HALF_HOUR in pieces
+    }
+
+
+def _anchor_hour(moment: datetime) -> datetime:
+    return moment.astimezone(UTC).replace(minute=0, second=0, microsecond=0)
+
+
+def _full_hours(start: datetime, end: datetime) -> tuple[datetime, ...]:
+    first = _anchor_hour(start)
+    if first < start:
+        first += HOUR
+    return tuple(first + i * HOUR for i in range((end - first) // HOUR))
+
+
+def measured_hours(rows: Iterable[Measurement]) -> dict[datetime, PowerEvidence]:
+    by_hour: dict[datetime, list[Measurement]] = {}
+    for row in rows:
+        start = _anchor_hour(row.starts_at)
+        last = max(start, _anchor_hour(row.ends_at - timedelta(microseconds=1)))
+        for index in range((last - start) // HOUR + 1):
+            by_hour.setdefault(start + index * HOUR, []).append(row)
+    return {hour: _measurement_evidence(hour, readings) for hour, readings in by_hour.items()}
+
+
+def _measurement_evidence(hour: datetime, rows: list[Measurement]) -> PowerEvidence:
+    cursor = hour
+    values = []
+    for row in sorted(rows, key=lambda reading: reading.starts_at):
+        if (
+            row.quality != ObservationQuality.VALID
+            or row.starts_at != cursor
+            or row.ends_at <= cursor
+            or row.ends_at > hour + HOUR
+            or not isfinite(row.energy_mwh)
+            or row.energy_mwh < 0
+        ):
+            return PowerEvidence(None)
+        values.append(row.energy_mwh)
+        cursor = row.ends_at
+    if cursor != hour + HOUR:
+        return PowerEvidence(None)
+    return PowerEvidence(
+        sum(values),
+        tuple(sorted({"manual" if row.snapshot is None else row.source for row in rows})),
+        tuple(sorted(row.pk for row in rows if row.pk is not None)),
+        tuple(sorted({row.snapshot.pk for row in rows if row.snapshot is not None})),
+    )
+
+
+def satellite_request(
+    configuration: PlantConfiguration, start: datetime, end: datetime
+) -> SatelliteRequest | None:
+    if not (-38 <= configuration.latitude <= 65 and -20 <= configuration.longitude < 60):
+        return None
+    utc_hours = _full_hours(max(start, SATELLITE_START), end)
+    if not utc_hours:
+        return None
+    tilt = "nan" if configuration.mounting_type == MountingType.TRACKING else "0"
+    return SatelliteRequest(
+        configuration.latitude,
+        configuration.longitude,
+        tilt,
+        "0",
+        utc_hours[0],
+        utc_hours[-1] + HOUR,
+    )
+
+
+def comparable_day(
+    configuration: PlantConfiguration,
+    day: date,
+    measured: dict[datetime, PowerEvidence],
+    references: ReferenceHours,
+    *,
+    source: str,
+    dc_capacity_mw: float,
+) -> tuple[DetectionHour, ...]:
+    start, end = local_day_bounds(day, configuration.timezone)
+    observer = Observer(configuration.latitude, configuration.longitude)
+    solar = references.satellite.hours if references.satellite is not None else {}
+    result = []
+    for hour in _full_hours(start, end):
+        if elevation(observer, hour + HALF_HOUR, with_refraction=False) < MIN_ELEVATION_DEGREES:
+            continue
+        power = measured.get(hour, PowerEvidence(None))
+        gti = None
+        if source == SOLCAST_SOURCE:
+            pieces = references.solcast.get(hour, ())
+        else:
+            irradiance = solar.get(hour)
+            gti = irradiance.gti_wm2 if irradiance is not None else None
+            pieces = () if gti is None else (ReferencePiece(1, dc_capacity_mw * gti / 1000, None),)
+        result.append(
+            DetectionHour(
+                hour,
+                hour + HOUR,
+                pieces,
+                power.value_mwh,
+                power.sources,
+                power.observation_ids,
+                power.snapshot_ids,
+                gti,
+            )
+        )
+    return tuple(result)

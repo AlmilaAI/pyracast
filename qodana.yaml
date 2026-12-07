@@ -1,0 +1,176 @@
+version: "1.0"
+linter: qodana-python
+withinDocker: false
+
+failureConditions:
+  severityThresholds:
+    critical: 0
+    high: 0
+
+profile:
+  base:
+    name: qodana.recommended
+  inspections:
+    - inspection: VulnerableLibrariesLocal
+      enabled: true
+    - inspection: PyVulnerableApiCode
+      enabled: true
+
+exclude:
+  - name: All
+    paths:
+      - web
+  - name: PyTypeHintsInspection
+    paths:
+      # The mypy plugin resolves the two parameters of the documented WithAnnotations alias.
+      - src/pyracast/metering/official_schedule_status.py
+      - src/pyracast/method_forecasts/background_candidates.py
+      - src/pyracast/method_forecasts/outage_shadow.py
+      - src/pyracast/method_forecasts/retrospective.py
+      - src/pyracast/method_forecasts/weather_history_progress.py
+      - src/pyracast/plants/issued_forecasts.py
+      - src/pyracast/platform_admin/read_models.py
+      - src/pyracast/platform_admin/records.py
+      # Applied capacity migration uses its historical model annotations.
+      - src/pyracast/plants/migrations/0017_plant_capacity.py
+  # Applied data migrations retain their historical manager calls.
+  - name: PyProtectedMemberInspection
+    paths:
+      - src/pyracast/accounts/migrations/0004_invitation_and_administrator_change_checks.py
+      - src/pyracast/accounts/migrations/0012_platform_accounts_hold_no_membership.py
+      - src/pyracast/connections/migrations/0005_provider_account_key_fingerprint.py
+      - src/pyracast/forecasts/migrations/0003_lease_import_and_archive_checks.py
+      - src/pyracast/forecasts/migrations/0012_preparation_and_background.py
+      - src/pyracast/hosted_weather/migrations/0003_weather_history.py
+      - src/pyracast/metering/migrations/0005_epias_connection_revisions.py
+      - src/pyracast/metering/migrations/0012_production_admission.py
+      - src/pyracast/metering/migrations/0013_background_collection.py
+      # Generic schema operations use Django's documented model options and default manager.
+      - src/pyracast/db.py
+      # Retention deletes preselected chunks without collecting rows or invoking cascades.
+      - src/pyracast/trash.py
+      # Allauth's private account serializer preserves the provider response fields we extend.
+      - src/pyracast/accounts/social_views.py
+      # The get_input_class overrides use allauth's internal input base class for their return type.
+      - src/pyracast/accounts/allauth_inputs.py
+      # Django documents these JSON transforms without listing them in the module's __all__.
+      - src/pyracast/json_transforms.py
+  # The derived SPA follows the upstream calculation names for reference comparisons.
+  - name: PyShadowingNamesInspection
+    paths:
+      - src/pyracast/forecast_method/spa.py
+  # Applied migrations retain the callbacks and signatures recorded at release.
+  - name: PyUnusedParameterInspection
+    paths:
+      - src/pyracast/accounts/migrations/0004_invitation_and_administrator_change_checks.py
+      - src/pyracast/change_requests/migrations/0003_decision_reason_and_incident_interval_checks.py
+      - src/pyracast/connections/migrations/0003_provider_account_and_binding_checks.py
+      - src/pyracast/forecasts/migrations/0003_lease_import_and_archive_checks.py
+      - src/pyracast/notifications/migrations/0016_delivery_region_revision.py
+      - src/pyracast/plants/migrations/0003_lease_check_and_observation_trigger.py
+      - src/pyracast/plants/migrations/0019_declaration.py
+      - src/pyracast/regions/migrations/0012_independent_approval.py
+  # Applied schema migrations retain the generated operations.
+  - name: DuplicatedCode
+    paths:
+      - src/pyracast/change_requests/migrations/0001_initial.py
+      - src/pyracast/plants/migrations/0001_initial.py
+      - src/pyracast/regions/migrations/0006_reminder_schedule_audit.py
+  - name: PyUnusedImportsInspection
+    paths:
+      # Applied migrations retain the original generated imports.
+      - src/pyracast/hosted_weather/migrations/0001_initial.py
+      - src/pyracast/metering/migrations/0006_official_plant_schedules.py
+      # These model modules declare public re-exports using explicit aliases.
+      - src/pyracast/incidents/models.py
+      - src/pyracast/metering/models.py
+  # Applied capacity migration retains the historical data conversion.
+  - name: PyStringConversionWithoutDunderMethodInspection
+    paths:
+      - src/pyracast/plants/migrations/0017_plant_capacity.py
+      # The serializer formats numeric plan costs while retaining the CharField interface.
+      - src/pyracast/plants/serializers.py
+  - name: PyMethodMayBeStaticInspection
+    paths:
+      - src/pyracast/platform_admin/records.py
+      - src/pyracast/platform_admin/site.py
+      - src/pyracast/api/trash.py
+      - src/pyracast/incidents/api.py
+      - src/pyracast/accounts/social_views.py
+      - src/pyracast/api/csp_reports.py
+      - src/pyracast/change_requests/api.py
+      - src/pyracast/plants/publication.py
+  - name: PyUnnecessaryCastInspection
+    paths:
+      - src/pyracast/platform_admin/forms.py
+      - src/pyracast/api/public.py
+      - src/pyracast/plants/incident_forecasts.py
+      - src/pyracast/accounts/language.py
+      - src/pyracast/accounts/headless.py
+      - src/pyracast/accounts/inputs.py
+      - src/pyracast/accounts/signup.py
+      - src/pyracast/platform_admin/failures.py
+      - src/pyracast/platform_admin/historical.py
+      - src/pyracast/platform_admin/site.py
+      - src/pyracast/trash.py
+      # Completed units carry a finish time even though the column also supports pending units.
+      - src/pyracast/method_forecasts/retrospective_progress.py
+  - name: PySimplifyBooleanCheckInspection
+    paths:
+      - src/pyracast/calculation.py
+      - src/pyracast/notifications/preparation.py
+      # Forecast completions require the actual boolean True in the result dictionary.
+      - src/pyracast/method_forecasts/outage_shadow.py
+      - src/pyracast/method_forecasts/payloads.py
+  - name: PyMethodOverridingInspection
+    paths:
+      # Django's change and delete permissions both take the optional object.
+      - src/pyracast/platform_admin/records.py
+      - src/pyracast/platform_admin/site.py
+  - name: PyPackageRequirementsInspection
+    paths:
+      - scripts/dev_dependencies.py
+      - src/pyracast/background/failures.py
+      - src/pyracast/accounts/social_views.py
+      # The bundled standard-library list omits CPython's contextvars. YAML profiles cannot set the ignored-packages list.
+      - src/pyracast/accounts/adapters.py
+      - src/pyracast/accounts/processes.py
+      - src/pyracast/accounts/session_lock.py
+      - src/pyracast/epias.py
+      - src/pyracast/openmeteo/client.py
+  # Cell inherits its style and number format descriptors from openpyxl's StyleableObject.
+  - name: PyDunderSlotsInspection
+    paths:
+      - src/pyracast/notifications/workbook.py
+      - src/pyracast/plants/comparison_workbook.py
+  # Nullable Django descriptors and q=0 parsing have tested, reachable branches.
+  - name: PyUnreachableCodeInspection
+    paths:
+      - src/pyracast/accounts/invitations.py
+      - src/pyracast/accounts/language.py
+      - src/pyracast/languages.py
+      - src/pyracast/incidents/operations.py
+      # A saved hour without currency can receive cost data on a later import.
+      - src/pyracast/plants/production_plan_import.py
+      # A deleted region has no purge start time until the first purge attempt.
+      - src/pyracast/trash.py
+  # Specializing both parameters of WithAnnotations leaves no traditional type variable.
+  - name: PyNewStyleGenericSyntaxInspection
+    paths:
+      - src/pyracast/method_forecasts/outage_shadow.py
+  - name: PyBroadExceptionInspection
+    paths:
+      # A backend can fail after accepting mail; retain the uncertain delivery outcome.
+      - src/pyracast/accounts/invitations.py
+      # Application boundaries record failures from any formatter, stream or backup operation.
+      - deploy/backup.py
+      - src/pyracast/log_lines.py
+  # BaseHTTPRequestHandler dispatches GET to do_GET by name.
+  - name: PyPep8NamingInspection
+    paths:
+      - src/pyracast/maintenance.py
+  # SwappableTuple extends tuple and retains Django's migration setting metadata.
+  - name: PyClassVarInspection
+    paths:
+      - src/pyracast/metering/migrations/0012_production_admission.py
+      - src/pyracast/plants/migrations/0022_system_metering.py

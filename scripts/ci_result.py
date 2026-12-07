@@ -1,0 +1,149 @@
+import json
+import os
+from collections.abc import Mapping
+from pathlib import Path
+from typing import Any
+
+# The verdict judges Sonar's prerequisites even when the scan is skipped.
+SKIPPABLE = frozenset({"sonar"})
+PROOF_JOB = "merge_proof"
+PROVEN_JOBS = frozenset(
+    {
+        "python_part",
+        "python_coverage",
+        "web_part",
+        "web_coverage",
+        "scientific",
+        "static",
+        "browser_scenarios",
+    }
+)
+JOB_NAMES = {
+    "audit": "Dependency audit",
+    "browser_scenarios": "Browser scenarios",
+    "deployment": "Deployment checks",
+    "merge_proof": "Proof from PR run",
+    "python_coverage": "Python coverage",
+    "python_part": "Python tests",
+    "same_tree": "Check each tree once",
+    "scientific": "Scientific libraries",
+    "sonar": "Sonar quality gate",
+    "static": "Static checks",
+    "web_coverage": "Web coverage",
+    "web_part": "Web tests",
+    "web_production": "Web production build",
+}
+FAILURE_LABELS = {"failure": "Failed", "cancelled": "Cancelled", "skipped": "Not run"}
+REQUIRED_JOBS = frozenset(JOB_NAMES)
+
+
+def proven(needs: Mapping[str, Mapping[str, Any]]) -> bool:
+    proof = needs.get(PROOF_JOB, {})
+    outputs = proof.get("outputs")
+    return (
+        proof.get("result") == "success"
+        and isinstance(outputs, Mapping)
+        and outputs.get("proven") == "true"
+    )
+
+
+def skippable(needs: Mapping[str, Mapping[str, Any]], event: str) -> frozenset[str]:
+    base = SKIPPABLE
+    if event in {"push", "workflow_dispatch"}:
+        base |= {"same_tree"}
+    if event != "push":
+        return base | {PROOF_JOB}
+    return base | PROVEN_JOBS if proven(needs) else base
+
+
+def failures(needs: Mapping[str, Mapping[str, Any]], event: str) -> list[str]:
+    allowed = skippable(needs, event)
+    return sorted(
+        name
+        for name, need in needs.items()
+        if need["result"] != "success" and not (need["result"] == "skipped" and name in allowed)
+    )
+
+
+def read_needs(value: str) -> dict[str, dict[str, Any]]:
+    try:
+        needs = json.loads(value)
+    except ValueError:
+        raise ValueError("The CI needs are not JSON.") from None
+    if (
+        not isinstance(needs, dict)
+        or not needs
+        or not all(
+            isinstance(need, dict) and isinstance(need.get("result"), str)
+            for need in needs.values()
+        )
+    ):
+        raise ValueError("The CI needs name no job results.")
+    for name, need in needs.items():
+        result = need["result"]
+        if result != "success" and result not in FAILURE_LABELS:
+            raise ValueError(f"Unexpected CI job result for {name}: {result}.")
+    return needs
+
+
+def report_failed_jobs(
+    needs: Mapping[str, Mapping[str, Any]],
+    failed: list[str],
+    applicable: int,
+    environ: Mapping[str, str],
+) -> None:
+    message = (
+        f"CI failed: {len(failed)} of {applicable} applicable CI jobs did not pass. "
+        "Each part's failures are in its summary on the run page."
+    )
+    rows = [
+        f"| `{name}` | {JOB_NAMES[name]} | {FAILURE_LABELS[needs[name]['result']]} |"
+        for name in failed
+    ]
+    table = "\n".join([message, "", "| Job ID | Job | Status |", "| --- | --- | --- |", *rows])
+    print(table)
+    if summary := environ.get("GITHUB_STEP_SUMMARY"):
+        run = (
+            f"{environ['GITHUB_SERVER_URL']}/{environ['GITHUB_REPOSITORY']}"
+            f"/actions/runs/{environ['GITHUB_RUN_ID']}"
+        )
+        with Path(summary).open("a", encoding="utf-8") as output:
+            print(table, f"[CI run]({run})", sep="\n\n", file=output)
+
+
+def report_result(
+    needs: Mapping[str, Mapping[str, Any]], event: str, environ: Mapping[str, str]
+) -> int:
+    skipped = {name for name in skippable(needs, event) if needs[name]["result"] == "skipped"}
+    applicable = len(needs) - len(skipped)
+    if failed := failures(needs, event):
+        report_failed_jobs(needs, failed, applicable, environ)
+        return 1
+    proved = skipped & PROVEN_JOBS
+    counts = (
+        f"Jobs verified by the pull request: {len(proved)}. "
+        f"Other jobs skipped: {len(skipped - proved)}."
+        if proved
+        else f"Jobs skipped: {len(skipped)}."
+    )
+    print(f"All required CI checks passed. Jobs run: {applicable}. {counts}")
+    return 0
+
+
+def main(environ: Mapping[str, str] = os.environ) -> int:
+    needs = read_needs(environ["NEEDS"])
+    # A skipped job reports success to a required check, so a draft's run must fail here.
+    if environ.get("PULL_REQUEST_DRAFT") == "true":
+        print("A draft pull request is not verified; mark it ready for review to run CI.")
+        return 1
+    if set(needs) != REQUIRED_JOBS:
+        missing = ", ".join(sorted(REQUIRED_JOBS - needs.keys()))
+        extra = ", ".join(sorted(needs.keys() - REQUIRED_JOBS))
+        print(f"Unexpected CI job list. Missing: {missing or 'none'}. Extra: {extra or 'none'}.")
+        return 1
+    print(f"Judging CI jobs: {', '.join(sorted(needs))}.")
+    return report_result(needs, environ.get("GITHUB_EVENT_NAME", ""), environ)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

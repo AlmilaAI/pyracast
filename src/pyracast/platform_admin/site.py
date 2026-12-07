@@ -1,0 +1,338 @@
+from collections.abc import Callable
+from functools import partial, update_wrapper
+from typing import Any, cast
+
+from django.contrib import admin
+from django.contrib.auth import REDIRECT_FIELD_NAME
+from django.http import HttpRequest, HttpResponse
+from django.shortcuts import redirect
+from django.template.response import TemplateResponse
+from django.urls import URLPattern, URLResolver, path, reverse
+from django.utils.decorators import method_decorator
+from django.utils.translation import gettext as _
+from django.utils.translation import gettext_lazy
+from django.views.decorators.cache import never_cache
+from django.views.decorators.http import require_safe
+from django.views.generic import RedirectView
+
+from pyracast.accounts.audit import SecurityEvent, record_refusal
+from pyracast.accounts.authorization import has_platform_admin_session
+from pyracast.accounts.security import (
+    CONFIRMATION,
+    CONSOLE_PROOF,
+    has_mfa_evidence,
+    holds_passkey,
+    latest_passkey_confirmation,
+)
+from pyracast.errors import ErrorCode
+from pyracast.platform_admin import (
+    access,
+    pages,
+    passkeys,
+    plant_review,
+    provider_accounts,
+    tenant_views,
+)
+from pyracast.platform_admin.failures import contained
+from pyracast.platform_admin.forms import ConfirmationForm
+from pyracast.platform_admin.historical import historical_import
+from pyracast.platform_admin.navigation import (
+    APPLICATION,
+    CONSOLE_RETURN,
+    SAFE_METHODS,
+    console_destination,
+    console_path,
+    sign_in,
+)
+from pyracast.platform_admin.official_schedules import official_schedules
+from pyracast.platform_admin.plants import new_plant, plant_details_page
+from pyracast.platform_admin.read_models import overview_context
+from pyracast.platform_admin.records import register_records
+from pyracast.platform_admin.retrospective import (
+    retrospective,
+    retrospective_preview,
+    retrospective_progress,
+)
+
+_REPLACED_SITE_ROUTES = {
+    "autocomplete",
+    "index",
+    "logout",
+    "password_change",
+    "password_change_done",
+}
+PLANT = "plants/<int:region_id>/"
+WORKSPACE = "workspaces/<int:tenant_id>/"
+ACCOUNT = "provider-accounts/<int:account_id>/"
+
+
+class PlatformAdminSite(admin.AdminSite):
+    def has_permission(self, request: HttpRequest) -> bool:
+        return has_platform_admin_session(request)
+
+    @method_decorator(never_cache)
+    def login(
+        self, request: HttpRequest, extra_context: dict[str, Any] | None = None
+    ) -> HttpResponse:
+        target = console_path(request, request.GET.get(REDIRECT_FIELD_NAME))
+        if self.has_permission(request):
+            return redirect(target or "admin:index")
+        if request.user.is_authenticated:
+            record_refusal(
+                SecurityEvent.AUTHORIZATION_DENIED,
+                request=request,
+                user_id=request.user.pk,
+                view="admin/login/",
+                reason=ErrorCode.PLATFORM_ADMIN_REQUIRED.value,
+                tenant_id=None,
+            )
+            return redirect("/app/")
+        return redirect(sign_in(target or "/admin/"))
+
+    def admin_view[V: Callable[..., Any]](
+        self, view: V, cacheable: bool = False, *, needs_confirmation: bool = True
+    ) -> V:
+        # Django and every ModelAdmin build their console routes through here too, so a request
+        # reaches a view only with a recent enough proof by the authenticator.
+        view = contained(view)
+        if needs_confirmation:
+            view = self._confirmed(view)
+        return super().admin_view(view, cacheable)
+
+    def _confirmed[V: Callable[..., Any]](self, view: V) -> V:
+        def confirmed(request: HttpRequest, *args: Any, **kwargs: Any) -> Any:
+            reading = request.method in SAFE_METHODS
+            if has_mfa_evidence(request, within=CONSOLE_PROOF if reading else CONFIRMATION):
+                return view(request, *args, **kwargs)
+            destination = console_destination(
+                request, request.get_full_path() if reading else request.headers.get("Referer")
+            )
+            response = self.confirmation(
+                request,
+                ConfirmationForm(user=request.user),
+                destination,
+                status=403,
+                refused=not reading,
+            )
+            if not reading:
+                response.headers["X-Console-Confirmation"] = reverse(
+                    "admin:workspace_confirm", query={"next": destination, "refused": "1"}
+                )
+            return response
+
+        return cast(V, update_wrapper(confirmed, view))
+
+    def each_context(self, request: HttpRequest) -> dict[str, Any]:
+        context = super().each_context(request)
+        passkey = holds_passkey(request.user)
+        proof = (
+            latest_passkey_confirmation(request) if context["has_permission"] and passkey else None
+        )
+        return {
+            **context,
+            "confirmation_needed": not has_mfa_evidence(request, within=CONFIRMATION),
+            "passkey": passkey,
+            "bridge_notice": context["has_permission"] and not passkey,
+            "passkey_confirm_url": reverse("passkey_reauthenticate"),
+            "passkey_fresh_for": 0 if proof is None else proof.milliseconds_left,
+            "passkey_confirmation_window": CONFIRMATION.seconds() * 1000,
+        }
+
+    def get_urls(self) -> list[URLPattern | URLResolver]:
+        console = (
+            ("plants/", partial(pages.plants, site=self), "workspace_plants"),
+            ("operations/", partial(pages.operations, site=self), "workspace_operations"),
+            ("settings/", partial(pages.settings, site=self), "workspace_settings"),
+            ("language/", access.language, "workspace_language"),
+            ("passkeys/", partial(passkeys.index, site=self), "workspace_passkeys"),
+            (PLANT, partial(plant_review.plant, site=self), "workspace_plant"),
+            (f"{PLANT}decision/", plant_review.decision, "workspace_decision"),
+            (f"{PLANT}details/", partial(plant_details_page, site=self), "workspace_plant_details"),
+            (
+                f"{PLANT}historical-import/",
+                partial(historical_import, site=self),
+                "workspace_historical_import",
+            ),
+            (
+                f"{PLANT}official-schedules/",
+                partial(official_schedules, site=self),
+                "workspace_official_schedules",
+            ),
+            (
+                f"{PLANT}retrospective/",
+                partial(retrospective, site=self),
+                "workspace_retrospective",
+            ),
+            (
+                f"{PLANT}retrospective/progress/",
+                retrospective_progress,
+                "workspace_retrospective_progress",
+            ),
+            (
+                f"{PLANT}retrospective/preview/",
+                retrospective_preview,
+                "workspace_retrospective_preview",
+            ),
+            ("workspaces/", partial(tenant_views.workspaces, site=self), "workspace_tenants"),
+            (
+                "workspaces/new/",
+                partial(tenant_views.new_workspace, site=self),
+                "workspace_tenant_new",
+            ),
+            (WORKSPACE, partial(tenant_views.workspace, site=self), "workspace_tenant"),
+            (
+                f"{WORKSPACE}name/",
+                partial(tenant_views.workspace_name, site=self),
+                "workspace_tenant_name",
+            ),
+            (
+                f"{WORKSPACE}administrator/",
+                partial(tenant_views.workspace_administrator, site=self),
+                "workspace_tenant_administrator",
+            ),
+            (
+                f"{WORKSPACE}invitations/new/",
+                partial(tenant_views.new_invitation, site=self),
+                "workspace_invitation_new",
+            ),
+            (
+                f"{WORKSPACE}invitations/<int:invitation_id>/reissue/",
+                tenant_views.invitation_reissue,
+                "workspace_invitation_reissue",
+            ),
+            (
+                f"{WORKSPACE}invitations/<int:invitation_id>/revocation/",
+                tenant_views.invitation_revocation,
+                "workspace_invitation_revocation",
+            ),
+            (
+                f"{WORKSPACE}members/<int:user_id>/removal/",
+                partial(tenant_views.member_removal, site=self),
+                "workspace_member_removal",
+            ),
+            (f"{WORKSPACE}plants/new/", partial(new_plant, site=self), "workspace_plant_new"),
+            (
+                "provider-accounts/",
+                partial(provider_accounts.accounts, site=self),
+                "workspace_provider_accounts",
+            ),
+            (
+                ACCOUNT,
+                partial(provider_accounts.account, site=self),
+                "workspace_provider_account",
+            ),
+            (
+                f"{ACCOUNT}key/",
+                partial(provider_accounts.key_replacement, site=self),
+                "workspace_provider_account_key",
+            ),
+            (
+                f"{ACCOUNT}delay/",
+                partial(provider_accounts.delay_clearance, site=self),
+                "workspace_provider_account_delay",
+            ),
+            ("password_change/", RedirectView.as_view(url="/app/account/"), "password_change"),
+        )
+        return [
+            path("", self.admin_view(self.landing), name="index"),
+            path("logout/", access.logout, name="logout"),
+            path(
+                "confirm/",
+                self.admin_view(partial(access.confirm, site=self), needs_confirmation=False),
+                name="workspace_confirm",
+            ),
+            path(
+                f"{WORKSPACE}open/",
+                self.admin_view(
+                    partial(tenant_views.workspace_support_open, site=self),
+                    needs_confirmation=False,
+                ),
+                name="workspace_support_open",
+            ),
+            path(
+                "passkeys/new/",
+                self.admin_view(partial(passkeys.new, site=self), needs_confirmation=False),
+                name="workspace_passkey_new",
+            ),
+            path(
+                "passkeys/new/verify/",
+                self.admin_view(partial(passkeys.verify, site=self), needs_confirmation=False),
+                name="workspace_passkey_verify",
+            ),
+            path(
+                "passkeys/<int:authenticator_id>/removal/",
+                self.admin_view(partial(passkeys.removal, site=self), needs_confirmation=False),
+                name="workspace_passkey_removal",
+            ),
+            *[path(route, self.admin_view(view), name=name) for route, view, name in console],
+            *[
+                url
+                for url in super().get_urls()
+                if not isinstance(url, URLPattern) or url.name not in _REPLACED_SITE_ROUTES
+            ],
+        ]
+
+    def workspace_response(
+        self,
+        request: HttpRequest,
+        section: str,
+        title: str,
+        context: dict[str, Any],
+        *,
+        status: int = 200,
+        template: str | None = None,
+    ) -> TemplateResponse:
+        return TemplateResponse(
+            request,
+            f"admin/workspace/{template or section}.html",
+            {
+                **self.each_context(request),
+                "workspace_section": section,
+                "title": title,
+                **context,
+            },
+            status=status,
+        )
+
+    def landing(self, request: HttpRequest) -> HttpResponse:
+        if target := console_path(request, request.session.pop(CONSOLE_RETURN, None)):
+            return redirect(target)
+        return self.index(request)
+
+    @method_decorator(require_safe)
+    def index(
+        self, request: HttpRequest, extra_context: dict[str, Any] | None = None
+    ) -> TemplateResponse:
+        return self.workspace_response(
+            request, "overview", _("Overview"), {**overview_context(), **(extra_context or {})}
+        )
+
+    def confirmation(
+        self,
+        request: HttpRequest,
+        form: ConfirmationForm | None,
+        destination: str,
+        *,
+        status: int,
+        refused: bool = False,
+    ) -> TemplateResponse:
+        opens = has_mfa_evidence(request, within=CONSOLE_PROOF)
+        return self.workspace_response(
+            request,
+            "confirm",
+            _("Confirm with your passkey")
+            if holds_passkey(request.user)
+            else _("Confirm with your authenticator"),
+            {
+                "form": form if form is not None else ConfirmationForm(user=request.user),
+                "next": destination,
+                "cancel": destination if opens else APPLICATION,
+                "refused": refused,
+            },
+            status=status,
+        )
+
+
+site = PlatformAdminSite(name="admin")
+site.site_header = site.site_title = site.index_title = gettext_lazy("Pyracast console")
+register_records(site)

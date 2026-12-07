@@ -1,0 +1,691 @@
+from datetime import timedelta
+from decimal import Decimal
+from typing import Self
+
+from django.conf import settings
+from django.contrib.postgres.constraints import ExclusionConstraint
+from django.contrib.postgres.fields import DateTimeRangeField, RangeBoundary, RangeOperators
+from django.db import models
+from django.db.models import F, Q
+from django.utils.translation import gettext_lazy
+
+from pyracast.db import choices_check, json_shape, lease_check
+from pyracast.plants.measurement_policy import MEASUREMENT_POLICY
+from pyracast.regions.models import NAME_MAX_LENGTH, active_region
+
+
+class MeasurementBasis(models.TextChoices):
+    NET_EXPORT = "net_export", gettext_lazy("Energy delivered to the grid")
+    AC_GENERATION = "ac_generation", gettext_lazy("Inverter output")
+
+
+class MountingType(models.TextChoices):
+    FIXED = "fixed", gettext_lazy("Fixed")
+    TRACKING = "tracking", gettext_lazy("Single-axis tracking")
+
+
+class ObservationQuality(models.TextChoices):
+    VALID = "valid", "Valid"
+    OUTAGE = "outage", "Outage"
+    CURTAILED = "curtailed", "Curtailed"
+    INVALID = "invalid", "Invalid"
+
+
+class CalibrationStatus(models.TextChoices):
+    PENDING = "pending", gettext_lazy("Pending")
+    RUNNING = "running", gettext_lazy("Running")
+    READY = "ready", gettext_lazy("Ready")
+    INSUFFICIENT = "insufficient", gettext_lazy("Insufficient")
+    REJECTED = "rejected", gettext_lazy("Rejected")
+    FAILED = "failed", gettext_lazy("Failed")
+    SUPERSEDED = "superseded", gettext_lazy("Superseded")
+
+
+class CalibrationError(models.TextChoices):
+    ATTEMPT_LIMIT = "attempt_limit", gettext_lazy("Attempt limit reached")
+    INVALID_CUTOFF = "invalid_cutoff", gettext_lazy("Invalid cutoff")
+    INVALID_CALIBRATION_DATA = "invalid_calibration_data", gettext_lazy("Invalid calibration data")
+
+
+class CalibrationAssessment(models.TextChoices):
+    INSUFFICIENT = "insufficient", "Insufficient"
+    PROVISIONAL = "provisional", "Provisional"
+    EVALUATED = "evaluated", "Evaluated"
+
+
+class PlantEventAction(models.TextChoices):
+    CAPACITY_CHANGED = "capacity_changed", gettext_lazy("Capacity changed")
+    SUBMISSION_SAVED = "submission_saved", "Submission saved"
+    CONFIGURATION_CREATED = (
+        "configuration_created",
+        gettext_lazy("Technical details revision created"),
+    )
+    PLANT_RENAMED = "plant_renamed", "Plant renamed"
+    OBSERVATIONS_IMPORTED = "observations_imported", "Observations imported"
+    PRODUCTION_CHANGED = "production_changed", "Production changed"
+    EPIAS_CONNECTED = "epias_connected", "EPIAS connected"
+    EPIAS_DISCONNECTED = "epias_disconnected", "EPIAS disconnected"
+    CALIBRATION_REQUESTED = "calibration_requested", "Calibration requested"
+    CALIBRATION_SCHEDULED = "calibration_scheduled", "Calibration scheduled"
+    CALIBRATION_COMPLETED = "calibration_completed", "Calibration completed"
+    CALIBRATION_ACTIVATED = "calibration_activated", "Calibration activated"
+    CALIBRATION_AUTOMATICALLY_ACTIVATED = (
+        "calibration_automatically_activated",
+        "Calibration automatically activated",
+    )
+    CALIBRATION_RESET = "calibration_reset", "Calibration reset"
+    CALIBRATION_AUTOMATION_ENABLED = (
+        "calibration_automation_enabled",
+        "Automatic calibration enabled",
+    )
+    CALIBRATION_AUTOMATION_DISABLED = (
+        "calibration_automation_disabled",
+        "Automatic calibration disabled",
+    )
+    CALIBRATION_AUTOMATIC_SKIPPED = (
+        "calibration_automatic_skipped",
+        "Automatic calibration skipped",
+    )
+    OUTAGE_HISTORY_RECHECKED = "outage_history_rechecked", "Outage history rechecked"
+
+
+CONFIGURATION_PARAMETERS = (
+    "inverter_capacity_mw",
+    "measurement_basis",
+    "mounting_type",
+    "production_start",
+    "eic",
+)
+
+
+class TsTzRange(models.Func):
+    function = "TSTZRANGE"
+    output_field = DateTimeRangeField()
+
+
+def active_plant(path: str = "") -> Q:
+    """Rows whose plant, reached through `path` (for example "plant__"), has its region outside
+    the trash."""
+    return active_region(f"{path}region__")
+
+
+class PlantQuerySet[M: Plant = Plant, Row = M](models.QuerySet[M, Row]):
+    def active(self) -> Self:
+        return self.filter(active_plant())
+
+    def forecast_enrollment(self, region_id: int) -> bool:
+        return self.active().filter(region_id=region_id, plantmethodfacts__isnull=False).exists()
+
+
+class Plant(models.Model):
+    region = models.ForeignKey("regions.Region", on_delete=models.PROTECT)
+    name = models.CharField(max_length=NAME_MAX_LENGTH)
+    current_configuration = models.ForeignKey(
+        "PlantConfiguration", null=True, on_delete=models.PROTECT, related_name="+"
+    )
+    # Advances with every change of the name or a declared value; a save names the revision
+    # it edited, so a save from an older one is refused.
+    parameters_revision = models.PositiveIntegerField(default=1)
+    created_at = models.DateTimeField(auto_now_add=True)
+    automatic_calibration_enabled = models.BooleanField(default=False)
+    automatic_calibration_enabled_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, on_delete=models.PROTECT, related_name="+"
+    )
+    last_background_served_at = models.DateTimeField(null=True)
+    next_calibration_check_at = models.DateTimeField(null=True, db_index=True)
+    # A durable request for calibration preparation: due from this time, null when none is open.
+    calibration_preparation_due_at = models.DateTimeField(null=True, blank=True)
+
+    objects = PlantQuerySet.as_manager()
+
+    class Meta:
+        constraints = (
+            models.UniqueConstraint(fields=("id", "region"), name="%(class)s_id_region_uniq"),
+            models.UniqueConstraint(fields=("region",), name="%(class)s_region_uniq"),
+            models.CheckConstraint(
+                condition=Q(
+                    automatic_calibration_enabled=True,
+                    automatic_calibration_enabled_by__isnull=False,
+                    next_calibration_check_at__isnull=False,
+                )
+                | Q(
+                    automatic_calibration_enabled=False,
+                    automatic_calibration_enabled_by__isnull=True,
+                    next_calibration_check_at__isnull=True,
+                ),
+                name="%(class)s_automation_chk",
+            ),
+        )
+
+    def __str__(self) -> str:
+        return self.name
+
+
+class CapacityOrigin(models.TextChoices):
+    WORKSPACE = "workspace"
+    PLATFORM = "platform"
+    SYSTEM = "system"
+
+
+class PlantCapacity(models.Model):
+    plant = models.ForeignKey(Plant, related_name="capacity_revisions", on_delete=models.PROTECT)
+    revision = models.PositiveIntegerField()
+    recorded_at = models.DateTimeField()
+    actor = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
+    origin = models.CharField(max_length=9, choices=CapacityOrigin)
+
+    class Meta:
+        constraints = (
+            models.UniqueConstraint(
+                fields=("plant", "revision"), name="plantcapacity_revision_uniq"
+            ),
+            models.UniqueConstraint(fields=("id", "plant"), name="plantcapacity_id_plant_uniq"),
+            models.CheckConstraint(condition=Q(revision__gt=0), name="plantcapacity_revision_chk"),
+            choices_check("origin", CapacityOrigin),
+        )
+
+
+class PlantCapacityRow(models.Model):
+    capacity = models.ForeignKey(PlantCapacity, related_name="rows", on_delete=models.PROTECT)
+    entry = models.PositiveIntegerField()
+    first_day = models.DateField()
+    export_limit_mw = models.FloatField()
+    dc_capacity_mw = models.FloatField()
+
+    class Meta:
+        ordering = ("first_day",)
+        constraints = (
+            models.UniqueConstraint(
+                fields=("capacity", "entry"), name="plantcapacityrow_entry_uniq"
+            ),
+            models.UniqueConstraint(
+                fields=("capacity", "first_day"), name="plantcapacityrow_day_uniq"
+            ),
+            models.CheckConstraint(condition=Q(entry__gt=0), name="plantcapacityrow_entry_chk"),
+            models.CheckConstraint(
+                condition=Q(dc_capacity_mw__gt=0, dc_capacity_mw__lt=float("inf")),
+                name="plantcapacityrow_dc_capacity_mw_chk",
+            ),
+            models.CheckConstraint(
+                condition=Q(export_limit_mw__gt=0, export_limit_mw__lt=float("inf")),
+                name="plantcapacityrow_export_limit_mw_chk",
+            ),
+        )
+
+
+class PlantSubmission(models.Model):
+    plant = models.OneToOneField(Plant, on_delete=models.CASCADE, related_name="submission")
+    inverter_capacity_mw = models.FloatField(null=True)
+    measurement_basis = models.CharField(
+        max_length=20, choices=MeasurementBasis, default=MeasurementBasis.NET_EXPORT
+    )
+    mounting_type = models.CharField(max_length=10, choices=MountingType)
+    production_start = models.DateField(gettext_lazy("Production start date"))
+    eic = models.CharField(gettext_lazy("EIC code"), max_length=16, blank=True)
+    submitted_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
+    # The configuration current when the submission was saved. The submission awaits
+    # approval while it is still the plant's current one (none before a first approval).
+    base_configuration = models.ForeignKey(
+        "PlantConfiguration", null=True, on_delete=models.PROTECT, related_name="+"
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints = (
+            models.CheckConstraint(
+                condition=Q(inverter_capacity_mw__isnull=True)
+                | Q(inverter_capacity_mw__gt=0, inverter_capacity_mw__lt=float("inf")),
+                name="%(class)s_inverter_capacity_mw_chk",
+            ),
+            choices_check("measurement_basis", MeasurementBasis),
+            choices_check("mounting_type", MountingType),
+        )
+
+
+class PlantConfiguration(models.Model):
+    plant = models.ForeignKey(Plant, on_delete=models.PROTECT, related_name="configurations")
+    region = models.ForeignKey("regions.Region", on_delete=models.PROTECT)
+    binding = models.ForeignKey("connections.SiteBinding", on_delete=models.PROTECT, null=True)
+    revision = models.PositiveIntegerField(gettext_lazy("Technical details revision"))
+    region_revision = models.PositiveIntegerField(gettext_lazy("Location revision"))
+    latitude = models.FloatField(gettext_lazy("Latitude"))
+    longitude = models.FloatField(gettext_lazy("Longitude"))
+    timezone = models.CharField(gettext_lazy("Time zone"), max_length=100)
+    inverter_capacity_mw = models.FloatField(gettext_lazy("Inverter capacity (MW AC)"), null=True)
+    mounting_type = models.CharField(
+        gettext_lazy("Mounting"),
+        max_length=10,
+        choices=MountingType,
+    )
+    production_start = models.DateField(gettext_lazy("Production start date"))
+    eic = models.CharField(gettext_lazy("EIC code"), max_length=16, blank=True)
+    measurement_basis = models.CharField(
+        gettext_lazy("Meter point"),
+        max_length=20,
+        choices=MeasurementBasis,
+        default=MeasurementBasis.NET_EXPORT,
+    )
+    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        verbose_name = gettext_lazy("technical details")
+        verbose_name_plural = gettext_lazy("technical details")
+        constraints = (
+            models.UniqueConstraint(
+                fields=("plant", "revision"), name="%(class)s_plant_revision_uniq"
+            ),
+            models.UniqueConstraint(fields=("id", "plant"), name="%(class)s_id_plant_uniq"),
+            models.UniqueConstraint(fields=("id", "binding"), name="%(class)s_id_binding_uniq"),
+            models.CheckConstraint(condition=Q(revision__gte=1), name="%(class)s_revision_chk"),
+            models.CheckConstraint(
+                condition=Q(latitude__gte=-90, latitude__lte=90), name="%(class)s_latitude_chk"
+            ),
+            models.CheckConstraint(
+                condition=Q(longitude__gte=-180, longitude__lte=180), name="%(class)s_longitude_chk"
+            ),
+            choices_check("measurement_basis", MeasurementBasis),
+            models.CheckConstraint(
+                condition=Q(inverter_capacity_mw__isnull=True)
+                | Q(inverter_capacity_mw__gt=0, inverter_capacity_mw__lt=float("inf")),
+                name="%(class)s_inverter_capacity_mw_chk",
+            ),
+            choices_check("mounting_type", MountingType),
+        )
+
+    def __str__(self) -> str:
+        return f"Plant {self.plant_id} revision {self.revision}"
+
+
+class ProductionObservation(models.Model):
+    plant = models.ForeignKey(Plant, on_delete=models.PROTECT)
+    configuration = models.ForeignKey(PlantConfiguration, on_delete=models.PROTECT)
+    starts_at = models.DateTimeField()
+    ends_at = models.DateTimeField()
+    energy_mwh = models.FloatField()
+    quality = models.CharField(
+        max_length=20, choices=ObservationQuality, default=ObservationQuality.VALID
+    )
+    source = models.CharField(max_length=200)
+    recorded_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
+    created_at = models.DateTimeField(auto_now_add=True)
+    supersedes = models.OneToOneField(
+        "self", null=True, on_delete=models.RESTRICT, related_name="replacement"
+    )
+    is_current = models.BooleanField(default=True)
+    is_reverted = models.BooleanField(default=False)
+
+    class Meta:
+        constraints = (
+            models.UniqueConstraint(
+                fields=("plant", "starts_at", "ends_at"),
+                condition=Q(is_current=True),
+                name="%(class)s_plant_starts_at_ends_at_uniq",
+            ),
+            models.CheckConstraint(
+                condition=Q(ends_at=F("starts_at") + timedelta(minutes=30))
+                | Q(ends_at=F("starts_at") + timedelta(minutes=60)),
+                name="%(class)s_ends_at_chk",
+            ),
+            models.CheckConstraint(
+                condition=Q(energy_mwh__gte=0, energy_mwh__lt=float("inf")),
+                name="%(class)s_energy_mwh_chk",
+            ),
+            choices_check("quality", ObservationQuality),
+            ExclusionConstraint(
+                name="%(class)s_plant_interval_excl",
+                condition=Q(is_current=True, is_reverted=False),
+                expressions=(
+                    ("plant", RangeOperators.EQUAL),
+                    (TsTzRange("starts_at", "ends_at", RangeBoundary()), RangeOperators.OVERLAPS),
+                ),
+            ),
+            models.CheckConstraint(
+                condition=Q(is_reverted=False) | Q(supersedes__isnull=False),
+                name="%(class)s_is_reverted_chk",
+            ),
+        )
+
+    def __str__(self) -> str:
+        return f"Plant {self.plant_id} from {self.starts_at.isoformat()}"
+
+
+class ProductionPlanSource(models.TextChoices):
+    COMPANY = "company", "Company plan"
+
+
+class PlantProductionPlan(models.Model):
+    plant = models.ForeignKey(Plant, on_delete=models.PROTECT)
+    target_date = models.DateField()
+    decision_at = models.DateTimeField()
+    measurement_basis = models.CharField(max_length=16, choices=MeasurementBasis)
+    source = models.CharField(max_length=16, choices=ProductionPlanSource)
+    source_version = models.CharField(max_length=120)
+    recorded_at = models.DateTimeField(auto_now_add=True)
+    recorded_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL, related_name="+"
+    )
+
+    class Meta:
+        constraints = (
+            models.UniqueConstraint(
+                fields=("plant", "target_date", "decision_at"),
+                name="plantproductionplan_decision_uniq",
+            ),
+            choices_check("measurement_basis", MeasurementBasis),
+            choices_check("source", ProductionPlanSource),
+        )
+
+
+class PlantProductionPlanHour(models.Model):
+    plan = models.ForeignKey(PlantProductionPlan, on_delete=models.PROTECT)
+    starts_at = models.DateTimeField()
+    energy_mwh = models.DecimalField(max_digits=15, decimal_places=6)
+    shortfall_cost_per_mwh = models.DecimalField(max_digits=15, decimal_places=6, null=True)
+    surplus_cost_per_mwh = models.DecimalField(max_digits=15, decimal_places=6, null=True)
+    currency = models.CharField(max_length=3, null=True)
+    cost_recorded_at = models.DateTimeField(null=True)
+    cost_recorded_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL, related_name="+"
+    )
+
+    class Meta:
+        constraints = (
+            models.UniqueConstraint(
+                fields=("plan", "starts_at"), name="plantproductionplanhour_plan_start_uniq"
+            ),
+            models.CheckConstraint(
+                condition=Q(energy_mwh__gte=0, energy_mwh__lt=Decimal("1e9")),
+                name="plantproductionplanhour_energy_chk",
+            ),
+            models.CheckConstraint(
+                condition=Q(
+                    shortfall_cost_per_mwh__isnull=True,
+                    surplus_cost_per_mwh__isnull=True,
+                    currency__isnull=True,
+                    cost_recorded_at__isnull=True,
+                    cost_recorded_by__isnull=True,
+                )
+                | Q(
+                    shortfall_cost_per_mwh__isnull=False,
+                    shortfall_cost_per_mwh__lt=Decimal("1e9"),
+                    surplus_cost_per_mwh__isnull=False,
+                    surplus_cost_per_mwh__lt=Decimal("1e9"),
+                    currency__isnull=False,
+                    currency__regex=r"^[A-Z]{3}$",
+                    cost_recorded_at__isnull=False,
+                ),
+                name="plantproductionplanhour_costs_chk",
+            ),
+        )
+
+
+class CalibrationRun(models.Model):
+    capacity = models.ForeignKey(PlantCapacity, on_delete=models.PROTECT, null=True)
+    plant = models.ForeignKey(Plant, on_delete=models.PROTECT)
+    configuration = models.ForeignKey(PlantConfiguration, on_delete=models.PROTECT)
+    binding = models.ForeignKey("connections.SiteBinding", on_delete=models.PROTECT)
+    comparison_activation = models.ForeignKey(
+        "CalibrationActivation", null=True, on_delete=models.PROTECT, related_name="comparison_runs"
+    )
+    requested_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.PROTECT)
+    window_start = models.DateField()
+    window_end = models.DateField()
+    cutoff_at = models.DateTimeField()
+    observation_id_cutoff = models.PositiveBigIntegerField(null=True)
+    production_snapshot_ids = models.JSONField(default=list)
+    measurement_selection_policy = models.CharField(max_length=80, default=MEASUREMENT_POLICY)
+    reference_snapshot_ids = models.JSONField(null=True, default=None)
+    incident_revision_ids = models.JSONField(default=list)
+    input_sha256 = models.CharField(max_length=64, default="")
+    created_at = models.DateTimeField(auto_now_add=True)
+    completed_at = models.DateTimeField(null=True)
+    status = models.CharField(
+        max_length=20, choices=CalibrationStatus, default=CalibrationStatus.PENDING
+    )
+    assessment = models.CharField(
+        max_length=200, choices=CalibrationAssessment, blank=True, default=""
+    )
+    factor = models.FloatField(null=True)
+    result = models.JSONField(default=dict)
+    dataset_manifest = models.JSONField(default=dict)
+    dataset_sha256 = models.CharField(max_length=64, default="")
+    lease_token = models.UUIDField(null=True)
+    lease_expires_at = models.DateTimeField(null=True)
+    # Since when a pending run waits: its creation, or its latest requeue. Null: its creation.
+    available_at = models.DateTimeField(null=True)
+    attempts = models.PositiveIntegerField(default=0)
+    last_error = models.CharField(max_length=200, choices=CalibrationError, blank=True, default="")
+
+    class Meta:
+        constraints = (
+            choices_check("last_error", CalibrationError, blank=True),
+            models.UniqueConstraint(
+                fields=("plant",),
+                condition=Q(status__in=(CalibrationStatus.PENDING, CalibrationStatus.RUNNING)),
+                name="%(class)s_plant_uniq",
+            ),
+            models.UniqueConstraint(
+                fields=("id", "configuration"), name="%(class)s_id_configuration_uniq"
+            ),
+            models.CheckConstraint(
+                condition=Q(window_end__gte=F("window_start")), name="%(class)s_window_chk"
+            ),
+            models.CheckConstraint(
+                condition=Q(factor__isnull=True) | Q(factor__gt=0, factor__lt=float("inf")),
+                name="%(class)s_factor_chk",
+            ),
+            choices_check("status", CalibrationStatus),
+            lease_check((CalibrationStatus.RUNNING,)),
+            models.CheckConstraint(
+                condition=Q(status__in=(CalibrationStatus.PENDING, CalibrationStatus.RUNNING))
+                | Q(completed_at__isnull=False),
+                name="%(class)s_completed_at_chk",
+            ),
+            choices_check("assessment", CalibrationAssessment, blank=True),
+        )
+
+    def __str__(self) -> str:
+        return f"Calibration {self.pk} of plant {self.plant_id}: {self.status}"
+
+
+class CalibrationActivation(models.Model):
+    plant = models.ForeignKey(Plant, on_delete=models.PROTECT)
+    configuration = models.ForeignKey(PlantConfiguration, on_delete=models.PROTECT)
+    calibration = models.ForeignKey(CalibrationRun, null=True, on_delete=models.PROTECT)
+    actor = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.PROTECT)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = (
+            models.UniqueConstraint(
+                fields=("id", "configuration"), name="%(class)s_id_configuration_uniq"
+            ),
+        )
+
+    def __str__(self) -> str:
+        return f"Activation {self.pk} of plant {self.plant_id}"
+
+
+class ForecastIssuance(models.Model):
+    plant = models.ForeignKey(Plant, on_delete=models.PROTECT)
+    configuration = models.ForeignKey(PlantConfiguration, on_delete=models.PROTECT)
+    snapshot = models.ForeignKey("forecasts.ForecastSnapshot", on_delete=models.PROTECT)
+    calibration = models.ForeignKey(CalibrationRun, null=True, on_delete=models.PROTECT)
+    target_date = models.DateField()
+    published_at = models.DateTimeField()
+    cutoff_at = models.DateTimeField()
+    model_version = models.CharField(max_length=100)
+    factor = models.FloatField()
+    payloads = models.JSONField()
+    outage_scenarios = models.JSONField()
+
+    class Meta:
+        indexes = (models.Index(fields=("plant", "target_date"), name="%(class)s_plant_day_idx"),)
+        constraints = (
+            models.UniqueConstraint(
+                fields=("plant", "snapshot", "target_date"),
+                name="%(class)s_plant_snapshot_target_date_uniq",
+            ),
+            models.CheckConstraint(
+                condition=Q(factor__gt=0, factor__lt=float("inf")), name="%(class)s_factor_chk"
+            ),
+            models.CheckConstraint(
+                condition=Q(published_at__lt=models.F("cutoff_at")),
+                name="%(class)s_published_at_chk",
+            ),
+            models.CheckConstraint(
+                condition=Q(calibration__isnull=False) | Q(factor=1),
+                name="%(class)s_calibration_factor_chk",
+            ),
+        )
+
+
+class ForecastSeries(models.TextChoices):
+    SOLCAST = "solcast", "Solcast"
+    OPEN_BLEND_V2 = "open-blend-v2", "Open Blend v2"
+
+
+class PublishedSeries(models.Model):
+    plant = models.ForeignKey(Plant, on_delete=models.PROTECT)
+    series = models.CharField(max_length=30, choices=ForecastSeries)
+    first_day = models.DateField()
+    recorded_at = models.DateTimeField()
+    actor = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
+    reason = models.TextField()
+
+    class Meta:
+        constraints = (choices_check("series", ForecastSeries),)
+
+
+class MethodIssueOrigin(models.TextChoices):
+    LIVE = "live", "Live"
+    RETROSPECTIVE = "retrospective", "Retrospective"
+
+
+class MethodIssueStatus(models.TextChoices):
+    ISSUED = "issued", "Issued"
+    TOO_FEW_MEMBERS = "too_few_members", "Too few members"
+    SHORT_METER_HISTORY = "short_meter_history", "Short meter history"
+    SHORT_ANALOG_HISTORY = "short_analog_history", "Short analog history"
+    MISSING_HOURS = "missing_hours", "Missing hours"
+    NO_CONFIGURATION = "no_configuration", "No configuration"
+    UNSUPPORTED_MOUNTING = "unsupported_mounting", "Unsupported mounting"
+    FACTS_INCOMPLETE = "facts_incomplete", "Incomplete plant facts"
+    METHOD_ERROR = "method_error", "Method error"
+    ATTEMPTS_EXHAUSTED = "attempts_exhausted", "Attempts exhausted"
+
+
+class PlantMethodFacts(models.Model):
+    plant = models.ForeignKey(Plant, on_delete=models.PROTECT)
+    revision = models.PositiveIntegerField()
+    altitude_m = models.FloatField()
+    latitude = models.FloatField()
+    longitude = models.FloatField()
+    history_from = models.DateField()
+    recorded_at = models.DateTimeField()
+    actor = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
+    reason = models.TextField()
+
+    class Meta:
+        constraints = (
+            models.UniqueConstraint(
+                fields=("plant", "revision"), name="plantmethodfacts_revision_uniq"
+            ),
+            models.UniqueConstraint(fields=("id", "plant"), name="plantmethodfacts_id_plant_uniq"),
+        )
+
+
+class MethodIssue(models.Model):
+    capacity = models.ForeignKey(PlantCapacity, on_delete=models.PROTECT)
+    plant = models.ForeignKey(Plant, on_delete=models.PROTECT)
+    configuration = models.ForeignKey(PlantConfiguration, null=True, on_delete=models.PROTECT)
+    facts = models.ForeignKey(PlantMethodFacts, on_delete=models.PROTECT)
+    version = models.CharField(
+        max_length=30,
+        choices=((ForecastSeries.OPEN_BLEND_V2.value, ForecastSeries.OPEN_BLEND_V2.label),),
+    )
+    slot_at = models.DateTimeField()
+    reference_at = models.DateTimeField()
+    target_date = models.DateField()
+    cutoff_at = models.DateTimeField()
+    issued_at = models.DateTimeField()
+    mode = models.CharField(max_length=4, choices=(("paid", "Paid"), ("free", "Free")))
+    origin = models.CharField(
+        max_length=13, choices=MethodIssueOrigin, default=MethodIssueOrigin.LIVE
+    )
+    status = models.CharField(max_length=30, choices=MethodIssueStatus)
+    payloads = models.JSONField(null=True)
+    outage_scenarios = models.JSONField(null=True)
+    steps = models.JSONField(null=True)
+    stages = models.JSONField(
+        null=True,
+        db_comment="Hourly mean MW at each step of an issued day. Null when unrecorded.",
+    )
+    inputs = models.JSONField(default=dict)
+    diagnostics = models.JSONField(default=dict)
+
+    class Meta:
+        indexes = (
+            models.Index(fields=("plant", "reference_at"), name="methodissue_reference_idx"),
+        )
+        constraints = (
+            models.CheckConstraint(
+                condition=Q(reference_at__lte=F("slot_at")), name="methodissue_reference_chk"
+            ),
+            models.UniqueConstraint(
+                fields=("plant", "version", "slot_at", "target_date"),
+                name="methodissue_slot_day_uniq",
+            ),
+            choices_check("status", MethodIssueStatus),
+            models.CheckConstraint(
+                condition=Q(version__in=[ForecastSeries.OPEN_BLEND_V2]),
+                name="methodissue_version_chk",
+            ),
+            models.CheckConstraint(
+                condition=Q(mode__in=["paid", "free"]), name="methodissue_mode_chk"
+            ),
+            models.CheckConstraint(
+                condition=Q(issued_at__gte=F("slot_at")), name="methodissue_issued_at_chk"
+            ),
+            models.CheckConstraint(
+                condition=Q(
+                    status=MethodIssueStatus.ISSUED,
+                    configuration__isnull=False,
+                    payloads__isnull=False,
+                    outage_scenarios__isnull=False,
+                    steps__isnull=False,
+                )
+                | (
+                    ~Q(status=MethodIssueStatus.ISSUED)
+                    & Q(payloads__isnull=True, outage_scenarios__isnull=True, steps__isnull=True)
+                ),
+                name="methodissue_payload_chk",
+            ),
+            models.CheckConstraint(
+                condition=Q(stages__isnull=True)
+                | (Q(status=MethodIssueStatus.ISSUED) & json_shape("stages", "object")),
+                name="methodissue_stages_chk",
+            ),
+            choices_check("origin", MethodIssueOrigin),
+            models.CheckConstraint(
+                condition=Q(origin=MethodIssueOrigin.LIVE)
+                | Q(status=MethodIssueStatus.ISSUED, issued_at__gte=F("cutoff_at")),
+                name="methodissue_retrospective_chk",
+            ),
+        )
+
+
+class PlantEvent(models.Model):
+    plant = models.ForeignKey(Plant, on_delete=models.PROTECT)
+    actor = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.PROTECT)
+    action = models.CharField(max_length=50, choices=PlantEventAction)
+    details = models.JSONField(default=dict)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = (choices_check("action", PlantEventAction),)
+
+    def __str__(self) -> str:
+        return f"{self.action} on plant {self.plant_id}"

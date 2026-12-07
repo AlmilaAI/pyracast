@@ -1,0 +1,312 @@
+from dataclasses import replace
+from datetime import UTC, datetime, time, timedelta
+from itertools import product
+from typing import Any
+from zoneinfo import ZoneInfo
+
+import pytest
+from django.contrib.auth.models import User
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
+
+from pyracast.accounts.models import Membership, WorkspaceRole
+from pyracast.plants.models import ForecastSeries, MethodIssue, PlantConfiguration
+from tests.support.domain import NOW
+from tests.support.method_issues import enroll
+from tests.support.series_reads import SeriesReads, local_day
+from tests.support.series_reads import series_reads_fixture as series_reads_fixture
+from tests.support.trash_operations import sibling_plant
+
+pytestmark = pytest.mark.django_db(transaction=True)
+
+EARLY = time(8, 50)
+LATE = time(9, 50)
+ENVELOPE = {
+    "plant_id",
+    "date",
+    "timezone",
+    "as_of",
+    "configuration_id",
+    "freshness",
+    "stale_reason",
+    "unavailable_reason",
+    "result",
+    "selection",
+    "issue",
+    "outage_scenario",
+    "retrospective",
+}
+FIGURE = {
+    "start",
+    "end",
+    "resolution_minutes",
+    "energy_mwh",
+    "partial_energy_mwh",
+    "coverage_fraction",
+    "complete",
+    "daylight",
+    "intervals",
+}
+DAYLIGHT = {
+    "status",
+    "sunrise",
+    "sunset",
+    "duration_seconds",
+    "coverage_seconds",
+    "valid_coverage_seconds",
+    "coverage_fraction",
+    "input_coverage_seconds",
+    "input_coverage_fraction",
+    "complete",
+    "energy_mwh",
+    "partial_energy_mwh",
+    "windows",
+}
+INTERVAL = {
+    "start",
+    "end",
+    "mean_power_mw",
+    "energy_mwh",
+    "partial_energy_mwh",
+    "coverage_fraction",
+    "complete",
+}
+PRIVATE = {
+    "slot_at",
+    "issued_at",
+    "limit_mw",
+    "quality_flags",
+    "configuration",
+    "provenance",
+    "factor",
+    "model_version",
+    "version",
+    "members",
+    "series",
+    "policy",
+}
+
+
+@pytest.fixture
+def stored_days(series_reads: SeriesReads) -> dict[int, MethodIssue]:
+    read = series_reads
+    latest = {}
+    for offset in range(-6, 0):
+        if offset < -1:
+            read.retrospective(
+                offset, EARLY, calculated_at=NOW + timedelta(minutes=1), power_mw=26 / 24
+            )
+        latest[offset] = read.retrospective(offset, LATE, power_mw=22 / 24)
+    latest[0] = read.retrospective(0, LATE)
+    read.meter(-4, 26 / 24)
+    cutoff = datetime.combine(local_day(-5), time(6), ZoneInfo(read.system.region.timezone))
+    read.issue(-5, cutoff_at=cutoff, issued_at=cutoff)
+    for offset in (-2, 0, 1):
+        read.issue(offset)
+    return latest
+
+
+def assert_missing_issued_forecast(body: dict[str, Any]) -> None:
+    assert body["freshness"] == "missing"
+    assert body["unavailable_reason"] == "forecast_unavailable"
+    assert datetime.fromisoformat(body["as_of"]) == NOW
+    for key in ("result", "issue", "selection", "outage_scenario", "stale_reason"):
+        assert body[key] is None, key
+
+
+@pytest.mark.parametrize("resolution", [30, 60])
+def test_past_estimates_and_issued_forecasts_have_separate_states(
+    series_reads: SeriesReads,
+    stored_days: dict[int, MethodIssue],
+    resolution: int,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    read = series_reads
+    other = sibling_plant(read.system)
+    other_system = replace(read.system, region=other.region)
+    sibling = replace(
+        read, system=other_system, plant=other, facts=enroll(other_system, other, monkeypatch)
+    )
+    for offset in (-3, -2, -1):
+        sibling.retrospective(offset, LATE)
+    requests = [(read, offset) for offset in range(-7, 2)] + [
+        (sibling, offset) for offset in (-3, -2, -1)
+    ]
+    admin = [plant.forecast(offset, resolution) for plant, offset in requests]
+    viewer = User.objects.create_user("forecast-viewer")
+    Membership.objects.create(user=viewer, tenant=read.system.tenant, role=WorkspaceRole.VIEWER)
+    read.client.force_login(viewer)
+    assert [plant.forecast(offset, resolution) for plant, offset in requests] == admin
+
+    for (plant, offset), body in zip(requests, admin, strict=True):
+        value = body["retrospective"]
+        assert set(body) == ENVELOPE
+        if plant is sibling or -6 <= offset <= -3:
+            assert_missing_issued_forecast(body)
+            assert set(value) == FIGURE
+            assert value["resolution_minutes"] == resolution
+        elif offset in (-2, 0, 1):
+            assert body["result"] is not None
+            assert body["issue"] is not None
+            assert value is None
+        else:
+            assert_missing_issued_forecast(body)
+            assert value is None
+
+
+def test_the_newest_update_defines_the_estimate_even_when_an_older_one_matches_production(
+    series_reads: SeriesReads, stored_days: dict[int, MethodIssue]
+) -> None:
+    value = series_reads.forecast(-4)["retrospective"]
+    assert value["energy_mwh"] == pytest.approx(22)
+    assert [row["energy_mwh"] for row in value["intervals"]] == pytest.approx([22 / 24] * 24)
+    assert series_reads.forecast(-5)["retrospective"]["energy_mwh"] == pytest.approx(22)
+
+
+def test_an_estimate_is_only_available_in_automatic(
+    series_reads: SeriesReads, stored_days: dict[int, MethodIssue]
+) -> None:
+    best = series_reads.forecast(-4, selection_mode="best")
+    automatic = series_reads.forecast(-4, selection_mode="auto")
+    assert automatic["selection"] is None
+    response = series_reads.client.get(
+        series_reads.path("forecast"),
+        {"date": local_day(-4).isoformat(), "forecast_id": str(stored_days[-4].pk)},
+    )
+    assert response.status_code == 400, response.content
+    assert set(response.json()["fields"]) == {"forecast_id"}
+    assert best != automatic
+    assert_missing_issued_forecast(best)
+    assert best["retrospective"] is None
+    assert automatic["retrospective"] is not None
+
+
+def _assert_public_value(value: object, private_values: set[str]) -> None:
+    if isinstance(value, dict):
+        assert PRIVATE.isdisjoint(value)
+        for child in value.values():
+            _assert_public_value(child, private_values)
+    elif isinstance(value, list):
+        for child in value:
+            _assert_public_value(child, private_values)
+    elif isinstance(value, str):
+        assert value not in private_values
+
+
+def test_the_estimate_exposes_only_its_public_figures(
+    series_reads: SeriesReads, stored_days: dict[int, MethodIssue]
+) -> None:
+    issue = stored_days[-4]
+    value = series_reads.forecast(-4)["retrospective"]
+    assert set(value) == FIGURE
+    assert set(value["daylight"]) == DAYLIGHT
+    assert all(set(window) == {"start", "end"} for window in value["daylight"]["windows"])
+    assert all(set(interval) == INTERVAL for interval in value["intervals"])
+    private_values = set(ForecastSeries.values)
+    for instant, zone in product(
+        (issue.slot_at, issue.issued_at), (UTC, ZoneInfo(series_reads.system.region.timezone))
+    ):
+        private_values.add(instant.astimezone(zone).isoformat())
+    _assert_public_value(value, private_values)
+
+
+def test_a_damaged_newest_estimate_is_omitted_and_identified_once(
+    series_reads: SeriesReads, caplog: pytest.LogCaptureFixture
+) -> None:
+    series_reads.retrospective(-3, EARLY)
+    damaged = series_reads.retrospective(-3, LATE, damage=True)
+    body = series_reads.forecast(-3)
+    assert body["retrospective"] is None
+    assert_missing_issued_forecast(body)
+    prefix = f"forecast_read_fault plant {series_reads.plant.pk} day={local_day(-3)}"
+    assert [
+        message for message in caplog.messages if message.startswith("forecast_read_fault ")
+    ] == [f"{prefix} step=retrospective record=method_issue:{damaged.pk} error=TypeError"]
+
+
+@pytest.mark.parametrize(
+    ("section", "field"),
+    [
+        ("interval", "mean_power_mw"),
+        ("interval", "partial_energy_mwh"),
+        ("interval", "coverage_fraction"),
+        ("interval", "complete"),
+        ("daylight", "complete"),
+        ("result", "complete"),
+    ],
+)
+def test_an_estimate_with_a_damaged_figure_is_omitted_without_using_an_older_one(
+    series_reads: SeriesReads,
+    caplog: pytest.LogCaptureFixture,
+    section: str,
+    field: str,
+) -> None:
+    def corrupt(result: dict[str, Any]) -> None:
+        sections = {
+            "result": result,
+            "daylight": result["daylight"],
+            "interval": result["intervals"][0],
+        }
+        sections[section][field] = {"model_version": "x"}
+
+    series_reads.retrospective(-3, EARLY, power_mw=26 / 24)
+    damaged = series_reads.retrospective(-3, LATE, power_mw=22 / 24, edit_hourly_result=corrupt)
+
+    body = series_reads.forecast(-3)
+    assert body["retrospective"] is None
+    assert_missing_issued_forecast(body)
+    prefix = f"forecast_read_fault plant {series_reads.plant.pk} day={local_day(-3)}"
+    assert [
+        message for message in caplog.messages if message.startswith("forecast_read_fault ")
+    ] == [f"{prefix} step=retrospective record=method_issue:{damaged.pk} error=TypeError"]
+
+
+def test_an_estimate_before_the_first_configuration_keeps_the_issued_forecast_missing(
+    series_reads: SeriesReads,
+) -> None:
+    PlantConfiguration.objects.filter(plant=series_reads.plant).update(
+        created_at=NOW - timedelta(days=1)
+    )
+    missing = series_reads.forecast(-3)
+    assert missing["unavailable_reason"] == "configuration_unavailable"
+    assert missing["configuration_id"] is None
+    assert missing["retrospective"] is None
+
+    series_reads.retrospective(-3, EARLY, power_mw=22 / 24)
+    estimate = series_reads.forecast(-3)
+    assert_missing_issued_forecast(estimate)
+    assert estimate["configuration_id"] is None
+    assert estimate["retrospective"]["energy_mwh"] == pytest.approx(22)
+
+    series_reads.retrospective(-3, LATE, damage=True)
+    assert series_reads.forecast(-3) == missing
+
+
+def test_only_an_automatic_past_read_without_an_issue_fetches_an_estimate(
+    series_reads: SeriesReads, stored_days: dict[int, MethodIssue]
+) -> None:
+    series_reads.forecast(0)
+    issued_id = series_reads.forecast(-2)["selection"]["forecast_id"]
+    for offset, query, count in (
+        (-4, {}, 2),
+        (-2, {}, 2),
+        (0, {}, 2),
+        (1, {}, 2),
+        (-2, {"forecast_id": issued_id}, 2),
+        (-4, {"selection_mode": "best"}, 1),
+    ):
+        with CaptureQueriesContext(connection) as queries:
+            series_reads.forecast(offset, **query)
+        issue_queries = [
+            row["sql"]
+            for row in queries.captured_queries
+            if 'FROM "plants_methodissue"' in row["sql"]
+        ]
+        assert len(issue_queries) == count, (offset, query)
+        if offset == -4 and not query:
+            columns = issue_queries[-1].partition(' FROM "plants_methodissue"')[0]
+            assert '"payloads"' in columns
+            assert all(
+                f'"{name}"' not in columns
+                for name in ("steps", "inputs", "diagnostics", "outage_scenarios")
+            )

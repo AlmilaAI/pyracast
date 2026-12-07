@@ -1,0 +1,671 @@
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+from shutil import copyfile, which
+from tempfile import mkdtemp
+from typing import Any
+from zipfile import ZipFile
+
+import pytest
+
+from deploy.release_authorization import TESTED_TREE_JOB, UnprovenError
+from scripts import sonar_coverage, sonar_main
+from tests.support.workflows import WORKFLOWS, ci_jobs, step, workflow
+
+GIT = which("git")
+MAIN = "a" * 40
+BASE = "b" * 40
+TREE = "c" * 40
+HEAD = "d" * 40
+REPOSITORY = "owner/repository"
+COMMIT = {
+    "parents": [BASE],
+    "tree": TREE,
+    "paths": ["src/example.py"],
+    "parent_committed_at": "2026-12-07T08:00:00Z",
+}
+SOURCE_SHA = "${{ github.event.workflow_run.head_sha }}"
+PROVEN_ONLY = "steps.landing.outputs.analyse == 'true'"
+TIP_REF = f"repos/{REPOSITORY}/git/ref/heads/main"
+ATTEMPT = f"repos/{REPOSITORY}/actions/runs/9/attempts"
+PROVEN = {
+    "Proof from PR run": "success",
+    "Python coverage": "skipped",
+    "Web coverage": "skipped",
+    "Scientific libraries": "skipped",
+    "Static checks": "skipped",
+    "Browser scenarios": "skipped",
+    "Sonar quality gate": "skipped",
+}
+
+
+@pytest.fixture
+def landing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[dict[str, Any], Path, Path]:
+    responses: dict[str, Any] = {TIP_REF: {"object": {"sha": MAIN}}}
+
+    def request(command: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+        assert command[:2] == ["gh", "api"]
+        endpoint = command[2]
+        assert command[3:] == (["--paginate", "--slurp"] if "/jobs?" in endpoint else [])
+        return subprocess.CompletedProcess(command, 0, stdout=json.dumps(responses[endpoint]))
+
+    event = tmp_path / "event.json"
+    output = tmp_path / "output"
+    monkeypatch.setattr(subprocess, "run", request)
+    monkeypatch.setenv("GITHUB_EVENT_PATH", str(event))
+    monkeypatch.setenv("GITHUB_REPOSITORY", REPOSITORY)
+    monkeypatch.setenv("GITHUB_OUTPUT", str(output))
+    monkeypatch.setenv("SONAR_ENABLED", "true")
+    return responses, event, output
+
+
+def write_event(event: Path, *, attempt: int = 1, conclusion: str = "success") -> None:
+    event.write_text(
+        json.dumps(
+            {
+                "workflow_run": {
+                    "head_sha": MAIN,
+                    "id": 9,
+                    "run_attempt": attempt,
+                    "conclusion": conclusion,
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+
+
+def attempt_jobs(jobs: dict[str, str]) -> list[dict[str, Any]]:
+    return [{"jobs": [{"name": name, "conclusion": result}]} for name, result in jobs.items()]
+
+
+@pytest.mark.parametrize("conclusion", ["success", "failure"])
+def test_the_proven_attempt_routes_to_sonar_main(
+    landing: tuple[dict[str, Any], Path, Path], conclusion: str
+) -> None:
+    responses, event, output = landing
+    write_event(event, conclusion=conclusion)
+    responses[f"{ATTEMPT}/1/jobs?per_page=100"] = attempt_jobs(PROVEN)
+
+    sonar_main.main()
+
+    assert output.read_text(encoding="utf-8") == "analyse=true\n"
+
+
+def test_the_unproven_attempt_is_analysed_by_ci(
+    landing: tuple[dict[str, Any], Path, Path], capsys: pytest.CaptureFixture[str]
+) -> None:
+    responses, event, output = landing
+    write_event(event)
+    responses[f"{ATTEMPT}/1/jobs?per_page=100"] = attempt_jobs(dict.fromkeys(PROVEN, "success"))
+
+    sonar_main.main()
+
+    assert not output.exists()
+    assert "did not skip coverage using pull request proof" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("sonar", ["skipped", "success", "failure"])
+def test_an_earlier_attempt_keeps_its_analysis_on_a_ci_rerun(
+    landing: tuple[dict[str, Any], Path, Path], capsys: pytest.CaptureFixture[str], sonar: str
+) -> None:
+    responses, event, output = landing
+    write_event(event, attempt=2)
+    earlier = (
+        PROVEN
+        if sonar == "skipped"
+        else dict.fromkeys(PROVEN, "success") | {"Sonar quality gate": sonar}
+    )
+    responses[f"{ATTEMPT}/1/jobs?per_page=100"] = attempt_jobs(earlier)
+    responses[f"{ATTEMPT}/2/jobs?per_page=100"] = attempt_jobs(PROVEN)
+    responses[f"{ATTEMPT}/1"] = {"conclusion": "success"}
+
+    sonar_main.main()
+
+    assert not output.exists()
+    assert "CI attempt 1 owns the Sonar analysis" in capsys.readouterr().out
+
+
+def test_a_cancelled_proven_attempt_leaves_ownership_to_its_rerun(
+    landing: tuple[dict[str, Any], Path, Path],
+) -> None:
+    responses, event, output = landing
+    write_event(event, attempt=2)
+    for number in (1, 2):
+        responses[f"{ATTEMPT}/{number}/jobs?per_page=100"] = attempt_jobs(PROVEN)
+    responses[f"{ATTEMPT}/1"] = {"conclusion": "cancelled"}
+
+    sonar_main.main()
+
+    assert output.read_text(encoding="utf-8") == "analyse=true\n"
+
+
+@pytest.mark.parametrize("conclusion", ["cancelled", "success"])
+def test_a_cancelled_or_superseded_run_skips_with_a_notice(
+    landing: tuple[dict[str, Any], Path, Path], capsys: pytest.CaptureFixture[str], conclusion: str
+) -> None:
+    responses, event, output = landing
+    write_event(event, conclusion=conclusion)
+    responses[TIP_REF] = {"object": {"sha": HEAD}}
+
+    sonar_main.main()
+
+    assert not output.exists()
+    notice = f"main is now at {HEAD}" if conclusion == "success" else "CI was cancelled"
+    assert notice in capsys.readouterr().out
+
+
+def test_a_commit_superseded_during_report_preparation_cannot_scan(
+    landing: tuple[dict[str, Any], Path, Path], capsys: pytest.CaptureFixture[str]
+) -> None:
+    responses, event, output = landing
+    write_event(event)
+
+    sonar_main.main(confirm_tip=True)
+    assert output.read_text(encoding="utf-8") == "analyse=true\n"
+    output.unlink()
+    responses[TIP_REF] = {"object": {"sha": HEAD}}
+
+    sonar_main.main(confirm_tip=True)
+
+    assert not output.exists()
+    assert f"main is now at {HEAD}" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("name", ["Sonar quality gate", "Static checks", "Browser scenarios"])
+def test_a_missing_ci_job_conclusion_fails_visibly(
+    landing: tuple[dict[str, Any], Path, Path], name: str
+) -> None:
+    responses, event, output = landing
+    write_event(event)
+    responses[f"{ATTEMPT}/1/jobs?per_page=100"] = attempt_jobs(
+        {job: result for job, result in PROVEN.items() if job != name}
+    )
+
+    with pytest.raises(SystemExit, match=f"Missing CI job conclusions: {name}"):
+        sonar_main.main()
+
+    assert not output.exists()
+
+
+@pytest.mark.parametrize("name", ["Static checks", "Browser scenarios"])
+def test_a_repeated_independent_ci_job_conclusion_fails_visibly(
+    landing: tuple[dict[str, Any], Path, Path], name: str
+) -> None:
+    responses, event, output = landing
+    write_event(event)
+    responses[f"{ATTEMPT}/1/jobs?per_page=100"] = [
+        *attempt_jobs(PROVEN),
+        *attempt_jobs({name: "skipped"}),
+    ]
+
+    with pytest.raises(SystemExit, match=f"CI attempt lists {name} more than once"):
+        sonar_main.main()
+
+    assert not output.exists()
+
+
+def test_a_repository_without_sonar_enabled_skips_before_api_requests(
+    landing: tuple[dict[str, Any], Path, Path],
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _, _, output = landing
+    monkeypatch.delenv("SONAR_ENABLED")
+
+    sonar_main.main()
+
+    assert not output.exists()
+    assert "SONAR_ENABLED is not true" in capsys.readouterr().out
+
+
+@pytest.fixture
+def facts() -> dict[str, Any]:
+    jobs = [
+        {
+            "name": name,
+            "conclusion": "success",
+            "started_at": "2026-12-07T09:05:00Z",
+            "completed_at": "2026-12-07T09:07:00Z",
+        }
+        for name in (
+            "Browser scenarios",
+            "Check each tree once",
+            "CI result",
+            "Dependency audit",
+            "Deployment checks",
+            "Python coverage",
+            "Scientific libraries",
+            "Sonar quality gate",
+            "Static checks",
+            "Web coverage",
+            "Web production build",
+        )
+    ]
+    jobs.append(
+        {
+            "name": TESTED_TREE_JOB,
+            "conclusion": "success",
+            "started_at": "2026-12-07T09:10:00Z",
+            "completed_at": "2026-12-07T09:11:00Z",
+        }
+    )
+    return {
+        "sha": MAIN,
+        "repository": REPOSITORY,
+        "workflow_id": 4,
+        "sonar_enabled": True,
+        "pull_requests": [
+            {
+                "number": 7,
+                "merge_commit_sha": MAIN,
+                "merged_at": "2026-12-07T09:15:00Z",
+                "base_ref": "main",
+                "base_repository": REPOSITORY,
+                "head_repository": REPOSITORY,
+                "head_sha": HEAD,
+            }
+        ],
+        "runs": [
+            {
+                "run": {
+                    "id": 10,
+                    "run_attempt": 2,
+                    "workflow_id": 4,
+                    "path": ".github/workflows/ci.yml",
+                    "repository": REPOSITORY,
+                    "head_repository": REPOSITORY,
+                    "head_sha": HEAD,
+                    "event": "pull_request",
+                    "status": "completed",
+                    "conclusion": "success",
+                    "created_at": "2026-12-07T09:00:00Z",
+                    "run_started_at": "2026-12-07T09:09:00Z",
+                },
+                "jobs": jobs,
+                "artifacts": [
+                    {
+                        "id": identifier,
+                        "name": name,
+                        "expired": False,
+                        "head_sha": HEAD,
+                        "created_at": created,
+                    }
+                    for identifier, name, created in (
+                        (22, "coverage", "2026-12-07T09:05:02Z"),
+                        (23, "web-coverage", "2026-12-07T09:06:32Z"),
+                        (24, f"pr-tested-7-{BASE}-{TREE}-2", "2026-12-07T09:10:22Z"),
+                    )
+                ],
+            }
+        ],
+    }
+
+
+@pytest.fixture
+def command_output(facts: dict[str, Any], tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    (tmp_path / "merge-proof.json").write_text(json.dumps(facts), encoding="utf-8")
+    output = tmp_path / "output"
+    monkeypatch.setenv("MAIN_SHA", MAIN)
+    monkeypatch.setenv("RUNNER_TEMP", str(tmp_path))
+    monkeypatch.setenv("GITHUB_OUTPUT", str(output))
+    monkeypatch.setattr(sonar_coverage, "commit_facts", lambda root, sha: COMMIT)
+    return output
+
+
+def test_both_reports_can_be_retained_from_jobs_in_an_earlier_attempt(command_output: Path) -> None:
+    sonar_coverage.main()
+
+    assert command_output.read_text(encoding="utf-8").splitlines() == [
+        "run=10",
+        "python=22",
+        "web=23",
+    ]
+
+
+def test_lookup_failure_fails_the_step_without_exporting_reports(command_output: Path) -> None:
+    proof_path = command_output.with_name("merge-proof.json")
+    proof_path.write_text('{"error": "GitHub API unavailable"}', encoding="utf-8")
+
+    with pytest.raises(SystemExit, match=r"Cannot analyse main.*GitHub API unavailable"):
+        sonar_coverage.main()
+
+    assert not command_output.exists()
+
+
+def test_reports_cannot_be_used_for_a_different_main_tree(facts: dict[str, Any]) -> None:
+    with pytest.raises(UnprovenError, match="tested tree"):
+        sonar_coverage.select_reports(facts, COMMIT | {"tree": "e" * 40}, MAIN)
+
+
+def test_reports_from_a_fork_cannot_be_used(facts: dict[str, Any]) -> None:
+    facts["pull_requests"][0]["head_repository"] = "fork/repository"
+    with pytest.raises(UnprovenError, match="not a branch of this repository"):
+        sonar_coverage.select_reports(facts, COMMIT, MAIN)
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"expired": True},
+        {"head_sha": MAIN},
+        {"created_at": "2026-12-07T09:08:00Z"},
+        {"id": True},
+        {"id": 0},
+    ],
+)
+def test_the_web_report_must_belong_to_its_successful_job(
+    facts: dict[str, Any], changes: dict[str, Any]
+) -> None:
+    facts["runs"][0]["artifacts"][1].update(changes)
+    with pytest.raises(
+        ValueError, match="Expected one live web-coverage artifact from Web coverage"
+    ):
+        sonar_coverage.select_reports(facts, COMMIT, MAIN)
+
+
+def test_ambiguous_python_coverage_is_refused(facts: dict[str, Any]) -> None:
+    artifacts = facts["runs"][0]["artifacts"]
+    artifacts.append(artifacts[0] | {"id": 25})
+    with pytest.raises(
+        ValueError, match="Expected one live coverage artifact from Python coverage"
+    ):
+        sonar_coverage.select_reports(facts, COMMIT, MAIN)
+
+
+@pytest.fixture
+def downloaded_reports(tmp_path: Path) -> tuple[Path, Path]:
+    downloads = tmp_path / "downloads"
+    for language, member in (("python", "coverage.xml"), ("web", "lcov.info")):
+        directory = downloads / f"sonar-{language}"
+        directory.mkdir(parents=True)
+        with ZipFile(directory / "artifact.zip", "w") as archive:
+            archive.writestr(member, f"{language} report")
+    return downloads, tmp_path / "checkout"
+
+
+def test_staging_streams_the_reports_to_the_scanner_paths(
+    downloaded_reports: tuple[Path, Path],
+) -> None:
+    downloads, checkout = downloaded_reports
+    configuration = (WORKFLOWS.parents[1] / "sonar-project.properties").read_text(encoding="utf-8")
+    properties = dict(line.split("=", 1) for line in configuration.splitlines())
+
+    sonar_coverage.stage_reports(downloads, checkout)
+
+    assert (
+        checkout / properties["sonar.python.coverage.reportPaths"]
+    ).read_bytes() == b"python report"
+    assert (
+        checkout / properties["sonar.javascript.lcov.reportPaths"]
+    ).read_bytes() == b"web report"
+
+
+@pytest.mark.parametrize(
+    "entries",
+    [
+        {"coverage.xml": ""},
+        {"coverage.xml": "report", "../unexpected": "payload"},
+        {"nested/coverage.xml": "report"},
+    ],
+)
+def test_staging_refuses_an_unexpected_or_empty_report(
+    downloaded_reports: tuple[Path, Path], entries: dict[str, str]
+) -> None:
+    downloads, checkout = downloaded_reports
+    with ZipFile(downloads / "sonar-python/artifact.zip", "w") as archive:
+        for name, content in entries.items():
+            archive.writestr(name, content)
+
+    with pytest.raises(SystemExit, match=r"Expected only a nonempty coverage\.xml in the archive"):
+        sonar_coverage.stage_reports(downloads, checkout)
+
+    assert not checkout.exists()
+    assert not (checkout.parent / "unexpected").exists()
+
+
+@pytest.mark.parametrize("extra_archive", [False, True])
+def test_staging_refuses_an_invalid_or_ambiguous_download(
+    downloaded_reports: tuple[Path, Path], extra_archive: bool
+) -> None:
+    downloads, checkout = downloaded_reports
+    name = "another.zip" if extra_archive else "artifact.zip"
+    (downloads / "sonar-python" / name).write_bytes(b"not a ZIP archive")
+
+    with pytest.raises(SystemExit, match="Cannot stage Sonar coverage"):
+        sonar_coverage.stage_reports(downloads, checkout)
+
+    assert not checkout.exists()
+
+
+def _routed_files(routing_checkout: dict[str, Any]) -> list[str]:
+    return [
+        pattern.removeprefix("/")
+        for pattern in routing_checkout["with"]["sparse-checkout"].splitlines()
+    ]
+
+
+def _git(root: Path, *arguments: str, check: bool = True) -> str:
+    assert GIT is not None
+    identity = ("-c", "user.name=Test", "-c", "user.email=test@example.invalid")
+    # GIT_DIR and similar variables exported to hooks would redirect these commands into the
+    # repository that runs the tests.
+    environment = {name: value for name, value in os.environ.items() if not name.startswith("GIT_")}
+    result = subprocess.run(  # noqa: S603 -- Resolved git executable on a test repository.
+        [GIT, "-C", str(root), *identity, "-c", "commit.gpgsign=false", *arguments],
+        check=check,
+        capture_output=True,
+        text=True,
+        env=environment,
+        timeout=60,
+    )
+    return result.stdout.strip()
+
+
+def _check_out(workspace: Path, source: Path, sha: str, options: dict[str, Any]) -> Path:
+    # The git sequence of the pinned checkout action, as its source and the hosted log show it.
+    root = workspace / str(options.get("path", "."))
+    if (root / ".git").is_dir():
+        _git(root, "clean", "-ffdx")
+        _git(root, "reset", "--hard", "HEAD")
+    else:
+        root.mkdir(parents=True, exist_ok=True)
+        removed = Path(mkdtemp(dir=workspace.parent))
+        for entry in root.iterdir():
+            entry.rename(removed / entry.name)
+        _git(root, "init", "--quiet")
+        _git(root, "remote", "add", "origin", str(source))
+    _git(root, "fetch", "--quiet", "origin", sha)
+    if "sparse-checkout" in options:
+        assert options["sparse-checkout-cone-mode"] is False
+        _git(root, "config", "core.sparseCheckout", "true")
+        patterns = root / _git(root, "rev-parse", "--git-path", "info/sparse-checkout")
+        patterns.parent.mkdir(exist_ok=True)
+        with patterns.open("a", encoding="utf-8", newline="") as stream:
+            stream.write("\n" + "\n".join(options["sparse-checkout"].splitlines()) + "\n")
+    else:
+        _git(root, "sparse-checkout", "disable")
+        _git(root, "config", "--local", "--unset-all", "extensions.worktreeConfig", check=False)
+    _git(root, "checkout", "--quiet", "--force", sha)
+    return root
+
+
+def _working_tree(root: Path) -> set[str]:
+    return {
+        path.relative_to(root).as_posix()
+        for path in root.rglob("*")
+        if path.is_file() and ".git" not in path.relative_to(root).parts
+    }
+
+
+def test_the_analysed_checkout_holds_the_landed_tree_not_the_routing_patterns(
+    tmp_path: Path,
+) -> None:
+    routing_checkout, route, checkout, *_ = workflow("sonar-main.yml")["jobs"]["sonar"]["steps"]
+    routed = _routed_files(routing_checkout)
+    landed = {*routed, "scripts/sonar_configuration.py", "sonar-project.properties"}
+    source = tmp_path / "source"
+    for path in landed:
+        (source / path).parent.mkdir(parents=True, exist_ok=True)
+        (source / path).write_text(path, encoding="utf-8")
+    _git(source, "init", "--quiet")
+    _git(source, "add", "--all")
+    _git(source, "commit", "--quiet", "--message", "landing")
+    sha = _git(source, "rev-parse", "HEAD")
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+
+    _check_out(workspace, source, sha, routing_checkout["with"])
+    assert _working_tree(workspace / route.get("working-directory", ".")) == set(routed)
+
+    analysed = _check_out(workspace, source, sha, checkout["with"])
+    assert analysed == workspace
+    assert _working_tree(analysed) == landed
+
+
+def test_sonar_main_routes_from_only_the_sparse_checkout(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    routing_checkout, route, *_ = workflow("sonar-main.yml")["jobs"]["sonar"]["steps"]
+    for path in _routed_files(routing_checkout):
+        destination = tmp_path / routing_checkout["with"]["path"] / path
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        copyfile(WORKFLOWS.parents[1] / path, destination)
+
+    monkeypatch.delenv("SONAR_ENABLED", raising=False)
+    _, *arguments = route["run"].split()
+    result = subprocess.run(  # noqa: S603
+        [sys.executable, "-E", "-S", *arguments],
+        cwd=tmp_path / route["working-directory"],
+        capture_output=True,
+        text=True,
+        timeout=10,
+        check=False,
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert result.stdout == "::notice::Skipping Sonar main because SONAR_ENABLED is not true.\n"
+
+
+def test_proven_main_analysis_runs_outside_release_ci_with_read_only_permissions() -> None:
+    document = workflow("sonar-main.yml")
+    assert document[True] == {
+        "workflow_run": {"workflows": ["CI"], "types": ["completed"], "branches": ["main"]}
+    }
+    assert document["permissions"] == {
+        "actions": "read",
+        "contents": "read",
+        "pull-requests": "read",
+    }
+    assert "concurrency" not in document
+    job = document["jobs"]["sonar"]
+    assert job["concurrency"] == {
+        "group": "sonar-main",
+        "cancel-in-progress": False,
+        "queue": "max",
+    }
+    assert job["if"].split(" && ") == [
+        "github.ref == 'refs/heads/main'",
+        "github.event.workflow_run.event == 'push'",
+        "github.event.workflow_run.path == '.github/workflows/ci.yml'",
+        "github.event.workflow_run.repository.full_name == github.repository",
+        "github.event.workflow_run.head_repository.full_name == github.repository",
+        "github.event.workflow_run.head_branch == 'main'",
+    ]
+    routing_checkout, route, checkout, validate, *report_steps, confirm, scan = job["steps"]
+    assert job["env"] == {"SONAR_ENABLED": "${{ vars.SONAR_ENABLED }}"}
+    assert routing_checkout["uses"] == checkout["uses"]
+    assert routing_checkout["with"] == {
+        "ref": "${{ github.workflow_sha }}",
+        "path": "routing",
+        "persist-credentials": False,
+        "sparse-checkout-cone-mode": False,
+        "sparse-checkout": (
+            "/deploy/__init__.py\n/deploy/release_authorization.py\n"
+            "/scripts/__init__.py\n/scripts/sonar_main.py\n"
+        ),
+    }
+    assert route["id"] == "landing"
+    assert route["working-directory"] == routing_checkout["with"]["path"]
+    assert route["run"] == "python3 -m scripts.sonar_main"
+    assert route["env"] == confirm["env"] == {"GH_TOKEN": "${{ github.token }}"}
+    assert checkout["with"] == {
+        "ref": SOURCE_SHA,
+        "fetch-depth": 0,
+        "persist-credentials": False,
+    }
+    assert all(
+        candidate.get("if") == PROVEN_ONLY
+        for candidate in [checkout, validate, *report_steps, confirm]
+    )
+    assert all(
+        "working-directory" not in candidate for candidate in [validate, *report_steps, confirm]
+    )
+    assert scan["with"].keys() == {"args"}
+    assert report_steps[-1]["run"] == "python3 -m scripts.sonar_coverage --stage"
+    assert confirm["run"] == "python3 -m scripts.sonar_main --confirm-tip"
+    assert confirm["id"] == "tip"
+    assert scan["if"] == "steps.tip.outputs.analyse == 'true'"
+    assert "continue-on-error" not in str(job)
+
+
+def test_main_and_ci_scan_with_the_same_configuration_and_producer_names() -> None:
+    ci = ci_jobs()
+    main = workflow("sonar-main.yml")["jobs"]["sonar"]
+    *prior, scan = main["steps"]
+    (ci_scan,) = [
+        candidate
+        for candidate in ci["sonar"]["steps"]
+        if candidate.get("uses", "").startswith("SonarSource/sonarqube-scan-action@")
+    ]
+    assert scan["uses"] == ci_scan["uses"]
+    assert scan["env"] == ci_scan["env"]
+    assert scan["with"]["args"] == f"-Dsonar.branch.name=main -Dsonar.scm.revision={SOURCE_SHA}"
+    validate = step(main, "Validate Sonar configuration")
+    ci_validate = step(ci["sonar"], validate["name"])
+    assert ci["sonar"]["steps"].index(ci_validate) < ci["sonar"]["steps"].index(ci_scan)
+    assert validate["run"] == ci_validate["run"] == "python3 scripts/sonar_configuration.py"
+    assert validate["env"] == ci_validate["env"] == scan["env"]
+    assert all("SONAR_TOKEN" not in str(candidate) for candidate in prior if candidate != validate)
+
+    assert {
+        job: ci[job]["name"]
+        for job in (
+            "merge_proof",
+            "python_coverage",
+            "web_coverage",
+            "scientific",
+            "static",
+            "browser_scenarios",
+            "sonar",
+        )
+    } == {
+        "merge_proof": "Proof from PR run",
+        "python_coverage": "Python coverage",
+        "web_coverage": "Web coverage",
+        "scientific": "Scientific libraries",
+        "static": "Static checks",
+        "browser_scenarios": "Browser scenarios",
+        "sonar": "Sonar quality gate",
+    }
+
+    for language, artifact in (("python", "coverage"), ("web", "web-coverage")):
+        (upload,) = [
+            candidate
+            for candidate in ci[f"{language}_coverage"]["steps"]
+            if candidate.get("id") == artifact
+        ]
+        assert upload["with"]["name"] == artifact
+        reference = f"${{{{ steps.reports.outputs.{language} }}}}"
+        (download,) = [
+            candidate["with"]
+            for candidate in prior
+            if candidate.get("with", {}).get("artifact-ids") == reference
+        ]
+        assert download["run-id"] == "${{ steps.reports.outputs.run }}"
+        assert download["github-token"] == "${{ github.token }}"
+        assert download["digest-mismatch"] == "error"
+        assert download["skip-decompress"] is True
+        assert download["path"] == f"${{{{ runner.temp }}}}/sonar-{language}"

@@ -1,0 +1,104 @@
+import json
+from collections import Counter
+from collections.abc import Mapping
+from dataclasses import asdict
+from datetime import datetime
+from typing import cast
+
+from django.core.serializers.json import DjangoJSONEncoder
+
+from pyracast.forecast_method.contract import DayForecast, PlantFacts
+from pyracast.irradiance import local_day_bounds
+from pyracast.plants.capacity import Row
+from pyracast.plants.forecasting import configuration_payload
+from pyracast.plants.incident_forecasts import MethodDayPower, incident_scenario
+from pyracast.plants.models import PlantConfiguration
+from pyracast.plants.numerics import PowerInterval, forecast
+from pyracast.solar import daylight_window
+
+from .gate import HOUR
+
+
+def _json(value: object) -> object:
+    return json.loads(json.dumps(value, cls=DjangoJSONEncoder, allow_nan=False))
+
+
+def figures(
+    day: DayForecast,
+    plant: PlantFacts,
+    capacity: Row,
+    configuration: PlantConfiguration,
+    version: str,
+    slot: datetime,
+    issued_at: datetime,
+    *,
+    label: datetime,
+) -> dict[str, object]:
+    start, end = local_day_bounds(day.day, plant.timezone)
+    daylight = daylight_window(day.day, plant.timezone, plant.site.latitude, plant.site.longitude)
+    steps = tuple(PowerInterval(hour.start, hour.start + HOUR, hour.power_mw) for hour in day.hours)
+    method_day = MethodDayPower(steps, daylight, capacity)
+    common: Mapping[str, object] = {
+        "model_version": version,
+        "configuration": configuration_payload(configuration, capacity),
+        "provenance": {
+            "series": version,
+            "slot_at": label.isoformat(),
+            "issued_at": issued_at.isoformat(),
+            "members": [member.value for member in day.members_used],
+        },
+    }
+    payloads = {}
+    scenarios = {}
+    for resolution in (30, 60):
+        payload = forecast(
+            steps,
+            start=start,
+            end=end,
+            resolution_minutes=resolution,
+            limit_mw=capacity.export_limit_mw,
+            daylight=daylight,
+        )
+        if payload["complete"] is not True:
+            raise ValueError("An issued day requires complete hourly power")
+        payload.update(common)
+        payload["quality_flags"] = [
+            flag
+            for flag in cast(list[str], payload["quality_flags"])
+            if flag != "unvalidated_plant_proxy"
+        ]
+        payloads[str(resolution)] = payload
+        scenarios[str(resolution)] = incident_scenario(
+            {
+                "plant_id": configuration.plant_id,
+                "configuration_id": configuration.pk,
+                "calibration_id": None,
+                "result": payload,
+            },
+            day.day,
+            resolution,
+            slot,
+            method_day=method_day,
+        ).scenario
+    return {
+        "payloads": payloads,
+        "outage_scenarios": _json(scenarios),
+        "stages": _json(asdict(day.stages)) if day.stages is not None else None,
+        "steps": [
+            {
+                **asdict(step),
+                "start": step.start.isoformat(),
+                "end": step.end.isoformat(),
+                "source": hour.source,
+            }
+            for step, hour in zip(steps, day.hours, strict=True)
+        ],
+    }
+
+
+def day_diagnostics(day: DayForecast) -> dict[str, object]:
+    return {
+        "method": _json(asdict(day.diagnostics)),
+        "members": [member.value for member in day.members_used],
+        "source_counts": Counter(hour.source for hour in day.hours),
+    }

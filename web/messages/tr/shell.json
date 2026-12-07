@@ -1,0 +1,34 @@
+{
+    "Bootstrap": {
+        "title": "Pyracast açılamadı",
+        "retry": "Tekrar dene",
+        "loading": "Yükleniyor…",
+        "savedFiguresUnchecked": "Bu cihazda saklanan değerler kontrol edilemedi. Tekrar deneyin."
+    },
+    "AppError": {
+        "title": "Bu sayfa görüntülenemedi",
+        "retry": "Tekrar dene",
+        "reload": "Sayfayı yenile",
+        "start": "Başlangıç ekranına git"
+    },
+    "Language": {
+        "label": "Dil",
+        "saving": "Kaydediliyor…",
+        "failed": "Dil kaydedilemedi. Tekrar deneyin.",
+        "unavailable": "Dil yüklenemedi. Sayfayı yenileyin.",
+        "reload": "Sayfayı yenile"
+    },
+    "Errors": {
+        "request": "Bir sorun oluştu. Tekrar deneyin.",
+        "invalidResponse": "Bir sorun oluştu. Tekrar deneyin.",
+        "reference": "Referans: {reference}",
+        "network": "Pyracast'e ulaşılamadı. Bağlantınızı kontrol edip tekrar deneyin.",
+        "unconfirmedTitle": "Sonuç bilinmiyor",
+        "unconfirmed": "Kaydedilip kaydedilmediği bilinmiyor. Yeniden göndermeden önce kontrol edin.",
+        "unconfirmedRepeatable": "Kaydedilip kaydedilmediği bilinmiyor. Girdiğiniz bilgiler duruyor; yeniden gönderebilirsiniz.",
+        "sessionChanged": "Başka bir sekmede giriş veya çıkış yaptınız.",
+        "notSentSigningOut": "Çıkış yapıldığı için gönderilmedi.",
+        "supportEnded": "Destek ziyareti sona erdi.",
+        "unexpected": "Bir sorun oluştu. Tekrar deneyin."
+    }
+}

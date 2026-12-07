@@ -1,0 +1,30 @@
+{% extends "admin/workspace/base.html" %}
+{% load i18n %}
+{% block title %}{% translate "Provider accounts" %}{% endblock %}
+{% block heading %}{% translate "Provider accounts" %}{% endblock %}
+{% block lead %}<p class="lead">{% translate "Each account's key and daily request budget are shared by every plant that uses it." %}</p>{% endblock %}
+{% block content %}
+  <section class="panel" aria-labelledby="accounts-title">
+    <div class="panel-head"><h2 id="accounts-title">{% translate "Provider accounts" %} <span class="muted">{{ accounts|length }}</span></h2></div>
+    {% if accounts %}
+      <div class="table-wrap" role="region" aria-labelledby="accounts-title" tabindex="0">
+        <table class="table table--stack">
+          <thead><tr>
+            <th scope="col">{% translate "Account" %}</th>
+            <th scope="col" class="cell-fit">{% translate "Plants" %}</th>
+            <th scope="col" class="cell-fit">{% translate "Requests today (UTC)" %}</th>
+            <th scope="col" class="cell-fit">{% translate "Left today" %}</th>
+            <th scope="col">{% translate "State" %}</th>
+          </tr></thead>
+          <tbody>{% for row in accounts %}<tr>
+            <th scope="row" data-label="{% translate "Account" %}"><a class="row-title" href="{% url 'admin:workspace_provider_account' row.account.pk %}">{{ row.account.get_provider_display }} · {{ row.account.external_account_id }}</a></th>
+            <td data-label="{% translate "Plants" %}">{{ row.plants }}</td>
+            <td data-label="{% translate "Requests today (UTC)" %}">{{ row.used_today }} / {{ row.account.daily_quota }}</td>
+            <td data-label="{% translate "Left today" %}">{{ row.remaining_today }}</td>
+            <td data-label="{% translate "State" %}">{% if not row.account.enabled %}<span class="badge badge--not-configured">{% translate "Disabled" %}</span>{% elif row.key_rejected %}<span class="badge badge--failed">{% translate "Key rejected" %}</span>{% elif row.delayed %}<span class="badge badge--provider-delay">{% translate "Provider delay" %}</span>{% else %}<span class="badge badge--healthy">{% translate "Ready" %}</span>{% endif %}</td>
+          </tr>{% endfor %}</tbody>
+        </table>
+      </div>
+    {% else %}<p class="empty">{% translate "No provider account yet. An account is added with the first plant that uses it." %}</p>{% endif %}
+  </section>
+{% endblock %}

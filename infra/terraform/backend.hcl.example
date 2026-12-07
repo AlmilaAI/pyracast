@@ -1,0 +1,2 @@
+bucket = "REPLACE_WITH_PRIVATE_VERSIONED_STATE_BUCKET"
+prefix = "production"

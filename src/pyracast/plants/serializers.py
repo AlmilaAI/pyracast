@@ -1,0 +1,949 @@
+from dataclasses import fields as dataclass_fields
+from datetime import time
+from math import isfinite
+from typing import Any
+
+from django.db import models
+from django.utils import timezone
+from django.utils.dateparse import parse_datetime
+from django.utils.formats import number_format
+from django.utils.translation import gettext
+from drf_spectacular.utils import extend_schema_field
+from rest_framework import serializers
+
+from pyracast.api.public import Allowlist, projected
+from pyracast.api.serializers import (
+    DaylightOutput,
+    FiniteFloat,
+    ForecastEnvelope,
+    InputSerializer,
+    PlantName,
+    SelectedForecastEnvelope,
+    SingleChoice,
+    SingleQueryValue,
+)
+from pyracast.change_requests.models import ProductionChangeAction
+from pyracast.errors import ENTER_A_VALUE, UNEXPECTED, UNKNOWN_FORECAST_TIME, DomainError, ErrorCode
+from pyracast.forecasts.selection import REQUESTED_MODES, SELECTION_RULES
+from pyracast.local_time import CLOCK_PATTERN
+from pyracast.plants.capacity import (
+    POSITIVE_CAPACITY,
+    Add,
+    Correct,
+    Delete,
+    Operation,
+    Row,
+    Values,
+    details,
+    in_force,
+    local_day,
+    plant_capacity,
+    row_state,
+)
+from pyracast.plants.compared_hours import ComparedHour
+from pyracast.plants.day_reason import DayReason
+from pyracast.plants.models import (
+    MeasurementBasis,
+    MountingType,
+    ObservationQuality,
+    Plant,
+    PlantConfiguration,
+    PlantSubmission,
+    ProductionObservation,
+)
+from pyracast.plants.parameters import (
+    EIC_CODE_LENGTH,
+    MOUNTING_REQUIRED,
+    PRODUCTION_START_REQUIRED,
+    PlantParameters,
+    declaration,
+    normalize_eic,
+)
+from pyracast.plants.plan_comparison import (
+    PLAN_AVAILABILITIES,
+    PLAN_MODES,
+    PlanComparisonDay,
+    PlanComparisonHour,
+    PlanComparisonSummary,
+    PlanSource,
+)
+from pyracast.plants.plan_financial_scenario import PlanFinancialScenario
+from pyracast.plants.production_changes import PRODUCTION_BATCH_LIMIT, ROW_TIME_INVALID
+
+
+class AwareDateTime(serializers.DateTimeField):
+    def to_internal_value(self, value: Any) -> Any:
+        if not isinstance(value, str):
+            raise serializers.ValidationError(UNEXPECTED)
+        try:
+            parsed = parse_datetime(value)
+        except ValueError:
+            parsed = None
+        if parsed is None or parsed.utcoffset() is None:
+            raise serializers.ValidationError(UNEXPECTED)
+        return super().to_internal_value(value)
+
+
+@extend_schema_field({"type": "string", "maxLength": EIC_CODE_LENGTH})
+class DeclaredEicField(serializers.CharField):
+    def to_internal_value(self, data: Any) -> str:
+        try:
+            return normalize_eic(super().to_internal_value(data))
+        except DomainError as error:
+            raise serializers.ValidationError(error.messages) from error
+
+
+class PlantParametersInput(InputSerializer):
+    name = PlantName()
+    inverter_capacity_mw = FiniteFloat(
+        min_value=0, above=0, allow_null=True, required=False, default=None
+    )
+    measurement_basis = serializers.ChoiceField(
+        choices=MeasurementBasis.choices, default=MeasurementBasis.NET_EXPORT
+    )
+    mounting_type = serializers.ChoiceField(
+        choices=MountingType.choices,
+        error_messages=dict.fromkeys(("required", "null", "invalid_choice"), MOUNTING_REQUIRED),
+    )
+    production_start = serializers.DateField(
+        error_messages=dict.fromkeys(("required", "null"), PRODUCTION_START_REQUIRED)
+    )
+    eic = DeclaredEicField(required=False, allow_blank=True)
+
+    def parameters(self) -> PlantParameters:
+        return PlantParameters(
+            **{
+                field.name: self.validated_data[field.name]
+                for field in dataclass_fields(PlantParameters)
+                if field.name in self.validated_data
+            }
+        )
+
+
+class CapacityValueField(FiniteFloat):
+    def __init__(self, **kwargs: Any) -> None:
+        super().__init__(
+            min_value=0,
+            error_messages=dict.fromkeys(
+                ("required", "null", "invalid", "min_value"), POSITIVE_CAPACITY
+            ),
+            **kwargs,
+        )
+
+    def to_internal_value(self, data: Any) -> float:
+        value = super().to_internal_value(data)
+        if not isfinite(value) or value <= 0:
+            raise serializers.ValidationError(POSITIVE_CAPACITY)
+        return value
+
+
+class PlantInput(PlantParametersInput):
+    dc_capacity_mw = CapacityValueField()
+    export_limit_mw = CapacityValueField()
+    capacities_from = serializers.DateField(required=False)
+
+    def capacity_values(self) -> Values:
+        data = self.validated_data
+        return Values(data["export_limit_mw"], data["dc_capacity_mw"], data.get("capacities_from"))
+
+
+class CapacityOperationInput(InputSerializer):
+    operation = serializers.ChoiceField(choices=("add", "correct", "delete"))
+    revision = serializers.IntegerField(min_value=1)
+    entry = serializers.IntegerField(min_value=1, required=False)
+    first_day = serializers.DateField(required=False)
+    dc_capacity_mw = CapacityValueField(required=False)
+    export_limit_mw = CapacityValueField(required=False)
+
+    def validate(self, attrs: dict[str, Any]) -> dict[str, Any]:
+        operation = attrs["operation"]
+        required = {
+            "add": {"first_day", "dc_capacity_mw", "export_limit_mw"},
+            "correct": {"entry", "first_day", "dc_capacity_mw", "export_limit_mw"},
+            "delete": {"entry"},
+        }[operation]
+        values = attrs.keys() - {"operation", "revision"}
+        if values - required:
+            raise serializers.ValidationError({"non_field_errors": [UNEXPECTED]})
+        if missing := required - values:
+            raise serializers.ValidationError(
+                {
+                    field: [POSITIVE_CAPACITY if field.endswith("_mw") else ENTER_A_VALUE]
+                    for field in sorted(missing)
+                }
+            )
+        return attrs
+
+    def change(self) -> Operation:
+        data = self.validated_data
+        if data["operation"] == "delete":
+            return Delete(data["entry"])
+        row = Row(
+            data.get("entry", 0), data["first_day"], data["export_limit_mw"], data["dc_capacity_mw"]
+        )
+        return Add(row) if data["operation"] == "add" else Correct(row)
+
+
+class PlantRevisionInput(PlantParametersInput):
+    expected_revision = serializers.IntegerField(
+        min_value=1, help_text="The parameters_revision the change was made from."
+    )
+
+
+class PlantParametersOutput(serializers.Serializer[PlantSubmission | PlantConfiguration]):
+    inverter_capacity_mw = serializers.FloatField(allow_null=True)
+    measurement_basis = serializers.ChoiceField(choices=MeasurementBasis.choices)
+    mounting_type = serializers.ChoiceField(choices=MountingType.choices)
+    production_start = serializers.DateField()
+    eic = serializers.CharField(max_length=16, allow_blank=True)
+
+
+class ConfigurationOutput(serializers.ModelSerializer[PlantConfiguration]):
+    class Meta:
+        model = PlantConfiguration
+        fields = (
+            "id",
+            "revision",
+            "inverter_capacity_mw",
+            "measurement_basis",
+            "mounting_type",
+            "production_start",
+            "eic",
+            "created_at",
+        )
+        read_only_fields = fields
+
+
+class CapacityRowOutput(serializers.Serializer[dict[str, Any]]):
+    entry = serializers.IntegerField()
+    first_day = serializers.DateField()
+    export_limit_mw = serializers.FloatField()
+    dc_capacity_mw = serializers.FloatField()
+    state = serializers.ChoiceField(choices=("current", "planned", "past"))
+
+
+class CapacityOutput(serializers.Serializer[dict[str, Any]]):
+    revision = serializers.IntegerField()
+    rows = CapacityRowOutput(many=True)
+
+
+class PlantOutput(serializers.ModelSerializer[Plant]):
+    capacity = serializers.SerializerMethodField()
+
+    @extend_schema_field(CapacityOutput)
+    def get_capacity(self, plant: Plant) -> dict[str, Any]:
+        revision, rows = plant_capacity(plant)
+        today = local_day(timezone.now(), plant.region.timezone)
+        current = in_force(rows, today)
+        return {
+            "revision": revision,
+            "rows": [
+                details(row) | {"entry": row.entry, "state": row_state(row, current, today)}
+                for row in reversed(rows)
+            ],
+        }
+
+    region_id = serializers.IntegerField()
+    current_configuration = ConfigurationOutput(allow_null=True)
+    parameters = serializers.SerializerMethodField(
+        help_text="The declared values: those awaiting approval, else the current configuration."
+    )
+
+    @extend_schema_field(PlantParametersOutput(allow_null=True))
+    def get_parameters(self, plant: Plant) -> dict[str, Any] | None:
+        record = declaration(plant)
+        return None if record is None else dict(PlantParametersOutput(record).data)
+
+    class Meta:
+        model = Plant
+        fields = (
+            "id",
+            "name",
+            "region_id",
+            "current_configuration",
+            "parameters",
+            "parameters_revision",
+            "capacity",
+            "created_at",
+        )
+        read_only_fields = fields
+
+
+class PlantConflict(serializers.Serializer[dict[str, Any]]):
+    code = serializers.ChoiceField(choices=ErrorCode.choices)
+    message = serializers.CharField()
+    current = PlantOutput()
+
+
+class ObservationRow(InputSerializer):
+    starts_at = AwareDateTime()
+    ends_at = AwareDateTime()
+    energy = FiniteFloat(min_value=0)
+    quality = serializers.ChoiceField(
+        choices=ObservationQuality.choices, default=ObservationQuality.VALID
+    )
+    source = serializers.CharField(max_length=200)  # type: ignore[assignment]
+
+
+class ObservationImport(InputSerializer):
+    configuration_id = serializers.IntegerField(min_value=1)
+    unit = serializers.ChoiceField(choices=("MWh", "kWh"))
+    observations: Any = serializers.ListSerializer(
+        child=ObservationRow(), allow_empty=False, max_length=PRODUCTION_BATCH_LIMIT
+    )
+
+    def to_internal_value(self, data: Any) -> dict[str, Any]:
+        try:
+            return super().to_internal_value(data)
+        except serializers.ValidationError as error:
+            raise serializers.ValidationError(_with_row_times(error.detail)) from error
+
+
+TIME_FIELDS = frozenset(("starts_at", "ends_at"))
+
+
+def _with_row_times(detail: Any) -> Any:
+    rows = detail.get("observations") if isinstance(detail, dict) else None
+    if not isinstance(rows, dict):
+        return detail
+    named: dict[object, object] = {}
+    sentences: list[str] = []
+    for index, row in rows.items():
+        if isinstance(index, int) and isinstance(row, dict) and row.keys() & TIME_FIELDS:
+            # Rows are numbered as lines of the uploaded file, whose first line is the header.
+            sentence = str(
+                ROW_TIME_INVALID % {"row": number_format(index + 2, force_grouping=True)}
+            )
+            sentences.append(sentence)
+            row = {
+                field: [sentence] if field in TIME_FIELDS else text for field, text in row.items()
+            }
+        named[index] = row
+    if not sentences:
+        return detail
+    return detail | {"observations": named, "non_field_errors": sentences[:1]}
+
+
+class ObservationImportOutput(serializers.Serializer[dict[str, Any]]):
+    created = serializers.IntegerField()
+    existing = serializers.IntegerField()
+    count = serializers.IntegerField()
+    ids = serializers.ListField(child=serializers.IntegerField())
+
+
+class ProductionChangeRow(InputSerializer):
+    starts_at = AwareDateTime()
+    ends_at = AwareDateTime()
+    expected_revision_id = serializers.IntegerField(min_value=1, allow_null=True)
+    action = serializers.ChoiceField(choices=ProductionChangeAction.choices)
+    energy = FiniteFloat(min_value=0, required=False)
+    quality = serializers.ChoiceField(
+        choices=ObservationQuality.choices, default=ObservationQuality.VALID
+    )
+    source = serializers.CharField(max_length=200, default="operator")  # type: ignore[assignment]
+
+    def validate(self, attrs: dict[str, Any]) -> dict[str, Any]:
+        if attrs["action"] == ProductionChangeAction.SET and "energy" not in attrs:
+            raise serializers.ValidationError({"energy": ENTER_A_VALUE})
+        return attrs
+
+
+class ProductionChangesInput(InputSerializer):
+    configuration_id = serializers.IntegerField(min_value=1)
+    unit = serializers.ChoiceField(choices=("MWh", "kWh"))
+    changes: Any = serializers.ListSerializer(
+        child=ProductionChangeRow(), allow_empty=False, max_length=PRODUCTION_BATCH_LIMIT
+    )
+
+
+class ProductionCommitInput(ProductionChangesInput):
+    origin = serializers.ChoiceField(choices=("editor", "csv_import"), required=False)
+    file_name = serializers.CharField(max_length=255, required=False)
+    file_sha256 = serializers.RegexField(r"^[0-9a-f]{64}$", required=False)
+    confirm_implausible = serializers.BooleanField(default=False)
+
+
+class ProductionPreviewRowOutput(serializers.Serializer[dict[str, Any]]):
+    starts_at = serializers.DateTimeField()
+    ends_at = serializers.DateTimeField()
+    current_energy_mwh = serializers.FloatField(allow_null=True)
+    new_energy_mwh = serializers.FloatField()
+    corrected = serializers.BooleanField()
+
+
+class ProductionPreviewWarningOutput(serializers.Serializer[dict[str, Any]]):
+    code = serializers.ChoiceField(choices=("provider_hour_incomplete", "energy_exceeds_capacity"))
+    starts_at = serializers.DateTimeField()
+    ends_at = serializers.DateTimeField()
+
+
+class ProductionPreviewOutput(serializers.Serializer[dict[str, Any]]):
+    changes = ProductionChangeRow(many=True)
+    preview = ProductionPreviewRowOutput(many=True)
+    warnings = ProductionPreviewWarningOutput(many=True)
+
+
+class ObservationOutput(serializers.ModelSerializer[ProductionObservation]):
+    configuration_id = serializers.IntegerField()
+    supersedes_id = serializers.IntegerField(allow_null=True)
+
+    class Meta:
+        model = ProductionObservation
+        fields = (
+            "id",
+            "configuration_id",
+            "starts_at",
+            "ends_at",
+            "energy_mwh",
+            "quality",
+            "source",
+            "created_at",
+            "supersedes_id",
+            "is_reverted",
+        )
+        read_only_fields = fields
+
+
+class ProductionQuery(InputSerializer):
+    start_date = serializers.DateField(required=False)
+    end_date = serializers.DateField(required=False)
+    resolution_minutes = serializers.ChoiceField(choices=(30, 60), default=60)
+    daylight_only = serializers.BooleanField(default=False)
+    native_intervals = serializers.BooleanField(default=False)
+
+
+FORECAST_TIME_PATTERN = rf"^{CLOCK_PATTERN.pattern}(?![\s\S])"
+
+
+class ForecastTimeField(SingleQueryValue, serializers.RegexField):
+    pass
+
+
+_CUSTOMER_PLAN_SOURCES: dict[PlanSource, str] = {
+    "epias_first_kgup": "first_kgup",
+    "company": "company",
+}
+_INTERNAL_PLAN_SOURCES = {public: internal for internal, public in _CUSTOMER_PLAN_SOURCES.items()}
+
+
+class _ComparisonSourceOutput(serializers.ChoiceField):
+    def to_representation(self, value: Any) -> Any:
+        return _CUSTOMER_PLAN_SOURCES.get(value, value)
+
+
+class PerformanceQuery(InputSerializer):
+    start_date = serializers.DateField(required=False)
+    end_date = serializers.DateField(required=False)
+    forecast_time = ForecastTimeField(
+        FORECAST_TIME_PATTERN,
+        required=False,
+        trim_whitespace=False,
+        error_messages={"invalid": UNKNOWN_FORECAST_TIME, "blank": UNKNOWN_FORECAST_TIME},
+    )
+    plan_mode = SingleChoice(choices=PLAN_MODES, default="live")
+    plan_source = SingleChoice(choices=tuple(_INTERNAL_PLAN_SOURCES), required=False)
+
+    @staticmethod
+    def validate_forecast_time(value: str) -> time:
+        return time.fromisoformat(value)
+
+    @staticmethod
+    def validate_plan_source(value: str) -> PlanSource:
+        return _INTERNAL_PLAN_SOURCES[value]
+
+    def validate(self, attrs: dict[str, Any]) -> dict[str, Any]:
+        if attrs["plan_mode"] == "automatic" and attrs.get("plan_source") == "company":
+            message = gettext("Automatic plan comparison requires First KGÜP.")
+            raise serializers.ValidationError({"plan_source": message})
+        return attrs
+
+
+class IssueOutput(serializers.Serializer[Any]):
+    slot_at = serializers.DateTimeField()
+    issued_at = serializers.DateTimeField()
+
+
+class PerformanceHour(serializers.Serializer[ComparedHour]):
+    start = serializers.DateTimeField()
+    end = serializers.DateTimeField()
+    measured_energy_mwh = serializers.FloatField(allow_null=True)
+    predicted_energy_mwh = serializers.FloatField(allow_null=True)
+    error_mwh = serializers.FloatField(allow_null=True)
+    provisional_production = serializers.BooleanField()
+
+
+class PlanCostOutput(serializers.CharField):
+    def to_representation(self, value: object) -> str:
+        if not value:
+            return "0"
+        digits = format(value, "f")
+        return digits.rstrip("0").rstrip(".") if "." in digits else digits
+
+
+class PlanComparisonHourOutput(serializers.Serializer[PlanComparisonHour]):
+    start = serializers.DateTimeField()
+    end = serializers.DateTimeField()
+    planned_energy_mwh = serializers.FloatField()
+    forecast_energy_mwh = serializers.FloatField(allow_null=True)
+    actual_energy_mwh = serializers.FloatField(allow_null=True)
+    provisional_production = serializers.BooleanField()
+    plan_cost = PlanCostOutput(allow_null=True)
+    pyracast_cost = PlanCostOutput(allow_null=True)
+    savings = PlanCostOutput(allow_null=True)
+    currency = serializers.CharField(allow_null=True)
+
+
+class PlanComparisonDayOutput(serializers.Serializer[PlanComparisonDay]):
+    source = _ComparisonSourceOutput(choices=tuple(_INTERNAL_PLAN_SOURCES))  # type: ignore[assignment]
+    measurement_basis = serializers.ChoiceField(choices=MeasurementBasis.choices, allow_null=True)
+    measurement_basis_matches = serializers.BooleanField()
+    decision_at = serializers.DateTimeField(allow_null=True)
+    comparison_cutoff_at = serializers.DateTimeField()
+    retrieved_at = serializers.DateTimeField(allow_null=True)
+    forecast_slot_at = serializers.DateTimeField(allow_null=True)
+    forecast_issued_at = serializers.DateTimeField(allow_null=True)
+    forecast_calculated_at = serializers.DateTimeField(allow_null=True)
+    forecast_configuration_assumed = serializers.BooleanField(allow_null=True)
+    planned_hours = serializers.IntegerField()
+    matched_hours = serializers.IntegerField()
+    planned_energy_mwh = serializers.FloatField(allow_null=True)
+    plan_error_mwh = serializers.FloatField(allow_null=True)
+    plan_hourly_mae_mwh = serializers.FloatField(allow_null=True)
+    forecast_hourly_mae_mwh = serializers.FloatField(allow_null=True)
+    hours = PlanComparisonHourOutput(many=True)
+
+
+class PlanFinancialScenarioOutput(serializers.Serializer[PlanFinancialScenario]):
+    status = serializers.ChoiceField(choices=("available", "unavailable"))
+    reason = serializers.ChoiceField(
+        choices=(
+            "no_matched_hours",
+            "missing_costs",
+            "mixed_currencies",
+            "unsupported_basis",
+            "out_of_range",
+        ),
+        allow_null=True,
+    )
+    currency = serializers.CharField(allow_null=True)
+    matched_hours = serializers.IntegerField()
+    priced_hours = serializers.IntegerField()
+    plan_cost = PlanCostOutput(allow_null=True)
+    pyracast_cost = PlanCostOutput(allow_null=True)
+    savings = PlanCostOutput(allow_null=True)
+
+
+class PlanComparisonOutput(serializers.Serializer[PlanComparisonSummary]):
+    mode = serializers.ChoiceField(choices=PLAN_MODES)
+    source = _ComparisonSourceOutput(choices=tuple(_INTERNAL_PLAN_SOURCES))  # type: ignore[assignment]
+    availability = serializers.ChoiceField(choices=PLAN_AVAILABILITIES)
+    live_forecast_days = serializers.IntegerField()
+    historical_forecast_days = serializers.IntegerField()
+    historical_assumed_days = serializers.IntegerField()
+    incompatible_plan_days = serializers.IntegerField()
+    matched_hours = serializers.IntegerField()
+    planned_hours = serializers.IntegerField()
+    provisional_hours = serializers.IntegerField()
+    compared_hour_days = serializers.IntegerField()
+    forecast_closer_days = serializers.IntegerField()
+    plan_closer_days = serializers.IntegerField()
+    equal_days = serializers.IntegerField()
+    compared_plan_days = serializers.IntegerField()
+    plan_daily_mae_mwh = serializers.FloatField(allow_null=True)
+    forecast_daily_mae_mwh = serializers.FloatField(allow_null=True)
+    plan_hourly_mae_mwh = serializers.FloatField(allow_null=True)
+    forecast_hourly_mae_mwh = serializers.FloatField(allow_null=True)
+    plan_hourly_error_sum_mwh = serializers.FloatField(allow_null=True)
+    forecast_hourly_error_sum_mwh = serializers.FloatField(allow_null=True)
+    financial_scenario = PlanFinancialScenarioOutput(allow_null=True)
+
+
+class PerformanceDay(serializers.Serializer[dict[str, Any]]):
+    date = serializers.DateField()
+    status = serializers.ChoiceField(choices=("matched", "missing"))
+    reason = serializers.ChoiceField(choices=DayReason.choices, allow_null=True)
+    issue = IssueOutput(allow_null=True, default=None)
+    forecast_slot_at = serializers.DateTimeField(allow_null=True)
+    measured_energy_mwh = serializers.FloatField(allow_null=True)
+    predicted_energy_mwh = serializers.FloatField(allow_null=True)
+    error_mwh = serializers.FloatField(allow_null=True)
+    provisional_production = serializers.ChoiceField(choices=("none", "some", "all"))
+    matched_hours = serializers.IntegerField()
+    hourly_mae_mwh = serializers.FloatField(allow_null=True)
+    hours = PerformanceHour(many=True)
+    plan_comparison = PlanComparisonDayOutput(allow_null=True)
+
+
+class PerformanceOutput(serializers.Serializer[dict[str, Any]]):
+    plant_id = serializers.IntegerField()
+    configuration_id = serializers.IntegerField(allow_null=True)
+    timezone = serializers.CharField()
+    start_date = serializers.DateField()
+    end_date = serializers.DateField()
+    evaluated_at = serializers.DateTimeField()
+    forecast_times = serializers.ListField(child=serializers.RegexField(FORECAST_TIME_PATTERN))
+    forecast_time = serializers.RegexField(FORECAST_TIME_PATTERN, allow_null=True)
+    requested_days = serializers.IntegerField()
+    matched_days = serializers.IntegerField()
+    daily_mae_mwh = serializers.FloatField(allow_null=True)
+    matched_hours = serializers.IntegerField()
+    hourly_mae_mwh = serializers.FloatField(
+        allow_null=True, help_text="Mean absolute error over compared daylight hours."
+    )
+    plan_comparison = PlanComparisonOutput()
+    days = PerformanceDay(many=True)
+
+
+class DaylightWindowOutput(serializers.Serializer[dict[str, Any]]):
+    starts_at = serializers.DateTimeField()
+    ends_at = serializers.DateTimeField()
+
+
+class ProductionDayOutput(serializers.Serializer[dict[str, Any]]):
+    date = serializers.DateField()
+    available_count = serializers.IntegerField()
+    recorded_count = serializers.IntegerField()
+    missing_count = serializers.IntegerField()
+    sunrise = serializers.DateTimeField(allow_null=True)
+    sunset = serializers.DateTimeField(allow_null=True)
+    daylight_status = serializers.ChoiceField(choices=("normal", "polar_day", "polar_night"))
+    daylight_windows = DaylightWindowOutput(many=True)
+    total_mwh = serializers.FloatField(allow_null=True)
+    complete = serializers.BooleanField()
+
+
+class ProductionValueOutput(serializers.Serializer[dict[str, Any]]):
+    energy_mwh = serializers.FloatField()
+    quality = serializers.CharField()
+    source = serializers.CharField()  # type: ignore[assignment]
+    source_kind = serializers.CharField()
+    provisional = serializers.BooleanField()
+    aggregated = serializers.BooleanField()
+
+
+class ProductionProviderOutput(serializers.Serializer[dict[str, Any]]):
+    starts_at = serializers.DateTimeField()
+    ends_at = serializers.DateTimeField()
+    energy_mwh = serializers.FloatField()
+    quality = serializers.CharField()
+    source_kind = serializers.CharField()
+    snapshot_id = serializers.IntegerField()
+    collected_at = serializers.DateTimeField()
+    available_at = serializers.DateTimeField()
+    content_sha256 = serializers.CharField()
+    provisional = serializers.BooleanField()
+
+
+class EarlierConfigurationObservationOutput(ObservationOutput):
+    configuration_revision = serializers.IntegerField()
+
+    class Meta:
+        model = ProductionObservation
+        fields: tuple[str, ...] = (*ObservationOutput.Meta.fields, "configuration_revision")
+        read_only_fields = fields
+
+
+class ProductionIntervalOutput(serializers.Serializer[dict[str, Any]]):
+    starts_at = serializers.DateTimeField()
+    ends_at = serializers.DateTimeField()
+    observation = ObservationOutput(allow_null=True)
+    previous_configuration_observations = EarlierConfigurationObservationOutput(many=True)
+    revision_id = serializers.IntegerField(allow_null=True)
+    effective = ProductionValueOutput(allow_null=True)
+    provider_originals = ProductionProviderOutput(many=True)
+    can_edit = serializers.BooleanField()
+    can_revert = serializers.BooleanField()
+    edit_unavailable_reason = serializers.CharField(allow_null=True)
+    can_propose = serializers.BooleanField()
+    can_propose_revert = serializers.BooleanField()
+    proposal_unavailable_reason = serializers.CharField(allow_null=True)
+    pending_request_id = serializers.IntegerField(allow_null=True)
+
+
+class ProductionHistoryOutput(serializers.Serializer[dict[str, Any]]):
+    plant_id = serializers.IntegerField()
+    configuration_id = serializers.IntegerField(allow_null=True)
+    timezone = serializers.CharField()
+    available_start_date = serializers.DateField(allow_null=True)
+    available_end_date = serializers.DateField(allow_null=True)
+    start_date = serializers.DateField()
+    end_date = serializers.DateField()
+    resolution_minutes = serializers.ChoiceField(choices=(30, 60))
+    native_intervals = serializers.BooleanField()
+    slot_scope = serializers.ChoiceField(choices=("daylight", "full_day"))
+    daylight_policy = serializers.CharField()
+    days = ProductionDayOutput(many=True)
+    intervals = ProductionIntervalOutput(many=True)
+
+
+class EmptyInput(InputSerializer):
+    pass
+
+
+class PlantForecastQuery(InputSerializer):
+    date = serializers.DateField()
+    forecast_id = serializers.IntegerField(min_value=1, required=False)
+    resolution_minutes = serializers.ChoiceField(choices=(30, 60), default=30)
+    selection_mode = SingleChoice(choices=REQUESTED_MODES, required=False)
+
+    def validate(self, attrs: dict[str, Any]) -> dict[str, Any]:
+        if "forecast_id" in attrs and "selection_mode" in attrs:
+            raise serializers.ValidationError({"selection_mode": [UNEXPECTED]})
+        return attrs
+
+
+class RetrospectiveIntervalOutput(serializers.Serializer[dict[str, Any]]):
+    start = serializers.DateTimeField()
+    end = serializers.DateTimeField()
+    mean_power_mw = serializers.FloatField(allow_null=True, required=False)
+    energy_mwh = serializers.FloatField(allow_null=True, required=False)
+    partial_energy_mwh = serializers.FloatField(allow_null=True, required=False)
+    coverage_fraction = serializers.FloatField(allow_null=True, required=False)
+    complete = serializers.BooleanField(required=False)
+
+
+class PowerIntervalOutput(RetrospectiveIntervalOutput):
+    quality_flags = serializers.ListField(child=serializers.CharField(), required=False)
+
+
+class PlantResultConfigurationOutput(serializers.Serializer[dict[str, Any]]):
+    id = serializers.IntegerField()
+    revision = serializers.IntegerField()
+    dc_capacity_mw = serializers.FloatField(allow_null=True)
+    export_limit_mw = serializers.FloatField(allow_null=True)
+    inverter_capacity_mw = serializers.FloatField(allow_null=True)
+    measurement_basis = serializers.CharField()
+
+
+class RetrospectiveOutput(serializers.Serializer[dict[str, Any]]):
+    start = serializers.DateTimeField(required=False)
+    end = serializers.DateTimeField(required=False)
+    resolution_minutes = serializers.IntegerField(required=False)
+    energy_mwh = serializers.FloatField(allow_null=True, required=False)
+    partial_energy_mwh = serializers.FloatField(allow_null=True, required=False)
+    coverage_fraction = serializers.FloatField(allow_null=True, required=False)
+    complete = serializers.BooleanField(required=False)
+    daylight = DaylightOutput(required=False)
+    intervals = RetrospectiveIntervalOutput(many=True, required=False)
+
+
+class PlantForecastResultOutput(RetrospectiveOutput):
+    """Energy in MWh and mean power in MW on the measurement basis of the plant."""
+
+    limit_mw = serializers.FloatField(allow_null=True, required=False)
+    quality_flags = serializers.ListField(child=serializers.CharField(), required=False)
+    intervals = PowerIntervalOutput(many=True, required=False)
+    configuration = PlantResultConfigurationOutput(required=False)
+
+
+class OutageScenarioOutput(serializers.Serializer[dict[str, Any]]):
+    evaluated_at = serializers.DateTimeField()
+    status = serializers.ChoiceField(choices=("estimated", "unknown_impact"))
+    incident_revision_ids = serializers.ListField(child=serializers.IntegerField())
+    incidents = serializers.ListField(child=serializers.DictField())
+    result = PlantForecastResultOutput()
+
+
+FIGURE_KEYS: Allowlist = dict.fromkeys(
+    (
+        "start",
+        "end",
+        "resolution_minutes",
+        "energy_mwh",
+        "partial_energy_mwh",
+        "coverage_fraction",
+        "complete",
+    )
+)
+INTERVAL_KEYS: Allowlist = dict.fromkeys(
+    (
+        "start",
+        "end",
+        "mean_power_mw",
+        "energy_mwh",
+        "partial_energy_mwh",
+        "coverage_fraction",
+        "complete",
+    )
+)
+RETROSPECTIVE_KEYS: Allowlist = {
+    **FIGURE_KEYS,
+    "daylight": {
+        **dict.fromkeys(
+            (
+                "status",
+                "sunrise",
+                "sunset",
+                "duration_seconds",
+                "coverage_seconds",
+                "valid_coverage_seconds",
+                "coverage_fraction",
+                "input_coverage_seconds",
+                "input_coverage_fraction",
+                "complete",
+                "energy_mwh",
+                "partial_energy_mwh",
+            )
+        ),
+        "windows": dict.fromkeys(("start", "end")),
+    },
+    "intervals": INTERVAL_KEYS,
+}
+RESULT_KEYS: Allowlist = {
+    **RETROSPECTIVE_KEYS,
+    **dict.fromkeys(("limit_mw", "quality_flags")),
+    "intervals": {**INTERVAL_KEYS, "quality_flags": None},
+    "configuration": dict.fromkeys(
+        (
+            "id",
+            "revision",
+            "dc_capacity_mw",
+            "inverter_capacity_mw",
+            "export_limit_mw",
+            "measurement_basis",
+        )
+    ),
+}
+SCENARIO_KEYS: Allowlist = {
+    **dict.fromkeys(("evaluated_at", "status", "incident_revision_ids", "result")),
+    "incidents": dict.fromkeys(
+        (
+            "id",
+            "incident_id",
+            "revision_id",
+            "revision",
+            "recorded_at",
+            "kind",
+            "starts_at",
+            "ends_at",
+            "available_dc_mw",
+            "available_inverter_mw",
+            "available_export_mw",
+            "declared_configuration_id",
+            "cancelled_at",
+        )
+    ),
+}
+
+
+def _project_figure(value: Any, keys: Allowlist) -> dict[str, Any]:
+    result: dict[str, Any] = projected(value, keys)
+    if (daylight := result.get("daylight")) is not None:
+        daylight.setdefault("input_coverage_seconds", None)
+        daylight.setdefault("input_coverage_fraction", None)
+    return result
+
+
+def _forecast_result(value: Any) -> dict[str, Any]:
+    result = _project_figure(value, RESULT_KEYS)
+    for interval in result["intervals"]:
+        interval.setdefault("quality_flags", [])
+    return result
+
+
+@extend_schema_field(PlantForecastResultOutput(allow_null=True))
+class PlantForecastResultField(serializers.JSONField):
+    def to_representation(self, value: Any) -> Any:
+        return _forecast_result(super().to_representation(value))
+
+
+@extend_schema_field(RetrospectiveOutput(allow_null=True))
+class RetrospectiveField(serializers.JSONField):
+    def to_representation(self, value: Any) -> Any:
+        return _project_figure(super().to_representation(value), RETROSPECTIVE_KEYS)
+
+
+@extend_schema_field(OutageScenarioOutput(allow_null=True))
+class OutageScenarioField(serializers.JSONField):
+    def to_representation(self, value: Any) -> Any:
+        scenario = projected(super().to_representation(value), SCENARIO_KEYS)
+        scenario["result"] = _forecast_result(scenario["result"])
+        return scenario
+
+
+class PlantForecastOutput(SelectedForecastEnvelope):
+    plant_id = serializers.IntegerField()
+    as_of = serializers.DateTimeField()
+    configuration_id = serializers.IntegerField(allow_null=True)
+    issue = IssueOutput(allow_null=True, default=None)
+    result = PlantForecastResultField(allow_null=True)
+    outage_scenario = OutageScenarioField(allow_null=True, default=None)
+    retrospective = RetrospectiveField(allow_null=True, default=None)
+
+
+ROWS_PER_DAY_LIMIT = 52
+
+
+class ForecastDayRowOutput(serializers.Serializer[Any]):
+    """Energy in MWh on the measurement basis of the plant."""
+
+    start = serializers.DateTimeField()
+    end = serializers.DateTimeField()
+    mwh = serializers.FloatField(allow_null=True)
+    affected_mwh = serializers.FloatField(allow_null=True)
+
+
+class AffectedDayOutput(serializers.Serializer[Any]):
+    status = serializers.ChoiceField(choices=("estimated", "unknown_impact"))
+    total_mwh = serializers.FloatField(allow_null=True)
+
+    def get_fields(self) -> dict[str, serializers.Field[Any, Any, Any, Any]]:
+        return {**super().get_fields(), "partial": serializers.BooleanField()}
+
+
+class DayUnavailableReason(models.TextChoices):
+    CONFIGURATION_UNAVAILABLE = "configuration_unavailable"
+    FORECAST_UNAVAILABLE = "forecast_unavailable"
+    CALCULATION_OUT_OF_RANGE = ErrorCode.CALCULATION_OUT_OF_RANGE.value
+
+
+class ForecastDayOutput(ForecastEnvelope):
+    daylight_windows = DaylightWindowOutput(many=True, allow_null=True, required=False)
+    unavailable_reason = serializers.ChoiceField(
+        choices=DayUnavailableReason.choices, allow_null=True
+    )
+    issue = IssueOutput(allow_null=True, default=None)
+    rule = serializers.ChoiceField(choices=SELECTION_RULES, allow_null=True)
+    total_mwh = serializers.FloatField(allow_null=True)
+
+    def get_fields(self) -> dict[str, serializers.Field[Any, Any, Any, Any]]:
+        return {
+            **super().get_fields(),
+            "partial": serializers.BooleanField(),
+            "affected": AffectedDayOutput(allow_null=True),
+            "rows": serializers.ListField(
+                child=ForecastDayRowOutput(), max_length=ROWS_PER_DAY_LIMIT
+            ),
+        }
+
+
+class ProductionDayRowOutput(serializers.Serializer[Any]):
+    start = serializers.DateTimeField()
+    end = serializers.DateTimeField()
+    mwh = serializers.FloatField(allow_null=True)
+    quality = serializers.CharField(allow_null=True)
+
+    def get_fields(self) -> dict[str, serializers.Field[Any, Any, Any, Any]]:
+        return {
+            **super().get_fields(),
+            "source": serializers.CharField(allow_null=True),
+            "provisional": serializers.BooleanField(allow_null=True),
+        }
+
+
+class SavedProductionDayOutput(serializers.Serializer[Any]):
+    date = serializers.DateField()
+    timezone = serializers.CharField()
+    daylight_windows = DaylightWindowOutput(many=True, allow_null=True, required=False)
+    total_mwh = serializers.FloatField(allow_null=True)
+    complete = serializers.BooleanField()
+    rows = serializers.ListField(child=ProductionDayRowOutput(), max_length=ROWS_PER_DAY_LIMIT)
+
+
+class PlantDaysOutput(serializers.Serializer[Any]):
+    plant_id = serializers.IntegerField()
+    name = serializers.CharField()
+    today = serializers.DateField()
+    timezone = serializers.CharField()
+    forecast = ForecastDayOutput(many=True)
+    production = SavedProductionDayOutput(many=True)

@@ -1,0 +1,410 @@
+from datetime import date, datetime, time, timedelta
+from zoneinfo import ZoneInfo
+
+import pytest
+from pytest_django.fixtures import DjangoAssertNumQueries
+
+from pyracast.forecasts.selection import day_total
+from pyracast.plants.models import (
+    ForecastSeries,
+    MethodIssue,
+    MethodIssueOrigin,
+    PlantConfiguration,
+)
+from pyracast.regions.operations import configure_binding
+from tests.support.domain import NOW, plant_today
+from tests.support.invariants import stored_again
+from tests.support.method_issues import SLOT, VERSION, capacity_of, enroll, neutral_plant
+from tests.support.series_reads import SeriesReads, local_day
+from tests.support.series_reads import series_reads_fixture as series_reads_fixture
+from tests.support.trash_operations import sibling_plant
+
+pytestmark = pytest.mark.django_db(transaction=True)
+
+METHOD = ForecastSeries.OPEN_BLEND_V2
+
+
+def test_email_can_read_an_issue_from_a_replaced_binding_at_the_same_location(
+    series_reads: SeriesReads,
+) -> None:
+    from pyracast.plants.issued_forecasts import issued_days
+
+    read = series_reads
+    day = local_day(0)
+    earlier = read.issue(0, issued_at=NOW)
+    system = read.system
+    replacement = configure_binding(
+        system.admin,
+        system.region.pk,
+        provider_account_id=system.account.pk,
+        site_id="replacement",
+        capacity_kw=1,
+        capacity_semantics_verified=True,
+    )
+
+    assert replacement.pk != system.binding.pk
+    assert issued_days(read.plant.pk, day, day, known_by=NOW)[day].issue == earlier
+
+
+def test_issue_options_and_pick_loading_use_a_statement_each(
+    series_reads: SeriesReads,
+    monkeypatch: pytest.MonkeyPatch,
+    django_assert_num_queries: DjangoAssertNumQueries,
+) -> None:
+    from pyracast.plants.issued_forecasts import issue_options, issues_by_id
+
+    read = series_reads
+    target_dates = [local_day(offset) for offset in range(-7, 15)]
+    day = local_day(-1)
+    zone = ZoneInfo("Europe/Istanbul")
+    oldest_slot = datetime.combine(day - timedelta(days=2), time(9, 50), zone)
+    older_slot = datetime.combine(day - timedelta(days=1), time(8, 50), zone)
+    newer_slot = older_slot + timedelta(hours=1)
+    cutoff = datetime.combine(day, time(6), zone)
+    earliest = read.issue(-1, issued_at=oldest_slot, power_mw=20)
+    older = read.issue(
+        -1, slot_at=older_slot, issued_at=newer_slot + timedelta(minutes=10), power_mw=30
+    )
+    newest = read.issue(-1, issued_at=newer_slot, partial=True)
+    read.issue(-1, issued_at=cutoff, cutoff_at=cutoff)
+    read.issue(-1, issued_at=cutoff + timedelta(minutes=1))
+    read.issue(-1, issued_at=cutoff + timedelta(minutes=2), mode="free")
+    read.issue(-1, issued_at=NOW + timedelta(seconds=1))
+    read.retrospective(-1, time(11, 50))
+    live = read.issue(0, issued_at=NOW)
+    future = read.issue(1, issued_at=NOW, cutoff_at=NOW)
+    assert future.payloads is not None
+    del future.payloads["60"]["daylight"]
+    stored_again(future)
+    sibling = sibling_plant(read.system)
+    facts = enroll(read.system, sibling, monkeypatch)
+    foreign = MethodIssue.objects.create(
+        plant=sibling,
+        capacity=capacity_of(sibling),
+        facts=facts,
+        configuration_id=sibling.current_configuration_id,
+        version=METHOD,
+        slot_at=live.slot_at,
+        reference_at=live.slot_at,
+        target_date=live.target_date,
+        issued_at=live.issued_at,
+        cutoff_at=live.cutoff_at,
+        mode="paid",
+        status="issued",
+        payloads=live.payloads,
+        outage_scenarios=live.outage_scenarios,
+        steps=live.steps,
+    )
+    current = read.plant.current_configuration
+    assert current is not None
+    read.plant.current_configuration = PlantConfiguration.objects.create(
+        production_start=plant_today(),
+        mounting_type="fixed",
+        plant=read.plant,
+        region_id=current.region_id,
+        revision=current.revision + 1,
+        region_revision=current.region_revision,
+        latitude=78,
+        longitude=current.longitude,
+        timezone=current.timezone,
+        created_by=read.system.admin,
+    )
+    polar_night = read.issue(-2)
+    read.plant.current_configuration = current
+
+    with django_assert_num_queries(1):
+        options = issue_options(read.plant.pk, target_dates, known_by=NOW, today=local_day(0))
+    expected = {
+        local_day(-2): [polar_night],
+        day: [newest, older, earliest],
+        local_day(0): [live],
+        local_day(1): [future],
+    }
+    assert options.keys() == expected.keys()
+    for target, rows in expected.items():
+        assert [option.forecast_id for option in options[target]] == [row.pk for row in rows]
+        assert [option.fetched_at for option in options[target]] == [row.issued_at for row in rows]
+        assert [option.slot_at for option in options[target]] == [row.slot_at for row in rows]
+        expected_totals = []
+        for row in rows:
+            assert row.payloads is not None
+            expected_totals.append(day_total(row.payloads["60"]))
+        assert [option.total_mwh for option in options[target]] == expected_totals
+    assert [option.day_ahead for option in options[day]] == [True, True, False]
+    assert options[day][0].total_mwh is None
+    assert polar_night.payloads is not None
+    assert polar_night.payloads["60"]["daylight"]["status"] == "polar_night"
+    assert options[local_day(-2)][0].total_mwh is None
+    assert options[local_day(1)][0].total_mwh == 24 * 76
+    with django_assert_num_queries(1):
+        assert issues_by_id(read.plant.pk, {newest.pk, live.pk, foreign.pk}) == {
+            newest.pk: newest,
+            live.pk: live,
+        }
+    with django_assert_num_queries(0):
+        assert issues_by_id(read.plant.pk, []) == {}
+
+
+def test_only_applicable_paid_issues_visible_before_cutoff_are_selected(
+    monkeypatch: pytest.MonkeyPatch,
+    django_assert_num_queries: DjangoAssertNumQueries,
+) -> None:
+    from pyracast.plants.issue_choice import Chosen, chosen_days
+
+    system, plant = neutral_plant(monkeypatch)
+    facts = enroll(system, plant, monkeypatch)
+    today = SLOT.astimezone(ZoneInfo(system.region.timezone)).date()
+    tomorrow, other_day, missing_day = (today + timedelta(days=offset) for offset in (1, 2, 3))
+    now = SLOT + timedelta(hours=5)
+    cutoff = datetime.combine(tomorrow, time(6), ZoneInfo(system.region.timezone))
+    early, good, free, failed, cutoff_slot = (SLOT + timedelta(hours=offset) for offset in range(5))
+    with django_assert_num_queries(1):
+        empty = chosen_days(plant, today, missing_day, now=now, production=lambda _: None)
+        assert empty == dict.fromkeys((today, tomorrow, other_day, missing_day), Chosen(None, None))
+    with django_assert_num_queries(1):
+        assert chosen_days(plant, today, today, now=now, production=lambda _: None) == {
+            today: Chosen(None, None)
+        }
+    data = {
+        "plant": plant,
+        "facts": facts,
+        "capacity": capacity_of(plant),
+        "configuration_id": plant.current_configuration_id,
+        "version": VERSION,
+        "target_date": tomorrow,
+        "cutoff_at": cutoff,
+    }
+    summary = {"complete": True, "energy_mwh": 20}
+    payload: dict[str, object] = {
+        "payloads": {"60": {**summary, "daylight": {**summary, "status": "normal"}}},
+        "outage_scenarios": {},
+        "steps": [],
+    }
+    oldest = MethodIssue.objects.create(
+        **data,
+        **payload,
+        slot_at=early,
+        reference_at=early,
+        issued_at=early,
+        mode="paid",
+        status="issued",
+    )
+    latest = MethodIssue.objects.create(
+        **data,
+        **payload,
+        slot_at=good,
+        reference_at=good,
+        issued_at=good,
+        mode="paid",
+        status="issued",
+    )
+    MethodIssue.objects.create(
+        **data,
+        **payload,
+        slot_at=free,
+        reference_at=free,
+        issued_at=free,
+        mode="free",
+        status="issued",
+    )
+    MethodIssue.objects.create(
+        **data,
+        slot_at=failed,
+        reference_at=failed,
+        issued_at=failed,
+        mode="paid",
+        status="too_few_members",
+    )
+    MethodIssue.objects.create(
+        **data,
+        **payload,
+        slot_at=cutoff_slot,
+        reference_at=cutoff_slot,
+        issued_at=cutoff,
+        mode="paid",
+        status="issued",
+    )
+    sibling = sibling_plant(system)
+    sibling_facts = enroll(system, sibling, monkeypatch)
+    sibling_slot = good + timedelta(minutes=30)
+    MethodIssue.objects.create(
+        **(
+            data
+            | {
+                "plant": sibling,
+                "capacity": capacity_of(sibling),
+                "facts": sibling_facts,
+                "configuration_id": sibling.current_configuration_id,
+            }
+        ),
+        **payload,
+        slot_at=sibling_slot,
+        reference_at=sibling_slot,
+        issued_at=sibling_slot,
+        mode="paid",
+        status="issued",
+    )
+    MethodIssue.objects.create(
+        **(data | {"target_date": other_day}),
+        **payload,
+        slot_at=early,
+        reference_at=early,
+        issued_at=failed,
+        mode="paid",
+        status="issued",
+    )
+    other_latest = MethodIssue.objects.create(
+        **(data | {"target_date": other_day}),
+        **payload,
+        slot_at=good,
+        reference_at=good,
+        issued_at=good,
+        mode="paid",
+        status="issued",
+    )
+    with django_assert_num_queries(2):
+        days = chosen_days(
+            plant, today, missing_day, now=cutoff + timedelta(days=1), production=lambda _: None
+        )
+        assert set(days) == {today, tomorrow, other_day, missing_day}
+        assert days[today] == Chosen(None, None)
+        selected = days[tomorrow].issue
+        assert selected == latest
+        assert selected is not None
+        configuration = selected.configuration
+        assert configuration is not None
+        assert configuration.binding_id == system.binding.pk
+        assert days[other_day].issue == other_latest
+        assert days[missing_day].issue is None
+    for day in (today, tomorrow, other_day, missing_day):
+        assert chosen_days(plant, day, day, now=now, production=lambda _: None).get(
+            day
+        ) == days.get(day)
+    with django_assert_num_queries(2):
+        earlier_days = chosen_days(
+            plant, today, other_day, now=good - timedelta(seconds=1), production=lambda _: None
+        )
+    assert earlier_days[tomorrow].issue == oldest
+
+
+def test_issued_days_selects_newest_visible_live_issue_per_day_in_one_query(
+    monkeypatch: pytest.MonkeyPatch, django_assert_num_queries: DjangoAssertNumQueries
+) -> None:
+    from pyracast.plants.issue_choice import chosen_days
+    from pyracast.plants.issued_forecasts import issued_days
+    from pyracast.plants.models import PublishedSeries
+    from tests.support.method_email import issue
+
+    system, plant = neutral_plant(monkeypatch)
+    facts = enroll(system, plant, monkeypatch)
+    first = SLOT.astimezone(ZoneInfo(system.region.timezone)).date() + timedelta(days=1)
+    second, missing = (first + timedelta(days=offset) for offset in (1, 2))
+    older_slot = SLOT
+    new_slot = SLOT + timedelta(hours=2)
+    newer_slot = SLOT + timedelta(hours=3)
+    late_slot = SLOT + timedelta(days=2)
+    older = issue(facts, first, older_slot, 20)
+    latest = issue(facts, first, new_slot, 40, delay=timedelta(minutes=7))
+    issue(facts, first, newer_slot, 80, mode="free")
+    issue(facts, first, newer_slot + timedelta(hours=1), 80, status="too_few_members")
+    after_cutoff = issue(facts, first, late_slot, 70)
+    original_second = issue(facts, second, older_slot, 30, delay=timedelta(hours=5))
+    newer_second = issue(facts, second, new_slot, 50)
+    assert original_second.issued_at > newer_second.issued_at
+    from django.test import Client
+
+    from tests.support.series_reads import SeriesReads
+
+    read = SeriesReads(system, plant, facts, Client())
+
+    retrospective = read.retrospective(
+        (second - local_day(0)).days, time(9, 50), calculated_at=late_slot + timedelta(days=1)
+    )
+    assert retrospective.origin == MethodIssueOrigin.RETROSPECTIVE
+
+    def selected(known_by: datetime, slot_until: datetime | None = None) -> dict[date, MethodIssue]:
+        with django_assert_num_queries(1):
+            return {
+                day: row.issue
+                for day, row in issued_days(
+                    plant.pk,
+                    first,
+                    missing,
+                    known_by=known_by,
+                    slot_until=slot_until,
+                ).items()
+            }
+
+    assert after_cutoff.issued_at >= after_cutoff.cutoff_at
+    assert selected(latest.issued_at - timedelta(seconds=1)) == {first: older, second: newer_second}
+    assert selected(latest.issued_at) == {first: latest, second: newer_second}
+    assert selected(late_slot, older_slot) == {first: older, second: original_second}
+    expected = {first: after_cutoff, second: newer_second}
+    assert selected(retrospective.issued_at) == expected
+    PublishedSeries.objects.create(
+        plant=plant,
+        series=METHOD,
+        first_day=first,
+        recorded_at=SLOT,
+        actor=system.admin,
+        reason="Use the method forecast",
+    )
+    assert (
+        chosen_days(plant, first, second, now=late_slot, production=lambda _: None)[first].issue
+        == latest
+    )
+    PublishedSeries.objects.create(
+        plant=plant,
+        series=ForecastSeries.SOLCAST,
+        first_day=first,
+        recorded_at=late_slot,
+        actor=system.admin,
+        reason="Use the regional forecast",
+    )
+    assert selected(retrospective.issued_at) == expected
+
+
+@pytest.mark.parametrize("cutoff_offset", [timedelta(hours=-2), timedelta(days=2)])
+def test_an_issue_becomes_stale_after_one_day_and_fifteen_minutes(
+    monkeypatch: pytest.MonkeyPatch, cutoff_offset: timedelta
+) -> None:
+    from pyracast.plants.issued_forecasts import issue_is_stale
+
+    _, plant = neutral_plant(monkeypatch)
+    boundary = SLOT + timedelta(days=1, minutes=15)
+    after = boundary + timedelta(seconds=1)
+    row = MethodIssue(plant=plant, issued_at=SLOT, cutoff_at=SLOT + cutoff_offset)
+    assert not issue_is_stale(row, boundary)
+    assert issue_is_stale(row, after)
+
+
+def test_yesterdays_forecast_stays_fresh_while_todays_only_update_is_running(
+    series_reads: SeriesReads, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from uuid import uuid4
+
+    from django.utils import timezone
+
+    from pyracast.background.deadlines import LEASE
+    from pyracast.method_forecasts.models import MethodSlotJob
+    from tests.support.series_reads import local_day
+
+    read = series_reads
+    zone = ZoneInfo(read.system.region.timezone)
+    slot = datetime.combine(local_day(0), time(9, 50), zone)
+    yesterday = slot - timedelta(days=1)
+    previous = read.issue(0, issued_at=yesterday)
+    now = slot + timedelta(minutes=5)
+    MethodSlotJob.objects.create(
+        plant=read.plant,
+        slot_at=slot,
+        available_at=slot,
+        status="running",
+        attempts=1,
+        lease_token=uuid4(),
+        lease_expires_at=now + LEASE,
+    )
+    monkeypatch.setattr(timezone, "now", lambda: now)
+    shown = read.forecast(0)
+    assert shown["selection"]["forecast_id"] == previous.pk
+    assert shown["freshness"] == "fresh"

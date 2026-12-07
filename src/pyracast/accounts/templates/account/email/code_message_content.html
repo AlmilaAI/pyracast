@@ -1,0 +1,5 @@
+{% load i18n %}<h1 style="font-family:Arial,Helvetica,sans-serif;margin:0 0 16px;font-size:22px;line-height:1.3;">{{ code_title }}</h1>
+<p style="font-family:Arial,Helvetica,sans-serif;margin:0;">{% translate "Enter this code in the Pyracast window where you requested it." %}</p>
+{% include "mail/code.html" %}
+<p style="font-family:Arial,Helvetica,sans-serif;margin:0;color:#526370;font-size:14px;">{% include "account/email/code_expiry.txt" %}</p>
+<p style="font-family:Arial,Helvetica,sans-serif;margin:20px 0 0;color:#526370;font-size:14px;">{% translate "If you did not request this, you can ignore this email." %}</p>

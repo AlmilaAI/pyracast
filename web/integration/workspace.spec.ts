@@ -1,0 +1,675 @@
+import { expect, test, type Locator } from "@playwright/test";
+import { readFile } from "node:fs/promises";
+import Papa from "papaparse";
+import { accessibilityViolations } from "../tests/support/accessibility";
+
+const MONTHS = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split(" ");
+
+function shownDay(isoDay: string): string {
+    const [year = 0, month = 0, day = 0] = isoDay.split("-").map(Number);
+    return `${day} ${MONTHS[month - 1]} ${year}`;
+}
+
+// The seeded day is the run's tomorrow, so its daylight total changes with the season.
+async function expectShownTotal(shown: Locator, energyMwh: number) {
+    await expect(shown).toHaveText(/^\d{1,3}(?:,\d{3})*\.\d{2}\sMWh$/);
+    const figure = Number((await shown.innerText()).replace(/[^\d.]/g, ""));
+    expect(Math.abs(figure - energyMwh)).toBeLessThanOrEqual(0.005);
+}
+
+test("a customer manages one plant site through the real API", async ({
+    page,
+}, testInfo) => {
+    test.setTimeout(60_000);
+    await page.clock.setFixedTime(new Date(process.env.BROWSER_NOW!));
+    await page.goto("/app/");
+    await expect(page.getByLabel("Email", { exact: true })).toBeVisible();
+    await page.screenshot({
+        path: testInfo.outputPath("login-desktop.png"),
+        fullPage: true,
+    });
+    await page
+        .getByLabel("Email", { exact: true })
+        .fill(process.env.BROWSER_EMAIL!);
+    await page.getByLabel("Password").fill(process.env.BROWSER_PASSWORD!);
+    await page
+        .locator("form")
+        .getByRole("button", { name: "Sign in", exact: true })
+        .click();
+    await expect(
+        page.getByRole("heading", { name: "Plants", exact: true }),
+    ).toBeVisible();
+
+    const forbidden = await page.evaluate(
+        async ({ tenant, region }) => {
+            const response = await fetch(
+                `/api/tenants/${tenant}/regions/${region}/reminders/`,
+                {
+                    credentials: "same-origin",
+                    cache: "no-store",
+                },
+            );
+            return response.status;
+        },
+        {
+            tenant: process.env.BROWSER_OTHER_TENANT,
+            region: process.env.BROWSER_OTHER_REGION,
+        },
+    );
+    expect(forbidden).toBe(403);
+
+    await page.getByRole("button", { name: /Site/ }).click();
+    await expect(
+        page.getByRole("heading", { name: "Finish adding plant" }),
+    ).toBeVisible();
+    await page.getByLabel("Plant name").fill("Browser plant");
+    await page.getByLabel("Panel capacity (MWp)").fill("130");
+    await page.getByRole("radio", { name: "Single-axis tracking" }).check();
+    await page
+        .getByLabel("Grid export limit (MW)", { exact: true })
+        .fill("100");
+    await page.getByLabel("Production start date").fill("2025-01-01");
+    const created = page.waitForResponse(
+        (response) =>
+            response.request().method() === "POST" &&
+            /\/plants\/$/.test(new URL(response.url()).pathname),
+    );
+    await page.getByRole("button", { name: "Save technical details" }).click();
+    const createdPlant = (await (await created).json()) as {
+        id: number;
+        region_id: number;
+        current_configuration: { id: number; revision: number };
+    };
+    expect(createdPlant.current_configuration.revision).toBe(1);
+    const tenantId = await page.evaluate(async () => {
+        const response = await fetch("/api/tenants/");
+        const tenants = await response.json();
+        return tenants.results[0].id as number;
+    });
+    const plantUrl = `/api/tenants/${tenantId}/regions/${createdPlant.region_id}/plants/${createdPlant.id}/`;
+    await expect(
+        page.getByRole("heading", { name: "Browser plant" }),
+    ).toBeVisible();
+    await expect(page.getByLabel("Forecast date")).toHaveValue(
+        process.env.BROWSER_DATE!,
+    );
+    await expect(
+        page.getByRole("heading", { name: "Generation forecast" }),
+    ).toBeVisible();
+    await expect(
+        page.getByRole("img", { name: "Average power (MW)" }),
+    ).toBeVisible();
+    await page.screenshot({
+        path: testInfo.outputPath("generation-desktop.png"),
+        fullPage: true,
+    });
+    const generationA11y = await accessibilityViolations(page);
+    expect(
+        generationA11y.filter(
+            (item) => item.impact === "critical" || item.impact === "serious",
+        ),
+    ).toEqual([]);
+
+    await expect(page.getByLabel("Interval", { exact: true })).toHaveCount(0);
+    async function expectTableRows(date: string, name: string, rows: number) {
+        const panel = page
+            .locator("section.panel")
+            .filter({ has: page.getByText(shownDay(date), { exact: true }) });
+        const toggle = panel
+            .locator(".interval-details > summary")
+            .filter({ hasText: name });
+        await expect(
+            panel.getByRole("table", { name }).getByRole("row"),
+        ).toHaveCount(rows + 1);
+        await toggle.click();
+        await expect(panel.getByRole("table", { name })).toHaveCount(0);
+    }
+    await expectTableRows(process.env.BROWSER_DATE!, "Hourly values", 12);
+    await page.locator(".interval-details > summary").click();
+    await expect(
+        page
+            .getByRole("table", { name: "Hourly values" })
+            .getByRole("columnheader"),
+    ).toHaveText(["Time", "Forecast (MWh)"]);
+    await page.locator(".interval-details > summary").click();
+    async function daylightForecast(resolution: 30 | 60) {
+        const response = await page.request.get(`${plantUrl}forecast/`, {
+            params: {
+                date: process.env.BROWSER_DATE!,
+                resolution_minutes: resolution,
+            },
+        });
+        expect(response.status()).toBe(200);
+        const forecast = (await response.json()) as {
+            result: {
+                daylight: {
+                    complete: boolean;
+                    coverage_fraction: number;
+                    energy_mwh: number;
+                };
+            };
+        };
+        expect(forecast.result.daylight.complete).toBe(true);
+        expect(forecast.result.daylight.coverage_fraction).toBe(1);
+        expect(forecast.result.daylight.energy_mwh).toBeGreaterThan(0);
+        return forecast.result.daylight;
+    }
+    const hourlyDaylight = await daylightForecast(60);
+    const dailyTotal = page
+        .locator(".stat")
+        .filter({ hasText: /^Daily total/ })
+        .locator("strong");
+    await expectShownTotal(dailyTotal, hourlyDaylight.energy_mwh);
+    await expect(page.locator(".stat")).toHaveCount(1);
+    async function expectFullForecastCsv() {
+        const download = page.waitForEvent("download");
+        await page
+            .getByRole("button", { name: "Download CSV", exact: true })
+            .first()
+            .click();
+        const bytes = await readFile(await (await download).path());
+        expect([...bytes.subarray(0, 3)]).toEqual([239, 187, 191]);
+        const parsed = Papa.parse<Record<string, string>>(
+            bytes.toString("utf8"),
+            { header: true, skipEmptyLines: true },
+        );
+        expect(parsed.errors).toEqual([]);
+        expect(parsed.data).toHaveLength(24);
+        const positive = parsed.data.filter(
+            (row) => Number(row["Average power (MW)"]) > 0,
+        );
+        expect(positive).toHaveLength(12);
+        expect(parsed.data[0]?.["Average power (MW)"]).toBe("0");
+        expect(parsed.data.at(-1)!["Average power (MW)"]).toBe("0");
+        const localTime = (stamp: string) =>
+            new Intl.DateTimeFormat("en-GB", {
+                timeZone: "Europe/Istanbul",
+                hour: "2-digit",
+                minute: "2-digit",
+                hourCycle: "h23",
+            }).format(new Date(stamp));
+        expect(parsed.data[0]?.Start).toMatch(/\+03:00$/);
+        expect(localTime(parsed.data[0]?.Start ?? "")).toBe("00:00");
+        expect(localTime(parsed.data.at(-1)?.End ?? "")).toBe("00:00");
+        expect(localTime(positive[0]?.Start ?? "")).toBe("06:00");
+        expect(localTime(positive.at(-1)?.End ?? "")).toBe("18:00");
+    }
+    await expectFullForecastCsv();
+    expect((await daylightForecast(30)).energy_mwh).toBe(
+        hourlyDaylight.energy_mwh,
+    );
+    // Outage times are entered on the plant's wall clock, whatever zone the browser runs in.
+    const outageTimes = await page.evaluate(() => {
+        const plantInput = (minutesAgo: number) =>
+            new Intl.DateTimeFormat("sv-SE", {
+                timeZone: "Europe/Istanbul",
+                year: "numeric",
+                month: "2-digit",
+                day: "2-digit",
+                hour: "2-digit",
+                minute: "2-digit",
+                hourCycle: "h23",
+            })
+                .format(new Date(Date.now() - minutesAgo * 60_000))
+                .replace(" ", "T");
+        return {
+            starts: plantInput(10),
+            edited: plantInput(9),
+            ends: plantInput(5),
+        };
+    });
+    await page.getByRole("button", { name: "Outages", exact: true }).click();
+    await page
+        .getByRole("button", { name: "Report outage", exact: true })
+        .click();
+    await page
+        .getByLabel("Title", { exact: true })
+        .fill("Browser inverter outage");
+    await page.getByLabel("Start", { exact: true }).fill(outageTimes.starts);
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(
+        page.getByRole("heading", { name: "Browser inverter outage" }),
+    ).toBeVisible();
+    await page.getByRole("button", { name: "Forecast", exact: true }).click();
+    await expect(
+        page.locator(".stat").getByText("Without outage", { exact: true }),
+    ).toBeVisible();
+    await expect(
+        page.locator(".stat").getByText("With outage", { exact: true }),
+    ).toBeVisible();
+    await expectShownTotal(
+        page
+            .locator(".stat")
+            .filter({ hasText: /^Without outage/ })
+            .locator("strong"),
+        hourlyDaylight.energy_mwh,
+    );
+    await expect(
+        page
+            .locator(".stat")
+            .filter({ hasText: /^With outage/ })
+            .locator("strong"),
+    ).toHaveText("0.00 MWh");
+    const outageDownload = page.waitForEvent("download");
+    await page
+        .getByRole("button", { name: "Download CSV", exact: true })
+        .first()
+        .click();
+    const outageCsv = Papa.parse<Record<string, string>>(
+        await readFile(await (await outageDownload).path(), "utf8"),
+        { header: true, skipEmptyLines: true },
+    );
+    expect(outageCsv.errors).toEqual([]);
+    expect(outageCsv.data).toHaveLength(24);
+    expect(
+        outageCsv.data.some(
+            (row) => Number(row["Average power without outage (MW)"]) > 0,
+        ),
+    ).toBe(true);
+    expect(
+        outageCsv.data.every(
+            (row) =>
+                row["Average power with outage (MW)"] === "0" &&
+                row["With outage (MWh)"] === "0",
+        ),
+    ).toBe(true);
+    expect(outageCsv.data[0]).toMatchObject({ Plant: "Browser plant" });
+    expect(outageCsv.data[0]?.Start).toMatch(/\+03:00$/);
+    await page.screenshot({
+        path: testInfo.outputPath("plant-outage-comparison-desktop.png"),
+        fullPage: true,
+    });
+    await page.getByRole("button", { name: "Outages", exact: true }).click();
+    await page
+        .getByRole("button", { name: "Edit outage", exact: true })
+        .click();
+    await page.getByLabel("Start", { exact: true }).fill(outageTimes.edited);
+    const outageList = (await page.evaluate(async (url) => {
+        const response = await fetch(`${url}outages/`);
+        return response.json();
+    }, plantUrl)) as {
+        results: { id: number; revision: number; starts_at: string }[];
+    };
+    const reported = outageList.results[0]!;
+    const changedMeanwhile = await page.evaluate(
+        async ({ url, outage }) => {
+            const session = await (await fetch("/api/session/")).json();
+            const response = await fetch(`${url}outages/${outage.id}/`, {
+                method: "PUT",
+                headers: {
+                    "Content-Type": "application/json",
+                    "X-CSRFToken": session.csrf_token,
+                },
+                body: JSON.stringify({
+                    kind: "inverter",
+                    title: "Inverter outage changed elsewhere",
+                    starts_at: outage.starts_at,
+                    expected_revision: outage.revision,
+                }),
+            });
+            return response.status;
+        },
+        { url: plantUrl, outage: reported },
+    );
+    expect(changedMeanwhile).toBe(200);
+    const stale = page.waitForResponse(
+        (response) =>
+            response.request().method() === "PUT" &&
+            response.url().endsWith(`/outages/${reported.id}/`),
+    );
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    expect((await stale).status()).toBe(409);
+    await expect(
+        page.getByText(
+            "Title: Browser inverter outage → Inverter outage changed elsewhere",
+        ),
+    ).toBeVisible();
+    await expect(page.getByLabel("Start", { exact: true })).toHaveValue(
+        outageTimes.edited,
+    );
+    const applied = page.waitForResponse(
+        (response) =>
+            response.request().method() === "PUT" &&
+            response.url().endsWith(`/outages/${reported.id}/`),
+    );
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    expect((await applied).status()).toBe(200);
+    await expect(
+        page.getByRole("heading", { name: "Browser inverter outage" }),
+    ).toBeVisible();
+    await page.getByRole("button", { name: "End outage", exact: true }).click();
+    await page.getByLabel("End", { exact: true }).fill(outageTimes.ends);
+    await page.getByRole("button", { name: "End outage", exact: true }).click();
+    await expect(page.getByText("Ended", { exact: true })).toBeVisible();
+    await page.getByRole("button", { name: "Forecast", exact: true }).click();
+    await expect(
+        page.locator(".stat").getByText("Daily total", { exact: true }),
+    ).toBeVisible();
+    await expect(
+        page.locator(".stat").getByText("With outage", { exact: true }),
+    ).toHaveCount(0);
+    await expectFullForecastCsv();
+    await page.getByLabel("Forecast date").fill(process.env.BROWSER_TODAY!);
+    await expect(page.getByText(/^Forecast data: /)).toBeVisible();
+    await expect(page.getByText(/^Model: /)).toHaveCount(0);
+    await expectTableRows(process.env.BROWSER_TODAY!, "Hourly values", 24);
+    await expect(
+        page.getByText("No forecast data for this day.", { exact: true }),
+    ).toHaveCount(0);
+    await expect(page.getByText("configuration_unavailable")).toHaveCount(0);
+    await page.getByLabel("Forecast date").fill(process.env.BROWSER_DATE!);
+    await expectTableRows(process.env.BROWSER_DATE!, "Hourly values", 12);
+
+    await page.getByRole("button", { name: "Production", exact: true }).click();
+    await expect(page.getByLabel("EPİAŞ plant ID")).toHaveCount(0);
+    await expect(
+        page.getByRole("button", {
+            name: /Connect EPİAŞ|Edit connection|Disconnect collection/,
+        }),
+    ).toHaveCount(0);
+    await page
+        .getByLabel("Day", { exact: true })
+        .fill(process.env.BROWSER_HISTORY_DATE!);
+    await page.getByRole("checkbox", { name: "Show full day" }).check();
+    const productionTable = page.getByRole("table", {
+        name: "Actual production values",
+    });
+    const firstHour = productionTable.getByRole("row").filter({
+        has: page.getByRole("rowheader", {
+            name: "00:00–01:00",
+            exact: true,
+        }),
+    });
+    async function saveProduction(value: string) {
+        await firstHour
+            .getByRole("button", { name: "Edit 00:00–01:00", exact: true })
+            .click();
+        await page
+            .getByLabel("Actual production for 00:00–01:00 (MWh)", {
+                exact: true,
+            })
+            .fill(value);
+        const saved = page.waitForResponse(
+            (response) =>
+                response.request().method() === "POST" &&
+                response.url().endsWith("/production/changes/"),
+        );
+        await page.getByRole("button", { name: "Save", exact: true }).click();
+        expect((await saved).status()).toBe(200);
+        await expect(
+            page.getByLabel("Actual production for 00:00–01:00 (MWh)", {
+                exact: true,
+            }),
+        ).toHaveCount(0);
+    }
+    await saveProduction("1.25");
+    await expect(firstHour).toContainText("1.25");
+    await saveProduction("2.5");
+    await expect(firstHour).toContainText("2.5");
+    await firstHour
+        .getByRole("button", { name: "Edit 00:00–01:00", exact: true })
+        .click();
+    const reverted = page.waitForResponse(
+        (response) =>
+            response.request().method() === "POST" &&
+            response.url().endsWith("/production/changes/"),
+    );
+    await page
+        .getByRole("button", {
+            name: "Remove entered value for 00:00–01:00",
+            exact: true,
+        })
+        .click();
+    expect((await reverted).status()).toBe(200);
+    await expect(firstHour).not.toContainText("2.5");
+    await saveProduction("1.25");
+    const productionDownload = page.waitForEvent("download");
+    await page
+        .getByRole("button", { name: "Download CSV", exact: true })
+        .click();
+    const exportedProduction = await readFile(
+        await (await productionDownload).path(),
+    );
+    await page.getByRole("button", { name: "Import CSV" }).click();
+    await page.getByLabel("CSV file", { exact: true }).setInputFiles({
+        name: "production-export.csv",
+        mimeType: "text/csv",
+        buffer: exportedProduction,
+    });
+    await expect(page.getByText(/1 row read/)).toBeVisible();
+    await page.getByRole("button", { name: "Preview", exact: true }).click();
+    await page
+        .getByRole("button", { name: "Import 1 value", exact: true })
+        .click();
+    await expect(
+        page.getByText("Imported. New values: 0 · Already saved: 1"),
+    ).toBeVisible();
+    await page.getByRole("button", { name: "Import CSV" }).click();
+    await page.screenshot({
+        path: testInfo.outputPath("production-desktop.png"),
+        fullPage: true,
+    });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(firstHour).toContainText("1.25");
+    expect(
+        await page.evaluate(
+            () => document.documentElement.scrollWidth <= window.innerWidth,
+        ),
+    ).toBe(true);
+    await page
+        .locator(".production-workspace")
+        .screenshot({ path: testInfo.outputPath("production-mobile.png") });
+    const productionA11y = await accessibilityViolations(page);
+    expect(productionA11y).toEqual([]);
+    await page.setViewportSize({ width: 1440, height: 1100 });
+    await page.reload();
+    await page.getByRole("button", { name: "Production", exact: true }).click();
+    await page
+        .getByLabel("Day", { exact: true })
+        .fill(process.env.BROWSER_HISTORY_DATE!);
+    await expect(firstHour).toContainText("1.25");
+
+    await page.getByRole("button", { name: "Settings", exact: true }).click();
+    await page
+        .getByRole("button", { name: "Forecast email", exact: true })
+        .click();
+    const reminders = page.getByRole("region", {
+        name: "Forecast email",
+        exact: true,
+    });
+    const savedReminders = page
+        .getByRole("heading", { name: "Who sees what", exact: true })
+        .locator("xpath=..");
+    const reviewDialog = page.getByRole("dialog", {
+        name: "Show these addresses to every recipient?",
+        exact: true,
+    });
+    async function saveShownReminders(hidden: string) {
+        const previewed = page.waitForResponse(
+            (response) =>
+                response.request().method() === "POST" &&
+                response.url().endsWith("/reminders/preview/"),
+        );
+        await page.getByRole("button", { name: "Save", exact: true }).click();
+        const preview = await previewed;
+        expect(preview.status()).toBe(200);
+        const { disclosure } = (await preview.json()) as { disclosure: string };
+        await expect(reviewDialog).toBeVisible();
+        await expect(
+            reviewDialog.getByText(hidden, { exact: true }),
+        ).toBeVisible();
+        await expect(
+            reviewDialog.getByText("No address will appear in To or Cc.", {
+                exact: true,
+            }),
+        ).toBeVisible();
+        const saved = page.waitForResponse(
+            (response) =>
+                response.request().method() === "PUT" &&
+                response.url().endsWith("/reminders/"),
+        );
+        const reread = page.waitForResponse(
+            (response) =>
+                response.request().method() === "GET" &&
+                response.url().endsWith("/reminders/"),
+        );
+        await reviewDialog
+            .getByRole("button", { name: "Save and show addresses" })
+            .click();
+        const write = await saved;
+        expect(write.status()).toBe(200);
+        expect(write.request().postDataJSON()).toMatchObject({ disclosure });
+        expect((await reread).status()).toBe(200);
+        await expect(reviewDialog).toHaveCount(0);
+        await expect(
+            reminders.getByText("Saved.", { exact: true }),
+        ).toBeVisible();
+    }
+    await page.getByLabel("Send forecast email for this plant").check();
+    await page.getByLabel("Send time 1", { exact: true }).fill("10:00");
+    await page
+        .getByLabel("Email address 1", { exact: true })
+        .fill("member@example.com");
+    await saveShownReminders("Bcc: 1 recipient");
+    await expect(
+        page.getByLabel("Email address 1", { exact: true }),
+    ).toHaveValue("member@example.com");
+    await expect(page.getByLabel("Send time 1", { exact: true })).toHaveValue(
+        "10:00",
+    );
+    await expect(reminders.getByText("On", { exact: true })).toBeVisible();
+    await expect(savedReminders).toContainText("1 / 5");
+    await expect(savedReminders).toContainText("Bcc: 1 recipient");
+    await page
+        .getByLabel("Email address 1", { exact: true })
+        .fill("forecast-one@example.test");
+    await page.getByRole("button", { name: "Add address" }).click();
+    await page
+        .getByLabel("Email address 2", { exact: true })
+        .fill("forecast-two@example.test");
+    await saveShownReminders("Bcc: 2 recipients");
+    await expect(
+        page.getByLabel("Email address 1", { exact: true }),
+    ).toHaveValue("forecast-one@example.test");
+    await expect(
+        page.getByLabel("Email address 2", { exact: true }),
+    ).toHaveValue("forecast-two@example.test");
+    await expect(savedReminders).toContainText("2 / 5");
+    await expect(savedReminders).toContainText("Bcc: 2 recipients");
+    await expect(
+        savedReminders.getByText(
+            "All recipients are hidden: the email shows no recipient address.",
+            { exact: true },
+        ),
+    ).toBeVisible();
+    await page.reload();
+    await page.getByRole("button", { name: "Settings", exact: true }).click();
+    await page
+        .getByRole("button", { name: "Forecast email", exact: true })
+        .click();
+    await expect(
+        page.getByLabel("Email address 1", { exact: true }),
+    ).toHaveValue("forecast-one@example.test");
+    await expect(
+        page.getByLabel("Email address 2", { exact: true }),
+    ).toHaveValue("forecast-two@example.test");
+    await expect(page.getByLabel("Send time 1", { exact: true })).toHaveValue(
+        "10:00",
+    );
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.screenshot({
+        path: testInfo.outputPath("reminders-mobile.png"),
+        fullPage: true,
+    });
+    expect(
+        await page.evaluate(
+            () => document.documentElement.scrollWidth <= window.innerWidth,
+        ),
+    ).toBe(true);
+    const mobileA11y = await accessibilityViolations(page);
+    expect(
+        mobileA11y.filter(
+            (item) => item.impact === "critical" || item.impact === "serious",
+        ),
+    ).toEqual([]);
+    await page.setViewportSize({ width: 1280, height: 900 });
+    const childDeleteStatus = await page.evaluate(async (url) => {
+        const session = await (await fetch("/api/session/")).json();
+        const response = await fetch(url, {
+            method: "DELETE",
+            headers: { "X-CSRFToken": session.csrf_token },
+        });
+        return response.status;
+    }, plantUrl);
+    expect(childDeleteStatus).toBe(405);
+    await page
+        .getByRole("button", { name: "← All plants", exact: true })
+        .click();
+    await page.getByRole("button", { name: /Browser plant/ }).click();
+    await page.getByRole("button", { name: "Settings", exact: true }).click();
+    await page
+        .getByRole("button", { name: "Delete plant", exact: true })
+        .click();
+    const siteDeleted = page.waitForResponse(
+        (response) =>
+            response.request().method() === "DELETE" &&
+            new URL(response.url()).pathname ===
+                `/api/tenants/${tenantId}/regions/${createdPlant.region_id}/`,
+    );
+    await page.getByRole("button", { name: "Delete", exact: true }).click();
+    expect((await siteDeleted).status()).toBe(204);
+    await expect(
+        page.getByRole("heading", { name: "Plants", exact: true }),
+    ).toBeVisible();
+    await expect(
+        page.getByRole("button", { name: /Browser plant/ }),
+    ).toHaveCount(0);
+    await page
+        .getByRole("button", { name: "Recycle bin", exact: true })
+        .click();
+    await expect(
+        page.getByRole("button", { name: "Restore Browser plant" }),
+    ).toBeVisible();
+    await page.screenshot({
+        path: testInfo.outputPath("recycle-bin-desktop.png"),
+        fullPage: true,
+    });
+    await page.getByRole("button", { name: "Restore Browser plant" }).click();
+    await expect(page.getByText("Browser plant restored.")).toBeVisible();
+    await page
+        .getByRole("navigation", { name: "Main navigation" })
+        .getByRole("button", { name: "Plants", exact: true })
+        .click();
+    await page.getByRole("button", { name: /Browser plant/ }).click();
+    await page.getByRole("button", { name: "Production", exact: true }).click();
+    await page
+        .getByLabel("Day", { exact: true })
+        .fill(process.env.BROWSER_HISTORY_DATE!);
+    await expect(firstHour).toContainText("1.25");
+    await page.getByRole("button", { name: "Settings", exact: true }).click();
+    await page.getByRole("radio", { name: "Fixed" }).check();
+    await page.getByLabel("Inverter capacity (MW AC, optional)").fill("100");
+    const configurationSaved = page.waitForResponse(
+        (response) =>
+            response.request().method() === "PUT" &&
+            new URL(response.url()).pathname === plantUrl,
+    );
+    await page.getByRole("button", { name: "Save technical details" }).click();
+    expect((await configurationSaved).ok()).toBeTruthy();
+    await expect(page.getByText("Saved.", { exact: true })).toBeVisible();
+    await page.reload();
+    await expect(page.getByRole("radio", { name: "Fixed" })).toBeChecked();
+    await expect(
+        page.getByLabel("Inverter capacity (MW AC, optional)"),
+    ).toHaveValue("100");
+    await page.getByRole("button", { name: "Production", exact: true }).click();
+    await page.getByRole("button", { name: "Comparison", exact: true }).click();
+    await expect(
+        page.getByRole("heading", { name: "Comparison", exact: true }),
+    ).toBeVisible();
+    await expect(page.getByText("Loading…")).toHaveCount(0);
+    await page.screenshot({
+        path: testInfo.outputPath("forecast-performance-desktop.png"),
+        fullPage: true,
+    });
+});

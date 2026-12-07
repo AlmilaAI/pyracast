@@ -1,0 +1,1017 @@
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass, replace
+from datetime import UTC, date, datetime, timedelta
+from threading import Barrier, Event
+from types import SimpleNamespace
+from typing import cast
+from uuid import uuid4
+
+import httpx
+import pytest
+from django.apps import apps
+from django.conf import LazySettings
+from django.db import connection, connections
+from django.db.models import Manager, Model
+from django.test.utils import CaptureQueriesContext
+from django.utils import timezone
+from dramatiq import Actor, Message
+from dramatiq.brokers.stub import StubBroker
+
+from pyracast.accounts.authorization import Member as WorkspaceMember
+from pyracast.accounts.authorization import Platform
+from pyracast.background import clock as job_clock
+from pyracast.background.deadlines import DISPATCH_RESERVATION, LEASE
+from pyracast.background.failures import ItemsFailedError, PhaseOutcome
+from pyracast.epias import TIMEZONE, EpiasDay, EpiasPlant
+from pyracast.forecast_method.contract import Member
+from pyracast.forecasts.models import CollectionJob
+from pyracast.hosted_weather.models import HostedRun
+from pyracast.hosted_weather.plan import history_plan
+from pyracast.metering import jobs as production_jobs
+from pyracast.metering import official_schedules
+from pyracast.metering import runtime as production_runtime
+from pyracast.metering.models import (
+    EpiasCollectionJob,
+    EpiasConnection,
+    EpiasConnectionRevision,
+    EpiasSnapshot,
+    MarketAccount,
+    OfficialScheduleJob,
+    ScheduleDiscoveryJob,
+)
+from pyracast.metering.scheduler import enqueue_connection, repair_connection
+from pyracast.metering.status import get_epias_status
+from pyracast.method_forecasts import weather_history_reconcile
+from pyracast.method_forecasts.models import MethodSlotJob, RetrospectiveUnit
+from pyracast.method_forecasts.retrospective import start_retrospective
+from pyracast.orchestration import dispatcher
+from pyracast.orchestration.delivery_health import delivery_health
+from pyracast.orchestration.kinds import register_actors
+from pyracast.plants.models import CalibrationRun, MethodIssueOrigin, Plant, PlantConfiguration
+from pyracast.plants.operations import revise_plant
+from pyracast.plants.parameters import declared_parameters
+from tests.support.concurrency import committed_elsewhere
+from tests.support.domain import NOW, System
+from tests.support.metering import NEXT_NIGHT, PROVIDER_PLANT, FixtureClient, connect
+from tests.support.method_issues import (
+    capacity_of,
+    enroll,
+    neutral_plant,
+    recorded_access,
+    weather_transport,
+)
+from tests.support.official_schedule_jobs import JobProvider, manual_mapping
+from tests.support.plant_operations import make_plant
+from tests.support.retrospective import held_issue
+from tests.support.trash_operations import sibling_plant
+
+pytestmark = pytest.mark.django_db(transaction=True)
+DAY = timedelta(days=1)
+STEP = timedelta(seconds=1)
+WEATHER_ACTOR = "load_weather_history"
+PRODUCTION_ACTOR = "collect_epias"
+PAST_DAY_ACTOR = "compute_retrospective_unit"
+
+
+@dataclass
+class DispatchCycle:
+    now: datetime
+    broker: StubBroker
+    actors: dict[str, Actor[[int], None]]
+
+    def phase(self, name: str) -> Callable[[], PhaseOutcome]:
+        phases = dict(dispatcher.phases(self.actors, self.now))
+        assert name in phases, f"The dispatcher must run the {name} phase."
+        return phases[name]
+
+    def messages(self, queue: str) -> list[tuple[str, int]]:
+        messages = [Message.decode(payload) for payload in self.broker.queues[queue].queue]
+        return [(message.actor_name, int(message.args[0])) for message in messages]
+
+    def deliver(self, actor: str, job_id: int) -> None:
+        self.actors[actor](job_id)
+
+
+@pytest.fixture
+def cycle(monkeypatch: pytest.MonkeyPatch) -> DispatchCycle:
+    broker = StubBroker()
+    value = DispatchCycle(NOW, broker, register_actors(broker))
+    monkeypatch.setattr(timezone, "now", lambda: value.now)
+    monkeypatch.setattr(
+        job_clock, "time", SimpleNamespace(monotonic=lambda: (value.now - NOW).total_seconds())
+    )
+    monkeypatch.setattr(production_runtime, "datetime", SimpleNamespace(now=lambda _: value.now))
+    for name, defaults in (
+        ("WeatherHistorySettings", {"calls_per_load": 2500, "calls_per_month": 10000}),
+        ("WeatherHistoryHold", {}),
+    ):
+        if (manager := weather_rows(name)) is not None:
+            manager.get_or_create(pk=1, defaults=defaults)
+    return value
+
+
+def weather_rows(name: str = "WeatherHistoryLoad") -> Manager[Model] | None:
+    try:
+        return cast("Manager[Model]", apps.get_model("hosted_weather", name)._default_manager)
+    except LookupError:
+        return None
+
+
+def take_phase(cycle: DispatchCycle, name: str) -> PhaseOutcome:
+    return cycle.phase(name)()
+
+
+def meter(system: System, plant: Plant, *, settlement: bool = False) -> EpiasConnection:
+    assert PROVIDER_PLANT.eic is not None
+    return EpiasConnection.objects.create(
+        plant=plant,
+        provider_plant_id=PROVIDER_PLANT.id,
+        settlement_plant_id=7001 if settlement else None,
+        eic=PROVIDER_PLANT.eic,
+        name=PROVIDER_PLANT.name,
+        connected_by=system.admin,
+    )
+
+
+def production_job(
+    linked: EpiasConnection,
+    now: datetime,
+    *,
+    day: date | None = None,
+    background: bool = True,
+    available_at: datetime | None = None,
+    **state: object,
+) -> EpiasCollectionJob:
+    if any(field.name == "background" for field in EpiasCollectionJob._meta.fields):
+        state["background"] = background
+    configuration = linked.plant.current_configuration
+    assert configuration is not None
+    return EpiasCollectionJob.objects.create(
+        connection=linked,
+        plant=linked.plant,
+        configuration=configuration,
+        connection_revision=linked.revision,
+        provider_plant={
+            "id": linked.provider_plant_id,
+            "eic": linked.eic,
+            "name": linked.name,
+            "short_name": "",
+        },
+        target_date=day or now.astimezone(TIMEZONE).date() - DAY,
+        scheduled_for=now,
+        available_at=available_at or now,
+        **state,
+    )
+
+
+def tracking_site(monkeypatch: pytest.MonkeyPatch) -> tuple[System, Plant]:
+    with monkeypatch.context() as clock:
+        system, plant = neutral_plant(clock)
+    CollectionJob.objects.filter(binding=system.binding).update(status="succeeded")
+    plant.refresh_from_db()
+    return system, plant
+
+
+def fixed_site(monkeypatch: pytest.MonkeyPatch) -> tuple[System, Plant]:
+    with monkeypatch.context() as clock:
+        system, plant = make_plant(clock)
+    CollectionJob.objects.filter(binding=system.binding).update(status="succeeded")
+    return system, plant
+
+
+def other_tracking_plant(system: System) -> Plant:
+    plant = sibling_plant(system)
+    configuration_id = plant.current_configuration_id
+    assert configuration_id is not None
+    PlantConfiguration.objects.filter(pk=configuration_id).update(mounting_type="tracking")
+    CollectionJob.objects.filter(binding_id=plant.region.approved_binding_id).update(
+        status="succeeded"
+    )
+    plant.refresh_from_db()
+    return plant
+
+
+def past_day(system: System, plant: Plant, monkeypatch: pytest.MonkeyPatch) -> RetrospectiveUnit:
+    facts = enroll(system, plant, monkeypatch, at=NOW - DAY)
+    target = NOW.date() - DAY
+    return start_retrospective(
+        system.admin,
+        plant.region_id,
+        target,
+        target,
+        ("08:40",),
+        expected_facts=facts.pk,
+        expected_capacity=capacity_of(plant).pk,
+        now=NOW,
+    ).units.get()
+
+
+def queued_for_plant(model: Manager[Model], plant: Plant) -> int:
+    return int(model.values_list("pk", flat=True).get(plant=plant, status="queued"))
+
+
+@pytest.mark.parametrize("initial_at", [NOW, NEXT_NIGHT], ids=["quiet", "nightly"])
+def test_initial_production_keeps_only_the_nightly_deadline_in_the_foreground(
+    monkeypatch: pytest.MonkeyPatch, initial_at: datetime
+) -> None:
+    system, plant = make_plant(monkeypatch)
+    monkeypatch.setattr(timezone, "now", lambda: initial_at)
+    linked = meter(system, plant, settlement=True)
+    initial_ids = enqueue_connection(linked, initial_at, initial=True)
+    rows = EpiasCollectionJob.objects.filter(pk__in=initial_ids)
+    assert rows.filter(source_kind="realtime_generation").count() == 90
+    assert rows.filter(source_kind="settlement_injection").count() == 12
+    live = rows.filter(retry_until__isnull=False)
+    if initial_at == NEXT_NIGHT:
+        yesterday = live.get()
+        assert yesterday.source_kind == "realtime_generation"
+        assert yesterday.target_date == initial_at.astimezone(TIMEZONE).date() - DAY
+        assert yesterday.retry_until == NEXT_NIGHT + timedelta(hours=6)
+    else:
+        assert not live.exists()
+    assert {row["id"] for row in rows.values() if row.get("background")} == set(
+        rows.exclude(pk__in=live.values("pk")).values_list("pk", flat=True)
+    )
+    assert enqueue_connection(linked, initial_at + STEP, initial=True) == initial_ids
+    assert {row["id"] for row in rows.values() if row.get("background")} == set(
+        rows.exclude(pk__in=live.values("pk")).values_list("pk", flat=True)
+    )
+
+
+def test_nightly_rolling_and_repair_preserve_initial_slot_classification(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system, plant = make_plant(monkeypatch)
+    linked = meter(system, plant, settlement=True)
+    configuration = plant.current_configuration
+    assert configuration is not None
+    PlantConfiguration.objects.filter(pk=configuration.pk).update(created_at=NEXT_NIGHT)
+    configuration.refresh_from_db()
+
+    initial = enqueue_connection(linked, NEXT_NIGHT, initial=True)
+    rows = EpiasCollectionJob.objects.filter(pk__in=initial)
+    yesterday = rows.get(retry_until__isnull=False)
+    rolled = enqueue_connection(linked, NEXT_NIGHT + STEP)
+    assert yesterday.pk in rolled
+    assert set(rolled) < set(initial)
+    assert EpiasCollectionJob.objects.get(pk=yesterday.pk).retry_until == NEXT_NIGHT + timedelta(
+        hours=6
+    )
+    rows.exclude(pk=yesterday.pk).update(status="failed")
+
+    rolling_at = NEXT_NIGHT + DAY
+    ordinary = enqueue_connection(linked, rolling_at)
+    repairs = repair_connection(linked, configuration, rolling_at)
+    assert ordinary
+    assert repairs
+    assert set(ordinary + repairs).isdisjoint(initial)
+    later = EpiasCollectionJob.objects.filter(pk__in=ordinary + repairs)
+    assert not later.filter(retry_until__isnull=True).exists()
+    assert all(not row.get("background") for row in later.values())
+    assert {row["id"] for row in rows.values() if row.get("background")} == set(initial) - {
+        yesterday.pk
+    }
+    oldest = rows.get(
+        source_kind="realtime_generation",
+        target_date=NEXT_NIGHT.astimezone(TIMEZONE).date() - 90 * DAY,
+    )
+    assert enqueue_connection(linked, rolling_at, initial=True) == [
+        identifier for identifier in initial if identifier != oldest.pk
+    ]
+    assert not EpiasCollectionJob.objects.filter(pk=yesterday.pk).values().get().get("background")
+
+
+def test_nightly_deadline_promotes_only_the_previous_day_realtime_slot(
+    monkeypatch: pytest.MonkeyPatch, cycle: DispatchCycle
+) -> None:
+    system, plant = fixed_site(monkeypatch)
+    linked = meter(system, plant)
+    cycle.now = NEXT_NIGHT
+    midnight = NEXT_NIGHT - timedelta(hours=3)
+    yesterday = production_job(linked, midnight)
+    older = production_job(linked, midnight, day=yesterday.target_date - DAY)
+
+    assert {yesterday.pk, older.pk} <= set(enqueue_connection(linked, cycle.now))
+    rows = EpiasCollectionJob.objects.filter(pk__in=(yesterday.pk, older.pk))
+    jobs = {row["id"]: row for row in rows.values()}
+    assert (jobs[yesterday.pk].get("background"), jobs[yesterday.pk]["retry_until"]) == (
+        False,
+        NEXT_NIGHT + timedelta(hours=6),
+    )
+    assert (jobs[older.pk].get("background"), jobs[older.pk]["retry_until"]) == (True, None)
+
+    monkeypatch.setattr(dispatcher, "enqueue_due_epias_jobs", lambda *, now: None)
+    assert take_phase(cycle, "metering").published == 1
+    published = cycle.messages("epias")
+    assert (PRODUCTION_ACTOR, yesterday.pk) in published
+    assert (PRODUCTION_ACTOR, older.pk) not in published
+
+
+def test_production_rows_have_one_publisher_even_if_scheduling_failed(
+    monkeypatch: pytest.MonkeyPatch, cycle: DispatchCycle
+) -> None:
+    system, plant = fixed_site(monkeypatch)
+    linked = meter(system, plant)
+    past = production_job(linked, NOW, day=NOW.date() - 3 * DAY)
+    live = production_job(linked, NOW, background=False, retry_until=NOW + LEASE)
+    expired = production_job(
+        linked, NOW, day=NOW.date() - 2 * DAY, background=False, retry_until=NOW
+    )
+
+    def broken_scheduler(*, now: datetime) -> None:
+        assert now == NOW
+        raise ItemsFailedError(1)
+
+    monkeypatch.setattr(dispatcher, "enqueue_due_epias_jobs", broken_scheduler)
+    with pytest.raises(ItemsFailedError) as failure:
+        take_phase(cycle, "metering")
+    assert (failure.value.published, failure.value.count) == (1, 1)
+    assert cycle.messages("epias") == [(PRODUCTION_ACTOR, live.pk)]
+    expired.refresh_from_db()
+    assert (expired.status, expired.last_error) == ("failed", "retry_window_expired")
+    assert take_phase(cycle, "background") == PhaseOutcome(published=0)
+
+    monkeypatch.setattr(production_jobs, "get_epias_client", FixtureClient)
+    cycle.deliver(PRODUCTION_ACTOR, live.pk)
+    live.refresh_from_db()
+    assert live.status == "succeeded"
+    assert take_phase(cycle, "background") == PhaseOutcome(published=1)
+    assert cycle.messages("epias") == [(PRODUCTION_ACTOR, live.pk), (PRODUCTION_ACTOR, past.pk)]
+
+
+def test_initial_production_can_wait_without_a_delayed_collection_alarm(
+    monkeypatch: pytest.MonkeyPatch, cycle: DispatchCycle
+) -> None:
+    system, plant = fixed_site(monkeypatch)
+    linked = connect(plant, system.admin)
+    cycle.now += timedelta(minutes=6)
+
+    status = get_epias_status(plant.pk, access=Platform(system.admin))
+    assert status.pending_jobs == 90
+    assert delivery_health(cycle.now).counts["overdue_metering"] == 0
+
+    production_job(linked, NOW + STEP, background=False, retry_until=NEXT_NIGHT)
+    assert delivery_health(cycle.now).alarms["overdue_metering"] == 1
+
+
+def test_dispatch_supersedes_only_unclaimed_production_after_a_configuration_change(
+    monkeypatch: pytest.MonkeyPatch, cycle: DispatchCycle
+) -> None:
+    system, plant = fixed_site(monkeypatch)
+    linked = meter(system, plant)
+    enqueue_connection(linked, cycle.now, initial=True)
+    configuration_id = plant.current_configuration_id
+    old_rows = EpiasCollectionJob.objects.filter(
+        connection=linked, configuration_id=configuration_id
+    )
+    parameters = declared_parameters(plant)
+    assert parameters is not None
+    assert take_phase(cycle, "background") == PhaseOutcome(published=1)
+    [(actor, job_id)] = cycle.messages("epias")
+    entered, release = Event(), Event()
+
+    class PausedMeter(FixtureClient):
+        def fetch_day(
+            self, plant: EpiasPlant, day: date, *, deadline: float | None = None
+        ) -> EpiasDay:
+            entered.set()
+            assert release.wait(timeout=10)
+            return super().fetch_day(plant, day, deadline=deadline)
+
+    monkeypatch.setattr(production_jobs, "get_epias_client", PausedMeter)
+
+    def deliver() -> None:
+        try:
+            cycle.deliver(actor, job_id)
+        finally:
+            connections.close_all()
+
+    with ThreadPoolExecutor(1) as pool:
+        worker = pool.submit(deliver)
+        try:
+            assert entered.wait(timeout=10)
+            cycle.now += STEP
+            revised = revise_plant(
+                WorkspaceMember(system.member),
+                system.tenant.pk,
+                system.region.pk,
+                plant.pk,
+                replace(parameters, production_start=parameters.production_start - DAY),
+            )
+            assert revised.current_configuration_id != configuration_id
+            assert take_phase(cycle, "metering") == PhaseOutcome(published=0)
+            assert old_rows.filter(status="superseded", attempts=0).count() == 89
+            assert old_rows.filter(status="running", attempts=1).get().pk == job_id
+            assert get_epias_status(plant.pk, access=Platform(system.admin)).pending_jobs == 91
+        finally:
+            release.set()
+        worker.result(timeout=15)
+
+    assert old_rows.filter(status="superseded", attempts=1).get().pk == job_id
+    assert not EpiasSnapshot.objects.filter(job_id=job_id).exists()
+    assert get_epias_status(plant.pk, access=Platform(system.admin)).pending_jobs == 90
+    assert take_phase(cycle, "background") == PhaseOutcome(published=1)
+    _, replacement_id = cycle.messages("epias")[-1]
+    assert (
+        EpiasCollectionJob.objects.get(pk=replacement_id).configuration_id
+        == revised.current_configuration_id
+    )
+
+
+def test_concurrent_publishers_and_redelivery_share_the_same_background_slot(
+    monkeypatch: pytest.MonkeyPatch, cycle: DispatchCycle
+) -> None:
+    system, plant = fixed_site(monkeypatch)
+    linked = meter(system, plant)
+    first = production_job(linked, NOW)
+    second = production_job(linked, NOW, day=NOW.date() - 2 * DAY)
+    gate = Barrier(2)
+    enqueue = cycle.broker.enqueue
+
+    def publish_committed(message: Message[None], *, delay: int | None = None) -> Message[None]:
+        job_id = int(message.args[0])
+        committed = committed_elsewhere(
+            lambda: EpiasCollectionJob.objects.values_list("dispatched_at", flat=True).get(
+                pk=job_id
+            )
+        )
+        assert committed == cycle.now
+        return enqueue(message, delay=delay)
+
+    monkeypatch.setattr(cycle.broker, "enqueue", publish_committed)
+
+    def publish() -> PhaseOutcome:
+        try:
+            gate.wait(timeout=10)
+            return take_phase(cycle, "background")
+        finally:
+            connections.close_all()
+
+    with ThreadPoolExecutor(2) as pool:
+        calls = [pool.submit(publish) for _ in range(2)]
+        outcomes = [call.result(timeout=15) for call in calls]
+    assert sorted(outcome.published for outcome in outcomes if outcome.published is not None) == [
+        0,
+        1,
+    ]
+    assert cycle.messages("epias") == [(PRODUCTION_ACTOR, first.pk)]
+    assert take_phase(cycle, "background") == PhaseOutcome(published=0)
+    cycle.now += DISPATCH_RESERVATION
+    assert take_phase(cycle, "background") == PhaseOutcome(published=1)
+    assert cycle.messages("epias") == [(PRODUCTION_ACTOR, first.pk)] * 2
+
+    entered, release = Event(), Event()
+
+    class PausedMeter(FixtureClient):
+        def fetch_day(
+            self, plant: EpiasPlant, day: date, *, deadline: float | None = None
+        ) -> EpiasDay:
+            entered.set()
+            assert release.wait(timeout=10)
+            return super().fetch_day(plant, day, deadline=deadline)
+
+    monkeypatch.setattr(production_jobs, "get_epias_client", PausedMeter)
+
+    def deliver() -> None:
+        try:
+            cycle.deliver(PRODUCTION_ACTOR, first.pk)
+        finally:
+            connections.close_all()
+
+    with ThreadPoolExecutor(1) as pool:
+        worker = pool.submit(deliver)
+        try:
+            assert entered.wait(timeout=10)
+            cycle.deliver(PRODUCTION_ACTOR, first.pk)
+            cycle.deliver(PRODUCTION_ACTOR, second.pk)
+            assert take_phase(cycle, "background") == PhaseOutcome(published=0)
+            first.refresh_from_db()
+            second.refresh_from_db()
+            assert (first.status, first.attempts, second.attempts) == ("running", 1, 0)
+        finally:
+            release.set()
+        worker.result(timeout=15)
+
+    first.refresh_from_db()
+    assert (first.status, first.attempts) == ("succeeded", 1)
+    assert take_phase(cycle, "background") == PhaseOutcome(published=1)
+    assert cycle.messages("epias")[-1] == (PRODUCTION_ACTOR, second.pk)
+
+
+@pytest.mark.parametrize(
+    ("at", "blocks"),
+    [
+        ("05:24:59", False),
+        ("05:25:00", True),
+        ("05:29:59", True),
+        ("05:30:00", True),
+        ("06:10:00", True),
+        ("06:10:01", False),
+    ],
+)
+def test_background_admission_respects_both_morning_boundaries(
+    monkeypatch: pytest.MonkeyPatch, cycle: DispatchCycle, at: str, blocks: bool
+) -> None:
+    system, plant = fixed_site(monkeypatch)
+    cycle.now = datetime.fromisoformat(f"2026-11-10T{at}+00:00")
+    job = production_job(meter(system, plant), cycle.now)
+    assert take_phase(cycle, "background") == PhaseOutcome(published=int(not blocks))
+    assert cycle.messages("epias") == ([] if blocks else [(PRODUCTION_ACTOR, job.pk)])
+    if blocks:
+        cycle.now = datetime(2026, 11, 10, 6, 10, 1, tzinfo=UTC)
+        assert take_phase(cycle, "background") == PhaseOutcome(published=1)
+
+
+@pytest.mark.parametrize(
+    "work", ["catch-up", "running-method", "forecast-lookahead", "foreground", "calibration"]
+)
+def test_due_running_and_soon_live_work_blocks_publication_and_delayed_claim(
+    monkeypatch: pytest.MonkeyPatch, cycle: DispatchCycle, work: str
+) -> None:
+    system, plant = fixed_site(monkeypatch)
+    linked = meter(system, plant)
+    background = production_job(linked, NOW, day=NOW.date() - 2 * DAY)
+    assert take_phase(cycle, "background") == PhaseOutcome(published=1)
+    assert cycle.messages("epias") == [(PRODUCTION_ACTOR, background.pk)]
+    if work == "catch-up":
+        blocker: Model = MethodSlotJob.objects.create(
+            plant=plant,
+            slot_at=NOW.replace(hour=5, minute=40),
+            phase="catch_up",
+            available_at=NOW,
+        )
+    elif work == "running-method":
+        blocker = MethodSlotJob.objects.create(
+            plant=plant,
+            slot_at=NOW.replace(hour=5, minute=40),
+            available_at=NOW - DAY,
+            status="running",
+            attempts=1,
+            lease_token=uuid4(),
+            lease_expires_at=NOW + LEASE,
+        )
+    elif work == "forecast-lookahead":
+        blocker, _ = CollectionJob.objects.update_or_create(
+            binding=system.binding,
+            endpoint="forecasts",
+            scheduled_for=NOW,
+            defaults={
+                "available_at": NOW + timedelta(seconds=60),
+                "target_date": NOW.date(),
+                "status": "retry",
+            },
+        )
+    elif work == "foreground":
+        blocker = production_job(linked, NOW, background=False, retry_until=NOW + LEASE)
+    else:
+        configuration = plant.current_configuration
+        assert configuration is not None
+        blocker = CalibrationRun.objects.create(
+            plant=plant,
+            configuration=configuration,
+            binding=system.binding,
+            requested_by=system.member,
+            window_start=NOW.date() - DAY,
+            window_end=NOW.date() - DAY,
+            cutoff_at=NOW,
+            status="running",
+            lease_token=uuid4(),
+            lease_expires_at=NOW + LEASE,
+        )
+
+    assert take_phase(cycle, "background") == PhaseOutcome(published=0)
+    seen: list[date] = []
+
+    class Meter(FixtureClient):
+        def fetch_day(
+            self, plant: EpiasPlant, day: date, *, deadline: float | None = None
+        ) -> EpiasDay:
+            seen.append(day)
+            return super().fetch_day(plant, day, deadline=deadline)
+
+    monkeypatch.setattr(production_jobs, "get_epias_client", Meter)
+    cycle.deliver(PRODUCTION_ACTOR, background.pk)
+    background.refresh_from_db()
+    assert (background.status, background.attempts, seen) == ("pending", 0, [])
+    assert (
+        EpiasCollectionJob.objects.values_list("dispatched_at", flat=True).get(pk=background.pk)
+        is None
+    )
+    assert take_phase(cycle, "background") == PhaseOutcome(published=0)
+    if isinstance(blocker, EpiasCollectionJob):
+        cycle.deliver(PRODUCTION_ACTOR, blocker.pk)
+        assert seen == [blocker.target_date]
+    else:
+        blocker.delete()
+    assert take_phase(cycle, "background") == PhaseOutcome(published=1)
+    assert cycle.messages("epias") == [(PRODUCTION_ACTOR, background.pk)] * 2
+
+
+def seed_weather_scope(linked: EpiasConnection, now: datetime) -> None:
+    jobs = EpiasCollectionJob.objects.filter(pk__in=enqueue_connection(linked, now, initial=True))
+    assert jobs.exists()
+    jobs.update(status="succeeded")
+
+
+def acquisition_scopes(cycle: DispatchCycle) -> list[str]:
+    with CaptureQueriesContext(connection) as queries:
+        take_phase(cycle, "reconcile")
+    return [
+        query["sql"].partition(" WHERE ")[2].partition(" ORDER BY ")[0]
+        for query in queries.captured_queries
+        if 'FROM "hosted_weather_hostedrun"' in query["sql"]
+        and '"first_hour" BETWEEN' in query["sql"]
+    ]
+
+
+def assert_same_acquisition_scope_checked_twice(cycle: DispatchCycle) -> None:
+    scopes = acquisition_scopes(cycle)
+    assert len(scopes) == 2
+    assert scopes[0] == scopes[1]
+
+
+def test_reconcile_checks_the_current_clock_and_cancels_scope_during_live_priority(
+    monkeypatch: pytest.MonkeyPatch, cycle: DispatchCycle
+) -> None:
+    system, plant = tracking_site(monkeypatch)
+    seed_weather_scope(meter(system, plant, settlement=True), NOW)
+    assert_same_acquisition_scope_checked_twice(cycle)
+    loads = weather_rows()
+    assert loads is not None
+    existing = queued_for_plant(loads, plant)
+    new = other_tracking_plant(system)
+    seed_weather_scope(meter(system, new, settlement=True), NOW)
+
+    cycle.now = datetime(2026, 11, 10, 5, 26, tzinfo=UTC)
+    assert acquisition_scopes(cycle) == []
+    assert not loads.filter(plant=new).exists()
+
+    cycle.now = datetime(2026, 11, 10, 5, 29, 59, tzinfo=UTC)
+    captured_phase = cycle.phase("reconcile")
+    EpiasConnection.objects.filter(plant=plant).update(enabled=False)
+    cycle.now += STEP
+    with CaptureQueriesContext(connection) as queries:
+        captured_phase()
+    assert not any('FROM "hosted_weather_hostedrun"' in item["sql"] for item in queries)
+    assert loads.values_list("status", flat=True).get(pk=existing) == "cancelled"
+    assert not loads.filter(plant=new).exists()
+
+
+def test_reconcile_scans_one_new_plant_per_quiet_cycle_and_rotates(
+    monkeypatch: pytest.MonkeyPatch, cycle: DispatchCycle
+) -> None:
+    monkeypatch.setattr(weather_history_reconcile, "_planner", weather_history_reconcile._Planner())
+    system, plant = tracking_site(monkeypatch)
+    candidates = (plant, other_tracking_plant(system), other_tracking_plant(system))
+    for candidate in candidates:
+        seed_weather_scope(meter(system, candidate, settlement=True), NOW)
+    loads = weather_rows()
+    assert loads is not None
+    for number, candidate in enumerate(candidates, start=1):
+        assert_same_acquisition_scope_checked_twice(cycle)
+        assert queued_for_plant(loads, candidate) > 0
+        assert loads.count() == number
+    assert acquisition_scopes(cycle) == []
+
+
+def test_reconcile_skips_unchanged_held_history_until_inputs_or_publication_change(
+    monkeypatch: pytest.MonkeyPatch, cycle: DispatchCycle
+) -> None:
+    system, plant = tracking_site(monkeypatch)
+    linked = meter(system, plant, settlement=True)
+    seed_weather_scope(linked, NOW)
+    first = NOW.date() - 365 * DAY
+    held = []
+    for item in history_plan(first, TIMEZONE, NOW):
+        count = 72 if item.kind == "single_run" else 24
+        held.append(
+            HostedRun(
+                latitude=plant.region.latitude,
+                longitude=plant.region.longitude,
+                mode="paid",
+                model=Member(item.model),
+                kind=item.kind,
+                first_hour=item.window.start,
+                run_time=item.run_time,
+                hour_count=count,
+                cell_latitude=plant.region.latitude,
+                cell_longitude=plant.region.longitude,
+                elevation_m=1000.0,
+                ghi=[400.0] * count,
+                dni=[500.0] * count,
+                dhi=[100.0] * count,
+                temperature_2m=[15.0] * count,
+                wind_speed_10m=[2.0] * count,
+                fetched_at=NOW,
+                request={},
+                sha256="f" * 64,
+            )
+        )
+    HostedRun.objects.bulk_create(held, batch_size=100)
+    assert [len(acquisition_scopes(cycle)) for _ in range(3)] == [1, 0, 0]
+    loads = weather_rows()
+    assert loads is not None
+    assert not loads.exists()
+
+    EpiasConnection.objects.filter(pk=linked.pk).update(revision=2)
+    linked.refresh_from_db()
+    seed_weather_scope(linked, NOW)
+    assert len(acquisition_scopes(cycle)) == 1
+    assert not loads.exists()
+
+    cycle.now = datetime(2026, 11, 10, 0, 29, 59, tzinfo=UTC)
+    production_job(linked, cycle.now, day=NOW.date(), status="succeeded")
+    assert len(acquisition_scopes(cycle)) == 1
+    assert not loads.exists()
+    assert acquisition_scopes(cycle) == []
+    cycle.now += STEP
+    assert_same_acquisition_scope_checked_twice(cycle)
+    assert queued_for_plant(loads, plant) > 0
+
+
+def test_recent_weather_and_initial_production_alternate_between_equally_ranked_plants(
+    monkeypatch: pytest.MonkeyPatch, cycle: DispatchCycle, settings: LazySettings
+) -> None:
+    system, weather_plant = tracking_site(monkeypatch)
+    producer = sibling_plant(system)
+    linked = meter(system, weather_plant, settlement=True)
+    seed_weather_scope(linked, NOW)
+    same_plant = production_job(linked, NOW, day=NOW.date() - 100 * DAY)
+    other_link = meter(system, producer)
+    second = production_job(other_link, NOW, available_at=NOW - STEP)
+    fourth = production_job(other_link, NOW, day=NOW.date() - 2 * DAY)
+    take_phase(cycle, "reconcile")
+    loads = weather_rows()
+    assert loads is not None
+    weather_id = queued_for_plant(loads, weather_plant)
+    recorded_access(monkeypatch, settings)
+    starts = weather_transport(
+        monkeypatch, lambda _: httpx.Response(503, headers={"Retry-After": "2"})
+    )
+    monkeypatch.setattr(production_jobs, "get_epias_client", FixtureClient)
+    weather = (WEATHER_ACTOR, weather_id)
+
+    assert take_phase(cycle, "background") == PhaseOutcome(published=1)
+    assert cycle.messages("retrospective") == [weather]
+    assert cycle.messages("epias") == []
+    assert not Plant.objects.filter(last_background_served_at__isnull=False).exists()
+    cycle.deliver(*weather)
+
+    cycle.now += STEP
+    assert take_phase(cycle, "background") == PhaseOutcome(published=1)
+    assert cycle.messages("epias") == [(PRODUCTION_ACTOR, second.pk)]
+    cycle.deliver(PRODUCTION_ACTOR, second.pk)
+    served = dict(Plant.objects.values_list("pk", "last_background_served_at"))
+    weather_served, producer_served = served[weather_plant.pk], served[producer.pk]
+    assert weather_served is not None
+    assert producer_served is not None
+    assert NOW <= weather_served < producer_served
+
+    cycle.now += 2 * STEP
+    assert take_phase(cycle, "background") == PhaseOutcome(published=1)
+    assert cycle.messages("retrospective") == [weather, weather]
+    cycle.deliver(*weather)
+    assert len(starts) == 2
+    served_again = dict(Plant.objects.values_list("pk", "last_background_served_at"))
+    weather_served_again, producer_served_again = (
+        served_again[weather_plant.pk],
+        served_again[producer.pk],
+    )
+    assert weather_served_again is not None
+    assert producer_served_again is not None
+    assert weather_served_again > producer_served_again == producer_served
+
+    cycle.now += STEP
+    assert take_phase(cycle, "background") == PhaseOutcome(published=1)
+    assert cycle.messages("epias") == [(PRODUCTION_ACTOR, second.pk), (PRODUCTION_ACTOR, fourth.pk)]
+    cycle.deliver(PRODUCTION_ACTOR, fourth.pk)
+    same_plant.refresh_from_db()
+    assert (same_plant.status, same_plant.attempts) == ("pending", 0)
+
+
+def test_equal_initial_production_prefers_a_plant_without_a_current_paid_live_issue(
+    monkeypatch: pytest.MonkeyPatch, cycle: DispatchCycle
+) -> None:
+    system, issued_plant = tracking_site(monkeypatch)
+    unissued = other_tracking_plant(system)
+    facts = enroll(system, issued_plant, monkeypatch, at=NOW - 2 * DAY)
+    held_issue(
+        facts,
+        day=NOW.date() + DAY,
+        slot=NOW.replace(hour=5, minute=40),
+        issued_at=NOW.replace(hour=5, minute=45),
+        origin=MethodIssueOrigin.LIVE,
+    )
+    production_job(meter(system, issued_plant), NOW, available_at=NOW - STEP)
+    preferred = production_job(meter(system, unissued), NOW)
+
+    assert take_phase(cycle, "background") == PhaseOutcome(published=1)
+    assert cycle.messages("epias") == [(PRODUCTION_ACTOR, preferred.pk)]
+
+
+def test_recent_weather_precedes_older_weather_and_older_weather_precedes_past_days(
+    monkeypatch: pytest.MonkeyPatch, cycle: DispatchCycle, settings: LazySettings
+) -> None:
+    system, older = tracking_site(monkeypatch)
+    newer = other_tracking_plant(system)
+    past = past_day(system, older, monkeypatch)
+    production_job(meter(system, older), NOW, day=NOW.date() - 45 * DAY, status="succeeded")
+    production_job(meter(system, newer), NOW, status="succeeded")
+    take_phase(cycle, "reconcile")
+    take_phase(cycle, "reconcile")
+    loads = weather_rows()
+    assert loads is not None
+    old_id = queued_for_plant(loads, older)
+    new_id = queued_for_plant(loads, newer)
+    recorded_access(monkeypatch, settings)
+    starts = weather_transport(monkeypatch, lambda _: httpx.Response(501))
+
+    assert take_phase(cycle, "background") == PhaseOutcome(published=1)
+    assert cycle.messages("retrospective") == [(WEATHER_ACTOR, new_id)]
+    cycle.deliver(WEATHER_ACTOR, new_id)
+    assert take_phase(cycle, "background") == PhaseOutcome(published=1)
+    assert cycle.messages("retrospective")[-1] == (WEATHER_ACTOR, old_id)
+    cycle.deliver(WEATHER_ACTOR, old_id)
+    assert len(starts) == 2
+    assert take_phase(cycle, "background") == PhaseOutcome(published=1)
+    assert cycle.messages("retrospective") == [
+        (WEATHER_ACTOR, new_id),
+        (WEATHER_ACTOR, old_id),
+        (PAST_DAY_ACTOR, past.pk),
+    ]
+
+
+@pytest.mark.parametrize(
+    "market_work",
+    [
+        "due",
+        "discovery",
+        "mapped_discovery_with_backfill",
+        "mapped_discovery_with_daily_plan",
+        "future",
+        "queued",
+        "running",
+        "paused",
+    ],
+)
+def test_only_actionable_or_admitted_first_kgup_work_has_priority_over_weather(
+    monkeypatch: pytest.MonkeyPatch,
+    cycle: DispatchCycle,
+    settings: LazySettings,
+    market_work: str,
+) -> None:
+    system, plant = tracking_site(monkeypatch)
+    linked = meter(system, plant, settlement=True)
+    seed_weather_scope(linked, NOW)
+    take_phase(cycle, "reconcile")
+    loads = weather_rows()
+    assert loads is not None
+    weather_id = queued_for_plant(loads, plant)
+
+    if market_work in {
+        "discovery",
+        "paused",
+        "mapped_discovery_with_backfill",
+        "mapped_discovery_with_daily_plan",
+    }:
+        revision = EpiasConnectionRevision.objects.create(
+            connection=linked,
+            revision=linked.revision,
+            provider_plant_id=linked.provider_plant_id,
+            eic=linked.eic,
+            connected_at=NOW,
+        )
+        discovery = ScheduleDiscoveryJob.objects.create(
+            connection_revision=revision,
+            available_at=NOW,
+            provider_pause_until=NOW + timedelta(hours=7) if market_work == "paused" else None,
+        )
+    if market_work != "discovery":
+        monkeypatch.setattr(official_schedules, "get_epias_client", JobProvider)
+        mapping = manual_mapping(system, plant)
+        job = OfficialScheduleJob.objects.create(
+            mapping=mapping,
+            target_date=NOW.date() + DAY if market_work == "future" else NOW.date(),
+            available_at=NOW,
+            dispatched_at=NOW - STEP if market_work == "queued" else None,
+            retry_until=NOW + DAY if market_work == "mapped_discovery_with_daily_plan" else None,
+            status="running" if market_work == "running" else "pending",
+            lease_token=uuid4() if market_work == "running" else None,
+            lease_expires_at=NOW + LEASE if market_work == "running" else None,
+        )
+
+    if market_work == "paused":
+        MarketAccount.objects.update_or_create(
+            pk=1, defaults={"provider_pause_until": discovery.provider_pause_until}
+        )
+    publishes = market_work in {"future", "paused", "mapped_discovery_with_backfill"}
+    assert take_phase(cycle, "background") == PhaseOutcome(published=int(publishes))
+    assert cycle.messages("retrospective") == ([(WEATHER_ACTOR, weather_id)] if publishes else [])
+    assert cycle.messages("epias") == []
+    if market_work == "discovery":
+        discovery.refresh_from_db()
+        assert discovery.dispatched_at is None
+    elif market_work == "paused":
+        recorded_access(monkeypatch, settings)
+        starts = weather_transport(monkeypatch, lambda _: httpx.Response(401))
+        cycle.deliver(WEATHER_ACTOR, weather_id)
+        assert len(starts) == 1
+        discovery.refresh_from_db()
+        job.refresh_from_db()
+        assert (discovery.provider_pause_until, discovery.status, discovery.dispatched_at) == (
+            NOW + timedelta(hours=7),
+            "pending",
+            None,
+        )
+        assert (job.provider_pause_until, job.status, job.dispatched_at) == (None, "pending", None)
+        assert take_phase(cycle, "metering") == PhaseOutcome(published=0)
+    else:
+        job.refresh_from_db()
+        assert job.dispatched_at == (NOW - STEP if market_work == "queued" else None)
+
+
+@pytest.mark.parametrize("with_weather", [True, False], ids=["weather", "past-day"])
+@pytest.mark.parametrize("refusal", ["provider_pause_until", "reserved_until"])
+def test_a_market_refusal_leaves_the_background_slot_open_for_other_work(
+    monkeypatch: pytest.MonkeyPatch, cycle: DispatchCycle, with_weather: bool, refusal: str
+) -> None:
+    system, work_plant = tracking_site(monkeypatch)
+    producer = other_tracking_plant(system)
+    past = past_day(system, work_plant, monkeypatch)
+    if with_weather:
+        production_job(
+            meter(system, work_plant), NOW, day=NOW.date() - 45 * DAY, status="succeeded"
+        )
+        take_phase(cycle, "reconcile")
+        loads = weather_rows()
+        assert loads is not None
+        expected = WEATHER_ACTOR, queued_for_plant(loads, work_plant)
+    else:
+        expected = PAST_DAY_ACTOR, past.pk
+    job = production_job(meter(system, producer), NOW)
+    deadline = NOW + timedelta(minutes=15)
+    account, _ = MarketAccount.objects.update_or_create(pk=1, defaults={refusal: deadline})
+    before = MarketAccount.objects.values().get(pk=account.pk)
+
+    assert take_phase(cycle, "background") == PhaseOutcome(published=1)
+    assert cycle.messages("epias") == []
+    assert cycle.messages("retrospective") == [expected]
+    job.refresh_from_db()
+    assert (job.attempts, job.dispatched_at) == (0, None)
+    assert MarketAccount.objects.values().get(pk=account.pk) == before
+
+
+def test_a_foreground_meter_that_becomes_due_wins_the_market_permit(
+    cycle: DispatchCycle, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from pyracast.metering.market_admission import reserve
+    from pyracast.metering.market_priority import METER
+
+    system, plant = fixed_site(monkeypatch)
+    linked = meter(system, plant)
+    history = production_job(linked, cycle.now, day=cycle.now.date() - 2 * DAY)
+    nightly = production_job(
+        linked, cycle.now, day=cycle.now.date() - DAY, background=False, retry_until=NEXT_NIGHT
+    )
+    assert reserve(cycle.now, METER, background_meter_id=history.pk) is None
+    assert reserve(cycle.now, METER) == (METER, nightly.pk)
+    history.refresh_from_db()
+    assert history.dispatched_at is None
+
+
+@pytest.mark.parametrize("change", ["unit-rescheduled", "morning-starts"])
+def test_background_publication_rechecks_the_selected_unit_and_the_current_window(
+    cycle: DispatchCycle, monkeypatch: pytest.MonkeyPatch, change: str
+) -> None:
+    from pyracast.method_forecasts import background_candidates
+    from pyracast.method_forecasts.background_admission import quiet
+
+    system, plant = tracking_site(monkeypatch)
+    unit = past_day(system, plant, monkeypatch)
+    if change == "unit-rescheduled":
+
+        def reschedule_after_ranking(
+            candidate: background_candidates.Candidate, now: datetime
+        ) -> bool:
+            committed_elsewhere(
+                lambda: RetrospectiveUnit.objects.filter(pk=unit.pk).update(available_at=now + DAY)
+            )
+            return background_candidates.reserve_background_candidate(candidate, now)
+
+        monkeypatch.setattr(
+            "pyracast.orchestration.background.reserve_background_candidate",
+            reschedule_after_ranking,
+        )
+    else:
+
+        def morning_after_check(now: datetime) -> bool:
+            allowed = quiet(now)
+            cycle.now = cycle.now.replace(hour=5, minute=30, second=0) + DAY
+            return allowed
+
+        monkeypatch.setattr(background_candidates, "quiet", morning_after_check)
+    assert take_phase(cycle, "background") == PhaseOutcome(published=0)
+    assert cycle.messages("retrospective") == []
+    unit.refresh_from_db()
+    assert (unit.status, unit.attempts, unit.dispatched_at) == ("pending", 0, None)

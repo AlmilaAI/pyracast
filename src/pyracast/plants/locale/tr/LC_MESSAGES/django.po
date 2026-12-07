@@ -1,0 +1,168 @@
+#
+msgid ""
+msgstr ""
+"Project-Id-Version: Pyracast\n"
+"Language: tr\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=2; plural=(n > 1);\n"
+
+msgid "Enter both directional costs and the currency together."
+msgstr "Eksik ve fazla üretim maliyetlerini para birimiyle birlikte girin."
+
+msgid "Enter one value per hour."
+msgstr "Her saat için bir değer girin."
+
+msgid "Directional costs require a grid delivery plan."
+msgstr "Eksik ve fazla üretim maliyetleri için şebekeye veriş planı gerekir."
+
+msgid "Enter no more than 2,000 hours per import."
+msgstr "Bir içe aktarmada en fazla 2.000 saat girin."
+
+msgid "Enter one plan per delivery day and decision time."
+msgstr "Her teslimat günü ve karar zamanı için bir plan girin."
+
+msgid "Enter a delivery date that exists in the plant's time zone."
+msgstr "Santralin saat diliminde geçerli bir teslimat tarihi girin."
+
+msgid "Enter a past decision time at or before the start of the delivery day."
+msgstr "Teslimat gününün başlangıcını aşmayan, geçmiş bir karar zamanı girin."
+
+msgid "Enter the start of a whole hour within the delivery day."
+msgstr "Teslimat günü içinde bir saat başı girin."
+
+msgid "A different plan or cost is already saved for this decision time."
+msgstr "Bu karar zamanı için farklı bir plan veya maliyet zaten kayıtlı."
+
+msgid "Actual (MWh)"
+msgstr "Gerçekleşen (MWh)"
+
+msgid "Daily comparison"
+msgstr "Günlük karşılaştırma"
+
+msgid "End"
+msgstr "Bitiş"
+
+msgid "Forecast time"
+msgstr "Tahmin saati"
+
+msgid "Pyracast − actual (MWh)"
+msgstr "Pyracast − gerçekleşen (MWh)"
+
+msgid "Hourly comparison"
+msgstr "Saatlik karşılaştırma"
+
+msgid "Start"
+msgstr "Başlangıç"
+
+msgid "comparison"
+msgstr "karsilastirma"
+
+msgid "Submitted plan"
+msgstr "Bildirilen plan"
+
+msgid "First KGÜP"
+msgstr "İlk KGÜP"
+
+msgid "First KGÜP simulation"
+msgstr "İlk KGÜP simülasyonu"
+
+msgid "First KGÜP (MWh)"
+msgstr "İlk KGÜP (MWh)"
+
+msgid "Plant plan (KGÜP), MWh"
+msgstr "Santral planı (KGÜP), MWh"
+
+msgid "Automatic plan comparison requires First KGÜP."
+msgstr "Otomatik plan karşılaştırması için İlk KGÜP gerekir."
+
+msgid "Comparison cutoff"
+msgstr "Karşılaştırma kesiti"
+
+msgid "Forecast publication time"
+msgstr "Tahmin yayın zamanı"
+
+msgid "Plan retrieval time"
+msgstr "Planın alındığı zaman"
+
+msgid "Deviation requires a verified common metering basis and all three hourly values."
+msgstr "Sapma hesabı için ölçüm esasının eşleşmesi ve üç saatlik değerin de bulunması gerekir."
+
+msgid "Simulation calculated on %(moment)s."
+msgstr "Simülasyon %(moment)s tarihinde hesaplandı."
+
+msgid "Uses plant settings approved after the forecast time."
+msgstr "Tahmin saatinden sonra onaylanan santral ayarları kullanıldı."
+
+msgid "Plan simulation"
+msgstr "Plan simülasyonu"
+
+msgid "Hour starting"
+msgstr "Saat başlangıcı"
+
+msgid "Plant plan (MWh)"
+msgstr "Santral planı (MWh)"
+
+msgid "Simulated forecast (MWh)"
+msgstr "Simülasyon tahmini (MWh)"
+
+msgid "Pyracast (MWh)"
+msgstr "Pyracast (MWh)"
+
+msgid "Reduction in deviation (MWh)"
+msgstr "Sapmadaki azalma (MWh)"
+
+msgid "Plan submission time"
+msgstr "Plan bildirim zamanı"
+
+msgid "Estimated cost reduction"
+msgstr "Tahmini maliyet azalması"
+
+msgid "Currency"
+msgstr "Para birimi"
+
+msgid "Enter a value above 0."
+msgstr "0'dan büyük bir değer girin."
+
+msgid "Choose today or an earlier day."
+msgstr "Bugünü veya daha önceki bir günü seçin."
+
+msgid "There is already a change on this day."
+msgstr "Bu günde zaten bir değişiklik var."
+
+msgid "The values are the same as the period before. Change a value."
+msgstr "Değerler önceki dönemle aynı. Bir değeri değiştirin."
+
+msgid "The values are the same as the period after. Change a value."
+msgstr "Değerler sonraki dönemle aynı. Bir değeri değiştirin."
+
+msgid "This change cannot be deleted because no current values would remain."
+msgstr "Güncel değerler kalmayacağı için bu değişiklik silinemez."
+
+msgid "This change was edited while you were editing. Check it and save again."
+msgstr "Bu değişiklik siz düzenlerken değişti. Kontrol edip yeniden kaydedin."
+
+msgid "Choose a period that starts on %(date)s or later."
+msgstr "%(date)s veya sonrasında başlayan bir dönem seçin."
+
+msgid "Capacity changed"
+msgstr "Kurulu güç değişti"
+
+msgid "Plan − actual (MWh)"
+msgstr "Plan − gerçekleşen (MWh)"
+
+msgid "Pyracast average hourly error (MW)"
+msgstr "Pyracast ortalama saatlik hata (MW)"
+
+msgid "Plant plan average hourly error (MW)"
+msgstr "Santral planı ortalama saatlik hata (MW)"
+
+msgid "Hours compared"
+msgstr "Karşılaştırılan saat"
+
+msgid "Provisional"
+msgstr "Geçici"
+
+msgid "Yes"
+msgstr "Evet"

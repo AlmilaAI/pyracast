@@ -1,0 +1,204 @@
+from django.conf import settings
+from django.db import models
+from django.db.models import F, Q
+from django.utils import timezone
+
+from pyracast.db import TIME_ITEMS, choices_check, json_shape, json_shape_check, lease_check
+from pyracast.plants.models import MethodIssueStatus
+from pyracast.plants.morning_work import SlotStatus as SlotStatus
+
+
+class OutageShadowSample(models.Model):
+    plant = models.ForeignKey("plants.Plant", on_delete=models.CASCADE)
+    target_date = models.DateField()
+    next_attempt_at = models.DateTimeField(db_index=True)
+    reserved_until = models.DateTimeField(null=True)
+    claimed_until = models.DateTimeField(null=True)
+    attempts = models.PositiveSmallIntegerField(default=0)
+    evaluated_at = models.DateTimeField(null=True)
+    result = models.JSONField(null=True)
+
+    class Meta:
+        constraints = (
+            models.UniqueConstraint(
+                fields=("plant", "target_date"), name="%(class)s_plant_day_uniq"
+            ),
+            models.CheckConstraint(
+                condition=Q(evaluated_at__isnull=True, result__isnull=True)
+                | Q(
+                    evaluated_at__isnull=False,
+                    result__isnull=False,
+                    claimed_until__isnull=True,
+                    reserved_until__isnull=True,
+                ),
+                name="%(class)s_result_chk",
+            ),
+        )
+
+
+class SlotPhase(models.TextChoices):
+    WINDOW = "window", "Window"
+    CATCH_UP = "catch_up", "Catch-up"
+
+
+class MethodSlotJob(models.Model):
+    plant = models.ForeignKey("plants.Plant", on_delete=models.PROTECT)
+    slot_at = models.DateTimeField()
+    status = models.CharField(max_length=10, choices=SlotStatus, default=SlotStatus.PENDING)
+    attempts = models.PositiveSmallIntegerField(default=0)
+    phase = models.CharField(max_length=8, choices=SlotPhase, default=SlotPhase.WINDOW)
+    requests_blocked_until = models.DateTimeField(null=True)
+    key_refused = models.BooleanField(default=False)
+    check_retry = models.JSONField(null=True)
+    lease_token = models.UUIDField(null=True)
+    lease_expires_at = models.DateTimeField(null=True)
+    available_at = models.DateTimeField()
+    last_error = models.CharField(max_length=100, blank=True, default="")
+    created_at = models.DateTimeField(default=timezone.now)
+    finished_at = models.DateTimeField(null=True)
+
+    class Meta:
+        indexes = (models.Index(fields=("status", "available_at"), name="methodslotjob_due_idx"),)
+        constraints = (
+            models.UniqueConstraint(
+                fields=("plant", "slot_at"), name="methodslotjob_plant_slot_uniq"
+            ),
+            choices_check("status", SlotStatus),
+            choices_check("phase", SlotPhase),
+            lease_check((SlotStatus.RUNNING,)),
+            models.CheckConstraint(
+                condition=json_shape("check_retry", "object")
+                & Q(check_retry__has_keys=["check_at", "started_at", "runs", "outcomes"])
+                & json_shape("check_retry__check_at", "string")
+                & json_shape("check_retry__started_at", "string")
+                & json_shape("check_retry__runs", "array", '$[*] ? (@.type() != "object")')
+                & json_shape("check_retry__outcomes", "object"),
+                name="methodslotjob_check_retry_chk",
+            ),
+        )
+
+
+class MethodCheck(models.Model):
+    job = models.ForeignKey(MethodSlotJob, on_delete=models.PROTECT)
+    check_at = models.DateTimeField()
+    started_at = models.DateTimeField()
+    finished_at = models.DateTimeField()
+    runs = models.JSONField()
+    issued = models.JSONField()
+    late_days = models.JSONField()
+    meter_day_complete = models.BooleanField()
+
+    class Meta:
+        constraints = (
+            models.UniqueConstraint(fields=("job", "check_at"), name="methodcheck_job_check_uniq"),
+            models.CheckConstraint(
+                condition=Q(check_at__lte=F("started_at"), started_at__lte=F("finished_at")),
+                name="methodcheck_times_chk",
+            ),
+            json_shape_check("runs", "array", '$[*] ? (@.type() != "object")'),
+            json_shape_check("issued", "array", '$[*] ? (@.type() != "object")'),
+            json_shape_check("late_days", "array", '$[*] ? (@.type() != "string")'),
+        )
+
+
+class RequestStatus(models.TextChoices):
+    OPEN = "open", "Open"
+    FINISHED = "finished", "Finished"
+
+
+class UnitStatus(models.TextChoices):
+    PENDING = "pending", "Pending"
+    RUNNING = "running", "Running"
+    RETRY = "retry", "Retry"
+    DONE = "done", "Done"
+
+
+class UnitOutcome(models.TextChoices):
+    COMPUTED = "computed", "Computed"
+    ALREADY_THERE = "already_there", "Already there"
+    NOT_COMPUTED = "not_computed", "Not computed"
+
+
+class RetrospectiveRequest(models.Model):
+    capacity = models.ForeignKey("plants.PlantCapacity", on_delete=models.PROTECT)
+    plant = models.ForeignKey("plants.Plant", on_delete=models.PROTECT)
+    facts = models.ForeignKey("plants.PlantMethodFacts", on_delete=models.PROTECT)
+    actor = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
+    first_day = models.DateField()
+    last_day = models.DateField()
+    times = models.JSONField()
+    created_at = models.DateTimeField()
+    status = models.CharField(max_length=8, choices=RequestStatus, default=RequestStatus.OPEN)
+    finished_at = models.DateTimeField(null=True)
+
+    class Meta:
+        constraints = (
+            models.UniqueConstraint(
+                fields=("plant",),
+                condition=Q(status=RequestStatus.OPEN),
+                name="retrospectiverequest_open_plant_uniq",
+            ),
+            models.CheckConstraint(
+                condition=Q(first_day__lte=F("last_day")), name="retrospectiverequest_days_chk"
+            ),
+            choices_check("status", RequestStatus),
+            json_shape_check("times", "array", TIME_ITEMS),
+            models.CheckConstraint(
+                condition=Q(status=RequestStatus.OPEN, finished_at__isnull=True)
+                | Q(status=RequestStatus.FINISHED, finished_at__isnull=False),
+                name="retrospectiverequest_finished_chk",
+            ),
+        )
+
+
+REFUSALS = tuple(
+    choice for choice in MethodIssueStatus.choices if choice[0] != MethodIssueStatus.ISSUED
+)
+
+
+class RetrospectiveUnit(models.Model):
+    request = models.ForeignKey(
+        RetrospectiveRequest, on_delete=models.PROTECT, related_name="units"
+    )
+    target_date = models.DateField()
+    slot_at = models.DateTimeField()
+    status = models.CharField(max_length=7, choices=UnitStatus, default=UnitStatus.PENDING)
+    outcome = models.CharField(max_length=13, choices=UnitOutcome, blank=True, default="")
+    reason = models.CharField(max_length=30, choices=REFUSALS, blank=True, default="")
+    attempts = models.PositiveSmallIntegerField(default=0)
+    lease_token = models.UUIDField(null=True)
+    lease_expires_at = models.DateTimeField(null=True)
+    available_at = models.DateTimeField()
+    finished_at = models.DateTimeField(null=True)
+    dispatched_at = models.DateTimeField(null=True)
+
+    class Meta:
+        indexes = (
+            models.Index(fields=("status", "available_at"), name="retrospectiveunit_due_idx"),
+        )
+        constraints = (
+            models.UniqueConstraint(
+                fields=("request", "slot_at"), name="retrospectiveunit_request_slot_uniq"
+            ),
+            choices_check("status", UnitStatus),
+            choices_check("outcome", UnitOutcome, blank=True),
+            lease_check((UnitStatus.RUNNING,)),
+            models.CheckConstraint(
+                condition=Q(dispatched_at__isnull=True) | ~Q(status=UnitStatus.DONE),
+                name="%(class)s_dispatch_chk",
+            ),
+            models.CheckConstraint(
+                condition=(Q(status=UnitStatus.DONE, finished_at__isnull=False) & ~Q(outcome=""))
+                | (~Q(status=UnitStatus.DONE) & Q(finished_at__isnull=True, outcome="")),
+                name="retrospectiveunit_finished_chk",
+            ),
+            models.CheckConstraint(
+                condition=Q(reason__in=["", *(value for value, _ in REFUSALS)]),
+                name="retrospectiveunit_reason_chk",
+            ),
+            models.CheckConstraint(
+                condition=(Q(outcome=UnitOutcome.NOT_COMPUTED) & ~Q(reason=""))
+                | (~Q(outcome=UnitOutcome.NOT_COMPUTED) & Q(reason="")),
+                name="retrospectiveunit_refusal_chk",
+            ),
+        )

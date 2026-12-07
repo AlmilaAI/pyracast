@@ -1,0 +1,6 @@
+{% load i18n %}
+{% if bridge_notice and workspace_section != "confirm" and workspace_section != "passkeys" %}
+  {% if stock %}<ul class="messagelist"><li class="info"><div role="status">{% else %}<p class="notice" role="status" data-console-bridge>{% endif %}
+    {% translate "Protect the console with a passkey." %} <a href="{% url 'admin:workspace_passkey_new' %}">{% translate "Add a passkey" %}</a>
+  {% if stock %}</div></li></ul>{% else %}</p>{% endif %}
+{% endif %}

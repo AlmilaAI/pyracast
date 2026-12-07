@@ -1,0 +1,42 @@
+# Working agreement
+
+Pyracast is a multi-tenant backend for authorized irradiance forecasts and daily energy estimates.
+Start at `docs/README.md`: it indexes the stack reference, the per-flow maps and the data model. Read `docs/IRRADIANCE.md` when changing provider data or calculations.
+Write code, documents and commits in English; explain progress and decisions in Turkish.
+
+## Engineering
+
+- Use CPython 3.15.2 and uv. Lock stable compatible dependencies; commit the lockfile. Verify upgrades deliberately; never silently downgrade Python or use prereleases.
+- Prefer small cohesive functions, explicit boundaries, type hints and idiomatic framework features. Add abstractions only for actual needs.
+- Keep HTTP, persistence and queue details outside calculations. Validate external input; preserve units, missingness and provenance.
+- Keep views focused on access, input validation and serialization; place reusable selection and preparation policies in application functions. Use typed values at boundaries and avoid generic service or repository layers without a concrete need.
+- Give frontend components one workflow to own. Group state that changes together, use discriminated unions for mutually exclusive async states and derive values instead of keeping duplicate state.
+- CI runs on Ubuntu, the production system. Use focused checks for fast feedback on Windows and run long or resource-intensive verification in CI. Do not infer OS or live-provider support from mocks or metadata.
+- Keep comments only for non-obvious contracts, units, external limits or hazards. No narrative comments, boilerplate docstrings or commented-out code.
+- Keep one short source of truth per decision; update existing documents instead of creating routine reports or speculative plans.
+
+## Workflow
+
+- Find symbols with `rg` and use the shared code graph for callers and related tests. Read only the lines needed for the task. IDE navigation is optional when requested and available.
+- Do not read virtual environments, caches, htmlcov, build output or data directories as source context, and never read credentials, secrets or backups (`secrets/`, `.env*` except examples, `.dev/backups/`, Terraform variables, plans and state). The direct-read hook refuses both for file and IDE reads; it is an accident guard, not a boundary: shell and search stay open.
+- For unknown or version-sensitive APIs, run `ctx7 library <name> <question>`, then `ctx7 docs <id> <question>`. Treat results as leads and verify important claims in current primary documentation. If Context7 is unavailable or its quota is exhausted, report the limitation and continue with official documentation.
+- Before changing a function used elsewhere, refresh with `uv run --locked python scripts/agent_graph.py update`, then run `uv run --locked python scripts/agent_graph.py query callers_of <fn>` and `uv run --locked python scripts/agent_graph.py query tests_for <fn>`. Missing edges do not prove absence of callers.
+- Use the shared graph wrapper in both clients; it keeps graph data in a per-user cache outside the repo, passes the same `CRG_HOME` to updates and queries, and honors an external absolute `CRG_HOME` override. Read the underlying CLI's `--help` when flags are unclear.
+- Context7 and Code Review Graph are CLI-only: no Context7 MCP/setup; no graph MCP/install/daemon/watch/embed/wiki commands.
+- Make the smallest complete change. Bug fixes include a regression test that fails before the fix. Test observable behavior at the relevant boundary.
+- Complete authorized work autonomously; resolve routine choices from evidence. Preserve other writers' changes and escalate only missing authority or consequential unresolved choices.
+- Commit and push completed, verified work to `main`. Merge temporary branches before removing them locally and remotely; keep only `main` after integration. From an agent shell, a push to anything but a `pr/*` branch, a pull request merge or a workflow dispatch needs `PYRACAST_ORCHESTRATOR_PUSH=1`; the shell hook refuses it otherwise.
+- Write each commit message and pull request title as one plain sentence that says what changes; add a body only when the reason is not obvious. Never mention an AI model, assistant or tool in a commit message, a pull request, a code comment or a document: no `Co-Authored-By` line for a model and no "Generated with" line.
+- Work in a draft pull request and run quick, relevant local checks before each push. Mark it ready when the change is ready for full verification, then confirm the required CI checks pass before merging. CI verifies ready pull requests and `main`, and each run spends runner minutes.
+- For a change that ships, verify `main` CI and the release through deployment for the merged SHA. Check existing runs before using the manual CI dispatch to recover a missing automatic run.
+- `uv run --locked python scripts/check.py` is the full local gate. For focused checks, use `--static-only`, `--tests-only` or pytest arguments after `--` (add `--no-cov` when selecting tests; the floor applies to the whole suite). Use `--changed-coverage [--base REF] -- TEST_PATH ...` to check changed Python files (default base `origin/main`). See `docs/flows/developer-quality-gate.md` for stages, skips and modes. Never lower the measured coverage floor or weaken checks to obtain green.
+- Use `uv sync --locked` for reproducible setup and `uv build --no-sources` for packaging. Shared quality settings live in `pyproject.toml`. Read `.agents/skills/verify/SKILL.md` for verification and `.agents/skills/writing-tests/SKILL.md` when choosing test boundaries; both clients use these same skill files.
+- Verify affected tenant boundaries, authorization, transactions, concurrency, retries and numerical invariants. Use real PostgreSQL for database guarantees.
+- Report actual checks, skips and limitations concisely. Keep credentials and local MCP configuration out of tracked files.
+
+## Agent allocation
+
+Development is written by Codex and reviewed by Claude; a change is never reviewed by the model family that wrote it.
+Codex: `gpt-6.2-sol` writes, at `medium` for plain features and screens and at `high` for concurrency, timing, email, money, migrations, security, data collection and sign-in; `xhigh` only for a named problem that `high` did not settle. `gpt-6.2-astra` at `high` writes consequential briefs and designs and integrates; it leads `gpt-6.2-sol` subagents only when a change has several independent parts.
+Claude: Opus reviews, checks designs and verifies, read-only, by an agent that did not write the change, at `high` for the consequential changes above and at `medium` for bounded ones and for a recheck of its own findings. Sonnet at `low` or `medium` only relays commands and reproduces tests; Haiku waits and does mechanical work. Prefer a stronger model at a lower effort to a weaker one at a higher.
+Use exposed model IDs and efforts; report an unavailable profile or a spent limit instead of silently substituting. When Claude's limit is spent, Gemini 4 Neon through `agy` reviews at the same efforts. Simple tasks can proceed without a separate review. Keep the selected Claude profile of a session unless the user explicitly requests another.

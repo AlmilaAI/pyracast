@@ -1,0 +1,49 @@
+name: Dependency audit
+
+on:
+  schedule:
+    - cron: '47 4 * * *'
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    name: Dependency audit
+    runs-on: ubuntu-slim
+    timeout-minutes: 10
+    steps:
+      - name: Check out the source
+        id: checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up uv
+        id: uv
+        if: &after-checkout ${{ !cancelled() && steps.checkout.outcome == 'success' }}
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: 0.13.10
+          enable-cache: true
+      - name: Set up Node.js
+        id: node
+        if: *after-checkout
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 26.13.1
+      - name: Sync locked Python dependencies
+        id: sync
+        if: &after-uv ${{ !cancelled() && steps.uv.outcome == 'success' }}
+        run: uv sync --locked --no-build
+      - name: Export locked Python requirements
+        id: export
+        if: *after-uv
+        run: uv export --locked --all-groups --all-extras --no-emit-project --no-hashes --output-file audit-requirements.txt
+      - name: Audit locked Python dependencies
+        id: python
+        if: ${{ !cancelled() && steps.sync.outcome == 'success' && steps.export.outcome == 'success' }}
+        run: uv run --locked --no-sync --no-build pip-audit --strict --no-deps --disable-pip --requirement audit-requirements.txt
+      - name: Audit web dependencies against dated exceptions
+        id: web
+        if: ${{ !cancelled() && steps.uv.outcome == 'success' && steps.node.outcome == 'success' }}
+        run: uv run --no-config --locked --no-build --script scripts/npm_audit.py web

@@ -1,0 +1,11 @@
+[
+    { "send": "00:00", "previous": true },
+    { "send": "06:00", "previous": true },
+    { "send": "08:00", "previous": true },
+    { "send": "08:39", "previous": true },
+    { "send": "08:40", "previous": false },
+    { "send": "08:45", "previous": false },
+    { "send": "09:00", "previous": false },
+    { "send": "10:00", "previous": false },
+    { "send": "23:59", "previous": false }
+]

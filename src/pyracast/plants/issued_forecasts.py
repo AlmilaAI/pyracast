@@ -1,0 +1,354 @@
+from collections import defaultdict
+from collections.abc import Collection, Mapping
+from dataclasses import dataclass
+from datetime import date, datetime, timedelta
+from typing import TYPE_CHECKING, TypedDict, cast
+
+from django.contrib.postgres.expressions import ArraySubquery
+from django.db.models import F, OuterRef, Q, QuerySet, Subquery, Value
+from django.db.models.functions import Coalesce
+
+from pyracast.forecasts.faults import DamagedStoredDataError, decoding, log_fault
+from pyracast.forecasts.selection import ForecastOption, day_total, is_day_ahead
+from pyracast.json_transforms import KeyTransform
+from pyracast.plants.capacity import (
+    Row,
+    capacity_rows,
+    capacity_rows_subquery,
+    covering,
+    decode_capacity_rows,
+)
+from pyracast.plants.forecast_archive import forecast_cutoff
+from pyracast.plants.forecasting import stored_figure
+
+from .models import (
+    ForecastSeries,
+    MethodIssue,
+    MethodIssueOrigin,
+    MethodIssueStatus,
+    Plant,
+    PlantConfiguration,
+    PlantProductionPlan,
+    ProductionPlanSource,
+)
+
+if TYPE_CHECKING:
+    from django_stubs_ext import WithAnnotations
+
+
+ISSUE_STALE_AFTER = timedelta(days=1, minutes=15)
+
+
+@dataclass(frozen=True, slots=True)
+class Issued:
+    issue: MethodIssue
+
+    @property
+    def capacity(self) -> Row:
+        return capacity_for_issue(self.issue)
+
+
+class _IssueSummary(TypedDict):
+    daylight: object
+    complete: object
+    energy_mwh: object
+
+
+class _PlanIssueIds(TypedDict):
+    live_issue_id: int | None
+    historical_issue_ids: list[int]
+    current_measurement_basis: str | None
+
+
+def _eligible_issues(plant_id: int, known_by: datetime) -> QuerySet[MethodIssue]:
+    return MethodIssue.objects.filter(
+        plant_id=plant_id,
+        origin=MethodIssueOrigin.LIVE,
+        status=MethodIssueStatus.ISSUED,
+        mode="paid",
+        issued_at__lte=known_by,
+    ).select_related("configuration")
+
+
+def _with_capacity(issues: QuerySet[MethodIssue]) -> QuerySet[MethodIssue]:
+    return issues.select_related("capacity").annotate(
+        pinned_rows=capacity_rows_subquery(OuterRef("capacity_id"))
+    )
+
+
+def capacity_for_issue(issue: MethodIssue) -> Row:
+    held = getattr(issue, "pinned_rows", None)
+    rows = capacity_rows(issue.capacity) if held is None else decode_capacity_rows(held)
+    return covering(rows, issue.target_date)
+
+
+def issue_at_current_location() -> Q:
+    return Q(
+        configuration__latitude=F("plant__region__latitude"),
+        configuration__longitude=F("plant__region__longitude"),
+        configuration__timezone=F("plant__region__timezone"),
+    )
+
+
+def latest_current_issue_at(region_id: OuterRef) -> Subquery:
+    issues = MethodIssue.objects.filter(
+        issue_at_current_location(),
+        plant__region_id=region_id,
+        version=ForecastSeries.OPEN_BLEND_V2,
+        origin=MethodIssueOrigin.LIVE,
+        status=MethodIssueStatus.ISSUED,
+        mode="paid",
+    ).order_by("-issued_at", "-pk")
+    return Subquery(issues.values("issued_at")[:1])
+
+
+def issued_days(
+    plant_id: int,
+    first: date,
+    last: date,
+    *,
+    known_by: datetime,
+    slot_until: datetime | None = None,
+) -> dict[date, Issued]:
+    issues = _eligible_issues(plant_id, known_by).filter(
+        issue_at_current_location(),
+        version=ForecastSeries.OPEN_BLEND_V2,
+        target_date__range=(first, last),
+    )
+    if slot_until is not None:
+        issues = issues.filter(slot_at__lte=slot_until)
+    issues = issues.order_by("target_date", "-slot_at", "-issued_at", "-pk").distinct("target_date")
+    return {issue.target_date: Issued(issue) for issue in _with_capacity(issues)}
+
+
+def issue_options(
+    plant_id: int, target_dates: Collection[date], *, known_by: datetime, today: date
+) -> dict[date, tuple[ForecastOption, ...]]:
+    hourly = KeyTransform("60", "payloads")
+    issues = (
+        _eligible_issues(plant_id, known_by)
+        .filter(
+            (Q(target_date__gte=today) & issue_at_current_location())
+            | Q(target_date__lt=today, issued_at__lt=F("cutoff_at")),
+            version=ForecastSeries.OPEN_BLEND_V2,
+            target_date__in=target_dates,
+        )
+        .only(
+            "target_date",
+            "slot_at",
+            "issued_at",
+            "configuration__timezone",
+            "configuration__latitude",
+            "configuration__longitude",
+        )
+        .annotate(
+            daylight=KeyTransform("daylight", hourly),
+            complete=KeyTransform("complete", hourly),
+            energy_mwh=KeyTransform("energy_mwh", hourly),
+        )
+        .order_by("target_date", "-slot_at", "-issued_at", "-pk")
+    )
+    cutoffs: dict[tuple[int, date], datetime] = {}
+    by_day: defaultdict[date, list[ForecastOption]] = defaultdict(list)
+    for issue in issues:
+        day = issue.target_date
+        try:
+            total = _option_total(issue)
+        except DamagedStoredDataError as damage:
+            log_fault("plant", plant_id, day, "options", damage)
+            continue
+        configuration = cast(PlantConfiguration, issue.configuration)
+        key = (configuration.pk, day)
+        if key not in cutoffs:
+            cutoffs[key] = forecast_cutoff(day - timedelta(days=1), configuration)
+        by_day[day].append(
+            ForecastOption(
+                issue.pk,
+                issue.issued_at,
+                is_day_ahead(issue.issued_at, cutoffs[key], by_approval=False),
+                total,
+                slot_at=issue.slot_at,
+            )
+        )
+    return {day: tuple(options) for day, options in by_day.items()}
+
+
+def _option_total(row: WithAnnotations[MethodIssue, _IssueSummary]) -> float | None:
+    with decoding("method_issue", row.pk):
+        summary = {"complete": row.complete, "energy_mwh": row.energy_mwh}
+        _check_summary(summary)
+        daylight = row.daylight
+        if daylight is not None:
+            if not isinstance(daylight, dict) or not isinstance(daylight["status"], str):
+                raise TypeError("A stored daylight summary has an invalid shape.")
+            _check_summary(daylight)
+        return day_total(summary | {"daylight": daylight})
+
+
+def _check_summary(summary: Mapping[str, object]) -> None:
+    if not isinstance(summary["complete"], bool):
+        raise TypeError("A stored summary needs a completeness flag.")
+    energy = stored_figure(summary.get("energy_mwh"))
+    if energy is not None and energy < 0:
+        raise ValueError("Stored forecast energy must be nonnegative.")
+
+
+def issues_by_id(plant_id: int, ids: Collection[int]) -> dict[int, MethodIssue]:
+    return _with_capacity(
+        MethodIssue.objects.filter(plant_id=plant_id).select_related("configuration")
+    ).in_bulk(ids)
+
+
+def comparison_issues_by_id(plant_id: int, ids: Collection[int]) -> dict[int, MethodIssue]:
+    return (
+        MethodIssue.objects.filter(plant_id=plant_id)
+        .only(
+            "plant_id",
+            "target_date",
+            "origin",
+            "slot_at",
+            "issued_at",
+            "payloads",
+            "outage_scenarios",
+        )
+        .in_bulk(ids)
+    )
+
+
+def _plan_candidates(known_by: datetime) -> QuerySet[MethodIssue]:
+    return MethodIssue.objects.filter(
+        status=MethodIssueStatus.ISSUED,
+        version=ForecastSeries.OPEN_BLEND_V2,
+        mode="paid",
+        issued_at__lte=known_by,
+    )
+
+
+def _live_plan_candidates(candidates: QuerySet[MethodIssue]) -> QuerySet[MethodIssue]:
+    return candidates.filter(
+        origin=MethodIssueOrigin.LIVE,
+        issued_at__lt=F("cutoff_at"),
+    ).order_by("-issued_at", "-slot_at", "-pk")
+
+
+def _historical_plan_candidates(candidates: QuerySet[MethodIssue]) -> QuerySet[MethodIssue]:
+    return candidates.filter(
+        Q(diagnostics__contains={"configuration_assumed": True})
+        | Q(diagnostics__contains={"configuration_assumed": False}),
+        origin=MethodIssueOrigin.RETROSPECTIVE,
+        inputs__has_key="target_runs",
+    ).order_by("-slot_at", "-issued_at", "-pk")
+
+
+def plans_with_issue_ids(
+    plant: Plant, first: date, last: date, *, known_by: datetime
+) -> tuple[WithAnnotations[PlantProductionPlan, _PlanIssueIds], ...]:
+    candidates = _plan_candidates(known_by).filter(
+        plant_id=OuterRef("plant_id"),
+        target_date=OuterRef("target_date"),
+        configuration__measurement_basis=OuterRef("measurement_basis"),
+    )
+    live = _live_plan_candidates(candidates).filter(issued_at__lte=OuterRef("decision_at"))
+    historical = _historical_plan_candidates(candidates).filter(
+        slot_at__lte=OuterRef("decision_at")
+    )
+    rows = (
+        PlantProductionPlan.objects.filter(
+            plant=plant,
+            source=ProductionPlanSource.COMPANY,
+            target_date__range=(first, last),
+            decision_at__lte=known_by,
+            recorded_at__lte=known_by,
+        )
+        .order_by("target_date", "-decision_at", "-pk")
+        .distinct("target_date")
+        .annotate(
+            live_issue_id=Subquery(live.values("pk")[:1]),
+            historical_issue_ids=ArraySubquery(historical.values("pk")),
+            current_measurement_basis=F("plant__current_configuration__measurement_basis"),
+        )
+    )
+    return tuple(rows)
+
+
+def official_plan_issue_ids(
+    plant_id: int, cutoffs: Mapping[date, tuple[datetime, str]], *, known_by: datetime
+) -> tuple[dict[date, list[int]], dict[date, list[int]]]:
+    if not cutoffs:
+        return {}, {}
+    candidates = _plan_candidates(known_by).filter(
+        plant_id=plant_id,
+        target_date__in=cutoffs,
+        configuration__measurement_basis__in={basis for _, basis in cutoffs.values()},
+    )
+    live: defaultdict[date, list[int]] = defaultdict(list)
+    for day, basis, issued_at, pk in _live_plan_candidates(candidates).values_list(
+        "target_date", "configuration__measurement_basis", "issued_at", "pk"
+    ):
+        cutoff, verified_basis = cutoffs[day]
+        if basis == verified_basis and issued_at <= cutoff:
+            live[day].append(pk)
+    historical: defaultdict[date, list[int]] = defaultdict(list)
+    for day, basis, slot_at, pk in _historical_plan_candidates(candidates).values_list(
+        "target_date", "configuration__measurement_basis", "slot_at", "pk"
+    ):
+        cutoff, verified_basis = cutoffs[day]
+        if basis == verified_basis and slot_at <= cutoff:
+            historical[day].append(pk)
+    return dict(live), dict(historical)
+
+
+def plan_replay_issues(plant_id: int, ids: Collection[int]) -> QuerySet[MethodIssue]:
+    return MethodIssue.objects.filter(plant_id=plant_id, pk__in=ids).only(
+        "plant_id", "target_date", "reference_at", "inputs", "diagnostics"
+    )
+
+
+def retrospective_days(
+    plant_id: int, first: date, last: date, today: date
+) -> dict[date, MethodIssue]:
+    issues = (
+        _retrospective_issues(plant_id, first, last, today)
+        .only("target_date", "slot_at", "issued_at", "payloads")
+        .distinct("target_date")
+    )
+    return {issue.target_date: issue for issue in issues}
+
+
+def retrospective_options(
+    plant_id: int, first: date, last: date, today: date, *, known_by: datetime
+) -> dict[date, tuple[ForecastOption, ...]]:
+    slots = _retrospective_issues(plant_id, first, last, today, known_by=known_by).values_list(
+        "target_date", "pk", "slot_at", "issued_at"
+    )
+    by_day: defaultdict[date, list[ForecastOption]] = defaultdict(list)
+    for day, pk, slot_at, issued_at in slots:
+        by_day[day].append(ForecastOption(pk, issued_at, day_ahead=True, slot_at=slot_at))
+    return {day: tuple(options) for day, options in by_day.items()}
+
+
+def _retrospective_issues(
+    plant_id: int, first: date, last: date, today: date, *, known_by: datetime | None = None
+) -> QuerySet[MethodIssue]:
+    paid_issues = MethodIssue.objects.filter(
+        plant_id=plant_id,
+        status=MethodIssueStatus.ISSUED,
+        mode="paid",
+        version=ForecastSeries.OPEN_BLEND_V2,
+    )
+    if known_by is not None:
+        paid_issues = paid_issues.filter(issued_at__lte=known_by)
+    first_live_day = (
+        paid_issues.filter(origin=MethodIssueOrigin.LIVE, issued_at__lt=F("cutoff_at"))
+        .order_by("target_date")
+        .values("target_date")[:1]
+    )
+    return paid_issues.filter(
+        origin=MethodIssueOrigin.RETROSPECTIVE,
+        target_date__range=(first, min(last, today - timedelta(days=1))),
+        target_date__lt=Coalesce(Subquery(first_live_day), Value(today)),
+    ).order_by("target_date", "-slot_at", "-issued_at", "-pk")
+
+
+def issue_is_stale(issue: MethodIssue, now: datetime) -> bool:
+    return now - issue.issued_at > ISSUE_STALE_AFTER

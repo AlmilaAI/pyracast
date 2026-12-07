@@ -1,0 +1,220 @@
+import logging
+from collections.abc import Callable
+from datetime import date, datetime
+
+from django.db import OperationalError
+from django.utils import timezone
+
+from pyracast.background.failures import log_failure
+from pyracast.forecast_method import method
+from pyracast.forecast_method.contract import MethodInput, MethodOutput, PlantFacts
+from pyracast.irradiance import local_day_bounds
+from pyracast.plants.capacity import capacity_rows, covering
+from pyracast.plants.forecast_archive import forecast_cutoff
+from pyracast.plants.models import MethodIssue, MethodIssueStatus, PlantConfiguration
+from pyracast.solar import daylight_window
+
+from .assemble import horizons, slot_day
+from .inputs import Prepared, WeatherSite
+from .payloads import day_diagnostics, figures
+
+logger = logging.getLogger(__name__)
+
+
+VERSIONS = method.VERSIONS
+
+
+def forecast(version: str, inputs: MethodInput) -> MethodOutput:
+    return method.forecast(version, inputs)
+
+
+def site_cutoff(day: date, plant: PlantFacts) -> datetime:
+    daylight = daylight_window(day, plant.timezone, plant.site.latitude, plant.site.longitude)
+    return daylight.windows[0][0] if daylight.windows else local_day_bounds(day, plant.timezone)[0]
+
+
+def _cutoff(day: date, site: WeatherSite, configuration: PlantConfiguration | None) -> datetime:
+    if configuration is not None:
+        return forecast_cutoff(day, configuration)
+    return site_cutoff(day, site.plant)
+
+
+def _row(
+    site: WeatherSite,
+    configuration: PlantConfiguration | None,
+    version: str,
+    day: date,
+    issued_at: datetime,
+    status: str,
+    inputs: dict[str, object],
+    diagnostics: dict[str, object],
+    label: datetime,
+    **values: object,
+) -> MethodIssue:
+    return MethodIssue(
+        plant_id=site.facts.plant_id,
+        configuration=configuration,
+        facts=site.facts,
+        capacity=site.capacity,
+        version=version,
+        slot_at=label,
+        reference_at=site.slot,
+        target_date=day,
+        cutoff_at=_cutoff(day, site, configuration),
+        issued_at=issued_at,
+        mode=site.mode.value,
+        status=status,
+        inputs=inputs,
+        diagnostics=diagnostics,
+        **values,
+    )
+
+
+def failure_rows(
+    site: WeatherSite,
+    configuration: PlantConfiguration | None,
+    status: MethodIssueStatus,
+    errors: dict[str, str],
+    *,
+    versions: tuple[str, ...] | None = None,
+    prepared: Prepared | None = None,
+    days: tuple[date, ...] | None = None,
+    label: datetime | None = None,
+) -> list[MethodIssue]:
+    label = site.slot if label is None else label
+    now = max(timezone.now(), label)
+    if days is None:
+        zone = site.plant.timezone
+        days = (
+            (slot_day(site.slot, zone), *horizons(site.slot, zone))
+            if prepared is None
+            else prepared.inputs.target_days
+        )
+    return [
+        _row(
+            site,
+            configuration,
+            version,
+            day,
+            now,
+            status,
+            {"provider_outcomes": errors} if prepared is None else _inputs(prepared, day),
+            {} if prepared is None else _diagnostics(site, prepared, day),
+            label,
+        )
+        for version in (tuple(VERSIONS) if versions is None else versions)
+        for day in days
+    ]
+
+
+def _inputs(prepared: Prepared, day: date) -> dict[str, object]:
+    return {**prepared.manifest, "target_runs": prepared.target_runs[day.isoformat()]}
+
+
+def _diagnostics(site: WeatherSite, prepared: Prepared, day: date) -> dict[str, object]:
+    elevations = prepared.elevations[day.isoformat()]
+    return {
+        "dropped_meter_intervals": prepared.dropped_meter,
+        "elevations_m": elevations,
+        "elevation_mismatch": any(
+            abs(value - site.plant.site.altitude_m) > 100 for value in elevations.values()
+        ),
+    }
+
+
+def _version_rows(
+    site: WeatherSite,
+    configuration: PlantConfiguration,
+    prepared: Prepared,
+    version: str,
+    elapsed: Callable[[], float],
+    label: datetime,
+) -> list[MethodIssue]:
+    output = forecast(version, prepared.inputs)
+    issued_at = max(timezone.now(), label)
+    if (
+        output.version != version
+        or tuple(day.day for day in output.days) != prepared.inputs.target_days
+    ):
+        raise ValueError("The method returned a different version or target days")
+    rows = []
+    capacity = capacity_rows(site.capacity)
+    for day in output.days:
+        if day.stages_error is not None:
+            log_failure(
+                logger,
+                "method_stages_unrecorded",
+                day.stages_error,
+                plant_id=site.facts.plant_id,
+                day=day.day,
+            )
+        values = (
+            figures(
+                day,
+                site.plant,
+                covering(capacity, day.day),
+                configuration,
+                version,
+                site.slot,
+                issued_at,
+                label=label,
+            )
+            if day.status == "issued"
+            else {}
+        )
+        rows.append(
+            _row(
+                site,
+                configuration,
+                version,
+                day.day,
+                issued_at,
+                day.status,
+                _inputs(prepared, day.day),
+                _diagnostics(site, prepared, day.day) | day_diagnostics(day),
+                label,
+                **values,
+            )
+        )
+    compute_seconds = elapsed()
+    for row in rows:
+        row.diagnostics["compute_seconds"] = compute_seconds
+    return rows
+
+
+def compute_rows(
+    site: WeatherSite,
+    configuration: PlantConfiguration,
+    prepared: Prepared,
+    elapsed: Callable[[], float],
+    *,
+    retry_database_errors: bool = False,
+    label: datetime | None = None,
+) -> list[MethodIssue]:
+    label = site.slot if label is None else label
+    rows: list[MethodIssue] = []
+    for version in VERSIONS:
+        try:
+            rows.extend(_version_rows(site, configuration, prepared, version, elapsed, label))
+        except Exception as error:
+            if retry_database_errors and isinstance(error, OperationalError):
+                raise
+            log_failure(
+                logger,
+                "method_version_failed",
+                error,
+                plant_id=site.facts.plant_id,
+                version=version,
+            )
+            rows.extend(
+                failure_rows(
+                    site,
+                    configuration,
+                    MethodIssueStatus.METHOD_ERROR,
+                    {},
+                    versions=(version,),
+                    prepared=prepared,
+                    label=label,
+                )
+            )
+    return rows

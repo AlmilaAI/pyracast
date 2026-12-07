@@ -1,0 +1,5 @@
+{% load i18n %}<ul class="error-summary">
+  {% for error in form.non_field_errors %}<li>{{ error }}</li>{% endfor %}
+  {% for field in form.hidden_fields %}{% for error in field.errors %}<li>{{ error }} <a href="{{ request.path }}">{% translate "Reload this page" %}</a></li>{% endfor %}{% endfor %}
+  {% for field in form.visible_fields %}{% for error in field.errors %}<li>{% if hide_field_links %}{{ field.label }}: {{ error }}{% else %}<a href="#{{ error_target|default:field.id_for_label }}">{{ field.label }}: {{ error }}</a>{% endif %}</li>{% endfor %}{% endfor %}
+</ul>

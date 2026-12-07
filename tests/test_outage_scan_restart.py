@@ -1,0 +1,824 @@
+from dataclasses import replace
+from datetime import UTC, date, datetime, time, timedelta
+from io import StringIO
+from itertools import count
+from typing import Any
+from uuid import uuid4
+
+import pytest
+from django.contrib.auth.models import User
+from django.core.management import CommandError, call_command
+from django.forms.models import model_to_dict
+from django.test import Client
+from django.utils import timezone
+
+from pyracast.accounts.authorization import Member, Platform
+from pyracast.accounts.models import Membership
+from pyracast.change_requests.models import ChangeRequest
+from pyracast.change_requests.operations import submit_incident
+from pyracast.connections.models import SiteBinding
+from pyracast.errors import ForbiddenError
+from pyracast.incidents.candidates import (
+    ConfirmCandidate,
+    RejectCandidate,
+    pending_intervals_as_of,
+    review_candidate,
+)
+from pyracast.incidents.detection_state import (
+    OutageDetectionScan,
+    OutageReferenceDecision,
+    OutageReferenceSource,
+)
+from pyracast.incidents.models import OutageCandidate, OutageCandidateEvidence, PlantIncident
+from pyracast.incidents.operations import save_incident
+from pyracast.metering.models import EpiasConnectionRevision
+from pyracast.method_forecasts import outage_runtime
+from pyracast.method_forecasts.outage_runtime import (
+    RECHECK,
+    _claim,
+    _publish,
+    evaluate_claim,
+    request_outage_rescan,
+)
+from pyracast.method_forecasts.outage_sources import PowerEvidence
+from pyracast.openmeteo.client import OpenMeteoError
+from pyracast.openmeteo.satellite import SatelliteRequest, SatelliteSeries
+from pyracast.plants.models import PlantEvent
+from pyracast.plants.outage_signals import initial_checkpoint
+from tests.support.concurrency import behind_open_transaction
+from tests.support.historical_production_identity import record_identity
+from tests.support.metering import PROVIDER_PLANT, FixtureClient, connect, disconnect
+from tests.support.outage_scan import (
+    J1_STOP_AT_END,
+    J1_WEAK_THEN_STOP,
+    STOP_AT_END,
+    STOP_AT_START,
+    STOP_THEN_RECOVERY,
+    Hours,
+    configuration_of,
+    fresh_scan,
+    history_limit,
+    listed,
+    new_scan,
+    outcome,
+    restart,
+    scan_days,
+    scan_through,
+)
+from tests.support.plant_capacity import (
+    FIRST,
+    MORNING,
+    SECOND,
+    TODAY,
+    CapacitySite,
+    make_capacity_site,
+    period,
+)
+from tests.support.plant_capacity import (
+    capacity_site as capacity_site,
+)
+
+pytestmark = pytest.mark.django_db(transaction=True)
+
+HOUR = timedelta(hours=1)
+DAY = timedelta(days=1)
+KINDS = ["capacity", "rescan", "reference"]
+K1_DAY = date(2025, 11, 26)
+DAY_ONE_CHANGE = FIRST | {"dc_capacity_mw": 122}
+
+
+def at(day: date, hour: int) -> datetime:
+    return datetime.combine(day, time(hour), UTC)
+
+
+def clock(monkeypatch: pytest.MonkeyPatch, moment: datetime) -> None:
+    monkeypatch.setattr(timezone, "now", lambda: moment)
+
+
+def k1_site(monkeypatch: pytest.MonkeyPatch) -> tuple[CapacitySite, dict[date, Hours]]:
+    site = make_capacity_site(monkeypatch, [FIRST, period(K1_DAY, 93.01, 121.08), SECOND])
+    days = {
+        K1_DAY: [(60.0, 60.0), (60.0, 15.0), (60.0, 0.0), (60.0, 0.0)],
+        K1_DAY + DAY: [(60.0, 35.0)],
+    }
+    scan_days(monkeypatch, days)
+    return site, days
+
+
+def restart_k1(kind: str, site: CapacitySite, days: dict[date, Hours]) -> None:
+    if kind == "rescan":
+        days[K1_DAY][1] = (60.0, 20.0)
+    restart(kind, site, row=period(K1_DAY, 35, 121.08))
+
+
+def spans(site: CapacitySite) -> list[tuple[datetime, datetime | None, float]]:
+    return [
+        (
+            datetime.fromisoformat(row["starts_at"]),
+            row["ends_at"] and datetime.fromisoformat(row["ends_at"]),
+            row["expected_mwh"],
+        )
+        for row in listed(site)
+    ]
+
+
+def caught_up(scan: OutageDetectionScan) -> None:
+    OutageDetectionScan.objects.filter(pk=scan.pk).update(data_status="available")
+
+
+def candidate_path(site: CapacitySite, candidate: OutageCandidate, action: str) -> str:
+    return f"{site.plant_url}outage-candidates/{candidate.pk}/{action}/"
+
+
+def verified_outage(candidate: OutageCandidate, revision: int) -> dict[str, Any]:
+    return {
+        "expected_revision": revision,
+        "kind": "inverter",
+        "title": "Verified loss",
+        "notes": "",
+        "starts_at": (candidate.starts_at + HOUR / 2).isoformat(),
+        "ends_at": (candidate.starts_at + HOUR).isoformat(),
+        "available_dc_mw": 6,
+    }
+
+
+K1_EXPECTED = {
+    "capacity": [(at(K1_DAY, 11), at(K1_DAY + DAY, 9), 70.0)],
+    "rescan": [(at(K1_DAY, 11), at(K1_DAY + DAY, 9), 90.0)],
+}
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_a_restart_after_a_recovered_stop_lists_what_a_fresh_scan_lists(
+    monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
+    site, days = k1_site(monkeypatch)
+    scan = new_scan(site)
+    scan_through(scan, K1_DAY)
+    scan_through(scan, K1_DAY + DAY)
+    restart_k1(kind, site, days)
+    scan_through(scan, K1_DAY)
+    scan_through(scan, K1_DAY + DAY)
+    if kind in K1_EXPECTED:
+        assert spans(site) == K1_EXPECTED[kind]
+    else:
+        assert len(listed(site)) == 1
+    restarted = outcome(site)
+    assert restarted == fresh_scan(site, K1_DAY, K1_DAY + DAY)
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_a_restart_with_a_stop_still_open_lists_what_a_fresh_scan_lists(
+    monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
+    site, days = k1_site(monkeypatch)
+    scan = new_scan(site)
+    scan_through(scan, K1_DAY)
+    restart_k1(kind, site, days)
+    scan_through(scan, K1_DAY)
+    scan_through(scan, K1_DAY + DAY)
+    restarted = outcome(site)
+    assert restarted == fresh_scan(site, K1_DAY, K1_DAY + DAY)
+
+
+def j1_site(monkeypatch: pytest.MonkeyPatch, day: date) -> tuple[CapacitySite, dict[date, Hours]]:
+    site = make_capacity_site(monkeypatch, [FIRST, period(day + DAY, 93.01, 121.08), SECOND])
+    days = {day: list(J1_STOP_AT_END), day + DAY: list(J1_WEAK_THEN_STOP)}
+    scan_days(monkeypatch, days)
+    return site, days
+
+
+@pytest.mark.parametrize("kind", ["rescan", "reference"])
+def test_a_restart_splits_a_joined_stop_like_a_fresh_scan(
+    monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
+    day = K1_DAY
+    site, days = j1_site(monkeypatch, day)
+    scan = new_scan(site)
+    scan_through(scan, day)
+    scan_through(scan, day + DAY)
+    if kind == "rescan":
+        days[day + DAY][0] = (60.0, 20.0)
+    restart(kind, site)
+    scan_through(scan, day)
+    scan_through(scan, day + DAY)
+    restarted = outcome(site)
+    assert len(restarted.candidates) == (2 if kind == "rescan" else 1)
+    assert restarted == fresh_scan(site, day, day + DAY)
+
+
+def test_a_rescan_keeps_a_stop_continued_across_two_batches(
+    capacity_site: CapacitySite, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    site = capacity_site
+    day = date(2025, 12, 1)
+    scan_days(monkeypatch, {day - DAY: STOP_AT_END, day: STOP_AT_START})
+    scan = new_scan(site)
+    scan_through(scan, day - DAY)
+    scan_through(scan, day)
+    restart("rescan", site)
+    scan_through(scan, day - DAY)
+    scan_through(scan, day)
+    restarted = outcome(site)
+    assert spans(site) == [(at(day - DAY, 11), at(day, 11), 180.0)]
+    assert restarted == fresh_scan(site, day - DAY, day)
+
+
+def decide(site: CapacitySite, candidate: OutageCandidate, decision: str) -> OutageCandidate:
+    system = site.system
+    return review_candidate(
+        Member(system.member),
+        system.tenant.pk,
+        system.region.pk,
+        site.plant.pk,
+        candidate_id=candidate.pk,
+        expected_revision=candidate.revision,
+        decision=(
+            RejectCandidate("Known meter test")
+            if decision == "reject"
+            else ConfirmCandidate(
+                {
+                    "kind": "inverter",
+                    "title": "Verified loss",
+                    "notes": "",
+                    "starts_at": candidate.starts_at,
+                    "ends_at": candidate.starts_at + HOUR,
+                    "available_dc_mw": 6,
+                    "available_export_mw": None,
+                    "available_inverter_mw": None,
+                }
+            )
+        ),
+    )
+
+
+def recorded_outage(site: CapacitySite, day: date) -> tuple[PlantIncident, ChangeRequest]:
+    system = site.system
+    scope = (system.tenant.pk, system.region.pk, site.plant.pk)
+    outage = save_incident(
+        Member(system.member),
+        *scope,
+        kind="panels",
+        title="Unavailable panels",
+        notes="",
+        starts_at=at(day, 7),
+        ends_at=at(day, 10),
+        available_dc_mw=60,
+        available_export_mw=None,
+        available_inverter_mw=None,
+    )
+    viewer = User.objects.create(username="viewer")
+    Membership.objects.create(tenant=system.tenant, user=viewer)
+    request = submit_incident(
+        Member(viewer),
+        *scope,
+        action="cancel",
+        idempotency_key=uuid4(),
+        reason="Recorded twice",
+        incident_id=outage.pk,
+        expected_revision=outage.revision,
+    )
+    return outage, request
+
+
+def pending_starts(site: CapacitySite) -> list[datetime]:
+    return [
+        datetime.fromisoformat(row["starts_at"])
+        for row in listed(site)
+        if row["review_status"] == "pending"
+    ]
+
+
+def evidence_of(candidate: OutageCandidate) -> list[dict[str, Any]]:
+    rows = OutageCandidateEvidence.objects.filter(candidate=candidate).order_by("revision")
+    return [dict(row) for row in rows.values()]
+
+
+REVIEW_FIELDS = (
+    "review_status",
+    "decision_reason",
+    "reviewed_by",
+    "reviewed_at",
+    "revision",
+    "incident",
+    "starts_at",
+    "ends_at",
+    "observed_through",
+    "actual_mwh",
+    "expected_mwh",
+    "severity",
+    "status",
+    "evidence",
+)
+
+
+@pytest.mark.parametrize("decision", ["reject", "confirm"])
+def test_a_restart_keeps_a_decision_and_lists_the_stop_it_no_longer_tracks(
+    monkeypatch: pytest.MonkeyPatch, decision: str
+) -> None:
+    day = K1_DAY
+    second = period(day + DAY, 93.01, 121.08)
+    site = make_capacity_site(monkeypatch, [FIRST, second, SECOND])
+    scan_days(monkeypatch, {day: J1_STOP_AT_END, day + DAY: J1_WEAK_THEN_STOP})
+    detected, decided = MORNING - 4 * HOUR, MORNING - 3 * HOUR
+    clock(monkeypatch, detected)
+    scan = new_scan(site)
+    scan_through(scan, day)
+    outage, request = recorded_outage(site, day)
+    outage_before = model_to_dict(outage)
+    caught_up(scan)
+    stop = OutageCandidate.objects.get(plant=site.plant)
+    clock(monkeypatch, decided)
+    stop = decide(site, stop, decision)
+    reviewed = model_to_dict(stop, fields=REVIEW_FIELDS)
+    reviewed_evidence = evidence_of(stop)
+    incidents = list(PlantIncident.objects.filter(plant=site.plant).order_by("pk").values())
+    scan_through(scan, day + DAY)
+    assert pending_starts(site) == [at(day + DAY, 9)]
+
+    clock(monkeypatch, MORNING - 2 * HOUR)
+    restart("rescan", site)
+    scan_through(scan, day - DAY)
+    scan_through(scan, day + DAY)
+    stop.refresh_from_db()
+    assert stop.tracked_through > at(day + DAY, 9)
+    assert pending_starts(site) == []
+
+    clock(monkeypatch, MORNING - HOUR)
+    restart("capacity", site, row=second | {"export_limit_mw": 35})
+    scan_through(scan, day)
+    scan_through(scan, day + DAY)
+    restarted = outcome(site)
+    stop.refresh_from_db()
+    assert model_to_dict(stop, fields=REVIEW_FIELDS) == reviewed
+    assert evidence_of(stop) == reviewed_evidence
+    assert list(PlantIncident.objects.filter(plant=site.plant).order_by("pk").values()) == incidents
+    assert model_to_dict(PlantIncident.objects.get(pk=outage.pk)) == outage_before
+    request.refresh_from_db()
+    assert request.status == "pending"
+    assert (stop.tracked_from, stop.tracked_through) == (stop.starts_at, stop.observed_through)
+    assert stop.tracked_support == reviewed_evidence[-1]["support"]
+    assert pending_starts(site) == [at(day + DAY, 10)]
+    assert pending_intervals_as_of(
+        site.plant.pk, known_by=detected, first=at(day, 0), last=at(day + DAY, 0)
+    ) == ((at(day, 11), at(day, 13)),)
+    assert restarted == fresh_scan(site, day, day + DAY)
+
+
+def stop_site(site: CapacitySite, monkeypatch: pytest.MonkeyPatch) -> tuple[date, OutageCandidate]:
+    day = date(2025, 12, 1)
+    scan_days(monkeypatch, {day: STOP_THEN_RECOVERY})
+    scan_through(new_scan(site), day)
+    return day, OutageCandidate.objects.get(plant=site.plant)
+
+
+def ids(client: Client, site: CapacitySite) -> list[int]:
+    response = client.get(f"{site.plant_url}outage-candidates/")
+    assert response.status_code == 200, response.content
+    return [row["id"] for row in response.json()["results"]]
+
+
+def test_a_retired_candidate_is_gone_for_people_and_kept_for_history(
+    capacity_site: CapacitySite, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    site = capacity_site
+    detected, restarted, replayed = MORNING - 2 * HOUR, MORNING - HOUR, MORNING
+    clock(monkeypatch, detected)
+    day, retired = stop_site(site, monkeypatch)
+    outage = save_incident(
+        Member(site.system.member),
+        site.system.tenant.pk,
+        site.system.region.pk,
+        site.plant.pk,
+        kind="inverter",
+        title="Inverter fault",
+        notes="",
+        starts_at=at(day, 9),
+        ends_at=at(day, 11),
+        available_dc_mw=6,
+        available_export_mw=None,
+        available_inverter_mw=None,
+    )
+    clock(monkeypatch, restarted)
+    restart("capacity", site, entry=1, row=DAY_ONE_CHANGE)
+    retired.refresh_from_db()
+    kept = model_to_dict(retired)
+    viewer = User.objects.create(username="viewer")
+    Membership.objects.create(tenant=site.system.tenant, user=viewer)
+    member = Client()
+    member.force_login(viewer)
+    assert retired.pk not in ids(site.client, site)
+    assert retired.pk not in ids(member, site)
+    for action, body in (
+        ("confirm", verified_outage(retired, retired.revision)),
+        ("link", {"expected_revision": retired.revision, "incident_id": outage.pk}),
+        ("reject", {"expected_revision": retired.revision, "reason": "Known"}),
+    ):
+        response = site.client.post(
+            candidate_path(site, retired, action), body, content_type="application/json"
+        )
+        assert response.status_code == 404, response.content
+        assert response.json()["code"] == "not_found"
+    assert list(PlantIncident.objects.filter(plant=site.plant)) == [outage]
+    retired.refresh_from_db()
+    assert model_to_dict(retired) == kept
+
+    def known_by(moment: datetime) -> tuple[tuple[datetime, datetime], ...]:
+        return pending_intervals_as_of(
+            site.plant.pk, known_by=moment, first=at(day, 0), last=at(day + DAY, 0)
+        )
+
+    stop = ((at(day, 9), at(day, 11)),)
+    assert known_by(detected) == stop
+    assert known_by(restarted) == ()
+    clock(monkeypatch, replayed)
+    scan_through(OutageDetectionScan.objects.get(plant=site.plant), day)
+    assert known_by(replayed) == stop
+
+
+def test_a_decision_committed_before_a_restart_keeps_it(
+    capacity_site: CapacitySite, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    site = capacity_site
+    _, candidate = stop_site(site, monkeypatch)
+    caught_up(OutageDetectionScan.objects.get(plant=site.plant))
+    behind_open_transaction(
+        lambda: decide(site, candidate, "reject"), lambda: restart("rescan", site)
+    )
+    candidate.refresh_from_db()
+    assert (candidate.review_status, candidate.retired_at) == ("rejected", None)
+
+
+def test_a_decision_waiting_behind_a_restart_finds_nothing_to_decide(
+    capacity_site: CapacitySite, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    site = capacity_site
+    _, candidate = stop_site(site, monkeypatch)
+    caught_up(OutageDetectionScan.objects.get(plant=site.plant))
+    _, response = behind_open_transaction(
+        lambda: restart("rescan", site),
+        lambda: site.client.post(
+            candidate_path(site, candidate, "confirm"),
+            verified_outage(candidate, candidate.revision),
+            content_type="application/json",
+        ),
+    )
+    assert response.status_code == 404, response.content
+    assert not PlantIncident.objects.filter(plant=site.plant).exists()
+    candidate.refresh_from_db()
+    assert (candidate.review_status, candidate.retired_at) == ("pending", MORNING)
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_a_restart_starts_the_scan_like_a_fresh_one(capacity_site: CapacitySite, kind: str) -> None:
+    site = capacity_site
+    scan = new_scan(site)
+    detector = initial_checkpoint() | {
+        "reference_source": OutageReferenceSource.SOLCAST,
+        "baseline": {
+            "factor": 0.9,
+            "windows": [{"day": "2025-11-01", "ends": at(date(2025, 11, 1), 15).isoformat()}],
+        },
+        "active": {"start": at(date(2026, 3, 6), 9).isoformat(), "windows": []},
+    }
+    claim = _claim(scan.pk, MORNING)
+    assert claim is not None
+    result = evaluate_claim(claim, MORNING)
+    OutageDetectionScan.objects.filter(pk=scan.pk).update(
+        processed_through=TODAY - DAY,
+        last_usable_at=MORNING - DAY,
+        evaluated_at=MORNING - DAY,
+        data_status="available",
+        checkpoint={"detector": detector, "meter_identity": None, "generation": "before"},
+    )
+    restart(kind, site, entry=1, row=DAY_ONE_CHANGE)
+    scan.refresh_from_db()
+    source = OutageReferenceDecision.objects.filter(configuration=scan.configuration).latest("pk")
+    assert scan.processed_through == history_limit(site) - DAY
+    assert scan.checkpoint == {
+        "detector": initial_checkpoint() | {"reference_source": source.source},
+        "meter_identity": None,
+        "generation": scan.checkpoint["generation"],
+        "requested_by_id": site.system.admin.pk if kind == "rescan" else None,
+    }
+    assert scan.checkpoint["generation"] not in (None, "before")
+    assert (scan.evaluated_at, scan.last_usable_at, scan.claimed_until) == (None, None, None)
+    assert scan.data_status == "pending"
+    restarted = model_to_dict(scan)
+    _publish(claim, result, MORNING)
+    scan.refresh_from_db()
+    assert model_to_dict(scan) == restarted
+
+
+def test_a_reference_restart_before_the_first_day_has_no_cursor(
+    capacity_site: CapacitySite,
+) -> None:
+    site = capacity_site
+    scan = new_scan(site)
+    SiteBinding.objects.filter(pk=site.system.binding.pk).update(installation_date=TODAY + DAY)
+    restart("reference", site)
+    scan.refresh_from_db()
+    assert scan.processed_through is None
+    assert scan.checkpoint["detector"]["reference_source"] == OutageReferenceSource.SATELLITE
+
+
+def test_a_rescan_retires_what_a_publication_committed_while_it_waited(
+    capacity_site: CapacitySite, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    site = capacity_site
+    day = history_limit(site) + DAY
+    scan_days(monkeypatch, {day: STOP_THEN_RECOVERY})
+    ticks = count()
+    monkeypatch.setattr(timezone, "now", lambda: MORNING + next(ticks) * timedelta(seconds=1))
+    scan = new_scan(site)
+    claim = _claim(scan.pk, MORNING)
+    assert claim is not None
+    assert claim.start_day <= day <= claim.end_day
+    result = evaluate_claim(claim, MORNING)
+    requested = timezone.now()
+    behind_open_transaction(
+        lambda: _publish(claim, result, MORNING), lambda: restart("rescan", site, now=requested)
+    )
+    published = OutageCandidate.objects.get(plant=site.plant)
+    recorded = max(row["recorded_at"] for row in evidence_of(published))
+    assert published.retired_at is not None
+    assert published.retired_at > recorded > requested
+
+
+def rescan_command(username: str, plant_id: int, reason: str) -> str:
+    output = StringIO()
+    call_command(
+        "rescan_outages", username=username, plant_id=plant_id, reason=reason, stdout=output
+    )
+    return output.getvalue().strip()
+
+
+def test_the_rescan_command_records_who_rechecked_which_days_and_why(
+    capacity_site: CapacitySite,
+) -> None:
+    site = capacity_site
+    plant_id = site.plant.pk
+    admin = site.system.admin.username
+    new_scan(site)
+    with pytest.raises(CommandError, match="platform administrator"):
+        rescan_command(site.system.member.username, plant_id, "Corrected meter readings")
+    with pytest.raises(CommandError, match="No active approved plant"):
+        rescan_command(admin, plant_id + 170000, "Corrected meter readings")
+    with pytest.raises(CommandError, match="reason"):
+        rescan_command(admin, plant_id, "  ")
+    limit = history_limit(site)
+    assert rescan_command(admin, plant_id, "Corrected meter readings") == (
+        f"Queued outage history for plant {plant_id} from {limit}."
+    )
+    events = PlantEvent.objects.filter(plant=site.plant, action="outage_history_rechecked")
+    [event] = events
+    assert (event.actor, event.details) == (
+        site.system.admin,
+        {"first_day": limit.isoformat(), "reason": "Corrected meter readings"},
+    )
+    SiteBinding.objects.filter(pk=site.system.binding.pk).update(installation_date=TODAY)
+    with pytest.raises(CommandError, match=r"^No completed day to check for this plant\.$"):
+        rescan_command(admin, plant_id, "Corrected meter readings")
+    assert events.count() == 1
+
+
+def test_a_rescan_by_an_operator_whose_rights_were_withdrawn_changes_nothing(
+    capacity_site: CapacitySite, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    site = capacity_site
+    _, candidate = stop_site(site, monkeypatch)
+    scan = OutageDetectionScan.objects.get(plant=site.plant)
+    operator = User.objects.get(pk=site.system.admin.pk)
+    User.objects.filter(pk=operator.pk).update(is_staff=False, is_superuser=False)
+    with pytest.raises(ForbiddenError):
+        request_outage_rescan(
+            Platform(operator), site.plant.pk, reason="Corrected meter readings", now=MORNING
+        )
+    candidate.refresh_from_db()
+    assert candidate.retired_at is None
+    assert OutageDetectionScan.objects.get(pk=scan.pk).checkpoint == scan.checkpoint
+    assert not PlantEvent.objects.filter(plant=site.plant, action="outage_history_rechecked")
+
+
+@pytest.mark.parametrize("scanned_through", [-1, 0])
+def test_a_rescan_retires_stops_at_its_history_limit(
+    capacity_site: CapacitySite, monkeypatch: pytest.MonkeyPatch, scanned_through: int
+) -> None:
+    site = capacity_site
+    later = MORNING + 10 * DAY
+    limit = history_limit(site, now=later)
+    assert limit > history_limit(site)
+    scan_days(monkeypatch, {limit - DAY: STOP_AT_END, limit: STOP_AT_START})
+    scan = new_scan(site)
+    scan_through(scan, limit + scanned_through * DAY)
+    restart("rescan", site, now=later)
+    scan_through(scan, limit, now=later)
+    restarted = outcome(site)
+    assert spans(site) == [(at(limit, 9), at(limit, 11), 90.0)]
+    assert restarted == fresh_scan(site, limit, now=later)
+
+
+@pytest.mark.parametrize(
+    "change", ["connect", "replace", "disconnect", "reconnect", "start_date", "same_meter"]
+)
+def test_outage_publication_requires_the_meter_and_configuration_used_by_the_scan(
+    capacity_site: CapacitySite,
+    monkeypatch: pytest.MonkeyPatch,
+    change: str,
+) -> None:
+    site = capacity_site
+    if change != "connect":
+        connect(site.plant, site.system.admin)
+    if change == "reconnect":
+        assert disconnect(site.plant, site.system.admin)
+    scan = new_scan(site)
+    claim = _claim(scan.pk, MORNING)
+    assert claim is not None
+    scan_days(monkeypatch, {claim.start_day + DAY: STOP_THEN_RECOVERY})
+    result = evaluate_claim(claim, MORNING)
+    assert len(result.signals) == 1
+
+    if change == "disconnect":
+        assert disconnect(site.plant, site.system.admin)
+    elif change == "start_date":
+        configuration = configuration_of(site)
+        response = site.client.put(
+            site.plant_url,
+            {
+                "name": site.plant.name,
+                "mounting_type": configuration.mounting_type,
+                "production_start": (configuration.production_start - DAY).isoformat(),
+                "expected_revision": site.plant.parameters_revision,
+            },
+            content_type="application/json",
+        )
+        assert response.status_code == 200, response.content
+        site.plant.refresh_from_db()
+        assert site.plant.current_configuration_id != configuration.pk
+    elif change == "replace":
+        replacement = replace(PROVIDER_PLANT, id=PROVIDER_PLANT.id + 1)
+        provider = FixtureClient()
+        monkeypatch.setattr(provider, "list_plants", lambda: (replacement,))
+        connect(site.plant, site.system.admin, provider, identity=replacement)
+    else:
+        connect(site.plant, site.system.admin)
+
+    _publish(claim, result, MORNING)
+    _publish(claim, result, MORNING)
+    scan.refresh_from_db()
+    pending = OutageCandidate.objects.filter(
+        plant=site.plant, review_status="pending", retired_at__isnull=True
+    )
+    if change == "same_meter":
+        assert pending.count() == 1
+        assert scan.processed_through == result.processed_through
+    else:
+        assert not pending.exists()
+        next_claim = _claim(scan.pk, MORNING)
+        assert next_claim is not None
+        assert (next_claim.configuration.pk, next_claim.measured_identity) != (
+            claim.configuration.pk,
+            claim.measured_identity,
+        )
+        assert next_claim.previous is None
+        assert next_claim.reference_source is None
+
+
+def test_a_rescan_leaves_an_earlier_meters_candidates_alone(
+    capacity_site: CapacitySite, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    site = capacity_site
+    connection = connect(site.plant, site.system.admin)
+    clock(monkeypatch, MORNING)
+    replaced, earlier, later = date(2025, 12, 4), date(2025, 12, 8), date(2025, 12, 9)
+    days = {earlier: STOP_THEN_RECOVERY}
+    scan_days(monkeypatch, days)
+    scan = new_scan(site)
+    scan_through(scan, earlier)
+    earlier_meter = OutageCandidate.objects.get(plant=site.plant)
+    kept = model_to_dict(earlier_meter)
+    connection.revision += 1
+    connection.provider_plant_id += 1
+    connection.eic = "CORRECTED"
+    record_identity(monkeypatch, connection, at(replaced, 12))
+    clock(monkeypatch, MORNING)
+    OutageReferenceDecision.objects.create(
+        configuration=configuration_of(site),
+        meter_identity=EpiasConnectionRevision.objects.get(
+            connection=connection, revision=connection.revision
+        ),
+        source=OutageReferenceSource.SOLCAST,
+        evidence={},
+    )
+    del days[earlier]
+    days[later] = STOP_THEN_RECOVERY
+    scan_through(scan, later)
+    restart("rescan", site)
+    scan_through(scan, later)
+    earlier_meter.refresh_from_db()
+    assert model_to_dict(earlier_meter) == kept
+    assert earlier_meter.retired_at is None
+    restarted = outcome(site)
+    assert [datetime.fromisoformat(row["starts_at"]) for row in restarted.candidates] == [
+        at(later, 9),
+        at(earlier, 9),
+    ]
+    fresh = fresh_scan(site, later)
+    assert (restarted.candidates[:1], restarted.processed_through, restarted.detector) == (
+        fresh.candidates,
+        fresh.processed_through,
+        fresh.detector,
+    )
+
+
+def satellite_reads(
+    monkeypatch: pytest.MonkeyPatch, settings: Any, day: date
+) -> list[OpenMeteoError]:
+    settings.PYRACAST_OPENMETEO_API_KEY = "fake-paid-key"
+    failures: list[OpenMeteoError] = []
+
+    def fetch(request: SatelliteRequest, *_: object, **__: object) -> SatelliteSeries:
+        if failures:
+            raise failures.pop(0)
+        return SatelliteSeries({}, 39.0, 35.0, MORNING)
+
+    monkeypatch.setattr(outage_runtime, "fetch_satellite", fetch)
+    monkeypatch.setattr(
+        outage_runtime, "measured_hours", lambda rows: {at(day, 9): PowerEvidence(1.0)}
+    )
+    return failures
+
+
+def satellite_site(monkeypatch: pytest.MonkeyPatch) -> tuple[CapacitySite, date]:
+    day = date(2026, 11, 26)
+    site = make_capacity_site(monkeypatch, [period(day - 6 * DAY, 93.01, 121.08)])
+    scan_days(monkeypatch, {day: STOP_THEN_RECOVERY})
+    return site, day
+
+
+def publish_once(scan: OutageDetectionScan) -> None:
+    OutageDetectionScan.objects.filter(pk=scan.pk).update(next_scan_at=MORNING)
+    claim = _claim(scan.pk, MORNING)
+    assert claim is not None
+    _publish(claim, evaluate_claim(claim, MORNING), MORNING)
+    scan.refresh_from_db()
+
+
+def test_a_failed_reference_read_is_retried_not_passed_over(
+    monkeypatch: pytest.MonkeyPatch, settings: Any
+) -> None:
+    site, day = satellite_site(monkeypatch)
+    failures = satellite_reads(monkeypatch, settings, day)
+    scan = new_scan(site)
+    restart("reference", site)
+    scan.refresh_from_db()
+    before = (scan.processed_through, scan.last_usable_at, scan.checkpoint)
+    failures.append(OpenMeteoError("timeout", retryable=True))
+    publish_once(scan)
+    assert (scan.processed_through, scan.last_usable_at, scan.checkpoint) == before
+    assert (scan.next_scan_at, scan.data_status) == (MORNING + RECHECK, "pending")
+    assert listed(site) == []
+    scan_through(scan, day)
+    restarted = outcome(site)
+    assert len(restarted.candidates) == 1
+    assert restarted == fresh_scan(site, day)
+
+
+def test_a_refused_reference_read_passes_the_batch(
+    monkeypatch: pytest.MonkeyPatch, settings: Any
+) -> None:
+    site, day = satellite_site(monkeypatch)
+    failures = satellite_reads(monkeypatch, settings, day)
+    scan = new_scan(site)
+    restart("reference", site)
+    failures.append(OpenMeteoError("forbidden", retryable=False))
+    publish_once(scan)
+    assert scan.processed_through is not None
+    assert scan.processed_through >= day
+
+
+def test_the_scan_stays_pending_and_takes_no_decision_until_it_reaches_yesterday(
+    capacity_site: CapacitySite, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    site = capacity_site
+    day, _ = stop_site(site, monkeypatch)
+    scan = OutageDetectionScan.objects.get(plant=site.plant)
+    caught_up(scan)
+    restart("capacity", site, entry=1, row=DAY_ONE_CHANGE)
+    scan_through(scan, day)
+    scan.refresh_from_db()
+    assert scan.data_status == "pending"
+    response = site.client.get(f"{site.plant_url}outage-candidates/")
+    [row] = [row for row in response.json()["results"] if row["review_status"] == "pending"]
+    reproduced = OutageCandidate.objects.get(pk=row["id"])
+    refused = site.client.post(
+        candidate_path(site, reproduced, "confirm"),
+        verified_outage(reproduced, reproduced.revision),
+        content_type="application/json",
+    )
+    assert refused.status_code == 409, refused.content
+    assert refused.json()["current"] == row
+    assert not PlantIncident.objects.filter(plant=site.plant).exists()
+    scan_through(scan, TODAY - DAY)
+    scan.refresh_from_db()
+    assert scan.data_status == "insufficient_support"

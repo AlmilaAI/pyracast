@@ -1,0 +1,131 @@
+import { expect, test, type Page } from "@playwright/test";
+import { recordCspViolations, signInToConsole } from "./support/console";
+
+const readOnly = "Editing is off. Turn it on, then try again.";
+
+async function addPasskey(page: Page) {
+    await page.goto("/admin/passkeys/");
+    await page.getByRole("link", { name: "Add a passkey" }).first().click();
+    await page.getByLabel("Name (optional)").fill("Console key");
+    await page.getByRole("button", { name: "Create passkey" }).click();
+    await page.getByRole("button", { name: "Use passkey" }).click();
+    await expect(
+        page.getByText("Passkey added.", { exact: true }),
+    ).toBeVisible();
+}
+
+test("the console opens one visit and leave returns to the workspace", async ({
+    page,
+    context,
+}) => {
+    const violations = await recordCspViolations(page);
+    const cdp = await context.newCDPSession(page);
+    await cdp.send("WebAuthn.enable");
+    await cdp.send("WebAuthn.addVirtualAuthenticator", {
+        options: {
+            protocol: "ctap2",
+            transport: "internal",
+            hasResidentKey: true,
+            hasUserVerification: true,
+            isUserVerified: true,
+            automaticPresenceSimulation: true,
+        },
+    });
+    const first = `/admin/workspaces/${process.env.BROWSER_SUPPORT_TENANT}/`;
+    const second = `/admin/workspaces/${process.env.BROWSER_SUPPORT_OTHER}/`;
+    const codes = process.env.BROWSER_CONSOLE_RECOVERY_CODES!;
+    await signInToConsole(
+        page,
+        process.env.BROWSER_CONSOLE_EMAIL!,
+        process.env.BROWSER_ADMIN_PASSWORD!,
+        codes,
+    );
+
+    await page.goto(first);
+    await page.getByLabel(/^Reason/).fill("Check the forecast");
+    await page.getByRole("button", { name: "Start support visit" }).click();
+    await expect(
+        page.getByRole("region", { name: "Support visit" }),
+    ).toBeVisible();
+    await page.getByRole("button", { name: /Visit forecast plant/ }).click();
+    await expect(page).toHaveURL(/\/forecast\//);
+    await expect(page.getByLabel("Forecast date")).toHaveValue(
+        process.env.BROWSER_DATE!,
+    );
+    await expect(page.locator(".forecast-stats strong")).toHaveText(
+        process.env.BROWSER_FORECAST_TOTAL!,
+    );
+    const status = page.waitForResponse(
+        (response) =>
+            response.request().method() === "GET" &&
+            new URL(response.url()).pathname.endsWith("/production-source/"),
+    );
+    await page.getByRole("button", { name: "Production", exact: true }).click();
+    expect(await (await status).json()).toEqual({
+        connected: false,
+        update_failed: false,
+    });
+    const source = page.locator(".production-source");
+    await expect(
+        source.getByText("Not connected", { exact: true }),
+    ).toBeVisible();
+    await page.getByRole("button", { name: "Import CSV" }).click();
+    await expect(page.locator("#production-import")).toHaveAttribute(
+        "open",
+        "",
+    );
+    await expect(
+        page.getByRole("button", { name: "Download CSV" }),
+    ).toBeVisible();
+
+    const other = await context.newPage();
+    await other.goto(second);
+    await other.getByLabel(/^Reason/).fill("Review another workspace");
+    await other.getByRole("button", { name: "Start support visit" }).click();
+    await expect(
+        other.getByRole("region", { name: "Support visit" }),
+    ).toBeVisible();
+
+    await page.bringToFront();
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await expect(
+        page.getByText("Support visit ended.", { exact: true }),
+    ).toBeVisible();
+    await other.getByRole("button", { name: "Leave" }).click();
+    await expect(other).toHaveURL(second);
+
+    await other.close();
+
+    await addPasskey(page);
+    await page.goto(first);
+    await page.getByLabel(/^Reason/).fill("Correct the technical details");
+    await page.getByRole("button", { name: "Start support visit" }).click();
+    const strip = page.getByRole("region", { name: "Support visit" });
+    const editing = strip.getByRole("switch", { name: "Editing" });
+    await expect(editing).toHaveAttribute("aria-checked", "false");
+    await page.getByRole("button", { name: /Visit forecast plant/ }).click();
+    await page.getByRole("button", { name: "Settings", exact: true }).click();
+    const capacity = page.getByLabel("Inverter capacity (MW AC, optional)");
+    await capacity.fill("131");
+    const save = page.getByRole("button", { name: "Save technical details" });
+    await save.click();
+    await expect(page.locator("main").getByText(readOnly)).toBeVisible();
+    await expect(strip.getByText(readOnly)).toBeVisible();
+    await expect(editing).toBeFocused();
+    await expect(capacity).toHaveValue("131");
+    await editing.click();
+    await expect(editing).toHaveAttribute("aria-checked", "true");
+    const saved = page.waitForResponse(
+        (response) =>
+            response.request().method() === "PUT" &&
+            response.url().includes("/plants/"),
+    );
+    await save.click();
+    expect((await saved).status()).toBe(200);
+    await expect(page.locator("main").getByText(readOnly)).toHaveCount(0);
+    await editing.click();
+    await expect(editing).toHaveAttribute("aria-checked", "false");
+    await strip.getByRole("button", { name: "Leave" }).click();
+    await expect(page).toHaveURL(first);
+    expect(violations).toEqual([]);
+});

@@ -1,0 +1,15 @@
+**
+!package.json
+!package-lock.json
+!next.config.ts
+!next-env.d.ts
+!tsconfig.json
+!src/
+!src/**
+!messages/
+!messages/**
+!public/
+!public/**
+!Dockerfile
+**/.env*
+**/gha-creds-*.json

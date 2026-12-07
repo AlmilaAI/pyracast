@@ -1,0 +1,11 @@
+{% load i18n %}
+{% if user.is_authenticated %}<p class="rail-user">{% translate "Signed in as" %} <strong>{{ user.get_username }}</strong></p>{% endif %}
+<ul>
+  <li><a href="{% url 'admin:workspace_passkeys' %}"{% if workspace_section == "passkeys" %} aria-current="page"{% endif %}>{% translate "Passkeys" %}</a></li>
+  <li><a href="/app/account/">{% translate "Account security" %}</a></li>
+</ul>
+
+<form method="post" action="{% url 'admin:logout' %}">
+  {% csrf_token %}
+  <button type="submit" class="rail-button">{% translate "Sign out" %}</button>
+</form>

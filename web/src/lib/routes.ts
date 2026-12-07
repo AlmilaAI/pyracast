@@ -1,0 +1,214 @@
+import { isLanguage, type Language } from "@/i18n/language";
+
+export const plantSections = [
+    "forecast",
+    "production",
+    "outages",
+    "settings",
+] as const;
+export type PlantSection = (typeof plantSections)[number];
+export const plantViews = {
+    production: ["actuals", "comparison"],
+    settings: ["configuration", "location", "reminders"],
+} as const;
+type ViewSection = keyof typeof plantViews;
+export type PlantView<S extends ViewSection> = (typeof plantViews)[S][number];
+export type PlantAddress = {
+    date?: string;
+    view?: string;
+    forecast?: "best" | number;
+    start?: string;
+    end?: string;
+    time?: string;
+    day?: string;
+};
+const datedSections: readonly PlantSection[] = ["forecast", "production"];
+
+function viewsOf(section: PlantSection): readonly string[] {
+    return section in plantViews ? plantViews[section as ViewSection] : [];
+}
+
+const workspace = (tenant: number) => `/app/w/${tenant}/`;
+
+export const routes = {
+    entry: () => "/app/",
+    signIn: (language: string) => `/app/?language=${language}`,
+    signUp: (language: string) => `/app/?signup=1&language=${language}`,
+    socialCallback: () => "/app/?social_callback=1",
+    account: () => "/app/account/",
+    invitation: () => "/app/invitation/",
+    workspaces: () => "/app/w/",
+    consoleWorkspace: (tenant: number) => `/admin/workspaces/${tenant}/`,
+    portfolio: workspace,
+    members: (tenant: number) => `${workspace(tenant)}members/`,
+    inbox: (tenant: number, request?: number) =>
+        `${workspace(tenant)}inbox/${request ? `?request=${request}` : ""}`,
+    trash: (tenant: number) => `${workspace(tenant)}trash/`,
+    plant(
+        tenant: number,
+        site: number,
+        section: PlantSection = "forecast",
+        { date, view, forecast, start, end, time, day }: PlantAddress = {},
+    ) {
+        const query = new URLSearchParams();
+        const comparison = section === "production" && view === "comparison";
+        if (date && datedSections.includes(section) && isDay(date))
+            query.set("date", date);
+        const views = viewsOf(section);
+        if (view && view !== views[0] && views.includes(view))
+            query.set("view", view);
+        if (section === "forecast" && isForecastChoice(forecast))
+            query.set("forecast", String(forecast));
+        if (
+            comparison &&
+            start &&
+            end &&
+            isDay(start) &&
+            isDay(end) &&
+            start <= end
+        ) {
+            query.set("start", start);
+            query.set("end", end);
+            if (time !== undefined) query.set("time", time);
+        }
+        if (comparison && day && isDay(day)) query.set("day", day);
+        const search = query.toString();
+        return `${workspace(tenant)}plants/${site}/${section}/${search ? `?${search}` : ""}`;
+    },
+};
+
+export type Screen =
+    "portfolio" | "plant" | "members" | "inbox" | "trash" | "account" | "other";
+
+export function screenOf(pathname: string): Screen {
+    if (pathname === routes.account()) return "account";
+    const match = pathname.match(/^\/app\/w\/\d+\/(?:([a-z]+)\/)?/);
+    if (!match) return "other";
+    const section = match[1];
+    if (section === undefined) return "portfolio";
+    if (section === "plants") return "plant";
+    return section === "members" || section === "inbox" || section === "trash"
+        ? section
+        : "other";
+}
+
+export function isWorkspaceAddress(tenant: number, pathname: string) {
+    const prefix = workspace(tenant);
+    return pathname === prefix.slice(0, -1) || pathname.startsWith(prefix);
+}
+
+export function routeId(value: string | undefined) {
+    return value && /^[1-9]\d*$/.test(value) ? Number(value) : undefined;
+}
+
+export function isPlantSection(value: unknown): value is PlantSection {
+    return plantSections.includes(value as PlantSection);
+}
+
+function isDay(value: string) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+    const day = new Date(`${value}T00:00:00Z`);
+    return !Number.isNaN(day.getTime()) && day.toISOString().startsWith(value);
+}
+
+function isForecastChoice(
+    value: PlantAddress["forecast"],
+): value is "best" | number {
+    return (
+        value === "best" ||
+        (value !== undefined && Number.isSafeInteger(value) && value > 0)
+    );
+}
+
+export function plantAddress(
+    section: PlantSection,
+    params: URLSearchParams,
+): PlantAddress {
+    const requestedDay = params.get("date");
+    const date =
+        requestedDay && isDay(requestedDay) && datedSections.includes(section)
+            ? { date: requestedDay }
+            : {};
+    const view = params.get("view");
+    if (section === "production" && view === "comparison") {
+        const start = params.get("start");
+        const end = params.get("end");
+        const day = params.get("day");
+        const comparison: PlantAddress = {
+            ...date,
+            view,
+            ...(day && isDay(day) ? { day } : {}),
+        };
+        if (!start || !end || !isDay(start) || !isDay(end) || start > end)
+            return comparison;
+        return {
+            ...comparison,
+            start,
+            end,
+            time: params.get("time") ?? undefined,
+        };
+    }
+    const pick = params.get("forecast");
+    const forecast = pick === "best" ? pick : routeId(pick ?? undefined);
+    return {
+        ...date,
+        ...(view && viewsOf(section).includes(view) ? { view } : {}),
+        ...(section === "forecast" && isForecastChoice(forecast)
+            ? { forecast }
+            : {}),
+    };
+}
+
+export type SocialCallback = "none" | "succeeded" | "failed";
+export const callbackParams = [
+    "social_callback",
+    "error",
+    "error_process",
+] as const;
+
+export function appQuery(search: URLSearchParams): {
+    signup: boolean;
+    language?: Language;
+    socialCallback: SocialCallback;
+} {
+    const language = search.get("language");
+    return {
+        signup: search.get("signup") === "1",
+        ...(isLanguage(language) ? { language } : {}),
+        socialCallback: !search.has("social_callback")
+            ? "none"
+            : search.has("error")
+              ? "failed"
+              : "succeeded",
+    };
+}
+
+const unprintable = /\\|(?! )[\p{C}\p{Z}]/u;
+
+// Compared after the browser normalised the address, so a crafted value cannot leave the origin or the prefix.
+export function localPath(value: string, prefix: string, origin: string) {
+    if (
+        value !== value.trim() ||
+        unprintable.test(value) ||
+        !URL.canParse(value, origin)
+    )
+        return undefined;
+    const target = new URL(value, origin);
+    return target.origin === origin && target.pathname.startsWith(prefix)
+        ? `${target.pathname}${target.search}`
+        : undefined;
+}
+
+export function addressWithout(url: URL, names: readonly string[]) {
+    const address = new URL(url);
+    for (const name of names) address.searchParams.delete(name);
+    return `${address.pathname}${address.search}${address.hash}`;
+}
+
+export function plantView<S extends ViewSection>(
+    section: S,
+    { view }: PlantAddress,
+): PlantView<S> {
+    const views: readonly string[] = plantViews[section];
+    return (view && views.includes(view) ? view : views[0]) as PlantView<S>;
+}

@@ -1,0 +1,27 @@
+{% extends "admin/workspace/base.html" %}
+{% load i18n %}
+{% block title %}{{ title }}{% endblock %}
+{% block heading %}{{ title }}{% endblock %}
+{% block content %}
+  {% if keys %}
+    <ul class="card-list">
+      {% for key in keys %}
+        <li class="panel panel--narrow">
+          <h2 class="row-title-plain">{{ key.data.name }}</h2>
+          <p class="row-meta">
+            {% blocktranslate with date=key.created_at|date:"j M Y, H:i T" %}Added {{ date }}{% endblocktranslate %}
+            <span aria-hidden="true">·</span>
+            {% if key.last_used_at %}{% blocktranslate with date=key.last_used_at|date:"j M Y, H:i T" %}Last used {{ date }}{% endblocktranslate %}{% else %}{% translate "Not used yet" %}{% endif %}
+          </p>
+          {% if keys|length > 1 %}
+            <a class="btn" href="{% url 'admin:workspace_passkey_removal' key.pk %}">{% translate "Remove" %}<span class="visually-hidden"> {{ key.data.name }}</span></a>
+          {% endif %}
+        </li>
+      {% endfor %}
+    </ul>
+    {% if keys|length == 1 %}<p class="lead">{% translate "Add a second passkey on another device in case you lose this one." %}</p>{% endif %}
+  {% else %}
+    <p class="empty">{% translate "This account has no passkeys." %}</p>
+  {% endif %}
+  <p><a class="btn btn--primary" href="{% url 'admin:workspace_passkey_new' %}">{% translate "Add a passkey" %}</a></p>
+{% endblock %}

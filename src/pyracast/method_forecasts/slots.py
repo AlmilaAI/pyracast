@@ -1,0 +1,30 @@
+from datetime import datetime
+
+from django.db.models import Q, QuerySet
+
+from pyracast.background.lease import holding
+from pyracast.plants.morning_work import available_slots, issuable_plant
+
+from .models import MethodSlotJob, SlotStatus
+
+WAITING = (SlotStatus.PENDING, SlotStatus.RETRY)
+
+
+def issuable() -> Q:
+    return issuable_plant("plant__")
+
+
+def claimable_slots(now: datetime) -> QuerySet[MethodSlotJob]:
+    return MethodSlotJob.objects.filter(available_slots(now))
+
+
+def due_slot_jobs(now: datetime) -> QuerySet[MethodSlotJob]:
+    return claimable_slots(now).filter(issuable())
+
+
+def method_slot_open(now: datetime, lookahead: datetime) -> bool:
+    return MethodSlotJob.objects.filter(
+        holding(SlotStatus.RUNNING, now)
+        | Q(pk__in=due_slot_jobs(now).values("pk"))
+        | Q(pk__in=due_slot_jobs(lookahead).values("pk"))
+    ).exists()

@@ -1,0 +1,629 @@
+from dataclasses import replace
+from datetime import UTC, datetime, timedelta
+from zoneinfo import ZoneInfo
+
+import pytest
+from django.utils import timezone
+
+from pyracast.accounts.authorization import Member
+from pyracast.forecast_method.contract import MeterHour, PlantFacts, Site
+from pyracast.incidents.operations import save_incident
+from pyracast.irradiance import local_day_bounds
+from pyracast.metering.models import EpiasConnection
+from pyracast.method_forecasts.assemble import meter_digest
+from pyracast.method_forecasts.checking import meter_day_complete
+from pyracast.method_forecasts.inputs import (
+    WeatherSite,
+    dated_facts,
+    prepare,
+    prepare_recorded_issue,
+    recorded_inputs_match,
+)
+from pyracast.openmeteo.access import Mode
+from pyracast.plants.capacity import Row
+from pyracast.plants.measurements import select_plant_meter
+from pyracast.plants.models import MethodIssueOrigin, PlantConfiguration, ProductionObservation
+from pyracast.plants.operations import revise_plant
+from pyracast.plants.parameters import PlantParameters
+from pyracast.plants.production import production_history
+from tests.support.domain import System, plant_today
+from tests.support.method_issues import SLOT, capacity_of, enrol_capacity, enroll, neutral_plant
+from tests.support.provisional_measurements import DAY, acquisition
+from tests.support.retrospective import held_issue
+
+pytestmark = pytest.mark.django_db(transaction=True)
+
+HALF = timedelta(minutes=30)
+HOUR = timedelta(hours=1)
+PAIR_START = datetime(2026, 11, 27, 10, tzinfo=UTC)
+
+
+def interval(
+    configuration: PlantConfiguration,
+    start: datetime,
+    energy: float,
+    *,
+    source: str = "Meter file",
+    quality: str = "valid",
+    duration: timedelta = HALF,
+) -> ProductionObservation:
+    return ProductionObservation.objects.create(
+        plant_id=configuration.plant_id,
+        configuration=configuration,
+        starts_at=start,
+        ends_at=start + duration,
+        energy_mwh=energy,
+        quality=quality,
+        source=source,
+        recorded_by_id=configuration.created_by_id,
+    )
+
+
+@pytest.fixture
+def method_meter(
+    monkeypatch: pytest.MonkeyPatch,
+) -> tuple[System, PlantConfiguration, WeatherSite]:
+    system, plant = neutral_plant(monkeypatch)
+    configuration = plant.current_configuration
+    assert configuration is not None
+    facts = enroll(system, plant, monkeypatch)
+    capacity = capacity_of(plant)
+    site = PlantFacts(Site(39, 35, 1000), configuration.timezone, dated_facts(capacity))
+    return system, configuration, WeatherSite(site, facts, capacity, SLOT, Mode.PAID)
+
+
+@pytest.mark.parametrize(
+    ("second_source", "aggregate_source"),
+    [("Meter file", "Meter file"), ("Operator correction", "multiple_manual")],
+    ids=["common-source", "mixed-sources"],
+)
+def test_two_valid_half_hours_form_one_hour_without_synthetic_observation_identity(
+    monkeypatch: pytest.MonkeyPatch,
+    method_meter: tuple[System, PlantConfiguration, WeatherSite],
+    second_source: str,
+    aggregate_source: str,
+) -> None:
+    _, configuration, _ = method_meter
+    monkeypatch.setattr(timezone, "now", lambda: SLOT - timedelta(minutes=2))
+    first = interval(configuration, PAIR_START, 0)
+    monkeypatch.setattr(timezone, "now", lambda: SLOT - timedelta(minutes=1))
+    second = interval(configuration, PAIR_START + HALF, 1.25, source=second_source)
+    day = PAIR_START.date()
+    production = production_history(
+        configuration.plant, start_date=day, end_date=day, native_intervals=True
+    )
+    native = [row for row in production["intervals"] if row["revision_id"] is not None]
+    assert [(row["observation"]["id"], row["can_edit"]) for row in native] == [
+        (first.pk, True),
+        (second.pk, True),
+    ]
+
+    rows, dropped = select_plant_meter(configuration.plant, PAIR_START, PAIR_START + HOUR, SLOT)
+    assert dropped == 0
+    assert len(rows) == 1
+    row = rows[0]
+    assert (row.starts_at, row.ends_at, row.energy_mwh) == (PAIR_START, PAIR_START + HOUR, 1.25)
+    assert (row.quality, row.source, row.pk, row.recorded_at) == (
+        "valid",
+        aggregate_source,
+        None,
+        second.created_at,
+    )
+
+
+@pytest.mark.parametrize(
+    ("offset", "first_quality", "second_quality", "energy"),
+    [
+        (0, "outage", "valid", 1.25),
+        (0, "valid", "outage", 1.25),
+        (0, "invalid", "valid", 1.25),
+        (5, "valid", "valid", 1.25),
+        (0, "valid", "valid", 1e308),
+    ],
+    ids=["first-outage", "second-outage", "invalid", "misaligned", "overflow"],
+)
+def test_unusable_half_hour_pairs_withhold_both_native_rows(
+    method_meter: tuple[System, PlantConfiguration, WeatherSite],
+    offset: int,
+    first_quality: str,
+    second_quality: str,
+    energy: float,
+) -> None:
+    _, configuration, _ = method_meter
+    start = PAIR_START + timedelta(minutes=offset)
+    interval(configuration, start, energy, quality=first_quality)
+    interval(configuration, start + HALF, energy, quality=second_quality)
+
+    assert select_plant_meter(configuration.plant, PAIR_START, PAIR_START + 2 * HOUR, SLOT) == (
+        [],
+        2,
+    )
+
+
+def test_a_half_hour_recorded_after_the_cutoff_cannot_complete_its_pair(
+    monkeypatch: pytest.MonkeyPatch,
+    method_meter: tuple[System, PlantConfiguration, WeatherSite],
+) -> None:
+    _, configuration, _ = method_meter
+    interval(configuration, PAIR_START, 0)
+    monkeypatch.setattr(timezone, "now", lambda: SLOT + HALF)
+    interval(configuration, PAIR_START + HALF, 1.25)
+
+    assert select_plant_meter(configuration.plant, PAIR_START, PAIR_START + HOUR, SLOT) == ([], 1)
+    rows, dropped = select_plant_meter(
+        configuration.plant, PAIR_START, PAIR_START + HOUR, SLOT + HOUR
+    )
+    assert [(row.starts_at, row.energy_mwh) for row in rows] == [(PAIR_START, 1.25)]
+    assert dropped == 0
+
+
+def test_half_hours_from_separate_configurations_cannot_form_a_pair(
+    monkeypatch: pytest.MonkeyPatch,
+    method_meter: tuple[System, PlantConfiguration, WeatherSite],
+) -> None:
+    system, old, _ = method_meter
+    interval(old, PAIR_START, 0)
+    monkeypatch.setattr(timezone, "now", lambda: SLOT - HALF)
+    plant = revise_plant(
+        Member(system.member),
+        system.tenant.pk,
+        system.region.pk,
+        old.plant_id,
+        PlantParameters(
+            name=old.plant.name, production_start=old.production_start, mounting_type="fixed"
+        ),
+    )
+    newer = plant.current_configuration
+    assert newer is not None
+    assert newer.pk != old.pk
+    interval(newer, PAIR_START + HALF, 1.25)
+
+    assert select_plant_meter(plant, PAIR_START, PAIR_START + HOUR, SLOT) == ([], 2)
+
+
+@pytest.mark.parametrize(("export", "dropped"), [(None, 0), (0, 2)], ids=["unknown", "applied"])
+def test_applied_outage_on_one_native_half_withholds_the_method_hour(
+    monkeypatch: pytest.MonkeyPatch,
+    method_meter: tuple[System, PlantConfiguration, WeatherSite],
+    export: float | None,
+    dropped: int,
+) -> None:
+    system, configuration, _ = method_meter
+    monkeypatch.setattr(timezone, "now", lambda: SLOT - HOUR)
+    interval(configuration, PAIR_START, 0)
+    interval(configuration, PAIR_START + HALF, 1.25)
+    save_incident(
+        Member(system.member),
+        system.tenant.pk,
+        system.region.pk,
+        configuration.plant_id,
+        kind="grid",
+        title="Grid outage",
+        notes="",
+        starts_at=PAIR_START + HALF,
+        ends_at=PAIR_START + HOUR,
+        available_dc_mw=None,
+        available_inverter_mw=None,
+        available_export_mw=export,
+    )
+
+    rows, discarded = select_plant_meter(configuration.plant, PAIR_START, PAIR_START + HOUR, SLOT)
+    assert discarded == dropped
+    assert [(row.starts_at, row.energy_mwh) for row in rows] == (
+        [] if export == 0 else [(PAIR_START, 1.25)]
+    )
+
+
+@pytest.mark.parametrize(
+    ("quality", "minute", "duration", "retained", "dropped"),
+    [
+        ("curtailed", 0, HOUR, (0, 2, 3), 0),
+        ("invalid", 0, HOUR, (0, 2, 3), 0),
+        ("valid", 30, HOUR, (0, 3), 1),
+        ("valid", 30, HALF, (0, 2, 3), 1),
+    ],
+)
+def test_a_newer_configuration_replaces_overlapping_meter_even_without_valid_hours(
+    monkeypatch: pytest.MonkeyPatch,
+    quality: str,
+    minute: int,
+    duration: timedelta,
+    retained: tuple[int, ...],
+    dropped: int,
+) -> None:
+    system, plant = neutral_plant(monkeypatch)
+    old = plant.current_configuration
+    assert old is not None
+    connection = EpiasConnection.objects.create(
+        plant=plant,
+        provider_plant_id=2,
+        settlement_plant_id=77,
+        eic="EIC",
+        name="Plant",
+        connected_by=system.member,
+    )
+    acquisition((old, connection), values=["26"] * 4 + [None] * 20)
+    newer = PlantConfiguration.objects.create(
+        production_start=plant_today(),
+        mounting_type="fixed",
+        plant=plant,
+        region=system.region,
+        binding=system.binding,
+        region_revision=system.binding.region_revision,
+        latitude=system.binding.latitude,
+        longitude=system.binding.longitude,
+        timezone=system.binding.timezone,
+        revision=old.revision + 1,
+        created_by=system.member,
+    )
+    start, end = local_day_bounds(DAY, system.region.timezone)
+    correction_start = start + timedelta(hours=1, minutes=minute)
+    ProductionObservation.objects.create(
+        plant=plant,
+        configuration=newer,
+        starts_at=correction_start,
+        ends_at=correction_start + duration,
+        energy_mwh=5,
+        quality=quality,
+        source="meter correction",
+        recorded_by=system.member,
+    )
+
+    rows, discarded = select_plant_meter(plant, start, end, SLOT)
+    assert [(row.starts_at, row.energy_mwh) for row in rows] == [
+        (start + timedelta(hours=index), 26) for index in retained
+    ]
+    assert discarded == dropped
+
+
+def test_method_inputs_and_readiness_use_complete_native_half_hours(
+    monkeypatch: pytest.MonkeyPatch,
+    method_meter: tuple[System, PlantConfiguration, WeatherSite],
+) -> None:
+    _, configuration, site = method_meter
+    yesterday = SLOT.astimezone(ZoneInfo(site.plant.timezone)).date() - timedelta(days=1)
+    start, end = local_day_bounds(yesterday, site.plant.timezone)
+    monkeypatch.setattr(timezone, "now", lambda: SLOT - timedelta(minutes=1))
+    hours = tuple((start + index * HOUR).astimezone(UTC) for index in range((end - start) // HOUR))
+    for hour in hours:
+        interval(configuration, hour, 0)
+        interval(configuration, hour + HALF, 1.25)
+
+    prepared = prepare(site, SLOT, {})
+    assert prepared.inputs.meter == tuple(MeterHour(hour, 1.25) for hour in hours)
+    assert prepared.dropped_meter == 0
+    assert meter_day_complete(site)
+
+
+def test_start_date_readiness_uses_the_configuration_visible_at_the_slot(
+    monkeypatch: pytest.MonkeyPatch,
+    method_meter: tuple[System, PlantConfiguration, WeatherSite],
+) -> None:
+    system, old, site = method_meter
+    assert not meter_day_complete(replace(site, slot=old.created_at - timedelta(microseconds=1)))
+    today = SLOT.astimezone(ZoneInfo(site.plant.timezone)).date()
+    yesterday = today - timedelta(days=1)
+    start, end = local_day_bounds(yesterday, site.plant.timezone)
+    historical = replace(site, slot=SLOT - timedelta(minutes=2))
+    monkeypatch.setattr(timezone, "now", lambda: historical.slot - timedelta(minutes=1))
+    for index in range((end - start) // HOUR):
+        interval(old, start + index * HOUR, 1.25, duration=HOUR)
+    assert meter_day_complete(historical)
+
+    prepared = prepare(historical, historical.slot, {}, meter_known_by=historical.slot)
+    assert prepared.inputs.meter
+    issue_day = prepared.inputs.target_days[0]
+    issue = held_issue(
+        site.facts,
+        day=issue_day,
+        slot=historical.slot,
+        origin=MethodIssueOrigin.LIVE,
+        issued_at=historical.slot,
+        cutoff_at=historical.slot,
+        inputs=prepared.manifest | {"target_runs": prepared.target_runs[issue_day.isoformat()]},
+    )
+    edited_at = SLOT - timedelta(minutes=1)
+    monkeypatch.setattr(timezone, "now", lambda: edited_at)
+    capacity = enrol_capacity(old.plant, system.admin, edited_at, (Row(1, today, 100, 130),))
+    revised = revise_plant(
+        Member(system.member),
+        system.tenant.pk,
+        system.region.pk,
+        old.plant_id,
+        PlantParameters(name=old.plant.name, production_start=today, mounting_type="fixed"),
+    )
+    assert revised.current_configuration_id != old.pk
+    replay = prepare_recorded_issue(issue)
+    assert replay.inputs.meter == prepared.inputs.meter
+    assert issue.capacity_id == historical.capacity.pk
+    assert recorded_inputs_match(issue, replay)
+    assert meter_day_complete(historical)
+
+    live = replace(
+        site, capacity=capacity, plant=replace(site.plant, facts_by_date=dated_facts(capacity))
+    )
+    assert prepare(live, SLOT, {}).inputs.meter == ()
+    assert not meter_day_complete(live)
+
+
+def test_recorded_issue_keeps_whole_hour_meter_selection_when_native_half_hours_exist(
+    method_meter: tuple[System, PlantConfiguration, WeatherSite],
+) -> None:
+    _, configuration, site = method_meter
+    whole_hour = PAIR_START - HOUR
+    interval(configuration, whole_hour, 4, duration=HOUR)
+    interval(configuration, PAIR_START, 0)
+    interval(configuration, PAIR_START + HALF, 1.25)
+    prepared = prepare(site, SLOT, {}, meter_known_by=SLOT)
+    issue_day = prepared.inputs.target_days[0]
+    expected = (MeterHour(whole_hour, 4.0),)
+    manifest = {key: value for key, value in prepared.manifest.items() if key != "meter_policy"}
+    issue = held_issue(
+        site.facts,
+        day=issue_day,
+        slot=SLOT,
+        issued_at=SLOT,
+        cutoff_at=SLOT,
+        inputs=manifest
+        | {
+            "meter_sha256": meter_digest(expected),
+            "target_runs": prepared.target_runs[issue_day.isoformat()],
+        },
+    )
+
+    replay = prepare_recorded_issue(issue)
+    assert replay.inputs.meter == expected
+    assert replay.dropped_meter == 2
+    assert "meter_policy" not in replay.manifest
+    assert recorded_inputs_match(issue, replay)
+
+
+def test_meter_selection_uses_the_production_and_outages_known_at_the_slot(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from pyracast.plants.measurements import select_plant_meter
+
+    system, plant = neutral_plant(monkeypatch)
+    assert plant.current_configuration_id is not None
+    old = PlantConfiguration.objects.get(pk=plant.current_configuration_id)
+    connection = EpiasConnection.objects.create(
+        plant=plant,
+        provider_plant_id=2,
+        settlement_plant_id=77,
+        eic="EIC",
+        name="Plant",
+        connected_by=system.member,
+    )
+    start, end = local_day_bounds(DAY, system.region.timezone)
+
+    def hour(index: int) -> datetime:
+        return start + timedelta(hours=index)
+
+    acquisition((old, connection), values=["26"] * 8 + [None] * 16)
+    acquisition(
+        (old, connection),
+        minute=1,
+        values=["99"] * 24,
+        collected_at=SLOT + timedelta(minutes=1),
+        available_at=SLOT + timedelta(minutes=2),
+    )
+    newer = PlantConfiguration.objects.create(
+        production_start=plant_today(),
+        mounting_type="fixed",
+        plant=plant,
+        region=system.region,
+        binding=system.binding,
+        region_revision=system.binding.region_revision,
+        latitude=system.binding.latitude,
+        longitude=system.binding.longitude,
+        timezone=system.binding.timezone,
+        revision=old.revision + 1,
+        created_by=system.member,
+    )
+
+    def observation(index: int, energy: float, quality: str = "valid", minutes: int = 60) -> None:
+        ProductionObservation.objects.create(
+            plant=plant,
+            configuration=newer,
+            starts_at=hour(index),
+            ends_at=hour(index) + timedelta(minutes=minutes),
+            energy_mwh=energy,
+            quality=quality,
+            source="meter correction",
+            recorded_by=system.member,
+        )
+
+    observation(0, 42)
+    for index, quality in ((9, "curtailed"), (10, "invalid")):
+        observation(index, 5, quality)
+    observation(11, 3, minutes=30)
+    for index, recorded in ((1, SLOT - timedelta(hours=1)), (2, SLOT + timedelta(hours=1))):
+        monkeypatch.setattr(timezone, "now", lambda moment=recorded: moment)
+        save_incident(
+            Member(system.member),
+            system.tenant.pk,
+            system.region.pk,
+            plant.pk,
+            kind="grid",
+            title="Grid stopped",
+            notes="",
+            starts_at=hour(index),
+            ends_at=hour(index + 1),
+            available_dc_mw=None,
+            available_inverter_mw=None,
+            available_export_mw=0,
+        )
+    observation(12, 70)
+
+    rows, dropped = select_plant_meter(plant, start, end, SLOT)
+    assert [(row.starts_at, row.energy_mwh) for row in rows] == [
+        (hour(0), 42),
+        *((hour(index), 26) for index in range(2, 8)),
+    ]
+    assert dropped == 1
+    assert select_plant_meter(plant, start, end, start) == ([], 0)
+    assert select_plant_meter(plant, start, end, start - timedelta(days=365)) == ([], 0)
+
+
+@pytest.fixture
+def meter_day(
+    monkeypatch: pytest.MonkeyPatch,
+) -> tuple[System, PlantConfiguration, datetime, datetime]:
+    system, plant = neutral_plant(monkeypatch)
+    configuration = plant.current_configuration
+    assert configuration is not None
+    connection = EpiasConnection.objects.create(
+        plant=plant,
+        provider_plant_id=2,
+        settlement_plant_id=77,
+        eic="EIC",
+        name="Plant",
+        connected_by=system.member,
+    )
+    acquisition((configuration, connection), values=["26"] * 8 + [None] * 16)
+    start, end = local_day_bounds(DAY, system.region.timezone)
+    return system, configuration, start, end
+
+
+@pytest.fixture(
+    params=[
+        pytest.param(
+            (
+                (
+                    (1, 2, None, None),
+                    (3, 4, None, 0),
+                    (4, 5, 0, None),
+                    (5, 6, 65, None),
+                    (6, 7, None, 50),
+                ),
+                (0, 1, 2, 7),
+                (1, 3, 4, 5, 6),
+            ),
+            id="closed-outages",
+        ),
+        pytest.param(
+            (((1, None, None, None),), tuple(range(8)), tuple(range(1, 8))), id="open-unknown"
+        ),
+        pytest.param((((1, None, None, 0),), (0,), tuple(range(1, 8))), id="open-stop"),
+        pytest.param(
+            (((1, 1.5, None, None), (1.5, 2, None, 0)), (0, 2, 3, 4, 5, 6, 7), (1,)),
+            id="touching-in-one-hour",
+        ),
+    ],
+)
+def outage_meter(
+    monkeypatch: pytest.MonkeyPatch,
+    request: pytest.FixtureRequest,
+    meter_day: tuple[System, PlantConfiguration, datetime, datetime],
+) -> tuple[PlantConfiguration, datetime, datetime, tuple[int, ...], tuple[int, ...]]:
+    records, training_hours, outage_hours = request.param
+    system, configuration, start, end = meter_day
+    monkeypatch.setattr(timezone, "now", lambda: SLOT - timedelta(hours=1))
+    for first, last, dc_mw, export_mw in records:
+        save_incident(
+            Member(system.member),
+            system.tenant.pk,
+            system.region.pk,
+            configuration.plant_id,
+            kind="grid",
+            title="Grid outage",
+            notes="",
+            starts_at=start + timedelta(hours=first),
+            ends_at=None if last is None else start + timedelta(hours=last),
+            available_dc_mw=dc_mw,
+            available_inverter_mw=None,
+            available_export_mw=export_mw,
+        )
+    return configuration, start, end, training_hours, outage_hours
+
+
+def test_training_keeps_meter_under_outages_with_unknown_remaining_capacity(
+    outage_meter: tuple[PlantConfiguration, datetime, datetime, tuple[int, ...], tuple[int, ...]],
+) -> None:
+    from pyracast.plants.measurements import select_plant_meter
+
+    configuration, start, end, training_hours, _ = outage_meter
+    rows, dropped = select_plant_meter(configuration.plant, start, end, SLOT)
+
+    assert [(row.starts_at, row.energy_mwh) for row in rows] == [
+        (start + timedelta(hours=index), 26) for index in training_hours
+    ]
+    assert dropped == 0
+
+
+def test_measurement_readers_label_every_recorded_outage(
+    outage_meter: tuple[PlantConfiguration, datetime, datetime, tuple[int, ...], tuple[int, ...]],
+) -> None:
+    from pyracast.plants.measurements import select_measurements, select_production_measurements
+
+    configuration, start, end, _, outage_hours = outage_meter
+    measured, _ = select_measurements(configuration, start, end, SLOT)
+    production = select_production_measurements(
+        configuration.plant, configuration, start, end, SLOT
+    )
+    expected = [
+        (start + timedelta(hours=index), "outage" if index in outage_hours else "valid")
+        for index in range(8)
+    ]
+
+    assert [(row.starts_at, row.quality) for row in measured] == expected
+    assert [(row.starts_at, row.quality) for row in production.selection.effective] == expected
+
+
+def test_editing_a_stop_to_unknown_before_the_slot_restores_its_training_hour(
+    monkeypatch: pytest.MonkeyPatch,
+    meter_day: tuple[System, PlantConfiguration, datetime, datetime],
+) -> None:
+    from pyracast.plants.measurements import (
+        select_measurements,
+        select_plant_meter,
+        select_production_measurements,
+    )
+
+    system, configuration, start, end = meter_day
+    plant = configuration.plant
+    outage_start = start + timedelta(hours=1)
+    outage_end = start + timedelta(hours=2)
+    monkeypatch.setattr(timezone, "now", lambda: SLOT - timedelta(hours=2))
+    incident = save_incident(
+        Member(system.member),
+        system.tenant.pk,
+        system.region.pk,
+        plant.pk,
+        kind="grid",
+        title="Grid outage",
+        notes="",
+        starts_at=outage_start,
+        ends_at=outage_end,
+        available_dc_mw=None,
+        available_inverter_mw=None,
+        available_export_mw=0,
+    )
+    monkeypatch.setattr(timezone, "now", lambda: SLOT - timedelta(hours=1))
+    save_incident(
+        Member(system.member),
+        system.tenant.pk,
+        system.region.pk,
+        plant.pk,
+        incident_id=incident.pk,
+        expected_revision=incident.revision,
+        kind="grid",
+        title="Grid outage",
+        notes="",
+        starts_at=outage_start,
+        ends_at=outage_end,
+        available_dc_mw=None,
+        available_inverter_mw=None,
+        available_export_mw=None,
+    )
+
+    rows, dropped = select_plant_meter(plant, start, end, SLOT)
+    hours = [start + timedelta(hours=index) for index in range(8)]
+    assert [(row.starts_at, row.energy_mwh) for row in rows] == [(hour, 26) for hour in hours]
+    assert dropped == 0
+
+    measured, _ = select_measurements(configuration, start, end, SLOT)
+    production = select_production_measurements(plant, configuration, start, end, SLOT)
+    expected = [(hour, "outage" if hour == outage_start else "valid") for hour in hours]
+    assert [(row.starts_at, row.quality) for row in measured] == expected
+    assert [(row.starts_at, row.quality) for row in production.selection.effective] == expected

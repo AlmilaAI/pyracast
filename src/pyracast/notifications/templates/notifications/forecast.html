@@ -1,0 +1,19 @@
+{% extends "mail/base.html" %}
+{% block title %}{{ subject }}{% endblock %}
+{% block label %}{{ subject }}{% endblock %}
+{% block content %}
+<p class="mail-muted" style="margin:0 0 4px;font-family:Arial,Helvetica,sans-serif;font-size:13px;line-height:1.4;color:#526370;">{{ kind }}</p>
+<h1 style="margin:0 0 24px;font-family:Arial,Helvetica,sans-serif;font-size:22px;line-height:1.3;font-weight:bold;color:#172b36;">{{ plant }}</h1>
+{% if no_data %}<p style="margin:0;font-family:Arial,Helvetica,sans-serif;font-size:16px;line-height:1.5;color:#172b36;">{{ no_data }}</p>
+{% else %}{% for day in days %}{% if not forloop.first %}<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse;"><tr><td class="mail-rule" style="padding:0;height:20px;border-bottom:1px solid #dce3e8;font-size:0;line-height:0;">&nbsp;</td></tr><tr><td style="padding:0;height:20px;font-size:0;line-height:0;">&nbsp;</td></tr></table>
+{% endif %}<p class="mail-muted" style="margin:0;font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:1.4;color:#526370;">{{ day.word }} · {{ day.date }}</p>
+{% if day.value %}{% if forloop.first %}<p style="margin:4px 0 0;font-family:Arial,Helvetica,sans-serif;font-size:34px;line-height:1.2;font-weight:bold;color:#172b36;">{{ day.value }}&nbsp;<span style="font-family:Arial,Helvetica,sans-serif;font-size:18px;font-weight:normal;">{{ unit }}</span></p>{% else %}<p style="margin:4px 0 0;font-family:Arial,Helvetica,sans-serif;font-size:22px;line-height:1.3;font-weight:bold;color:#172b36;">{{ day.value }}&nbsp;<span style="font-family:Arial,Helvetica,sans-serif;font-size:15px;font-weight:normal;">{{ unit }}</span></p>{% endif %}
+{% else %}<p style="margin:4px 0 0;font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:1.5;color:#172b36;">{{ day.gap }}</p>
+{% endif %}{% for note in day.notes %}<p style="margin:6px 0 0;font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:1.5;color:#172b36;">{{ note }}</p>
+{% endfor %}{% if day.data_line %}<p class="mail-muted" style="margin:6px 0 0;font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:1.5;color:#526370;">{{ day.data_line }}</p>
+{% endif %}{% endfor %}{% if stale %}<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:24px 0 0;border-collapse:collapse;"><tr><td class="mail-notice" style="padding:12px 16px;border-left:3px solid #b45309;background-color:#fdf6e7;font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:1.5;color:#172b36;"><strong>{{ stale }}</strong>{% if data_line %}<br>{{ data_line }}{% endif %}</td></tr></table>
+{% elif data_line %}<p class="mail-muted" style="margin:24px 0 0;font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:1.5;color:#526370;">{{ data_line }}</p>
+{% endif %}<p style="margin:16px 0 0;font-family:Arial,Helvetica,sans-serif;font-size:16px;line-height:1.5;color:#172b36;">{{ attachment_line }}</p>
+{% endif %}{% include "mail/text_link.html" with action_url=url %}
+<p class="mail-muted mail-rule" style="margin:0;padding:16px 0 0;border-top:1px solid #dce3e8;font-family:Arial,Helvetica,sans-serif;font-size:13px;line-height:1.5;color:#526370;">{{ footer }}</p>
+{% endblock %}

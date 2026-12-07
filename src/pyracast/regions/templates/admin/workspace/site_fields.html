@@ -1,0 +1,37 @@
+{% load i18n %}<fieldset class="group">
+  <legend>{% translate "Plant" %}</legend>
+  {% include "admin/workspace/field.html" with field=form.name %}
+</fieldset>
+<fieldset class="group" data-coordinate-fields{% if not form.is_bound and form.initial %} data-stored-coordinates{% endif %}>
+  <legend>{% translate "Location" %}</legend>
+  {% if location_request_pending %}<p class="callout callout--warn">{% translate "A location change request is waiting for review. Approve or reject it before correcting the location." %} <a href="{% url 'admin:workspace_plant' region.pk %}#location-title">{% translate "Review the request" %}</a></p>{% endif %}
+  <p class="row-meta" id="coordinate-hint" data-coordinate-hint hidden>{% translate "Paste a pair such as 41.0082, 28.9784 into either field." %}</p>
+  <div class="field-grid">
+    {% translate "Enter a latitude from -90 to 90, such as 41.0082." as latitude_error %}
+    {% translate "Enter a longitude from -180 to 180, such as 28.9784." as longitude_error %}
+    {% include "admin/workspace/field.html" with field=form.latitude coordinate_error=latitude_error %}
+    {% include "admin/workspace/field.html" with field=form.longitude coordinate_error=longitude_error %}
+    {% if form.reason %}{% include "admin/workspace/field.html" with field=form.reason wide=True %}{% endif %}
+  </div>
+</fieldset>
+{% if form.dc_capacity_mw %}
+<fieldset class="group">
+  <legend id="capacity-title">{% translate "Capacity" %}</legend>
+  <div class="field-grid">
+    {% include "admin/workspace/field.html" with field=form.export_limit_mw %}
+    {% include "admin/workspace/field.html" with field=form.dc_capacity_mw %}
+    {% include "admin/workspace/field.html" with field=form.production_start %}
+    {% include "admin/workspace/field.html" with field=form.capacities_from %}
+  </div>
+  {% include "admin/workspace/capacity_table.html" with in_capacity_form=True %}
+</fieldset>
+{% endif %}
+<fieldset class="group">
+  <legend>{% translate "Technical details" %}</legend>
+  <div class="field-grid">
+    {% include "admin/workspace/field.html" with field=form.mounting_type %}
+    {% include "admin/workspace/field.html" with field=form.eic %}
+    {% if form.inverter_capacity_mw %}{% include "admin/workspace/field.html" with field=form.inverter_capacity_mw %}{% endif %}
+    {% if form.measurement_basis %}{% include "admin/workspace/field.html" with field=form.measurement_basis %}{% endif %}
+  </div>
+</fieldset>

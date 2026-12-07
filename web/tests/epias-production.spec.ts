@@ -1,0 +1,1806 @@
+import { expect, test, type Page } from "./support/test";
+import { createHash } from "node:crypto";
+import { accessibilityViolations } from "./support/accessibility";
+import { readFile } from "node:fs/promises";
+import Papa from "papaparse";
+import {
+    accountWith,
+    mockApi,
+    paged,
+    region,
+    sessionIdentity,
+    tenantRow,
+} from "./support/workspace";
+import { errorBody } from "./support/errors";
+
+type Saved = { id: number; energy: number; quality: string; source: string };
+async function productionApi(page: Page, viewer = false) {
+    await page.clock.setFixedTime(new Date("2026-11-10T12:00:00Z"));
+    const account = await mockApi(page);
+    if (viewer)
+        await page.route("**/api/tenants/", (route) =>
+            route.fulfill({
+                json: paged([
+                    tenantRow({ id: 1, name: "Tenant", role: "viewer" }),
+                ]),
+            }),
+        );
+    const provider: (number | null)[] = Array.from({ length: 24 }, (_, hour) =>
+        hour >= 7 && hour < 19 ? 1 : 0,
+    );
+    const saved = new Map<number, Saved>();
+    const heads = new Map<number, number>();
+    const writes: Record<string, unknown>[] = [];
+    let id = 0;
+    const state = {
+        account,
+        provider,
+        saved,
+        heads,
+        writes,
+        conflict: false,
+        implausible: false,
+        earlier: new Map<number, Record<string, unknown>[]>(),
+        connected: true,
+        updateFailed: false,
+        total: undefined as number | null | undefined,
+    };
+    await page.route("**/production-source/", (route) =>
+        route.fulfill({
+            json: {
+                connected: state.connected,
+                update_failed: state.updateFailed,
+            },
+        }),
+    );
+    await page.route("**/api/**/production/?*", (route) => {
+        const url = new URL(route.request().url());
+        const date = url.searchParams.get("start_date")!;
+        const intervals = provider.map((energy, hour) => {
+            const starts_at = `${date}T${String(hour).padStart(2, "0")}:00:00+03:00`;
+            const ends_at = new Date(
+                Date.parse(starts_at) + 3600000,
+            ).toISOString();
+            const observation = saved.get(hour);
+            return {
+                starts_at,
+                ends_at,
+                revision_id: heads.get(hour) ?? null,
+                observation: observation
+                    ? {
+                          id: observation.id,
+                          energy_mwh: observation.energy,
+                          quality: observation.quality,
+                          source: observation.source,
+                      }
+                    : null,
+                effective: observation
+                    ? {
+                          energy_mwh: observation.energy,
+                          quality: observation.quality,
+                          source: observation.source,
+                          source_kind: null,
+                          provisional: false,
+                      }
+                    : energy === null
+                      ? null
+                      : {
+                            energy_mwh: energy,
+                            quality: "valid",
+                            source: "epias",
+                            source_kind: "settlement_injection",
+                            provisional: false,
+                        },
+                provider_originals:
+                    energy === null
+                        ? []
+                        : [
+                              {
+                                  starts_at,
+                                  ends_at,
+                                  energy_mwh: energy,
+                                  quality: "valid",
+                                  source_kind: "settlement_injection",
+                                  snapshot_id: 1,
+                                  collected_at: "2026-11-10T00:00:00Z",
+                                  provisional: false,
+                              },
+                          ],
+                previous_configuration_observations:
+                    state.earlier.get(hour) ?? [],
+                can_edit: true,
+                can_revert: Boolean(observation),
+                edit_unavailable_reason: null,
+            };
+        });
+        const complete = intervals.every((row) => row.effective != null);
+        return route.fulfill({
+            json: {
+                timezone: region.timezone,
+                plant_id: 21,
+                configuration_id: 31,
+                start_date: date,
+                end_date: date,
+                resolution_minutes: 60,
+                available_start_date: "2026-01-01",
+                available_end_date: date,
+                days: [
+                    {
+                        date,
+                        complete,
+                        total_mwh:
+                            state.total !== undefined
+                                ? state.total
+                                : complete
+                                  ? intervals.reduce(
+                                        (sum, row) =>
+                                            sum +
+                                            (row.effective?.energy_mwh ?? 0),
+                                        0,
+                                    )
+                                  : null,
+                        missing_count: intervals.filter(
+                            (row) => row.effective == null,
+                        ).length,
+                    },
+                ],
+                intervals,
+            },
+        });
+    });
+    await page.route("**/production/changes/", async (route) => {
+        const body = route.request().postDataJSON();
+        writes.push(body);
+        if (state.implausible && body.confirm_implausible !== true) {
+            await route.fulfill({
+                status: 400,
+                json: errorBody(
+                    "production_implausible",
+                    "Production exceeds what the plant can produce.",
+                ),
+            });
+            return;
+        }
+        if (state.conflict) {
+            state.conflict = false;
+            heads.set(8, 99);
+            saved.set(8, {
+                id: 99,
+                energy: 4,
+                quality: "valid",
+                source: "meter",
+            });
+            await route.fulfill({
+                status: 409,
+                json: errorBody(
+                    "production_revision_changed",
+                    "Production changed. Reload the current values before saving.",
+                ),
+            });
+            return;
+        }
+        for (const change of body.changes) {
+            const hour = (new Date(change.starts_at).getUTCHours() + 3) % 24;
+            expect(change.expected_revision_id).toBe(heads.get(hour) ?? null);
+            heads.set(hour, ++id);
+            if (change.action === "revert") saved.delete(hour);
+            else
+                saved.set(hour, {
+                    id,
+                    energy: change.energy / (body.unit === "kWh" ? 1000 : 1),
+                    quality: change.quality,
+                    source: change.source,
+                });
+        }
+        await route.fulfill({
+            json: {
+                created: body.changes.length,
+                existing: 0,
+                count: body.changes.length,
+                ids: [id],
+            },
+        });
+    });
+    return state;
+}
+async function openProduction(page: Page) {
+    await page.goto("/app/");
+    await page
+        .getByRole("button", { name: /East array|Antalya solar park/ })
+        .click();
+    await page.getByRole("button", { name: "Production", exact: true }).click();
+    await expect(
+        page.getByRole("heading", { name: "Actual production" }),
+    ).toBeVisible();
+}
+const table = (page: Page) =>
+    page.getByRole("table", { name: /Actual production values/ });
+const row = (page: Page, interval: string) =>
+    table(page)
+        .getByRole("row")
+        .filter({
+            has: page.getByRole("rowheader", { name: interval, exact: true }),
+        });
+
+function oneInterval(energy: number) {
+    return {
+        timezone: region.timezone,
+        start_date: "2026-11-09",
+        end_date: "2026-11-09",
+        native_intervals: true,
+        days: [{ date: "2026-11-09", total_mwh: null }],
+        intervals: [
+            {
+                starts_at: "2026-11-09T08:00:00+03:00",
+                ends_at: "2026-11-09T09:00:00+03:00",
+                revision_id: null,
+                observation: null,
+                effective: {
+                    energy_mwh: energy,
+                    quality: "valid",
+                    source: "epias",
+                    source_kind: "settlement_injection",
+                    aggregated: false,
+                },
+                provider_originals: [],
+                previous_configuration_observations: [],
+                can_edit: true,
+                can_revert: false,
+            },
+        ],
+    };
+}
+
+test("actual production defaults to generation hours and full day restores every zero and missing hour", async ({
+    page,
+}) => {
+    const state = await productionApi(page, true);
+    state.provider[8] = null;
+    state.provider[10] = 0;
+    state.connected = false;
+    await openProduction(page);
+    await expect(
+        page.getByRole("button", { name: "Actual production", exact: true }),
+    ).toHaveAttribute("aria-current", "page");
+    await expect(
+        page.getByRole("button", { name: "Comparison", exact: true }),
+    ).toBeVisible();
+    const fullDay = page.getByRole("checkbox", { name: "Show full day" });
+    await expect(fullDay).not.toBeChecked();
+    await expect(table(page).getByRole("row")).toHaveCount(13);
+    await expect(row(page, "00:00–01:00")).toHaveCount(0);
+    await expect(row(page, "07:00–08:00")).toBeVisible();
+    await expect(row(page, "18:00–19:00")).toBeVisible();
+    await expect(row(page, "10:00–11:00").getByRole("cell").first()).toHaveText(
+        "0 UEVM",
+    );
+    await expect(
+        row(page, "08:00–09:00").getByText("—", { exact: true }),
+    ).toBeVisible();
+    await fullDay.check();
+    await expect(table(page).getByRole("row")).toHaveCount(25);
+    await expect(row(page, "00:00–01:00").getByRole("cell").first()).toHaveText(
+        "0 UEVM",
+    );
+    await expect(
+        row(page, "08:00–09:00").getByText("—", { exact: true }),
+    ).toBeVisible();
+    await expect(page.getByText("Daily total: —")).toBeVisible();
+    await expect(page.getByRole("button", { name: /^Edit / })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Import CSV" })).toHaveCount(
+        0,
+    );
+    await expect(page.getByText(/^Meter reading:/)).toHaveCount(0);
+    await fullDay.uncheck();
+    await expect(table(page).getByRole("row")).toHaveCount(13);
+    await expect(
+        page.getByText("Not connected", { exact: true }),
+    ).toBeVisible();
+    await expect(
+        page.getByText(
+            "No new meter readings are arriving. Your saved values remain available and you can still enter production.",
+            { exact: true },
+        ),
+    ).toBeVisible();
+    const download = page.waitForEvent("download");
+    await page.getByRole("button", { name: "Download CSV" }).click();
+    expect((await download).suggestedFilename()).toMatch(
+        /^pyracast-[a-z0-9-]+-2026-11-09-actual-production\.csv$/,
+    );
+    const records = Papa.parse<Record<string, string>>(
+        await readFile(await (await download).path(), "utf8"),
+        { header: true, skipEmptyLines: true },
+    ).data;
+    expect(records).toHaveLength(23);
+    expect(records.map((record) => record.Start)).not.toContain(
+        "2026-11-09T08:00:00+03:00",
+    );
+    expect(records[0]).toEqual({
+        Start: "2026-11-09T00:00:00+03:00",
+        End: "2026-11-09T01:00:00+03:00",
+        "Actual (MWh)": "0",
+        Status: "Normal",
+        Source: "UEVM",
+    });
+});
+
+test("full day exposes night corrections and keeps the filter fixed until the draft closes", async ({
+    page,
+}) => {
+    const state = await productionApi(page);
+    await openProduction(page);
+    const fullDay = page.getByRole("checkbox", { name: "Show full day" });
+    await fullDay.check();
+    await page
+        .getByRole("button", { name: "Edit 00:00–01:00", exact: true })
+        .click();
+    await expect(fullDay).toBeDisabled();
+    await page
+        .getByLabel("Actual production for 00:00–01:00 (MWh)")
+        .fill("0.5");
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(row(page, "00:00–01:00")).toContainText("0.5");
+    await expect(fullDay).toBeEnabled();
+    expect(state.writes[0]).toMatchObject({
+        changes: [{ energy: 0.5 }],
+    });
+    await fullDay.uncheck();
+    await expect(row(page, "00:00–01:00")).toContainText("Corrected");
+    await expect(row(page, "19:00–20:00")).toHaveCount(0);
+});
+
+test("edits survive provider refresh and revert explicitly restores the latest provider value", async ({
+    page,
+}) => {
+    const state = await productionApi(page);
+    await openProduction(page);
+    await page
+        .getByRole("button", { name: "Edit 08:00–09:00", exact: true })
+        .click();
+    const input = page.getByLabel("Actual production for 08:00–09:00 (MWh)");
+    await input.fill("2,5");
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(
+        row(page, "08:00–09:00").getByRole("cell").first(),
+    ).toContainText("2.5 Entered Corrected");
+    await expect(row(page, "08:00–09:00")).toContainText(
+        "Meter reading: 1 MWh",
+    );
+    await expect(
+        page.getByRole("button", { name: "Edit 08:00–09:00", exact: true }),
+    ).toBeFocused();
+    await expect(page.getByText(/^Meter reading:/)).toHaveCount(1);
+    state.provider[8] = 3;
+    await page.getByRole("button", { name: "Refresh", exact: true }).click();
+    await expect(row(page, "08:00–09:00")).toContainText(
+        "Meter reading: 3 MWh",
+    );
+    expect(state.saved.get(8)?.energy).toBe(2.5);
+    await page
+        .getByRole("button", { name: "Edit 08:00–09:00", exact: true })
+        .click();
+    const restore = page.getByRole("button", {
+        name: "Use meter reading (3 MWh) for 08:00–09:00",
+        exact: true,
+    });
+    await expect(restore).toHaveText("Use meter reading (3 MWh)");
+    await expect(
+        page.getByText("This interval will have no value.", { exact: true }),
+    ).toHaveCount(0);
+    await restore.click();
+    await expect(row(page, "08:00–09:00").getByRole("cell").first()).toHaveText(
+        "3 UEVM",
+    );
+    await expect(page.getByText(/^Meter reading:/)).toHaveCount(0);
+    await expect(
+        page.getByRole("button", { name: "Edit 08:00–09:00", exact: true }),
+    ).toBeFocused();
+    await page
+        .getByRole("button", { name: "Edit 08:00–09:00", exact: true })
+        .click();
+    await input.fill("0");
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await expect
+        .poll(() => state.writes[2])
+        .toMatchObject({
+            changes: [{ expected_revision_id: 2, energy: 0 }],
+        });
+    await expect(row(page, "08:00–09:00")).toContainText("Corrected");
+    await page
+        .getByRole("button", { name: "Edit 08:00–09:00", exact: true })
+        .click();
+    await page.getByRole("button", { name: "Cancel", exact: true }).click();
+    await expect(
+        page.getByRole("button", { name: "Edit 08:00–09:00", exact: true }),
+    ).toBeFocused();
+});
+
+test("generation filtering preserves native intervals and repeated local hours across daylight saving", async ({
+    page,
+}) => {
+    await productionApi(page, true);
+    const [template] = oneInterval(1).intervals;
+    if (!template) throw new Error("The production fixture has no interval.");
+    const intervals = [
+        ["00:00:00+02:00", "01:30:00+02:00", 0],
+        ["01:30:00+02:00", "02:00:00+02:00", 1],
+        ["02:00:00+02:00", "02:00:00+01:00", 0],
+        ["02:00:00+01:00", "02:30:00+01:00", null],
+        ["02:30:00+01:00", "03:00:00+01:00", 1],
+        ["03:00:00+01:00", "23:00:00+01:00", 0],
+    ].map(([start, end, energy]) => ({
+        ...template,
+        starts_at: `2026-10-25T${start}`,
+        ends_at: `2026-10-25T${end}`,
+        effective:
+            energy === null
+                ? null
+                : { ...template.effective, energy_mwh: energy },
+    }));
+    await page.route("**/api/**/production/?*", (route) =>
+        route.fulfill({
+            json: {
+                ...oneInterval(1),
+                timezone: "Europe/Berlin",
+                start_date: "2026-10-25",
+                end_date: "2026-10-25",
+                intervals,
+            },
+        }),
+    );
+    await openProduction(page);
+    await expect(table(page).getByRole("row")).toHaveCount(5);
+    await expect(row(page, "02:00 (UTC+2)–02:00 (UTC+1)")).toContainText(
+        "0 UEVM",
+    );
+    await expect(row(page, "02:00 (UTC+1)–02:30 (UTC+1)")).toContainText("—");
+    await page.getByRole("checkbox", { name: "Show full day" }).check();
+    await expect(table(page).getByRole("row")).toHaveCount(7);
+});
+
+test("conflicting edits preserve attempted energy and require current values to be reviewed", async ({
+    page,
+}) => {
+    const state = await productionApi(page);
+    state.conflict = true;
+    await openProduction(page);
+    await page
+        .getByRole("button", { name: "Edit 08:00–09:00", exact: true })
+        .click();
+    const input = page.getByLabel("Actual production for 08:00–09:00 (MWh)");
+    await input.fill("2.5");
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(
+        page.getByRole("alert").filter({ hasText: "Production changed." }),
+    ).toBeVisible();
+    await expect(input).toHaveValue("2.5");
+    await expect(
+        page.getByRole("button", { name: "Save", exact: true }),
+    ).toBeDisabled();
+    await page.getByRole("button", { name: "Reload current values" }).click();
+    await expect(input).toHaveValue("2.5");
+    await expect(row(page, "08:00–09:00")).toContainText("4");
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(page.getByText("Saved.", { exact: true })).toBeVisible();
+    expect(state.writes[1]).toMatchObject({
+        changes: [{ expected_revision_id: 99, energy: 2.5 }],
+    });
+});
+
+test("an implausible value is saved only after the administrator confirms it", async ({
+    page,
+}) => {
+    const state = await productionApi(page);
+    state.implausible = true;
+    await openProduction(page);
+    await page
+        .getByRole("button", { name: "Edit 08:00–09:00", exact: true })
+        .click();
+    await page
+        .getByLabel("Actual production for 08:00–09:00 (MWh)")
+        .fill("2500");
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(
+        page
+            .getByRole("alert")
+            .filter({ hasText: "Production exceeds what the plant" }),
+    ).toBeVisible();
+    expect(state.writes[0]).toMatchObject({
+        confirm_implausible: false,
+        changes: [{ energy: 2500 }],
+    });
+    await page
+        .getByRole("button", { name: "Save anyway", exact: true })
+        .click();
+    await expect(page.getByText("Saved.", { exact: true })).toBeVisible();
+    expect(state.writes[1]).toMatchObject({
+        confirm_implausible: true,
+        changes: [{ energy: 2500 }],
+    });
+    await expect(row(page, "08:00–09:00")).toContainText("2,500");
+});
+
+test("corrections recorded under an earlier configuration stay beside the intervals they overlap", async ({
+    page,
+}) => {
+    const state = await productionApi(page, true);
+    const earlier = (
+        id: number,
+        start: string,
+        end: string,
+        energy: number,
+    ) => ({
+        id,
+        configuration_id: 30,
+        configuration_revision: 1,
+        starts_at: `2026-11-09T${start}:00+03:00`,
+        ends_at: `2026-11-09T${end}:00+03:00`,
+        energy_mwh: energy,
+        quality: "valid",
+        source: "meter",
+    });
+    state.earlier.set(8, [earlier(5, "08:00", "08:30", 0.25)]);
+    state.earlier.set(9, [earlier(6, "09:00", "10:00", 0.5)]);
+    await openProduction(page);
+    await expect(row(page, "08:00–09:00")).toContainText(
+        "Saved with earlier technical details, 08:00–08:30: 0.25 MWh",
+    );
+    await expect(row(page, "09:00–10:00")).toContainText(
+        "Saved with earlier technical details: 0.5 MWh",
+    );
+    await expect(row(page, "10:00–11:00")).not.toContainText(
+        "Saved with earlier technical details",
+    );
+});
+
+test("manual-only days distinguish absent production from a measured all-zero day", async ({
+    page,
+}) => {
+    const state = await productionApi(page);
+    state.provider.fill(null);
+    state.connected = false;
+    await openProduction(page);
+    await expect(
+        page.getByText("No actual production values.", { exact: true }),
+    ).toBeVisible();
+    await expect(table(page).getByRole("row")).toHaveCount(25);
+    await expect(
+        page.getByText("Daily total: 0.00 MWh", { exact: true }),
+    ).toHaveCount(0);
+    await page
+        .getByRole("button", { name: "Edit 08:00–09:00", exact: true })
+        .click();
+    await page.getByLabel("Actual production for 08:00–09:00 (MWh)").fill("0");
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(row(page, "08:00–09:00").getByRole("cell").first()).toHaveText(
+        "0 Entered",
+    );
+    await expect(row(page, "08:00–09:00")).not.toContainText("Corrected");
+    await expect(row(page, "08:00–09:00")).not.toContainText("Meter reading");
+    await page
+        .getByRole("button", { name: "Edit 08:00–09:00", exact: true })
+        .click();
+    await expect(
+        page.getByRole("button", { name: /Use meter reading/ }),
+    ).toHaveCount(0);
+    const remove = page.getByRole("button", {
+        name: "Remove entered value for 08:00–09:00",
+        exact: true,
+    });
+    await expect(remove).toHaveText("Remove entered value");
+    await expect(remove).toHaveAccessibleDescription(
+        "This interval will have no value.",
+    );
+    await expect(
+        page.getByText("This interval will have no value.", { exact: true }),
+    ).toBeVisible();
+    await remove.click();
+    await expect(
+        page.getByText("Entered value removed.", { exact: true }),
+    ).toBeVisible();
+    await expect(
+        row(page, "08:00–09:00").getByText("—", { exact: true }),
+    ).toBeVisible();
+    state.provider.fill(0);
+    await page.getByRole("button", { name: "Refresh", exact: true }).click();
+    await expect(
+        page.getByText("Daily total: 0.00 MWh", { exact: true }),
+    ).toBeVisible();
+    await expect(table(page).getByRole("row")).toHaveCount(25);
+});
+
+test("reloading a conflict preserves the draft when the native interval disappeared", async ({
+    page,
+}) => {
+    const state = await productionApi(page);
+    state.conflict = true;
+    await openProduction(page);
+    await page
+        .getByRole("button", { name: "Edit 08:00–09:00", exact: true })
+        .click();
+    await page
+        .getByLabel("Actual production for 08:00–09:00 (MWh)")
+        .fill("2.5");
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(
+        page.getByRole("alert").filter({ hasText: "Production changed." }),
+    ).toBeVisible();
+    await page.route("**/api/**/production/?*", (route) =>
+        route.fulfill({
+            json: {
+                timezone: region.timezone,
+                start_date: "2026-11-09",
+                end_date: "2026-11-09",
+                native_intervals: true,
+                days: [{ date: "2026-11-09", total_mwh: null }],
+                intervals: [
+                    {
+                        starts_at: "2026-11-09T09:00:00+03:00",
+                        ends_at: "2026-11-09T10:00:00+03:00",
+                        revision_id: null,
+                        observation: null,
+                        effective: {
+                            energy_mwh: 1,
+                            quality: "valid",
+                            source: "epias",
+                            source_kind: "settlement_injection",
+                        },
+                        provider_originals: [],
+                        previous_configuration_observations: [],
+                        can_edit: true,
+                        can_revert: false,
+                    },
+                ],
+            },
+        }),
+    );
+    await page.getByRole("button", { name: "Reload current values" }).click();
+    await expect(
+        page.getByLabel("Your value for 9 Nov 2026, 08:00–09:00 (MWh)"),
+    ).toHaveValue("2.5");
+    await expect(
+        page.getByRole("alert").filter({
+            hasText: "This interval changed and can no longer be edited.",
+        }),
+    ).toBeVisible();
+    await expect(
+        page.getByRole("button", { name: "Save", exact: true }),
+    ).toHaveCount(0);
+    await page.getByRole("button", { name: "Cancel", exact: true }).click();
+    await expect(
+        page.getByRole("group", { name: "Actual production values" }),
+    ).toBeFocused();
+    await page
+        .getByRole("button", { name: "Edit 09:00–10:00", exact: true })
+        .click();
+    await expect(
+        page.getByLabel("Actual production for 09:00–10:00 (MWh)"),
+    ).toHaveValue("1");
+});
+
+test("importing a different native interval preserves an open draft for recovery", async ({
+    page,
+}) => {
+    const state = await productionApi(page);
+    let imported = false;
+    await page.route("**/api/**/production/?*", (route) => {
+        if (!imported) return route.fallback();
+        const history = oneInterval(0.25);
+        const [interval] = history.intervals;
+        if (!interval)
+            throw new Error("The production fixture has no interval.");
+        interval.ends_at = "2026-11-09T08:30:00+03:00";
+        return route.fulfill({ json: history });
+    });
+    await page.route("**/production/changes/", (route) => {
+        const body = route.request().postDataJSON();
+        state.writes.push(body);
+        imported = true;
+        return route.fulfill({
+            json: { created: 1, existing: 0, count: 1, ids: [1] },
+        });
+    });
+    await openProduction(page);
+    await page
+        .getByRole("button", { name: "Edit 08:00–09:00", exact: true })
+        .click();
+    await page
+        .getByLabel("Actual production for 08:00–09:00 (MWh)")
+        .fill("2.5");
+    await page.getByRole("button", { name: "Import CSV", exact: true }).click();
+    await page.getByLabel("CSV file", { exact: true }).setInputFiles({
+        name: "half-hour.csv",
+        mimeType: "text/csv",
+        buffer: Buffer.from(
+            "starts_at,ends_at,energy_kwh,quality,source\n2026-11-09T08:00:00+03:00,2026-11-09T08:30:00+03:00,250,valid,meter",
+        ),
+    });
+    await page.getByRole("button", { name: "Preview", exact: true }).click();
+    await page
+        .getByRole("button", { name: "Import 1 value", exact: true })
+        .click();
+    await expect(
+        page.getByLabel("Your value for 9 Nov 2026, 08:00–09:00 (MWh)"),
+    ).toHaveValue("2.5");
+    await expect(
+        page.getByRole("button", { name: "Save", exact: true }),
+    ).toHaveCount(0);
+    expect(state.writes).toHaveLength(1);
+    expect(state.writes[0]).toMatchObject({
+        changes: [{ ends_at: "2026-11-09T08:30:00+03:00", energy: 250 }],
+    });
+    await page.getByRole("button", { name: "Cancel", exact: true }).click();
+    await page
+        .getByRole("button", { name: "Edit 08:00–08:30", exact: true })
+        .click();
+    await expect(
+        page.getByLabel("Actual production for 08:00–08:30 (MWh)"),
+    ).toHaveValue("0.25");
+});
+
+test("a failed import refresh preserves the draft and releases an invalidated pending reload", async ({
+    page,
+}) => {
+    const state = await productionApi(page);
+    state.conflict = true;
+    let failRefresh = false;
+    let holdReload = false;
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+        release = resolve;
+    });
+    let reloadRequested!: () => void;
+    const pendingReload = new Promise<void>((resolve) => {
+        reloadRequested = resolve;
+    });
+    await page.route("**/api/**/production/?*", async (route) => {
+        if (failRefresh)
+            return route.fulfill({
+                status: 503,
+                json: errorBody(
+                    "busy",
+                    "Import refresh temporarily unavailable.",
+                ),
+            });
+        if (!holdReload) return route.fallback();
+        holdReload = false;
+        reloadRequested();
+        await gate;
+        return route.fulfill({ json: oneInterval(9) });
+    });
+    await page.route("**/production/changes/", (route) => {
+        const body = route.request().postDataJSON();
+        if (body.changes[0].ends_at !== "2026-11-09T08:30:00+03:00")
+            return route.fallback();
+        failRefresh = true;
+        return route.fulfill({
+            json: { created: 1, existing: 0, count: 1, ids: [100] },
+        });
+    });
+    await openProduction(page);
+    await page
+        .getByRole("button", { name: "Edit 08:00–09:00", exact: true })
+        .click();
+    await page
+        .getByLabel("Actual production for 08:00–09:00 (MWh)")
+        .fill("2.5");
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(
+        page.getByRole("alert").filter({ hasText: "Production changed." }),
+    ).toBeVisible();
+    holdReload = true;
+    await page.getByRole("button", { name: "Reload current values" }).click();
+    await pendingReload;
+    await page.getByRole("button", { name: "Import CSV", exact: true }).click();
+    await page.getByLabel("CSV file", { exact: true }).setInputFiles({
+        name: "half-hour.csv",
+        mimeType: "text/csv",
+        buffer: Buffer.from(
+            "starts_at,ends_at,energy_kwh,quality,source\n2026-11-09T08:00:00+03:00,2026-11-09T08:30:00+03:00,250,valid,meter",
+        ),
+    });
+    await page.getByRole("button", { name: "Preview", exact: true }).click();
+    await page
+        .getByRole("button", { name: "Import 1 value", exact: true })
+        .click();
+    await expect(
+        page
+            .getByRole("alert")
+            .filter({ hasText: "Actual production could not be refreshed." }),
+    ).toBeVisible();
+    await expect(
+        page.getByLabel("Actual production for 08:00–09:00 (MWh)"),
+    ).toHaveValue("2.5");
+    await expect(page.getByLabel("Day", { exact: true })).toBeEnabled();
+    await expect(
+        page.getByRole("button", { name: "Reload current values" }),
+    ).toBeEnabled();
+    await expect(
+        page.getByRole("button", { name: "Cancel", exact: true }),
+    ).toBeEnabled();
+    const lateResponse = page.waitForResponse(
+        async (response) =>
+            response.url().includes("/production/?") &&
+            response.status() === 200 &&
+            (await response.json()).intervals[0].effective.energy_mwh === 9,
+    );
+    release();
+    await (await lateResponse).finished();
+    await expect(
+        page.getByLabel("Actual production for 08:00–09:00 (MWh)"),
+    ).toHaveValue("2.5");
+    failRefresh = false;
+    await page.getByRole("button", { name: "Reload current values" }).click();
+    await expect(row(page, "08:00–09:00")).toContainText("4");
+    await expect(
+        page.getByLabel("Actual production for 08:00–09:00 (MWh)"),
+    ).toHaveValue("2.5");
+    await page.getByRole("button", { name: "Cancel", exact: true }).click();
+    await expect(
+        page.getByRole("button", { name: "Edit 08:00–09:00", exact: true }),
+    ).toBeFocused();
+});
+
+test("production polling pauses during editing and hidden documents and retains saved values on refresh failure", async ({
+    page,
+}) => {
+    await page.clock.install({ time: new Date("2026-11-10T12:00:00Z") });
+    const state = await productionApi(page);
+    let requests = 0;
+    let fail = false;
+    await page.route("**/api/**/production/?*", (route) => {
+        requests++;
+        return fail
+            ? route.fulfill({
+                  status: 503,
+                  json: errorBody("busy", "Temporary production read failure."),
+              })
+            : route.fallback();
+    });
+    await openProduction(page);
+    await expect(table(page)).toBeVisible();
+    let previous = requests;
+    state.provider[8] = 4;
+    await page.clock.fastForward(30_000);
+    await expect(row(page, "08:00–09:00")).toContainText("4 UEVM");
+    expect(requests).toBeGreaterThan(previous);
+    await page
+        .getByRole("button", { name: "Edit 08:00–09:00", exact: true })
+        .click();
+    await page
+        .getByLabel("Actual production for 08:00–09:00 (MWh)")
+        .fill("2.5");
+    previous = requests;
+    state.provider[8] = 7;
+    await page.clock.fastForward(90_000);
+    expect(requests).toBe(previous);
+    await expect(
+        page.getByLabel("Actual production for 08:00–09:00 (MWh)"),
+    ).toHaveValue("2.5");
+    await page.getByRole("button", { name: "Cancel", exact: true }).click();
+    await page.clock.fastForward(30_000);
+    await expect(row(page, "08:00–09:00")).toContainText("7 UEVM");
+    fail = true;
+    await page.clock.fastForward(30_000);
+    await expect(
+        page
+            .getByRole("alert")
+            .filter({ hasText: "Actual production could not be refreshed." }),
+    ).toBeVisible();
+    await expect(row(page, "08:00–09:00")).toContainText("7 UEVM");
+    fail = false;
+    previous = requests;
+    await page.evaluate(() =>
+        Object.defineProperty(document, "visibilityState", {
+            configurable: true,
+            value: "hidden",
+        }),
+    );
+    await page.clock.fastForward(60_000);
+    expect(requests).toBe(previous);
+    await page.evaluate(() =>
+        Object.defineProperty(document, "visibilityState", {
+            configurable: true,
+            value: "visible",
+        }),
+    );
+    state.provider[8] = 8;
+    await page.clock.fastForward(30_000);
+    await expect(row(page, "08:00–09:00")).toContainText("8 UEVM");
+    await expect(
+        page
+            .getByRole("alert")
+            .filter({ hasText: "Actual production could not be refreshed." }),
+    ).toHaveCount(0);
+});
+
+test("a held production poll is not overlapped by the next one", async ({
+    page,
+}) => {
+    await page.clock.install({ time: new Date("2026-11-10T12:00:00Z") });
+    await productionApi(page);
+    let polls = 0;
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+        release = resolve;
+    });
+    await openProduction(page);
+    await expect(table(page)).toBeVisible();
+    await page.route("**/api/**/production/?*", async (route) => {
+        const current = ++polls;
+        if (current === 1) await gate;
+        return route.fulfill({ json: oneInterval(current === 1 ? 4 : 5) });
+    });
+    await page.clock.fastForward(30_000);
+    await expect.poll(() => polls).toBe(1);
+    await expect(row(page, "08:00–09:00")).toContainText("1 UEVM");
+    await page.clock.fastForward(30_000);
+    await page.clock.runFor(20);
+    expect(polls).toBe(1);
+    await expect(row(page, "08:00–09:00")).toContainText("1 UEVM");
+    release();
+    await expect(row(page, "08:00–09:00")).toContainText("4 UEVM");
+    await page.clock.fastForward(30_000);
+    await expect.poll(() => polls).toBe(2);
+    await expect(row(page, "08:00–09:00")).toContainText("5 UEVM");
+});
+
+test("production uses the server total and exposes invalid saved quality", async ({
+    page,
+}) => {
+    const state = await productionApi(page);
+    state.total = null;
+    state.saved.set(8, {
+        id: 1,
+        energy: 9,
+        quality: "invalid",
+        source: "meter",
+    });
+    state.heads.set(8, 1);
+    await openProduction(page);
+    await expect(page.getByText("Daily total: —")).toBeVisible();
+    await expect(row(page, "08:00–09:00")).toContainText("Invalid value");
+    await page
+        .getByRole("button", { name: "Edit 08:00–09:00", exact: true })
+        .click();
+    await expect(
+        page.getByRole("combobox", { name: "Status", exact: true }),
+    ).toHaveValue("invalid");
+    await page
+        .getByRole("combobox", { name: "Status", exact: true })
+        .selectOption("valid");
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await expect
+        .poll(() => state.writes[0])
+        .toMatchObject({
+            changes: [{ quality: "valid", energy: 9 }],
+        });
+});
+
+test("CSV preview reviews effective values in the unit its energy column names and a new file needs a new preview", async ({
+    page,
+}) => {
+    const state = await productionApi(page);
+    await page.route("**/production/preview/", (route) => {
+        const body = route.request().postDataJSON();
+        return route.fulfill({
+            json: {
+                changes: body.observations.map(
+                    (item: Record<string, unknown>) => ({
+                        ...item,
+                        action: "set",
+                        expected_revision_id: null,
+                    }),
+                ),
+                preview: body.observations.map(
+                    (item: {
+                        starts_at: string;
+                        ends_at: string;
+                        energy: number;
+                    }) => ({
+                        starts_at: item.starts_at,
+                        ends_at: item.ends_at,
+                        current_energy_mwh: 1,
+                        new_energy_mwh:
+                            item.energy / (body.unit === "kWh" ? 1000 : 1),
+                        corrected: false,
+                    }),
+                ),
+                warnings: [
+                    {
+                        code: "provider_hour_incomplete",
+                        starts_at: "2026-11-09T08:00:00+03:00",
+                        ends_at: "2026-11-09T09:00:00+03:00",
+                    },
+                ],
+            },
+        });
+    });
+    await openProduction(page);
+    await page.getByRole("button", { name: "Import CSV", exact: true }).click();
+    await page.getByLabel("CSV file", { exact: true }).setInputFiles({
+        name: "production.csv",
+        mimeType: "text/csv",
+        buffer: Buffer.from(
+            "starts_at,ends_at,energy_kwh,quality,source\n2026-11-09T08:00:00+03:00,2026-11-09T08:30:00+03:00,250,valid,meter",
+        ),
+    });
+    await page.getByRole("button", { name: "Preview", exact: true }).click();
+    await expect(
+        page.getByRole("table", { name: "Values to import" }),
+    ).toContainText("0.25");
+    await expect(page.getByText("Saved", { exact: true })).toHaveCount(0);
+    expect(state.writes).toHaveLength(0);
+    await expect(
+        page.getByText(/The rest of the hour will have no value\.$/),
+    ).toBeVisible();
+    await page.getByLabel("CSV file", { exact: true }).setInputFiles({
+        name: "production-mwh.csv",
+        mimeType: "text/csv",
+        buffer: Buffer.from(
+            "starts_at,ends_at,energy_mwh,quality,source\n2026-11-09T08:00:00+03:00,2026-11-09T08:30:00+03:00,250,valid,meter",
+        ),
+    });
+    await expect(
+        page.getByRole("button", { name: "Import 1 value", exact: true }),
+    ).toHaveCount(0);
+    await page.getByRole("button", { name: "Preview", exact: true }).click();
+    await expect(
+        page.getByRole("table", { name: "Values to import" }),
+    ).toContainText("250");
+    state.provider[8] = 2;
+    await page
+        .getByRole("button", { name: "Import 1 value", exact: true })
+        .click();
+    await expect(
+        page.getByText("Imported. New values: 1 · Already saved: 0"),
+    ).toBeVisible();
+    expect(state.writes[0]).toMatchObject({
+        unit: "MWh",
+        changes: [{ expected_revision_id: null, energy: 250 }],
+    });
+    expect(state.saved.get(8)?.energy).toBe(250);
+});
+
+test("a CSV import above plant capacity needs an acknowledgement and records its file identity", async ({
+    page,
+}) => {
+    const state = await productionApi(page);
+    const csv = Buffer.from(
+        "starts_at,ends_at,energy_mwh,quality,source\n2026-11-09T08:00:00+03:00,2026-11-09T09:00:00+03:00,250,valid,meter",
+    );
+    await page.route("**/production/preview/", (route) => {
+        const body = route.request().postDataJSON();
+        return route.fulfill({
+            json: {
+                changes: body.observations.map(
+                    (item: Record<string, unknown>) => ({
+                        ...item,
+                        action: "set",
+                        expected_revision_id: null,
+                    }),
+                ),
+                preview: [
+                    {
+                        starts_at: "2026-11-09T08:00:00+03:00",
+                        ends_at: "2026-11-09T09:00:00+03:00",
+                        current_energy_mwh: 1,
+                        new_energy_mwh: 250,
+                        corrected: false,
+                    },
+                ],
+                warnings: [
+                    {
+                        code: "energy_exceeds_capacity",
+                        starts_at: "2026-11-09T08:00:00+03:00",
+                        ends_at: "2026-11-09T09:00:00+03:00",
+                    },
+                ],
+            },
+        });
+    });
+    await openProduction(page);
+    await page.getByRole("button", { name: "Import CSV", exact: true }).click();
+    await page.getByLabel("CSV file", { exact: true }).setInputFiles({
+        name: "production.csv",
+        mimeType: "text/csv",
+        buffer: csv,
+    });
+    await page.getByRole("button", { name: "Preview", exact: true }).click();
+    await expect(
+        page.getByText(/exceeds what the plant can produce/),
+    ).toBeVisible();
+    const acknowledgement = page.getByRole("checkbox", {
+        name: "I checked these values and want to save them.",
+    });
+    await page
+        .getByRole("button", { name: "Import 1 value", exact: true })
+        .click();
+    await expect(acknowledgement).toBeFocused();
+    expect(state.writes).toHaveLength(0);
+    await acknowledgement.check();
+    await page
+        .getByRole("button", { name: "Import 1 value", exact: true })
+        .click();
+    await expect(
+        page.getByText("Imported. New values: 1 · Already saved: 0"),
+    ).toBeVisible();
+    expect(state.writes[0]).toMatchObject({
+        unit: "MWh",
+        origin: "csv_import",
+        file_name: "production.csv",
+        file_sha256: createHash("sha256").update(csv).digest("hex"),
+        confirm_implausible: true,
+        changes: [{ energy: 250 }],
+    });
+});
+
+test("native timeline preserves half-hour and offset-hour corrections with their provider bounds", async ({
+    page,
+}) => {
+    const state = await productionApi(page);
+    state.heads.set(9, 2);
+    state.saved.set(9, {
+        id: 2,
+        energy: 0.75,
+        quality: "valid",
+        source: "meter",
+    });
+    await page.route("**/api/**/production/?*", (route) => {
+        expect(
+            new URL(route.request().url()).searchParams.get("native_intervals"),
+        ).toBe("true");
+        const date = "2026-11-09";
+        const at = (time: string) => `${date}T${time}:00+03:00`;
+        const provider = (
+            start: string,
+            end: string,
+            energy: number,
+            snapshot_id: number,
+        ) => ({
+            starts_at: at(start),
+            ends_at: at(end),
+            energy_mwh: energy,
+            quality: "valid",
+            source_kind: "settlement_injection",
+            snapshot_id,
+        });
+        const value = (energy_mwh: number, source_kind = "manual") => ({
+            energy_mwh,
+            quality: "valid",
+            source: "meter",
+            source_kind,
+            aggregated: false,
+        });
+        const manual = (
+            start: string,
+            end: string,
+            energy: number,
+            id: number,
+            provider_originals: ReturnType<typeof provider>[],
+        ) => ({
+            starts_at: at(start),
+            ends_at: at(end),
+            revision_id: id,
+            observation: {
+                id,
+                energy_mwh: energy,
+                quality: "valid",
+                source: "meter",
+            },
+            effective: value(energy),
+            provider_originals,
+            previous_configuration_observations: [],
+            can_edit: true,
+            can_revert: true,
+        });
+        const gap = (start: string, end: string) => ({
+            starts_at: at(start),
+            ends_at: at(end),
+            revision_id: null,
+            observation: null,
+            effective: null,
+            provider_originals: [],
+            previous_configuration_observations: [],
+            can_edit: true,
+            can_revert: false,
+        });
+        return route.fulfill({
+            json: {
+                timezone: region.timezone,
+                start_date: date,
+                end_date: date,
+                native_intervals: true,
+                days: [{ date, total_mwh: null }],
+                intervals: [
+                    {
+                        starts_at: at("07:00"),
+                        ends_at: at("08:00"),
+                        revision_id: null,
+                        observation: null,
+                        effective: value(1, "settlement_injection"),
+                        provider_originals: [provider("07:00", "08:00", 1, 1)],
+                        previous_configuration_observations: [],
+                        can_edit: true,
+                        can_revert: false,
+                    },
+                    manual("08:00", "08:30", 0.5, 1, [
+                        provider("08:00", "09:00", 2, 2),
+                    ]),
+                    manual("08:30", "09:00", 0.25, 3, [
+                        provider("08:00", "09:00", 2, 2),
+                    ]),
+                    gap("09:00", "09:30"),
+                    manual("09:30", "10:30", 0.75, 2, [
+                        provider("09:00", "10:00", 3, 3),
+                        provider("10:00", "11:00", 4, 4),
+                    ]),
+                ],
+            },
+        });
+    });
+    await openProduction(page);
+    await expect(
+        page.getByRole("combobox", { name: "Interval", exact: true }),
+    ).toHaveCount(0);
+    await expect(table(page).getByRole("row")).toHaveCount(6);
+    await expect(row(page, "07:00\u201308:00")).toContainText("UEVM");
+    await expect(row(page, "08:00\u201308:30")).toContainText(
+        "Meter reading, 08:00\u201309:00: 2 MWh",
+    );
+    await expect(row(page, "08:30\u201309:00")).toContainText(
+        "Meter reading, 08:00\u201309:00: 2 MWh",
+    );
+    await expect(row(page, "09:30\u201310:30")).toContainText(
+        "Meter reading, 09:00\u201310:00: 3 MWh",
+    );
+    await expect(row(page, "09:30\u201310:30")).toContainText(
+        "Meter reading, 10:00\u201311:00: 4 MWh",
+    );
+    for (const interval of ["08:00\u201308:30", "09:30\u201310:30"]) {
+        await page
+            .getByRole("button", { name: `Edit ${interval}`, exact: true })
+            .click();
+        const remove = page.getByRole("button", {
+            name: `Remove entered value for ${interval}`,
+            exact: true,
+        });
+        await expect(remove).toHaveText("Remove entered value");
+        await expect(remove).toHaveAccessibleDescription(
+            "The entered value is removed.",
+        );
+        await expect(
+            page.getByText("The entered value is removed.", { exact: true }),
+        ).toBeVisible();
+        await expect(
+            page.getByRole("button", { name: /Use meter reading/ }),
+        ).toHaveCount(0);
+        await expect(
+            page.getByText("This interval will have no value.", {
+                exact: true,
+            }),
+        ).toHaveCount(0);
+        await page.getByRole("button", { name: "Cancel", exact: true }).click();
+    }
+    await page
+        .getByRole("button", { name: "Edit 09:30\u201310:30", exact: true })
+        .click();
+    await page
+        .getByLabel("Actual production for 09:30\u201310:30 (MWh)")
+        .fill("1");
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(page.getByText("Saved.", { exact: true })).toBeVisible();
+    expect(state.writes[0]).toMatchObject({
+        changes: [
+            {
+                starts_at: "2026-11-09T09:30:00+03:00",
+                ends_at: "2026-11-09T10:30:00+03:00",
+                expected_revision_id: 2,
+                energy: 1,
+            },
+        ],
+    });
+});
+
+test("changing dates hides the old production export and ignores late responses", async ({
+    page,
+}) => {
+    await productionApi(page);
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+        release = resolve;
+    });
+    let requested!: () => void;
+    const pending = new Promise<void>((resolve) => {
+        requested = resolve;
+    });
+    await page.route("**/api/**/production/?*", async (route) => {
+        const date = new URL(route.request().url()).searchParams.get(
+            "start_date",
+        );
+        if (date !== "2026-11-08") return route.fallback();
+        requested();
+        await gate;
+        await route.fulfill({
+            status: 503,
+            json: errorBody("busy", "Late old date failure."),
+        });
+    });
+    await openProduction(page);
+    await expect(table(page)).toBeVisible();
+    await page.getByLabel("Day", { exact: true }).fill("2026-11-08");
+    await pending;
+    await expect(
+        page.getByRole("button", { name: "Download CSV" }),
+    ).toHaveCount(0);
+    await page.getByLabel("Day", { exact: true }).fill("2026-11-07");
+    await expect(table(page)).toBeVisible();
+    release();
+    await expect(page.getByLabel("Day", { exact: true })).toHaveValue(
+        "2026-11-07",
+    );
+    await expect(page.getByText("Late old date failure.")).toHaveCount(0);
+});
+
+test("a saved correction cannot be exported before the day it changed is reloaded", async ({
+    page,
+}) => {
+    await productionApi(page);
+    await openProduction(page);
+    await expect(table(page)).toBeVisible();
+    let holding = false;
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+        release = resolve;
+    });
+    let reloading!: () => void;
+    const reload = new Promise<void>((resolve) => {
+        reloading = resolve;
+    });
+    await page.route("**/api/**/production/?*", async (route) => {
+        if (holding) {
+            reloading();
+            await gate;
+        }
+        return route.fallback();
+    });
+    await page
+        .getByRole("button", { name: "Edit 08:00–09:00", exact: true })
+        .click();
+    await page
+        .getByLabel("Actual production for 08:00–09:00 (MWh)")
+        .fill("2.5");
+    holding = true;
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await reload;
+    await expect(page.getByText("Saved.", { exact: true })).toBeVisible();
+    await expect(row(page, "08:00–09:00")).toContainText("1 UEVM");
+    const csv = page
+        .locator(".production-workspace")
+        .getByRole("button", { name: /^(Download CSV|Working…)$/ });
+    await expect(csv).toBeDisabled();
+    holding = false;
+    release();
+    await expect(row(page, "08:00–09:00")).toContainText("2.5");
+    const download = page.waitForEvent("download");
+    await page.getByRole("button", { name: "Download CSV" }).click();
+    const records = Papa.parse<Record<string, string>>(
+        await readFile(await (await download).path(), "utf8"),
+        { header: true, skipEmptyLines: true },
+    ).data;
+    expect(
+        records.find(
+            (record) => record.Start === "2026-11-09T08:00:00+03:00",
+        )?.["Actual (MWh)"],
+    ).toBe("2.5");
+});
+
+test("failed production requests stop loading without exposing stale values", async ({
+    page,
+}) => {
+    await productionApi(page);
+    await page.route("**/api/**/production/?*", (route) =>
+        route.fulfill({
+            status: 503,
+            json: errorBody("busy", "Production is temporarily unavailable."),
+        }),
+    );
+    await openProduction(page);
+    await expect(
+        page
+            .getByRole("alert")
+            .filter({ hasText: "Production is temporarily unavailable." }),
+    ).toBeVisible();
+    await expect(page.getByText("Loading production…")).toHaveCount(0);
+    await expect(
+        page.getByRole("button", { name: "Download CSV" }),
+    ).toHaveCount(0);
+});
+
+test("source details keep the cached source with a retry when its refresh fails", async ({
+    page,
+}) => {
+    const state = await productionApi(page);
+    state.updateFailed = true;
+    let sourceFails = false;
+    await page.route("**/production-source/", (route) =>
+        sourceFails
+            ? route.fulfill({
+                  status: 503,
+                  json: errorBody("busy", "Source details are busy."),
+              })
+            : route.fallback(),
+    );
+    await openProduction(page);
+    const details = page.locator(".production-source");
+    const connected = details.getByText("Connected", { exact: true });
+    const updateFailure = details.getByText(
+        "Production readings couldn't be updated.",
+        {
+            exact: true,
+        },
+    );
+    await expect(connected).toBeVisible();
+    await expect(updateFailure).toBeVisible();
+    sourceFails = true;
+    const reload = page.waitForResponse(
+        (response) =>
+            response.url().endsWith("/production-source/") &&
+            response.status() === 503,
+    );
+    await page
+        .getByRole("button", { name: "Edit 08:00–09:00", exact: true })
+        .click();
+    await page.getByLabel("Actual production for 08:00–09:00 (MWh)").fill("2");
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await reload;
+    const failure = details
+        .getByRole("alert")
+        .filter({ hasText: "Could not refresh" });
+    await expect(failure).toContainText("Source details are busy.");
+    await expect(connected).toBeVisible();
+    await expect(updateFailure).toBeVisible();
+    expect(await accessibilityViolations(page, ".production-source")).toEqual(
+        [],
+    );
+    sourceFails = false;
+    state.updateFailed = false;
+    await failure
+        .getByRole("button", { name: "Try again", exact: true })
+        .click();
+    await expect(failure).toHaveCount(0);
+    await expect(connected).toBeVisible();
+    await expect(updateFailure).toHaveCount(0);
+});
+
+test("Turkish source details distinguish a failed daily update from a disconnected meter", async ({
+    page,
+}) => {
+    const state = await productionApi(page);
+    state.account.current = accountWith({ language_preference: "tr" });
+    state.updateFailed = true;
+    await page.route("**/api/session/", (route) =>
+        route.fulfill({
+            json: { ...sessionIdentity(state.account.current), language: "tr" },
+        }),
+    );
+
+    const details = page.locator(".production-source");
+    const openTurkishProduction = async () => {
+        await page.goto("/app/");
+        await page
+            .getByRole("button", { name: /East array|Antalya solar park/ })
+            .click();
+        await page.getByRole("button", { name: "Üretim", exact: true }).click();
+    };
+    const failure = details.getByText("Üretim verileri güncellenemedi.", {
+        exact: true,
+    });
+    await openTurkishProduction();
+    await expect(details.getByText("Bağlı", { exact: true })).toBeVisible();
+    await expect(failure).toBeVisible();
+    await details
+        .getByText("Gerçekleşen üretimin kaynağı", { exact: true })
+        .click();
+    await expect(
+        details.getByText(
+            "Girdiğiniz değer, sonradan sayaç değeri gelse de kullanılır.",
+            { exact: true },
+        ),
+    ).toBeVisible();
+
+    state.connected = false;
+    state.updateFailed = false;
+    await openTurkishProduction();
+    await expect(
+        details.getByText("Bağlı değil", { exact: true }),
+    ).toBeVisible();
+    await expect(
+        details.getByText(
+            "Yeni sayaç değeri gelmiyor. Kayıtlı değerler korunur ve üretim girmeye devam edebilirsiniz.",
+            { exact: true },
+        ),
+    ).toBeVisible();
+    await expect(failure).toHaveCount(0);
+});
+
+for (const [language, texts] of [
+    [
+        "en",
+        {
+            tab: "Production",
+            download: "Download CSV",
+            import: "Import CSV",
+            file: "CSV file",
+            read: "corrected.csv · 1 row read",
+            preview: "Preview",
+            curtailed: "Production curtailed",
+        },
+    ],
+    [
+        "tr",
+        {
+            tab: "Üretim",
+            download: "CSV indir",
+            import: "CSV içe aktar",
+            file: "CSV dosyası",
+            read: "corrected.csv · 1 satır okundu",
+            preview: "Önizle",
+            curtailed: "Üretim kısıldı",
+        },
+    ],
+] as const)
+    test(`a production file downloaded in ${language} is imported again after a value is corrected`, async ({
+        page,
+    }) => {
+        const state = await productionApi(page);
+        if (language === "tr") {
+            state.account.current = accountWith({ language_preference: "tr" });
+            await page.route("**/api/session/", (route) =>
+                route.fulfill({
+                    json: {
+                        ...sessionIdentity(state.account.current),
+                        language: "tr",
+                    },
+                }),
+            );
+        }
+        let observations: unknown;
+        await page.route("**/production/preview/", (route) => {
+            observations = route.request().postDataJSON().observations;
+            return route.fulfill({
+                json: { changes: [], preview: [], warnings: [] },
+            });
+        });
+        await page.goto("/app/");
+        await page
+            .getByRole("button", { name: /East array|Antalya solar park/ })
+            .click();
+        await page
+            .getByRole("button", { name: texts.tab, exact: true })
+            .click();
+        const download = page.waitForEvent("download");
+        await page.getByRole("button", { name: texts.download }).click();
+        const lines = (
+            await readFile(await (await download).path(), "utf8")
+        ).split("\r\n");
+        const hour = lines.find((line) =>
+            line.startsWith('"2026-11-09T10:00:00+03:00"'),
+        )!;
+        const corrected = hour
+            .replace(",1,", ",1.5,")
+            .replace('"Normal"', `"${texts.curtailed}"`);
+        expect(corrected).not.toBe(hour);
+        await page.getByRole("button", { name: texts.import }).click();
+        await page.getByLabel(texts.file, { exact: true }).setInputFiles({
+            name: "corrected.csv",
+            mimeType: "text/csv",
+            buffer: Buffer.from([lines[0], corrected].join("\r\n")),
+        });
+        await expect(page.getByText(texts.read)).toBeVisible();
+        await page
+            .getByRole("button", { name: texts.preview, exact: true })
+            .click();
+        await expect
+            .poll(() => observations)
+            .toEqual([
+                {
+                    starts_at: "2026-11-09T10:00:00+03:00",
+                    ends_at: "2026-11-09T11:00:00+03:00",
+                    energy: 1.5,
+                    quality: "curtailed",
+                    source: "UEVM",
+                },
+            ]);
+    });
+
+test("a file in the screen's language or with earlier column names is read while the other language's column names cannot be loaded", async ({
+    page,
+}) => {
+    await productionApi(page);
+    const turkish = "**/_next/static/**/*.js";
+    await page.route(turkish, async (route) => {
+        const response = await route.fetch();
+        const body = await response.text();
+        if (body.includes("Gerçekleşen (MWh)"))
+            return route.abort("internetdisconnected");
+        return route.fulfill({ response, body });
+    });
+    await openProduction(page);
+    await page.getByRole("button", { name: "Import CSV", exact: true }).click();
+    const file = page.getByLabel("CSV file", { exact: true });
+    const half = "2026-11-09T08:00:00+03:00,2026-11-09T08:30:00+03:00,0.25";
+    const choose = (name: string, text: string) =>
+        file.setInputFiles({
+            name,
+            mimeType: "text/csv",
+            buffer: Buffer.from(text),
+        });
+    await choose("empty.csv", "");
+    await expect(
+        page.getByText(
+            "Use the columns of a file downloaded under Actual production: Start, End, Actual (MWh), Status and Source.",
+        ),
+    ).toBeVisible();
+    for (const [name, text] of [
+        [
+            "earlier.csv",
+            `starts_at,ends_at,energy_mwh,quality,source\n${half},valid,meter`,
+        ],
+        [
+            "english.csv",
+            `Start,End,Actual (MWh),Status,Source\n${half},Normal,Entered`,
+        ],
+    ] as const) {
+        await choose(name, text);
+        await expect(page.getByText(`${name} · 1 row read`)).toBeVisible();
+    }
+    const turkishFile = `Başlangıç,Bitiş,Gerçekleşen (MWh),Durum,Kaynak\n${half},Normal,Girilen`;
+    await choose("turkish.csv", turkishFile);
+    await expect(
+        page.getByText(
+            "The names of the other language could not be loaded. Try again.",
+        ),
+    ).toBeVisible();
+    await page.unroute(turkish);
+    await choose("turkish-again.csv", turkishFile);
+    await expect(
+        page.getByText("turkish-again.csv · 1 row read"),
+    ).toBeVisible();
+});
+
+test("Turkish production at 320px keeps native corrections, decimal commas and import review usable", async ({
+    page,
+}, testInfo) => {
+    const state = await productionApi(page);
+    await page.setViewportSize({ width: 320, height: 780 });
+    state.heads.set(13, 1);
+    state.saved.set(13, {
+        id: 1,
+        energy: 0.5,
+        quality: "valid",
+        source: "meter",
+    });
+    state.account.current = accountWith({ language_preference: "tr" });
+    await page.route("**/api/session/", (route) =>
+        route.fulfill({
+            json: { ...sessionIdentity(state.account.current), language: "tr" },
+        }),
+    );
+    await page.route("**/api/**/production/?*", (route) =>
+        route.fulfill({
+            json: {
+                timezone: region.timezone,
+                start_date: "2026-11-09",
+                end_date: "2026-11-09",
+                native_intervals: true,
+                days: [{ date: "2026-11-09", total_mwh: null }],
+                intervals: [
+                    {
+                        starts_at: "2026-11-09T13:30:00+03:00",
+                        ends_at: "2026-11-09T14:30:00+03:00",
+                        revision_id: 1,
+                        observation: {
+                            id: 1,
+                            quality: "valid",
+                            source: "meter",
+                            energy_mwh: 0.5,
+                        },
+                        effective: {
+                            quality: "valid",
+                            source: "meter",
+                            source_kind: "manual",
+                            energy_mwh: 0.5,
+                            aggregated: false,
+                        },
+                        can_edit: true,
+                        can_revert: true,
+                        previous_configuration_observations: [],
+                        provider_originals: [
+                            {
+                                starts_at: "2026-11-09T13:00:00+03:00",
+                                ends_at: "2026-11-09T14:00:00+03:00",
+                                snapshot_id: 1,
+                                energy_mwh: 1,
+                            },
+                            {
+                                starts_at: "2026-11-09T14:00:00+03:00",
+                                ends_at: "2026-11-09T15:00:00+03:00",
+                                snapshot_id: 2,
+                                energy_mwh: 2,
+                            },
+                        ],
+                    },
+                ],
+            },
+        }),
+    );
+    await page.goto("/app/");
+    await page
+        .getByRole("button", { name: /East array|Antalya solar park/ })
+        .click();
+    await page.getByRole("button", { name: "Üretim", exact: true }).click();
+    await expect(
+        page.getByRole("heading", { name: "Gerçekleşen üretim" }),
+    ).toBeVisible();
+    const fullDay = page.getByRole("checkbox", { name: "Tüm günü göster" });
+    await expect(fullDay).not.toBeChecked();
+    await fullDay.check();
+    await fullDay.uncheck();
+    await expect(
+        page.getByText("Sayaç değeri, 13:00–14:00: 1 MWh", { exact: true }),
+    ).toBeVisible();
+    await expect(
+        page.getByText("Sayaç değeri, 14:00–15:00: 2 MWh", { exact: true }),
+    ).toBeVisible();
+    const noOverflow = async () =>
+        expect(
+            await page.evaluate(
+                () => document.documentElement.scrollWidth <= window.innerWidth,
+            ),
+        ).toBe(true);
+    await noOverflow();
+    await page.screenshot({
+        path: testInfo.outputPath("production-tr320-normal.png"),
+        fullPage: true,
+    });
+    await page
+        .getByRole("button", { name: "13:30–14:30 aralığını düzenle" })
+        .click();
+    await page
+        .getByLabel("13:30–14:30 aralığında gerçekleşen üretim (MWh)")
+        .fill("0,75");
+    await expect(
+        page.getByRole("combobox", { name: "Durum", exact: true }),
+    ).toHaveValue("valid");
+    await noOverflow();
+    await page.screenshot({
+        path: testInfo.outputPath("production-tr320-editor.png"),
+        fullPage: true,
+    });
+    await page.getByRole("button", { name: "Kaydet", exact: true }).click();
+    await expect(page.getByText("Kaydedildi.", { exact: true })).toBeVisible();
+    expect(state.writes[0]).toMatchObject({
+        changes: [{ energy: 0.75, expected_revision_id: 1 }],
+    });
+    await page
+        .getByRole("button", { name: "CSV içe aktar", exact: true })
+        .click();
+    await page.getByLabel("CSV dosyası", { exact: true }).setInputFiles({
+        name: "production.csv",
+        mimeType: "text/csv",
+        buffer: Buffer.from(
+            "starts_at,ends_at,energy_kwh,quality,source\n2026-11-09T08:00:00+03:00,2026-11-09T09:00:00+03:00,250,valid,meter",
+        ),
+    });
+    await page.getByRole("button", { name: "Önizle", exact: true }).click();
+    await expect(
+        page.getByRole("button", { name: "1 değeri içe aktar", exact: true }),
+    ).toBeVisible();
+    await expect(page.getByText("Kaydedildi", { exact: true })).toHaveCount(0);
+    await noOverflow();
+    await page.screenshot({
+        path: testInfo.outputPath("production-tr320-import.png"),
+        fullPage: true,
+    });
+});

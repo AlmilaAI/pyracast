@@ -1,0 +1,140 @@
+{% extends "admin/workspace/base.html" %}
+{% load i18n l10n capacity_format %}
+{% block title %}{{ tenant.name }}{% endblock %}
+{% block heading %}{{ tenant.name }}{% endblock %}
+{% block backlink %}<a href="{% url 'admin:workspace_tenants' %}" class="back-link">{% translate "Workspaces" %}</a>{% endblock %}
+{% block lead %}
+  <dl class="state-strip">
+    <div><dt>{% translate "Workspace administrator" %}</dt><dd>
+      {% if administrator %}<a href="#members-title">{{ administrator }}</a>
+      {% elif administrator_invitation %}<a href="#invitations-title">{% translate "Invitation pending" %}</a>
+      {% else %}<a href="{% url 'admin:workspace_invitation_new' tenant.pk %}?role=admin">{% translate "Invite workspace administrator" %}</a>{% endif %}
+    </dd></div>
+    <div><dt>{% translate "Plants" %}</dt><dd>
+      {% if plants %}<a href="#plants-title">{% blocktranslate count counter=plants|length %}{{ counter }} plant{% plural %}{{ counter }} plants{% endblocktranslate %}</a>
+      {% else %}<a href="{% url 'admin:workspace_plant_new' tenant.pk %}">{% translate "Add the first plant" %}</a>{% endif %}
+    </dd></div>
+    <div><dt>{% translate "Members" %}</dt><dd><a href="#members-title">{% blocktranslate count counter=members|length %}{{ counter }} member{% plural %}{{ counter }} members{% endblocktranslate %}</a></dd></div>
+    <div><dt>{% translate "Support visits" %}</dt><dd>
+      {% if support_count %}<a href="{% url 'admin:accounts_supportvisit_changelist' %}?tenant_id={{ tenant.pk }}">{% blocktranslate count counter=support_count %}{{ counter }} visit{% plural %}{{ counter }} visits{% endblocktranslate %}</a>
+      {% else %}{% translate "None" context "support visit count" %}{% endif %}
+    </dd></div>
+  </dl>
+  <div class="support-workspace-entry">
+    {% if support_return %}
+      <a href="{{ support_workspace_url }}">{% translate "Return to visit" %}</a>
+    {% else %}
+      <form method="post" action="{% url 'admin:workspace_support_open' tenant.pk %}" data-console-support{% if support_passkey %} data-passkey-action="support" data-passkey-confirm="{{ passkey_confirm_url }}" data-passkey-fresh-for="{{ support_passkey_milliseconds|unlocalize }}" data-passkey-return="{{ confirmation_next }}"{% endif %}>
+        {% csrf_token %}
+        {{ support_proof.non_field_errors }}
+        {% if support_passkey_refused %}<p class="notice notice--warning" role="alert">{% translate "Confirm with your passkey, then start the visit again." %}</p>{% endif %}
+        {% if support_passkey %}{% include "admin/workspace/passkey_feedback.html" %}{% endif %}
+        <div class="support-entry">
+          {% include "admin/workspace/field.html" with field=support_entry.reason %}
+          {% if support_proof %}{% include "admin/workspace/field.html" with field=support_proof.code %}{% endif %}
+          <button type="submit" class="btn">{% translate "Start support visit" %}</button>
+        </div>
+      </form>
+    {% endif %}
+  </div>
+{% endblock %}
+{% block content %}
+  <section class="panel" aria-labelledby="plants-title">
+    <div class="panel-head">
+      <h2 id="plants-title">{% translate "Plants" %}</h2>
+      <a class="btn btn--primary" href="{% url 'admin:workspace_plant_new' tenant.pk %}">{% translate "Add plant" %}</a>
+    </div>
+    {% if plants %}
+      <div class="table-wrap" role="region" aria-labelledby="plants-title">
+        <table class="table table--stack">
+          <thead><tr>
+            <th scope="col">{% translate "Plant" %}</th>
+            <th scope="col" class="cell-fit">{% translate "Review" context "review status" %}</th>
+            <th scope="col" class="cell-fit">{% translate "Panel capacity (MWp)" %}</th>
+            <th scope="col" class="cell-fit">{% translate "Connection" %}</th>
+          </tr></thead>
+          <tbody>{% for plant in plants %}{% with summary=plant.summary %}<tr>
+            <th scope="row" data-label="{% translate "Plant" %}"><span class="cell">
+              <a class="row-title" href="{{ summary.review_url }}">{{ summary.plant_name }}</a>
+              <span class="row-meta">{{ summary.latitude }}°, {{ summary.longitude }}° · {{ summary.timezone }}</span>
+            </span></th>
+            <td data-label="{% translate "Review" context "review status" %}"><span class="badge badge--{{ summary.status|slugify }}">{{ summary.status_label }}</span></td>
+            <td data-label="{% translate "Panel capacity (MWp)" %}">{% if plant.capacity_mw is not None %}{{ plant.capacity_mw|capacity_number }}{% else %}<span class="muted">{% translate "Not set" %}</span>{% endif %}</td>
+            {% if summary.connection %}<td data-label="{% translate "Connection" %}"><span class="badge badge--{{ summary.connection|slugify }}">{% translate summary.connection %}</span></td>{% else %}<td class="cell-empty"></td>{% endif %}
+          </tr>{% endwith %}{% endfor %}</tbody>
+        </table>
+      </div>
+    {% else %}<p class="empty">{% translate "No plants yet. Add the first plant with its location and capacity." %}</p>{% endif %}
+  </section>
+
+  <section class="panel" aria-labelledby="members-title">
+    <div class="panel-head">
+      <h2 id="members-title">{% translate "Members" %}</h2>
+      <a class="btn btn--primary" href="{% url 'admin:workspace_invitation_new' tenant.pk %}">{% translate "Invite member" %}</a>
+    </div>
+    {% if members %}
+      <div class="table-wrap" role="region" aria-labelledby="members-title">
+        <table class="table table--stack">
+          <thead><tr>
+            <th scope="col">{% translate "Member" %}</th>
+            <th scope="col" class="cell-fit">{% translate "Role" %}</th>
+            <th scope="col">{% translate "Last sign-in" %}</th>
+            <th scope="col" class="cell-action"><span class="visually-hidden">{% translate "Actions" %}</span></th>
+          </tr></thead>
+          <tbody>{% for member in members %}<tr>
+            <th scope="row" data-label="{% translate "Member" %}"><span class="cell">
+              <span class="row-title-plain">{{ member.label }}</span>
+              {% if not member.user.is_active %}<span class="row-meta">{% translate "Account deactivated" %}</span>{% endif %}
+            </span></th>
+            <td data-label="{% translate "Role" %}"><span class="badge">{% if member.role == "admin" %}{% translate "Workspace administrator" %}{% else %}{% translate "Member" %}{% endif %}</span></td>
+            <td data-label="{% translate "Last sign-in" %}">{% if member.user.last_login %}<time datetime="{{ member.user.last_login|date:'c' }}"><span class="nowrap">{{ member.user.last_login|date:"j M Y," }}</span> <span class="nowrap">{{ member.user.last_login|date:"H:i T" }}</span></time>{% else %}<span class="muted">{% translate "Never" context "last sign-in" %}</span>{% endif %}</td>
+            <td class="cell-action">{% if member.role != "admin" %}<div class="cell-actions">
+              {% if member.user.is_active %}<a class="btn btn--quiet" href="{% url 'admin:workspace_tenant_administrator' tenant.pk %}?member={{ member.user.pk }}">{% translate "Make workspace administrator" %}<span class="visually-hidden"> {{ member.label }}</span></a>{% endif %}
+              <a class="btn btn--quiet" href="{% url 'admin:workspace_member_removal' tenant.pk member.user.pk %}">{% translate "Remove from workspace" %}<span class="visually-hidden"> {{ member.label }}</span></a>
+            </div>{% endif %}</td>
+          </tr>{% endfor %}</tbody>
+        </table>
+      </div>
+    {% elif administrator_invitation %}<p class="empty">{% translate "No members yet. The workspace administrator appears here after accepting the invitation." %}</p>
+    {% else %}<p class="empty">{% translate "No members yet. Invite the workspace administrator first." %}</p>{% endif %}
+  </section>
+
+  <section class="panel" aria-labelledby="invitations-title">
+    <div class="panel-head"><h2 id="invitations-title">{% translate "Invitations" %}</h2></div>
+    {% if invitations %}
+      <div class="table-wrap" role="region" aria-labelledby="invitations-title">
+        <table class="table table--stack">
+          <thead><tr>
+            <th scope="col">{% translate "Email address" %}</th>
+            <th scope="col" class="cell-fit">{% translate "Role" %}</th>
+            <th scope="col" class="cell-fit">{% translate "Delivery" %}</th>
+            <th scope="col" class="cell-fit">{% translate "Expires" %}</th>
+            <th scope="col" class="cell-action"><span class="visually-hidden">{% translate "Actions" %}</span></th>
+          </tr></thead>
+          <tbody>{% for row in invitations %}{% with invitation=row.invitation %}<tr>
+            <th scope="row" data-label="{% translate "Email address" %}"><span class="row-title-plain">{{ invitation.email }}</span></th>
+            <td data-label="{% translate "Role" %}"><span class="badge">{% if invitation.role == "admin" %}{% translate "Workspace administrator" %}{% else %}{% translate "Member" %}{% endif %}</span></td>
+            <td data-label="{% translate "Delivery" %}"><span class="badge badge--{{ invitation.delivery_status }}">{{ row.delivery }}</span></td>
+            <td data-label="{% translate "Expires" %}"><time datetime="{{ invitation.expires_at|date:'c' }}"><span class="nowrap">{{ invitation.expires_at|date:"j M Y," }}</span> <span class="nowrap">{{ invitation.expires_at|date:"H:i T" }}</span></time></td>
+            <td class="cell-action"><div class="cell-actions">
+              <form method="post" action="{% url 'admin:workspace_invitation_reissue' tenant.pk invitation.pk %}">{% csrf_token %}<button type="submit" class="btn btn--quiet">{% translate "Resend" %}<span class="visually-hidden"> {{ invitation.email }}</span></button></form>
+              <form method="post" action="{% url 'admin:workspace_invitation_revocation' tenant.pk invitation.pk %}">{% csrf_token %}<button type="submit" class="btn btn--quiet">{% translate "Withdraw" %}<span class="visually-hidden"> {{ invitation.email }}</span></button></form>
+            </div></td>
+          </tr>{% endwith %}{% endfor %}</tbody>
+        </table>
+      </div>
+    {% else %}<p class="empty">{% translate "No pending invitations. Invite people under Members." %}</p>{% endif %}
+  </section>
+
+  <section class="panel" aria-labelledby="settings-title">
+    <div class="panel-head"><h2 id="settings-title">{% translate "Settings" %}</h2></div>
+    <dl class="facts facts--compact">
+      <div><dt>{% translate "Workspace name" %}</dt><dd><span>{{ tenant.name }}</span> <a class="text-link" href="{% url 'admin:workspace_tenant_name' tenant.pk %}">{% translate "Rename" %}</a></dd></div>
+      <div><dt>{% translate "Workspace administrator" %}</dt><dd>
+        {% if administrator %}<span>{{ administrator }}</span> <a class="text-link" href="{% url 'admin:workspace_tenant_administrator' tenant.pk %}">{% translate "Change workspace administrator" %}</a>
+        {% elif administrator_invitation %}<span>{{ administrator_invitation }}</span> <span class="badge badge--pending">{% translate "Invitation pending" %}</span>
+        {% else %}<span class="badge badge--not-configured">{% translate "No workspace administrator" %}</span> <a class="text-link" href="{% url 'admin:workspace_invitation_new' tenant.pk %}?role=admin">{% translate "Invite workspace administrator" %}</a>{% endif %}
+      </dd></div>
+    </dl>
+  </section>
+{% endblock %}

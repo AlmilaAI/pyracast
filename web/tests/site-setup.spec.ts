@@ -1,0 +1,1884 @@
+import { readFile } from "node:fs/promises";
+import type { Locator } from "@playwright/test";
+import { test, expect, type Page } from "./support/test";
+import { errorBody } from "./support/errors";
+import { withFont } from "./support/font";
+import {
+    accountWith,
+    answer,
+    mockApi,
+    paged,
+    plant,
+    region,
+    sessionIdentity,
+    tenantRow,
+} from "./support/workspace";
+import {
+    expectCoordinateComposition,
+    expectCoordinateDrop,
+    expectCoordinatePastes,
+    expectCoordinateReplacement,
+    expectCoordinateTyping,
+    paste,
+} from "./support/coordinate-pastes";
+import { accessibilityViolations } from "./support/accessibility";
+
+const fallbackFont = "Arial, Liberation Sans, sans-serif";
+const site = { ...region, plant, reminder: null };
+const location = {
+    ...region,
+    id: 13,
+    name: "North location",
+    status: "pending",
+    plant: null,
+    reminder: null,
+    attention: "setup_incomplete",
+    edit_blocked_reason: null,
+};
+
+async function sites(page: Page, rows: unknown[]) {
+    await page.route("**/api/tenants/1/sites/", (route) =>
+        route.request().method() === "GET"
+            ? route.fulfill({ json: paged(rows) })
+            : route.fallback(),
+    );
+}
+
+async function asViewer(page: Page) {
+    await page.route("**/api/tenants/", (route) =>
+        route.fulfill({
+            json: paged([
+                tenantRow({ id: 1, name: "Sunfield Energy", role: "viewer" }),
+            ]),
+        }),
+    );
+}
+
+type Language = "en" | "tr";
+
+const roleWords = {
+    en: {
+        unfinished:
+            "The workspace administrator needs to finish adding this plant.",
+        refused: "Pyracast did not approve this plant.",
+        correct: "send the plant for approval again",
+        decided: "Decision of",
+    },
+    tr: {
+        unfinished:
+            "Santral kaydını çalışma alanı yöneticisinin tamamlaması gerekiyor.",
+        refused: "Pyracast bu santrali onaylamadı.",
+        correct: "yeniden onaya gönderin",
+        decided: "tarihli karar",
+    },
+} as const;
+
+async function asMember(
+    page: Page,
+    language: Language,
+    role: "administrator" | "viewer" = "viewer",
+) {
+    const account = await mockApi(page);
+    if (role === "viewer") await asViewer(page);
+    if (language === "en") return;
+    account.current = accountWith({ language_preference: "tr" });
+    await page.route("**/api/session/", (route) =>
+        route.fulfill({
+            json: answer("SessionOutput", {
+                ...sessionIdentity(account.current),
+                language: "tr",
+            }),
+        }),
+    );
+}
+
+async function openWizard(page: Page) {
+    await page.goto("/app/");
+    await page.getByRole("button", { name: "Add plant", exact: true }).click();
+    await page.getByLabel("Plant name", { exact: true }).fill("West plant");
+    await page.getByLabel("Latitude (°)").fill("37");
+    await page.getByLabel("Longitude (°)").fill("31");
+}
+
+async function expectEmptyState(page: Page, title: string, level: 1 | 2) {
+    const main = page.getByRole("main");
+    await expect(main.getByRole("heading", { level: 1 })).toHaveText(
+        level === 1 ? title : /^Plants\s*\d*$/,
+    );
+    const heading = main.getByRole("heading", { name: title, exact: true });
+    await expect(heading).toBeVisible();
+    const icon = main.locator(".empty svg");
+    await expect(icon).toBeVisible();
+    await expect(icon).toHaveAttribute("aria-hidden", "true");
+    await expect(icon).toHaveAttribute("focusable", "false");
+    const shapes = icon.locator("circle, path");
+    await expect(shapes).toHaveCount(2);
+    for (const shape of await shapes.all()) {
+        await expect(shape).toHaveCSS("fill", "none");
+        await expect(shape).toHaveCSS(
+            "stroke",
+            await shape.evaluate((element) => getComputedStyle(element).color),
+        );
+        await expect(shape).toHaveCSS("stroke-width", "2px");
+        await expect(shape).toHaveCSS("stroke-linecap", "round");
+    }
+    const rayLength = await icon
+        .locator("path")
+        .evaluate((rays) => (rays as SVGPathElement).getTotalLength());
+    expect(rayLength).toBeGreaterThan(0);
+    await expect(
+        main.getByRole("heading", { name: title, exact: true, level }),
+    ).toBeVisible();
+}
+
+for (const [role, title, addPlant] of [
+    ["administrator", "Start with your first plant", 1],
+    ["viewer", "No plants yet.", 0],
+] as const)
+    test(`an empty portfolio presents the ${role} with a nested Plants heading and a decorative icon`, async ({
+        page,
+    }) => {
+        await asMember(page, "en", role);
+        await sites(page, []);
+        await page.goto("/app/w/1/");
+        await expect(
+            page.getByRole("main").getByRole("button", {
+                name: "Add plant",
+                exact: true,
+            }),
+        ).toHaveCount(addPlant);
+        await expectEmptyState(page, title, 2);
+    });
+
+test("a customer without a workspace sees a single page heading and a decorative icon", async ({
+    page,
+}) => {
+    await mockApi(page);
+    await page.route("**/api/tenants/", (route) =>
+        route.fulfill({ json: paged([]) }),
+    );
+    await page.goto("/app/w/");
+    await expectEmptyState(page, "No workspace yet", 1);
+});
+
+test("the portfolio marks each plant that needs action and counts what a search shows", async ({
+    page,
+}) => {
+    await mockApi(page);
+    await sites(page, [
+        { ...site, attention: null, edit_blocked_reason: null },
+        {
+            ...site,
+            id: 12,
+            name: "West location",
+            status: "rejected",
+            plant: { ...plant, id: 22, name: "West array" },
+            attention: "review_rejected",
+            edit_blocked_reason: null,
+        },
+        location,
+    ]);
+    await page.goto("/app/");
+    const cards = page.locator(".region-card");
+    await expect(cards).toHaveCount(3);
+    await expect(cards.filter({ hasText: "East array" })).not.toContainText(
+        "Needs action",
+    );
+    await expect(cards.filter({ hasText: "West array" })).toContainText(
+        "Needs action: Pyracast did not approve this plant.",
+    );
+    await expect(cards.filter({ hasText: "North location" })).toContainText(
+        "Needs action: Adding this plant is not finished.",
+    );
+    await expect(
+        page.getByText("2 plants need action.", { exact: true }),
+    ).toBeVisible();
+    await page.getByLabel("Search plants").fill("west");
+    await expect(cards).toHaveCount(1);
+    await expect(
+        page.getByRole("status").filter({ hasText: "1 of 3" }),
+    ).toBeVisible();
+    await page.getByLabel("Search plants").fill("Antalya solar park");
+    await expect(cards).toHaveCount(0);
+    await expect(
+        page.getByRole("status").filter({ hasText: "0 of 3" }),
+    ).toBeVisible();
+    await expectEmptyState(page, "No matching plants", 2);
+});
+
+test("a member sees that an administrator finishes the setup", async ({
+    page,
+}) => {
+    await mockApi(page);
+    await asViewer(page);
+    await sites(page, [location]);
+    await page.goto("/app/");
+    const card = page.getByRole("button", { name: /North location/ });
+    await expect(card).toContainText(
+        "The workspace administrator needs to finish adding this plant.",
+    );
+    await expect(card).not.toContainText("Finish adding plant");
+    await card.click();
+    await expect(
+        page.getByRole("button", { name: "All plants", exact: true }),
+    ).toBeVisible();
+    await expect(
+        page.getByText(
+            "The workspace administrator needs to finish adding this plant.",
+        ),
+    ).toBeVisible();
+    await expect(page.getByLabel("Panel capacity (MWp)")).toHaveCount(0);
+});
+
+test("a member opening an unfinished plant in Turkish reads that the administrator finishes adding it", async ({
+    page,
+}) => {
+    await asMember(page, "tr");
+    await sites(page, [location]);
+    await page.goto("/app/w/1/plants/13/forecast/");
+    await expect(
+        page.getByText(roleWords.tr.unfinished, { exact: true }),
+    ).toBeVisible();
+    await expect(page.getByLabel("Panel kurulu gücü (MWp)")).toHaveCount(0);
+});
+
+for (const language of ["en", "tr"] as const)
+    test(`a member sees why Pyracast did not approve a plant whose adding is unfinished (${language})`, async ({
+        page,
+    }) => {
+        const words = roleWords[language];
+        await asMember(page, language);
+        await sites(page, [
+            {
+                ...location,
+                status: "rejected",
+                attention: "review_rejected",
+                reviewed_at: "2026-01-02T09:00:00Z",
+                review_reason: "The coordinates point to the sea.",
+            },
+        ]);
+        await page.goto("/app/w/1/plants/13/forecast/");
+        const notice = page.locator(".notice").filter({
+            hasText: words.refused,
+        });
+        await expect(notice).toContainText("The coordinates point to the sea.");
+        await expect(notice).not.toContainText(words.correct);
+        await expect(notice).not.toContainText(words.decided);
+        await expect(notice.getByRole("button")).toHaveCount(0);
+        await expect(page.getByText(words.unfinished)).toHaveCount(0);
+    });
+
+for (const language of ["en", "tr"] as const)
+    test(`a member sees why Pyracast did not approve a plant without the action to send it again (${language})`, async ({
+        page,
+    }) => {
+        const words = roleWords[language];
+        await asMember(page, language);
+        await sites(page, [
+            {
+                ...site,
+                status: "rejected",
+                attention: "review_rejected",
+                edit_blocked_reason: null,
+                reviewed_at: "2026-01-02T09:00:00Z",
+                review_reason:
+                    "The declared capacity does not match the licence.",
+            },
+        ]);
+        await page.goto("/app/w/1/plants/11/forecast/");
+        const notice = page.locator(".notice").filter({
+            hasText: words.refused,
+        });
+        await expect(notice).toContainText(
+            "The declared capacity does not match the licence.",
+        );
+        await expect(notice).not.toContainText(words.correct);
+        await expect(notice).not.toContainText(words.decided);
+        await expect(notice.getByRole("button")).toHaveCount(0);
+    });
+
+test("finishing a plant that Pyracast did not approve shows the reason and asks to send it again", async ({
+    page,
+}) => {
+    await mockApi(page);
+    await sites(page, [
+        {
+            ...location,
+            status: "rejected",
+            attention: "review_rejected",
+            reviewed_at: "2026-01-02T09:00:00Z",
+            review_reason: "The coordinates point to the sea.",
+        },
+    ]);
+    await page.goto("/app/w/1/plants/13/forecast/");
+    const section = page.locator("section.onboarding");
+    await expect(
+        section.getByText("Pyracast did not approve this plant.", {
+            exact: true,
+        }),
+    ).toBeVisible();
+    await expect(
+        section.getByText("The coordinates point to the sea.", { exact: true }),
+    ).toBeVisible();
+    await expect(
+        section.getByText(
+            "Correct the details and send the plant for approval again.",
+            { exact: true },
+        ),
+    ).toBeVisible();
+});
+
+test("finishing a plant Pyracast did not approve saves its technical details and the plant page sends it again", async ({
+    page,
+}) => {
+    await mockApi(page);
+    const refused = {
+        ...location,
+        status: "rejected",
+        attention: "review_rejected",
+        reviewed_at: "2026-01-02T09:00:00Z",
+        review_reason: "The declared capacity does not match the licence.",
+    };
+    const added = { ...plant, region_id: 13 };
+    let current: Record<string, unknown> = refused;
+    const writes: string[] = [];
+    page.on("request", (request) => {
+        const path = new URL(request.url()).pathname;
+        if (path.startsWith("/api/") && request.method() !== "GET")
+            writes.push(`${request.method()} ${path}`);
+    });
+    await page.route("**/api/tenants/1/sites/", (route) =>
+        route.request().method() === "GET"
+            ? route.fulfill({ json: paged([current]) })
+            : route.fallback(),
+    );
+    await page.route("**/api/tenants/1/regions/13/plants/", (route) => {
+        current = { ...refused, plant: added };
+        return route.fulfill({ json: added });
+    });
+    await page.route("**/api/tenants/1/regions/13/resubmit/", (route) => {
+        expect(route.request().postDataJSON()).toEqual({
+            expected_revision: 1,
+        });
+        current = { ...current, status: "pending", attention: null };
+        return route.fulfill({
+            json: answer("RegionOutput", {
+                ...region,
+                id: 13,
+                name: "North location",
+                status: "pending",
+            }),
+        });
+    });
+    await page.goto("/app/w/1/plants/13/forecast/");
+    const wizard = page.locator("section.onboarding");
+    await fillDeclaration(wizard);
+    await expect(
+        wizard.getByText(
+            "After saving, choose Send for approval again on the plant page.",
+            { exact: true },
+        ),
+    ).toBeVisible();
+    await expect(
+        wizard.getByText(
+            "Pyracast checks the plant; forecasts start after approval.",
+        ),
+    ).toHaveCount(0);
+    await expect(
+        wizard.getByRole("button", { name: "Send for approval", exact: true }),
+    ).toHaveCount(0);
+    await wizard
+        .getByRole("button", { name: "Save technical details" })
+        .click();
+
+    const notice = page.getByRole("status").filter({
+        hasText: "Pyracast did not approve this plant.",
+    });
+    await expect(notice).toContainText(
+        "The declared capacity does not match the licence.",
+    );
+    await expect(page.locator("section.onboarding")).toHaveCount(0);
+    expect(writes).toEqual(["POST /api/tenants/1/regions/13/plants/"]);
+    await notice
+        .getByRole("button", { name: "Send for approval again" })
+        .click();
+
+    await expect(
+        page.getByText("Waiting for approval by Pyracast.", { exact: true }),
+    ).toBeVisible();
+    await expect(
+        page.getByText("Pyracast did not approve this plant."),
+    ).toHaveCount(0);
+    expect(writes).toEqual([
+        "POST /api/tenants/1/regions/13/plants/",
+        "POST /api/tenants/1/regions/13/resubmit/",
+    ]);
+});
+
+test("complete setup asks only for the technical details and shows the location it keeps", async ({
+    page,
+}) => {
+    await mockApi(page);
+    await sites(page, [location]);
+    await page.goto("/app/");
+    await page.getByRole("button", { name: /Finish adding plant/ }).click();
+    await expect(
+        page.getByRole("heading", { name: "Finish adding plant" }),
+    ).toBeVisible();
+    await expect(
+        page.getByRole("list", { name: "Steps of adding a plant" }),
+    ).toHaveCount(0);
+    await expect(page.getByText("36.9°, 30.7°")).toBeVisible();
+    await expect(page.getByLabel("Latitude (°)")).toHaveCount(0);
+});
+
+test("a suspended location without a plant says why its setup cannot be completed", async ({
+    page,
+}) => {
+    await mockApi(page);
+    await sites(page, [
+        { ...location, status: "suspended", edit_blocked_reason: "suspended" },
+    ]);
+    const writes: string[] = [];
+    page.on("request", (request) => {
+        if (request.method() === "POST") writes.push(request.url());
+    });
+    await page.goto("/app/");
+    await page.getByRole("button", { name: /North location/ }).click();
+    await expect(
+        page.getByText(
+            "The plant is suspended, so its technical details cannot be changed. Write to Pyracast: info@pyracast.app",
+        ),
+    ).toBeVisible();
+    await expect(
+        page.getByRole("button", { name: "Continue", exact: true }),
+    ).toHaveCount(0);
+    expect(writes).toEqual([]);
+});
+
+test("a location check outside the supported area focuses latitude", async ({
+    page,
+}) => {
+    await mockApi(page, { empty: true });
+    const message =
+        "Forecasts are not yet available for plants at this location.";
+    await page.route("**/sites/location-check/", (route) =>
+        route.fulfill({
+            status: 400,
+            json: errorBody(
+                "invalid_request",
+                "Check the highlighted values and try again.",
+                {
+                    fields: { latitude: message },
+                },
+            ),
+        }),
+    );
+    await openWizard(page);
+    await page.getByRole("button", { name: "Continue", exact: true }).click();
+    const latitude = page.getByLabel(/^Latitude/);
+    await expect(latitude).toBeFocused();
+    await expect(latitude).toHaveAttribute("aria-invalid", "true");
+    await expect(page.getByText(message)).toBeVisible();
+    await expect(
+        page
+            .getByRole("list", { name: "Steps of adding a plant" })
+            .getByRole("listitem")
+            .first(),
+    ).toHaveAttribute("aria-current", "step");
+    await expect(page.getByLabel("Plant name", { exact: true })).toHaveValue(
+        "West plant",
+    );
+});
+
+test("new plants show only the location and plant steps", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await mockApi(page, { empty: true });
+    await openWizard(page);
+    const wizard = page.locator(".onboarding");
+    await expect(wizard.getByRole("listitem")).toHaveText([
+        "Location",
+        "Plant",
+    ]);
+    await expect(wizard.getByRole("textbox")).toHaveCount(3);
+    await expect(
+        wizard.getByLabel("Plant name", { exact: true }),
+    ).not.toHaveAttribute("placeholder");
+    await expect(wizard.getByLabel("Time zone")).toHaveCount(0);
+    await expect
+        .soft(page.getByText("Start with your first plant"))
+        .toHaveCount(0);
+    await expect
+        .soft(page.getByText("Add its location and technical details."))
+        .toHaveCount(0);
+    expect(await accessibilityViolations(page, ".onboarding")).toEqual([]);
+    for (const width of [320, 1440]) {
+        await page.setViewportSize({ width, height: 844 });
+        for (const font of [null, fallbackFont])
+            await withFont(page, font, async () => {
+                expect(
+                    await page.evaluate(
+                        () => document.documentElement.scrollWidth,
+                    ),
+                ).toBe(width);
+            });
+    }
+    const fieldY = (label: string) =>
+        wizard
+            .getByLabel(label, { exact: true })
+            .evaluate((field) => field.getBoundingClientRect().y);
+    const [name, latitude, longitude] = await Promise.all([
+        fieldY("Plant name"),
+        fieldY("Latitude (°)"),
+        fieldY("Longitude (°)"),
+    ]);
+    expect(name).toBeLessThan(latitude);
+    expect(latitude).toBe(longitude);
+});
+
+for (const status of ["pending", "rejected", "approved"] as const) {
+    test(`a stored ${status} location asks for the plant details in one step`, async ({
+        page,
+    }) => {
+        await mockApi(page);
+        await sites(page, [{ ...location, status }]);
+        await page.goto("/app/w/1/plants/13/forecast/");
+        const wizard = page.locator(".onboarding");
+        await expect(wizard).toBeVisible();
+        await expect(
+            wizard.getByRole("heading", {
+                name: "Finish adding plant",
+                level: 1,
+            }),
+        ).toBeVisible();
+        await expect(
+            wizard.getByRole("list", { name: "Steps of adding a plant" }),
+        ).toHaveCount(0);
+        await expect(
+            wizard.getByLabel("Plant name", { exact: true }),
+        ).toHaveValue("North location");
+        await expect(
+            wizard.getByRole("button", { name: "Back", exact: true }),
+        ).toHaveCount(0);
+        await expect(
+            wizard.getByRole("button", {
+                name:
+                    status === "pending"
+                        ? "Send for approval"
+                        : "Save technical details",
+                exact: true,
+            }),
+        ).toBeVisible();
+    });
+}
+
+test("the plant step with its mounting choice fits a phone width under the fallback font", async ({
+    page,
+}) => {
+    await mockApi(page, { empty: true });
+    await page.route("**/sites/location-check/", (route) =>
+        route.fulfill({ status: 204 }),
+    );
+    await openWizard(page);
+    await page.getByRole("button", { name: "Continue", exact: true }).click();
+    await expect(
+        page.getByRole("radio", { name: "Single-axis tracking" }),
+    ).toBeVisible();
+    for (const width of [320, 390]) {
+        await page.setViewportSize({ width, height: 844 });
+        for (const font of [null, fallbackFont])
+            await withFont(page, font, async () => {
+                expect(
+                    await page.evaluate(
+                        () => document.documentElement.scrollWidth,
+                    ),
+                ).toBe(width);
+            });
+    }
+});
+
+test("Continue checks an available point once before any save", async ({
+    page,
+}) => {
+    await mockApi(page, { empty: true });
+    const checked: unknown[] = [];
+    await page.route("**/sites/location-check/", (route) => {
+        checked.push(route.request().postDataJSON());
+        return route.fulfill({ status: 204 });
+    });
+    await openWizard(page);
+    await page.getByRole("button", { name: "Continue", exact: true }).click();
+    await expect(page.getByLabel("Panel capacity (MWp)")).toBeVisible();
+    expect(checked).toEqual([{ latitude: 37, longitude: 31 }]);
+});
+
+test("a duplicate location check offers the existing plant until a coordinate changes", async ({
+    page,
+}) => {
+    await mockApi(page, { empty: true });
+    await page.route("**/sites/location-check/", (route) =>
+        route.fulfill({
+            status: 400,
+            json: {
+                ...errorBody(
+                    "location_already_exists",
+                    "A plant already exists here.",
+                ),
+                region_id: 11,
+            },
+        }),
+    );
+    await openWizard(page);
+    await page.getByRole("button", { name: "Continue", exact: true }).click();
+    const existing = page.getByRole("button", { name: "Open existing plant" });
+    await expect(existing).toBeFocused();
+    await page.getByLabel(/^Latitude/).fill("38");
+    await expect(existing).toHaveCount(0);
+});
+
+test("network and throttle refusals during the location check can be tried again", async ({
+    page,
+}) => {
+    await mockApi(page, { empty: true });
+    let checks = 0;
+    await page.route("**/sites/location-check/", (route) => {
+        checks++;
+        if (checks === 1) return route.abort("failed");
+        if (checks === 2)
+            return route.fulfill({
+                status: 429,
+                json: errorBody("throttled", "Wait."),
+            });
+        return route.fulfill({ status: 204 });
+    });
+    await openWizard(page);
+    const next = page.getByRole("button", { name: "Continue", exact: true });
+    const failure = page.getByText("The location could not be checked.");
+    await next.click();
+    await expect(failure).toBeVisible();
+    await next.click();
+    await expect(failure).toBeVisible();
+    await next.click();
+    await expect(page.getByLabel("Panel capacity (MWp)")).toBeVisible();
+    expect(checks).toBe(3);
+});
+
+test("Continue waits for the recycle bin and checks only after declining restore", async ({
+    page,
+}) => {
+    await mockApi(page, { empty: true });
+    const trash = Promise.withResolvers<void>();
+    let checks = 0;
+    await page.route("**/trash/regions/", async (route) => {
+        await trash.promise;
+        await route.fulfill({
+            json: paged([binned(15, "Old plant", "2026-11-10T12:00:00Z")]),
+        });
+    });
+    await page.route("**/sites/location-check/", (route) => {
+        checks++;
+        return route.fulfill({ status: 204 });
+    });
+    await openWizard(page);
+    try {
+        await page
+            .getByRole("button", { name: "Continue", exact: true })
+            .click();
+        await expect(
+            page.getByRole("button", { name: "Checking location…" }),
+        ).toBeDisabled();
+    } finally {
+        trash.resolve();
+    }
+    const offer = page.getByRole("button", { name: "Add a new plant here" });
+    await expect(offer).toBeVisible();
+    expect(checks).toBe(0);
+    await offer.click();
+    await expect(page.getByLabel("Panel capacity (MWp)")).toBeVisible();
+    expect(checks).toBe(1);
+});
+
+for (const result of ["binned", "unavailable"] as const) {
+    test(`Continue uses a fresh recycle-bin result when the list was cached (${result})`, async ({
+        page,
+    }) => {
+        await mockApi(page, { empty: true });
+        let cached = false;
+        let checks = 0;
+        await page.route("**/trash/regions/", (route) => {
+            if (!cached) return route.fulfill({ json: paged([]) });
+            return result === "binned"
+                ? route.fulfill({
+                      json: paged([
+                          binned(15, "Old plant", "2026-11-10T12:00:00Z"),
+                      ]),
+                  })
+                : route.fulfill({
+                      status: 503,
+                      json: errorBody(
+                          "busy",
+                          "The recycle bin is unavailable.",
+                      ),
+                  });
+        });
+        await page.route("**/sites/location-check/", (route) => {
+            checks++;
+            return route.fulfill({ status: 204 });
+        });
+        await openWizard(page);
+        const next = page.getByRole("button", {
+            name: "Continue",
+            exact: true,
+        });
+        await next.click();
+        await page.getByRole("button", { name: "Back", exact: true }).click();
+        cached = true;
+        checks = 0;
+        await next.click();
+        if (result === "binned")
+            await expect(
+                page.getByRole("button", { name: "Restore Old plant" }),
+            ).toBeVisible();
+        else
+            await expect(
+                page.getByText("The location could not be checked.", {
+                    exact: true,
+                }),
+            ).toBeVisible();
+        expect(checks).toBe(0);
+    });
+}
+
+test("an answer for coordinates that changed cannot advance the wizard", async ({
+    page,
+}) => {
+    await mockApi(page, { empty: true });
+    const check = Promise.withResolvers<void>();
+    await page.route("**/sites/location-check/", async (route) => {
+        await check.promise;
+        await route.fulfill({ status: 204 });
+    });
+    await openWizard(page);
+    const latitude = page.getByLabel(/^Latitude/);
+    await page.getByRole("button", { name: "Continue", exact: true }).click();
+    try {
+        await expect(
+            page.getByRole("button", { name: "Checking location…" }),
+        ).toBeDisabled();
+        await latitude.fill("38");
+    } finally {
+        check.resolve();
+    }
+    await expect(
+        page.getByRole("button", { name: "Continue", exact: true }),
+    ).toBeEnabled();
+    await expect(latitude).toHaveValue("38");
+    await expect(page.getByLabel("Panel capacity (MWp)")).toBeHidden();
+});
+
+test("an open wizard keeps its input while a site refresh fails", async ({
+    page,
+}) => {
+    await mockApi(page, { empty: true });
+    let fail = false;
+    await page.route("**/api/tenants/1/sites/", (route) =>
+        fail && route.request().method() === "GET"
+            ? route.fulfill({
+                  status: 503,
+                  json: errorBody("busy", "Site refresh temporarily failed."),
+              })
+            : route.fallback(),
+    );
+    await openWizard(page);
+    fail = true;
+    await page.clock.fastForward(120_000);
+    await expect(page.locator("main").getByRole("alert")).toContainText(
+        "Site refresh temporarily failed.",
+    );
+    await expect(page.getByLabel("Plant name", { exact: true })).toHaveValue(
+        "West plant",
+    );
+    await expect(page.getByLabel("Latitude (°)")).toHaveValue("37");
+});
+
+test("Cancel waits while the plant is submitted", async ({ page }) => {
+    await mockApi(page, { empty: true });
+    let release = () => {};
+    const held = new Promise<void>((resolve) => (release = resolve));
+    await page.route("**/api/tenants/1/sites/", async (route) => {
+        if (route.request().method() !== "POST") return route.fallback();
+        await held;
+        return route.fallback();
+    });
+    await openWizard(page);
+    await fillNewDeclaration(page);
+    await page.getByRole("button", { name: "Send for approval" }).click();
+    await expect(
+        page.getByRole("button", { name: "Cancel", exact: true }),
+    ).toBeDisabled();
+    release();
+    await expect(
+        page.getByRole("heading", { name: "West plant" }),
+    ).toBeVisible();
+});
+
+test("pasting a coordinate pair into latitude fills both fields", async ({
+    page,
+}) => {
+    await mockApi(page, { empty: true });
+    await page.goto("/app/");
+    await page.getByRole("button", { name: "Add plant", exact: true }).click();
+    await expect(
+        page.getByText(
+            "Paste a pair such as 41.0082, 28.9784 into either field.",
+        ),
+    ).toBeVisible();
+    const latitude = page.getByLabel("Latitude (°)");
+    expect(await paste(latitude, "41.0082, 28.9784")).toBe(true);
+    await expect(latitude).toHaveValue("41.0082");
+    await expect(page.getByLabel("Longitude (°)")).toHaveValue("28.9784");
+});
+
+test("a plant in the recycle bin at the entered location is offered for restore first", async ({
+    page,
+}) => {
+    await mockApi(page, { empty: true });
+    let restored = false;
+    const posts: string[] = [];
+    await page.route("**/api/tenants/1/trash/regions/", (route) =>
+        route.fulfill({
+            json: paged([
+                {
+                    id: 15,
+                    name: "Old location",
+                    plant_name: "Old plant",
+                    latitude: 37,
+                    longitude: 31,
+                    deleted_at: "2026-11-10T12:00:00Z",
+                    purge_after: "2026-12-10T12:00:00Z",
+                    restore_blocker: null,
+                },
+            ]),
+        }),
+    );
+    await page.route("**/api/tenants/1/regions/15/restore/", (route) => {
+        restored = true;
+        return route.fulfill({ json: { ...region, id: 15 } });
+    });
+    page.on("request", (request) => {
+        if (request.method() === "POST")
+            posts.push(new URL(request.url()).pathname);
+    });
+    await openWizard(page);
+    await page.getByRole("button", { name: "Continue", exact: true }).click();
+    const offer = page.getByRole("group", {
+        name: "Old plant is in the recycle bin",
+    });
+    await expect(offer).toContainText("Restore it to keep its saved data");
+    await expect(
+        offer.getByRole("button", { name: "Restore Old plant" }),
+    ).toBeFocused();
+    await offer.getByRole("button", { name: "Add a new plant here" }).click();
+    await expect(page.getByLabel("Panel capacity (MWp)")).toBeVisible();
+    await page.getByRole("button", { name: "Back", exact: true }).click();
+    await page.getByRole("button", { name: "Continue", exact: true }).click();
+    await page
+        .getByRole("group", { name: "Old plant is in the recycle bin" })
+        .getByRole("button", { name: "Restore Old plant" })
+        .click();
+    await expect(page).toHaveURL("/app/w/1/plants/15/forecast/");
+    expect(restored).toBe(true);
+    expect(posts).toEqual([
+        "/api/tenants/1/sites/location-check/",
+        "/api/tenants/1/regions/15/restore/",
+    ]);
+});
+
+test("a refused duplicate location offers to open the plant that holds it", async ({
+    page,
+}) => {
+    await mockApi(page, { empty: true });
+    await page.route("**/sites/location-check/", (route) =>
+        route.fulfill({ status: 204 }),
+    );
+    await page.route("**/api/tenants/1/sites/", (route) =>
+        route.request().method() === "POST"
+            ? route.fulfill({
+                  status: 400,
+                  json: {
+                      ...errorBody(
+                          "location_already_exists",
+                          "This workspace already has a plant at this location. Open the existing plant.",
+                      ),
+                      region_id: 11,
+                  },
+              })
+            : route.fallback(),
+    );
+    await openWizard(page);
+    await page.getByRole("button", { name: "Continue", exact: true }).click();
+    const mounting = page.getByRole("radio", { name: "Single-axis tracking" });
+    await expect(mounting).toBeVisible();
+    await mounting.check();
+    await page.getByLabel("Panel capacity (MWp)").fill("5");
+    await page.getByLabel("Grid export limit (MW)", { exact: true }).fill("4");
+    await page.getByLabel("Production start date").fill("2025-10-01");
+    await page.getByRole("button", { name: "Send for approval" }).click();
+    const existing = page.getByRole("button", { name: "Open existing plant" });
+    await expect(existing).toBeFocused();
+    await expect(page.getByLabel("Latitude (°)")).toBeVisible();
+    await existing.click();
+    await expect(page).toHaveURL("/app/w/1/plants/11/forecast/");
+});
+
+test("a suspended plant shows its technical details read-only with the reason", async ({
+    page,
+}) => {
+    await mockApi(page);
+    const parameters = { ...plant.parameters, inverter_capacity_mw: null };
+    await sites(page, [
+        {
+            ...site,
+            plant: {
+                ...plant,
+                parameters,
+                current_configuration: {
+                    ...plant.current_configuration,
+                    ...parameters,
+                },
+            },
+            status: "suspended",
+            edit_blocked_reason: "suspended",
+            attention: "suspended",
+        },
+    ]);
+    await page.goto("/app/w/1/plants/11/settings/");
+    await expect(
+        page.getByText(
+            "The plant is suspended, so its technical details cannot be changed. Write to Pyracast: info@pyracast.app",
+        ),
+    ).toBeVisible();
+    await expect(
+        page.getByRole("button", { name: "Save technical details" }),
+    ).toHaveCount(0);
+    await expect(page.getByLabel("Plant name")).toHaveCount(0);
+    await expect(page.getByText("Panel capacity 5 MWp")).toBeVisible();
+    await expect(
+        page.getByRole("button", { name: "Download technical details (CSV)" }),
+    ).toBeVisible();
+    const details = page.locator("section").filter({
+        has: page.getByRole("heading", {
+            name: "Technical details",
+            exact: true,
+        }),
+    });
+    await expect(details.locator("dl dt")).toContainText([
+        "EIC code",
+        "Inverter capacity (MW AC)",
+    ]);
+    const optional = details.locator("dl div").filter({
+        has: page.locator("dt").filter({
+            hasText: /^(EIC code|Inverter capacity \(MW AC\))$/,
+        }),
+    });
+    await expect(optional.locator("dt + dd")).toHaveText([
+        "Not set",
+        "Not set",
+    ]);
+});
+
+test("the plant CSV is offered with the technical details", async ({
+    page,
+}) => {
+    await mockApi(page);
+    await page.goto("/app/w/1/plants/11/settings/");
+    await expect(
+        page.getByRole("button", { name: "Download technical details (CSV)" }),
+    ).toBeVisible();
+    const download = page.waitForEvent("download");
+    await page
+        .getByRole("button", { name: "Download technical details (CSV)" })
+        .click();
+    const [header, row] = (
+        await readFile(await (await download).path(), "utf8")
+    )
+        .replace(new RegExp("^\uFEFF"), "")
+        .split("\r\n");
+    expect(header).toContain('"Panel capacity (MWp)"');
+    expect(row).toContain('"East array"');
+    expect(row).toContain(",5,4,4,");
+    await page.getByRole("button", { name: "Location", exact: true }).click();
+    await expect(page.getByText("Current location:")).toBeVisible();
+    await expect(
+        page.getByRole("button", { name: "Download technical details (CSV)" }),
+    ).toHaveCount(0);
+});
+
+for (const role of ["admin", "viewer"] as const)
+    test(`a pending plant says it waits for Pyracast instead of an empty forecast: ${role}`, async ({
+        page,
+    }) => {
+        await mockApi(page);
+        if (role === "viewer") await asViewer(page);
+        await sites(page, [
+            {
+                ...site,
+                status: "pending",
+                plant: { ...plant, current_configuration: null },
+            },
+        ]);
+        await page.goto("/app/w/1/plants/11/forecast/");
+        await expect(
+            page.getByText("Waiting for approval by Pyracast.", {
+                exact: true,
+            }),
+        ).toBeVisible();
+        await expect(
+            page.getByText(
+                "You can still change the technical details and the location.",
+            ),
+        ).toHaveCount(role === "admin" ? 1 : 0);
+        await expect(
+            page.getByText("No forecast data for this day."),
+        ).toHaveCount(0);
+    });
+
+async function fillDeclaration(root: Page | Locator) {
+    await root.getByRole("radio", { name: "Single-axis tracking" }).check();
+    await root.getByLabel("Panel capacity (MWp)").fill("5");
+    await root.getByLabel("Grid export limit (MW)", { exact: true }).fill("4");
+    await root.getByLabel("Production start date").fill("2025-10-01");
+}
+
+async function fillNewDeclaration(page: Page) {
+    await page.getByRole("button", { name: "Continue", exact: true }).click();
+    await fillDeclaration(page);
+}
+
+function refuse(page: Page, fields: Record<string, string>) {
+    return page.route("**/api/tenants/1/sites/", (route) =>
+        route.request().method() === "POST"
+            ? route.fulfill({
+                  status: 400,
+                  json: errorBody(
+                      "invalid_request",
+                      "Check the highlighted values and try again.",
+                      { fields },
+                  ),
+              })
+            : route.fallback(),
+    );
+}
+
+const binned = (id: number, name: string, deleted_at: string) => ({
+    id,
+    name,
+    plant_name: name,
+    latitude: 37,
+    longitude: 31,
+    deleted_at,
+    purge_after: "2026-12-30T12:00:00Z",
+    restore_blocker: null,
+});
+
+test("a pasted single number with a decimal comma is not split into a pair", async ({
+    page,
+}) => {
+    await mockApi(page, { empty: true });
+    await page.goto("/app/");
+    await page.getByRole("button", { name: "Add plant", exact: true }).click();
+    const latitude = page.getByLabel("Latitude (°)");
+    await latitude.focus();
+    expect(await paste(latitude, "41,0082")).toBe(true);
+    await expect(latitude).toHaveValue("41.0082");
+    await expect(page.getByLabel("Longitude (°)")).toHaveValue("");
+});
+
+test("a refusal of fields on two steps opens the earlier step on its refused field", async ({
+    page,
+}) => {
+    await mockApi(page, { empty: true });
+    await refuse(page, {
+        dc_capacity_mw: "Enter a positive capacity.",
+        latitude: "Check the latitude.",
+    });
+    await openWizard(page);
+    await fillNewDeclaration(page);
+    await page.getByRole("button", { name: "Send for approval" }).click();
+    await expect(page.getByLabel("Latitude (°)")).toBeFocused();
+});
+
+test("a refused field no step holds stays on the plant step with its message", async ({
+    page,
+}) => {
+    await mockApi(page, { empty: true });
+    await refuse(page, { "plant.serial": "The serial number is unknown." });
+    await openWizard(page);
+    await fillNewDeclaration(page);
+    await page.getByRole("button", { name: "Send for approval" }).click();
+    await expect(
+        page
+            .getByRole("alert")
+            .filter({ hasText: "The serial number is unknown." }),
+    ).toBeVisible();
+    await expect(
+        page
+            .getByRole("list", { name: "Steps of adding a plant" })
+            .getByRole("listitem")
+            .last(),
+    ).toHaveAttribute("aria-current", "step");
+});
+
+test("a second submit before the first answer sends one request", async ({
+    page,
+}) => {
+    await mockApi(page, { empty: true });
+    let posts = 0;
+    let release = () => {};
+    const held = new Promise<void>((resolve) => (release = resolve));
+    await page.route("**/api/tenants/1/sites/", async (route) => {
+        if (route.request().method() !== "POST") return route.fallback();
+        posts++;
+        await held;
+        return route.fallback();
+    });
+    await openWizard(page);
+    await fillNewDeclaration(page);
+    const form = page
+        .locator("form")
+        .filter({ has: page.getByLabel("Panel capacity (MWp)") });
+    await form.evaluate((form: HTMLFormElement) => {
+        form.requestSubmit();
+        form.requestSubmit();
+    });
+    await expect.poll(() => posts).toBe(1);
+    release();
+    await expect(
+        page.getByRole("heading", { name: "West plant" }),
+    ).toBeVisible();
+    expect(posts).toBe(1);
+});
+
+test("a restore through the wizard holds the form and goes nowhere once the wizard is left", async ({
+    page,
+}) => {
+    await mockApi(page, { empty: true });
+    await page.route("**/api/tenants/1/trash/regions/", (route) =>
+        route.fulfill({
+            json: paged([binned(15, "Old plant", "2026-11-10T12:00:00Z")]),
+        }),
+    );
+    let restores = 0;
+    let release = () => {};
+    const held = new Promise<void>((resolve) => (release = resolve));
+    await page.route("**/api/tenants/1/regions/15/restore/", async (route) => {
+        restores++;
+        await held;
+        return route.fulfill({ json: { ...region, id: 15 } });
+    });
+    await openWizard(page);
+    await page.getByRole("button", { name: "Continue", exact: true }).click();
+    await page.getByRole("button", { name: "Restore Old plant" }).click();
+    await expect(
+        page.getByRole("button", { name: "Cancel", exact: true }),
+    ).toBeDisabled();
+    await expect(
+        page.getByRole("button", { name: "Restoring…" }),
+    ).toBeDisabled();
+    await expect(page.getByLabel("Latitude (°)")).toBeDisabled();
+    await page.getByRole("button", { name: "Recycle bin" }).click();
+    await expect(page).toHaveURL("/app/w/1/trash/");
+    release();
+    await expect.poll(() => restores).toBe(1);
+    await expect(page).toHaveURL("/app/w/1/trash/");
+});
+
+test("the bin offer names the most recently deleted plant at the place and says there are more", async ({
+    page,
+}) => {
+    await mockApi(page, { empty: true });
+    await page.route("**/api/tenants/1/trash/regions/", (route) =>
+        route.fulfill({
+            json: paged([
+                binned(15, "Old plant", "2026-10-25T12:00:00Z"),
+                binned(16, "Newer plant", "2026-11-20T12:00:00Z"),
+            ]),
+        }),
+    );
+    await openWizard(page);
+    await page.getByRole("button", { name: "Continue", exact: true }).click();
+    const offer = page.getByRole("group", {
+        name: "Newer plant is in the recycle bin",
+    });
+    await expect(offer).toContainText(
+        "1 more plant from this location is in the recycle bin.",
+    );
+    await expect(
+        offer.getByRole("button", { name: "Restore Newer plant" }),
+    ).toBeFocused();
+});
+
+test("a blocked location without a plant is opened, not offered for setup", async ({
+    page,
+}) => {
+    await mockApi(page);
+    await sites(page, [
+        {
+            ...location,
+            status: "suspended",
+            attention: "suspended",
+            edit_blocked_reason: "suspended",
+        },
+    ]);
+    await page.goto("/app/");
+    const card = page.getByRole("button", { name: /North location/ });
+    await expect(card).toContainText(
+        "Needs action: Forecasts for this plant are stopped. Write to Pyracast: info@pyracast.app",
+    );
+    await expect(card).toContainText("Open plant");
+    await expect(card).not.toContainText("Finish adding plant");
+});
+
+const blockedSettings = {
+    en: {
+        attention: "Needs action",
+        heading: "Technical details",
+        notice: "The plant is suspended, so its technical details cannot be changed. Write to Pyracast: info@pyracast.app",
+        viewerNotice:
+            "Forecasts for this plant are stopped. Write to Pyracast: info@pyracast.app",
+        anyBlock: /technical details cannot be changed/,
+    },
+    tr: {
+        attention: "İşlem gerekiyor",
+        heading: "Teknik bilgiler",
+        notice: "Santral askıya alındığı için teknik bilgileri değiştirilemez. Pyracast'e yazın: info@pyracast.app",
+        viewerNotice:
+            "Bu santralin tahminleri durduruldu. Pyracast'e yazın: info@pyracast.app",
+        anyBlock: /teknik bilgileri.*değiştirilemez/i,
+    },
+};
+
+for (const language of ["en", "tr"] as const)
+    for (const role of ["administrator", "viewer"] as const)
+        test(`a suspended location without a plant shows the role's setup notice (${language}, ${role})`, async ({
+            page,
+        }) => {
+            await page.setViewportSize({ width: 390, height: 844 });
+            await asMember(page, language, role);
+            await sites(page, [
+                {
+                    ...location,
+                    status: "suspended",
+                    edit_blocked_reason: "suspended",
+                },
+            ]);
+            await page.goto("/app/w/1/plants/13/forecast/");
+
+            const editBlock = page.getByText(blockedSettings[language].notice, {
+                exact: true,
+            });
+            if (role === "administrator") await expect(editBlock).toBeVisible();
+            else {
+                await expect(page.locator(".notice")).toHaveText(
+                    blockedSettings[language].viewerNotice,
+                );
+                await expect(editBlock).toHaveCount(0);
+            }
+            expect(
+                await page.evaluate(() => document.documentElement.scrollWidth),
+            ).toBe(390);
+        });
+
+for (const language of ["en", "tr"] as const)
+    for (const role of ["administrator", "viewer"] as const)
+        test(`a technical edit restriction is shown only to an administrator (${language}, ${role})`, async ({
+            page,
+        }) => {
+            await page.setViewportSize({ width: 390, height: 844 });
+            await asMember(page, language, role);
+            await sites(page, [
+                {
+                    ...site,
+                    status: "suspended",
+                    attention: null,
+                    edit_blocked_reason: "suspended",
+                },
+            ]);
+            const labels = blockedSettings[language];
+            await page.goto("/app/");
+            const card = page.getByRole("button", { name: /East array/ });
+            await expect(card).toBeVisible();
+            await expect(card).not.toContainText(labels.attention);
+
+            await page.goto("/app/w/1/plants/11/settings/");
+            await expect(
+                page.getByRole("heading", {
+                    name: labels.heading,
+                    exact: true,
+                }),
+            ).toBeVisible();
+            if (role === "administrator")
+                await expect(
+                    page.getByText(labels.notice, { exact: true }),
+                ).toBeVisible();
+            else await expect(page.getByText(labels.anyBlock)).toHaveCount(0);
+            expect(
+                await page.evaluate(() => document.documentElement.scrollWidth),
+            ).toBe(390);
+        });
+
+type Entry = "typed" | "pasted";
+
+async function enter(field: Locator, text: string, entry: Entry) {
+    await field.fill("");
+    if (entry === "typed") {
+        await field.pressSequentially(text);
+        return;
+    }
+    await field.focus();
+    expect(await paste(field, text)).toBe(true);
+}
+
+const labels = {
+    en: {
+        addPlant: "Add plant",
+        name: "Plant name",
+        latitude: "Latitude (°)",
+        longitude: "Longitude (°)",
+        continue: "Continue",
+        capacity: "Panel capacity (MWp)",
+        submit: "Send for approval",
+        mounting: "Single-axis tracking",
+        limit: "Grid export limit (MW)",
+        start: "Production start date",
+        requestChange: "Change location",
+        submitRequest: "Send location change to Pyracast",
+    },
+    tr: {
+        addPlant: "Santral ekle",
+        name: "Santral adı",
+        latitude: "Enlem (°)",
+        longitude: "Boylam (°)",
+        continue: "Devam et",
+        capacity: "Panel kurulu gücü (MWp)",
+        submit: "Onaya gönder",
+        mounting: "Tek eksenli takip",
+        limit: "Şebekeye veriş sınırı (MW)",
+        start: "Üretime başlama tarihi",
+        requestChange: "Konumu değiştir",
+        submitRequest: "Konum değişikliğini Pyracast'e gönder",
+    },
+} as const;
+
+for (const language of ["en", "tr"] as const)
+    for (const locale of ["en-US", "tr-TR"])
+        test.describe(`a ${language} session in a ${locale} browser`, () => {
+            test.use({ locale });
+            const text = labels[language];
+            for (const entry of ["typed", "pasted"] as const) {
+                test(`decimal commas ${entry} into the wizard's coordinates are sent as those numbers`, async ({
+                    page,
+                    baseURL,
+                }) => {
+                    await mockApi(page, { empty: true });
+                    await page.context().addCookies([
+                        {
+                            name: "pyracast_language",
+                            value: language,
+                            url: baseURL!,
+                        },
+                    ]);
+                    const sent: unknown[] = [];
+                    await page.route("**/api/tenants/1/sites/", (route) => {
+                        if (route.request().method() === "POST")
+                            sent.push(route.request().postDataJSON());
+                        return route.fallback();
+                    });
+                    await page.goto("/app/");
+                    await page
+                        .getByRole("button", { name: text.addPlant })
+                        .click();
+                    await page
+                        .getByLabel(text.name, { exact: true })
+                        .fill("West plant");
+                    const latitude = page.getByLabel(text.latitude);
+                    const longitude = page.getByLabel(text.longitude);
+                    await expect(latitude).toHaveAttribute(
+                        "inputmode",
+                        "decimal",
+                    );
+                    await expect(longitude).toHaveAttribute(
+                        "inputmode",
+                        "decimal",
+                    );
+                    await enter(latitude, "41,0082", entry);
+                    await enter(longitude, "17,5", entry);
+                    await expect(latitude).toHaveValue(
+                        language === "en" ? "41.0082" : "41,0082",
+                    );
+                    await expect(longitude).toHaveValue(
+                        entry === "pasted" && language === "en"
+                            ? "17.5"
+                            : "17,5",
+                    );
+                    await page
+                        .getByRole("button", {
+                            name: text.continue,
+                            exact: true,
+                        })
+                        .click();
+                    await page
+                        .getByRole("radio", { name: text.mounting })
+                        .check();
+                    await page.getByLabel(text.capacity).fill("5");
+                    await page
+                        .getByLabel(text.limit, { exact: true })
+                        .fill("4");
+                    await page.getByLabel(text.start).fill("2025-10-01");
+                    await page
+                        .getByRole("button", { name: text.submit })
+                        .click();
+                    await expect.poll(() => sent.length).toBe(1);
+                    expect(sent[0]).toMatchObject({
+                        latitude: 41.0082,
+                        longitude: 17.5,
+                    });
+                });
+
+                test(`decimal commas ${entry} into a location request are sent as those numbers`, async ({
+                    page,
+                    baseURL,
+                }) => {
+                    await mockApi(page);
+                    await page.context().addCookies([
+                        {
+                            name: "pyracast_language",
+                            value: language,
+                            url: baseURL!,
+                        },
+                    ]);
+                    const sent: unknown[] = [];
+                    await page.route(
+                        "**/location-change-requests/",
+                        (route) => {
+                            if (route.request().method() !== "POST")
+                                return route.fallback();
+                            sent.push(route.request().postDataJSON());
+                            return route.fulfill({
+                                status: 400,
+                                json: errorBody(
+                                    "invalid_request",
+                                    "Please try again.",
+                                ),
+                            });
+                        },
+                    );
+                    await page.goto(
+                        "/app/w/1/plants/11/settings/?view=location",
+                    );
+                    await page.getByText(text.requestChange).click();
+                    const latitude = page.getByLabel(text.latitude);
+                    const longitude = page.getByLabel(text.longitude);
+                    await expect(latitude).toHaveAttribute(
+                        "inputmode",
+                        "decimal",
+                    );
+                    await expect(longitude).toHaveAttribute(
+                        "inputmode",
+                        "decimal",
+                    );
+                    await expect(latitude).toHaveValue(
+                        language === "en" ? "36.9000" : "36,9000",
+                    );
+                    await expect(longitude).toHaveValue(
+                        language === "en" ? "30.7000" : "30,7000",
+                    );
+                    await enter(latitude, "41,0082", entry);
+                    await enter(longitude, "17,5", entry);
+                    await page
+                        .getByRole("button", { name: text.submitRequest })
+                        .click();
+                    await expect.poll(() => sent.length).toBe(1);
+                    expect(sent[0]).toMatchObject({
+                        latitude: 41.0082,
+                        longitude: 17.5,
+                    });
+                });
+            }
+        });
+
+async function expectEqualCoordinateCaret(page: Page) {
+    const latitude = page.getByLabel("Latitude (°)");
+    const longitude = page.getByLabel("Longitude (°)");
+    await latitude.fill("41.0082");
+    await longitude.fill("");
+    await latitude.evaluate((element: HTMLInputElement) =>
+        element.setSelectionRange(2, 2),
+    );
+    expect(await paste(latitude, "41.0082, 28.9784")).toBe(true);
+    await expect(longitude).toHaveValue("28.9784");
+    await expect(latitude).toHaveValue("41.0082");
+    expect(
+        await latitude.evaluate((element: HTMLInputElement) => [
+            element.selectionStart,
+            element.selectionEnd,
+        ]),
+    ).toEqual([2, 2]);
+}
+
+// A pair pasted as the form's first edit makes a shell destination ask; Stay keeps both figures.
+async function expectPastedPairKept(page: Page) {
+    const latitude = page.getByLabel("Latitude (°)");
+    await latitude.focus();
+    expect(await paste(latitude, "41.0082, 28.9784")).toBe(true);
+    const asked = new Promise<string>((resolve) =>
+        page.once("dialog", (dialog) => {
+            resolve(dialog.type());
+            void dialog.dismiss();
+        }),
+    );
+    await page.getByRole("button", { name: "Account", exact: true }).click();
+    expect(await asked).toBe("beforeunload");
+    await expect(latitude).toHaveValue("41.0082");
+    await expect(page.getByLabel("Longitude (°)")).toHaveValue("28.9784");
+}
+
+const coordinateErrors = {
+    en: [
+        "Enter a latitude from -90 to 90, such as 41.0082.",
+        "Enter a longitude from -180 to 180, such as 28.9784.",
+    ],
+    tr: [
+        "-90 ile 90 arasında bir enlem girin. Örnek: 41,0082.",
+        "-180 ile 180 arasında bir boylam girin. Örnek: 28,9784.",
+    ],
+} as const;
+
+for (const screen of ["wizard", "location request"] as const) {
+    for (const language of ["en", "tr"] as const) {
+        test(`coordinate paste and typing work in the ${screen} in ${language}`, async ({
+            page,
+            baseURL,
+        }) => {
+            if (language === "tr")
+                await page.setViewportSize({ width: 390, height: 844 });
+            await mockApi(page, { empty: screen === "wizard" });
+            await page.context().addCookies([
+                {
+                    name: "pyracast_language",
+                    value: language,
+                    url: baseURL!,
+                },
+            ]);
+            const text = labels[language];
+            if (screen === "wizard") {
+                await page.goto("/app/");
+                await page
+                    .getByRole("button", { name: text.addPlant, exact: true })
+                    .click();
+            } else {
+                await page.goto("/app/w/1/plants/11/settings/?view=location");
+                await page.getByText(text.requestChange).click();
+            }
+            const latitude = page.getByLabel(text.latitude);
+            const longitude = page.getByLabel(text.longitude);
+            const decimal = language === "en" ? "." : ",";
+            if (language === "en") {
+                await expectPastedPairKept(page);
+                await expectEqualCoordinateCaret(page);
+            }
+            await expectCoordinatePastes(
+                latitude,
+                longitude,
+                decimal,
+                coordinateErrors[language],
+            );
+            await expectCoordinateTyping(latitude, decimal);
+            await expectCoordinateTyping(longitude, decimal);
+            await expect(
+                longitude
+                    .locator("..")
+                    .getByText(coordinateErrors[language][1], { exact: true }),
+            ).toBeHidden();
+        });
+    }
+}
+
+for (const [edit, verify] of [
+    ["composition", expectCoordinateComposition],
+    ["drop", expectCoordinateDrop],
+    ["replacement", expectCoordinateReplacement],
+] as const) {
+    test(`coordinate ${edit} preserves the last accepted draft and selection`, async ({
+        page,
+    }) => {
+        await mockApi(page, { empty: true });
+        await openWizard(page);
+        await verify(page.getByLabel("Latitude (°)"));
+    });
+}
+
+test("a refused paste leaves the existing coordinate valid, announces the error and clears on blur", async ({
+    page,
+}) => {
+    await mockApi(page, { empty: true });
+    await openWizard(page);
+    const longitude = page.getByLabel("Longitude (°)");
+    const message = longitude
+        .locator("..")
+        .getByText(coordinateErrors.en[1], { exact: true });
+    await longitude.selectText();
+    expect(await paste(longitude, "1,234.5")).toBe(true);
+    await expect(longitude).toHaveValue("31");
+    await expect(longitude).toHaveAccessibleDescription(coordinateErrors.en[1]);
+    await expect(page.locator("[data-live-region]")).toHaveText(
+        coordinateErrors.en[1],
+    );
+    await expect(message).toBeVisible();
+    await expect.soft(longitude).not.toHaveAttribute("aria-invalid", "true");
+    await longitude.press("Tab");
+    await expect(message).toBeHidden();
+    await expect(longitude).not.toHaveAttribute("aria-describedby");
+    await expect(longitude).toHaveAttribute("title", coordinateErrors.en[1]);
+});
+
+test("a refused paste leaves the server's location error visible", async ({
+    page,
+}) => {
+    await mockApi(page, { empty: true });
+    const serverError = "This location needs a new survey.";
+    await page.route("**/sites/location-check/", (route) =>
+        route.fulfill({
+            status: 400,
+            json: errorBody("invalid_request", serverError, {
+                fields: { latitude: serverError },
+            }),
+        }),
+    );
+    await openWizard(page);
+    const latitude = page.getByLabel("Latitude (°)");
+    const messages = latitude.locator("..");
+    await page.getByRole("button", { name: "Continue", exact: true }).click();
+    await expect(
+        messages.getByText(serverError, { exact: true }),
+    ).toBeVisible();
+    await latitude.focus();
+    expect(await paste(latitude, "letters")).toBe(true);
+    await expect(
+        messages.getByText(coordinateErrors.en[0], { exact: true }),
+    ).toBeVisible();
+    await expect(
+        messages.getByText(serverError, { exact: true }),
+    ).toBeVisible();
+    await expect(latitude).toHaveAccessibleDescription(new RegExp(serverError));
+    await expect(latitude).toHaveAttribute("aria-invalid", "true");
+    await latitude.press("Tab");
+    await expect(
+        messages.getByText(coordinateErrors.en[0], { exact: true }),
+    ).toBeHidden();
+    await expect(
+        messages.getByText(serverError, { exact: true }),
+    ).toBeVisible();
+});
+
+test("the Turkish paste error fits a 390px screen", async ({
+    page,
+    baseURL,
+}) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await mockApi(page, { empty: true });
+    await page
+        .context()
+        .addCookies([
+            { name: "pyracast_language", value: "tr", url: baseURL! },
+        ]);
+    await page.goto("/app/");
+    await page
+        .getByRole("button", { name: labels.tr.addPlant, exact: true })
+        .click();
+    const longitude = page.getByLabel(labels.tr.longitude);
+    await longitude.focus();
+    expect(await paste(longitude, "letters")).toBe(true);
+    await expect
+        .soft(
+            longitude
+                .locator("..")
+                .getByText(coordinateErrors.tr[1], { exact: true }),
+        )
+        .toBeVisible();
+    expect(
+        await page.evaluate(() => document.documentElement.scrollWidth),
+    ).toBe(390);
+});
+
+test("a thousands-formatted paste leaves an empty latitude and cannot advance the wizard", async ({
+    page,
+}) => {
+    await mockApi(page, { empty: true });
+    await openWizard(page);
+    const latitude = page.getByLabel("Latitude (°)");
+    await latitude.fill("");
+    await latitude.focus();
+    expect(await paste(latitude, "1,234.5")).toBe(true);
+    await expect(latitude).toHaveValue("");
+    await expect(latitude).toHaveAccessibleDescription(/Enter a latitude/);
+    await expect(latitude).toHaveAttribute("aria-invalid", "true");
+    await expect(page.getByLabel("Longitude (°)")).toHaveValue("31");
+    await page.getByRole("button", { name: "Continue", exact: true }).click();
+    await expect(latitude).toBeFocused();
+    await expect(page.getByLabel("Panel capacity (MWp)")).toBeHidden();
+});
+
+test("a submit refused without a field to go to moves focus to its message", async ({
+    page,
+}) => {
+    await mockApi(page, { empty: true });
+    await page.route("**/api/tenants/1/sites/", (route) =>
+        route.request().method() === "POST"
+            ? route.fulfill({
+                  status: 503,
+                  json: errorBody(
+                      "busy",
+                      "This could not be saved right now. Try again in a moment.",
+                  ),
+              })
+            : route.fallback(),
+    );
+    await openWizard(page);
+    await fillNewDeclaration(page);
+    await page.getByRole("button", { name: "Send for approval" }).click();
+    await expect(
+        page
+            .getByRole("alert")
+            .filter({ hasText: "This could not be saved right now." }),
+    ).toBeFocused();
+});
+
+test("a refused field whose message repeats the general message shows it once", async ({
+    page,
+}) => {
+    await mockApi(page, { empty: true });
+    await page.route("**/api/tenants/1/sites/", (route) =>
+        route.request().method() === "POST"
+            ? route.fulfill({
+                  status: 400,
+                  json: errorBody(
+                      "invalid_request",
+                      "The serial number is unknown.",
+                      {
+                          fields: {
+                              "plant.serial": "The serial number is unknown.",
+                          },
+                      },
+                  ),
+              })
+            : route.fallback(),
+    );
+    await openWizard(page);
+    await fillNewDeclaration(page);
+    await page.getByRole("button", { name: "Send for approval" }).click();
+    const alert = page
+        .getByRole("alert")
+        .filter({ hasText: "The serial number is unknown." });
+    await expect(alert).toBeFocused();
+    await expect(alert.getByText("The serial number is unknown.")).toHaveCount(
+        1,
+    );
+});
+
+test("a failed restore in the wizard returns focus to the restore button", async ({
+    page,
+}) => {
+    await mockApi(page, { empty: true });
+    await page.route("**/api/tenants/1/trash/regions/", (route) =>
+        route.fulfill({
+            json: paged([binned(15, "Old plant", "2026-11-10T12:00:00Z")]),
+        }),
+    );
+    await page.route("**/api/tenants/1/regions/15/restore/", (route) =>
+        route.fulfill({
+            status: 503,
+            json: errorBody(
+                "busy",
+                "This could not be saved right now. Try again in a moment.",
+            ),
+        }),
+    );
+    await openWizard(page);
+    await page.getByRole("button", { name: "Continue", exact: true }).click();
+    const offer = page.getByRole("group", {
+        name: "Old plant is in the recycle bin",
+    });
+    const restore = offer.getByRole("button", { name: "Restore Old plant" });
+    await restore.click();
+    await expect(offer.getByRole("alert")).toContainText(
+        "This could not be saved right now.",
+    );
+    await expect(restore).toBeFocused();
+});
+
+test("a viewer opening a suspended location without a plant sees that its forecasts are stopped", async ({
+    page,
+}) => {
+    await mockApi(page);
+    await asViewer(page);
+    await sites(page, [
+        {
+            ...location,
+            status: "suspended",
+            attention: "suspended",
+            edit_blocked_reason: "suspended",
+        },
+    ]);
+    await page.goto("/app/");
+    await page.getByRole("button", { name: /North location/ }).click();
+    await expect(
+        page.getByText(
+            "Forecasts for this plant are stopped. Write to Pyracast: info@pyracast.app",
+            { exact: true },
+        ),
+    ).toBeVisible();
+    await expect(
+        page.getByText(roleWords.en.unfinished, { exact: true }),
+    ).toHaveCount(0);
+    await expect(
+        page.getByText(
+            "The plant is suspended, so its technical details cannot be changed. Write to Pyracast: info@pyracast.app",
+            { exact: true },
+        ),
+    ).toHaveCount(0);
+});
+
+test("an out-of-range coordinate stays on the location step and says which numbers it takes", async ({
+    page,
+}) => {
+    await mockApi(page, { empty: true });
+    await openWizard(page);
+    const latitude = page.getByLabel("Latitude (°)");
+    await enter(latitude, "90.1", "typed");
+    await page.getByRole("button", { name: "Continue", exact: true }).click();
+    await expect(latitude).toBeFocused();
+    expect(
+        await latitude.evaluate(
+            (element: HTMLInputElement) => element.validity.patternMismatch,
+        ),
+    ).toBe(true);
+    await expect(latitude).toHaveAttribute("title", coordinateErrors.en[0]);
+    await expect(page.getByLabel("Panel capacity (MWp)")).toBeHidden();
+});
+
+test("a viewer sees the current location without coordinate editors", async ({
+    page,
+}) => {
+    await mockApi(page);
+    await asViewer(page);
+    await page.goto("/app/w/1/plants/11/settings/?view=location");
+    await expect(
+        page.getByText("Current location:", { exact: false }),
+    ).toBeVisible();
+    await expect(
+        page.getByText("Change location", { exact: true }),
+    ).toHaveCount(0);
+    await expect(page.getByLabel("Latitude (°)")).toHaveCount(0);
+    await expect(page.getByLabel("Longitude (°)")).toHaveCount(0);
+});

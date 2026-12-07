@@ -1,0 +1,13 @@
+{% load i18n %}{% autoescape off %}Pyracast
+
+{{ title }}
+{% if sentence %}
+{{ sentence }}
+{% endif %}{% if security %}
+{% translate "Time" %}: {{ time }}
+{% translate "Device" %}: {{ device }}
+{% translate "IP address" %}: {{ ip }}
+
+{% translate "If you did not make this change, secure your account now:" %}
+{{ secure_url }}{% elif action_url %}
+{{ action_label }}: {{ action_url }}{% endif %}{% endautoescape %}

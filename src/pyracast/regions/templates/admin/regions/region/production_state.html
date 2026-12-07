@@ -1,0 +1,8 @@
+{% load i18n %}
+<p class="production-state{% if approval_summary %} production-state--approval{% endif %}">
+  {% if approval_summary %}
+    <a href="#production-data-title">{% translate "Production data" %}: {{ production.state }}{% for other in production.related %} {{ other.name }}{% if not forloop.last %},{% endif %}{% endfor %}</a>
+  {% else %}
+    {{ production.state }}{% for other in production.related %} <a href="{% url 'admin:workspace_plant' other.region_id %}">{{ other.name }}</a>{% if not forloop.last %},{% endif %}{% endfor %}
+  {% endif %}
+</p>

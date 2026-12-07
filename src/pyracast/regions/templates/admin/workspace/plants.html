@@ -1,0 +1,110 @@
+{% extends "admin/workspace/base.html" %}
+{% load i18n %}
+{% block title %}{% translate "Plants" %}{% endblock %}
+{% block heading %}{% translate "Plants" %}{% endblock %}
+{% block lead %}<p class="lead">{% translate "Find a plant and open it." %}</p>{% endblock %}
+{% block content %}
+  {% if health_filter %}<div class="panel-head"><p>{{ health_filter.label }}</p><a class="text-link" href="{% url 'admin:workspace_plants' %}">{% translate "Show all plants" %}</a></div>{% endif %}
+  <form method="get" class="panel filters" role="search" aria-label="{% translate "Filter plants" %}">
+    {% if health_filter %}<input type="hidden" name="issue" value="{{ health_filter.key }}">{% endif %}
+    <div class="field">
+      <label for="plants-q">{% translate "Plant, location or workspace" %}</label>
+      <input type="search" id="plants-q" name="q" value="{{ q }}" maxlength="200" autocomplete="off">
+    </div>
+    <div class="field">
+      <label for="plants-status">{% translate "Review status" %}</label>
+      <select id="plants-status" name="status">
+        <option value="">{% translate "Any status" %}</option>
+        {% for value, label in status_choices %}
+          <option value="{{ value }}"{% if value == status %} selected{% endif %}>{{ label }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="filters-actions">
+      <button type="submit" class="btn btn--primary">{% translate "Search" %}</button>
+      {% if location_change %}<input type="hidden" name="location_change" value="{{ location_change }}">{% endif %}
+      {% if q or status or location_change %}<a class="btn btn--quiet" href="{% if health_filter %}?issue={{ health_filter.key }}{% else %}{% url 'admin:workspace_plants' %}{% endif %}">{% translate "Clear" %}</a>{% endif %}
+    </div>
+  </form>
+
+  <section class="panel" aria-labelledby="plants-title">
+    <div class="panel-head">
+      <h2 id="plants-title">{% blocktranslate count counter=page_obj.paginator.count %}{{ counter }} plant{% plural %}{{ counter }} plants{% endblocktranslate %}</h2>
+    </div>
+    {% if plants %}
+      <div class="table-wrap" role="region" aria-labelledby="plants-title" tabindex="0">
+        <table class="table table--stack">
+          <thead>
+            <tr>
+              <th scope="col">{% translate "Plant" %}</th>
+              {% if health_filter %}<th scope="col">{% translate "Why listed" %}</th>{% endif %}
+              <th scope="col">{% translate "Review" context "review status" %}</th>
+              <th scope="col">{% translate "Connection" %}</th>
+              <th scope="col">{% translate "Latest forecast" %}</th>
+              <th scope="col">{% translate "Location" %}</th>
+              <th scope="col"><span class="visually-hidden">{% translate "Open" %}</span></th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for plant in plants %}
+              <tr>
+                <th scope="row" data-label="{% translate "Plant" %}">
+                  <span class="cell">
+                    <a class="row-title" href="{{ plant.review_url }}">{{ plant.plant_name }}</a>
+                    <span class="row-meta">{{ plant.company }}{% if plant.name != plant.plant_name %} · {{ plant.name }}{% endif %}</span>
+                  </span>
+                </th>
+                {% if health_filter %}
+                  <td data-label="{% translate "Why listed" %}">
+                    <span class="cell">
+                      {% for reason in plant.issue_reasons %}
+                        <span>{{ reason }}{% if forloop.last and plant.issue_time %} <time datetime="{{ plant.issue_time|date:'c' }}">{{ plant.issue_time|date:"j M Y, H:i T" }}</time>{% endif %}</span>
+                      {% endfor %}
+                    </span>
+                  </td>
+                {% endif %}
+                <td data-label="{% translate "Review" context "review status" %}">
+                  <span class="cell">
+                    <span class="badge badge--{{ plant.status|slugify }}">{{ plant.status_label }}</span>
+                    <span class="row-meta">{% translate "Revision" %} {{ plant.revision }}</span>
+                  </span>
+                </td>
+                {% if plant.connection %}<td data-label="{% translate "Connection" %}"><span class="badge badge--{{ plant.connection|slugify }}">{% translate plant.connection %}</span></td>{% else %}<td class="cell-empty"></td>{% endif %}
+                <td data-label="{% translate "Latest forecast" %}">
+                  {% if plant.latest_issue_at %}
+                    <time datetime="{{ plant.latest_issue_at|date:'c' }}">{{ plant.latest_issue_at|date:"j M Y, H:i T" }}</time>
+                  {% else %}
+                    <span class="muted">{% translate "No forecast yet." %}</span>
+                  {% endif %}
+                </td>
+                <td data-label="{% translate "Location" %}">
+                  <span class="cell">
+                    <span>{{ plant.latitude }}°, {{ plant.longitude }}°</span>
+                    <span class="row-meta">{{ plant.timezone }}</span>
+                  </span>
+                </td>
+                <td class="cell-action"><a class="btn btn--quiet" href="{{ plant.review_url }}">{% translate "Open" %}<span class="visually-hidden"> {{ plant.plant_name }}</span></a></td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    {% elif health_filter and not q and not status %}
+      <p class="empty">{% translate "No plants currently match this check." %}</p>
+    {% else %}
+      <p class="empty">{% if q or status %}{% translate "No plants match these filters." %}{% else %}{% translate "No plants match." %}{% endif %}</p>
+    {% endif %}
+
+    {% if page_obj.has_other_pages %}
+      <nav class="pagination" aria-label="{% translate "Plant pages" %}">
+        {% if page_obj.has_previous %}
+          <a class="btn btn--quiet" rel="prev" href="?{{ pagination_query }}&amp;page={{ page_obj.previous_page_number }}">{% translate "Previous" %}</a>
+        {% endif %}
+        <span class="pagination-status">{% blocktranslate with number=page_obj.number total=page_obj.paginator.num_pages %}Page {{ number }} of {{ total }}{% endblocktranslate %}</span>
+        {% if page_obj.has_next %}
+          <a class="btn btn--quiet" rel="next" href="?{{ pagination_query }}&amp;page={{ page_obj.next_page_number }}">{% translate "Next" %}</a>
+        {% endif %}
+      </nav>
+    {% endif %}
+  </section>
+{% endblock %}

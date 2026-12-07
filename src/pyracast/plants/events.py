@@ -1,0 +1,150 @@
+from collections.abc import Mapping
+
+from django.contrib.auth.models import User
+
+from pyracast.event_details import (
+    INTEGER,
+    INTEGERS,
+    OPTIONAL_INTEGER,
+    OPTIONAL_TEXT,
+    TEXT,
+    DetailShape,
+    Kind,
+    shaped,
+)
+from pyracast.plants.models import PlantEvent, PlantEventAction
+
+EPIAS_CONNECTION: DetailShape = {"provider_plant_id": INTEGER, "eic": TEXT, "revision": INTEGER}
+EPIAS_ORIGIN = Kind("meter connection origin", lambda value: value in ("system", "platform"))
+EPIAS_CONNECTION_WITH_ORIGIN = {**EPIAS_CONNECTION, "origin": EPIAS_ORIGIN}
+ACTIVATION: DetailShape = {
+    "activation_id": INTEGER,
+    "calibration_id": OPTIONAL_INTEGER,
+    "configuration_id": INTEGER,
+    "origin": TEXT,
+    "enabled_by_id": OPTIONAL_INTEGER,
+}
+AUTOMATION: DetailShape = {"configuration_id": OPTIONAL_INTEGER, "cause": TEXT}
+
+
+def _capacity_rows(value: object) -> bool:
+    return isinstance(value, list) and all(
+        isinstance(row, dict)
+        and row.keys() == {"first_day", "dc_capacity_mw", "export_limit_mw"}
+        and isinstance(row["first_day"], str)
+        and type(row["dc_capacity_mw"]) in (int, float)
+        and type(row["export_limit_mw"]) in (int, float)
+        for row in value
+    )
+
+
+CAPACITY_ROWS = Kind("capacity rows", _capacity_rows)
+CAPACITY_DETAILS = {
+    "revision": INTEGER,
+    "operation": TEXT,
+    "before": CAPACITY_ROWS,
+    "after": CAPACITY_ROWS,
+}
+PLANT_EVENT_DETAILS: Mapping[str, DetailShape] = {
+    PlantEventAction.CAPACITY_CHANGED: CAPACITY_DETAILS,
+    PlantEventAction.SUBMISSION_SAVED: {},
+    PlantEventAction.CONFIGURATION_CREATED: {"configuration_id": INTEGER},
+    PlantEventAction.PLANT_RENAMED: {"old": TEXT, "new": TEXT},
+    PlantEventAction.OBSERVATIONS_IMPORTED: {
+        "configuration_id": INTEGER,
+        "created": INTEGER,
+        "ids": INTEGERS,
+    },
+    PlantEventAction.PRODUCTION_CHANGED: {
+        "origin": TEXT,
+        "configuration_id": INTEGER,
+        "created_ids": INTEGERS,
+        "unchanged": INTEGER,
+        "file_name": OPTIONAL_TEXT,
+        "file_sha256": OPTIONAL_TEXT,
+    },
+    PlantEventAction.EPIAS_CONNECTED: EPIAS_CONNECTION_WITH_ORIGIN,
+    PlantEventAction.EPIAS_DISCONNECTED: EPIAS_CONNECTION_WITH_ORIGIN,
+    PlantEventAction.CALIBRATION_REQUESTED: {"calibration_id": INTEGER},
+    PlantEventAction.CALIBRATION_SCHEDULED: {
+        "calibration_id": INTEGER,
+        "observation_id_cutoff": INTEGER,
+        "origin": TEXT,
+    },
+    PlantEventAction.CALIBRATION_COMPLETED: {
+        "calibration_id": INTEGER,
+        "status": TEXT,
+        "reason": OPTIONAL_TEXT,
+        "dataset_sha256": TEXT,
+    },
+    PlantEventAction.CALIBRATION_ACTIVATED: ACTIVATION,
+    PlantEventAction.CALIBRATION_AUTOMATICALLY_ACTIVATED: ACTIVATION,
+    PlantEventAction.CALIBRATION_RESET: ACTIVATION,
+    PlantEventAction.CALIBRATION_AUTOMATION_ENABLED: AUTOMATION,
+    PlantEventAction.CALIBRATION_AUTOMATION_DISABLED: AUTOMATION,
+    PlantEventAction.CALIBRATION_AUTOMATIC_SKIPPED: {
+        "calibration_id": OPTIONAL_INTEGER,
+        "configuration_id": OPTIONAL_INTEGER,
+        "reason": TEXT,
+        "origin": TEXT,
+        "enabled_by_id": OPTIONAL_INTEGER,
+    },
+    PlantEventAction.OUTAGE_HISTORY_RECHECKED: {"first_day": TEXT, "reason": TEXT},
+}
+
+CONSOLE_PLANT_EVENT_DETAILS: Mapping[str, frozenset[str]] = {
+    PlantEventAction.CAPACITY_CHANGED: frozenset(CAPACITY_DETAILS),
+    PlantEventAction.SUBMISSION_SAVED: frozenset(),
+    PlantEventAction.CONFIGURATION_CREATED: frozenset({"configuration_id"}),
+    PlantEventAction.PLANT_RENAMED: frozenset({"old", "new"}),
+    PlantEventAction.OBSERVATIONS_IMPORTED: frozenset({"configuration_id", "created", "ids"}),
+    PlantEventAction.PRODUCTION_CHANGED: frozenset(
+        {"origin", "configuration_id", "created_ids", "unchanged", "file_sha256"}
+    ),
+    PlantEventAction.EPIAS_CONNECTED: frozenset(EPIAS_CONNECTION_WITH_ORIGIN),
+    PlantEventAction.EPIAS_DISCONNECTED: frozenset(EPIAS_CONNECTION_WITH_ORIGIN),
+    PlantEventAction.CALIBRATION_REQUESTED: frozenset({"calibration_id"}),
+    PlantEventAction.CALIBRATION_SCHEDULED: frozenset(
+        {"calibration_id", "observation_id_cutoff", "origin"}
+    ),
+    PlantEventAction.CALIBRATION_COMPLETED: frozenset(
+        {"calibration_id", "status", "reason", "dataset_sha256"}
+    ),
+    PlantEventAction.CALIBRATION_ACTIVATED: frozenset(
+        {"activation_id", "calibration_id", "configuration_id", "origin", "enabled_by_id"}
+    ),
+    PlantEventAction.CALIBRATION_AUTOMATICALLY_ACTIVATED: frozenset(
+        {"activation_id", "calibration_id", "configuration_id", "origin", "enabled_by_id"}
+    ),
+    PlantEventAction.CALIBRATION_RESET: frozenset(
+        {"activation_id", "calibration_id", "configuration_id", "origin", "enabled_by_id"}
+    ),
+    PlantEventAction.CALIBRATION_AUTOMATION_ENABLED: frozenset({"configuration_id", "cause"}),
+    PlantEventAction.CALIBRATION_AUTOMATION_DISABLED: frozenset({"configuration_id", "cause"}),
+    PlantEventAction.CALIBRATION_AUTOMATIC_SKIPPED: frozenset(
+        {"calibration_id", "configuration_id", "reason", "origin", "enabled_by_id"}
+    ),
+    PlantEventAction.OUTAGE_HISTORY_RECHECKED: frozenset({"first_day", "reason"}),
+}
+
+
+def record_plant_event(
+    action: str,
+    *,
+    plant_id: int,
+    actor: User | None,
+    details: Mapping[str, object] | None = None,
+) -> PlantEvent:
+    values = details or {}
+    shape = PLANT_EVENT_DETAILS
+    if "origin" not in values and action in (
+        PlantEventAction.EPIAS_CONNECTED,
+        PlantEventAction.EPIAS_DISCONNECTED,
+    ):
+        shape = {action: EPIAS_CONNECTION}
+    return PlantEvent.objects.create(
+        plant_id=plant_id,
+        actor=actor,
+        action=action,
+        details=shaped("plant event", action, values, shape),
+    )

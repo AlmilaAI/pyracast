@@ -1,0 +1,528 @@
+import re
+from base64 import b64decode
+from datetime import UTC, date, datetime, timedelta, timezone
+from io import BytesIO
+from math import nextafter
+from typing import cast
+from zipfile import ZipFile
+
+import pytest
+from django.utils import translation
+from openpyxl import load_workbook
+
+from pyracast.notifications.formats import energy_number, file_name, utc_offset
+from pyracast.notifications.presentation import present_report
+from pyracast.notifications.rendering import ForecastMail, render_forecast
+
+START = datetime(2026, 11, 15, 8, tzinfo=UTC)
+PLANT_URL = "https://testserver/app/w/3/plants/9/forecast/"
+SOURCE_WORDS = ("Estimated", "estimate", "Source", "Gerçekleşen", "öngörü", "Kaynak")
+
+
+def interval(hour: int, energy: float | None, coverage: float = 1) -> dict[str, object]:
+    return {
+        "start": (START + timedelta(hours=hour)).isoformat(),
+        "end": (START + timedelta(hours=hour + 1)).isoformat(),
+        "energy_mwh": energy,
+        "partial_energy_mwh": energy or 0,
+        "coverage_fraction": coverage,
+        "complete": energy is not None,
+        "ghi_wm2": None if energy is None else energy * 1000,
+    }
+
+
+def payload(*, missing: bool = False, total: float = 2.5) -> dict[str, object]:
+    rows = [interval(0, total), interval(1, None if missing else 0, 0 if missing else 1)]
+    return {
+        "intervals": rows,
+        "daylight": {
+            "energy_mwh": None if missing else total,
+            "partial_energy_mwh": total,
+            "energy_kwh_m2": None if missing else total,
+            "partial_energy_kwh_m2": total,
+            "coverage_fraction": 0.5 if missing else 1.0,
+            "windows": [
+                {"start": START.isoformat(), "end": (START + timedelta(hours=2)).isoformat()}
+            ],
+        },
+    }
+
+
+def empty() -> dict[str, object]:
+    data = payload(missing=True)
+    cast(dict[str, object], data["daylight"]).update(partial_energy_mwh=0, coverage_fraction=0)
+    return data
+
+
+def day_row(
+    day: str,
+    normal: dict[str, object] | None,
+    outage: dict[str, object] | None = None,
+    status: str | None = None,
+) -> dict[str, object]:
+    return {
+        "date": day,
+        "slot_at": START.isoformat() if normal is not None else None,
+        "normal": normal,
+        "outage": outage,
+        "outage_status": status,
+    }
+
+
+def context(
+    normal: dict[str, object] | None,
+    outage: dict[str, object] | None = None,
+    *,
+    today: dict[str, object] | None = None,
+    status: str | None = None,
+) -> dict[str, object]:
+    return {
+        "plant_id": 1,
+        "plant_name": "Example solar plant",
+        "timezone": "Europe/Istanbul",
+        "days": [
+            day_row("2026-11-15", today if today is not None else payload(total=1.25)),
+            day_row("2026-11-16", normal, outage, status if outage else None),
+        ],
+    }
+
+
+def rendered(
+    source: dict[str, object],
+    language: str = "en",
+    *,
+    prepared_at: datetime = START,
+    stale: bool = False,
+    edition: str | None = None,
+) -> dict[str, str]:
+    with translation.override(language):
+        return render_forecast(
+            prepared_at=prepared_at,
+            report_context=source,
+            stale=stale,
+            mail=ForecastMail(footer="Footer text", plant_url=PLANT_URL, edition=edition),
+        )
+
+
+def workbook_text(message: dict[str, str]) -> str:
+    book = load_workbook(BytesIO(b64decode(message["attachment_base64"])))
+    return " ".join(str(cell.value) for sheet in book.worksheets for row in sheet for cell in row)
+
+
+def test_electricity_report_distinguishes_known_zero_and_missing_outage() -> None:
+    normal, outage = payload(), payload(missing=True)
+    report = present_report(context(normal, outage), prepared_at=START, stale=False)
+    day = report.days[1]
+    assert report.unit == "MWh"
+    assert day.day == date(2026, 11, 16)
+    assert day.total == 2.5
+    assert day.outage_total is None
+    assert day.outage_partial == 2.5
+    assert day.coverage == 1
+    assert day.outage_coverage == 0.5
+    assert day.intervals[1].energy == 0
+    assert day.intervals[1].outage_energy is None
+    assert day.intervals[1].complete
+    assert not day.intervals[1].outage_complete
+    assert day.has_outage
+
+
+def test_a_missing_day_has_no_figures() -> None:
+    source = context(None)
+    report = present_report(source, prepared_at=START, stale=False)
+    assert report.days[1].slot_at is None
+    assert not report.stale
+    assert report.days[1].total is None
+    assert report.days[1].coverage is None
+    assert report.days[1].intervals == ()
+
+
+def test_partial_interval_preserves_covered_energy_without_claiming_completeness() -> None:
+    data = payload(missing=True)
+    row = cast(list[dict[str, object]], data["intervals"])[1]
+    row.update(partial_energy_mwh=1.25, coverage_fraction=0.5)
+    report = present_report(context(data), prepared_at=START, stale=False)
+    assert report.days[1].intervals[1].energy == 1.25
+    assert not report.days[1].intervals[1].complete
+
+
+@pytest.mark.parametrize("language", ["en", "tr"])
+def test_the_data_time_uses_the_shared_forecast_update(
+    language: str,
+) -> None:
+    today = payload()
+    today["provenance"] = {
+        "source_kind": "mixed",
+        "collected_at": (START + timedelta(minutes=1)).isoformat(),
+        "oldest_collected_at": (START - timedelta(hours=30)).isoformat(),
+        "source_snapshots": [
+            {
+                "snapshot_id": 13,
+                "source_kind": "estimated_actuals",
+                "collected_at": (START + timedelta(minutes=1)).isoformat(),
+            },
+            {
+                "snapshot_id": 11,
+                "source_kind": "forecast",
+                "collected_at": (START - timedelta(hours=30)).isoformat(),
+            },
+        ],
+    }
+    message = rendered(context(payload(), today=today), language, prepared_at=START)
+    line = {
+        "en": "Forecast data: 15 Nov 2026, 11:00 (UTC+3)",
+        "tr": "Tahmin verisi: 15 Kas\u0131m 2026, 11:00 (UTC+3)",
+    }[language]
+    for part in (message["body"], message["html"]):
+        assert line in part
+        assert "11:01" not in part
+        assert ("Newer" if language == "en" else "Daha yeni") not in part
+    assert message["body"].count(":00 (UTC") == 1
+    assert "Updated" not in message["body"] + message["html"]
+
+
+@pytest.mark.parametrize("language", ["en", "tr"])
+def test_a_stale_forecast_puts_one_sentence_above_the_data_line_in_one_notice(
+    language: str,
+) -> None:
+    message = rendered(context(payload()), language, stale=True)
+    sentence, line = {
+        "en": ("Newer forecast data was not available.", "Forecast data: 15 Nov 2026, 11:00"),
+        "tr": (
+            "Daha yeni tahmin verisi al\u0131namad\u0131.",
+            "Tahmin verisi: 15 Kas\u0131m 2026, 11:00",
+        ),
+    }[language]
+    assert '<td class="mail-notice"' in message["html"]
+    assert f"<strong>{sentence}</strong><br>{line} (UTC+3)</td>" in message["html"]
+    assert f"{sentence}\n{line} (UTC+3)\n" in message["body"]
+    assert sentence in workbook_text(message)
+
+
+@pytest.mark.parametrize("source_kind", ["estimated_actuals", "mixed"])
+@pytest.mark.parametrize("language", ["en", "tr"])
+def test_no_part_of_the_mail_says_how_a_figure_is_composed(source_kind: str, language: str) -> None:
+    today = payload()
+    today["provenance"] = {"source_kind": source_kind}
+    cast(list[dict[str, object]], today["intervals"])[0]["source_kinds"] = [
+        "estimated_actuals",
+        "forecast",
+    ]
+    message = rendered(context(payload(), today=today), language)
+    for text in (message["body"], message["html"], workbook_text(message)):
+        for word in SOURCE_WORDS:
+            assert word not in text
+    word = "Forecast" if language == "en" else "Tahmin"
+    assert f"{word} (MWh)" in workbook_text(message)
+
+
+@pytest.mark.parametrize(
+    ("language", "tomorrow", "today", "number", "words"),
+    [
+        (
+            "en",
+            "Tomorrow · Mon 16 Nov 2026",
+            "Today · Sun 15 Nov 2026",
+            "1,284.25",
+            ("Tomorrow (Mon 16 Nov 2026): 1,284.25 MWh", "Today (Sun 15 Nov 2026): 1.25 MWh"),
+        ),
+        (
+            "tr",
+            "Yar\u0131n · 16 Kas\u0131m 2026 Pazartesi",
+            "Bugün · 15 Kas\u0131m 2026 Pazar",
+            "1.284,25",
+            (
+                "Yar\u0131n (16 Kas\u0131m 2026 Pazartesi): 1.284,25 MWh",
+                "Bugün (15 Kas\u0131m 2026 Pazar): 1,25 MWh",
+            ),
+        ),
+    ],
+)
+def test_tomorrow_leads_with_two_grouped_decimals_and_today_follows(
+    language: str, tomorrow: str, today: str, number: str, words: tuple[str, str]
+) -> None:
+    message = rendered(context(payload(total=1284.254)), language)
+    html, body = message["html"], message["body"]
+    assert html.index(tomorrow) < html.index(today)
+    font = "font-family:Arial,Helvetica,sans-serif;"
+    assert (
+        f'>{number}&nbsp;<span style="{font}font-size:18px;font-weight:normal;">MWh</span>' in html
+    )
+    assert f'<span style="{font}font-size:15px;font-weight:normal;">MWh</span>' in html
+    assert body.index(words[0]) < body.index(words[1])
+    assert html.count("<h1") == 1
+    assert ">Example solar plant</h1>" in html
+
+
+@pytest.mark.parametrize(
+    ("kind", "language", "subject"),
+    [
+        ("usual", "en", "Example solar plant: forecast for Mon 16 Nov"),
+        ("usual", "tr", "Example solar plant: 16 Kas\u0131m Pazartesi üretim tahmini"),
+        ("incomplete", "en", "Example solar plant: forecast for Mon 16 Nov is incomplete"),
+        ("incomplete", "tr", "Example solar plant: 16 Kas\u0131m Pazartesi tahmini eksik"),
+        ("missing", "en", "Example solar plant: no forecast for Mon 16 Nov"),
+        (
+            "missing",
+            "tr",
+            "Example solar plant: 16 Kas\u0131m Pazartesi tahmini haz\u0131rlanamad\u0131",
+        ),
+    ],
+)
+def test_the_subject_names_the_plant_first_and_tomorrows_state(
+    kind: str, language: str, subject: str
+) -> None:
+    tomorrow = {"incomplete": payload(missing=True), "missing": empty()}.get(kind, payload())
+    source = context(tomorrow)
+    source["plant_name"] = "Example  solar\nplant"
+    message = rendered(source, language)
+    assert message["subject"] == subject
+    assert message["attachment_name"] == "pyracast-example-solar-plant-2026-11-16.xlsx"
+    assert f'aria-label="{subject}"' in message["html"]
+
+
+@pytest.mark.parametrize(
+    ("language", "suffix"), [("en", " (14:00 edition)"), ("tr", " (14:00 gönderimi)")]
+)
+def test_a_second_clock_of_the_day_names_its_edition_in_subject_and_file(
+    language: str, suffix: str
+) -> None:
+    single = rendered(context(payload()), language)
+    morning = rendered(context(payload()), language, edition="08:00")
+    afternoon = rendered(context(payload()), language, edition="14:00")
+    assert afternoon["subject"] == single["subject"] + suffix
+    assert morning["subject"] != afternoon["subject"]
+    assert morning["attachment_name"] == "pyracast-example-solar-plant-2026-11-16-0800.xlsx"
+    assert afternoon["attachment_name"] == "pyracast-example-solar-plant-2026-11-16-1400.xlsx"
+    assert single["attachment_name"] == "pyracast-example-solar-plant-2026-11-16.xlsx"
+    assert afternoon["body"] == single["body"]
+    assert "14:00" not in afternoon["body"]
+    missing = rendered(context(empty(), today=empty()), language, edition="14:00")
+    assert missing["subject"].endswith(suffix)
+
+
+@pytest.mark.parametrize(
+    ("case", "language", "figure", "note"),
+    [
+        (
+            "included",
+            "en",
+            "1.00",
+            "Includes the recorded outage. Without it: 2.50\u00a0MWh.",
+        ),
+        (
+            "included",
+            "tr",
+            "1,00",
+            "Kay\u0131tl\u0131 kesinti dahil. Kesinti olmasayd\u0131: 2,50\u00a0MWh.",
+        ),
+        (
+            "unknown",
+            "en",
+            "2.50",
+            "The recorded outage is not included in this figure. Enter the capacity still in "
+            "service in the outage record to include it.",
+        ),
+        (
+            "unknown",
+            "tr",
+            "2,50",
+            "Kay\u0131tl\u0131 kesinti bu rakama dahil değildir. Dahil edilmesi için "
+            "kesinti kayd\u0131na devrede kalan gücü girin.",
+        ),
+        ("excluded", "en", "2.50", "The recorded outage is not included in this figure.</p>"),
+        ("excluded", "tr", "2,50", "Kay\u0131tl\u0131 kesinti bu rakama dahil değildir.</p>"),
+    ],
+)
+def test_a_recorded_outage_is_stated_under_the_figure(
+    case: str, language: str, figure: str, note: str
+) -> None:
+    outage = payload(total=1.0) if case != "excluded" else payload(missing=True)
+    source = context(
+        payload(), outage, status="unknown_impact" if case == "unknown" else "estimated"
+    )
+    message = rendered(source, language)
+    assert f">{figure}&nbsp;<span" in message["html"]
+    assert note in message["html"]
+    assert note.replace("\u00a0", " ").removesuffix("</p>") in message["body"]
+    for removed in ("Normal operation", "With reported outage", "Normal çal\u0131şma", "scenario"):
+        assert removed not in message["html"]
+
+
+@pytest.mark.parametrize(
+    ("language", "incomplete", "missing"),
+    [
+        (
+            "en",
+            "Data is missing for some hours, so no daily total is given.",
+            "No forecast data for this day.",
+        ),
+        (
+            "tr",
+            "Baz\u0131 saatlerin verisi eksik olduğundan günlük toplam verilmedi.",
+            "Bu gün için tahmin verisi yok.",
+        ),
+    ],
+)
+def test_a_day_without_a_total_shows_a_sentence_and_no_partial_sum(
+    language: str, incomplete: str, missing: str
+) -> None:
+    message = rendered(context(payload(missing=True), today=empty()), language)
+    for part in (message["html"], message["body"]):
+        assert incomplete in part
+        assert missing in part
+        assert "2.50" not in part
+        assert "2,50" not in part
+        assert "coverage" not in part
+        assert "Partial" not in part
+        assert "Unavailable" not in part
+
+
+@pytest.mark.parametrize(
+    ("language", "sentence", "label"),
+    [
+        (
+            "en",
+            "The forecast for Monday 16 November 2026 could not be prepared. This email "
+            "contains no figures.",
+            "Open plant in Pyracast",
+        ),
+        (
+            "tr",
+            "16 Kas\u0131m 2026 Pazartesi için üretim tahmini haz\u0131rlanamad\u0131. "
+            "Bu e-postada rakam yoktur.",
+            "Santrali Pyracast&#x27;te aç",
+        ),
+    ],
+)
+def test_without_any_data_the_mail_has_no_figure_and_no_file(
+    language: str, sentence: str, label: str
+) -> None:
+    source = context(empty(), today=empty())
+    message = rendered(source, language)
+    assert "attachment_base64" not in message
+    assert "attachment_name" not in message
+    assert sentence in message["html"]
+    assert sentence in message["body"]
+    assert f'<a href="{PLANT_URL}" ' in message["html"]
+    assert f">{label}</a>" in message["html"]
+    assert f"{PLANT_URL}\n" in message["body"]
+    assert "MWh" not in message["html"] + message["body"]
+    assert "Excel" not in message["html"] + message["body"]
+
+
+def test_the_only_link_opens_the_plants_forecast_for_tomorrow() -> None:
+    address = f"{PLANT_URL}?date=2026-11-16"
+    message = rendered(context(payload()))
+    html = message["html"]
+    assert html.count("href=") == 1
+    assert f'href="{address.replace("&", "&amp;")}"' in html
+    assert ">Open forecast in Pyracast</a>" in html
+    assert "Or copy this link" not in html
+    assert message["body"].count("http") == 1
+    assert f"Open forecast in Pyracast:\n{address}\n" in message["body"]
+
+
+def test_the_mail_follows_the_frame_and_stays_small() -> None:
+    html = rendered(context(payload()))["html"]
+    assert len(html.encode()) < 15_000
+    for meta in (
+        '<meta name="color-scheme" content="light dark">',
+        '<meta name="supported-color-schemes" content="light dark">',
+        '<meta name="format-detection" content="telephone=no,date=no,address=no,email=no">',
+        '<meta name="x-apple-disable-message-reformatting">',
+    ):
+        assert meta in html
+    assert '<div role="article" aria-roledescription="email"' in html
+    assert 'lang="en" dir="ltr">' in html
+    assert ">pyracast</td>" in html
+    assert "@media (prefers-color-scheme: dark)" in html
+    assert "<!--[if mso]>" in html
+    assert "<img" not in html
+    assert "src=" not in html
+    assert "url(" not in html
+    assert "text-transform" not in html
+    assert "#475569" not in html
+    assert ">Hourly values are in the attached Excel file.</p>" in html
+    assert 'class="mail-button"' not in html
+    assert (
+        f'<a href="{PLANT_URL}?date=2026-11-16" style="font-family:Arial,Helvetica,sans-serif;'
+        'font-size:16px;color:#09383a;text-decoration:underline;">Open forecast in Pyracast</a>'
+    ) in html
+
+
+@pytest.mark.parametrize(
+    ("offset", "text"),
+    [
+        (timedelta(hours=3), "UTC+3"),
+        (timedelta(hours=5, minutes=30), "UTC+5:30"),
+        (timedelta(hours=-4), "UTC-4"),
+        (timedelta(0), "UTC+0"),
+    ],
+)
+def test_the_offset_is_written_in_hours_and_only_needed_minutes(
+    offset: timedelta, text: str
+) -> None:
+    assert utc_offset(datetime(2026, 11, 25, 16, 2, tzinfo=timezone(offset))) == text
+
+
+@pytest.mark.parametrize(
+    ("plant", "edition", "name"),
+    [
+        ("Karap\u0131nar GES", None, "pyracast-karapinar-ges-2026-11-26.xlsx"),
+        ("İĞNE ŞÜÖÇ \u0131ğşüöç", "07:30", "pyracast-igne-suoc-igsuoc-2026-11-26-0730.xlsx"),
+        ("  Plant / Ünit #2 — East  ", None, "pyracast-plant-unit-2-east-2026-11-26.xlsx"),
+        ("太陽", None, "pyracast-plant-2026-11-26.xlsx"),
+        ("\u212a", None, "pyracast-plant-2026-11-26.xlsx"),
+        ("Stra\u00dfe \u212aelvin", None, "pyracast-stra-e-elvin-2026-11-26.xlsx"),
+        ("a" * 39 + " b", None, f"pyracast-{'a' * 39}-2026-11-26.xlsx"),
+    ],
+)
+def test_the_file_name_is_a_lower_case_ascii_slug_of_the_plant(
+    plant: str, edition: str | None, name: str
+) -> None:
+    assert file_name(plant, date(2026, 11, 26), edition) == name
+
+
+@pytest.mark.parametrize(
+    ("value", "en", "tr"),
+    [
+        (3.2994, "3.30", "3,30"),
+        (2500.0, "2,500.00", "2.500,00"),
+        (-0.001, "0.00", "0,00"),
+        (1e26, f"100{',000' * 8}.00", f"100{'.000' * 8},00"),
+    ],
+)
+def test_energy_is_rounded_to_two_grouped_decimals(value: float, en: str, tr: str) -> None:
+    for language, text in (("en", en), ("tr", tr)):
+        with translation.override(language):
+            assert energy_number(value) == text
+
+
+def stored_cells(message: dict[str, str], references: tuple[str, ...]) -> list[str]:
+    archive = ZipFile(BytesIO(b64decode(message["attachment_base64"])))
+    sheet = archive.read("xl/worksheets/sheet1.xml").decode()
+    cells = dict(re.findall(r'<c r="([A-Z]+[0-9]+)"[^>]*><v>([^<]*)</v>', sheet))
+    return [cells[reference] for reference in references]
+
+
+@pytest.mark.parametrize(
+    ("language", "figure", "without"),
+    [("en", "24.13", "30.13"), ("tr", "24,13", "30,13")],
+)
+@pytest.mark.parametrize("below", [False, True], ids=["half cent", "just below half cent"])
+def test_a_half_cent_rounds_up_in_the_mail_as_the_file_displays_it(
+    language: str, figure: str, without: str, below: bool
+) -> None:
+    tomorrow, outage = (nextafter(value, 0) if below else value for value in (24.125, 30.125))
+    source = context(payload(total=outage), payload(total=tomorrow), status="estimated")
+    message = rendered(source, language)
+    assert stored_cells(message, ("C11", "D11")) == ["24.125", "30.125"]
+    assert f">{figure}&nbsp;<span" in message["html"]
+    assert f"{figure} MWh" in message["body"]
+    assert f"{without}\u00a0MWh." in message["html"]
+    assert f"{without} MWh." in message["body"]
+    book = load_workbook(BytesIO(b64decode(message["attachment_base64"])))
+    summary = book.worksheets[0]
+    assert [summary.cell(11, column).value for column in (3, 4)] == [24.125, 30.125]
+    assert {summary.cell(11, column).number_format for column in (3, 4)} == {"#,##0.00"}

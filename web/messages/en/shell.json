@@ -1,0 +1,34 @@
+{
+    "Bootstrap": {
+        "title": "Pyracast could not be opened",
+        "retry": "Try again",
+        "loading": "Loading…",
+        "savedFiguresUnchecked": "The figures kept on this device could not be checked. Try again."
+    },
+    "AppError": {
+        "title": "This page could not be displayed",
+        "retry": "Try again",
+        "reload": "Reload page",
+        "start": "Go to the start screen"
+    },
+    "Language": {
+        "label": "Language",
+        "saving": "Saving…",
+        "failed": "The language could not be saved. Try again.",
+        "unavailable": "The language could not be loaded. Reload the page.",
+        "reload": "Reload page"
+    },
+    "Errors": {
+        "request": "Something went wrong. Try again.",
+        "invalidResponse": "Something went wrong. Try again.",
+        "reference": "Reference: {reference}",
+        "network": "Pyracast could not be reached. Check your connection and try again.",
+        "unconfirmedTitle": "Outcome unknown",
+        "unconfirmed": "It is not known whether it was saved. Check before you send it again.",
+        "unconfirmedRepeatable": "It is not known whether it was saved. Your entry is still here, and you can send it again.",
+        "sessionChanged": "You signed in or out in another tab.",
+        "notSentSigningOut": "Not sent because you are signing out.",
+        "supportEnded": "Support visit ended.",
+        "unexpected": "Something went wrong. Try again."
+    }
+}

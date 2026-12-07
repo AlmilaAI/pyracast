@@ -1,0 +1,86 @@
+"use client";
+import { useTranslations } from "next-intl";
+import { useFormat } from "@/lib/format/use-format";
+import { useState } from "react";
+import type { Forecast } from "@/lib/api";
+import { CheckboxField } from "@/ui/form";
+import {
+    ForecastIntervals,
+    type ForecastInterval as Interval,
+} from "./forecast-intervals";
+import { ForecastChart } from "./panel/forecast-chart";
+import { ForecastHeading, ForecastSummary } from "./panel/forecast-summary";
+import { RetrospectiveSummary } from "./panel/retrospective-summary";
+import { chartIntervals, scenarioIntervals, shownDay } from "./panel/model";
+
+export function ForecastPanel({ forecast }: { forecast: Forecast }) {
+    const t = useTranslations("Forecast");
+    const intervalText = useTranslations("ForecastIntervals");
+    const format = useFormat();
+    const [showFullDay, setShowFullDay] = useState(false);
+    const day = shownDay(forecast);
+    if (day.kind === "none")
+        return (
+            <ForecastHeading date={forecast.date}>
+                <p>{t("no_forecast_for_this_day_yet")}</p>
+            </ForecastHeading>
+        );
+    const figure = day.kind === "issued" ? day.result : day.value;
+    const scenario =
+        day.kind === "issued" ? (forecast.outage_scenario ?? null) : null;
+    const affectedRows: Interval[] = scenario?.result.intervals ?? [];
+    const intervals: Interval[] = figure.intervals ?? [];
+    const allRows = scenarioIntervals(intervals, scenario && affectedRows);
+    const rows = chartIntervals(allRows, showFullDay, figure);
+    const time = format.intervals(
+        forecast.timezone,
+        rows.map((row) => [row.start, row.end] as const),
+    );
+    const scenarioLabel = t("with_outages_title");
+    return (
+        <>
+            {day.kind === "issued" ? (
+                <ForecastSummary
+                    forecast={forecast}
+                    result={day.result}
+                    scenario={scenario}
+                    affectedRows={affectedRows}
+                    rows={allRows}
+                />
+            ) : (
+                <RetrospectiveSummary
+                    date={forecast.date}
+                    value={day.value}
+                    rows={day.value.intervals ?? []}
+                />
+            )}
+            <CheckboxField
+                label={t("show_full_day")}
+                checked={showFullDay}
+                onChange={setShowFullDay}
+            />
+            {rows.length > 0 && (
+                <>
+                    <ForecastChart
+                        rows={rows}
+                        outlined={day.kind === "retrospective"}
+                        scenario={Boolean(scenario)}
+                        scenarioLabel={scenarioLabel}
+                        time={time}
+                    />
+                    <ForecastIntervals
+                        rows={rows}
+                        scenarioLabel={scenario ? scenarioLabel : undefined}
+                        valueLabel={
+                            day.kind === "retrospective"
+                                ? intervalText("model_forecast")
+                                : undefined
+                        }
+                        label={t("hourly_values")}
+                        formatTime={time}
+                    />
+                </>
+            )}
+        </>
+    );
+}

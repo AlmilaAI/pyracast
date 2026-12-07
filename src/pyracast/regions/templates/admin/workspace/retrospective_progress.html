@@ -1,0 +1,63 @@
+{% load i18n l10n %}
+{% if progress %}
+  {% translate "Calculation progress" as progress_label %}
+  {% translate "Pause updates" as pause_label %}
+  {% translate "Resume updates" as resume_label %}
+  {% blocktranslate with computed=progress.computed failed=progress.not_computed_count asvar completion %}Finished · Calculated {{ computed }} · Not calculated {{ failed }}{% endblocktranslate %}
+  {% blocktranslate with failed=progress.not_computed_count asvar failures_announcement %}Not calculated {{ failed }}{% endblocktranslate %}
+  <div data-retrospective-progress data-state="{{ progress.status }}" data-progress-url="{{ progress_url }}" data-snapshot-time="{{ snapshot.now|date:'H:i T' }}" data-run-heading="{{ run_heading }}" data-completion-announcement="{{ completion }}" data-failures-announcement="{{ failures_announcement }}" data-done="{{ progress.work_done|unlocalize }}" data-total="{{ progress.work_total|unlocalize }}" data-failed="{{ progress.not_computed_count|unlocalize }}">
+    <section class="panel calculation-results" aria-labelledby="calculation-heading">
+      <h2 id="calculation-heading" tabindex="-1">{{ run_heading }}</h2>
+      <p class="row-meta">{{ progress.first_day|date:"j M Y" }}{% if progress.first_day != progress.last_day %} – {{ progress.last_day|date:"j M Y" }}{% endif %}{% if snapshot.clocks %} · {{ snapshot.clocks|join:", " }}{% endif %}</p>
+      {% if progress.work_total %}
+        <progress value="{{ progress.work_done|unlocalize }}" max="{{ progress.work_total|unlocalize }}" aria-label="{{ progress_label }}"></progress>
+        <p data-retrospective-done>{% blocktranslate with done=progress.work_done total=progress.work_total %}Done: {{ done }} of {{ total }}{% endblocktranslate %}</p>
+      {% endif %}
+      {% if time_left %}
+        <p data-retrospective-estimate>{% blocktranslate with duration=time_left %}About {{ duration }} left{% endblocktranslate %}</p>
+      {% endif %}
+      {% if activity %}<p data-retrospective-activity>{{ activity }}</p>{% endif %}
+      {% if progress.status == "open" %}
+        {% url 'admin:workspace_confirm' as confirm_url %}
+        {% url 'admin:login' as sign_in_url %}
+        {% blocktranslate with time="{time}" asvar reconnecting %}Last updated {{ time }}. Reconnecting.{% endblocktranslate %}
+        {% blocktranslate with time="{time}" asvar paused %}Updates paused. Last updated {{ time }}.{% endblocktranslate %}
+        <p class="notice notice--warning" hidden data-retrospective-reconnecting data-message="{{ reconnecting }}"></p>
+        <p class="notice notice--warning" hidden data-retrospective-paused data-message="{{ paused }}"></p>
+        <p class="notice notice--warning" hidden data-retrospective-stopped>{% translate "Progress is not refreshing." %} <button class="btn btn--quiet" type="button" data-retrospective-refresh>{% translate "Refresh" %}</button></p>
+        <p class="notice notice--warning" hidden data-retrospective-proof>{% translate "Confirm your identity to see progress." %} <a class="text-link" href="{{ confirm_url }}">{% translate "Confirm identity" %}</a></p>
+        <p class="notice notice--warning" hidden data-retrospective-session>{% translate "Your session has ended." %} <a class="text-link" href="{{ sign_in_url }}">{% translate "Sign in" %}</a></p>
+      {% endif %}
+      <p class="row-meta" data-progress-summary>{% translate "Calculated" context "calculation count" %} {{ progress.computed }}{% if progress.already_there %} · {% translate "Already saved" context "calculation count" %} {{ progress.already_there }}{% endif %}{% if progress.not_computed_count %} · {% translate "Not calculated" context "calculation count" %} {{ progress.not_computed_count }}{% endif %}</p>
+      {% if progress.status == "open" %}
+        <p class="row-meta">{% translate "It runs in the background; you can close this page." %}</p>
+        <button class="text-link" type="button" hidden data-retrospective-pause data-pause-label="{{ pause_label }}" data-resume-label="{{ resume_label }}">{{ pause_label }}</button>
+      {% elif elapsed %}
+        <p class="row-meta">{% blocktranslate with time=progress.finished_at|date:"j M Y H:i T" duration=elapsed %}Finished {{ time }} · took {{ duration }}{% endblocktranslate %}</p>
+      {% else %}
+        <p class="row-meta">{% blocktranslate with time=progress.finished_at|date:"j M Y H:i T" %}Finished {{ time }}{% endblocktranslate %}</p>
+      {% endif %}
+      <p class="row-meta">{% blocktranslate with user=progress.actor_name time=progress.created_at|date:"j M Y H:i T" %}Started by {{ user }} · {{ time }}{% endblocktranslate %}</p>
+    </section>
+    {% if failures %}
+      <section class="panel" aria-labelledby="past-failures">
+        <h2 id="past-failures">{% blocktranslate with count=progress.not_computed_count %}Not calculated ({{ count }}){% endblocktranslate %}</h2>
+        {% for failure in failures %}
+          <div class="retrospective-failure">
+            <h3>{{ failure.label }} ({{ failure.group.count }})</h3>
+            <ul class="retrospective-ranges">
+              {% for span in failure.group.ranges %}
+                <li>{{ span.first|date:"j M Y" }}{% if span.first != span.last %} – {{ span.last|date:"j M Y" }}{% endif %} · {{ span.time }}</li>
+              {% endfor %}
+            </ul>
+            {% if failure.group.more %}
+              <a class="text-link" href="{{ failure.more_url }}">{% blocktranslate count count=failure.group.more %}Show {{ count }} more date range{% plural %}Show {{ count }} more date ranges{% endblocktranslate %}</a>
+            {% endif %}
+          </div>
+        {% endfor %}
+      </section>
+    {% endif %}
+  </div>
+{% else %}
+  <div data-retrospective-progress data-state="idle"></div>
+{% endif %}

@@ -1,0 +1,10 @@
+{% extends "account/email/base_message.txt" %}{% load i18n %}
+{% block content %}{% autoescape off %}{% translate "Your Pyracast verification code" %}
+
+{% translate "Enter this code in the Pyracast window where you requested it." %}
+
+{{ code }}
+
+{% include "account/email/code_expiry.txt" %}
+
+{% translate "If you did not request this, you can ignore this email." %}{% endautoescape %}{% endblock %}

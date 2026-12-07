@@ -1,0 +1,821 @@
+from dataclasses import dataclass
+
+from django.contrib.postgres.operations import CreateExtension
+from django.db.migrations.operations import RunSQL
+from django.db.migrations.operations.base import Operation
+
+type MigrationKey = tuple[str, str]
+
+
+@dataclass(frozen=True)
+class Extension:
+    name: str
+    migration: MigrationKey
+
+
+@dataclass(frozen=True)
+class Rename:
+    created_as: str
+    migration: MigrationKey
+
+
+@dataclass(frozen=True)
+class CompositeForeignKey:
+    name: str
+    table: str
+    columns: tuple[str, ...]
+    target: str
+    target_columns: tuple[str, ...]
+    migration: MigrationKey
+    rename: Rename | None = None
+
+    @property
+    def created_as(self) -> str:
+        return self.rename.created_as if self.rename else self.name
+
+    def create_sql(self) -> list[str]:
+        return [
+            f"ALTER TABLE {self.table} ADD CONSTRAINT {self.created_as} "
+            f"FOREIGN KEY ({', '.join(self.columns)}) "
+            f"REFERENCES {self.target} ({', '.join(self.target_columns)}) "
+            "DEFERRABLE INITIALLY DEFERRED"
+        ]
+
+    def drop_sql(self) -> list[str]:
+        return [f"ALTER TABLE {self.table} DROP CONSTRAINT {self.created_as}"]
+
+    def rename_sql(self, old: str, new: str) -> list[str]:
+        return [f"ALTER TABLE {self.table} RENAME CONSTRAINT {old} TO {new}"]
+
+
+@dataclass(frozen=True)
+class BodyRevision:
+    created_with: str
+    migration: MigrationKey
+
+
+@dataclass(frozen=True)
+class RowTrigger:
+    name: str
+    table: str
+    timing: str
+    function: str
+    body: str
+    migration: MigrationKey
+    revision: BodyRevision | None = None
+
+    def function_sql(self, body: str, *, replace: bool = False) -> str:
+        create = "CREATE OR REPLACE" if replace else "CREATE"
+        return f"{create} FUNCTION {self.function}() RETURNS trigger LANGUAGE plpgsql AS $${body}$$"
+
+    def create_sql(self) -> list[str]:
+        return [
+            self.function_sql(self.revision.created_with if self.revision else self.body),
+            f"CREATE TRIGGER {self.name} {self.timing} ON {self.table} "
+            f"FOR EACH ROW EXECUTE FUNCTION {self.function}()",
+        ]
+
+    def drop_sql(self) -> list[str]:
+        return [f"DROP TRIGGER {self.name} ON {self.table}", f"DROP FUNCTION {self.function}()"]
+
+
+type SchemaObject = Extension | CompositeForeignKey | RowTrigger
+
+
+NAMING = {
+    "accounts": "0005_schema_naming_convention",
+    "change_requests": "0004_schema_naming_convention",
+    "connections": "0004_schema_naming_convention",
+    "forecasts": "0004_schema_naming_convention",
+    "incidents": "0003_schema_naming_convention",
+    "metering": "0004_schema_naming_convention",
+    "notifications": "0005_schema_naming_convention",
+    "plants": "0004_schema_naming_convention",
+    "regions": "0003_schema_naming_convention",
+}
+
+
+def _owner_key(
+    name: str,
+    created_as: str,
+    table: str,
+    columns: tuple[str, ...],
+    target: str,
+    target_columns: tuple[str, ...],
+    app_label: str,
+    migration: str = "0001_initial",
+) -> CompositeForeignKey:
+    return CompositeForeignKey(
+        name,
+        table,
+        columns,
+        target,
+        target_columns,
+        (app_label, migration),
+        Rename(created_as, (app_label, NAMING[app_label])),
+    )
+
+
+# The body is compared verbatim with pg_proc.prosrc, whitespace included. It restates the
+# publication lineage rule of plants/forecast_archive.py; DELETE stays unguarded for the purge.
+_ISSUANCE_GUARD = """
+            BEGIN
+                IF TG_OP = 'UPDATE' THEN
+                    RAISE EXCEPTION 'Published forecast issuances are immutable'
+                        USING ERRCODE = '23514';
+                END IF;
+                IF NOT EXISTS (
+                    SELECT 1
+                    FROM forecasts_forecastsnapshot AS source
+                    JOIN plants_plantconfiguration AS configuration
+                      ON configuration.binding_id = source.binding_id
+                    WHERE source.id = NEW.snapshot_id
+                      AND configuration.id = NEW.configuration_id
+                      AND configuration.plant_id = NEW.plant_id
+                      AND configuration.created_at <= source.collected_at
+                      AND source.source_kind = 'forecast'
+                      AND source.collected_at <= NEW.published_at
+                      AND source.collected_at < NEW.cutoff_at
+                      AND (source.issued_at IS NULL OR source.issued_at <= source.collected_at)
+                      AND (
+                        NEW.calibration_id IS NULL OR EXISTS (
+                            SELECT 1
+                            FROM plants_calibrationrun AS calibration
+                            JOIN plants_calibrationactivation AS activation
+                              ON activation.calibration_id = calibration.id
+                             AND activation.configuration_id = NEW.configuration_id
+                            WHERE calibration.id = NEW.calibration_id
+                              AND calibration.configuration_id = NEW.configuration_id
+                              AND calibration.factor = NEW.factor
+                              AND calibration.status = 'ready'
+                              AND calibration.created_at <= source.collected_at
+                              AND calibration.cutoff_at <= source.collected_at
+                              AND calibration.completed_at <= source.collected_at
+                              AND activation.created_at <= source.collected_at
+                        )
+                      )
+                ) THEN
+                    RAISE EXCEPTION 'Forecast issuance acquisition lineage is invalid'
+                        USING ERRCODE = '23514';
+                END IF;
+                RETURN NEW;
+            END;
+            """
+
+# DELETE stays unguarded on every archive table for the trash purge.
+_OBSERVATION_GUARD = """
+            BEGIN
+                IF TG_OP = 'UPDATE' THEN
+                    IF NOT (OLD.is_current AND NOT NEW.is_current)
+                        OR to_jsonb(NEW) - 'is_current' <> to_jsonb(OLD) - 'is_current' THEN
+                        RAISE EXCEPTION 'Production observation revisions are immutable'
+                            USING ERRCODE = '23514';
+                    END IF;
+                ELSIF NEW.supersedes_id IS NOT NULL AND NOT EXISTS (
+                    SELECT 1
+                    FROM plants_productionobservation AS previous
+                    WHERE previous.id = NEW.supersedes_id
+                      AND previous.plant_id = NEW.plant_id
+                      AND previous.starts_at = NEW.starts_at
+                      AND previous.ends_at = NEW.ends_at
+                ) THEN
+                    RAISE EXCEPTION 'A production revision supersedes the same plant and interval'
+                        USING ERRCODE = '23514';
+                END IF;
+                RETURN NEW;
+            END;
+            """
+
+
+# The collection stores a snapshot and publishes it by setting available_at
+# (forecasts/jobs/publish.py); every other column is the acquisition and never changes.
+_SNAPSHOT_GUARD = """
+            BEGIN
+                IF OLD.available_at IS NOT NULL
+                    OR to_jsonb(NEW) - 'available_at' <> to_jsonb(OLD) - 'available_at' THEN
+                    RAISE EXCEPTION 'Forecast snapshot acquisitions are immutable'
+                        USING ERRCODE = '23514';
+                END IF;
+                RETURN NEW;
+            END;
+            """
+# The body forecasts 0003 created, while the collection still attached a weather reference.
+_SNAPSHOT_GUARD_WITH_WEATHER = """
+            BEGIN
+                IF OLD.available_at IS NOT NULL
+                    OR to_jsonb(NEW) - 'available_at' - 'weather_payload' - 'weather_error'
+                        <> to_jsonb(OLD) - 'available_at' - 'weather_payload' - 'weather_error' THEN
+                    RAISE EXCEPTION 'Forecast snapshot acquisitions are immutable'
+                        USING ERRCODE = '23514';
+                END IF;
+                RETURN NEW;
+            END;
+            """
+
+# A choice belongs to a member of the schedule's workspace; DELETE stays unguarded for the purge.
+_MEMBER_ROLE_GUARD = """
+            BEGIN
+                IF NOT EXISTS (
+                    SELECT 1
+                    FROM notifications_reminderschedule AS schedule
+                    JOIN regions_region AS region ON region.id = schedule.region_id
+                    JOIN accounts_membership AS membership
+                      ON membership.tenant_id = region.tenant_id
+                    WHERE schedule.id = NEW.schedule_id
+                      AND membership.id = NEW.membership_id
+                ) THEN
+                    RAISE EXCEPTION 'A reminder member role names a member of its workspace'
+                        USING ERRCODE = '23514';
+                END IF;
+                RETURN NEW;
+            END;
+            """
+
+
+def _immutable(table: str, rows: str, migration: MigrationKey) -> RowTrigger:
+    short = table.split("_", 1)[1]
+    body = f"""
+            BEGIN
+                RAISE EXCEPTION '{rows} are immutable' USING ERRCODE = '23514';
+            END;
+            """
+    return RowTrigger(
+        f"{short}_immutable", table, "BEFORE UPDATE", f"refuse_{short}_update", body, migration
+    )
+
+
+# Raw database objects that Django models cannot declare. Each names the migration that
+# creates it; an object added later belongs to the new migration that creates it, never to an
+# applied one. The catalog test compares this list with the built schema.
+SCHEMA_OBJECTS: tuple[SchemaObject, ...] = (
+    # Needed by the GiST exclusion constraints of plants and incidents. Production provisions it
+    # administratively (deploy/bootstrap.sql); the migration then skips the statement.
+    Extension("btree_gist", ("accounts", "0001_initial")),
+    _owner_key(
+        "region_approved_binding_fk",
+        "approved_binding_region_fk",
+        "regions_region",
+        ("approved_binding_id", "id"),
+        "connections_sitebinding",
+        ("id", "region_id"),
+        "connections",
+        "0002_initial",
+    ),
+    _owner_key(
+        "requestattempt_binding_provider_account_fk",
+        "request_binding_account_fk",
+        "forecasts_requestattempt",
+        ("binding_id", "provider_account_id"),
+        "connections_sitebinding",
+        ("id", "provider_account_id"),
+        "forecasts",
+    ),
+    _owner_key(
+        "requestattempt_job_binding_fk",
+        "request_job_binding_fk",
+        "forecasts_requestattempt",
+        ("job_id", "binding_id"),
+        "forecasts_collectionjob",
+        ("id", "binding_id"),
+        "forecasts",
+    ),
+    _owner_key(
+        "collectionjob_reference_import_binding_fk",
+        "collection_import_binding_fk",
+        "forecasts_collectionjob",
+        ("reference_import_id", "binding_id"),
+        "forecasts_historicalreferenceimport",
+        ("id", "binding_id"),
+        "forecasts",
+    ),
+    _owner_key(
+        "forecastsnapshot_job_binding_fk",
+        "snapshot_job_binding_fk",
+        "forecasts_forecastsnapshot",
+        ("job_id", "binding_id"),
+        "forecasts_collectionjob",
+        ("id", "binding_id"),
+        "forecasts",
+    ),
+    _owner_key(
+        "referencecapacitynormalization_snapshot_target_binding_fk",
+        "normalization_snapshot_binding_fk",
+        "forecasts_referencecapacitynormalization",
+        ("snapshot_id", "target_binding_id"),
+        "forecasts_forecastsnapshot",
+        ("id", "binding_id"),
+        "forecasts",
+    ),
+    _owner_key(
+        "plant_current_configuration_fk",
+        "plant_current_config_owner_fk",
+        "plants_plant",
+        ("current_configuration_id", "id"),
+        "plants_plantconfiguration",
+        ("id", "plant_id"),
+        "plants",
+    ),
+    _owner_key(
+        "plantconfiguration_plant_region_fk",
+        "configuration_plant_region_fk",
+        "plants_plantconfiguration",
+        ("plant_id", "region_id"),
+        "plants_plant",
+        ("id", "region_id"),
+        "plants",
+    ),
+    _owner_key(
+        "plantconfiguration_binding_region_fk",
+        "configuration_binding_region_fk",
+        "plants_plantconfiguration",
+        ("binding_id", "region_id"),
+        "connections_sitebinding",
+        ("id", "region_id"),
+        "plants",
+    ),
+    _owner_key(
+        "productionobservation_configuration_plant_fk",
+        "observation_config_owner_fk",
+        "plants_productionobservation",
+        ("configuration_id", "plant_id"),
+        "plants_plantconfiguration",
+        ("id", "plant_id"),
+        "plants",
+    ),
+    _owner_key(
+        "calibrationrun_configuration_plant_fk",
+        "calibration_config_owner_fk",
+        "plants_calibrationrun",
+        ("configuration_id", "plant_id"),
+        "plants_plantconfiguration",
+        ("id", "plant_id"),
+        "plants",
+    ),
+    _owner_key(
+        "calibrationrun_configuration_binding_fk",
+        "calibration_config_binding_fk",
+        "plants_calibrationrun",
+        ("configuration_id", "binding_id"),
+        "plants_plantconfiguration",
+        ("id", "binding_id"),
+        "plants",
+    ),
+    _owner_key(
+        "calibrationactivation_configuration_plant_fk",
+        "activation_config_owner_fk",
+        "plants_calibrationactivation",
+        ("configuration_id", "plant_id"),
+        "plants_plantconfiguration",
+        ("id", "plant_id"),
+        "plants",
+    ),
+    _owner_key(
+        "calibrationactivation_calibration_configuration_fk",
+        "activation_calibration_config_fk",
+        "plants_calibrationactivation",
+        ("calibration_id", "configuration_id"),
+        "plants_calibrationrun",
+        ("id", "configuration_id"),
+        "plants",
+    ),
+    _owner_key(
+        "calibrationrun_comparison_activation_configuration_fk",
+        "calibration_comparison_config_fk",
+        "plants_calibrationrun",
+        ("comparison_activation_id", "configuration_id"),
+        "plants_calibrationactivation",
+        ("id", "configuration_id"),
+        "plants",
+    ),
+    _owner_key(
+        "forecastissuance_configuration_plant_fk",
+        "issuance_configuration_owner_fk",
+        "plants_forecastissuance",
+        ("configuration_id", "plant_id"),
+        "plants_plantconfiguration",
+        ("id", "plant_id"),
+        "plants",
+    ),
+    _owner_key(
+        "forecastissuance_calibration_configuration_fk",
+        "issuance_calibration_configuration_fk",
+        "plants_forecastissuance",
+        ("calibration_id", "configuration_id"),
+        "plants_calibrationrun",
+        ("id", "configuration_id"),
+        "plants",
+    ),
+    RowTrigger(
+        "immutable_forecast_issuance",
+        "plants_forecastissuance",
+        "BEFORE INSERT OR UPDATE",
+        "guard_forecast_issuance",
+        _ISSUANCE_GUARD,
+        ("plants", "0001_initial"),
+    ),
+    _owner_key(
+        "plantincident_declared_configuration_plant_fk",
+        "incident_declared_config_owner_fk",
+        "incidents_plantincident",
+        ("declared_configuration_id", "plant_id"),
+        "plants_plantconfiguration",
+        ("id", "plant_id"),
+        "incidents",
+    ),
+    CompositeForeignKey(
+        "outagecandidate_incident_plant_fk",
+        "incidents_outagecandidate",
+        ("incident_id", "plant_id"),
+        "incidents_plantincident",
+        ("id", "plant_id"),
+        ("incidents", "0005_outage_detection"),
+    ),
+    CompositeForeignKey(
+        "outagedetectionscan_configuration_plant_fk",
+        "incidents_outagedetectionscan",
+        ("configuration_id", "plant_id"),
+        "plants_plantconfiguration",
+        ("id", "plant_id"),
+        ("incidents", "0005_outage_detection"),
+    ),
+    _owner_key(
+        "epiascollectionjob_connection_plant_fk",
+        "epias_job_connection_plant_fk",
+        "metering_epiascollectionjob",
+        ("connection_id", "plant_id"),
+        "metering_epiasconnection",
+        ("id", "plant_id"),
+        "metering",
+    ),
+    _owner_key(
+        "epiascollectionjob_configuration_plant_fk",
+        "epias_job_configuration_plant_fk",
+        "metering_epiascollectionjob",
+        ("configuration_id", "plant_id"),
+        "plants_plantconfiguration",
+        ("id", "plant_id"),
+        "metering",
+    ),
+    _owner_key(
+        "epiassnapshot_job_connection_configuration_fk",
+        "epias_snapshot_job_lineage_fk",
+        "metering_epiassnapshot",
+        ("job_id", "connection_id", "configuration_id"),
+        "metering_epiascollectionjob",
+        ("id", "connection_id", "configuration_id"),
+        "metering",
+    ),
+    _owner_key(
+        "changerequest_configuration_plant_fk",
+        "proposal_configuration_owner_fk",
+        "change_requests_changerequest",
+        ("configuration_id", "plant_id"),
+        "plants_plantconfiguration",
+        ("id", "plant_id"),
+        "change_requests",
+    ),
+    CompositeForeignKey(
+        "methodissue_configuration_plant_fk",
+        "plants_methodissue",
+        ("configuration_id", "plant_id"),
+        "plants_plantconfiguration",
+        ("id", "plant_id"),
+        ("plants", "0011_shadow_forecast_issues"),
+    ),
+    CompositeForeignKey(
+        "methodissue_facts_plant_fk",
+        "plants_methodissue",
+        ("facts_id", "plant_id"),
+        "plants_plantmethodfacts",
+        ("id", "plant_id"),
+        ("plants", "0011_shadow_forecast_issues"),
+    ),
+    CompositeForeignKey(
+        "retrospectiverequest_facts_plant_fk",
+        "method_forecasts_retrospectiverequest",
+        ("facts_id", "plant_id"),
+        "plants_plantmethodfacts",
+        ("id", "plant_id"),
+        ("method_forecasts", "0002_retrospective_values"),
+    ),
+    CompositeForeignKey(
+        "methodissue_capacity_plant_fk",
+        "plants_methodissue",
+        ("capacity_id", "plant_id"),
+        "plants_plantcapacity",
+        ("id", "plant_id"),
+        ("plants", "0017_plant_capacity"),
+    ),
+    CompositeForeignKey(
+        "retrospectiverequest_capacity_plant_fk",
+        "method_forecasts_retrospectiverequest",
+        ("capacity_id", "plant_id"),
+        "plants_plantcapacity",
+        ("id", "plant_id"),
+        ("method_forecasts", "0006_retrospective_capacity"),
+    ),
+    _immutable(
+        "plants_plantcapacity", "Recorded capacity lists", ("plants", "0017_plant_capacity")
+    ),
+    _immutable(
+        "plants_plantcapacityrow", "Recorded capacity rows", ("plants", "0017_plant_capacity")
+    ),
+    _immutable(
+        "method_forecasts_methodcheck",
+        "Recorded forecast checks",
+        ("method_forecasts", "0004_morning_checks"),
+    ),
+    _immutable(
+        "plants_plantmethodfacts",
+        "Recorded plant method facts",
+        ("plants", "0011_shadow_forecast_issues"),
+    ),
+    _immutable(
+        "plants_methodissue",
+        "Stored method issues",
+        ("plants", "0011_shadow_forecast_issues"),
+    ),
+    _immutable(
+        "plants_publishedseries",
+        "Recorded forecast publications",
+        ("plants", "0012_published_series"),
+    ),
+    _immutable(
+        "forecasts_historicalreferenceimport",
+        "Stored historical reference imports",
+        ("forecasts", "0003_lease_import_and_archive_checks"),
+    ),
+    RowTrigger(
+        "forecastsnapshot_publication_guard",
+        "forecasts_forecastsnapshot",
+        "BEFORE UPDATE",
+        "guard_forecastsnapshot_publication",
+        _SNAPSHOT_GUARD,
+        ("forecasts", "0003_lease_import_and_archive_checks"),
+        BodyRevision(_SNAPSHOT_GUARD_WITH_WEATHER, ("forecasts", "0007_remove_weather_reference")),
+    ),
+    _immutable(
+        "metering_epiassnapshot",
+        "Stored EPIAS snapshots",
+        ("metering", "0003_lease_check_and_snapshot_trigger"),
+    ),
+    RowTrigger(
+        "officialschedulemapping_identity_guard",
+        "metering_officialschedulemapping",
+        "BEFORE INSERT OR UPDATE",
+        "guard_officialschedulemapping_identity",
+        """
+            BEGIN
+                IF TG_OP = 'INSERT' THEN
+                    IF NEW.source = 'epias_pms' AND NOT EXISTS (
+                        SELECT 1 FROM metering_epiasconnectionrevision AS revision
+                        JOIN metering_epiasconnection AS connection
+                            ON connection.id = revision.connection_id
+                        WHERE revision.id = NEW.connection_revision_id
+                            AND connection.plant_id = NEW.plant_id
+                            AND revision.eic = NEW.plant_eic
+                    ) THEN
+                        RAISE EXCEPTION 'Official schedule connection belongs to another identity'
+                            USING ERRCODE = '23514';
+                    END IF;
+                    RETURN NEW;
+                END IF;
+                IF NEW.plant_id IS DISTINCT FROM OLD.plant_id
+                   OR NEW.starts_on IS DISTINCT FROM OLD.starts_on
+                   OR NEW.measurement_basis IS DISTINCT FROM OLD.measurement_basis
+                   OR NEW.created_at IS DISTINCT FROM OLD.created_at
+                   OR NEW.source IS DISTINCT FROM OLD.source
+                   OR NEW.plant_eic IS DISTINCT FROM OLD.plant_eic
+                   OR NEW.pms_plant_id IS DISTINCT FROM OLD.pms_plant_id
+                   OR NEW.connection_revision_id IS DISTINCT FROM OLD.connection_revision_id
+                   OR (OLD.revoked_at IS NOT NULL AND
+                       NEW.revoked_at IS DISTINCT FROM OLD.revoked_at)
+                   OR (OLD.ends_before IS NOT NULL AND
+                       (NEW.ends_before IS NULL OR NEW.ends_before > OLD.ends_before))
+                THEN
+                    RAISE EXCEPTION 'Official schedule mapping identity is immutable'
+                        USING ERRCODE = '23514';
+                END IF;
+                RETURN NEW;
+            END;
+            """,
+        ("metering", "0006_official_plant_schedules"),
+    ),
+    _immutable(
+        "metering_officialschedulebasis",
+        "Recorded KGUP measurement-basis confirmations",
+        ("metering", "0006_official_plant_schedules"),
+    ),
+    _immutable(
+        "metering_officialscheduleunit",
+        "Recorded KGUP unit identities",
+        ("metering", "0006_official_plant_schedules"),
+    ),
+    _immutable(
+        "metering_officialschedulesnapshot",
+        "Archived first KGUP snapshots",
+        ("metering", "0006_official_plant_schedules"),
+    ),
+    _immutable(
+        "metering_officialschedulehour",
+        "Archived first KGUP schedule hours",
+        ("metering", "0006_official_plant_schedules"),
+    ),
+    RowTrigger(
+        "hostedrun_immutable",
+        "hosted_weather_hostedrun",
+        "BEFORE DELETE OR UPDATE",
+        "refuse_hostedrun_change",
+        """
+            BEGIN
+                RAISE EXCEPTION 'Stored hosted runs are immutable' USING ERRCODE = '23514';
+            END;
+            """,
+        ("hosted_weather", "0001_initial"),
+    ),
+    RowTrigger(
+        "supportvisit_close_once",
+        "accounts_supportvisit",
+        "BEFORE DELETE OR UPDATE",
+        "guard_supportvisit_change",
+        """
+            BEGIN
+                IF TG_OP = 'DELETE' THEN
+                    IF OLD.started_at <= statement_timestamp() - INTERVAL '365 days' THEN
+                        RETURN OLD;
+                    END IF;
+                ELSIF OLD.closed_at IS NULL AND NEW.closed_at IS NOT NULL
+                    AND to_jsonb(NEW) - 'closed_at' - 'closing' =
+                        to_jsonb(OLD) - 'closed_at' - 'closing' THEN
+                    RETURN NEW;
+                END IF;
+                RAISE EXCEPTION 'Support visits can only close once and are retained for 365 days'
+                    USING ERRCODE = '23514';
+            END;
+            """,
+        ("accounts", "0010_support_visits"),
+    ),
+    RowTrigger(
+        "supportread_insert_only",
+        "accounts_supportread",
+        "BEFORE DELETE OR UPDATE",
+        "guard_supportread_change",
+        """
+            BEGIN
+                IF TG_OP = 'DELETE'
+                    AND OLD.read_at <= statement_timestamp() - INTERVAL '365 days' THEN
+                    RETURN OLD;
+                END IF;
+                RAISE EXCEPTION 'Support reads are immutable and retained for 365 days'
+                    USING ERRCODE = '23514';
+            END;
+            """,
+        ("accounts", "0010_support_visits"),
+    ),
+    RowTrigger(
+        "supportediting_insert_only",
+        "accounts_supportediting",
+        "BEFORE DELETE OR UPDATE",
+        "guard_supportediting_change",
+        """
+            BEGIN
+                IF TG_OP = 'DELETE' AND OLD.at <= statement_timestamp() - INTERVAL '365 days' THEN
+                    RETURN OLD;
+                END IF;
+                RAISE EXCEPTION 'Support editing switches are immutable and retained for 365 days'
+                    USING ERRCODE = '23514';
+            END;
+            """,
+        ("accounts", "0014_support_editing_and_changes"),
+    ),
+    RowTrigger(
+        "supportchange_insert_only",
+        "accounts_supportchange",
+        "BEFORE DELETE OR UPDATE",
+        "guard_supportchange_change",
+        """
+            BEGIN
+                IF TG_OP = 'DELETE' AND OLD.at <= statement_timestamp() - INTERVAL '365 days' THEN
+                    RETURN OLD;
+                END IF;
+                RAISE EXCEPTION 'Support changes are immutable and retained for 365 days'
+                    USING ERRCODE = '23514';
+            END;
+            """,
+        ("accounts", "0014_support_editing_and_changes"),
+    ),
+    RowTrigger(
+        "membership_platform_account_guard",
+        "accounts_membership",
+        "BEFORE INSERT OR UPDATE OF user_id",
+        "guard_membership_platform_account",
+        """
+            DECLARE
+                platform_account boolean;
+            BEGIN
+                SELECT is_staff OR is_superuser INTO platform_account
+                FROM auth_user WHERE id = NEW.user_id FOR SHARE;
+                IF NOT FOUND THEN
+                    RAISE EXCEPTION 'Workspace memberships require an existing account'
+                        USING ERRCODE = '23503';
+                END IF;
+                IF platform_account THEN
+                    RAISE EXCEPTION
+                        'Platform administrator accounts cannot hold a workspace membership'
+                        USING ERRCODE = '23514';
+                END IF;
+                RETURN NEW;
+            END;
+            """,
+        ("accounts", "0012_platform_accounts_hold_no_membership"),
+    ),
+    RowTrigger(
+        "user_platform_flags_guard",
+        "auth_user",
+        "BEFORE INSERT OR UPDATE OF id, is_staff, is_superuser",
+        "guard_user_platform_flags",
+        """
+            BEGIN
+                IF (NEW.is_staff OR NEW.is_superuser)
+                    AND EXISTS (SELECT 1 FROM accounts_membership WHERE user_id = NEW.id) THEN
+                    RAISE EXCEPTION
+                        'Platform administrator accounts cannot hold a workspace membership'
+                        USING ERRCODE = '23514';
+                END IF;
+                RETURN NEW;
+            END;
+            """,
+        ("accounts", "0012_platform_accounts_hold_no_membership"),
+    ),
+    CompositeForeignKey(
+        "plantsubmission_base_configuration_plant_fk",
+        "plants_plantsubmission",
+        ("base_configuration_id", "plant_id"),
+        "plants_plantconfiguration",
+        ("id", "plant_id"),
+        ("plants", "0007_plant_parameters_revision"),
+    ),
+    RowTrigger(
+        "productionobservation_revision_guard",
+        "plants_productionobservation",
+        "BEFORE INSERT OR UPDATE",
+        "guard_productionobservation_revision",
+        _OBSERVATION_GUARD,
+        ("plants", "0003_lease_check_and_observation_trigger"),
+    ),
+    RowTrigger(
+        "remindermemberrole_workspace_guard",
+        "notifications_remindermemberrole",
+        "BEFORE INSERT OR UPDATE",
+        "guard_remindermemberrole_workspace",
+        _MEMBER_ROLE_GUARD,
+        ("notifications", "0011_recipient_roles"),
+    ),
+)
+
+
+def operations(app_label: str, migration: str) -> list[Operation]:
+    selected = [item for item in SCHEMA_OBJECTS if item.migration == (app_label, migration)]
+    created: list[Operation] = [
+        CreateExtension(item.name) for item in selected if isinstance(item, Extension)
+    ]
+    raw = [item for item in selected if not isinstance(item, Extension)]
+    if raw:
+        created.append(
+            RunSQL(
+                [sql for item in raw for sql in item.create_sql()],
+                [sql for item in reversed(raw) for sql in item.drop_sql()],
+            )
+        )
+    renamed = [
+        item
+        for item in SCHEMA_OBJECTS
+        if isinstance(item, CompositeForeignKey)
+        and item.rename
+        and item.rename.migration == (app_label, migration)
+    ]
+    if renamed:
+        created.append(
+            RunSQL(
+                [sql for item in renamed for sql in item.rename_sql(item.created_as, item.name)],
+                [sql for item in renamed for sql in item.rename_sql(item.name, item.created_as)],
+            )
+        )
+    revised = [
+        (item, item.revision)
+        for item in SCHEMA_OBJECTS
+        if isinstance(item, RowTrigger)
+        and item.revision
+        and item.revision.migration == (app_label, migration)
+    ]
+    if revised:
+        created.append(
+            RunSQL(
+                [item.function_sql(item.body, replace=True) for item, _ in revised],
+                [
+                    item.function_sql(revision.created_with, replace=True)
+                    for item, revision in revised
+                ],
+            )
+        )
+    return created

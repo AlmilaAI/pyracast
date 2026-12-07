@@ -1,0 +1,7 @@
+<div data-retrospective-selection>
+  {% load i18n %}
+  {% if show_whole_period %}
+    <p><a class="text-link" href="{{ whole_period_url }}" data-retrospective-whole-period>{% blocktranslate with first=period.first|date:"j M Y" last=period.last|date:"j M Y" %}Whole period ({{ first }} – {{ last }}){% endblocktranslate %}</a></p>
+  {% endif %}
+  <p id="calculation-size" class="row-meta" role="status" data-retrospective-size data-selection-state="{{ size_state }}">{{ size_line }}</p>
+</div>

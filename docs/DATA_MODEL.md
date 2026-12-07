@@ -1,0 +1,2515 @@
+# Data model
+
+> Generated from the Django migrations; do not edit by hand. Regenerate with
+> `uv run python scripts/generate_er_diagram.py`; its `--check` option fails when this file is stale.
+
+Column types are PostgreSQL types with every character outside letters, digits and
+underscores replaced by `_`. Keys: `PK` primary, `FK` foreign, `UK` unique. Column
+comments mark nullable columns and name the referenced column of a foreign key.
+Relationship labels name the foreign key column on the child table. Constraint and
+index definitions are the DDL Django emits, with whitespace other than spaces and
+non-printing characters shown as `\uXXXX` escapes. Implicit indexes on foreign key
+and `db_index` columns are not listed.
+
+Foreign keys from model fields are `DEFERRABLE INITIALLY DEFERRED`.
+Composite foreign keys and triggers exist only in `RunSQL` migrations; they are read
+from the migration files and listed with the constraints of their table as written
+there, under their latest name, not drawn as relationships. Schema changes made by
+migration Python code are not visible to this document, and `django_migrations` has
+no model and is not shown.
+
+## Overview
+
+96 tables and 171 single-column foreign keys.
+
+```mermaid
+erDiagram
+    accounts_membership
+    accounts_supportchange
+    accounts_supportediting
+    accounts_supportread
+    accounts_supportvisit
+    accounts_tenant
+    accounts_userlanguagepreference
+    accounts_workspaceadminchange
+    accounts_workspaceinvitation
+    accounts_workspacememberremoval
+    pyracast_authentication_cache
+    regions_auditevent
+    regions_region
+    regions_regionlocationchangerequest
+    connections_provideraccount
+    connections_sitebinding
+    forecasts_collectionjob
+    forecasts_dispatcherstatus
+    forecasts_forecastresult
+    forecasts_forecastsnapshot
+    forecasts_historicalreferenceimport
+    forecasts_referencecapacitynormalization
+    forecasts_requestattempt
+    plants_calibrationactivation
+    plants_calibrationrun
+    plants_forecastissuance
+    plants_methodissue
+    plants_plant
+    plants_plantcapacity
+    plants_plantcapacityrow
+    plants_plantconfiguration
+    plants_plantevent
+    plants_plantmethodfacts
+    plants_plantproductionplan
+    plants_plantproductionplanhour
+    plants_plantsubmission
+    plants_productionobservation
+    plants_publishedseries
+    incidents_incidentrevision
+    incidents_outagecandidate
+    incidents_outagecandidateevidence
+    incidents_outagedetectionscan
+    incidents_outagereferencedecision
+    incidents_plantincident
+    notifications_deliveryrecipient
+    notifications_notificationdelivery
+    notifications_notificationsettings
+    notifications_outboundmail
+    notifications_remindermemberrole
+    notifications_reminderrecipient
+    notifications_reminderrecipienttie
+    notifications_reminderschedule
+    metering_eiclookup
+    metering_eicverification
+    metering_epiascollectionjob
+    metering_epiasconnection
+    metering_epiasconnectionrevision
+    metering_epiassnapshot
+    metering_marketaccount
+    metering_officialschedulebasis
+    metering_officialschedulehour
+    metering_officialschedulejob
+    metering_officialschedulemapping
+    metering_officialschedulesnapshot
+    metering_officialscheduleunit
+    metering_schedulediscoveryjob
+    hosted_weather_hostedrun
+    hosted_weather_hostedrunrecheck
+    hosted_weather_weatherhistoryallowance
+    hosted_weather_weatherhistoryhold
+    hosted_weather_weatherhistoryload
+    hosted_weather_weatherhistorysettings
+    method_forecasts_methodcheck
+    method_forecasts_methodslotjob
+    method_forecasts_outageshadowsample
+    method_forecasts_retrospectiverequest
+    method_forecasts_retrospectiveunit
+    change_requests_changerequest
+    change_requests_incidentchange
+    change_requests_productionchangeitem
+    auth_group
+    auth_group_permissions
+    auth_permission
+    auth_user
+    auth_user_groups
+    auth_user_user_permissions
+    django_content_type
+    django_session
+    django_admin_log
+    account_emailaddress
+    account_emailconfirmation
+    socialaccount_socialaccount
+    socialaccount_socialapp
+    socialaccount_socialtoken
+    mfa_authenticator
+    usersessions_usersession
+    auth_user ||--o{ accounts_membership : "user_id"
+    accounts_tenant ||--o{ accounts_membership : "tenant_id"
+    accounts_supportvisit ||--o{ accounts_supportchange : "visit_id"
+    accounts_supportvisit ||--o{ accounts_supportediting : "visit_id"
+    accounts_supportvisit ||--o{ accounts_supportread : "visit_id"
+    auth_user ||--o{ accounts_supportvisit : "user_id"
+    auth_user ||--o| accounts_userlanguagepreference : "user_id"
+    auth_user ||--o{ accounts_workspaceadminchange : "actor_id"
+    auth_user ||--o{ accounts_workspaceadminchange : "administrator_id"
+    auth_user |o--o{ accounts_workspaceadminchange : "previous_administrator_id"
+    accounts_tenant ||--o{ accounts_workspaceadminchange : "tenant_id"
+    auth_user ||--o{ accounts_workspaceinvitation : "created_by_id"
+    accounts_tenant ||--o{ accounts_workspaceinvitation : "tenant_id"
+    auth_user |o--o{ accounts_workspaceinvitation : "accepted_by_id"
+    auth_user ||--o{ accounts_workspacememberremoval : "actor_id"
+    accounts_tenant ||--o{ accounts_workspacememberremoval : "tenant_id"
+    auth_user ||--o{ accounts_workspacememberremoval : "user_id"
+    auth_user ||--o{ regions_auditevent : "actor_id"
+    connections_provideraccount |o--o{ regions_auditevent : "provider_account_id"
+    regions_region |o--o{ regions_auditevent : "region_id"
+    connections_sitebinding |o--o{ regions_region : "approved_binding_id"
+    accounts_tenant ||--o{ regions_region : "tenant_id"
+    regions_region ||--o{ regions_regionlocationchangerequest : "region_id"
+    auth_user ||--o{ regions_regionlocationchangerequest : "requested_by_id"
+    auth_user |o--o{ regions_regionlocationchangerequest : "reviewed_by_id"
+    auth_user |o--o{ connections_provideraccount : "authorized_by_id"
+    connections_provideraccount ||--o{ connections_sitebinding : "provider_account_id"
+    regions_region ||--o{ connections_sitebinding : "region_id"
+    connections_sitebinding ||--o{ forecasts_collectionjob : "binding_id"
+    forecasts_historicalreferenceimport |o--o{ forecasts_collectionjob : "reference_import_id"
+    forecasts_forecastsnapshot ||--o| forecasts_forecastresult : "snapshot_id"
+    connections_sitebinding ||--o{ forecasts_forecastsnapshot : "binding_id"
+    forecasts_collectionjob ||--o| forecasts_forecastsnapshot : "job_id"
+    connections_sitebinding ||--o{ forecasts_historicalreferenceimport : "binding_id"
+    auth_user ||--o{ forecasts_historicalreferenceimport : "imported_by_id"
+    auth_user ||--o{ forecasts_referencecapacitynormalization : "authorized_by_id"
+    forecasts_forecastsnapshot ||--o| forecasts_referencecapacitynormalization : "snapshot_id"
+    forecasts_forecastsnapshot ||--o{ forecasts_referencecapacitynormalization : "source_snapshot_id"
+    connections_sitebinding ||--o{ forecasts_referencecapacitynormalization : "target_binding_id"
+    connections_sitebinding |o--o{ forecasts_requestattempt : "binding_id"
+    forecasts_collectionjob |o--o{ forecasts_requestattempt : "job_id"
+    connections_provideraccount ||--o{ forecasts_requestattempt : "provider_account_id"
+    auth_user |o--o{ plants_calibrationactivation : "actor_id"
+    plants_calibrationrun |o--o{ plants_calibrationactivation : "calibration_id"
+    plants_plant ||--o{ plants_calibrationactivation : "plant_id"
+    plants_plantconfiguration ||--o{ plants_calibrationactivation : "configuration_id"
+    connections_sitebinding ||--o{ plants_calibrationrun : "binding_id"
+    plants_calibrationactivation |o--o{ plants_calibrationrun : "comparison_activation_id"
+    auth_user |o--o{ plants_calibrationrun : "requested_by_id"
+    plants_plant ||--o{ plants_calibrationrun : "plant_id"
+    plants_plantconfiguration ||--o{ plants_calibrationrun : "configuration_id"
+    plants_plantcapacity |o--o{ plants_calibrationrun : "capacity_id"
+    plants_calibrationrun |o--o{ plants_forecastissuance : "calibration_id"
+    forecasts_forecastsnapshot ||--o{ plants_forecastissuance : "snapshot_id"
+    plants_plant ||--o{ plants_forecastissuance : "plant_id"
+    plants_plantconfiguration ||--o{ plants_forecastissuance : "configuration_id"
+    plants_plantconfiguration |o--o{ plants_methodissue : "configuration_id"
+    plants_plant ||--o{ plants_methodissue : "plant_id"
+    plants_plantmethodfacts ||--o{ plants_methodissue : "facts_id"
+    plants_plantcapacity ||--o{ plants_methodissue : "capacity_id"
+    auth_user |o--o{ plants_plant : "automatic_calibration_enabled_by_id"
+    regions_region ||--o{ plants_plant : "region_id"
+    plants_plantconfiguration |o--o{ plants_plant : "current_configuration_id"
+    auth_user ||--o{ plants_plantcapacity : "actor_id"
+    plants_plant ||--o{ plants_plantcapacity : "plant_id"
+    plants_plantcapacity ||--o{ plants_plantcapacityrow : "capacity_id"
+    connections_sitebinding |o--o{ plants_plantconfiguration : "binding_id"
+    auth_user ||--o{ plants_plantconfiguration : "created_by_id"
+    plants_plant ||--o{ plants_plantconfiguration : "plant_id"
+    regions_region ||--o{ plants_plantconfiguration : "region_id"
+    auth_user |o--o{ plants_plantevent : "actor_id"
+    plants_plant ||--o{ plants_plantevent : "plant_id"
+    auth_user ||--o{ plants_plantmethodfacts : "actor_id"
+    plants_plant ||--o{ plants_plantmethodfacts : "plant_id"
+    plants_plant ||--o{ plants_plantproductionplan : "plant_id"
+    auth_user |o--o{ plants_plantproductionplan : "recorded_by_id"
+    auth_user |o--o{ plants_plantproductionplanhour : "cost_recorded_by_id"
+    plants_plantproductionplan ||--o{ plants_plantproductionplanhour : "plan_id"
+    plants_plant ||--o| plants_plantsubmission : "plant_id"
+    auth_user ||--o{ plants_plantsubmission : "submitted_by_id"
+    plants_plantconfiguration |o--o{ plants_plantsubmission : "base_configuration_id"
+    plants_plantconfiguration ||--o{ plants_productionobservation : "configuration_id"
+    plants_plant ||--o{ plants_productionobservation : "plant_id"
+    auth_user ||--o{ plants_productionobservation : "recorded_by_id"
+    plants_productionobservation |o--o| plants_productionobservation : "supersedes_id"
+    auth_user ||--o{ plants_publishedseries : "actor_id"
+    plants_plant ||--o{ plants_publishedseries : "plant_id"
+    auth_user ||--o{ incidents_incidentrevision : "actor_id"
+    incidents_plantincident ||--o{ incidents_incidentrevision : "incident_id"
+    incidents_plantincident |o--o{ incidents_outagecandidate : "incident_id"
+    plants_plant ||--o{ incidents_outagecandidate : "plant_id"
+    auth_user |o--o{ incidents_outagecandidate : "reviewed_by_id"
+    incidents_outagecandidate ||--o{ incidents_outagecandidateevidence : "candidate_id"
+    plants_plantconfiguration ||--o{ incidents_outagedetectionscan : "configuration_id"
+    plants_plant ||--o| incidents_outagedetectionscan : "plant_id"
+    plants_plantconfiguration ||--o{ incidents_outagereferencedecision : "configuration_id"
+    metering_epiasconnectionrevision |o--o{ incidents_outagereferencedecision : "meter_identity_id"
+    auth_user ||--o{ incidents_plantincident : "created_by_id"
+    plants_plantconfiguration ||--o{ incidents_plantincident : "declared_configuration_id"
+    plants_plant ||--o{ incidents_plantincident : "plant_id"
+    auth_user ||--o{ incidents_plantincident : "updated_by_id"
+    notifications_notificationdelivery ||--o{ notifications_deliveryrecipient : "delivery_id"
+    forecasts_forecastsnapshot |o--o{ notifications_notificationdelivery : "snapshot_id"
+    notifications_reminderschedule ||--o{ notifications_notificationdelivery : "schedule_id"
+    plants_methodissue |o--o{ notifications_notificationdelivery : "method_issue_id"
+    plants_methodissue |o--o{ notifications_notificationdelivery : "today_issue_id"
+    accounts_workspaceinvitation |o--o{ notifications_outboundmail : "invitation_id"
+    accounts_membership ||--o{ notifications_remindermemberrole : "membership_id"
+    notifications_reminderschedule ||--o{ notifications_remindermemberrole : "schedule_id"
+    notifications_reminderschedule ||--o{ notifications_reminderrecipient : "schedule_id"
+    notifications_reminderrecipient ||--o{ notifications_reminderrecipienttie : "recipient_id"
+    auth_user |o--o{ notifications_reminderschedule : "configured_by_id"
+    regions_region ||--o{ notifications_reminderschedule : "region_id"
+    plants_plant ||--o{ metering_eiclookup : "plant_id"
+    metering_eiclookup ||--o| metering_eicverification : "lookup_id"
+    auth_user ||--o{ metering_eicverification : "operator_id"
+    plants_plantconfiguration ||--o{ metering_epiascollectionjob : "configuration_id"
+    plants_plant ||--o{ metering_epiascollectionjob : "plant_id"
+    metering_epiasconnection ||--o{ metering_epiascollectionjob : "connection_id"
+    auth_user |o--o{ metering_epiasconnection : "connected_by_id"
+    plants_plant ||--o| metering_epiasconnection : "plant_id"
+    auth_user |o--o{ metering_epiasconnection : "disconnected_by_id"
+    metering_epiasconnection ||--o{ metering_epiasconnectionrevision : "connection_id"
+    plants_plantconfiguration ||--o{ metering_epiassnapshot : "configuration_id"
+    metering_epiasconnection ||--o{ metering_epiassnapshot : "connection_id"
+    metering_epiascollectionjob ||--o{ metering_epiassnapshot : "job_id"
+    metering_officialschedulemapping ||--o{ metering_officialschedulebasis : "mapping_id"
+    auth_user ||--o{ metering_officialschedulebasis : "confirmed_by_id"
+    metering_officialschedulesnapshot ||--o{ metering_officialschedulehour : "snapshot_id"
+    metering_officialschedulemapping ||--o{ metering_officialschedulejob : "mapping_id"
+    metering_epiasconnectionrevision |o--o{ metering_officialschedulemapping : "connection_revision_id"
+    auth_user |o--o{ metering_officialschedulemapping : "configured_by_id"
+    plants_plant ||--o{ metering_officialschedulemapping : "plant_id"
+    metering_officialschedulemapping ||--o{ metering_officialschedulesnapshot : "mapping_id"
+    metering_officialschedulemapping ||--o{ metering_officialscheduleunit : "mapping_id"
+    metering_epiasconnectionrevision ||--o| metering_schedulediscoveryjob : "connection_revision_id"
+    plants_plant ||--o{ hosted_weather_weatherhistoryload : "plant_id"
+    method_forecasts_methodslotjob ||--o{ method_forecasts_methodcheck : "job_id"
+    plants_plant ||--o{ method_forecasts_methodslotjob : "plant_id"
+    plants_plant ||--o{ method_forecasts_outageshadowsample : "plant_id"
+    auth_user ||--o{ method_forecasts_retrospectiverequest : "actor_id"
+    plants_plantmethodfacts ||--o{ method_forecasts_retrospectiverequest : "facts_id"
+    plants_plant ||--o{ method_forecasts_retrospectiverequest : "plant_id"
+    plants_plantcapacity ||--o{ method_forecasts_retrospectiverequest : "capacity_id"
+    method_forecasts_retrospectiverequest ||--o{ method_forecasts_retrospectiveunit : "request_id"
+    plants_plantconfiguration ||--o{ change_requests_changerequest : "configuration_id"
+    plants_plant ||--o{ change_requests_changerequest : "plant_id"
+    auth_user ||--o{ change_requests_changerequest : "proposed_by_id"
+    auth_user |o--o{ change_requests_changerequest : "reviewed_by_id"
+    incidents_incidentrevision |o--o{ change_requests_incidentchange : "applied_revision_id"
+    incidents_plantincident |o--o{ change_requests_incidentchange : "incident_id"
+    change_requests_changerequest ||--o| change_requests_incidentchange : "request_id"
+    plants_productionobservation |o--o{ change_requests_productionchangeitem : "applied_observation_id"
+    plants_productionobservation |o--o{ change_requests_productionchangeitem : "expected_head_id"
+    change_requests_changerequest ||--o{ change_requests_productionchangeitem : "request_id"
+    auth_group ||--o{ auth_group_permissions : "group_id"
+    auth_permission ||--o{ auth_group_permissions : "permission_id"
+    django_content_type ||--o{ auth_permission : "content_type_id"
+    auth_user ||--o{ auth_user_groups : "user_id"
+    auth_group ||--o{ auth_user_groups : "group_id"
+    auth_user ||--o{ auth_user_user_permissions : "user_id"
+    auth_permission ||--o{ auth_user_user_permissions : "permission_id"
+    django_content_type |o--o{ django_admin_log : "content_type_id"
+    auth_user ||--o{ django_admin_log : "user_id"
+    auth_user ||--o{ account_emailaddress : "user_id"
+    account_emailaddress ||--o{ account_emailconfirmation : "email_address_id"
+    auth_user ||--o{ socialaccount_socialaccount : "user_id"
+    socialaccount_socialaccount ||--o{ socialaccount_socialtoken : "account_id"
+    socialaccount_socialapp |o--o{ socialaccount_socialtoken : "app_id"
+    auth_user ||--o{ mfa_authenticator : "user_id"
+    auth_user ||--o{ usersessions_usersession : "user_id"
+```
+
+## accounts (`pyracast.accounts`)
+
+```mermaid
+erDiagram
+    accounts_membership {
+        bigint id PK
+        varchar_6 role
+        integer user_id FK "references auth_user.id"
+        bigint tenant_id FK "references accounts_tenant.id"
+    }
+    accounts_supportchange {
+        bigint id PK
+        timestamp_with_time_zone at
+        varchar_6 method
+        varchar_100 resource
+        bigint site_id "nullable"
+        uuid mark
+        bigint visit_id FK "references accounts_supportvisit.id"
+    }
+    accounts_supportediting {
+        bigint id PK
+        timestamp_with_time_zone at
+        boolean editing
+        bigint visit_id FK "references accounts_supportvisit.id"
+    }
+    accounts_supportread {
+        bigint id PK
+        bigint site_id "nullable"
+        timestamp_with_time_zone read_at
+        bigint visit_id FK "references accounts_supportvisit.id"
+        varchar_100 resource
+    }
+    accounts_supportvisit {
+        bigint id PK
+        bigint tenant_id
+        varchar_200 workspace
+        varchar_200 reason
+        varchar_64 session_digest
+        timestamp_with_time_zone started_at
+        timestamp_with_time_zone ends_at
+        timestamp_with_time_zone closed_at "nullable"
+        varchar_10 closing "nullable"
+        integer user_id FK "references auth_user.id"
+    }
+    accounts_tenant {
+        bigint id PK
+        varchar_200 name
+    }
+    accounts_userlanguagepreference {
+        bigint id PK
+        varchar_2 language
+        integer user_id FK, UK "references auth_user.id"
+    }
+    accounts_workspaceadminchange {
+        bigint id PK
+        timestamp_with_time_zone created_at
+        integer actor_id FK "references auth_user.id"
+        integer administrator_id FK "references auth_user.id"
+        integer previous_administrator_id FK "nullable; references auth_user.id"
+        bigint tenant_id FK "references accounts_tenant.id"
+    }
+    accounts_workspaceinvitation {
+        bigint id PK
+        varchar_254 email
+        varchar_64 token_hash UK "nullable"
+        timestamp_with_time_zone created_at
+        timestamp_with_time_zone expires_at
+        timestamp_with_time_zone accepted_at "nullable"
+        varchar_9 delivery_status
+        integer created_by_id FK "references auth_user.id"
+        bigint tenant_id FK "references accounts_tenant.id"
+        varchar_6 role
+        timestamp_with_time_zone revoked_at "nullable"
+        varchar_21 revoked_reason
+        integer accepted_by_id FK "nullable; references auth_user.id"
+    }
+    accounts_workspacememberremoval {
+        bigint id PK
+        timestamp_with_time_zone created_at
+        integer actor_id FK "references auth_user.id"
+        bigint tenant_id FK "references accounts_tenant.id"
+        integer user_id FK "references auth_user.id"
+    }
+    pyracast_authentication_cache {
+        varchar_255 cache_key PK
+        jsonb value
+        timestamp_with_time_zone expires "nullable"
+    }
+    auth_user ||--o{ accounts_membership : "user_id"
+    accounts_tenant ||--o{ accounts_membership : "tenant_id"
+    accounts_supportvisit ||--o{ accounts_supportchange : "visit_id"
+    accounts_supportvisit ||--o{ accounts_supportediting : "visit_id"
+    accounts_supportvisit ||--o{ accounts_supportread : "visit_id"
+    auth_user ||--o{ accounts_supportvisit : "user_id"
+    auth_user ||--o| accounts_userlanguagepreference : "user_id"
+    auth_user ||--o{ accounts_workspaceadminchange : "actor_id"
+    auth_user ||--o{ accounts_workspaceadminchange : "administrator_id"
+    auth_user |o--o{ accounts_workspaceadminchange : "previous_administrator_id"
+    accounts_tenant ||--o{ accounts_workspaceadminchange : "tenant_id"
+    auth_user ||--o{ accounts_workspaceinvitation : "created_by_id"
+    accounts_tenant ||--o{ accounts_workspaceinvitation : "tenant_id"
+    auth_user |o--o{ accounts_workspaceinvitation : "accepted_by_id"
+    auth_user ||--o{ accounts_workspacememberremoval : "actor_id"
+    accounts_tenant ||--o{ accounts_workspacememberremoval : "tenant_id"
+    auth_user ||--o{ accounts_workspacememberremoval : "user_id"
+```
+
+### Constraints and indexes
+
+#### `accounts_membership`
+
+- `membership_platform_account_guard`: `TRIGGER BEFORE INSERT OR UPDATE OF user_id FOR EACH ROW EXECUTE FUNCTION guard_membership_platform_account()`
+- `membership_role_chk`: `CHECK ("role" IN ('admin', 'viewer'))`
+- `membership_tenant_administrator_uniq`: `UNIQUE INDEX ("tenant_id") WHERE "role" = 'admin'`
+- `membership_tenant_user_uniq`: `UNIQUE ("tenant_id", "user_id")`
+
+#### `accounts_supportchange`
+
+- `supportchange_insert_only`: `TRIGGER BEFORE DELETE OR UPDATE FOR EACH ROW EXECUTE FUNCTION guard_supportchange_change()`
+- `supportchange_once_uniq`: `UNIQUE ("visit_id", "mark")`
+- column check (name generated by PostgreSQL): `CHECK ("site_id" >= 0)`
+
+#### `accounts_supportediting`
+
+- `supportediting_insert_only`: `TRIGGER BEFORE DELETE OR UPDATE FOR EACH ROW EXECUTE FUNCTION guard_supportediting_change()`
+
+#### `accounts_supportread`
+
+- `supportread_insert_only`: `TRIGGER BEFORE DELETE OR UPDATE FOR EACH ROW EXECUTE FUNCTION guard_supportread_change()`
+- `supportread_once_uniq`: `UNIQUE NULLS NOT DISTINCT ("visit_id", "resource", "site_id")`
+- column check (name generated by PostgreSQL): `CHECK ("site_id" >= 0)`
+
+#### `accounts_supportvisit`
+
+- `supportvisit_close_once`: `TRIGGER BEFORE DELETE OR UPDATE FOR EACH ROW EXECUTE FUNCTION guard_supportvisit_change()`
+- `supportvisit_closing_chk`: `CHECK ((("closed_at" IS NULL AND "closing" IS NULL) OR ("closed_at" >= ("started_at") AND "closed_at" IS NOT NULL AND "closed_at" <= ("ends_at") AND "closing" IS NOT NULL AND (NOT ("closing" = 'expired' AND "closing" IS NOT NULL) OR "closed_at" = ("ends_at")))))`
+- `supportvisit_closing_reason_chk`: `CHECK ("closing" IN ('left', 'expired', 'replaced', 'signed_out', 'revoked'))`
+- `supportvisit_one_open_uniq`: `UNIQUE INDEX ("user_id") WHERE "closed_at" IS NULL`
+- `supportvisit_reason_chk`: `CHECK (NOT ("reason"::text ~  E'^\\s*$'))`
+- `supportvisit_window_chk`: `CHECK (("ends_at" > ("started_at") AND "ends_at" <= ("started_at" + '0:30:00'::interval)))`
+- column check (name generated by PostgreSQL): `CHECK ("tenant_id" >= 0)`
+
+#### `accounts_tenant`
+
+- `tenant_name_chk`: `CHECK (NOT ("name"::text ~  E'^\\s*$'))`
+
+#### `accounts_userlanguagepreference`
+
+- `userlanguagepreference_language_chk`: `CHECK ("language" IN ('en', 'tr'))`
+
+#### `accounts_workspaceadminchange`
+
+- `workspaceadminchange_administrator_chk`: `CHECK (NOT ("administrator_id" = ("previous_administrator_id") AND "previous_administrator_id" IS NOT NULL))`
+
+#### `accounts_workspaceinvitation`
+
+- `workspaceinvitation_accepted_by_chk`: `CHECK (("accepted_by_id" IS NULL OR "accepted_at" IS NOT NULL))`
+- `workspaceinvitation_delivery_status_chk`: `CHECK ("delivery_status" IN ('pending', 'sent', 'failed', 'uncertain'))`
+- `workspaceinvitation_revoked_at_chk`: `CHECK ((("revoked_at" IS NULL AND "revoked_reason" = '') OR ("accepted_at" IS NULL AND "revoked_at" IS NOT NULL)))`
+- `workspaceinvitation_revoked_reason_chk`: `CHECK ("revoked_reason" IN ('', 'cancelled', 'superseded', 'member_removed', 'administrator_changed'))`
+- `workspaceinvitation_role_chk`: `CHECK ("role" IN ('admin', 'viewer'))`
+- `workspaceinvitation_tenant_administrator_uniq`: `UNIQUE INDEX ("tenant_id") WHERE ("accepted_at" IS NULL AND "revoked_at" IS NULL AND "role" = 'admin')`
+- `workspaceinvitation_tenant_email_uniq`: `UNIQUE INDEX ("tenant_id", "email") WHERE ("accepted_at" IS NULL AND "revoked_at" IS NULL)`
+
+## regions (`pyracast.regions`)
+
+```mermaid
+erDiagram
+    regions_auditevent {
+        bigint id PK
+        varchar_40 action
+        integer revision
+        timestamp_with_time_zone created_at
+        integer actor_id FK "references auth_user.id"
+        bigint provider_account_id FK "nullable; references connections_provideraccount.id"
+        bigint region_id FK "nullable; references regions_region.id"
+        jsonb details
+    }
+    regions_region {
+        bigint id PK
+        varchar_200 name
+        double_precision latitude
+        double_precision longitude
+        varchar_100 timezone
+        integer revision
+        varchar_20 status
+        timestamp_with_time_zone created_at
+        timestamp_with_time_zone deleted_at "nullable"
+        bigint approved_binding_id FK "nullable; references connections_sitebinding.id"
+        bigint tenant_id FK "references accounts_tenant.id"
+        timestamp_with_time_zone purge_started_at "nullable"
+        timestamp_with_time_zone purge_warning_sent_at "nullable"
+        bigint_array purge_plant_ids "nullable"
+        text_array purge_bindings "nullable"
+        integer approved_revision "nullable"
+        timestamp_with_time_zone approved_at "nullable"
+    }
+    regions_regionlocationchangerequest {
+        bigint id PK
+        integer base_revision
+        double_precision latitude
+        double_precision longitude
+        varchar_100 timezone
+        varchar_1000 reason
+        varchar_20 status
+        timestamp_with_time_zone created_at
+        timestamp_with_time_zone reviewed_at "nullable"
+        bigint region_id FK "references regions_region.id"
+        integer requested_by_id FK "references auth_user.id"
+        integer reviewed_by_id FK "nullable; references auth_user.id"
+        varchar_500 decision_reason
+    }
+    auth_user ||--o{ regions_auditevent : "actor_id"
+    connections_provideraccount |o--o{ regions_auditevent : "provider_account_id"
+    regions_region |o--o{ regions_auditevent : "region_id"
+    connections_sitebinding |o--o{ regions_region : "approved_binding_id"
+    accounts_tenant ||--o{ regions_region : "tenant_id"
+    regions_region ||--o{ regions_regionlocationchangerequest : "region_id"
+    auth_user ||--o{ regions_regionlocationchangerequest : "requested_by_id"
+    auth_user |o--o{ regions_regionlocationchangerequest : "reviewed_by_id"
+```
+
+### Constraints and indexes
+
+#### `regions_auditevent`
+
+- `auditevent_action_chk`: `CHECK ("action" IN ('region_created', 'region_renamed', 'location_change_requested', 'location_change_approved', 'location_change_rejected', 'location_change_withdrawn', 'location_change_rebased', 'binding_configured', 'connection_validated', 'connection_validation_failed', 'region_approved', 'region_rejected', 'region_suspended', 'region_resubmitted', 'region_trashed', 'region_restored', 'collection_schedule_updated', 'reminder_schedule_updated', 'historical_reference_imported', 'reference_capacity_normalized', 'provider_account_created', 'provider_secret_rotated', 'provider_cooldown_cleared'))`
+- `auditevent_details_chk`: `CHECK (jsonb_typeof("details") = 'object')`
+- `auditevent_target_chk`: `CHECK ((("provider_account_id" IS NULL AND "region_id" IS NOT NULL) OR ("provider_account_id" IS NOT NULL AND "region_id" IS NULL)))`
+- column check (name generated by PostgreSQL): `CHECK ("revision" >= 0)`
+
+#### `regions_region`
+
+- `region_approved_binding_fk`: `FOREIGN KEY (approved_binding_id, id) REFERENCES connections_sitebinding (id, region_id) DEFERRABLE INITIALLY DEFERRED`
+- `region_latitude_chk`: `CHECK (("latitude" >=  -90.0 AND "latitude" <= 90.0))`
+- `region_longitude_chk`: `CHECK (("longitude" >=  -180.0 AND "longitude" <= 180.0))`
+- `region_purge_found_chk`: `CHECK ((("purge_bindings" IS NULL AND "purge_plant_ids" IS NULL AND "purge_started_at" IS NULL) OR ("purge_bindings" IS NOT NULL AND "purge_plant_ids" IS NOT NULL AND "purge_started_at" IS NOT NULL)))`
+- `region_status_approved_revision_chk`: `CHECK ((NOT ("status" = 'approved') OR ("approved_at" IS NOT NULL AND "approved_revision" IS NOT NULL)))`
+- `region_status_chk`: `CHECK ("status" IN ('pending', 'approved', 'suspended', 'rejected'))`
+- `region_tenant_location_uniq`: `UNIQUE INDEX ("tenant_id", (ROUND(("latitude")::numeric, 6)), (ROUND(("longitude")::numeric, 6))) WHERE "deleted_at" IS NULL`
+- column check (name generated by PostgreSQL): `CHECK ("approved_revision" >= 0)`
+- column check (name generated by PostgreSQL): `CHECK ("revision" >= 0)`
+
+#### `regions_regionlocationchangerequest`
+
+- `regionlocationchangerequest_latitude_chk`: `CHECK (("latitude" >=  -90.0 AND "latitude" <= 90.0))`
+- `regionlocationchangerequest_longitude_chk`: `CHECK (("longitude" >=  -180.0 AND "longitude" <= 180.0))`
+- `regionlocationchangerequest_region_uniq`: `UNIQUE INDEX ("region_id") WHERE "status" = 'pending'`
+- `regionlocationchangerequest_review_chk`: `CHECK ((("decision_reason" = '' AND "reviewed_at" IS NULL AND "reviewed_by_id" IS NULL AND "status" = 'pending') OR ("decision_reason" = '' AND "reviewed_at" IS NOT NULL AND "reviewed_by_id" IS NULL AND "status" = 'withdrawn') OR ("reviewed_at" IS NOT NULL AND "reviewed_by_id" IS NOT NULL AND "status" IN ('approved', 'rejected'))))`
+- `regionlocationchangerequest_status_chk`: `CHECK ("status" IN ('pending', 'approved', 'rejected', 'withdrawn'))`
+- column check (name generated by PostgreSQL): `CHECK ("base_revision" >= 0)`
+
+## connections (`pyracast.connections`)
+
+```mermaid
+erDiagram
+    connections_provideraccount {
+        bigint id PK
+        varchar_30 provider
+        varchar_200 external_account_id
+        varchar_2048 encrypted_api_key
+        integer daily_quota
+        boolean enabled
+        integer credential_revision
+        timestamp_with_time_zone request_blocked_until "nullable"
+        integer authentication_failed_revision "nullable"
+        varchar_500 authorization_reference
+        timestamp_with_time_zone authorized_at "nullable"
+        integer authorized_by_id FK "nullable; references auth_user.id"
+        varchar_64 api_key_fingerprint "nullable"
+        timestamp_with_time_zone revalidation_due_at "nullable"
+    }
+    connections_sitebinding {
+        bigint id PK
+        integer region_revision
+        varchar_200 site_id
+        double_precision capacity_kw
+        double_precision dc_capacity_kw "nullable"
+        varchar_2 power_basis
+        boolean capacity_semantics_verified
+        double_precision azimuth_degrees
+        double_precision losses_percent
+        date installation_date "nullable"
+        varchar_500 settings_verification_reference
+        double_precision latitude
+        double_precision longitude
+        varchar_100 timezone
+        timestamp_with_time_zone validated_at "nullable"
+        integer validated_credential_revision "nullable"
+        varchar_20 health
+        timestamp_with_time_zone created_at
+        bigint provider_account_id FK "references connections_provideraccount.id"
+        bigint region_id FK "references regions_region.id"
+    }
+    auth_user |o--o{ connections_provideraccount : "authorized_by_id"
+    connections_provideraccount ||--o{ connections_sitebinding : "provider_account_id"
+    regions_region ||--o{ connections_sitebinding : "region_id"
+```
+
+### Constraints and indexes
+
+#### `connections_provideraccount`
+
+- `provideraccount_api_key_fingerprint_uniq`: `UNIQUE ("api_key_fingerprint")`
+- `provideraccount_authentication_failed_revision_chk`: `CHECK (("authentication_failed_revision" IS NULL OR ("authentication_failed_revision" >= 1 AND "authentication_failed_revision" <= ("credential_revision"))))`
+- `provideraccount_credential_revision_chk`: `CHECK ("credential_revision" >= 1)`
+- `provideraccount_daily_quota_chk`: `CHECK (("daily_quota" >= 1 AND "daily_quota" <= 10))`
+- `provideraccount_encrypted_api_key_chk`: `CHECK ((("encrypted_api_key" = '' AND "provider" = 'fixture') OR "encrypted_api_key"::text LIKE 'encrypted:v1:%'))`
+- `provideraccount_provider_chk`: `CHECK ("provider" IN ('fixture', 'solcast'))`
+- `provideraccount_provider_external_account_id_uniq`: `UNIQUE INDEX ((CASEFOLD(BTRIM("provider", ' \u0009\u000a\u000d\u000b\u000c\u001c\u001d\u001e\u001f\u0085\u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000') COLLATE "pg_unicode_fast")), (CASEFOLD(BTRIM("external_account_id", ' \u0009\u000a\u000d\u000b\u000c\u001c\u001d\u001e\u001f\u0085\u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000') COLLATE "pg_unicode_fast")))`
+- column check (name generated by PostgreSQL): `CHECK ("authentication_failed_revision" >= 0)`
+- column check (name generated by PostgreSQL): `CHECK ("credential_revision" >= 0)`
+- column check (name generated by PostgreSQL): `CHECK ("daily_quota" >= 0)`
+
+#### `connections_sitebinding`
+
+- `sitebinding_azimuth_degrees_chk`: `CHECK (("azimuth_degrees" >= 0.0 AND "azimuth_degrees" < 360.0))`
+- `sitebinding_capacity_kw_finite_chk`: `CHECK ("capacity_kw" < 'Infinity'::float8)`
+- `sitebinding_capacity_kw_positive_chk`: `CHECK ("capacity_kw" > 0.0)`
+- `sitebinding_dc_capacity_kw_chk`: `CHECK (("dc_capacity_kw" IS NULL OR ("dc_capacity_kw" > 0.0 AND "dc_capacity_kw" < 'Infinity'::float8)))`
+- `sitebinding_health_chk`: `CHECK ("health" IN ('unknown', 'healthy', 'error'))`
+- `sitebinding_id_provider_account_uniq`: `UNIQUE ("id", "provider_account_id")`
+- `sitebinding_id_region_uniq`: `UNIQUE ("id", "region_id")`
+- `sitebinding_latitude_chk`: `CHECK (("latitude" >=  -90.0 AND "latitude" <= 90.0))`
+- `sitebinding_longitude_chk`: `CHECK (("longitude" >=  -180.0 AND "longitude" <= 180.0))`
+- `sitebinding_losses_percent_chk`: `CHECK (("losses_percent" >= 0.0 AND "losses_percent" < 100.0))`
+- `sitebinding_power_basis_chk`: `CHECK ("power_basis" IN ('ac', 'dc'))`
+- `sitebinding_region_region_revision_uniq`: `UNIQUE ("region_id", "region_revision")`
+- `sitebinding_validated_chk`: `CHECK ((("validated_at" IS NULL AND "validated_credential_revision" IS NULL) OR ("validated_at" IS NOT NULL AND "validated_credential_revision" >= 1 AND "validated_credential_revision" IS NOT NULL)))`
+- column check (name generated by PostgreSQL): `CHECK ("region_revision" >= 0)`
+- column check (name generated by PostgreSQL): `CHECK ("validated_credential_revision" >= 0)`
+
+## forecasts (`pyracast.forecasts`)
+
+```mermaid
+erDiagram
+    forecasts_collectionjob {
+        bigint id PK
+        varchar_30 endpoint
+        date target_date
+        varchar_20 status
+        timestamp_with_time_zone available_at
+        timestamp_with_time_zone retry_until "nullable"
+        uuid lease_token "nullable"
+        timestamp_with_time_zone lease_expires_at "nullable"
+        integer attempts
+        varchar_40 last_error
+        timestamp_with_time_zone created_at
+        bigint binding_id FK "references connections_sitebinding.id"
+        bigint reference_import_id FK "nullable; references forecasts_historicalreferenceimport.id"
+        timestamp_with_time_zone scheduled_for
+    }
+    forecasts_dispatcherstatus {
+        varchar_20 phase PK
+        timestamp_with_time_zone attempted_at
+        timestamp_with_time_zone succeeded_at "nullable"
+        varchar_100 last_error
+        integer duration_ms "nullable"
+        integer published "nullable"
+    }
+    forecasts_forecastresult {
+        bigint id PK
+        jsonb payload
+        jsonb daily_payloads
+        timestamp_with_time_zone published_at
+        bigint snapshot_id FK, UK "references forecasts_forecastsnapshot.id"
+    }
+    forecasts_forecastsnapshot {
+        bigint id PK
+        jsonb raw_payload
+        jsonb normalized_intervals
+        timestamp_with_time_zone collected_at
+        timestamp_with_time_zone issued_at "nullable"
+        varchar_20 source_kind
+        timestamp_with_time_zone coverage_start "nullable"
+        timestamp_with_time_zone coverage_end "nullable"
+        timestamp_with_time_zone available_at "nullable"
+        bigint binding_id FK "references connections_sitebinding.id"
+        bigint job_id FK, UK "references forecasts_collectionjob.id"
+    }
+    forecasts_historicalreferenceimport {
+        bigint id PK
+        varchar_255 source_name
+        jsonb source_settings
+        integer interval_count
+        bigint binding_id FK "references connections_sitebinding.id"
+        integer imported_by_id FK "references auth_user.id"
+        varchar_64 content_sha256
+        timestamp_with_time_zone created_at
+    }
+    forecasts_referencecapacitynormalization {
+        bigint id PK
+        double_precision source_capacity_kw
+        double_precision target_capacity_kw
+        double_precision factor
+        varchar_1000 authorization_reference
+        timestamp_with_time_zone created_at
+        integer authorized_by_id FK "references auth_user.id"
+        bigint snapshot_id FK, UK "references forecasts_forecastsnapshot.id"
+        bigint source_snapshot_id FK "references forecasts_forecastsnapshot.id"
+        bigint target_binding_id FK "references connections_sitebinding.id"
+    }
+    forecasts_requestattempt {
+        bigint id PK
+        date utc_day
+        timestamp_with_time_zone created_at
+        varchar_20 purpose
+        varchar_20 outcome
+        uuid correlation_id UK
+        bigint binding_id FK "nullable; references connections_sitebinding.id"
+        bigint job_id FK "nullable; references forecasts_collectionjob.id"
+        bigint provider_account_id FK "references connections_provideraccount.id"
+        smallint http_status "nullable"
+    }
+    connections_sitebinding ||--o{ forecasts_collectionjob : "binding_id"
+    forecasts_historicalreferenceimport |o--o{ forecasts_collectionjob : "reference_import_id"
+    forecasts_forecastsnapshot ||--o| forecasts_forecastresult : "snapshot_id"
+    connections_sitebinding ||--o{ forecasts_forecastsnapshot : "binding_id"
+    forecasts_collectionjob ||--o| forecasts_forecastsnapshot : "job_id"
+    connections_sitebinding ||--o{ forecasts_historicalreferenceimport : "binding_id"
+    auth_user ||--o{ forecasts_historicalreferenceimport : "imported_by_id"
+    auth_user ||--o{ forecasts_referencecapacitynormalization : "authorized_by_id"
+    forecasts_forecastsnapshot ||--o| forecasts_referencecapacitynormalization : "snapshot_id"
+    forecasts_forecastsnapshot ||--o{ forecasts_referencecapacitynormalization : "source_snapshot_id"
+    connections_sitebinding ||--o{ forecasts_referencecapacitynormalization : "target_binding_id"
+    connections_sitebinding |o--o{ forecasts_requestattempt : "binding_id"
+    forecasts_collectionjob |o--o{ forecasts_requestattempt : "job_id"
+    connections_provideraccount ||--o{ forecasts_requestattempt : "provider_account_id"
+```
+
+### Constraints and indexes
+
+#### `forecasts_collectionjob`
+
+- `collectionjob_binding_endpoint_scheduled_for_uniq`: `UNIQUE INDEX ("binding_id", "endpoint", "scheduled_for") WHERE "endpoint" IN ('forecasts', 'estimated_actuals')`
+- `collectionjob_due_idx`: `INDEX ("available_at", "id") WHERE "status" IN ('pending', 'retry', 'running')`
+- `collectionjob_endpoint_chk`: `CHECK ("endpoint" IN ('forecasts', 'estimated_actuals', 'historical_import', 'scaled_forecasts', 'scaled_estimated_actuals'))`
+- `collectionjob_id_binding_uniq`: `UNIQUE ("id", "binding_id")`
+- `collectionjob_import_status_chk`: `CHECK (("reference_import_id" IS NULL OR "status" = 'succeeded'))`
+- `collectionjob_last_error_chk`: `CHECK ("last_error" IN ('', 'history_window_closed', 'attempts_exhausted', 'forecast_superseded', 'binding_not_current', 'schedule_disabled', 'slot_not_configured', 'schedule_changed', 'history_incomplete', 'history_already_archived', 'provider_authentication_failed', 'provider_allowance_exhausted', 'provider_access_denied', 'provider_site_not_found', 'provider_throttled', 'provider_server_error', 'provider_unreachable', 'provider_invalid_response', 'provider_configuration_invalid', 'account_unavailable', 'history_budget_reserved', 'quota_exhausted', 'provider_failure', 'provider_unexpected_failure', 'invalid_source_kind', 'calculation_failure', 'lock_contention', 'publication_failure'))`
+- `collectionjob_lease_chk`: `CHECK ((("lease_expires_at" IS NOT NULL AND "lease_token" IS NOT NULL AND "status" IN ('running')) OR ("lease_expires_at" IS NULL AND "lease_token" IS NULL AND NOT ("status" IN ('running')))))`
+- `collectionjob_reference_import_binding_fk`: `FOREIGN KEY (reference_import_id, binding_id) REFERENCES forecasts_historicalreferenceimport (id, binding_id) DEFERRABLE INITIALLY DEFERRED`
+- `collectionjob_reference_import_chk`: `CHECK ((("endpoint" = 'historical_import' AND "reference_import_id" IS NOT NULL) OR (NOT ("endpoint" = 'historical_import') AND "reference_import_id" IS NULL)))`
+- `collectionjob_reference_import_target_date_uniq`: `UNIQUE ("reference_import_id", "target_date")`
+- `collectionjob_status_chk`: `CHECK ("status" IN ('pending', 'running', 'retry', 'succeeded', 'failed', 'stale'))`
+- column check (name generated by PostgreSQL): `CHECK ("attempts" >= 0)`
+
+#### `forecasts_dispatcherstatus`
+
+- `dispatcherstatus_phase_chk`: `CHECK ("phase" IN ('collection', 'method', 'reconcile', 'background', 'outage_detection', 'notifications', 'calibration', 'retention', 'metering'))`
+- column check (name generated by PostgreSQL): `CHECK ("duration_ms" >= 0)`
+- column check (name generated by PostgreSQL): `CHECK ("published" >= 0)`
+
+#### `forecasts_forecastsnapshot`
+
+- `forecastsnapshot_coverage_chk`: `CHECK ((("coverage_end" IS NULL AND "coverage_start" IS NULL) OR ("coverage_end" > ("coverage_start") AND "coverage_end" IS NOT NULL AND "coverage_start" IS NOT NULL)))`
+- `forecastsnapshot_id_binding_uniq`: `UNIQUE ("id", "binding_id")`
+- `forecastsnapshot_job_binding_fk`: `FOREIGN KEY (job_id, binding_id) REFERENCES forecasts_collectionjob (id, binding_id) DEFERRABLE INITIALLY DEFERRED`
+- `forecastsnapshot_latest_idx`: `INDEX ("binding_id", "source_kind", "collected_at" DESC, "available_at" DESC, "id" DESC)`
+- `forecastsnapshot_publication_guard`: `TRIGGER BEFORE UPDATE FOR EACH ROW EXECUTE FUNCTION guard_forecastsnapshot_publication()`
+- `forecastsnapshot_source_kind_chk`: `CHECK ("source_kind" IN ('forecast', 'estimated_actuals'))`
+
+#### `forecasts_historicalreferenceimport`
+
+- `historicalreferenceimport_binding_content_sha256_uniq`: `UNIQUE ("binding_id", "content_sha256")`
+- `historicalreferenceimport_id_binding_uniq`: `UNIQUE ("id", "binding_id")`
+- `historicalreferenceimport_immutable`: `TRIGGER BEFORE UPDATE FOR EACH ROW EXECUTE FUNCTION refuse_historicalreferenceimport_update()`
+- column check (name generated by PostgreSQL): `CHECK ("interval_count" >= 0)`
+
+#### `forecasts_referencecapacitynormalization`
+
+- `referencecapacitynormalization_factor_finite_chk`: `CHECK (("factor" > 0.0 AND "factor" < 'Infinity'::float8))`
+- `referencecapacitynormalization_snapshot_target_binding_fk`: `FOREIGN KEY (snapshot_id, target_binding_id) REFERENCES forecasts_forecastsnapshot (id, binding_id) DEFERRABLE INITIALLY DEFERRED`
+- `referencecapacitynormalization_source_capacity_kw_chk`: `CHECK (("source_capacity_kw" > 0.0 AND "source_capacity_kw" < 'Infinity'::float8))`
+- `referencecapacitynormalization_source_snapshot_chk`: `CHECK (NOT ("snapshot_id" = ("source_snapshot_id")))`
+- `referencecapacitynormalization_source_target_uniq`: `UNIQUE ("source_snapshot_id", "target_binding_id")`
+- `referencecapacitynormalization_target_capacity_kw_chk`: `CHECK (("target_capacity_kw" > 0.0 AND "target_capacity_kw" < 'Infinity'::float8))`
+- `referencecapacitynormalization_target_over_source_chk`: `CHECK ("factor" = ("target_capacity_kw" / "source_capacity_kw"))`
+
+#### `forecasts_requestattempt`
+
+- `requestattempt_account_day_idx`: `INDEX ("provider_account_id", "utc_day")`
+- `requestattempt_binding_provider_account_fk`: `FOREIGN KEY (binding_id, provider_account_id) REFERENCES connections_sitebinding (id, provider_account_id) DEFERRABLE INITIALLY DEFERRED`
+- `requestattempt_http_status_chk`: `CHECK (("http_status" IS NULL OR ("http_status" >= 100 AND "http_status" <= 599)))`
+- `requestattempt_job_binding_chk`: `CHECK (("job_id" IS NULL OR "binding_id" IS NOT NULL))`
+- `requestattempt_job_binding_fk`: `FOREIGN KEY (job_id, binding_id) REFERENCES forecasts_collectionjob (id, binding_id) DEFERRABLE INITIALLY DEFERRED`
+- `requestattempt_outcome_chk`: `CHECK ("outcome" IN ('uncertain', 'succeeded', 'failed'))`
+- `requestattempt_purpose_chk`: `CHECK ("purpose" IN ('forecast', 'estimated_actuals', 'validation', 'inspect_settings', 'inspect_forecast'))`
+- column check (name generated by PostgreSQL): `CHECK ("http_status" >= 0)`
+
+## plants (`pyracast.plants`)
+
+```mermaid
+erDiagram
+    plants_calibrationactivation {
+        bigint id PK
+        timestamp_with_time_zone created_at
+        integer actor_id FK "nullable; references auth_user.id"
+        bigint calibration_id FK "nullable; references plants_calibrationrun.id"
+        bigint plant_id FK "references plants_plant.id"
+        bigint configuration_id FK "references plants_plantconfiguration.id"
+    }
+    plants_calibrationrun {
+        bigint id PK
+        date window_start
+        date window_end
+        timestamp_with_time_zone cutoff_at
+        bigint observation_id_cutoff "nullable"
+        jsonb production_snapshot_ids
+        varchar_80 measurement_selection_policy
+        jsonb reference_snapshot_ids "nullable"
+        jsonb incident_revision_ids
+        timestamp_with_time_zone created_at
+        timestamp_with_time_zone completed_at "nullable"
+        varchar_20 status
+        varchar_200 assessment
+        double_precision factor "nullable"
+        jsonb result
+        jsonb dataset_manifest
+        varchar_64 dataset_sha256
+        uuid lease_token "nullable"
+        timestamp_with_time_zone lease_expires_at "nullable"
+        integer attempts
+        varchar_200 last_error
+        bigint binding_id FK "references connections_sitebinding.id"
+        bigint comparison_activation_id FK "nullable; references plants_calibrationactivation.id"
+        integer requested_by_id FK "nullable; references auth_user.id"
+        bigint plant_id FK "references plants_plant.id"
+        bigint configuration_id FK "references plants_plantconfiguration.id"
+        varchar_64 input_sha256
+        timestamp_with_time_zone available_at "nullable"
+        bigint capacity_id FK "nullable; references plants_plantcapacity.id"
+    }
+    plants_forecastissuance {
+        bigint id PK
+        date target_date
+        timestamp_with_time_zone published_at
+        timestamp_with_time_zone cutoff_at
+        varchar_100 model_version
+        double_precision factor
+        jsonb payloads
+        jsonb outage_scenarios
+        bigint calibration_id FK "nullable; references plants_calibrationrun.id"
+        bigint snapshot_id FK "references forecasts_forecastsnapshot.id"
+        bigint plant_id FK "references plants_plant.id"
+        bigint configuration_id FK "references plants_plantconfiguration.id"
+    }
+    plants_methodissue {
+        bigint id PK
+        varchar_30 version
+        timestamp_with_time_zone slot_at
+        date target_date
+        timestamp_with_time_zone cutoff_at
+        timestamp_with_time_zone issued_at
+        varchar_4 mode
+        varchar_30 status
+        jsonb payloads "nullable"
+        jsonb outage_scenarios "nullable"
+        jsonb steps "nullable"
+        jsonb inputs
+        jsonb diagnostics
+        bigint configuration_id FK "nullable; references plants_plantconfiguration.id"
+        bigint plant_id FK "references plants_plant.id"
+        bigint facts_id FK "references plants_plantmethodfacts.id"
+        varchar_13 origin
+        timestamp_with_time_zone reference_at
+        bigint capacity_id FK "references plants_plantcapacity.id"
+        jsonb stages "nullable"
+    }
+    plants_plant {
+        bigint id PK
+        varchar_200 name
+        timestamp_with_time_zone created_at
+        boolean automatic_calibration_enabled
+        timestamp_with_time_zone next_calibration_check_at "nullable"
+        integer automatic_calibration_enabled_by_id FK "nullable; references auth_user.id"
+        bigint region_id FK "references regions_region.id"
+        bigint current_configuration_id FK "nullable; references plants_plantconfiguration.id"
+        timestamp_with_time_zone calibration_preparation_due_at "nullable"
+        integer parameters_revision
+        timestamp_with_time_zone last_background_served_at "nullable"
+    }
+    plants_plantcapacity {
+        bigint id PK
+        integer revision
+        timestamp_with_time_zone recorded_at
+        varchar_9 origin
+        integer actor_id FK "references auth_user.id"
+        bigint plant_id FK "references plants_plant.id"
+    }
+    plants_plantcapacityrow {
+        bigint id PK
+        integer entry
+        date first_day
+        double_precision export_limit_mw
+        double_precision dc_capacity_mw
+        bigint capacity_id FK "references plants_plantcapacity.id"
+    }
+    plants_plantconfiguration {
+        bigint id PK
+        integer revision
+        double_precision inverter_capacity_mw "nullable"
+        varchar_10 mounting_type
+        varchar_20 measurement_basis
+        timestamp_with_time_zone created_at
+        bigint binding_id FK "nullable; references connections_sitebinding.id"
+        integer created_by_id FK "references auth_user.id"
+        bigint plant_id FK "references plants_plant.id"
+        bigint region_id FK "references regions_region.id"
+        integer region_revision
+        double_precision latitude
+        double_precision longitude
+        varchar_100 timezone
+        date production_start
+        varchar_16 eic
+    }
+    plants_plantevent {
+        bigint id PK
+        varchar_50 action
+        jsonb details
+        timestamp_with_time_zone created_at
+        integer actor_id FK "nullable; references auth_user.id"
+        bigint plant_id FK "references plants_plant.id"
+    }
+    plants_plantmethodfacts {
+        bigint id PK
+        integer revision
+        double_precision altitude_m
+        date history_from
+        timestamp_with_time_zone recorded_at
+        text reason
+        integer actor_id FK "references auth_user.id"
+        bigint plant_id FK "references plants_plant.id"
+        double_precision latitude
+        double_precision longitude
+    }
+    plants_plantproductionplan {
+        bigint id PK
+        date target_date
+        timestamp_with_time_zone decision_at
+        varchar_16 measurement_basis
+        varchar_16 source
+        varchar_120 source_version
+        timestamp_with_time_zone recorded_at
+        bigint plant_id FK "references plants_plant.id"
+        integer recorded_by_id FK "nullable; references auth_user.id"
+    }
+    plants_plantproductionplanhour {
+        bigint id PK
+        timestamp_with_time_zone starts_at
+        numeric_15_6 energy_mwh
+        numeric_15_6 shortfall_cost_per_mwh "nullable"
+        numeric_15_6 surplus_cost_per_mwh "nullable"
+        varchar_3 currency "nullable"
+        timestamp_with_time_zone cost_recorded_at "nullable"
+        integer cost_recorded_by_id FK "nullable; references auth_user.id"
+        bigint plan_id FK "references plants_plantproductionplan.id"
+    }
+    plants_plantsubmission {
+        bigint id PK
+        double_precision inverter_capacity_mw "nullable"
+        varchar_20 measurement_basis
+        varchar_10 mounting_type
+        timestamp_with_time_zone created_at
+        bigint plant_id FK, UK "references plants_plant.id"
+        integer submitted_by_id FK "references auth_user.id"
+        timestamp_with_time_zone updated_at
+        bigint base_configuration_id FK "nullable; references plants_plantconfiguration.id"
+        date production_start
+        varchar_16 eic
+    }
+    plants_productionobservation {
+        bigint id PK
+        timestamp_with_time_zone starts_at
+        timestamp_with_time_zone ends_at
+        double_precision energy_mwh
+        varchar_20 quality
+        varchar_200 source
+        boolean is_current
+        boolean is_reverted
+        bigint configuration_id FK "references plants_plantconfiguration.id"
+        bigint plant_id FK "references plants_plant.id"
+        integer recorded_by_id FK "references auth_user.id"
+        bigint supersedes_id FK, UK "nullable; references plants_productionobservation.id"
+        timestamp_with_time_zone created_at
+    }
+    plants_publishedseries {
+        bigint id PK
+        varchar_30 series
+        date first_day
+        timestamp_with_time_zone recorded_at
+        text reason
+        integer actor_id FK "references auth_user.id"
+        bigint plant_id FK "references plants_plant.id"
+    }
+    auth_user |o--o{ plants_calibrationactivation : "actor_id"
+    plants_calibrationrun |o--o{ plants_calibrationactivation : "calibration_id"
+    plants_plant ||--o{ plants_calibrationactivation : "plant_id"
+    plants_plantconfiguration ||--o{ plants_calibrationactivation : "configuration_id"
+    connections_sitebinding ||--o{ plants_calibrationrun : "binding_id"
+    plants_calibrationactivation |o--o{ plants_calibrationrun : "comparison_activation_id"
+    auth_user |o--o{ plants_calibrationrun : "requested_by_id"
+    plants_plant ||--o{ plants_calibrationrun : "plant_id"
+    plants_plantconfiguration ||--o{ plants_calibrationrun : "configuration_id"
+    plants_plantcapacity |o--o{ plants_calibrationrun : "capacity_id"
+    plants_calibrationrun |o--o{ plants_forecastissuance : "calibration_id"
+    forecasts_forecastsnapshot ||--o{ plants_forecastissuance : "snapshot_id"
+    plants_plant ||--o{ plants_forecastissuance : "plant_id"
+    plants_plantconfiguration ||--o{ plants_forecastissuance : "configuration_id"
+    plants_plantconfiguration |o--o{ plants_methodissue : "configuration_id"
+    plants_plant ||--o{ plants_methodissue : "plant_id"
+    plants_plantmethodfacts ||--o{ plants_methodissue : "facts_id"
+    plants_plantcapacity ||--o{ plants_methodissue : "capacity_id"
+    auth_user |o--o{ plants_plant : "automatic_calibration_enabled_by_id"
+    regions_region ||--o{ plants_plant : "region_id"
+    plants_plantconfiguration |o--o{ plants_plant : "current_configuration_id"
+    auth_user ||--o{ plants_plantcapacity : "actor_id"
+    plants_plant ||--o{ plants_plantcapacity : "plant_id"
+    plants_plantcapacity ||--o{ plants_plantcapacityrow : "capacity_id"
+    connections_sitebinding |o--o{ plants_plantconfiguration : "binding_id"
+    auth_user ||--o{ plants_plantconfiguration : "created_by_id"
+    plants_plant ||--o{ plants_plantconfiguration : "plant_id"
+    regions_region ||--o{ plants_plantconfiguration : "region_id"
+    auth_user |o--o{ plants_plantevent : "actor_id"
+    plants_plant ||--o{ plants_plantevent : "plant_id"
+    auth_user ||--o{ plants_plantmethodfacts : "actor_id"
+    plants_plant ||--o{ plants_plantmethodfacts : "plant_id"
+    plants_plant ||--o{ plants_plantproductionplan : "plant_id"
+    auth_user |o--o{ plants_plantproductionplan : "recorded_by_id"
+    auth_user |o--o{ plants_plantproductionplanhour : "cost_recorded_by_id"
+    plants_plantproductionplan ||--o{ plants_plantproductionplanhour : "plan_id"
+    plants_plant ||--o| plants_plantsubmission : "plant_id"
+    auth_user ||--o{ plants_plantsubmission : "submitted_by_id"
+    plants_plantconfiguration |o--o{ plants_plantsubmission : "base_configuration_id"
+    plants_plantconfiguration ||--o{ plants_productionobservation : "configuration_id"
+    plants_plant ||--o{ plants_productionobservation : "plant_id"
+    auth_user ||--o{ plants_productionobservation : "recorded_by_id"
+    plants_productionobservation |o--o| plants_productionobservation : "supersedes_id"
+    auth_user ||--o{ plants_publishedseries : "actor_id"
+    plants_plant ||--o{ plants_publishedseries : "plant_id"
+```
+
+### Constraints and indexes
+
+#### `plants_calibrationactivation`
+
+- `calibrationactivation_calibration_configuration_fk`: `FOREIGN KEY (calibration_id, configuration_id) REFERENCES plants_calibrationrun (id, configuration_id) DEFERRABLE INITIALLY DEFERRED`
+- `calibrationactivation_configuration_plant_fk`: `FOREIGN KEY (configuration_id, plant_id) REFERENCES plants_plantconfiguration (id, plant_id) DEFERRABLE INITIALLY DEFERRED`
+- `calibrationactivation_id_configuration_uniq`: `UNIQUE ("id", "configuration_id")`
+
+#### `plants_calibrationrun`
+
+- `calibrationrun_assessment_chk`: `CHECK ("assessment" IN ('', 'insufficient', 'provisional', 'evaluated'))`
+- `calibrationrun_comparison_activation_configuration_fk`: `FOREIGN KEY (comparison_activation_id, configuration_id) REFERENCES plants_calibrationactivation (id, configuration_id) DEFERRABLE INITIALLY DEFERRED`
+- `calibrationrun_completed_at_chk`: `CHECK (("status" IN ('pending', 'running') OR "completed_at" IS NOT NULL))`
+- `calibrationrun_configuration_binding_fk`: `FOREIGN KEY (configuration_id, binding_id) REFERENCES plants_plantconfiguration (id, binding_id) DEFERRABLE INITIALLY DEFERRED`
+- `calibrationrun_configuration_plant_fk`: `FOREIGN KEY (configuration_id, plant_id) REFERENCES plants_plantconfiguration (id, plant_id) DEFERRABLE INITIALLY DEFERRED`
+- `calibrationrun_factor_chk`: `CHECK (("factor" IS NULL OR ("factor" > 0.0 AND "factor" < 'Infinity'::float8)))`
+- `calibrationrun_id_configuration_uniq`: `UNIQUE ("id", "configuration_id")`
+- `calibrationrun_last_error_chk`: `CHECK ("last_error" IN ('', 'attempt_limit', 'invalid_cutoff', 'invalid_calibration_data'))`
+- `calibrationrun_lease_chk`: `CHECK ((("lease_expires_at" IS NOT NULL AND "lease_token" IS NOT NULL AND "status" IN ('running')) OR ("lease_expires_at" IS NULL AND "lease_token" IS NULL AND NOT ("status" IN ('running')))))`
+- `calibrationrun_plant_uniq`: `UNIQUE INDEX ("plant_id") WHERE "status" IN ('pending', 'running')`
+- `calibrationrun_status_chk`: `CHECK ("status" IN ('pending', 'running', 'ready', 'insufficient', 'rejected', 'failed', 'superseded'))`
+- `calibrationrun_window_chk`: `CHECK ("window_end" >= ("window_start"))`
+- column check (name generated by PostgreSQL): `CHECK ("attempts" >= 0)`
+- column check (name generated by PostgreSQL): `CHECK ("observation_id_cutoff" >= 0)`
+
+#### `plants_forecastissuance`
+
+- `forecastissuance_calibration_configuration_fk`: `FOREIGN KEY (calibration_id, configuration_id) REFERENCES plants_calibrationrun (id, configuration_id) DEFERRABLE INITIALLY DEFERRED`
+- `forecastissuance_calibration_factor_chk`: `CHECK (("calibration_id" IS NOT NULL OR "factor" = 1.0))`
+- `forecastissuance_configuration_plant_fk`: `FOREIGN KEY (configuration_id, plant_id) REFERENCES plants_plantconfiguration (id, plant_id) DEFERRABLE INITIALLY DEFERRED`
+- `forecastissuance_factor_chk`: `CHECK (("factor" > 0.0 AND "factor" < 'Infinity'::float8))`
+- `forecastissuance_plant_day_idx`: `INDEX ("plant_id", "target_date")`
+- `forecastissuance_plant_snapshot_target_date_uniq`: `UNIQUE ("plant_id", "snapshot_id", "target_date")`
+- `forecastissuance_published_at_chk`: `CHECK ("published_at" < ("cutoff_at"))`
+- `immutable_forecast_issuance`: `TRIGGER BEFORE INSERT OR UPDATE FOR EACH ROW EXECUTE FUNCTION guard_forecast_issuance()`
+
+#### `plants_methodissue`
+
+- `methodissue_capacity_plant_fk`: `FOREIGN KEY (capacity_id, plant_id) REFERENCES plants_plantcapacity (id, plant_id) DEFERRABLE INITIALLY DEFERRED`
+- `methodissue_configuration_plant_fk`: `FOREIGN KEY (configuration_id, plant_id) REFERENCES plants_plantconfiguration (id, plant_id) DEFERRABLE INITIALLY DEFERRED`
+- `methodissue_facts_plant_fk`: `FOREIGN KEY (facts_id, plant_id) REFERENCES plants_plantmethodfacts (id, plant_id) DEFERRABLE INITIALLY DEFERRED`
+- `methodissue_immutable`: `TRIGGER BEFORE UPDATE FOR EACH ROW EXECUTE FUNCTION refuse_methodissue_update()`
+- `methodissue_issued_at_chk`: `CHECK ("issued_at" >= ("slot_at"))`
+- `methodissue_mode_chk`: `CHECK ("mode" IN ('paid', 'free'))`
+- `methodissue_origin_chk`: `CHECK ("origin" IN ('live', 'retrospective'))`
+- `methodissue_payload_chk`: `CHECK ((("configuration_id" IS NOT NULL AND "outage_scenarios" IS NOT NULL AND "payloads" IS NOT NULL AND "status" = 'issued' AND "steps" IS NOT NULL) OR (NOT ("status" = 'issued') AND "outage_scenarios" IS NULL AND "payloads" IS NULL AND "steps" IS NULL)))`
+- `methodissue_reference_chk`: `CHECK ("reference_at" <= ("slot_at"))`
+- `methodissue_reference_idx`: `INDEX ("plant_id", "reference_at")`
+- `methodissue_retrospective_chk`: `CHECK (("origin" = 'live' OR ("issued_at" >= ("cutoff_at") AND "status" = 'issued')))`
+- `methodissue_slot_day_uniq`: `UNIQUE ("plant_id", "version", "slot_at", "target_date")`
+- `methodissue_stages_chk`: `CHECK (("stages" IS NULL OR ("status" = 'issued' AND jsonb_typeof("stages") = 'object')))`
+- `methodissue_status_chk`: `CHECK ("status" IN ('issued', 'too_few_members', 'short_meter_history', 'short_analog_history', 'missing_hours', 'no_configuration', 'unsupported_mounting', 'facts_incomplete', 'method_error', 'attempts_exhausted'))`
+- `methodissue_version_chk`: `CHECK ("version" IN ('open-blend-v2'))`
+
+#### `plants_plant`
+
+- `plant_automation_chk`: `CHECK ((("automatic_calibration_enabled" AND "automatic_calibration_enabled_by_id" IS NOT NULL AND "next_calibration_check_at" IS NOT NULL) OR (NOT "automatic_calibration_enabled" AND "automatic_calibration_enabled_by_id" IS NULL AND "next_calibration_check_at" IS NULL)))`
+- `plant_current_configuration_fk`: `FOREIGN KEY (current_configuration_id, id) REFERENCES plants_plantconfiguration (id, plant_id) DEFERRABLE INITIALLY DEFERRED`
+- `plant_id_region_uniq`: `UNIQUE ("id", "region_id")`
+- `plant_region_uniq`: `UNIQUE ("region_id")`
+- column check (name generated by PostgreSQL): `CHECK ("parameters_revision" >= 0)`
+
+#### `plants_plantcapacity`
+
+- `plantcapacity_id_plant_uniq`: `UNIQUE ("id", "plant_id")`
+- `plantcapacity_immutable`: `TRIGGER BEFORE UPDATE FOR EACH ROW EXECUTE FUNCTION refuse_plantcapacity_update()`
+- `plantcapacity_origin_chk`: `CHECK ("origin" IN ('workspace', 'platform', 'system'))`
+- `plantcapacity_revision_chk`: `CHECK ("revision" > 0)`
+- `plantcapacity_revision_uniq`: `UNIQUE ("plant_id", "revision")`
+- column check (name generated by PostgreSQL): `CHECK ("revision" >= 0)`
+
+#### `plants_plantcapacityrow`
+
+- `plantcapacityrow_day_uniq`: `UNIQUE ("capacity_id", "first_day")`
+- `plantcapacityrow_dc_capacity_mw_chk`: `CHECK (("dc_capacity_mw" > 0.0 AND "dc_capacity_mw" < 'Infinity'::float8))`
+- `plantcapacityrow_entry_chk`: `CHECK ("entry" > 0)`
+- `plantcapacityrow_entry_uniq`: `UNIQUE ("capacity_id", "entry")`
+- `plantcapacityrow_export_limit_mw_chk`: `CHECK (("export_limit_mw" > 0.0 AND "export_limit_mw" < 'Infinity'::float8))`
+- `plantcapacityrow_immutable`: `TRIGGER BEFORE UPDATE FOR EACH ROW EXECUTE FUNCTION refuse_plantcapacityrow_update()`
+- column check (name generated by PostgreSQL): `CHECK ("entry" >= 0)`
+
+#### `plants_plantconfiguration`
+
+- `plantconfiguration_binding_region_fk`: `FOREIGN KEY (binding_id, region_id) REFERENCES connections_sitebinding (id, region_id) DEFERRABLE INITIALLY DEFERRED`
+- `plantconfiguration_id_binding_uniq`: `UNIQUE ("id", "binding_id")`
+- `plantconfiguration_id_plant_uniq`: `UNIQUE ("id", "plant_id")`
+- `plantconfiguration_inverter_capacity_mw_chk`: `CHECK (("inverter_capacity_mw" IS NULL OR ("inverter_capacity_mw" > 0.0 AND "inverter_capacity_mw" < 'Infinity'::float8)))`
+- `plantconfiguration_latitude_chk`: `CHECK (("latitude" >=  -90.0 AND "latitude" <= 90.0))`
+- `plantconfiguration_longitude_chk`: `CHECK (("longitude" >=  -180.0 AND "longitude" <= 180.0))`
+- `plantconfiguration_measurement_basis_chk`: `CHECK ("measurement_basis" IN ('net_export', 'ac_generation'))`
+- `plantconfiguration_mounting_type_chk`: `CHECK ("mounting_type" IN ('fixed', 'tracking'))`
+- `plantconfiguration_plant_region_fk`: `FOREIGN KEY (plant_id, region_id) REFERENCES plants_plant (id, region_id) DEFERRABLE INITIALLY DEFERRED`
+- `plantconfiguration_plant_revision_uniq`: `UNIQUE ("plant_id", "revision")`
+- `plantconfiguration_revision_chk`: `CHECK ("revision" >= 1)`
+- column check (name generated by PostgreSQL): `CHECK ("region_revision" >= 0)`
+- column check (name generated by PostgreSQL): `CHECK ("revision" >= 0)`
+
+#### `plants_plantevent`
+
+- `plantevent_action_chk`: `CHECK ("action" IN ('capacity_changed', 'submission_saved', 'configuration_created', 'plant_renamed', 'observations_imported', 'production_changed', 'epias_connected', 'epias_disconnected', 'calibration_requested', 'calibration_scheduled', 'calibration_completed', 'calibration_activated', 'calibration_automatically_activated', 'calibration_reset', 'calibration_automation_enabled', 'calibration_automation_disabled', 'calibration_automatic_skipped', 'outage_history_rechecked'))`
+
+#### `plants_plantmethodfacts`
+
+- `plantmethodfacts_id_plant_uniq`: `UNIQUE ("id", "plant_id")`
+- `plantmethodfacts_immutable`: `TRIGGER BEFORE UPDATE FOR EACH ROW EXECUTE FUNCTION refuse_plantmethodfacts_update()`
+- `plantmethodfacts_revision_uniq`: `UNIQUE ("plant_id", "revision")`
+- column check (name generated by PostgreSQL): `CHECK ("revision" >= 0)`
+
+#### `plants_plantproductionplan`
+
+- `plantproductionplan_decision_uniq`: `UNIQUE ("plant_id", "target_date", "decision_at")`
+- `plantproductionplan_measurement_basis_chk`: `CHECK ("measurement_basis" IN ('net_export', 'ac_generation'))`
+- `plantproductionplan_source_chk`: `CHECK ("source" IN ('company'))`
+
+#### `plants_plantproductionplanhour`
+
+- `plantproductionplanhour_costs_chk`: `CHECK ((("cost_recorded_at" IS NULL AND "cost_recorded_by_id" IS NULL AND "currency" IS NULL AND "shortfall_cost_per_mwh" IS NULL AND "surplus_cost_per_mwh" IS NULL) OR ("cost_recorded_at" IS NOT NULL AND "currency" IS NOT NULL AND "currency"::text ~ '^[A-Z]{3}$' AND "shortfall_cost_per_mwh" IS NOT NULL AND "shortfall_cost_per_mwh" < 1E+9 AND "surplus_cost_per_mwh" IS NOT NULL AND "surplus_cost_per_mwh" < 1E+9)))`
+- `plantproductionplanhour_energy_chk`: `CHECK (("energy_mwh" >= 0 AND "energy_mwh" < 1E+9))`
+- `plantproductionplanhour_plan_start_uniq`: `UNIQUE ("plan_id", "starts_at")`
+
+#### `plants_plantsubmission`
+
+- `plantsubmission_base_configuration_plant_fk`: `FOREIGN KEY (base_configuration_id, plant_id) REFERENCES plants_plantconfiguration (id, plant_id) DEFERRABLE INITIALLY DEFERRED`
+- `plantsubmission_inverter_capacity_mw_chk`: `CHECK (("inverter_capacity_mw" IS NULL OR ("inverter_capacity_mw" > 0.0 AND "inverter_capacity_mw" < 'Infinity'::float8)))`
+- `plantsubmission_measurement_basis_chk`: `CHECK ("measurement_basis" IN ('net_export', 'ac_generation'))`
+- `plantsubmission_mounting_type_chk`: `CHECK ("mounting_type" IN ('fixed', 'tracking'))`
+
+#### `plants_productionobservation`
+
+- `productionobservation_configuration_plant_fk`: `FOREIGN KEY (configuration_id, plant_id) REFERENCES plants_plantconfiguration (id, plant_id) DEFERRABLE INITIALLY DEFERRED`
+- `productionobservation_ends_at_chk`: `CHECK (("ends_at" = ("starts_at" + '0:30:00'::interval) OR "ends_at" = ("starts_at" + '1:00:00'::interval)))`
+- `productionobservation_energy_mwh_chk`: `CHECK (("energy_mwh" >= 0.0 AND "energy_mwh" < 'Infinity'::float8))`
+- `productionobservation_is_reverted_chk`: `CHECK ((NOT "is_reverted" OR "supersedes_id" IS NOT NULL))`
+- `productionobservation_plant_interval_excl`: `EXCLUDE USING GIST ("plant_id" WITH =, (TSTZRANGE("starts_at", "ends_at", '[)')) WITH &&) WHERE (("is_current" AND NOT "is_reverted"))`
+- `productionobservation_plant_starts_at_ends_at_uniq`: `UNIQUE INDEX ("plant_id", "starts_at", "ends_at") WHERE "is_current"`
+- `productionobservation_quality_chk`: `CHECK ("quality" IN ('valid', 'outage', 'curtailed', 'invalid'))`
+- `productionobservation_revision_guard`: `TRIGGER BEFORE INSERT OR UPDATE FOR EACH ROW EXECUTE FUNCTION guard_productionobservation_revision()`
+
+#### `plants_publishedseries`
+
+- `publishedseries_immutable`: `TRIGGER BEFORE UPDATE FOR EACH ROW EXECUTE FUNCTION refuse_publishedseries_update()`
+- `publishedseries_series_chk`: `CHECK ("series" IN ('solcast', 'open-blend-v2'))`
+
+## incidents (`pyracast.incidents`)
+
+```mermaid
+erDiagram
+    incidents_incidentrevision {
+        bigint id PK
+        integer revision
+        jsonb snapshot
+        integer actor_id FK "references auth_user.id"
+        bigint incident_id FK "references incidents_plantincident.id"
+        timestamp_with_time_zone created_at
+    }
+    incidents_outagecandidate {
+        bigint id PK
+        varchar_24 kind
+        varchar_12 status
+        varchar_6 priority
+        timestamp_with_time_zone starts_at
+        timestamp_with_time_zone ends_at "nullable"
+        timestamp_with_time_zone observed_through
+        double_precision actual_mwh
+        double_precision expected_mwh
+        double_precision severity
+        jsonb evidence
+        timestamp_with_time_zone evidence_start
+        timestamp_with_time_zone evidence_end
+        timestamp_with_time_zone evaluated_at
+        varchar_80 algorithm_version
+        timestamp_with_time_zone tracked_from
+        timestamp_with_time_zone tracked_through
+        jsonb tracked_support
+        integer revision
+        varchar_12 review_status
+        varchar_2000 decision_reason
+        timestamp_with_time_zone reviewed_at "nullable"
+        bigint incident_id FK "nullable; references incidents_plantincident.id"
+        bigint plant_id FK "references plants_plant.id"
+        integer reviewed_by_id FK "nullable; references auth_user.id"
+        timestamp_with_time_zone retired_at "nullable"
+    }
+    incidents_outagecandidateevidence {
+        bigint id PK
+        integer revision
+        timestamp_with_time_zone recorded_at
+        jsonb support
+        bigint candidate_id FK "references incidents_outagecandidate.id"
+    }
+    incidents_outagedetectionscan {
+        bigint id PK
+        timestamp_with_time_zone next_scan_at
+        timestamp_with_time_zone claimed_until "nullable"
+        date processed_through "nullable"
+        timestamp_with_time_zone evaluated_at "nullable"
+        timestamp_with_time_zone last_usable_at "nullable"
+        varchar_30 data_status
+        jsonb checkpoint
+        bigint configuration_id FK "references plants_plantconfiguration.id"
+        bigint plant_id FK, UK "references plants_plant.id"
+    }
+    incidents_outagereferencedecision {
+        bigint id PK
+        varchar_30 source
+        timestamp_with_time_zone decided_at
+        jsonb evidence
+        bigint configuration_id FK "references plants_plantconfiguration.id"
+        bigint meter_identity_id FK "nullable; references metering_epiasconnectionrevision.id"
+    }
+    incidents_plantincident {
+        bigint id PK
+        varchar_20 kind
+        varchar_200 title
+        varchar_2000 notes
+        timestamp_with_time_zone starts_at
+        timestamp_with_time_zone ends_at "nullable"
+        double_precision available_dc_mw "nullable"
+        double_precision available_inverter_mw "nullable"
+        double_precision available_export_mw "nullable"
+        timestamp_with_time_zone cancelled_at "nullable"
+        integer revision
+        timestamp_with_time_zone created_at
+        timestamp_with_time_zone updated_at
+        integer created_by_id FK "references auth_user.id"
+        bigint declared_configuration_id FK "references plants_plantconfiguration.id"
+        bigint plant_id FK "references plants_plant.id"
+        integer updated_by_id FK "references auth_user.id"
+        uuid idempotency_key "nullable"
+        double_precision declared_dc_mw
+    }
+    auth_user ||--o{ incidents_incidentrevision : "actor_id"
+    incidents_plantincident ||--o{ incidents_incidentrevision : "incident_id"
+    incidents_plantincident |o--o{ incidents_outagecandidate : "incident_id"
+    plants_plant ||--o{ incidents_outagecandidate : "plant_id"
+    auth_user |o--o{ incidents_outagecandidate : "reviewed_by_id"
+    incidents_outagecandidate ||--o{ incidents_outagecandidateevidence : "candidate_id"
+    plants_plantconfiguration ||--o{ incidents_outagedetectionscan : "configuration_id"
+    plants_plant ||--o| incidents_outagedetectionscan : "plant_id"
+    plants_plantconfiguration ||--o{ incidents_outagereferencedecision : "configuration_id"
+    metering_epiasconnectionrevision |o--o{ incidents_outagereferencedecision : "meter_identity_id"
+    auth_user ||--o{ incidents_plantincident : "created_by_id"
+    plants_plantconfiguration ||--o{ incidents_plantincident : "declared_configuration_id"
+    plants_plant ||--o{ incidents_plantincident : "plant_id"
+    auth_user ||--o{ incidents_plantincident : "updated_by_id"
+```
+
+### Constraints and indexes
+
+#### `incidents_incidentrevision`
+
+- `incidentrevision_incident_revision_uniq`: `UNIQUE ("incident_id", "revision")`
+- column check (name generated by PostgreSQL): `CHECK ("revision" >= 0)`
+
+#### `incidents_outagecandidate`
+
+- `outagecandidate_decision_chk`: `CHECK ((("decision_reason" = '' AND "incident_id" IS NULL AND "review_status" = 'pending' AND "reviewed_at" IS NULL AND "reviewed_by_id" IS NULL) OR ("reviewed_at" IS NOT NULL AND "reviewed_by_id" IS NOT NULL AND (("incident_id" IS NULL AND "review_status" = 'rejected') OR ("decision_reason" = '' AND "incident_id" IS NOT NULL AND "review_status" IN ('confirmed', 'linked'))))))`
+- `outagecandidate_ends_at_chk`: `CHECK ((("ends_at" >= ("observed_through") AND "ends_at" IS NOT NULL AND "status" = 'recovered') OR ("ends_at" IS NULL AND "status" IN ('ongoing', 'stale'))))`
+- `outagecandidate_energy_chk`: `CHECK (("actual_mwh" >= 0.0 AND "actual_mwh" < 'Infinity'::float8 AND "expected_mwh" > 0.0 AND "expected_mwh" < 'Infinity'::float8 AND "severity" >= 0.0 AND "severity" <= 1.0))`
+- `outagecandidate_evidence_interval_chk`: `CHECK (("evidence_end" <= ("evaluated_at") AND "evidence_start" < ("evidence_end") AND "observed_through" <= ("tracked_through") AND "starts_at" < ("observed_through") AND "tracked_from" <= ("starts_at")))`
+- `outagecandidate_identity_idx`: `INDEX ("plant_id", "kind", "tracked_from")`
+- `outagecandidate_incident_plant_fk`: `FOREIGN KEY (incident_id, plant_id) REFERENCES incidents_plantincident (id, plant_id) DEFERRABLE INITIALLY DEFERRED`
+- `outagecandidate_kind_chk`: `CHECK ("kind" IN ('short_stop', 'persistent_derating'))`
+- `outagecandidate_priority_chk`: `CHECK ("priority" IN ('yellow', 'red'))`
+- `outagecandidate_retired_chk`: `CHECK (("retired_at" IS NULL OR "review_status" = 'pending'))`
+- `outagecandidate_review_status_chk`: `CHECK ("review_status" IN ('pending', 'confirmed', 'linked', 'rejected'))`
+- `outagecandidate_status_chk`: `CHECK ("status" IN ('ongoing', 'recovered', 'stale'))`
+- column check (name generated by PostgreSQL): `CHECK ("revision" >= 0)`
+
+#### `incidents_outagecandidateevidence`
+
+- `outagecandidateevidence_candidate_revision_uniq`: `UNIQUE ("candidate_id", "revision")`
+- column check (name generated by PostgreSQL): `CHECK ("revision" >= 0)`
+
+#### `incidents_outagedetectionscan`
+
+- `outagedetectionscan_configuration_plant_fk`: `FOREIGN KEY (configuration_id, plant_id) REFERENCES plants_plantconfiguration (id, plant_id) DEFERRABLE INITIALLY DEFERRED`
+- `outagedetectionscan_data_status_chk`: `CHECK ("data_status" IN ('pending', 'available', 'reference_unverified', 'missing_reference', 'missing_production', 'missing_weather', 'insufficient_support', 'unsupported_configuration'))`
+
+#### `incidents_outagereferencedecision`
+
+- `outagereferencedecision_source_chk`: `CHECK ("source" IN ('solcast_estimated_actuals', 'dwd_mtg_open_meteo'))`
+
+#### `incidents_plantincident`
+
+- `plantincident_available_dc_mw_chk`: `CHECK (("available_dc_mw" IS NULL OR ("available_dc_mw" >= 0.0 AND "available_dc_mw" < 'Infinity'::float8)))`
+- `plantincident_available_export_mw_chk`: `CHECK (("available_export_mw" IS NULL OR ("available_export_mw" >= 0.0 AND "available_export_mw" < 'Infinity'::float8)))`
+- `plantincident_available_inverter_mw_chk`: `CHECK (("available_inverter_mw" IS NULL OR ("available_inverter_mw" >= 0.0 AND "available_inverter_mw" < 'Infinity'::float8)))`
+- `plantincident_declared_configuration_plant_fk`: `FOREIGN KEY (declared_configuration_id, plant_id) REFERENCES plants_plantconfiguration (id, plant_id) DEFERRABLE INITIALLY DEFERRED`
+- `plantincident_declared_dc_mw_chk`: `CHECK (("declared_dc_mw" > 0.0 AND "declared_dc_mw" < 'Infinity'::float8))`
+- `plantincident_ends_at_chk`: `CHECK (("ends_at" IS NULL OR "ends_at" > ("starts_at")))`
+- `plantincident_id_plant_uniq`: `UNIQUE ("id", "plant_id")`
+- `plantincident_idempotency_key_uniq`: `UNIQUE ("plant_id", "created_by_id", "idempotency_key")`
+- `plantincident_kind_chk`: `CHECK ("kind" IN ('inverter', 'panels', 'grid', 'other', 'multiple'))`
+- `plantincident_plant_interval_excl`: `EXCLUDE USING GIST ("plant_id" WITH =, (TSTZRANGE("starts_at", "ends_at", '[)')) WITH &&) WHERE ("cancelled_at" IS NULL)`
+- column check (name generated by PostgreSQL): `CHECK ("revision" >= 0)`
+
+## notifications (`pyracast.notifications`)
+
+```mermaid
+erDiagram
+    notifications_deliveryrecipient {
+        bigint id PK
+        text address
+        text key
+        boolean revoked
+        bigint delivery_id FK "references notifications_notificationdelivery.id"
+        varchar_3 role
+    }
+    notifications_notificationdelivery {
+        bigint id PK
+        timestamp_with_time_zone scheduled_for
+        varchar_20 status
+        timestamp_with_time_zone available_at
+        integer attempts
+        uuid lease_token "nullable"
+        timestamp_with_time_zone lease_expires_at "nullable"
+        varchar_2 language
+        timestamp_with_time_zone preparation_deadline
+        jsonb prepared_message "nullable"
+        timestamp_with_time_zone transmit_started_at "nullable"
+        timestamp_with_time_zone sent_at "nullable"
+        varchar_40 last_error
+        uuid message_token UK
+        bigint snapshot_id FK "nullable; references forecasts_forecastsnapshot.id"
+        bigint schedule_id FK "references notifications_reminderschedule.id"
+        boolean forecast_complete "nullable"
+        varchar_14 forecast_kind
+        timestamp_with_time_zone prepared_at "nullable"
+        bigint method_issue_id FK "nullable; references plants_methodissue.id"
+        integer region_revision
+        bigint today_issue_id FK "nullable; references plants_methodissue.id"
+    }
+    notifications_notificationsettings {
+        smallint id PK
+        smallint max_recipients
+    }
+    notifications_outboundmail {
+        bigint id PK
+        varchar_48 kind
+        varchar_320 recipient
+        varchar_2 language
+        boolean owner_language
+        jsonb context
+        text sealed_code
+        varchar_9 status
+        timestamp_with_time_zone created_at
+        timestamp_with_time_zone available_at
+        timestamp_with_time_zone expires_at
+        timestamp_with_time_zone published_at "nullable"
+        smallint attempts
+        uuid lease_token "nullable"
+        timestamp_with_time_zone lease_expires_at "nullable"
+        timestamp_with_time_zone transmit_started_at "nullable"
+        timestamp_with_time_zone finished_at "nullable"
+        varchar_30 last_error
+        bigint invitation_id FK "nullable; references accounts_workspaceinvitation.id"
+    }
+    notifications_remindermemberrole {
+        bigint id PK
+        varchar_3 role
+        bigint membership_id FK "references accounts_membership.id"
+        bigint schedule_id FK "references notifications_reminderschedule.id"
+    }
+    notifications_reminderrecipient {
+        bigint id PK
+        text address
+        text key
+        bigint schedule_id FK "references notifications_reminderschedule.id"
+        varchar_3 role
+        bigint_array role_members
+        boolean address_only_bcc
+    }
+    notifications_reminderrecipienttie {
+        bigint id PK
+        bigint membership_id
+        bigint recipient_id FK "references notifications_reminderrecipient.id"
+    }
+    notifications_reminderschedule {
+        bigint id PK
+        boolean enabled
+        boolean include_workspace_members
+        jsonb times
+        timestamp_with_time_zone effective_from
+        varchar_2 language
+        integer configured_by_id FK "nullable; references auth_user.id"
+        bigint region_id FK "references regions_region.id"
+        integer revision
+        boolean hide_recipients
+    }
+    notifications_notificationdelivery ||--o{ notifications_deliveryrecipient : "delivery_id"
+    forecasts_forecastsnapshot |o--o{ notifications_notificationdelivery : "snapshot_id"
+    notifications_reminderschedule ||--o{ notifications_notificationdelivery : "schedule_id"
+    plants_methodissue |o--o{ notifications_notificationdelivery : "method_issue_id"
+    plants_methodissue |o--o{ notifications_notificationdelivery : "today_issue_id"
+    accounts_workspaceinvitation |o--o{ notifications_outboundmail : "invitation_id"
+    accounts_membership ||--o{ notifications_remindermemberrole : "membership_id"
+    notifications_reminderschedule ||--o{ notifications_remindermemberrole : "schedule_id"
+    notifications_reminderschedule ||--o{ notifications_reminderrecipient : "schedule_id"
+    notifications_reminderrecipient ||--o{ notifications_reminderrecipienttie : "recipient_id"
+    auth_user |o--o{ notifications_reminderschedule : "configured_by_id"
+    regions_region ||--o{ notifications_reminderschedule : "region_id"
+```
+
+### Constraints and indexes
+
+#### `notifications_deliveryrecipient`
+
+- `deliveryrecipient_delivery_key_uniq`: `UNIQUE ("delivery_id", "key")`
+- `deliveryrecipient_role_chk`: `CHECK ("role" IN ('to', 'cc', 'bcc'))`
+
+#### `notifications_notificationdelivery`
+
+- `notificationdelivery_due_idx`: `INDEX ("available_at", "id") WHERE "status" IN ('pending', 'retry', 'sending')`
+- `notificationdelivery_forecast_kind_chk`: `CHECK ("forecast_kind" IN ('', 'current', 'saved_complete', 'saved_partial', 'unavailable'))`
+- `notificationdelivery_language_chk`: `CHECK ("language" IN ('en', 'tr'))`
+- `notificationdelivery_last_error_chk`: `CHECK ("last_error" IN ('', 'missed_schedule', 'delivery_deadline_exceeded', 'cancelled_by_settings_change', 'schedule_or_authority_changed', 'no_recipients', 'invalid_recipient', 'recipient_limit_exceeded', 'definition_trashed', 'interrupted_send', 'interrupted_connection', 'mail_not_sent', 'mail_configuration_invalid', 'mail_credentials_rejected', 'mail_authorization_revoked', 'mail_rate_limited', 'mail_rejected', 'mail_sender_forbidden', 'mail_preparation_failed', 'mail_outcome_uncertain'))`
+- `notificationdelivery_lease_chk`: `CHECK ((("lease_expires_at" IS NOT NULL AND "lease_token" IS NOT NULL AND "status" IN ('sending', 'uncertain')) OR ("lease_expires_at" IS NULL AND "lease_token" IS NULL AND NOT ("status" IN ('sending')))))`
+- `notificationdelivery_one_forecast_source_chk`: `CHECK (("snapshot_id" IS NULL OR "method_issue_id" IS NULL))`
+- `notificationdelivery_prepared_at_chk`: `CHECK ((("forecast_complete" IS NULL AND "forecast_kind" = '' AND "prepared_at" IS NULL) OR (NOT ("forecast_kind" = '') AND "prepared_at" IS NOT NULL)))`
+- `notificationdelivery_prepared_format_chk`: `CHECK (("prepared_message" -> 'format') IN ('"xlsx"'::jsonb, '"plain"'::jsonb))`
+- `notificationdelivery_prepared_message_chk`: `CHECK ((NOT ("status" = 'sending') OR "prepared_message" IS NOT NULL))`
+- `notificationdelivery_schedule_scheduled_for_uniq`: `UNIQUE ("schedule_id", "scheduled_for")`
+- `notificationdelivery_status_chk`: `CHECK ("status" IN ('pending', 'retry', 'sending', 'sent', 'failed', 'uncertain', 'skipped', 'cancelled'))`
+- column check (name generated by PostgreSQL): `CHECK ("attempts" >= 0)`
+- column check (name generated by PostgreSQL): `CHECK ("region_revision" >= 0)`
+
+#### `notifications_notificationsettings`
+
+- `notificationsettings_id_chk`: `CHECK ("id" = 1)`
+- `notificationsettings_max_recipients_chk`: `CHECK (("max_recipients" >= 1 AND "max_recipients" <= 100))`
+- column check (name generated by PostgreSQL): `CHECK ("id" >= 0)`
+- column check (name generated by PostgreSQL): `CHECK ("max_recipients" >= 0)`
+
+#### `notifications_outboundmail`
+
+- `outboundmail_context_chk`: `CHECK ((jsonb_typeof("context") = 'object' AND NOT (jsonb_path_exists("context", 'strict $.keyvalue() ? (@.value.type() != "string" || !(@.key like_regex "^(from_email|to_email|deleted_email|provider|timestamp|ip|user_agent|subject_id)$"))'::jsonpath, '{}', true))))`
+- `outboundmail_due_idx`: `INDEX ("available_at", "id") WHERE "status" IN ('pending', 'retry', 'sending')`
+- `outboundmail_invitation_chk`: `CHECK ((("invitation_id" IS NOT NULL AND "kind" = 'workspace_invitation') OR (NOT ("kind" = 'workspace_invitation') AND "invitation_id" IS NULL)))`
+- `outboundmail_kind_chk`: `CHECK ("kind" IN ('workspace_invitation', 'account/email/email_confirmation_signup', 'account/email/email_confirmation', 'account/email/password_reset_code', 'account/email/login_code', 'account/email/password_changed', 'account/email/password_set', 'account/email/password_reset', 'account/email/email_changed', 'account/email/email_confirm', 'account/email/email_deleted', 'mfa/email/totp_activated', 'mfa/email/totp_deactivated', 'mfa/email/webauthn_added', 'mfa/email/webauthn_removed', 'account/email/second_factor_reset', 'mfa/email/recovery_codes_generated', 'socialaccount/email/account_connected', 'socialaccount/email/account_disconnected', 'account/email/unknown_account', 'account/email/account_already_exists', 'account/email/login_locked', 'plant_approved', 'plant_rejected', 'plant_suspended', 'workspace_admin_assigned', 'workspace_admin_released', 'plant_purge_warning'))`
+- `outboundmail_language_chk`: `CHECK ("language" IN ('en', 'tr'))`
+- `outboundmail_last_error_chk`: `CHECK ("last_error" IN ('', 'expired', 'budget_exhausted', 'invitation_unavailable', 'no_account', 'subject_unavailable', 'recipient_unavailable', 'interrupted_send', 'interrupted_connection', 'mail_not_sent', 'mail_configuration_invalid', 'mail_credentials_rejected', 'mail_authorization_revoked', 'mail_rate_limited', 'mail_rejected', 'mail_sender_forbidden', 'mail_preparation_failed', 'mail_outcome_uncertain'))`
+- `outboundmail_lease_chk`: `CHECK ((("lease_expires_at" IS NOT NULL AND "lease_token" IS NOT NULL AND "status" IN ('sending', 'uncertain')) OR ("lease_expires_at" IS NULL AND "lease_token" IS NULL AND NOT ("status" IN ('sending')))))`
+- `outboundmail_sealed_code_chk`: `CHECK (("sealed_code" = '' OR ("kind" IN ('account/email/email_confirmation_signup', 'account/email/email_confirmation', 'account/email/password_reset_code', 'account/email/login_code') AND "status" IN ('pending', 'retry', 'sending'))))`
+- `outboundmail_status_chk`: `CHECK ("status" IN ('pending', 'retry', 'sending', 'sent', 'failed', 'uncertain', 'skipped'))`
+- column check (name generated by PostgreSQL): `CHECK ("attempts" >= 0)`
+
+#### `notifications_remindermemberrole`
+
+- `remindermemberrole_role_chk`: `CHECK ("role" IN ('to', 'cc', 'bcc'))`
+- `remindermemberrole_schedule_membership_uniq`: `UNIQUE ("schedule_id", "membership_id")`
+- `remindermemberrole_workspace_guard`: `TRIGGER BEFORE INSERT OR UPDATE FOR EACH ROW EXECUTE FUNCTION guard_remindermemberrole_workspace()`
+
+#### `notifications_reminderrecipient`
+
+- `reminderrecipient_address_only_bcc_chk`: `CHECK ((NOT "address_only_bcc" OR "role" = 'bcc'))`
+- `reminderrecipient_role_chk`: `CHECK ("role" IN ('', 'to', 'cc', 'bcc'))`
+- `reminderrecipient_role_members_chk`: `CHECK ((cardinality("role_members") = 0 OR (array_ndims("role_members") = 1 AND (1 <= ALL("role_members")) IS TRUE AND "role" IN ('to', 'cc'))))`
+- `reminderrecipient_schedule_key_uniq`: `UNIQUE ("schedule_id", "key")`
+
+#### `notifications_reminderrecipienttie`
+
+- `reminderrecipienttie_recipient_membership_uniq`: `UNIQUE ("recipient_id", "membership_id")`
+- column check (name generated by PostgreSQL): `CHECK ("membership_id" >= 0)`
+
+#### `notifications_reminderschedule`
+
+- `reminderschedule_language_chk`: `CHECK ("language" IN ('en', 'tr'))`
+- `reminderschedule_region_uniq`: `UNIQUE ("region_id")`
+- `reminderschedule_times_chk`: `CHECK ((jsonb_typeof("times") = 'array' AND NOT (jsonb_path_exists("times", 'strict $[*] ? (@.type() != "string" || !(@ like_regex "^([01][0-9]|2[0-3]):[0-5][0-9]$"))'::jsonpath, '{}', true))))`
+- column check (name generated by PostgreSQL): `CHECK ("revision" >= 0)`
+
+## metering (`pyracast.metering`)
+
+```mermaid
+erDiagram
+    metering_eiclookup {
+        bigint id PK
+        integer parameters_revision
+        varchar_16 eic
+        varchar_12 outcome
+        bigint provider_plant_id "nullable"
+        bigint settlement_plant_id "nullable"
+        varchar_300 epias_name
+        jsonb candidates
+        smallint attempts
+        timestamp_with_time_zone available_at
+        timestamp_with_time_zone looked_up_at "nullable"
+        timestamp_with_time_zone retired_at "nullable"
+        uuid lease_token "nullable"
+        timestamp_with_time_zone lease_expires_at "nullable"
+        varchar_24 last_call
+        varchar_12 last_call_status
+        boolean manual_only
+        varchar_60 manual_error
+        jsonb manual_candidates
+        bigint plant_id FK "references plants_plant.id"
+        varchar_24 manual_last_call
+        varchar_12 manual_last_call_status
+    }
+    metering_eicverification {
+        bigint id PK
+        varchar_10 action
+        integer parameters_revision
+        integer connection_revision "nullable"
+        varchar_16 expected_eic
+        bigint provider_plant_id
+        bigint settlement_plant_id "nullable"
+        smallint attempts
+        timestamp_with_time_zone available_at
+        uuid lease_token "nullable"
+        timestamp_with_time_zone lease_expires_at "nullable"
+        varchar_24 last_call
+        varchar_12 last_call_status
+        bigint lookup_id FK, UK "references metering_eiclookup.id"
+        integer operator_id FK "references auth_user.id"
+    }
+    metering_epiascollectionjob {
+        bigint id PK
+        integer connection_revision
+        jsonb provider_plant
+        date period_end_day "nullable"
+        varchar_30 source_kind
+        timestamp_with_time_zone scheduled_for
+        varchar_20 status
+        uuid lease_token "nullable"
+        timestamp_with_time_zone lease_expires_at "nullable"
+        smallint attempts
+        timestamp_with_time_zone retry_until "nullable"
+        varchar_40 last_error
+        timestamp_with_time_zone created_at
+        bigint configuration_id FK "references plants_plantconfiguration.id"
+        bigint plant_id FK "references plants_plant.id"
+        bigint connection_id FK "references metering_epiasconnection.id"
+        date target_date
+        timestamp_with_time_zone available_at
+        varchar_20 last_call
+        varchar_12 last_call_status
+        timestamp_with_time_zone dispatched_at "nullable"
+        boolean background
+    }
+    metering_epiasconnection {
+        bigint id PK
+        bigint provider_plant_id
+        bigint settlement_plant_id "nullable"
+        timestamp_with_time_zone settlement_checked_at "nullable"
+        varchar_100 eic
+        varchar_300 name
+        boolean enabled
+        integer revision
+        timestamp_with_time_zone created_at
+        timestamp_with_time_zone updated_at
+        integer connected_by_id FK "nullable; references auth_user.id"
+        bigint plant_id FK, UK "references plants_plant.id"
+        integer disconnected_by_id FK "nullable; references auth_user.id"
+        boolean reconnect_required
+        jsonb settlement_candidates
+    }
+    metering_epiasconnectionrevision {
+        bigint id PK
+        integer revision
+        bigint provider_plant_id
+        varchar_100 eic
+        timestamp_with_time_zone connected_at
+        bigint connection_id FK "references metering_epiasconnection.id"
+    }
+    metering_epiassnapshot {
+        bigint id PK
+        smallint attempt
+        varchar_30 source_kind
+        jsonb provider_plant
+        varchar_200 endpoint
+        varchar_40 normalization_policy
+        timestamp_with_time_zone collected_at
+        timestamp_with_time_zone available_at
+        jsonb raw_payload
+        jsonb readings
+        varchar_64 content_sha256
+        boolean complete
+        bigint configuration_id FK "references plants_plantconfiguration.id"
+        bigint connection_id FK "references metering_epiasconnection.id"
+        bigint job_id FK "references metering_epiascollectionjob.id"
+        date target_date
+    }
+    metering_marketaccount {
+        bigint id PK
+        varchar_32 kind
+        bigint work_id "nullable"
+        timestamp_with_time_zone reserved_until "nullable"
+        uuid lease_token "nullable"
+        timestamp_with_time_zone lease_expires_at "nullable"
+        timestamp_with_time_zone provider_pause_until "nullable"
+        varchar_20 last_call
+        varchar_12 last_call_status
+    }
+    metering_officialschedulebasis {
+        bigint id PK
+        date starts_on
+        varchar_16 measurement_basis
+        timestamp_with_time_zone confirmed_at
+        bigint mapping_id FK "references metering_officialschedulemapping.id"
+        integer confirmed_by_id FK "references auth_user.id"
+    }
+    metering_officialschedulehour {
+        bigint id PK
+        timestamp_with_time_zone interval_start
+        numeric_15_6 planned_mwh
+        bigint snapshot_id FK "references metering_officialschedulesnapshot.id"
+    }
+    metering_officialschedulejob {
+        bigint id PK
+        date target_date
+        timestamp_with_time_zone available_at
+        timestamp_with_time_zone retry_until "nullable"
+        timestamp_with_time_zone dispatched_at "nullable"
+        timestamp_with_time_zone provider_pause_until "nullable"
+        timestamp_with_time_zone recheck_requested_at "nullable"
+        uuid lease_token "nullable"
+        timestamp_with_time_zone lease_expires_at "nullable"
+        varchar_20 status
+        varchar_40 last_error
+        smallint attempts
+        timestamp_with_time_zone created_at
+        bigint mapping_id FK "references metering_officialschedulemapping.id"
+        smallint automatic_returns
+        varchar_20 last_call
+        varchar_12 last_call_status
+    }
+    metering_officialschedulemapping {
+        bigint id PK
+        date starts_on
+        date ends_before "nullable"
+        varchar_16 measurement_basis "nullable"
+        timestamp_with_time_zone created_at
+        timestamp_with_time_zone revoked_at "nullable"
+        varchar_12 source
+        varchar_16 plant_eic "nullable"
+        bigint pms_plant_id "nullable"
+        bigint connection_revision_id FK "nullable; references metering_epiasconnectionrevision.id"
+        integer configured_by_id FK "nullable; references auth_user.id"
+        bigint plant_id FK "references plants_plant.id"
+    }
+    metering_officialschedulesnapshot {
+        bigint id PK
+        date target_date
+        timestamp_with_time_zone retrieved_at
+        varchar_64 content_sha256
+        jsonb unit_series
+        bigint mapping_id FK "references metering_officialschedulemapping.id"
+    }
+    metering_officialscheduleunit {
+        bigint id PK
+        bigint organization_id
+        bigint uevcb_id
+        varchar_16 uevcb_eic
+        varchar_300 name
+        bigint mapping_id FK "references metering_officialschedulemapping.id"
+    }
+    metering_schedulediscoveryjob {
+        bigint id PK
+        timestamp_with_time_zone available_at
+        timestamp_with_time_zone dispatched_at "nullable"
+        timestamp_with_time_zone provider_pause_until "nullable"
+        uuid lease_token "nullable"
+        timestamp_with_time_zone lease_expires_at "nullable"
+        varchar_20 status
+        varchar_24 last_error
+        smallint attempts
+        bigint connection_revision_id FK, UK "references metering_epiasconnectionrevision.id"
+        varchar_20 last_call
+        varchar_12 last_call_status
+    }
+    plants_plant ||--o{ metering_eiclookup : "plant_id"
+    metering_eiclookup ||--o| metering_eicverification : "lookup_id"
+    auth_user ||--o{ metering_eicverification : "operator_id"
+    plants_plantconfiguration ||--o{ metering_epiascollectionjob : "configuration_id"
+    plants_plant ||--o{ metering_epiascollectionjob : "plant_id"
+    metering_epiasconnection ||--o{ metering_epiascollectionjob : "connection_id"
+    auth_user |o--o{ metering_epiasconnection : "connected_by_id"
+    plants_plant ||--o| metering_epiasconnection : "plant_id"
+    auth_user |o--o{ metering_epiasconnection : "disconnected_by_id"
+    metering_epiasconnection ||--o{ metering_epiasconnectionrevision : "connection_id"
+    plants_plantconfiguration ||--o{ metering_epiassnapshot : "configuration_id"
+    metering_epiasconnection ||--o{ metering_epiassnapshot : "connection_id"
+    metering_epiascollectionjob ||--o{ metering_epiassnapshot : "job_id"
+    metering_officialschedulemapping ||--o{ metering_officialschedulebasis : "mapping_id"
+    auth_user ||--o{ metering_officialschedulebasis : "confirmed_by_id"
+    metering_officialschedulesnapshot ||--o{ metering_officialschedulehour : "snapshot_id"
+    metering_officialschedulemapping ||--o{ metering_officialschedulejob : "mapping_id"
+    metering_epiasconnectionrevision |o--o{ metering_officialschedulemapping : "connection_revision_id"
+    auth_user |o--o{ metering_officialschedulemapping : "configured_by_id"
+    plants_plant ||--o{ metering_officialschedulemapping : "plant_id"
+    metering_officialschedulemapping ||--o{ metering_officialschedulesnapshot : "mapping_id"
+    metering_officialschedulemapping ||--o{ metering_officialscheduleunit : "mapping_id"
+    metering_epiasconnectionrevision ||--o| metering_schedulediscoveryjob : "connection_revision_id"
+```
+
+### Constraints and indexes
+
+#### `metering_eiclookup`
+
+- `eiclookup_declaration_chk`: `CHECK (("eic"::text ~ '^[A-Z0-9-]{16}$' AND "parameters_revision" >= 1))`
+- `eiclookup_declaration_uniq`: `UNIQUE ("plant_id", "parameters_revision")`
+- `eiclookup_due_idx`: `INDEX ("available_at", "id") WHERE (NOT "manual_only" AND "outcome" = 'pending' AND "retired_at" IS NULL)`
+- `eiclookup_last_call_chk`: `CHECK ("last_call" IN ('', 'sign_in', 'plant_list', 'units_by_plant', 'units_by_org', 'organization_list', 'unit_check', 'plan', 'realtime_directory', 'settlement_directory', 'realtime_generation', 'settlement_injection'))`
+- `eiclookup_lease_chk`: `CHECK ((("lease_expires_at" IS NULL AND "lease_token" IS NULL) OR ("lease_expires_at" IS NOT NULL AND "lease_token" IS NOT NULL)))`
+- `eiclookup_manual_last_call_chk`: `CHECK ("manual_last_call" IN ('', 'sign_in', 'plant_list', 'units_by_plant', 'units_by_org', 'organization_list', 'unit_check', 'plan', 'realtime_directory', 'settlement_directory', 'realtime_generation', 'settlement_injection'))`
+- `eiclookup_manual_only_chk`: `CHECK ((NOT "manual_only" OR ("lease_token" IS NULL AND "provider_plant_id" IS NULL)))`
+- `eiclookup_manual_refusal_pair_chk`: `CHECK ((("manual_last_call" = '' AND "manual_last_call_status" = '') OR (NOT ("manual_last_call" = '') AND NOT ("manual_last_call_status" = ''))))`
+- `eiclookup_matched_plant_chk`: `CHECK ((NOT ("outcome" = 'matched') OR ("provider_plant_id" >= 1 AND "provider_plant_id" IS NOT NULL)))`
+- `eiclookup_outcome_chk`: `CHECK ("outcome" IN ('pending', 'matched', 'not_found', 'ambiguous', 'failed'))`
+- `eiclookup_refusal_pair_chk`: `CHECK ((("last_call" = '' AND "last_call_status" = '') OR (NOT ("last_call" = '') AND NOT ("last_call_status" = ''))))`
+- `eiclookup_refusal_status_chk`: `CHECK ("last_call_status"::text ~ '^([1-9][0-9]{2}|timeout|network|too_large|slow_body)?$')`
+- column check (name generated by PostgreSQL): `CHECK ("attempts" >= 0)`
+- column check (name generated by PostgreSQL): `CHECK ("parameters_revision" >= 0)`
+- column check (name generated by PostgreSQL): `CHECK ("provider_plant_id" >= 0)`
+- column check (name generated by PostgreSQL): `CHECK ("settlement_plant_id" >= 0)`
+
+#### `metering_eicverification`
+
+- `eicverification_action_chk`: `CHECK ("action" IN ('connect', 'reconnect'))`
+- `eicverification_due_idx`: `INDEX ("available_at", "id")`
+- `eicverification_identity_chk`: `CHECK (("expected_eic"::text ~ '^[A-Z0-9-]{16}$' AND "parameters_revision" >= 1 AND "provider_plant_id" >= 1 AND ("settlement_plant_id" IS NULL OR "settlement_plant_id" >= 1) AND (("action" = 'connect' AND "connection_revision" IS NULL) OR ("connection_revision" >= 1 AND "connection_revision" IS NOT NULL))))`
+- `eicverification_last_call_chk`: `CHECK ("last_call" IN ('', 'sign_in', 'plant_list', 'units_by_plant', 'units_by_org', 'organization_list', 'unit_check', 'plan', 'realtime_directory', 'settlement_directory', 'realtime_generation', 'settlement_injection'))`
+- `eicverification_lease_chk`: `CHECK ((("lease_expires_at" IS NULL AND "lease_token" IS NULL) OR ("lease_expires_at" IS NOT NULL AND "lease_token" IS NOT NULL)))`
+- `eicverification_refusal_pair_chk`: `CHECK ((("last_call" = '' AND "last_call_status" = '') OR (NOT ("last_call" = '') AND NOT ("last_call_status" = ''))))`
+- `eicverification_refusal_status_chk`: `CHECK ("last_call_status"::text ~ '^([1-9][0-9]{2}|timeout|network|too_large|slow_body)?$')`
+- column check (name generated by PostgreSQL): `CHECK ("attempts" >= 0)`
+- column check (name generated by PostgreSQL): `CHECK ("connection_revision" >= 0)`
+- column check (name generated by PostgreSQL): `CHECK ("parameters_revision" >= 0)`
+- column check (name generated by PostgreSQL): `CHECK ("provider_plant_id" >= 0)`
+- column check (name generated by PostgreSQL): `CHECK ("settlement_plant_id" >= 0)`
+
+#### `metering_epiascollectionjob`
+
+- `epiascollectionjob_configuration_plant_fk`: `FOREIGN KEY (configuration_id, plant_id) REFERENCES plants_plantconfiguration (id, plant_id) DEFERRABLE INITIALLY DEFERRED`
+- `epiascollectionjob_connection_plant_fk`: `FOREIGN KEY (connection_id, plant_id) REFERENCES metering_epiasconnection (id, plant_id) DEFERRABLE INITIALLY DEFERRED`
+- `epiascollectionjob_connection_revision_chk`: `CHECK ("connection_revision" >= 1)`
+- `epiascollectionjob_due_idx`: `INDEX ("status", "available_at")`
+- `epiascollectionjob_id_connection_configuration_uniq`: `UNIQUE ("id", "connection_id", "configuration_id")`
+- `epiascollectionjob_last_call_chk`: `CHECK ("last_call" IN ('', 'sign_in', 'plant_list', 'units_by_plant', 'units_by_org', 'organization_list', 'unit_check', 'plan', 'realtime_directory', 'settlement_directory', 'realtime_generation', 'settlement_injection'))`
+- `epiascollectionjob_last_call_pair_chk`: `CHECK ((("last_call" = '' AND "last_call_status" = '') OR (NOT ("last_call" = '') AND NOT ("last_call_status" = ''))))`
+- `epiascollectionjob_last_call_status_chk`: `CHECK ("last_call_status"::text ~ '^([1-9][0-9]{2}|timeout|network|too_large|slow_body)?$')`
+- `epiascollectionjob_last_error_chk`: `CHECK ("last_error" IN ('', 'retry_window_expired', 'attempts_exhausted', 'epias_provider_failure', 'epias_credentials_missing', 'epias_credentials_rejected', 'unpublished_data', 'partial_data'))`
+- `epiascollectionjob_lease_chk`: `CHECK ((("lease_expires_at" IS NOT NULL AND "lease_token" IS NOT NULL AND "status" IN ('running')) OR ("lease_expires_at" IS NULL AND "lease_token" IS NULL AND NOT ("status" IN ('running')))))`
+- `epiascollectionjob_period_end_day_chk`: `CHECK (("period_end_day" IS NULL OR "period_end_day" >= ("target_date")))`
+- `epiascollectionjob_slot_uniq`: `UNIQUE ("connection_id", "connection_revision", "configuration_id", "source_kind", "target_date", "scheduled_for")`
+- `epiascollectionjob_source_kind_chk`: `CHECK ("source_kind" IN ('realtime_generation', 'settlement_injection'))`
+- `epiascollectionjob_status_chk`: `CHECK ("status" IN ('pending', 'running', 'succeeded', 'failed', 'superseded', 'awaiting_publication'))`
+- column check (name generated by PostgreSQL): `CHECK ("attempts" >= 0)`
+- column check (name generated by PostgreSQL): `CHECK ("connection_revision" >= 0)`
+
+#### `metering_epiasconnection`
+
+- `epiasconnection_id_plant_uniq`: `UNIQUE ("id", "plant_id")`
+- `epiasconnection_revision_chk`: `CHECK ("revision" >= 1)`
+- column check (name generated by PostgreSQL): `CHECK ("provider_plant_id" >= 0)`
+- column check (name generated by PostgreSQL): `CHECK ("revision" >= 0)`
+- column check (name generated by PostgreSQL): `CHECK ("settlement_plant_id" >= 0)`
+
+#### `metering_epiasconnectionrevision`
+
+- `epiasconnectionrevision_connection_revision_uniq`: `UNIQUE ("connection_id", "revision")`
+- `epiasconnectionrevision_eic_chk`: `CHECK (NOT ("eic" = ''))`
+- `epiasconnectionrevision_provider_plant_id_chk`: `CHECK ("provider_plant_id" >= 1)`
+- `epiasconnectionrevision_revision_chk`: `CHECK ("revision" >= 1)`
+- column check (name generated by PostgreSQL): `CHECK ("provider_plant_id" >= 0)`
+- column check (name generated by PostgreSQL): `CHECK ("revision" >= 0)`
+
+#### `metering_epiassnapshot`
+
+- `epiassnapshot_attempt_chk`: `CHECK ("attempt" >= 1)`
+- `epiassnapshot_connection_idx`: `INDEX ("connection_id", "target_date", "available_at")`
+- `epiassnapshot_immutable`: `TRIGGER BEFORE UPDATE FOR EACH ROW EXECUTE FUNCTION refuse_epiassnapshot_update()`
+- `epiassnapshot_job_attempt_target_date_uniq`: `UNIQUE ("job_id", "attempt", "target_date")`
+- `epiassnapshot_job_connection_configuration_fk`: `FOREIGN KEY (job_id, connection_id, configuration_id) REFERENCES metering_epiascollectionjob (id, connection_id, configuration_id) DEFERRABLE INITIALLY DEFERRED`
+- `epiassnapshot_source_kind_chk`: `CHECK ("source_kind" IN ('realtime_generation', 'settlement_injection'))`
+- column check (name generated by PostgreSQL): `CHECK ("attempt" >= 0)`
+
+#### `metering_marketaccount`
+
+- `marketaccount_last_call_chk`: `CHECK ("last_call" IN ('', 'sign_in', 'plant_list', 'units_by_plant', 'units_by_org', 'organization_list', 'unit_check', 'plan', 'realtime_directory', 'settlement_directory', 'realtime_generation', 'settlement_injection'))`
+- `marketaccount_last_call_pair_chk`: `CHECK ((("last_call" = '' AND "last_call_status" = '') OR (NOT ("last_call" = '') AND NOT ("last_call_status" = ''))))`
+- `marketaccount_last_call_status_chk`: `CHECK ("last_call_status"::text ~ '^([1-9][0-9]{2}|timeout|network|too_large|slow_body)?$')`
+- `marketaccount_paired_lease_chk`: `CHECK ((("lease_expires_at" IS NULL AND "lease_token" IS NULL) OR ("lease_expires_at" IS NOT NULL AND "lease_token" IS NOT NULL)))`
+- `marketaccount_singleton_chk`: `CHECK ("id" = 1)`
+- column check (name generated by PostgreSQL): `CHECK ("work_id" >= 0)`
+
+#### `metering_officialschedulebasis`
+
+- `officialschedulebasis_date_idx`: `INDEX ("mapping_id", "starts_on" DESC, "confirmed_at" DESC)`
+- `officialschedulebasis_immutable`: `TRIGGER BEFORE UPDATE FOR EACH ROW EXECUTE FUNCTION refuse_officialschedulebasis_update()`
+- `officialschedulebasis_measurement_basis_chk`: `CHECK ("measurement_basis" IN ('net_export', 'ac_generation'))`
+
+#### `metering_officialschedulehour`
+
+- `officialschedulehour_immutable`: `TRIGGER BEFORE UPDATE FOR EACH ROW EXECUTE FUNCTION refuse_officialschedulehour_update()`
+- `officialschedulehour_interval_start_chk`: `CHECK (MOD(EXTRACT(EPOCH FROM "interval_start" AT TIME ZONE 'UTC'), 3600) = 0.0)`
+- `officialschedulehour_planned_mwh_chk`: `CHECK (("planned_mwh" >= 0 AND "planned_mwh" < 1E+9))`
+- `officialschedulehour_snapshot_start_uniq`: `UNIQUE ("snapshot_id", "interval_start")`
+
+#### `metering_officialschedulejob`
+
+- `officialschedulejob_due_idx`: `INDEX ("available_at", "id") WHERE "status" IN ('pending', 'running')`
+- `officialschedulejob_last_call_chk`: `CHECK ("last_call" IN ('', 'sign_in', 'plant_list', 'units_by_plant', 'units_by_org', 'organization_list', 'unit_check', 'plan'))`
+- `officialschedulejob_last_call_pair_chk`: `CHECK ((("last_call" = '' AND "last_call_status" = '') OR (NOT ("last_call" = '') AND NOT ("last_call_status" = ''))))`
+- `officialschedulejob_last_call_status_chk`: `CHECK ("last_call_status"::text ~ '^([1-9][0-9]{2}|timeout|network|too_large|slow_body)?$')`
+- `officialschedulejob_last_error_chk`: `CHECK ("last_error" IN ('', 'retry_window_expired', 'attempts_exhausted', 'epias_provider_failure', 'epias_credentials_missing', 'epias_credentials_rejected', 'unpublished_data', 'partial_data'))`
+- `officialschedulejob_lease_chk`: `CHECK ((("lease_expires_at" IS NOT NULL AND "lease_token" IS NOT NULL AND "status" IN ('running')) OR ("lease_expires_at" IS NULL AND "lease_token" IS NULL AND NOT ("status" IN ('running')))))`
+- `officialschedulejob_mapping_day_uniq`: `UNIQUE ("mapping_id", "target_date")`
+- `officialschedulejob_status_chk`: `CHECK ("status" IN ('pending', 'running', 'succeeded', 'failed', 'superseded', 'awaiting_publication'))`
+- column check (name generated by PostgreSQL): `CHECK ("attempts" >= 0)`
+- column check (name generated by PostgreSQL): `CHECK ("automatic_returns" >= 0)`
+
+#### `metering_officialschedulemapping`
+
+- `officialschedulemapping_ends_before_chk`: `CHECK (("ends_before" IS NULL OR "ends_before" > ("starts_on")))`
+- `officialschedulemapping_identity_guard`: `TRIGGER BEFORE INSERT OR UPDATE FOR EACH ROW EXECUTE FUNCTION guard_officialschedulemapping_identity()`
+- `officialschedulemapping_measurement_basis_chk`: `CHECK ("measurement_basis" IN ('net_export', 'ac_generation'))`
+- `officialschedulemapping_plant_period_excl`: `EXCLUDE USING GIST ("plant_id" WITH =, "source" WITH =, (DATERANGE("starts_on", "ends_before", '[)')) WITH &&) WHERE ("revoked_at" IS NULL)`
+- `officialschedulemapping_provenance_chk`: `CHECK ((("connection_revision_id" IS NULL AND "plant_eic" IS NULL AND "pms_plant_id" IS NULL AND "source" = 'manual') OR ("configured_by_id" IS NULL AND "connection_revision_id" IS NOT NULL AND "measurement_basis" IS NULL AND "plant_eic" IS NOT NULL AND "plant_eic"::text ~ '^[A-Z0-9-]{16}$' AND "pms_plant_id" >= 1 AND "pms_plant_id" IS NOT NULL AND "source" = 'epias_pms')))`
+- `officialschedulemapping_source_chk`: `CHECK ("source" IN ('manual', 'epias_pms'))`
+- column check (name generated by PostgreSQL): `CHECK ("pms_plant_id" >= 0)`
+
+#### `metering_officialschedulesnapshot`
+
+- `officialschedulesnapshot_content_sha256_chk`: `CHECK ("content_sha256"::text ~ '^[0-9a-f]{64}$')`
+- `officialschedulesnapshot_immutable`: `TRIGGER BEFORE UPDATE FOR EACH ROW EXECUTE FUNCTION refuse_officialschedulesnapshot_update()`
+- `officialschedulesnapshot_retrieval_uniq`: `UNIQUE ("mapping_id", "target_date", "retrieved_at")`
+
+#### `metering_officialscheduleunit`
+
+- `officialscheduleunit_identity_chk`: `CHECK (("organization_id" >= 1 AND "uevcb_eic"::text ~ '^[A-Z0-9-]{16}$' AND "uevcb_id" >= 1))`
+- `officialscheduleunit_immutable`: `TRIGGER BEFORE UPDATE FOR EACH ROW EXECUTE FUNCTION refuse_officialscheduleunit_update()`
+- `officialscheduleunit_mapping_eic_uniq`: `UNIQUE ("mapping_id", "uevcb_eic")`
+- `officialscheduleunit_mapping_id_uniq`: `UNIQUE ("mapping_id", "uevcb_id")`
+- column check (name generated by PostgreSQL): `CHECK ("organization_id" >= 0)`
+- column check (name generated by PostgreSQL): `CHECK ("uevcb_id" >= 0)`
+
+#### `metering_schedulediscoveryjob`
+
+- `schedulediscoveryjob_due_idx`: `INDEX ("available_at", "id") WHERE "status" IN ('pending', 'running')`
+- `schedulediscoveryjob_last_call_chk`: `CHECK ("last_call" IN ('', 'sign_in', 'plant_list', 'units_by_plant', 'units_by_org', 'organization_list', 'unit_check', 'plan', 'realtime_directory', 'settlement_directory', 'realtime_generation', 'settlement_injection'))`
+- `schedulediscoveryjob_last_call_pair_chk`: `CHECK ((("last_call" = '' AND "last_call_status" = '') OR (NOT ("last_call" = '') AND NOT ("last_call_status" = ''))))`
+- `schedulediscoveryjob_last_call_status_chk`: `CHECK ("last_call_status"::text ~ '^([1-9][0-9]{2}|timeout|network|too_large|slow_body)?$')`
+- `schedulediscoveryjob_last_error_chk`: `CHECK ("last_error" IN ('', 'unmatched', 'ambiguous', 'mapping_changed', 'provider_failure', 'credentials_unavailable'))`
+- `schedulediscoveryjob_lease_chk`: `CHECK ((("lease_expires_at" IS NOT NULL AND "lease_token" IS NOT NULL AND "status" IN ('running')) OR ("lease_expires_at" IS NULL AND "lease_token" IS NULL AND NOT ("status" IN ('running')))))`
+- `schedulediscoveryjob_status_chk`: `CHECK ("status" IN ('pending', 'running', 'succeeded', 'failed', 'superseded', 'awaiting_publication'))`
+- column check (name generated by PostgreSQL): `CHECK ("attempts" >= 0)`
+
+## hosted_weather (`pyracast.hosted_weather`)
+
+```mermaid
+erDiagram
+    hosted_weather_hostedrun {
+        bigint id PK
+        varchar_30 model
+        varchar_10 kind
+        timestamp_with_time_zone run_time "nullable"
+        timestamp_with_time_zone first_hour
+        smallint hour_count
+        numeric_5_2 latitude
+        numeric_5_2 longitude
+        varchar_4 mode
+        double_precision cell_latitude
+        double_precision cell_longitude
+        double_precision elevation_m
+        double_precision_array ghi
+        double_precision_array dni
+        double_precision_array dhi
+        double_precision_array temperature_2m
+        double_precision_array wind_speed_10m
+        jsonb request
+        timestamp_with_time_zone fetched_at
+        varchar_64 sha256
+        smallint version
+    }
+    hosted_weather_hostedrunrecheck {
+        bigint id PK
+        numeric_5_2 latitude
+        numeric_5_2 longitude
+        varchar_4 mode
+        varchar_30 model
+        varchar_10 kind
+        timestamp_with_time_zone first_hour
+        timestamp_with_time_zone recorded_at
+    }
+    hosted_weather_weatherhistoryallowance {
+        bigint id PK
+        date month UK
+        integer calls
+    }
+    hosted_weather_weatherhistoryhold {
+        smallint key PK
+        timestamp_with_time_zone until "nullable"
+        boolean access_refused
+    }
+    hosted_weather_weatherhistoryload {
+        bigint id PK
+        bigint plant_id FK "references plants_plant.id"
+        integer region_revision
+        numeric_5_2 latitude
+        numeric_5_2 longitude
+        varchar_4 mode
+        date first_day
+        timestamp_with_time_zone until
+        date_array production_days
+        integer planned
+        integer calls
+        jsonb set_aside
+        varchar_9 status
+        varchar_24 stop_reason
+        smallint failures
+        timestamp_with_time_zone next_attempt_at "nullable"
+        timestamp_with_time_zone dispatched_at "nullable"
+        uuid lease_token "nullable"
+        timestamp_with_time_zone lease_expires_at "nullable"
+        uuid fenced_token "nullable"
+        timestamp_with_time_zone fenced_until "nullable"
+        integer attempts
+        timestamp_with_time_zone created_at
+        timestamp_with_time_zone finished_at "nullable"
+        smallint no_data_count
+        timestamp_with_time_zone next_trial_at "nullable"
+    }
+    hosted_weather_weatherhistorysettings {
+        smallint key PK
+        integer calls_per_load
+        integer calls_per_month
+    }
+    plants_plant ||--o{ hosted_weather_weatherhistoryload : "plant_id"
+```
+
+### Constraints and indexes
+
+#### `hosted_weather_hostedrun`
+
+- `hostedrun_cycle_chk`: `CHECK ((("kind" = 'single_run' AND MOD(EXTRACT(EPOCH FROM "first_hour"), 21600) = 0) OR (NOT ("kind" = 'single_run') AND MOD(EXTRACT(EPOCH FROM "first_hour"), 86400) = 0)))`
+- `hostedrun_dhi_chk`: `CHECK ((cardinality("dhi") = ("hour_count") AND array_ndims("dhi") = 1 AND array_lower("dhi", 1) = 1))`
+- `hostedrun_dni_chk`: `CHECK ((cardinality("dni") = ("hour_count") AND array_ndims("dni") = 1 AND array_lower("dni", 1) = 1))`
+- `hostedrun_ghi_chk`: `CHECK ((cardinality("ghi") = ("hour_count") AND array_ndims("ghi") = 1 AND array_lower("ghi", 1) = 1))`
+- `hostedrun_immutable`: `TRIGGER BEFORE DELETE OR UPDATE FOR EACH ROW EXECUTE FUNCTION refuse_hostedrun_change()`
+- `hostedrun_kind_chk`: `CHECK ("kind" IN ('single_run', 'fixed_24h', 'fixed_48h'))`
+- `hostedrun_latitude_chk`: `CHECK ("latitude" BETWEEN  -90 AND 90)`
+- `hostedrun_longitude_chk`: `CHECK ("longitude" BETWEEN  -180 AND 180)`
+- `hostedrun_mode_chk`: `CHECK ("mode" IN ('paid', 'free'))`
+- `hostedrun_model_chk`: `CHECK ("model" IN ('icon_global', 'ecmwf_ifs025', 'ecmwf_aifs025_single', 'gfs_global'))`
+- `hostedrun_point_model_kind_hour_mode_version_uniq`: `UNIQUE ("latitude", "longitude", "model", "kind", "first_hour", "mode", "version")`
+- `hostedrun_request_chk`: `CHECK (NOT (UPPER(("request")::text::text) LIKE UPPER('%apikey%')))`
+- `hostedrun_sha256_chk`: `CHECK ("sha256"::text ~ '^[0-9a-f]{64}$')`
+- `hostedrun_shape_chk`: `CHECK ((("first_hour" = ("run_time") AND "hour_count" = 72 AND "kind" = 'single_run' AND "run_time" IS NOT NULL) OR ("hour_count" = 24 AND "kind" IN ('fixed_24h', 'fixed_48h') AND "run_time" IS NULL)))`
+- `hostedrun_temperature_2m_chk`: `CHECK ((cardinality("temperature_2m") = ("hour_count") AND array_ndims("temperature_2m") = 1 AND array_lower("temperature_2m", 1) = 1))`
+- `hostedrun_version_chk`: `CHECK (("version" >= 1 AND ("kind" = 'single_run' OR "version" = 1)))`
+- `hostedrun_wind_speed_10m_chk`: `CHECK ((cardinality("wind_speed_10m") = ("hour_count") AND array_ndims("wind_speed_10m") = 1 AND array_lower("wind_speed_10m", 1) = 1))`
+- column check (name generated by PostgreSQL): `CHECK ("hour_count" >= 0)`
+- column check (name generated by PostgreSQL): `CHECK ("version" >= 0)`
+
+#### `hosted_weather_hostedrunrecheck`
+
+- `hostedrunrecheck_key_uniq`: `UNIQUE ("latitude", "longitude", "mode", "model", "kind", "first_hour")`
+- `hostedrunrecheck_kind_chk`: `CHECK ("kind" = 'single_run')`
+- `hostedrunrecheck_mode_chk`: `CHECK ("mode" IN ('paid', 'free'))`
+- `hostedrunrecheck_model_chk`: `CHECK ("model" IN ('icon_global', 'ecmwf_ifs025', 'ecmwf_aifs025_single', 'gfs_global'))`
+- `hostedrunrecheck_point_chk`: `CHECK (("latitude" BETWEEN  -90 AND 90 AND "longitude" BETWEEN  -180 AND 180))`
+
+#### `hosted_weather_weatherhistoryallowance`
+
+- `weatherhistoryallowance_month_chk`: `CHECK (EXTRACT(DAY FROM "month") = 1)`
+- column check (name generated by PostgreSQL): `CHECK ("calls" >= 0)`
+
+#### `hosted_weather_weatherhistoryhold`
+
+- `weatherhistoryhold_key_chk`: `CHECK ("key" = 1)`
+- column check (name generated by PostgreSQL): `CHECK ("key" >= 0)`
+
+#### `hosted_weather_weatherhistoryload`
+
+- `weatherhistoryload_fenced_chk`: `CHECK ((("fenced_token" IS NULL AND "fenced_until" IS NULL) OR ("fenced_token" IS NOT NULL AND "fenced_until" IS NOT NULL AND "status" = 'cancelled')))`
+- `weatherhistoryload_lease_chk`: `CHECK ((("lease_expires_at" IS NOT NULL AND "lease_token" IS NOT NULL AND "status" IN ('loading')) OR ("lease_expires_at" IS NULL AND "lease_token" IS NULL AND NOT ("status" IN ('loading')))))`
+- `weatherhistoryload_mode_chk`: `CHECK ("mode" IN ('paid', 'free'))`
+- `weatherhistoryload_open_plant_uniq`: `UNIQUE INDEX ("plant_id") WHERE "status" IN ('queued', 'loading', 'limit', 'stopped')`
+- `weatherhistoryload_point_chk`: `CHECK (("latitude" BETWEEN  -90 AND 90 AND "longitude" BETWEEN  -180 AND 180))`
+- `weatherhistoryload_status_chk`: `CHECK ("status" IN ('queued', 'loading', 'limit', 'stopped', 'finished', 'cancelled'))`
+- `weatherhistoryload_stop_reason_chk`: `CHECK ("stop_reason" IN ('', 'provider_unavailable', 'request_refused', 'unreadable_response', 'provider_run_empty', 'processing_failed'))`
+- `weatherhistoryload_trial_chk`: `CHECK ((("next_trial_at" IS NULL AND "no_data_count" BETWEEN 0 AND 19) OR ("next_trial_at" IS NOT NULL AND "no_data_count" = 20)))`
+- column check (name generated by PostgreSQL): `CHECK ("attempts" >= 0)`
+- column check (name generated by PostgreSQL): `CHECK ("calls" >= 0)`
+- column check (name generated by PostgreSQL): `CHECK ("failures" >= 0)`
+- column check (name generated by PostgreSQL): `CHECK ("no_data_count" >= 0)`
+- column check (name generated by PostgreSQL): `CHECK ("planned" >= 0)`
+- column check (name generated by PostgreSQL): `CHECK ("region_revision" >= 0)`
+
+#### `hosted_weather_weatherhistorysettings`
+
+- `weatherhistorysettings_key_chk`: `CHECK ("key" = 1)`
+- `weatherhistorysettings_load_calls_chk`: `CHECK (("calls_per_load" >= 1 AND "calls_per_load" <= ("calls_per_month")))`
+- `weatherhistorysettings_month_calls_chk`: `CHECK ("calls_per_month" BETWEEN 1 AND 1000000)`
+- column check (name generated by PostgreSQL): `CHECK ("calls_per_load" >= 0)`
+- column check (name generated by PostgreSQL): `CHECK ("calls_per_month" >= 0)`
+- column check (name generated by PostgreSQL): `CHECK ("key" >= 0)`
+
+## method_forecasts (`pyracast.method_forecasts`)
+
+```mermaid
+erDiagram
+    method_forecasts_methodcheck {
+        bigint id PK
+        timestamp_with_time_zone check_at
+        timestamp_with_time_zone started_at
+        timestamp_with_time_zone finished_at
+        jsonb runs
+        jsonb issued
+        jsonb late_days
+        boolean meter_day_complete
+        bigint job_id FK "references method_forecasts_methodslotjob.id"
+    }
+    method_forecasts_methodslotjob {
+        bigint id PK
+        timestamp_with_time_zone slot_at
+        varchar_10 status
+        smallint attempts
+        uuid lease_token "nullable"
+        timestamp_with_time_zone lease_expires_at "nullable"
+        timestamp_with_time_zone available_at
+        varchar_100 last_error
+        timestamp_with_time_zone created_at
+        timestamp_with_time_zone finished_at "nullable"
+        bigint plant_id FK "references plants_plant.id"
+        boolean key_refused
+        varchar_8 phase
+        timestamp_with_time_zone requests_blocked_until "nullable"
+        jsonb check_retry "nullable"
+    }
+    method_forecasts_outageshadowsample {
+        bigint id PK
+        date target_date
+        timestamp_with_time_zone next_attempt_at
+        timestamp_with_time_zone reserved_until "nullable"
+        timestamp_with_time_zone claimed_until "nullable"
+        smallint attempts
+        timestamp_with_time_zone evaluated_at "nullable"
+        jsonb result "nullable"
+        bigint plant_id FK "references plants_plant.id"
+    }
+    method_forecasts_retrospectiverequest {
+        bigint id PK
+        date first_day
+        date last_day
+        jsonb times
+        timestamp_with_time_zone created_at
+        varchar_8 status
+        timestamp_with_time_zone finished_at "nullable"
+        integer actor_id FK "references auth_user.id"
+        bigint facts_id FK "references plants_plantmethodfacts.id"
+        bigint plant_id FK "references plants_plant.id"
+        bigint capacity_id FK "references plants_plantcapacity.id"
+    }
+    method_forecasts_retrospectiveunit {
+        bigint id PK
+        date target_date
+        timestamp_with_time_zone slot_at
+        varchar_7 status
+        varchar_13 outcome
+        varchar_30 reason
+        smallint attempts
+        uuid lease_token "nullable"
+        timestamp_with_time_zone lease_expires_at "nullable"
+        timestamp_with_time_zone available_at
+        timestamp_with_time_zone finished_at "nullable"
+        bigint request_id FK "references method_forecasts_retrospectiverequest.id"
+        timestamp_with_time_zone dispatched_at "nullable"
+    }
+    method_forecasts_methodslotjob ||--o{ method_forecasts_methodcheck : "job_id"
+    plants_plant ||--o{ method_forecasts_methodslotjob : "plant_id"
+    plants_plant ||--o{ method_forecasts_outageshadowsample : "plant_id"
+    auth_user ||--o{ method_forecasts_retrospectiverequest : "actor_id"
+    plants_plantmethodfacts ||--o{ method_forecasts_retrospectiverequest : "facts_id"
+    plants_plant ||--o{ method_forecasts_retrospectiverequest : "plant_id"
+    plants_plantcapacity ||--o{ method_forecasts_retrospectiverequest : "capacity_id"
+    method_forecasts_retrospectiverequest ||--o{ method_forecasts_retrospectiveunit : "request_id"
+```
+
+### Constraints and indexes
+
+#### `method_forecasts_methodcheck`
+
+- `forecasts_methodcheck_immutable`: `TRIGGER BEFORE UPDATE FOR EACH ROW EXECUTE FUNCTION refuse_forecasts_methodcheck_update()`
+- `methodcheck_issued_chk`: `CHECK ((jsonb_typeof("issued") = 'array' AND NOT (jsonb_path_exists("issued", '$[*] ? (@.type() != "object")'::jsonpath, '{}', true))))`
+- `methodcheck_job_check_uniq`: `UNIQUE ("job_id", "check_at")`
+- `methodcheck_late_days_chk`: `CHECK ((jsonb_typeof("late_days") = 'array' AND NOT (jsonb_path_exists("late_days", '$[*] ? (@.type() != "string")'::jsonpath, '{}', true))))`
+- `methodcheck_runs_chk`: `CHECK ((jsonb_typeof("runs") = 'array' AND NOT (jsonb_path_exists("runs", '$[*] ? (@.type() != "object")'::jsonpath, '{}', true))))`
+- `methodcheck_times_chk`: `CHECK (("check_at" <= ("started_at") AND "started_at" <= ("finished_at")))`
+
+#### `method_forecasts_methodslotjob`
+
+- `methodslotjob_check_retry_chk`: `CHECK ((jsonb_typeof("check_retry") = 'object' AND "check_retry" ?& '{check_at,started_at,runs,outcomes}' AND jsonb_typeof(("check_retry" -> 'check_at')) = 'string' AND jsonb_typeof(("check_retry" -> 'started_at')) = 'string' AND jsonb_typeof(("check_retry" -> 'runs')) = 'array' AND NOT (jsonb_path_exists(("check_retry" -> 'runs'), '$[*] ? (@.type() != "object")'::jsonpath, '{}', true)) AND jsonb_typeof(("check_retry" -> 'outcomes')) = 'object'))`
+- `methodslotjob_due_idx`: `INDEX ("status", "available_at")`
+- `methodslotjob_lease_chk`: `CHECK ((("lease_expires_at" IS NOT NULL AND "lease_token" IS NOT NULL AND "status" IN ('running')) OR ("lease_expires_at" IS NULL AND "lease_token" IS NULL AND NOT ("status" IN ('running')))))`
+- `methodslotjob_phase_chk`: `CHECK ("phase" IN ('window', 'catch_up'))`
+- `methodslotjob_plant_slot_uniq`: `UNIQUE ("plant_id", "slot_at")`
+- `methodslotjob_status_chk`: `CHECK ("status" IN ('pending', 'running', 'retry', 'succeeded', 'failed', 'stale'))`
+- column check (name generated by PostgreSQL): `CHECK ("attempts" >= 0)`
+
+#### `method_forecasts_outageshadowsample`
+
+- `outageshadowsample_plant_day_uniq`: `UNIQUE ("plant_id", "target_date")`
+- `outageshadowsample_result_chk`: `CHECK ((("evaluated_at" IS NULL AND "result" IS NULL) OR ("claimed_until" IS NULL AND "evaluated_at" IS NOT NULL AND "reserved_until" IS NULL AND "result" IS NOT NULL)))`
+- column check (name generated by PostgreSQL): `CHECK ("attempts" >= 0)`
+
+#### `method_forecasts_retrospectiverequest`
+
+- `retrospectiverequest_capacity_plant_fk`: `FOREIGN KEY (capacity_id, plant_id) REFERENCES plants_plantcapacity (id, plant_id) DEFERRABLE INITIALLY DEFERRED`
+- `retrospectiverequest_days_chk`: `CHECK ("first_day" <= ("last_day"))`
+- `retrospectiverequest_facts_plant_fk`: `FOREIGN KEY (facts_id, plant_id) REFERENCES plants_plantmethodfacts (id, plant_id) DEFERRABLE INITIALLY DEFERRED`
+- `retrospectiverequest_finished_chk`: `CHECK ((("finished_at" IS NULL AND "status" = 'open') OR ("finished_at" IS NOT NULL AND "status" = 'finished')))`
+- `retrospectiverequest_open_plant_uniq`: `UNIQUE INDEX ("plant_id") WHERE "status" = 'open'`
+- `retrospectiverequest_status_chk`: `CHECK ("status" IN ('open', 'finished'))`
+- `retrospectiverequest_times_chk`: `CHECK ((jsonb_typeof("times") = 'array' AND NOT (jsonb_path_exists("times", 'strict $[*] ? (@.type() != "string" || !(@ like_regex "^([01][0-9]|2[0-3]):[0-5][0-9]$"))'::jsonpath, '{}', true))))`
+
+#### `method_forecasts_retrospectiveunit`
+
+- `retrospectiveunit_dispatch_chk`: `CHECK (("dispatched_at" IS NULL OR NOT ("status" = 'done')))`
+- `retrospectiveunit_due_idx`: `INDEX ("status", "available_at")`
+- `retrospectiveunit_finished_chk`: `CHECK ((("finished_at" IS NOT NULL AND "status" = 'done' AND NOT ("outcome" = '')) OR (NOT ("status" = 'done') AND "finished_at" IS NULL AND "outcome" = '')))`
+- `retrospectiveunit_lease_chk`: `CHECK ((("lease_expires_at" IS NOT NULL AND "lease_token" IS NOT NULL AND "status" IN ('running')) OR ("lease_expires_at" IS NULL AND "lease_token" IS NULL AND NOT ("status" IN ('running')))))`
+- `retrospectiveunit_outcome_chk`: `CHECK ("outcome" IN ('', 'computed', 'already_there', 'not_computed'))`
+- `retrospectiveunit_reason_chk`: `CHECK ("reason" IN ('', 'too_few_members', 'short_meter_history', 'short_analog_history', 'missing_hours', 'no_configuration', 'unsupported_mounting', 'facts_incomplete', 'method_error', 'attempts_exhausted'))`
+- `retrospectiveunit_refusal_chk`: `CHECK ((("outcome" = 'not_computed' AND NOT ("reason" = '')) OR (NOT ("outcome" = 'not_computed') AND "reason" = '')))`
+- `retrospectiveunit_request_slot_uniq`: `UNIQUE ("request_id", "slot_at")`
+- `retrospectiveunit_status_chk`: `CHECK ("status" IN ('pending', 'running', 'retry', 'done'))`
+- column check (name generated by PostgreSQL): `CHECK ("attempts" >= 0)`
+
+## change_requests (`pyracast.change_requests`)
+
+```mermaid
+erDiagram
+    change_requests_changerequest {
+        bigint id PK
+        varchar_20 kind
+        varchar_20 status
+        bigint proposer_membership_id
+        uuid idempotency_key
+        varchar_500 reason
+        varchar_64 payload_sha256
+        timestamp_with_time_zone closed_at "nullable"
+        varchar_500 decision_reason
+        timestamp_with_time_zone outcome_seen_at "nullable"
+        jsonb reviewed_context
+        bigint configuration_id FK "references plants_plantconfiguration.id"
+        bigint plant_id FK "references plants_plant.id"
+        integer proposed_by_id FK "references auth_user.id"
+        integer reviewed_by_id FK "nullable; references auth_user.id"
+        timestamp_with_time_zone created_at
+    }
+    change_requests_incidentchange {
+        bigint id PK
+        varchar_10 action
+        integer expected_revision "nullable"
+        varchar_20 kind
+        varchar_200 title
+        varchar_2000 notes
+        timestamp_with_time_zone starts_at "nullable"
+        timestamp_with_time_zone ends_at "nullable"
+        double_precision available_dc_mw "nullable"
+        double_precision available_inverter_mw "nullable"
+        double_precision available_export_mw "nullable"
+        bigint applied_revision_id FK "nullable; references incidents_incidentrevision.id"
+        bigint incident_id FK "nullable; references incidents_plantincident.id"
+        bigint request_id FK, UK "references change_requests_changerequest.id"
+    }
+    change_requests_productionchangeitem {
+        bigint id PK
+        timestamp_with_time_zone starts_at
+        timestamp_with_time_zone ends_at
+        varchar_10 action
+        double_precision energy_mwh
+        varchar_20 quality
+        varchar_200 source
+        double_precision baseline_energy_mwh "nullable"
+        varchar_40 baseline_source_kind
+        bigint applied_observation_id FK "nullable; references plants_productionobservation.id"
+        bigint expected_head_id FK "nullable; references plants_productionobservation.id"
+        bigint request_id FK "references change_requests_changerequest.id"
+    }
+    plants_plantconfiguration ||--o{ change_requests_changerequest : "configuration_id"
+    plants_plant ||--o{ change_requests_changerequest : "plant_id"
+    auth_user ||--o{ change_requests_changerequest : "proposed_by_id"
+    auth_user |o--o{ change_requests_changerequest : "reviewed_by_id"
+    incidents_incidentrevision |o--o{ change_requests_incidentchange : "applied_revision_id"
+    incidents_plantincident |o--o{ change_requests_incidentchange : "incident_id"
+    change_requests_changerequest ||--o| change_requests_incidentchange : "request_id"
+    plants_productionobservation |o--o{ change_requests_productionchangeitem : "applied_observation_id"
+    plants_productionobservation |o--o{ change_requests_productionchangeitem : "expected_head_id"
+    change_requests_changerequest ||--o{ change_requests_productionchangeitem : "request_id"
+```
+
+### Constraints and indexes
+
+#### `change_requests_changerequest`
+
+- `changerequest_configuration_plant_fk`: `FOREIGN KEY (configuration_id, plant_id) REFERENCES plants_plantconfiguration (id, plant_id) DEFERRABLE INITIALLY DEFERRED`
+- `changerequest_decision_reason_chk`: `CHECK ((NOT ("status" = 'rejected') OR NOT ("decision_reason" = '')))`
+- `changerequest_idempotency_key_uniq`: `UNIQUE ("proposer_membership_id", "idempotency_key")`
+- `changerequest_kind_chk`: `CHECK ("kind" IN ('production', 'incident'))`
+- `changerequest_plant_status_idx`: `INDEX ("plant_id", "status", "created_at")`
+- `changerequest_review_chk`: `CHECK ((("closed_at" IS NULL AND "decision_reason" = '' AND "outcome_seen_at" IS NULL AND "reviewed_by_id" IS NULL AND "status" = 'pending') OR ("closed_at" IS NOT NULL AND "outcome_seen_at" IS NULL AND "reviewed_by_id" IS NULL AND "status" = 'withdrawn') OR ("closed_at" IS NOT NULL AND "reviewed_by_id" IS NOT NULL AND "status" IN ('approved', 'rejected'))))`
+- `changerequest_status_chk`: `CHECK ("status" IN ('pending', 'approved', 'rejected', 'withdrawn'))`
+- column check (name generated by PostgreSQL): `CHECK ("proposer_membership_id" >= 0)`
+
+#### `change_requests_incidentchange`
+
+- `incidentchange_action_chk`: `CHECK ("action" IN ('create', 'update', 'resolve', 'cancel'))`
+- `incidentchange_available_dc_mw_chk`: `CHECK (("available_dc_mw" IS NULL OR ("available_dc_mw" >= 0.0 AND "available_dc_mw" < 'Infinity'::float8)))`
+- `incidentchange_available_export_mw_chk`: `CHECK (("available_export_mw" IS NULL OR ("available_export_mw" >= 0.0 AND "available_export_mw" < 'Infinity'::float8)))`
+- `incidentchange_available_inverter_mw_chk`: `CHECK (("available_inverter_mw" IS NULL OR ("available_inverter_mw" >= 0.0 AND "available_inverter_mw" < 'Infinity'::float8)))`
+- `incidentchange_ends_at_chk`: `CHECK (("starts_at" IS NULL OR "ends_at" IS NULL OR "ends_at" > ("starts_at")))`
+- `incidentchange_kind_chk`: `CHECK ("kind" IN ('', 'inverter', 'panels', 'grid', 'other', 'multiple'))`
+- `incidentchange_resolution_chk`: `CHECK ((NOT ("action" = 'resolve') OR "ends_at" IS NOT NULL))`
+- `incidentchange_target_chk`: `CHECK ((("action" = 'create' AND "expected_revision" IS NULL AND "incident_id" IS NULL) OR ("action" IN ('update', 'resolve', 'cancel') AND "expected_revision" >= 1 AND "expected_revision" IS NOT NULL AND "incident_id" IS NOT NULL)))`
+- `incidentchange_values_chk`: `CHECK (("action" IN ('resolve', 'cancel') OR ("action" IN ('create', 'update') AND "kind" IN ('inverter', 'panels', 'grid', 'other', 'multiple') AND "starts_at" IS NOT NULL AND NOT ("title" = ''))))`
+- column check (name generated by PostgreSQL): `CHECK ("expected_revision" >= 0)`
+
+#### `change_requests_productionchangeitem`
+
+- `productionchangeitem_action_chk`: `CHECK ("action" IN ('set', 'revert'))`
+- `productionchangeitem_baseline_energy_mwh_chk`: `CHECK (("baseline_energy_mwh" IS NULL OR ("baseline_energy_mwh" >= 0.0 AND "baseline_energy_mwh" < 'Infinity'::float8)))`
+- `productionchangeitem_baseline_source_kind_chk`: `CHECK ("baseline_source_kind" IN ('', 'manual', 'realtime_generation', 'settlement_injection'))`
+- `productionchangeitem_ends_at_chk`: `CHECK ("ends_at" > ("starts_at"))`
+- `productionchangeitem_energy_mwh_chk`: `CHECK (("energy_mwh" >= 0.0 AND "energy_mwh" < 'Infinity'::float8))`
+- `productionchangeitem_quality_chk`: `CHECK ("quality" IN ('valid', 'outage', 'curtailed', 'invalid'))`
+- `productionchangeitem_request_starts_at_ends_at_uniq`: `UNIQUE ("request_id", "starts_at", "ends_at")`
+
+## auth (`django.contrib.auth`)
+
+```mermaid
+erDiagram
+    auth_group {
+        integer id PK
+        varchar_150 name UK
+    }
+    auth_group_permissions {
+        bigint id PK
+        integer group_id FK "references auth_group.id"
+        integer permission_id FK "references auth_permission.id"
+    }
+    auth_permission {
+        integer id PK
+        varchar_255 name
+        integer content_type_id FK "references django_content_type.id"
+        varchar_100 codename
+    }
+    auth_user {
+        integer id PK
+        varchar_128 password
+        timestamp_with_time_zone last_login "nullable"
+        boolean is_superuser
+        varchar_150 username UK
+        varchar_150 first_name
+        varchar_150 last_name
+        varchar_254 email
+        boolean is_staff
+        boolean is_active
+        timestamp_with_time_zone date_joined
+    }
+    auth_user_groups {
+        bigint id PK
+        integer user_id FK "references auth_user.id"
+        integer group_id FK "references auth_group.id"
+    }
+    auth_user_user_permissions {
+        bigint id PK
+        integer user_id FK "references auth_user.id"
+        integer permission_id FK "references auth_permission.id"
+    }
+    auth_group ||--o{ auth_group_permissions : "group_id"
+    auth_permission ||--o{ auth_group_permissions : "permission_id"
+    django_content_type ||--o{ auth_permission : "content_type_id"
+    auth_user ||--o{ auth_user_groups : "user_id"
+    auth_group ||--o{ auth_user_groups : "group_id"
+    auth_user ||--o{ auth_user_user_permissions : "user_id"
+    auth_permission ||--o{ auth_user_user_permissions : "permission_id"
+```
+
+### Constraints and indexes
+
+#### `auth_group_permissions`
+
+- `unique_together` (name generated by Django): `UNIQUE ("group_id", "permission_id")`
+
+#### `auth_permission`
+
+- `unique_together` (name generated by Django): `UNIQUE ("content_type_id", "codename")`
+
+#### `auth_user`
+
+- `user_platform_flags_guard`: `TRIGGER BEFORE INSERT OR UPDATE OF id, is_staff, is_superuser FOR EACH ROW EXECUTE FUNCTION guard_user_platform_flags()`
+
+#### `auth_user_groups`
+
+- `unique_together` (name generated by Django): `UNIQUE ("user_id", "group_id")`
+
+#### `auth_user_user_permissions`
+
+- `unique_together` (name generated by Django): `UNIQUE ("user_id", "permission_id")`
+
+## contenttypes (`django.contrib.contenttypes`)
+
+```mermaid
+erDiagram
+    django_content_type {
+        integer id PK
+        varchar_100 app_label
+        varchar_100 model
+    }
+```
+
+### Constraints and indexes
+
+#### `django_content_type`
+
+- `unique_together` (name generated by Django): `UNIQUE ("app_label", "model")`
+
+## sessions (`django.contrib.sessions`)
+
+```mermaid
+erDiagram
+    django_session {
+        varchar_40 session_key PK
+        text session_data
+        timestamp_with_time_zone expire_date
+    }
+```
+
+### Constraints and indexes
+
+None beyond primary keys, foreign keys and unique columns.
+
+## admin (`django.contrib.admin`)
+
+```mermaid
+erDiagram
+    django_admin_log {
+        integer id PK
+        timestamp_with_time_zone action_time
+        text object_id "nullable"
+        varchar_200 object_repr
+        smallint action_flag
+        text change_message
+        integer content_type_id FK "nullable; references django_content_type.id"
+        integer user_id FK "references auth_user.id"
+    }
+    django_content_type |o--o{ django_admin_log : "content_type_id"
+    auth_user ||--o{ django_admin_log : "user_id"
+```
+
+### Constraints and indexes
+
+#### `django_admin_log`
+
+- column check (name generated by PostgreSQL): `CHECK ("action_flag" >= 0)`
+
+## account (`allauth.account`)
+
+```mermaid
+erDiagram
+    account_emailaddress {
+        integer id PK
+        varchar_254 email
+        boolean verified
+        boolean primary
+        integer user_id FK "references auth_user.id"
+    }
+    account_emailconfirmation {
+        integer id PK
+        timestamp_with_time_zone created
+        timestamp_with_time_zone sent "nullable"
+        varchar_64 key UK
+        integer email_address_id FK "references account_emailaddress.id"
+    }
+    auth_user ||--o{ account_emailaddress : "user_id"
+    account_emailaddress ||--o{ account_emailconfirmation : "email_address_id"
+```
+
+### Constraints and indexes
+
+#### `account_emailaddress`
+
+- `unique_primary_email`: `UNIQUE INDEX ("user_id", "primary") WHERE "primary"`
+- `unique_verified_email`: `UNIQUE INDEX ("email") WHERE "verified"`
+- `unique_together` (name generated by Django): `UNIQUE ("user_id", "email")`
+
+## socialaccount (`allauth.socialaccount`)
+
+```mermaid
+erDiagram
+    socialaccount_socialaccount {
+        integer id PK
+        varchar_200 provider
+        varchar_191 uid
+        timestamp_with_time_zone last_login
+        timestamp_with_time_zone date_joined
+        jsonb extra_data
+        integer user_id FK "references auth_user.id"
+    }
+    socialaccount_socialapp {
+        integer id PK
+        varchar_30 provider
+        varchar_40 name
+        varchar_191 client_id
+        varchar_191 secret
+        varchar_191 key
+        varchar_200 provider_id
+        jsonb settings
+    }
+    socialaccount_socialtoken {
+        integer id PK
+        text token
+        text token_secret
+        timestamp_with_time_zone expires_at "nullable"
+        integer account_id FK "references socialaccount_socialaccount.id"
+        integer app_id FK "nullable; references socialaccount_socialapp.id"
+    }
+    auth_user ||--o{ socialaccount_socialaccount : "user_id"
+    socialaccount_socialaccount ||--o{ socialaccount_socialtoken : "account_id"
+    socialaccount_socialapp |o--o{ socialaccount_socialtoken : "app_id"
+```
+
+### Constraints and indexes
+
+#### `socialaccount_socialaccount`
+
+- `unique_together` (name generated by Django): `UNIQUE ("provider", "uid")`
+
+#### `socialaccount_socialtoken`
+
+- `unique_together` (name generated by Django): `UNIQUE ("app_id", "account_id")`
+
+## mfa (`allauth.mfa`)
+
+```mermaid
+erDiagram
+    mfa_authenticator {
+        bigint id PK
+        varchar_20 type
+        jsonb data
+        integer user_id FK "references auth_user.id"
+        timestamp_with_time_zone created_at
+        timestamp_with_time_zone last_used_at "nullable"
+    }
+    auth_user ||--o{ mfa_authenticator : "user_id"
+```
+
+### Constraints and indexes
+
+#### `mfa_authenticator`
+
+- `unique_authenticator_type`: `UNIQUE INDEX ("user_id", "type") WHERE "type" IN ('totp', 'recovery_codes')`
+
+## usersessions (`allauth.usersessions`)
+
+```mermaid
+erDiagram
+    usersessions_usersession {
+        bigint id PK
+        timestamp_with_time_zone created_at
+        inet ip
+        timestamp_with_time_zone last_seen_at
+        varchar_40 session_key UK
+        varchar_200 user_agent
+        jsonb data
+        integer user_id FK "references auth_user.id"
+    }
+    auth_user ||--o{ usersessions_usersession : "user_id"
+```
+
+### Constraints and indexes
+
+None beyond primary keys, foreign keys and unique columns.

@@ -1,0 +1,8 @@
+{% extends "admin/change_form.html" %}
+{% load i18n %}
+{% block object-tools-items %}
+  {% if original %}
+    <li><a href="{% url 'admin:workspace_plant' original.pk %}">{% translate "Review and set up provider" %}</a></li>
+  {% endif %}
+  {{ block.super }}
+{% endblock %}

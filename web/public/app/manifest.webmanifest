@@ -1,0 +1,36 @@
+{
+    "id": "/app/",
+    "name": "Pyracast",
+    "short_name": "Pyracast",
+    "start_url": "/app/",
+    "scope": "/app/",
+    "display": "standalone",
+    "theme_color": "#09383a",
+    "background_color": "#f9f7f2",
+    "icons": [
+        {
+            "src": "icons/any-192.png",
+            "sizes": "192x192",
+            "purpose": "any",
+            "type": "image/png"
+        },
+        {
+            "src": "icons/any-512.png",
+            "sizes": "512x512",
+            "purpose": "any",
+            "type": "image/png"
+        },
+        {
+            "src": "icons/maskable-192.png",
+            "sizes": "192x192",
+            "purpose": "maskable",
+            "type": "image/png"
+        },
+        {
+            "src": "icons/maskable-512.png",
+            "sizes": "512x512",
+            "purpose": "maskable",
+            "type": "image/png"
+        }
+    ]
+}

@@ -1,0 +1,71 @@
+from collections.abc import Iterable
+from datetime import UTC, datetime
+
+from pyracast.incidents.evidence import IncidentEvidence, pinned_incidents, select_incidents
+from pyracast.irradiance import local_day_bounds
+from pyracast.plants.models import CalibrationRun
+
+type ExcludedPeriods = tuple[tuple[datetime, datetime], ...]
+
+
+def limit_applies(row: IncidentEvidence) -> bool:
+    # An outage with no stated capacity applies no limit, so its meter hours stay in training.
+    return (
+        row.available_dc_mw is not None
+        or row.available_inverter_mw is not None
+        or row.available_export_mw is not None
+    )
+
+
+def incident_period(
+    starts_at: datetime, ends_at: datetime | None, cancelled_at: datetime | None
+) -> tuple[datetime, datetime | None] | None:
+    if cancelled_at is not None:
+        return None
+    return starts_at.astimezone(UTC), ends_at.astimezone(UTC) if ends_at is not None else None
+
+
+def excluded_periods(
+    evidence: Iterable[IncidentEvidence], start: datetime, end: datetime
+) -> ExcludedPeriods:
+    start, end = start.astimezone(UTC), end.astimezone(UTC)
+    periods = []
+    for row in evidence:
+        period = incident_period(row.starts_at, row.ends_at, row.cancelled_at)
+        if period is None:
+            continue
+        left, right = max(start, period[0]), min(end, period[1] or end)
+        if left < right:
+            periods.append((left, right))
+    merged: list[tuple[datetime, datetime]] = []
+    for left, right in sorted(periods):
+        if merged and left <= merged[-1][1]:
+            merged[-1] = (merged[-1][0], max(merged[-1][1], right))
+        else:
+            merged.append((left, right))
+    return tuple(merged)
+
+
+def pin_incidents(
+    plant_id: int, start: datetime, end: datetime, known_at: datetime
+) -> tuple[list[int], ExcludedPeriods]:
+    evidence = select_incidents(plant_id, start, end, known_at)
+    return sorted(row.revision_id for row in evidence), excluded_periods(evidence, start, end)
+
+
+def run_window(run: CalibrationRun) -> tuple[datetime, datetime]:
+    start, _ = local_day_bounds(run.window_start, run.binding.timezone)
+    _, end = local_day_bounds(run.window_end, run.binding.timezone)
+    return start, end
+
+
+def pinned_exclusions(run: CalibrationRun) -> ExcludedPeriods:
+    return excluded_periods(
+        pinned_incidents(run.plant_id, run.incident_revision_ids), *run_window(run)
+    )
+
+
+def exclusions_changed(run: CalibrationRun, known_at: datetime) -> bool:
+    start, end = run_window(run)
+    current = select_incidents(run.plant_id, start, end, known_at)
+    return pinned_exclusions(run) != excluded_periods(current, start, end)

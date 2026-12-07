@@ -1,0 +1,1922 @@
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from datetime import UTC, date, datetime, timedelta
+from importlib import import_module
+from io import StringIO
+from typing import Any, cast
+from uuid import uuid4
+
+import httpx
+import pytest
+from allauth.account.models import EmailAddress
+from django.apps import apps
+from django.contrib.auth.models import User
+from django.core.exceptions import PermissionDenied
+from django.core.management import call_command
+from django.db import IntegrityError, connection, transaction
+from django.test import Client
+from django.test.utils import CaptureQueriesContext
+from django.urls import reverse
+from django.utils import timezone
+from dramatiq import Actor, Message
+from dramatiq.brokers.stub import StubBroker
+
+from pyracast.accounts.authorization import Member, Platform, Support, VisitAct
+from pyracast.accounts.models import (
+    Membership,
+    OutboundMail,
+    OutboundMailKind,
+    SupportVisit,
+    Tenant,
+    WorkspaceRole,
+)
+from pyracast.background.clock import Clock
+from pyracast.background.deadlines import LAST_REQUEST_START
+from pyracast.epias import AUTH_URL, EpiasCall, EpiasClient, EpiasError, EpiasPlant
+from pyracast.metering import lookup as meter_lookup
+from pyracast.metering import official_schedules, scheduler
+from pyracast.metering.models import (
+    EicLookup,
+    EicVerification,
+    EpiasCollectionJob,
+    EpiasConnection,
+    EpiasConnectionRevision,
+    EpiasJobStatus,
+    EpiasSnapshot,
+    EpiasSourceKind,
+    MarketAccount,
+    OfficialScheduleJob,
+    OfficialScheduleMapping,
+    OfficialScheduleSource,
+    ScheduleDiscoveryJob,
+)
+from pyracast.metering.official_schedule_discovery import run_official_schedule_discovery
+from pyracast.metering.official_schedule_scheduler import eligible_collection_mappings
+from pyracast.metering.operations import connect_epias, connect_matched_eic
+from pyracast.notifications.models import NotificationDelivery
+from pyracast.orchestration import dispatcher
+from pyracast.orchestration.kinds import register_actors
+from pyracast.plants.approval import decide_review, resubmit_region
+from pyracast.plants.capacity import Values
+from pyracast.plants.models import (
+    CalibrationRun,
+    ForecastIssuance,
+    Plant,
+    PlantEvent,
+    PlantSubmission,
+    ProductionObservation,
+)
+from pyracast.plants.operations import create_plant
+from pyracast.plants.parameters import PlantParameters, declaration
+from pyracast.plants.preparation import prepare_calibration
+from pyracast.trash import restore_region, trash_region
+from tests.support.api import verified_admin
+from tests.support.calibration_preparation import add_days
+from tests.support.concurrency import behind_open_transaction, committed_elsewhere, paused_in
+from tests.support.domain import make_system
+from tests.support.epias import PASSWORD, TICKET, USERNAME
+from tests.support.ob4 import site_free_approval
+from tests.support.official_schedule import stored_snapshot
+from tests.support.plant_training import actual_snapshot_for
+from tests.support.settlement_calibration import settlement
+
+pytestmark = pytest.mark.django_db(transaction=True)
+
+EIC = "48W0000000001234"
+OTHER_EIC = "48W0000000001235"
+REALTIME = EpiasPlant(71, EIC, "Realtime plant", "RT")
+OTHER_REALTIME = EpiasPlant(73, EIC, "Alternative realtime plant", "RT2")
+SETTLEMENT = EpiasPlant(911, EIC, "Settlement plant", "ST")
+OTHER_SETTLEMENT = EpiasPlant(71, EIC, "Alternative settlement plant", "ST2")
+WRONG_CODE = EpiasPlant(72, OTHER_EIC, "Unrelated plant", "Other")
+LOOKUP_ACTOR = "look_up_eic"
+NOW = datetime(2026, 12, 10, 13, tzinfo=UTC)
+START = NOW.date() - timedelta(days=2)
+
+
+@dataclass
+class Directories:
+    realtime: tuple[EpiasPlant, ...] = (REALTIME, WRONG_CODE)
+    settlement: tuple[EpiasPlant, ...] = (SETTLEMENT, WRONG_CODE)
+    on_realtime: Callable[[], None] | None = None
+    error: EpiasError | None = None
+    calls: list[str] = field(default_factory=list)
+
+    def list_plants(self, *, deadline: float | None = None) -> tuple[EpiasPlant, ...]:
+        assert not connection.in_atomic_block
+        self.calls.append("realtime")
+        if self.on_realtime is not None:
+            self.on_realtime()
+        if self.error is not None:
+            raise self.error
+        return self.realtime
+
+    def list_settlement_plants(self, *, deadline: float | None = None) -> tuple[EpiasPlant, ...]:
+        assert not connection.in_atomic_block
+        self.calls.append("settlement")
+        return self.settlement
+
+
+@pytest.fixture
+def directories(monkeypatch: pytest.MonkeyPatch) -> Directories:
+    provider = Directories()
+    if LOOKUP_ACTOR in register_actors(StubBroker()):
+        monkeypatch.setattr(
+            import_module("pyracast.metering.lookup"), "get_epias_client", lambda: provider
+        )
+    return provider
+
+
+@dataclass(frozen=True)
+class Workspace:
+    member: User
+    tenant: Tenant
+    client: Client
+
+    @property
+    def sites(self) -> str:
+        return f"/api/tenants/{self.tenant.pk}/sites/"
+
+    def plant_url(self, plant: Plant) -> str:
+        return f"/api/tenants/{self.tenant.pk}/regions/{plant.region_id}/plants/{plant.pk}/"
+
+
+def workspace(name: str = "first") -> Workspace:
+    member = User.objects.create_user(username=name, email=f"{name}@example.com")
+    EmailAddress.objects.create(user=member, email=member.email, verified=True, primary=True)
+    tenant = Tenant.objects.create(name=name)
+    Membership.objects.create(user=member, tenant=tenant, role=WorkspaceRole.ADMIN)
+    client = Client()
+    client.force_login(member)
+    return Workspace(member, tenant, client)
+
+
+def submit(
+    space: Workspace, eic: str = EIC, *, start: date = START, latitude: float = 40.2
+) -> Plant:
+    response = space.client.post(
+        space.sites,
+        {
+            "name": "Declared plant",
+            "latitude": latitude,
+            "longitude": 29.2,
+            "dc_capacity_mw": 130,
+            "export_limit_mw": 100,
+            "production_start": start,
+            "mounting_type": "fixed",
+            "eic": eic,
+        },
+        content_type="application/json",
+    )
+    assert response.status_code == 201, response.content
+    return Plant.objects.get(pk=response.json()["plant"]["id"])
+
+
+def save(space: Workspace, plant: Plant, **changes: object) -> None:
+    record = declaration(plant)
+    assert record is not None
+    response = space.client.put(
+        space.plant_url(plant),
+        {
+            "name": plant.name,
+            "expected_revision": plant.parameters_revision,
+            "production_start": record.production_start,
+            "mounting_type": record.mounting_type,
+            "eic": record.eic,
+            **changes,
+        },
+        content_type="application/json",
+    )
+    assert response.status_code == 200, response.content
+    plant.refresh_from_db()
+
+
+def lookups() -> Any:
+    return apps.get_model("metering", "EicLookup")._default_manager
+
+
+def current_lookup(plant: Plant) -> Any:
+    return lookups().get(plant_id=plant.pk, parameters_revision=plant.parameters_revision)
+
+
+def plant_review(plant: Plant) -> str:
+    return reverse("admin:workspace_plant", args=(plant.region_id,))
+
+
+def approve(plant: Plant, client: Client) -> None:
+    response = client.post(plant_review(plant), site_free_approval(plant.region))
+    assert response.status_code == 302, response.content
+    plant.refresh_from_db()
+    assert plant.current_configuration is not None
+    assert plant.current_configuration.binding_id is None
+
+
+class MeteringCycle:
+    def __init__(self) -> None:
+        self.broker = StubBroker()
+        self.actors = register_actors(self.broker)
+
+    def dispatch(self) -> None:
+        result = dict(dispatcher.phases(self.actors, timezone.now()))["metering"]()
+        assert result.error == ""
+
+    def messages(self) -> list[Message[int]]:
+        queue = self.broker.queues["epias"].queue
+        return [
+            message
+            for data in queue
+            if (message := Message.decode(data)).actor_name == LOOKUP_ACTOR
+        ]
+
+    def deliver(self, message: Message[int]) -> None:
+        assert not message.kwargs
+        (lookup_id,) = message.args
+        actor: Actor[[int], None] = self.actors[LOOKUP_ACTOR]
+        actor(lookup_id)
+
+    def check(self, lookup_id: int) -> None:
+        before = len(self.messages())
+        self.dispatch()
+        (message,) = self.messages()[before:]
+        assert message.args == (lookup_id,)
+        self.deliver(message)
+
+
+def test_workspace_submission_commits_one_normalized_lookup_and_rolls_back_with_the_plant(
+    monkeypatch: pytest.MonkeyPatch, directories: Directories
+) -> None:
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
+    space = workspace()
+    with transaction.atomic():
+        discarded = submit(space, EIC.lower())
+        assert not committed_elsewhere(lambda: Plant.objects.filter(pk=discarded.pk).exists())
+        transaction.set_rollback(True)
+    assert not Plant.objects.filter(pk=discarded.pk).exists()
+    plant = submit(space, f" {EIC.lower()} ")
+
+    response = space.client.get(space.sites)
+    assert response.status_code == 200, response.content
+    (site,) = response.json()["results"]
+    assert site["plant"]["id"] == plant.pk
+    assert site["plant"]["parameters"]["eic"] == EIC
+    assert directories.calls == []
+    assert list(lookups().values_list("plant_id", "parameters_revision", "eic", "outcome")) == [
+        (plant.pk, plant.parameters_revision, EIC, "pending")
+    ]
+    assert plant.parameters_revision == 1
+
+
+def test_identical_save_capacity_edit_and_duplicate_delivery_reuse_one_check(
+    monkeypatch: pytest.MonkeyPatch, directories: Directories
+) -> None:
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
+    space = workspace()
+    plant = submit(space)
+    lookup = current_lookup(plant)
+    save(space, plant, eic=f" {EIC.lower()} ")
+    response = space.client.post(
+        f"{space.plant_url(plant)}capacity/",
+        {
+            "operation": "correct",
+            "revision": 1,
+            "entry": 1,
+            "first_day": START,
+            "dc_capacity_mw": 140,
+            "export_limit_mw": 100,
+        },
+        content_type="application/json",
+    )
+    assert response.status_code == 200, response.content
+    plant.refresh_from_db()
+    assert current_lookup(plant).pk == lookup.pk
+    assert plant.parameters_revision == 1
+
+    cycle = MeteringCycle()
+    cycle.dispatch()
+    cycle.dispatch()
+    (message,) = cycle.messages()
+    assert message.args == (lookup.pk,)
+    assert directories.calls == []
+    cycle.deliver(message)
+    finished = lookups().values().get(pk=lookup.pk)
+    cycle.deliver(message)
+
+    assert directories.calls == ["realtime", "settlement"]
+    assert lookups().count() == 1
+    assert lookups().values().get(pk=lookup.pk) == finished
+    assert finished["outcome"] == "matched"
+
+
+@pytest.mark.parametrize(
+    "before_approval", [False, True], ids=["after-approval", "before-approval"]
+)
+def test_approval_uses_the_declared_lookup_without_a_second_directory_read(
+    monkeypatch: pytest.MonkeyPatch, directories: Directories, before_approval: bool
+) -> None:
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
+    plant = submit(workspace())
+    admin, _ = verified_admin()
+    lookup = current_lookup(plant)
+    cycle = MeteringCycle()
+    if before_approval:
+        cycle.check(lookup.pk)
+        assert not EpiasConnection.objects.filter(plant=plant).exists()
+    previous_calls = list(directories.calls)
+    approve(plant, admin)
+    assert directories.calls == previous_calls
+    assert current_lookup(plant).pk == lookup.pk
+    if not before_approval:
+        cycle.check(lookup.pk)
+    cycle.dispatch()
+    assert len(cycle.messages()) == 1
+    assert directories.calls == ["realtime", "settlement"]
+
+
+def test_empty_eic_then_settings_edits_resubmission_and_operator_write(
+    monkeypatch: pytest.MonkeyPatch, directories: Directories
+) -> None:
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
+    space = workspace()
+    plant = submit(space, "")
+    assert not lookups().exists()
+    save(space, plant, eic=EIC)
+    first = current_lookup(plant)
+    _, operator = verified_admin()
+    decide_review(operator, plant.region_id, "reject", reason="Check the declaration.")
+    resubmit_region(
+        Member(space.member),
+        space.tenant.pk,
+        plant.region_id,
+        expected_revision=plant.region.revision,
+    )
+    plant.refresh_from_db()
+    assert current_lookup(plant).pk == first.pk
+    output = StringIO()
+    call_command(
+        "configure_plant",
+        production_start=START,
+        mounting_type="fixed",
+        username=space.member.username,
+        region_id=plant.region_id,
+        plant_id=plant.pk,
+        name=plant.name,
+        eic=OTHER_EIC,
+        stdout=output,
+    )
+    plant.refresh_from_db()
+    second = current_lookup(plant)
+    assert (second.eic, second.outcome, second.parameters_revision) == (OTHER_EIC, "pending", 3)
+    assert second.pk != first.pk
+    save(space, plant, eic="")
+    assert not lookups().filter(plant=plant, parameters_revision=plant.parameters_revision).exists()
+    MeteringCycle().dispatch()
+    assert directories.calls == []
+
+
+def test_bootstrap_seeds_a_current_pending_declaration_idempotently(
+    monkeypatch: pytest.MonkeyPatch, directories: Directories
+) -> None:
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
+    space = workspace()
+    admin, _ = verified_admin()
+    cleared = submit(space)
+    approve(cleared, admin)
+    save(space, cleared, eic="")
+    pending_clear = submit(space, latitude=40.3)
+    approve(pending_clear, admin)
+    PlantSubmission.objects.filter(plant=pending_clear).update(
+        eic="", base_configuration_id=pending_clear.current_configuration_id
+    )
+    lookups().filter(plant=pending_clear).delete()
+    approved = submit(space, latitude=40.4)
+    approve(approved, admin)
+    PlantSubmission.objects.filter(plant=approved).update(eic="")
+    lookups().filter(plant=approved).delete()
+    plant = submit(space, "", latitude=40.5)
+    PlantSubmission.objects.filter(plant=plant).update(eic=EIC)
+
+    lookup = import_module("pyracast.metering.lookup")
+    monkeypatch.setattr(lookup, "PUBLISH_BATCH", 1)
+    lookup.seed_eic_lookups()
+    first_approved = current_lookup(approved)
+    lookup.seed_eic_lookups()
+    first = current_lookup(plant)
+    lookup.seed_eic_lookups()
+
+    assert first_approved.eic == EIC
+    assert current_lookup(approved).pk == first_approved.pk
+    assert first.outcome == "pending"
+    assert first.eic == EIC
+    assert current_lookup(plant).pk == first.pk
+    assert (
+        not lookups().filter(plant__in=(cleared, pending_clear), retired_at__isnull=True).exists()
+    )
+    assert directories.calls == []
+
+
+def test_console_add_records_the_final_declaration_without_a_directory_read(
+    monkeypatch: pytest.MonkeyPatch, directories: Directories
+) -> None:
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
+    tenant = Tenant.objects.create(name="Console workspace")
+    client, _ = verified_admin()
+    response = client.post(
+        f"/admin/workspaces/{tenant.pk}/plants/new/",
+        {
+            "name": "Console plant",
+            "latitude": "41.0082",
+            "longitude": "28.9784",
+            "dc_capacity_mw": "130",
+            "export_limit_mw": "100",
+            "mounting_type": "fixed",
+            "production_start": START.isoformat(),
+            "eic": f" {EIC.lower()} ",
+        },
+    )
+    assert response.status_code == 302, response.content
+    plant = Plant.objects.get(region__tenant=tenant)
+    assert client.get(plant_review(plant)).status_code == 200
+    lookup = current_lookup(plant)
+    assert (lookup.eic, lookup.outcome, lookup.parameters_revision) == (EIC, "pending", 1)
+    assert directories.calls == []
+
+
+def evidence(lookup: Any) -> tuple[Any, ...]:
+    return (
+        lookup.pk,
+        lookup.outcome,
+        lookup.provider_plant_id,
+        lookup.settlement_plant_id,
+        lookup.epias_name,
+        lookup.candidates,
+        lookup.attempts,
+        lookup.looked_up_at,
+        lookup.available_at,
+    )
+
+
+@pytest.mark.parametrize(
+    (
+        "realtime",
+        "settlement",
+        "identity",
+        "candidates",
+        "calls",
+        "fails",
+    ),
+    [
+        pytest.param(
+            (), (), ("not_found", None, None, ""), [], ["realtime"], False, id="no-realtime"
+        ),
+        pytest.param(
+            (REALTIME,),
+            (),
+            ("matched", 71, None, REALTIME.name),
+            [],
+            ["realtime", "settlement"],
+            False,
+            id="no-settlement",
+        ),
+        pytest.param(
+            (REALTIME,),
+            (SETTLEMENT,),
+            ("matched", 71, 911, REALTIME.name),
+            [],
+            ["realtime", "settlement"],
+            False,
+            id="unique",
+        ),
+        pytest.param(
+            (REALTIME, OTHER_REALTIME),
+            (SETTLEMENT,),
+            ("ambiguous", None, None, ""),
+            [("realtime", 71, REALTIME.name), ("realtime", 73, OTHER_REALTIME.name)],
+            ["realtime"],
+            False,
+            id="multiple-realtime",
+        ),
+        pytest.param(
+            (REALTIME,),
+            (SETTLEMENT, OTHER_SETTLEMENT),
+            ("ambiguous", 71, None, REALTIME.name),
+            [("settlement", 71, OTHER_SETTLEMENT.name), ("settlement", 911, SETTLEMENT.name)],
+            ["realtime", "settlement"],
+            False,
+            id="multiple-settlement",
+        ),
+        pytest.param(
+            (), (), ("failed", None, None, ""), [], ["realtime"], True, id="terminal-refusal"
+        ),
+    ],
+)
+def test_lookup_keeps_namespace_evidence_and_renames_keep_the_terminal_outcome(
+    monkeypatch: pytest.MonkeyPatch,
+    directories: Directories,
+    realtime: tuple[EpiasPlant, ...],
+    settlement: tuple[EpiasPlant, ...],
+    identity: tuple[str, int | None, int | None, str],
+    candidates: list[tuple[str, int, str]],
+    calls: list[str],
+    fails: bool,
+) -> None:
+    moment = NOW
+    monkeypatch.setattr(timezone, "now", lambda: moment)
+    directories.realtime = (*realtime, WRONG_CODE)
+    directories.settlement = (*settlement, WRONG_CODE)
+    if fails:
+        directories.error = EpiasError("invalid_epias_schema", retryable=False)
+    space = workspace()
+    plant = submit(space)
+    cycle = MeteringCycle()
+    cycle.check(current_lookup(plant).pk)
+    finished = current_lookup(plant)
+
+    assert (
+        finished.outcome,
+        finished.provider_plant_id,
+        finished.settlement_plant_id,
+        finished.epias_name,
+    ) == identity
+    assert (
+        sorted((row["directory"], row["id"], row["name"]) for row in finished.candidates)
+        == candidates
+    )
+    assert finished.attempts == 1
+    assert finished.looked_up_at == NOW
+
+    moment += timedelta(minutes=50)
+    save(space, plant, name="Renamed plant")
+    cycle.dispatch()
+    assert plant.parameters_revision == 2
+    assert evidence(current_lookup(plant)) == evidence(finished)
+    assert directories.calls == calls
+    assert len(cycle.messages()) == 1
+
+
+def test_rename_committed_during_directory_read_preserves_the_inflight_lookup(
+    monkeypatch: pytest.MonkeyPatch, directories: Directories
+) -> None:
+    moment = NOW
+    monkeypatch.setattr(timezone, "now", lambda: moment)
+    space = workspace()
+    plant = submit(space)
+    lookup = current_lookup(plant)
+    cycle = MeteringCycle()
+    cycle.dispatch()
+    (message,) = cycle.messages()
+    assert message.args == (lookup.pk,)
+    claimed: list[tuple[Any, Any, int, datetime]] = []
+
+    def rename() -> None:
+        nonlocal moment
+        running = current_lookup(plant)
+        moment += timedelta(seconds=5)
+        committed_elsewhere(lambda: save(space, plant, name="While reading"))
+        kept = current_lookup(plant)
+        claimed.append((kept.lease_token, kept.lease_expires_at, kept.attempts, kept.available_at))
+        assert (
+            kept.pk,
+            kept.lease_token,
+            kept.lease_expires_at,
+            kept.attempts,
+            kept.available_at,
+        ) == (
+            running.pk,
+            running.lease_token,
+            running.lease_expires_at,
+            running.attempts,
+            running.available_at,
+        )
+        assert kept.lease_token is not None
+
+    directories.on_realtime = rename
+    cycle.deliver(message)
+    cycle.deliver(message)
+
+    result = current_lookup(plant)
+    assert (result.pk, result.parameters_revision, result.outcome) == (lookup.pk, 2, "matched")
+    assert result.attempts == 1
+    assert result.looked_up_at == moment
+    assert result.lease_token is None
+    assert len(claimed) == 1
+    assert directories.calls == ["realtime", "settlement"]
+
+
+@pytest.mark.parametrize("restore_original", [False, True], ids=["replaced", "A-B-A"])
+def test_a_response_from_the_replaced_declaration_cannot_finish_the_new_one(
+    monkeypatch: pytest.MonkeyPatch, directories: Directories, restore_original: bool
+) -> None:
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
+    space = workspace()
+    plant = submit(space)
+    first = current_lookup(plant)
+    replacement: list[int] = []
+    cycle = MeteringCycle()
+    cycle.dispatch()
+    (old_message,) = cycle.messages()
+
+    def change() -> None:
+        def replace_declaration() -> None:
+            save(space, plant, eic=OTHER_EIC)
+            replacement.append(current_lookup(plant).pk)
+            if restore_original:
+                save(space, plant, eic=EIC)
+                replacement.append(current_lookup(plant).pk)
+
+        committed_elsewhere(replace_declaration)
+
+    directories.on_realtime = change
+    cycle.deliver(old_message)
+    cycle.deliver(old_message)
+    current = current_lookup(plant)
+    expected_eic = EIC if restore_original else OTHER_EIC
+    assert len({first.pk, *replacement}) == len(replacement) + 1
+    assert current.pk == replacement[-1]
+    assert (current.eic, current.outcome, current.provider_plant_id, current.attempts) == (
+        expected_eic,
+        "pending",
+        None,
+        0,
+    )
+    assert current.looked_up_at is None
+    assert not EpiasConnection.objects.filter(plant=plant).exists()
+    assert directories.calls.count("realtime") == 1
+    directories.on_realtime = None
+    directories.realtime = (EpiasPlant(92, expected_eic, "Fresh evidence", "Fresh"),)
+    cycle.check(current.pk)
+    assert (current_lookup(plant).provider_plant_id, current_lookup(plant).epias_name) == (
+        92,
+        "Fresh evidence",
+    )
+
+
+def test_lookup_retries_after_five_waits_then_requires_an_explicit_retry(
+    monkeypatch: pytest.MonkeyPatch, directories: Directories
+) -> None:
+    moment = NOW
+    monkeypatch.setattr(timezone, "now", lambda: moment)
+    directories.error = EpiasError(
+        "epias_request_failed", call=EpiasCall.PLANT_LIST, transport="timeout"
+    )
+    plant = submit(workspace())
+    lookup = current_lookup(plant)
+    cycle = MeteringCycle()
+    for attempt, minutes in enumerate((1, 5, 15, 60, 60), start=1):
+        cycle.check(lookup.pk)
+        retry = current_lookup(plant)
+        assert (retry.outcome, retry.attempts, retry.available_at) == (
+            "pending",
+            attempt,
+            moment + timedelta(minutes=minutes),
+        )
+        moment = retry.available_at - timedelta(seconds=1)
+        cycle.dispatch()
+        assert len(cycle.messages()) == attempt
+        moment = retry.available_at
+    cycle.check(lookup.pk)
+    failed = current_lookup(plant)
+    assert (failed.outcome, failed.attempts) == ("failed", 6)
+    assert directories.calls == ["realtime"] * 6
+    moment += timedelta(hours=1)
+    cycle.dispatch()
+    assert len(cycle.messages()) == 6
+
+    operator, _ = verified_admin()
+    url = plant_review(plant)
+    for _ in range(2):
+        response = operator.post(
+            url,
+            {
+                "action": "epias_retry",
+                "epias-parameters_revision": plant.parameters_revision,
+                "epias-connection_revision": "",
+            },
+        )
+        assert response.status_code == 302, response.content
+    assert directories.calls == ["realtime"] * 6
+    directories.error = None
+    cycle.check(lookup.pk)
+    assert current_lookup(plant).outcome == "matched"
+    assert directories.calls == ["realtime"] * 7 + ["settlement"]
+
+
+def reconcile(lookup_id: int) -> None:
+    onboarding = import_module("pyracast.orchestration.onboarding")
+    onboarding.reconcile_eic_lookup(lookup_id)
+
+
+def approval_artifacts() -> tuple[set[int], set[int], set[int]]:
+    return (
+        set(ForecastIssuance.objects.values_list("pk", flat=True)),
+        set(NotificationDelivery.objects.values_list("pk", flat=True)),
+        set(
+            OutboundMail.objects.filter(kind=OutboundMailKind.PLANT_APPROVED).values_list(
+                "pk", flat=True
+            )
+        ),
+    )
+
+
+def queue_connection(
+    client: Client,
+    plant: Plant,
+    *,
+    action: str = "epias_connect",
+    provider_plant_id: int = REALTIME.id,
+    settlement_plant_id: int | str = "",
+) -> None:
+    revision = (
+        EpiasConnection.objects.filter(plant=plant).values_list("revision", flat=True).first()
+    )
+    response = client.post(
+        plant_review(plant),
+        {
+            "action": action,
+            "epias-provider_plant_id": provider_plant_id,
+            "epias-expected_eic": EIC,
+            "epias-settlement_plant_id": settlement_plant_id,
+            "epias-parameters_revision": plant.parameters_revision,
+            "epias-connection_revision": revision if revision is not None else "",
+        },
+    )
+    assert response.status_code == 302, response.content
+
+
+@pytest.mark.parametrize("role", ["administrator", "viewer", "support", "no-authority"])
+def test_meter_commands_reject_non_platform_authority_before_accessing_the_plant(
+    directories: Directories, role: str
+) -> None:
+    space = workspace()
+    access: Member | Support | None
+    if role == "support":
+        _, operator = verified_admin()
+        access = Support(
+            SupportVisit.objects.create(
+                user=operator,
+                tenant_id=space.tenant.pk,
+                workspace=space.tenant.name,
+                reason="Review production readings",
+                session_digest="a" * 64,
+                started_at=NOW,
+                ends_at=NOW + timedelta(minutes=10),
+            ),
+            VisitAct("POST", "regions/plants", None),
+        )
+    elif role == "no-authority":
+        access = None
+    else:
+        role_value = WorkspaceRole.VIEWER if role == "viewer" else WorkspaceRole.ADMIN
+        Membership.objects.filter(user=space.member).update(role=role_value)
+        access = Member(space.member)
+
+    meter = import_module("pyracast.metering.operations")
+    with CaptureQueriesContext(connection) as queries:
+        with pytest.raises(PermissionDenied):
+            meter.connect_epias(
+                -1,
+                access=cast(Platform, access),
+                provider_plant_id=REALTIME.id,
+                expected_eic=EIC,
+                parameters_revision=1,
+                connection_revision=None,
+            )
+        with pytest.raises(PermissionDenied):
+            meter.disconnect_epias(
+                -1, access=cast(Platform, access), parameters_revision=1, connection_revision=1
+            )
+        with pytest.raises(PermissionDenied):
+            meter.retry_eic_lookup(-1, access=cast(Platform, access), parameters_revision=1)
+
+    assert len(queries) == 0
+    assert directories.calls == []
+
+
+def test_two_reconcilers_connect_one_approved_plant_without_a_weather_site(
+    monkeypatch: pytest.MonkeyPatch, directories: Directories
+) -> None:
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
+    plant = submit(workspace())
+    admin, _ = verified_admin()
+    approve(plant, admin)
+    before = approval_artifacts()
+    assert len(before[2]) == 1
+    lookup = current_lookup(plant)
+    cycle = MeteringCycle()
+    cycle.check(lookup.pk)
+    assert directories.calls == ["realtime", "settlement"]
+    lookups().filter(pk=lookup.pk).update(manual_error="provider_failure")
+
+    behind_open_transaction(lambda: reconcile(lookup.pk), lambda: reconcile(lookup.pk))
+
+    linked = EpiasConnection.objects.get(plant=plant)
+    assert (linked.enabled, linked.revision, linked.connected_by_id) == (True, 1, None)
+    assert (linked.eic, linked.provider_plant_id, linked.settlement_plant_id) == (EIC, 71, 911)
+    revision = EpiasConnectionRevision.objects.get(connection=linked)
+    assert (revision.revision, revision.eic, revision.provider_plant_id) == (1, EIC, 71)
+    event = PlantEvent.objects.get(plant=plant, action="epias_connected")
+    assert event.actor_id is None
+    assert event.details["origin"] == "system"
+    jobs = EpiasCollectionJob.objects.filter(connection=linked)
+    assert list(
+        jobs.order_by("target_date").values_list(
+            "connection_revision", "configuration_id", "target_date", "status"
+        )
+    ) == [
+        (1, plant.current_configuration_id, day, "pending")
+        for day in (START, START + timedelta(days=1))
+    ]
+    assert jobs.values("scheduled_for").distinct().count() == 1
+    assert directories.calls == ["realtime", "settlement"]
+    assert current_lookup(plant).manual_error == ""
+    assert not CalibrationRun.objects.filter(plant=plant).exists()
+    assert approval_artifacts() == before
+
+
+@pytest.mark.parametrize("source", ["meter", "import"])
+def test_automatic_calibration_has_no_requester_even_with_human_recorded_readings(
+    monkeypatch: pytest.MonkeyPatch, source: str
+) -> None:
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
+    system = make_system(approved=True)
+    first = date(2026, 11, 1)
+    last = date(2026, 11, 7)
+    plant = create_plant(
+        Member(system.member),
+        system.tenant.pk,
+        system.region.pk,
+        PlantParameters(name="Bound plant", mounting_type="fixed", production_start=first),
+        Values(100, 130, first),
+    )
+    configuration = plant.current_configuration
+    assert configuration is not None
+    assert configuration.binding_id == system.binding.pk
+    measurements: set[int] = set()
+    automatic: CalibrationRun | None
+    if source == "import":
+        add_days(system, plant, 1, 7)
+        assert ProductionObservation.objects.filter(plant=plant).exists()
+        automatic = CalibrationRun.objects.get(plant=plant)
+    else:
+        linked = legacy_connection(plant, system.admin)
+        for offset in range(7):
+            day = first + timedelta(days=offset)
+            actual_snapshot_for(system, day)
+            reading = settlement(
+                linked, configuration, day, identity={"id": SETTLEMENT.id, "eic": EIC}
+            )
+            measurements.add(reading.pk)
+        assert not ProductionObservation.objects.filter(plant=plant).exists()
+        automatic = prepare_calibration(plant.pk)
+
+    assert automatic is not None
+    assert automatic.requested_by_id is None
+    assert automatic.binding_id == system.binding.pk
+    assert (automatic.window_start, automatic.window_end) == (first, last)
+    assert set(automatic.production_snapshot_ids) == measurements
+    scheduled = PlantEvent.objects.get(plant=plant, action="calibration_scheduled")
+    assert scheduled.actor_id is None
+
+    CalibrationRun.objects.filter(pk=automatic.pk).update(status="superseded", completed_at=NOW)
+    call_command(
+        "calibrate_plant",
+        username=system.admin.username,
+        plant_id=plant.pk,
+        configuration_id=configuration.pk,
+        start_date=first.isoformat(),
+        end_date=last.isoformat(),
+        stdout=StringIO(),
+    )
+    manual = CalibrationRun.objects.exclude(pk=automatic.pk).get(plant=plant)
+    requested = PlantEvent.objects.get(plant=plant, action="calibration_requested")
+    assert (manual.requested_by_id, requested.actor_id) == (system.admin.pk, system.admin.pk)
+
+
+def test_platform_selects_one_owner_when_two_workspaces_declare_the_same_match(
+    monkeypatch: pytest.MonkeyPatch, directories: Directories
+) -> None:
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
+    first = submit(workspace("first"))
+    cycle = MeteringCycle()
+    first_lookup = current_lookup(first)
+    cycle.check(first_lookup.pk)
+    second = submit(workspace("second"))
+    second_lookup = current_lookup(second)
+    cycle.check(second_lookup.pk)
+    admin, operator = verified_admin()
+    approve(first, admin)
+    approve(second, admin)
+    before = approval_artifacts()
+
+    reconcile(first_lookup.pk)
+    reconcile(second_lookup.pk)
+    assert not EpiasConnection.objects.filter(enabled=True, eic=EIC).exists()
+    assert directories.calls == ["realtime", "settlement"] * 2
+
+    directories.settlement = (SETTLEMENT, OTHER_SETTLEMENT)
+    for _ in range(2):
+        queue_connection(admin, first, settlement_plant_id=OTHER_SETTLEMENT.id)
+    assert directories.calls == ["realtime", "settlement"] * 2
+    cycle.check(first_lookup.pk)
+    before_refusal = list(directories.calls)
+    linked = EpiasConnection.objects.get(enabled=True, eic=EIC)
+    assert linked.plant_id == first.pk
+    assert (linked.provider_plant_id, linked.settlement_plant_id) == (
+        REALTIME.id,
+        OTHER_SETTLEMENT.id,
+    )
+    assert linked.connected_by_id == operator.pk
+    event = PlantEvent.objects.get(plant=first, action="epias_connected")
+    assert (event.actor_id, event.details["origin"]) == (operator.pk, "platform")
+    assert EpiasConnectionRevision.objects.filter(connection=linked).count() == 1
+
+    response = admin.post(
+        plant_review(second),
+        {
+            "action": "epias_connect",
+            "epias-provider_plant_id": REALTIME.id,
+            "epias-expected_eic": EIC,
+            "epias-parameters_revision": second.parameters_revision,
+            "epias-connection_revision": "",
+        },
+    )
+    assert response.status_code == 400, response.content
+    page = response.content.decode()
+    assert "EIC connected to another plant" in page
+    assert directories.calls == before_refusal
+    reconcile(second_lookup.pk)
+    assert not EpiasConnection.objects.filter(plant=second).exists()
+    assert approval_artifacts() == before
+
+
+@pytest.mark.parametrize("revoked_at", ["before-claim", "during-http", "rename-during-http"])
+def test_a_queued_platform_choice_cannot_finish_after_authority_or_revision_changes(
+    monkeypatch: pytest.MonkeyPatch, directories: Directories, revoked_at: str
+) -> None:
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
+    space = workspace()
+    plant = submit(space)
+    admin, operator = verified_admin()
+    approve(plant, admin)
+    lookup = current_lookup(plant)
+    queue_connection(admin, plant)
+    assert directories.calls == []
+    cycle = MeteringCycle()
+    cycle.dispatch()
+    (message,) = cycle.messages()
+    assert message.args == (lookup.pk,)
+
+    def change() -> None:
+        if revoked_at == "rename-during-http":
+            committed_elsewhere(lambda: save(space, plant, name="Changed while reviewing"))
+        else:
+            committed_elsewhere(
+                lambda: User.objects.filter(pk=operator.pk).update(is_superuser=False)
+            )
+
+    if revoked_at == "before-claim":
+        change()
+    else:
+        directories.on_realtime = change
+    cycle.deliver(message)
+    cycle.deliver(message)
+
+    assert directories.calls.count("realtime") == (0 if revoked_at == "before-claim" else 1)
+    assert not EpiasConnection.objects.filter(plant=plant).exists()
+    assert not PlantEvent.objects.filter(plant=plant, action="epias_connected").exists()
+    assert not EpiasCollectionJob.objects.filter(connection__plant=plant).exists()
+
+
+@pytest.mark.parametrize("realtime_changed", [False, True])
+def test_disconnect_is_held_across_cycles_and_renames_until_verified_reconnect(
+    monkeypatch: pytest.MonkeyPatch, directories: Directories, realtime_changed: bool
+) -> None:
+    moment = NOW
+    monkeypatch.setattr(timezone, "now", lambda: moment)
+    space = workspace()
+    plant = submit(space)
+    admin, operator = verified_admin()
+    approve(plant, admin)
+    artifacts = approval_artifacts()
+    lookup = current_lookup(plant)
+    cycle = MeteringCycle()
+    cycle.check(lookup.pk)
+    reconcile(lookup.pk)
+    linked = EpiasConnection.objects.get(plant=plant)
+    response = admin.post(
+        plant_review(plant),
+        {
+            "action": "epias_disconnect",
+            "epias-parameters_revision": plant.parameters_revision,
+            "epias-connection_revision": linked.revision,
+        },
+    )
+    assert response.status_code == 302, response.content
+    linked.refresh_from_db()
+    assert not linked.enabled
+    assert linked.disconnected_by_id == operator.pk
+    event = PlantEvent.objects.get(plant=plant, action="epias_disconnected")
+    assert (event.actor_id, event.details["origin"]) == (operator.pk, "platform")
+    assert set(
+        EpiasCollectionJob.objects.filter(connection=linked).values_list("status", flat=True)
+    ) == {"superseded"}
+    assert not connect_matched_eic(lookup.pk)
+    save(space, plant, name="Still disconnected")
+    trash_region(Member(space.member), space.tenant.pk, plant.region_id)
+    restore_region(Member(space.member), space.tenant.pk, plant.region_id)
+    for _ in range(3):
+        cycle.dispatch()
+        moment += timedelta(minutes=1)
+    linked.refresh_from_db()
+    assert not linked.enabled
+    assert linked.disconnected_by_id == operator.pk
+    assert current_lookup(plant).pk == lookup.pk
+    assert directories.calls == ["realtime", "settlement"]
+
+    if realtime_changed:
+        directories.realtime = (OTHER_REALTIME, WRONG_CODE)
+        unreviewed = admin.post(
+            plant_review(plant),
+            {
+                "action": "epias_connect",
+                "epias-provider_plant_id": OTHER_REALTIME.id,
+                "epias-expected_eic": EIC,
+                "epias-parameters_revision": plant.parameters_revision,
+                "epias-connection_revision": linked.revision,
+            },
+        )
+        assert unreviewed.status_code == 400, unreviewed.content
+    queue_connection(admin, plant, action="epias_reconnect")
+    assert directories.calls == ["realtime", "settlement"]
+    cycle.check(lookup.pk)
+    if realtime_changed:
+        linked.refresh_from_db()
+        assert (linked.enabled, linked.provider_plant_id) == (False, REALTIME.id)
+        page = admin.get(plant_review(plant))
+        assert b"plant ID and EIC did not match" in page.content
+        assert b'value="epias_connect"' in page.content
+        assert OTHER_REALTIME.name.encode() in page.content
+        assert (
+            f'name="epias-provider_plant_id" value="{OTHER_REALTIME.id}"'.encode() in page.content
+        )
+        queue_connection(admin, plant, provider_plant_id=OTHER_REALTIME.id)
+        queue_connection(admin, plant, provider_plant_id=OTHER_REALTIME.id)
+        assert directories.calls == ["realtime", "settlement", "realtime"]
+        cycle.check(lookup.pk)
+    reconnected = EpiasConnection.objects.get(pk=linked.pk)
+    assert (reconnected.enabled, reconnected.revision, reconnected.disconnected_by_id) == (
+        True,
+        2,
+        None,
+    )
+    assert reconnected.provider_plant_id == (OTHER_REALTIME.id if realtime_changed else REALTIME.id)
+    assert directories.calls == (
+        ["realtime", "settlement"] + ["realtime"] * realtime_changed + ["realtime", "settlement"]
+    )
+    assert list(
+        PlantEvent.objects.filter(plant=plant, action="epias_connected")
+        .order_by("pk")
+        .values_list("actor_id", "details__origin")
+    ) == [(None, "system"), (operator.pk, "platform")]
+    assert approval_artifacts() == artifacts
+
+
+@pytest.mark.parametrize("trashed_before_upgrade", [False, True])
+def test_legacy_blank_reconnect_verifies_the_held_feed_without_changing_its_declaration(
+    monkeypatch: pytest.MonkeyPatch, directories: Directories, trashed_before_upgrade: bool
+) -> None:
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
+    space = workspace()
+    plant = submit(space, "")
+    admin, operator = verified_admin()
+    approve(plant, admin)
+    linked = legacy_connection(plant, operator)
+    member = Member(space.member)
+    if trashed_before_upgrade:
+        type(plant.region).objects.filter(pk=plant.region_id).update(deleted_at=NOW)
+    else:
+        trash_region(member, space.tenant.pk, plant.region_id)
+    restore_region(member, space.tenant.pk, plant.region_id)
+    cycle = MeteringCycle()
+
+    for _ in range(3):
+        cycle.dispatch()
+    assert not cycle.messages()
+    assert not lookups().filter(plant=plant).exists()
+    page = admin.get(plant_review(plant))
+    assert b"Disconnected" in page.content
+    assert b'value="epias_reconnect"' in page.content
+    queue_connection(admin, plant, action="epias_reconnect")
+    queue_connection(admin, plant, action="epias_reconnect")
+    assert directories.calls == []
+    lookup = current_lookup(plant)
+    cycle.check(lookup.pk)
+    cycle.deliver(cycle.messages()[-1])
+
+    linked.refresh_from_db()
+    assert (linked.enabled, linked.revision, linked.connected_by_id) == (True, 2, operator.pk)
+    event = PlantEvent.objects.get(plant=plant, action="epias_connected")
+    assert (event.actor_id, event.details["origin"]) == (operator.pk, "platform")
+    record = declaration(Plant.objects.get(pk=plant.pk))
+    assert record is not None
+    assert record.eic == ""
+    assert directories.calls == ["realtime", "settlement"]
+    assert EpiasCollectionJob.objects.filter(connection=linked, status="pending").exists()
+
+
+def test_restoring_a_blank_declaration_keeps_discovery_retired_and_honors_retry_after(
+    monkeypatch: pytest.MonkeyPatch, directories: Directories
+) -> None:
+    moment = NOW
+    monkeypatch.setattr(timezone, "now", lambda: moment)
+    monkeypatch.setattr(Clock, "elapsed", lambda _clock: 0)
+    space = workspace()
+    plant = submit(space, "")
+    admin, operator = verified_admin()
+    approve(plant, admin)
+    meter = legacy_connection(plant, operator)
+    retired = ScheduleDiscoveryJob.objects.create(
+        connection_revision=EpiasConnectionRevision.objects.get(connection=meter),
+        available_at=moment,
+        attempts=2,
+    )
+    calls: list[int] = []
+
+    def discover(connection_id: int, revision: int, **_kwargs: object) -> object:
+        assert connection_id == meter.pk
+        calls.append(revision)
+        if revision == 1:
+            trash_region(Member(space.member), space.tenant.pk, plant.region_id)
+            raise EpiasError("epias_request_failed", http_status=429, retry_after_seconds=5)
+        return object()
+
+    monkeypatch.setattr(official_schedules, "discover_official_schedule_mapping", discover)
+    assert not run_official_schedule_discovery(retired.pk, now=moment)
+    resume = moment + timedelta(seconds=30)
+    retired.refresh_from_db()
+    assert (retired.status, retired.attempts) == (EpiasJobStatus.SUPERSEDED, 2)
+    assert retired.provider_pause_until == resume
+    assert retired.available_at >= moment + timedelta(hours=1)
+    restore_region(Member(space.member), space.tenant.pk, plant.region_id)
+    cycle = MeteringCycle()
+    for _ in range(2):
+        cycle.dispatch()
+    assert cycle.broker.queues["epias"].empty()
+    queue_connection(admin, plant, action="epias_reconnect")
+    moment = resume - timedelta(microseconds=1)
+    cycle.dispatch()
+    assert cycle.broker.queues["epias"].empty()
+    assert not run_official_schedule_discovery(retired.pk, now=moment)
+    assert calls == [1]
+    assert directories.calls == []
+
+    moment = resume
+    cycle.check(current_lookup(plant).pk)
+    assert directories.calls == ["realtime", "settlement"]
+    cycle.dispatch()
+    replacement = ScheduleDiscoveryJob.objects.get(
+        connection_revision__connection=meter, connection_revision__revision=2
+    )
+    assert replacement.dispatched_at == resume
+    assert run_official_schedule_discovery(replacement.pk, now=moment)
+    assert not run_official_schedule_discovery(replacement.pk, now=moment)
+    assert calls == [1, 2]
+    retired.refresh_from_db()
+    assert (retired.status, retired.attempts) == (EpiasJobStatus.SUPERSEDED, 2)
+
+
+def test_platform_verification_waits_for_the_provider_without_another_confirmation(
+    monkeypatch: pytest.MonkeyPatch, directories: Directories
+) -> None:
+    moment = NOW
+    monkeypatch.setattr(timezone, "now", lambda: moment)
+    chosen = submit(workspace("operator-choice"))
+    admin, operator = verified_admin()
+    approve(chosen, admin)
+    cycle = MeteringCycle()
+    directories.realtime = (WRONG_CODE,)
+    lookup = current_lookup(chosen)
+    cycle.check(lookup.pk)
+    assert current_lookup(chosen).outcome == "not_found"
+
+    blocked = submit(workspace("paused-directory"), OTHER_EIC)
+    directories.error = EpiasError(
+        "epias_request_failed", retry_after_seconds=1020, http_status=429, call=EpiasCall.PLANT_LIST
+    )
+    cycle.check(current_lookup(blocked).pk)
+    queue_connection(admin, chosen)
+    queue_connection(admin, chosen)
+    moment += timedelta(minutes=16)
+    cycle.dispatch()
+    assert len(cycle.messages()) == 2
+    assert directories.calls == ["realtime", "realtime"]
+    assert not EpiasConnection.objects.filter(plant=chosen).exists()
+
+    moment += timedelta(minutes=1)
+    directories.error = None
+    directories.realtime = (REALTIME, WRONG_CODE)
+    cycle.check(lookup.pk)
+
+    owner = EpiasConnection.objects.get(plant=chosen)
+    assert (owner.enabled, owner.revision, owner.connected_by_id) == (True, 1, operator.pk)
+    assert directories.calls == ["realtime", "realtime", "realtime", "settlement"]
+
+
+def test_a_released_feed_requires_verified_handover_to_the_next_workspace(
+    monkeypatch: pytest.MonkeyPatch, directories: Directories
+) -> None:
+    moment = NOW
+    monkeypatch.setattr(timezone, "now", lambda: moment)
+    original = workspace("former-owner")
+    later = workspace("new-owner")
+    first = submit(original)
+    first_lookup = current_lookup(first)
+    admin, operator = verified_admin()
+    approve(first, admin)
+    cycle = MeteringCycle()
+    cycle.check(first_lookup.pk)
+    reconcile(first_lookup.pk)
+    old = EpiasConnection.objects.get(plant=first)
+    configuration = first.current_configuration
+    assert configuration is not None
+    reading = settlement(
+        old,
+        configuration,
+        START,
+        source_kind=EpiasSourceKind.REALTIME_GENERATION,
+        identity={"id": REALTIME.id, "eic": EIC},
+    )
+    old_revision = EpiasConnectionRevision.objects.get(connection=old)
+
+    moment += timedelta(minutes=1)
+    trash_region(Member(original.member), original.tenant.pk, first.region_id)
+    old.refresh_from_db()
+    assert not old.enabled
+    second = submit(later)
+    approve(second, admin)
+    second_lookup = current_lookup(second)
+    cycle.check(second_lookup.pk)
+    reconcile(second_lookup.pk)
+    assert not EpiasConnection.objects.filter(eic=EIC, enabled=True).exists()
+
+    assert b"Review previous connection" in admin.get(plant_review(second)).content
+    queue_connection(admin, second)
+    cycle.check(second_lookup.pk)
+    restore_region(Member(original.member), original.tenant.pk, first.region_id)
+    reconcile(first_lookup.pk)
+
+    winner = EpiasConnection.objects.get(eic=EIC, enabled=True)
+    assert (winner.plant_id, winner.connected_by_id) == (second.pk, operator.pk)
+    assert list(
+        EpiasConnectionRevision.objects.filter(eic=EIC)
+        .order_by("connected_at", "pk")
+        .values_list("connection__plant_id", flat=True)
+    ) == [first.pk, second.pk]
+    assert not EpiasCollectionJob.objects.filter(
+        connection=old, status__in=("pending", "running")
+    ).exists()
+    assert EpiasSnapshot.objects.values_list("connection_id", "readings").get(pk=reading.pk) == (
+        old.pk,
+        reading.readings,
+    )
+    assert EpiasConnectionRevision.objects.get(pk=old_revision.pk).connection_id == old.pk
+
+
+def test_a_released_feed_can_connect_to_a_new_plant_in_the_same_workspace(
+    monkeypatch: pytest.MonkeyPatch, directories: Directories
+) -> None:
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
+    space = workspace()
+    first = submit(space)
+    admin, _ = verified_admin()
+    approve(first, admin)
+    cycle = MeteringCycle()
+    first_lookup = current_lookup(first)
+    cycle.check(first_lookup.pk)
+    reconcile(first_lookup.pk)
+
+    save(space, first, eic="")
+    second = submit(space, latitude=40.3)
+    approve(second, admin)
+    lookup = current_lookup(second)
+    cycle.check(lookup.pk)
+    reconcile(lookup.pk)
+
+    owner = EpiasConnection.objects.get(eic=EIC, enabled=True)
+    assert (owner.plant_id, owner.connected_by_id) == (second.pk, None)
+    assert directories.calls == ["realtime", "settlement"] * 2
+
+
+def test_manual_verification_rechecks_an_owner_committing_in_another_workspace(
+    monkeypatch: pytest.MonkeyPatch, directories: Directories
+) -> None:
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
+    cycle = MeteringCycle()
+    first = submit(workspace("automatic"))
+    first_lookup = current_lookup(first)
+    cycle.check(first_lookup.pk)
+    second = submit(workspace("manual"))
+    second_lookup = current_lookup(second)
+    admin, _ = verified_admin()
+    approve(second, admin)
+    queue_connection(admin, second)
+    cycle.dispatch()
+    manual = cycle.messages()[-1]
+    assert manual.args == (second_lookup.pk,)
+    approve(first, admin)
+
+    behind_open_transaction(lambda: reconcile(first_lookup.pk), lambda: cycle.deliver(manual))
+
+    assert directories.calls == ["realtime", "settlement"] * 2
+    owner = EpiasConnection.objects.get(eic=EIC, enabled=True)
+    assert owner.plant_id == first.pk
+    assert not EpiasConnectionRevision.objects.filter(connection__plant=second).exists()
+    assert not PlantEvent.objects.filter(plant=second, action="epias_connected").exists()
+    assert set(EpiasCollectionJob.objects.values_list("connection_id", flat=True)) == {owner.pk}
+
+
+def test_eic_ownership_lock_is_disjoint_from_bigint_and_other_integer_namespaces(
+    monkeypatch: pytest.MonkeyPatch, directories: Directories
+) -> None:
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
+    plant = submit(workspace())
+    lookup = current_lookup(plant)
+    MeteringCycle().check(lookup.pk)
+    admin, _ = verified_admin()
+    approve(plant, admin)
+
+    def try_keys(namespace: int, key: int) -> tuple[bool, bool, bool]:
+        other_namespace = namespace ^ 1
+        bigint_key = namespace << 32 | (key & 0xFFFFFFFF)
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """
+                SELECT pg_try_advisory_xact_lock(%s::integer, %s::integer),
+                       pg_try_advisory_xact_lock(%s::bigint),
+                       pg_try_advisory_xact_lock(%s::integer, %s::integer)
+                """,
+                [namespace, key, bigint_key, other_namespace, key],
+            )
+            row = cursor.fetchone()
+        assert row is not None
+        return bool(row[0]), bool(row[1]), bool(row[2])
+
+    with transaction.atomic():
+        reconcile(lookup.pk)
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """
+                SELECT classid::integer, hashtext(%s)
+                FROM pg_locks
+                WHERE locktype = 'advisory' AND pid = pg_backend_pid() AND objsubid = 2
+                  AND objid::bigint = (hashtext(%s)::bigint & 4294967295)
+                """,
+                [EIC, EIC],
+            )
+            [(namespace, key)] = cursor.fetchall()
+        assert committed_elsewhere(lambda: try_keys(namespace, key)) == (False, True, True)
+
+    assert committed_elsewhere(lambda: try_keys(namespace, key)) == (True, True, True)
+
+
+def legacy_connection(
+    plant: Plant, operator: User, settlement_id: int | None = SETTLEMENT.id
+) -> EpiasConnection:
+    link = EpiasConnection.objects.create(
+        plant=plant,
+        provider_plant_id=REALTIME.id,
+        settlement_plant_id=settlement_id,
+        settlement_checked_at=NOW,
+        eic=EIC,
+        name="Retained meter",
+        connected_by=operator,
+    )
+    EpiasConnectionRevision.objects.create(
+        connection=link,
+        revision=link.revision,
+        provider_plant_id=link.provider_plant_id,
+        eic=link.eic,
+        connected_at=link.updated_at,
+    )
+    return link
+
+
+@pytest.mark.parametrize("eic", ["", EIC], ids=["keep-blank", "declare-existing-eic"])
+def test_a_legacy_enabled_feed_survives_an_unrelated_edit_or_declaring_its_eic(
+    monkeypatch: pytest.MonkeyPatch, directories: Directories, eic: str
+) -> None:
+    moment = NOW
+    monkeypatch.setattr(timezone, "now", lambda: moment)
+    space = workspace()
+    plant = submit(space, "")
+    admin, operator = verified_admin()
+    approve(plant, admin)
+    linked = legacy_connection(plant, operator)
+    original_configuration = plant.current_configuration_id
+    revision = EpiasConnectionRevision.objects.get(connection=linked)
+    mapping = OfficialScheduleMapping.objects.create(
+        plant=plant,
+        starts_on=START,
+        source=OfficialScheduleSource.EPIAS_PMS,
+        connection_revision=revision,
+        plant_eic=EIC,
+        pms_plant_id=971,
+    )
+    stored_snapshot(mapping, NOW.date(), NOW)
+    OfficialScheduleJob.objects.create(
+        mapping=mapping,
+        target_date=NOW.date(),
+        available_at=NOW,
+        status=EpiasJobStatus.SUCCEEDED,
+        attempts=1,
+    )
+    scheduler.enqueue_connection(linked, NOW, initial=True)
+    jobs = EpiasCollectionJob.objects.filter(connection=linked)
+    initial = dict(jobs.values_list("pk", "status"))
+    assert initial
+    assert eligible_collection_mappings().filter(pk=mapping.pk).exists()
+    moment += timedelta(minutes=5)
+
+    save(space, plant, name="Confirmed plant", eic=eic)
+    record = declaration(plant)
+    assert record is not None
+    assert record.eic == eic
+    assert directories.calls == []
+    if eic:
+        lookup = current_lookup(plant)
+        MeteringCycle().check(lookup.pk)
+        reconcile(lookup.pk)
+        assert plant.current_configuration_id != original_configuration
+        assert jobs.filter(
+            configuration_id=plant.current_configuration_id, status="pending"
+        ).exists()
+        assert jobs.filter(pk__in=initial, status="superseded").count() == len(initial)
+    else:
+        assert not lookups().filter(plant=plant).exists()
+        assert plant.current_configuration_id == original_configuration
+        assert dict(jobs.values_list("pk", "status")) == initial
+
+    linked.refresh_from_db()
+    assert (linked.enabled, linked.revision, linked.eic, linked.settlement_plant_id) == (
+        True,
+        1,
+        EIC,
+        SETTLEMENT.id,
+    )
+    assert (linked.connected_by_id, linked.updated_at) == (operator.pk, NOW)
+    assert list(EpiasConnectionRevision.objects.filter(connection=linked)) == [revision]
+    assert eligible_collection_mappings().filter(pk=mapping.pk).exists()
+    assert not PlantEvent.objects.filter(
+        plant=plant, action__in=("epias_connected", "epias_disconnected")
+    ).exists()
+
+
+@pytest.mark.parametrize("declared_eic", ["", OTHER_EIC], ids=["clear", "replace"])
+def test_an_eic_edit_disables_the_old_feed_before_queuing_the_new_configuration(
+    monkeypatch: pytest.MonkeyPatch, directories: Directories, declared_eic: str
+) -> None:
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
+    space = workspace()
+    plant = submit(space)
+    admin, operator = verified_admin()
+    approve(plant, admin)
+    linked = legacy_connection(plant, operator)
+    old_lookup = current_lookup(plant)
+    scheduler.enqueue_connection(linked, NOW, initial=True)
+    jobs = EpiasCollectionJob.objects.filter(connection=linked)
+    old_ids = set(jobs.values_list("pk", flat=True))
+
+    save(space, plant, eic=declared_eic)
+
+    linked.refresh_from_db()
+    assert (linked.enabled, linked.revision, linked.disconnected_by_id) == (False, 1, None)
+    event = PlantEvent.objects.get(plant=plant, action="epias_disconnected")
+    assert (event.actor_id, event.details["origin"]) == (None, "system")
+    assert set(jobs.values_list("pk", "status")) == {(pk, "superseded") for pk in old_ids}
+    reconcile(old_lookup.pk)
+    assert directories.calls == []
+    linked.refresh_from_db()
+    assert not linked.enabled
+    if not declared_eic:
+        member = Member(space.member)
+        trash_region(member, space.tenant.pk, plant.region_id)
+        restore_region(member, space.tenant.pk, plant.region_id)
+        url = plant_review(plant)
+        page = admin.get(url)
+        assert b"Not connected" in page.content
+        assert b'value="epias_reconnect"' not in page.content
+        fields = {
+            "epias-parameters_revision": plant.parameters_revision,
+            "epias-connection_revision": linked.revision,
+        }
+        assert admin.post(url, fields | {"action": "epias_disconnect"}).status_code == 302
+        response = admin.post(url, fields | {"action": "epias_reconnect"})
+        assert response.status_code == 400, response.content
+
+
+@pytest.mark.parametrize(
+    ("stored_settlement", "realtime_id", "new_settlement", "expected_settlement"),
+    [
+        pytest.param(911, 71, None, 911, id="known-settlement-outlasts-null"),
+        pytest.param(None, 71, 911, 911, id="missing-settlement-enriched"),
+        pytest.param(911, 71, 912, 911, id="positive-settlement-conflict"),
+        pytest.param(911, 72, 911, 911, id="positive-realtime-conflict"),
+    ],
+)
+def test_lookup_preserves_existing_positive_identity_and_enriches_only_a_missing_id(
+    monkeypatch: pytest.MonkeyPatch,
+    directories: Directories,
+    stored_settlement: int | None,
+    realtime_id: int,
+    new_settlement: int | None,
+    expected_settlement: int,
+) -> None:
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
+    space = workspace()
+    plant = submit(space, start=date(2026, 11, 20))
+    admin, operator = verified_admin()
+    approve(plant, admin)
+    linked = legacy_connection(plant, operator, stored_settlement)
+    ScheduleDiscoveryJob.objects.create(
+        connection_revision=EpiasConnectionRevision.objects.get(connection=linked),
+        available_at=NOW,
+        status=EpiasJobStatus.SUCCEEDED,
+        attempts=1,
+    )
+    scheduler.enqueue_connection(linked, NOW, initial=True)
+    jobs = EpiasCollectionJob.objects.filter(connection=linked)
+    initial = dict(jobs.values_list("pk", "status"))
+    directories.realtime = (EpiasPlant(realtime_id, EIC, "New listing", "New"),)
+    directories.settlement = (
+        (EpiasPlant(new_settlement, EIC, "New settlement listing", "New"),)
+        if new_settlement is not None
+        else ()
+    )
+    lookup = current_lookup(plant)
+    MeteringCycle().check(lookup.pk)
+
+    reconcile(lookup.pk)
+
+    linked.refresh_from_db()
+    assert (
+        linked.enabled,
+        linked.revision,
+        linked.provider_plant_id,
+        linked.settlement_plant_id,
+    ) == (True, 1, REALTIME.id, expected_settlement)
+    assert (linked.name, linked.updated_at) == ("Retained meter", NOW)
+    assert not PlantEvent.objects.filter(
+        plant=plant, action__in=("epias_connected", "epias_disconnected")
+    ).exists()
+    assert EpiasConnectionRevision.objects.filter(connection=linked).count() == 1
+    assert dict(jobs.filter(pk__in=initial).values_list("pk", "status")) == initial
+    assert list(jobs.exclude(pk__in=initial).values_list("source_kind", "target_date")) == (
+        [(EpiasSourceKind.SETTLEMENT_INJECTION, date(2026, 11, 1))]
+        if stored_settlement is None
+        else []
+    )
+
+
+@pytest.fixture
+def directory_work() -> tuple[EicLookup, EicVerification]:
+    plant = submit(workspace(), start=date(2025, 1, 1))
+    lookup = EicLookup.objects.get(plant=plant)
+    _, operator = verified_admin()
+    verification = EicVerification.objects.create(
+        lookup=lookup,
+        operator=operator,
+        action="connect",
+        parameters_revision=plant.parameters_revision,
+        expected_eic=EIC,
+        provider_plant_id=REALTIME.id,
+        available_at=NOW,
+    )
+    return lookup, verification
+
+
+@pytest.mark.parametrize("field", ["last_call", "manual_last_call", "verification"])
+def test_directory_refusals_only_store_known_market_calls(
+    field: str, directory_work: tuple[EicLookup, EicVerification]
+) -> None:
+    lookup, verification = directory_work
+    if field == "verification":
+        with (
+            pytest.raises(IntegrityError, match="eicverification_last_call_chk"),
+            transaction.atomic(),
+        ):
+            EicVerification.objects.filter(pk=verification.pk).update(
+                last_call="unknown", last_call_status="503"
+            )
+    else:
+        with pytest.raises(IntegrityError, match=f"eiclookup_{field}_chk"), transaction.atomic():
+            EicLookup.objects.filter(pk=lookup.pk).update(
+                **{field: "unknown", f"{field}_status": "503"}
+            )
+
+
+def test_directory_work_rejects_partial_leases_and_invalid_refusal_metadata(
+    directory_work: tuple[EicLookup, EicVerification],
+) -> None:
+    for row in directory_work:
+        rows = type(row).objects.filter(pk=row.pk)
+        for suffix, changes in (
+            ("lease", {"lease_token": uuid4()}),
+            ("lease", {"lease_expires_at": NOW}),
+            ("refusal_pair", {"last_call": "sign_in"}),
+            ("refusal_pair", {"last_call_status": "503"}),
+            ("refusal_status", {"last_call": "sign_in", "last_call_status": "unknown"}),
+        ):
+            name = f"{row._meta.model_name}_{suffix}_chk"
+            with pytest.raises(IntegrityError, match=name), transaction.atomic():
+                rows.update(**changes)
+        assert (
+            rows.update(
+                lease_token=uuid4(),
+                lease_expires_at=NOW,
+                last_call="sign_in",
+                last_call_status="503",
+            )
+            == 1
+        )
+
+
+@pytest.mark.parametrize(
+    "change", ["retired", "cleared", "already_matched", "deferred", "exhausted"]
+)
+def test_reserved_lookup_rechecks_its_declaration_and_retry_budget_at_delivery(
+    monkeypatch: pytest.MonkeyPatch, directories: Directories, change: str
+) -> None:
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
+    space = workspace()
+    plant = submit(space)
+    lookup = current_lookup(plant)
+    cycle = MeteringCycle()
+    cycle.dispatch()
+    [message] = cycle.messages()
+    if change == "retired":
+        save(space, plant, eic=OTHER_EIC)
+    elif change == "cleared":
+        save(space, plant, eic="")
+    elif change == "already_matched":
+        lookups().filter(pk=lookup.pk).update(outcome="matched", provider_plant_id=REALTIME.id)
+    elif change == "deferred":
+        lookups().filter(pk=lookup.pk).update(available_at=NOW + timedelta(minutes=1))
+    else:
+        lookups().filter(pk=lookup.pk).update(attempts=meter_lookup.MAX_ATTEMPTS)
+
+    cycle.deliver(message)
+    lookup.refresh_from_db()
+    assert directories.calls == []
+    assert lookup.lease_token is None
+    if change == "exhausted":
+        assert lookup.outcome == "failed"
+        assert lookup.attempts == meter_lookup.MAX_ATTEMPTS
+    if change == "retired":
+        assert current_lookup(plant).pk != lookup.pk
+    if change == "cleared":
+        assert lookup.retired_at == NOW
+        assert lookup.attempts == 0
+        assert not EicLookup.objects.filter(plant=plant, retired_at__isnull=True).exists()
+        account = MarketAccount.objects.get()
+        assert (account.work_id, account.reserved_until, account.lease_token) == (None, None, None)
+    assert not EpiasConnection.objects.exists()
+
+
+def test_an_unexpected_directory_error_is_recorded_and_releases_the_account(
+    monkeypatch: pytest.MonkeyPatch, directories: Directories
+) -> None:
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
+    plant = submit(workspace())
+
+    def fail() -> None:
+        raise ValueError("malformed directory")
+
+    directories.on_realtime = fail
+    with pytest.raises(ValueError, match="malformed directory"):
+        MeteringCycle().check(current_lookup(plant).pk)
+    lookup = current_lookup(plant)
+    assert (lookup.outcome, lookup.attempts, lookup.lease_token) == ("failed", 1, None)
+    assert MarketAccount.objects.get().lease_token is None
+    assert not EpiasConnection.objects.exists()
+
+
+@pytest.mark.parametrize(
+    "change", ["operator_choice", "expired_permit", "expired_lookup", "expired_verification"]
+)
+def test_a_directory_result_cannot_replace_a_later_choice_or_an_expired_lease(
+    monkeypatch: pytest.MonkeyPatch, directories: Directories, change: str
+) -> None:
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
+    plant = submit(workspace())
+    admin, _ = verified_admin()
+    approve(plant, admin)
+    lookup = current_lookup(plant)
+    if change == "expired_verification":
+        queue_connection(admin, plant)
+
+    def supersede() -> None:
+        if change == "operator_choice":
+            queue_connection(admin, plant)
+        elif change == "expired_permit":
+            MarketAccount.objects.update(lease_expires_at=NOW)
+        elif change == "expired_verification":
+            EicVerification.objects.filter(lookup=lookup).update(lease_expires_at=NOW)
+        else:
+            lookups().filter(pk=lookup.pk).update(lease_expires_at=NOW)
+
+    directories.on_realtime = supersede
+    MeteringCycle().check(lookup.pk)
+    lookup.refresh_from_db()
+    assert lookup.outcome == "pending"
+    assert lookup.looked_up_at is None
+    assert not EpiasConnection.objects.exists()
+    if change == "operator_choice":
+        assert lookup.lease_token is None
+        assert EicVerification.objects.filter(lookup=lookup).exists()
+
+
+def test_changing_a_disconnected_declaration_releases_its_previous_operator_hold(
+    monkeypatch: pytest.MonkeyPatch, directories: Directories
+) -> None:
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
+    space = workspace()
+    plant = submit(space)
+    admin, operator = verified_admin()
+    approve(plant, admin)
+    lookup = current_lookup(plant)
+    MeteringCycle().check(lookup.pk)
+    reconcile(lookup.pk)
+    linked = EpiasConnection.objects.get(plant=plant)
+    assert (
+        admin.post(
+            plant_review(plant),
+            {
+                "action": "epias_disconnect",
+                "epias-parameters_revision": plant.parameters_revision,
+                "epias-connection_revision": linked.revision,
+            },
+        ).status_code
+        == 302
+    )
+    linked.refresh_from_db()
+    assert linked.reconnect_required
+    assert linked.disconnected_by_id == operator.pk
+    save(space, plant, eic=OTHER_EIC)
+    linked = EpiasConnection.objects.get(pk=linked.pk)
+    assert (linked.enabled, linked.reconnect_required, linked.disconnected_by_id) == (
+        False,
+        False,
+        None,
+    )
+    assert current_lookup(plant).eic == OTHER_EIC
+
+
+def test_a_new_operator_choice_between_the_claim_read_and_lock_waits_for_another_delivery(
+    monkeypatch: pytest.MonkeyPatch, directories: Directories
+) -> None:
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
+    plant = submit(workspace())
+    admin, _ = verified_admin()
+    approve(plant, admin)
+    lookup = current_lookup(plant)
+    cycle = MeteringCycle()
+    cycle.dispatch()
+    [message] = cycle.messages()
+    paused_in(
+        monkeypatch,
+        meter_lookup,
+        "_operator_for",
+        lambda: cycle.deliver(message),
+        lambda: queue_connection(admin, plant),
+        after=True,
+    )
+    assert directories.calls == []
+    assert EicVerification.objects.get(lookup=lookup).attempts == 0
+    cycle.check(lookup.pk)
+    assert EpiasConnection.objects.get(plant=plant).enabled
+
+
+def test_seeding_rechecks_a_declaration_cleared_after_selection(
+    monkeypatch: pytest.MonkeyPatch,
+    directories: Directories,
+) -> None:
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
+    space = workspace()
+    plant = submit(space)
+    lookups().filter(plant=plant).delete()
+    paused_in(
+        monkeypatch,
+        meter_lookup,
+        "_seed_plant",
+        meter_lookup.seed_eic_lookups,
+        lambda: save(space, plant, eic=""),
+    )
+    assert not lookups().filter(plant=plant, retired_at__isnull=True).exists()
+    assert directories.calls == []
+
+
+@pytest.mark.parametrize("change", ["declaration", "operator", "restored_operator", "deadline"])
+def test_directory_work_rechecks_authority_and_time_between_sign_in_and_the_first_read(
+    monkeypatch: pytest.MonkeyPatch, change: str
+) -> None:
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
+    elapsed = 0.0
+    monkeypatch.setattr(Clock, "elapsed", lambda self: elapsed)
+    space = workspace()
+    plant = submit(space)
+    admin, operator = verified_admin()
+    approve(plant, admin)
+    if change in {"operator", "restored_operator"}:
+        queue_connection(admin, plant)
+    lookup = current_lookup(plant)
+    requests = []
+
+    def sign_in(request: httpx.Request) -> httpx.Response:
+        nonlocal elapsed
+        requests.append(str(request.url))
+        assert str(request.url) == AUTH_URL
+        if change in {"operator", "restored_operator"}:
+            User.objects.filter(pk=operator.pk).update(is_superuser=False)
+        elif change == "declaration":
+            save(space, plant, eic=OTHER_EIC)
+        else:
+            elapsed = LAST_REQUEST_START.total_seconds()
+        return httpx.Response(201, text=TICKET)
+
+    with httpx.Client(transport=httpx.MockTransport(sign_in)) as http:
+        provider = EpiasClient(http, username=USERNAME, password=PASSWORD)
+        monkeypatch.setattr(meter_lookup, "get_epias_client", lambda: provider)
+        if change == "restored_operator":
+            paused_in(
+                monkeypatch,
+                meter_lookup,
+                "_finish",
+                lambda: MeteringCycle().check(lookup.pk),
+                lambda: User.objects.filter(pk=operator.pk).update(is_superuser=True),
+            )
+        else:
+            MeteringCycle().check(lookup.pk)
+    assert requests == [AUTH_URL]
+    assert not EpiasConnection.objects.filter(plant=plant).exists()
+    if change == "restored_operator":
+        choice = EicVerification.objects.get(lookup=lookup)
+        assert (choice.attempts, choice.lease_token, choice.lease_expires_at) == (0, None, None)
+    else:
+        assert not EicVerification.objects.filter(lookup=lookup).exists()
+    assert current_lookup(plant).outcome == "pending"
+
+
+def test_automatic_reconciliation_leaves_a_pending_platform_choice_for_its_worker(
+    monkeypatch: pytest.MonkeyPatch,
+    directories: Directories,
+) -> None:
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
+    plant = submit(workspace())
+    admin, _ = verified_admin()
+    approve(plant, admin)
+    lookup = current_lookup(plant)
+    assert not connect_matched_eic(lookup.pk)
+    MeteringCycle().check(lookup.pk)
+    queue_connection(admin, plant)
+    assert not connect_matched_eic(lookup.pk)
+    assert not EpiasConnection.objects.filter(plant=plant).exists()
+    assert EicVerification.objects.filter(lookup=lookup).exists()
+    assert not connect_matched_eic(-1)
+
+
+def test_revoked_platform_authority_cannot_queue_a_choice_from_a_stale_session(
+    monkeypatch: pytest.MonkeyPatch,
+    directories: Directories,
+) -> None:
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
+    plant = submit(workspace())
+    admin, operator = verified_admin()
+    approve(plant, admin)
+    User.objects.filter(pk=operator.pk).update(is_superuser=False)
+    with pytest.raises(PermissionDenied):
+        connect_epias(
+            plant.pk,
+            access=Platform(operator),
+            provider_plant_id=REALTIME.id,
+            expected_eic=EIC,
+            parameters_revision=plant.parameters_revision,
+            connection_revision=None,
+        )
+    assert not EicVerification.objects.exists()
+    assert directories.calls == []
+
+
+def test_a_refusal_without_a_transport_or_status_keeps_the_directory_diagnostic_empty(
+    monkeypatch: pytest.MonkeyPatch, directories: Directories
+) -> None:
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
+    plant = submit(workspace())
+
+    def refuse() -> None:
+        raise EpiasError("invalid_response", retryable=False, call=EpiasCall.REALTIME_DIRECTORY)
+
+    directories.on_realtime = refuse
+    MeteringCycle().check(current_lookup(plant).pk)
+    lookup = current_lookup(plant)
+    assert (lookup.outcome, lookup.last_call, lookup.last_call_status) == ("failed", "", "")
+    account = MarketAccount.objects.get()
+    assert (account.lease_token, account.last_call, account.last_call_status) == (None, "", "")

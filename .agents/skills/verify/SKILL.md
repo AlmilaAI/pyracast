@@ -1,0 +1,37 @@
+---
+name: verify
+description: Verify Pyracast code or tooling changes and distinguish local checks from unverified provider and platform behavior.
+---
+
+Use `uv run --locked python scripts/check.py` for the shared formatting, lint, type,
+Django and test checks; after `npm ci` in `web/` it also checks the API schema, the
+generated types and the web static checks, and without `web/node_modules` it says
+`SKIPPED web`. `--static-only` skips pytest, `--tests-only` compiles the gettext catalogs and runs pytest, and
+arguments after `--` go to pytest unchanged; pass `--no-cov` with a narrowed run, because the
+coverage floor applies to the whole suite (`check.py --tests-only -- --no-cov tests/test_api.py`).
+`PYTEST_XDIST_AUTO_NUM_WORKERS` overrides the worker cap of six. Every stage prints
+its duration. `tests/settings.py` fixes every settings-derived `PYRACAST_*` value; a local
+`.env` still supplies `PG*`,
+`PYRACAST_RABBITMQ_URL` and the live-test gates. Build packaging changes with `uv build --no-sources`; CI also
+imports the resulting wheel outside the checkout. Settings belong in
+`pyproject.toml`, not duplicated command-line policies.
+
+During iteration, run affected tests first. Use the full suite for coverage
+claims and run long verification in CI as described in `AGENTS.md`. A targeted
+run can use `--no-cov` without changing shared configuration. Inspect `pytest -ra`
+skip reasons and report unrun checks accurately.
+
+Choose evidence at the changed boundary:
+
+- Tenant access and approval: authenticated API calls by two tenants and an admin.
+- Transactions, leases, quotas and idempotency: real PostgreSQL, concurrent writers
+  and restart/redelivery cases; mocks cannot prove database behavior.
+- Provider adapters: captured or documented fixtures, timeouts and quota accounting;
+  identify separately whether authorized live requests were tested.
+- Calculations: read `docs/IRRADIANCE.md`; check units, missing intervals, timezone
+  boundaries and numerical invariants using independent reference values.
+- CI/configuration: validate syntax, execute corresponding local commands and
+  inspect an actual workflow run when available. Windows results do not prove Ubuntu.
+
+Review the diff and relevant callers. Report concrete defects and missing evidence
+without mandatory review labels or extra process. Keep the handoff short and in Turkish.

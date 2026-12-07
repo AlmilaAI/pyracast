@@ -1,0 +1,356 @@
+﻿import { expect, test } from "./support/test";
+import type { Page } from "@playwright/test";
+import {
+    accountWith,
+    mockApi,
+    paged,
+    region,
+    sessionIdentity,
+    tenantRow,
+} from "./support/workspace";
+
+const stat = (page: Page, label: RegExp) =>
+    page.locator(".stat").filter({ hasText: label });
+
+function forecastResult(complete = true) {
+    return {
+        start: "2026-11-13T21:00:00Z",
+        end: "2026-11-14T21:00:00Z",
+        complete: false,
+        coverage_fraction: (complete ? 20.5 : 20) / 24,
+        coverage_seconds: 73800,
+        quality_flags: [],
+        energy_mwh: null,
+        partial_energy_mwh: complete ? 30 : 28.5,
+        daylight: {
+            policy: "astral-3.2-sea-level-v1",
+            energy_scope: "whole_native_intervals",
+            status: "normal",
+            sunrise: "2026-11-14T04:15:00Z",
+            sunset: "2026-11-14T13:45:00Z",
+            windows: [
+                { start: "2026-11-14T04:15:00Z", end: "2026-11-14T13:45:00Z" },
+            ],
+            duration_seconds: 34200,
+            coverage_seconds: 34200,
+            valid_coverage_seconds: complete ? 34200 : 32400,
+            coverage_fraction: complete ? 1 : 18 / 19,
+            input_coverage_fraction: complete ? 1 : 18 / 19,
+            complete,
+            energy_mwh: complete ? 30 : null,
+            partial_energy_mwh: complete ? 30 : 28.5,
+        },
+        intervals: Array.from({ length: 48 }, (_, index) => {
+            const start =
+                Date.parse("2026-11-13T21:00:00Z") + index * 1_800_000;
+            const missing = index < 7 || (!complete && index === 15);
+            const generating = index >= 14 && index < 34;
+            return {
+                start: new Date(start).toISOString(),
+                end: new Date(start + 1_800_000).toISOString(),
+                mean_power_mw: missing ? null : generating ? 3 : 0,
+                energy_mwh: missing ? null : generating ? 1.5 : 0,
+            };
+        }),
+    };
+}
+
+test("an outage with no usable intervals does not present unknown energy as zero", async ({
+    page,
+}) => {
+    const affected = forecastResult(false);
+    Object.assign(affected.daylight, {
+        coverage_fraction: 0,
+        valid_coverage_seconds: 0,
+        partial_energy_mwh: 0,
+    });
+    affected.intervals = affected.intervals.map((row) => ({
+        ...row,
+        mean_power_mw: null,
+        energy_mwh: null,
+    }));
+    await openForecast(page, forecastResult(), {
+        outage_scenario: { status: "unknown_impact", result: affected },
+    });
+    await expect(stat(page, /^Without outage/)).toContainText("30.00 MWh");
+    await expect(stat(page, /^With outage/)).toContainText("— MWh");
+});
+
+test("generation preserves a complete zero energy estimate", async ({
+    page,
+}) => {
+    const result = forecastResult();
+    Object.assign(result, {
+        complete: true,
+        coverage_fraction: 1,
+        energy_mwh: 0,
+    });
+    Object.assign(result.daylight, { energy_mwh: 0 });
+    await openForecast(page, result);
+    await expect(stat(page, /^Daily total/)).toContainText("0.00 MWh");
+    await expect(page.getByRole("status")).toHaveCount(0);
+});
+
+async function openForecast(
+    page: Page,
+    result: Record<string, unknown>,
+    scenario: Record<string, unknown> = {},
+    {
+        member = false,
+        language = "en",
+    }: { member?: boolean; language?: "en" | "tr" } = {},
+) {
+    const account = await mockApi(page);
+    if (language === "tr") {
+        account.current = accountWith({ language_preference: "tr" });
+        await page.route("**/api/session/", (route) =>
+            route.fulfill({
+                json: { ...sessionIdentity(account.current), language: "tr" },
+            }),
+        );
+    }
+    if (member)
+        await page.route("**/api/tenants/", (route) =>
+            route.fulfill({
+                json: paged([
+                    tenantRow({
+                        id: 1,
+                        name: "Sunfield Energy",
+                        role: "viewer",
+                    }),
+                ]),
+            }),
+        );
+    await page.route("**/plants/21/forecast/**", (route) =>
+        route.fulfill({
+            json: {
+                date: "2026-11-14",
+                timezone: region.timezone,
+                source_kind: "forecast",
+                freshness: "fresh",
+                result,
+                ...scenario,
+            },
+        }),
+    );
+    await page.goto("/app/");
+    await page
+        .getByRole("button", { name: /East array|Antalya solar park/ })
+        .click();
+}
+
+test("generation shows complete daylight energy despite missing night", async ({
+    page,
+}) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await openForecast(page, forecastResult());
+    await expect(stat(page, /^Daily total/)).toContainText("30.00 MWh");
+    await expect(page.getByRole("status")).toHaveCount(0);
+    await expect(
+        page.getByText(
+            "Energy includes whole source intervals overlapping daylight.",
+        ),
+    ).toHaveCount(0);
+    expect(
+        await page.evaluate(() => document.documentElement.scrollWidth),
+    ).toBeLessThanOrEqual(390);
+});
+
+test("generation gives no total for missing daylight hours", async ({
+    page,
+}) => {
+    await openForecast(page, forecastResult(false));
+    await expect(page.getByRole("status")).toHaveText(
+        "Data is missing for some hours.",
+    );
+    await expect(stat(page, /^Daily total/)).toContainText("— MWh");
+    await expect(stat(page, /^Partial estimate/)).toHaveCount(0);
+});
+
+test("a past issued forecast shows its daylight total", async ({ page }) => {
+    await page.clock.setFixedTime(new Date("2026-11-20T12:00:00Z"));
+    await openForecast(page, forecastResult(), { freshness: "archived" });
+    await page.getByLabel("Forecast date").fill("2026-11-14");
+    await expect(page.getByRole("status")).toHaveCount(0);
+    await expect(stat(page, /^Daily total/)).toContainText("30.00 MWh");
+});
+
+test("a missing boundary interval gives no total despite full daylight coverage", async ({
+    page,
+}) => {
+    const result = forecastResult(false);
+    Object.assign(result.daylight, {
+        coverage_fraction: 1,
+        valid_coverage_seconds: 34200,
+    });
+    await openForecast(page, result);
+    await expect(stat(page, /^Daily total/)).toContainText("— MWh");
+    await expect(page.getByRole("status")).toHaveText(
+        "Data is missing for some hours.",
+    );
+});
+
+test("polar night shows no daylight without a complete zero total", async ({
+    page,
+}) => {
+    const result = forecastResult();
+    Object.assign(result.daylight, {
+        status: "polar_night",
+        duration_seconds: 0,
+        coverage_seconds: 0,
+        valid_coverage_seconds: 0,
+        coverage_fraction: null,
+        complete: false,
+        energy_mwh: null,
+        partial_energy_mwh: 0,
+    });
+    await openForecast(page, result);
+    await expect(
+        page.getByText("No daylight on this date.", { exact: true }),
+    ).toBeVisible();
+    await expect(stat(page, /^Daily total/)).toContainText("—");
+    await expect(page.getByRole("status")).toHaveCount(0);
+});
+
+for (const name of ["outage_scenario"]) {
+    test(`${name} uses its daylight energy beside the figure without outage`, async ({
+        page,
+    }) => {
+        const affected = forecastResult();
+        Object.assign(affected.daylight, { energy_mwh: 15 });
+        const scenario = {
+            [name]: {
+                status: "estimated",
+                performance_ratio: 0.8,
+                window_start: "2026-11-08",
+                window_end: "2026-11-13",
+                result: affected,
+            },
+        };
+        await openForecast(page, forecastResult(), scenario);
+        await expect(stat(page, /^Without outage/)).toContainText("30.00 MWh");
+        await expect(stat(page, /^With outage/)).toContainText("15.00 MWh");
+    });
+}
+
+for (const member of [false, true]) {
+    test(`an outage of unknown impact gives no total beside the complete figure without outage and ${member ? "tells a member nothing to enter" : "tells the administrator what to enter"}`, async ({
+        page,
+    }) => {
+        const affected = forecastResult(false);
+        Object.assign(affected.daylight, { partial_energy_mwh: 12 });
+        await openForecast(
+            page,
+            forecastResult(),
+            { outage_scenario: { status: "unknown_impact", result: affected } },
+            { member },
+        );
+        await expect(stat(page, /^Without outage/)).toContainText("30.00 MWh");
+        await expect(stat(page, /^With outage/)).toContainText("— MWh");
+        await expect(page.getByRole("status")).toHaveText(
+            member
+                ? "Outage impact is unknown."
+                : "Outage impact is unknown. Enter the capacity still in service in the outage record.",
+        );
+    });
+}
+
+const rounded = {
+    en: {
+        totals: [/^237\.77\u00a0MWh$/, /^120\.46\u00a0MWh$/],
+        tooltip:
+            /· Without outage: 3\.14\u00a0MW · With outage: 1\.23\u00a0MW$/,
+        described: [
+            /Average power: 3\.14\u00a0MW\.$/,
+            /Average power: 1\.23\u00a0MW\.$/,
+        ],
+    },
+    tr: {
+        totals: [/^237,77\u00a0MWh$/, /^120,46\u00a0MWh$/],
+        tooltip:
+            /· Kesinti olmadan: 3,14\u00a0MW · Kesinti dahil: 1,23\u00a0MW$/,
+        described: [
+            /Ortalama güç: 3,14\u00a0MW\.$/,
+            /Ortalama güç: 1,23\u00a0MW\.$/,
+        ],
+    },
+} as const;
+
+const hour = { start: "2026-11-14T09:00:00Z", end: "2026-11-14T10:00:00Z" };
+
+for (const language of ["en", "tr"] as const) {
+    test(`generation summaries in ${language} show two decimals and keep the unit beside the number`, async ({
+        page,
+    }) => {
+        const text = rounded[language];
+        const result = {
+            start: "2026-11-13T21:00:00Z",
+            end: "2026-11-14T21:00:00Z",
+            complete: true,
+            coverage_fraction: 1,
+            energy_mwh: 237.773,
+            quality_flags: [],
+            intervals: [
+                { ...hour, mean_power_mw: 3.14159, energy_mwh: 3.14159 },
+            ],
+        };
+        await openForecast(
+            page,
+            result,
+            {
+                outage_scenario: {
+                    status: "estimated",
+                    incidents: [],
+                    result: {
+                        ...result,
+                        energy_mwh: 120.456,
+                        intervals: [
+                            {
+                                ...hour,
+                                mean_power_mw: 1.23456,
+                                energy_mwh: 1.23456,
+                            },
+                        ],
+                    },
+                },
+            },
+            { language },
+        );
+        await expect(page.locator(".stat strong")).toHaveText([...text.totals]);
+        await expect(page.locator(".chart-column")).toHaveAttribute(
+            "title",
+            text.tooltip,
+        );
+        await expect(page.locator("td .sr-only")).toHaveText([
+            ...text.described,
+        ]);
+    });
+}
+
+test("an open forecast stays readable while the device is offline", async ({
+    page,
+    context,
+}) => {
+    await openForecast(page, forecastResult());
+    const plant = page.getByRole("heading", { name: "East array", level: 1 });
+    const chart = page.getByRole("img", { name: "Average power (MW)" });
+    const offlineStatus = page
+        .getByRole("status")
+        .filter({ hasText: "This device is offline." });
+    await expect(chart).toBeVisible();
+    await expect(offlineStatus).toHaveCount(0);
+    const address = page.url();
+
+    await context.setOffline(true);
+    await expect(offlineStatus).toContainText(
+        "This device is offline. Figures may be out of date.",
+    );
+    await expect(page).toHaveURL(address);
+    await expect(plant).toBeVisible();
+    await expect(chart).toBeVisible();
+
+    await context.setOffline(false);
+    await expect(offlineStatus).toHaveCount(0);
+    await expect(page).toHaveURL(address);
+    await expect(chart).toBeVisible();
+});

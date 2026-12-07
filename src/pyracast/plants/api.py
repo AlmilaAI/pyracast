@@ -1,0 +1,292 @@
+from threading import Lock
+from typing import Any, cast
+
+from django.db.models import Model, QuerySet
+from django.http import HttpResponse
+from django.shortcuts import get_object_or_404
+from django.utils.http import content_disposition_header
+from drf_spectacular.types import OpenApiTypes
+from drf_spectacular.utils import extend_schema
+from rest_framework.exceptions import Throttled
+from rest_framework.generics import GenericAPIView
+from rest_framework.negotiation import DefaultContentNegotiation
+from rest_framework.request import Request
+from rest_framework.response import Response
+
+from pyracast.accounts.authorization import WorkspaceAccess, access_of, authorize
+from pyracast.api.errors import current_on_conflict
+from pyracast.change_requests.queries import with_own_pending_requests
+from pyracast.metering.official_schedules import (
+    official_schedule_configured,
+    official_schedule_hours,
+)
+from pyracast.method_forecasts.capacity_save import save_capacity
+from pyracast.method_forecasts.plan_replay import verified_plan_replays
+from pyracast.plants import operations
+from pyracast.plants.capacity import CapacityConflictError, with_latest_capacity
+from pyracast.plants.comparison_workbook import (
+    XLSX_MIME,
+    ComparisonWorkbookData,
+    comparison_filename,
+    comparison_workbook,
+)
+from pyracast.plants.history import plant_outlook
+from pyracast.plants.models import Plant
+from pyracast.plants.performance import plant_production_comparison
+from pyracast.plants.plan_source import OfficialPlanRead
+from pyracast.plants.plant_days import plant_days
+from pyracast.plants.production import production_history
+from pyracast.plants.production_changes import (
+    AuditContext,
+    ObservationInput,
+    ProductionChange,
+    change_production,
+    preview_production,
+)
+from pyracast.plants.serializers import (
+    CapacityOperationInput,
+    ObservationImport,
+    ObservationImportOutput,
+    PerformanceOutput,
+    PerformanceQuery,
+    PlantConflict,
+    PlantDaysOutput,
+    PlantForecastOutput,
+    PlantForecastQuery,
+    PlantInput,
+    PlantOutput,
+    PlantRevisionInput,
+    ProductionCommitInput,
+    ProductionHistoryOutput,
+    ProductionPreviewOutput,
+    ProductionQuery,
+)
+from pyracast.regions.models import Region
+
+OFFICIAL_PLAN_READ = OfficialPlanRead(official_schedule_configured, official_schedule_hours)
+
+
+class ScopedView[ModelT: Model](GenericAPIView[ModelT]):
+    def plant_queryset(self) -> QuerySet[Plant]:
+        region = get_object_or_404(
+            Region.objects.active(),
+            pk=self.kwargs["region_id"],
+            tenant_id=self.kwargs["tenant_id"],
+        )
+        return (
+            Plant.objects.filter(region=region)
+            .select_related("current_configuration", "submission", "region")
+            .order_by("id")
+        )
+
+    def plant(self) -> Plant:
+        return get_object_or_404(self.plant_queryset(), pk=self.kwargs["plant_id"])
+
+    def scope(self) -> tuple[WorkspaceAccess, int, int, int]:
+        plant = self.plant()
+        return (
+            access_of(self.request._request),
+            self.kwargs["tenant_id"],
+            self.kwargs["region_id"],
+            plant.pk,
+        )
+
+
+class PlantsView(ScopedView[Plant]):
+    serializer_class = PlantOutput
+
+    def get_queryset(self) -> QuerySet[Plant]:
+        return with_latest_capacity(self.plant_queryset())
+
+    @extend_schema(responses=PlantOutput(many=True))
+    def get(self, _request: Request, **_kwargs: Any) -> Response:
+        page = self.paginate_queryset(self.get_queryset())
+        return self.get_paginated_response(PlantOutput(page, many=True).data)
+
+    @extend_schema(request=PlantInput, responses={201: PlantOutput})
+    def post(self, request: Request, **kwargs: Any) -> Response:
+        self.get_queryset()
+        data = PlantInput(data=request.data)
+        data.is_valid(raise_exception=True)
+        plant = operations.create_plant(
+            access_of(request._request),
+            kwargs["tenant_id"],
+            kwargs["region_id"],
+            data.parameters(),
+            data.capacity_values(),
+        )
+        return Response(PlantOutput(plant).data, status=201)
+
+
+class PlantView(ScopedView[Plant]):
+    serializer_class = PlantOutput
+
+    @extend_schema(request=PlantRevisionInput, responses={200: PlantOutput, 409: PlantConflict})
+    def put(self, request: Request, **_kwargs: Any) -> Response:
+        scope = self.scope()
+        data = PlantRevisionInput(data=request.data)
+        data.is_valid(raise_exception=True)
+        with current_on_conflict(
+            operations.StaleParametersError, lambda stale: PlantOutput(stale.current).data
+        ):
+            plant = operations.revise_plant(
+                *scope,
+                data.parameters(),
+                expected_revision=data.validated_data["expected_revision"],
+            )
+        return Response(PlantOutput(plant).data)
+
+
+class CapacityView(ScopedView[Plant]):
+    serializer_class = PlantOutput
+
+    @extend_schema(request=CapacityOperationInput, responses={200: PlantOutput, 409: PlantConflict})
+    def post(self, request: Request, **_kwargs: Any) -> Response:
+        scope = self.scope()
+        data = CapacityOperationInput(data=request.data)
+        data.is_valid(raise_exception=True)
+        with current_on_conflict(
+            CapacityConflictError, lambda stale: PlantOutput(stale.current).data
+        ):
+            plant = save_capacity(*scope, data.validated_data["revision"], data.change())
+        return Response(PlantOutput(plant).data)
+
+
+class ProductionView(ScopedView[Plant]):
+    @extend_schema(parameters=[ProductionQuery], responses=ProductionHistoryOutput)
+    def get(self, request: Request, **_kwargs: Any) -> Response:
+        plant = self.plant()
+        data = ProductionQuery(data=request.query_params)
+        data.is_valid(raise_exception=True)
+        authority = authorize(access_of(request._request), self.kwargs["tenant_id"])
+        result = with_own_pending_requests(
+            authority,
+            plant.pk,
+            production_history(plant, authority=authority, **data.validated_data),
+        )
+        return Response(ProductionHistoryOutput(result).data)
+
+
+class ProductionChangesView(ScopedView[Plant]):
+    @extend_schema(request=ProductionCommitInput, responses=ObservationImportOutput)
+    def post(self, request: Request, **_kwargs: Any) -> Response:
+        scope = self.scope()
+        data = ProductionCommitInput(data=request.data)
+        data.is_valid(raise_exception=True)
+        values = data.validated_data
+        result = change_production(
+            *scope,
+            configuration_id=values["configuration_id"],
+            unit=values["unit"],
+            changes=[ProductionChange(**row) for row in values["changes"]],
+            audit=AuditContext(
+                values.get("origin", "editor"),
+                values.get("file_name", ""),
+                values.get("file_sha256", ""),
+            ),
+            confirm_implausible=values["confirm_implausible"],
+        )
+        return Response(result)
+
+
+class ProductionPreviewView(ScopedView[Plant]):
+    @extend_schema(request=ObservationImport, responses=ProductionPreviewOutput)
+    def post(self, request: Request, **_kwargs: Any) -> Response:
+        scope = self.scope()
+        data = ObservationImport(data=request.data)
+        data.is_valid(raise_exception=True)
+        values = data.validated_data
+        result = preview_production(
+            *scope,
+            configuration_id=values["configuration_id"],
+            unit=values["unit"],
+            observations=[ObservationInput(**row) for row in values["observations"]],
+        )
+        return Response(result)
+
+
+class PerformanceView(ScopedView[Plant]):
+    @extend_schema(parameters=[PerformanceQuery], responses=PerformanceOutput)
+    def get(self, request: Request, **_kwargs: Any) -> Response:
+        scope = self.scope()
+        data = PerformanceQuery(data=request.query_params)
+        data.is_valid(raise_exception=True)
+        result = plant_production_comparison(
+            *scope,
+            verify_plan_replays=verified_plan_replays,
+            official_plan_read=OFFICIAL_PLAN_READ,
+            **data.validated_data,
+        )
+        return Response(PerformanceOutput(result).data)
+
+
+class ComparisonDownloadNegotiation(DefaultContentNegotiation):
+    def get_accept_list(self, request: Request) -> list[str]:
+        # The file is an HttpResponse. DRF renders validation and access errors as JSON.
+        return [
+            "application/json" if media_type.partition(";")[0].strip() == XLSX_MIME else media_type
+            for media_type in super().get_accept_list(request)
+        ]
+
+
+class PerformanceExportView(ScopedView[Plant]):
+    content_negotiation_class = ComparisonDownloadNegotiation
+
+    @extend_schema(parameters=[PerformanceQuery], responses={(200, XLSX_MIME): OpenApiTypes.BINARY})
+    def get(self, request: Request, **_kwargs: Any) -> HttpResponse:
+        scope = self.scope()
+        query = PerformanceQuery(data=request.query_params)
+        query.is_valid(raise_exception=True)
+        result = cast(
+            ComparisonWorkbookData,
+            plant_production_comparison(
+                *scope,
+                verify_plan_replays=verified_plan_replays,
+                official_plan_read=OFFICIAL_PLAN_READ,
+                **query.validated_data,
+            ),
+        )
+        return HttpResponse(
+            comparison_workbook(result),
+            content_type=XLSX_MIME,
+            headers={
+                "Content-Disposition": content_disposition_header(
+                    True, comparison_filename(result)
+                ),
+                "Cache-Control": "private, no-store",
+            },
+        )
+
+
+class PlantForecastView(ScopedView[Plant]):
+    @extend_schema(parameters=[PlantForecastQuery], responses=PlantForecastOutput)
+    def get(self, request: Request, **_kwargs: Any) -> Response:
+        scope = self.scope()
+        data = PlantForecastQuery(data=request.query_params)
+        data.is_valid(raise_exception=True)
+        values = data.validated_data
+        result = plant_outlook(
+            *scope,
+            target_date=values["date"],
+            resolution_minutes=values["resolution_minutes"],
+            forecast_id=values.get("forecast_id"),
+            mode=values.get("selection_mode", "auto"),
+        )
+        return Response(PlantForecastOutput(result).data)
+
+
+# One days read at a time leaves the process's other thread (deploy/gunicorn_conf.py) to the rest.
+_days_read = Lock()
+DAYS_READ_RETRY_SECONDS = 5
+
+
+class PlantDaysView(ScopedView[Plant]):
+    @extend_schema(responses=PlantDaysOutput)
+    def get(self, _request: Request, **_kwargs: Any) -> Response:
+        if not _days_read.acquire(blocking=False):
+            raise Throttled(wait=DAYS_READ_RETRY_SECONDS)
+        try:
+            data = PlantDaysOutput(plant_days(*self.scope())).data
+        finally:
+            _days_read.release()
+        return Response(data)

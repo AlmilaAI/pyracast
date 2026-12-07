@@ -1,0 +1,2968 @@
+import type { Locator } from "@playwright/test";
+import enCore from "../messages/en/core.json";
+import trCore from "../messages/tr/core.json";
+import enWorkspace from "../messages/en/workspace.json";
+import trWorkspace from "../messages/tr/workspace.json";
+import { test, expect, type Page } from "./support/test";
+import { accessibilityViolations } from "./support/accessibility";
+import {
+    answer,
+    mockApi,
+    paged,
+    plant,
+    region,
+    sessionIdentity,
+    tenantRow,
+    user,
+    type Mock,
+} from "./support/workspace";
+import type { components } from "../src/lib/schema";
+import { nativeProductionHistory } from "./support/native-production";
+import { errorBody } from "./support/errors";
+
+const reading = {
+    energy_mwh: 1,
+    quality: "valid",
+    source: "meter",
+    source_kind: "manual",
+    provisional: false,
+    aggregated: false,
+};
+function proposal(id = 1) {
+    return {
+        id,
+        kind: "production",
+        status: "pending",
+        plant_id: 21,
+        region_id: 11,
+        plant_name: "East array",
+        configuration_id: 31,
+        timezone: "Europe/Istanbul",
+        item_count: 1,
+        period_start: "2026-11-09T08:00:00+03:00",
+        period_end: "2026-11-09T08:30:00+03:00",
+        incident_action: null,
+        incident_title: null,
+        proposed_by: { name: "Member" },
+        created_at: "2026-11-09T12:00:00Z",
+        reason: "Verified meter reading",
+        reviewed_by: null,
+        closed_at: null,
+        decision_reason: "",
+        former_member: false,
+        can_review: true,
+        can_withdraw: false,
+        unread: false,
+        conflict: null,
+        review_fingerprint: "context-1",
+        incident: null,
+        production_items: [
+            {
+                id: 1,
+                starts_at: "2026-11-09T08:00:00+03:00",
+                ends_at: "2026-11-09T08:30:00+03:00",
+                action: "set",
+                expected_revision_id: null,
+                baseline_energy_mwh: 1,
+                baseline_source_kind: "manual",
+                current: reading,
+                automatic: reading,
+                proposed: { ...reading, energy_mwh: 0.75 },
+                energy_mwh: 0.75,
+                quality: "valid",
+                source: "meter",
+                applied_observation_id: null,
+            },
+        ],
+    };
+}
+
+async function member(page: Page, language = "en") {
+    await page.clock.setFixedTime(new Date("2026-11-10T12:00:00Z"));
+    const account = await mockApi(page);
+    await page.route("**/api/session/", (route) =>
+        route.fulfill({
+            json: { ...sessionIdentity(account.current), language },
+        }),
+    );
+    await page.route("**/api/tenants/", (route) =>
+        route.fulfill({
+            json: paged([
+                {
+                    id: 1,
+                    name: "Workspace",
+                    role: "viewer",
+                    pending_review_count: null,
+                    unread_outcome_count: 0,
+                },
+            ]),
+        }),
+    );
+    await page.route("**/change-requests/?*", (route) =>
+        route.fulfill({ json: paged([]) }),
+    );
+}
+
+async function openPlant(page: Page, tab: string) {
+    await page.goto("/app/");
+    await page
+        .getByRole("button", { name: /East array|Antalya solar park/ })
+        .click();
+    await page.getByRole("button", { name: tab, exact: true }).click();
+}
+
+type OutageRow = components["schemas"]["IncidentListOutput"];
+
+function outagePage(results: Mock<OutageRow>[], reason: string | null = null) {
+    return answer("IncidentPage", {
+        ...paged(results),
+        can_propose: reason === null,
+        proposal_unavailable_reason: reason,
+    });
+}
+
+function draft(page: Page) {
+    return page.getByRole("region", {
+        name: "Change request",
+        exact: true,
+    });
+}
+
+async function stage(page: Page, start: string, energy: string) {
+    await page.getByRole("button", { name: `Edit ${start}` }).click();
+    const editor = page.locator(".production-row-editor");
+    await editor.getByRole("textbox").first().fill(energy);
+    await editor
+        .getByRole("button", { name: "Add to change request", exact: true })
+        .click();
+}
+
+test("the correction reason is named by its label and carries no help text", async ({
+    page,
+}) => {
+    await member(page);
+    await page.route("**/api/**/production/?*", (route) => {
+        const date = new URL(route.request().url()).searchParams.get(
+            "start_date",
+        )!;
+        return route.fulfill({
+            json: nativeProductionHistory(date, "Europe/Istanbul", [
+                {
+                    starts_at: `${date}T08:00:00+03:00`,
+                    ends_at: `${date}T08:30:00+03:00`,
+                    effective: reading,
+                    can_edit: false,
+                    can_propose: true,
+                    can_propose_revert: false,
+                    revision_id: null,
+                    observation: null,
+                },
+            ]),
+        });
+    });
+    await openPlant(page, "Production");
+    await page.getByRole("button", { name: /^Edit \d/ }).click();
+    await expect(
+        page
+            .locator(".production-row-editor")
+            .getByRole("textbox", { name: "Reason for correction" }),
+    ).toHaveCount(0);
+    await page.getByRole("button", { name: "Add to change request" }).click();
+    const reason = draft(page).getByRole("textbox", {
+        name: "Reason for correction",
+        exact: true,
+    });
+    await expect(reason).toHaveAccessibleDescription("");
+});
+
+test("member submits a native production correction, sent again after a refusal under its own key, and no live write", async ({
+    page,
+}, testInfo) => {
+    await member(page);
+    await page.setViewportSize({ width: 320, height: 844 });
+    const submissions: Record<string, unknown>[] = [];
+    let canRevert = false;
+    const direct: string[] = [];
+    page.on("request", (request) => {
+        if (
+            request.method() !== "GET" &&
+            request.url().includes("production/changes/")
+        )
+            direct.push(request.url());
+    });
+    await page.route("**/api/**/production/?*", (route) => {
+        const date = new URL(route.request().url()).searchParams.get(
+            "start_date",
+        )!;
+        return route.fulfill({
+            json: nativeProductionHistory(date, "Europe/Istanbul", [
+                {
+                    starts_at: `${date}T08:00:00+03:00`,
+                    ends_at: `${date}T08:30:00+03:00`,
+                    effective: reading,
+                    can_edit: false,
+                    can_propose: true,
+                    can_propose_revert: canRevert,
+                    revision_id: canRevert ? 4 : null,
+                    observation: canRevert
+                        ? {
+                              id: 4,
+                              configuration_id: 31,
+                              starts_at: `${date}T08:00:00+03:00`,
+                              ends_at: `${date}T08:30:00+03:00`,
+                              energy_mwh: 1,
+                              quality: "valid",
+                              source: "meter",
+                              created_at: `${date}T09:00:00Z`,
+                              supersedes_id: null,
+                              is_reverted: false,
+                          }
+                        : null,
+                },
+            ]),
+        });
+    });
+    await page.route("**/change-requests/production/", (route) => {
+        expect(route.request().headers()["x-csrftoken"]).toBe("signed-token");
+        submissions.push(route.request().postDataJSON());
+        return submissions.length === 1
+            ? route.fulfill({
+                  status: 503,
+                  json: errorBody(
+                      "busy",
+                      "This could not be saved right now. Try again in a moment.",
+                      { retry_after: 1 },
+                  ),
+              })
+            : route.fulfill({ status: 201, json: proposal() });
+    });
+    await openPlant(page, "Production");
+    await stage(page, "08:00", "0,75");
+    const staged = draft(page);
+    await staged.getByLabel("Reason for correction").fill("Checked meter");
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await page.screenshot({
+        path: testInfo.outputPath("production-proposal-320.png"),
+        fullPage: true,
+    });
+    expect(
+        await page.evaluate(() => document.documentElement.scrollWidth),
+    ).toBeLessThanOrEqual(320);
+    await staged
+        .getByRole("button", { name: "Send for approval", exact: true })
+        .click();
+    await expect(
+        staged.getByText(
+            "This could not be saved right now. Try again in a moment.",
+        ),
+    ).toBeVisible();
+    await expect(staged.getByLabel("Reason for correction")).toHaveValue(
+        "Checked meter",
+    );
+    await staged
+        .getByRole("button", { name: "Send for approval", exact: true })
+        .click();
+    await expect(page.getByText(/^Sent for approval\./)).toBeVisible();
+    await expect(staged).toHaveCount(0);
+    expect(submissions).toHaveLength(2);
+    expect(submissions[0]?.idempotency_key).toEqual(expect.any(String));
+    expect(submissions[1]?.idempotency_key).toEqual(expect.any(String));
+    expect(submissions[0]?.idempotency_key).not.toBe(
+        submissions[1]?.idempotency_key,
+    );
+    expect({ ...submissions[1], idempotency_key: null }).toEqual({
+        ...submissions[0],
+        idempotency_key: null,
+    });
+    expect(submissions[1]).toMatchObject({
+        reason: "Checked meter",
+        unit: "MWh",
+        changes: [
+            {
+                energy: 0.75,
+                starts_at: expect.stringContaining("T08:00:00"),
+                ends_at: expect.stringContaining("T08:30:00"),
+                expected_revision_id: null,
+            },
+        ],
+    });
+    expect(direct).toEqual([]);
+    await expect(
+        page.getByRole("button", { name: "Import CSV", exact: true }),
+    ).toHaveCount(0);
+    canRevert = true;
+    await openPlant(page, "Production");
+    await page.getByRole("button", { name: /^Edit \d/ }).click();
+    await page
+        .getByRole("button", { name: /^Remove entered value for/ })
+        .click();
+    await draft(page)
+        .getByLabel("Reason for correction")
+        .fill("Restore the automatic reading");
+    await draft(page)
+        .getByRole("button", { name: "Send for approval", exact: true })
+        .click();
+    await expect(page.getByText(/^Sent for approval\./)).toBeVisible();
+    expect(submissions[2]).toMatchObject({
+        reason: "Restore the automatic reading",
+        changes: [{ action: "revert", expected_revision_id: 4 }],
+    });
+    expect(
+        (submissions[2]?.changes as Record<string, unknown>[] | undefined)?.[0],
+    ).not.toHaveProperty("energy");
+    expect(submissions[2]?.idempotency_key).not.toBe(
+        submissions[1]?.idempotency_key,
+    );
+    expect(direct).toEqual([]);
+});
+
+test("a member's staged revert names the meter reading only where one covers the interval exactly, and otherwise says the entered value is removed", async ({
+    page,
+}) => {
+    await member(page);
+    const submissions: Record<string, unknown>[] = [];
+    await page.route("**/api/**/production/?*", (route) => {
+        const date = new URL(route.request().url()).searchParams.get(
+            "start_date",
+        )!;
+        const at = (time: string) => `${date}T${time}:00+03:00`;
+        const entered = (
+            start: string,
+            end: string,
+            id: number,
+            originals: [string, string, number][],
+        ): Parameters<typeof nativeProductionHistory>[2][number] => ({
+            starts_at: at(start),
+            ends_at: at(end),
+            effective: reading,
+            can_edit: false,
+            can_propose: true,
+            can_propose_revert: true,
+            revision_id: id,
+            observation: {
+                id,
+                configuration_id: 31,
+                starts_at: at(start),
+                ends_at: at(end),
+                energy_mwh: 1,
+                quality: "valid",
+                source: "meter",
+                created_at: `${date}T12:00:00Z`,
+                supersedes_id: null,
+                is_reverted: false,
+            },
+            provider_originals: originals.map(([from, to, energy]) => ({
+                starts_at: at(from),
+                ends_at: at(to),
+                energy_mwh: energy,
+                quality: "valid",
+                source_kind: "settlement_injection",
+                snapshot_id: 1,
+                collected_at: `${date}T00:00:00Z`,
+                available_at: `${date}T00:00:00Z`,
+                content_sha256: "",
+                provisional: false,
+            })),
+        });
+        return route.fulfill({
+            json: nativeProductionHistory(date, "Europe/Istanbul", [
+                entered("08:00", "09:00", 4, [["08:00", "09:00", 2]]),
+                entered("09:00", "09:30", 5, [["09:00", "10:00", 3]]),
+                entered("09:30", "10:00", 6, [["09:00", "10:00", 3]]),
+                entered("10:30", "11:30", 7, [
+                    ["10:00", "11:00", 4],
+                    ["11:00", "12:00", 5],
+                ]),
+                entered("12:00", "12:30", 8, []),
+            ]),
+        });
+    });
+    await page.route("**/change-requests/production/", (route) => {
+        submissions.push(route.request().postDataJSON());
+        return route.fulfill({ status: 201, json: proposal() });
+    });
+    await openPlant(page, "Production");
+    const outcomes = [
+        [
+            "08:00–09:00",
+            "Use meter reading (2 MWh)",
+            "Use meter reading (2 MWh) for 08:00–09:00",
+            null,
+        ],
+        [
+            "09:00–09:30",
+            "Remove entered value",
+            "Remove entered value for 09:00–09:30",
+            "The entered value is removed.",
+        ],
+        [
+            "10:30–11:30",
+            "Remove entered value",
+            "Remove entered value for 10:30–11:30",
+            "The entered value is removed.",
+        ],
+        [
+            "12:00–12:30",
+            "Remove entered value",
+            "Remove entered value for 12:00–12:30",
+            "This interval will have no value.",
+        ],
+    ] as const;
+    for (const [interval, action, name, consequence] of outcomes) {
+        await page
+            .getByRole("button", { name: `Edit ${interval}`, exact: true })
+            .click();
+        const revert = page
+            .locator(".production-row-editor")
+            .getByRole("button", { name, exact: true });
+        await expect(revert).toHaveText(action);
+        if (consequence) {
+            await expect(revert).toHaveAccessibleDescription(consequence);
+            await expect(
+                page.getByText(consequence, { exact: true }),
+            ).toBeVisible();
+        } else await expect(revert).not.toHaveAttribute("aria-describedby");
+        await revert.click();
+    }
+    const items = draft(page).getByRole("listitem");
+    await expect(items).toHaveCount(4);
+    for (const [index, [interval, action]] of outcomes.entries())
+        await expect(items.nth(index).locator("span").first()).toHaveText(
+            `${interval} ${action}`,
+        );
+    await draft(page).getByLabel("Reason for correction").fill("Checked meter");
+    await draft(page)
+        .getByRole("button", { name: "Send for approval", exact: true })
+        .click();
+    await expect(page.getByText(/^Sent for approval\./)).toBeVisible();
+    expect(submissions[0]).toMatchObject({
+        changes: [
+            { action: "revert", expected_revision_id: 4 },
+            { action: "revert", expected_revision_id: 5 },
+            { action: "revert", expected_revision_id: 7 },
+            { action: "revert", expected_revision_id: 8 },
+        ],
+    });
+});
+
+test("a server error shows its reference", async ({ page }) => {
+    await member(page);
+    await page.route("**/api/**/production/?*", (route) => {
+        const date = new URL(route.request().url()).searchParams.get(
+            "start_date",
+        )!;
+        return route.fulfill({
+            json: nativeProductionHistory(date, "Europe/Istanbul", [
+                {
+                    starts_at: `${date}T08:00:00+03:00`,
+                    ends_at: `${date}T08:30:00+03:00`,
+                    effective: reading,
+                    can_edit: false,
+                    can_propose: true,
+                    can_propose_revert: false,
+                    revision_id: null,
+                    observation: null,
+                },
+            ]),
+        });
+    });
+    await page.route("**/change-requests/production/", (route) =>
+        route.fulfill({
+            status: 500,
+            json: errorBody(
+                "server_error",
+                "Something went wrong. Try again.",
+                { request_id: "0123456789abcdef0123456789abcdef" },
+            ),
+        }),
+    );
+    await openPlant(page, "Production");
+    await stage(page, "08:00", "0,75");
+    const staged = draft(page);
+    await staged.getByLabel("Reason for correction").fill("Checked meter");
+    await staged
+        .getByRole("button", { name: "Send for approval", exact: true })
+        .click();
+    await expect(
+        staged.getByText(
+            "Something went wrong. Try again. Reference: 0123456789abcdef0123456789abcdef",
+            { exact: true },
+        ),
+    ).toBeVisible();
+});
+
+test("member outage reports remain proposals and use explicit action envelopes", async ({
+    page,
+}, testInfo) => {
+    await member(page);
+    await page.setViewportSize({ width: 320, height: 844 });
+    const submissions: Record<string, unknown>[] = [];
+    const outage: OutageRow = {
+        id: 4,
+        revision: 2,
+        kind: "inverter",
+        title: "Inverter offline",
+        notes: "",
+        starts_at: "2026-11-09T08:00:00Z",
+        ends_at: null,
+        available_dc_mw: null,
+        available_inverter_mw: null,
+        available_export_mw: null,
+        status: "active",
+        declared_configuration_id: 31,
+        created_at: "2026-11-09T08:10:00Z",
+        updated_at: "2026-11-09T08:10:00Z",
+        pending_request_id: null,
+    };
+    await page.route("**/api/**/outages/", (route) => {
+        expect(route.request().method()).toBe("GET");
+        return route.fulfill({ json: outagePage([outage]) });
+    });
+    await page.route("**/change-requests/incidents/", (route) => {
+        submissions.push(route.request().postDataJSON());
+        return route.fulfill({ status: 201, json: proposal() });
+    });
+    await openPlant(page, "Outages");
+    await page
+        .getByRole("button", { name: "Report outage", exact: true })
+        .click();
+    const editor = page.getByRole("region", {
+        name: "Report outage",
+        exact: true,
+    });
+    await editor.getByLabel("Title").fill("New outage");
+    await editor.getByLabel("Effect").selectOption("unknown");
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await page.screenshot({
+        path: testInfo.outputPath("outage-proposal-320.png"),
+        fullPage: true,
+    });
+    expect(
+        await page.evaluate(() => document.documentElement.scrollWidth),
+    ).toBeLessThanOrEqual(320);
+    await editor.getByRole("button", { name: "Send for approval" }).click();
+    await expect
+        .poll(() => submissions[0])
+        .toMatchObject({
+            action: "create",
+            values: {
+                title: "New outage",
+                available_dc_mw: null,
+                available_inverter_mw: null,
+                available_export_mw: null,
+            },
+        });
+    await page
+        .getByRole("button", { name: "Edit outage", exact: true })
+        .click();
+    await page.getByLabel("Title").fill("Corrected title");
+    await page
+        .getByRole("button", { name: "Send for approval", exact: true })
+        .click();
+    await expect
+        .poll(() => submissions[1])
+        .toMatchObject({
+            action: "update",
+            incident_id: 4,
+            expected_revision: 2,
+            values: { title: "Corrected title" },
+        });
+    await page.getByRole("button", { name: "End outage", exact: true }).click();
+    await page
+        .getByRole("button", { name: "Send for approval", exact: true })
+        .click();
+    await expect
+        .poll(() => submissions[2])
+        .toMatchObject({
+            action: "resolve",
+            incident_id: 4,
+            expected_revision: 2,
+            ends_at: expect.any(String),
+        });
+    await page.getByText("Mark as entered in error", { exact: true }).click();
+    await page.getByRole("checkbox").check();
+    await page
+        .getByRole("button", { name: "Send for approval", exact: true })
+        .click();
+    await expect
+        .poll(() => submissions[3])
+        .toMatchObject({
+            action: "cancel",
+            incident_id: 4,
+            expected_revision: 2,
+        });
+    await expect(
+        page.getByRole("heading", { name: "Inverter offline" }),
+    ).toBeVisible();
+    expect(new Set(submissions.map((item) => item.idempotency_key)).size).toBe(
+        4,
+    );
+});
+
+test("mobile admin reviews current context, refreshes a conflict and approves explicitly", async ({
+    page,
+}, testInfo) => {
+    await mockApi(page);
+    await page.setViewportSize({ width: 320, height: 844 });
+    let item = {
+        ...proposal(),
+        former_member: true,
+        production_items: [
+            {
+                ...proposal().production_items[0],
+                current: null,
+                provider_intervals: [
+                    {
+                        starts_at: "2026-11-09T08:00:00+03:00",
+                        ends_at: "2026-11-09T09:00:00+03:00",
+                        energy_mwh: 1,
+                        quality: "valid",
+                        source_kind: "settlement_injection",
+                    },
+                ],
+                warnings: [
+                    {
+                        code: "provider_hour_incomplete",
+                        starts_at: "2026-11-09T08:00:00+03:00",
+                        ends_at: "2026-11-09T09:00:00+03:00",
+                    },
+                ],
+            },
+        ],
+    };
+    let failed = false;
+    let count = 1;
+    await page.route("**/api/tenants/", (route) =>
+        route.fulfill({
+            json: paged([
+                {
+                    id: 1,
+                    name: "Workspace",
+                    role: "admin",
+                    pending_review_count: count,
+                    unread_outcome_count: 0,
+                },
+            ]),
+        }),
+    );
+    await page.route("**/change-requests/?*", (route) => {
+        const scope = new URL(route.request().url()).searchParams.get("scope");
+        return route.fulfill({
+            json: paged(
+                scope === "pending" && item.status !== "pending" ? [] : [item],
+            ),
+        });
+    });
+    await page.route("**/change-requests/1/", (route) =>
+        route.fulfill({ json: item }),
+    );
+    await page.route("**/change-requests/1/approve/", (route) => {
+        expect(route.request().postDataJSON()).toEqual({
+            review_fingerprint: failed ? "context-2" : "context-1",
+        });
+        if (!failed) {
+            failed = true;
+            item = { ...item, review_fingerprint: "context-2" };
+            return route.fulfill({
+                status: 409,
+                json: errorBody(
+                    "review_context_changed",
+                    "Review context changed.",
+                ),
+            });
+        }
+        item = { ...item, status: "approved", can_review: false };
+        count = 0;
+        return route.fulfill({ json: item });
+    });
+    await page.goto("/app/");
+    const inbox = page.getByRole("button", {
+        name: "Inbox 1",
+        exact: true,
+    });
+    await expect(inbox).toHaveAccessibleDescription("1 to review");
+    await inbox.click();
+    await page
+        .getByRole("button", { name: "Review details", exact: true })
+        .click();
+    await expect(page.getByText(/Former member/)).toBeVisible();
+    await expect(page.getByText("Configuration 31")).toHaveCount(0);
+    await expect(
+        page.locator(".proposal-energy").filter({ hasText: "0.75 MWh" }),
+    ).toBeVisible();
+    const detail = page.locator(".inbox-detail");
+    await expect(
+        detail.getByText(/The rest of the hour will have no value/),
+    ).toBeVisible();
+    await detail.getByText("Meter readings", { exact: true }).click();
+    await expect(detail.locator("details li")).toHaveText(
+        /^9 Nov 2026, 08:00 \(UTC\+3\) – 9 Nov 2026, 09:00 \(UTC\+3\): 1\xa0MWh$/,
+    );
+    await expect(detail.getByText("0.5 MWh", { exact: true })).toHaveCount(0);
+    await expect(
+        detail.getByRole("button", { name: "Reject", exact: true }),
+    ).toBeVisible();
+    await detail.getByRole("button", { name: "Approve", exact: true }).click();
+    await expect(
+        detail.getByRole("button", { name: "Approve" }),
+    ).toBeDisabled();
+    await page
+        .getByRole("button", { name: "Refresh list", exact: true })
+        .click();
+    await expect(
+        detail.getByRole("button", { name: "Approve" }),
+    ).toBeDisabled();
+    await detail
+        .getByRole("button", { name: "Refresh details", exact: true })
+        .click();
+    await expect(detail.getByRole("button", { name: "Approve" })).toBeEnabled();
+    await expect(inbox).toBeVisible();
+    await expect(inbox).toHaveAccessibleDescription("1 to review");
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await page.screenshot({
+        path: testInfo.outputPath("inbox-admin-320.png"),
+        fullPage: true,
+    });
+    expect(await accessibilityViolations(page, "main")).toEqual([]);
+    expect(
+        await page.evaluate(() => document.documentElement.scrollWidth),
+    ).toBeLessThanOrEqual(320);
+    await detail.getByRole("button", { name: "Approve" }).click();
+    await expect(
+        page.getByRole("button", { name: "Inbox", exact: true }),
+    ).toBeVisible();
+    await expect(page.getByText("Approved", { exact: true })).toBeVisible();
+    await expect(page.locator(".inbox-card")).toHaveCount(0);
+    await expect(
+        page.getByText("Approved", { exact: true }).locator(".."),
+    ).toBeFocused();
+    await page.getByRole("button", { name: "History", exact: true }).click();
+    await page
+        .getByRole("button", { name: "Review details", exact: true })
+        .click();
+    await expect(
+        page.getByRole("heading", { name: "Value at decision", exact: true }),
+    ).toBeVisible();
+});
+
+for (const [replacement, lines, absent] of [
+    [
+        { ...reading, energy_mwh: 0, source_kind: "settlement_injection" },
+        ["Use meter reading (0 MWh)"],
+        ["Remove entered value", "The interval will have no value."],
+    ],
+    [
+        null,
+        ["Remove entered value", "The interval will have no value."],
+        [/Use meter reading/],
+    ],
+] as const)
+    test(`a revert in the inbox says what the interval will hold: ${replacement ? "the meter reading" : "no value"}`, async ({
+        page,
+    }) => {
+        await mockApi(page);
+        const item = {
+            ...proposal(),
+            production_items: [
+                {
+                    ...proposal().production_items[0],
+                    action: "revert",
+                    expected_revision_id: 4,
+                    proposed: replacement,
+                    energy_mwh: null,
+                },
+            ],
+        };
+        await page.route("**/api/tenants/", (route) =>
+            route.fulfill({
+                json: paged([
+                    {
+                        id: 1,
+                        name: "Workspace",
+                        role: "admin",
+                        pending_review_count: 1,
+                        unread_outcome_count: 0,
+                    },
+                ]),
+            }),
+        );
+        await page.route("**/change-requests/?*", (route) =>
+            route.fulfill({ json: paged([item]) }),
+        );
+        await page.route("**/change-requests/1/", (route) =>
+            route.fulfill({ json: item }),
+        );
+        await page.goto("/app/w/1/inbox/");
+        await page
+            .getByRole("button", { name: "Review details", exact: true })
+            .click();
+        const row = page.locator(".inbox-detail .proposal-comparison");
+        for (const line of lines)
+            await expect(row.getByText(line, { exact: true })).toBeVisible();
+        for (const line of absent)
+            await expect(
+                typeof line === "string"
+                    ? row.getByText(line, { exact: true })
+                    : row.getByText(line),
+            ).toHaveCount(0);
+    });
+
+test("Turkish member can withdraw and an opened outcome is marked read at 320px", async ({
+    page,
+}, testInfo) => {
+    await member(page, "tr");
+    await page.setViewportSize({ width: 320, height: 844 });
+    let item = {
+        ...proposal(),
+        proposed_by: { name: "solar.user" },
+        can_review: false,
+        can_withdraw: true,
+        unread: false,
+    };
+    let seen = 0;
+    let unread = 1;
+    let outcome = {
+        ...proposal(2),
+        proposed_by: { name: "solar.user" },
+        status: "approved",
+        can_review: false,
+        can_withdraw: false,
+        unread: true,
+    };
+    await page.route("**/api/tenants/", (route) =>
+        route.fulfill({
+            json: paged([
+                {
+                    id: 1,
+                    name: "Workspace",
+                    role: "viewer",
+                    pending_review_count: null,
+                    unread_outcome_count: unread,
+                },
+            ]),
+        }),
+    );
+    await page.route("**/change-requests/?*", (route) => {
+        expect(new URL(route.request().url()).searchParams.get("scope")).toBe(
+            "mine",
+        );
+        return route.fulfill({ json: paged([item, outcome]) });
+    });
+    await page.route("**/change-requests/1/", (route) =>
+        route.fulfill({ json: item }),
+    );
+    await page.route("**/change-requests/2/", (route) =>
+        route.fulfill({ json: outcome }),
+    );
+    await page.route("**/change-requests/1/withdraw/", (route) => {
+        item = {
+            ...item,
+            status: "withdrawn",
+            can_withdraw: false,
+            unread: false,
+        };
+        return route.fulfill({ json: item });
+    });
+    await page.route("**/change-requests/2/seen/", (route) => {
+        seen++;
+        outcome = { ...outcome, unread: false };
+        unread = 0;
+        return route.fulfill({ json: outcome });
+    });
+    await page.goto("/app/");
+    const inbox = page.getByRole("button", {
+        name: "Gelen kutusu 1",
+        exact: true,
+    });
+    await expect(inbox).toHaveAccessibleDescription("1 okunmamış");
+    await inbox.click();
+    await page
+        .getByRole("button", { name: "Ayrıntıları incele", exact: true })
+        .first()
+        .click();
+    await expect(page.getByRole("button", { name: "Onayla" })).toHaveCount(0);
+    await expect(
+        page.getByRole("button", { name: "Listeyi yenile", exact: true }),
+    ).toBeVisible();
+    await expect(
+        page.getByRole("button", { name: "Ayrıntıları yenile", exact: true }),
+    ).toBeVisible();
+    for (const removed of [
+        "Yapılandırma 31",
+        "Başvuruyu değiştirmek için geri çekip yeniden gönderin.",
+    ])
+        await expect(page.getByText(removed)).toHaveCount(0);
+    await page
+        .getByRole("button", {
+            name: "Değişiklik talebini geri çek",
+            exact: true,
+        })
+        .click();
+    await expect(
+        page.getByRole("status").filter({ hasText: /^Geri çekildi$/ }),
+    ).toBeVisible();
+    await expect(inbox).toBeVisible();
+    await expect(inbox).toHaveAccessibleDescription("1 okunmamış");
+    expect(seen).toBe(0);
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await page.screenshot({
+        path: testInfo.outputPath("inbox-member-tr-320.png"),
+        fullPage: true,
+    });
+    await page
+        .locator(".inbox-card")
+        .filter({ hasText: "Onaylandı" })
+        .getByRole("button", { name: "Ayrıntıları incele", exact: true })
+        .click();
+    await expect(
+        page.getByRole("button", { name: "Gelen kutusu", exact: true }),
+    ).toBeVisible();
+    expect(seen).toBe(1);
+});
+
+function decidedOwnRequest() {
+    return {
+        ...proposal(2),
+        proposed_by: { name: "solar.user" },
+        status: "rejected",
+        decision_reason: "Meter reading differs",
+        can_review: false,
+        can_withdraw: false,
+        unread: true,
+    };
+}
+
+async function memberWithOutcome(page: Page, seen: () => number) {
+    await member(page);
+    let outcome = decidedOwnRequest();
+    let unread = 1;
+    await page.route("**/api/tenants/", (route) =>
+        route.fulfill({
+            json: paged([
+                tenantRow(
+                    { id: 1, name: "Workspace", role: "viewer" },
+                    { unread_outcome_count: unread },
+                ),
+            ]),
+        }),
+    );
+    await page.route("**/change-requests/?*", (route) =>
+        route.fulfill({ json: paged([outcome]) }),
+    );
+    await page.route("**/change-requests/2/", (route) =>
+        route.fulfill({ json: outcome }),
+    );
+    await page.route("**/change-requests/2/seen/", async (route) => {
+        expect(route.request().method()).toBe("POST");
+        const status = seen();
+        if (status === 200) {
+            outcome = { ...outcome, unread: false };
+            unread = 0;
+            return route.fulfill({ json: outcome });
+        }
+        return route.fulfill({
+            status,
+            json: errorBody("server_error", "Server error."),
+        });
+    });
+}
+
+test("opening one's own decided request marks it read once", async ({
+    page,
+}) => {
+    let posts = 0;
+    await memberWithOutcome(page, () => {
+        posts++;
+        return 200;
+    });
+    await page.goto("/app/");
+    const inbox = page.getByRole("button", { name: "Inbox 1", exact: true });
+    await expect(inbox).toHaveAccessibleDescription("1 unread");
+    await inbox.click();
+    const card = page.locator(".inbox-card").filter({ hasText: "Rejected" });
+    await card.getByRole("button", { name: "Review details" }).click();
+
+    await expect(
+        page.getByRole("button", { name: "Inbox", exact: true }),
+    ).toBeVisible();
+    await expect(card.getByText("Meter reading differs")).toBeVisible();
+    await expect(
+        card.getByRole("heading", { name: "Review details" }),
+    ).toBeFocused();
+    await expect(card.getByText("Unread", { exact: true })).toHaveCount(0);
+    await card.getByRole("button", { name: "Close", exact: true }).click();
+    await card.getByRole("button", { name: "Review details" }).click();
+    await expect(card.getByText("Meter reading differs")).toBeVisible();
+    expect(posts).toBe(1);
+});
+
+test("a failed read receipt keeps the decided request readable", async ({
+    page,
+}) => {
+    let posts = 0;
+    await memberWithOutcome(page, () => {
+        posts++;
+        return 500;
+    });
+    await page.goto("/app/w/1/inbox/");
+    const card = page.locator(".inbox-card").filter({ hasText: "Rejected" });
+    await card.getByRole("button", { name: "Review details" }).click();
+
+    await expect(card.getByText("Meter reading differs")).toBeVisible();
+    await expect(
+        card.getByRole("button", { name: "Mark as read", exact: true }),
+    ).toBeVisible();
+    await expect(
+        page.getByRole("button", { name: "Inbox 1", exact: true }),
+    ).toHaveAccessibleDescription("1 unread");
+    expect(posts).toBe(1);
+});
+
+test("inbox loads bounded pages and requires an explicit rejection reason", async ({
+    page,
+}) => {
+    await mockApi(page);
+    const requests: string[] = [];
+    let rejected = false;
+    let rejection: unknown;
+    const values = {
+        kind: "grid",
+        title: "Grid unavailable",
+        notes: "",
+        starts_at: "2026-11-09T08:00:00Z",
+        ends_at: null,
+        available_dc_mw: null,
+        available_inverter_mw: 0,
+        available_export_mw: 0,
+    };
+    const item = () => ({
+        ...proposal(2),
+        kind: "incident",
+        production_items: [],
+        status: rejected ? "rejected" : "pending",
+        can_review: !rejected,
+        decision_reason: rejected ? "Please verify the start time" : "",
+        conflict: {
+            code: "request_conflict",
+            message:
+                "The plant's technical details changed after this change request was sent, so it cannot be approved.",
+        },
+        incident: {
+            action: "create",
+            incident_id: null,
+            expected_revision: null,
+            values,
+            ends_at: null,
+            before: null,
+            applied_revision_id: null,
+        },
+    });
+    await page.route("**/change-requests/?*", (route) => {
+        const url = new URL(route.request().url());
+        const scope = url.searchParams.get("scope")!;
+        const pageNumber = url.searchParams.get("page")!;
+        requests.push(`${scope}:${pageNumber}`);
+        const base = `/api/tenants/1/change-requests/?scope=${scope}`;
+        return route.fulfill({
+            json: {
+                count: 51,
+                next: pageNumber === "1" ? `${base}&page=2` : null,
+                previous: pageNumber === "2" ? `${base}&page=1` : null,
+                results:
+                    pageNumber === "1"
+                        ? [{ ...proposal(), plant_name: "First page plant" }]
+                        : [item()],
+            },
+        });
+    });
+    await page.route("**/change-requests/2/", (route) =>
+        route.fulfill({ json: item() }),
+    );
+    await page.route("**/change-requests/2/reject/", (route) => {
+        rejection = route.request().postDataJSON();
+        rejected = true;
+        return route.fulfill({ json: item() });
+    });
+    await page.goto("/app/");
+    await page.getByRole("button", { name: "Inbox", exact: true }).click();
+    await expect(
+        page.getByText("First page plant", { exact: true }),
+    ).toBeVisible();
+    expect(new Set(requests)).toEqual(new Set(["pending:1"]));
+    await page.getByRole("button", { name: "Next", exact: true }).click();
+    await expect(
+        page.getByText("First page plant", { exact: true }),
+    ).toHaveCount(0);
+    await page
+        .getByRole("button", { name: "Review details", exact: true })
+        .click();
+    await expect(
+        page.getByText(
+            "Approving this ongoing outage changes the forecasts and the forecast email at once.",
+        ),
+    ).toBeVisible();
+    const detail = page.locator(".inbox-detail");
+    await expect(
+        detail.getByRole("button", { name: "Approve", exact: true }),
+    ).toBeDisabled();
+    await detail.getByRole("button", { name: "Reject", exact: true }).click();
+    expect(rejection).toBeUndefined();
+    await detail
+        .getByLabel("Reason for rejection")
+        .fill(" Please verify the start time ");
+    await detail.getByRole("button", { name: "Reject", exact: true }).click();
+    await expect(
+        page.getByRole("status").filter({ hasText: /^Rejected$/ }),
+    ).toBeVisible();
+    expect(rejection).toEqual({ reason: "Please verify the start time" });
+    await page.getByRole("button", { name: "History", exact: true }).click();
+    await expect(
+        page.getByText("First page plant", { exact: true }),
+    ).toBeVisible();
+    expect(requests).toContain("pending:2");
+    expect(requests).toContain("history:1");
+    expect(requests).not.toContain("history:2");
+});
+
+test("workspace and current role changes clear review controls and previous tenant data", async ({
+    page,
+}) => {
+    await page.clock.install({ time: new Date("2026-11-10T12:00:00Z") });
+    await mockApi(page);
+    let role = "admin";
+    const scopes: string[] = [];
+    await page.route("**/api/tenants/", (route) =>
+        route.fulfill({
+            json: paged([
+                {
+                    id: 1,
+                    name: "One",
+                    role,
+                    pending_review_count: role === "admin" ? 1 : null,
+                    unread_outcome_count: 0,
+                },
+                {
+                    id: 2,
+                    name: "Two",
+                    role: "viewer",
+                    pending_review_count: null,
+                    unread_outcome_count: 0,
+                },
+            ]),
+        }),
+    );
+    await page.route("**/change-requests/?*", (route) => {
+        const url = new URL(route.request().url());
+        scopes.push(url.searchParams.get("scope")!);
+        return route.fulfill({
+            json: paged(
+                url.pathname.includes("/tenants/2/")
+                    ? []
+                    : [{ ...proposal(), can_review: role === "admin" }],
+            ),
+        });
+    });
+    await page.route("**/change-requests/1/", (route) =>
+        route.fulfill({
+            json: { ...proposal(), can_review: role === "admin" },
+        }),
+    );
+    await page.goto("/app/");
+    const inbox = page.getByRole("button", {
+        name: "Inbox 1",
+        exact: true,
+    });
+    await expect(inbox).toHaveAccessibleDescription("1 to review");
+    await inbox.click();
+    await page
+        .getByRole("button", { name: "Review details", exact: true })
+        .click();
+    await expect(
+        page.getByRole("button", { name: "Approve", exact: true }),
+    ).toBeVisible();
+    role = "viewer";
+    await page.clock.runFor(120_001);
+    await expect(
+        page.getByRole("button", { name: "Approve", exact: true }),
+    ).toHaveCount(0);
+    await expect(
+        page.getByRole("button", { name: "History", exact: true }),
+    ).toHaveCount(0);
+    await expect.poll(() => scopes.at(-1)).toBe("mine");
+    await page
+        .getByRole("combobox", { name: "Workspace", exact: true })
+        .selectOption("2");
+    await expect(page.getByText("East array", { exact: true })).toHaveCount(0);
+    await expect(
+        page.getByText("No change requests.", { exact: true }),
+    ).toBeVisible();
+});
+
+for (const removal of ["decision", "concurrent"] as const) {
+    test(`the final pending page remains navigable after ${removal} removal`, async ({
+        page,
+    }) => {
+        await mockApi(page);
+        let finalPending = true;
+        let invalidPageRequests = 0;
+        const firstPage = Array.from({ length: 50 }, (_, index) => ({
+            ...proposal(100 + index),
+            plant_name:
+                index === 0 ? "First page plant" : `Other plant ${index}`,
+        }));
+        await page.route("**/change-requests/?*", (route) => {
+            const second =
+                new URL(route.request().url()).searchParams.get("page") === "2";
+            if (second && !finalPending) {
+                invalidPageRequests++;
+                return route.fulfill({
+                    status: 404,
+                    json: errorBody("not_found", "Invalid page."),
+                });
+            }
+            return route.fulfill({
+                json: {
+                    count: finalPending ? 51 : 50,
+                    next:
+                        !second && finalPending
+                            ? "/api/tenants/1/change-requests/?scope=pending&page=2"
+                            : null,
+                    previous: second
+                        ? "/api/tenants/1/change-requests/?scope=pending&page=1"
+                        : null,
+                    results: second ? [proposal(2)] : firstPage,
+                },
+            });
+        });
+        await page.route("**/change-requests/2/", (route) =>
+            route.fulfill({ json: proposal(2) }),
+        );
+        await page.route("**/change-requests/2/approve/", (route) => {
+            finalPending = false;
+            return route.fulfill({
+                json: { ...proposal(2), status: "approved", can_review: false },
+            });
+        });
+        await page.goto("/app/");
+        await page.getByRole("button", { name: "Inbox", exact: true }).click();
+        await page.getByRole("button", { name: "Next", exact: true }).click();
+        await expect(page.getByText("Page 2", { exact: true })).toBeVisible();
+        await expect(page.getByRole("article")).toHaveCount(1);
+        if (removal === "decision") {
+            await page
+                .getByRole("button", { name: "Review details", exact: true })
+                .click();
+            await page
+                .getByRole("button", { name: "Approve", exact: true })
+                .click();
+            await expect(
+                page.getByText("First page plant", { exact: true }),
+            ).toBeVisible();
+            await expect(
+                page.getByText("Approved", { exact: true }).locator(".."),
+            ).toBeFocused();
+            expect(invalidPageRequests).toBe(0);
+        } else {
+            finalPending = false;
+            await page
+                .getByRole("button", { name: "Refresh list", exact: true })
+                .click();
+            await expect(
+                page.getByText("Invalid page.", { exact: true }),
+            ).toBeVisible();
+            await page
+                .getByRole("button", { name: "Previous", exact: true })
+                .click();
+            await expect(
+                page.getByText("First page plant", { exact: true }),
+            ).toBeVisible();
+            expect(invalidPageRequests).toBe(1);
+        }
+    });
+}
+
+test("a poll that was already reading cannot bring a decided request back to the first page", async ({
+    page,
+}) => {
+    await page.clock.install({ time: new Date("2026-11-10T12:00:00Z") });
+    await mockApi(page);
+    let decided = false;
+    let holding = false;
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+        release = resolve;
+    });
+    let reading!: () => void;
+    const held = new Promise<void>((resolve) => {
+        reading = resolve;
+    });
+    await page.route("**/change-requests/?*", async (route) => {
+        const answer = paged(decided ? [] : [proposal(1)]);
+        if (holding) {
+            holding = false;
+            reading();
+            await gate;
+        }
+        await route.fulfill({ json: answer }).catch(() => {});
+    });
+    await page.route("**/change-requests/1/", (route) =>
+        route.fulfill({ json: proposal(1) }),
+    );
+    await page.route("**/change-requests/1/approve/", (route) => {
+        decided = true;
+        return route.fulfill({
+            json: { ...proposal(1), status: "approved", can_review: false },
+        });
+    });
+    await page.goto("/app/");
+    await page.getByRole("button", { name: /^Inbox/ }).click();
+    await page
+        .getByRole("button", { name: "Review details", exact: true })
+        .click();
+    holding = true;
+    await page.clock.runFor(30_000);
+    await held;
+    await page.getByRole("button", { name: "Approve", exact: true }).click();
+    await expect(
+        page.getByRole("status").filter({ hasText: /^Approved$/ }),
+    ).toBeVisible();
+    release();
+    await expect(
+        page.getByText("No change requests.", { exact: true }),
+    ).toBeVisible();
+    await expect(page.locator(".inbox-card")).toHaveCount(0);
+});
+
+for (const { pending, unread, language, role, label, total, description } of [
+    {
+        pending: 2,
+        unread: 0,
+        language: "en",
+        role: "admin",
+        label: "Inbox",
+        total: 2,
+        description: "2 to review",
+    },
+    {
+        pending: 0,
+        unread: 3,
+        language: "en",
+        role: "admin",
+        label: "Inbox",
+        total: 3,
+        description: "3 unread",
+    },
+    {
+        pending: 1,
+        unread: 2,
+        language: "en",
+        role: "admin",
+        label: "Inbox",
+        total: 3,
+        description: "2 unread, 1 to review",
+    },
+    {
+        pending: 1,
+        unread: 2,
+        language: "tr",
+        role: "admin",
+        label: "Gelen kutusu",
+        total: 3,
+        description: "2 okunmamış, 1 onay bekleyen",
+    },
+    {
+        pending: null,
+        unread: 1,
+        language: "en",
+        role: "viewer",
+        label: "Inbox",
+        total: 1,
+        description: "1 unread",
+    },
+    {
+        pending: null,
+        unread: 1,
+        language: "tr",
+        role: "viewer",
+        label: "Gelen kutusu",
+        total: 1,
+        description: "1 okunmamış",
+    },
+    {
+        pending: 0,
+        unread: 0,
+        language: "en",
+        role: "admin",
+        label: "Inbox",
+        total: 0,
+        description: "",
+    },
+    {
+        pending: null,
+        unread: 0,
+        language: "tr",
+        role: "viewer",
+        label: "Gelen kutusu",
+        total: 0,
+        description: "",
+    },
+] as const)
+    test(`the ${role} Inbox shows ${total} items with a matching name and separate breakdown in ${language} (${pending} pending, ${unread} unread)`, async ({
+        page,
+    }) => {
+        const account = await mockApi(page);
+        await page.route("**/api/session/", (route) =>
+            route.fulfill({
+                json: { ...sessionIdentity(account.current), language },
+            }),
+        );
+        await page.route("**/api/tenants/", (route) =>
+            route.fulfill({
+                json: paged([
+                    tenantRow(
+                        { id: 1, name: "Workspace", role },
+                        {
+                            pending_review_count: pending,
+                            unread_outcome_count: unread,
+                        },
+                    ),
+                ]),
+            }),
+        );
+        await page.setViewportSize({ width: 390, height: 844 });
+        await page.goto("/app/w/1/");
+        const inbox = page.getByRole("button", {
+            name: new RegExp(`^${label}`),
+        });
+        const name = total ? `${label} ${total}` : label;
+        await expect(inbox).toBeVisible();
+        const badge = inbox.locator(".inbox-badge");
+        if (total) {
+            await expect(badge).toBeVisible();
+            await expect(badge).toHaveText(String(total));
+        } else await expect(badge).toHaveCount(0);
+        expect
+            .soft((await inbox.innerText()).replace(/\s+/g, " ").trim())
+            .toBe(name);
+        await expect.soft(inbox).toHaveAccessibleName(name);
+        await expect.soft(inbox).toHaveAccessibleDescription(description);
+        if (role === "viewer" ? total === 1 : pending === 1 && unread === 2)
+            expect(await accessibilityViolations(page)).toEqual([]);
+        await inbox.click();
+        await expect(page).toHaveURL("/app/w/1/inbox/");
+        await expect(
+            page.getByRole("heading", { name: label, level: 1, exact: true }),
+        ).toBeVisible();
+    });
+
+async function expectOriginalCase(text: Locator, expected: string) {
+    await expect(text).toBeVisible();
+    expect.soft(await text.innerText()).toBe(expected);
+    expect
+        .soft(
+            await text.evaluate(
+                (element) => getComputedStyle(element).textTransform,
+            ),
+        )
+        .toBe("none");
+}
+
+async function detailLayout(detail: Locator) {
+    return detail.evaluate((element) => {
+        const panel = element.parentElement!;
+        const panelStyle = getComputedStyle(panel);
+        const style = getComputedStyle(element);
+        const detailTop = element.getBoundingClientRect().top;
+        const panelInset =
+            parseFloat(panelStyle.paddingTop) +
+            parseFloat(panelStyle.borderTopWidth);
+        const previous = element.previousElementSibling;
+        return {
+            divider: parseFloat(style.borderTopWidth),
+            margin: parseFloat(style.marginTop),
+            padding: parseFloat(style.paddingTop),
+            panelInset,
+            panelOffset: detailTop - panel.getBoundingClientRect().top,
+            precedingGap: previous
+                ? detailTop - previous.getBoundingClientRect().bottom
+                : null,
+            pageWidth: document.documentElement.scrollWidth,
+        };
+    });
+}
+
+for (const language of ["en", "tr"] as const) {
+    const core = language === "en" ? enCore : trCore;
+    const words = (language === "en" ? enWorkspace : trWorkspace)
+        .ChangeRequests;
+    for (const role of ["admin", "viewer"] as const)
+        test(`workspace and plant names keep their case and ${role} request details are separated only in the list in ${language}`, async ({
+            page,
+        }) => {
+            const account = await mockApi(page);
+            const workspaceName = "Mavi İzmir iLab";
+            const plantName = "İzmir iLab PV";
+            await page.route("**/api/session/", (route) =>
+                route.fulfill({
+                    json: { ...sessionIdentity(account.current), language },
+                }),
+            );
+            await page.route("**/api/tenants/", (route) =>
+                route.fulfill({
+                    json: paged([
+                        tenantRow({ id: 1, name: workspaceName, role }),
+                    ]),
+                }),
+            );
+            await page.route("**/api/tenants/1/sites/", (route) =>
+                route.fulfill({
+                    json: paged([
+                        {
+                            ...region,
+                            name: plantName,
+                            plant: { ...plant, name: plantName },
+                            reminder: null,
+                        },
+                    ]),
+                }),
+            );
+            if (role === "admin") {
+                await page.route("**/api/tenants/1/members/", (route) =>
+                    route.fulfill({
+                        json: answer("WorkspaceMembersOutput", {
+                            members: [{ id: user.id, email: user.email, role }],
+                        }),
+                    }),
+                );
+                await page.route("**/api/tenants/1/invitations/", (route) =>
+                    route.fulfill({
+                        json: answer("WorkspaceInvitationsOutput", {
+                            invitations: [],
+                        }),
+                    }),
+                );
+            }
+            const request = {
+                ...proposal(7),
+                plant_name: plantName,
+                can_review: role === "admin",
+                can_withdraw: role === "viewer",
+            };
+            await page.route("**/api/tenants/1/change-requests/?*", (route) =>
+                route.fulfill({ json: paged([request]) }),
+            );
+            await page.route("**/api/tenants/1/change-requests/7/", (route) =>
+                route.fulfill({ json: request }),
+            );
+            await serveDays(page, () => [{ pending_request_id: 7 }]);
+            await page.setViewportSize({ width: 390, height: 844 });
+            await page.goto("/app/w/1/");
+            const main = page.getByRole("main");
+            const workspaceTitle = main.getByText(workspaceName, {
+                exact: true,
+            });
+            await expect(
+                main.getByRole("heading", {
+                    name: core.Dashboard.plants,
+                    level: 1,
+                    exact: true,
+                }),
+            ).toBeVisible();
+            await expectOriginalCase(workspaceTitle, workspaceName);
+            await expect(workspaceTitle).toHaveCSS("letter-spacing", "normal");
+            const members = page.getByRole("button", {
+                name: core.Dashboard.members,
+                exact: true,
+            });
+            if (role === "admin") {
+                await members.click();
+                await expect(
+                    main.getByRole("heading", {
+                        name: core.Dashboard.members,
+                        level: 1,
+                        exact: true,
+                    }),
+                ).toBeVisible();
+                await expectOriginalCase(workspaceTitle, workspaceName);
+            } else await expect(members).toHaveCount(0);
+
+            await page.goto("/app/w/1/plants/11/production/?date=2026-11-09");
+            await page
+                .getByRole("link")
+                .filter({ hasText: words.waitingForApproval })
+                .click();
+            await expect(page).toHaveURL("/app/w/1/inbox/?request=7");
+            const linked = main.getByRole("region", {
+                name: words.linkedRequest,
+                exact: true,
+            });
+            const linkedHeading = linked.getByRole("heading", {
+                name: words.details,
+                level: 2,
+                exact: true,
+            });
+            await expect(linkedHeading).toBeFocused();
+            await expect(
+                linked.getByText(request.reason, { exact: true }),
+            ).toBeVisible();
+            for (const width of [320, 390, 1280]) {
+                await page.setViewportSize({ width, height: 900 });
+                const layout = await detailLayout(
+                    linked.locator(".inbox-detail"),
+                );
+                expect.soft(layout).toMatchObject({
+                    divider: 0,
+                    margin: 0,
+                    padding: 0,
+                    precedingGap: null,
+                });
+                expect(layout.panelInset).toBeGreaterThan(0);
+                expect
+                    .soft(layout.panelOffset)
+                    .toBeCloseTo(layout.panelInset, 0);
+                expect(layout.pageWidth).toBe(width);
+                await page.screenshot({
+                    path: test
+                        .info()
+                        .outputPath(`linked-${role}-${language}-${width}.png`),
+                });
+            }
+
+            await page
+                .getByRole("button", { name: words.inbox, exact: true })
+                .click();
+            await expect(page).toHaveURL("/app/w/1/inbox/");
+            const card = main.getByRole("article");
+            const plantLabel = card.getByText(plantName, { exact: true });
+            await expectOriginalCase(plantLabel, plantName);
+            await expect(plantLabel).toHaveCSS("letter-spacing", "normal");
+            const pending = core.Enums.ChangeRequestStatus.pending;
+            await expectOriginalCase(
+                card.getByText(pending, { exact: true }),
+                pending,
+            );
+            await card
+                .getByRole("button", { name: words.details, exact: true })
+                .click();
+            const inlineHeading = card.getByRole("heading", {
+                name: words.details,
+                level: 3,
+                exact: true,
+            });
+            await expect(inlineHeading).toBeFocused();
+            await expect(
+                card.getByText(request.reason, { exact: true }),
+            ).toBeVisible();
+            for (const width of [320, 390, 1280]) {
+                await page.setViewportSize({ width, height: 900 });
+                const layout = await detailLayout(
+                    card.locator(".inbox-detail"),
+                );
+                expect(layout.divider).toBeGreaterThan(0);
+                expect(layout.padding).toBeGreaterThan(0);
+                expect(layout.margin).toBeGreaterThan(0);
+                expect(layout.precedingGap).toBeGreaterThanOrEqual(
+                    layout.margin,
+                );
+                expect(layout.pageWidth).toBe(width);
+                await page.screenshot({
+                    path: test
+                        .info()
+                        .outputPath(
+                            `expanded-${role}-${language}-${width}.png`,
+                        ),
+                });
+            }
+        });
+}
+
+async function routeUnavailableRows(
+    page: Page,
+    reasons: (string | null)[],
+    role: "member" | "admin",
+) {
+    await page.route("**/api/**/production/?*", (route) => {
+        const date = new URL(route.request().url()).searchParams.get(
+            "start_date",
+        );
+        if (date === null) throw new Error("The production read names no day.");
+        const hour = (value: number) =>
+            `${date}T${String(value).padStart(2, "0")}:00:00+03:00`;
+        return route.fulfill({
+            json: nativeProductionHistory(
+                date,
+                "Europe/Istanbul",
+                reasons.map((reason, index) => ({
+                    starts_at: hour(8 + index),
+                    ends_at: hour(9 + index),
+                    effective: reading,
+                    ...(role === "member"
+                        ? {
+                              can_edit: false,
+                              edit_unavailable_reason: "workspace_readonly",
+                              can_propose: reason === null,
+                              proposal_unavailable_reason: reason,
+                          }
+                        : {
+                              can_edit: reason === null,
+                              edit_unavailable_reason: reason,
+                          }),
+                })),
+            ),
+        });
+    });
+}
+
+test("a member sees why an interval cannot be proposed", async ({ page }) => {
+    await member(page);
+    await routeUnavailableRows(
+        page,
+        [null, "interval_not_completed"],
+        "member",
+    );
+    await openPlant(page, "Production");
+    const rows = page.locator(".production-table tbody tr");
+    await expect(
+        rows.nth(0).getByRole("button", { name: /^Edit \d/ }),
+    ).toBeVisible();
+    await expect(rows.nth(1)).toContainText(
+        "Only completed intervals can be changed.",
+    );
+});
+
+test("a member sees one notice when no interval of the day can be proposed", async ({
+    page,
+}) => {
+    await member(page);
+    await routeUnavailableRows(
+        page,
+        [
+            "configuration_not_current",
+            "observation_overlap",
+            "configuration_not_current",
+        ],
+        "member",
+    );
+    await openPlant(page, "Production");
+    await expect(
+        page.getByText(
+            "Nothing on this day can be changed. Values saved with earlier technical details cannot be changed.",
+        ),
+    ).toBeVisible();
+    await expect(page.getByRole("button", { name: /^Edit \d/ })).toHaveCount(0);
+});
+
+test("an administrator sees why an interval cannot be edited", async ({
+    page,
+}) => {
+    await mockApi(page);
+    await page.clock.setFixedTime(new Date("2026-11-10T12:00:00Z"));
+    await routeUnavailableRows(page, [null, "configuration_mismatch"], "admin");
+    await openPlant(page, "Production");
+    const rows = page.locator(".production-table tbody tr");
+    await expect(
+        rows.nth(0).getByRole("button", { name: /^Edit / }),
+    ).toBeVisible();
+    await expect(rows.nth(1)).toContainText(
+        "Values saved with other technical details cannot be changed here.",
+    );
+});
+
+test("review cards show the period, item count and outage title", async ({
+    page,
+}) => {
+    await mockApi(page);
+    await page.route("**/change-requests/?*", (route) =>
+        route.fulfill({
+            json: paged([
+                {
+                    ...proposal(1),
+                    item_count: 2,
+                    period_start: "2026-11-09T05:00:00Z",
+                    period_end: "2026-11-09T06:00:00Z",
+                    incident_action: null,
+                    incident_title: null,
+                },
+                {
+                    ...proposal(2),
+                    kind: "incident",
+                    production_items: [],
+                    item_count: 1,
+                    period_start: "2026-11-09T08:00:00Z",
+                    period_end: null,
+                    incident_action: "create",
+                    incident_title: "Grid unavailable",
+                },
+            ]),
+        }),
+    );
+    await page.goto("/app/");
+    await page.getByRole("button", { name: "Inbox", exact: true }).click();
+    const cards = page.locator(".inbox-card");
+    await expect(cards.nth(0)).toContainText("2 intervals");
+    await expect(
+        cards.nth(0).locator('time[datetime="2026-11-09T05:00:00Z"]'),
+    ).toHaveCount(1);
+    await expect(
+        cards.nth(0).locator('time[datetime="2026-11-09T06:00:00Z"]'),
+    ).toHaveCount(1);
+    await expect(cards.nth(1)).toContainText("Report outage: Grid unavailable");
+    await expect(cards.nth(1)).toContainText("Ongoing");
+    await expect(
+        cards.nth(1).locator('time[datetime="2026-11-09T08:00:00Z"]'),
+    ).toHaveCount(1);
+});
+
+test("a member marks every decided request read at once", async ({ page }) => {
+    await mockApi(page);
+    let unread = 2;
+    await page.route("**/api/tenants/", (route) =>
+        route.fulfill({
+            json: answer(
+                "PaginatedTenantOutputList",
+                paged([
+                    tenantRow(
+                        { id: 1, name: "Sunfield Energy", role: "viewer" },
+                        { unread_outcome_count: unread },
+                    ),
+                ]),
+            ),
+        }),
+    );
+    await page.route(
+        "**/api/tenants/1/change-requests/seen/",
+        async (route) => {
+            expect(route.request().method()).toBe("POST");
+            unread = 0;
+            await route.fulfill({
+                json: answer("SeenAllOutput", { marked: 2 }),
+            });
+        },
+    );
+    await page.goto("/app/w/1/inbox/");
+
+    await page.getByRole("button", { name: "Mark all as read" }).click();
+
+    await expect(
+        page.getByRole("button", { name: "Mark all as read" }),
+    ).toHaveCount(0);
+});
+
+function dayRows(
+    date: string,
+    rows: Partial<Parameters<typeof nativeProductionHistory>[2][number]>[],
+) {
+    return nativeProductionHistory(
+        date,
+        "Europe/Istanbul",
+        rows.map((row, index) => {
+            const minutes = 8 * 60 + index * 30;
+            const clock = (value: number) =>
+                `${String(Math.floor(value / 60)).padStart(2, "0")}:${String(value % 60).padStart(2, "0")}`;
+            return {
+                starts_at: `${date}T${clock(minutes)}:00+03:00`,
+                ends_at: `${date}T${clock(minutes + 30)}:00+03:00`,
+                effective: reading,
+                can_edit: false,
+                can_propose: true,
+                ...row,
+            };
+        }),
+    );
+}
+
+test("a member stages several intervals of one day and sends them as one request", async ({
+    page,
+}) => {
+    await member(page);
+    const submissions: Record<string, unknown>[] = [];
+    await page.route("**/api/**/production/?*", (route) => {
+        const date = new URL(route.request().url()).searchParams.get(
+            "start_date",
+        )!;
+        return route.fulfill({
+            json: dayRows(date, [
+                {},
+                {},
+                {
+                    revision_id: 4,
+                    can_propose_revert: true,
+                    observation: {
+                        id: 4,
+                        configuration_id: 31,
+                        starts_at: `${date}T09:00:00+03:00`,
+                        ends_at: `${date}T09:30:00+03:00`,
+                        energy_mwh: 1,
+                        quality: "valid",
+                        source: "meter",
+                        created_at: `${date}T10:00:00Z`,
+                        supersedes_id: null,
+                        is_reverted: false,
+                    },
+                },
+                {},
+            ]),
+        });
+    });
+    await page.route("**/change-requests/production/", (route) => {
+        submissions.push(route.request().postDataJSON());
+        return route.fulfill({ status: 201, json: proposal() });
+    });
+    await openPlant(page, "Production");
+    await stage(page, "08:00", "0,5");
+    await expect(
+        page
+            .getByRole("status")
+            .filter({ hasText: /^Added 08:00.08:30 to the change request\.$/ }),
+    ).toBeVisible();
+    await expect(
+        page.getByRole("button", { name: "Edit 08:00" }),
+    ).toBeFocused();
+    await stage(page, "08:30", "0,6");
+    await page.getByRole("button", { name: "Edit 09:00" }).click();
+    await page
+        .getByRole("button", { name: /^Remove entered value for 09:00/ })
+        .click();
+    await stage(page, "09:30", "0,8");
+    const staged = draft(page);
+    await expect(staged.getByRole("listitem")).toHaveCount(4);
+    await expect(
+        page.getByRole("button", { name: "Previous day" }),
+    ).toBeDisabled();
+    await expect(staged).toContainText(
+        "Send or discard this change request before you choose another day.",
+    );
+
+    await staged
+        .getByRole("button", { name: /^Remove the correction for 09:30/ })
+        .click();
+    await expect(staged.getByRole("listitem")).toHaveCount(3);
+    await expect(
+        page.getByRole("status").filter({
+            hasText: /^Removed 09:30.10:00 from the change request\.$/,
+        }),
+    ).toBeVisible();
+    await staged
+        .getByRole("button", { name: /^Edit the correction for 08:30/ })
+        .click();
+    const editor = page.locator(".production-row-editor");
+    await expect(editor.getByRole("textbox").first()).toHaveValue("0.6");
+    await editor.getByRole("textbox").first().fill("0,65");
+    await editor
+        .getByRole("button", { name: "Update in change request", exact: true })
+        .click();
+    await expect(
+        page.getByRole("status").filter({
+            hasText: /^Updated 08:30.09:00 in the change request\.$/,
+        }),
+    ).toBeVisible();
+    await staged.getByLabel("Reason for correction").fill("Meter read on site");
+    await staged
+        .getByRole("button", { name: "Send for approval", exact: true })
+        .click();
+
+    await expect(page.getByText(/^Sent for approval\./)).toBeVisible();
+    await expect(staged).toHaveCount(0);
+    await expect(
+        page.getByRole("button", { name: "Previous day" }),
+    ).toBeEnabled();
+    expect(submissions).toHaveLength(1);
+    expect(submissions[0]).toMatchObject({
+        reason: "Meter read on site",
+        unit: "MWh",
+        changes: [
+            {
+                action: "set",
+                energy: 0.5,
+                starts_at: expect.stringContaining("T08:00:00"),
+                expected_revision_id: null,
+            },
+            {
+                action: "set",
+                energy: 0.65,
+                starts_at: expect.stringContaining("T08:30:00"),
+            },
+            {
+                action: "revert",
+                starts_at: expect.stringContaining("T09:00:00"),
+                expected_revision_id: 4,
+            },
+        ],
+    });
+});
+
+test("a refused request keeps the draft and names the concerned interval", async ({
+    page,
+}) => {
+    await member(page);
+    let revision: number | null = null;
+    const answers = [
+        {
+            status: 409,
+            json: errorBody(
+                "production_revision_changed",
+                "These production values changed in the meantime. Check the current values and save again.",
+            ),
+        },
+        {
+            status: 400,
+            json: errorBody("invalid_request", "The request is invalid.", {
+                fields: {
+                    "changes.0.energy":
+                        "Ensure this value is less than 1000000.",
+                },
+            }),
+        },
+        {
+            status: 409,
+            json: errorBody(
+                "pending_request_limit",
+                "You have too many pending submissions for this plant.",
+            ),
+        },
+        { status: 201, json: proposal() },
+    ];
+    const submissions: Record<string, unknown>[] = [];
+    await page.route("**/api/**/production/?*", (route) => {
+        const date = new URL(route.request().url()).searchParams.get(
+            "start_date",
+        )!;
+        return route.fulfill({
+            json: dayRows(date, [{}, { revision_id: revision }]),
+        });
+    });
+    await page.route("**/change-requests/production/", (route) => {
+        submissions.push(route.request().postDataJSON());
+        if (submissions.length === 1) revision = 8;
+        return route.fulfill(answers[submissions.length - 1]);
+    });
+    await openPlant(page, "Production");
+    await stage(page, "08:00", "5");
+    await stage(page, "08:30", "6");
+    const staged = draft(page);
+    await staged.getByLabel("Reason for correction").fill("Meter read on site");
+    const send = staged.getByRole("button", {
+        name: "Send for approval",
+        exact: true,
+    });
+
+    await send.click();
+    const second = staged.getByRole("listitem").nth(1);
+    await expect(second).toContainText(
+        "This interval changed after you added it. Edit or remove it.",
+    );
+    await expect(staged.getByRole("listitem").nth(0)).not.toContainText(
+        "changed after you added it",
+    );
+    await staged
+        .getByRole("button", { name: /^Edit the correction for 08:30/ })
+        .click();
+    await page
+        .locator(".production-row-editor")
+        .getByRole("button", { name: "Update in change request", exact: true })
+        .click();
+    await expect(second).not.toContainText("changed after you added it");
+
+    await send.click();
+    await expect(staged.getByRole("listitem").nth(0)).toContainText(
+        "Ensure this value is less than 1000000.",
+    );
+    await send.click();
+    await expect(staged).toContainText(
+        "You have too many pending submissions for this plant.",
+    );
+    await expect(staged.getByRole("listitem")).toHaveCount(2);
+    await expect(staged.getByLabel("Reason for correction")).toHaveValue(
+        "Meter read on site",
+    );
+
+    await send.click();
+    await expect(page.getByText(/^Sent for approval\./)).toBeVisible();
+    expect(submissions).toHaveLength(4);
+    expect(submissions[1]).toMatchObject({
+        changes: [{ expected_revision_id: null }, { expected_revision_id: 8 }],
+    });
+    expect(submissions[0]?.idempotency_key).not.toBe(
+        submissions[1]?.idempotency_key,
+    );
+});
+
+test("a member sees which intervals wait for approval and opens the request", async ({
+    page,
+}) => {
+    await member(page);
+    await page.route("**/api/**/production/?*", (route) => {
+        const date = new URL(route.request().url()).searchParams.get(
+            "start_date",
+        )!;
+        return route.fulfill({
+            json: dayRows(date, [{ pending_request_id: 7 }, {}]),
+        });
+    });
+    await page.route("**/api/tenants/1/change-requests/7/", (route) =>
+        route.fulfill({
+            json: { ...proposal(7), can_review: false, can_withdraw: true },
+        }),
+    );
+    await openPlant(page, "Production");
+    const rows = page.locator(".production-table tbody tr");
+    const marker = rows.nth(0).getByRole("link", {
+        name: /^Waiting for approval: view the change request for 08:00/,
+    });
+    await expect(marker).toHaveText("Waiting for approval · View");
+    await expect(marker).toHaveAttribute("href", "/app/w/1/inbox/?request=7");
+    await expect(
+        rows.nth(0).getByRole("button", { name: /^Edit \d/ }),
+    ).toHaveCount(0);
+    await expect(
+        rows.nth(1).getByRole("button", { name: /^Edit \d/ }),
+    ).toBeVisible();
+    await expect(rows.nth(1).getByRole("link")).toHaveCount(0);
+
+    await marker.click();
+    await expect(page).toHaveURL(/\/app\/w\/1\/inbox\/\?request=7$/);
+    const linked = page.getByRole("region", { name: "Change request" });
+    await expect(
+        linked.getByRole("heading", { name: "Review details" }),
+    ).toBeFocused();
+    await expect(
+        linked.getByRole("button", { name: "Withdraw change request" }),
+    ).toBeVisible();
+});
+
+test("a waiting marker opened in a new tab leaves the page where it is", async ({
+    page,
+}) => {
+    await member(page);
+    await serveDays(page, () => [{ pending_request_id: 7 }, {}]);
+    await openPlant(page, "Production");
+    const marker = page.getByRole("link", {
+        name: /^Waiting for approval: view the change request for 08:00/,
+    });
+    await expect(marker).toBeVisible();
+    const before = page.url();
+    const opened = page.context().waitForEvent("page");
+    await marker.click({ modifiers: ["ControlOrMeta"] });
+    const tab = await opened;
+    await tab.waitForURL(/\/app\/w\/1\/inbox\/\?request=7$/, {
+        waitUntil: "commit",
+    });
+    await tab.close();
+    expect(page.url()).toBe(before);
+    await expect(
+        page.getByRole("group", { name: "Actual production values" }),
+    ).toBeVisible();
+});
+
+function proposalControls(page: Page, title: string) {
+    const card = page.locator("article").filter({
+        has: page.getByRole("heading", { name: title }),
+    });
+    return [
+        card.getByRole("button", { name: "Edit outage", exact: true }),
+        card.getByRole("button", { name: "End outage", exact: true }),
+        card.getByText("Mark as entered in error", { exact: true }),
+    ] as const;
+}
+
+test("a member sees which outages wait for approval", async ({ page }) => {
+    await member(page);
+    await page.route("**/api/**/outages/", (route) =>
+        route.fulfill({
+            json: outagePage([
+                { ...activeOutage(), pending_request_id: 9 },
+                { ...activeOutage(), id: 5, title: "Export limited" },
+            ]),
+        }),
+    );
+    await openPlant(page, "Outages");
+    await expect(
+        page.getByRole("link", {
+            name: "Waiting for approval: view the change request for Inverter offline",
+        }),
+    ).toHaveAttribute("href", "/app/w/1/inbox/?request=9");
+    for (const control of proposalControls(page, "Inverter offline"))
+        await expect(control).toHaveCount(0);
+    for (const control of proposalControls(page, "Export limited"))
+        await expect(control).toBeVisible();
+});
+
+function activeOutage(): OutageRow {
+    return {
+        id: 4,
+        revision: 2,
+        kind: "inverter",
+        title: "Inverter offline",
+        notes: "",
+        starts_at: "2026-11-09T08:00:00Z",
+        ends_at: null,
+        available_dc_mw: null,
+        available_inverter_mw: null,
+        available_export_mw: null,
+        status: "active",
+        declared_configuration_id: 31,
+        created_at: "2026-11-09T08:10:00Z",
+        updated_at: "2026-11-09T08:10:00Z",
+        pending_request_id: null,
+    };
+}
+
+for (const [reason, explanation] of [
+    [
+        "configuration_unavailable",
+        "You can report outages after Pyracast approves the technical details.",
+    ],
+    [
+        "pending_request_limit",
+        "Too many of your change requests for this plant are waiting for approval. Withdraw one or wait for a decision before you send another.",
+    ],
+] as const) {
+    test(`a member sees why a new outage cannot be submitted: ${reason}`, async ({
+        page,
+    }) => {
+        await member(page);
+        await page.route("**/api/**/outages/", (route) =>
+            route.fulfill({ json: outagePage([activeOutage()], reason) }),
+        );
+        await openPlant(page, "Outages");
+        await expect(page.getByText(explanation)).toBeVisible();
+        await expect(
+            page.getByRole("button", { name: "Report outage", exact: true }),
+        ).toHaveCount(0);
+        await expect(
+            page.getByRole("heading", { name: "Inverter offline" }),
+        ).toBeVisible();
+        const [change, resolution, cancellation] = proposalControls(
+            page,
+            "Inverter offline",
+        );
+        if (reason === "pending_request_limit")
+            for (const control of [change, resolution, cancellation])
+                await expect(control).toHaveCount(0);
+        else await expect(resolution).toBeVisible();
+    });
+}
+
+test("the sent notice of an outage proposal clears on the next action", async ({
+    page,
+}) => {
+    await member(page);
+    await page.route("**/api/**/outages/", (route) =>
+        route.fulfill({ json: outagePage([activeOutage()]) }),
+    );
+    await page.route("**/change-requests/incidents/", (route) =>
+        route.fulfill({ status: 201, json: proposal() }),
+    );
+    await openPlant(page, "Outages");
+    await page
+        .getByRole("button", { name: "Edit outage", exact: true })
+        .click();
+    await page.getByLabel("Title").fill("Corrected title");
+    await page
+        .getByRole("button", { name: "Send for approval", exact: true })
+        .click();
+    const sent = page.getByText(/^Sent for approval\./);
+    await expect(sent).toBeVisible();
+
+    await page.getByRole("button", { name: "End outage", exact: true }).click();
+    await expect(sent).toHaveCount(0);
+});
+
+test("an administrator who edits directly sees no proposal draft", async ({
+    page,
+}) => {
+    await mockApi(page);
+    await page.clock.setFixedTime(new Date("2026-11-10T12:00:00Z"));
+    const writes: Record<string, unknown>[] = [];
+    await page.route("**/api/**/production/?*", (route) => {
+        const date = new URL(route.request().url()).searchParams.get(
+            "start_date",
+        )!;
+        return route.fulfill({
+            json: dayRows(date, [{ can_edit: true, can_propose: false }]),
+        });
+    });
+    await page.route("**/production/changes/", (route) => {
+        writes.push(route.request().postDataJSON());
+        return route.fulfill({
+            json: { created: 1, existing: 0, total: 1, ids: [5] },
+        });
+    });
+    await openPlant(page, "Production");
+    await page.getByRole("button", { name: /^Edit 08:00/ }).click();
+    const editor = page.locator(".production-row-editor");
+    await expect(
+        editor.getByRole("button", { name: "Add to change request" }),
+    ).toHaveCount(0);
+    await editor.getByRole("textbox").first().fill("0,5");
+    await editor.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(page.getByText("Saved.", { exact: true })).toBeVisible();
+    expect(writes).toHaveLength(1);
+    await expect(draft(page)).toHaveCount(0);
+});
+
+async function serveDays(
+    page: Page,
+    rows: () => Parameters<typeof dayRows>[1],
+) {
+    await page.route("**/api/**/production/?*", (route) => {
+        const date = new URL(route.request().url()).searchParams.get(
+            "start_date",
+        )!;
+        return route.fulfill({ json: dayRows(date, rows()) });
+    });
+}
+
+function showDay(page: Page, date: string) {
+    return page.evaluate((date) => {
+        const url = new URL(window.location.href);
+        url.searchParams.set("date", date);
+        window.history.pushState(null, "", url);
+    }, date);
+}
+
+// A full page load drops an unsent draft, so leaving the page is confirmed first.
+function leavingIsConfirmed(page: Page) {
+    return page.evaluate(() => {
+        const leaving = new Event("beforeunload", { cancelable: true });
+        window.dispatchEvent(leaving);
+        return leaving.defaultPrevented;
+    });
+}
+
+test("a staged interval that comes to wait for the member's own request is named and cannot be edited", async ({
+    page,
+}) => {
+    await member(page);
+    let pending: number | null = null;
+    await serveDays(page, () => [{ pending_request_id: pending }, {}]);
+    await openPlant(page, "Production");
+    await stage(page, "08:00", "0,5");
+    pending = 7;
+    await page.locator(".production-refresh").click();
+
+    const rows = page.locator(".production-table tbody tr");
+    await expect(
+        rows.nth(0).getByRole("link", {
+            name: /^Waiting for approval: view the change request for 08:00/,
+        }),
+    ).toBeVisible();
+    await expect(
+        rows.nth(0).getByRole("button", { name: /^Edit \d/ }),
+    ).toHaveCount(0);
+    const item = draft(page).getByRole("listitem");
+    await expect(item).toContainText(
+        "A change request of yours for this interval already waits for approval. Remove it here, or withdraw that change request first.",
+    );
+    await expect(
+        item.getByRole("button", { name: /^Edit the correction for 08:00/ }),
+    ).toBeDisabled();
+});
+
+test("editing a staged interval outside daylight shows its row and discarding closes the editor", async ({
+    page,
+}) => {
+    await member(page);
+    await serveDays(page, () => [{ effective: null }, {}, {}]);
+    await openPlant(page, "Production");
+    const fullDay = page.getByRole("checkbox", { name: "Show full day" });
+    const night = page.getByRole("button", {
+        name: "Edit 08:00",
+    });
+    await expect(night).toHaveCount(0);
+    await fullDay.check();
+    await stage(page, "08:00", "0,4");
+    await fullDay.uncheck();
+    await expect(night).toHaveCount(0);
+    const staged = draft(page);
+    const edit = staged.getByRole("button", {
+        name: /^Edit the correction for 08:00/,
+    });
+
+    await edit.click();
+    const editor = page.locator(".production-row-editor");
+    await expect(editor.getByRole("textbox").first()).toHaveValue("0.4");
+    await expect(fullDay).toBeChecked();
+    await editor.getByRole("button", { name: "Cancel", exact: true }).click();
+    await expect(night).toBeFocused();
+
+    await edit.click();
+    await expect(editor).toHaveCount(1);
+    await staged
+        .getByRole("button", { name: "Discard change request", exact: true })
+        .click();
+    await expect(page.getByText("Change request discarded.")).toBeVisible();
+    await expect(editor).toHaveCount(0);
+    await expect(fullDay).toBeEnabled();
+    await expect(night).toBeEnabled();
+    await expect(
+        page.getByRole("button", { name: "Previous day" }),
+    ).toBeEnabled();
+});
+
+test("a reason of only spaces is refused at its field and a refused reason is shown there", async ({
+    page,
+}) => {
+    await member(page);
+    const submissions: unknown[] = [];
+    await serveDays(page, () => [{}, {}]);
+    await page.route("**/change-requests/production/", (route) => {
+        submissions.push(route.request().postDataJSON());
+        return route.fulfill({
+            status: 400,
+            json: errorBody(
+                "invalid_request",
+                "Check the highlighted values and try again.",
+                {
+                    fields: {
+                        reason: "This field may not be blank.",
+                        changes: "Send 1 to 100 values in one change request.",
+                    },
+                },
+            ),
+        });
+    });
+    await openPlant(page, "Production");
+    await stage(page, "08:00", "0,5");
+    const staged = draft(page);
+    const reason = staged.getByLabel("Reason for correction");
+    const send = staged.getByRole("button", {
+        name: "Send for approval",
+        exact: true,
+    });
+
+    await reason.fill("   ");
+    await send.click();
+    await expect(reason).toBeFocused();
+    await expect(reason).toHaveAttribute("aria-invalid", "true");
+    await expect(reason).toHaveAccessibleDescription(
+        /Enter a reason for this correction\./,
+    );
+    expect(submissions).toHaveLength(0);
+
+    await reason.fill("Meter read on site");
+    await expect(reason).not.toHaveAttribute("aria-invalid", "true");
+    await send.click();
+    await expect(staged.getByRole("alert")).toContainText(
+        "Send 1 to 100 values in one change request.",
+    );
+    await expect(reason).toHaveAttribute("aria-invalid", "true");
+    await expect(reason).toHaveAccessibleDescription(
+        /This field may not be blank\./,
+    );
+    expect(submissions).toHaveLength(1);
+});
+
+test("a reason of only spaces is refused at its field in Turkish", async ({
+    page,
+}) => {
+    await member(page, "tr");
+    const submissions: unknown[] = [];
+    await serveDays(page, () => [{}, {}]);
+    await page.route("**/change-requests/production/", (route) => {
+        submissions.push(route.request().postDataJSON());
+        return route.fulfill({ status: 201, json: proposal() });
+    });
+    await openPlant(page, "Üretim");
+    await page
+        .getByRole("button", {
+            name: /^08:00.08:30 aralığını düzenle/,
+        })
+        .click();
+    const editor = page.locator(".production-row-editor");
+    await editor.getByRole("textbox").first().fill("0,5");
+    await editor
+        .getByRole("button", { name: "Değişiklik talebine ekle", exact: true })
+        .click();
+    const staged = page.getByRole("region", {
+        name: "Değişiklik talebi",
+        exact: true,
+    });
+    const reason = staged.getByLabel("Düzeltme gerekçesi");
+
+    await reason.fill("  ");
+    await staged
+        .getByRole("button", { name: "Onaya gönder", exact: true })
+        .click();
+    await expect(reason).toBeFocused();
+    await expect(reason).toHaveAttribute("aria-invalid", "true");
+    await expect(reason).toHaveAccessibleDescription(
+        /Bu düzeltme için gerekçe girin\./,
+    );
+    expect(submissions).toHaveLength(0);
+});
+
+test("Back with a staged draft asks before the earlier day loads, and after Stay the draft stays sendable", async ({
+    page,
+}) => {
+    await member(page);
+    await serveDays(page, () => [{}, {}]);
+    await openPlant(page, "Production");
+    const day = page.getByLabel("Day", { exact: true });
+    await expect(day).toHaveValue("2026-11-09");
+    await showDay(page, "2026-11-08");
+    await expect(day).toHaveValue("2026-11-08");
+    await stage(page, "08:00", "0,5");
+    const staged = draft(page);
+    await staged.getByLabel("Reason for correction").fill("Meter read on site");
+    await page.evaluate(() => Object.assign(window, { pyracastMarker: true }));
+    const asked = new Promise<string>((resolve) =>
+        page.once("dialog", (dialog) => {
+            resolve(dialog.type());
+            void dialog.dismiss();
+        }),
+    );
+    await page.goBack();
+    expect(await asked).toBe("beforeunload");
+    await expect(day).toHaveValue("2026-11-08");
+    await expect(staged).not.toContainText("This change request is for");
+    await expect(
+        staged.getByRole("button", { name: "Send for approval", exact: true }),
+    ).toBeEnabled();
+    expect(await page.evaluate(() => "pyracastMarker" in window)).toBe(true);
+});
+
+for (const route of ["answers", "fails"] as const)
+    test(`the return to a draft's day changes only the address and loads nothing, also while the route ${route === "answers" ? "answers" : "would answer a server failure"}`, async ({
+        page,
+    }) => {
+        await member(page);
+        await serveDays(page, () => [{}, {}]);
+        await openPlant(page, "Production");
+        const day = page.getByLabel("Day", { exact: true });
+        await expect(day).toHaveValue("2026-11-09");
+        await showDay(page, "2026-11-08");
+        await expect(day).toHaveValue("2026-11-08");
+        await stage(page, "08:00", "0,5");
+        const staged = draft(page);
+        const send = staged.getByRole("button", {
+            name: "Send for approval",
+            exact: true,
+        });
+        await showDay(page, "2026-11-09");
+        await expect(day).toHaveValue("2026-11-09");
+        await expect(staged).toContainText(
+            "This change request is for 8 Nov 2026. Return to that day to send it, or discard it.",
+        );
+        await expect(send).toBeDisabled();
+        const routerRequests: string[] = [];
+        page.on("request", (request) => {
+            if (request.headers()["rsc"]) routerRequests.push(request.url());
+        });
+        if (route === "fails")
+            await page.route("**/app/w/**", (held) =>
+                held.request().headers()["rsc"]
+                    ? held.fulfill({
+                          status: 503,
+                          contentType: "text/html",
+                          body: "<p>Unavailable</p>",
+                      })
+                    : held.fallback(),
+            );
+        await page.evaluate(() =>
+            Object.assign(window, { pyracastMarker: true }),
+        );
+        const asked: string[] = [];
+        page.on("dialog", (dialog) => {
+            asked.push(dialog.type());
+            void dialog.dismiss();
+        });
+        await staged
+            .getByRole("button", { name: "Return to 8 Nov 2026", exact: true })
+            .click();
+        await expect(day).toHaveValue("2026-11-08");
+        await expect(page).toHaveURL(/date=2026-11-08/);
+        await expect(staged).not.toContainText("This change request is for");
+        await expect(staged.getByRole("listitem")).toHaveCount(1);
+        await expect(send).toBeEnabled();
+        expect(routerRequests).toEqual([]);
+        expect(asked).toEqual([]);
+        expect(await page.evaluate(() => "pyracastMarker" in window)).toBe(
+            true,
+        );
+    });
+
+test("a draft stays with its day when a link shows another day", async ({
+    page,
+}) => {
+    await member(page);
+    await serveDays(page, () => [{}, {}]);
+    await openPlant(page, "Production");
+    const day = page.getByLabel("Day", { exact: true });
+    await stage(page, "08:00", "0,5");
+    const staged = draft(page);
+    await staged.getByLabel("Reason for correction").fill("Meter read on site");
+    expect(await leavingIsConfirmed(page)).toBe(true);
+
+    await showDay(page, "2026-11-07");
+    await expect(day).toHaveValue("2026-11-07");
+    await expect(staged).toContainText(
+        "This change request is for 9 Nov 2026. Return to that day to send it, or discard it.",
+    );
+    await expect(
+        staged.getByRole("button", { name: "Send for approval", exact: true }),
+    ).toBeDisabled();
+    await expect(
+        page.getByRole("button", { name: "Edit 08:00" }),
+    ).toBeDisabled();
+
+    await staged
+        .getByRole("button", { name: "Discard change request", exact: true })
+        .click();
+    await expect(page.getByText("Change request discarded.")).toBeVisible();
+    await expect(staged).toHaveCount(0);
+    await expect(day).toHaveValue("2026-11-07");
+    await expect(
+        page.getByRole("button", { name: "Previous day" }),
+    ).toBeEnabled();
+    expect(await leavingIsConfirmed(page)).toBe(false);
+    await stage(page, "08:00", "0,6");
+    await expect(draft(page).getByLabel("Reason for correction")).toHaveValue(
+        "",
+    );
+});
+
+// A member whose clock runs, so reads become stale and polls and focus reads happen.
+async function memberOnClock(
+    page: Page,
+    role: () => "viewer" | "admin" = () => "viewer",
+) {
+    await page.clock.install({ time: new Date("2026-11-10T12:00:00Z") });
+    const account = await mockApi(page);
+    await page.route("**/api/session/", (route) =>
+        route.fulfill({
+            json: { ...sessionIdentity(account.current), language: "en" },
+        }),
+    );
+    await page.route("**/api/tenants/", (route) =>
+        route.fulfill({
+            json: paged([
+                tenantRow({ id: 1, name: "Workspace", role: role() }),
+            ]),
+        }),
+    );
+    await page.route("**/change-requests/?*", (route) =>
+        route.fulfill({ json: paged([]) }),
+    );
+}
+
+async function readOnFocus(page: Page) {
+    await page.clock.runFor(5_000);
+    await page.evaluate(() =>
+        document.dispatchEvent(
+            new Event("visibilitychange", { bubbles: true }),
+        ),
+    );
+}
+
+test("a member promoted while a draft is open can choose another day", async ({
+    page,
+}) => {
+    let role: "viewer" | "admin" = "viewer";
+    await memberOnClock(page, () => role);
+    await serveDays(page, () => [{}, {}]);
+    await openPlant(page, "Production");
+    await stage(page, "08:00", "0,5");
+    const previous = page.getByRole("button", { name: "Previous day" });
+    await expect(previous).toBeDisabled();
+
+    role = "admin";
+    await page.clock.runFor(120_001);
+    await expect(draft(page)).toHaveCount(0);
+    await expect(
+        page.getByRole("status").filter({
+            hasText:
+                "You can now edit production directly, so the change request you were preparing was discarded.",
+        }),
+    ).toHaveCount(1);
+    await expect(previous).toBeEnabled();
+    await previous.click();
+    await expect(page.getByLabel("Day", { exact: true })).toHaveValue(
+        "2026-11-08",
+    );
+});
+
+test("the notice of a promotion that discarded a draft goes with the next access change and a second such promotion is announced again", async ({
+    page,
+}) => {
+    const promoted =
+        "You can now edit production directly, so the change request you were preparing was discarded.";
+    let role: "viewer" | "admin" = "viewer";
+    await memberOnClock(page, () => role);
+    await serveDays(page, () => [{}, {}]);
+    await openPlant(page, "Production");
+    await stage(page, "08:00", "0,5");
+    role = "admin";
+    await page.clock.runFor(120_001);
+    const notice = page.getByRole("status").filter({ hasText: promoted });
+    await expect(notice).toHaveCount(1);
+
+    role = "viewer";
+    await page.clock.runFor(120_001);
+    await expect(
+        page.getByRole("button", { name: "Edit 08:00" }),
+    ).toBeVisible();
+    await expect(notice).toHaveCount(0);
+
+    await stage(page, "08:00", "0,5");
+    role = "admin";
+    await page.clock.runFor(120_001);
+    await expect(draft(page)).toHaveCount(0);
+    await expect(notice).toHaveCount(1);
+});
+
+test("the manual mark as read recovers a failed read receipt", async ({
+    page,
+}) => {
+    let posts = 0;
+    await memberWithOutcome(page, () => (++posts === 1 ? 500 : 200));
+    await page.goto("/app/w/1/inbox/");
+    const card = page.locator(".inbox-card").filter({ hasText: "Rejected" });
+    await card.getByRole("button", { name: "Review details" }).click();
+    await expect.poll(() => posts).toBe(1);
+
+    const mark = card.getByRole("button", {
+        name: "Mark as read",
+        exact: true,
+    });
+    await mark.click();
+    await expect(mark).toHaveCount(0);
+    await expect(
+        page.getByRole("button", { name: "Inbox", exact: true }),
+    ).toBeVisible();
+    expect(posts).toBe(2);
+});
+
+test("a draft holding an interval that comes to wait for the member's own request is sent only once that interval is removed", async ({
+    page,
+}) => {
+    await member(page);
+    let pending: number | null = null;
+    const submissions: Record<string, unknown>[] = [];
+    await serveDays(page, () => [{ pending_request_id: pending }, {}]);
+    await page.route("**/change-requests/production/", (route) => {
+        submissions.push(route.request().postDataJSON());
+        return route.fulfill({ status: 201, json: proposal() });
+    });
+    await openPlant(page, "Production");
+    await stage(page, "08:00", "0,5");
+    await stage(page, "08:30", "0,6");
+    const staged = draft(page);
+    await staged.getByLabel("Reason for correction").fill("Meter read on site");
+    pending = 7;
+    await page.locator(".production-refresh").click();
+
+    const send = staged.getByRole("button", {
+        name: "Send for approval",
+        exact: true,
+    });
+    await expect(staged.getByRole("listitem").nth(0)).toContainText(
+        "A change request of yours for this interval already waits for approval.",
+    );
+    await expect(send).toBeDisabled();
+    await expect(send).toHaveAccessibleDescription(
+        "Intervals in a change request of yours that waits for approval cannot be sent again. Remove them to send this change request.",
+    );
+    await staged
+        .getByRole("button", { name: /^Remove the correction for 08:00/ })
+        .click();
+    await expect(send).toBeEnabled();
+    await send.click();
+    await expect(page.getByText(/^Sent for approval\./)).toBeVisible();
+    expect(submissions).toHaveLength(1);
+    expect(submissions[0]).toMatchObject({
+        changes: [{ starts_at: expect.stringContaining("T08:30:00") }],
+    });
+});
+
+test("while a request is being sent nothing can be staged, edited or removed", async ({
+    page,
+}) => {
+    await member(page);
+    await serveDays(page, () => [{}, {}]);
+    let answer: () => void = () => undefined;
+    const answered = new Promise<void>((resolve) => {
+        answer = resolve;
+    });
+    const submissions: unknown[] = [];
+    await page.route("**/change-requests/production/", async (route) => {
+        submissions.push(route.request().postDataJSON());
+        await answered;
+        await route.fulfill({
+            status: 400,
+            json: errorBody("invalid_request", "The request is invalid.", {
+                fields: {
+                    "changes.0.energy":
+                        "Ensure this value is less than 1000000.",
+                },
+            }),
+        });
+    });
+    await openPlant(page, "Production");
+    await stage(page, "08:00", "5");
+    const staged = draft(page);
+    await staged.getByLabel("Reason for correction").fill("Meter read on site");
+    await staged
+        .getByRole("button", { name: "Send for approval", exact: true })
+        .click();
+
+    const other = page.getByRole("button", {
+        name: "Edit 08:30",
+    });
+    await expect(
+        staged.getByRole("button", { name: "Sending…", exact: true }),
+    ).toBeDisabled();
+    await expect(other).toBeDisabled();
+    for (const name of [
+        /^Edit the correction for 08:00/,
+        /^Remove the correction for 08:00/,
+        /^Discard change request$/,
+    ])
+        await expect(staged.getByRole("button", { name })).toBeDisabled();
+    await expect(staged.getByLabel("Reason for correction")).toBeDisabled();
+
+    answer();
+    await expect(staged.getByRole("listitem").nth(0)).toContainText(
+        "Ensure this value is less than 1000000.",
+    );
+    await expect(other).toBeEnabled();
+    expect(submissions).toHaveLength(1);
+});
+
+test("an open editor whose interval comes to wait for the member's own request says so and can only be closed", async ({
+    page,
+}) => {
+    await memberOnClock(page);
+    let pending: number | null = null;
+    await serveDays(page, () => [{ pending_request_id: pending }, {}]);
+    await openPlant(page, "Production");
+    await page.getByRole("button", { name: "Edit 08:00" }).click();
+    const editor = page.locator(".production-row-editor");
+    await expect(
+        editor.getByRole("button", {
+            name: "Add to change request",
+            exact: true,
+        }),
+    ).toBeVisible();
+
+    pending = 7;
+    await readOnFocus(page);
+    await expect(editor.getByRole("alert")).toHaveText(
+        "A change request of yours for this interval is waiting for approval. Cancel to choose another interval.",
+    );
+    await expect(
+        editor.getByRole("button", {
+            name: "Add to change request",
+            exact: true,
+        }),
+    ).toHaveCount(0);
+    await editor.getByRole("button", { name: "Cancel", exact: true }).click();
+    await expect(editor).toHaveCount(0);
+    await expect(
+        page.getByRole("link", {
+            name: /^Waiting for approval: view the change request for 08:00/,
+        }),
+    ).toBeVisible();
+    await expect(
+        page.getByRole("group", { name: "Actual production values" }),
+    ).toBeFocused();
+});
+
+test("an open outage editor cannot send once its outage waits for the member's own request or the limit is reached", async ({
+    page,
+}) => {
+    await memberOnClock(page);
+    let held: number | null = null;
+    let reason: string | null = null;
+    const submissions: unknown[] = [];
+    await page.route("**/api/**/outages/", (route) =>
+        route.fulfill({
+            json: outagePage(
+                [
+                    { ...activeOutage(), pending_request_id: held },
+                    { ...activeOutage(), id: 5, title: "Export limited" },
+                ],
+                reason,
+            ),
+        }),
+    );
+    await page.route("**/change-requests/incidents/", (route) => {
+        submissions.push(route.request().postDataJSON());
+        return route.fulfill({ status: 201, json: proposal() });
+    });
+    await openPlant(page, "Outages");
+    const inverter = proposalControls(page, "Inverter offline");
+    await inverter[0].click();
+    const editor = page.getByRole("region", { name: "Edit outage" });
+    await expect(editor.getByLabel("Title")).toHaveValue("Inverter offline");
+    for (const control of inverter) await expect(control).toHaveCount(0);
+    for (const control of proposalControls(page, "Export limited"))
+        await expect(control).toBeVisible();
+
+    held = 9;
+    await readOnFocus(page);
+    await expect(editor.getByRole("status")).toHaveText(
+        "Your change request for this outage is waiting for approval. Withdraw it before you send another change.",
+    );
+    await expect(
+        editor.getByRole("button", { name: "Send for approval", exact: true }),
+    ).toHaveCount(0);
+    await editor.getByRole("button", { name: "Close", exact: true }).click();
+    await expect(editor).toHaveCount(0);
+
+    held = null;
+    await readOnFocus(page);
+    for (const control of inverter) await expect(control).toBeVisible();
+    await proposalControls(page, "Export limited")[0].click();
+    await expect(editor.getByLabel("Title")).toHaveValue("Export limited");
+    reason = "pending_request_limit";
+    await readOnFocus(page);
+    await expect(editor.getByRole("status")).toHaveText(
+        "Too many of your change requests for this plant are waiting for approval. Withdraw one or wait for a decision before you send another.",
+    );
+    await expect(
+        editor.getByRole("button", { name: "Send for approval", exact: true }),
+    ).toHaveCount(0);
+    await editor.getByRole("button", { name: "Close", exact: true }).click();
+    await expect(editor).toHaveCount(0);
+    expect(submissions).toHaveLength(0);
+});
+
+test("an editor closes when a link shows a day whose read fails, and refresh reads that day again", async ({
+    page,
+}) => {
+    await member(page);
+    let failing = true;
+    await page.route("**/api/**/production/?*", (route) => {
+        const date = new URL(route.request().url()).searchParams.get(
+            "start_date",
+        )!;
+        return date === "2026-11-07" && failing
+            ? route.fulfill({
+                  status: 503,
+                  json: errorBody("busy", "Production is busy."),
+              })
+            : route.fulfill({ json: dayRows(date, [{}, {}]) });
+    });
+    await openPlant(page, "Production");
+    await page.getByRole("button", { name: "Edit 08:00" }).click();
+    const editor = page.locator(".production-row-editor");
+    await expect(editor).toHaveCount(1);
+
+    await showDay(page, "2026-11-07");
+    await expect(page.getByLabel("Day", { exact: true })).toHaveValue(
+        "2026-11-07",
+    );
+    const failure = page.getByRole("main").getByRole("alert");
+    await expect(failure.locator("p")).toHaveText("Production is busy.");
+    await expect(failure.getByRole("button")).toHaveText("Try again");
+    await expect(editor).toHaveCount(0);
+    const refresh = page.locator(".production-refresh");
+    await expect(refresh).toBeEnabled();
+    failing = false;
+    await refresh.click();
+    await expect(
+        page.getByRole("button", { name: "Edit 08:00" }),
+    ).toBeEnabled();
+    await expect(editor).toHaveCount(0);
+});

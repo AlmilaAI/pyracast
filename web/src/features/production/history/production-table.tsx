@@ -1,0 +1,136 @@
+"use client";
+import { useTranslations } from "next-intl";
+import { Fragment, type ReactNode, type RefObject } from "react";
+import { PendingApproval } from "@/features/inbox/pending-approval";
+import { ScrollRegion } from "@/ui/scroll-region";
+import { intervalKey, type Interval } from "./model";
+import { ProductionReading } from "./production-reading";
+
+export function ProductionTable({
+    tenantId,
+    rows,
+    visibleRows,
+    time,
+    intervalLabel,
+    canManage,
+    canAct,
+    hasConfiguration,
+    actionsDisabled,
+    editingKey,
+    editButtons,
+    unavailable,
+    onOpen,
+    renderEditor,
+}: {
+    tenantId: number;
+    rows: Interval[];
+    visibleRows: Interval[];
+    time: (value: string) => string;
+    intervalLabel: (row: Interval) => string;
+    canManage: boolean;
+    canAct: (row: Interval) => boolean;
+    hasConfiguration: boolean;
+    actionsDisabled: boolean;
+    editingKey: string | undefined;
+    editButtons: RefObject<Map<string, HTMLButtonElement>>;
+    unavailable: (row: Interval) => string;
+    onOpen: (row: Interval) => void;
+    renderEditor: (row: Interval) => ReactNode;
+}) {
+    const t = useTranslations("ProductionHistory");
+    const actions =
+        canManage ||
+        rows.some((row) => row.can_propose || row.pending_request_id != null);
+    return (
+        <ScrollRegion label={t("production_intervals")}>
+            <table className="production-table">
+                <caption>{t("production_intervals")}</caption>
+                <thead>
+                    <tr>
+                        <th>{t("local_interval")}</th>
+                        <th>{t("production_mwh")}</th>
+                        {actions && <th>{t("actions")}</th>}
+                    </tr>
+                </thead>
+                <tbody>
+                    {visibleRows.map((row) => {
+                        const key = intervalKey(row);
+                        const pending = row.pending_request_id;
+                        const held = pending != null;
+                        return (
+                            <Fragment key={key}>
+                                <tr>
+                                    <th scope="row">{intervalLabel(row)}</th>
+                                    <td>
+                                        <ProductionReading
+                                            row={row}
+                                            time={time}
+                                        />
+                                    </td>
+                                    {actions && (
+                                        <td>
+                                            {(canManage || !held) &&
+                                                (canAct(row) &&
+                                                hasConfiguration ? (
+                                                    <button
+                                                        ref={(button) => {
+                                                            if (button)
+                                                                editButtons.current.set(
+                                                                    key,
+                                                                    button,
+                                                                );
+                                                            else
+                                                                editButtons.current.delete(
+                                                                    key,
+                                                                );
+                                                        }}
+                                                        className="button secondary"
+                                                        type="button"
+                                                        disabled={
+                                                            actionsDisabled
+                                                        }
+                                                        aria-label={t(
+                                                            "edit_interval",
+                                                            {
+                                                                interval:
+                                                                    intervalLabel(
+                                                                        row,
+                                                                    ),
+                                                            },
+                                                        )}
+                                                        onClick={() =>
+                                                            onOpen(row)
+                                                        }
+                                                    >
+                                                        {t("edit")}
+                                                    </button>
+                                                ) : (
+                                                    <span className="fine">
+                                                        {unavailable(row)}
+                                                    </span>
+                                                ))}
+                                            {held && (
+                                                <PendingApproval
+                                                    tenantId={tenantId}
+                                                    requestId={pending}
+                                                    subject={intervalLabel(row)}
+                                                />
+                                            )}
+                                        </td>
+                                    )}
+                                </tr>
+                                {editingKey === key && (
+                                    <tr>
+                                        <td colSpan={actions ? 3 : 2}>
+                                            {renderEditor(row)}
+                                        </td>
+                                    </tr>
+                                )}
+                            </Fragment>
+                        );
+                    })}
+                </tbody>
+            </table>
+        </ScrollRegion>
+    );
+}

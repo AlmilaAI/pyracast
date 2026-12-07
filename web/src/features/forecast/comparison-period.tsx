@@ -1,0 +1,262 @@
+import { useLocale, useTranslations } from "next-intl";
+import {
+    useId,
+    useRef,
+    useState,
+    type ReactNode,
+    type RefObject,
+    type SubmitEvent,
+} from "react";
+import { ControlField, Select } from "@/ui/form";
+import { shiftDay } from "./date-bounds";
+
+type Period = { start: string; end: string };
+function periodOptions(latest: string) {
+    const today = shiftDay(latest, 1);
+    const lastMonthEnd = shiftDay(`${today.slice(0, 7)}-01`, -1);
+    return [
+        { label: "last_week", start: shiftDay(latest, -6), end: latest },
+        { label: "last_month", start: shiftDay(latest, -29), end: latest },
+        {
+            label: "last_calendar_month",
+            start: `${lastMonthEnd.slice(0, 7)}-01`,
+            end: lastMonthEnd,
+        },
+    ] as const;
+}
+
+type Problem = {
+    field: keyof Period;
+    message:
+        | "enter_start"
+        | "enter_end"
+        | "past_date"
+        | "end_before_start"
+        | "over_one_year";
+};
+
+function rangeProblem(
+    { start, end }: Period,
+    latest: string,
+): Problem | undefined {
+    if (start.length !== 10) return { field: "start", message: "enter_start" };
+    if (end.length !== 10) return { field: "end", message: "enter_end" };
+    if (start > latest) return { field: "start", message: "past_date" };
+    if (end > latest) return { field: "end", message: "past_date" };
+    if (end < start) return { field: "end", message: "end_before_start" };
+    const anniversary = new Date(`${start}T00:00:00Z`);
+    anniversary.setUTCFullYear(anniversary.getUTCFullYear() + 1);
+    if (end >= anniversary.toISOString().slice(0, 10))
+        return { field: "end", message: "over_one_year" };
+}
+
+export function ComparisonPeriod({
+    period,
+    defaultDay,
+    latest,
+    onChoose,
+    picker,
+    children,
+}: {
+    period?: Period;
+    defaultDay: string;
+    latest: string;
+    onChoose: (period: Period | undefined) => void;
+    picker: RefObject<HTMLSelectElement | null>;
+    children: ReactNode;
+}) {
+    const t = useTranslations("ForecastPerformance");
+    const locale = useLocale();
+    const fieldsId = useId();
+    const startInput = useRef<HTMLInputElement>(null);
+    const endInput = useRef<HTMLInputElement>(null);
+    const presets = periodOptions(latest);
+    const [preferred, setPreferred] = useState<string>();
+    const matches = presets.filter(
+        (preset) => preset.start === period?.start && preset.end === period.end,
+    );
+    const matchingPreset = (
+        matches.find(({ label }) => label === preferred) ?? matches[0]
+    )?.label;
+    const active = period ? matchingPreset : "latest_compared_day";
+    const customLabel =
+        period && matchingPreset === undefined
+            ? new Intl.DateTimeFormat(locale === "en" ? "en-GB" : locale, {
+                  day: "numeric",
+                  month: "short",
+                  year: "numeric",
+                  timeZone: "UTC",
+              }).formatRange(new Date(period.start), new Date(period.end))
+            : undefined;
+    const key = period
+        ? `${period.start}/${period.end}`
+        : "latest_compared_day";
+    const [draft, setDraft] = useState<{
+        key: string;
+        period: Period;
+        problem?: Problem;
+    }>();
+    const editing = draft?.key === key ? draft : undefined;
+    const values = editing?.period ??
+        period ?? { start: defaultDay, end: defaultDay };
+    const problem = editing?.problem;
+
+    function choose(next: Period | undefined) {
+        closeEditor();
+        if (next?.start !== period?.start || next?.end !== period?.end)
+            onChoose(next);
+    }
+
+    function choosePreset(value: string) {
+        if (value === "custom_range") {
+            setDraft({ key, period: values });
+            return;
+        }
+        if (value === "applied_custom") {
+            closeEditor();
+            return;
+        }
+        if (value === "latest_compared_day") {
+            choose(undefined);
+            return;
+        }
+        const preset = presets.find(({ label }) => label === value);
+        if (!preset) return;
+        setPreferred(value);
+        choose({ start: preset.start, end: preset.end });
+    }
+
+    function closeEditor() {
+        setDraft(undefined);
+        picker.current?.focus();
+    }
+
+    function apply(event: SubmitEvent) {
+        event.preventDefault();
+        const problem = rangeProblem(values, latest);
+        if (problem) {
+            setDraft({ key, period: values, problem });
+            (problem.field === "start"
+                ? startInput
+                : endInput
+            ).current?.focus();
+            return;
+        }
+        choose(values);
+    }
+
+    return (
+        <div
+            className="comparison-period"
+            data-applied-custom={
+                !editing && active === undefined ? "" : undefined
+            }
+        >
+            <div className="comparison-filters">
+                <div className="comparison-range">
+                    <Select
+                        ref={picker}
+                        label={t("period")}
+                        value={
+                            editing
+                                ? "custom_range"
+                                : (active ?? "applied_custom")
+                        }
+                        onChange={(event) => choosePreset(event.target.value)}
+                    >
+                        <option value="latest_compared_day">
+                            {t("latest_compared_day")}
+                        </option>
+                        {presets.map(({ label }) => (
+                            <option key={label} value={label}>
+                                {t(label)}
+                            </option>
+                        ))}
+                        {customLabel && (
+                            <option value="applied_custom">
+                                {customLabel}
+                            </option>
+                        )}
+                        <option value="custom_range">
+                            {t("custom_range")}
+                        </option>
+                    </Select>
+                </div>
+                {children}
+            </div>
+            <div id={fieldsId} hidden={!editing}>
+                {editing && (
+                    <form
+                        className="forecast-controls comparison-custom"
+                        onSubmit={apply}
+                        noValidate
+                    >
+                        {(["start", "end"] as const).map((field) => (
+                            <ControlField
+                                key={field}
+                                label={t(
+                                    field === "start"
+                                        ? "start_date"
+                                        : "end_date",
+                                )}
+                            >
+                                <input
+                                    type="date"
+                                    ref={
+                                        field === "start"
+                                            ? startInput
+                                            : endInput
+                                    }
+                                    required
+                                    value={values[field]}
+                                    max={latest}
+                                    aria-invalid={
+                                        problem?.field === field || undefined
+                                    }
+                                    aria-describedby={
+                                        problem?.field === field
+                                            ? `${fieldsId}-error`
+                                            : `${fieldsId}-limit`
+                                    }
+                                    onChange={(event) =>
+                                        setDraft({
+                                            key,
+                                            period: {
+                                                ...values,
+                                                [field]: event.target.value,
+                                            },
+                                        })
+                                    }
+                                />
+                            </ControlField>
+                        ))}
+                        <div className="button-group">
+                            <button className="button" type="submit">
+                                {t("load_performance")}
+                            </button>
+                            <button
+                                className="button secondary"
+                                type="button"
+                                onClick={closeEditor}
+                            >
+                                {t("cancel_range")}
+                            </button>
+                        </div>
+                        <p className="fine" id={`${fieldsId}-limit`}>
+                            {t("range_limit")}
+                        </p>
+                        {problem && (
+                            <p
+                                className="fine comparison-error"
+                                id={`${fieldsId}-error`}
+                                role="alert"
+                            >
+                                {t(problem.message)}
+                            </p>
+                        )}
+                    </form>
+                )}
+            </div>
+        </div>
+    );
+}

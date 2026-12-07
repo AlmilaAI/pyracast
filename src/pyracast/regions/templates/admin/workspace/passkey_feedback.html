@@ -1,0 +1,6 @@
+{% load i18n %}
+<p class="notice notice--warning" role="alert" data-passkey-feedback hidden></p>
+<span hidden data-passkey-dismissed>{% translate "No passkey was used. Try again." %}</span>
+<span hidden data-passkey-refused>{% translate "The passkey could not be confirmed. Try again." %}</span>
+<span hidden data-passkey-existing>{% translate "This device already has a passkey for this account. Add it on another device." %}</span>
+<span hidden data-passkey-unsupported>{% translate "This browser cannot use passkeys. Use another supported browser." %}</span>

@@ -1,0 +1,509 @@
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, date, datetime, timedelta
+from decimal import Decimal
+from threading import Barrier
+
+import pytest
+from django.contrib.auth.models import User
+from django.db import IntegrityError, close_old_connections, connection
+
+from pyracast.accounts.models import Tenant
+from pyracast.epias import (
+    TIMEZONE,
+    EpiasClient,
+    EpiasError,
+    EpiasScheduleUnit,
+    OfficialKgupDay,
+    OfficialKgupHour,
+)
+from pyracast.errors import ForbiddenError
+from pyracast.metering import official_schedules
+from pyracast.metering.models import (
+    OfficialScheduleHour,
+    OfficialScheduleMapping,
+    OfficialScheduleSnapshot,
+    OfficialScheduleUnit,
+)
+from pyracast.metering.official_schedules import (
+    OfficialScheduleUnitInput,
+    collect_official_schedule,
+    configure_official_schedule,
+    official_schedule_configured,
+    official_schedule_hours,
+    revoke_official_schedule,
+)
+from pyracast.plants.models import MeasurementBasis, Plant
+from pyracast.regions.models import Region
+from pyracast.trash import purge_expired
+from tests.support.account_sessions import elsewhere
+from tests.support.concurrency import paused_in
+from tests.support.domain import NOW, System
+from tests.support.official_schedule import permit_without_job_lease
+from tests.support.plant_operations import make_plant
+from tests.support.trash_operations import sibling_plant
+
+pytestmark = pytest.mark.django_db(transaction=True)
+
+DAY = date(2025, 12, 2)
+START = datetime(2025, 12, 1, 21, tzinfo=UTC)
+END = START + timedelta(days=1)
+FIRST = OfficialScheduleUnitInput(31, 841, "40W000000000841Z")
+SECOND = OfficialScheduleUnitInput(31, 842, "40W000000000842Z")
+REPLACEMENT = OfficialScheduleUnitInput(35, 941, FIRST.uevcb_eic)
+
+
+class ScheduleProvider(EpiasClient):
+    def __init__(self, units: tuple[OfficialScheduleUnitInput, ...] = (FIRST, SECOND)) -> None:
+        self.units = units
+        self.values = {FIRST.uevcb_id: Decimal("1.375"), SECOND.uevcb_id: Decimal("2.750")}
+        self.requests: list[tuple[int, int, date]] = []
+        self.catalogs: list[tuple[int, date]] = []
+        self.retrieved_at = NOW
+        self.arrive: Callable[[], None] = lambda: None
+        self.catalog_arrive: Callable[[], None] = lambda: None
+        self.name = "Confirmed unit"
+        self.response_unit: int | None = None
+        self.present: set[int] | None = None
+        self.partial: int | None = None
+
+    def schedule_units(
+        self, organization_id: int, target_date: date, *, deadline: float | None = None
+    ) -> tuple[EpiasScheduleUnit, ...]:
+        assert not connection.in_atomic_block
+        self.catalogs.append((organization_id, target_date))
+        self.catalog_arrive()
+        return tuple(
+            EpiasScheduleUnit(unit.uevcb_id, unit.uevcb_eic, self.name)
+            for unit in self.units
+            if unit.organization_id == organization_id
+        )
+
+    def first_kgup(
+        self,
+        organization_id: int,
+        uevcb_id: int,
+        target_date: date,
+        *,
+        deadline: float | None = None,
+    ) -> OfficialKgupDay:
+        assert not connection.in_atomic_block
+        self.requests.append((organization_id, uevcb_id, target_date))
+        self.arrive()
+        start = datetime.combine(target_date, datetime.min.time(), TIMEZONE).astimezone(UTC)
+        count = 1 if self.partial == uevcb_id else 24
+        hours = tuple(
+            OfficialKgupHour(start + timedelta(hours=i), self.values.get(uevcb_id, Decimal("0")))
+            for i in range(count)
+            if self.present is None or uevcb_id in self.present
+        )
+        return OfficialKgupDay(
+            organization_id, self.response_unit or uevcb_id, target_date, self.retrieved_at, hours
+        )
+
+
+@pytest.fixture
+def site(monkeypatch: pytest.MonkeyPatch) -> tuple[System, Plant]:
+    return make_plant(monkeypatch)
+
+
+def configure(
+    site: tuple[System, Plant],
+    provider: ScheduleProvider,
+    *,
+    units: tuple[OfficialScheduleUnitInput, ...] = (FIRST,),
+    starts_on: date = DAY,
+    ends_before: date | None = None,
+    measurement_basis: MeasurementBasis | None = MeasurementBasis.NET_EXPORT,
+) -> OfficialScheduleMapping:
+    system, plant = site
+    return configure_official_schedule(
+        plant.pk,
+        actor=system.admin,
+        starts_on=starts_on,
+        ends_before=ends_before,
+        units=units,
+        measurement_basis=measurement_basis,
+        client=provider,
+    )
+
+
+def test_explicit_date_scoped_configuration_checks_authority_and_uses_new_unit_for_later_days(
+    site: tuple[System, Plant],
+) -> None:
+    system, plant = site
+    provider = ScheduleProvider()
+    assert not official_schedule_configured(plant)
+    with pytest.raises(ForbiddenError):
+        configure_official_schedule(
+            plant.pk,
+            actor=system.member,
+            starts_on=DAY,
+            ends_before=None,
+            units=(FIRST,),
+            client=provider,
+        )
+    assert provider.catalogs == []
+    mapping = configure(site, provider)
+    assert mapping.configured_by_id == system.admin.pk
+    assert mapping.units.get().name == "Confirmed unit"
+    assert official_schedule_configured(plant)
+    assert configure(site, provider).pk == mapping.pk
+    with pytest.raises(EpiasError, match="epias_schedule_mapping_overlap"):
+        configure(site, provider, measurement_basis=MeasurementBasis.AC_GENERATION)
+    assert collect_official_schedule(mapping.pk, DAY, client=provider)
+    next_day = DAY + timedelta(days=1)
+    changed = configure(
+        site,
+        ScheduleProvider((REPLACEMENT,)),
+        units=(REPLACEMENT,),
+        starts_on=next_day,
+        measurement_basis=None,
+    )
+    mapping.refresh_from_db()
+    assert mapping.ends_before == next_day
+    with pytest.raises(EpiasError, match="epias_schedule_mapping_unavailable"):
+        collect_official_schedule(mapping.pk, next_day, client=provider)
+    with pytest.raises(EpiasError, match="epias_schedule_mapping_unavailable"):
+        collect_official_schedule(changed.pk, DAY, client=provider)
+    assert collect_official_schedule(changed.pk, next_day, client=ScheduleProvider((REPLACEMENT,)))
+    hours = official_schedule_hours(plant, START, END + timedelta(days=1))
+    assert len(hours) == 48
+    assert (hours[0].mapping_id, hours[0].measurement_basis) == (
+        mapping.pk,
+        MeasurementBasis.NET_EXPORT,
+    )
+    assert (hours[24].mapping_id, hours[24].measurement_basis) == (changed.pk, None)
+    assert hours[24].planned_mwh == Decimal("0")
+    with pytest.raises(ForbiddenError):
+        revoke_official_schedule(changed.pk, actor=system.member)
+    assert revoke_official_schedule(changed.pk, actor=system.admin)
+    assert not revoke_official_schedule(changed.pk, actor=system.admin)
+    assert not revoke_official_schedule(90_000_001, actor=system.admin)
+    assert len(official_schedule_hours(plant, START, END + timedelta(days=1))) == 24
+    assert OfficialScheduleSnapshot.objects.filter(mapping=changed).exists()
+
+
+def test_multi_unit_plan_is_atomic_idempotent_and_revisions_select_by_retrieval(
+    site: tuple[System, Plant],
+) -> None:
+    _, plant = site
+    provider = ScheduleProvider()
+    mapping = configure(site, provider, units=(SECOND, FIRST))
+    first = collect_official_schedule(mapping.pk, DAY, client=provider)
+    assert first is not None
+    assert provider.catalogs == [(FIRST.organization_id, DAY)] * 2
+    assert provider.requests == [
+        (unit.organization_id, unit.uevcb_id, DAY) for unit in (FIRST, SECOND)
+    ]
+    assert [unit["uevcb_eic"] for unit in first.unit_series] == [FIRST.uevcb_eic, SECOND.uevcb_eic]
+    assert first.unit_series[0]["items"][0] == [START.isoformat(), "1.375000"]
+    hours = official_schedule_hours(plant, START, END)
+    assert len(hours) == 24
+    assert {hour.planned_mwh for hour in hours} == {Decimal("4.125")}
+    assert [(hour.interval_start, hour.interval_end) for hour in hours] == [
+        (START + timedelta(hours=i), START + timedelta(hours=i + 1)) for i in range(24)
+    ]
+    assert official_schedule_hours(plant, START, END, known_by=NOW - timedelta(seconds=1)) == []
+
+    provider.values[FIRST.uevcb_id] = Decimal("1.375000")
+    provider.retrieved_at += timedelta(minutes=1)
+    repeated = collect_official_schedule(mapping.pk, DAY, client=provider)
+    assert repeated is not None
+    assert repeated.pk == first.pk
+    provider.values[FIRST.uevcb_id] = Decimal("2")
+    corrected = collect_official_schedule(mapping.pk, DAY, client=provider)
+    assert corrected is not None
+    assert corrected.pk != first.pk
+    assert {hour.planned_mwh for hour in official_schedule_hours(plant, START, END)} == {
+        Decimal("4.75")
+    }
+    assert official_schedule_hours(plant, START, END, known_by=NOW) == hours
+
+    provider.retrieved_at = NOW
+    provider.values[FIRST.uevcb_id] = Decimal("9")
+    stale = collect_official_schedule(mapping.pk, DAY, client=provider)
+    assert stale is not None
+    assert stale.pk == corrected.pk
+    provider.retrieved_at += timedelta(minutes=2)
+    provider.values[FIRST.uevcb_id] = Decimal("1.375")
+    reverted = collect_official_schedule(mapping.pk, DAY, client=provider)
+    assert reverted is not None
+    assert reverted.content_sha256 == first.content_sha256
+    assert reverted.pk not in {first.pk, corrected.pk}
+    assert OfficialScheduleSnapshot.objects.count() == 3
+    assert OfficialScheduleHour.objects.count() == 72
+    assert [
+        hour.interval_start
+        for hour in official_schedule_hours(
+            plant, START + timedelta(hours=4), START + timedelta(hours=5)
+        )
+    ] == [START + timedelta(hours=4)]
+
+    outside = Tenant.objects.create(name="Other")
+    outside_region = Region.objects.create(
+        tenant=outside, name="Other region", latitude=40, longitude=29, timezone="Europe/Istanbul"
+    )
+    other_plant = Plant.objects.create(region=outside_region, name="Other plant")
+    assert official_schedule_hours(other_plant, START, END) == []
+
+
+def test_missing_or_superseded_evidence_cannot_publish_an_incomplete_or_wrong_archive(
+    site: tuple[System, Plant],
+) -> None:
+    system, plant = site
+    provider = ScheduleProvider()
+    mapping = configure(site, provider, units=(FIRST, SECOND))
+    with (
+        permit_without_job_lease(system.admin, NOW) as publication,
+        pytest.raises(EpiasError, match="epias_schedule_mapping_unavailable"),
+    ):
+        collect_official_schedule(mapping.pk, DAY, client=provider, publication=publication)
+    assert OfficialScheduleSnapshot.objects.count() == 0
+    assert collect_official_schedule(mapping.pk, DAY, client=provider)
+    provider.present = set()
+    assert collect_official_schedule(mapping.pk, DAY, client=provider) is None
+    provider.present = {FIRST.uevcb_id}
+    with pytest.raises(EpiasError, match="epias_official_schedule_partial"):
+        collect_official_schedule(mapping.pk, DAY, client=provider)
+    provider.present = None
+    provider.partial = SECOND.uevcb_id
+    with pytest.raises(EpiasError, match="epias_official_schedule_partial"):
+        collect_official_schedule(mapping.pk, DAY, client=provider)
+    provider.partial = None
+    provider.response_unit = 999
+    with pytest.raises(EpiasError, match="epias_schedule_identity_mismatch"):
+        collect_official_schedule(mapping.pk, DAY, client=provider)
+    with pytest.raises(EpiasError, match="epias_schedule_identity_mismatch"):
+        collect_official_schedule(mapping.pk, DAY, client=ScheduleProvider((SECOND, REPLACEMENT)))
+    assert OfficialScheduleSnapshot.objects.count() == 1
+    assert OfficialScheduleHour.objects.count() == 24
+    with pytest.raises(EpiasError, match="invalid_epias_schedule_period"):
+        collect_official_schedule(mapping.pk, NOW.date() + timedelta(days=1), client=provider)
+    provider.response_unit = None
+
+    def revoke_while_fetching() -> None:
+        provider.arrive = lambda: None
+        assert revoke_official_schedule(mapping.pk, actor=system.admin)
+
+    provider.arrive = revoke_while_fetching
+    with pytest.raises(EpiasError, match="epias_schedule_mapping_unavailable"):
+        collect_official_schedule(mapping.pk, DAY, client=provider)
+    assert OfficialScheduleSnapshot.objects.count() == 1
+    assert not official_schedule_configured(plant)
+    assert official_schedule_hours(plant, START, END) == []
+
+
+def test_concurrent_reads_publish_the_same_snapshot_once(site: tuple[System, Plant]) -> None:
+    mapping = configure(site, ScheduleProvider())
+    fetched = Barrier(2)
+
+    def deliver() -> int:
+        close_old_connections()
+        try:
+            provider = ScheduleProvider()
+
+            def wait_for_peer() -> None:
+                fetched.wait(timeout=15)
+
+            provider.arrive = wait_for_peer
+            snapshot = collect_official_schedule(mapping.pk, DAY, client=provider)
+            assert snapshot is not None
+            return snapshot.pk
+        finally:
+            connection.close()
+
+    with ThreadPoolExecutor(max_workers=2) as workers:
+        ids = list(workers.map(lambda _: deliver(), range(2)))
+    assert ids[0] == ids[1]
+    assert OfficialScheduleSnapshot.objects.count() == 1
+    assert OfficialScheduleHour.objects.count() == 24
+
+
+def test_postgres_scope_constraints_and_erasure_preserve_unrelated_history(
+    site: tuple[System, Plant],
+) -> None:
+    system, plant = site
+    provider = ScheduleProvider()
+    mapping = configure(site, provider)
+    snapshot = collect_official_schedule(mapping.pk, DAY, client=provider)
+    assert snapshot is not None
+    with pytest.raises(IntegrityError, match="officialschedulemapping_plant_period_excl"):
+        OfficialScheduleMapping.objects.create(plant=plant, starts_on=DAY)
+    with pytest.raises(IntegrityError, match="officialscheduleunit_mapping_id_uniq"):
+        OfficialScheduleUnit.objects.create(
+            mapping=mapping,
+            organization_id=40,
+            uevcb_id=FIRST.uevcb_id,
+            uevcb_eic=SECOND.uevcb_eic,
+        )
+    with pytest.raises(IntegrityError, match="officialschedulehour_interval_start_chk"):
+        OfficialScheduleHour.objects.create(
+            snapshot=snapshot, interval_start=START + timedelta(minutes=30), planned_mwh=1
+        )
+    with pytest.raises(IntegrityError, match="mapping identity is immutable"):
+        OfficialScheduleMapping.objects.filter(pk=mapping.pk).update(measurement_basis=None)
+    with pytest.raises(IntegrityError, match="snapshots are immutable"):
+        OfficialScheduleSnapshot.objects.filter(pk=snapshot.pk).update(retrieved_at=NOW)
+
+    Region.objects.filter(pk=system.region.pk).update(deleted_at=NOW - timedelta(days=50))
+    assert official_schedule_hours(plant, START, END) == []
+    assert not official_schedule_configured(plant)
+    with pytest.raises(EpiasError, match="epias_schedule_mapping_unavailable"):
+        collect_official_schedule(mapping.pk, DAY, client=provider)
+    purge_expired(NOW)
+    assert not OfficialScheduleMapping.objects.filter(pk=mapping.pk).exists()
+    assert OfficialScheduleUnit.objects.count() == 0
+    assert OfficialScheduleSnapshot.objects.count() == 0
+    assert OfficialScheduleHour.objects.count() == 0
+
+
+@pytest.mark.parametrize(
+    "units",
+    [
+        (),
+        (FIRST, FIRST),
+        (FIRST, REPLACEMENT),
+        (OfficialScheduleUnitInput(0, 841, FIRST.uevcb_eic),),
+        (OfficialScheduleUnitInput(31, 841, "invalid"),),
+    ],
+)
+def test_invalid_unit_selection_never_requests_an_aggregate(
+    site: tuple[System, Plant],
+    units: tuple[OfficialScheduleUnitInput, ...],
+) -> None:
+    provider = ScheduleProvider()
+    with pytest.raises(EpiasError, match="invalid_epias_schedule_mapping"):
+        configure(site, provider, units=units)
+    assert provider.catalogs == []
+    with pytest.raises(EpiasError, match="invalid_epias_schedule_period"):
+        configure(site, provider, starts_on=DAY, ends_before=DAY)
+    assert provider.catalogs == []
+    assert OfficialScheduleMapping.objects.count() == 0
+
+
+def test_read_requires_aware_delivery_and_retrieval_intervals(
+    site: tuple[System, Plant],
+) -> None:
+    _, plant = site
+    with pytest.raises(ValueError, match="timezone-aware interval"):
+        official_schedule_hours(plant, START.replace(tzinfo=None), END)
+    with pytest.raises(ValueError, match="nonempty interval"):
+        official_schedule_hours(plant, END, START)
+    with pytest.raises(ValueError, match="timezone-aware retrieval"):
+        official_schedule_hours(plant, START, END, known_by=NOW.replace(tzinfo=None))
+
+
+def test_different_operators_cannot_concurrently_assign_the_same_unit_in_one_workspace(
+    site: tuple[System, Plant],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system, plant = site
+    sibling = sibling_plant(system)
+    peer = User.objects.create(username="other-admin", is_staff=True, is_superuser=True)
+    first_provider = ScheduleProvider((FIRST,))
+    peer_provider = ScheduleProvider((FIRST, REPLACEMENT))
+
+    def assign(
+        target: Plant, actor: User, unit: OfficialScheduleUnitInput, provider: ScheduleProvider
+    ) -> OfficialScheduleMapping:
+        return configure_official_schedule(
+            target.pk,
+            actor=actor,
+            starts_on=DAY,
+            ends_before=None,
+            units=(unit,),
+            client=provider,
+        )
+
+    def reject_concurrent_verification() -> None:
+        with pytest.raises(EpiasError) as denied:
+            elsewhere(lambda: assign(sibling, peer, FIRST, peer_provider))
+        assert str(denied.value) == "market_account_unavailable"
+        assert peer_provider.catalogs == []
+        assert peer_provider.requests == []
+
+    def assign_to_sibling() -> str:
+        with pytest.raises(EpiasError) as rejected:
+            assign(sibling, peer, REPLACEMENT, peer_provider)
+        return str(rejected.value)
+
+    first_provider.catalog_arrive = reject_concurrent_verification
+    with monkeypatch.context() as write_pause:
+        original, failure = paused_in(
+            write_pause,
+            official_schedules,
+            "_reject_shared_units",
+            lambda: assign(plant, system.admin, FIRST, first_provider),
+            assign_to_sibling,
+            require_blocking=True,
+        )
+
+    assert first_provider.catalogs == [(FIRST.organization_id, DAY)]
+    assert peer_provider.catalogs == [(REPLACEMENT.organization_id, DAY)]
+    assert failure == "epias_schedule_unit_scope_overlap"
+    assert OfficialScheduleMapping.objects.count() == 1
+
+    other = Tenant.objects.create(name="Separate workspace")
+    Region.objects.filter(pk=sibling.region_id).update(tenant=other)
+    independent = configure((system, sibling), ScheduleProvider())
+    assert independent.plant_id != original.plant_id
+    for mapping in (original, independent):
+        unit = mapping.units.get()
+        assert collect_official_schedule(
+            mapping.pk,
+            DAY,
+            client=ScheduleProvider(
+                (OfficialScheduleUnitInput(unit.organization_id, unit.uevcb_id, unit.uevcb_eic),)
+            ),
+        )
+    for mapping in (original, independent):
+        seen = official_schedule_hours(mapping.plant, START, END)
+        assert {hour.mapping_id for hour in seen} == {mapping.pk}
+
+
+def test_reassignment_can_start_when_previous_scope_ends(site: tuple[System, Plant]) -> None:
+    system, plant = site
+    sibling = sibling_plant(system)
+    provider = ScheduleProvider()
+    first_end = DAY + timedelta(days=1)
+    configure(site, provider, ends_before=first_end)
+    alternate = (system, sibling)
+    with pytest.raises(EpiasError, match="epias_schedule_unit_scope_overlap"):
+        configure(alternate, provider, starts_on=DAY - timedelta(days=1), ends_before=first_end)
+    earlier = configure(alternate, provider, starts_on=DAY - timedelta(days=1), ends_before=DAY)
+    later = configure(alternate, provider, starts_on=first_end)
+    assert (earlier.plant_id, later.plant_id) == (sibling.pk, sibling.pk)
+    assert plant.pk != sibling.pk
+
+
+def test_collection_refuses_a_future_delivery_day_before_making_a_request(
+    site: tuple[System, Plant],
+) -> None:
+    mapping = configure(site, ScheduleProvider())
+    provider = ScheduleProvider()
+    tomorrow = NOW.date() + timedelta(days=1)
+    with pytest.raises(EpiasError, match="invalid_epias_schedule_period"):
+        collect_official_schedule(mapping.pk, tomorrow, client=provider)
+    assert provider.catalogs == []
+    assert provider.requests == []
+    assert not OfficialScheduleSnapshot.objects.filter(
+        mapping=mapping, target_date=tomorrow
+    ).exists()
+
+
+def test_absurd_unit_metadata_and_aggregate_energy_do_not_publish(
+    site: tuple[System, Plant],
+) -> None:
+    provider = ScheduleProvider()
+    provider.name = "a" * 301
+    with pytest.raises(EpiasError, match="invalid_epias_schema"):
+        configure(site, provider)
+    assert OfficialScheduleMapping.objects.count() == 0
+    provider.name = "Confirmed unit"
+    mapping = configure(site, provider, units=(FIRST, SECOND))
+    provider.values = {FIRST.uevcb_id: Decimal("500000000"), SECOND.uevcb_id: Decimal("500000000")}
+    with pytest.raises(EpiasError, match="invalid_epias_energy"):
+        collect_official_schedule(mapping.pk, DAY, client=provider)
+    assert OfficialScheduleSnapshot.objects.count() == 0
+    assert OfficialScheduleHour.objects.count() == 0

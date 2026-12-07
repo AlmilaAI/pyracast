@@ -1,0 +1,186 @@
+from datetime import timedelta
+
+import httpx
+import pytest
+from django.db import transaction
+from django.utils import timezone
+
+from pyracast.accounts.authorization import Member
+from pyracast.background.clock import Clock
+from pyracast.epias import AUTH_URL, EpiasClient, EpiasError
+from pyracast.metering import market_admission, official_schedules
+from pyracast.metering.jobs import claim_epias_job, run_epias_job
+from pyracast.metering.lookup import run_eic_lookup, seed_eic_lookups
+from pyracast.metering.market_admission import reserve
+from pyracast.metering.market_priority import DISCOVERY, PLAN
+from pyracast.metering.models import (
+    EicLookup,
+    EpiasCollectionJob,
+    MarketAccount,
+    OfficialScheduleJob,
+    OfficialScheduleMapping,
+    ScheduleDiscoveryJob,
+)
+from pyracast.metering.official_schedule_discovery import (
+    enqueue_discovery,
+    run_official_schedule_discovery,
+)
+from pyracast.metering.official_schedule_runtime import run_official_schedule_job
+from pyracast.metering.official_schedules import configure_official_schedule
+from pyracast.trash import RETENTION, purge_expired, trash_region
+from tests.support.concurrency import paused_in
+from tests.support.domain import NOW
+from tests.support.epias import PASSWORD, TICKET, USERNAME
+from tests.support.metering import connect
+from tests.support.official_schedule_jobs import MIDNIGHT, TODAY, UNIT, JobProvider, manual_mapping
+from tests.support.plant_operations import make_plant
+from tests.support.trash_operations import sibling_plant
+
+
+@pytest.mark.django_db(transaction=True)
+def test_purging_a_selected_plan_job_leaves_the_market_account_unreserved(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system, plant = make_plant(monkeypatch)
+    monkeypatch.setattr(official_schedules, "get_epias_client", JobProvider)
+    mapping = manual_mapping(system, plant)
+    job = OfficialScheduleJob.objects.create(mapping=mapping, target_date=TODAY, available_at=NOW)
+    trash_region(Member(system.member), system.tenant.pk, system.region.pk)
+    purge_at = NOW + RETENTION
+
+    reservation, purged = paused_in(
+        monkeypatch,
+        market_admission,
+        "_set_dispatch_time",
+        lambda: reserve(purge_at, PLAN),
+        lambda: purge_expired(purge_at),
+    )
+    assert purged == {"regions": 1, "plants": 1}
+    assert not OfficialScheduleJob.objects.filter(pk=job.pk).exists()
+    assert reservation is None
+    account = MarketAccount.objects.get()
+    assert (account.kind, account.work_id, account.reserved_until) == ("", None, None)
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("kind", [PLAN, DISCOVERY])
+def test_a_schedule_job_observes_its_own_pause_on_dispatch_and_worker_delivery(
+    monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
+    system, plant = make_plant(monkeypatch)
+    provider = JobProvider()
+    monkeypatch.setattr(official_schedules, "get_epias_client", lambda: provider)
+    deadline = NOW + timedelta(minutes=2)
+    job: OfficialScheduleJob | ScheduleDiscoveryJob
+    if kind == PLAN:
+        mapping = manual_mapping(system, plant)
+        job = OfficialScheduleJob.objects.create(
+            mapping=mapping, target_date=TODAY, available_at=NOW
+        )
+        run = run_official_schedule_job
+    else:
+        meter = connect(plant, system.admin)
+        EpiasCollectionJob.objects.filter(connection=meter).update(
+            available_at=deadline + timedelta(days=1)
+        )
+        enqueue_discovery(NOW)
+        job = ScheduleDiscoveryJob.objects.get(connection_revision__connection=meter)
+        run = run_official_schedule_discovery
+    job.provider_pause_until = deadline
+    job.save(update_fields=("provider_pause_until",))
+    calls = list(provider.calls)
+    assert reserve(NOW) is None
+    assert not run(job.pk, now=NOW)
+    job.refresh_from_db()
+    assert (job.attempts, job.dispatched_at, job.lease_token) == (0, None, None)
+    assert provider.calls == calls
+    assert MarketAccount.objects.get().provider_pause_until is None
+    assert reserve(deadline) == (kind, job.pk)
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize(
+    ("header", "seconds"),
+    [("0", 30), ("1", 30), ("-1", 900), (None, 900), ("invalid", 900), ("75", 75)],
+)
+def test_repeated_throttling_bounds_all_market_requests(
+    monkeypatch: pytest.MonkeyPatch, header: str | None, seconds: int
+) -> None:
+    system, plant = make_plant(monkeypatch, eic="40W000000000831Z")
+    monkeypatch.setattr(official_schedules, "get_epias_client", JobProvider)
+    mapping = manual_mapping(system, plant)
+    current = MIDNIGHT + timedelta(hours=1)
+    plan = OfficialScheduleJob.objects.create(
+        mapping=mapping,
+        target_date=TODAY,
+        available_at=current,
+        retry_until=current + timedelta(days=1),
+    )
+    monkeypatch.setattr(timezone, "now", lambda: current)
+    monkeypatch.setattr(Clock, "elapsed", lambda _clock: 0.0)
+    requests: list[str] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        requests.append(request.url.path)
+        if str(request.url) == AUTH_URL:
+            return httpx.Response(201, text=TICKET)
+        if len(requests) == 2:
+            assert request.url.path.endswith("/uevcb-list")
+            return httpx.Response(
+                200, json={"items": [{"id": UNIT.uevcb_id, "eic": UNIT.uevcb_eic}]}
+            )
+        return httpx.Response(429, headers={"Retry-After": header} if header is not None else {})
+
+    def verify() -> None:
+        configure_official_schedule(
+            plant.pk, actor=system.admin, starts_on=TODAY, ends_before=None, units=(UNIT,)
+        )
+
+    with httpx.Client(transport=httpx.MockTransport(respond)) as transport:
+        client = EpiasClient(transport, username=USERNAME, password=PASSWORD)
+        monkeypatch.setattr(official_schedules, "get_epias_client", lambda: client)
+        assert not run_official_schedule_job(plan.pk, now=current)
+        assert len(requests) == 3
+        assert requests[-1].endswith("/dpp-first-version")
+        plan.refresh_from_db()
+        assert plan.attempts == 0
+        other_plan = OfficialScheduleJob.objects.create(
+            mapping=mapping, target_date=TODAY - timedelta(days=1), available_at=NOW
+        )
+        feed = connect(sibling_plant(system), system.admin)
+        reading = EpiasCollectionJob.objects.get(
+            connection=feed, target_date=TODAY, background=False
+        )
+        enqueue_discovery(current)
+        discovery = ScheduleDiscoveryJob.objects.get(connection_revision__connection=feed)
+        seed_eic_lookups()
+        lookup = EicLookup.objects.get(plant=plant)
+
+        for _ in range(2):
+            deadline = current + timedelta(seconds=seconds)
+            assert MarketAccount.objects.get().provider_pause_until == deadline
+            count = len(requests)
+            current = deadline - timedelta(microseconds=1)
+            assert reserve(current) is None
+            assert not run_official_schedule_job(other_plan.pk, now=current)
+            assert not run_epias_job(reading.pk, now=current, fetch=client.fetch_day)
+            assert not run_official_schedule_discovery(discovery.pk, now=current)
+            run_eic_lookup(lookup.pk, client=client)
+            with pytest.raises(EpiasError, match="market_account_unavailable"):
+                verify()
+            assert len(requests) == count
+            current = deadline
+            with transaction.atomic():
+                assert claim_epias_job(reading.pk, current) is not None
+                transaction.set_rollback(True)
+            with pytest.raises(EpiasError) as refusal:
+                verify()
+            assert refusal.value.http_status == 429
+            assert len(requests) == count + 1
+            assert requests[-1].endswith("/uevcb-list")
+            assert OfficialScheduleMapping.objects.get().pk == mapping.pk
+            mapping.refresh_from_db()
+            assert mapping.ends_before is None
+        assert MarketAccount.objects.get().provider_pause_until == current + timedelta(
+            seconds=seconds
+        )

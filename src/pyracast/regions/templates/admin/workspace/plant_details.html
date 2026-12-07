@@ -1,0 +1,7 @@
+{% extends "admin/workspace/form.html" %}
+{% load i18n %}
+{% block backlink %}<a class="back-link" href="{% url 'admin:workspace_plant' region.pk %}">{{ plant.name }}</a>{% endblock %}
+{% block lead %}<p class="lead">{{ plant.name }} · <a href="{% url 'admin:workspace_tenant' region.tenant_id %}">{{ region.tenant.name }}</a></p>{% endblock %}
+{% block fields %}{% include "admin/workspace/site_fields.html" %}{% endblock %}
+{% block submit %}{% translate "Save changes" %}{% endblock %}
+{% block cancel %}{% url 'admin:workspace_plant' region.pk %}{% endblock %}

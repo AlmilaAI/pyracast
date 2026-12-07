@@ -1,0 +1,5 @@
+{% extends "mail/base.html" %}{% load i18n %}
+{% block title %}{% translate "Your Pyracast verification code" %}{% endblock %}
+{% block label %}{% translate "Your Pyracast verification code" %}{% endblock %}
+{% block content %}{% translate "Your Pyracast verification code" as code_title %}
+{% include "account/email/code_message_content.html" %}{% endblock %}

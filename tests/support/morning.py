@@ -1,0 +1,232 @@
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
+from typing import Any
+
+import httpx
+import pytest
+from allauth.account.models import EmailAddress
+from django.apps import apps
+from django.conf import LazySettings
+from django.db.models import QuerySet
+from django.utils import timezone
+from dramatiq import Message
+from dramatiq.brokers.stub import StubBroker
+
+from pyracast.accounts.authorization import Member as WorkspaceMember
+from pyracast.forecast_method.contract import DayStatus, Member
+from pyracast.forecasts.models import CollectionJob
+from pyracast.hosted_weather.plan import HistoryItem
+from pyracast.hosted_weather.store import store_series
+from pyracast.method_forecasts.gate import gate_run
+from pyracast.method_forecasts.models import MethodSlotJob
+from pyracast.method_forecasts.runtime import deliver_method_issue
+from pyracast.notifications.operations import configure_reminders
+from pyracast.openmeteo.access import configured_access
+from pyracast.openmeteo.fetch import fetch_run
+from pyracast.openmeteo.series import HourWindow, Model
+from pyracast.orchestration.dispatcher import phases
+from pyracast.orchestration.kinds import METHOD_ISSUE, register_actors
+from pyracast.plants.models import MethodIssue, Plant, PlantMethodFacts
+from tests.support.domain import System
+from tests.support.hosted_weather import POINT, recorded_history
+from tests.support.method_issues import (
+    enroll,
+    fake_version,
+    neutral_plant,
+    recorded_access,
+    sample_stages,
+    weather_transport,
+)
+from tests.support.notifications import LOCAL_MAIL, member_set
+
+DAY = timedelta(days=1)
+MINUTE = timedelta(minutes=1)
+TICK = timedelta(seconds=5)
+REFERENCE = datetime(2026, 12, 3, 5, 40, tzinfo=UTC)
+WINDOW = tuple(REFERENCE + n * MINUTE for n in (0, 5, 10, 15))
+CATCH_UP = tuple(REFERENCE + n * MINUTE for n in range(45, 196, 30))
+TODAY, TOMORROW, AFTER = (REFERENCE.date() + n * DAY for n in range(3))
+DAYS = (TODAY, TOMORROW, AFTER)
+ICON = Member.ICON_GLOBAL
+GFS = Member.GFS
+GATE_ICON = gate_run(ICON, REFERENCE)
+
+
+def weather(request: httpx.Request, *, missing: int | None = None) -> httpx.Response:
+    data = recorded_history(request).json()
+    hourly = data["hourly"]
+    for field_name, hours in hourly.items():
+        if field_name != "time":
+            valid = next(value for value in hours if value is not None)
+            hourly[field_name] = [valid if value is None else value for value in hours]
+    if missing is not None:
+        hourly["direct_normal_irradiance"][missing] = None
+    return httpx.Response(200, json=data)
+
+
+def hold_run(
+    member: Member,
+    run: datetime,
+    fetched: datetime,
+    *,
+    version: int = 1,
+    missing: int | None = None,
+) -> int:
+    model = Model(member.value)
+    window = HourWindow(run, run + 3 * DAY)
+    series = fetch_run(
+        configured_access(),
+        model,
+        POINT,
+        run,
+        window,
+        now=lambda: fetched,
+        transport=httpx.MockTransport(lambda request: weather(request, missing=missing)),
+    )
+    assert (
+        store_series(HistoryItem(model, "single_run", run, window), series, POINT, version=version)
+        == "stored"
+    )
+    from pyracast.hosted_weather.models import HostedRun
+
+    return HostedRun.objects.get(model=model, run_time=run, version=version).pk
+
+
+def is_gate(request: httpx.Request, member: Member) -> bool:
+    params = request.url.params
+    return params["models"] == member.value and datetime.fromisoformat(params["run"]).replace(
+        tzinfo=UTC
+    ) == gate_run(member, REFERENCE)
+
+
+def is_previous(request: httpx.Request) -> bool:
+    params = request.url.params
+    return params["models"] == ICON and params["run"] == "2026-12-02T18:00"
+
+
+@dataclass
+class Morning:
+    system: System
+    plant: Plant
+    facts: PlantMethodFacts
+    monkeypatch: pytest.MonkeyPatch
+    now: datetime = REFERENCE
+    received: list[httpx.Request] = field(default_factory=list, repr=False)
+
+    def transport(self, answer: Callable[[httpx.Request], httpx.Response] = weather) -> None:
+        self.received = weather_transport(self.monkeypatch, answer)
+
+    def hold_previous(self) -> None:
+        for member in Member:
+            for offset in (1, 2, 3):
+                slot = REFERENCE - offset * DAY
+                hold_run(member, gate_run(member, slot), slot)
+
+    def cycle(self, at: datetime, *, deliver: bool = True) -> dict[str, list[int]]:
+        self.now = at
+        broker = StubBroker()
+        actors = register_actors(broker)
+        for _, operation in phases(actors, at):
+            assert not operation().error
+        sent = {
+            name: [Message.decode(queue.get_nowait()).args[0] for _ in range(queue.qsize())]
+            for name, queue in broker.queues.items()
+        }
+        if deliver:
+            for job in sent[actors[METHOD_ISSUE.actor].queue_name]:
+                deliver_method_issue(job)
+        broker.close()
+        return sent
+
+    def rows(self) -> QuerySet[MethodIssue]:
+        return MethodIssue.objects.filter(plant=self.plant).order_by("issued_at", "target_date")
+
+    def job(self) -> MethodSlotJob:
+        return MethodSlotJob.objects.get(plant=self.plant, slot_at=REFERENCE)
+
+    def checks(self) -> QuerySet[Any]:
+        return (
+            apps.get_model("method_forecasts", "MethodCheck")
+            .objects.filter(job=self.job())
+            .order_by("check_at")
+        )
+
+
+@pytest.fixture
+def morning(monkeypatch: pytest.MonkeyPatch, settings: LazySettings) -> Morning:
+    system, plant = neutral_plant(monkeypatch)
+    facts = enroll(system, plant, monkeypatch, at=REFERENCE - 4 * DAY)
+    CollectionJob.objects.filter(binding=system.binding).update(status="succeeded")
+    system.member.email = "forecast@example.com"
+    system.member.save(update_fields=("email",))
+    EmailAddress.objects.create(
+        user=system.member, email=system.member.email, primary=True, verified=True
+    )
+    configure_reminders(
+        WorkspaceMember(system.member),
+        system.tenant.pk,
+        system.region.pk,
+        expected_member_set=member_set(system.tenant.pk),
+        language="en",
+        enabled=True,
+        recipients=["forecast@example.com"],
+        times=["09:00", "10:00"],
+        now=REFERENCE - 4 * DAY,
+    )
+    recorded_access(monkeypatch, settings)
+    settings.MAILERS = LOCAL_MAIL
+    scenario = Morning(system, plant, facts, monkeypatch)
+    monkeypatch.setattr(timezone, "now", lambda: scenario.now)
+    clock = SimpleNamespace(now=lambda _: scenario.now)
+    monkeypatch.setattr("pyracast.forecasts.runtime.datetime", clock)
+    monkeypatch.setattr("pyracast.notifications.runtime.datetime", clock)
+    scenario.transport()
+    return scenario
+
+
+def morning_version(scenario: Morning, *, before_return: Callable[[], None] | None = None) -> None:
+    from pyracast.forecast_method.contract import MethodInput, MethodOutput
+    from pyracast.method_forecasts import issue
+    from tests.support.method_issues import VERSION
+
+    fake_version(scenario.monkeypatch, before_return=before_return)
+    fake = issue.forecast
+
+    def forecast(version: str, inputs: MethodInput) -> MethodOutput:
+        from dataclasses import replace
+
+        output = fake(version, inputs)
+        days = []
+        for day in output.days:
+            used = tuple(run.member for run in inputs.runs if run.day == day.day)
+            status: DayStatus = "issued" if len(used) >= 2 else "too_few_members"
+            days.append(
+                replace(
+                    day,
+                    members_used=used,
+                    status=status,
+                    hours=day.hours if status == "issued" else (),
+                    stages=day.stages if status == "issued" else sample_stages(0),
+                )
+            )
+        return replace(output, days=tuple(days))
+
+    scenario.monkeypatch.setattr(issue, "forecast", forecast)
+    scenario.monkeypatch.setattr(issue, "VERSIONS", {VERSION: forecast})
+
+
+def forecast_payloads(row: MethodIssue) -> dict[str, Any]:
+    assert row.payloads is not None
+    return {
+        resolution: {
+            **payload,
+            "provenance": {
+                key: value
+                for key, value in payload["provenance"].items()
+                if key not in ("slot_at", "issued_at")
+            },
+        }
+        for resolution, payload in row.payloads.items()
+    }

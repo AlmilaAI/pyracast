@@ -1,0 +1,12 @@
+{% load i18n %}{% autoescape off %}Pyracast
+
+{% translate "Workspace invitation" %}
+
+{% blocktranslate %}You are invited to {{ workspace }}.{% endblocktranslate %}
+
+{% translate "Invited role" %}: {{ role }}
+{% translate "Invitation expires" %}: {{ expires }}
+
+{% blocktranslate %}Sign in or create an account with {{ email }}, then verify your email to accept the invitation.{% endblocktranslate %}
+
+{% translate "Review invitation" %}: {{ action_url }}{% endautoescape %}

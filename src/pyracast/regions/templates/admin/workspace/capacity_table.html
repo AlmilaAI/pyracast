@@ -1,0 +1,22 @@
+{% load i18n capacity_format %}
+{% if capacity_rows %}
+  {% if not in_capacity_form %}<h3 id="capacity-title">{% translate "Capacity" %}</h3>{% endif %}
+  <div class="table-wrap" role="region" aria-labelledby="capacity-title">
+    <table class="table table--stack">
+      <thead><tr>
+        <th scope="col">{% translate "Applies from" %}</th>
+        <th scope="col">{% translate "Grid export limit (MW)" %}</th>
+        <th scope="col">{% translate "Panel capacity (MWp)" %}</th>
+      </tr></thead>
+      <tbody>{% for row, state in capacity_rows %}<tr>
+        <th scope="row" data-label="{% translate "Applies from" %}">
+          <time datetime="{{ row.first_day|date:'Y-m-d' }}">{{ row.first_day|date:"j M Y" }}</time>
+          {% if state == "current" %}<span class="badge badge--approved">{% translate "Current" %}</span>
+          {% elif state == "planned" %}<span class="badge">{% translate "Planned" %}</span>{% endif %}
+        </th>
+        <td data-label="{% translate "Grid export limit (MW)" %}">{{ row.export_limit_mw|capacity_number }}</td>
+        <td data-label="{% translate "Panel capacity (MWp)" %}">{{ row.dc_capacity_mw|capacity_number }}</td>
+      </tr>{% endfor %}</tbody>
+    </table>
+  </div>
+{% endif %}

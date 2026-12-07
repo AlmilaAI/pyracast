@@ -1,0 +1,708 @@
+from collections.abc import Callable
+from dataclasses import dataclass, replace
+from typing import TYPE_CHECKING, Any, cast
+
+from django import forms
+from django.contrib import messages
+from django.contrib.auth.models import User
+from django.core.exceptions import NON_FIELD_ERRORS, ObjectDoesNotExist, ValidationError
+from django.db.models import QuerySet
+from django.http import Http404, HttpRequest, HttpResponse, HttpResponseBadRequest
+from django.shortcuts import get_object_or_404, redirect
+from django.template.response import TemplateResponse
+from django.urls import reverse
+from django.utils import timezone
+from django.utils.translation import gettext as _
+from django.utils.translation import gettext_lazy
+from django.views.decorators.debug import sensitive_post_parameters, sensitive_variables
+from django.views.decorators.http import require_http_methods, require_POST
+from rest_framework.exceptions import ValidationError as APIValidationError
+
+from pyracast.accounts.authorization import Platform
+from pyracast.connections.contracts import ProviderError
+from pyracast.connections.models import SiteBinding
+from pyracast.connections.setup import SetupOutcome, save_provider_setup
+from pyracast.epias import TIMEZONE
+from pyracast.errors import ConflictError, DomainError, ErrorCode
+from pyracast.forecasts.models import HistoricalReferenceImport
+from pyracast.forecasts.quota import QuotaExceededError, RequestDeferredError
+from pyracast.forecasts.validation import validate_binding
+from pyracast.metering.models import EpiasConnection
+from pyracast.metering.operations import (
+    connect_epias,
+    disconnect_epias,
+    reconnect_epias,
+    retry_eic_lookup,
+)
+from pyracast.method_forecasts.operator import (
+    ProposedFacts,
+    proposed_facts,
+    store_facts,
+    tracking_at_approved_location,
+)
+from pyracast.method_forecasts.retrospective import computable_period, has_requests
+from pyracast.method_forecasts.weather_history_operations import retry_weather_history
+from pyracast.plants.approval import (
+    BLOCKER_MESSAGES,
+    DECLARATION_CHANGED,
+    ReviewDecision,
+    ReviewSnapshot,
+    approval_blockers,
+    approve_region,
+    decide_review,
+    declarations,
+    fingerprint_of,
+)
+from pyracast.plants.capacity import in_force, local_day, plant_capacity, row_state
+from pyracast.plants.models import MountingType, Plant, PlantSubmission
+from pyracast.plants.parameters import declaration
+from pyracast.platform_admin.forms import (
+    BindingActionForm,
+    EpiasConnectionForm,
+    EpiasRevisionForm,
+    ProviderSetupForm,
+    ReviewDecisionForm,
+    WeatherHistoryRetryForm,
+    add_refusal,
+    form_data,
+    validation_failure_message,
+)
+from pyracast.platform_admin.plants import ForecastDetailsForm, format_plain_decimal_value
+from pyracast.platform_admin.production_review import production_review
+from pyracast.platform_admin.read_models import production_review_url, review_context
+from pyracast.platform_admin.weather_history import (
+    HISTORY_ANCHOR,
+    approval_estimate,
+    preparation_context,
+    weather_history_notices,
+)
+from pyracast.providers import adapter_for
+from pyracast.regions.models import (
+    Region,
+    RegionLocationChangeRequest,
+    RegionStatus,
+    active_region,
+)
+from pyracast.regions.operations import approve_location_change, reject_location_change
+from pyracast.regions.review import SETUP_CHANGED, STATUS_CHANGED, TRANSITIONS
+
+if TYPE_CHECKING:
+    from pyracast.platform_admin.site import PlatformAdminSite
+
+type Notice = tuple[int, str]
+type Action = Callable[[HttpRequest, PlantPage], Notice | None]
+
+SETUP_REFUSED = gettext_lazy(
+    "The setup could not be applied. Check the values or reload if the plant or account changed."
+)
+RELOAD_PLANT = "reload_plant"
+DECLARATION_CHANGED_CODE = "declaration_changed"
+QUEUED_PRODUCTION_ACTIONS = ("epias_connect", "epias_reconnect", "epias_retry")
+PRODUCTION_ACTIONS = (*QUEUED_PRODUCTION_ACTIONS, "epias_disconnect")
+
+
+@dataclass(frozen=True)
+class PlantPage:
+    region: Region
+    binding: SiteBinding | None
+    plants: QuerySet[Plant]
+    plant: Plant | None
+    epias_connection: EpiasConnection | None
+    setup_form: ProviderSetupForm
+    action_form: BindingActionForm
+    epias_form: EpiasConnectionForm
+    epias_revision_form: EpiasRevisionForm
+    forecast_details: ProposedFacts | None
+    facts_form: ForecastDetailsForm | None
+
+
+def _actor(request: HttpRequest) -> User:
+    return cast(User, request.user)
+
+
+def _setup_initial(region: Region, binding: SiteBinding | None) -> dict[str, Any]:
+    return {
+        "expected_revision": region.revision,
+        "expected_binding_id": binding.pk if binding else None,
+        "account_mode": "existing" if binding else "new",
+        "existing_account": (
+            f"{binding.provider_account_id}:{binding.provider_account.credential_revision}"
+            if binding
+            else ""
+        ),
+        "site_id": binding.site_id if binding else "",
+        "capacity_kw": binding.capacity_kw if binding else None,
+        "dc_capacity_kw": binding.dc_capacity_kw if binding else None,
+        "power_basis": binding.power_basis if binding else "ac",
+        "installation_date": binding.installation_date if binding else None,
+        "azimuth_degrees": binding.azimuth_degrees if binding else 0,
+        "losses_percent": binding.losses_percent if binding else 0,
+        "settings_verification_reference": (
+            binding.settings_verification_reference if binding else ""
+        ),
+    }
+
+
+def _action_initial(region: Region, binding: SiteBinding | None) -> dict[str, Any]:
+    validated_at = binding.validated_at if binding else None
+    return {
+        "expected_revision": region.revision,
+        "binding_id": binding.pk if binding else None,
+        "credential_revision": binding.provider_account.credential_revision if binding else None,
+        "expected_validated_at": validated_at.isoformat() if validated_at else "",
+        "expected_status": region.status,
+    }
+
+
+def _page(request: HttpRequest, region_id: int, action: str | None) -> PlantPage:
+    region = get_object_or_404(Region.objects.active().select_related("tenant"), pk=region_id)
+    binding = SiteBinding.objects.filter(region=region, region_revision=region.revision).first()
+    plants = Plant.objects.filter(region=region).select_related(
+        "current_configuration", "submission"
+    )
+    primary_plant = plants.first()
+    connection = (
+        EpiasConnection.objects.filter(plant=primary_plant).first() if primary_plant else None
+    )
+    if connection is not None and primary_plant is not None:
+        connection.plant = primary_plant
+    record = declaration(primary_plant) if primary_plant is not None else None
+    data = form_data(request)
+    facts = None
+    facts_form = None
+    saves_facts = action == "save_forecast_details"
+    configuration = primary_plant.current_configuration if primary_plant is not None else None
+    if (
+        primary_plant is not None
+        and configuration is not None
+        and tracking_at_approved_location(primary_plant, region)
+    ):
+        primary_plant.region = region
+        today = local_day(timezone.now(), region.timezone)
+        proposal = proposed_facts(primary_plant, today)
+        if proposal.revision:
+            facts = proposal
+            facts_form = ForecastDetailsForm(
+                data if saves_facts else None,
+                prefix="facts",
+                initial={
+                    "expected_revision": facts.revision,
+                    "region_revision": region.revision,
+                    "altitude_m": format_plain_decimal_value(facts.altitude_m) or None,
+                    "history_from": facts.history_from,
+                },
+            )
+            facts_form.fields["history_from"].widget.attrs.update(
+                min=configuration.production_start.isoformat(), max=today.isoformat()
+            )
+    if saves_facts and facts_form is None and primary_plant is not None:
+        facts_form = ForecastDetailsForm(data, prefix="facts")
+    use_review_form = action not in (*PRODUCTION_ACTIONS, "configure") and not (
+        saves_facts and facts_form is not None
+    )
+    return PlantPage(
+        region=region,
+        binding=binding,
+        plants=plants,
+        plant=primary_plant,
+        epias_connection=connection,
+        setup_form=ProviderSetupForm(
+            data if action == "configure" else None, initial=_setup_initial(region, binding)
+        ),
+        action_form=BindingActionForm(
+            data if use_review_form else None,
+            initial=_action_initial(region, binding),
+        ),
+        epias_form=EpiasConnectionForm(
+            data if action == "epias_connect" else None,
+            prefix="epias",
+            initial={
+                "expected_eic": record.eic if record else "",
+                "parameters_revision": primary_plant.parameters_revision if primary_plant else None,
+                "connection_revision": connection.revision if connection else None,
+            },
+        ),
+        epias_revision_form=EpiasRevisionForm(
+            data if action in PRODUCTION_ACTIONS and action != "epias_connect" else None,
+            prefix="epias",
+        ),
+        forecast_details=facts,
+        facts_form=facts_form,
+    )
+
+
+def _applied(
+    form: forms.Form, operation: Callable[[], Notice | None], *, named: bool = False
+) -> Notice | None:
+    """`named` shows the operation's own refusal; its messages are translated texts."""
+    if not form.is_valid():
+        return None
+    try:
+        return operation()
+    except RequestDeferredError as error:
+        form.add_error(
+            None,
+            _("Update the private API key before validating this connection again.")
+            if error.available_at is None
+            else _("The provider is limiting requests. Wait before validating again."),
+        )
+    except QuotaExceededError:
+        form.add_error(
+            None, _("The provider's request budget is unavailable. Try validation later.")
+        )
+    except ProviderError as error:
+        form.add_error(None, validation_failure_message(error))
+    except ConflictError as refusal:
+        if refusal.message in (SETUP_CHANGED, STATUS_CHANGED):
+            code = RELOAD_PLANT
+        elif refusal.message == DECLARATION_CHANGED:
+            code = DECLARATION_CHANGED_CODE
+        else:
+            code = refusal.code
+        form.add_error(None, ValidationError(refusal.message, code=code))
+    except ValidationError as refusal:
+        form.add_error(None, " ".join(refusal.messages) if named else str(SETUP_REFUSED))
+    except ObjectDoesNotExist, APIValidationError:
+        form.add_error(None, str(SETUP_REFUSED))
+    return None
+
+
+@sensitive_variables()
+def configure(request: HttpRequest, page: PlantPage) -> Notice | None:
+    form = page.setup_form
+
+    @sensitive_variables()
+    def save() -> Notice | None:
+        try:
+            outcome = save_provider_setup(
+                _actor(request),
+                page.region.pk,
+                expected_revision=form.cleaned_data["expected_revision"],
+                expected_binding_id=form.cleaned_data["expected_binding_id"],
+                account=form.account(),
+                binding=form.binding(),
+            )
+        except ValidationError as refusal:
+            if not hasattr(refusal, "error_dict"):
+                raise
+            form.add_error(None, refusal)
+            return None
+        if outcome == SetupOutcome.SAVED:
+            return messages.SUCCESS, _(
+                "Private provider setup saved. Validate the connection before approval."
+            )
+        return messages.INFO, _("Nothing changed.")
+
+    return _applied(form, save, named=True)
+
+
+def validate(request: HttpRequest, page: PlantPage) -> Notice | None:
+    form = page.action_form
+
+    def run() -> Notice | None:
+        current = form.current_binding(page.region)
+        if current is None:
+            form.add_error(None, str(SETUP_REFUSED))
+            return None
+        # The page names the validation it saw, so a repeated submit spends no second request.
+        if current.validated_at != form.cleaned_data["expected_validated_at"]:
+            form.add_error(
+                None,
+                _(
+                    "This connection was validated after this page opened. "
+                    "Reload the page before validating again."
+                ),
+            )
+            return None
+        validate_binding(
+            _actor(request),
+            current.pk,
+            adapter_for(current),
+            timezone.now(),
+            credential_revision=form.cleaned_data["credential_revision"],
+        )
+        return messages.SUCCESS, _(
+            "The current provider connection is validated. The plant can now be approved."
+        )
+
+    return _applied(form, run)
+
+
+def approve(request: HttpRequest, page: PlantPage) -> Notice | None:
+    form = page.action_form
+    for name in ("expected_status", "declaration"):
+        form.fields[name].required = True
+
+    def run() -> Notice:
+        current = form.current_binding(page.region)
+        seen = ReviewSnapshot(
+            form.cleaned_data["expected_status"],
+            form.cleaned_data["expected_revision"],
+            form.cleaned_data["declaration"],
+        )
+        approval = approve_region(
+            _actor(request),
+            page.region.pk,
+            current.pk if current else None,
+            timezone.now(),
+            seen=seen,
+            credential_revision=form.cleaned_data["credential_revision"],
+        )
+        if approval.changed:
+            return messages.SUCCESS, _("Plant approved.")
+        return messages.INFO, _("This plant is already approved.")
+
+    return _applied(form, run, named=True)
+
+
+def unknown(_request: HttpRequest, page: PlantPage) -> None:
+    if page.action_form.is_valid():
+        page.action_form.add_error(None, str(SETUP_REFUSED))
+
+
+def _epias(
+    page: PlantPage, form: forms.Form, operation: Callable[[Plant], Notice]
+) -> Notice | None:
+    if not form.is_valid():
+        return None
+    try:
+        if page.plant is None:
+            raise DomainError(ErrorCode.CONFIGURATION_UNAVAILABLE)
+        return operation(page.plant)
+    except DomainError as error:
+        form.add_error(None, " ".join(error.messages))
+    except ObjectDoesNotExist, ValidationError:
+        form.add_error(
+            None,
+            _(
+                "The plant's technical details are unavailable or changed. "
+                "Approve the current technical details and reload before connecting."
+            ),
+        )
+    return None
+
+
+def epias_connect(request: HttpRequest, page: PlantPage) -> Notice | None:
+    form = page.epias_form
+
+    def connect(target_plant: Plant) -> Notice:
+        connect_epias(target_plant.pk, access=Platform(_actor(request)), **form.cleaned_data)
+        return messages.INFO, ""
+
+    return _epias(page, form, connect)
+
+
+def epias_reconnect(request: HttpRequest, page: PlantPage) -> Notice | None:
+    form = page.epias_revision_form
+
+    def reconnect(target_plant: Plant) -> Notice:
+        revision = form.cleaned_data["connection_revision"]
+        if revision is None:
+            raise DomainError(ErrorCode.CONFIGURATION_UNAVAILABLE)
+        reconnect_epias(target_plant.pk, access=Platform(_actor(request)), **form.cleaned_data)
+        return messages.INFO, ""
+
+    return _epias(page, form, reconnect)
+
+
+def epias_retry(request: HttpRequest, page: PlantPage) -> Notice | None:
+    form = page.epias_revision_form
+
+    def retry(target_plant: Plant) -> Notice:
+        retry_eic_lookup(
+            target_plant.pk,
+            access=Platform(_actor(request)),
+            parameters_revision=form.cleaned_data["parameters_revision"],
+        )
+        return messages.INFO, ""
+
+    return _epias(page, form, retry)
+
+
+def epias_disconnect(request: HttpRequest, page: PlantPage) -> Notice | None:
+    form = page.epias_revision_form
+
+    def disconnect(target_plant: Plant) -> Notice:
+        if disconnect_epias(
+            target_plant.pk,
+            access=Platform(_actor(request)),
+            parameters_revision=form.cleaned_data["parameters_revision"],
+            connection_revision=form.cleaned_data["connection_revision"],
+        ):
+            return messages.SUCCESS, _(
+                "EPİAŞ connection disconnected. Saved production remains available."
+            )
+        return messages.INFO, _("This plant is not connected to EPİAŞ.")
+
+    return _epias(page, form, disconnect)
+
+
+def save_forecast_details(request: HttpRequest, page: PlantPage) -> Notice | None:
+    form = page.facts_form
+    if form is None or page.plant is None:
+        unknown(request, page)
+        return None
+    if not form.is_valid():
+        return None
+    try:
+        store_facts(_actor(request), page.plant, **form.cleaned_data)
+    except ValidationError as refusal:
+        add_refusal(form, refusal)
+        return None
+    return messages.SUCCESS, _("Forecast details saved.")
+
+
+ACTIONS: dict[str, Action] = {
+    "configure": configure,
+    "validate": validate,
+    "approve": approve,
+    "epias_connect": epias_connect,
+    "epias_disconnect": epias_disconnect,
+    "epias_reconnect": epias_reconnect,
+    "epias_retry": epias_retry,
+    "save_forecast_details": save_forecast_details,
+}
+
+
+def _render(request: HttpRequest, site: PlatformAdminSite, page: PlantPage) -> TemplateResponse:
+    binding = page.binding
+    primary_plant = page.plant
+    blockers = approval_blockers(binding, binding.provider_account) if binding else []
+    # One read feeds what the page shows, the plant name its headings carry and the hash its
+    # approval sends.
+    shown = declarations(page.region.pk)
+    if shown:
+        shown[0][0].region = page.region
+    page.action_form.show_declaration(fingerprint_of(shown))
+    try:
+        review = review_context(page.region.pk, include_current_binding=binding is not None)
+    except Region.DoesNotExist as missing:
+        raise Http404 from missing
+    review["plant_summary"] = replace(
+        review["plant_summary"],
+        plant_name=next((shown_plant.name for shown_plant, _record in shown), page.region.name),
+    )
+    approved = (
+        page.region.status == RegionStatus.APPROVED
+        and page.region.approved_revision == page.region.revision
+    )
+    configuration = primary_plant.current_configuration if primary_plant is not None else None
+    mounting = configuration.mounting_type if configuration is not None else None
+    stale_review = page.setup_form.has_error(NON_FIELD_ERRORS, RELOAD_PLANT) or (
+        page.action_form.has_error(NON_FIELD_ERRORS, RELOAD_PLANT)
+    )
+    stale_facts = page.facts_form is not None and page.facts_form.has_error(
+        NON_FIELD_ERRORS, ErrorCode.CONFLICT
+    )
+    capacity = next((plant_capacity(shown_plant) for shown_plant, _record in shown), None)
+    rows = capacity[1] if capacity is not None else ()
+    now = timezone.now()
+    today = local_day(now, page.region.timezone)
+    current = in_force(rows, today)
+    approvable = (page.region.status, RegionStatus.APPROVED) in TRANSITIONS
+    can_approve = not blockers if binding else any(record is not None for _plant, record in shown)
+    fixed_panels = any(
+        record is not None and record.mounting_type == MountingType.FIXED
+        for _plant, record in shown
+    )
+    quote = (
+        approval_estimate(shown, now)
+        if approvable and not stale_review and (binding or can_approve)
+        else None
+    )
+    approval_descriptions = " ".join(
+        identifier
+        for enabled, identifier in (
+            (fixed_panels, "fixed-panel-forecast-hint"),
+            (bool(blockers), "approve-hint"),
+            (quote is not None, "weather-approval-estimate"),
+        )
+        if enabled
+    )
+    weather_preparation = (
+        preparation_context(shown[0][0] if shown else None, now) | weather_history_notices(request)
+        if approved
+        else {}
+    )
+    return TemplateResponse(
+        request,
+        "admin/regions/region/setup.html",
+        {
+            **site.each_context(request),
+            **review,
+            **weather_preparation,
+            "workspace_section": "plants",
+            "title": _("Review and set up %(name)s") % {"name": page.region.name},
+            "region": page.region,
+            "plants": page.plants,
+            "capacity_rows": [(row, row_state(row, current, today)) for row in reversed(rows)],
+            "declarations": [
+                (shown_plant, record, isinstance(record, PlantSubmission))
+                for shown_plant, record in shown
+            ],
+            "can_edit_plant": any(
+                shown_plant.current_configuration_id is None for shown_plant, _record in shown
+            ),
+            "fixed_panels": fixed_panels,
+            "weather_approval": quote,
+            "approval_descriptions": approval_descriptions,
+            "binding": binding,
+            "imports": HistoricalReferenceImport.objects.filter(binding__region=page.region)
+            .select_related("imported_by")
+            .order_by("-created_at", "-pk")[:20],
+            "official_schedules_available": primary_plant is not None
+            and approved
+            and page.region.timezone == TIMEZONE.key,
+            "fixed_forecasts_unavailable": approved and mounting == MountingType.FIXED,
+            "forecast_details_missing": approved
+            and mounting == MountingType.TRACKING
+            and not Plant.objects.forecast_enrollment(page.region.pk),
+            "forecast_details": page.forecast_details,
+            "forecast_altitude": format_plain_decimal_value(page.forecast_details.altitude_m)
+            if page.forecast_details is not None and page.forecast_details.altitude_recorded_here
+            else "",
+            "facts_form": page.facts_form,
+            "show_stale_facts_values": stale_facts and mounting == MountingType.TRACKING,
+            "retrospective_available": primary_plant is not None
+            and (computable_period(primary_plant, now) is not None or has_requests(primary_plant)),
+            "active_provider_delay": bool(
+                binding
+                and binding.provider_account.request_blocked_until
+                and binding.provider_account.request_blocked_until > now
+            ),
+            "setup_form": page.setup_form,
+            "action_form": page.action_form,
+            "stale_review": stale_review,
+            "review_reload": stale_review
+            or page.action_form.has_error(NON_FIELD_ERRORS, DECLARATION_CHANGED_CODE)
+            or stale_facts,
+            "epias_form": page.epias_form,
+            "epias_revision_form": page.epias_revision_form,
+            "epias_connection": page.epias_connection,
+            "production": production_review(primary_plant, page.epias_connection, now),
+            "plant": primary_plant,
+            "can_approve": can_approve,
+            "approvable": approvable,
+            "approval_blockers": [BLOCKER_MESSAGES[blocker] for blocker in blockers],
+        },
+        status=400 if request.method == "POST" else 200,
+    )
+
+
+@sensitive_variables()
+@sensitive_post_parameters("api_key")
+@require_http_methods(["GET", "POST"])
+def plant(request: HttpRequest, region_id: int, *, site: PlatformAdminSite) -> HttpResponse:
+    action = request.POST.get("action") if request.method == "POST" else None
+    if action == "retry_weather_history":
+        return _retry_history(request, region_id)
+    page = _page(request, region_id, action)
+    if request.method == "POST":
+        notice = ACTIONS.get(action or "", unknown)(request, page)
+        if notice is not None:
+            fragment = HISTORY_ANCHOR if action == "approve" else None
+            if notice[1]:
+                messages.add_message(request, *notice, extra_tags=fragment or "")
+            if action in QUEUED_PRODUCTION_ACTIONS:
+                return redirect(production_review_url(page.region.pk))
+            return redirect(
+                reverse("admin:workspace_plant", args=(page.region.pk,), fragment=fragment)
+            )
+    return _render(request, site, page)
+
+
+def _retry_history(request: HttpRequest, region_id: int) -> HttpResponse:
+    form = WeatherHistoryRetryForm(request.POST)
+    if not form.is_valid():
+        return HttpResponseBadRequest()
+    region = get_object_or_404(Region.objects.active().only("tenant_id"), pk=region_id)
+    plant_id = Plant.objects.filter(region=region).values_list("pk", flat=True).first()
+    access_refused = form.cleaned_data["reason"] == "access"
+    changed = plant_id is not None and retry_weather_history(
+        Platform(_actor(request)),
+        region.tenant_id,
+        plant_id,
+        timezone.now(),
+        expected_access_refused=access_refused,
+        load_id=form.cleaned_data["load_id"],
+    )
+    if changed:
+        notice = (
+            _("The weather service can be tried again.")
+            if access_refused
+            else _("Weather history will try again.")
+        )
+        messages.success(request, notice, extra_tags=HISTORY_ANCHOR)
+    else:
+        messages.info(request, _("Nothing to retry."), extra_tags=HISTORY_ANCHOR)
+    return redirect(reverse("admin:workspace_plant", args=(region.pk,), fragment=HISTORY_ANCHOR))
+
+
+DECISION_NOTICES = {
+    "reject": (
+        gettext_lazy("Plant not approved."),
+        gettext_lazy("This plant is already marked not approved."),
+    ),
+    "suspend": (
+        gettext_lazy("Plant suspended."),
+        gettext_lazy("This plant is already suspended."),
+    ),
+    "approve_location": (
+        gettext_lazy("Location change approved."),
+        gettext_lazy("This location change is already approved."),
+    ),
+    "reject_location": (
+        gettext_lazy("Location change rejected."),
+        gettext_lazy("This location change is already rejected."),
+    ),
+}
+
+
+LOCATION_DECISIONS = {
+    "approve_location": approve_location_change,
+    "reject_location": reject_location_change,
+}
+
+
+def _decide(actor: User, region_id: int, form: ReviewDecisionForm) -> bool:
+    action = form.cleaned_data["action"]
+    if action in ReviewDecision.values:
+        return decide_review(
+            actor, region_id, action, reason=form.cleaned_data["decision_reason"], seen=form.seen()
+        )
+    change = RegionLocationChangeRequest.objects.get(
+        active_region("region__"), pk=form.cleaned_data["location_change_id"], region_id=region_id
+    )
+    return LOCATION_DECISIONS[action](
+        actor,
+        change.pk,
+        expected_revision=form.cleaned_data["expected_revision"],
+        expected_status=form.cleaned_data["expected_status"],
+        reason=form.cleaned_data["decision_reason"],
+    ).changed
+
+
+@require_POST
+def decision(request: HttpRequest, region_id: int) -> HttpResponse:
+    get_object_or_404(Region.objects.active(), pk=region_id)
+    form = ReviewDecisionForm(request.POST)
+    if not form.is_valid():
+        messages.error(
+            request, _("Choose a review action and reload the current plant before continuing.")
+        )
+        return redirect("admin:workspace_plant", region_id=region_id)
+    try:
+        changed = _decide(_actor(request), region_id, form)
+    except DomainError as refusal:
+        messages.error(request, " ".join(refusal.messages))
+    except ObjectDoesNotExist, ValidationError:
+        messages.error(
+            request, _("The review could not be applied. Reload and review the current plant.")
+        )
+    else:
+        done, unchanged = DECISION_NOTICES[form.cleaned_data["action"]]
+        if changed:
+            messages.success(request, str(done))
+        else:
+            messages.info(request, str(unchanged))
+    return redirect("admin:workspace_plant", region_id=region_id)

@@ -1,0 +1,693 @@
+from dataclasses import replace
+from datetime import UTC, date, datetime, time, timedelta
+from decimal import Decimal
+from io import BytesIO
+from pathlib import Path
+from typing import Any
+from zoneinfo import ZoneInfo
+
+import pytest
+from django.contrib.auth.models import User
+from django.test import Client
+from openpyxl import load_workbook
+from openpyxl.worksheet.worksheet import Worksheet
+
+from pyracast.accounts.models import Membership, Tenant, WorkspaceRole
+from pyracast.metering.models import (
+    OfficialScheduleHour,
+    OfficialScheduleMapping,
+    OfficialScheduleSnapshot,
+    OfficialScheduleUnit,
+)
+from pyracast.plants.compared_hours import ComparedHour
+from pyracast.plants.comparison_workbook import comparison_workbook
+from pyracast.plants.models import MeasurementBasis, ProductionObservation
+from pyracast.regions.models import Region
+from tests.support.domain import NOW
+from tests.support.method_issues import FACTS, enrol_capacity
+from tests.support.series_reads import (
+    HOUR,
+    SeriesReads,
+    company_plan,
+    local_day,
+    official_day,
+    official_mapping,
+    plan_day_start,
+    retrospective_plan_issue,
+)
+from tests.support.series_reads import series_reads_fixture as series_reads_fixture
+
+ZONE = ZoneInfo("Europe/Istanbul")
+MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+
+
+def _rows(sheet: Worksheet) -> list[tuple[Any, ...]]:
+    return list(sheet.values)
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("language", ["en", "tr"])
+def test_first_kgup_and_company_keep_their_labels_values_and_access_in_comparison_exports(
+    series_reads: SeriesReads, language: str
+) -> None:
+    read = series_reads
+    target = local_day(-1)
+    read.issue(-1, issued_at=plan_day_start(read, -1) - 13 * HOUR, power_mw=9)
+    read.meter(-1, 8)
+    official_day(read, official_mapping(read, MeasurementBasis.NET_EXPORT), -1, energy={12: 12})
+    company_plan(read, -1, {12: 14}, priced=True)
+    viewer = User.objects.create_user("comparison-reader")
+    Membership.objects.create(tenant=read.system.tenant, user=viewer)
+    client = Client()
+    client.force_login(viewer)
+    headers = {"Accept-Language": language}
+    noon = datetime.combine(target, time(12))
+    dates = {"start_date": target.isoformat(), "end_date": target.isoformat()}
+
+    answer = client.get(read.path("performance"), dates, headers=headers)
+    assert answer.status_code == 200, answer.content
+    assert answer.json()["plan_comparison"]["source"] == "first_kgup"
+
+    for source, planned_mwh, title, heading in (
+        (
+            "first_kgup",
+            12,
+            "\u0130lk KGÜP" if language == "tr" else "First KGÜP",
+            "\u0130lk KGÜP (MWh)" if language == "tr" else "First KGÜP (MWh)",
+        ),
+        (
+            "company",
+            14,
+            "Bildirilen plan" if language == "tr" else "Submitted plan",
+            "Santral plan\u0131 (MWh)" if language == "tr" else "Plant plan (MWh)",
+        ),
+    ):
+        query = dates | {"plan_mode": "live", "plan_source": source}
+        answer = client.get(read.path("performance"), query, headers=headers)
+        assert answer.status_code == 200, answer.content
+        comparison = answer.json()
+        [day] = comparison["days"]
+        assert comparison["plan_comparison"]["source"] == day["plan_comparison"]["source"] == source
+        [hour] = [
+            row
+            for row in day["plan_comparison"]["hours"]
+            if datetime.fromisoformat(row["start"]).astimezone(ZONE).hour == noon.hour
+        ]
+        assert (
+            hour["planned_energy_mwh"],
+            hour["actual_energy_mwh"],
+            hour["forecast_energy_mwh"],
+        ) == (
+            planned_mwh,
+            8,
+            9,
+        )
+        assert (hour["plan_cost"], hour["pyracast_cost"], hour["savings"], hour["currency"]) == (
+            None,
+            None,
+            None,
+            None,
+        )
+
+        response = client.get(read.path("performance/export"), query, headers=headers)
+        assert response.status_code == 200, response.content
+        workbook = load_workbook(BytesIO(response.content))
+        try:
+            sheet = workbook[title]
+            assert sheet["B1"].value == heading
+            [row] = [row for row in _rows(sheet)[1:] if row[0] == noon]
+            assert row[1:5] == (planned_mwh, 8, 9, planned_mwh - 9)
+            assert sheet.max_column == (8 if source == "first_kgup" else 7)
+        finally:
+            workbook.close()
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("language", ["en", "tr"])
+def test_automatic_workbook_exports_both_measures_and_hourly_values(
+    series_reads: SeriesReads, language: str
+) -> None:
+    read = series_reads
+    target = local_day(-3)
+    incomplete_day = local_day(-1)
+    slot = datetime.combine(local_day(-4), time(8, 50), ZONE)
+    closest_power_mw = 2
+    fallback_power_mw = 5
+    meter_hour_mwh = 1
+    planned_hour_mwh = Decimal(3)
+    fallback_slot = slot + timedelta(days=2, hours=1)
+    read.issue(-3, issued_at=slot, power_mw=closest_power_mw)
+    read.issue(-3, issued_at=slot + timedelta(hours=1), power_mw=6)
+    read.issue(-2, issued_at=slot + timedelta(days=1), power_mw=4)
+    read.issue(-1, issued_at=slot + timedelta(days=2), power_mw=2)
+    read.issue(-1, issued_at=fallback_slot, power_mw=fallback_power_mw)
+    for offset in (-3, -2, -1):
+        read.meter(offset, energy_mwh=meter_hour_mwh)
+    gap = datetime.combine(incomplete_day, time(12), ZONE)
+    ProductionObservation.objects.filter(plant=read.plant, starts_at=gap).delete()
+    mapping = OfficialScheduleMapping.objects.create(
+        plant=read.plant, starts_on=target, measurement_basis=MeasurementBasis.NET_EXPORT
+    )
+    OfficialScheduleUnit.objects.create(
+        mapping=mapping, organization_id=17, uevcb_id=29, uevcb_eic="40W0123456789ABC"
+    )
+    snapshot = OfficialScheduleSnapshot.objects.create(
+        mapping=mapping, target_date=target, retrieved_at=NOW, content_sha256="a" * 64
+    )
+    noon = datetime.combine(target, time(12))
+    OfficialScheduleHour.objects.create(
+        snapshot=snapshot, interval_start=noon.replace(tzinfo=ZONE), planned_mwh=planned_hour_mwh
+    )
+
+    response = read.client.get(
+        read.path("performance/export"),
+        {
+            "start_date": target.isoformat(),
+            "end_date": incomplete_day.isoformat(),
+            "plan_mode": "automatic",
+        },
+        headers={"Accept-Language": language},
+    )
+    assert response.status_code == 200, response.content
+    daily, hourly = load_workbook(BytesIO(response.content)).worksheets
+    reference = slot.replace(tzinfo=None)
+    daylight_hours = 11
+    measured_mwh = 24 * meter_hour_mwh
+    closest_mwh = daylight_hours * closest_power_mw
+    daily_rows = _rows(daily)[1:]
+    [incomplete_row] = [row for row in daily_rows if row[0].date() == incomplete_day]
+    target_hours = [row for row in _rows(hourly)[1:] if row[0].date() == target]
+    if language == "tr":
+        date_heading, start, end, actual, plan_heading, difference, reference_heading = (
+            "Tarih",
+            "Başlang\u0131ç",
+            "Bitiş",
+            "Gerçekleşen (MWh)",
+            "Santral plan\u0131 (KGÜP), MWh",
+            "Pyracast \u2212 gerçekleşen (MWh)",
+            "Tahmin saati",
+        )
+    else:
+        date_heading, start, end, actual, plan_heading, difference, reference_heading = (
+            "Date",
+            "Start",
+            "End",
+            "Actual (MWh)",
+            "Plant plan (KGÜP), MWh",
+            "Pyracast \u2212 actual (MWh)",
+            "Forecast time",
+        )
+    columns = (actual, "Pyracast (MWh)", plan_heading)
+    plan_difference, forecast_error, plan_error, hours, provisional = (
+        (
+            "Plan \u2212 gerçekleşen (MWh)",
+            "Pyracast ortalama saatlik hata (MW)",
+            "Santral plan\u0131 ortalama saatlik hata (MW)",
+            "Karş\u0131laşt\u0131r\u0131lan saat",
+            "Geçici",
+        )
+        if language == "tr"
+        else (
+            "Plan \u2212 actual (MWh)",
+            "Pyracast average hourly error (MW)",
+            "Plant plan average hourly error (MW)",
+            "Hours compared",
+            "Provisional",
+        )
+    )
+    assert _rows(daily)[0] == (
+        date_heading,
+        *columns,
+        difference,
+        plan_difference,
+        forecast_error,
+        plan_error,
+        hours,
+        provisional,
+        reference_heading,
+    )
+    assert _rows(hourly)[0] == (
+        start,
+        end,
+        *columns,
+        difference,
+        plan_difference,
+        provisional,
+        reference_heading,
+    )
+    assert daily["B2"].number_format == hourly["C2"].number_format == "#,##0.00"
+    assert daily_rows[0] == (
+        datetime.combine(target, time.min),
+        measured_mwh,
+        closest_mwh,
+        None,
+        closest_mwh - measured_mwh,
+        None,
+        1,
+        2,
+        1,
+        None,
+        reference,
+    )
+    assert incomplete_row == (
+        datetime.combine(incomplete_day, time.min),
+        None,
+        daylight_hours * fallback_power_mw,
+        None,
+        None,
+        None,
+        4,
+        None,
+        10,
+        None,
+        fallback_slot.replace(tzinfo=None),
+    )
+    assert [row[3] for row in target_hours] == [closest_power_mw] * daylight_hours
+    assert [(row[0], row[4]) for row in target_hours if row[4] is not None] == [
+        (noon, planned_hour_mwh)
+    ]
+    assert [row[-1] for row in target_hours] == [reference] * daylight_hours
+    [noon_row] = [row for row in target_hours if row[0] == noon]
+    assert noon_row[5:8] == (1, 2, None)
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("historical", [False, True])
+def test_imported_schedule_exports_only_its_selected_comparison(
+    series_reads: SeriesReads, historical: bool
+) -> None:
+    read = series_reads
+    day = local_day(-1)
+    decision = datetime.combine(local_day(-2), time(12), ZONE)
+    start = datetime.combine(day, time(12), ZONE)
+    forecast = decision - timedelta(hours=2)
+    read.issue(-1, issued_at=forecast, slot_at=forecast, power_mw=9)
+    if historical:
+        retrospective_plan_issue(read, -1, time(8, 50), power_mw=6)
+    read.meter(-1, 8)
+    response = read.client.post(
+        read.path("production-plan"),
+        {
+            "plans": [
+                {
+                    "target_date": day.isoformat(),
+                    "decision_at": decision.isoformat(),
+                    "measurement_basis": "net_export",
+                    "source_version": "desk-1",
+                    "hours": [
+                        {
+                            "starts_at": start.isoformat(),
+                            "energy_mwh": "12",
+                            "shortfall_cost_per_mwh": "10",
+                            "surplus_cost_per_mwh": "4",
+                            "currency": "TRY",
+                        }
+                    ],
+                }
+            ]
+        },
+        content_type="application/json",
+    )
+    assert response.status_code == 200, response.content
+    response = read.client.get(
+        read.path("performance/export"),
+        {"plan_mode": "historical" if historical else "live"},
+        headers={"Accept-Language": "en"},
+    )
+    assert response.status_code == 200
+    workbook = load_workbook(BytesIO(response.content))
+    sheet = workbook["Plan simulation" if historical else "Submitted plan"]
+    [header, row] = _rows(sheet)
+    assert header[3] == ("Simulated forecast (MWh)" if historical else "Pyracast (MWh)")
+    assert row[:6] == (
+        start.replace(tzinfo=None),
+        12,
+        8,
+        6 if historical else 9,
+        2 if historical else 3,
+        decision.replace(tzinfo=None),
+    )
+    assert row[-2:] == (32 if historical else 30, "TRY")
+    assert sheet["H2"].data_type == "n"
+    assert sheet.tables["PlantPlanComparison"].ref == "A1:I2"
+    if historical:
+        note = sheet["G2"].comment
+        assert note is not None
+        assert "Uses plant settings approved after the forecast time." in note.text
+    else:
+        assert sheet["G2"].comment is None
+
+
+@pytest.mark.django_db(transaction=True)
+def test_unpriced_plan_export_distinguishes_simulated_and_unavailable_forecasts(
+    series_reads: SeriesReads,
+) -> None:
+    read = series_reads
+    retrospective_plan_issue(read, -2, time(8, 50), power_mw=6, assumed=False)
+    days = (local_day(-2), local_day(-1))
+    plans = [
+        {
+            "target_date": day.isoformat(),
+            "decision_at": datetime.combine(day - timedelta(days=1), time(12), ZONE).isoformat(),
+            "measurement_basis": "net_export",
+            "source_version": "desk-1",
+            "hours": [
+                {"starts_at": datetime.combine(day, time(12), ZONE).isoformat(), "energy_mwh": 10}
+            ],
+        }
+        for day in days
+    ]
+    imported = read.client.post(
+        read.path("production-plan"), {"plans": plans}, content_type="application/json"
+    )
+    assert imported.status_code == 200, imported.content
+    response = read.client.get(
+        read.path("performance/export"),
+        {
+            "plan_mode": "historical",
+            "start_date": days[0].isoformat(),
+            "end_date": days[1].isoformat(),
+        },
+        headers={"Accept-Language": "en"},
+    )
+    assert response.status_code == 200, response.content
+    sheet = load_workbook(BytesIO(response.content))["Plan simulation"]
+    assert sheet.tables["PlantPlanComparison"].ref == "A1:G3"
+    assert sheet["D2"].value == 6
+    assert sheet["G2"].comment is not None
+    assert "Simulation calculated on" in sheet["G2"].comment.text
+    assert "settings approved after" not in sheet["G2"].comment.text
+    assert sheet["D3"].value is None
+    assert sheet["G3"].value is None
+    assert sheet["G3"].comment is None
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize(
+    ("language", "titles", "labels", "kind"),
+    [
+        (
+            "en",
+            ("Daily comparison", "Hourly comparison"),
+            (
+                "Date",
+                "Start",
+                "End",
+                "Actual (MWh)",
+                "Pyracast (MWh)",
+                "Pyracast \u2212 actual (MWh)",
+                "Forecast time",
+            ),
+            "comparison",
+        ),
+        (
+            "tr",
+            ("Günlük karş\u0131laşt\u0131rma", "Saatlik karş\u0131laşt\u0131rma"),
+            (
+                "Tarih",
+                "Başlang\u0131ç",
+                "Bitiş",
+                "Gerçekleşen (MWh)",
+                "Pyracast (MWh)",
+                "Pyracast \u2212 gerçekleşen (MWh)",
+                "Tahmin saati",
+            ),
+            "karsilastirma",
+        ),
+    ],
+)
+def test_workbook_contains_daily_and_hourly_values_for_the_applied_range(
+    series_reads: SeriesReads,
+    language: str,
+    titles: tuple[str, str],
+    labels: tuple[str, str, str, str, str, str, str],
+    kind: str,
+    tmp_path: Path,
+) -> None:
+    read = series_reads
+    plant_name = "=1+1 Çam"
+    read.plant.name = plant_name
+    read.plant.save(update_fields=["name"])
+    slot = datetime.combine(local_day(-3), time(8, 50), ZONE)
+    read.issue(-2, slot_at=slot, issued_at=slot, power_mw=8, missing_hour_energy=12)
+    late_slot = slot.replace(hour=9)
+    read.issue(-2, slot_at=late_slot, issued_at=late_slot, power_mw=2)
+    read.meter(-2, 4, by_hour={12: 0, 13: 10})
+    archived = read.retrospective(-3, time(8, 50), power_mw=5)
+    archived_slot = datetime.combine(local_day(-4), time(8, 50))
+    assert archived.issued_at.astimezone(ZONE).replace(tzinfo=None) != archived_slot
+    read.meter(-3, 2)
+    query = {
+        "start_date": local_day(-3).isoformat(),
+        "end_date": local_day(-1).isoformat(),
+        "forecast_time": "08:50",
+    }
+    [estimated, day, missing] = read.read("performance", **query)["days"]
+
+    response = read.client.get(
+        read.path("performance/export"),
+        query,
+        headers={"Accept": f"{MIME};q=0.9", "Accept-Language": language},
+    )
+    assert response.status_code == 200
+    assert response.headers["Content-Type"] == MIME
+    assert response.headers["Content-Language"] == language
+    assert "no-store" in response.headers["Cache-Control"]
+    assert (
+        response.headers["Content-Disposition"]
+        == f'attachment; filename="pyracast-11-cam-{local_day(-3)}-{local_day(-1)}-{kind}.xlsx"'
+    )
+
+    file = tmp_path / f"comparison-{language}.xlsx"
+    file.write_bytes(response.content)
+    workbook = load_workbook(file)
+    assert workbook.sheetnames == list(titles)
+    daily, hourly = workbook.worksheets
+    assert daily.freeze_panes == hourly.freeze_panes == "A2"
+    assert daily.tables["DailyComparison"].ref == "A1:E4"
+    hour_count = len(day["hours"]) + len(estimated["hours"])
+    assert hourly.tables["HourlyComparison"].ref == f"A1:F{hour_count + 1}"
+    assert daily["A2"].is_date
+    assert daily["E2"].is_date
+    assert daily["E3"].is_date
+    assert hourly["A2"].is_date
+    assert daily["B2"].data_type == daily["C2"].data_type == "n"
+    assert daily["B2"].number_format == "#,##0.00"
+    date_label, start, end, *measures = labels
+    header, first, populated, blank = _rows(daily)
+    assert header == (date_label, *measures)
+    assert populated == (
+        datetime.combine(local_day(-2), time.min),
+        day["measured_energy_mwh"],
+        day["predicted_energy_mwh"],
+        day["error_mwh"],
+        slot.replace(tzinfo=None),
+    )
+    assert estimated["status"] == "matched"
+    assert first == (
+        datetime.combine(local_day(-3), time.min),
+        estimated["measured_energy_mwh"],
+        estimated["predicted_energy_mwh"],
+        estimated["error_mwh"],
+        archived_slot,
+    )
+    assert missing["reason"] == "production_not_in_yet"
+    assert blank[0] == datetime.combine(local_day(-1), time.min)
+    assert blank[1:] == (None,) * 4
+    header, *hours = _rows(hourly)
+    assert header == (start, end, *measures)
+    estimate_hours = hours[: len(estimated["hours"])]
+    issued_hours = hours[len(estimate_hours) :]
+    for row, expected in zip(issued_hours, day["hours"], strict=True):
+        assert row == (
+            datetime.fromisoformat(expected["start"]).astimezone(ZONE).replace(tzinfo=None),
+            datetime.fromisoformat(expected["end"]).astimezone(ZONE).replace(tzinfo=None),
+            expected["measured_energy_mwh"],
+            expected["predicted_energy_mwh"],
+            expected["error_mwh"],
+            slot.replace(tzinfo=None),
+        )
+    assert any(row[2:5] == (0, None, None) for row in hours)
+    assert any(row[4] == -2 for row in hours)
+    assert all(row[5] == archived_slot for row in estimate_hours)
+    assert [row[3] for row in estimate_hours] == [
+        hour["predicted_energy_mwh"] for hour in estimated["hours"]
+    ]
+
+
+@pytest.mark.django_db(transaction=True)
+def test_viewer_can_export_the_full_past_year_and_other_tenants_cannot(
+    series_reads: SeriesReads,
+) -> None:
+    read = series_reads
+    viewer = User.objects.create_user("viewer")
+    Membership.objects.create(tenant=read.system.tenant, user=viewer, role=WorkspaceRole.VIEWER)
+    client = Client()
+    endpoint = read.path("performance/export")
+    anonymous = client.get(endpoint, headers={"Accept": MIME})
+    assert anonymous.status_code == 401
+    assert anonymous.json()["code"] == "not_authenticated"
+    assert "Content-Disposition" not in anonymous.headers
+    client.force_login(viewer)
+    response = client.get(
+        endpoint, {"start_date": local_day(-365).isoformat(), "end_date": local_day(-1).isoformat()}
+    )
+    assert response.status_code == 200
+    workbook = load_workbook(BytesIO(response.content))
+    daily, hourly = workbook.worksheets
+    assert daily.max_row == 366
+    assert daily["A2"].value == datetime.combine(local_day(-365), time.min)
+    assert daily["A366"].value == datetime.combine(local_day(-1), time.min)
+    assert not hourly.tables
+    assert hourly.max_row == 1
+
+    other_tenant = Tenant.objects.create(name="Other")
+    other_region = Region.objects.create(
+        tenant=other_tenant, name="Foreign", latitude=0, longitude=0, timezone="UTC"
+    )
+    foreign = endpoint.replace(f"/regions/{read.system.region.pk}/", f"/regions/{other_region.pk}/")
+    absent = client.get(foreign, headers={"Accept": MIME})
+    assert absent.status_code == 404
+    assert absent.json()["code"] == "not_found"
+    other_member = User.objects.create_user("other")
+    Membership.objects.create(tenant=other_tenant, user=other_member, role=WorkspaceRole.ADMIN)
+    client.force_login(other_member)
+    forbidden = client.get(endpoint, headers={"Accept": MIME})
+    assert forbidden.status_code == 403
+    assert forbidden.json()["code"] == "membership_required"
+    assert "Content-Disposition" not in forbidden.headers
+
+
+@pytest.mark.django_db(transaction=True)
+def test_workbook_keeps_dates_earlier_than_excels_epoch_readable(series_reads: SeriesReads) -> None:
+    first_excel_day = date(1900, 1, 1)
+    earliest = replace(FACTS[0], first_day=first_excel_day - timedelta(days=1))
+    enrol_capacity(series_reads.plant, series_reads.system.admin, NOW, (earliest, *FACTS[1:]))
+    offset = (first_excel_day - local_day(0)).days
+    series_reads.retrospective(offset, time(8, 50), power_mw=5)
+    series_reads.meter(offset, 2)
+
+    response = series_reads.client.get(
+        series_reads.path("performance/export"),
+        {"start_date": "1899-12-31", "end_date": "1900-01-01"},
+    )
+    assert response.status_code == 200
+    daily, hourly = load_workbook(BytesIO(response.content)).worksheets
+    assert daily["A2"].value == "1899-12-31"
+    assert daily["A3"].value == datetime(1900, 1, 1)
+    assert daily["E3"].value == hourly["F2"].value == "1899-12-31T08:50:00"
+    assert hourly["A2"].is_date
+
+
+@pytest.mark.parametrize(
+    ("day", "first_start", "boundaries", "offsets"),
+    [
+        (
+            date(2026, 10, 25),
+            datetime(2026, 10, 24, 23, tzinfo=UTC),
+            (1, 2, 2, 3),
+            ((None, "+02:00"), ("+02:00", "+01:00"), ("+01:00", None)),
+        ),
+        (
+            date(2026, 3, 29),
+            datetime(2026, 3, 28, 23, tzinfo=UTC),
+            (0, 1, 3, 4),
+            ((None, None), ("+01:00", "+02:00"), (None, None)),
+        ),
+    ],
+)
+def test_workbook_displays_offsets_at_clock_changes_with_native_dates(
+    day: date,
+    first_start: datetime,
+    boundaries: tuple[int, ...],
+    offsets: tuple[tuple[str | None, str | None], ...],
+) -> None:
+    hour = timedelta(hours=1)
+    starts = [first_start + index * hour for index in range(3)]
+    content = comparison_workbook(
+        {
+            "plant_name": "Berlin",
+            "timezone": "Europe/Berlin",
+            "start_date": day,
+            "end_date": day,
+            "days": [
+                {
+                    "date": day,
+                    "forecast_slot_at": starts[-1],
+                    "measured_energy_mwh": 3,
+                    "predicted_energy_mwh": 6,
+                    "error_mwh": 3,
+                    "hours": [ComparedHour(start, start + hour, 1, 2, False) for start in starts],
+                }
+            ],
+        }
+    )
+    daily, hourly = load_workbook(BytesIO(content)).worksheets
+    last_start_hour = boundaries[-2]
+    assert daily["E2"].value == hourly["F2"].value == datetime.combine(day, time(last_start_hour))
+    forecast_offset = offsets[-1][0]
+    forecast_suffix = f'" (UTC{forecast_offset})"' if forecast_offset else ""
+    assert (
+        daily["E2"].number_format
+        == hourly["F2"].number_format
+        == f"yyyy-mm-dd hh:mm{forecast_suffix}"
+    )
+    for row_index, (start_hour, end_hour, offset_pair) in enumerate(
+        zip(boundaries[:-1], boundaries[1:], offsets, strict=True), 2
+    ):
+        for column, wall_hour, offset in zip(
+            ("A", "B"), (start_hour, end_hour), offset_pair, strict=True
+        ):
+            cell = hourly[f"{column}{row_index}"]
+            assert cell.is_date
+            assert cell.value == datetime.combine(day, time(wall_hour))
+            suffix = f'" (UTC{offset})"' if offset else ""
+            assert cell.number_format == f"yyyy-mm-dd hh:mm{suffix}"
+
+
+def test_workbook_preserves_the_offset_as_iso_text_at_a_historical_clock_change() -> None:
+    day = date(1883, 11, 18)
+    start = datetime(1883, 11, 18, 16, 59, tzinfo=UTC)
+    content = comparison_workbook(
+        {
+            "plant_name": "New York",
+            "timezone": "America/New_York",
+            "start_date": day,
+            "end_date": day,
+            "days": [
+                {
+                    "date": day,
+                    "forecast_slot_at": start,
+                    "measured_energy_mwh": None,
+                    "predicted_energy_mwh": 2,
+                    "error_mwh": None,
+                    "hours": [ComparedHour(start, start + timedelta(hours=1), None, 2, False)],
+                }
+            ],
+        }
+    )
+    daily, hourly = load_workbook(BytesIO(content)).worksheets
+    assert (
+        daily["E2"].value
+        == hourly["A2"].value
+        == hourly["F2"].value
+        == "1883-11-18T12:02:58-04:56:02"
+    )
+    assert hourly["B2"].value == "1883-11-18T12:59:00-05:00"
+    assert daily["E2"].data_type == hourly["A2"].data_type == hourly["B2"].data_type == "s"
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize(
+    "query",
+    [{"start_date": "2026-11-06"}, {"forecast_time": "08:50"}, {"kind": "daily"}],
+)
+def test_workbook_applies_comparison_request_validation(
+    series_reads: SeriesReads, query: dict[str, str]
+) -> None:
+    response = series_reads.client.get(
+        series_reads.path("performance/export"), query, headers={"Accept": MIME}
+    )
+    assert response.status_code == 400
+    assert response.json()["code"] == "invalid_request"
+    assert "Content-Disposition" not in response.headers

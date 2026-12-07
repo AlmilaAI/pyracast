@@ -1,0 +1,21 @@
+{% load i18n l10n %}
+  {% if weather_history_notices %}<div class="notices">{% include "admin/workspace/notices.html" with notices=weather_history_notices only %}</div>{% endif %}
+  <div class="weather-history-row">
+    <h3 class="weather-history-name">{% translate "Weather history" %}</h3>
+    <p class="weather-history-state">{% if weather_progress_tone %}<span class="badge badge--{{ weather_progress_tone }}">{{ weather_progress_label }}</span>{% else %}{{ weather_progress_label }}{% endif %}</p>
+    {% if weather_progress_details %}
+      <div class="weather-history-detail row-meta">
+        {% for detail in weather_progress_details %}<p>{{ detail }}</p>{% endfor %}
+      </div>
+    {% endif %}
+    {% if weather_progress.state == "stopped" %}
+      <form method="post" class="weather-history-action">
+        {% csrf_token %}
+        <input type="hidden" name="load_id" value="{{ weather_progress.load_id|unlocalize }}">
+        <input type="hidden" name="reason" value="{{ weather_retry_reason }}">
+        <button type="submit" name="action" value="retry_weather_history" class="btn btn--quiet">{% translate "Retry" context "weather history action" %}</button>
+      </form>
+    {% elif weather_progress.state == "load_limit" or weather_progress.state == "month_limit" %}
+      <a class="btn btn--quiet weather-history-action" href="{% url 'admin:workspace_settings' %}#weather-history">{% translate "View limits" %}</a>
+    {% endif %}
+  </div>
