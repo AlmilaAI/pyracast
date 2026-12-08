@@ -6,7 +6,13 @@ from django.db import transaction
 from django.db.models import F, Q
 from django.utils import timezone
 
-from pyracast.accounts.authorization import Platform, lock_platform_operator, platform_actor
+from pyracast.accounts.acting import ActingRole
+from pyracast.accounts.authorization import (
+    ActedBy,
+    Platform,
+    lock_platform_operator,
+    platform_actor,
+)
 from pyracast.eic import is_eic
 from pyracast.epias import MAX_MARKET_ID
 from pyracast.errors import DomainError, ErrorCode
@@ -20,6 +26,7 @@ from pyracast.metering.models import (
     EpiasConnection,
     EpiasConnectionRevision,
 )
+from pyracast.plants.events import DisconnectCause
 from pyracast.plants.models import Plant, PlantEventAction
 from pyracast.plants.operations import configuration_is_current
 from pyracast.plants.parameters import declaration
@@ -313,11 +320,11 @@ def _apply_verified_connection(
     plant: Plant,
     connection: EpiasConnection | None,
     identity: VerifiedMeter,
-    actor: User,
+    by: ActedBy,
 ) -> bool:
     if eic_ownership(plant, identity.eic).owner is not None:
         raise DomainError(ErrorCode.EIC_CONNECTED_ELSEWHERE)
-    return _write_connection(plant, connection, identity, actor, replace=True)
+    return _write_connection(plant, connection, identity, by, replace=True)
 
 
 @transaction.atomic
@@ -360,7 +367,7 @@ def connect_matched_eic(lookup_id: int) -> bool:
         VerifiedMeter(
             lookup.eic, lookup.provider_plant_id, lookup.settlement_plant_id, lookup.epias_name
         ),
-        None,
+        ActedBy.system(),
         replace=False,
     )
     if written and not owns_enabled and lookup.manual_error:
@@ -374,7 +381,7 @@ def _write_connection(
     plant: Plant,
     connection: EpiasConnection | None,
     identity: VerifiedMeter,
-    actor: User | None,
+    by: ActedBy,
     *,
     replace: bool,
 ) -> bool:
@@ -392,7 +399,7 @@ def _write_connection(
         if not replace or (same_meter and connection.settlement_plant_id == settlement_id):
             return False
     if connection is None:
-        connection = EpiasConnection(plant=plant, connected_by=actor)
+        connection = EpiasConnection(plant=plant, connected_by=by.user)
     else:
         connection.revision += 1
         connection.supersede_open_jobs()
@@ -402,12 +409,12 @@ def _write_connection(
     connection.settlement_candidates = []
     connection.eic = identity.eic
     connection.name = identity.name
-    connection.connected_by = actor
+    connection.connected_by = by.user
     connection.disconnected_by = None
     connection.reconnect_required = False
     connection.enabled = True
     connection.save()
-    at = connection.record_event(PlantEventAction.EPIAS_CONNECTED, actor)
+    at = connection.record_event(PlantEventAction.EPIAS_CONNECTED, by)
     EpiasConnectionRevision.objects.create(
         connection=connection,
         revision=connection.revision,
@@ -451,5 +458,7 @@ def disconnect_epias(
         return (
             connection is not None
             and (connection.enabled or _can_reconnect(plant, connection))
-            and connection.disable(actor=operator)
+            and connection.disable(
+                by=ActedBy(operator, ActingRole.PLATFORM), cause=DisconnectCause.OPERATOR
+            )
         )

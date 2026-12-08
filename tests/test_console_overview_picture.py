@@ -254,4 +254,5 @@ def test_overview_queries_follow_candidate_plants_instead_of_plan_days(
     _final_day(other_mapping, 31)
     two, page = read()
     assert page.count(">Confirm basis") == 2
-    assert two - unmapped == 7, (one, four, thirty, unmapped, two)
+    # Seven statements for its overview row and seven for its waiting steps in the health report.
+    assert two - unmapped == 14, (one, four, thirty, unmapped, two)

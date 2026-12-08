@@ -599,7 +599,7 @@ def test_a_site_submission_records_one_creation_event_the_console_lists() -> Non
     assert [(event.action, event.actor_id, event.revision) for event in events] == [
         ("region_created", system.member.pk, 1)
     ]
-    assert recent_activity_context(region_id)[0].label == "Plant sent for approval"
+    assert "Plant sent for approval" in [row.label for row in recent_activity_context(region_id)]
 
 
 def test_a_site_submission_failing_after_its_location_records_no_creation_event(

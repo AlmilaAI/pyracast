@@ -37,6 +37,7 @@ from pyracast.orchestration.delivery_health import (
     delivery_health,
     listed,
 )
+from pyracast.plants.measurements import select_measurements
 from pyracast.plants.models import (
     MeasurementBasis,
     ObservationQuality,
@@ -69,8 +70,8 @@ HOUR = timedelta(hours=1)
 WEEKS = (date(2026, 10, 5), date(2026, 10, 12), date(2026, 10, 19))
 # Measured once on PostgreSQL: the fixed statements one plan-linked plant and one gated outage
 # candidate add to the report.
-PLAN_STEP_STATEMENTS = 40
-REFERENCE_GATE_STATEMENTS = 8
+PLAN_STEP_STATEMENTS = 7
+REFERENCE_GATE_STATEMENTS = 7
 
 type Scenario = Callable[[System, Plant], Callable[[], None]]
 
@@ -214,7 +215,9 @@ def plant_code_unresolved(system: System, plant: Plant) -> Callable[[], None]:
     )
 
     def match() -> None:
-        EicLookup.objects.filter(pk=lookup.pk).update(outcome=LookupOutcome.MATCHED)
+        EicLookup.objects.filter(pk=lookup.pk).update(
+            outcome=LookupOutcome.MATCHED, provider_plant_id=7
+        )
 
     return match
 
@@ -464,6 +467,7 @@ def test_hours_with_a_gap_do_not_count_toward_the_outage_evidence(
     system, waiting = plant
     observe(system, waiting, WEEKS[:2])
     third = datetime.combine(WEEKS[2], datetime.min.time(), UTC)
+    assert waiting.current_configuration_id is not None
     ProductionObservation.objects.bulk_create(
         ProductionObservation(
             plant=waiting,
@@ -532,11 +536,10 @@ def test_a_plant_whose_first_evidence_day_is_today_reads_no_production(
     system, waiting = plant
     SiteBinding.objects.filter(pk=system.binding.pk).update(installation_date=TODAY + DAY)
     read: list[object] = []
-    selected = outage_runtime.select_measurements
 
     def spy(*arguments: Any, **options: Any) -> Any:
         read.append(arguments)
-        return selected(*arguments, **options)
+        return select_measurements(*arguments, **options)
 
     monkeypatch.setattr(outage_runtime, "select_measurements", spy)
 
@@ -576,6 +579,7 @@ def report_statements() -> int:
     return len(statements)
 
 
+@pytest.mark.django_db(transaction=True, databases=["default", "auth_cache"])
 def test_each_plan_linked_plant_and_outage_candidate_adds_a_fixed_number_of_statements(
     plant: tuple[System, Plant],
 ) -> None:

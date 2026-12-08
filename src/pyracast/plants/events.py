@@ -1,7 +1,10 @@
 from collections.abc import Mapping
 
 from django.contrib.auth.models import User
+from django.db import models
+from django.utils.translation import gettext_lazy
 
+from pyracast.accounts.acting import ActingRole
 from pyracast.event_details import (
     INTEGER,
     INTEGERS,
@@ -11,12 +14,33 @@ from pyracast.event_details import (
     DetailShape,
     Kind,
     shaped,
+    texts,
 )
-from pyracast.plants.models import PlantEvent, PlantEventAction
+from pyracast.plants.models import COMPARED_CONFIGURATION_FIELDS, PlantEvent, PlantEventAction
 
-EPIAS_CONNECTION: DetailShape = {"provider_plant_id": INTEGER, "eic": TEXT, "revision": INTEGER}
-EPIAS_ORIGIN = Kind("meter connection origin", lambda value: value in ("system", "platform"))
-EPIAS_CONNECTION_WITH_ORIGIN = {**EPIAS_CONNECTION, "origin": EPIAS_ORIGIN}
+
+class DisconnectCause(models.TextChoices):
+    PLANT_CODE_CHANGED = "plant_code_changed", gettext_lazy("Plant code changed")
+    CODE_REMOVED = "code_removed", gettext_lazy("Plant code removed")
+    OPERATOR = "operator", gettext_lazy("Disconnected by hand")
+    BIN = "bin", gettext_lazy("Plant moved to recycle bin")
+
+
+EPIAS_ORIGIN = Kind("meter connection origin", lambda value: value in ActingRole)
+EPIAS_CONNECTION_WITH_ORIGIN: DetailShape = {
+    "provider_plant_id": INTEGER,
+    "eic": TEXT,
+    "revision": INTEGER,
+    "origin": EPIAS_ORIGIN,
+}
+EPIAS_DISCONNECTION: DetailShape = {
+    **EPIAS_CONNECTION_WITH_ORIGIN,
+    "cause": Kind("disconnect cause", lambda value: value in DisconnectCause.values),
+}
+CHANGED_FIELDS: DetailShape = {
+    "configuration_id": INTEGER,
+    "changed_fields": texts(COMPARED_CONFIGURATION_FIELDS),
+}
 ACTIVATION: DetailShape = {
     "activation_id": INTEGER,
     "calibration_id": OPTIONAL_INTEGER,
@@ -48,7 +72,7 @@ CAPACITY_DETAILS = {
 PLANT_EVENT_DETAILS: Mapping[str, DetailShape] = {
     PlantEventAction.CAPACITY_CHANGED: CAPACITY_DETAILS,
     PlantEventAction.SUBMISSION_SAVED: {},
-    PlantEventAction.CONFIGURATION_CREATED: {"configuration_id": INTEGER},
+    PlantEventAction.CONFIGURATION_CREATED: CHANGED_FIELDS,
     PlantEventAction.PLANT_RENAMED: {"old": TEXT, "new": TEXT},
     PlantEventAction.OBSERVATIONS_IMPORTED: {
         "configuration_id": INTEGER,
@@ -64,7 +88,7 @@ PLANT_EVENT_DETAILS: Mapping[str, DetailShape] = {
         "file_sha256": OPTIONAL_TEXT,
     },
     PlantEventAction.EPIAS_CONNECTED: EPIAS_CONNECTION_WITH_ORIGIN,
-    PlantEventAction.EPIAS_DISCONNECTED: EPIAS_CONNECTION_WITH_ORIGIN,
+    PlantEventAction.EPIAS_DISCONNECTED: EPIAS_DISCONNECTION,
     PlantEventAction.CALIBRATION_REQUESTED: {"calibration_id": INTEGER},
     PlantEventAction.CALIBRATION_SCHEDULED: {
         "calibration_id": INTEGER,
@@ -95,14 +119,14 @@ PLANT_EVENT_DETAILS: Mapping[str, DetailShape] = {
 CONSOLE_PLANT_EVENT_DETAILS: Mapping[str, frozenset[str]] = {
     PlantEventAction.CAPACITY_CHANGED: frozenset(CAPACITY_DETAILS),
     PlantEventAction.SUBMISSION_SAVED: frozenset(),
-    PlantEventAction.CONFIGURATION_CREATED: frozenset({"configuration_id"}),
+    PlantEventAction.CONFIGURATION_CREATED: frozenset(CHANGED_FIELDS),
     PlantEventAction.PLANT_RENAMED: frozenset({"old", "new"}),
     PlantEventAction.OBSERVATIONS_IMPORTED: frozenset({"configuration_id", "created", "ids"}),
     PlantEventAction.PRODUCTION_CHANGED: frozenset(
         {"origin", "configuration_id", "created_ids", "unchanged", "file_sha256"}
     ),
     PlantEventAction.EPIAS_CONNECTED: frozenset(EPIAS_CONNECTION_WITH_ORIGIN),
-    PlantEventAction.EPIAS_DISCONNECTED: frozenset(EPIAS_CONNECTION_WITH_ORIGIN),
+    PlantEventAction.EPIAS_DISCONNECTED: frozenset(EPIAS_DISCONNECTION),
     PlantEventAction.CALIBRATION_REQUESTED: frozenset({"calibration_id"}),
     PlantEventAction.CALIBRATION_SCHEDULED: frozenset(
         {"calibration_id", "observation_id_cutoff", "origin"}
@@ -135,16 +159,9 @@ def record_plant_event(
     actor: User | None,
     details: Mapping[str, object] | None = None,
 ) -> PlantEvent:
-    values = details or {}
-    shape = PLANT_EVENT_DETAILS
-    if "origin" not in values and action in (
-        PlantEventAction.EPIAS_CONNECTED,
-        PlantEventAction.EPIAS_DISCONNECTED,
-    ):
-        shape = {action: EPIAS_CONNECTION}
     return PlantEvent.objects.create(
         plant_id=plant_id,
         actor=actor,
         action=action,
-        details=shaped("plant event", action, values, shape),
+        details=shaped("plant event", action, details or {}, PLANT_EVENT_DETAILS),
     )

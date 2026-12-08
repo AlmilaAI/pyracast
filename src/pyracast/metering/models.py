@@ -1,7 +1,7 @@
 from datetime import datetime
+from typing import TYPE_CHECKING
 
 from django.conf import settings
-from django.contrib.auth.models import User
 from django.db import models
 from django.db.models import F, Q
 from django.utils.translation import gettext_lazy
@@ -28,8 +28,11 @@ from pyracast.metering.official_schedule_models import (
 from pyracast.metering.official_schedule_models import (
     OfficialScheduleUnit as OfficialScheduleUnit,
 )
-from pyracast.plants.events import record_plant_event
+from pyracast.plants.events import DisconnectCause, record_plant_event
 from pyracast.plants.models import PlantEventAction
+
+if TYPE_CHECKING:
+    from pyracast.accounts.authorization import ActedBy
 
 
 class EpiasSourceKind(models.TextChoices):
@@ -77,17 +80,19 @@ class EpiasConnection(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
-    def record_event(self, action: PlantEventAction, actor: User | None) -> datetime:
+    def record_event(
+        self, action: PlantEventAction, by: ActedBy, cause: DisconnectCause | None = None
+    ) -> datetime:
+        details: dict[str, object] = {
+            "provider_plant_id": self.provider_plant_id,
+            "eic": self.eic,
+            "revision": self.revision,
+            "origin": by.role,
+        }
+        if action == PlantEventAction.EPIAS_DISCONNECTED:
+            details["cause"] = cause
         return record_plant_event(
-            plant_id=self.plant_id,
-            actor=actor,
-            action=action,
-            details={
-                "provider_plant_id": self.provider_plant_id,
-                "eic": self.eic,
-                "revision": self.revision,
-                "origin": "system" if actor is None else "platform",
-            },
+            plant_id=self.plant_id, actor=by.user, action=action, details=details
         ).created_at
 
     def supersede_open_jobs(self) -> None:
@@ -96,20 +101,23 @@ class EpiasConnection(models.Model):
             status__in=(EpiasJobStatus.PENDING, EpiasJobStatus.RUNNING),
         ).update(status=EpiasJobStatus.SUPERSEDED, lease_token=None, lease_expires_at=None)
 
-    def disable(self, *, actor: User | None = None, require_reconnect: bool = False) -> bool:
-        if not self.enabled and (actor is None or self.reconnect_required):
+    def disable(
+        self, *, by: ActedBy, cause: DisconnectCause, require_reconnect: bool = False
+    ) -> bool:
+        by_hand = cause == DisconnectCause.OPERATOR
+        if not self.enabled and (not by_hand or self.reconnect_required):
             return False
         self.enabled = False
-        if actor is not None or require_reconnect:
+        if by_hand or require_reconnect:
             self.reconnect_required = True
-            self.disconnected_by = actor
+            self.disconnected_by = by.user if by_hand else None
         self.save(update_fields=("enabled", "updated_at", "reconnect_required", "disconnected_by"))
-        self.record_event(PlantEventAction.EPIAS_DISCONNECTED, actor)
+        self.record_event(PlantEventAction.EPIAS_DISCONNECTED, by, cause)
         self.supersede_open_jobs()
         return True
 
-    def release_declaration(self) -> None:
-        self.disable()
+    def release_declaration(self, *, by: ActedBy, cause: DisconnectCause) -> None:
+        self.disable(by=by, cause=cause)
         if self.reconnect_required:
             self.reconnect_required = False
             self.disconnected_by = None

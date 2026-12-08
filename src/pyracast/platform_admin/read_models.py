@@ -67,10 +67,25 @@ from pyracast.orchestration.delivery_health import (
     listed,
     read_broker,
 )
-from pyracast.orchestration.waiting_steps import plan_linked_plants
+from pyracast.orchestration.waiting_steps import (
+    CHECK_KEY,
+    WaitingStep,
+    plan_linked_plants,
+    waiting_steps,
+)
 from pyracast.plants.calibration_runs import OPEN_STATUSES as OPEN_CALIBRATIONS
+from pyracast.plants.events import DisconnectCause
 from pyracast.plants.issued_forecasts import latest_current_issue_at
-from pyracast.plants.models import CalibrationError, CalibrationStatus, Plant, active_plant
+from pyracast.plants.models import (
+    AUTOMATIC_CALIBRATION_ACTIONS,
+    CalibrationError,
+    CalibrationStatus,
+    Plant,
+    PlantConfiguration,
+    PlantEvent,
+    PlantEventAction,
+    active_plant,
+)
 from pyracast.platform_admin.forms import ReviewDecisionForm, WorkspaceSettingsForm
 from pyracast.platform_admin.health import PRESENTATION, presented, summarize_health
 from pyracast.platform_admin.plant_names import first_plant_name
@@ -88,7 +103,13 @@ from pyracast.regions.models import (
 from pyracast.regions.review import REVIEW_DECISIONS
 
 if TYPE_CHECKING:
-    from django_stubs_ext import StrOrPromise, WithAnnotations
+    from django_stubs_ext import StrOrPromise, StrPromise, WithAnnotations
+
+
+@dataclass(frozen=True, slots=True)
+class IssueAction:
+    label: str
+    url: str
 
 
 @dataclass(frozen=True)
@@ -109,6 +130,7 @@ class PlantSummary:
     review_url: str
     issue_reasons: tuple[str, ...] = ()
     issue_time: datetime | None = None
+    issue_actions: tuple[IssueAction, ...] = ()
 
 
 PLANT_SCOPES: frozenset[Scope] = frozenset({"plants"})
@@ -290,6 +312,40 @@ REASONS: Mapping[str, Callable[[Window], dict[int, tuple[str, ...]]]] = {
 }
 
 
+def _plan_page(region_id: int, fragment: str) -> str:
+    return f"{reverse('admin:workspace_official_schedules', args=(region_id,))}{fragment}"
+
+
+STEP_ACTIONS: Mapping[WaitingStep, tuple[StrPromise, Callable[[int], str]]] = {
+    WaitingStep.PLAN_LINK_REVIEW: (
+        gettext_lazy("Review the plant and units"),
+        lambda region_id: _plan_page(region_id, "?advanced=1#catalog-title"),
+    ),
+    WaitingStep.PLAN_BASIS_UNCONFIRMED: (
+        gettext_lazy("Confirm what the plan measures"),
+        lambda region_id: _plan_page(region_id, "#basis-title"),
+    ),
+    WaitingStep.OUTAGE_REFERENCE_MISSING: (
+        gettext_lazy("Record the outage reference"),
+        lambda region_id: reverse("admin:workspace_plant", args=(region_id,)),
+    ),
+    WaitingStep.PLANT_CODE_UNRESOLVED: (
+        gettext_lazy("Check the plant code"),
+        lambda region_id: production_review_url(region_id),
+    ),
+}
+
+
+def waiting_step_actions(now: datetime) -> dict[int, tuple[IssueAction, ...]]:
+    return {
+        region_id: tuple(
+            IssueAction(str(STEP_ACTIONS[step][0]), STEP_ACTIONS[step][1](region_id))
+            for step in steps
+        )
+        for region_id, steps in waiting_steps(now).items()
+    }
+
+
 def listed_because(
     issue: str,
     region: WithAnnotations[Region, WorkspaceAnnotations],
@@ -320,9 +376,12 @@ def summarize_plant(
     *,
     now: datetime | None = None,
     details: tuple[str, ...] = (),
+    actions: tuple[IssueAction, ...] = (),
 ) -> PlantSummary:
     now = now if now is not None else timezone.now()
-    issue_reasons, issue_time = listed_because(issue, region, now, details) if issue else ((), None)
+    issue_reasons, issue_time = (
+        listed_because(issue, region, now, details) if issue and not actions else ((), None)
+    )
     connection = gettext_noop("Healthy")
     if region.workspace_binding_id is None:
         connection = gettext_noop("Not configured") if region.workspace_has_provider_history else ""
@@ -371,6 +430,7 @@ def summarize_plant(
         ),
         issue_reasons=issue_reasons,
         issue_time=issue_time,
+        issue_actions=actions,
     )
 
 
@@ -388,9 +448,13 @@ def plant_list_context(
             location_change = ""
         selected = own_check(issue, PLANT_SCOPES)
         details: dict[int, tuple[str, ...]] = {}
+        actions: dict[int, tuple[IssueAction, ...]] = {}
         if selected is not None:
             window = Window(now, DISPATCH_LAG)
-            if read_reasons := REASONS.get(issue):
+            if issue == CHECK_KEY:
+                actions = waiting_step_actions(now)
+                identifiers = list(actions)
+            elif read_reasons := REASONS.get(issue):
                 details = read_reasons(window)
                 identifiers = list(details)
             else:
@@ -410,7 +474,13 @@ def plant_list_context(
         issue = selected.key if selected else ""
         return {
             "plants": [
-                summarize_plant(region, issue, now=now, details=details.get(region.pk, ()))
+                summarize_plant(
+                    region,
+                    issue,
+                    now=now,
+                    details=details.get(region.pk, ()),
+                    actions=actions.get(region.pk, ()),
+                )
                 for region in page_obj
             ],
             "page_obj": page_obj,
@@ -619,29 +689,82 @@ class ActivityRow:
     created_at: datetime
     who: str = ""
     place: str = ""
+    detail: str = ""
+
+
+def _plant_event_detail(action: str, details: Mapping[str, Any]) -> str:
+    if action == PlantEventAction.CONFIGURATION_CREATED:
+        names = {
+            field.name: field.verbose_name for field in PlantConfiguration._meta.concrete_fields
+        }
+        return ", ".join(str(names[name]) for name in details.get("changed_fields") or ())
+    if action == PlantEventAction.EPIAS_DISCONNECTED and (cause := details.get("cause")):
+        return str(DisconnectCause(cause).label)
+    return ""
+
+
+def _plant_activity(region_id: int, limit: int) -> list[tuple[datetime, str, int, ActivityRow]]:
+    """A person's plant events and the automatic ones that are not calibration routine."""
+    rows = (
+        PlantEvent.objects.filter(active_plant("plant__"), plant__region_id=region_id)
+        .exclude(actor__isnull=True, action__in=AUTOMATIC_CALIBRATION_ACTIONS)
+        .order_by("-created_at", "-pk")
+        .values_list("pk", "action", "created_at", "actor__username", "details")[:limit]
+    )
+    return [
+        (
+            created_at,
+            "plant",
+            pk,
+            ActivityRow(
+                str(PlantEventAction(action).label),
+                created_at,
+                who or _("Automatic"),
+                detail=_plant_event_detail(action, details),
+            ),
+        )
+        for pk, action, created_at, who, details in rows
+    ]
 
 
 def recent_activity_context(region_id: int | None = None, *, limit: int = 5) -> list[ActivityRow]:
-    """Events of live plants and, on the overview, of provider accounts."""
+    """Audit events of live plants and, on the overview, of provider accounts; for one plant, its
+    plant events merged in, newest first."""
     events = AuditEvent.objects.filter(
         Q(active_region("region__"), region__isnull=False) | Q(provider_account__isnull=False)
     )
-    fields: tuple[str, ...] = ("action", "created_at", "region__name", "actor__username")
     if region_id is None:
-        fields += ("provider_account__external_account_id",)
-    else:
-        events = events.filter(region_id=region_id)
-    return [
-        ActivityRow(
-            str(AuditAction(row["action"]).label),
-            row["created_at"],
-            row["actor__username"] or "",
-            ""
-            if region_id is not None
-            else row["region__name"] or row["provider_account__external_account_id"] or "",
+        rows = events.order_by("-created_at", "-pk").values(
+            "action",
+            "created_at",
+            "region__name",
+            "actor__username",
+            "provider_account__external_account_id",
+        )[:limit]
+        return [
+            ActivityRow(
+                str(AuditAction(row["action"]).label),
+                row["created_at"],
+                row["actor__username"] or "",
+                row["region__name"] or row["provider_account__external_account_id"] or "",
+            )
+            for row in rows
+        ]
+    audit = [
+        (
+            created_at,
+            "audit",
+            pk,
+            ActivityRow(str(AuditAction(action).label), created_at, who or _("Automatic")),
         )
-        for row in events.order_by("-created_at", "-pk").values(*fields)[:limit]
+        for pk, action, created_at, who in events.filter(region_id=region_id)
+        .order_by("-created_at", "-pk")
+        .values_list("pk", "action", "created_at", "actor__username")[:limit]
     ]
+    merged = sorted(
+        [*audit, *_plant_activity(region_id, limit)], key=lambda row: row[:3], reverse=True
+    )
+    return [entry[3] for entry in merged[:limit]]
 
 
 # The column each operations list is ordered and windowed by.

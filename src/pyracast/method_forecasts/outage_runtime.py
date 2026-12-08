@@ -2,6 +2,7 @@ import logging
 from collections.abc import Iterable
 from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta
+from math import fsum
 from typing import NotRequired, TypedDict, cast
 from uuid import uuid4
 from zoneinfo import ZoneInfo
@@ -27,7 +28,12 @@ from pyracast.incidents.detection_state import (
 from pyracast.incidents.models import OutageCandidate, OutageCandidateKind, OutageReviewStatus
 from pyracast.incidents.rescan import retire_scan_results
 from pyracast.irradiance import local_day_bounds
-from pyracast.method_forecasts.outage_reference_benchmark import ReferenceBenchmark, scope_digest
+from pyracast.method_forecasts.outage_reference_benchmark import (
+    ReferenceBenchmark,
+    coverage_suffices,
+    iso_week_start,
+    scope_digest,
+)
 from pyracast.method_forecasts.outage_sources import (
     ReferenceHours,
     comparable_day,
@@ -125,6 +131,14 @@ def _eligible_plants() -> QuerySet[Plant]:
     )
 
 
+def awaiting_reference() -> QuerySet[Plant]:
+    """Plants whose scan of the current configuration waits for a recorded outage reference."""
+    return _eligible_plants().filter(
+        outagedetectionscan__configuration_id=F("current_configuration_id"),
+        outagedetectionscan__data_status=DetectionDataStatus.REFERENCE_UNVERIFIED,
+    )
+
+
 def dispatch_outage_detection(actor: Actor[[int], None], *, now: datetime) -> int:
     if update_windows(now, LEASE) or queue_full(actor, logger):
         return 0
@@ -211,6 +225,22 @@ def _historical_limit(
         zone = ZoneInfo(configuration.timezone)
         first = max(first, configuration.created_at.astimezone(zone).date())
     return first
+
+
+def reference_evidence_exists(configuration: PlantConfiguration, now: datetime) -> bool:
+    """Whether the measured production a benchmark needs exists, read as record_outage_reference
+    reads it: before the configuration began, but never before a replacement meter's first full
+    day."""
+    zone = configuration.timezone
+    today = now.astimezone(ZoneInfo(zone)).date()
+    first = _evidence_floor(configuration, today, _meter_identity(configuration)[1])
+    if first >= today:
+        return False
+    start, end = local_day_bounds(first, zone)[0], local_day_bounds(today, zone)[0]
+    measured = measured_hours(select_measurements(configuration, start, end, now)[0])
+    valid = {hour: row.value_mwh for hour, row in measured.items() if row.value_mwh is not None}
+    weeks = {iso_week_start(hour) for hour in valid}
+    return coverage_suffices(len(valid), len(weeks), fsum(valid.values()))
 
 
 def _decision(configuration_id: int, identity: int | None) -> OutageReferenceDecision | None:

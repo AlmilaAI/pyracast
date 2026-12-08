@@ -560,7 +560,7 @@ function planDays(planned: readonly string[], compared: number) {
     }));
     const days = [...extra, ...data.days].map((day) => ({
         ...day,
-        plan_comparison: planned.includes(day.date)
+        plan_comparison: planned.includes(day.date ?? "")
             ? {
                   measurement_basis_matches: true,
                   forecast_slot_at: null,
@@ -610,9 +610,7 @@ for (const language of ["en", "tr"] as const) {
         );
         for (const scenario of cases) {
             current = scenario;
-            await page.goto(
-                `${comparison}&start=2026-11-07&end=${methodDate}`,
-            );
+            await page.goto(`${comparison}&start=2026-11-07&end=${methodDate}`);
             await expect(
                 page.getByText(scenario[2], { exact: true }),
             ).toBeVisible();

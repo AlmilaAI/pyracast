@@ -291,7 +291,13 @@ def test_each_alerted_event_has_its_own_policy_and_the_existing_keys_keep_their_
         name for name, event in EVENTS.items() if event.alerts == "match"
     )
     assert "for_each = local.operations_alerts" in policy
-    assert 'notification_rate_limit { period = "3600s" }' in policy
+    assert (
+        'notification_rate_limit { period = lookup(each.value, "rate_limit", "3600s") }' in policy
+    )
+    rates = alert_rates()
+    assert {key: rates.get(key, "3600s") for key in alerts} == {
+        key: "14400s" if key == "steps_waiting" else "3600s" for key in alerts
+    }
     assert '"${each.value.event}: ${each.value.description} ' in policy
     assert "alert_policy_per_event" not in monitoring()
     assert "alert_policy_per_event" not in VARIABLES.read_text(encoding="utf-8")

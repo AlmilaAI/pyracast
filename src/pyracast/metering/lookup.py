@@ -7,7 +7,12 @@ from django.db import transaction
 from django.db.models import Case, F, Q, QuerySet, When
 from django.utils import timezone
 
-from pyracast.accounts.authorization import is_platform_admin, lock_platform_operator
+from pyracast.accounts.acting import ActingRole
+from pyracast.accounts.authorization import (
+    ActedBy,
+    is_platform_admin,
+    lock_platform_operator,
+)
 from pyracast.background.clock import Clock
 from pyracast.background.deadlines import ACTORS, LAST_REQUEST_START, PUBLISH_BATCH
 from pyracast.epias import EpiasClient, EpiasCredentialsError, EpiasError, EpiasPlant
@@ -379,7 +384,9 @@ def _record_verification(
             selected[0].name,
         )
         try:
-            _apply_verified_connection(plant, connection, identity, operator)
+            _apply_verified_connection(
+                plant, connection, identity, ActedBy(operator, ActingRole.PLATFORM)
+            )
         except DomainError as refusal:
             _complete_verification(lookup, intent, refusal.code, matches.candidates())
         else:

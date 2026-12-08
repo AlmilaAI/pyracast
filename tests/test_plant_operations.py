@@ -992,7 +992,7 @@ def test_every_access_names_who_acted_and_in_which_role(monkeypatch: pytest.Monk
     from pyracast.accounts.models import SupportVisit
 
     system, _ = make_plant(monkeypatch)
-    visit = SupportVisit(user=system.admin, tenant=system.tenant)
+    visit = SupportVisit(user=system.admin, tenant_id=system.tenant.pk)
 
     assert [
         (acted.user, acted.role)
