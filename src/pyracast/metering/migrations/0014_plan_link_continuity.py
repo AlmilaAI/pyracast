@@ -65,7 +65,6 @@ class Migration(migrations.Migration):
                     source="manual",
                     connection_revision__isnull=True,
                     verified_revision__isnull=True,
-                    plant_eic__isnull=True,
                     pms_plant_id__isnull=True,
                 )
                 | models.Q(

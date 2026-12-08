@@ -303,9 +303,7 @@ def test_a_switch_to_another_plant_and_back_asks_again_and_never_mixes_plants(
         _assert_plan_kept_without_difference(world, member, FIRST_DAY)
         own_day = world.workbook_plans(member)[RECONNECT_DAY]
         if discovered:
-            assert own_day == WorkbookPlanDay(
-                own_plan, own_difference, (own_plan, own_difference)
-            )
+            assert own_day == WorkbookPlanDay(own_plan, own_difference, (own_plan, own_difference))
         else:
             assert own_day == WorkbookPlanDay(None, None, None)
 

@@ -228,11 +228,13 @@ def configure_official_schedule(
             .get(pk=plant_id)
         )
         _reject_shared_units(plant, ordered, starts_on, ends_before)
+        plant_code = production_plant_code(plant.pk)
         matching = _mappings().filter(plant=plant, source=OfficialScheduleSource.MANUAL)
         exact = matching.filter(starts_on=starts_on, ends_before=ends_before).first()
         if (
             exact is not None
             and exact.measurement_basis == measurement_basis
+            and exact.plant_eic == plant_code
             and _units(exact) == ordered
         ):
             return exact
@@ -255,6 +257,7 @@ def configure_official_schedule(
             ends_before=ends_before,
             measurement_basis=measurement_basis,
             configured_by=actor,
+            plant_eic=plant_code,
         )
         _save_units(mapping, confirmed)
         record_plan_link_event(PlantEventAction.PLAN_LINK_STARTED, mapping, actor)
@@ -748,10 +751,18 @@ def official_schedule_configured(plant: Plant) -> bool:
     return _mappings().filter(plant=plant).exists()
 
 
-def _production_plant_code(plant: str) -> Coalesce:
+def _production_plant_code(plant: str = "") -> Coalesce:
     # Compared readings come from the enabled connection, else from entries under the configuration.
-    enabled = EpiasConnection.objects.filter(plant_id=OuterRef(f"{plant}_id"), enabled=True)
-    return Coalesce(Subquery(enabled.values("eic")[:1]), F(f"{plant}__current_configuration__eic"))
+    path = f"{plant}__" if plant else ""
+    enabled = EpiasConnection.objects.filter(plant_id=OuterRef(f"{path}pk"), enabled=True)
+    return Coalesce(Subquery(enabled.values("eic")[:1]), F(f"{path}current_configuration__eic"))
+
+
+def production_plant_code(plant_id: int) -> str | None:
+    code: str | None = (
+        Plant.objects.filter(pk=plant_id).values_list(_production_plant_code(), flat=True).get()
+    )
+    return code
 
 
 def official_schedule_hours(
@@ -818,7 +829,7 @@ def official_schedule_hours(
             measurement_basis=MeasurementBasis(basis) if basis is not None else None,
             snapshot_id=snapshot_id,
             mapping_id=mapping_id,
-            same_plant_code=plan_code is None or plan_code == production_code,
+            same_plant_code=plan_code is not None and plan_code == production_code,
         )
         for (
             stamp,

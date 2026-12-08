@@ -45,6 +45,7 @@ class OfficialScheduleMapping(models.Model):
     verified_revision = models.ForeignKey(
         "metering.EpiasConnectionRevision", null=True, on_delete=models.PROTECT, related_name="+"
     )
+    # The plant code the link was set for; a plan of a link without one is never compared.
     plant_eic = models.CharField(max_length=16, null=True)
     pms_plant_id = models.PositiveBigIntegerField(null=True)
 
@@ -61,7 +62,6 @@ class OfficialScheduleMapping(models.Model):
                     source=OfficialScheduleSource.MANUAL,
                     connection_revision__isnull=True,
                     verified_revision__isnull=True,
-                    plant_eic__isnull=True,
                     pms_plant_id__isnull=True,
                 )
                 | Q(
