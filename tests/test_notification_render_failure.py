@@ -1,4 +1,4 @@
-from datetime import timedelta
+from datetime import datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
@@ -118,21 +118,39 @@ def test_a_broken_html_template_still_sends_the_same_frozen_plain_notice_on_retr
     assert not any(getattr(message, "alternatives", None) for message in messages)
 
 
-def test_database_failure_during_preparation_remains_durable_unsent_work(
+def test_database_failure_during_preparation_spends_one_attempt_and_retries_after_the_lease(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     delivery = ready()
+    failures = [OperationalError("The database cannot prepare the message.")]
 
-    def unavailable(record: NotificationDelivery, now: object) -> bool:
-        raise OperationalError("The database cannot prepare the message.")
+    def unavailable_once(record: NotificationDelivery, now: datetime) -> bool:
+        if failures:
+            raise failures.pop()
+        return prepare_delivery(record, now)
 
-    monkeypatch.setattr(jobs, "prepare_delivery", unavailable)
-    with pytest.raises(OperationalError):
-        jobs.process_notification(delivery.pk, SLOT)
+    monkeypatch.setattr(jobs, "prepare_delivery", unavailable_once)
+    monkeypatch.setattr("pyracast.background.clock.time", SimpleNamespace(monotonic=lambda: 0.0))
+    with replying(lambda _: None) as sent:
+        with pytest.raises(OperationalError):
+            jobs.process_notification(delivery.pk, SLOT)
+        delivery.refresh_from_db()
+        assert (delivery.status, delivery.attempts, delivery.prepared_message) == (
+            "sending",
+            1,
+            None,
+        )
+        lease_end = delivery.lease_expires_at
+        assert lease_end is not None
+        assert jobs.pending_notification_ids(lease_end - timedelta(microseconds=1)) == []
+        assert jobs.pending_notification_ids(lease_end) == [delivery.pk]
+        assert not jobs.process_notification(delivery.pk, lease_end)
+        delivery.refresh_from_db()
+        assert (delivery.status, delivery.last_error) == ("retry", "interrupted_connection")
+        assert jobs.process_notification(delivery.pk, delivery.available_at)
     delivery.refresh_from_db()
-    assert delivery.status == "pending"
-    assert delivery.attempts == 0
-    assert delivery.prepared_message is None
+    assert (delivery.status, delivery.attempts) == ("sent", 2)
+    assert len(sent) == 1
 
 
 def test_render_failure_on_retry_keeps_the_prepared_forecast_vintage(
