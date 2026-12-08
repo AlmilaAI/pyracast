@@ -140,6 +140,21 @@ def test_the_github_identities_that_bind_the_release_are_numeric(name: str) -> N
     assert f'validation {{ condition = can(regex("^[0-9]+$", var.{name}))' in variable
 
 
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [
+        ("github_repository", "AlmilaAI/pyracast"),
+        ("github_repository_id", "1486631987"),
+        ("github_owner_id", "309729192"),
+    ],
+)
+def test_the_release_identity_defaults_to_the_organization_repository(
+    name: str, value: str
+) -> None:
+    variable = blocks("variables.tf")[f'variable "{name}"']
+    assert f'type = string default = "{value}"' in variable
+
+
 def test_the_state_backend_example_uses_the_documented_prefix() -> None:
     assert 'prefix = "production"' in terraform("backend.hcl.example")
     assert "-backend-config=prefix=production" in (ROOT / "docs" / "DEPLOYMENT.md").read_text(

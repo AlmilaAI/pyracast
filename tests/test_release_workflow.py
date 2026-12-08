@@ -1290,7 +1290,7 @@ def test_deploy_runs_the_authorized_commit_only_after_proving_it_is_on_main() ->
     assert step_index(deploy, "actions/checkout") == 0
     assert step_index(deploy, "git checkout") == 1
     assert checkout["with"] == {
-        "repository": "erkurtharun/pyracast",
+        "repository": "AlmilaAI/pyracast",
         "ref": "refs/heads/main",
         "fetch-depth": 0,
         "persist-credentials": False,

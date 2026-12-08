@@ -15,6 +15,20 @@ A developer runs `scripts/check.py`, the `web` npm scripts or `scripts/check_sci
 
 A push first checks whether the merged pull request verified the same tree. A proven push may skip both matrices, both closers, Static checks, Browser scenarios, Scientific libraries and Sonar. Deployment checks, Web production build and Dependency audit still run. A ready pull request checks for an earlier eligible run of the same tree. Only a confirmed duplicate triggers cancellation. A draft reaches the failing required result. The recorder needs a successful result for the current ready pull request and verifies the tested merge parents.
 
+## Landing a pull request
+
+Protect `main` with an active ruleset that requires a pull request and one status check, `CI result`.
+Select GitHub Actions as the expected source. Enable strict checks by requiring branches to be up to
+date before merging. Leave the bypass list empty. Allow only squash merges and use the pull request
+title as the squash commit subject.
+
+One coordinator lands ready pull requests. Squash only when the branch is up to date with `main`
+and its `CI result` passes. As soon as the squash commit is on `main`, update the next ready branch so
+its CI runs during the preceding commit's `main` CI and Release. Resume merging once that commit's
+Release deploys it, finds nothing to ship, or confirms it was already deployed. If an operator's
+dispatch replaces the automatic run, wait for the dispatched Release. When `GCP_DEPLOY_ENABLED`
+is anything other than `true`, the Release gate ends the wait. Stop landing after a failed release.
+
 ## Sequence
 
 ```mermaid
