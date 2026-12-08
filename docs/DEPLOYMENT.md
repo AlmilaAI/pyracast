@@ -165,7 +165,7 @@ initialize a new data directory.
 | `pyracast_delivery_unhealthy` | The delivery health check failed; `alarms`, `dispatch_phases`, `broker_unreachable` and `missing_queues` say where, `outcome: unreadable` that it printed no report | The console's operations page, `pyracast check_delivery_health` | Follow the advice the console shows beside each alarm |
 | `pyracast_steps_waiting_for_platform_admin` | Plants wait for a step only the platform administrator can take | The console's overview and plant list | Act on each plant through its link; an outage reference is set by command ([outage-management](flows/outage-management.md)) |
 | `pyracast_release_blocked` | The maintenance marker has stood for `hours` (0: a failed try could not write it back); `recovery` names the state: the host's recovery reports each state it must not fix but an operator's maintenance, the watchdog `over_an_hour` for any marker | `journalctl -u pyracast-release-recovery.service`, the release log or the reset tool's output | The state's line under "Host recovery states" |
-| `pyracast_release_recovered` | The host finished what an interrupted release left; `recovery` is `database_unchanged` or `unit_start_unfinished`, as "Host recovery states" says | `journalctl -u pyracast-release-recovery.service` | Redeploy `main` |
+| `pyracast_release_recovered` | The host finished what an interrupted release left; `recovery` is `database_unchanged` or `unit_start_unfinished` | `journalctl -u pyracast-release-recovery.service` | Redeploy `main` |
 | `pyracast_certificate_expiring` | The origin certificate's renewal is failing | Gateway logs, port 80 reachability | Fix the ACME challenge; the gateway renews by itself |
 | `pyracast_origin_pull_unenforced` | Origin pulls are required, but port 443 did not refuse a handshake without the edge certificate; `observation` says what it saw | Gateway logs, `python3 /opt/pyracast/current/deploy/probe_origin_pull.py DOMAIN` | Redeploy; check `origin_pull_ca` |
 | `pyracast_backup_succeeded` | A dump was uploaded | None | None |
@@ -295,8 +295,8 @@ automatic release that held with exit 3 and changed nothing: see "Host recovery 
 - `support_changed`: another broker image may have opened the broker data, or `current`'s broker container
   is missing or differs: the procedure.
 - `postgres_upgrade`: an upgrade of this maintenance: "Major-upgrade recovery".
-- `restart_inputs_unavailable`: staging `current`'s runtime secrets or Compose configuration failed before
-  this try stopped anything; fix it, and the host retries.
+- `restart_inputs_unavailable`: before this try stopped anything, staging `current`'s runtime secrets or
+  Compose configuration failed, or its last check refused; fix it, the host retries.
 - `start_failed`: the try did not serve `current`'s release again; the host retries, three tries per marker
   and boot. A `Next:` line holds only for its own try.
 - `attempts_spent`: no more tries this boot: the procedure.

@@ -303,7 +303,12 @@ def rerun(host: Host) -> str:
 
 def serve_previous_release(host: Host, progress: Progress, revision: str | None) -> int:
     """The caller holds the release lock and assessed the database unchanged."""
-    reset_database.require_unchanged_database(host)
+    try:
+        reset_database.require_unchanged_database(host)
+    except RefusedError as error:
+        print_safely(f"Release recovery refused: {error}", error=True)
+        alarm(host, RecoveryState.RESTART_INPUTS_UNAVAILABLE)
+        return 1
     try:
         stage_restart_inputs(host)
     except Exception as error:

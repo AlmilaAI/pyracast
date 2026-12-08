@@ -852,6 +852,48 @@ def test_restart_inputs_are_staged_before_anything_stops(recovery: Recovery, fai
     assert_served(recovery)
 
 
+@pytest.mark.parametrize(
+    ("change", "refusal"),
+    [
+        ("marker_removed", "does not exist; abort runs only during maintenance."),
+        ("database_changed", "the database changed in this maintenance;"),
+    ],
+)
+def test_a_last_check_that_refuses_the_restart_alarms_and_changes_nothing(
+    recovery: Recovery,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    change: str,
+    refusal: str,
+) -> None:
+    host, commands = recovery.host, recovery.commands
+    last_assessed = assessment(host)[-1]
+
+    # A writer outside the release lock changes the maintenance after the assessment.
+    def run(command: list[str], **kwargs: Any) -> subprocess.CompletedProcess[Any]:
+        completed = commands(command, **kwargs)
+        if command == last_assessed:
+            if change == "marker_removed":
+                host.marker.unlink()
+            else:
+                recovery.session()
+        return completed
+
+    monkeypatch.setattr(subprocess, "run", run)
+
+    assert recovery.run() == 1
+
+    assert shown(commands.calls) == assessment(host)
+    assert not recovery.record_path.exists()
+    assert commands.running & {"api", "web"} == {"api", "web"}
+    assert [details["recovery"] for details in recovery.blocked()] == [
+        "restart_inputs_unavailable"
+    ]
+    refused = [line for line in capsys.readouterr().err.splitlines() if refusal in line]
+    assert len(refused) == 1
+    assert refused[0].startswith("Release recovery refused: ")
+
+
 def test_the_installer_records_each_broker_image_that_opens_the_broker_data(
     recovery: Recovery, monkeypatch: pytest.MonkeyPatch
 ) -> None:
