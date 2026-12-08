@@ -102,8 +102,8 @@ and release the file as a runtime change.
 - Before restarting Docker, rebooting or stopping the VM, run `sudo systemctl stop pyracast` and wait for it.
 - While `/var/lib/pyracast/release-blocked` exists, `pyracast.service` refuses to start, also after a reboot;
   delete it only where "A release that fails during maintenance" says so.
-- Releases, the hourly backup, the watchdog's restarts, the reset tool and the stop of `pyracast.service`
-  share `/var/lib/pyracast/release.lock`, so none runs during another.
+- Releases, the hourly backup, the watchdog's restarts, the reset tool, the host's release recovery and the
+  stop of `pyracast.service` share `/var/lib/pyracast/release.lock`, so none runs during another.
 - The application containers are `dispatcher`, `worker`, `notifications`, `api` and `web`; stop them by hand
   in that order and leave `postgres`, `rabbitmq`, `gateway` and `maintenance` running.
 - To redeploy `main`, run **Actions → CI → Run workflow → main**; if its Release reports "Nothing to release",
@@ -163,7 +163,8 @@ initialize a new data directory.
 | `pyracast_runtime_restarted` | The watchdog restarted or recreated `services` and they recovered; three such runs within an hour alert, and a test line never counts | The last exit: `docker inspect --format '{{.State.ExitCode}} {{.State.OOMKilled}} {{.State.FinishedAt}}' CONTAINER`; memory: `free -m`, `docker stats --no-stream`; whether a release ran before the first restart | Fix what the exit names; release a fix or revert if a release began it |
 | `pyracast_delivery_unhealthy` | The delivery health check failed; `alarms`, `dispatch_phases`, `broker_unreachable` and `missing_queues` say where, `outcome: unreadable` that it printed no report | The console's operations page, `pyracast check_delivery_health` | Follow the advice the console shows beside each alarm |
 | `pyracast_steps_waiting_for_platform_admin` | Plants wait for a step only the platform administrator can take | The console's overview and plant list | Act on each plant through its link; an outage reference is set by command ([outage-management](flows/outage-management.md)) |
-| `pyracast_release_blocked` | The maintenance marker of a release or the reset tool has stood for `hours` | The release log or the reset tool's output | Finish that operation; for a failed release, "A release that fails during maintenance" |
+| `pyracast_release_blocked` | The maintenance marker has stood for `hours`; `recovery` names the state the host assessed: each recovery run that finds a state it must not fix reports it, the watchdog `over_an_hour` | `journalctl -u pyracast-release-recovery.service`, the release log or the reset tool's output | The state's line under "Host recovery states" |
+| `pyracast_release_recovered` | The host finished what an interrupted release left. `database_unchanged`: the previous release serves again and the marker is removed. `unit_start_unfinished`: it started `pyracast.service`, which an earlier recovery left stopped | `journalctl -u pyracast-release-recovery.service` | `database_unchanged`: release the interrupted revision again; `unit_start_unfinished`: none |
 | `pyracast_certificate_expiring` | The origin certificate's renewal is failing | Gateway logs, port 80 reachability | Fix the ACME challenge; the gateway renews by itself |
 | `pyracast_origin_pull_unenforced` | Origin pulls are required, but port 443 did not refuse a handshake without the edge certificate; `observation` says what it saw | Gateway logs, `python3 /opt/pyracast/current/deploy/probe_origin_pull.py DOMAIN` | Redeploy; check `origin_pull_ca` |
 | `pyracast_backup_succeeded` | A dump was uploaded | None | None |
@@ -192,7 +193,8 @@ apply; otherwise read the Admin Activity audit entry, undo the change and take t
    is down outside a maintenance, create an empty `/var/lib/pyracast/release-blocked` and stop the application
    containers instead.
 3. Run `restore --confirm OBJECT`: it takes any verified object until the database changes in this
-   maintenance.
+   maintenance. Once it has verified the archive and until it finishes, a release refuses to start and the
+   host's recovery leaves the maintenance alone; run an interrupted `restore` again.
 4. The restored database forgets what happened since the dump: mail that waited then can go out again, and the
    Solcast request ledger misses the requests made since, so the account can exceed its quota; a 402 then
    pauses it until after UTC midnight ([solcast-collection](flows/solcast-collection.md)). Run no manual
@@ -209,7 +211,8 @@ address another row. `prepare`, then `abort`, proves the tool on the host with m
    To stop here, or after an interrupted `prepare`, run `abort`; an interrupted `reset` or `restore` is rerun.
 2. Copy both objects out of the bucket and check each SHA-256; the archive's provider keys decrypt only with
    the printed runtime secret version.
-3. `reset --confirm OBJECT`, then redeploy `main` (above), which migrates the empty database.
+3. `reset --confirm OBJECT` with the step 1 archive (it refuses any other and an interrupted `restore`), then
+   redeploy `main` (above), which migrates the empty database.
 4. Only if that release fails before promotion (the marker exists, `current` names the old release), run
    `restore --confirm OBJECT` with the step 1 object, never the one `/var/lib/pyracast/last-backup.json`
    names.
@@ -232,17 +235,46 @@ address another row. `prepare`, then `abort`, proves the tool on the host with m
 
 The release log names the state and prints its recovery from `/var/lib/pyracast/reset/session.json`, one of
 `python3 /opt/pyracast/current/deploy/reset_database.py /etc/pyracast/host.json abort` or
-`python3 /opt/pyracast/current/deploy/reset_database.py /etc/pyracast/host.json restore --confirm OBJECT`.
+`python3 /opt/pyracast/current/deploy/reset_database.py /etc/pyracast/host.json restore --confirm OBJECT`,
+or neither once another broker image opened the broker data: RabbitMQ does not guarantee downgrades.
+
+`pyracast-release-recovery.timer` runs `deploy/release_recovery.py` from `/opt/pyracast/current` 60 s after
+boot and after each run, unless the release lock is held. Only on the installer's marker, with the database
+and broker provably unchanged, does it start the previous release and remove the marker, three tries per marker
+and boot. It leaves an operator's maintenance (the reset tool's marker, an empty one, a `restore`) alone and
+alerts on any other state.
 
 | State the log names | Recovery |
 | --- | --- |
-| A stop or the runtime password change failed (check first) | Stop any application container still running, run the password command the log prints, then the recovery it prints |
+| A stop or the runtime password change failed (check first) | With the database and broker unchanged the host recovers it; otherwise stop any application container still running, run the password command the log prints, then the recovery it prints |
 | Refused before maintenance, failed before `migrate` with the previous release serving again, or a first installation failed | Fix the cause and release again |
-| Failed; the database is unchanged in this maintenance | `abort` |
+| Failed; the database is unchanged in this maintenance | The host serves the previous release again; then release again |
 | Failed; the database changed (a release reached `migrate`, or `reset` or `restore` ran) | A forward fix, or `restore --confirm` the session's object, which also drops what customers wrote if the failed release had started serving |
 | Failed after promotion: the new release serves | The printed command that finishes the release |
-| Killed or rebooted before promotion | After a reboot, which empties `/run`, first `python3 /opt/pyracast/current/deploy/runtime_secrets.py /etc/pyracast/host.json`; then release again |
+| Killed or rebooted before promotion | The host recovers it or alerts its state. After a reboot, which empties `/run`, first `python3 /opt/pyracast/current/deploy/runtime_secrets.py /etc/pyracast/host.json`; then release again |
 | Killed after `current` moved | `bash /opt/pyracast/current/deploy/install-units.sh install /opt/pyracast/current && rm -f /var/lib/pyracast/release-blocked && systemctl start pyracast.service && python3 /opt/pyracast/current/deploy/release_record.py /etc/pyracast/host.json end` |
+
+#### Host recovery states
+
+`journalctl -u pyracast-release-recovery.service` shows each run.
+
+- `database_unchanged`: the previous release serves again; release the interrupted revision again.
+- `migration_may_have_started`: `migrate` may have run. Release the same revision or a forward fix, or run the
+  printed `restore --confirm`; if `readlink /opt/pyracast/current` names the new release, follow "Killed after
+  `current` moved".
+- `support_changed`: another broker image opened the broker data, or `current`'s broker container is missing
+  or runs another image. Release the same revision or a forward fix; never `abort` or `restore`.
+- `postgres_upgrade`: follow "Major-upgrade recovery".
+- `restart_inputs_unavailable`: `current`'s runtime secrets or Compose rendering failed before anything
+  stopped; fix what the journal names, and the host retries.
+- `start_failed`: the previous release did not start; fix what the journal names, and the host retries.
+- `attempts_spent`: three tries failed in this boot; fix the cause, then run `abort`.
+- `unreadable`: the session, `/var/lib/pyracast/broker-opened.json`, the upgrade checkpoint, the Compose
+  configuration or `release-recovery.json` failed to read or write; check them before any helper command.
+- `unrecognized_marker`: the marker is not the installer's, the reset tool's or empty; find its writer before
+  changing it.
+- `over_an_hour`: the watchdog's check; with no state in the journal, finish the operator's maintenance that
+  holds the marker.
 
 ## Major-upgrade recovery
 

@@ -465,8 +465,6 @@ RECOVERY_TEXTS = (
     RUNBOOK,
     ROOT / "docs/flows/release-pipeline.md",
     ROOT / "docs/flows/host-supervision-and-alerting.md",
-    ROOT / "docs/flows/database-migration.md",
-    ROOT / "docs/flows/database-reset-and-restore.md",
     DEPLOY / "release_recovery.py",
 )
 
