@@ -3,6 +3,7 @@ import { useTranslations } from "next-intl";
 import { useId, useState } from "react";
 import type { components } from "@/lib/schema";
 import { Field, useFieldError } from "@/ui/form";
+import { upperCaseAscii } from "./eic";
 
 export type Configuration = components["schemas"]["PlantParametersOutput"];
 type Mounting = Configuration["mounting_type"];
@@ -79,11 +80,7 @@ export function EicField({ initial = "" }: { initial?: string }) {
             autoCapitalize="characters"
             spellCheck={false}
             onChange={(event) =>
-                setValue(
-                    event.currentTarget.value.replace(/[a-z]/g, (letter) =>
-                        letter.toUpperCase(),
-                    ),
-                )
+                setValue(upperCaseAscii(event.currentTarget.value))
             }
         />
     );

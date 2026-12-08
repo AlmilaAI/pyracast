@@ -1,3 +1,4 @@
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import date
 from math import isfinite
@@ -5,7 +6,7 @@ from typing import TYPE_CHECKING, NoReturn, Self, TypeIs
 
 from django.utils.translation import gettext_lazy as _
 
-from pyracast.eic import is_eic
+from pyracast.eic import AcceptedEic, EicRefusal, RefusedEic, check_eic_format
 from pyracast.errors import DomainError, ErrorCode
 from pyracast.plants.models import (
     CONFIGURATION_PARAMETERS,
@@ -23,27 +24,24 @@ if TYPE_CHECKING:
 CAPACITY_REFUSED = _("Enter a number greater than zero.")
 MOUNTING_REQUIRED = _("Choose the panel mounting.")
 PRODUCTION_START_REQUIRED = _("Choose the production start date.")
-EIC_CODE_LENGTH = 16
-EIC_LENGTH = _("Enter 16 characters.")
-EIC_CHARACTERS = _("Use only letters A-Z, digits or hyphens.")
+EIC_REFUSALS: Mapping[EicRefusal, StrOrPromise] = {
+    EicRefusal.LENGTH: _("Enter 16 characters."),
+    EicRefusal.CHARACTERS: _("Use only letters A-Z, digits or hyphens."),
+}
 
 
 def _refuse(field: str, message: StrOrPromise) -> NoReturn:
     raise DomainError(ErrorCode.INVALID_REQUEST, message, field=field)
 
 
-def normalize_eic(value: str) -> str:
-    eic = value.strip()
-    if not eic:
+def require_eic_format(value: str) -> str:
+    if not value.strip():
         return ""
-    if not eic.isascii():
-        _refuse("eic", EIC_CHARACTERS)
-    if len(eic) != EIC_CODE_LENGTH:
-        _refuse("eic", EIC_LENGTH)
-    eic = eic.upper()
-    if not is_eic(eic):
-        _refuse("eic", EIC_CHARACTERS)
-    return eic
+    match check_eic_format(value):
+        case AcceptedEic(code=code):
+            return code
+        case RefusedEic(reason=reason):
+            _refuse("eic", EIC_REFUSALS[reason])
 
 
 def without_negative_zero[T](value: T) -> T | float:
@@ -76,7 +74,7 @@ class PlantParameters:
             _refuse("measurement_basis", _("Choose a meter point."))
         if self.mounting_type not in MountingType.values:
             _refuse("mounting_type", MOUNTING_REQUIRED)
-        object.__setattr__(self, "eic", normalize_eic(self.eic))
+        object.__setattr__(self, "eic", require_eic_format(self.eic))
         object.__setattr__(self, "inverter_capacity_mw", without_negative_zero(inverter))
 
     def declared(self) -> dict[str, object]:

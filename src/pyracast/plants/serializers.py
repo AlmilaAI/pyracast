@@ -23,6 +23,7 @@ from pyracast.api.serializers import (
     SingleQueryValue,
 )
 from pyracast.change_requests.models import ProductionChangeAction
+from pyracast.eic import EIC_LENGTH
 from pyracast.errors import ENTER_A_VALUE, UNEXPECTED, UNKNOWN_FORECAST_TIME, DomainError, ErrorCode
 from pyracast.forecasts.selection import REQUESTED_MODES, SELECTION_RULES
 from pyracast.local_time import CLOCK_PATTERN
@@ -52,12 +53,11 @@ from pyracast.plants.models import (
     ProductionObservation,
 )
 from pyracast.plants.parameters import (
-    EIC_CODE_LENGTH,
     MOUNTING_REQUIRED,
     PRODUCTION_START_REQUIRED,
     PlantParameters,
     declaration,
-    normalize_eic,
+    require_eic_format,
 )
 from pyracast.plants.plan_comparison import (
     PLAN_AVAILABILITIES,
@@ -84,11 +84,11 @@ class AwareDateTime(serializers.DateTimeField):
         return super().to_internal_value(value)
 
 
-@extend_schema_field({"type": "string", "maxLength": EIC_CODE_LENGTH})
+@extend_schema_field({"type": "string", "maxLength": EIC_LENGTH})
 class DeclaredEicField(serializers.CharField):
     def to_internal_value(self, data: Any) -> str:
         try:
-            return normalize_eic(super().to_internal_value(data))
+            return require_eic_format(super().to_internal_value(data))
         except DomainError as error:
             raise serializers.ValidationError(error.messages) from error
 
