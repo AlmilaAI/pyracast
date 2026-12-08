@@ -1295,12 +1295,19 @@ def test_combined_coverage_below_the_floor_still_writes_the_report(
     assert step_file(tmp_path, "output").splitlines() == ["failed-tests=0"]
 
 
-@pytest.mark.parametrize("case", ["unbalanced", "balanced", "red", "no limit"])
+UNBOUNDED_TABLES = {
+    "no limit": "",
+    "zero limit": '[tool.pytest]\ntimeout = "0"\n',
+    "negative limit": '[tool.pytest]\ntimeout = "-1"\n',
+}
+
+
+@pytest.mark.parametrize("case", ["unbalanced", "balanced", "red", *UNBOUNDED_TABLES])
 def test_the_closer_summary_shows_balance_missing_modules_and_the_bound_margin(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, case: str
 ) -> None:
     parts = closer_checkout(
-        tmp_path, monkeypatch, pytest_table="" if case == "no limit" else TEST_LIMIT
+        tmp_path, monkeypatch, pytest_table=UNBOUNDED_TABLES.get(case, TEST_LIMIT)
     )
     table = tmp_path / DURATIONS
     table.parent.mkdir(parents=True)
@@ -1328,7 +1335,10 @@ def test_the_closer_summary_shows_balance_missing_modules_and_the_bound_margin(
     assert f"Part 1: {first:.0f} s" in summary
     assert f"Part 2: {second:.0f} s" in summary
     refresh = "Refresh tests/support/test-durations.json from this run's test-durations artifact."
-    assert (refresh in summary) is (case in {"unbalanced", "no limit"})
-    assert ("Not in the table: tests/b.py" in summary) is (case in {"unbalanced", "no limit"})
+    unbalanced = case == "unbalanced" or case in UNBOUNDED_TABLES
+    assert (refresh in summary) is unbalanced
+    assert ("Not in the table: tests/b.py" in summary) is unbalanced
+    bounded_slow_test = case in {"unbalanced", "red"}
     margin = f"{CLOSER_NODES[0]} took 250 s, more than two thirds of the 360-s test limit."
-    assert (margin in summary) is (case in {"unbalanced", "red"})
+    assert (margin in summary) is bounded_slow_test
+    assert ("-s test limit." in summary) is bounded_slow_test
