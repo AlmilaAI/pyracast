@@ -55,7 +55,8 @@ class FakeCommands:
         self.locked: list[bool] = []
         self.release_run: Path | None = None
         self.claims: list[str | None] = []
-        self.broker_image = CURRENT_BROKER
+        # Compose prints the configuration as JSON, whatever the release's file names.
+        self.broker_image: object = CURRENT_BROKER
         self.broker_container: str | None = CURRENT_BROKER
         self.postgres_data = environment.parent / "postgres"
         self.unit_active = False

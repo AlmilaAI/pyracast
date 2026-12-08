@@ -249,6 +249,52 @@ def test_the_command_line_refuses_unknown_arguments(recovery: Recovery) -> None:
     assert recovery.commands.calls == []
 
 
+@pytest.mark.parametrize(
+    "config", [None, "not json", "{}", "[]"], ids=["missing", "not_json", "no_bucket", "list"]
+)
+@pytest.mark.parametrize(
+    "command",
+    [(), ("advice",), ("opening-broker", CANDIDATE_BROKER)],
+    ids=["timer", "advice", "opening_broker"],
+)
+def test_a_host_configuration_that_cannot_be_read_changes_nothing_and_fails(
+    recovery: Recovery,
+    capsys: pytest.CaptureFixture[str],
+    config: str | None,
+    command: tuple[str, ...],
+) -> None:
+    if config is not None:
+        recovery.host.config.write_text(config)
+    marker = recovery.host.marker.read_bytes()
+
+    assert recovery.main(*command) == 1
+
+    assert recovery.commands.calls == []
+    assert recovery.events == []
+    assert recovery.host.marker.read_bytes() == marker
+    assert not recovery.broker_record.exists()
+    assert f"Cannot read the host configuration {recovery.host.config}: " in (
+        capsys.readouterr().err
+    )
+
+
+def test_run_by_its_path_the_recovery_imports_the_helpers_of_its_own_release(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(sys, "path", list(sys.path))
+    monkeypatch.delitem(sys.modules, "deploy.release_recovery", raising=False)
+    path = list(sys.path)
+
+    imported = importlib.import_module("deploy.release_recovery")
+
+    assert sys.path == path
+    assert imported.reset_database is reset_database
+
+    runpy.run_path(str(RECOVERY), run_name="release_recovery")
+
+    assert sys.path == [str(ROOT), *path]
+
+
 def replaced_session(recovery: Recovery) -> None:
     recovery.session()
 
@@ -287,6 +333,20 @@ def broker_record_corrupt(recovery: Recovery) -> None:
 
 def broker_record_of_a_malformed_marker(recovery: Recovery) -> None:
     recovery.broker_record.write_text(json.dumps({"marker": "bad", "images": [CANDIDATE_BROKER]}))
+
+
+def broker_record_without_a_list(recovery: Recovery) -> None:
+    record = {"marker": recovery.marker_hash(), "images": CURRENT_BROKER}
+    recovery.broker_record.write_text(json.dumps(record))
+
+
+def broker_record_naming_no_reference(recovery: Recovery) -> None:
+    record = {"marker": recovery.marker_hash(), "images": [CURRENT_BROKER, 7]}
+    recovery.broker_record.write_text(json.dumps(record))
+
+
+def broker_service_without_an_image(recovery: Recovery) -> None:
+    recovery.commands.broker_image = None
 
 
 def session_corrupt(recovery: Recovery) -> None:
@@ -332,6 +392,14 @@ def marker_not_text(recovery: Recovery) -> None:
     recovery.host.marker.write_bytes(b"\xff\n")
 
 
+def marker_of_json_not_a_record(recovery: Recovery) -> None:
+    recovery.host.marker.write_text("[]\n")
+
+
+def marker_with_a_start_that_is_not_text(recovery: Recovery) -> None:
+    recovery.host.marker.write_text(json.dumps({"revision": REVISION, "started_at": 7}))
+
+
 @pytest.mark.parametrize(
     ("state", "hours", "arrange"),
     [
@@ -344,6 +412,9 @@ def marker_not_text(recovery: Recovery) -> None:
         ("support_changed", 2.0, broker_opened_by_the_candidate),
         ("unreadable", 2.0, broker_record_corrupt),
         ("unreadable", 2.0, broker_record_of_a_malformed_marker),
+        ("unreadable", 2.0, broker_record_without_a_list),
+        ("unreadable", 2.0, broker_record_naming_no_reference),
+        ("unreadable", 2.0, broker_service_without_an_image),
         ("unreadable", 2.0, session_corrupt),
         ("unreadable", 2.0, session_without_marker),
         ("unreadable", 2.0, session_replaced_as_text),
@@ -354,6 +425,8 @@ def marker_not_text(recovery: Recovery) -> None:
         ("unrecognized_marker", 2.0, marker_without_revision),
         ("unrecognized_marker", 0.0, marker_by_hand),
         ("unrecognized_marker", 0.0, marker_not_text),
+        ("unrecognized_marker", 0.0, marker_of_json_not_a_record),
+        ("unrecognized_marker", 0.0, marker_with_a_start_that_is_not_text),
     ],
 )
 def test_every_state_the_host_must_not_fix_stays_untouched_and_alarms_at_once(
@@ -517,6 +590,18 @@ def test_a_new_boot_or_a_new_block_earns_new_attempts(recovery: Recovery, renewa
     assert_served(recovery, REVISION if renewal == "boot" else "d" * 40)
     assert recovery.record()["attempts"] == 1
     assert commands.running & APPLICATION == APPLICATION
+
+
+@pytest.mark.parametrize("attempts", ["3", 3.0, True])
+def test_a_progress_record_whose_count_is_not_a_number_counts_no_attempt(
+    recovery: Recovery, attempts: object
+) -> None:
+    recovery.write_record(marker=recovery.marker_hash(), attempts=attempts, phase="stopped")
+
+    assert recovery.run() == 0
+
+    assert_served(recovery)
+    assert recovery.record()["attempts"] == 1
 
 
 def test_a_recovery_killed_during_its_last_cleanup_is_stopped_once_by_the_next_run(
@@ -690,6 +775,19 @@ def test_a_unit_that_already_started_is_marked_done_without_a_start_or_a_line(
     assert recovery.events == []
 
 
+@pytest.mark.parametrize("unit_starts", ["0", 0.5])
+def test_a_removed_marker_with_an_unreadable_progress_record_starts_no_unit(
+    recovery: Recovery, unit_starts: object
+) -> None:
+    recovery.host.marker.unlink()
+    recovery.write_record(marker=sha256(b"removed"), unit_starts=unit_starts, phase="starting")
+
+    assert recovery.run() == 0
+
+    assert recovery.commands.calls == []
+    assert recovery.events == []
+
+
 def test_a_unit_that_does_not_start_is_tried_three_times_in_a_boot(
     recovery: Recovery, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -847,7 +945,16 @@ def test_with_the_broker_unchanged_the_printed_recovery_is_the_sessions(
     assert printed.count("reset_database.py") == 1
 
 
-@pytest.mark.parametrize("arrange", [broker_record_corrupt, compose_config_fails])
+@pytest.mark.parametrize(
+    "arrange",
+    [
+        broker_record_corrupt,
+        broker_record_without_a_list,
+        broker_record_naming_no_reference,
+        broker_service_without_an_image,
+        compose_config_fails,
+    ],
+)
 def test_a_broker_history_that_cannot_be_read_prints_no_helper_command(
     recovery: Recovery,
     monkeypatch: pytest.MonkeyPatch,
