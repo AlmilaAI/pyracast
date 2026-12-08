@@ -83,8 +83,8 @@ def test_the_activity_feed_names_provider_account_events() -> None:
 
     activity = overview_context()["recent_activity"]
 
-    rotated = next(row for row in activity if row["action"] == "provider_secret_rotated")
-    assert rotated["provider_account__external_account_id"] == "customer"
+    rotated = next(row for row in activity if row.label == "Provider key rotated")
+    assert rotated.place == "customer"
 
 
 def _final_day(mapping: OfficialScheduleMapping, offset: int) -> None:

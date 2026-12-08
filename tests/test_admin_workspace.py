@@ -552,9 +552,7 @@ def test_location_review_uses_shared_operation_and_is_scoped_to_the_plant(approv
     assert system.region.latitude == (41 if approve else 40)
     assert system.region.approved_binding_id is None
     assert review_context(system.region.pk)["location_changes"] == []
-    assert (
-        "Location change" in review_context(system.region.pk)["recent_activity"][0]["action_label"]
-    )
+    assert "Location change" in review_context(system.region.pk)["recent_activity"][0].label
 
 
 def test_operations_show_safe_recent_records_and_recorded_dispatch_health() -> None:

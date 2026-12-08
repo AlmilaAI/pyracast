@@ -117,8 +117,8 @@
           <ul class="rows rows--tight">
             {% for event in recent_activity %}
               <li class="row row--block">
-                <p class="row-title-plain">{{ event.action_label }}{% if event.region__name %} · {{ event.region__name }}{% elif event.provider_account__external_account_id %} · {{ event.provider_account__external_account_id }}{% endif %}</p>
-                <p class="row-meta">{% if event.actor__username %}{{ event.actor__username }} · {% endif %}<time datetime="{{ event.created_at|date:'c' }}">{{ event.created_at|date:"j M Y, H:i T" }}</time></p>
+                <p class="row-title-plain">{{ event.label }}{% if event.place %} · {{ event.place }}{% endif %}</p>
+                <p class="row-meta">{% if event.who %}{{ event.who }} · {% endif %}<time datetime="{{ event.created_at|date:'c' }}">{{ event.created_at|date:"j M Y, H:i T" }}</time></p>
               </li>
             {% endfor %}
           </ul>

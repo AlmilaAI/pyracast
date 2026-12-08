@@ -180,7 +180,7 @@ def _first_full_meter_day(meter_starts_at: datetime, zone: ZoneInfo) -> date:
     return day + DAY if meter_starts_at > start else day
 
 
-def _historical_limit(
+def _evidence_floor(
     configuration: PlantConfiguration,
     today: date,
     meter_starts_at: datetime | None = None,
@@ -194,11 +194,22 @@ def _historical_limit(
     binding = configuration.binding
     if binding is not None and binding.installation_date is not None:
         first = max(first, binding.installation_date)
-    zone = ZoneInfo(configuration.timezone)
-    if configuration.revision > 1:
-        first = max(first, configuration.created_at.astimezone(zone).date())
     if meter_starts_at is not None:
-        first = max(first, _first_full_meter_day(meter_starts_at, zone))
+        first = max(first, _first_full_meter_day(meter_starts_at, ZoneInfo(configuration.timezone)))
+    return first
+
+
+def _historical_limit(
+    configuration: PlantConfiguration,
+    today: date,
+    meter_starts_at: datetime | None = None,
+    *,
+    rows: tuple[Row, ...] | None = None,
+) -> date:
+    first = _evidence_floor(configuration, today, meter_starts_at, rows=rows)
+    if configuration.revision > 1:
+        zone = ZoneInfo(configuration.timezone)
+        first = max(first, configuration.created_at.astimezone(zone).date())
     return first
 
 

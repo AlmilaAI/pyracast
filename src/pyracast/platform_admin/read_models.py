@@ -30,6 +30,7 @@ from pyracast.forecasts.models import (
     SnapshotSourceKind,
 )
 from pyracast.json_transforms import KT
+from pyracast.metering.lookup import unresolved_plant_codes
 from pyracast.metering.lookup_models import LookupOutcome
 from pyracast.metering.market_priority import LOOKUP, METER
 from pyracast.metering.models import (
@@ -38,10 +39,7 @@ from pyracast.metering.models import (
     EpiasJobError,
     EpiasJobStatus,
     MarketAccount,
-    OfficialScheduleMapping,
-    ScheduleDiscoveryJob,
 )
-from pyracast.metering.official_schedule_scheduler import schedule_plants
 from pyracast.metering.official_schedule_status import ScheduleSteps, schedule_steps
 from pyracast.method_forecasts.grid_cells import grid_cell_changes
 from pyracast.method_forecasts.scheduler import (
@@ -69,6 +67,7 @@ from pyracast.orchestration.delivery_health import (
     listed,
     read_broker,
 )
+from pyracast.orchestration.waiting_steps import plan_linked_plants
 from pyracast.plants.calibration_runs import OPEN_STATUSES as OPEN_CALIBRATIONS
 from pyracast.plants.issued_forecasts import latest_current_issue_at
 from pyracast.plants.models import CalibrationError, CalibrationStatus, Plant, active_plant
@@ -433,18 +432,7 @@ class ScheduleOverviewRow:
 
 
 def _schedule_overview_rows(now: datetime) -> list[ScheduleOverviewRow]:
-    mapped = OfficialScheduleMapping.objects.filter(
-        plant_id=OuterRef("pk"), revoked_at__isnull=True
-    )
-    discovery = ScheduleDiscoveryJob.objects.filter(
-        connection_revision__connection__plant_id=OuterRef("pk")
-    )
-    candidates = (
-        schedule_plants()
-        .filter(Exists(mapped) | Exists(discovery))
-        .select_related("region__tenant")
-        .order_by("name", "pk")
-    )
+    candidates = plan_linked_plants().select_related("region__tenant").order_by("name", "pk")
     rows = []
     for plant in candidates:
         steps = schedule_steps(plant, now)
@@ -524,8 +512,7 @@ def _production_attention(lookups: QuerySet[EicLookup]) -> tuple[MarketProductio
         LookupOutcome.AMBIGUOUS: _("EIC matches several plants"),
     }
     needs_attention = (
-        lookups.filter(verification__isnull=True)
-        .filter(Q(outcome__in=reasons) | ~Q(manual_error=""))
+        unresolved_plant_codes(lookups)
         .order_by("plant__name", "plant_id")
         .values_list("plant__name", "plant__region_id", "outcome", "manual_error")[:10]
     )
@@ -626,9 +613,15 @@ def overview_context() -> dict[str, Any]:
     }
 
 
-def recent_activity_context(
-    region_id: int | None = None, *, limit: int = 5
-) -> list[dict[str, Any]]:
+@dataclass(frozen=True, slots=True)
+class ActivityRow:
+    label: str
+    created_at: datetime
+    who: str = ""
+    place: str = ""
+
+
+def recent_activity_context(region_id: int | None = None, *, limit: int = 5) -> list[ActivityRow]:
     """Events of live plants and, on the overview, of provider accounts."""
     events = AuditEvent.objects.filter(
         Q(active_region("region__"), region__isnull=False) | Q(provider_account__isnull=False)
@@ -639,7 +632,14 @@ def recent_activity_context(
     else:
         events = events.filter(region_id=region_id)
     return [
-        {**row, "action_label": str(AuditAction(row["action"]).label)}
+        ActivityRow(
+            str(AuditAction(row["action"]).label),
+            row["created_at"],
+            row["actor__username"] or "",
+            ""
+            if region_id is not None
+            else row["region__name"] or row["provider_account__external_account_id"] or "",
+        )
         for row in events.order_by("-created_at", "-pk").values(*fields)[:limit]
     ]
 
