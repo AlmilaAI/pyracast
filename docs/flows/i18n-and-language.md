@@ -11,5 +11,11 @@ English and Turkish throughout: `src/pyracast/languages.py`, `src/pyracast/accou
 - Mail keeps its stored language, except mail queued without an account (a lock notice, a notice to an
   unknown or taken address), which takes the address owner's preference, if any, when sent.
 - `.po` catalogs are committed, `.mo` files never; `scripts/translations.py` with `--check` fails on
-  incomplete, fuzzy, unused or changed-placeholder entries. Web catalogs keep equal keys, and a test fails on
-  an unread key.
+  incomplete, fuzzy, unused or changed-placeholder entries and on entries out of gettext's sorted order
+  (`--sort` writes it), so branches that add texts touch different lines. Web catalogs keep equal keys, and a
+  test fails on an unread key.
+- `.gitattributes` gives `.po` files the `translations` merge driver, which merges entry by entry and leaves
+  the whole catalog to be merged by hand when both sides changed one entry. Git uses it only where it is
+  defined, as in
+  `git -c merge.translations.driver="uv run --locked python scripts/translations.py --merge %O %A %B" rebase origin/main`
+  (the same `-c` works for a merge).

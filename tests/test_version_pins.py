@@ -10,8 +10,8 @@ import pytest
 import yaml
 
 from scripts import start_postgres
+from tests.support.documents import DOCUMENTS
 from tests.support.workflows import WORKFLOWS
-from tests.test_documentation import DOCUMENTS
 
 ROOT = WORKFLOWS.parents[1]
 VERSION = r"(\d+\.\d+\.\d+)"

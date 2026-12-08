@@ -35,7 +35,8 @@ terraform -chdir=infra/terraform apply production.tfplan
 In Cloudflare, point an A record at the `instance_ip` output, **DNS only** until the first release passes its
 local HTTPS check, then **Proxied** with **SSL/TLS Full (strict)**; until then that Release's last step, a
 probe of `https://DOMAIN`, fails, since port 443 admits only Cloudflare. Add no AAAA record (the VM is
-IPv4-only); keep edge HTTPS redirects off (ACME HTTP-01 needs port 80), and the managed transform Remove
+IPv4-only); set the zone's minimum TLS version to 1.2, 0-RTT off and HTTP/2 to origin on (no code or
+Terraform holds these); keep edge HTTPS redirects off (ACME HTTP-01 needs port 80), and the managed transform Remove
 visitor IP headers and Pseudo IPv4 off (the application reads the visitor from the `X-Forwarded-For`
 Cloudflare appends); add no Worker, proxy or cache rule for sign-in, API or console answers
 ([edge-gateway-and-tls](flows/edge-gateway-and-tls.md)). The startup script runs at every boot; after an apply

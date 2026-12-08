@@ -3,6 +3,7 @@ import os
 import platform
 import re
 from collections import defaultdict
+from collections.abc import Generator
 from dataclasses import dataclass
 from math import isfinite
 from pathlib import Path
@@ -19,6 +20,15 @@ else:
 DURATIONS = Path("tests/support/test-durations.json")
 ARTIFACT = re.compile(r"python-part-([1-9][0-9]*)")
 TEST_PHASES = ("setup", "call", "teardown")
+WORKER_ENDED = "worker ended"
+FAILURE_PHASES = (*TEST_PHASES, WORKER_ENDED)
+WORKER_ENDED_TEXT = (
+    "the test ran past its time limit or crashed its worker. "
+    "A hung test's stack is in this step's log."
+)
+EVIDENCE_FILES = ("manifest.json", "results.json", "coverage.dat")
+UNFINISHED = {"incomplete", "awaiting teardown"}
+FAILED = {"failed", "error"}
 
 
 def parse_shard(value: str) -> tuple[int, int]:
@@ -107,19 +117,18 @@ class PytestFailures:
         self.summary = summary
         self.test_failures: dict[str, list[tuple[str, str]]] = defaultdict(list)
         self.collection_errors: set[tuple[str, str]] = set()
-        self.runner_errors: list[tuple[str, str]] = []
 
     def pytest_runtest_logreport(self, report: pytest.TestReport) -> None:
         if not report.failed:
             return
         node = report.nodeid
         brief = first_failure_line(report)
-        if report.when in TEST_PHASES:
-            print(f"\n{self.log_prefix} [{report.when}] {plain_text(node)}: {brief}", flush=True)
-            self.test_failures[node].append((report.when, brief))
-        else:
-            print(f"\nRunner error: {plain_text(node)} — {brief}", flush=True)
-            self.runner_errors.append((node, brief))
+        # xdist reports a worker that ended mid-test under the phase "???".
+        phase = report.when if report.when in TEST_PHASES else WORKER_ENDED
+        print(f"\n{self.log_prefix} [{phase}] {plain_text(node)}: {brief}", flush=True)
+        self.test_failures[node].append(
+            (phase, brief if phase in TEST_PHASES else WORKER_ENDED_TEXT)
+        )
 
     def pytest_collectreport(self, report: pytest.CollectReport) -> None:
         if report.failed:
@@ -131,19 +140,15 @@ class PytestFailures:
             lines.extend((f"Failed tests ({len(self.test_failures)}):", ""))
             for node, failures in sorted(self.test_failures.items()):
                 for phase, message in sorted(
-                    failures, key=lambda failure: TEST_PHASES.index(failure[0])
+                    failures, key=lambda failure: FAILURE_PHASES.index(failure[0])
                 ):
                     lines.append(
                         f"- {literal_markdown(node)} [{phase}]: {literal_markdown(message)}"
                     )
-        for label, errors in (
-            ("Collection error", sorted(self.collection_errors)),
-            ("Runner error", sorted(self.runner_errors)),
-        ):
-            lines.extend(
-                f"- {label}: {literal_markdown(node)} — {literal_markdown(message)}"
-                for node, message in errors
-            )
+        lines.extend(
+            f"- Collection error: {literal_markdown(node)} — {literal_markdown(message)}"
+            for node, message in sorted(self.collection_errors)
+        )
         if not lines and exitstatus:
             lines.append(f"Pytest exited with status {exitstatus}. See this step's log.")
         if lines:
@@ -160,6 +165,7 @@ class ShardResults:
     def __init__(self, output: Path) -> None:
         self.output = output
         self.results: dict[str, TestOutcome] = {}
+        self.session_stop: BaseException | None = None
 
     def pytest_runtest_logreport(self, report: pytest.TestReport) -> None:
         node = report.nodeid
@@ -175,11 +181,13 @@ class ShardResults:
         previous["seconds"] += report.duration
         if previous["outcome"] == "duplicate":
             return
-        if report.failed:
+        if report.when not in TEST_PHASES:
+            previous.update({"outcome": "crashed", "reason": None})
+        elif report.failed:
             previous.update(
                 {"outcome": "failed" if report.when == "call" else "error", "reason": None}
             )
-        elif report.skipped and previous["outcome"] in {"incomplete", "awaiting teardown"}:
+        elif report.skipped and previous["outcome"] in UNFINISHED:
             reason = report.longrepr
             previous.update(
                 {
@@ -191,6 +199,25 @@ class ShardResults:
             previous["outcome"] = "awaiting teardown"
         elif report.when == "teardown" and previous["outcome"] == "awaiting teardown":
             previous["outcome"] = "passed"
+
+    # pytest-cov saves coverage only when the test loop returns, so the session-timeout stop is
+    # held inside its wrapper and raised again outside it.
+    @pytest.hookimpl(wrapper=True, trylast=True, specname="pytest_runtestloop")
+    def pytest_runtestloop_inner(self, session: pytest.Session) -> Generator[None, object, object]:
+        try:
+            return (yield)
+        except (session.Failed, KeyboardInterrupt) as stop:
+            if not str(stop).startswith("session-timeout"):
+                raise
+            self.session_stop = stop
+            return True
+
+    @pytest.hookimpl(wrapper=True, tryfirst=True, specname="pytest_runtestloop")
+    def pytest_runtestloop_outer(self) -> Generator[None, object, object]:
+        result = yield
+        if self.session_stop is not None:
+            raise self.session_stop
+        return result
 
     def pytest_sessionfinish(self) -> None:
         (self.output / "results.json").write_text(json.dumps(self.results), encoding="utf-8")
@@ -219,63 +246,131 @@ def finish_shard(output: Path) -> None:
     (output / "manifest.json").write_text(json.dumps(manifests[0]), encoding="utf-8")
 
 
-def downloaded_shards(root: Path) -> list[Path]:
+def downloaded_shards(root: Path, count: int) -> dict[int, Path]:
+    # An absent root means no part uploaded evidence: a download of zero artifacts succeeds.
+    if not root.is_dir():
+        return {}
     found: dict[int, Path] = {}
     for output in sorted(root.iterdir()):
         match = ARTIFACT.fullmatch(output.name)
-        if not match or not output.is_dir():
+        if not match or not output.is_dir() or int(match[1]) > count:
             raise ValueError(f"Invalid test part artifact: {output.name}")
-        index = int(match[1])
-        if read_manifest(output / "manifest.json").get("index") != index:
-            raise ValueError(f"Unexpected identity in Python part {index}")
-        found[index] = output
-    if not found:
-        raise ValueError("No Python part artifacts")
-    first = found[min(found)]
-    count = read_manifest(first / "manifest.json").get("count")
-    if type(count) is not int or count < 2:
-        raise ValueError(f"Invalid part count in {first.name}")
-    if foreign := sorted(index for index in found if index > count):
-        raise ValueError(f"Unexpected Python parts: {foreign}")
-    for index in range(1, count + 1):
-        if index not in found:
-            raise ValueError(f"Missing Python part {index}")
-    return [found[index] for index in range(1, count + 1)]
+        found[int(match[1])] = output
+    return found
 
 
-def validate_execution(
-    output: Path, selected: list[str], execution: dict[str, TestOutcome]
+def present(path: Path) -> bool:
+    return path.is_file() and path.stat().st_size > 0
+
+
+def require_selection(
+    output: Path, selected: list[str] | None, results: dict[str, object], executed: set[str]
 ) -> None:
-    results = read_manifest(output / "results.json")
-    missing = sorted(set(selected) - results.keys())
-    foreign = sorted(results.keys() - set(selected))
-    repeated = sorted(results.keys() & execution.keys())
-    if missing or foreign or repeated:
+    foreign = [] if selected is None else sorted(results.keys() - set(selected))
+    repeated = sorted(results.keys() & executed)
+    if foreign or repeated:
         raise ValueError(
             f"{output.name} test results differ from its selection. "
-            f"Not run: {missing}. Run twice: {repeated}. Unexpected: {foreign}."
+            f"Run twice: {repeated}. Unexpected: {foreign}."
         )
+
+
+def valid_seconds(value: object) -> bool:
+    return (
+        not isinstance(value, bool)
+        and isinstance(value, (int, float))
+        and isfinite(value)
+        and value >= 0
+    )
+
+
+def valid_outcome(result: dict[str, object]) -> bool:
+    reason = result.get("reason")
+    if result.get("outcome") == "skipped":
+        return isinstance(reason, str)
+    return reason is None and result.get("outcome") in {
+        "passed",
+        "crashed",
+        *FAILED,
+        *UNFINISHED,
+    }
+
+
+def recorded_outcomes(output: Path, results: dict[str, object]) -> dict[str, TestOutcome]:
     for node, result in results.items():
-        if not isinstance(result, dict) or not (
-            (result.get("outcome") == "passed" and result.get("reason") is None)
-            or (result.get("outcome") == "skipped" and isinstance(result.get("reason"), str))
-        ):
-            raise ValueError(f"{output.name} has unsuccessful test execution: {node}")
-        seconds = result.get("seconds")
-        if (
-            isinstance(seconds, bool)
-            or not isinstance(seconds, (int, float))
-            or not isfinite(seconds)
-            or seconds < 0
-        ):
+        if not isinstance(result, dict) or not valid_outcome(result):
+            raise ValueError(f"{output.name} has an invalid outcome: {node}")
+        if not valid_seconds(result.get("seconds")):
             raise ValueError(f"{output.name} has invalid elapsed seconds: {node}")
-        execution[node] = cast("TestOutcome", result)
+    return cast("dict[str, TestOutcome]", results)
+
+
+def readable_branch_coverage(path: Path) -> bool:
+    data = CoverageData(basename=str(path), read_only=True)
+    try:
+        data.read()
+        files = data.measured_files()
+        if not files or not data.has_arcs():
+            return False
+        for file in files:
+            data.arcs(file)
+    except CoverageException:
+        return False
+    finally:
+        data.close(force=True)
+    return True
+
+
+def incompleteness(
+    output: Path, selected: list[str], results: dict[str, TestOutcome]
+) -> str | None:
+    for name in EVIDENCE_FILES:
+        if not present(output / name):
+            return f"{name} was not uploaded"
+    if not readable_branch_coverage(output / "coverage.dat"):
+        return "unreadable coverage data"
+    outcomes = {node: result["outcome"] for node, result in sorted(results.items())}
+    if crashed := [node for node, outcome in outcomes.items() if outcome == "crashed"]:
+        return f"a worker ended while running {crashed[0]}"
+    if unfinished := [node for node, outcome in outcomes.items() if outcome in UNFINISHED]:
+        return f"{unfinished[0]} did not finish"
+    if not_run := len(set(selected) - results.keys()):
+        return f"{not_run} selected tests did not run"
+    return None
+
+
+@dataclass(frozen=True)
+class PartEvidence:
+    index: int
+    coverage: Path
+    results: dict[str, TestOutcome]
+
+    @property
+    def seconds(self) -> float:
+        return sum(outcome["seconds"] for outcome in self.results.values())
 
 
 @dataclass(frozen=True)
 class ShardEvidence:
-    files: list[Path]
-    results: dict[str, TestOutcome]
+    parts: list[PartEvidence]
+    collected: list[str]
+    incomplete: dict[int, str]
+
+    @property
+    def files(self) -> list[Path]:
+        return [part.coverage for part in self.parts]
+
+    @property
+    def results(self) -> dict[str, TestOutcome]:
+        return {node: outcome for part in self.parts for node, outcome in part.results.items()}
+
+    @property
+    def failures(self) -> dict[str, str]:
+        return {
+            node: outcome["outcome"]
+            for node, outcome in sorted(self.results.items())
+            if outcome["outcome"] in FAILED
+        }
 
     def durations(self) -> dict[str, float]:
         totals: dict[str, float] = defaultdict(float)
@@ -284,35 +379,10 @@ class ShardEvidence:
         return {name: round(seconds, 3) for name, seconds in sorted(totals.items())}
 
 
-def part_coverage(output: Path) -> Path:
-    path = output / "coverage.dat"
-    if not path.is_file() or not path.stat().st_size:
-        raise ValueError(f"{output.name} test shard has no coverage data")
-    data = CoverageData(basename=str(path), read_only=True)
-    try:
-        data.read()
-        files = data.measured_files()
-        if not files or not data.has_arcs():
-            raise ValueError(f"{output.name} test shard has no measured branch coverage data")
-        for file in files:
-            data.arcs(file)
-    except CoverageException as error:
-        raise ValueError(
-            f"{output.name} test shard has unreadable coverage data: {error}"
-        ) from error
-    finally:
-        data.close(force=True)
-    return path
-
-
-def validate_shards(
-    outputs: list[Path], *, durations: Path = DURATIONS, inventory: list[str] | None = None
-) -> ShardEvidence:
-    manifests = [read_manifest(output / "manifest.json") for output in outputs]
-    count = len(outputs)
-    if count < 2 or {manifest.get("index") for manifest in manifests} != set(range(1, count + 1)):
-        raise ValueError("A complete, unique set of test shards is required")
-    collected = manifests[0].get("collected")
+def collected_inventory(
+    manifests: dict[int, dict[str, object]], inventory: list[str] | None
+) -> list[str]:
+    collected = next(iter(manifests.values())).get("collected")
     if (
         not isinstance(collected, list)
         or not collected
@@ -323,22 +393,63 @@ def validate_shards(
     if inventory is not None and collected != inventory:
         difference = sorted(set(collected) ^ set(inventory))
         raise ValueError(f"Shards differ from the independent collection: {difference}")
-    coverage_files = []
-    execution: dict[str, TestOutcome] = {}
-    for output, manifest in zip(outputs, manifests, strict=True):
-        index = manifest["index"]
-        if (
-            type(index) is not int
-            or manifest.get("count") != count
-            or manifest.get("identity") != run_identity()
-            or manifest.get("collected") != collected
-        ):
-            raise ValueError("Test shard provenance or partition does not match")
-        selected = selected_nodes(collected, index, count, durations=durations)
-        if manifest.get("selected") != selected:
-            raise ValueError("Test shard provenance or partition does not match")
-        coverage_files.append(part_coverage(output))
-        validate_execution(output, selected, execution)
-    if sorted(execution) != collected:
-        raise ValueError("Executed test results do not match the collected test inventory")
-    return ShardEvidence(coverage_files, execution)
+    return collected
+
+
+def require_provenance(
+    output: Path,
+    index: int,
+    count: int,
+    manifest: dict[str, object],
+    collected: list[str],
+    durations: Path,
+) -> list[str]:
+    selected = selected_nodes(collected, index, count, durations=durations)
+    if (
+        manifest.get("index") != index
+        or manifest.get("count") != count
+        or manifest.get("identity") != run_identity()
+        or manifest.get("collected") != collected
+        or manifest.get("selected") != selected
+    ):
+        raise ValueError(f"{output.name} test shard provenance or partition does not match")
+    return selected
+
+
+def validate_shards(
+    outputs: dict[int, Path],
+    count: int,
+    *,
+    durations: Path = DURATIONS,
+    inventory: list[str] | None = None,
+) -> ShardEvidence:
+    manifests = {
+        index: read_manifest(output / "manifest.json")
+        for index, output in sorted(outputs.items())
+        if present(output / "manifest.json")
+    }
+    collected = collected_inventory(manifests, inventory) if manifests else []
+    parts: list[PartEvidence] = []
+    incomplete: dict[int, str] = {}
+    executed: set[str] = set()
+    for index in range(1, count + 1):
+        output = outputs.get(index)
+        if output is None:
+            incomplete[index] = "no evidence uploaded"
+            continue
+        selected = (
+            require_provenance(output, index, count, manifests[index], collected, durations)
+            if index in manifests
+            else None
+        )
+        recorded = (
+            read_manifest(output / "results.json") if present(output / "results.json") else {}
+        )
+        require_selection(output, selected, recorded, executed)
+        results = recorded_outcomes(output, recorded)
+        executed.update(results)
+        if reason := incompleteness(output, selected or [], results):
+            incomplete[index] = reason
+        else:
+            parts.append(PartEvidence(index, output / "coverage.dat", results))
+    return ShardEvidence(parts, collected, incomplete)

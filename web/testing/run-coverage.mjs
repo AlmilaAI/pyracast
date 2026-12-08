@@ -6,7 +6,7 @@ import {
     coverageLockPort,
     coverageRunVariable,
 } from "../tests/support/server.ts";
-import { shardNumbers } from "./coverage-shard.ts";
+import { partFile, shardNumbers } from "./coverage-shard.ts";
 import { holdCoverageLock } from "./coverage-lock.mjs";
 
 const webDir = path.resolve(import.meta.dirname, "..");
@@ -65,9 +65,10 @@ if (args.some((arg) => /^--ui($|=|-)/.test(arg))) {
     rmSync(outputDir, { recursive: true, force: true });
     const built = await run("node_modules/next/dist/bin/next", ["build"], env);
     const tested = built || (await run(playwright, ["test", ...args], env));
-    const evidence = shard ? "part.json" : "verified";
-    if (!tested && !existsSync(path.join(outputDir, evidence)))
+    const evidence = shard
+        ? path.join(webDir, partFile(shardNumbers(shard).index))
+        : path.join(outputDir, "verified");
+    if (!tested && !existsSync(evidence))
         console.error("The coverage reporter did not verify the run.");
-    process.exitCode =
-        tested || (existsSync(path.join(outputDir, evidence)) ? 0 : 1);
+    process.exitCode = tested || (existsSync(evidence) ? 0 : 1);
 }

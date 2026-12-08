@@ -6,6 +6,7 @@ import runpy
 import shlex
 import shutil
 import subprocess
+import sys
 import tomllib
 from collections import Counter, deque
 from collections.abc import Callable, Iterable, Iterator, Sequence
@@ -18,6 +19,7 @@ import yaml
 
 from deploy import ci_images, release_authorization, release_scope, release_unit
 from scripts import ci_result
+from scripts.check_stages import run_command
 from tests.support.workflows import (
     WORKFLOWS,
     ci_job_names,
@@ -32,6 +34,7 @@ from tests.support.workflows import (
 )
 
 ROOT = Path(__file__).resolve().parents[1]
+PYTHON_PARTS = len(ci_jobs()["python_part"]["strategy"]["matrix"]["part"])
 TRANSFER = "Transfer the verified release and deploy through IAP"
 STOP_JOBS = {"stop_after_same_tree": "same_tree"}
 STOP_NAMES = {
@@ -188,7 +191,7 @@ def test_each_job_name_release_reads_belongs_to_one_ci_job() -> None:
         ),
         pytest.param(
             {"python_part": "Python coverage"},
-            {"'Python coverage' occurs 5 times"},
+            {f"'Python coverage' occurs {PYTHON_PARTS + 1} times"},
             id="matrix repeats a required name",
         ),
         pytest.param(
@@ -227,8 +230,9 @@ def test_each_broken_shape_of_the_display_name_rule_is_named(
 def test_matrices_keep_every_concrete_part_independent() -> None:
     jobs = ci_jobs()
     assert {job for job in jobs if "strategy" in jobs[job]} == {"python_part", "web_part"}
-    for job, suite, size in (("python_part", "Python", 4), ("web_part", "Web", 2)):
+    for job, suite in (("python_part", "Python"), ("web_part", "Web")):
         strategy = jobs[job]["strategy"]
+        size = len(strategy["matrix"]["part"])
         assert strategy["fail-fast"] is False
         assert strategy["matrix"] == {"part": list(range(1, size + 1))}
         assert job_names(job, jobs[job]) == [
@@ -236,15 +240,66 @@ def test_matrices_keep_every_concrete_part_independent() -> None:
         ]
 
 
+def test_each_part_count_is_written_once_in_its_matrix() -> None:
+    text = (WORKFLOWS / "ci.yml").read_text(encoding="utf-8")
+    jobs = ci_jobs()
+    for suite in ("python", "web"):
+        part = jobs[f"{suite}_part"]
+        parts = part["strategy"]["matrix"]["part"]
+        count = len(parts)
+        variable = f"{suite.upper()}_PART_COUNT"
+        assert parts == list(range(1, count + 1))
+        assert text.count(f"&{suite}-part-count") == 1
+        assert re.search(
+            rf"^ +part: \[(?:[0-9]+, )*&{suite}-part-count {count}\]$", text, re.MULTILINE
+        )
+        assert re.search(rf"^ +{variable}: \*{suite}-part-count$", text, re.MULTILINE)
+        assert job_step(jobs[f"{suite}_coverage"], "combine")["env"] == {variable: count}
+        assert job_names(f"{suite}_part", part) == [
+            f"{suite.title()} tests (part {index})" for index in range(1, count + 1)
+        ]
+
+
+def part_evidence_condition(step_id: str) -> str:
+    return (
+        f"${{{{ !cancelled() && (steps.{step_id}.outcome == 'success' || "
+        f"steps.{step_id}.outcome == 'failure') }}}}"
+    )
+
+
+def report_upload_condition(path: str) -> str:
+    return (
+        "${{ !cancelled() && (steps.combine.outcome == 'success' || "
+        f"(steps.combine.outcome == 'failure' && hashFiles('{path}') != '')) }}}}"
+    )
+
+
+def test_part_limits_nest_from_test_to_job() -> None:
+    settings = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    pytest_settings = settings["tool"]["pytest"]
+    jobs = ci_jobs()
+    python = jobs["python_part"]
+    tests = job_step(python, "tests")
+    test_limit = int(pytest_settings["timeout"])
+
+    assert pytest_settings["timeout_method"] == "thread"
+    assert pytest_settings["faulthandler_timeout"] < test_limit
+    (session,) = re.findall(r"--session-timeout=([0-9]+)", tests["run"])
+    assert int(session) + test_limit + 60 <= tests["timeout-minutes"] * 60
+    assert tests["timeout-minutes"] + 5 <= python["timeout-minutes"] == 38
+    assert jobs["static"]["timeout-minutes"] == 15
+    assert jobs["browser_scenarios"]["timeout-minutes"] == 15
+
+
 def test_python_parts_use_one_tests_only_command_with_live_dependencies() -> None:
     python = ci_jobs()["python_part"]
     assert [entry["run"] for entry in steps_running(python, "scripts/check.py")] == [
         "uv run --locked --no-sync --no-build python scripts/check.py --tests-only "
         "--shard ${{ matrix.part }}/${{ strategy.job-total }} "
-        '--shard-output "$RUNNER_TEMP/python-part"'
+        '--shard-output "$RUNNER_TEMP/python-part-${{ matrix.part }}" -- --session-timeout=1560'
     ]
     (tests,) = steps_running(python, "scripts/check.py")
-    assert tests["env"] == {"PYTEST_XDIST_AUTO_NUM_WORKERS": "2"}
+    assert tests["env"] == {"PYTEST_XDIST_AUTO_NUM_WORKERS": "4"}
     assert "matrix.part" not in tests.get("if", "")
     assert step_index(python, "start_postgres --ephemeral --non-durable") < python["steps"].index(
         tests
@@ -254,14 +309,14 @@ def test_python_parts_use_one_tests_only_command_with_live_dependencies() -> Non
     assert "uv build" not in commands(python)
     evidence = step(python, "Upload the part's verified execution and coverage data")
     assert python["steps"].index(tests) < python["steps"].index(evidence)
-    assert evidence.get("if", "success()") in {"success()", "${{ success() }}"}
+    assert evidence["if"] == part_evidence_condition("tests")
     assert str(evidence["uses"]).startswith("actions/upload-artifact@")
     assert evidence["with"] == {
         "name": "python-part-${{ matrix.part }}",
         "path": (
-            "${{ runner.temp }}/python-part/manifest.json\n"
-            "${{ runner.temp }}/python-part/results.json\n"
-            "${{ runner.temp }}/python-part/coverage.dat\n"
+            "${{ runner.temp }}/python-part-*/manifest.json\n"
+            "${{ runner.temp }}/python-part-*/results.json\n"
+            "${{ runner.temp }}/python-part-*/coverage.dat\n"
         ),
         "if-no-files-found": "error",
         "overwrite": True,
@@ -286,7 +341,7 @@ def test_each_suite_closes_its_own_coverage() -> None:
             "same_tree",
         )
     } == {
-        "python_part": 35,
+        "python_part": 38,
         "web_part": 35,
         "python_coverage": 10,
         "web_coverage": 10,
@@ -342,21 +397,24 @@ def test_coverage_closers_upload_every_expected_report_after_successful_combinat
     assert download["with"] == {
         "pattern": f"{producer}-part-*",
         "path": f"${{{{ runner.temp }}}}/{producer}-parts",
+        "merge-multiple": True,
         "github-token": "${{ github.token }}",
         "run-id": "${{ github.run_id }}",
         "digest-mismatch": "error",
     }
     assert job["steps"].index(download) < job["steps"].index(combine)
     assert combine.get("if", "success()") in {"success()", "${{ success() }}"}
-    assert_step_dependencies(job, {report: ("combine",) for report in uploads})
     assert combine["run"] == (
         "uv run --locked --no-sync --no-build python scripts/check.py --combine-shards "
-        '"$RUNNER_TEMP/python-parts"'
+        '"$RUNNER_TEMP/python-parts" --parts "$PYTHON_PART_COUNT"'
         if identifier == "python_coverage"
-        else 'npm run test:coverage-combine -- "$RUNNER_TEMP/web-parts"'
+        else 'npm run test:coverage-combine -- "$RUNNER_TEMP/web-parts" --parts="$WEB_PART_COUNT"'
     )
     for report, path in uploads.items():
-        assert job_step(job, report)["with"] == {
+        upload = job_step(job, report)
+        assert upload["if"] == report_upload_condition(path)
+        assert job["steps"].index(combine) < job["steps"].index(upload)
+        assert upload["with"] == {
             "name": report,
             "path": path,
             "overwrite": True,
@@ -364,7 +422,10 @@ def test_coverage_closers_upload_every_expected_report_after_successful_combinat
             "retention-days": 7,
         }
     output = next(iter(uploads))
-    assert job["outputs"] == {output: f"${{{{ steps.{output}.outputs.artifact-id }}}}"}
+    assert job["outputs"] == {
+        output: f"${{{{ steps.{output}.outputs.artifact-id }}}}",
+        "failed-tests": "${{ steps.combine.outputs.failed-tests }}",
+    }
 
 
 @pytest.mark.parametrize(
@@ -425,10 +486,10 @@ def test_web_parts_run_only_their_instrumented_suite_and_upload_its_own_evidence
         "if-no-files-found": "ignore",
         "retention-days": 3,
     }
-    assert evidence.get("if", "success()") in {"success()", "${{ success() }}"}
+    assert evidence["if"] == part_evidence_condition("build_and_test")
     assert evidence["with"] == {
         "name": "web-part-${{ matrix.part }}",
-        "path": "web/coverage/part.json",
+        "path": "web/coverage/web-part-*/part.json",
         "if-no-files-found": "error",
         "overwrite": True,
         "retention-days": 1,
@@ -2203,7 +2264,10 @@ TREE_CONDITION = "${{ github.event_name == 'pull_request' && !github.event.pull_
 
 
 def closer_condition(producer: str) -> str:
-    return f"${{{{ !cancelled() && needs.{producer}.result == 'success' }}}}"
+    return (
+        f"${{{{ !cancelled() && (needs.{producer}.result == 'success' || "
+        f"needs.{producer}.result == 'failure') }}}}"
+    )
 
 
 PUSH_ONLY = "github.event_name == 'push'"
@@ -2213,10 +2277,67 @@ UNPROVEN = (
 )
 SONAR_CONDITION = (
     "vars.SONAR_ENABLED == 'true' && !cancelled() && "
-    "needs.python_coverage.result == 'success' && needs.web_coverage.result == 'success' && "
+    "((needs.python_coverage.result == 'success' && needs.web_coverage.result == 'success') || "
+    "(github.event_name == 'pull_request' && "
+    "(needs.python_coverage.result == 'success' || "
+    "needs.python_coverage.outputs.coverage != '') && "
+    "(needs.web_coverage.result == 'success' || "
+    "needs.web_coverage.outputs.web-coverage != ''))) && "
     "github.actor != 'dependabot[bot]' && (github.event_name != 'pull_request' || "
     "github.event.pull_request.head.repo.full_name == github.repository)"
 )
+SONAR_LABEL = "Label coverage measured while tests failed"
+
+
+@pytest.mark.parametrize(
+    ("python", "web", "label"),
+    [
+        ("0", "0", None),
+        ("2", "0", "Sonar used coverage measured while 2 tests failed."),
+        ("1", "3", "Sonar used coverage measured while 4 tests failed."),
+    ],
+)
+def test_sonar_labels_coverage_measured_while_tests_failed(
+    tmp_path: Path, python: str, web: str, label: str | None
+) -> None:
+    sonar = ci_jobs()["sonar"]
+    steps = sonar["steps"]
+    labelling = step(sonar, SONAR_LABEL)
+    downloads = [
+        index
+        for index, candidate in enumerate(steps)
+        if str(candidate.get("uses", "")).startswith("actions/download-artifact@")
+    ]
+    (scan,) = [
+        index
+        for index, candidate in enumerate(steps)
+        if str(candidate.get("uses", "")).startswith("SonarSource/")
+    ]
+    assert steps.index(labelling) == max(downloads) + 1 < scan
+    assert labelling["env"] == {
+        "PYTHON_FAILED_TESTS": "${{ needs.python_coverage.outputs.failed-tests }}",
+        "WEB_FAILED_TESTS": "${{ needs.web_coverage.outputs.failed-tests }}",
+    }
+    assert "if" not in labelling
+    assert labelling["shell"] == "python"
+    assert "${{" not in labelling["run"]
+    summary = tmp_path / "summary.md"
+    environment = os.environ | {
+        "GITHUB_STEP_SUMMARY": str(summary),
+        "PYTHON_FAILED_TESTS": python,
+        "WEB_FAILED_TESTS": web,
+    }
+
+    result = run_command(
+        [sys.executable, "-c", labelling["run"]], tmp_path, environment, capture=True
+    )
+
+    assert result.returncode == 0, result.stderr
+
+    written = summary.read_text(encoding="utf-8") if summary.is_file() else ""
+    assert written == ("" if label is None else f"{label}\n")
+
+
 PROVE = 'python3 deploy/release_authorization.py prove "$RUNNER_TEMP/merge-proof.json"'
 COLLECT_PROOF = "Collect the pull request run that tested the tree of this commit"
 PROOF_COLLECTOR = ".github/scripts/merge_proof_facts.cjs"
@@ -2642,9 +2763,9 @@ def test_ci_jobs_keep_their_runner_limits_and_own_token_scopes() -> None:
             ("merge_proof", "same_tree", "ci_result", "pr_tested", "stop_after_same_tree"), 5
         ),
         **dict.fromkeys(("audit", "python_coverage", "web_coverage"), 10),
-        **dict.fromkeys(
-            ("deployment", "static", "python_part", "web_part", "browser_scenarios"), 35
-        ),
+        **dict.fromkeys(("static", "browser_scenarios"), 15),
+        **dict.fromkeys(("deployment", "web_part"), 35),
+        "python_part": 38,
         "web_production": 45,
         "scientific": 20,
         "sonar": 15,
@@ -2668,7 +2789,7 @@ def test_a_failed_python_part_leaves_every_sibling_eligible(failed_part: int) ->
     jobs = ci_jobs()
     strategy = jobs["python_part"]["strategy"]
     siblings = set(strategy["matrix"]["part"]) - {failed_part}
-    assert len(siblings) == 3
+    assert len(siblings) == len(strategy["matrix"]["part"]) - 1
     assert strategy["fail-fast"] is False
     assert not any(
         "python_part" in needed_jobs(job) and "cancelWorkflowRun" in str(job["steps"])

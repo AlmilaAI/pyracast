@@ -9,6 +9,8 @@ land.
   stages, then pytest, and finishes every independent stage after a failure. Locally it skips the web stages
   when `web/node_modules` is missing; CI never does. `--static-only`, `--tests-only`, `--changed-coverage` and
   pytest arguments after `--` select parts.
+- CI's Python test parts run one xdist worker per vCPU of the hosted runner, and their number is sized to the
+  organization's concurrent-job cap on GitHub Actions: if runs start to wait for runners, lower it.
 - Property tests run the reproducible `gate` profile; pin a counterexample found with `explore` by `@example`.
 - After an API change run `npm --prefix web run api:generate` and commit both generated files. Generation
   fails on any schema warning, so a new view declares its serializer or `@extend_schema`. The allauth routes
