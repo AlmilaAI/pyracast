@@ -885,8 +885,9 @@ def test_the_record_command_prints_the_recovery_point_and_the_recovery_reads_it(
 
     assert release_record.main(["/etc/pyracast/host.json", "record", record]) == 0
     assert name in capsys.readouterr().out
-    assert release_record.main(["/etc/pyracast/host.json", "recovery"]) == 0
-    assert maintenance.host.command(f"restore --confirm {name}") in capsys.readouterr().out
+    assert maintenance.host.command(f"restore --confirm {name}") in release_record.recovery(
+        maintenance.host
+    )
     assert release_record.main(["/etc/pyracast/host.json"]) == 2
 
 
@@ -906,13 +907,13 @@ def test_a_record_that_cannot_be_written_fails_with_its_reason(
     assert "disk failed" in capsys.readouterr().err
 
 
-def test_the_recovery_command_names_an_unreadable_host_configuration(
+def test_the_record_commands_name_an_unreadable_host_configuration(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     config = tmp_path / "host.json"
     config.write_text("{}", encoding="utf-8")
 
-    assert release_record.main([str(config), "recovery"]) == 1
+    assert release_record.main([str(config), "discard"]) == 1
     assert release_record.main([str(config), "record", str(tmp_path / "record.json")]) == 1
     error = capsys.readouterr().err
     assert str(config) in error

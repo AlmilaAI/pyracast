@@ -98,7 +98,7 @@ elif [[ ${1:-} == */postgres_cutover.py ]]; then
       move-aside) test ! -e /pg19-accepted || exit 62; rm -f /pg19-staged ;;
     esac
   elif [[ ${2:-} == plan ]]; then printf 'same\n'; fi
-elif [[ ${1:-} == */release_recovery.py && ${3:-} == opening-broker ]]; then
+elif [[ ${1:-} == */release_recovery.py && ${3:-} =~ ^(opening-broker|advice)$ ]]; then
   printf 'python3 %s\n' "$*" >>/calls
   exec /usr/local/bin/python3 "$@"
 elif [[ ${1:-} == */edge_gate.py ]]; then
@@ -503,6 +503,12 @@ expected = {'marker': marker, 'object': sys.argv[3], 'release': sys.argv[4], 're
 assert session == expected, session
 PY
 }
+# Once a broker image other than current's opened the broker data, the printed recovery is a
+# release: abort and restore would start current's broker on that data.
+release_printed() {
+  grep -Fq 'Release the same revision or a forward fix.' "${1:-/result}"
+  if grep -q 'reset_database.py' "${1:-/result}"; then return 1; fi
+}
 # The broker record names this maintenance's marker and the candidate's broker image only.
 broker_opened_by_candidate() {
   /usr/local/bin/python3 - /var/lib/pyracast/broker-opened.json /var/lib/pyracast/release-blocked "$rabbitmq_image" <<'PY'
@@ -545,6 +551,7 @@ PY
   rm -f /var/lib/pyracast/release-blocked /var/lib/pyracast/release-state.json /migration-entered /backup-entered /backup-complete /support-changed /database-initialized
   rm -f /pg18-stopped /pg18-restarted /pg19-staged /pg19-accepted /pg19-restarted
   rm -f /role /app-running /resumed-with /switched-while-running /first-session.json /first-marker
+  rm -f /seeded-session.json
   rm -rf /units /continue /follow-cancelled /run/pyracast-release-*
   rm -f /broker-image /recovering /recovery-stops /recovery-run /var/lib/pyracast/release-recovery.json
   rm -f /var/lib/pyracast/broker-opened.json /var/lib/pyracast/release-run
@@ -557,6 +564,7 @@ PY
     if [[ $MODE == maintenance-replaced ]]; then replaced=true; fi
     printf '{"marker": "reset-session", "object": "postgres/reset-archive.dump", "release": "%s", "replaced": %s, "restoring": false}\n' "${old_release##*/}" "$replaced" \
       >"$session"
+    cp "$session" /seeded-session.json
   fi
   # An operator's restore was interrupted after it claimed the maintenance.
   if [[ $MODE == interrupted-restore ]]; then
@@ -585,8 +593,9 @@ PY
     printf 'BACKEND_IMAGE=%s\nWEB_IMAGE=%s\nGATEWAY_IMAGE=%s\nPOSTGRES_IMAGE=%s\n' \
       "$rebuilt_backend_image" "$web_image" "$gateway_image" "$postgres_image" >"$live/deploy/release.env"
     # The release $old_release is the one before the broker image: four images and the public
-    # broker, whose container runs until a release starts another.
-    if [[ $live == "$old_release" ]]; then
+    # broker, whose container runs until a release starts another. In mode recovered it already
+    # runs the broker image the candidate starts, so the printed recovery may restore.
+    if [[ $live == "$old_release" && $MODE != recovered ]]; then
       cp /four-image-compose.yaml "$live/deploy/compose.yaml"
       printf '%s\n' "$public_broker" >/broker-image
     else
@@ -685,6 +694,7 @@ PY
       [[ "$result" == 1 && -f /var/lib/pyracast/release-blocked && ! -e "$session" ]]
       grep -Fxq "$public_broker" /broker-image
       broker_opened_by_candidate
+      release_printed
       run_recovery
       [[ "$recovery_result" == 0 && -f /var/lib/pyracast/release-blocked ]]
       absent ' up '
@@ -756,7 +766,7 @@ PY
       [[ -e /pg19-accepted && -e /var/lib/pyracast/release-blocked && ! -e /resumed-with ]]
       [[ ! -e /app-running && ! -e "$session" ]]
       grep -Fq 'Retry a PostgreSQL 19 release' /result
-      absent 'release_record.py /etc/pyracast/host.json recovery'
+      absent 'release_recovery.py /etc/pyracast/host.json advice'
       continue
       ;;
   esac
@@ -807,11 +817,12 @@ PY
     [[ "$result" == 137 ]]
     if [[ $MODE == killed ]]; then
       [[ -f /migration-entered ]]
-      # The session names this run's dump before migrate starts, and the recovery reads it.
+      # The session names this run's dump before migrate starts.
       session_names postgres/fixture-prerelease-1.dump
       recovery_point_kept 1
-      /usr/local/bin/python3 "$new_release/deploy/release_record.py" /etc/pyracast/host.json recovery >/recovery
-      grep -Fxq "Release a forward fix, or recover with: $tool restore --confirm postgres/fixture-prerelease-1.dump" /recovery
+      # The candidate's broker opened the broker data, so no helper command is printed.
+      /usr/local/bin/python3 "$new_release/deploy/release_recovery.py" /etc/pyracast/host.json advice >/recovery
+      release_printed /recovery
     else
       [[ -f /backup-entered ]]
       [[ ! -e /support-changed ]]
@@ -973,24 +984,35 @@ PY
             grep -Fq 'No release served before this one' /result
             if grep -q 'reset_database.py' /result; then exit 1; fi
             ;;
-          maintenance-replaced|maintenance-prepared)
+          maintenance-replaced)
+            # A session already marked replaced is kept as the maintenance wrote it.
+            cmp /seeded-session.json "$session"
+            release_printed
+            no_prerelease_files
+            ;;
+          maintenance-prepared)
             session_names postgres/reset-archive.dump
-            grep -Fxq "Release a forward fix, or recover with: $tool restore --confirm postgres/reset-archive.dump" /result
+            release_printed
             no_prerelease_files
             ;;
           migration|maintenance-migration|legacy-migration|health|tls|response|retry-*)
             session_names postgres/fixture-prerelease-1.dump
-            grep -Fxq "Release a forward fix, or recover with: $tool restore --confirm postgres/fixture-prerelease-1.dump" /result
+            release_printed
             recovery_point_kept 1
             [[ ! -e /var/lib/pyracast/reset/fixture-prerelease-2.dump ]]
+            ;;
+          resume-unready|maintenance-record-invalid)
+            [[ ! -e "$session" ]]
+            release_printed
+            no_prerelease_files
             ;;
           *)
             [[ ! -e "$session" ]]
             grep -Fxq "The database is unchanged in this maintenance. Recover with: $tool abort" /result
+            [[ "$(grep -c 'reset_database.py' /result)" == 1 ]]
             no_prerelease_files
             ;;
         esac
-        if [[ $MODE != first-* ]]; then [[ "$(grep -c 'reset_database.py' /result)" == 1 ]]; fi
         if [[ $MODE == retry-* ]]; then
           # The second run kept the first run's recovery point; the helper refuses the second dump.
           cmp /first-session.json "$session"
@@ -1097,7 +1119,7 @@ PY
         # The first five-image release keeps the four-image one it replaced, unchanged, to return to.
         if [[ $live == "$old_release" ]]; then
           cmp /live-release.env "$live/deploy/release.env"
-          if grep -q '^RABBITMQ_IMAGE=' "$live/deploy/release.env"; then exit 1; fi
+          if [[ $MODE != recovered ]] && grep -q '^RABBITMQ_IMAGE=' "$live/deploy/release.env"; then exit 1; fi
         fi
         for name in runtime broker database migration; do
           grep -Fxq "${name^^}_ENV_FILE=$RELEASE_SECRETS/$name.env" "$new_release/deploy/release.env"

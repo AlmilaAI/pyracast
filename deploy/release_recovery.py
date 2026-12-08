@@ -10,7 +10,7 @@ import time
 from contextlib import ExitStack
 from enum import StrEnum
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -32,6 +32,7 @@ REVISION = re.compile(r"[0-9a-f]{40}")
 # install-release.sh names a release directory <commit>-<image digest prefix>.
 RELEASE_NAME = re.compile(r"[0-9a-f]{40}-[0-9a-f]{12}")
 MARKER_DIGEST = re.compile(r"[0-9a-f]{64}")
+UNREADABLE_EVIDENCE = (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError)
 ATTEMPTS_PER_BOOT = 3
 UNIT = "pyracast.service"
 
@@ -164,6 +165,13 @@ def broker_record(host: Host) -> tuple[str, list[str]] | None:
     return marker, images
 
 
+def broker_image(configuration: dict[str, Any]) -> str:
+    broker = configuration["services"]["rabbitmq"]["image"]
+    if not isinstance(broker, str):
+        raise TypeError("the rabbitmq service names no image reference")
+    return broker
+
+
 def broker_changed(host: Host, image: str, marker: str) -> bool:
     # RabbitMQ does not guarantee downgrades: an image other than current's that opened the
     # broker data in this maintenance, or another broker container, keeps the previous release off.
@@ -200,10 +208,8 @@ def assess(host: Host, content: bytes) -> RecoveryState:
         configuration = postgres_cutover.deployment_configuration(host.release)
         root, _ = postgres_cutover.postgres_data(configuration)
         _, block = postgres_cutover.read_checkpoint(root)
-        broker = configuration["services"]["rabbitmq"]["image"]
-        if not isinstance(broker, str):
-            raise TypeError("the rabbitmq service names no image reference")
-    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
+        broker = broker_image(configuration)
+    except UNREADABLE_EVIDENCE:
         return RecoveryState.UNREADABLE
     if block == marker:
         return RecoveryState.POSTGRES_UPGRADE
@@ -211,11 +217,32 @@ def assess(host: Host, content: bytes) -> RecoveryState:
         return RecoveryState.MIGRATION_MAY_HAVE_STARTED
     try:
         changed = broker_changed(host, broker, marker)
-    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
+    except UNREADABLE_EVIDENCE:
         return RecoveryState.UNREADABLE
     if changed:
         return RecoveryState.SUPPORT_CHANGED
     return RecoveryState.DATABASE_UNCHANGED
+
+
+def advice(host: Host) -> str:
+    """The recovery an operator may run for the maintenance a failed installer leaves."""
+    try:
+        configuration = postgres_cutover.deployment_configuration(host.release)
+        marker = digest(host.marker.read_bytes())
+        changed = broker_changed(host, broker_image(configuration), marker)
+    except UNREADABLE_EVIDENCE as error:
+        return (
+            f"Which broker images opened the broker data in this maintenance cannot be read "
+            f"({error}); run neither abort nor restore until {broker_path(host)} and the "
+            "rabbitmq container are checked."
+        )
+    if changed:
+        return (
+            "A broker image other than the previous release's opened the broker data in this "
+            "maintenance, and RabbitMQ does not guarantee downgrades: abort and restore would "
+            "start the previous broker on that data. Release the same revision or a forward fix."
+        )
+    return release_record.recovery(host)
 
 
 def alarm(host: Host, state: RecoveryState) -> None:
@@ -426,6 +453,7 @@ def main(arguments: list[str] | None = None) -> int:
     commands.add_parser(
         "opening-broker", help="record a broker image before it opens the broker data"
     ).add_argument("image")
+    commands.add_parser("advice", help="print the recovery an operator may run")
     options = parser.parse_args(arguments)
     try:
         host = reset_database.load_host(options.host_config)
@@ -434,6 +462,9 @@ def main(arguments: list[str] | None = None) -> int:
             f"Cannot read the host configuration {options.host_config}: {error!r}", error=True
         )
         return 1
+    if options.command == "advice":
+        print_safely(advice(host))
+        return 0
     return recover(host) if options.command is None else open_broker(host, options.image)
 
 

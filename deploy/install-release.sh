@@ -212,7 +212,7 @@ cleanup() {
           echo 'No release served before this one: fix the cause and run the release again.' >&2
         elif [[ $postgres_plan == upgrade || $postgres_plan == retry-upgrade || $postgres_plan == resume-19 ]]; then
           echo 'PostgreSQL upgrade interrupted. Retry a PostgreSQL 19 release; use the major-upgrade recovery procedure before starting an older release or restoring an archive.' >&2
-        elif ! python3 "$release/deploy/release_record.py" /etc/pyracast/host.json recovery >&2; then
+        elif ! python3 "$release/deploy/release_recovery.py" /etc/pyracast/host.json advice >&2; then
           echo 'The recovery of this maintenance could not be read; see the line above.' >&2
         fi
         echo 'See "A release that fails during maintenance" in the deployment guide.' >&2

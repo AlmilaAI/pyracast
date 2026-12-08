@@ -180,7 +180,7 @@ def _command(arguments: list[str]) -> tuple[str, str, str] | None:
     match arguments:
         case [config, "record", record]:
             return config, "record", record
-        case [config, "recovery" | "end" | "discard" | "admit" as action]:
+        case [config, "end" | "discard" | "admit" as action]:
             return config, action, ""
     return None
 
@@ -195,9 +195,6 @@ def main(arguments: list[str] | None = None) -> int:
     except Exception as error:
         print(f"Cannot read the host configuration {config}: {error!r}", file=sys.stderr)
         return 1
-    if action == "recovery":
-        print(recovery(host))
-        return 0
     if action == "end":
         return end(host)
     if action == "discard":
