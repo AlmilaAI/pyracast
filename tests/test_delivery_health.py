@@ -73,7 +73,7 @@ def test_health_report_keeps_a_bounded_query_budget(delivery_count: int) -> None
         report = delivery_health(NOW, timedelta(minutes=5))
     assert report.healthy is True
     assert report.counts["saved_forecast_notifications"] == delivery_count
-    assert len(queries) <= 10
+    assert len(queries) <= 11
 
 
 @pytest.mark.django_db(transaction=True)

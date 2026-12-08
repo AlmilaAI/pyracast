@@ -11,6 +11,7 @@ from django.http import HttpRequest
 from django.utils import timezone
 
 from pyracast.accounts import support
+from pyracast.accounts.acting import ActingRole
 from pyracast.accounts.models import (
     Membership,
     SupportClosing,
@@ -54,6 +55,34 @@ class Platform:
 
 
 type WorkspaceAccess = Member | Support | Platform
+
+
+@dataclass(frozen=True)
+class ActedBy:
+    user: User | None
+    role: ActingRole
+
+    @classmethod
+    def of(cls, access: WorkspaceAccess) -> ActedBy:
+        match access:
+            case Member(user=user):
+                return cls(user, ActingRole.WORKSPACE)
+            case Support(visit=visit):
+                return cls(visit.user, ActingRole.SUPPORT_VISIT)
+            case Platform(user=user):
+                return cls(user, ActingRole.PLATFORM)
+            case _:
+                assert_never(access)
+
+    @classmethod
+    def system(cls) -> ActedBy:
+        return cls(None, ActingRole.SYSTEM)
+
+    @property
+    def person(self) -> User:
+        if self.user is None:
+            raise ValueError("An automatic action names no person.")
+        return self.user
 
 
 @dataclass(frozen=True)

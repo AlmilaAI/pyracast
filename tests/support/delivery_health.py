@@ -5,6 +5,8 @@ import pytest
 
 from pyracast.forecasts.models import (
     CollectionJob,
+    DispatcherPhase,
+    DispatcherStatus,
     ForecastResult,
     ForecastSnapshot,
 )
@@ -13,6 +15,13 @@ from tests.support.domain import System
 from tests.support.method_issues import capacity_of
 
 NOW = datetime(2026, 11, 12, 13, tzinfo=UTC)
+
+
+def dispatched(at: datetime = NOW) -> None:
+    for phase in DispatcherPhase.values:
+        DispatcherStatus.objects.update_or_create(
+            phase=phase, defaults={"attempted_at": at, "succeeded_at": at, "last_error": ""}
+        )
 
 
 def weather_issue(

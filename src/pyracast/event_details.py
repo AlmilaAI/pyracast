@@ -1,4 +1,4 @@
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass
 
 
@@ -25,6 +25,16 @@ OPTIONAL_INTEGER = Kind("an integer or null", lambda value: value is None or _in
 TEXT = Kind("text", _text)
 OPTIONAL_TEXT = Kind("text or null", lambda value: value is None or _text(value))
 INTEGERS = Kind("a list of integers", _integers)
+
+
+def texts(allowed: Collection[str]) -> Kind:
+    return Kind(
+        f"a list of texts from {sorted(allowed)}",
+        lambda value: (
+            isinstance(value, list) and all(_text(item) and item in allowed for item in value)
+        ),
+    )
+
 
 type DetailShape = Mapping[str, Kind]
 

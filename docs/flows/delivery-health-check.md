@@ -1,6 +1,6 @@
 # Collection and delivery health report
 
-The host watchdog (at most every five minutes), an operator running `pyracast check_delivery_health`, and a platform administrator opening the console Overview or Operations read `orchestration.delivery_health.HealthReport`. Filtered Plants evaluates only the selected check. The report reads dispatcher progress, collection, reminder, outbound mail, EPIAS and calibration jobs, provider accounts, regions and reminder schedules, morning forecasts, weather checks and grid metadata, and broker queues. It is healthy only when every alarm counter is zero, every dispatcher phase succeeded within the allowed lag, the broker answers and every work queue is declared. The command prints the report as JSON, lists raised alarm counters in `alarms` and exits nonzero when unhealthy. The watchdog logs a failing report as one `pyracast_delivery_unhealthy` event.
+The host watchdog (at most every five minutes), an operator running `pyracast check_delivery_health`, and a platform administrator opening the console Overview or Operations read `orchestration.delivery_health.HealthReport`. Filtered Plants evaluates only the selected check. The report reads dispatcher progress, collection, reminder, outbound mail, EPIAS and calibration jobs, provider accounts, regions and reminder schedules, morning forecasts, weather checks and grid metadata, and broker queues. It is healthy only when every alarm counter is zero, every dispatcher phase succeeded within the allowed lag, the broker answers and every work queue is declared. The command prints the report as JSON, lists raised alarm counters in `alarms` and exits nonzero when unhealthy, also when only steps wait for the platform administrator; no release step reads it. The watchdog splits a failing report: `steps_waiting_for_platform_admin` becomes one `pyracast_steps_waiting_for_platform_admin` event, everything else one `pyracast_delivery_unhealthy` event.
 
 ## Entry points
 
@@ -32,7 +32,12 @@ sequenceDiagram
     C-->>W: "JSON alone on stdout, log records on stderr"
     alt non-zero exit
         C-->>W: "CommandError or crash, exit 1"
-        W->>L: "pyracast_delivery_unhealthy alarms, dispatch_phases, broker_unreachable, missing_queues"
+        opt steps waiting for the platform administrator
+            W->>L: "pyracast_steps_waiting_for_platform_admin plants"
+        end
+        opt anything else fails, or no step waits
+            W->>L: "pyracast_delivery_unhealthy alarms, dispatch_phases, broker_unreachable, missing_queues"
+        end
     end
     opt exec outlasts the watchdog deadline
         W->>L: "pyracast_watchdog_step_failed step=delivery outcome=timeout"
@@ -85,13 +90,23 @@ there is no eligible issue. `saved_partial` applies to Solcast snapshots.
 | Database unreachable | Unhandled exception, exit 1, no JSON (watchdog sees it as unhealthy); console page fails with a server error |
 | A statement runs longer than 10 s | The command fails inside its slot, exit 1 |
 | Command outlasts the watchdog's remaining time | `TimeoutExpired`, event `pyracast_watchdog_step_failed` with `step=delivery` and `outcome=timeout`, exit 1 |
-| Non-zero exit inside watchdog | Event `pyracast_delivery_unhealthy` with the report's `alarms`, `unhealthy_dispatch_phases` (as `dispatch_phases`), `broker_unreachable` and `missing_queues`; other steps continue. Stdout that is not a report object with those fields, or whose `broker.queues` is not a mapping of queue states, gives `outcome: unreadable` with `exit_status`. Stderr is not parsed |
+| Non-zero exit inside watchdog, a step waiting | Event `pyracast_steps_waiting_for_platform_admin` (WARNING) with `plants`, the waiting count, and no other field. `pyracast_delivery_unhealthy` follows only when another alarm, an unhealthy phase, an unreachable broker or a missing queue remains, its `alarms` without the waiting key; each event has its own alert policy |
+| Non-zero exit inside watchdog, no step waiting | Event `pyracast_delivery_unhealthy` with the report's `alarms`, `unhealthy_dispatch_phases` (as `dispatch_phases`), `broker_unreachable` and `missing_queues`; other steps continue. Stdout that is not a report object with those fields, or whose `broker.queues` is not a mapping of queue states, gives `outcome: unreadable` with `exit_status`. Stderr is not parsed |
 | `?issue=` key is unknown or on another page's scope | Page renders unfiltered, without a filter banner |
 | A recognized plant check currently has no matches | The filter banner stays and the plant list is empty |
 | Operations `?issue=` for a plant-scoped key | Every job and dispatch section is hidden (section derived from the link fragment) |
 
 ## Rules and invariants
 
+- **Steps waiting for the platform administrator.** `steps_waiting_for_platform_admin` counts approved plants outside the trash where a customer sees an incomplete or paused result until the platform administrator acts. `orchestration.waiting_steps.waiting_steps(now)` alone decides; the counter, the filtered plant list and its per-step links read it. The reasons (`WaitingStep`, in console order):
+  - `plan_link_review`: the plan link needs a person (`schedule_steps(...).review`); link to the plan page's plant and units.
+  - `plan_basis_unconfirmed`: stored plan days wait for the measurement basis (`schedule_steps(...).basis`); link to the basis panel. Missed plan days alone are not a step.
+  - `outage_reference_missing`: the current configuration's outage scan reports `reference_unverified` and measured production a benchmark could use exists (`reference_evidence_exists`: at least 48 valid hours with energy in three ISO weeks, from the floor `record_outage_reference` uses, without the configuration floor). Link to the plant page; the reference is recorded with the host command ([outage management](outage-management.md)).
+  - `plant_code_unresolved`: the current declaration's lookup failed, found nothing, found several plants or holds a manual error (`unresolved_plant_codes`, also the Overview's production list); link to the plant's production data.
+
+  The check rides in the plants aggregate: one plant query annotated for the three sources, then a fixed number of statements per plan-linked plant (`schedule_steps`) and per outage candidate (one measurement read). Plants with neither add nothing.
+  A further reason needs a `WaitingStep` member, its decision in `_plant_steps` (and its source in the candidate query) and its label and link in `platform_admin.read_models.STEP_ACTIONS`; the check, the event, the console item and the watchdog stay unchanged.
+  States with their own alarm (weather history, provider keys, weather key, recipients, missing forecasts), a manual hold and missed plan days are not steps.
 - Delayed production collection counts overdue foreground jobs. Initial historical jobs can wait
   for their turn on the shared worker. Expired leases and failed collections keep their own checks.
 
@@ -130,4 +145,5 @@ there is no eligible issue. `saved_partial` applies to Solcast snapshots.
 - `tests/test_delivery_health.py`: phases, counters, leases, credential rotation, recipients, paused deliveries, command JSON and exit, per-statement bound, bounded query budget. `tests/test_delivery_health_contract.py`: every printed key with its type. `tests/test_health_report.py`: calibration checks, provider requests, the broker section (unanswered, lost connection, undeclared and dead-letter queues), stale plants, event mail, the lag argument, a fixed statement count whatever the tenants.
 - `tests/test_health_checks.py` and `tests/test_admin_health.py` (presentation, summary and categories), `tests/test_admin_health_queries.py` (each issue filter equals its counter, 24 h boundary), `tests/test_admin_health_views.py` and `tests/test_admin_health_console.py` (filtered pages, dispatch and workers panels, queues), `tests/test_admin_workspace.py` (non-admins redirected, no provider or email I/O on GET), `tests/test_language.py` (Overview and Operations render in Turkish). Playwright: `web/integration/admin-csp.spec.ts` (filtered Operations page under CSP).
 - `tests/test_delivery_metadata.py`: the checks and the console read the typed metadata of deliveries whose rendered mail was cleared, and no health or history query selects `prepared_message`.
-- `tests/test_deployment_watchdog.py`: the delivery check runs at most every five minutes, a non-zero exit writes `pyracast_delivery_unhealthy` with the failing fields or `outcome: unreadable`, and a timeout still lets the other steps run.
+- `tests/test_deployment_watchdog.py`: the delivery check runs at most every five minutes, a non-zero exit writes `pyracast_delivery_unhealthy` with the failing fields or `outcome: unreadable`, waiting steps write their own event and never the delivery one alone, and a timeout still lets the other steps run.
+- `tests/test_waiting_steps.py`: for each reason the counter, `listed()`, the filtered plant list and its links agree; each clears after the person acts; states outside the class raise nothing; the outage evidence gate; the per-plant statement cost. `tests/test_operations_contracts.py`: only the watchdog runs the command under `deploy/` and `.github/`, and its waiting key equals the check key.

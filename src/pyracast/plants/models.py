@@ -55,38 +55,38 @@ class CalibrationAssessment(models.TextChoices):
 
 class PlantEventAction(models.TextChoices):
     CAPACITY_CHANGED = "capacity_changed", gettext_lazy("Capacity changed")
-    SUBMISSION_SAVED = "submission_saved", "Submission saved"
+    SUBMISSION_SAVED = "submission_saved", gettext_lazy("Submission saved")
     CONFIGURATION_CREATED = (
         "configuration_created",
         gettext_lazy("Technical details revision created"),
     )
-    PLANT_RENAMED = "plant_renamed", "Plant renamed"
-    OBSERVATIONS_IMPORTED = "observations_imported", "Observations imported"
-    PRODUCTION_CHANGED = "production_changed", "Production changed"
-    EPIAS_CONNECTED = "epias_connected", "EPIAS connected"
-    EPIAS_DISCONNECTED = "epias_disconnected", "EPIAS disconnected"
-    CALIBRATION_REQUESTED = "calibration_requested", "Calibration requested"
-    CALIBRATION_SCHEDULED = "calibration_scheduled", "Calibration scheduled"
-    CALIBRATION_COMPLETED = "calibration_completed", "Calibration completed"
-    CALIBRATION_ACTIVATED = "calibration_activated", "Calibration activated"
+    PLANT_RENAMED = "plant_renamed", gettext_lazy("Plant renamed")
+    OBSERVATIONS_IMPORTED = "observations_imported", gettext_lazy("Observations imported")
+    PRODUCTION_CHANGED = "production_changed", gettext_lazy("Production changed")
+    EPIAS_CONNECTED = "epias_connected", gettext_lazy("EPIAS connected")
+    EPIAS_DISCONNECTED = "epias_disconnected", gettext_lazy("EPIAS disconnected")
+    CALIBRATION_REQUESTED = "calibration_requested", gettext_lazy("Calibration requested")
+    CALIBRATION_SCHEDULED = "calibration_scheduled", gettext_lazy("Calibration scheduled")
+    CALIBRATION_COMPLETED = "calibration_completed", gettext_lazy("Calibration completed")
+    CALIBRATION_ACTIVATED = "calibration_activated", gettext_lazy("Calibration activated")
     CALIBRATION_AUTOMATICALLY_ACTIVATED = (
         "calibration_automatically_activated",
-        "Calibration automatically activated",
+        gettext_lazy("Calibration automatically activated"),
     )
-    CALIBRATION_RESET = "calibration_reset", "Calibration reset"
+    CALIBRATION_RESET = "calibration_reset", gettext_lazy("Calibration reset")
     CALIBRATION_AUTOMATION_ENABLED = (
         "calibration_automation_enabled",
-        "Automatic calibration enabled",
+        gettext_lazy("Automatic calibration enabled"),
     )
     CALIBRATION_AUTOMATION_DISABLED = (
         "calibration_automation_disabled",
-        "Automatic calibration disabled",
+        gettext_lazy("Automatic calibration disabled"),
     )
     CALIBRATION_AUTOMATIC_SKIPPED = (
         "calibration_automatic_skipped",
-        "Automatic calibration skipped",
+        gettext_lazy("Automatic calibration skipped"),
     )
-    OUTAGE_HISTORY_RECHECKED = "outage_history_rechecked", "Outage history rechecked"
+    OUTAGE_HISTORY_RECHECKED = "outage_history_rechecked", gettext_lazy("Outage history rechecked")
     PLAN_LINK_STARTED = "plan_link_started", gettext_lazy("Plan link started")
     PLAN_LINK_REVERIFIED = "plan_link_reverified", gettext_lazy("Plan link checked again")
     PLAN_LINK_ENDED = "plan_link_ended", gettext_lazy("Plan link ended")
@@ -103,6 +103,24 @@ CONFIGURATION_PARAMETERS = (
     "mounting_type",
     "production_start",
     "eic",
+)
+# PlantConfiguration fields a configuration event compares, in model field order.
+COMPARED_CONFIGURATION_FIELDS = (
+    "binding",
+    "latitude",
+    "longitude",
+    "timezone",
+    "inverter_capacity_mw",
+    "mounting_type",
+    "production_start",
+    "eic",
+    "measurement_basis",
+)
+AUTOMATIC_CALIBRATION_ACTIONS = (
+    PlantEventAction.CALIBRATION_SCHEDULED,
+    PlantEventAction.CALIBRATION_COMPLETED,
+    PlantEventAction.CALIBRATION_AUTOMATICALLY_ACTIVATED,
+    PlantEventAction.CALIBRATION_AUTOMATIC_SKIPPED,
 )
 
 
@@ -254,7 +272,12 @@ class PlantSubmission(models.Model):
 class PlantConfiguration(models.Model):
     plant = models.ForeignKey(Plant, on_delete=models.PROTECT, related_name="configurations")
     region = models.ForeignKey("regions.Region", on_delete=models.PROTECT)
-    binding = models.ForeignKey("connections.SiteBinding", on_delete=models.PROTECT, null=True)
+    binding = models.ForeignKey(
+        "connections.SiteBinding",
+        on_delete=models.PROTECT,
+        null=True,
+        verbose_name=gettext_lazy("Provider connection"),
+    )
     revision = models.PositiveIntegerField(gettext_lazy("Technical details revision"))
     region_revision = models.PositiveIntegerField(gettext_lazy("Location revision"))
     latitude = models.FloatField(gettext_lazy("Latitude"))

@@ -60,6 +60,9 @@
                       {% for reason in plant.issue_reasons %}
                         <span>{{ reason }}{% if forloop.last and plant.issue_time %} <time datetime="{{ plant.issue_time|date:'c' }}">{{ plant.issue_time|date:"j M Y, H:i T" }}</time>{% endif %}</span>
                       {% endfor %}
+                      {% for action in plant.issue_actions %}
+                        <a class="text-link" href="{{ action.url }}">{{ action.label }}</a>
+                      {% endfor %}
                     </span>
                   </td>
                 {% endif %}
