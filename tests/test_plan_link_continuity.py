@@ -765,7 +765,7 @@ CONSOLE_TEXTS = {
             "What the plan measures was confirmed",
         ),
         "A platform administrator removed this plan link",
-        "Removes every automatic link of this plant to exactly these market units, for all dates. "
+        "Removes every automatic link of this plant EIC to exactly these market units, for all dates. "
         "Automatic matching will not add them again.",
     ),
     "tr": (
@@ -777,7 +777,7 @@ CONSOLE_TEXTS = {
             "Plan\u0131n neyi \u00f6l\u00e7t\u00fc\u011f\u00fc onayland\u0131",
         ),
         "Bu plan ba\u011flant\u0131s\u0131n\u0131 bir platform y\u00f6neticisi kald\u0131rd\u0131",
-        "Bu santralin tam olarak bu piyasa birimlerine olan t\u00fcm otomatik "
+        "Bu santral EIC kodunun tam olarak bu piyasa birimlerine olan t\u00fcm otomatik "
         "ba\u011flant\u0131lar\u0131n\u0131 t\u00fcm tarihler i\u00e7in kald\u0131r\u0131r. "
         "Otomatik e\u015fle\u015ftirme onlar\u0131 yeniden eklemez.",
     ),
