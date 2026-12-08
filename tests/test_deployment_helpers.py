@@ -20,6 +20,7 @@ HOST_HELPERS = (
     "pinned_image.py",
     "rehearsal.py",
     "release_record.py",
+    "release_recovery.py",
     "release_scope.py",
     "release_state.py",
     "reset_database.py",
@@ -75,14 +76,14 @@ def test_the_installers_recovery_reader_runs_as_a_host_script(tmp_path: Path) ->
             sys.executable,
             "-I",
             "-S",
-            str(ROOT / "deploy/release_record.py"),
+            str(ROOT / "deploy/release_recovery.py"),
             str(config),
-            "recovery",
+            "advice",
         ],
         cwd=tmp_path,
         capture_output=True,
         text=True,
         check=True,
     )
-    assert "in this maintenance" in result.stdout
+    assert "run neither abort nor restore" in result.stdout
     assert result.stderr == ""

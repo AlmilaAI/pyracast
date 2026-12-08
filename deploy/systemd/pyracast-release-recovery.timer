@@ -1,0 +1,10 @@
+[Unit]
+Description=Pyracast recovery of an interrupted release
+
+[Timer]
+OnBootSec=60
+OnUnitInactiveSec=60
+AccuracySec=1s
+
+[Install]
+WantedBy=timers.target

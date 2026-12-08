@@ -25,6 +25,7 @@ done
 exec 9>>/var/lib/pyracast/release.lock
 # systemd stop takes the same lock; releases must drain containers directly.
 flock --timeout 300 9 || { echo 'Timed out waiting for another release, backup or watchdog operation; nothing was changed.' >&2; exit 1; }
+python3 "$bundle/deploy/release_record.py" /etc/pyracast/host.json admit || exit $?
 # A marker that already exists belongs to a reset or an earlier failed release: never resume then.
 blocked_before=0
 if [[ -e /var/lib/pyracast/release-blocked ]]; then blocked_before=1; fi
@@ -216,7 +217,7 @@ cleanup() {
           echo 'No release served before this one: fix the cause and run the release again.' >&2
         elif [[ $postgres_plan == upgrade || $postgres_plan == retry-upgrade || $postgres_plan == resume-19 ]]; then
           echo 'PostgreSQL upgrade interrupted. Retry a PostgreSQL 19 release; use the major-upgrade recovery procedure before starting an older release or restoring an archive.' >&2
-        elif ! python3 "$release/deploy/release_record.py" /etc/pyracast/host.json recovery >&2; then
+        elif ! python3 "$release/deploy/release_recovery.py" /etc/pyracast/host.json advice >&2; then
           echo 'The recovery of this maintenance could not be read; see the line above.' >&2
         fi
         echo 'See "A release that fails during maintenance" in the deployment guide.' >&2
@@ -345,6 +346,8 @@ else
 fi
 wait_for_database
 postgres_release verify
+# RabbitMQ does not guarantee downgrades: the host's recovery reads which images opened this data.
+python3 "$release/deploy/release_recovery.py" /etc/pyracast/host.json opening-broker "$rabbitmq"
 "${compose[@]}" up -d rabbitmq
 # Once per maintenance, before the database changes, the reset helper's session names the object
 # that holds what the previous release served, kept on the data disk and counted by a throwaway

@@ -1,0 +1,12 @@
+[Unit]
+Description=Pyracast recovery of an interrupted release
+Requires=docker.service
+# The boot script may restart Docker and reinstall these units; the recovery waits for it.
+After=docker.service google-startup-scripts.service
+RequiresMountsFor=/var/lib/pyracast
+ConditionPathExists=/opt/pyracast/current/deploy/release_recovery.py
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 /opt/pyracast/current/deploy/release_recovery.py /etc/pyracast/host.json
+TimeoutStartSec=3600

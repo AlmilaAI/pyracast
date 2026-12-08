@@ -16,8 +16,9 @@ A landing on `main` reaches production through `.github/workflows/release.yml` a
   runs `main` in full once. CI's first job, Release and Sonar main judge this one proof (`prove_landing`); a
   fact that cannot be read proves nothing.
 - While `/var/lib/pyracast/release-blocked` exists, the first attempt of a Release that CI started exits 3
-  under the release lock and changes nothing; only an operator's dispatch or re-run installs over a held
-  maintenance.
+  under the release lock once `admit` passes (a claimed restore exits 2 first) and changes nothing; only an
+  operator's dispatch or re-run installs over a held maintenance. A held Release does not run again when the
+  host's recovery timer later ends the maintenance.
 - Each Release is named after the CI run, attempt and commit it judges (`run-name`); the landing tools read the
   commit from that name, because a `workflow_run` run's own head can be a newer `main` commit.
 - A change only to unshipped paths (`ALLOWLIST` in `deploy/release_scope.py`) does not release on its own. A
@@ -27,6 +28,11 @@ A landing on `main` reaches production through `.github/workflows/release.yml` a
 - A failure before `migrate` restarts the previous release; a later one leaves the site stopped for an
   operator ([DEPLOYMENT.md](../DEPLOYMENT.md#a-release-that-fails-during-maintenance)); one after promotion
   keeps the new release serving and prints the command that finishes it.
+- When a release leaves its marker, the host's recovery timer restarts the release in `current` only while
+  no session or upgrade checkpoint records a database change and no other broker image opened the broker
+  data: once `migrate` may have run, nothing shows an older release can serve the schema, and RabbitMQ does
+  not guarantee downgrades. Every release, automatic or not, refuses first (exit 2) while an interrupted
+  `restore` holds the maintenance, which would put it on a partly restored database.
 - Lock, marker, no `migrate --fake` and forward-only major upgrades: DEPLOYMENT.md
   [Operations and recovery](../DEPLOYMENT.md#operations-and-recovery) and
   [Major-upgrade recovery](../DEPLOYMENT.md#major-upgrade-recovery).
