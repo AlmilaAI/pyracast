@@ -39,6 +39,7 @@ from pyracast.notifications.models import (
 )
 from pyracast.notifications.operations import AddressChoice, MemberChoice, configure_reminders
 from pyracast.notifications.overview import reminder_overview
+from pyracast.notifications.preparation import defer_for_morning_forecast, prepare_delivery
 from pyracast.notifications.recipients import member_set_digest, recipient_key, workspace
 from pyracast.notifications.scheduler import enqueue_due
 from pyracast.notifications.serializers import ReminderOutput
@@ -222,6 +223,11 @@ def ready() -> NotificationDelivery:
     ids = enqueue_due(SLOT)
     assert len(ids) == 1
     return NotificationDelivery.objects.get(pk=ids[0])
+
+
+def prepare_without_wait(delivery: NotificationDelivery, now: datetime) -> None:
+    assert not defer_for_morning_forecast(delivery, now)
+    prepare_delivery(delivery, now)
 
 
 def member_set(tenant_id: int) -> str:

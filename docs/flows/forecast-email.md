@@ -19,6 +19,9 @@ Who gets a plant's daily forecast email, and when (`src/pyracast/notifications/`
   are rechecked at claim and just before transmission.
 - The email waits for the morning forecast until its preparation deadline, then uses the newest issued one or
   says none is available ([forecast-issuance](forecast-issuance.md)). Prepared content is frozen for retries.
+- An attempt is counted and committed before the email is composed, so an email that kills its worker
+  while composing still ends failed instead of coming back forever; only a wait for the morning forecast
+  spends none.
 - An address placed in Bcc never appears in To or Cc: the composed message is checked against the placement
   before sending, and a mismatch skips the email.
 - `pyracast preview_forecast_email` sends the exact scheduled composition to the platform administrator's own
