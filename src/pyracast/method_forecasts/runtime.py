@@ -241,10 +241,11 @@ def _select_check(job: MethodSlotJob, now: datetime) -> tuple[datetime, bool] | 
     phase = SlotPhase(job.phase)
     due = due_check(job.slot_at, phase, now)
     fresh = job.status != SlotStatus.RUNNING
-    if fresh and not job.key_refused and (started is None or due > started):
-        return due, True
-    if job.key_refused or (fresh and job.last_error and due == started):
-        return due, False
+    if due is not None:
+        if fresh and not job.key_refused and (started is None or due > started):
+            return due, True
+        if job.key_refused or (fresh and job.last_error and due == started):
+            return due, False
     catch_up = catch_up_checks(job.slot_at)
     checks = window_checks(job.slot_at) if phase == SlotPhase.WINDOW else catch_up
     if (future := next_check(checks, now)) is not None:
@@ -508,19 +509,18 @@ def _finish(
         now = max(now, lease.started_at, attempt.started_at)
         if rows:
             MethodIssue.objects.bulk_create(rows)
-        # Each claim moves started_check_at to its check, and this transaction schedules only a
-        # later check or ends the job, so no lease reaches a check that is already recorded.
-        committed = _committed_issues(job, lease.check_at, attempt.label(job.slot_at))
-        MethodCheck.objects.create(
-            job=job,
-            check_at=lease.check_at,
-            started_at=attempt.started_at,
-            finished_at=now,
-            runs=[run.record() for run in check.runs],
-            issued=check.issued(committed),
-            late_days=check.late_days(committed),
-            meter_day_complete=meter_complete,
-        )
+        if not MethodCheck.objects.filter(job=job, check_at=lease.check_at).exists():
+            committed = _committed_issues(job, lease.check_at, attempt.label(job.slot_at))
+            MethodCheck.objects.create(
+                job=job,
+                check_at=lease.check_at,
+                started_at=attempt.started_at,
+                finished_at=now,
+                runs=[run.record() for run in check.runs],
+                issued=check.issued(committed),
+                late_days=check.late_days(committed),
+                meter_day_complete=meter_complete,
+            )
         job.attempts -= 1
         job.check_retry = None
         gaps = (
