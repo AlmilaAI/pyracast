@@ -13,8 +13,13 @@ function buildOutput(files: Record<string, string>) {
     return dist;
 }
 
+// The shape Next.js 16.5 writes: a script that builds the manifest and registers it on a global.
 const manifest = (route: string, value: object) =>
-    `globalThis.__RSC_MANIFEST=(globalThis.__RSC_MANIFEST||{});globalThis.__RSC_MANIFEST[${JSON.stringify(route)}]=${JSON.stringify(value)};`;
+    `(() => {
+const m = ${JSON.stringify(value)};
+(globalThis.__RSC_MANIFEST ??= {})[${JSON.stringify(route)}] = m;
+})();
+`;
 
 test("the route bytes count every script and stylesheet the browser loads once", () => {
     const dist = buildOutput({

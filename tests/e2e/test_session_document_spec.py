@@ -1,7 +1,8 @@
 import pytest
 from allauth.account.models import EmailAddress
 
-from tests.support.browser import PASSWORD, Gateway, run_spec, seed_accounts, seed_other_workspace
+from tests.support.browser import PASSWORD, run_spec, seed_accounts, seed_other_workspace
+from tests.support.gateway import Gateway
 
 pytestmark = pytest.mark.django_db(transaction=True, databases=["default", "auth_cache"])
 

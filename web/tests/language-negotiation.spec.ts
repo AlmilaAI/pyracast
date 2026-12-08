@@ -10,13 +10,17 @@ type Case = {
     cookie?: string;
     acceptLanguage: string;
     padding?: number;
+    trailingLetters?: number;
     country?: string;
     expected: string;
 };
 
 test("the page language follows the server's case table", () => {
     for (const entry of negotiation.cases as Case[]) {
-        const header = " ".repeat(entry.padding ?? 0) + entry.acceptLanguage;
+        const header =
+            " ".repeat(entry.padding ?? 0) +
+            entry.acceptLanguage +
+            "a".repeat(entry.trailingLetters ?? 0);
         expect(
             negotiatedLanguage(entry.cookie, header, entry.country),
             JSON.stringify(entry),

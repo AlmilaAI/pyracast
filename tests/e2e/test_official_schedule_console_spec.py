@@ -25,8 +25,9 @@ from pyracast.plants.capacity import Values
 from pyracast.plants.operations import create_plant
 from pyracast.plants.parameters import PlantParameters
 from pyracast.platform_admin import official_schedule_catalog
-from tests.support.browser import Gateway, run_spec, seed_accounts
+from tests.support.browser import run_spec, seed_accounts
 from tests.support.domain import FakeAdapter, plant_today
+from tests.support.gateway import Gateway
 from tests.support.official_schedule import stored_snapshot, verified_schedule
 
 pytestmark = pytest.mark.django_db(transaction=True, databases=["default", "auth_cache"])

@@ -26,6 +26,25 @@
         { "acceptLanguage": "tr_ TR,en;q=0.2", "expected": "en" },
         { "acceptLanguage": "tr;q=0.000,en;q=1.000", "expected": "en" },
         { "acceptLanguage": " tr ; q=0.5 , en;q=0.", "expected": "tr" },
+        { "acceptLanguage": "\ttr\t;\tq=0.5\t,en;q=0.2", "expected": "tr" },
+        { "acceptLanguage": " tr", "expected": "tr" },
+        { "acceptLanguage": "\u00a0tr", "expected": "en" },
+        { "acceptLanguage": "\u0085tr", "expected": "en" },
+        { "acceptLanguage": "\u3000tr", "expected": "en" },
+        { "acceptLanguage": "\u001ctr", "expected": "en" },
+        { "acceptLanguage": "tr-\u017f", "expected": "en" },
+        { "acceptLanguage": "tr-\u212a", "expected": "en" },
+        { "acceptLanguage": "x_y,tr", "expected": "tr" },
+        {
+            "acceptLanguage": "tr;q=0.5,",
+            "trailingLetters": 8183,
+            "expected": "tr"
+        },
+        {
+            "acceptLanguage": "tr;q=0.5,",
+            "trailingLetters": 8184,
+            "expected": "en"
+        },
         { "acceptLanguage": "", "country": "TR", "expected": "tr" },
         { "acceptLanguage": "", "country": "DE", "expected": "en" },
         { "acceptLanguage": "", "country": "tr", "expected": "en" },

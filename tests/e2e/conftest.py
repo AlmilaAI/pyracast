@@ -4,7 +4,8 @@ from typing import Any
 
 import pytest
 
-from tests.support.browser import Gateway, capture_codes, live_settings, serving
+from tests.support.browser import capture_codes, live_settings
+from tests.support.gateway import Gateway, serving
 
 
 @pytest.fixture(scope="session")
