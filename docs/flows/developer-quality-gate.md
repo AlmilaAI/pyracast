@@ -30,8 +30,8 @@ land.
 - One coordinator lands. It adds a ready pull request of this repository whose `CI result` passed to the queue
   by GraphQL `enqueuePullRequest` with `expectedHeadOid` set to the reviewed head, and never updates the
   branch first. The queue runs the full gate, Sonar included while it is on, on the entry built on top of the
-  entries ahead of it; `main` advances only to commits whose run passed. `CI result` runs on every outcome, so
-  a cancelled run fails it.
+  entries ahead of it; `main` advances only to commits whose run passed. `CI result` runs on every outcome and
+  fails when a job it needs failed or was cancelled.
 - A queue run that fails or is cancelled removes its entry and leaves `main` unchanged; the entries behind it
   are rebuilt without it. Fix the branch if the failure is its own, and enqueue it again only after its pull
   request run passed and Sonar analysed its head again: the queue's analysis replaced that pull request's.
