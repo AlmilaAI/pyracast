@@ -10,8 +10,9 @@ the day after; the method itself is in [FORECAST_METHOD.md](../FORECAST_METHOD.m
   catch-up checks that can still issue a missing day. A location change ends the job; committed issues stay.
 
 ## Which weather a day uses
-- A model's run is tried only after its inferred publication time (`src/pyracast/forecast_method/availability.py`).
-  The lags come from observed arrivals, not a provider promise: adjust them there when arrivals shift.
+- A model's run is tried only after its inferred publication time
+  (`src/pyracast/forecast_method/availability.py`). The lags come from observed arrivals, not a provider
+  promise: adjust them there when arrivals shift.
 - Fallbacks go from the newest published run to older ones, down to a fixed floor before the target day
   (`src/pyracast/method_forecasts/gate.py`).
 - A run counts once radiation and air temperature cover every daylight hour; hours a model never delivers

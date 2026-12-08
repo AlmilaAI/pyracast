@@ -3,10 +3,11 @@
 A platform administrator opens one workspace from the console for a fixed time and acts as its administrator:
 `src/pyracast/accounts/support.py`, `src/pyracast/api/permissions.py`.
 
-- Opening needs a reason and a fresh confirmation; an account holds one open visit, and it ends on Leave, at its
-  deadline, on sign-out or when the account loses platform rights or its second factor.
-- Access is decided by method: reads pass, other methods only while editing is on, and routes a member uses for
-  themself never. A new workspace route therefore needs only its ordinary policy.
+- Opening needs a reason and a fresh confirmation; an account holds one open visit, and it ends on Leave, at
+  its deadline, on sign-out or when the account loses platform rights or its second factor.
+- Access is decided by method: reads pass, other methods only while editing is on, and routes a member uses
+  for themself never. A new workspace route therefore needs only its ordinary policy.
 - Editing needs an enrolled passkey and a passkey confirmation inside the confirmation window.
-- A change is recorded with it, in one transaction, by method and resource only. Customers see Pyracast support
-  as the actor and no email names who acted. Visit records are never deleted; a visit keeps nothing on the device.
+- A change is recorded with it, in one transaction, by method, resource and site only. Customers see
+  Pyracast support as the actor and no email names who acted. Visit records are never deleted; a visit keeps
+  nothing on the device.

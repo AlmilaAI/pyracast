@@ -1,20 +1,22 @@
 # From main to production
 
-A landing on `main` reaches production through `.github/workflows/release.yml` and `deploy/install-release.sh`.
-Landing itself: [developer-quality-gate.md](developer-quality-gate.md#landing-a-pull-request).
+A landing on `main` reaches production through `.github/workflows/release.yml` and
+`deploy/install-release.sh`. Landing itself:
+[developer-quality-gate.md](developer-quality-gate.md#landing-a-pull-request).
 
 - CI builds the images once; Release deploys exactly those archives by digest, after scanning them again and
   before any cloud credential exists ([dependency-and-code-scanning.md](dependency-and-code-scanning.md)).
 - Release deploys only the current `main` commit whose CI passed `CI result` and still has its image artifact;
-  a commit that `main` has moved past is superseded and ends green.
+  a commit that `main` has moved past ends green before `deploy` and cancels itself once `deploy` has started,
+  so it records no deployment.
 - `deploy/release_authorization.py` reads CI jobs by display name: renaming a job it names breaks releases.
 - A change only to unshipped paths (`ALLOWLIST` in `deploy/release_scope.py`) does not release on its own. A
   dispatch of Release always releases; a dispatch of CI alone does not.
 - Checks that refuse a release run before maintenance, leaving the live release untouched; each release has
   its own directory and staged secrets, so a failed one never changes what the live one reads.
-- A failure before `migrate` restarts the previous release; a later one leaves the site stopped for an operator
-  ([DEPLOYMENT.md](../DEPLOYMENT.md#a-release-that-fails-during-maintenance)); one after promotion keeps the
-  new release serving and prints the command that finishes it.
+- A failure before `migrate` restarts the previous release; a later one leaves the site stopped for an
+  operator ([DEPLOYMENT.md](../DEPLOYMENT.md#a-release-that-fails-during-maintenance)); one after promotion
+  keeps the new release serving and prints the command that finishes it.
 - Lock, marker, no `migrate --fake` and forward-only major upgrades: DEPLOYMENT.md
   [Operations and recovery](../DEPLOYMENT.md#operations-and-recovery) and
   [Major-upgrade recovery](../DEPLOYMENT.md#major-upgrade-recovery).

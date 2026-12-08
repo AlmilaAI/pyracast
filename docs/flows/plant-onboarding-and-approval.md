@@ -5,7 +5,7 @@ the console. Owned by `src/pyracast/regions/`, `src/pyracast/plants/` and `src/p
 
 ## Adding a site
 - A location is the workspace plus coordinates rounded half away from zero to six decimals; plants in the
-  recycle bin do not hold it, another plant's pending move does.
+  recycle bin do not hold it. Another plant's pending move blocks only another move there, not a new site.
 - Site creation has no idempotency key: a retry after a lost answer fails as a duplicate location.
 - The location, its plant and its details are created in one transaction. Points outside
   `src/pyracast/regions/zone_outlines/` are refused, and the server derives the time zone.

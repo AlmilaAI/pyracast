@@ -9,14 +9,16 @@ Comparison; `src/pyracast/plants/` serves both. They see only the forecast metho
 - For a past day Automatic picks the day-ahead issue closest to measured production (newest wins a tie), else
   the newest day-ahead issue, and keeps its frozen outage scenario. Today and later show the newest issue with
   outages recomputed from current reports.
-- Past days before the first live issue day show estimates ([retrospective-values.md](retrospective-values.md)).
+- Past days before the first live issue day show estimates
+  ([retrospective-values.md](retrospective-values.md)).
 - Damaged stored data is logged and left out of a read; it never breaks the whole read.
 
 ## Comparison
 - Each day is scored with the Forecast view's pick, before outage adjustments, from energies rounded once half
   away from zero (`src/pyracast/plants/compared_hours.py`), so screen, score and export agree.
 - Viewers see no money values; workspace administrators and support visits see modelled costs.
-- The EPİAŞ First KGÜP plan is compared only for plants in the market time zone with a confirmed meter basis
-  and matching plant code, against a forecast issued by the cutoff in `src/pyracast/plants/plan_comparison.py`,
-  which lies before the day-ahead market closes for bids.
-- A recorded company plan never changes: a repeat is accepted, missing costs may be added once, all else conflicts.
+- The EPİAŞ First KGÜP plan is compared only for plants in the market time zone with a confirmed meter
+  basis and matching plant code, against a forecast issued by the cutoff in
+  `src/pyracast/plants/plan_comparison.py`.
+- A recorded company plan never changes: a repeat is accepted, missing costs may be added once, all else
+  conflicts.

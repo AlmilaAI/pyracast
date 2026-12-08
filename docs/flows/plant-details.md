@@ -17,5 +17,5 @@ How technical details, dated capacity and location change (`src/pyracast/plants/
 
 ## Location
 - A move needs platform approval and returns the plant to review, so forecasts stop until it is approved
-  again. A plant never approved and without a Solcast site moves at once.
+  again. A plant in review, never approved and without a Solcast site, moves at once.
 - Work queued for the old location is not cancelled at approval: workers close it when they claim or publish.

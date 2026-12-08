@@ -1,7 +1,7 @@
 # Audit trail
 
 Which record a write leaves: events (`src/pyracast/regions/audit.py`, `src/pyracast/plants/events.py`),
-log lines (`src/pyracast/accounts/audit.py`), [admin history](platform-console.md), [visits](support-visit.md).
+logs (`src/pyracast/accounts/audit.py`), [admin history](platform-console.md), [visits](support-visit.md).
 
 - Write an event in the change's own transaction, so it exists only for a committed change. Each action
   declares its detail keys and types; an undeclared action or key fails before the insert.

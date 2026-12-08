@@ -1,23 +1,25 @@
 # Production deployment
 
 One Compute Engine VM runs every service under Docker Compose behind Cloudflare; PostgreSQL, RabbitMQ and the
-gateway's certificates live on a persistent data disk. Hourly and pre-release dumps go to a private bucket that
-deletes each generation seven days after creation, as the public legal text promises; there is no point-in-time
-recovery and no failover. A release keeps the site in maintenance while it migrates and may run at any time.
-On the VM, `compose` is `docker compose --env-file deploy/release.env -f deploy/compose.yaml` run as root from
-`/opt/pyracast/current`, and `pyracast` commands run in `api` (`compose exec api pyracast`).
+gateway's certificates live on a persistent data disk. Hourly and pre-release dumps go to a private bucket
+that deletes each generation seven days after creation, as the public legal text promises; there is no
+point-in-time recovery and no failover. A release keeps the site in maintenance while it migrates and may run
+at any time. On the VM, `compose` is `docker compose --env-file deploy/release.env -f deploy/compose.yaml` run
+as root from `/opt/pyracast/current`, and `pyracast` commands run in `api` (`compose exec api pyracast`).
 
 ## First setup
 
-You need a billed Google Cloud project with a budget alert, a domain whose DNS you edit, a Workspace Gmail sender
-or SMTP with SPF, DKIM and DMARC, and administration of the GitHub repository. Run Terraform from Cloud Shell at
-the version `infra/terraform/versions.tf` requires, never with a service-account JSON key.
+You need a billed Google Cloud project with a budget alert, a domain whose DNS you edit, a Workspace Gmail
+sender or SMTP with SPF, DKIM and DMARC, and administration of the GitHub repository. Run Terraform from Cloud
+Shell at the version `infra/terraform/versions.tf` requires, never with a service-account JSON key.
 
 ### 1. Create the infrastructure
 
 The state bucket is private, versioned and apart from the application, so a destroy cannot remove it. Copy
-`infra/terraform/terraform.tfvars.example` to `terraform.tfvars`; set `project_id`, `domain`, `acme_email` (also
-the alert address) and `operator_members`. `secret_replica_location` cannot change: a moved deployment keeps it.
+`infra/terraform/terraform.tfvars.example` to `infra/terraform/terraform.tfvars`; set `project_id`, `domain`,
+`acme_email` (also the alert address) and `operator_members`. A fork sets `github_repository`,
+`github_repository_id` and `github_owner_id` before the first apply: the defaults give this repository the
+deployment rights. `secret_replica_location` cannot change: a moved deployment keeps it.
 
 ```bash
 export PROJECT_ID=your-project-id
@@ -31,28 +33,33 @@ terraform -chdir=infra/terraform apply production.tfplan
 ```
 
 In Cloudflare, point an A record at the `instance_ip` output, **DNS only** until the first release passes its
-local HTTPS check, then **Proxied** with **SSL/TLS Full (strict)**. Add no AAAA record (the VM is IPv4-only);
-keep edge HTTPS redirects off (ACME HTTP-01 needs port 80) and visitor IP headers and Pseudo IPv4 off; add
-no Worker, proxy or cache rule for sign-in, API or console answers
+local HTTPS check, then **Proxied** with **SSL/TLS Full (strict)**; until then that Release's last step, a
+probe of `https://DOMAIN`, fails, since port 443 admits only Cloudflare. Add no AAAA record (the VM is
+IPv4-only); keep edge HTTPS redirects off (ACME HTTP-01 needs port 80), and the managed transform Remove
+visitor IP headers and Pseudo IPv4 off (the application reads the visitor from the `X-Forwarded-For`
+Cloudflare appends); add no Worker, proxy or cache rule for sign-in, API or console answers
 ([edge-gateway-and-tls](flows/edge-gateway-and-tls.md)). The startup script runs at every boot; after an apply
-that changes its input, run `sudo google_metadata_script_runner startup` over IAP SSH. An apply that changes the
-machine restarts the VM. Releases never apply Terraform: after a change under `infra/terraform/`, apply it.
+that changes its input, run `sudo google_metadata_script_runner startup` over IAP SSH. An apply that changes
+the machine restarts the VM. Releases never apply Terraform: after a change under `infra/terraform/`, apply
+it.
 
 ### 2. Add secrets
 
 On a workstation with native Python 3.15.2 and uv and a signed-in Google Cloud CLI, `deploy/host_secrets.py`
-writes the secret files into the ignored `secrets/` directory and never prints a value; production requires the
-Open-Meteo key. For Gmail, enable the Gmail API and use an **Internal** audience with only the `gmail.send`
-scope: it needs the OAuth project inside the sender's Workspace organization and avoids the seven-day refresh
-tokens of an External app in testing ([Google](https://developers.google.com/identity/protocols/oauth2#expiration)).
-Save a **Desktop app** client as `secrets/gmail-client.json`; the Gmail helper (skip it for SMTP) stores the
-token once its check mail is accepted.
+writes the secret files into the ignored `secrets/` directory and never prints a value; production requires
+the Open-Meteo key. For Gmail, enable the Gmail API and use an **Internal** audience with only the
+`gmail.send` scope: it needs the OAuth project inside the sender's Workspace organization and avoids the
+seven-day refresh tokens of an External app in testing
+([Google](https://developers.google.com/identity/protocols/oauth2#expiration)). Save a **Desktop app** client
+as `secrets/gmail-client.json`; the Gmail helper (skip it for SMTP) stores the token once its check mail is
+accepted. Run the uploads only once every command before them succeeded.
 
 ```bash
 uv run --locked python deploy/host_secrets.py create
 uv run --locked python deploy/host_secrets.py set PYRACAST_OPENMETEO_API_KEY
 uv run --locked python deploy/host_secrets.py check
 uv run --locked python deploy/authorize_gmail.py --sender SENDER
+uv run --locked python deploy/host_secrets.py check
 gcloud secrets versions add pyracast-runtime --project="$PROJECT_ID" --data-file=secrets/runtime.json
 gcloud secrets versions add pyracast-migration --project="$PROJECT_ID" --data-file=secrets/migration.json
 gcloud secrets versions add pyracast-database --project="$PROJECT_ID" --data-file=secrets/database.json
@@ -65,83 +72,109 @@ encryption key apart from the backups, then delete `secrets/`. Key names follow
 ### 3. Enable delivery and create the administrator
 
 Google and Microsoft sign-in are optional, each a **Web** OAuth client with the redirect URI
-`https://DOMAIN/api/accounts/{google,microsoft}/login/callback/`: Google External and published, scopes `openid`
-and `email`; Microsoft for organizational and personal accounts, delegated `User.Read`, no implicit grant. Store
-a client's id and secret together or neither: one alone stops the application at start.
+`https://DOMAIN/api/accounts/{google,microsoft}/login/callback/`: Google External and published, scopes
+`openid` and `email`; Microsoft for organizational and personal accounts, delegated `User.Read`, no implicit
+grant. Store a client's id and secret together or neither: one alone stops the application at start.
 
 In GitHub, create the environment `production` limited to `main`, protect `main` by the
 [landing rule](flows/developer-quality-gate.md#landing-a-pull-request), add the values of
 `terraform -chdir=infra/terraform output -json github_environment_variables` as environment variables, and
 `GCP_DEPLOY_ENABLED=true` as a **repository** variable (the authorization job runs outside the environment).
-Run **Actions → Release → Run workflow → main** once CI is green; later CI runs on `main` release by themselves.
-The installer runs in the transient unit `pyracast-release-<sha>-<run>-<attempt>.service`, so a cancelled job
-does not stop it: follow it with `journalctl -u`. A Release whose image artifact expired needs CI run on `main`.
-Verify mail first: the first sign-in mails a code. Run `pyracast bootstrap_admin --email ADDRESS`, sign in and
-add a passkey on the console's Passkeys page ([platform-admin-access](flows/platform-admin-access.md)). If it is
-lost, run `pyracast reset_mfa --email ADDRESS --reason lost_device|compromised`, then `bootstrap_admin` again;
-both take `--dry-run`. `pyracast check_mail --send-to ADDRESS` sends a test mail; exit 4 means the Gmail grant
-was revoked: rerun `authorize_gmail.py --sender SENDER --replace` and release the runtime secret.
+Run **Actions → Release → Run workflow → main** once CI is green; later CI runs on `main` release by
+themselves unless they change only the unshipped paths of `deploy/release_scope.py`. The installer runs in the
+transient unit `pyracast-release-<sha>-<run>-<attempt>.service`, so a cancelled job does not stop it: follow
+it with `journalctl -u`. Verify mail first: the first sign-in mails a code. Run
+`pyracast bootstrap_admin --email ADDRESS`, sign in and add a passkey on the console's Passkeys page
+([platform-admin-access](flows/platform-admin-access.md)). If it is lost,
+`pyracast reset_mfa --email ADDRESS --reason lost_device` (`--reason compromised` for a stolen one) removes
+every second factor of the account and ends all its sessions; then run `bootstrap_admin` again. Both take
+`--dry-run`. `pyracast check_mail --send-to ADDRESS` sends a test mail; exit 4 means the Gmail grant was
+revoked: fetch `secrets/runtime.json` as under "Key rotation", put the Desktop client in
+`secrets/gmail-client.json`, run `uv run --locked python deploy/authorize_gmail.py --sender SENDER --replace`
+and release the file as a runtime change.
 
 ## Operations and recovery
 
 - Never run `compose config` without `--quiet` or print a container's environment: they hold secrets.
-- `/health/ready/` proves only the API and PostgreSQL; for background work run `pyracast check_delivery_health`.
+- `/health/ready/` proves only the API and PostgreSQL; for background work run
+  `pyracast check_delivery_health`.
 - Before restarting Docker, rebooting or stopping the VM, run `sudo systemctl stop pyracast` and wait for it.
 - While `/var/lib/pyracast/release-blocked` exists, `pyracast.service` refuses to start, also after a reboot;
   delete it only where "A release that fails during maintenance" says so.
-- Releases, the hourly backup, the watchdog's restarts, the reset tool and the stop of `pyracast.service` share
-  `/var/lib/pyracast/release.lock`, so none runs during another.
+- Releases, the hourly backup, the watchdog's restarts, the reset tool and the stop of `pyracast.service`
+  share `/var/lib/pyracast/release.lock`, so none runs during another.
+- The application containers are `dispatcher`, `worker`, `notifications`, `api` and `web`; stop them by hand
+  in that order and leave `postgres`, `rabbitmq`, `gateway` and `maintenance` running.
+- To redeploy `main`, run **Actions → CI → Run workflow → main**; if its Release reports "Nothing to release",
+  run **Actions → Release → Run workflow → main**. A Release refused for want of an unexpired image artifact
+  (CI keeps it a day, a successful release removes it) needs CI run on `main` first.
 - Never use `migrate --fake` or automatic reverse migrations, and never delete or prune a data volume.
-- Rollback is a reviewed revert on `main` whose code fits the current schema; an image tag cannot undo a schema.
+- Rollback is a reviewed revert on `main` whose code fits the current schema; an image tag cannot undo a
+  schema.
 - Account erasure cannot be undone: run `pyracast erase_account --account ID` (a dry run), take a backup
   (`systemctl start pyracast-backup.service`, check its upload), then add `--execute`.
 - Before enabling `backup_daily_tier`, which keeps copies past seven days, change the legal copy
   (`web/src/features/public-site/legal-copy.en.json` and the Turkish one).
 - Never mount a Debian PostgreSQL data directory into the PostgreSQL 19.0 on Alpine image; dump and restore.
-- To require Authenticated Origin Pulls, check that `curl https://DOMAIN/health/live/` from the VM answers `ok`
-  through Cloudflare, upload a zone-level origin-pull client certificate, set `origin_pull_ca` to its CA's PEM,
-  apply, rerun the startup script and release; set it to `""` the same way to go back.
-- CI does not prove IAM, the bucket, DNS, ACME, Cloud Logging, live mail or providers: after setup, test signup,
-  sign-in and one plant on the host, and send a test alert. Never apply `deploy/compose.smoke.yaml` here.
+- To require Authenticated Origin Pulls, check that `curl https://DOMAIN/health/live/` from the VM answers
+  `ok` through Cloudflare, upload a zone-level origin-pull client certificate and turn the feature on in
+  Cloudflare, set `origin_pull_ca` to its CA's PEM, apply, rerun the startup script and release; set it to
+  `""` the same way to go back.
+- CI does not prove IAM, the bucket, DNS, ACME, Cloud Logging, live mail or providers: after setup, test
+  signup, sign-in and one plant on the host, and send a test alert. Never apply `deploy/compose.smoke.yaml`
+  here.
 
 ### Key rotation
 
-`uv run --locked python deploy/host_secrets.py rotate secret-key|runtime-password|owner-password` changes the
-local file. A runtime change (also `set`, `unset`, `drop-fallbacks`): upload a new `pyracast-runtime` version,
-set `runtime_secret_version`, apply, rerun the startup script, redeploy `main`. `owner-password`: upload a new
-`pyracast-migration` version, set `migration_secret_version` and `GCP_MIGRATION_SECRET_VERSION`, apply, redeploy.
-A new secret key keeps the old one as a fallback. After the release that carries it (it restarts every process on
-the new key), run `pyracast reencrypt_secrets --verify`, which ends pending sign-ins of accounts with an
-authenticator; once `pyracast check_secrets --require-primary` exits 0, run `drop-fallbacks` and release that.
-Run `unset KEY` only once no live release reads the key. `rotate` refuses the database and broker passwords:
-they only initialize a new data directory.
+On the workstation, create `secrets/` and fetch into it the version Terraform pins of the secret you change
+(`pyracast-migration` into `secrets/migration.json` for `owner-password`); never run `create` again, which
+makes a new encryption key. `rotate` changes the local file; `TARGET` is `secret-key`, `runtime-password` or
+`owner-password`.
+
+```bash
+gcloud secrets versions access VERSION --secret=pyracast-runtime --project="$PROJECT_ID" \
+  --out-file=secrets/runtime.json
+uv run --locked python deploy/host_secrets.py rotate TARGET
+```
+
+A runtime change (also `set`, `unset`, `drop-fallbacks`): upload a new `pyracast-runtime` version, set
+`runtime_secret_version`, apply, rerun the startup script and redeploy `main` at once: a start of
+`pyracast.service` before that release reads the new version, whose runtime password the database does not
+know yet. `owner-password`: upload a new `pyracast-migration` version, set `migration_secret_version` and
+`GCP_MIGRATION_SECRET_VERSION`, apply, redeploy. Then delete `secrets/`. A new secret key keeps the old one as
+a fallback. After the release that carries it (it restarts every process on the new key), run
+`pyracast reencrypt_secrets --verify`, which ends pending sign-ins of accounts with an authenticator; once
+`pyracast check_secrets --require-primary` exits 0, run `drop-fallbacks` and release that. Run `unset KEY`
+only once no live release reads the key. `rotate` refuses the database and broker passwords: they only
+initialize a new data directory.
 
 ### Alert events
 
-`sudo python3 /opt/pyracast/current/deploy/operations_events.py --test-alert EVENT` writes a sample marked `test`.
+`sudo python3 /opt/pyracast/current/deploy/operations_events.py --test-alert EVENT` writes a sample marked
+`test`.
 
 | Event | Means | Check first | Recover |
 | --- | --- | --- | --- |
 | `pyracast_watchdog_heartbeat` | One watchdog run ended; its absence alerts | `systemctl status pyracast-watchdog.timer`, `journalctl -u pyracast-watchdog.service` | Start the timer; start a stopped VM |
-| `pyracast_watchdog_step_failed` | One watchdog check (`step`) timed out or raised | The other lines of the same run | Run that check by hand; the others still ran |
+| `pyracast_watchdog_step_failed` | One watchdog check (`step`) timed out or raised | The other lines of the same run | Run that check by hand |
 | `pyracast_host_capacity` | A disk or memory is below its floor (`deploy/watchdog.py`) | `df -h / /var/lib/pyracast`, `free -m` | Free or grow the disk; find the process holding memory |
 | `pyracast_runtime_unhealthy` | A container stays unhealthy after a restart, PostgreSQL or RabbitMQ is unhealthy, or `pyracast.service` is down while no release or stop holds the lock | `compose ps`, `compose logs --tail 100 SERVICE`, `systemctl status pyracast.service` | Fix the cause, then `systemctl restart pyracast` |
-| `pyracast_runtime_restarted` | The watchdog restarted `services` and they recovered; three runs that restart containers within an hour alert, and a test line never counts | The last exit: `docker inspect --format '{{.State.ExitCode}} {{.State.OOMKilled}} {{.State.FinishedAt}}' CONTAINER`; memory: `free -m`, `docker stats --no-stream`; the release before the first restart: `readlink /opt/pyracast/current` | Fix what the exit names; release a fix or revert if a release began it |
-| `pyracast_delivery_unhealthy` | The delivery health check failed (alarms, dispatch phases, broker or queues) | The console's operations page, `pyracast check_delivery_health` | Restart the worker or dispatcher it names; correct the data it lists |
+| `pyracast_runtime_restarted` | The watchdog restarted or recreated `services` and they recovered; three such runs within an hour alert, and a test line never counts | The last exit: `docker inspect --format '{{.State.ExitCode}} {{.State.OOMKilled}} {{.State.FinishedAt}}' CONTAINER`; memory: `free -m`, `docker stats --no-stream`; whether a release ran before the first restart | Fix what the exit names; release a fix or revert if a release began it |
+| `pyracast_delivery_unhealthy` | The delivery health check failed; `alarms`, `dispatch_phases`, `broker_unreachable` and `missing_queues` say where, `outcome: unreadable` that it printed no report | The console's operations page, `pyracast check_delivery_health` | Follow the advice the console shows beside each alarm |
 | `pyracast_steps_waiting_for_platform_admin` | Plants wait for a step only the platform administrator can take | The console's overview and plant list | Act on each plant through its link; an outage reference is set by command ([outage-management](flows/outage-management.md)) |
-| `pyracast_release_blocked` | A release has kept the site in maintenance for `hours` | The release log | "A release that fails during maintenance" |
+| `pyracast_release_blocked` | The maintenance marker of a release or the reset tool has stood for `hours` | The release log or the reset tool's output | Finish that operation; for a failed release, "A release that fails during maintenance" |
 | `pyracast_certificate_expiring` | The origin certificate's renewal is failing | Gateway logs, port 80 reachability | Fix the ACME challenge; the gateway renews by itself |
-| `pyracast_origin_pull_unenforced` | Origin pulls are required, but port 443 accepts a handshake without the edge certificate | Gateway logs, `python3 /opt/pyracast/current/deploy/probe_origin_pull.py DOMAIN` | Redeploy; check `origin_pull_ca` |
+| `pyracast_origin_pull_unenforced` | Origin pulls are required, but port 443 did not refuse a handshake without the edge certificate; `observation` says what it saw | Gateway logs, `python3 /opt/pyracast/current/deploy/probe_origin_pull.py DOMAIN` | Redeploy; check `origin_pull_ca` |
 | `pyracast_backup_succeeded` | A dump was uploaded | None | None |
-| `pyracast_backup_skipped` | A release held the lock or the site stayed blocked | Whether a release runs | None; the next hour backs up |
+| `pyracast_backup_skipped` | The release lock stayed held or the maintenance marker exists (`reason`) | Whether a release or the reset tool runs | None; the first hour after it ends backs up |
 | `pyracast_backup_failed` | A dump failed, or the last verified one is too old | `journalctl -u pyracast-backup.service`, the bucket | Fix the cause; `systemctl start pyracast-backup.service` |
 | `pyracast_backup_setting_invalid` | `daily_backups` in `/etc/pyracast/host.json` is not a boolean | The file and `backup_daily_tier` in Terraform | Rerun the startup script, which rewrites it |
 | `pyracast_backup_daily_copied` | The day's first backup was copied under `daily/` | None | None |
-| `pyracast_backup_daily_copy_failed` | The hourly dump succeeded, its daily copy did not | The bucket and its IAM | The next hour retries |
+| `pyracast_backup_daily_copy_failed` | The hourly dump succeeded, its daily copy did not | The bucket and its IAM | The next hourly backup retries within the same UTC day |
 | `pyracast_rehearsal_passed` | A restore rehearsal passed | None | None |
 | `pyracast_rehearsal_failed` | A rehearsal failed in `step`; the watchdog then reports it as unhealthy | `journalctl -u pyracast-rehearsal.service` | Fix the step; `systemctl start pyracast-rehearsal.service` |
 | `pyracast_rehearsal_unhealthy` | The last rehearsal failed or none passed recently | `/var/lib/pyracast/last-rehearsal.json` | As for `pyracast_rehearsal_failed` |
-| `pyracast_secrets_failed` | The environment files of a release, a service start or the reset tool were not prepared | The release log, `journalctl -u pyracast.service` | Fix the secret version or permission it names; release again |
+| `pyracast_secrets_failed` | The environment files of a release, a service start or the reset tool were not prepared | The release log, `journalctl -u pyracast.service` or the reset tool's output | Fix what `category` and `secret` name; rerun what failed |
 
 ### Other alerts
 
@@ -150,30 +183,49 @@ apply; otherwise read the Admin Activity audit entry, undo the change and take t
 
 ## Restore a backup
 
-1. Pick the object (`gcloud storage ls --all-versions` lists older ones); copy a `daily/` one to a `postgres/` name.
-2. While the site serves, run `prepare` (below); in the maintenance of a failed release, skip it.
-3. Run `restore --confirm OBJECT`: it takes any verified object until the database changes in this maintenance.
-4. Keep Solcast collection off for the rest of that UTC day: the restored request ledger misses the requests
-   made since the dump ([solcast-collection](flows/solcast-collection.md)).
+1. Pick an archive taken since the release in `/opt/pyracast/current` began serving: `restore` checks that the
+   release can serve it only after replacing the database. It reads a live object by name: copy a `daily/`
+   object, or an older generation that `gcloud storage ls --all-versions gs://BUCKET/OBJECT` lists, to a new
+   `postgres/` name ending in `.dump`.
+2. While the site serves, run `prepare` (below); in the maintenance of a failed release, skip it. If the site
+   is down outside a maintenance, create an empty `/var/lib/pyracast/release-blocked` and stop the application
+   containers instead.
+3. Run `restore --confirm OBJECT`: it takes any verified object until the database changes in this
+   maintenance.
+4. The restored database forgets what happened since the dump: mail that waited then can go out again, and the
+   Solcast request ledger misses the requests made since, so the account can exceed its quota; a 402 then
+   pauses it until after UTC midnight ([solcast-collection](flows/solcast-collection.md)). Run no manual
+   Solcast check that day.
 
 ## Database reset and restore
 
 Run `python3 /opt/pyracast/current/deploy/reset_database.py /etc/pyracast/host.json SUBCOMMAND` as root inside
 `tmux`. Each step refuses unless the one before verifiably succeeded and prints the next command; exit 2 means
-refused, nothing changed. `reset` purges every queue first: keys restart at 1, so a leftover message would address
-another row. `prepare`, then `abort`, proves the tool on the host with minutes of downtime.
+refused, nothing changed. `reset` purges every queue first: keys restart at 1, so a leftover message would
+address another row. `prepare`, then `abort`, proves the tool on the host with minutes of downtime.
 
 1. `prepare` stops the site with a verified archive and Solcast export; note the objects and SHA-256 values.
    To stop here, or after an interrupted `prepare`, run `abort`; an interrupted `reset` or `restore` is rerun.
-2. Copy both objects out of the bucket and check each SHA-256; the archive's provider keys decrypt only with the
-   printed runtime secret version.
-3. `reset --confirm OBJECT`, then **Actions → Release → Run workflow → main**, which migrates the empty database.
+2. Copy both objects out of the bucket and check each SHA-256; the archive's provider keys decrypt only with
+   the printed runtime secret version.
+3. `reset --confirm OBJECT`, then redeploy `main` (above), which migrates the empty database.
 4. Only if that release fails before promotion (the marker exists, `current` names the old release), run
-   `restore --confirm OBJECT` with the step 1 object, never the one `/var/lib/pyracast/last-backup.json` names.
-5. Create the administrator; once the Solcast binding is approved again and its history imported
-   ([solcast-archive](flows/solcast-archive.md)), load the export with `pyracast restore_provider_snapshots`,
-   first with `--dry-run`.
-6. Once your off-host copies match, `rm -rf /var/lib/pyracast/reset`: it holds every erased row.
+   `restore --confirm OBJECT` with the step 1 object, never the one `/var/lib/pyracast/last-backup.json`
+   names.
+5. Create the administrator. Approve the Solcast binding again, on the next UTC day if its key was used today
+   (the request ledger is empty); once its history is imported ([solcast-archive](flows/solcast-archive.md)),
+   load the step 1 export (`EXPORT`) from `/opt/pyracast/current` with this command, then again without
+   `--dry-run`:
+
+   ```bash
+   docker compose --env-file deploy/release.env -f deploy/compose.yaml exec -T api \
+     pyracast restore_provider_snapshots --username ADMIN --tenant-id TENANT \
+     --region-id REGION --binding-id BINDING --export - --dry-run < EXPORT
+   ```
+
+6. Once your off-host copies match, delete the step 1 archive, its `.json` record and its `.solcast.jsonl.gz`
+   export from `/var/lib/pyracast/reset`, which hold every erased row; never the whole directory, which also
+   holds the recovery point of an open maintenance.
 
 ### A release that fails during maintenance
 
@@ -183,18 +235,19 @@ The release log names the state and prints its recovery from `/var/lib/pyracast/
 
 | State the log names | Recovery |
 | --- | --- |
-| A stop or the runtime password change failed (check first) | Stop what `compose ps` lists, run the password command the log prints, then the row below |
+| A stop or the runtime password change failed (check first) | Stop any application container still running, run the password command the log prints, then the recovery it prints |
 | Refused before maintenance, failed before `migrate` with the previous release serving again, or a first installation failed | Fix the cause and release again |
 | Failed; the database is unchanged in this maintenance | `abort` |
-| Failed; the database changed (a release reached `migrate`, or `reset` or `restore` ran) | A forward fix, or `restore --confirm` the session's object |
+| Failed; the database changed (a release reached `migrate`, or `reset` or `restore` ran) | A forward fix, or `restore --confirm` the session's object, which also drops what customers wrote if the failed release had started serving |
 | Failed after promotion: the new release serves | The printed command that finishes the release |
-| Killed or rebooted before promotion | Release again |
-| Killed after `current` moved | `bash /opt/pyracast/current/deploy/install-units.sh install /opt/pyracast/current && rm /var/lib/pyracast/release-blocked && systemctl start pyracast.service` |
+| Killed or rebooted before promotion | After a reboot, which empties `/run`, first `python3 /opt/pyracast/current/deploy/runtime_secrets.py /etc/pyracast/host.json`; then release again |
+| Killed after `current` moved | `bash /opt/pyracast/current/deploy/install-units.sh install /opt/pyracast/current && rm -f /var/lib/pyracast/release-blocked && systemctl start pyracast.service && python3 /opt/pyracast/current/deploy/release_record.py /etc/pyracast/host.json end` |
 
 ## Major-upgrade recovery
 
-A release that moves PostgreSQL to a new major keeps the old cluster and a verified pre-release archive and writes
-an upgrade checkpoint into the data directory (`deploy/postgres_upgrade.py`, `deploy/postgres_cutover.py`).
-Before the checkpoint says `accepted`, the new cluster has taken no writes: fix the cause and retry; the installer
-can return to the old cluster. After it, recover only forward with a release on the new major; never start an
-older release, use its `abort`, or restore the pre-upgrade archive as live data.
+A release that moves PostgreSQL to a new major keeps the old cluster and a verified pre-release archive and
+writes an upgrade checkpoint into the data directory (`deploy/postgres_upgrade.py`,
+`deploy/postgres_cutover.py`). Before the checkpoint says `accepted`, no application has written to the new
+cluster: fix the cause and retry; the installer can return to the old cluster. After it, recover only forward
+with a release on the new major; never start an older release, use its `abort`, or restore the pre-upgrade
+archive as live data.

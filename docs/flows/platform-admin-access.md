@@ -12,7 +12,7 @@ Rules for the first administrator, console passkeys, lost factors and erasure; t
 - Passkeys are bound to the public origin's host: a new domain makes every passkey unusable. With all of
   them lost, reset the factors, run bootstrap again and add a passkey.
 - Erasure anonymizes the account in place and removes its credentials, sessions, addresses, memberships and
-  mail; records keep pointing at it, shown as Pyracast support. It cannot be undone, and backups keep the
-  data until they expire. It refuses a workspace administrator and the last platform administrator.
-- Erasure removes each address only this person holds verified from every forecast email list, a shared
-  team address included; addresses another account holds verified stay.
+  mail; records keep pointing at it. It cannot be undone, and backups keep the data until they expire. It
+  refuses a workspace administrator and the last platform administrator.
+- Erasure removes from every forecast email list each address only this person holds verified, a shared
+  team address included, and each entry tied only to their memberships; other entries stay.

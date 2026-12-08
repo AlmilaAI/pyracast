@@ -4,8 +4,9 @@ Requests pass Cloudflare, then one Traefik gateway that terminates TLS and route
 and `/health/` to Django, the rest to Next.js (`deploy/routes.yml`, `src/pyracast/proxy.py`).
 
 - A new top-level Django prefix needs a gateway router; a test fails until it has one.
-- The applications never answer 502 or 413, so the gateway turns them into the maintenance notice and the coded
-  too-large answer. The admin body limit stays above `pyracast.forecasts.historical_upload.MAX_UPLOAD_BYTES`.
+- The applications never answer 502 or 413, so the gateway turns them into the maintenance notice and the
+  coded too-large answer. The admin body limit stays above
+  `pyracast.forecasts.historical_upload.MAX_UPLOAD_BYTES`.
 - Django takes scheme and client address only from the gateway address in `PYRACAST_TRUSTED_PROXY_CIDRS`,
   strips forwarding headers from any other peer and refuses unverifiable ones; the Compose address pool leaves
   that address out.

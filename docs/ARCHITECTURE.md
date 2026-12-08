@@ -11,10 +11,10 @@ see only the method of [FORECAST_METHOD.md](FORECAST_METHOD.md); Solcast data is
 
 ## Processes and modules
 
-- PostgreSQL holds all durable state. A RabbitMQ message only wakes a worker with a row id, so any process
+- PostgreSQL holds all durable state. A RabbitMQ message holds nothing its row lacks, so any process
   can restart without losing work. Mail has its own worker, so provider work never delays a sign-in code.
 - Settings and shared credentials come from environment variables; the ignored `.env` never overrides a set
-  one. Per-plant provider accounts and keys are database records.
+  one. Provider accounts and their keys are database records.
 - Logs except the security log go to standard error: standard output belongs to what a command prints.
 - Correctness never depends on Bash, cron, `fork` or Unix-only signals: development runs on Windows,
   production and CI on Ubuntu.
@@ -40,8 +40,8 @@ see only the method of [FORECAST_METHOD.md](FORECAST_METHOD.md); Solcast data is
   email. One origin serves pages, `/api/` and `/admin/`, so the session cookie stays `HttpOnly` and host-only.
 - The browser reads the CSRF token from the session endpoint, again after each sign-in, which rotates it. DRF
   checks CSRF only for signed-in callers: a view that anonymous callers can change adds `csrf_protect`.
-- The console needs an authenticator app or passkey, a recent proof by it and a fresh reauthentication per
-  write; windows in `src/pyracast/settings.py`, the gate on [platform-console.md](flows/platform-console.md).
+- The console needs an authenticator app or passkey: a recent proof by it to read, a recent reauthentication
+  by it to write ([gate](flows/platform-console.md), windows in `src/pyracast/settings.py`).
 - Requests of one session run one at a time under a PostgreSQL advisory lock, which needs a direct
   connection per request: connection pooling is refused.
 - Sign-in rate limits live in a PostgreSQL cache on an autocommit connection, so a rollback cannot reset
@@ -64,7 +64,7 @@ see only the method of [FORECAST_METHOD.md](FORECAST_METHOD.md); Solcast data is
 - No transaction stays open across a provider or mail call, so no row lock waits on the network.
 - Provider calls use the limits of `src/pyracast/outbound.py`, follow no redirect and make one attempt; a
   retry is a later job attempt.
-- A paid call reserves its place in its allowance before it is sent; an unknown outcome counts as spent.
+- Solcast and weather-history calls are booked in their allowance before sending, whatever the outcome.
 - A runtime secret key needs a prefix `deploy/host_contract.py` allows; the host silently drops other keys.
 - A new data source's names join the leak guard in `tests/test_customer_confidentiality.py`.
 

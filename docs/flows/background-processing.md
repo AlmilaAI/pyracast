@@ -10,7 +10,6 @@ order: [ARCHITECTURE.md](../ARCHITECTURE.md#tenancy-and-authorization).
   broker answers, so during a broker outage the watchdog restarts the dispatcher.
 - Background loads (weather history, initial production, past days) run one at a time and wait around the
   morning update and while live work is open (`src/pyracast/method_forecasts/background_admission.py`).
-- Mail runs in its own `notifications` service ([ARCHITECTURE.md](../ARCHITECTURE.md)).
 - A new job kind needs its actor in `src/pyracast/orchestration/kinds.py` and its bound in
   `pyracast.background.deadlines.ACTORS`. Dramatiq never retries: a claim that loses a lock ends quietly, any
   other escaped exception dead-letters the message, and the dispatcher sends the row again while it is due.

@@ -2,7 +2,7 @@
 
 Recorded outages and detected candidates (`src/pyracast/incidents/`, `src/pyracast/plants/outage_signals.py`).
 
-- Periods are half-open per plant and may touch but not overlap; an open outage blocks a new one. An empty
+- Periods are half-open per plant and may touch but not overlap; an open outage has no end. An empty
   available capacity means unknown, never zero, and applies no limit.
 - Every write adds an immutable revision; a read as of a past time sees the revision known then.
 - Detection only proposes candidates; an administrator confirms one, links it to an outage or rejects it.

@@ -9,14 +9,14 @@ A watchdog checks and repairs the production host; Cloud Monitoring turns host e
   never a stopped or unhealthy PostgreSQL or RabbitMQ.
 - `/health/live/` skips the database (container check); `/health/ready/` runs one query (releases, uptime).
 - Each host event is declared once in `deploy/operations_events.py`, with its policy in
-  `infra/terraform/monitoring.tf` and its row under [DEPLOYMENT.md](../DEPLOYMENT.md#alert-events); tests
-  enforce all three. No line names a customer, an address or a key; test alerts never count toward a rate.
+  `infra/terraform/monitoring.tf` or its reason to stay silent, and its row under
+  [DEPLOYMENT.md](../DEPLOYMENT.md#alert-events); tests enforce all three. No line names a customer, an
+  address or a key; test alerts never count toward a rate.
 
 ## Backups
 
 - An hourly timer, and every release before the database changes, dump the database to a private bucket; a
-  weekly rehearsal restores the newest dump into a throwaway PostgreSQL and proves it usable. No WAL archiving.
-- Objects are deleted seven days after creation, as the published legal text promises; change that text before
-  this rule or the optional daily tier in `infra/terraform/variables.tf`.
+  weekly rehearsal restores the newest dump into a throwaway PostgreSQL and proves it usable. No WAL
+  archiving.
 - Uploads never overwrite and the host may only create and read objects, so a compromised host cannot delete
   backups. Restoring: [DEPLOYMENT.md](../DEPLOYMENT.md#restore-a-backup).

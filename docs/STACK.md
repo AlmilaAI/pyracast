@@ -9,50 +9,55 @@ Each part of the stack that a person pins, where the pin lives, and the outside 
 | PostgreSQL | PostgreSQL 19.0 in every cluster (production, CI and development) | `deploy/postgres/Dockerfile`; Windows archive in `scripts/start_postgres.py` |
 | RabbitMQ | RabbitMQ 4 | `deploy/rabbitmq/Dockerfile`; Windows release in `scripts/start_rabbitmq.py` |
 | Gateway | Traefik 3, built with Go 1.27 | `deploy/gateway/go.mod`; `deploy/gateway/Dockerfile` |
-| Infrastructure | Terraform 1.17.2 | `infra/terraform/versions.tf`, `infra/terraform/.terraform.lock.hcl` |
+| Infrastructure | Terraform 1.17.2 | `infra/terraform/versions.tf`, `.github/workflows/ci.yml` |
 | Docker on the VM | Engine and Compose | `infra/terraform/templates/startup.sh.tftpl` |
 | Image scanner | Trivy 0.76.2 | `deploy/scan-images.sh` |
 
 ## Moving a pin
 
-- Lockfiles and pins are the source of truth; declared ranges never are. Every other Python and web package is
-  pinned only in `uv.lock` and `web/package-lock.json`.
-- Move a pin everywhere in one change (`tests/test_version_pins.py` fails while two places, this page included,
-  disagree), then re-read the sources of its part below: a rule naming a version or default may no longer hold.
-- The Python, Node.js, PostgreSQL and RabbitMQ images are pinned by digest in one Dockerfile each; anything else
-  that needs one reads it through `deploy/pinned_image.py` instead of copying the reference.
+- Lockfiles and exact pins are the source of truth; declared ranges never are. Every other Python and web
+  package is pinned in its manifest or in `uv.lock` and `web/package-lock.json`, not on this page.
+- Move a pin everywhere in one change (`tests/test_version_pins.py` fails while two places, this page
+  included, disagree), then re-read the sources of its part below: a rule naming a version or default may no
+  longer hold.
+- The Python, Node.js, PostgreSQL and RabbitMQ images are pinned by digest in one Dockerfile each; anything
+  else that needs one reads it through `deploy/pinned_image.py` instead of copying the reference.
+- `deploy/test-broker-rollback.sh` pins the live release's broker base on its own: move it to the new base
+  only after a RabbitMQ release has landed.
 
 ## Python and Django
 
-- Keep the `uv_build` requirement a range with an upper bound that the pinned uv satisfies; otherwise uv builds
-  with a `uv_build` package that `uv.lock` does not cover. [uv](https://docs.astral.sh/uv/concepts/build-backend/)
+- Keep the `uv_build` requirement a range with an upper bound that the pinned uv satisfies; otherwise uv
+  builds with a `uv_build` package that `uv.lock` does not cover.
+  [uv](https://docs.astral.sh/uv/concepts/build-backend/)
 - Django supports Python 3.15 only from 6.1.3, so the `>=6.1.3` floor must not be lowered.
   [Django](https://docs.djangoproject.com/en/6.1/releases/6.1.3/)
-- Django never deletes expired database sessions; the dispatcher's retention sweep in `src/pyracast/retention.py`
-  does. [Django](https://docs.djangoproject.com/en/6.1/topics/http/sessions/)
+- Django never deletes expired database sessions; the dispatcher's retention sweep in
+  `src/pyracast/retention.py` does. [Django](https://docs.djangoproject.com/en/6.1/topics/http/sessions/)
 
 ## PostgreSQL
 
-- Every environment runs the production minor. Moving within a major needs no dump and restore; a new major needs
-  the data migrated ([DEPLOYMENT.md](DEPLOYMENT.md#major-upgrade-recovery), [local-dev-stack.md](flows/local-dev-stack.md)).
+- Every environment runs the production minor. Moving within a major needs no dump and restore; a new major
+  needs the data migrated ([DEPLOYMENT.md](DEPLOYMENT.md#major-upgrade-recovery),
+  [local-dev-stack.md](flows/local-dev-stack.md)).
   [PostgreSQL](https://www.postgresql.org/support/versioning/)
 
 ## RabbitMQ
 
-- The default-user environment variables create the user only on the first boot of a blank node; changing them
-  later leaves the credentials on an existing data volume as they were.
+- The default-user environment variables create the user only on the first boot of a blank node; changing
+  them later leaves the credentials on an existing data volume as they were.
   [RabbitMQ](https://www.rabbitmq.com/docs/access-control)
 
 ## Web, files and infrastructure
 
-- Next.js applies the CSP nonce only while rendering a request, so every page that carries it renders dynamically
-  (a page with no request API calls `await connection()`): no static optimisation, ISR or CDN caching.
-  [Next.js](https://nextjs.org/docs/app/guides/content-security-policy)
-- XLSX text that starts with `=`, `+`, `-`, `@`, a tab or a line break can be read as a formula, so every text cell
-  is written with the string type. [OWASP](https://owasp.org/www-community/attacks/CSV_Injection)
+- Next.js applies the CSP nonce only while rendering a request, so every page that carries it renders
+  dynamically (a page with no request API calls `await connection()`): no static optimisation, ISR or CDN
+  caching. [Next.js](https://nextjs.org/docs/app/guides/content-security-policy)
+- XLSX text that starts with `=`, `+`, `-`, `@`, a tab or a line break can be read as a formula, so every
+  text cell is written with the string type. [OWASP](https://owasp.org/www-community/attacks/CSV_Injection)
 - The GitHub-to-Google workload identity condition uses the numeric `repository_id` and `repository_owner_id`
   claims, because names can be re-registered.
   [Google Cloud](https://docs.cloud.google.com/iam/docs/workload-identity-federation-with-deployment-pipelines)
-- Sonar documents full Python support only up to 3.14, while `sonar-project.properties` names the interpreter's
-  feature release, so read Sonar's Python findings on newer syntax with doubt.
+- Sonar documents full Python support only up to 3.14, while `sonar-project.properties` names the
+  interpreter's feature release, so read Sonar's Python findings on newer syntax with doubt.
   [Sonar](https://docs.sonarsource.com/sonarqube-cloud/analyzing-source-code/languages/python/)

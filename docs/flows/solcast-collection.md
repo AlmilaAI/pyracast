@@ -21,13 +21,15 @@ Solcast data, collected only for plants with a Solcast site, is a reference path
 - Jobs due in the morning window wait while the plant's morning forecast job still works, at most until the
   first catch-up check, so the customer forecast gets the worker first.
 - A stale nightly history job that saved nothing is revived within its window unless a planned refusal ended
-  it (`pyracast.forecasts.scheduler.NIGHT_FINAL_ERRORS`).
+  it (`src/pyracast/forecasts/scheduler.py`).
 
 ## Requests and retries
 - Every request, also from validation and `scripts/check_solcast.py --live`, reserves its ledger row first
   ([ARCHITECTURE.md](../ARCHITECTURE.md#external-providers)); a UTC day's rows count against the account's
-  daily quota, and estimated-actuals jobs and validations of approved plants leave room for the day's forecasts.
-- A job stores at most one snapshot, which later attempts reuse without a request; a published one is immutable.
+  daily quota, and estimated-actuals jobs and validations of approved plants leave room for the day's
+  forecasts.
+- A job stores at most one snapshot, which later attempts reuse without a request; a published one is
+  immutable.
 - Claiming a history job moves its next start forward, so a crashed worker cannot cause an earlier request.
 - Retries back off with jitter and never sooner than Retry-After (`src/pyracast/provider_retry.py`); waits and
   quota refusals give the attempt back, and refusals or invalid answers fail the job at once.

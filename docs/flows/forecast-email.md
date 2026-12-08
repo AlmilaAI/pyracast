@@ -14,9 +14,10 @@ Who gets a plant's daily forecast email, and when (`src/pyracast/notifications/`
   deletes no one: a plant over it skips its emails, never sent later, until its list fits.
 
 ## Sending
-- Each slot gets one delivery, retried and sent at most once ([ARCHITECTURE](../ARCHITECTURE.md#background-work)),
-  and never later than `pyracast.notifications.scheduler.MAX_LATENESS`. Permission, settings and recipients
-  are rechecked at claim and just before transmission.
+- Each slot gets one delivery, retried and sent at most once
+  ([ARCHITECTURE](../ARCHITECTURE.md#background-work)); transmission never starts later than
+  `pyracast.notifications.scheduler.MAX_LATENESS` after the slot. Permission, settings and recipients are
+  rechecked at claim and just before transmission.
 - The email waits for the morning forecast until its preparation deadline, then uses the newest issued one or
   says none is available ([forecast-issuance](forecast-issuance.md)). Prepared content is frozen for retries.
 - An attempt is counted and committed before the email is composed, so an email that kills its worker

@@ -39,6 +39,3 @@ One page per area: the rules a change there must keep. Rules that span areas are
 | Development | How do I check and land a change? | [developer-quality-gate](developer-quality-gate.md) |
 | | What do I do with a red scan? | [dependency-and-code-scanning](dependency-and-code-scanning.md) |
 | | How do I run it locally? | [local-dev-stack](local-dev-stack.md) |
-
-A forecast for one day looks wrong: read forecast-and-comparison first (which issue the day shows), then
-forecast-issuance (which weather it used).

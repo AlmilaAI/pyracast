@@ -6,8 +6,8 @@ How every mail leaves the system; the code is in `src/pyracast/mail` and `src/py
   notifications worker sends it after the commit, so an answer never waits for or reveals delivery. An
   intent keeps only allowlisted text; a code is stored sealed and erased when the intent ends.
 - Just before sending, the worker checks the intent again and skips a mail that expired or no longer applies.
-  Mail goes out [at most once](../ARCHITECTURE.md#background-work); a known non-send retries with backoff
-  until its deadline (`src/pyracast/background/retry_policy.py`).
+  Mail goes out [at most once](../ARCHITECTURE.md#background-work); a transient non-send retries with backoff
+  until its attempt limit or deadline (`src/pyracast/background/retry_policy.py`); a refusal fails at once.
 - The worker caps the notices that keep answers from revealing accounts
   ([accounts-and-sign-in.md](accounts-and-sign-in.md)) per hour and skips the rest.
 - `PYRACAST_EMAIL_BACKEND` chooses SMTP, Gmail or, in debug only, the console; the deployment check refuses
