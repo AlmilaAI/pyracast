@@ -1303,6 +1303,14 @@ CACHE_MODE_IGNORE = (
 )
 
 
+COMMIT_CHANGES = ("actions/checkout@", "git checkout", "git switch", "refs/heads/")
+
+
+def changes_the_checked_out_commit(steps: list[dict[str, Any]]) -> bool:
+    text = str(steps)
+    return any(change in text for change in COMMIT_CHANGES)
+
+
 def holds_an_identity(job: dict[str, Any]) -> bool:
     return job.get("permissions", {}).get("id-token") == "write" or "environment" in job
 
@@ -1318,10 +1326,11 @@ def test_a_workflow_whose_job_holds_an_identity_grants_no_cache_access(path: Pat
 
 
 def test_authorize_runs_only_the_tip_of_main_it_checked_out_itself() -> None:
-    checkout = release_jobs()["authorize"]["steps"][0]
+    checkout, *later = release_jobs()["authorize"]["steps"]
 
     assert str(checkout["uses"]).startswith("actions/checkout@")
     assert checkout["with"] == CHECKOUT_MAIN
+    assert not changes_the_checked_out_commit(later)
 
 
 @pytest.mark.parametrize("identifier", CODE_RUNNING_RELEASE_JOBS)
@@ -1329,10 +1338,11 @@ def test_a_code_running_release_job_checks_out_main_then_proves_the_authorized_c
     identifier: str,
 ) -> None:
     jobs = release_jobs()
-    checkout, move = jobs[identifier]["steps"][:2]
+    checkout, move, *later = jobs[identifier]["steps"]
 
     assert checkout == jobs["authorize"]["steps"][0]
     assert move == {"name": MOVE_TO_AUTHORIZED_COMMIT, "run": "\n".join(MOVE_LINES) + "\n"}
+    assert not changes_the_checked_out_commit(later)
     assert jobs[identifier]["env"]["RELEASE_SHA"] == "${{ needs.authorize.outputs.sha }}"
 
 
