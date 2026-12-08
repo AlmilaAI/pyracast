@@ -1,6 +1,8 @@
 from typing import ClassVar
 
+from django.apps.registry import Apps
 from django.db import migrations, models
+from django.db.backends.base.schema import BaseDatabaseSchemaEditor
 from django.db.migrations.operations.base import Operation
 
 ACTIONS = [
@@ -28,6 +30,13 @@ ACTIONS = [
     ("plan_link_revoked", "Plan link removed"),
     ("plan_basis_confirmed", "What the plan measures was confirmed"),
 ]
+PLAN_LINK_ACTIONS = [action for action, _ in ACTIONS[-5:]]
+
+
+def forget_plan_link_events(apps: Apps, schema_editor: BaseDatabaseSchemaEditor) -> None:
+    apps.get_model("plants", "PlantEvent")._default_manager.filter(
+        action__in=PLAN_LINK_ACTIONS
+    ).delete()
 
 
 class Migration(migrations.Migration):
@@ -46,4 +55,5 @@ class Migration(migrations.Migration):
                 name="plantevent_action_chk",
             ),
         ),
+        migrations.RunPython(migrations.RunPython.noop, forget_plan_link_events),
     ]
