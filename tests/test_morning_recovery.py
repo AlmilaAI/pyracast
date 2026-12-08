@@ -929,3 +929,76 @@ def test_a_replay_after_the_deadline_schedules_no_check_for_today_alone(
     assert morning.job().status == "succeeded"
     morning.cycle(LATE + 30 * SECOND)
     assert not morning.checks().filter(check_at=FINAL).exists()
+
+
+def test_a_retry_due_before_the_window_from_the_earlier_release_waits_for_its_first_check(
+    morning: Morning,
+) -> None:
+    morning_version(morning)
+    morning.hold_previous()
+    job = pending_slot(morning.plant, REFERENCE)
+    # Only the release before migration 0007 left a retry due before the first check.
+    MethodSlotJob.objects.filter(pk=job.pk).update(
+        status="retry",
+        attempts=1,
+        last_error="compute_budget",
+        available_at=REFERENCE - 90 * SECOND,
+    )
+    morning.now = REFERENCE - MINUTE
+
+    deliver_method_issue(job.pk)
+
+    job = morning.job()
+    assert (job.status, job.phase, job.attempts, job.available_at, job.last_error) == (
+        "retry",
+        "window",
+        1,
+        REFERENCE,
+        "",
+    )
+    assert (job.started_check_at, job.lease_token) == (None, None)
+    assert not morning.rows().exists()
+    assert not morning.checks().exists()
+    assert not morning.received
+    morning.cycle(REFERENCE + TICK)
+    assert morning.checks().get().check_at == REFERENCE
+    assert sorted(morning.rows().values_list("target_date", flat=True)) == sorted(DAYS)
+
+
+def test_a_retry_of_a_recorded_check_from_the_earlier_release_keeps_its_record(
+    morning: Morning,
+) -> None:
+    morning_version(morning)
+    morning.hold_previous()
+    morning.transport(
+        lambda request: weather(request, missing=9) if is_gate(request, GFS) else weather(request)
+    )
+    morning.cycle(CATCH_UP[0] + TICK)
+    record = morning.checks().values().get()
+    issued = list(morning.rows().values())
+    assert record["check_at"] == CATCH_UP[0]
+    # Only the release before migration 0007 could retry the recorded check without a snapshot.
+    MethodSlotJob.objects.filter(pk=morning.job().pk).update(
+        status="retry",
+        phase="catch_up",
+        attempts=4,
+        last_error="compute_budget",
+        available_at=CATCH_UP[0] + 11 * MINUTE + 30 * SECOND,
+        started_check_at=CATCH_UP[0],
+        check_retry=None,
+        finished_at=None,
+    )
+    morning.now = CATCH_UP[0] + 12 * MINUTE
+
+    deliver_method_issue(morning.job().pk)
+
+    assert list(morning.checks().values()) == [record]
+    assert list(morning.rows().values()) == issued
+    job = morning.job()
+    assert (job.status, job.phase, job.available_at, job.last_error) == (
+        "retry",
+        "catch_up",
+        CATCH_UP[1],
+        "",
+    )
+    assert (job.started_check_at, job.check_retry, job.lease_token) == (CATCH_UP[0], None, None)
