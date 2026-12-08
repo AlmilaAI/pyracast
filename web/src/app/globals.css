@@ -1307,10 +1307,6 @@ button.capacity-row:hover {
         display: grid;
         grid-template-columns: minmax(0, 1fr) auto;
     }
-    .comparison-filters select,
-    .comparison-custom input {
-        font-size: 16px;
-    }
     .comparison-range {
         grid-column: 1 / -1;
     }
@@ -1581,10 +1577,6 @@ details details {
     max-width: 100%;
     min-width: 0;
     gap: var(--space-1-5);
-}
-.production-controls .archive-date-nav input {
-    width: 100%;
-    min-width: 0;
 }
 .production-controls .field,
 .production-controls .check-field {
