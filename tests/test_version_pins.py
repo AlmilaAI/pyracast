@@ -46,11 +46,8 @@ IMAGES: dict[str, tuple[str, tuple[str, ...]]] = {
     "Node.js": ("node", ("web/Dockerfile",)),
     "PostgreSQL in production and CI": ("postgres", ("deploy/postgres/Dockerfile",)),
     "PostgreSQL upgrade source": ("postgres", (POSTGRES_UPGRADE_REHEARSAL,)),
-    "Python": ("python", ("Dockerfile", ".github/workflows/ci.yml", "deploy/scan-images.sh")),
-    "RabbitMQ": (
-        "rabbitmq",
-        ("deploy/rabbitmq/Dockerfile", ".github/workflows/ci.yml", "README.md"),
-    ),
+    "Python": ("python", ("Dockerfile",)),
+    "RabbitMQ": ("rabbitmq", ("deploy/rabbitmq/Dockerfile",)),
     "RabbitMQ of the releases before the built broker": (
         "rabbitmq",
         ("deploy/test-broker-rollback.sh",),
@@ -114,11 +111,9 @@ PINS: dict[str, list[Text | ActionInput]] = {
         Text(".python-version", rf"^{VERSION}$"),
         Text("pyproject.toml", rf'requires-python = "=={VERSION}"'),
         Text("Dockerfile", rf"FROM python:{VERSION}-"),
-        Text(".github/workflows/ci.yml", rf"python:{VERSION}-slim"),
         Text(".github/workflows/ci.yml", rf"--python {VERSION}"),
         Text(".github/workflows/ci.yml", rf"'uv', 'python', '(?:install|find)', '{VERSION}'"),
         Text(".github/workflows/release.yml", rf"--python {VERSION}"),
-        Text("deploy/scan-images.sh", rf"python:{VERSION}-slim"),
         Text("deploy/smoke.sh", rf"--python {VERSION}"),
         Text("scripts/npm_audit.py", rf'^# requires-python = "=={VERSION}"$'),
         Text("scripts/npm_audit.py.lock", rf'^requires-python = "=={VERSION}"$'),
@@ -140,11 +135,7 @@ PINS: dict[str, list[Text | ActionInput]] = {
         Text("Dockerfile", rf"ghcr\.io/astral-sh/uv:{VERSION}@"),
         Text("docs/STACK.md", rf"; uv {VERSION}"),
     ],
-    "Node.js": [
-        *action_inputs("actions/setup-node", "node-version"),
-        Text("web/Dockerfile", rf"FROM node:{VERSION}-"),
-        Text("docs/STACK.md", rf"Node\.js {VERSION} \(image and CI"),
-    ],
+    "Node.js": [Text("web/Dockerfile", rf"FROM node:{VERSION}-")],
     "Node.js local floor": [
         Text("web/package.json", rf'"node": ">={VERSION}"'),
         Text("scripts/dev.py", rf"Node\.js {VERSION}"),
@@ -158,24 +149,14 @@ PINS: dict[str, list[Text | ActionInput]] = {
         Text("docs/DEPLOYMENT.md", r"PostgreSQL (\d+\.\d+) on Alpine"),
         Text("docs/STACK.md", r"PostgreSQL (\d+\.\d+) in every cluster"),
     ],
-    "RabbitMQ": [
-        Text("deploy/rabbitmq/Dockerfile", rf"^FROM rabbitmq:{VERSION}@"),
-        Text(".github/workflows/ci.yml", rf"rabbitmq:{VERSION}@"),
-        Text("README.md", rf"rabbitmq:{VERSION}@"),
+    "RabbitMQ": [Text("deploy/rabbitmq/Dockerfile", rf"^FROM rabbitmq:{VERSION}@")],
+    "RabbitMQ for Windows development": [
         Text("scripts/start_rabbitmq.py", rf"rabbitmq-server-windows-{VERSION}\.zip"),
         Text("scripts/start_rabbitmq.py", rf"/download/v{VERSION}/"),
         Text("scripts/start_rabbitmq.py", rf"rabbitmq_server-{VERSION}"),
-        Text("docs/STACK.md", rf"RabbitMQ {VERSION}"),
     ],
-    "Traefik": [
-        Text("deploy/gateway/go.mod", rf"github\.com/traefik/traefik/v3 v{VERSION}"),
-        Text("docs/STACK.md", rf"Traefik {VERSION}"),
-    ],
-    "Go": [
-        Text("deploy/gateway/Dockerfile", rf"FROM golang:{VERSION}-"),
-        Text("deploy/gateway/go.mod", rf"^go {VERSION}$"),
-        Text("docs/STACK.md", rf"Go {VERSION}"),
-    ],
+    "Traefik": [Text("deploy/gateway/go.mod", rf"github\.com/traefik/traefik/v3 v{VERSION}")],
+    "Go": [Text("deploy/gateway/Dockerfile", rf"FROM golang:{VERSION}-")],
     "Terraform": [
         Text(".github/workflows/ci.yml", rf"terraform_version: {VERSION}"),
         Text("infra/terraform/versions.tf", rf'required_version = "= {VERSION}"'),
@@ -213,6 +194,97 @@ def test_every_location_of_a_pinned_version_names_the_same_version(name: str) ->
 
 def test_the_python_feature_release_follows_the_pinned_interpreter() -> None:
     assert single("Python").rsplit(".", 1)[0] == single("Python feature release")
+
+
+# docs/STACK.md names these by release line; Dependabot moves the one exact location.
+RELEASE_LINES = {
+    "Node.js": Text("docs/STACK.md", r"Node\.js (\d+) \(image and CI"),
+    "Go": Text("docs/STACK.md", r"Go (\d+\.\d+)(?![\d.])"),
+    "Traefik": Text("docs/STACK.md", r"Traefik (\d+)(?![\d.])"),
+    "RabbitMQ": Text("docs/STACK.md", r"RabbitMQ (\d+)(?![\d.])"),
+}
+
+
+@pytest.mark.parametrize("name", sorted(RELEASE_LINES))
+def test_the_stack_reference_names_the_release_line_of_each_single_pin(name: str) -> None:
+    (location,) = pinned(name)
+    line = RELEASE_LINES[name].values()
+
+    assert line == {".".join(single(name).split(".")[: 2 if name == "Go" else 1])}, location
+
+
+def test_the_gateway_module_needs_at_most_the_go_release_of_its_build_image() -> None:
+    (directive,) = Text("deploy/gateway/go.mod", r"^go (\d+\.\d+(?:\.\d+)?)$").values()
+    image = single("Go")
+
+    assert release(directive)[:2] == release(image)[:2]
+    assert release(directive) <= release(image)
+
+
+def test_the_windows_rabbitmq_runs_the_release_of_the_broker_image() -> None:
+    assert single("RabbitMQ for Windows development") == single("RabbitMQ"), (
+        "Move the release, the download URL, SHA256 and SERVER in scripts/start_rabbitmq.py to "
+        "the RabbitMQ release of deploy/rabbitmq/Dockerfile."
+    )
+
+
+PINNED_IMAGE_READ = re.compile(
+    r'^\s*image=\$\(python3 (\S*)deploy/pinned_image\.py"? (.+)\)$', re.M
+)
+IMAGE_CONSUMERS = {
+    (".github/workflows/ci.yml", "", "Dockerfile python --stage base"): 2,
+    (".github/workflows/ci.yml", "", "deploy/rabbitmq/Dockerfile rabbitmq"): 1,
+    ("deploy/scan-images.sh", '"$root/', '"$root/Dockerfile" python --stage base'): 1,
+    ("README.md", "", "deploy/rabbitmq/Dockerfile rabbitmq"): 1,
+}
+
+
+def test_every_consumer_of_the_python_and_rabbitmq_images_reads_their_dockerfile() -> None:
+    reads: dict[tuple[str, str, str], int] = defaultdict(int)
+    for path in IMAGE_SOURCES:
+        for source in sorted(ROOT.glob(path)):
+            text = source.read_text(encoding="utf-8")
+            for prefix, arguments in PINNED_IMAGE_READ.findall(text):
+                reads[source.relative_to(ROOT).as_posix(), prefix, arguments] += 1
+
+    assert dict(reads) == IMAGE_CONSUMERS
+
+
+NODE_RELEASE_RUN = (
+    "version=$(python3 deploy/pinned_image.py web/Dockerfile node --stage base --release)\n"
+    'echo "version=$version" >> "$GITHUB_OUTPUT"\n'
+)
+AFTER_NODE_RELEASE = "${{ !cancelled() && steps.node_release.outcome == 'success' }}"
+
+
+def node_setups() -> list[tuple[str, list[dict[str, Any]], int]]:
+    found: list[tuple[str, list[dict[str, Any]], int]] = []
+    for path in sorted(WORKFLOWS.glob("*.yml")):
+        jobs = yaml.safe_load(path.read_text(encoding="utf-8"))["jobs"]
+        for name, job in jobs.items():
+            steps = job.get("steps", [])
+            found.extend(
+                (f"{path.name} {name}", steps, index)
+                for index, step in enumerate(steps)
+                if str(step.get("uses", "")).startswith("actions/setup-node@")
+            )
+    return found
+
+
+def test_every_node_setup_takes_the_release_the_step_before_it_read_from_the_web_image() -> None:
+    setups = node_setups()
+
+    assert {job for job, _, _ in setups} >= {"ci.yml audit", "dependency-audit.yml audit"}
+    for job, steps, index in setups:
+        setup = steps[index]
+        (reader,) = [step for step in steps[:index] if step.get("id") == "node_release"]
+        assert setup["with"]["node-version"] == "${{ steps.node_release.outputs.version }}", job
+        assert setup["if"] == AFTER_NODE_RELEASE, job
+        assert reader["run"] == NODE_RELEASE_RUN, job
+        assert reader["working-directory"] == "${{ github.workspace }}", job
+        assert reader["if"] == "${{ !cancelled() && steps.checkout.outcome == 'success' }}", job
+        python = [step for step in steps if step.get("id") == "python"]
+        assert all("node" not in step["if"] for step in python), job
 
 
 def test_the_local_node_floor_admits_the_pinned_node_of_the_same_major() -> None:

@@ -394,13 +394,14 @@ def test_coverage_contract_rejects_tolerating_each_required_upload(
 
 def test_web_parts_run_only_their_instrumented_suite_and_upload_its_own_evidence() -> None:
     web = ci_jobs()["web_part"]
-    checkout, node, install, chromium, tests, traces, evidence, report = web["steps"]
+    checkout, release, node, install, chromium, tests, traces, evidence, report = web["steps"]
 
     assert str(checkout["uses"]).startswith("actions/checkout@")
     assert checkout["with"] == {"persist-credentials": False}
     assert str(node["uses"]).startswith("actions/setup-node@")
+    assert release["id"] == "node_release"
     assert node["with"] == {
-        "node-version": "26.13.1",
+        "node-version": "${{ steps.node_release.outputs.version }}",
         "cache": "npm",
         "cache-dependency-path": "web/package-lock.json",
     }
@@ -443,7 +444,8 @@ DATABASE_START = (
 )
 STATIC_DEPENDENCIES = {
     "uv": ("checkout",),
-    "node": ("checkout",),
+    "node_release": ("checkout",),
+    "node": ("node_release",),
     "sync": ("checkout", "uv"),
     "web_dependencies": ("checkout", "node"),
     "database": ("sync",),
@@ -497,7 +499,8 @@ def test_static_validation_keeps_its_independent_commands_eligible() -> None:
 
 BROWSER_DEPENDENCIES = {
     "uv": ("checkout",),
-    "node": ("checkout",),
+    "node_release": ("checkout",),
+    "node": ("node_release",),
     "sync": ("checkout", "uv"),
     "database": ("sync",),
     "catalogs": ("sync",),
@@ -1440,7 +1443,8 @@ def audit_jobs() -> list[tuple[str, str]]:
 AUDIT_DEPENDENCIES = {
     "sync": ("uv",),
     "uv": ("checkout",),
-    "node": ("checkout",),
+    "node_release": ("checkout",),
+    "node": ("node_release",),
     "export": ("uv",),
     "python": ("sync", "export"),
     "web": ("uv", "node"),
@@ -1734,7 +1738,8 @@ RELEASABLE_RUN = (
 PASS_ON_RETRY = {"PLAYWRIGHT_ACCEPT_PASS_ON_RETRY": "1"}
 BUILD_SELECTORS = ("NEXT_DIST_DIR", "PLAYWRIGHT_COVERAGE")
 PRODUCTION_DEPENDENCIES = {
-    "node": ("checkout",),
+    "node_release": ("checkout",),
+    "node": ("node_release",),
     "web_dependencies": ("node",),
     "chromium": ("web_dependencies",),
     "build": ("web_dependencies",),
@@ -1836,6 +1841,7 @@ MATRIX_SUMMARY_STEPS = {
     "python_part": ("checkout", "uv", "sync", "database", "rabbitmq", "tests", "evidence"),
     "web_part": (
         "checkout",
+        "node_release",
         "node",
         "web_dependencies",
         "chromium",
@@ -1871,6 +1877,11 @@ def test_a_matrix_reports_failed_steps_with_its_part_identity(identifier: str) -
         ("python_part", "checkout", MATRIX_SUMMARY_STEPS["python_part"][1:]),
         ("web_part", "web_dependencies", ("chromium", "build_and_test", "evidence")),
         ("web_part", "build_and_test", ("evidence",)),
+        (
+            "web_part",
+            "node_release",
+            ("node", "web_dependencies", "chromium", "build_and_test", "evidence"),
+        ),
     ],
 )
 def test_the_matrix_reports_setup_and_command_failures_without_a_checkout(
@@ -2019,6 +2030,22 @@ def test_summary_contract_detects_a_prerequisite_change_without_a_matching_map(
         ),
         ("web_production", "worker", (), "", "Failed steps: worker"),
         ("browser_scenarios", "build", ("scenarios",), "", "scenarios: Not run: needs build"),
+        pytest.param(
+            "web_production",
+            "node_release",
+            ("node", "web_dependencies", "chromium", "build", "second_build", "worker", "mocked"),
+            "",
+            "node: Not run: needs node_release",
+            id="unread-node-release",
+        ),
+        pytest.param(
+            "static",
+            "node_release",
+            ("node", "web_dependencies"),
+            "",
+            "node: Not run: needs node_release",
+            id="unread-node-release-static",
+        ),
     ],
 )
 def test_hosted_summary_reports_failures_and_skips_without_repository_files(

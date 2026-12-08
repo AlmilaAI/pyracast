@@ -25,12 +25,19 @@ jobs:
         with:
           version: 0.13.10
           enable-cache: true
+      - name: Read the Node.js release of the web image
+        id: node_release
+        if: *after-checkout
+        working-directory: ${{ github.workspace }}
+        run: |
+          version=$(python3 deploy/pinned_image.py web/Dockerfile node --stage base --release)
+          echo "version=$version" >> "$GITHUB_OUTPUT"
       - name: Set up Node.js
         id: node
-        if: *after-checkout
+        if: ${{ !cancelled() && steps.node_release.outcome == 'success' }}
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: 26.13.1
+          node-version: ${{ steps.node_release.outputs.version }}
       - name: Sync locked Python dependencies
         id: sync
         if: &after-uv ${{ !cancelled() && steps.uv.outcome == 'success' }}

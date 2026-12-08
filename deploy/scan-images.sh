@@ -27,7 +27,7 @@ for service in backend web gateway rabbitmq postgres; do
     --ignorefile /dev/null --list-all-pkgs \
     --format json --output "/reports/$service.json" --no-progress "$identity"
 done
+image=$(python3 "$root/deploy/pinned_image.py" "$root/Dockerfile" python --stage base)
 docker run --rm --network none --cap-drop ALL --user "$(id -u):$(id -g)" \
   -v "$root/deploy:/source/deploy:ro" -v "$reports:/reports:ro" \
-  python:3.15.2-slim-trixie@sha256:65a65fc7b30b06cb6df4930fd4650697cb23f4c2698ab81fc87e4b031bc36928 \
-  python /source/deploy/check_image_scans.py /reports
+  "$image" python /source/deploy/check_image_scans.py /reports

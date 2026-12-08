@@ -228,19 +228,15 @@ jobs:
       - name: Verify release failure recovery without cloud access
         id: release_recovery
         if: *after-checkout
-        run: >-
-          docker run --rm --network none --cap-drop ALL --entrypoint bash
-          -v "$PWD/deploy:/source:ro"
-          python:3.15.2-slim-trixie@sha256:65a65fc7b30b06cb6df4930fd4650697cb23f4c2698ab81fc87e4b031bc36928
-          /source/test-release.sh
+        run: |
+          image=$(python3 deploy/pinned_image.py Dockerfile python --stage base)
+          docker run --rm --network none --cap-drop ALL --entrypoint bash -v "$PWD/deploy:/source:ro" "$image" /source/test-release.sh
       - name: Verify the boot script on a stubbed host without cloud access
         id: boot
         if: *after-checkout
-        run: >-
-          docker run --rm --network none --entrypoint bash
-          -v "$PWD/deploy:/source:ro" -v "$PWD/infra/terraform/templates:/templates:ro"
-          python:3.15.2-slim-trixie@sha256:65a65fc7b30b06cb6df4930fd4650697cb23f4c2698ab81fc87e4b031bc36928
-          /source/test-boot.sh
+        run: |
+          image=$(python3 deploy/pinned_image.py Dockerfile python --stage base)
+          docker run --rm --network none --entrypoint bash -v "$PWD/deploy:/source:ro" -v "$PWD/infra/terraform/templates:/templates:ro" "$image" /source/test-boot.sh
       - name: Verify the systemd units a release installs
         id: systemd
         if: *after-checkout
@@ -497,13 +493,21 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - &node-release
+        name: Read the Node.js release of the web image
+        id: node_release
+        if: *after-checkout
+        working-directory: ${{ github.workspace }}
+        run: |
+          version=$(python3 deploy/pinned_image.py web/Dockerfile node --stage base --release)
+          echo "version=$version" >> "$GITHUB_OUTPUT"
       - &cached-node
         name: Set up Node.js
         id: node
-        if: *after-checkout
+        if: &after-node-release ${{ !cancelled() && steps.node_release.outcome == 'success' }}
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: 26.13.1
+          node-version: ${{ steps.node_release.outputs.version }}
           cache: npm
           cache-dependency-path: web/package-lock.json
       - id: web_dependencies
@@ -553,6 +557,7 @@ jobs:
         working-directory: .
         env:
           OUTCOME_checkout: ${{ steps.checkout.outcome }}
+          OUTCOME_node_release: ${{ steps.node_release.outcome }}
           OUTCOME_node: ${{ steps.node.outcome }}
           OUTCOME_web_dependencies: ${{ steps.web_dependencies.outcome }}
           OUTCOME_chromium: ${{ steps.chromium.outcome }}
@@ -564,7 +569,8 @@ jobs:
           NOT_APPLICABLE_STEP: >-
             ${{ !(github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')) && 'mocked' || '' }}
           PREREQUISITES: >-
-            {"checkout": [], "node": ["checkout"], "web_dependencies": ["node"],
+            {"checkout": [], "node_release": ["checkout"], "node": ["node_release"],
+            "web_dependencies": ["node"],
             "chromium": ["web_dependencies"], "build": ["web_dependencies"],
             "second_build": ["web_dependencies"], "worker": ["chromium", "build", "second_build"],
             "mocked": ["chromium", "build"], "traces": []}
@@ -585,12 +591,13 @@ jobs:
         with:
           version: 0.13.10
           enable-cache: true
+      - *node-release
       - name: Set up Node.js
         id: node
-        if: *after-checkout
+        if: *after-node-release
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: 26.13.1
+          node-version: ${{ steps.node_release.outputs.version }}
       - name: Sync locked Python dependencies
         id: sync
         if: &after-uv ${{ !cancelled() && steps.uv.outcome == 'success' }}
@@ -624,6 +631,7 @@ jobs:
     steps:
       - *checkout
       - *cached-uv
+      - *node-release
       - *cached-node
       - &sync-project
         name: Sync locked Python dependencies
@@ -690,6 +698,7 @@ jobs:
         env:
           OUTCOME_checkout: ${{ steps.checkout.outcome }}
           OUTCOME_uv: ${{ steps.uv.outcome }}
+          OUTCOME_node_release: ${{ steps.node_release.outcome }}
           OUTCOME_node: ${{ steps.node.outcome }}
           OUTCOME_sync: ${{ steps.sync.outcome }}
           OUTCOME_web_dependencies: ${{ steps.web_dependencies.outcome }}
@@ -701,8 +710,9 @@ jobs:
           OUTCOME_wheel: ${{ steps.wheel.outcome }}
           OUTCOME_wheel_import: ${{ steps.wheel_import.outcome }}
           PREREQUISITES: >-
-            {"checkout": [], "uv": ["checkout"], "node": ["checkout"], "sync": ["checkout", "uv"],
-            "web_dependencies": ["checkout", "node"], "database": ["sync"], "source_checks": ["sync"],
+            {"checkout": [], "uv": ["checkout"], "node_release": ["checkout"], "node": ["node_release"],
+            "sync": ["checkout", "uv"], "web_dependencies": ["checkout", "node"], "database": ["sync"],
+            "source_checks": ["sync"],
             "migrate": ["sync", "database"], "migration_check": ["sync", "database"],
             "application_check": ["sync", "database"], "wheel": ["checkout", "uv"], "wheel_import": ["wheel"]}
         run: *report-step-outcomes
@@ -726,10 +736,11 @@ jobs:
       - name: Start RabbitMQ
         id: rabbitmq
         run: |
+          image=$(python3 deploy/pinned_image.py deploy/rabbitmq/Dockerfile rabbitmq)
           RABBITMQ_DEFAULT_PASS="$(openssl rand -hex 24)"
           echo "::add-mask::${RABBITMQ_DEFAULT_PASS}"
           export RABBITMQ_DEFAULT_PASS
-          docker run -d --name pyracast-rabbitmq -p 127.0.0.1:5672:5672 -e RABBITMQ_DEFAULT_USER=pyracast -e RABBITMQ_DEFAULT_PASS rabbitmq:4.4.1@sha256:183272aa2ff82718cabeef343de8d9a900931ea65fda4e563fed2a6d9efde578
+          docker run -d --name pyracast-rabbitmq -p 127.0.0.1:5672:5672 -e RABBITMQ_DEFAULT_USER=pyracast -e RABBITMQ_DEFAULT_PASS "$image"
           for _ in $(seq 1 90); do
             if docker exec --user rabbitmq pyracast-rabbitmq rabbitmq-diagnostics -q check_running; then
               echo 'PYRACAST_LIVE_QUEUE=1' >> "$GITHUB_ENV"
@@ -788,6 +799,7 @@ jobs:
       NEXT_TELEMETRY_DISABLED: '1'
     steps:
       - *checkout
+      - *node-release
       - *cached-node
       - name: Install web dependencies
         id: web_dependencies
@@ -830,6 +842,7 @@ jobs:
         env:
           MATRIX_PART: ${{ matrix.part }}
           OUTCOME_checkout: ${{ steps.checkout.outcome }}
+          OUTCOME_node_release: ${{ steps.node_release.outcome }}
           OUTCOME_node: ${{ steps.node.outcome }}
           OUTCOME_web_dependencies: ${{ steps.web_dependencies.outcome }}
           OUTCOME_chromium: ${{ steps.chromium.outcome }}
@@ -848,6 +861,7 @@ jobs:
     steps:
       - *checkout
       - *cached-uv
+      - *node-release
       - *cached-node
       - *sync-project
       - *start-postgres
@@ -896,6 +910,7 @@ jobs:
         env:
           OUTCOME_checkout: ${{ steps.checkout.outcome }}
           OUTCOME_uv: ${{ steps.uv.outcome }}
+          OUTCOME_node_release: ${{ steps.node_release.outcome }}
           OUTCOME_node: ${{ steps.node.outcome }}
           OUTCOME_sync: ${{ steps.sync.outcome }}
           OUTCOME_database: ${{ steps.database.outcome }}
@@ -906,8 +921,9 @@ jobs:
           OUTCOME_scenarios: ${{ steps.scenarios.outcome }}
           OUTCOME_traces: ${{ steps.traces.outcome }}
           PREREQUISITES: >-
-            {"checkout": [], "uv": ["checkout"], "node": ["checkout"], "sync": ["checkout", "uv"],
-            "database": ["sync"], "catalogs": ["sync"], "web_dependencies": ["checkout", "node"],
+            {"checkout": [], "uv": ["checkout"], "node_release": ["checkout"], "node": ["node_release"],
+            "sync": ["checkout", "uv"], "database": ["sync"], "catalogs": ["sync"],
+            "web_dependencies": ["checkout", "node"],
             "chromium": ["web_dependencies"], "build": ["web_dependencies"],
             "scenarios": ["database", "catalogs", "chromium", "build"], "traces": []}
         run: *report-step-outcomes
@@ -997,6 +1013,7 @@ jobs:
       web-coverage: ${{ steps.web-coverage.outputs.artifact-id }}
     steps:
       - *checkout
+      - *node-release
       - *cached-node
       - run: npm ci --ignore-scripts
         working-directory: web

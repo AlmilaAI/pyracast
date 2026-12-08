@@ -168,11 +168,10 @@ def test_ci_runs_the_boot_script_twice_and_more_on_a_stubbed_host() -> None:
     harness = (ROOT / "deploy" / "test-boot.sh").read_text(encoding="utf-8")
 
     assert boot["run"] == (
+        "image=$(python3 deploy/pinned_image.py Dockerfile python --stage base)\n"
         "docker run --rm --network none --entrypoint bash "
         '-v "$PWD/deploy:/source:ro" -v "$PWD/infra/terraform/templates:/templates:ro" '
-        "python:3.15.2-slim-trixie@sha256:"
-        "65a65fc7b30b06cb6df4930fd4650697cb23f4c2698ab81fc87e4b031bc36928 "
-        "/source/test-boot.sh"
+        '"$image" /source/test-boot.sh\n'
     )
     assert deployment["steps"].index(boot) < step_index(deployment, "terraform validate")
     assert re.findall(r"^echo 'Boot regression passed: (.*)'$", harness, re.M) == [
