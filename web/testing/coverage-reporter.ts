@@ -1,4 +1,5 @@
-import { writeFile } from "node:fs/promises";
+import { mkdir, writeFile } from "node:fs/promises";
+import path from "node:path";
 import type {
     FullConfig,
     FullResult,
@@ -7,6 +8,7 @@ import type {
     TestCase,
 } from "@playwright/test/reporter";
 import { measuredSources, uncountedScripts } from "./coverage-maps";
+import { partFile } from "./coverage-shard";
 import {
     browserCoverage,
     browserEntry,
@@ -55,15 +57,25 @@ export type PartTestResults =
     | { recorded: true; results: TestResultRecord[] }
     | { recorded: false; test: string };
 
+// A failed run still reports its part; a run that timed out or was interrupted did not finish it.
+export function writesPartEvidence(status: FullResult["status"]): boolean {
+    return status === "passed" || status === "failed";
+}
+
+// outcome() reads a test with no result, an interrupted attempt and a test that never ran as skipped.
+function finished(test: TestCase): boolean {
+    const statuses = test.results.map(({ status }) => status);
+    return (
+        statuses.length > 0 &&
+        !statuses.includes("interrupted") &&
+        (test.outcome() !== "skipped" || test.expectedStatus === "skipped")
+    );
+}
+
 export function partTestResults(tests: TestCase[]): PartTestResults {
     const results: TestResultRecord[] = [];
     for (const test of tests) {
-        const status = test.results[0]?.status;
-        if (
-            test.results.length !== 1 ||
-            (status !== "passed" && status !== "skipped")
-        )
-            return { recorded: false, test: test.id };
+        if (!finished(test)) return { recorded: false, test: test.id };
         results.push({ id: test.id, outcome: test.outcome() });
     }
     return { recorded: true, results };
@@ -81,23 +93,24 @@ export default class CoverageReporter implements Reporter {
     }
 
     async onEnd(result?: FullResult): Promise<void> {
-        if (result && result.status !== "passed") return;
+        const status = result?.status ?? "passed";
+        const part = this.options.part;
+        if (part ? !writesPartEvidence(status) : status !== "passed") return;
         const errors = browserScriptErrors();
         if (errors.length) throw new Error(errors.join("; "));
         const browser = await scriptRecords(browserCoverage());
         const server = await scriptRecords(serverCoverage());
-        const part = this.options.part;
         if (part) {
             requireActiveSides({ browser, server });
             const baseline = await baselineRecords(measuredSources());
             const tests = partTestResults(this.tests);
             if (!tests.recorded)
-                throw new Error(
-                    `Web test did not pass or skip once: ${tests.test}`,
-                );
+                throw new Error(`Web test did not finish: ${tests.test}`);
             const { results } = tests;
+            const file = partFile(part.index);
+            await mkdir(path.dirname(file), { recursive: true });
             await writeFile(
-                "coverage/part.json",
+                file,
                 JSON.stringify({
                     identity: part,
                     browser: partRecords(part.index, browser),

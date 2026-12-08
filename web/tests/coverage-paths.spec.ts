@@ -2856,7 +2856,7 @@ test("the coverage wrapper refuses to run while its port is held and leaves no l
             expect(refused.kept).toBe(true);
             const combine = wrapperRun(
                 web,
-                ["parts"],
+                ["parts", "--parts=2"],
                 port,
                 "combine-parts.mjs",
             );

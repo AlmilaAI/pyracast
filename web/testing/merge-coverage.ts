@@ -198,10 +198,11 @@ function testInventoryFindings(
     return { invalidList, unexpected, unsuccessful, missing: [...missing] };
 }
 
+// Returns the unsuccessful tests; a list that differs from the inventory throws.
 export function requireTestInventory(
     expected: string[],
     results: TestResultRecord[],
-): void {
+): string[] {
     const findings = testInventoryFindings(expected, results);
     if (findings.invalidList)
         throw new Error("The web test list is empty or contains repeats");
@@ -209,10 +210,9 @@ export function requireTestInventory(
         throw new Error(
             `Unexpected or repeated web test: ${findings.unexpected[0]}`,
         );
-    if (findings.unsuccessful.length)
-        throw new Error(`Unsuccessful web test: ${findings.unsuccessful[0]}`);
     if (findings.missing.length)
         throw new Error(`Missing web tests: ${findings.missing.join(", ")}`);
+    return findings.unsuccessful;
 }
 
 export function requireActiveSides({ browser, server }: CoverageSides): void {
@@ -259,12 +259,13 @@ export async function requireLcovOfSources(sources: string[]): Promise<string> {
         measured.length !== sources.length ||
         sources.some((file) => !unique.has(file))
     ) {
+        await rm(lcovFile, { force: true });
         throw new Error("LCOV must contain every measured source exactly once");
     }
     return lcov;
 }
 
-async function writeCoverageReport({
+export async function writeCoverageReport({
     browser,
     server,
     baseline,
@@ -295,7 +296,7 @@ async function writeCoverageReport({
     return lcov;
 }
 
-async function floorShortfalls(lcov: string): Promise<string[]> {
+export async function floorShortfalls(lcov: string): Promise<string[]> {
     const floor = JSON.parse(
         await readFile("coverage-floor.json", "utf8"),
     ) as Floor;

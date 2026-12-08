@@ -798,7 +798,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [1, 2]
+        # The last part number is the part count the coverage closer expects.
+        part: [1, &web-part-count 2]
     env:
       NEXT_TELEMETRY_DISABLED: '1'
     steps:
@@ -832,10 +833,11 @@ jobs:
           retention-days: 3
       - name: Upload the part's verified execution and coverage data
         id: evidence
+        if: ${{ !cancelled() && (steps.build_and_test.outcome == 'success' || steps.build_and_test.outcome == 'failure') }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: web-part-${{ matrix.part }}
-          path: web/coverage/part.json
+          path: web/coverage/web-part-*/part.json
           if-no-files-found: error
           overwrite: true
           retention-days: 1
@@ -1013,12 +1015,13 @@ jobs:
   web_coverage:
     name: Web coverage
     needs: web_part
-    if: ${{ !cancelled() && needs.web_part.result == 'success' }}
+    if: ${{ !cancelled() && (needs.web_part.result == 'success' || needs.web_part.result == 'failure') }}
     runs-on: ubuntu-slim
     timeout-minutes: 10
     permissions: *read-artifacts
     outputs:
       web-coverage: ${{ steps.web-coverage.outputs.artifact-id }}
+      failed-tests: ${{ steps.combine.outputs.failed-tests }}
     steps:
       - *checkout
       - *node-release
@@ -1029,14 +1032,17 @@ jobs:
         with:
           pattern: web-part-*
           path: ${{ runner.temp }}/web-parts
+          merge-multiple: true
           github-token: ${{ github.token }}
           run-id: ${{ github.run_id }}
           digest-mismatch: error
       - id: combine
-        run: npm run test:coverage-combine -- "$RUNNER_TEMP/web-parts"
+        env:
+          WEB_PART_COUNT: *web-part-count
+        run: npm run test:coverage-combine -- "$RUNNER_TEMP/web-parts" --parts="$WEB_PART_COUNT"
         working-directory: web
       - id: web-coverage
-        if: ${{ !cancelled() && steps.combine.outcome == 'success' }}
+        if: ${{ !cancelled() && (steps.combine.outcome == 'success' || (steps.combine.outcome == 'failure' && hashFiles('web/coverage/lcov.info') != '')) }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: web-coverage
