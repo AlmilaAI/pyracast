@@ -2,7 +2,7 @@ from datetime import date, timedelta
 from typing import Any
 
 import pytest
-from django.db import connection
+from django.db import IntegrityError, connection, transaction
 
 from pyracast.metering.models import (
     EpiasConnectionRevision,
@@ -34,6 +34,14 @@ pytestmark = pytest.mark.django_db(transaction=True)
 
 PREVIOUS = [("metering", "0013_background_collection"), ("plants", "0023_background_service")]
 LINK = ("metering", "0014_plan_link_continuity")
+LINK_EVENTS = ("plants", "0024_plan_link_continuity")
+PLAN_LINK_ACTIONS = (
+    "plan_link_started",
+    "plan_link_reverified",
+    "plan_link_ended",
+    "plan_link_revoked",
+    "plan_basis_confirmed",
+)
 LEGACY_REMOVED = (ORGANIZATION, 861, "40W000000000861Z")
 LEGACY_CLOSED = (ORGANIZATION, *SECOND_UNIT)
 
@@ -172,3 +180,84 @@ def test_the_migration_records_each_automatic_link_as_checked_by_its_first_revis
     world.operator_reconnect(12, TODAY)
     world.discover()
     assert ScheduleDiscoveryJob.objects.get(connection_revision__revision=4).last_error == "revoked"
+
+
+def test_reversing_the_migration_leaves_only_rows_the_earlier_checks_accept(
+    plan_link_world: PlanLinkWorld,
+) -> None:
+    world = plan_link_world
+    world.connect()
+    world.operator_reconnect(8, FIRST_DAY)
+    world.operator_reconnect()
+    first, second, third = EpiasConnectionRevision.objects.order_by("revision")
+    plant_id, operator = world.plant.pk, world.operator.pk
+    try:
+        apps = migrate_schema(LINK, LINK_EVENTS)
+        mappings = apps.get_model("metering", "OfficialScheduleMapping")._default_manager
+        coded = mappings.create(
+            plant_id=plant_id, starts_on=FIRST_DAY, ends_before=RECONNECT_DAY, plant_eic=PLANT_CODE
+        )
+        blank = mappings.create(plant_id=plant_id, starts_on=RECONNECT_DAY, plant_eic="")
+        automatic = {"plant_id": plant_id, "source": "epias_pms", "plant_eic": PLANT_CODE}
+        reverified = mappings.create(
+            starts_on=FIRST_DAY,
+            ends_before=RECONNECT_DAY,
+            connection_revision_id=first.pk,
+            verified_revision_id=first.pk,
+            pms_plant_id=71,
+            **automatic,
+        )
+        mappings.filter(pk=reverified.pk).update(verified_revision_id=second.pk)
+        revoked = mappings.create(
+            starts_on=RECONNECT_DAY,
+            connection_revision_id=second.pk,
+            verified_revision_id=second.pk,
+            pms_plant_id=71,
+            **automatic,
+        )
+        mappings.filter(pk=revoked.pk).update(
+            revoked_at=market_time(RECONNECT_DAY, 12), revoked_by_id=operator
+        )
+        jobs = apps.get_model("metering", "ScheduleDiscoveryJob")._default_manager
+        for revision, error in ((second, "unmatched"), (third, "revoked")):
+            jobs.update_or_create(
+                connection_revision_id=revision.pk,
+                defaults={
+                    "available_at": market_time(RECONNECT_DAY, 12),
+                    "status": "failed",
+                    "last_error": error,
+                    "lease_token": None,
+                    "lease_expires_at": None,
+                },
+            )
+        kept = list(jobs.exclude(last_error="revoked").order_by("id").values())
+        events = apps.get_model("plants", "PlantEvent")._default_manager
+        for action in PLAN_LINK_ACTIONS:
+            events.create(plant_id=plant_id, actor_id=operator, action=action)
+        control = events.create(
+            plant_id=plant_id, actor_id=operator, action="outage_history_rechecked"
+        )
+
+        apps = migrate_schema(*PREVIOUS)
+        mappings = apps.get_model("metering", "OfficialScheduleMapping")._default_manager
+        assert dict(mappings.filter(source="manual").values_list("id", "plant_eic")) == {
+            coded.pk: None,
+            blank.pk: None,
+        }
+        assert set(mappings.filter(source="epias_pms").values_list("id", flat=True)) == {
+            reverified.pk,
+            revoked.pk,
+        }
+        with pytest.raises(IntegrityError) as refusal, transaction.atomic():
+            mappings.filter(pk=blank.pk).update(starts_on=LAST_DAY)
+        assert getattr(refusal.value.__cause__, "sqlstate", None) == "23514"
+        assert "identity is immutable" in str(refusal.value)
+        jobs = apps.get_model("metering", "ScheduleDiscoveryJob")._default_manager
+        assert not jobs.filter(last_error="revoked").exists()
+        assert jobs.get(connection_revision_id=second.pk).last_error == "unmatched"
+        assert list(jobs.order_by("id").values()) == kept
+        events = apps.get_model("plants", "PlantEvent")._default_manager
+        assert not events.filter(action__in=PLAN_LINK_ACTIONS).exists()
+        assert events.filter(pk=control.pk).exists()
+    finally:
+        forward()
