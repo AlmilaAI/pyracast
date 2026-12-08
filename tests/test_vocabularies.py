@@ -168,7 +168,7 @@ def test_stored_vocabulary_is_exported_by_name_to_the_api_schema(
     assert len(exported) == 1
     values = [value for value, _ in vocabulary.choices]
     if vocabulary.model is PlantEvent and vocabulary.field == "action":
-        assert CONSOLE_PLANT_EVENT_ACTIONS <= set(values)
+        assert set(values) >= CONSOLE_PLANT_EVENT_ACTIONS
         values = [value for value in values if value not in CONSOLE_PLANT_EVENT_ACTIONS]
     components = json.loads(OPENAPI.read_text(encoding="utf-8"))["components"]["schemas"]
     assert components[exported[0]]["enum"] == values

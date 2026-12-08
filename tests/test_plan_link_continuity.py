@@ -330,9 +330,12 @@ def test_a_plan_is_not_compared_with_production_entered_while_another_code_await
     world.save_code(OTHER_CODE)
     assert not world.connection().enabled
     noon = market_time(FIRST_DAY, 12)
+    configuration = world.plant.current_configuration
+    assert configuration is not None
+    assert configuration.eic == OTHER_CODE
     ProductionObservation.objects.create(
         plant=world.plant,
-        configuration=world.plant.current_configuration,
+        configuration=configuration,
         starts_at=noon,
         ends_at=noon + timedelta(hours=1),
         energy_mwh=5.0,
