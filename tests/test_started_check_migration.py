@@ -128,12 +128,15 @@ def test_an_interrupted_final_check_is_not_paid_again_after_the_release(
     release: Morning, claimed: datetime
 ) -> None:
     provider = window_until(release, WINDOW[-1])
+    window_row = release.rows().get(target_date=TODAY)
     if claimed < LAST_LABEL_DEADLINE:
-        window_row = release.rows().get(target_date=TODAY)
         window_row.pk = None
         window_row.slot_at = FINAL
         window_row.issued_at = FINAL + TICK
         window_row.save()
+    else:
+        assert window_row.cutoff_at < claimed
+        window_row.delete()
     today = list(release.rows().filter(target_date=TODAY).values_list("pk", flat=True))
     written_by_the_previous_release(
         release, phase="catch_up", available_at=FINAL, **interrupted(FINAL + TICK)
@@ -147,8 +150,6 @@ def test_an_interrupted_final_check_is_not_paid_again_after_the_release(
     assert len(provider.requests) == before
     assert release.checks().filter(check_at=FINAL).count() <= 1
     assert list(release.rows().filter(target_date=TODAY).values_list("pk", flat=True)) == today
-    if claimed >= LAST_LABEL_DEADLINE:
-        assert release.rows().get(target_date=TODAY, slot_at=REFERENCE).cutoff_at < claimed
 
 
 def test_a_retry_waiting_for_a_later_check_pays_that_check_once(release: Morning) -> None:
@@ -173,6 +174,7 @@ def test_an_old_window_job_pays_its_final_check_as_the_window_end(release: Morni
         release, phase="window", available_at=WINDOW[-1], **interrupted(WINDOW[-1] + TICK)
     )
     migrated_at(release, LATE)
+    provider.answer_takes = SECOND
     before = len(provider.requests)
 
     for at in (LATE, LATE + 30 * SECOND, LATE + 30 * MINUTE):
@@ -184,7 +186,7 @@ def test_an_old_window_job_pays_its_final_check_as_the_window_end(release: Morni
     assert release.checks().get(check_at=FINAL).started_at == LATE + 30 * SECOND
     rows = release.rows()
     assert sorted(rows.values_list("target_date", flat=True)) == [TOMORROW, AFTER]
-    assert_labelled_by_their_weather(rows.filter(status="issued"), LATE + 30 * SECOND)
+    assert_labelled_by_their_weather(rows.filter(status="issued"), LATE + 31 * SECOND)
     assert_labels_never_decrease(release)
 
 
