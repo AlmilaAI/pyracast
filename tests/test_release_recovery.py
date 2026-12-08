@@ -798,3 +798,65 @@ def test_the_broker_is_not_opened_when_its_image_cannot_be_recorded(
 
     after = recovery.broker_record.read_bytes() if recovery.broker_record.exists() else None
     assert after == before
+
+
+def printed_recovery(
+    recovery: Recovery, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> str:
+    monkeypatch.setattr(reset_database, "load_host", lambda _config: recovery.host)
+    assert recovery.main("advice") == 0
+    assert changing(recovery.commands.calls) == []
+    return capsys.readouterr().out
+
+
+@pytest.mark.parametrize("session", [False, True])
+@pytest.mark.parametrize(
+    "arrange", [broker_on_another_image, broker_missing, broker_opened_by_the_candidate]
+)
+def test_once_another_broker_opened_its_data_the_printed_recovery_is_a_release(
+    recovery: Recovery,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    session: bool,
+    arrange: Callable[[Recovery], None],
+) -> None:
+    if session:
+        replaced_session(recovery)
+    arrange(recovery)
+
+    printed = printed_recovery(recovery, monkeypatch, capsys)
+
+    assert "Release the same revision or a forward fix." in printed
+    assert "reset_database.py" not in printed
+
+
+@pytest.mark.parametrize("session", [False, True])
+def test_with_the_broker_unchanged_the_printed_recovery_is_the_sessions(
+    recovery: Recovery,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    session: bool,
+) -> None:
+    if session:
+        replaced_session(recovery)
+    command = f"restore --confirm {ARCHIVE}" if session else "abort"
+
+    printed = printed_recovery(recovery, monkeypatch, capsys)
+
+    assert recovery.host.command(command) in printed
+    assert printed.count("reset_database.py") == 1
+
+
+@pytest.mark.parametrize("arrange", [broker_record_corrupt, compose_config_fails])
+def test_a_broker_history_that_cannot_be_read_prints_no_helper_command(
+    recovery: Recovery,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    arrange: Callable[[Recovery], None],
+) -> None:
+    arrange(recovery)
+
+    printed = printed_recovery(recovery, monkeypatch, capsys)
+
+    assert "cannot be read" in printed
+    assert "reset_database.py" not in printed
