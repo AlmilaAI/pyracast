@@ -297,7 +297,7 @@ case "$*" in
     ;;
   *' ps --all --quiet rabbitmq') if [[ -s /broker-image ]]; then echo rabbitmq-container; fi ;;
   'inspect --format {{.Image}} rabbitmq-container') printf 'id:%s\n' "$(cat /broker-image)" ;;
-  'image inspect --format {{.Id}} '*) printf 'id:%s\n' "${*##* }" ;;
+  'image inspect --format {{.Id}} '*) printf 'id:%s\n' "${!#}" ;;
   *query_to_xml*) printf 'django_migrations 40\nplants_plant 3\n' ;;
   *'FROM pg_roles WHERE rolname IN'*) printf '2\n' ;;
 esac
