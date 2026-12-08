@@ -8,40 +8,29 @@ msgstr ""
 "Content-Transfer-Encoding: 8bit\n"
 "Plural-Forms: nplurals=2; plural=(n > 1);\n"
 
-msgid "A supported reminder language is required."
-msgstr "Desteklenen bir hatırlatıcı dili seçilmelidir."
+#, python-format
+msgid "%(date)s: data is missing for some hours; no daily total."
+msgstr "%(date)s: bazı saatlerin verisi eksik; günlük toplam verilmedi."
 
 #, python-format
-msgid ""
-"Forecast email of %(plant)s in %(workspace)s. The workspace's administrators "
-"manage who receives it."
-msgstr ""
-"%(workspace)s çalışma alanındaki %(plant)s santralinin tahmin e-postası. "
-"Alıcıları çalışma alanı yöneticileri belirler."
-
-msgctxt "forecast mail day"
-msgid "D j M Y"
-msgstr "j F Y l"
-
-msgctxt "forecast mail subject day"
-msgid "D j M"
-msgstr "j F l"
-
-msgctxt "forecast mail sentence day"
-msgid "l j F Y"
-msgstr "j F Y l"
-
-msgctxt "forecast mail time"
-msgid "j M Y, H:i"
-msgstr "j F Y, H:i"
-
-msgctxt "Excel date format"
-msgid "dd mmm yyyy"
-msgstr "dd.mm.yyyy"
+msgid "%(date)s: no forecast data."
+msgstr "%(date)s: tahmin verisi yok."
 
 #, python-format
-msgid "%(subject)s (%(clock)s edition)"
-msgstr "%(subject)s (%(clock)s gönderimi)"
+msgid "%(date)s: the recorded outage is not included."
+msgstr "%(date)s: kayıtlı kesinti dahil değildir."
+
+msgid "%(plant)s is approved"
+msgstr "%(plant)s onaylandı"
+
+msgid "%(plant)s is suspended"
+msgstr "%(plant)s askıya alındı"
+
+msgid "%(plant)s was not approved"
+msgstr "%(plant)s onaylanmadı"
+
+msgid "%(plant)s will be deleted permanently"
+msgstr "%(plant)s kalıcı olarak silinecek"
 
 #, python-format
 msgid "%(plant)s: forecast for %(date)s"
@@ -52,158 +41,143 @@ msgid "%(plant)s: forecast for %(date)s is incomplete"
 msgstr "%(plant)s: %(date)s tahmini eksik"
 
 #, python-format
-msgid "%(plant)s: no forecast for %(date)s"
-msgstr "%(plant)s: %(date)s tahmini hazırlanamadı"
-
-msgid "Generation forecast"
-msgstr "Üretim tahmini"
-
-#, python-format
 msgid "%(plant)s: generation forecast"
 msgstr "%(plant)s: üretim tahmini"
 
-msgid "Tomorrow"
-msgstr "Yarın"
-
-msgid "Today"
-msgstr "Bugün"
+#, python-format
+msgid "%(plant)s: no forecast for %(date)s"
+msgstr "%(plant)s: %(date)s tahmini hazırlanamadı"
 
 #, python-format
-msgid "Includes the recorded outage. Without it: %(energy)s."
-msgstr "Kayıtlı kesinti dahil. Kesinti olmasaydı: %(energy)s."
+msgid "%(subject)s (%(clock)s edition)"
+msgstr "%(subject)s (%(clock)s gönderimi)"
 
-msgid "The recorded outage is not included in this figure."
-msgstr "Kayıtlı kesinti bu rakama dahil değildir."
+msgid "A supported reminder language is required."
+msgstr "Desteklenen bir hatırlatıcı dili seçilmelidir."
 
-msgid "Enter the capacity still in service in the outage record to include it."
-msgstr "Dahil edilmesi için kesinti kaydına devrede kalan gücü girin."
+msgid "Approved at"
+msgstr "Onay zamanı"
+
+msgid "Correct the details and send the plant for approval again."
+msgstr "İstenen bilgileri düzeltip santrali yeniden onaya gönderin."
+
+msgctxt "forecast mail subject day"
+msgid "D j M"
+msgstr "j F l"
+
+msgctxt "forecast mail day"
+msgid "D j M Y"
+msgstr "j F Y l"
+
+msgid "Daily totals"
+msgstr "Günlük toplamlar"
 
 msgid "Data is missing for some hours, so no daily total is given."
 msgstr "Bazı saatlerin verisi eksik olduğundan günlük toplam verilmedi."
 
-msgid "No forecast data for this day."
-msgstr "Bu gün için tahmin verisi yok."
+msgid "Date"
+msgstr "Tarih"
 
-#, python-format
-msgid "Forecast data: %(time)s (%(offset)s)"
-msgstr "Tahmin verisi: %(time)s (%(offset)s)"
+msgid "Decided at"
+msgstr "Karar zamanı"
 
-msgid "Newer forecast data was not available."
-msgstr "Daha yeni tahmin verisi alınamadı."
+msgid "Deleted at"
+msgstr "Silindiği zaman"
 
-msgid "Hourly values are in the attached Excel file."
-msgstr "Saatlik değerler ekteki Excel dosyasındadır."
+msgid "Deleted permanently at"
+msgstr "Kalıcı olarak silineceği zaman"
 
-msgid "Open forecast in Pyracast"
-msgstr "Tahmini Pyracast'te aç"
+msgid ""
+"Email about the workspace %(workspace)s, sent to the people with a role in "
+"it."
+msgstr ""
+"%(workspace)s çalışma alanıyla ilgili e-posta; bu çalışma alanında rolü olan"
+" kişilere gönderilir."
 
-#, python-format
-msgid "The forecast for %(date)s could not be prepared. This email contains no figures."
-msgstr "%(date)s için üretim tahmini hazırlanamadı. Bu e-postada rakam yoktur."
+msgid ""
+"Enter the capacity still in service in the outage record to include it."
+msgstr "Dahil edilmesi için kesinti kaydına devrede kalan gücü girin."
 
-msgid "Open plant in Pyracast"
-msgstr "Santrali Pyracast'te aç"
+msgid "Estimated actuals"
+msgstr "Gerçekleşen tahmini"
 
 msgctxt "workbook sheet"
 msgid "Forecast"
 msgstr "Tahmin"
 
-msgid "Generation forecast · Pyracast"
-msgstr "Üretim tahmini · Pyracast"
+msgid "Forecast (MWh)"
+msgstr "Tahmin (MWh)"
 
 msgid "Forecast data"
 msgstr "Tahmin verisi"
 
-msgid "Time zone"
-msgstr "Saat dilimi"
-
-msgid "Unit"
-msgstr "Birim"
-
-msgid "Daily totals"
-msgstr "Günlük toplamlar"
-
-msgid "Date"
-msgstr "Tarih"
-
-msgid "Forecast (MWh)"
-msgstr "Tahmin (MWh)"
-
-msgid "Without outage (MWh)"
-msgstr "Kesinti olmadan (MWh)"
-
-msgid "The Forecast column includes the recorded outage."
-msgstr "Tahmin sütunu kayıtlı kesintiyi içerir."
+#, python-format
+msgid "Forecast data: %(time)s (%(offset)s)"
+msgstr "Tahmin verisi: %(time)s (%(offset)s)"
 
 #, python-format
-msgid "%(date)s: the recorded outage is not included."
-msgstr "%(date)s: kayıtlı kesinti dahil değildir."
-
-#, python-format
-msgid "%(date)s: data is missing for some hours; no daily total."
-msgstr "%(date)s: bazı saatlerin verisi eksik; günlük toplam verilmedi."
-
-#, python-format
-msgid "%(date)s: no forecast data."
-msgstr "%(date)s: tahmin verisi yok."
-
-msgid "Hourly values"
-msgstr "Saatlik değerler"
+msgid ""
+"Forecast email of %(plant)s in %(workspace)s. The workspace's administrators"
+" manage who receives it."
+msgstr ""
+"%(workspace)s çalışma alanındaki %(plant)s santralinin tahmin e-postası. "
+"Alıcıları çalışma alanı yöneticileri belirler."
 
 msgid "From"
 msgstr "Başlangıç"
 
-msgid "To"
-msgstr "Bitiş"
+msgid "Generation forecast"
+msgstr "Üretim tahmini"
 
-msgid "Estimated actuals"
-msgstr "Gerçekleşen tahmini"
+msgid "Generation forecast · Pyracast"
+msgstr "Üretim tahmini · Pyracast"
 
-msgid "This plant allows at most %(limit)s delivery times a day."
-msgstr "Bu santral günde en fazla %(limit)s gönderim saatine izin verir."
+msgid "Hourly values"
+msgstr "Saatlik değerler"
 
-msgid "Email about the workspace %(workspace)s, sent to the people with a role in it."
-msgstr ""
-"%(workspace)s çalışma alanıyla ilgili e-posta; bu çalışma alanında rolü "
-"olan kişilere gönderilir."
+msgid "Hourly values are in the attached Excel file."
+msgstr "Saatlik değerler ekteki Excel dosyasındadır."
 
-msgid "%(plant)s is approved"
-msgstr "%(plant)s onaylandı"
+#, python-format
+msgid "Includes the recorded outage. Without it: %(energy)s."
+msgstr "Kayıtlı kesinti dahil. Kesinti olmasaydı: %(energy)s."
 
-msgid "Pyracast approved the plant."
-msgstr "Pyracast santrali onayladı."
+msgid "Newer forecast data was not available."
+msgstr "Daha yeni tahmin verisi alınamadı."
 
-msgid "Approved at"
-msgstr "Onay zamanı"
+msgid "No forecast data for this day."
+msgstr "Bu gün için tahmin verisi yok."
 
-msgid "%(plant)s was not approved"
-msgstr "%(plant)s onaylanmadı"
+msgid "Open forecast in Pyracast"
+msgstr "Tahmini Pyracast'te aç"
 
-msgid "Pyracast did not approve the plant."
-msgstr "Pyracast santrali onaylamadı."
-
-msgid "Decided at"
-msgstr "Karar zamanı"
-
-msgid "Correct the details and send the plant for approval again."
-msgstr "İstenen bilgileri düzeltip santrali yeniden onaya gönderin."
-
-msgid "%(plant)s is suspended"
-msgstr "%(plant)s askıya alındı"
-
-msgid "Pyracast suspended the plant. Forecasts and forecast emails for it are stopped."
-msgstr ""
-"Pyracast santrali askıya aldı. Santralin tahminleri ve tahmin e-postaları "
-"durduruldu."
-
-msgid "Suspended at"
-msgstr "Askıya alma zamanı"
+msgid "Open members"
+msgstr "Üyeleri aç"
 
 msgid "Open plant"
 msgstr "Santrali aç"
 
-msgid "You are now the workspace administrator of %(workspace)s"
-msgstr "Artık %(workspace)s çalışma alanının yöneticisisiniz"
+msgid "Open plant in Pyracast"
+msgstr "Santrali Pyracast'te aç"
+
+msgid "Open recycle bin"
+msgstr "Geri dönüşüm kutusunu aç"
+
+msgid "Open workspace"
+msgstr "Çalışma alanını aç"
+
+msgid "Pyracast approved the plant."
+msgstr "Pyracast santrali onayladı."
+
+msgid "Pyracast did not approve the plant."
+msgstr "Pyracast santrali onaylamadı."
+
+msgid ""
+"Pyracast handed the workspace administrator role over to another member. You"
+" are now a member of the workspace."
+msgstr ""
+"Pyracast çalışma alanı yöneticisi rolünü başka bir üyeye devretti. Artık "
+"çalışma alanında üyesiniz."
 
 msgid ""
 "Pyracast made you the workspace administrator and withdrew the pending "
@@ -212,41 +186,76 @@ msgstr ""
 "Pyracast sizi çalışma alanı yöneticisi yaptı ve bekleyen davetleri geri "
 "çekti. Üyeleri kontrol edip gerekirse yeniden davet edin."
 
-msgid "Open members"
-msgstr "Üyeleri aç"
-
-msgid "You are no longer the workspace administrator of %(workspace)s"
-msgstr "Artık %(workspace)s çalışma alanının yöneticisi değilsiniz"
+msgid ""
+"Pyracast suspended the plant. Forecasts and forecast emails for it are "
+"stopped."
+msgstr ""
+"Pyracast santrali askıya aldı. Santralin tahminleri ve tahmin e-postaları "
+"durduruldu."
 
 msgid ""
-"Pyracast handed the workspace administrator role over to another member. You "
-"are now a member of the workspace."
+"Restore the plant before then to keep it with its forecasts and history."
 msgstr ""
-"Pyracast çalışma alanı yöneticisi rolünü başka bir üyeye devretti. Artık "
-"çalışma alanında üyesiniz."
+"Santrali tahminleri ve geçmişiyle birlikte saklamak için bu zamandan önce "
+"geri yükleyin."
 
-msgid "Open workspace"
-msgstr "Çalışma alanını aç"
+msgid "Suspended at"
+msgstr "Askıya alma zamanı"
 
-msgid "%(plant)s will be deleted permanently"
-msgstr "%(plant)s kalıcı olarak silinecek"
+msgid "The Forecast column includes the recorded outage."
+msgstr "Tahmin sütunu kayıtlı kesintiyi içerir."
+
+#, python-format
+msgid ""
+"The forecast for %(date)s could not be prepared. This email contains no "
+"figures."
+msgstr ""
+"%(date)s için üretim tahmini hazırlanamadı. Bu e-postada rakam yoktur."
 
 msgid "The plant is in the recycle bin."
 msgstr "Santral geri dönüşüm kutusunda."
 
-msgid "Deleted at"
-msgstr "Silindiği zaman"
+msgid "The recorded outage is not included in this figure."
+msgstr "Kayıtlı kesinti bu rakama dahil değildir."
 
-msgid "Deleted permanently at"
-msgstr "Kalıcı olarak silineceği zaman"
+msgid "This plant allows at most %(limit)s delivery times a day."
+msgstr "Bu santral günde en fazla %(limit)s gönderim saatine izin verir."
 
-msgid "Restore the plant before then to keep it with its forecasts and history."
-msgstr ""
-"Santrali tahminleri ve geçmişiyle birlikte saklamak için bu zamandan önce geri "
-"yükleyin."
+msgid "Time zone"
+msgstr "Saat dilimi"
 
-msgid "Open recycle bin"
-msgstr "Geri dönüşüm kutusunu aç"
+msgid "To"
+msgstr "Bitiş"
+
+msgid "Today"
+msgstr "Bugün"
+
+msgid "Tomorrow"
+msgstr "Yarın"
+
+msgid "Unit"
+msgstr "Birim"
+
+msgid "Without outage (MWh)"
+msgstr "Kesinti olmadan (MWh)"
+
+msgid "You are no longer the workspace administrator of %(workspace)s"
+msgstr "Artık %(workspace)s çalışma alanının yöneticisi değilsiniz"
+
+msgid "You are now the workspace administrator of %(workspace)s"
+msgstr "Artık %(workspace)s çalışma alanının yöneticisisiniz"
+
+msgctxt "Excel date format"
+msgid "dd mmm yyyy"
+msgstr "dd.mm.yyyy"
 
 msgid "forecast email settings"
 msgstr "tahmin e-postası ayarları"
+
+msgctxt "forecast mail time"
+msgid "j M Y, H:i"
+msgstr "j F Y, H:i"
+
+msgctxt "forecast mail sentence day"
+msgid "l j F Y"
+msgstr "j F Y l"

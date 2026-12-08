@@ -6,6 +6,7 @@ import runpy
 import shlex
 import shutil
 import subprocess
+import sys
 import tomllib
 from collections import Counter, deque
 from collections.abc import Callable, Iterable, Iterator, Sequence
@@ -18,6 +19,7 @@ import yaml
 
 from deploy import ci_images, release_authorization, release_scope, release_unit
 from scripts import ci_result
+from scripts.check_stages import run_command
 from tests.support.workflows import (
     WORKFLOWS,
     ci_job_names,
@@ -32,13 +34,14 @@ from tests.support.workflows import (
 )
 
 ROOT = Path(__file__).resolve().parents[1]
+PYTHON_PARTS = len(ci_jobs()["python_part"]["strategy"]["matrix"]["part"])
 TRANSFER = "Transfer the verified release and deploy through IAP"
 STOP_JOBS = {"stop_after_same_tree": "same_tree"}
 STOP_NAMES = {
     "stop_after_same_tree": "Stop on tree check",
 }
 DISPLAY_NAMES = {
-    "merge_proof": "Proof from PR run",
+    "merge_proof": "Proof from merge queue run",
     "same_tree": "Check each tree once",
     "deployment": "Deployment checks",
     "web_production": "Web production build",
@@ -50,7 +53,6 @@ DISPLAY_NAMES = {
     "web_coverage": "Web coverage",
     "sonar": "Sonar quality gate",
     "ci_result": "CI result",
-    "pr_tested": "Record the tested tree",
     **STOP_NAMES,
 }
 STOP_CONDITION = (
@@ -96,20 +98,30 @@ def test_one_ci_result_job_judges_the_thirteen_jobs_of_its_own_run() -> None:
     assert result["name"] == release_authorization.REQUIRED_CI_JOB
     assert len(result["needs"]) == 13
     assert set(result["needs"]) == RELEASE_TESTED_JOBS | {PROOF_JOB, "sonar"}
-    assert result["if"] == "${{ !cancelled() }}"
+    assert result["if"] == RESULT_CONDITION
     assert str(checkout["uses"]).startswith("actions/checkout@")
     assert check["name"] == "Require every CI job"
     assert check["run"] == "python3 scripts/ci_result.py"
     assert check["env"] == {
         "NEEDS": "${{ toJSON(needs) }}",
         "PULL_REQUEST_DRAFT": DRAFT_FLAG,
+        "SONAR_ENABLED": "${{ vars.SONAR_ENABLED }}",
     }
+
+
+def test_the_ci_result_runs_on_every_outcome() -> None:
+    result = ci_jobs()["ci_result"]
+
+    assert result["if"] == "${{ always() }}"
+    assert step(result, "Require every CI job")["env"]["SONAR_ENABLED"] == (
+        "${{ vars.SONAR_ENABLED }}"
+    )
 
 
 def test_the_result_requires_every_job_named_by_the_workflow() -> None:
     jobs = ci_jobs()
     stops = {identifier for identifier in jobs if identifier.startswith("stop_after_")}
-    required = set(jobs) - {"ci_result", "pr_tested"} - stops
+    required = set(jobs) - {"ci_result"} - stops
 
     assert set(jobs["ci_result"]["needs"]) == required
     assert required == ci_result.REQUIRED_JOBS
@@ -133,7 +145,7 @@ def display_name_problems(document: dict[str, Any]) -> list[str]:
     readers = {
         "deployment": release_authorization.IMAGE_JOB,
         "merge_proof": release_authorization.MERGE_PROOF_JOB,
-        "pr_tested": release_authorization.TESTED_TREE_JOB,
+        "same_tree": release_authorization.TREE_CHECK_JOB,
         "sonar": release_authorization.SONAR_JOB,
         "ci_result": release_authorization.REQUIRED_CI_JOB,
     }
@@ -144,8 +156,8 @@ def display_name_problems(document: dict[str, Any]) -> list[str]:
     proven = {names.get(job) for job in PROVEN_DISPLAY_IDS}
     if proven != release_authorization.PROVEN_JOBS:
         problems.append("Release reads different proven job names")
-    required = DISPLAY_NAMES.keys() - STOP_NAMES.keys() - {"merge_proof", "pr_tested"}
-    if {names.get(job) for job in required} != release_authorization.PR_REQUIRED_JOBS:
+    required = DISPLAY_NAMES.keys() - STOP_NAMES.keys() - {"merge_proof"}
+    if {names.get(job) for job in required} != release_authorization.PROVING_RUN_JOBS:
         problems.append("Release reads different required job names")
     stops = {name for identifier, name in names.items() if identifier.startswith("stop_after_")}
     if stops != release_authorization.STOP_JOBS:
@@ -188,7 +200,7 @@ def test_each_job_name_release_reads_belongs_to_one_ci_job() -> None:
         ),
         pytest.param(
             {"python_part": "Python coverage"},
-            {"'Python coverage' occurs 5 times"},
+            {f"'Python coverage' occurs {PYTHON_PARTS + 1} times"},
             id="matrix repeats a required name",
         ),
         pytest.param(
@@ -227,8 +239,9 @@ def test_each_broken_shape_of_the_display_name_rule_is_named(
 def test_matrices_keep_every_concrete_part_independent() -> None:
     jobs = ci_jobs()
     assert {job for job in jobs if "strategy" in jobs[job]} == {"python_part", "web_part"}
-    for job, suite, size in (("python_part", "Python", 4), ("web_part", "Web", 2)):
+    for job, suite in (("python_part", "Python"), ("web_part", "Web")):
         strategy = jobs[job]["strategy"]
+        size = len(strategy["matrix"]["part"])
         assert strategy["fail-fast"] is False
         assert strategy["matrix"] == {"part": list(range(1, size + 1))}
         assert job_names(job, jobs[job]) == [
@@ -236,15 +249,66 @@ def test_matrices_keep_every_concrete_part_independent() -> None:
         ]
 
 
+def test_each_part_count_is_written_once_in_its_matrix() -> None:
+    text = (WORKFLOWS / "ci.yml").read_text(encoding="utf-8")
+    jobs = ci_jobs()
+    for suite in ("python", "web"):
+        part = jobs[f"{suite}_part"]
+        parts = part["strategy"]["matrix"]["part"]
+        count = len(parts)
+        variable = f"{suite.upper()}_PART_COUNT"
+        assert parts == list(range(1, count + 1))
+        assert text.count(f"&{suite}-part-count") == 1
+        assert re.search(
+            rf"^ +part: \[(?:[0-9]+, )*&{suite}-part-count {count}\]$", text, re.MULTILINE
+        )
+        assert re.search(rf"^ +{variable}: \*{suite}-part-count$", text, re.MULTILINE)
+        assert job_step(jobs[f"{suite}_coverage"], "combine")["env"] == {variable: count}
+        assert job_names(f"{suite}_part", part) == [
+            f"{suite.title()} tests (part {index})" for index in range(1, count + 1)
+        ]
+
+
+def part_evidence_condition(step_id: str) -> str:
+    return (
+        f"${{{{ !cancelled() && (steps.{step_id}.outcome == 'success' || "
+        f"steps.{step_id}.outcome == 'failure') }}}}"
+    )
+
+
+def report_upload_condition(path: str) -> str:
+    return (
+        "${{ !cancelled() && (steps.combine.outcome == 'success' || "
+        f"(steps.combine.outcome == 'failure' && hashFiles('{path}') != '')) }}}}"
+    )
+
+
+def test_part_limits_nest_from_test_to_job() -> None:
+    settings = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    pytest_settings = settings["tool"]["pytest"]
+    jobs = ci_jobs()
+    python = jobs["python_part"]
+    tests = job_step(python, "tests")
+    test_limit = int(pytest_settings["timeout"])
+
+    assert pytest_settings["timeout_method"] == "thread"
+    assert pytest_settings["faulthandler_timeout"] < test_limit
+    (session,) = re.findall(r"--session-timeout=([0-9]+)", tests["run"])
+    assert int(session) + test_limit + 60 <= tests["timeout-minutes"] * 60
+    assert tests["timeout-minutes"] + 5 <= python["timeout-minutes"] == 38
+    assert jobs["static"]["timeout-minutes"] == 15
+    assert jobs["browser_scenarios"]["timeout-minutes"] == 15
+
+
 def test_python_parts_use_one_tests_only_command_with_live_dependencies() -> None:
     python = ci_jobs()["python_part"]
     assert [entry["run"] for entry in steps_running(python, "scripts/check.py")] == [
         "uv run --locked --no-sync --no-build python scripts/check.py --tests-only "
         "--shard ${{ matrix.part }}/${{ strategy.job-total }} "
-        '--shard-output "$RUNNER_TEMP/python-part"'
+        '--shard-output "$RUNNER_TEMP/python-part-${{ matrix.part }}" -- --session-timeout=1560'
     ]
     (tests,) = steps_running(python, "scripts/check.py")
-    assert tests["env"] == {"PYTEST_XDIST_AUTO_NUM_WORKERS": "2"}
+    assert tests["env"] == {"PYTEST_XDIST_AUTO_NUM_WORKERS": "4"}
     assert "matrix.part" not in tests.get("if", "")
     assert step_index(python, "start_postgres --ephemeral --non-durable") < python["steps"].index(
         tests
@@ -254,14 +318,14 @@ def test_python_parts_use_one_tests_only_command_with_live_dependencies() -> Non
     assert "uv build" not in commands(python)
     evidence = step(python, "Upload the part's verified execution and coverage data")
     assert python["steps"].index(tests) < python["steps"].index(evidence)
-    assert evidence.get("if", "success()") in {"success()", "${{ success() }}"}
+    assert evidence["if"] == part_evidence_condition("tests")
     assert str(evidence["uses"]).startswith("actions/upload-artifact@")
     assert evidence["with"] == {
         "name": "python-part-${{ matrix.part }}",
         "path": (
-            "${{ runner.temp }}/python-part/manifest.json\n"
-            "${{ runner.temp }}/python-part/results.json\n"
-            "${{ runner.temp }}/python-part/coverage.dat\n"
+            "${{ runner.temp }}/python-part-*/manifest.json\n"
+            "${{ runner.temp }}/python-part-*/results.json\n"
+            "${{ runner.temp }}/python-part-*/coverage.dat\n"
         ),
         "if-no-files-found": "error",
         "overwrite": True,
@@ -286,7 +350,7 @@ def test_each_suite_closes_its_own_coverage() -> None:
             "same_tree",
         )
     } == {
-        "python_part": 35,
+        "python_part": 38,
         "web_part": 35,
         "python_coverage": 10,
         "web_coverage": 10,
@@ -342,21 +406,24 @@ def test_coverage_closers_upload_every_expected_report_after_successful_combinat
     assert download["with"] == {
         "pattern": f"{producer}-part-*",
         "path": f"${{{{ runner.temp }}}}/{producer}-parts",
+        "merge-multiple": True,
         "github-token": "${{ github.token }}",
         "run-id": "${{ github.run_id }}",
         "digest-mismatch": "error",
     }
     assert job["steps"].index(download) < job["steps"].index(combine)
     assert combine.get("if", "success()") in {"success()", "${{ success() }}"}
-    assert_step_dependencies(job, {report: ("combine",) for report in uploads})
     assert combine["run"] == (
         "uv run --locked --no-sync --no-build python scripts/check.py --combine-shards "
-        '"$RUNNER_TEMP/python-parts"'
+        '"$RUNNER_TEMP/python-parts" --parts "$PYTHON_PART_COUNT"'
         if identifier == "python_coverage"
-        else 'npm run test:coverage-combine -- "$RUNNER_TEMP/web-parts"'
+        else 'npm run test:coverage-combine -- "$RUNNER_TEMP/web-parts" --parts="$WEB_PART_COUNT"'
     )
     for report, path in uploads.items():
-        assert job_step(job, report)["with"] == {
+        upload = job_step(job, report)
+        assert upload["if"] == report_upload_condition(path)
+        assert job["steps"].index(combine) < job["steps"].index(upload)
+        assert upload["with"] == {
             "name": report,
             "path": path,
             "overwrite": True,
@@ -364,7 +431,10 @@ def test_coverage_closers_upload_every_expected_report_after_successful_combinat
             "retention-days": 7,
         }
     output = next(iter(uploads))
-    assert job["outputs"] == {output: f"${{{{ steps.{output}.outputs.artifact-id }}}}"}
+    assert job["outputs"] == {
+        output: f"${{{{ steps.{output}.outputs.artifact-id }}}}",
+        "failed-tests": "${{ steps.combine.outputs.failed-tests }}",
+    }
 
 
 @pytest.mark.parametrize(
@@ -415,7 +485,7 @@ def test_web_parts_run_only_their_instrumented_suite_and_upload_its_own_evidence
     assert all(item["working-directory"] == "web" for item in (install, chromium, tests))
     assert tests["env"] == {"CI_WEB_TEST_BUILD": "1"}
     assert tests["name"] == "Build and run the web coverage tests"
-    assert traces["if"] == RESULT_CONDITION
+    assert traces["if"] == NOT_CANCELLED
     assert traces["with"] == {
         "name": "playwright-results-web-${{ matrix.part }}-${{ github.run_attempt }}",
         "path": (
@@ -425,10 +495,10 @@ def test_web_parts_run_only_their_instrumented_suite_and_upload_its_own_evidence
         "if-no-files-found": "ignore",
         "retention-days": 3,
     }
-    assert evidence.get("if", "success()") in {"success()", "${{ success() }}"}
+    assert evidence["if"] == part_evidence_condition("build_and_test")
     assert evidence["with"] == {
         "name": "web-part-${{ matrix.part }}",
-        "path": "web/coverage/part.json",
+        "path": "web/coverage/web-part-*/part.json",
         "if-no-files-found": "error",
         "overwrite": True,
         "retention-days": 1,
@@ -589,7 +659,7 @@ def test_earlier_tree_lookup_checks_out_only_its_script_from_the_merge_commit() 
     jobs = ci_jobs()
     job = jobs["same_tree"]
     assert {key: value for key, value in job["steps"][0].items() if key != "id"} == {
-        "uses": jobs["pr_tested"]["steps"][0]["uses"],
+        "uses": jobs["ci_result"]["steps"][0]["uses"],
         "with": {
             "persist-credentials": False,
             "fetch-depth": 1,
@@ -619,7 +689,6 @@ def test_tree_lookup_setup_failures_are_reported_without_requesting_cancellation
     job = jobs["same_tree"]
     assert jobs["stop_after_same_tree"]["if"] == STOP_CONDITION
     assert job_step(job, "checkout").get("if") is None
-    assert job_step(job, "tested") == jobs["pr_tested"]["steps"][1]
     assert job_step(job, "require_tree")["if"] == after_steps("tested")
     assert "steps.tested.outputs.tree" in str(job_step(job, "require_tree"))
     assert "exit 1" in job_step(job, "require_tree")["run"]
@@ -1229,8 +1298,8 @@ def test_the_installer_runs_in_a_transient_unit_that_the_job_only_follows() -> N
     assert "install-release.sh" not in release_text()
     assert f"stage={stage}" in transfer
     assert (
-        "release_unit.py' start '$stage' '$RELEASE_SHA' '$BACKEND_IMAGE' '$WEB_IMAGE' "
-        "'$GATEWAY_IMAGE' '$POSTGRES_IMAGE' '$RABBITMQ_IMAGE'\""
+        "release_unit.py' start $start_options '$stage' '$RELEASE_SHA' '$BACKEND_IMAGE' "
+        "'$WEB_IMAGE' '$GATEWAY_IMAGE' '$POSTGRES_IMAGE' '$RABBITMQ_IMAGE'\""
     ) in transfer
     assert "release_unit.py' follow '$stage'" in transfer
     assert re.search(r"while \(\( status == 255 && attempt < \d+ \)\)", transfer)
@@ -1239,6 +1308,19 @@ def test_the_installer_runs_in_a_transient_unit_that_the_job_only_follows() -> N
     assert 'unit="${stage#/run/}.service"' in transfer
     assert transfer.index("trap cleanup EXIT") < transfer.index("git archive")
     assert transfer.endswith('trap - EXIT\ncleanup\nexit "$status"\n')
+
+
+def test_only_the_first_attempt_of_an_automatic_release_installs_as_automatic() -> None:
+    transfer = step(release_jobs()["deploy"], TRANSFER)
+
+    assert transfer["env"] == {
+        "AUTOMATIC_RELEASE": "${{ github.event_name == 'workflow_run' && github.run_attempt == 1 }}"
+    }
+    assert "${{" not in transfer["run"]
+    assert (
+        "start_options=\nif [[ $AUTOMATIC_RELEASE == true ]]; then start_options=--automatic; fi\n"
+    ) in transfer["run"]
+    assert transfer["run"].count("$start_options") == 1
 
 
 def test_the_release_records_the_five_digests_it_deployed() -> None:
@@ -1660,7 +1742,6 @@ SLIM_JOBS = {
     "ci.yml": {
         "merge_proof",
         "ci_result",
-        "pr_tested",
         "same_tree",
         "audit",
         "python_coverage",
@@ -1826,7 +1907,7 @@ def test_the_mocked_browser_suite_runs_against_the_shipped_web_build_in_releasab
     assert shipped_build_suite_problems(document) == []
     assert document["jobs"]["deployment"]["env"]["RELEASE_BUILD"] == f"${{{{ {RELEASABLE_RUN} }}}}"
     assert f"process.env.{next(iter(PASS_ON_RETRY))}" in config
-    assert traces["if"] == RESULT_CONDITION
+    assert traces["if"] == NOT_CANCELLED
     assert {"web/test-results/**/trace.zip", "web/test-results/**/error-context.md"} <= set(
         traces["with"]["path"].split()
     )
@@ -1930,7 +2011,7 @@ def assert_summary_prerequisites(job: dict[str, Any]) -> None:
     identifiers = [candidate["id"] for candidate in preceding]
     assert job["steps"][-1] == report
     assert len(set(identifiers)) == len(identifiers)
-    assert report["if"] == RESULT_CONDITION
+    assert report["if"] == NOT_CANCELLED
     assert report["shell"] == "python"
     assert "continue-on-error" not in report
     report_env = report["env"]
@@ -2203,7 +2284,10 @@ TREE_CONDITION = "${{ github.event_name == 'pull_request' && !github.event.pull_
 
 
 def closer_condition(producer: str) -> str:
-    return f"${{{{ !cancelled() && needs.{producer}.result == 'success' }}}}"
+    return (
+        f"${{{{ !cancelled() && (needs.{producer}.result == 'success' || "
+        f"needs.{producer}.result == 'failure') }}}}"
+    )
 
 
 PUSH_ONLY = "github.event_name == 'push'"
@@ -2213,14 +2297,72 @@ UNPROVEN = (
 )
 SONAR_CONDITION = (
     "vars.SONAR_ENABLED == 'true' && !cancelled() && "
-    "needs.python_coverage.result == 'success' && needs.web_coverage.result == 'success' && "
+    "((needs.python_coverage.result == 'success' && needs.web_coverage.result == 'success') || "
+    "(github.event_name == 'pull_request' && "
+    "(needs.python_coverage.result == 'success' || "
+    "needs.python_coverage.outputs.coverage != '') && "
+    "(needs.web_coverage.result == 'success' || "
+    "needs.web_coverage.outputs.web-coverage != ''))) && "
     "github.actor != 'dependabot[bot]' && (github.event_name != 'pull_request' || "
     "github.event.pull_request.head.repo.full_name == github.repository)"
 )
+SONAR_LABEL = "Label coverage measured while tests failed"
+
+
+@pytest.mark.parametrize(
+    ("python", "web", "label"),
+    [
+        ("0", "0", None),
+        ("2", "0", "Sonar used coverage measured while 2 tests failed."),
+        ("1", "3", "Sonar used coverage measured while 4 tests failed."),
+    ],
+)
+def test_sonar_labels_coverage_measured_while_tests_failed(
+    tmp_path: Path, python: str, web: str, label: str | None
+) -> None:
+    sonar = ci_jobs()["sonar"]
+    steps = sonar["steps"]
+    labelling = step(sonar, SONAR_LABEL)
+    downloads = [
+        index
+        for index, candidate in enumerate(steps)
+        if str(candidate.get("uses", "")).startswith("actions/download-artifact@")
+    ]
+    (scan,) = [
+        index
+        for index, candidate in enumerate(steps)
+        if str(candidate.get("uses", "")).startswith("SonarSource/")
+    ]
+    assert steps.index(labelling) == max(downloads) + 1 < scan
+    assert labelling["env"] == {
+        "PYTHON_FAILED_TESTS": "${{ needs.python_coverage.outputs.failed-tests }}",
+        "WEB_FAILED_TESTS": "${{ needs.web_coverage.outputs.failed-tests }}",
+    }
+    assert "if" not in labelling
+    assert labelling["shell"] == "python"
+    assert "${{" not in labelling["run"]
+    summary = tmp_path / "summary.md"
+    environment = os.environ | {
+        "GITHUB_STEP_SUMMARY": str(summary),
+        "PYTHON_FAILED_TESTS": python,
+        "WEB_FAILED_TESTS": web,
+    }
+
+    result = run_command(
+        [sys.executable, "-c", labelling["run"]], tmp_path, environment, capture=True
+    )
+
+    assert result.returncode == 0, result.stderr
+
+    written = summary.read_text(encoding="utf-8") if summary.is_file() else ""
+    assert written == ("" if label is None else f"{label}\n")
+
+
 PROVE = 'python3 deploy/release_authorization.py prove "$RUNNER_TEMP/merge-proof.json"'
-COLLECT_PROOF = "Collect the pull request run that tested the tree of this commit"
+COLLECT_PROOF = "Collect the merge queue run that tested this commit"
 PROOF_COLLECTOR = ".github/scripts/merge_proof_facts.cjs"
-PROOF_READS = {"contents": "read", "actions": "read", "pull-requests": "read"}
+RUN_FACTS = ".github/scripts/run_facts.cjs"
+PROOF_READS = {"contents": "read", "actions": "read"}
 
 
 def proof_rule_problems(document: dict[str, Any]) -> list[str]:
@@ -2241,8 +2383,8 @@ def proof_rule_problems(document: dict[str, Any]) -> list[str]:
         problems.append("first job outside a push")
     if proof.get("permissions") != PROOF_READS:
         problems.append("first job with other permissions")
-    if len(checkouts) != 1 or checkouts[0]["with"].get("fetch-depth") != 2:
-        problems.append("first job without the parent commit")
+    if len(checkouts) != 1 or checkouts[0]["with"].get("fetch-depth") != 0:
+        problems.append("first job without the history of main")
     if len(decisions) != 1 or proof.get("outputs") != {
         "proven": f"${{{{ steps.{decisions[0].get('id')}.outputs.proven }}}}"
     }:
@@ -2290,9 +2432,9 @@ PROOF_BROKEN_SHAPES: list[tuple[str, Callable[[dict[str, Any]], object], str]] =
         "first job with other permissions",
     ),
     (
-        "first job without the parent",
-        lambda d: d["jobs"][PROOF_JOB]["steps"][0]["with"].update({"fetch-depth": 1}),
-        "first job without the parent commit",
+        "first job without the history",
+        lambda d: d["jobs"][PROOF_JOB]["steps"][0]["with"].update({"fetch-depth": 2}),
+        "first job without the history of main",
     ),
     (
         "first job answers from a fixed value",
@@ -2366,28 +2508,64 @@ def test_the_release_collects_the_proof_with_the_step_of_the_first_job_of_a_push
     assert release_authorization.PROOF_FILE == "merge-proof.json"
 
 
-def test_the_merge_proof_collector_reads_every_run_with_its_own_attempt() -> None:
+def test_the_merge_proof_collector_reads_every_merge_queue_run_of_the_commit() -> None:
     source = (ROOT / PROOF_COLLECTOR).read_text(encoding="utf-8")
     script = " ".join(source.split())
 
     assert "module.exports = async ({ github, context }) =>" in script
-    assert "commit_sha: context.sha" in script
+    assert "const { describeRun, attemptJobs, runArtifacts } = require('./run_facts.cjs');" in (
+        script
+    )
     assert "sha: context.sha," in script
-    assert "merged_at: pull.merged_at," in script
     assert "sonar_enabled: process.env.SONAR_ENABLED === 'true'," in script
     assert (
-        "const runs = await github.paginate(github.rest.actions.listWorkflowRuns, { ...repository, "
-        "workflow_id: workflow.id, event: 'pull_request', head_sha: merged[0].head.sha, "
-        "per_page: 100, });"
+        "github.paginate(github.rest.actions.listWorkflowRuns, { ...repository, "
+        "workflow_id: workflow.id, event: 'push', branch: 'main', head_sha: context.sha, "
+        "per_page: 100, })).map(run => ({ id: run.id, created_at: run.created_at }))"
     ) in script
     assert (
-        "proof.runs.push({ run: { "
+        "github.rest.actions.listWorkflowRuns({ ...repository, workflow_id: workflow.id, "
+        "event: 'push', branch: 'main', status: 'success', per_page: 100, }))"
+        ".data.workflow_runs.map(run => ({ id: run.id, head_sha: run.head_sha, "
+        "created_at: run.created_at }))"
+    ) in script
+    assert (
+        "const runs = await github.paginate(github.rest.actions.listWorkflowRuns, { ...repository, "
+        "workflow_id: workflow.id, event: 'merge_group', head_sha: context.sha, per_page: 100, });"
+    ) in script
+    assert (
+        "proof.runs.push({ run: describeRun(run), "
+        "jobs: await attemptJobs(github, repository, run), "
+        "artifacts: await runArtifacts(github, repository, run), });"
+    ) in script
+    assert "for (const run of runs) {" in script
+    assert "return proof;" in script
+    assert "} catch (error) { return { error: error.message }; }" in script
+    assert "listPullRequestsAssociatedWithCommit" not in script
+    assert "pull_requests" not in script
+    for selection in (
+        "filter(",
+        "reduce(",
+        "sort(",
+        "slice(",
+        ".find(",
+        "created_at <",
+        "Date.parse",
+    ):
+        assert selection not in script
+
+
+def test_the_run_facts_name_each_run_its_jobs_of_one_attempt_and_its_artifacts() -> None:
+    script = " ".join((ROOT / RUN_FACTS).read_text(encoding="utf-8").split())
+
+    assert (
+        "const describeRun = run => ({ "
         "id: run.id, run_attempt: run.run_attempt, workflow_id: run.workflow_id, "
         "path: run.path, repository: run.repository.full_name, "
         "head_repository: run.head_repository?.full_name ?? null, event: run.event, "
         "head_branch: run.head_branch, head_sha: run.head_sha, status: run.status, "
         "conclusion: run.conclusion, created_at: run.created_at, "
-        "run_started_at: run.run_started_at, }, jobs, artifacts, });"
+        "run_started_at: run.run_started_at, });"
     ) in script
     assert (
         "github.paginate(github.rest.actions.listJobsForWorkflowRunAttempt, { "
@@ -2401,19 +2579,53 @@ def test_the_merge_proof_collector_reads_every_run_with_its_own_attempt() -> Non
         "id: artifact.id, name: artifact.name, expired: artifact.expired, "
         "head_sha: artifact.workflow_run?.head_sha ?? null, created_at: artifact.created_at, }))"
     ) in script
-    assert "runs: []" in script
-    assert "for (const run of runs) {" in script
-    assert "return proof;" in script
-    assert "} catch (error) { return { error: error.message }; }" in script
-    assert script.count("filter(") == 1
-    assert "pulls.filter(pull => pull.merged_at && pull.merge_commit_sha === context.sha)" in script
-    for selection in ("reduce(", "sort(", "slice(", ".find(", "created_at <", "Date.parse"):
+    assert "module.exports = { describeRun, attemptJobs, runArtifacts };" in script
+    for selection in ("filter(", "reduce(", "sort(", "slice(", ".find("):
         assert selection not in script
 
 
-def test_ci_runs_on_a_push_to_main_a_pull_request_and_a_dispatch() -> None:
-    assert set(triggers("ci.yml")) == {"push", "pull_request", "workflow_dispatch"}
-    assert "merge_group" not in (WORKFLOWS / "ci.yml").read_text(encoding="utf-8")
+QUEUED_PULL_REQUEST_ARGS = (
+    "${{ github.event_name == 'merge_group' && "
+    "format('-Dsonar.pullrequest.key={0} -Dsonar.pullrequest.branch={1} "
+    "-Dsonar.pullrequest.base=main', steps.queued.outputs.pull_request, "
+    "steps.queued.outputs.branch) || '' }}"
+)
+
+
+def test_a_merge_queue_run_analyses_its_queue_commit_as_its_pull_request_into_main() -> None:
+    sonar = ci_jobs()["sonar"]
+    queued = step(sonar, "Name the queued pull request")
+    (scan,) = [
+        candidate
+        for candidate in sonar["steps"]
+        if str(candidate.get("uses", "")).startswith("SonarSource/sonarqube-scan-action@")
+    ]
+
+    assert queued["id"] == "queued"
+    assert queued["if"] == "github.event_name == 'merge_group'"
+    assert queued["run"] == "python3 -m scripts.merge_queue"
+    assert "${{" not in queued["run"]
+    validate = step(sonar, "Validate Sonar configuration")
+    assert sonar["steps"].index(queued) < sonar["steps"].index(validate)
+    assert scan["with"] == {"args": QUEUED_PULL_REQUEST_ARGS}
+    assert "sonar.branch.name" not in (WORKFLOWS / "ci.yml").read_text(encoding="utf-8")
+
+
+def test_the_first_job_has_one_name_in_ci_and_in_the_release_proof() -> None:
+    assert (
+        ci_jobs()["merge_proof"]["name"]
+        == ci_result.JOB_NAMES["merge_proof"]
+        == release_authorization.MERGE_PROOF_JOB
+        == "Proof from merge queue run"
+    )
+
+
+def test_ci_runs_on_a_push_to_main_a_pull_request_a_merge_queue_group_and_a_dispatch() -> None:
+    assert set(triggers("ci.yml")) == {"push", "pull_request", "merge_group", "workflow_dispatch"}
+    assert triggers("ci.yml")["merge_group"] == {
+        "types": ["checks_requested"],
+        "branches": ["main"],
+    }
 
 
 def test_every_job_but_the_proven_suites_runs_to_the_end_on_each_push_to_main() -> None:
@@ -2421,9 +2633,7 @@ def test_every_job_but_the_proven_suites_runs_to_the_end_on_each_push_to_main() 
     jobs = ci_jobs()
 
     assert triggers("ci.yml")["push"] == {"branches": ["main"]}
-    assert set(jobs) == (
-        RELEASE_TESTED_JOBS | {PROOF_JOB, "sonar", "ci_result", "pr_tested"} | set(STOP_JOBS)
-    )
+    assert set(jobs) == RELEASE_TESTED_JOBS | {PROOF_JOB, "sonar", "ci_result"} | set(STOP_JOBS)
     assert draft_rule_problems(document) == []
     for identifier in RELEASE_TESTED_JOBS:
         expected = (
@@ -2438,9 +2648,8 @@ def test_every_job_but_the_proven_suites_runs_to_the_end_on_each_push_to_main() 
         assert jobs[identifier].get("if") == expected, identifier
         assert "continue-on-error" not in jobs[identifier], identifier
     assert jobs["sonar"]["if"] == SONAR_CONDITION
-    assert jobs["ci_result"]["if"] == "${{ !cancelled() }}"
-    for identifier, job in jobs.items():
-        assert "pr_tested" not in needed_jobs(job), identifier
+    assert jobs["ci_result"]["if"] == RESULT_CONDITION
+    for job in jobs.values():
         assert "stop_after" not in str(job.get("needs", "")), job["name"]
 
 
@@ -2452,11 +2661,81 @@ def test_new_runs_on_the_same_ref_supersede_regardless_of_head() -> None:
     assert pull_request_trigger(document) == {
         "push": {"branches": ["main"]},
         "pull_request": {"types": PULL_REQUEST_TYPES},
+        "merge_group": {"types": ["checks_requested"], "branches": ["main"]},
         "workflow_dispatch": None,
     }
-    assert "concurrency" not in document["jobs"]["pr_tested"]
-    assert document["jobs"]["pr_tested"]["if"] == RECORD_CONDITION
     assert document["jobs"]["ci_result"]["if"] == RESULT_CONDITION
+
+
+QUEUE_REF_PREFIX = "refs/heads/gh-readonly-queue/"
+
+
+def test_a_merge_queue_run_shares_no_concurrency_group_with_a_push_or_a_pull_request() -> None:
+    concurrency = workflow("ci.yml")["concurrency"]
+
+    assert concurrency == {
+        "group": "ci-${{ github.workflow }}-${{ github.ref }}",
+        "cancel-in-progress": True,
+    }
+    assert not "refs/heads/main".startswith(QUEUE_REF_PREFIX)
+    assert not QUEUE_REF_PREFIX.startswith(("refs/heads/main", "refs/pull/"))
+    assert "concurrency" not in workflow("codeql.yml") or "merge_group" not in triggers(
+        "codeql.yml"
+    )
+
+
+def test_no_merge_queue_run_starts_a_release_or_sonar_main() -> None:
+    for name in ("release.yml", "sonar-main.yml"):
+        assert triggers(name)["workflow_run"]["branches"] == ["main"], name
+    assert {"push", "workflow_dispatch"} == release_authorization.RELEASED_EVENTS
+    sonar_main = workflow("sonar-main.yml")["jobs"]["sonar"]["if"].split(" && ")
+    assert "github.event.workflow_run.event == 'push'" in sonar_main
+    assert "github.event.workflow_run.head_branch == 'main'" in sonar_main
+    assert "merge_group" not in triggers("codeql.yml")
+
+
+RELEASE_RUN_NAME = (
+    "${{ github.event_name == 'workflow_run' && "
+    "format('Release of CI run {0} attempt {1} at {2}', github.event.workflow_run.id, "
+    "github.event.workflow_run.run_attempt, github.event.workflow_run.head_sha) || "
+    "format('Release of {0} by dispatch', github.sha) }}"
+)
+
+
+def test_each_release_is_named_after_the_ci_run_attempt_and_commit_it_judges() -> None:
+    assert workflow("release.yml")["run-name"] == RELEASE_RUN_NAME
+
+
+NOT_ON_MERGE_GROUP = {"merge_proof", "same_tree", "stop_after_same_tree"}
+# The ruleset's check timeout (docs/flows/developer-quality-gate.md, "Landing a pull request").
+MERGE_QUEUE_CHECK_TIMEOUT_MINUTES = 90
+RUNNER_PICKUP_MINUTES = 15
+
+
+def longest_chain_of_job_limits(jobs: dict[str, dict[str, Any]], end: str) -> int:
+    job = jobs[end]
+    earlier = [
+        longest_chain_of_job_limits(jobs, needed)
+        for needed in needed_jobs(job)
+        if needed not in NOT_ON_MERGE_GROUP
+    ]
+    return int(job["timeout-minutes"]) + max(earlier, default=0)
+
+
+def test_the_longest_chain_of_job_limits_on_a_merge_group_ends_inside_the_merge_queue_timeout() -> (
+    None
+):
+    jobs = ci_jobs()
+    for identifier in NOT_ON_MERGE_GROUP:
+        condition = str(jobs[identifier]["if"])
+        named = set(re.findall(r"github\.event_name == '(\w+)'", condition))
+        assert named in ({"push"}, {"pull_request"}), identifier
+        assert "!=" not in condition, identifier
+
+    chain = longest_chain_of_job_limits(jobs, "ci_result")
+
+    assert chain <= MERGE_QUEUE_CHECK_TIMEOUT_MINUTES - RUNNER_PICKUP_MINUTES
+    assert chain == 68
 
 
 def test_nothing_dispatches_the_release_and_an_operator_dispatch_names_no_run() -> None:
@@ -2469,11 +2748,8 @@ def test_nothing_dispatches_the_release_and_an_operator_dispatch_names_no_run() 
 NOT_A_DRAFT = "${{ !github.event.pull_request.draft }}"
 PULL_REQUEST_TYPES = ["opened", "synchronize", "reopened", "ready_for_review", "converted_to_draft"]
 DRAFT_FLAG = "${{ github.event.pull_request.draft }}"
-RESULT_CONDITION = "${{ !cancelled() }}"
-RECORD_CONDITION = (
-    "${{ !cancelled() && github.event_name == 'pull_request' && "
-    "!github.event.pull_request.draft && needs.ci_result.result == 'success' }}"
-)
+RESULT_CONDITION = "${{ always() }}"
+NOT_CANCELLED = "${{ !cancelled() }}"
 STATUS_FUNCTION = re.compile(r"\b(?:always|cancelled|failure)\(\)")
 
 
@@ -2489,7 +2765,6 @@ def draft_rule_problems(document: dict[str, Any]) -> list[str]:
         **{job: closer_condition(producer) for job, producer in PROVEN_DEPENDENTS.items()},
         "sonar": SONAR_CONDITION,
         "ci_result": RESULT_CONDITION,
-        "pr_tested": RECORD_CONDITION,
         **dict.fromkeys(STOP_JOBS, STOP_CONDITION),
     }
     problems = []
@@ -2556,23 +2831,6 @@ DRAFT_BROKEN_SHAPES: list[tuple[str, Callable[[dict[str, Any]], object], str]] =
         "stop_after_same_tree runs on a draft",
     ),
     (
-        "record without a passing result",
-        lambda d: d["jobs"]["pr_tested"].update(
-            {"if": "${{ !cancelled() && github.event_name == 'pull_request' }}"}
-        ),
-        "pr_tested runs on a draft",
-    ),
-    (
-        "record on a draft",
-        lambda d: d["jobs"]["pr_tested"].update(
-            {
-                "if": "${{ !cancelled() && github.event_name == 'pull_request' && "
-                "needs.ci_result.result == 'success' }}"
-            }
-        ),
-        "pr_tested runs on a draft",
-    ),
-    (
         "result job skipped with the rest",
         lambda d: d["jobs"]["ci_result"].update({"if": NOT_A_DRAFT}),
         "result job skipped on a draft",
@@ -2611,7 +2869,6 @@ def ci_dependency_problems(jobs: dict[str, dict[str, Any]]) -> set[str]:
         **{job: {producer} for job, producer in PROVEN_DEPENDENTS.items()},
         "sonar": set(PROVEN_DEPENDENTS),
         "ci_result": RELEASE_TESTED_JOBS | {PROOF_JOB, "sonar"},
-        "pr_tested": {"ci_result"},
         **{stop: {watched} for stop, watched in STOP_JOBS.items()},
     }
     return {
@@ -2633,18 +2890,17 @@ def test_ci_jobs_keep_their_runner_limits_and_own_token_scopes() -> None:
     assert {
         identifier: job["permissions"] for identifier, job in jobs.items() if "permissions" in job
     } == {
-        "merge_proof": {**read_artifacts, "pull-requests": "read"},
-        **dict.fromkeys(("same_tree", "python_coverage", "web_coverage", "sonar"), read_artifacts),
+        **dict.fromkeys(
+            ("merge_proof", "same_tree", "python_coverage", "web_coverage", "sonar"), read_artifacts
+        ),
         "stop_after_same_tree": {"actions": "write"},
     }
     assert {identifier: job["timeout-minutes"] for identifier, job in jobs.items()} == {
-        **dict.fromkeys(
-            ("merge_proof", "same_tree", "ci_result", "pr_tested", "stop_after_same_tree"), 5
-        ),
+        **dict.fromkeys(("merge_proof", "same_tree", "ci_result", "stop_after_same_tree"), 5),
         **dict.fromkeys(("audit", "python_coverage", "web_coverage"), 10),
-        **dict.fromkeys(
-            ("deployment", "static", "python_part", "web_part", "browser_scenarios"), 35
-        ),
+        **dict.fromkeys(("static", "browser_scenarios"), 15),
+        **dict.fromkeys(("deployment", "web_part"), 35),
+        "python_part": 38,
         "web_production": 45,
         "scientific": 20,
         "sonar": 15,
@@ -2668,7 +2924,7 @@ def test_a_failed_python_part_leaves_every_sibling_eligible(failed_part: int) ->
     jobs = ci_jobs()
     strategy = jobs["python_part"]["strategy"]
     siblings = set(strategy["matrix"]["part"]) - {failed_part}
-    assert len(siblings) == 3
+    assert len(siblings) == len(strategy["matrix"]["part"]) - 1
     assert strategy["fail-fast"] is False
     assert not any(
         "python_part" in needed_jobs(job) and "cancelWorkflowRun" in str(job["steps"])
@@ -2697,32 +2953,11 @@ def test_only_a_confirmed_duplicate_may_request_cancellation_of_its_run() -> Non
     assert cancel["with"] == {"script": CANCEL_OWN_RUN}
 
 
-def test_a_passed_pull_request_run_records_its_tested_tree_in_a_job_without_repository_code() -> (
-    None
-):
-    jobs = ci_jobs()
-    record_job = jobs["pr_tested"]
-    checkout, read, record = record_job["steps"]
-    name = (
-        record["with"]["name"]
-        .replace("${{ github.event.pull_request.number }}", "82")
-        .replace("${{ steps.tested.outputs.base }}", PARENT)
-        .replace("${{ steps.tested.outputs.tree }}", TREE)
-        .replace("${{ github.run_attempt }}", "2")
-    )
-    match = release_authorization.TESTED_TREE_ARTIFACT.fullmatch(name)
+def test_the_tree_check_reads_the_tree_of_the_pull_request_merge_without_repository_code() -> None:
+    read = job_step(ci_jobs()["same_tree"], "tested")
 
-    assert record_job["name"] == release_authorization.TESTED_TREE_JOB
-    assert record_job["needs"] == "ci_result"
-    assert record_job["if"] == RECORD_CONDITION
-    assert record_job["continue-on-error"] is True
-    assert "permissions" not in record_job
-    assert str(checkout["uses"]).startswith("actions/checkout@")
-    assert checkout["with"] == {"persist-credentials": False}
     assert read["name"] == "Read the tree this pull request run tested"
-    assert read["id"] == "tested"
     assert "if" not in read
-    assert read == step(jobs["same_tree"], "Read the tree this pull request run tested")
     assert read["env"] == {"PULL_REQUEST_HEAD": "${{ github.event.pull_request.head.sha }}"}
     for fragment in ("python", "uv ", "scripts/", "deploy/", "npm", "npx", "bash ", "./", "sh "):
         assert fragment not in read["run"], fragment
@@ -2730,26 +2965,15 @@ def test_a_passed_pull_request_run_records_its_tested_tree_in_a_job_without_repo
         """\
         mapfile -t parents < <(git cat-file commit HEAD | sed -n '/^$/q; s/^parent //p')
         if [[ ${#parents[@]} -eq 2 && "${parents[1]}" == "$PULL_REQUEST_HEAD" ]]; then
-          git rev-parse 'HEAD^{tree}' > "$RUNNER_TEMP/pr-tested.txt"
-          echo "base=${parents[0]}" >> "$GITHUB_OUTPUT"
-          echo "tree=$(cat "$RUNNER_TEMP/pr-tested.txt")" >> "$GITHUB_OUTPUT"
+          git rev-parse 'HEAD^{tree}' > "$RUNNER_TEMP/tested-tree.txt"
+          echo "tree=$(cat "$RUNNER_TEMP/tested-tree.txt")" >> "$GITHUB_OUTPUT"
         else
           echo '::warning::HEAD is not the merge of this pull request; no tested tree is recorded.'
         fi
         """
     )
-    assert record["name"] == "Record the tested tree for the push of its squash merge"
-    assert record["if"] == "steps.tested.outputs.tree != ''"
-    assert str(record["uses"]).startswith("actions/upload-artifact@")
-    assert record["with"]["if-no-files-found"] == "error"
-    assert record["with"]["retention-days"] == 7
-    assert match
-    assert (match["number"], match["base"], match["tree"], match["attempt"]) == (
-        "82",
-        PARENT,
-        TREE,
-        "2",
-    )
+    marker = job_step(ci_jobs()["same_tree"], "marker")
+    assert marker["with"]["path"] == "${{ runner.temp }}/tested-tree.txt"
 
 
 def test_the_release_collects_the_facts_of_the_ci_run_that_triggered_it() -> None:
@@ -2759,13 +2983,13 @@ def test_the_release_collects_the_facts_of_the_ci_run_that_triggered_it() -> Non
 
     assert "const runs = await github.paginate(github.rest.actions.listWorkflowRuns" not in script
     assert (
-        ".map(job => ({ name: job.name, conclusion: job.conclusion, "
-        "started_at: job.started_at, completed_at: job.completed_at, }))"
+        f"const {{ describeRun, attemptJobs, runArtifacts }} = require('./{RUN_FACTS}');"
     ) in script
-    assert (
-        "head_sha: artifact.workflow_run?.head_sha ?? null, created_at: artifact.created_at,"
-        in (script)
-    )
+    assert "jobs = await attemptJobs(github, repository, run);" in script
+    assert "artifacts = await runArtifacts(github, repository, run);" in script
+    assert "run: run && describeRun(run)," in script
+    assert ".map(job =>" not in script
+    assert ".map(artifact =>" not in script
     assert (
         "for (let attempt = 1; attempt < run.run_attempt; attempt += 1) { const { data } = "
         "await github.rest.actions.getWorkflowRunAttempt({ ...repository, run_id: run.id, "
@@ -2774,13 +2998,11 @@ def test_the_release_collects_the_facts_of_the_ci_run_that_triggered_it() -> Non
     ) in script
     assert script.count("getWorkflowRunAttempt(") == 2
     assert "artifacts, earlier_attempts: earlierAttempts, deployments, };" in script
-    assert "run_started_at: candidate.run_started_at," in script
     assert "env" not in collect
     assert authorize["permissions"] == {
         "contents": "read",
         "actions": "read",
         "deployments": "read",
-        "pull-requests": "read",
     }
     assert authorize["outputs"]["ci_started_at"] == "${{ steps.decision.outputs.ci_started_at }}"
     assert "proven" not in authorize["outputs"]
@@ -3222,15 +3444,30 @@ def test_the_merge_proof_collector_uses_the_permissions_of_its_job() -> None:
 
     assert needed_scopes(step(job, COLLECT_PROOF)) == [
         ("actions.getWorkflow", ("actions", "read")),
-        ("repos.listPullRequestsAssociatedWithCommit", ("pull-requests", "read")),
+        ("actions.listWorkflowRuns", ("actions", "read")),
+        ("actions.listWorkflowRuns", ("actions", "read")),
         ("actions.listWorkflowRuns", ("actions", "read")),
         ("actions.listJobsForWorkflowRunAttempt", ("actions", "read")),
         ("actions.listWorkflowRunArtifacts", ("actions", "read")),
     ]
-    del job["permissions"]["pull-requests"]
+    job["permissions"]["actions"] = "none"
     _, violations = workflow_scope_violations(document)
 
-    assert violations == [(PROOF_JOB, "repos.listPullRequestsAssociatedWithCommit")]
+    assert violations == [
+        (PROOF_JOB, "actions.getWorkflow"),
+        (PROOF_JOB, "actions.listWorkflowRuns"),
+        (PROOF_JOB, "actions.listWorkflowRuns"),
+        (PROOF_JOB, "actions.listWorkflowRuns"),
+        (PROOF_JOB, "actions.listJobsForWorkflowRunAttempt"),
+        (PROOF_JOB, "actions.listWorkflowRunArtifacts"),
+    ]
+    for document_name, identifier in (("release.yml", "authorize"), ("sonar-main.yml", None)):
+        permissions = (
+            workflow(document_name)["permissions"]
+            if identifier is None
+            else workflow(document_name)["jobs"][identifier]["permissions"]
+        )
+        assert "pull-requests" not in permissions, document_name
 
 
 def test_a_workflow_step_cannot_load_a_missing_script() -> None:

@@ -25,12 +25,17 @@ done
 exec 9>>/var/lib/pyracast/release.lock
 # systemd stop takes the same lock; releases must drain containers directly.
 flock --timeout 300 9 || { echo 'Timed out waiting for another release, backup or watchdog operation; nothing was changed.' >&2; exit 1; }
-mkdir -p /run/pyracast
-chmod 700 /run/pyracast
-session=$(mktemp -d /run/pyracast/release.XXXXXX)
 # A marker that already exists belongs to a reset or an earlier failed release: never resume then.
 blocked_before=0
 if [[ -e /var/lib/pyracast/release-blocked ]]; then blocked_before=1; fi
+# Only an operator's dispatch or re-run may install over a held maintenance.
+if [[ ${RELEASE_AUTOMATIC:-} == 1 && $blocked_before == 1 ]]; then
+  echo "Release $revision was not installed: production is blocked by an earlier release or a reset session (/var/lib/pyracast/release-blocked). Nothing was changed. Recover it as the release log of that attempt says, then dispatch Release or re-run this run." >&2
+  exit 3
+fi
+mkdir -p /run/pyracast
+chmod 700 /run/pyracast
+session=$(mktemp -d /run/pyracast/release.XXXXXX)
 previous=
 if [[ -L /opt/pyracast/current ]]; then previous=$(readlink -f /opt/pyracast/current); fi
 old=(docker compose --env-file /opt/pyracast/current/deploy/release.env -f /opt/pyracast/current/deploy/compose.yaml)

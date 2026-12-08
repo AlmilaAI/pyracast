@@ -9,7 +9,6 @@ from pyracast.forecasts.models import CollectionJob, ForecastSnapshot
 from pyracast.notifications.formats import energy_number
 from pyracast.notifications.jobs import process_notification
 from pyracast.notifications.models import NotificationDelivery
-from pyracast.notifications.preparation import prepare_delivery
 from pyracast.notifications.scheduler import enqueue_due
 from pyracast.plants.models import (
     CalibrationRun,
@@ -34,7 +33,12 @@ from tests.support.method_email import stable_workbook as stable_workbook
 from tests.support.method_issues import enroll
 from tests.support.notification_preparation import complete_saved
 from tests.support.notification_report_data import report_delivery
-from tests.support.notifications import attached_sheet, cache_saved_days, ready
+from tests.support.notifications import (
+    attached_sheet,
+    cache_saved_days,
+    prepare_without_wait,
+    ready,
+)
 from tests.support.performance_history import activated_calibration, estimated_actuals
 from tests.support.plant_operations import publish_snapshot, snapshot_for
 from tests.support.series_reads import SeriesReads, local_day
@@ -122,7 +126,7 @@ def test_both_messages_depend_only_on_live_issues(
     after = [prepared_message(delivery.pk, delivery.scheduled_for) for delivery in deliveries]
     assert after == before
     for delivery, selected, expected in zip(deliveries, tomorrow, (142, 144), strict=True):
-        assert prepare_delivery(delivery, delivery.scheduled_for)
+        prepare_without_wait(delivery, delivery.scheduled_for)
         assert delivery.method_issue_id == selected.pk
         assert delivery.prepared_message is not None
         assert (
@@ -159,7 +163,7 @@ def test_provider_data_cannot_supply_figures_without_an_issue(
         rendered_totals = {energy_number(total) for total in irradiance_totals | electrical_totals}
     for delivery in deliveries:
         delivery.language = language
-        assert prepare_delivery(delivery, delivery.scheduled_for)
+        prepare_without_wait(delivery, delivery.scheduled_for)
         assert delivery.prepared_message is not None
         frozen = delivery.prepared_message
         assert delivery.forecast_kind == "unavailable"
@@ -176,7 +180,7 @@ def test_provider_data_cannot_supply_figures_without_an_issue(
 
 def test_region_without_plant_receives_the_no_figures_message() -> None:
     delivery = ready()
-    assert prepare_delivery(delivery, delivery.scheduled_for)
+    prepare_without_wait(delivery, delivery.scheduled_for)
     assert delivery.prepared_message is not None
     assert "Generation forecast" in delivery.prepared_message["html"]
     assert NO_FIGURES in delivery.prepared_message["body"]
@@ -242,7 +246,7 @@ def test_preparing_a_pending_delivery_replaces_its_snapshot_with_an_issue(
     delivery.snapshot = complete_saved(system)
     delivery.save(update_fields=("snapshot",))
     selected = issue(facts, TOMORROW, delivery.scheduled_for - UPDATE_LEAD, 70)
-    assert prepare_delivery(delivery, delivery.scheduled_for)
+    prepare_without_wait(delivery, delivery.scheduled_for)
     delivery.refresh_from_db()
     assert delivery.snapshot_id is None
     assert delivery.method_issue_id == selected.pk

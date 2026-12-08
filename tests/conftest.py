@@ -47,6 +47,7 @@ TOOLING = frozenset(
         "test_deployment_watchdog",
         "test_dev_dependencies",
         "test_dev_launcher",
+        "test_documentation",
         "test_same_tree",
         "test_edge_gate",
         "test_er_diagram",
@@ -57,6 +58,7 @@ TOOLING = frozenset(
         "test_host_secrets",
         "test_image_scans",
         "test_infrastructure_settings",
+        "test_merge_queue",
         "test_npm_audit",
         "test_openmeteo_access",
         "test_openmeteo_script",
@@ -119,6 +121,7 @@ SUBPROCESS = frozenset(
         "test_sonar_configuration",
         "test_sonar_main",
         "test_test_settings",
+        "test_translations",
     }
 )
 

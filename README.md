@@ -13,9 +13,10 @@ successful provider requests do not establish measured accuracy.
 | --- | --- |
 | [docs/README.md](docs/README.md) | Index of every document |
 | [docs/STACK.md](docs/STACK.md) | Versions and the external rules each part relies on |
-| [docs/flows/README.md](docs/flows/README.md) | One page per user, operator and background flow |
+| [docs/flows/README.md](docs/flows/README.md) | Area guides: the rules each product and operations area keeps |
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | System-wide design decisions |
-| [docs/IRRADIANCE.md](docs/IRRADIANCE.md) | Calculations, calibration and provider contracts |
+| [docs/FORECAST_METHOD.md](docs/FORECAST_METHOD.md) | The customer forecast method |
+| [docs/IRRADIANCE.md](docs/IRRADIANCE.md) | Provider data conventions and the Solcast reference path |
 | [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) | Production setup, release and recovery |
 | [AGENTS.md](AGENTS.md) | Working agreement for contributors and coding agents |
 
@@ -65,8 +66,8 @@ uv run --locked python -m scripts.dev stop
 `start` compiles the translation catalogs, migrates the database and starts the API, frontend,
 collection worker, mailer and dispatcher; open `http://127.0.0.1:3000`. `stop` leaves PostgreSQL
 and RabbitMQ running. On Windows, `start.cmd`, `status.cmd` and `stop.cmd` do the same, and
-`start.cmd` also opens the browser unless given `--no-browser`. Processes, logs and failure
-messages: [local development stack](docs/flows/local-dev-stack.md).
+`start.cmd` also opens the browser unless given `--no-browser`. Launcher rules:
+[local development stack](docs/flows/local-dev-stack.md).
 
 ### First administrator and demo
 
@@ -78,8 +79,8 @@ uv run --locked pyracast fixture_demo --username USERNAME_SHOWN_BY_BOOTSTRAP
 `bootstrap_admin` asks for a password and shows a private authenticator QR code, setup key and
 link; keep them out of logs. `fixture_demo` creates a synthetic plant and its first forecast
 without RabbitMQ or provider requests. Open the printed console workspace path to start a support visit. See
-[platform administrator bootstrap](docs/flows/platform-admin-bootstrap.md) and
-[fixture demo](docs/flows/fixture-demo.md).
+[platform administrator access](docs/flows/platform-admin-access.md) and, for the demo,
+[local development stack](docs/flows/local-dev-stack.md).
 
 ## Verification
 
@@ -91,7 +92,7 @@ It runs the static stages, the API schema and web static checks (only when `web/
 exists), then parallel pytest at the coverage floor of `pyproject.toml`. `--static-only` skips
 pytest, `--tests-only` runs only pytest, and arguments after `--` go to pytest (add `--no-cov` when
 selecting tests). A direct `pytest` call needs `uv run --locked python scripts/translations.py`
-first. Stages, skips and CI jobs: [developer quality gate](docs/flows/developer-quality-gate.md).
+first. Stages, skips, modes and landing: [developer quality gate](docs/flows/developer-quality-gate.md).
 
 Further checks:
 
@@ -107,8 +108,8 @@ Live checks reach real services and run only on request; the Solcast capture spe
 
 | Command or setting | Checks |
 | --- | --- |
-| `PYRACAST_LIVE_QUEUE=1` with a dedicated `PYRACAST_RABBITMQ_URL`, then `uv run --locked pytest tests/test_live_queue.py tests/test_calibration_runtime.py tests/test_metering_runtime.py tests/test_notifications_runtime.py --no-cov` | Real-broker delivery tests ([worker runtime](docs/flows/worker-runtime.md)) |
-| `uv run --locked python scripts/check_solcast.py --live --binding-id BINDING_ID --kind settings` (or `--kind forecast`) | One quota-counted Solcast capture per binding, kind and UTC day ([provider connection setup](docs/flows/provider-connection-setup.md)) |
+| `PYRACAST_LIVE_QUEUE=1` with a dedicated `PYRACAST_RABBITMQ_URL`, then `uv run --locked pytest tests/test_live_queue.py tests/test_calibration_runtime.py tests/test_metering_runtime.py tests/test_notifications_runtime.py --no-cov` | Real-broker delivery tests ([background processing](docs/flows/background-processing.md)) |
+| `uv run --locked python scripts/check_solcast.py --live --binding-id BINDING_ID --kind settings` (or `--kind forecast`) | One quota-counted Solcast capture per binding, kind and UTC day ([Solcast collection](docs/flows/solcast-collection.md)) |
 | `PYRACAST_EPIAS_LIVE=1`, `EPIAS_LIVE_PLANT_ID` and `EPIAS_LIVE_EIC`, then `uv run --locked pytest tests/test_epias_live.py --no-cov` | Authorized EPİAŞ transparency-service access |
 
 Dependency audit:

@@ -40,7 +40,6 @@ from pyracast.forecasts.sources import snapshot_data
 from pyracast.notifications import scheduler as notification_scheduler
 from pyracast.notifications.models import NotificationDelivery
 from pyracast.notifications.operations import configure_reminders
-from pyracast.notifications.preparation import prepare_delivery
 from pyracast.plants.capacity import Values
 from pyracast.plants.models import ForecastIssuance
 from pyracast.plants.operations import create_plant
@@ -48,7 +47,7 @@ from pyracast.plants.parameters import PlantParameters
 from pyracast.regions.models import Region
 from tests.support.domain import NOW, System, plant_today
 from tests.support.invariants import archived_rows, rewritten_archive_rows
-from tests.support.notifications import member_set
+from tests.support.notifications import member_set, prepare_without_wait
 from tests.support.provider_snapshot_restore import (
     OTHER_SITE,
     SEPARATOR,
@@ -348,7 +347,7 @@ def test_a_reminder_at_approval_does_not_wait_for_a_collection_after_a_restore(
     assert delivery.scheduled_for == system.region.approved_at
     assert delivery.preparation_deadline > NOW + timedelta(minutes=1)
 
-    assert prepare_delivery(delivery, NOW + timedelta(minutes=1))
+    prepare_without_wait(delivery, NOW + timedelta(minutes=1))
     assert delivery.prepared_message is not None
 
 
