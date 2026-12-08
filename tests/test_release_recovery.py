@@ -886,9 +886,7 @@ def test_a_last_check_that_refuses_the_restart_alarms_and_changes_nothing(
     assert shown(commands.calls) == assessment(host)
     assert not recovery.record_path.exists()
     assert commands.running & {"api", "web"} == {"api", "web"}
-    assert [details["recovery"] for details in recovery.blocked()] == [
-        "restart_inputs_unavailable"
-    ]
+    assert [details["recovery"] for details in recovery.blocked()] == ["restart_inputs_unavailable"]
     refused = [line for line in capsys.readouterr().err.splitlines() if refusal in line]
     assert len(refused) == 1
     assert refused[0].startswith("Release recovery refused: ")
