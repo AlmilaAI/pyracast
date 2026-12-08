@@ -14,7 +14,7 @@ from urllib.parse import urlsplit
 import pytest
 
 from tests.support import browser
-from tests.support.browser import Gateway
+from tests.support.gateway import Gateway, serving
 
 
 class Upstream(ThreadingHTTPServer):
@@ -66,7 +66,7 @@ class Answer(BaseHTTPRequestHandler):
 
 
 @contextmanager
-def serving(server: ThreadingHTTPServer) -> Iterator[None]:
+def running(server: ThreadingHTTPServer) -> Iterator[None]:
     thread = threading.Thread(target=server.serve_forever)
     thread.start()
     try:
@@ -81,7 +81,7 @@ def serving(server: ThreadingHTTPServer) -> Iterator[None]:
 def upstreams() -> Iterator[tuple[Upstream, Upstream, Gateway]]:
     backend, frontend = Upstream("backend"), Upstream("frontend")
     gateway = Gateway(backend.url, frontend.url)
-    with serving(backend), serving(frontend), serving(gateway):
+    with running(backend), running(frontend), running(gateway):
         yield backend, frontend, gateway
 
 
@@ -178,7 +178,7 @@ def test_the_browser_gateway_answers_bad_gateway_while_an_upstream_is_down() -> 
     backend.server_close()
     frontend = Upstream("frontend")
     gateway = Gateway(stopped, frontend.url)
-    with serving(frontend), serving(gateway):
+    with running(frontend), running(gateway):
         response = request(gateway, "GET", "/api/session/")
 
     assert response.status == 502
@@ -188,7 +188,7 @@ def test_the_browser_gateway_answers_bad_gateway_while_an_upstream_is_down() -> 
 @pytest.mark.django_db(transaction=True, databases=["default", "auth_cache"])
 def test_the_browser_gateway_authenticates_against_the_live_database(live_server: Any) -> None:
     accounts = browser.seed_accounts()
-    with browser.serving(live_server.url) as gateway, browser.live_settings(gateway.origin):
+    with serving(live_server.url) as gateway, browser.live_settings(gateway.origin):
         connection = http.client.HTTPConnection("127.0.0.1", gateway.server_port, timeout=5)
         try:
             connection.request("GET", "/api/session/")

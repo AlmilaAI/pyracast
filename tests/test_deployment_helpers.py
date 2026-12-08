@@ -18,6 +18,7 @@ import pytest
         "operations_events.py",
         "operations_log.py",
         "pin_release_images.py",
+        "pinned_image.py",
         "rehearsal.py",
         "release_record.py",
         "release_scope.py",

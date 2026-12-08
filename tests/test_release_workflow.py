@@ -3145,6 +3145,22 @@ def test_no_workflow_runs_for_pull_request_targets_and_every_action_is_pinned_by
                     assert PINNED_ACTION.fullmatch(str(candidate["uses"])), candidate["uses"]
 
 
+USES_LINE = re.compile(r"\s*(?:- )?uses: (?P<value>.*)")
+PINNED_ACTION_WITH_RELEASE = re.compile(rf"{PINNED_ACTION.pattern} # v\d+(?:\.\d+){{0,2}}")
+
+
+@pytest.mark.parametrize("path", workflow_files(), ids=lambda path: path.name)
+def test_every_uses_line_names_its_action_commit_and_release_in_plain_text(path: Path) -> None:
+    values = [
+        found["value"]
+        for line in path.read_text(encoding="utf-8").splitlines()
+        if (found := USES_LINE.fullmatch(line))
+    ]
+
+    assert values
+    assert [value for value in values if not PINNED_ACTION_WITH_RELEASE.fullmatch(value)] == []
+
+
 def test_in_ci_only_jobs_of_one_api_call_may_write_and_only_to_actions() -> None:
     writers = {
         identifier: job["permissions"]

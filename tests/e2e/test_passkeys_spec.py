@@ -1,7 +1,8 @@
 import pytest
 from allauth.mfa.models import Authenticator
 
-from tests.support.browser import Gateway, live_settings, run_spec, seed_accounts
+from tests.support.browser import live_settings, run_spec, seed_accounts
+from tests.support.gateway import Gateway
 
 pytestmark = pytest.mark.django_db(transaction=True, databases=["default", "auth_cache"])
 
