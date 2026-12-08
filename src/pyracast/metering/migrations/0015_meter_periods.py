@@ -23,7 +23,13 @@ def _identifier(value: object, maximum: int) -> int | None:
     )
 
 
-def _unmatched_events(apps: Apps, schema_editor: BaseDatabaseSchemaEditor) -> list[Any]:
+def _code(value: object) -> str | None:
+    return value if isinstance(value, str) and value else None
+
+
+def _unmatched_events(
+    apps: Apps, schema_editor: BaseDatabaseSchemaEditor
+) -> list[tuple[int, str | None]]:
     """Connection events without their revision row, typed as 0005 types them."""
     stored = set(
         stored_rows(apps, schema_editor, "metering.EpiasConnectionRevision").values_list(
@@ -37,14 +43,15 @@ def _unmatched_events(apps: Apps, schema_editor: BaseDatabaseSchemaEditor) -> li
         .values_list("plant_id", "details")
     ):
         identity = details if isinstance(details, dict) else {}
+        code = _code(identity.get("eic"))
         key = (
             plant_id,
             _identifier(identity.get("revision"), INTEGER_MAX),
-            identity.get("eic"),
+            code,
             _identifier(identity.get("provider_plant_id"), BIGINT_MAX),
         )
         if key not in stored:
-            unmatched.append((plant_id, identity.get("eic")))
+            unmatched.append((plant_id, code))
     return unmatched
 
 
@@ -67,15 +74,17 @@ def _settlement_evidence(
     return evidence
 
 
-def _outage_keys(apps: Apps, schema_editor: BaseDatabaseSchemaEditor) -> set[object]:
+def _outage_keys(apps: Apps, schema_editor: BaseDatabaseSchemaEditor) -> set[int]:
     decisions = stored_rows(apps, schema_editor, "incidents.OutageReferenceDecision")
     candidates = stored_rows(apps, schema_editor, "incidents.OutageCandidate")
-    keys: set[object] = set(
+    keys: set[int] = set(
         decisions.exclude(meter_identity_id=None).values_list("meter_identity_id", flat=True)
     )
     for evidence in candidates.values_list("evidence", flat=True):
         if isinstance(evidence, dict):
-            keys.add(evidence.get("meter_identity_revision_id"))
+            key = _identifier(evidence.get("meter_identity_revision_id"), BIGINT_MAX)
+            if key is not None:
+                keys.add(key)
     return keys
 
 

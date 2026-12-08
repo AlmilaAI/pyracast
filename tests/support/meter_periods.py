@@ -74,7 +74,14 @@ def detach(monkeypatch: pytest.MonkeyPatch, plant: Plant, actor: User, at: datet
 
 
 PLACES = {"Neighbour": (41, 29), "Third": (39, 32), "Handed": (38, 30), "Holder": (37, 35)}
-MORE_PLACES = {"Unproven": (39.5, 35), "Vetoed": (38.5, 33)}
+MORE_PLACES = {
+    "Unproven": (39.5, 35),
+    "Vetoed": (38.5, 33),
+    "Live": (40.5, 31),
+    "Decided": (37.5, 31),
+    "Rejected": (36.5, 33),
+    "Legacy": (39, 27),
+}
 
 
 def second_plant(
