@@ -141,7 +141,7 @@ def test_plant_parameters_refuse_an_angle_as_an_unknown_field() -> None:
     ("entered", "stored"),
     [
         (" 40w 0000 0000 0001 4 ", "40W0000000000014"),
-        ("40W0000\u00a000000000014", "40W0000000000014"),
+        ("40W0000\u00a0000000014", "40W0000000000014"),
         ("\u200b", ""),
         ("\ufeff", ""),
     ],

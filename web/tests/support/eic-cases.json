@@ -109,7 +109,7 @@
         "result": "accepted",
         "code": "40W0000000000014",
         "outsideMarket": false,
-        "why": "Turkish plant shape"
+        "why": "Turkish plant shape with a digit check character"
     },
     {
         "entered": "40W000000000123R",
@@ -123,7 +123,7 @@
         "result": "accepted",
         "code": "40W000000000788C",
         "outsideMarket": false,
-        "why": "Turkish plant shape"
+        "why": "Turkish plant shape with a letter check character after digits"
     },
     {
         "entered": " 40w0000000000014 ",
@@ -140,7 +140,7 @@
         "why": "normalisation: inner spaces removed"
     },
     {
-        "entered": "40W0000\u00a000000000014",
+        "entered": "40W0000\u00a0000000014",
         "result": "accepted",
         "code": "40W0000000000014",
         "outsideMarket": false,

@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING, NoReturn, Self, TypeIs
 
 from django.utils.translation import gettext_lazy as _
 
-from pyracast.eic import AcceptedEic, EicRefusal, RefusedEic, check_eic_format
+from pyracast.eic import AcceptedEic, EicRefusal, RefusedEic, check_eic_format, normalize_eic
 from pyracast.errors import DomainError, ErrorCode
 from pyracast.plants.models import (
     CONFIGURATION_PARAMETERS,
@@ -24,9 +24,12 @@ if TYPE_CHECKING:
 CAPACITY_REFUSED = _("Enter a number greater than zero.")
 MOUNTING_REQUIRED = _("Choose the panel mounting.")
 PRODUCTION_START_REQUIRED = _("Choose the production start date.")
+EIC_MISTYPED = _("This code looks mistyped. Check each character.")
 EIC_REFUSALS: Mapping[EicRefusal, StrOrPromise] = {
     EicRefusal.LENGTH: _("Enter 16 characters."),
     EicRefusal.CHARACTERS: _("Use only letters A-Z, digits or hyphens."),
+    EicRefusal.SHAPE: EIC_MISTYPED,
+    EicRefusal.MISTYPED: EIC_MISTYPED,
 }
 
 
@@ -35,7 +38,7 @@ def _refuse(field: str, message: StrOrPromise) -> NoReturn:
 
 
 def require_eic_format(value: str) -> str:
-    if not value.strip():
+    if not normalize_eic(value):
         return ""
     match check_eic_format(value):
         case AcceptedEic(code=code):

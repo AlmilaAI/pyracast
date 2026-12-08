@@ -3818,6 +3818,15 @@ msgstr "Tahmin bilgilerini düzenle"
 msgid "Enter 16 characters."
 msgstr "16 karakter girin."
 
+msgid "This code looks mistyped. Check each character."
+msgstr "Bu kod hatalı yazılmış görünüyor. Her karakteri kontrol edin."
+
+msgid "This code is exactly as registered with EPİAŞ"
+msgstr "Bu kod EPİAŞ'ta kayıtlı haliyle aynı"
+
+msgid "Code confirmed as registered"
+msgstr "Kod kayıtlı haliyle onaylandı"
+
 msgid "Enter a reason for this revision."
 msgstr "Bu değişiklik için bir gerekçe girin."
 

@@ -81,17 +81,23 @@ def refusal_text(call: Any, accept: str) -> list[str]:
 @pytest.mark.parametrize("accept", LANGUAGES)
 @pytest.mark.parametrize("form", ["site", "plant"])
 @pytest.mark.parametrize(
-    ("change", "field", "texts"),
+    ("change", "field", "texts", "message"),
     [
-        ({"name": "Solar\x00 One"}, "name", NAME),
-        ({"eic": "123"}, "eic", EIC_LENGTH),
-        ({"eic": "48W00000000012_4"}, "eic", EIC_CHARACTERS),
-        ({"eic": "4OW0000000000014"}, "eic", EIC_MISTYPED),
-        ({"eic": "40W0000000000015"}, "eic", EIC_MISTYPED),
+        ({"name": "Solar\x00 One"}, "name", NAME, CHECK),
+        ({"eic": "123"}, "eic", EIC_LENGTH, CHECK),
+        ({"eic": "48W00000000012_4"}, "eic", EIC_CHARACTERS, CHECK),
+        # The writer refuses a new code's shape and last character; its refusal is the message.
+        ({"eic": "4OW0000000000014"}, "eic", EIC_MISTYPED, EIC_MISTYPED),
+        ({"eic": "40W0000000000015"}, "eic", EIC_MISTYPED, EIC_MISTYPED),
     ],
 )
 def test_the_plant_form_answers_a_refused_name_or_eic_with_its_own_sentence(
-    accept: str, form: str, change: dict[str, object], field: str, texts: dict[str, str]
+    accept: str,
+    form: str,
+    change: dict[str, object],
+    field: str,
+    texts: dict[str, str],
+    message: dict[str, str],
 ) -> None:
     system = make_system(approved=True)
     values: dict[str, object] = {
@@ -112,7 +118,7 @@ def test_the_plant_form_answers_a_refused_name_or_eic_with_its_own_sentence(
 
     assert (response.status_code, response.json()) == (
         400,
-        {"code": "invalid_request", "message": CHECK[accept], "fields": {field: texts[accept]}},
+        {"code": "invalid_request", "message": message[accept], "fields": {field: texts[accept]}},
     )
 
 

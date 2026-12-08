@@ -11,6 +11,7 @@ import {
     type ChangeEventHandler,
     type ClipboardEventHandler,
     type FocusEventHandler,
+    type FormEventHandler,
     type InputEventHandler,
     type ReactNode,
     type Ref,
@@ -232,6 +233,7 @@ export function Field({
     placeholder?: string;
     autoComplete?: string;
     autoCapitalize?: string;
+    autoCorrect?: string;
     spellCheck?: boolean;
     inputMode?: "decimal";
     hint?: string;
@@ -241,6 +243,7 @@ export function Field({
     minLength?: number;
     onChange?: ChangeEventHandler<HTMLInputElement>;
     onBlur?: FocusEventHandler<HTMLInputElement>;
+    onInvalid?: FormEventHandler<HTMLInputElement>;
     onInput?: InputEventHandler<HTMLInputElement>;
     onPaste?: ClipboardEventHandler<HTMLInputElement>;
     ref?: Ref<HTMLInputElement>;

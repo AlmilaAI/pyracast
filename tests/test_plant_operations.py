@@ -1030,7 +1030,7 @@ STORED_MISTYPED = "40W0000000000015"
 
 def stored_code(monkeypatch: pytest.MonkeyPatch) -> tuple[System, Plant, Client, str]:
     system, plant = make_plant(monkeypatch)
-    PlantConfiguration.objects.filter(pk=plant.current_configuration_id).update(eic=STORED_MISTYPED)
+    PlantConfiguration.objects.filter(plant=plant).update(eic=STORED_MISTYPED)
     EicLookup.objects.create(
         plant=plant,
         parameters_revision=plant.parameters_revision,

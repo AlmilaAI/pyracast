@@ -1,6 +1,6 @@
 # Connect production by plant EIC
 
-The workspace declares the plant's EIC with its technical details. The declaration transaction records a directory check for the current revision. The metering worker reads the market directories and holds the matching evidence for reconciliation after approval. A current approved configuration can collect with or without a solar provider site.
+The workspace declares the plant's EIC with its technical details. Only a new code the plant-code rule accepts, or one the platform administrator confirmed as registered, reaches the lookup ([plant-configuration-revision](plant-configuration-revision.md)). The declaration transaction records a directory check for the current revision. The metering worker reads the market directories and holds the matching evidence for reconciliation after approval. A current approved configuration can collect with or without a solar provider site.
 
 ## Entry points
 

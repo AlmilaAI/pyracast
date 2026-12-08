@@ -23,7 +23,6 @@ from pyracast.api.serializers import (
     SingleQueryValue,
 )
 from pyracast.change_requests.models import ProductionChangeAction
-from pyracast.eic import EIC_LENGTH
 from pyracast.errors import ENTER_A_VALUE, UNEXPECTED, UNKNOWN_FORECAST_TIME, DomainError, ErrorCode
 from pyracast.forecasts.selection import REQUESTED_MODES, SELECTION_RULES
 from pyracast.local_time import CLOCK_PATTERN
@@ -84,7 +83,15 @@ class AwareDateTime(serializers.DateTimeField):
         return super().to_internal_value(value)
 
 
-@extend_schema_field({"type": "string", "maxLength": EIC_LENGTH})
+@extend_schema_field(
+    {
+        "type": "string",
+        "description": (
+            "16 characters once spaces and invisible characters are removed; "
+            "letters are upper-cased."
+        ),
+    }
+)
 class DeclaredEicField(serializers.CharField):
     def to_internal_value(self, data: Any) -> str:
         try:
