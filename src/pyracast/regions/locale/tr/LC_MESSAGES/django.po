@@ -726,6 +726,9 @@ msgstr ""
 "Bu beklemeyi yalnızca sağlayıcıyla kurtarmayı doğruladıktan sonra kaldırın. "
 "Günlük istek bütçesi korunur."
 
+msgid "Code confirmed as registered"
+msgstr "Kod kayıtlı haliyle onaylandı"
+
 msgid "Collection"
 msgstr "Veri toplama"
 
@@ -3956,6 +3959,12 @@ msgstr ""
 msgid ""
 "This change request no longer matches the plant and cannot be approved."
 msgstr "Bu değişiklik talebi artık santralle uyuşmuyor ve onaylanamaz."
+
+msgid "This code is exactly as registered with EPİAŞ"
+msgstr "Bu kod EPİAŞ'ta kayıtlı haliyle aynı"
+
+msgid "This code looks mistyped. Check each character."
+msgstr "Bu kod hatalı yazılmış görünüyor. Her karakteri kontrol edin."
 
 msgid ""
 "This connection is being validated now. Reload the page in a minute to see "

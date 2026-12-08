@@ -85,7 +85,7 @@ test("a platform administrator creates a workspace, adds a plant and manages mem
     await expect(mounting).toHaveValue("");
     await mounting.selectOption("fixed");
     await page.getByLabel(/^Production start date/).fill("2025-10-23");
-    await page.getByLabel(/^EIC code/).fill("48W0000000001234");
+    await page.getByLabel(/^EIC code/).fill("40W0000000000014");
     await expect(
         page.getByLabel(/^Panel tilt|^Panel azimuth|^Time zone/),
     ).toHaveCount(0);

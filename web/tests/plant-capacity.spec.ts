@@ -1091,7 +1091,7 @@ test("technical details revise the declaration and keep typed dates and market c
     await expect(details.getByLabel("Panel capacity (MWp)")).toHaveCount(0);
     await expect(details.getByLabel(/^Grid export limit/)).toHaveCount(0);
     await date.fill("2025-10-24");
-    await eic.fill("48w0000000000002");
+    await eic.fill("40w0000000000022");
     const save = details.getByRole("button", {
         name: "Save technical details",
     });
@@ -1105,14 +1105,14 @@ test("technical details revise the declaration and keep typed dates and market c
     await save.click();
     await expect(details.getByText(/Someone else changed these/)).toBeVisible();
     await expect(date).toHaveValue("2025-10-02");
-    await expect(eic).toHaveValue("48W0000000000002");
+    await expect(eic).toHaveValue("40W0000000000022");
     expect(writes[1]).toEqual({
         name: "East array",
         inverter_capacity_mw: 4,
         measurement_basis: "net_export",
         mounting_type: "tracking",
         production_start: "2025-10-02",
-        eic: "48W0000000000002",
+        eic: "40W0000000000022",
         expected_revision: 1,
     });
     const inverter = details.getByLabel("Inverter capacity (MW AC, optional)");

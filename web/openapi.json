@@ -9587,7 +9587,7 @@
                     },
                     "eic": {
                         "type": "string",
-                        "maxLength": 16
+                        "description": "16 characters once spaces and invisible characters are removed; letters are upper-cased."
                     },
                     "dc_capacity_mw": {
                         "type": "number",
@@ -9771,7 +9771,7 @@
                     },
                     "eic": {
                         "type": "string",
-                        "maxLength": 16
+                        "description": "16 characters once spaces and invisible characters are removed; letters are upper-cased."
                     },
                     "expected_revision": {
                         "type": "integer",
@@ -11550,7 +11550,7 @@
                     },
                     "eic": {
                         "type": "string",
-                        "maxLength": 16
+                        "description": "16 characters once spaces and invisible characters are removed; letters are upper-cased."
                     },
                     "dc_capacity_mw": {
                         "type": "number",

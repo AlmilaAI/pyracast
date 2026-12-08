@@ -63,6 +63,7 @@ def submit_site(
     *,
     latitude: float,
     longitude: float,
+    eic_confirmed_as_registered: bool = False,
 ) -> Region:
     with transaction.atomic():
         region = submit_region(
@@ -72,5 +73,12 @@ def submit_site(
             latitude=latitude,
             longitude=longitude,
         )
-        create_plant(access, tenant_id, region.pk, parameters, capacity)
+        create_plant(
+            access,
+            tenant_id,
+            region.pk,
+            parameters,
+            capacity,
+            eic_confirmed_as_registered=eic_confirmed_as_registered,
+        )
         return site_queryset(tenant_id).get(pk=region.pk)

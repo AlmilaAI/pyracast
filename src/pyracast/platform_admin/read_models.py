@@ -700,6 +700,8 @@ def _plant_event_detail(action: str, details: Mapping[str, Any]) -> str:
         return ", ".join(str(names[name]) for name in details.get("changed_fields") or ())
     if action == PlantEventAction.EPIAS_DISCONNECTED and (cause := details.get("cause")):
         return str(DisconnectCause(cause).label)
+    if action == PlantEventAction.SUBMISSION_SAVED and details.get("eic_confirmed_as_registered"):
+        return _("Code confirmed as registered")
     return ""
 
 

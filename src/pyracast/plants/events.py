@@ -6,6 +6,7 @@ from django.utils.translation import gettext_lazy
 
 from pyracast.accounts.acting import ActingRole
 from pyracast.event_details import (
+    BOOLEAN,
     INTEGER,
     INTEGERS,
     OPTIONAL_INTEGER,
@@ -59,6 +60,7 @@ ACTIVATION: DetailShape = {
     "enabled_by_id": OPTIONAL_INTEGER,
 }
 AUTOMATION: DetailShape = {"configuration_id": OPTIONAL_INTEGER, "cause": TEXT}
+SUBMISSION: DetailShape = {"eic_confirmed_as_registered": BOOLEAN}
 
 
 def _capacity_rows(value: object) -> bool:
@@ -81,7 +83,7 @@ CAPACITY_DETAILS = {
 }
 PLANT_EVENT_DETAILS: Mapping[str, DetailShape] = {
     PlantEventAction.CAPACITY_CHANGED: CAPACITY_DETAILS,
-    PlantEventAction.SUBMISSION_SAVED: {},
+    PlantEventAction.SUBMISSION_SAVED: SUBMISSION,
     PlantEventAction.CONFIGURATION_CREATED: CHANGED_FIELDS,
     PlantEventAction.PLANT_RENAMED: {"old": TEXT, "new": TEXT},
     PlantEventAction.OBSERVATIONS_IMPORTED: {
@@ -133,7 +135,7 @@ PLANT_EVENT_DETAILS: Mapping[str, DetailShape] = {
 
 CONSOLE_PLANT_EVENT_DETAILS: Mapping[str, frozenset[str]] = {
     PlantEventAction.CAPACITY_CHANGED: frozenset(CAPACITY_DETAILS),
-    PlantEventAction.SUBMISSION_SAVED: frozenset(),
+    PlantEventAction.SUBMISSION_SAVED: frozenset(SUBMISSION),
     PlantEventAction.CONFIGURATION_CREATED: frozenset(CHANGED_FIELDS),
     PlantEventAction.PLANT_RENAMED: frozenset({"old", "new"}),
     PlantEventAction.OBSERVATIONS_IMPORTED: frozenset({"configuration_id", "created", "ids"}),

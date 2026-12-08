@@ -146,7 +146,7 @@ def test_admin_connects_without_membership_and_disconnects_after_approval_is_wit
     page = client.get(url)
     assert b"Connected" in page.content
     assert b"Solar plant" in page.content
-    assert b"40X0000000000001" in page.content
+    assert b"40X000000000001R" in page.content
     assert provider.calls == 1
 
     system.region.status = "suspended"
@@ -410,7 +410,7 @@ def test_pending_or_missing_plant_disables_connection_without_provider_io() -> N
     assert client.put(url).status_code == 405
 
 
-CONSOLE_EIC = "40X0000000000001"
+CONSOLE_EIC = "40X000000000001R"
 LONG_DIRECTORY_NAME = "Northern Ridge Solar Production and Grid Connection Station " * 4
 PRODUCTION_ACTIONS = ("epias_connect", "epias_reconnect", "epias_retry")
 

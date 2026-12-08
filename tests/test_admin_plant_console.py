@@ -14,7 +14,8 @@ from django.db import DatabaseError, connection
 from django.db.models import QuerySet
 from django.http import Http404
 from django.test import Client
-from django.utils import timezone
+from django.urls import reverse
+from django.utils import timezone, translation
 
 from pyracast.accounts.authorization import Member
 from pyracast.accounts.models import Membership, Tenant, WorkspaceRole
@@ -28,12 +29,14 @@ from pyracast.plants.models import (
     Plant,
     PlantCapacityRow,
     PlantConfiguration,
+    PlantEvent,
     PlantSubmission,
     ProductionObservation,
 )
 from pyracast.plants.operations import create_plant
 from pyracast.plants.parameters import PlantParameters
 from pyracast.platform_admin.plants import PlantDetailsForm, SiteForm, save_plant_details
+from pyracast.platform_admin.read_models import recent_activity_context
 from pyracast.regions.models import (
     AuditAction,
     AuditEvent,
@@ -518,11 +521,11 @@ def test_approval_describes_the_applicable_limit_and_suppresses_it_for_held_weat
 def test_an_eic_alone_does_not_give_a_first_approval_a_weather_estimate(
     weather: WeatherScenario,
 ) -> None:
-    plant = weather.plant(approved=False, eic="40X0000000000001")
+    plant = weather.plant(approved=False, eic="40X000000000001R")
     url = f"/admin/plants/{plant.region_id}/"
     page = weather.client.get(url)
     assert b'id="weather-history"' not in page.content
-    assert "40X0000000000001" in page.content.decode()
+    assert "40X000000000001R" in page.content.decode()
     assert "paid calls" not in page.content.decode()
     response = weather.client.post(
         url, form_fields(page.content, "approve") | {"action": "approve"}
@@ -669,7 +672,7 @@ def test_epias_form_prefills_the_declared_eic(site_free: SiteFree) -> None:
         f"/api/tenants/{site_free.tenant.pk}/regions/{site_free.region.pk}/"
         f"plants/{site_free.plant.pk}/"
     )
-    eic = "48W0000000001234"
+    eic = "40W0000000000014"
     saved = client.put(
         path,
         {
@@ -1119,7 +1122,7 @@ def test_a_stale_details_page_asks_for_a_reload_and_a_plant_in_review_updates_it
             dc_capacity_mw="7",
             export_limit_mw="5",
             mounting_type="fixed",
-            eic="48W0000000001234",
+            eic="40W0000000000014",
             inverter_capacity_mw="30",
         ),
     )
@@ -1132,7 +1135,7 @@ def test_a_stale_details_page_asks_for_a_reload_and_a_plant_in_review_updates_it
     ) == (
         7,
         30,
-        "48W0000000001234",
+        "40W0000000000014",
     )
     assert not PlantConfiguration.objects.filter(plant=plant).exists()
     invalid = client.post(url, details(client, system.region, latitude="-91"))
@@ -1249,3 +1252,166 @@ def test_a_details_save_that_finds_the_plant_approved_under_its_lock_answers_not
 
     configuration = PlantConfiguration.objects.get(plant=plant)
     assert (configuration.revision, configuration.inverter_capacity_mw) == (1, None)
+
+
+CONSOLE_MISTYPED = "This code looks mistyped. Check each character."
+CONFIRMATION_LABEL = "This code is exactly as registered with EP\u0130A\u015e"
+CONFIRMED_DETAIL = {
+    "en": "Code confirmed as registered",
+    "tr": "Kod kay\u0131tl\u0131 haliyle onayland\u0131",
+}
+CODE_FIELD_ATTRIBUTES = (
+    'autocapitalize="characters"',
+    'autocorrect="off"',
+    'spellcheck="false"',
+    'autocomplete="off"',
+)
+
+
+def named_input(page: str, name: str) -> str | None:
+    found = re.search(rf'<input[^>]*name="{name}"[^>]*>', page)
+    return found.group(0) if found else None
+
+
+def code_input(page: str) -> str:
+    field = named_input(page, "eic")
+    assert field is not None
+    return field
+
+
+def confirmation_box(page: str) -> str | None:
+    return named_input(page, "eic_confirmed_as_registered")
+
+
+def submission_saved(plant: Plant) -> tuple[int | None, dict[str, object]]:
+    event = PlantEvent.objects.filter(plant=plant, action="submission_saved").latest("pk")
+    return event.actor_id, event.details
+
+
+def test_the_platform_administrator_adds_a_plant_whose_registered_code_looks_mistyped() -> None:
+    tenant = Tenant.objects.create(name="Console customer")
+    client, operator = verified_admin()
+    url = f"/admin/workspaces/{tenant.pk}/plants/new/"
+
+    refused = client.post(url, site_values(eic="40W0000000000015"))
+
+    assert refused.status_code == 400
+    page = refused.content.decode()
+    assert CONSOLE_MISTYPED in page
+    assert 'aria-invalid="true"' in code_input(page)
+    box = confirmation_box(page)
+    assert box is not None
+    assert "checked" not in box
+    assert CONFIRMATION_LABEL in page
+    assert not Region.objects.exists()
+
+    saved = client.post(url, site_values(eic="40W0000000000015", eic_confirmed_as_registered="on"))
+
+    assert saved.status_code == 302, saved.content
+    plant = Plant.objects.get(region__tenant=tenant)
+    assert PlantSubmission.objects.get(plant=plant).eic == "40W0000000000015"
+    assert submission_saved(plant) == (operator.pk, {"eic_confirmed_as_registered": True})
+    for language, detail in CONFIRMED_DETAIL.items():
+        with translation.override(language):
+            activity = recent_activity_context(plant.region_id)
+        assert detail in [row.detail for row in activity]
+    event = PlantEvent.objects.get(plant=plant, action="submission_saved")
+    record = client.get(reverse("admin:plants_plantevent_change", args=(event.pk,)))
+    assert '{"eic_confirmed_as_registered": true}' in html.unescape(record.content.decode())
+
+
+def test_a_mistyped_code_keeps_its_ticked_box_when_another_field_is_refused() -> None:
+    tenant = Tenant.objects.create(name="Console customer")
+    client, _ = verified_admin()
+    url = f"/admin/workspaces/{tenant.pk}/plants/new/"
+
+    response = client.post(
+        url,
+        site_values(eic="40W0000000000015", latitude="91", eic_confirmed_as_registered="on"),
+    )
+
+    assert response.status_code == 400
+    box = confirmation_box(response.content.decode())
+    assert box is not None
+    assert "checked" in box
+    assert not Region.objects.exists()
+
+
+def test_a_ticked_box_waives_nothing_but_a_mistyped_code_and_records_only_a_waiver() -> None:
+    tenant = Tenant.objects.create(name="Console customer")
+    client, _ = verified_admin()
+    url = f"/admin/workspaces/{tenant.pk}/plants/new/"
+
+    shape = client.post(url, site_values(eic="4OW0000000000014", eic_confirmed_as_registered="on"))
+
+    assert shape.status_code == 400
+    assert CONSOLE_MISTYPED in shape.content.decode()
+    assert confirmation_box(shape.content.decode()) is None
+    assert not Region.objects.exists()
+    assert confirmation_box(client.get(url).content.decode()) is None
+
+    correct = client.post(
+        url, site_values(eic="40W0000000000014", eic_confirmed_as_registered="on")
+    )
+
+    assert correct.status_code == 302, correct.content
+    plant = Plant.objects.get(region__tenant=tenant)
+    assert submission_saved(plant)[1] == {"eic_confirmed_as_registered": False}
+
+
+def test_plant_details_offer_the_confirmation_only_for_a_new_mistyped_code() -> None:
+    system = make_system()
+    plant = create_plant(
+        Member(system.member),
+        system.tenant.pk,
+        system.region.pk,
+        PlantParameters(production_start=plant_today(), mounting_type="fixed", name="Plant"),
+        Values(5, 5),
+    )
+    PlantSubmission.objects.filter(plant=plant).update(eic="40W0000000000015")
+    client, operator = verified_admin()
+    url = f"/admin/plants/{system.region.pk}/details/"
+
+    unchanged = client.post(
+        url, details(client, system.region, latitude="-91", eic_confirmed_as_registered="on")
+    )
+
+    assert unchanged.status_code == 400
+    assert confirmation_box(unchanged.content.decode()) is None
+
+    refused = client.post(url, details(client, system.region, eic="40W0000000000025"))
+
+    assert refused.status_code == 400
+    page = refused.content.decode()
+    assert CONSOLE_MISTYPED in page
+    assert 'aria-invalid="true"' in code_input(page)
+    assert confirmation_box(page) is not None
+
+    saved = client.post(
+        url,
+        details(client, system.region, eic="40W0000000000025", eic_confirmed_as_registered="on"),
+    )
+
+    assert saved.status_code == 302, saved.content
+    assert PlantSubmission.objects.get(plant=plant).eic == "40W0000000000025"
+    assert submission_saved(plant) == (operator.pk, {"eic_confirmed_as_registered": True})
+
+
+def test_the_console_code_field_takes_a_code_as_it_is_typed() -> None:
+    system = make_system()
+    create_plant(
+        Member(system.member),
+        system.tenant.pk,
+        system.region.pk,
+        PlantParameters(production_start=plant_today(), mounting_type="fixed", name="Plant"),
+        Values(5, 5),
+    )
+    client, _ = verified_admin()
+
+    for url in (
+        f"/admin/workspaces/{system.tenant.pk}/plants/new/",
+        f"/admin/plants/{system.region.pk}/details/",
+    ):
+        field = code_input(client.get(url).content.decode())
+        assert [attribute for attribute in CODE_FIELD_ATTRIBUTES if attribute not in field] == []
+        assert "maxlength" not in field

@@ -180,32 +180,134 @@ for (const language of ["en", "tr"] as const) {
     });
 }
 
-test("the market code keeps its full length and shows the server's field refusals", async ({
+const codeTexts = {
+    en: {
+        label: "EIC code (optional)",
+        hint: "16 characters: letters, digits and hyphens. It is in your plant's market registration.",
+        length: "Enter 16 characters.",
+        mistyped:
+            "This code looks mistyped. Check each character. If it matches your documents, write to Pyracast: info@pyracast.app",
+        outside:
+            "This code does not start with 40W. Compare it with the code in your plant's market registration.",
+    },
+    tr: {
+        label: "EIC kodu (isteğe bağlı)",
+        hint: "16 karakter: harf, rakam ve kısa çizgi. Santralinizin piyasa kaydında yazar.",
+        length: "16 karakter girin.",
+        mistyped:
+            "Bu kod hatalı yazılmış görünüyor. Her karakteri kontrol edin. Belgelerinizdekiyle aynıysa Pyracast'e yazın: info@pyracast.app",
+        outside:
+            "Bu kod 40W ile başlamıyor. Santralinizin piyasa kaydındaki kodla karşılaştırın.",
+    },
+} as const;
+
+test("the plant code is checked when it is left and its error clears at the keystroke that fixes it", async ({
+    page,
+}) => {
+    await declaration(page);
+    const texts = codeTexts.en;
+    const eic = page.getByLabel(texts.label);
+    const length = page.getByText(texts.length, { exact: true });
+    for (const [name, value] of [
+        ["autocapitalize", "characters"],
+        ["autocorrect", "off"],
+        ["spellcheck", "false"],
+        ["autocomplete", "off"],
+    ] as const)
+        await expect(eic).toHaveAttribute(name, value);
+    expect(await eic.getAttribute("maxlength")).toBeNull();
+    await expect(eic).toHaveAccessibleDescription(texts.hint);
+    await eic.fill("40W00000000000");
+    await expect(length).toHaveCount(0);
+    await expect(eic).not.toHaveAttribute("aria-invalid", "true");
+    await eic.blur();
+    await expect(length).toBeVisible();
+    await expect(eic).toHaveAttribute("aria-invalid", "true");
+    await expect(eic).toHaveAccessibleDescription(/^Enter 16 characters\./);
+    await eic.press("End");
+    await eic.pressSequentially("1");
+    await expect(length).toBeVisible();
+    await eic.pressSequentially("4");
+    await expect(length).toHaveCount(0);
+    await expect(eic).not.toHaveAttribute("aria-invalid", "true");
+    await eic.fill("40W0000000000015");
+    await eic.blur();
+    await expect(page.getByText(texts.mistyped, { exact: true })).toBeVisible();
+    await eic.fill(" 40w 0000 0000 0001 4 ");
+    await expect(page.getByText(texts.mistyped, { exact: true })).toHaveCount(
+        0,
+    );
+    await eic.blur();
+    await expect(eic).toHaveValue("40W0000000000014");
+    await eic.fill("40W00000000000014");
+    await expect(eic).toHaveValue("40W00000000000014");
+    await eic.blur();
+    await expect(length).toBeVisible();
+});
+
+test("a plant code of only spaces and invisible characters is emptied when it is left", async ({
+    page,
+}) => {
+    await declaration(page);
+    const eic = page.getByLabel(codeTexts.en.label);
+    await eic.fill(" \u200b\u00a0 ");
+    await eic.blur();
+    await expect(eic).toHaveValue("");
+    await expect(eic).not.toHaveAttribute("aria-invalid", "true");
+    await eic.fill("40W0000000000015");
+    await expect(
+        page.getByText(codeTexts.en.mistyped, { exact: true }),
+    ).toHaveCount(0);
+});
+
+test("nothing is sent while the plant code is refused and a code outside 40W is sent with a warning", async ({
     page,
 }) => {
     const form = await declaration(page);
-    const eic = page.getByLabel("EIC code (optional)");
-    await expect(eic).toBeVisible();
-    await expect(eic).toHaveAttribute("autocapitalize", "characters");
-    await expect(eic).toHaveAttribute("spellcheck", "false");
+    const texts = codeTexts.en;
+    const eic = page.getByLabel(texts.label);
+    const mistyped = page.getByText(texts.mistyped, { exact: true });
     await form.fixed.check();
     await form.panels.fill("50");
     await form.limit.fill("40");
     await form.start.fill("2025-10-01");
-    await eic.fill("48w0000000001234");
+    await eic.fill("40W0000000000015");
+    await expect(mistyped).toHaveCount(0);
     await form.send.click();
-    await expect
-        .poll(() => form.bodies[0])
-        .toMatchObject({ eic: "48W0000000001234" });
-    for (const [index, value, message] of [
-        [1, "48W00000000012345", "Enter 16 characters."],
-        [2, "48W000000000123!", "Use only letters A-Z, digits or hyphens."],
-    ] as const) {
-        form.refuse({ eic: message });
-        await eic.fill(value);
-        await form.send.click();
-        await expect(eic).toBeFocused();
-        await expect(page.getByText(message)).toBeVisible();
-        expect(form.bodies[index]).toMatchObject({ eic: value });
-    }
+    await expect(eic).toBeFocused();
+    await expect(mistyped).toBeVisible();
+    await eic.press("Enter");
+    await expect(mistyped).toBeVisible();
+    await eic.fill("40x000000000001r");
+    await expect(mistyped).toHaveCount(0);
+    await eic.blur();
+    await expect(page.getByText(texts.outside, { exact: true })).toHaveClass(
+        /\bfield-warning\b/,
+    );
+    await expect(page.getByText(texts.hint, { exact: true })).toHaveCount(0);
+    await form.send.click();
+    await expect.poll(() => form.bodies.length).toBe(1);
+    expect(form.bodies[0]).toMatchObject({ eic: "40X000000000001R" });
+    const refusal = "This code looks mistyped. Check each character.";
+    form.refuse({ eic: refusal });
+    await eic.fill("40W0000000000014");
+    await form.send.click();
+    await expect(eic).toBeFocused();
+    await expect(page.getByText(refusal, { exact: true })).toBeVisible();
+    expect(form.bodies).toHaveLength(2);
+    expect(form.bodies[1]).toMatchObject({ eic: "40W0000000000014" });
+});
+
+test("the plant code field speaks Turkish", async ({ page }) => {
+    await declaration(page, "tr");
+    const texts = codeTexts.tr;
+    const eic = page.getByLabel(texts.label);
+    await expect(eic).toHaveAccessibleDescription(texts.hint);
+    await eic.fill("40W0000000000015");
+    await eic.blur();
+    await expect(page.getByText(texts.mistyped, { exact: true })).toBeVisible();
+    await eic.fill("40W00");
+    await expect(page.getByText(texts.length, { exact: true })).toBeVisible();
+    await eic.fill("40X000000000001R");
+    await expect(page.getByText(texts.outside, { exact: true })).toBeVisible();
 });

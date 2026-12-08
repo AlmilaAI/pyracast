@@ -288,7 +288,7 @@ def test_weather_history_needs_current_approved_tracking_and_production(
 ) -> None:
     plant = weather.plant(
         mounting="fixed" if evidence == "fixed" else "tracking",
-        eic="40X0000000000001" if evidence == "eic-only" else "",
+        eic="40X000000000001R" if evidence == "eic-only" else "",
         reference_days=(TODAY - DAY,) if evidence in {"unusable", "superseded"} else (),
     )
     if evidence in {
