@@ -1,4 +1,4 @@
-from datetime import timedelta
+from datetime import datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
@@ -16,7 +16,7 @@ from pyracast.notifications.preparation import prepare_delivery
 from pyracast.notifications.scheduler import enqueue_due
 from tests.support.method_email import TODAY, TOMORROW, enroll_reminder, issue
 from tests.support.notification_transmission import replying
-from tests.support.notifications import SLOT, configured, ready
+from tests.support.notifications import SLOT, configured, prepare_without_wait, ready
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -118,28 +118,46 @@ def test_a_broken_html_template_still_sends_the_same_frozen_plain_notice_on_retr
     assert not any(getattr(message, "alternatives", None) for message in messages)
 
 
-def test_database_failure_during_preparation_remains_durable_unsent_work(
+def test_database_failure_during_preparation_spends_one_attempt_and_retries_after_the_lease(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     delivery = ready()
+    failures = [OperationalError("The database cannot prepare the message.")]
 
-    def unavailable(record: NotificationDelivery, now: object) -> bool:
-        raise OperationalError("The database cannot prepare the message.")
+    def unavailable_once(record: NotificationDelivery, now: datetime) -> None:
+        if failures:
+            raise failures.pop()
+        prepare_delivery(record, now)
 
-    monkeypatch.setattr(jobs, "prepare_delivery", unavailable)
-    with pytest.raises(OperationalError):
-        jobs.process_notification(delivery.pk, SLOT)
+    monkeypatch.setattr(jobs, "prepare_delivery", unavailable_once)
+    monkeypatch.setattr("pyracast.background.clock.time", SimpleNamespace(monotonic=lambda: 0.0))
+    with replying(lambda _: None) as sent:
+        with pytest.raises(OperationalError):
+            jobs.process_notification(delivery.pk, SLOT)
+        delivery.refresh_from_db()
+        assert (delivery.status, delivery.attempts, delivery.prepared_message) == (
+            "sending",
+            1,
+            None,
+        )
+        lease_end = delivery.lease_expires_at
+        assert lease_end is not None
+        assert jobs.pending_notification_ids(lease_end - timedelta(microseconds=1)) == []
+        assert jobs.pending_notification_ids(lease_end) == [delivery.pk]
+        assert not jobs.process_notification(delivery.pk, lease_end)
+        delivery.refresh_from_db()
+        assert (delivery.status, delivery.last_error) == ("retry", "interrupted_connection")
+        assert jobs.process_notification(delivery.pk, delivery.available_at)
     delivery.refresh_from_db()
-    assert delivery.status == "pending"
-    assert delivery.attempts == 0
-    assert delivery.prepared_message is None
+    assert (delivery.status, delivery.attempts) == ("sent", 2)
+    assert len(sent) == 1
 
 
 def test_render_failure_on_retry_keeps_the_prepared_forecast_vintage(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     delivery = ready()
-    assert prepare_delivery(delivery, SLOT)
+    prepare_without_wait(delivery, SLOT)
     delivery.snapshot = ForecastSnapshot.objects.get(
         binding__region_id=delivery.schedule.region_id,
         binding__region_revision=delivery.region_revision,
@@ -175,7 +193,7 @@ def test_a_plain_retry_drops_the_same_day_link_and_keeps_the_prepared_day_ahead_
     tomorrow = issue(facts, TOMORROW, SLOT - timedelta(hours=1), 50)
     (delivery_id,) = enqueue_due(SLOT)
     delivery = NotificationDelivery.objects.get(pk=delivery_id)
-    assert prepare_delivery(delivery, SLOT)
+    prepare_without_wait(delivery, SLOT)
     delivery.refresh_from_db()
     assert delivery.today_issue_id == today.pk
     assert delivery.method_issue_id == tomorrow.pk
@@ -198,7 +216,7 @@ def test_render_failure_of_a_message_without_a_preparation_time_dates_it_at_its_
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     delivery = ready()
-    assert prepare_delivery(delivery, SLOT)
+    prepare_without_wait(delivery, SLOT)
     delivery.forecast_kind, delivery.forecast_complete, delivery.prepared_at = "", None, None
     delivery.save()
 

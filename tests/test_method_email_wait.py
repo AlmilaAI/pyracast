@@ -14,7 +14,7 @@ from pyracast.method_forecasts.models import MethodSlotJob, SlotStatus
 from pyracast.notifications import runtime
 from pyracast.notifications.jobs import process_notification
 from pyracast.notifications.models import NotificationDelivery
-from pyracast.notifications.preparation import prepare_delivery
+from pyracast.notifications.preparation import defer_for_morning_forecast
 from pyracast.orchestration.dispatcher import phases
 from pyracast.orchestration.kinds import REMINDER, register_actors
 from pyracast.plants.capacity import Values
@@ -26,7 +26,7 @@ from tests.support.method_email import MORNING, SENDS, TOMORROW, issue, morning_
 from tests.support.method_email import local_mail as local_mail
 from tests.support.method_issues import enroll
 from tests.support.notification_report_data import report_delivery
-from tests.support.notifications import SLOT, configured
+from tests.support.notifications import SLOT, configured, prepare_without_wait
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -105,7 +105,7 @@ def test_email_waits_for_the_issue_of_its_update_time(
             lease_expires_at=slot + timedelta(minutes=5) if state == "running" else None,
         )
     now = slot + timedelta(minutes=1)
-    assert prepare_delivery(delivery, now) is False
+    assert defer_for_morning_forecast(delivery, now)
     delivery.refresh_from_db()
     assert delivery.available_at == now + timedelta(seconds=30)
     assert delivery.prepared_message is None
@@ -121,7 +121,7 @@ def test_email_waits_for_the_issue_of_its_update_time(
             "lease_expires_at": None,
         },
     )
-    assert prepare_delivery(delivery, selected.issued_at)
+    prepare_without_wait(delivery, selected.issued_at)
     frozen = NotificationDelivery.objects.get(pk=delivery.pk)
     assert frozen.method_issue_id == selected.pk
     assert frozen.forecast_kind == "current"
@@ -150,7 +150,7 @@ def test_email_uses_older_issue_when_an_update_will_not_finish_in_time(
         now = delivery.preparation_deadline + timedelta(minutes=2)
     else:
         now = SLOT
-    assert prepare_delivery(delivery, now)
+    prepare_without_wait(delivery, now)
     assert delivery.forecast_kind == "saved_complete"
     assert delivery.prepared_message is not None
     assert "Newer forecast data was not available." in delivery.prepared_message["body"]
@@ -162,7 +162,7 @@ def test_email_between_update_times_does_not_wait_for_an_update(
 ) -> None:
     _system, _, delivery, facts = method_email
     selected = issue(facts, TOMORROW, MORNING, 63)
-    assert prepare_delivery(delivery, SLOT)
+    prepare_without_wait(delivery, SLOT)
     assert delivery.forecast_kind == "current"
     assert delivery.method_issue_id == selected.pk
 
@@ -195,7 +195,7 @@ def test_email_waits_for_the_morning_update_without_spending_an_attempt(
         lease_expires_at=send + timedelta(minutes=4) if status == SlotStatus.RUNNING else None,
     )
 
-    assert prepare_delivery(selected, now) is False
+    assert defer_for_morning_forecast(selected, now)
     selected.refresh_from_db()
     assert selected.available_at == now + timedelta(seconds=30)
     assert selected.attempts == 0
@@ -205,7 +205,7 @@ def test_email_waits_for_the_morning_update_without_spending_an_attempt(
     MethodSlotJob.objects.filter(pk=job.pk).update(
         status=SlotStatus.SUCCEEDED, finished_at=finished, lease_token=None, lease_expires_at=None
     )
-    assert prepare_delivery(selected, finished)
+    prepare_without_wait(selected, finished)
     selected = NotificationDelivery.objects.get(pk=selected.pk)
     assert selected.method_issue_id == current.pk
     assert selected.forecast_kind == "current"
@@ -235,7 +235,7 @@ def test_email_uses_the_saved_issue_when_the_morning_update_is_unavailable(
             available_at=selected.preparation_deadline,
             status=status,
         )
-    assert prepare_delivery(selected, send + timedelta(minutes=1))
+    prepare_without_wait(selected, send + timedelta(minutes=1))
     selected.refresh_from_db()
     assert selected.method_issue_id == older.pk
     assert selected.forecast_kind == "saved_complete"
@@ -264,4 +264,4 @@ def test_provider_job_status_does_not_delay_the_email(
         if status == CollectionJobStatus.RUNNING
         else None,
     )
-    assert prepare_delivery(selected, send + timedelta(minutes=1))
+    prepare_without_wait(selected, send + timedelta(minutes=1))

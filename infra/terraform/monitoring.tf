@@ -78,7 +78,7 @@ resource "google_monitoring_alert_policy" "readiness" {
 locals {
   # Every operations event a log-match policy alerts on, each with its own policy. A key names an
   # existing policy (backup, runtime, host, certificate, secrets and origin_pull existed first):
-  # renaming one replaces that policy.
+  # renaming one replaces that policy. rate_limit overrides the hourly notification rate.
   operations_alerts = {
     backup            = { event = "pyracast_backup_failed", description = "A database backup failed or the last verified one is older than 90 minutes." }
     backup_setting    = { event = "pyracast_backup_setting_invalid", description = "daily_backups in the host configuration is neither true nor false; an hourly backup run ends failed." }
@@ -86,6 +86,7 @@ locals {
     rehearsal         = { event = "pyracast_rehearsal_unhealthy", description = "The restore rehearsal failed or none passed within eight days." }
     runtime           = { event = "pyracast_runtime_unhealthy", description = "A container stays unhealthy after the watchdog's restart, PostgreSQL or RabbitMQ is unhealthy, or pyracast.service is stopped outside a release." }
     delivery          = { event = "pyracast_delivery_unhealthy", description = "The delivery health check failed; the line names the failing checks with their counts." }
+    steps_waiting     = { event = "pyracast_steps_waiting_for_platform_admin", description = "A customer waits for the platform administrator; the line gives the number of plants. Open Health in the console.", rate_limit = "14400s" }
     watchdog_step     = { event = "pyracast_watchdog_step_failed", description = "One watchdog check could not run; the line names the step." }
     release_blocked   = { event = "pyracast_release_blocked", description = "A release keeps the site in maintenance and the host cannot recover it by itself, or has for more than an hour." }
     host              = { event = "pyracast_host_capacity", description = "The VM has less than 15 percent disk space or 10 percent available memory." }
@@ -117,7 +118,7 @@ resource "google_monitoring_alert_policy" "operations" {
 
   alert_strategy {
     notification_rate_limit {
-      period = "3600s"
+      period = lookup(each.value, "rate_limit", "3600s")
     }
     auto_close = "86400s"
   }

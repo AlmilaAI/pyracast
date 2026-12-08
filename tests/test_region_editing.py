@@ -485,7 +485,7 @@ def test_binding_replacement_rebases_pending_location_request() -> None:
     from pyracast.platform_admin.read_models import recent_activity_context
 
     with translation.override("tr"):
-        labels = [row["action_label"] for row in recent_activity_context(system.region.pk)]
+        labels = [row.label for row in recent_activity_context(system.region.pk)]
     assert any(label.startswith("Konum değişikliği talebi yeni revizyona") for label in labels)
     assert _pending_location_request(system).pk == change.pk
     with raises_code("location_change_already_pending"):

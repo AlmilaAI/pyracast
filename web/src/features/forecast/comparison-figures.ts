@@ -79,6 +79,14 @@ export function rangeCoverage(hours: number, days: number, requested: number) {
     };
 }
 
+export function planDayCoverage(data: Performance) {
+    const count = data.plan_comparison?.compared_plan_days ?? 0;
+    const total = data.days.filter(
+        (day) => day.plan_comparison?.planned_energy_mwh != null,
+    ).length;
+    return count > 0 && count < total ? { count, total } : null;
+}
+
 function difference(value: number, actual: number) {
     if (Math.max(Math.abs(value), Math.abs(actual)) >= exactHundredthsLimit)
         return value - actual;

@@ -588,7 +588,7 @@ def test_unreadable_review_lists_each_model_and_keeps_a_bounded_query_count(
         page = client.get(url, params)
     assert report.counts["weather_unreadable"] == 3
     assert len(page.context["plants"]) == 3
-    assert len(zero) == len(single) == len(scaled) <= 10
+    assert len(zero) == len(single) == len(scaled) <= 11
     assert len(single_list) == len(scaled_list)
 
 

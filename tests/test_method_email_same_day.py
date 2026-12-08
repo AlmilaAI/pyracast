@@ -11,7 +11,7 @@ from pyracast.method_forecasts import issue as method_issue
 from pyracast.notifications.jobs import process_notification
 from pyracast.notifications.mail import message_id
 from pyracast.notifications.models import NotificationDelivery, ReminderSchedule
-from pyracast.notifications.preparation import prepare_delivery
+from pyracast.notifications.preparation import defer_for_morning_forecast
 from pyracast.plants.models import (
     Plant,
     PlantMethodFacts,
@@ -79,7 +79,6 @@ def test_the_email_waits_during_the_window_and_keeps_an_issued_tomorrow(
     today = REFERENCE.date()
     previous = issue(morning.facts, today, REFERENCE - DAY, 55)
     early = WINDOW[1]
-    observed: list[bool] = []
     fake_version(morning.monkeypatch)
     compute = method_issue.forecast
 
@@ -101,8 +100,7 @@ def test_the_email_waits_during_the_window_and_keeps_an_issued_tomorrow(
     tomorrow = morning.rows().get(target_date=REFERENCE.date() + DAY)
     morning.cycle(early + TICK)
     send = NotificationDelivery.objects.get(scheduled_for=early)
-    observed.append(prepare_delivery(send, morning.now))
-    assert observed == [False]
+    assert defer_for_morning_forecast(send, morning.now)
     if failure == "calculation":
         job = morning.job()
         job.attempts = 4

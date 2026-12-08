@@ -4375,3 +4375,21 @@ msgstr "Santral hazırlığı"
 
 msgid "Background work"
 msgstr "Arka plan işleri"
+
+msgid "Steps waiting for you"
+msgstr "Sizi bekleyen adımlar"
+
+msgid "Customers see an incomplete or paused result until you act."
+msgstr "Siz işlem yapana kadar müşteriler eksik ya da duraklatılmış bir sonuç görür."
+
+msgid "Review the plant and units"
+msgstr "Santrali ve üniteleri gözden geçirin"
+
+msgid "Record the outage reference"
+msgstr "Kesinti referansını kaydedin"
+
+msgid "Check the plant code"
+msgstr "Santral kodunu kontrol edin"
+
+msgid "Automatic"
+msgstr "Otomatik"

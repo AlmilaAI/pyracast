@@ -37,6 +37,8 @@ STOPPED_UNIT_STATES = ("failed", "inactive")
 # The unit's TimeoutStartSec leaves 90 s after this deadline for the reports.
 DEADLINE_SECONDS = 210
 DELIVERY_INTERVAL_SECONDS = 300
+# Equals the delivery health check key; host scripts cannot import pyracast.
+STEPS_WAITING = "steps_waiting_for_platform_admin"
 DELIVERY_CHECKED = Path("/var/lib/pyracast/delivery-checked")
 MEMINFO = Path("/proc/meminfo")
 # Traefik renews at one third of the lifetime; below a quarter its renewal has failed for days.
@@ -258,10 +260,14 @@ def check_delivery(run: Run, compose: list[str]) -> None:
                 exit_status=result.returncode,
             )
         else:
-            report("pyracast_delivery_unhealthy", "ERROR", **failing)
+            waiting = failing["alarms"].pop(STEPS_WAITING, 0)
+            if waiting:
+                report("pyracast_steps_waiting_for_platform_admin", "WARNING", plants=waiting)
+            if not waiting or any(failing.values()):
+                report("pyracast_delivery_unhealthy", "ERROR", **failing)
 
 
-def failing_delivery(output: str) -> dict[str, object] | None:
+def failing_delivery(output: str) -> dict[str, Any] | None:
     try:
         printed = json.loads(output)
     except ValueError:

@@ -291,7 +291,13 @@ def test_each_alerted_event_has_its_own_policy_and_the_existing_keys_keep_their_
         name for name, event in EVENTS.items() if event.alerts == "match"
     )
     assert "for_each = local.operations_alerts" in policy
-    assert 'notification_rate_limit { period = "3600s" }' in policy
+    assert (
+        'notification_rate_limit { period = lookup(each.value, "rate_limit", "3600s") }' in policy
+    )
+    rates = alert_rates()
+    assert {key: rates.get(key, "3600s") for key in alerts} == {
+        key: "14400s" if key == "steps_waiting" else "3600s" for key in alerts
+    }
     assert '"${each.value.event}: ${each.value.description} ' in policy
     assert "alert_policy_per_event" not in monitoring()
     assert "alert_policy_per_event" not in VARIABLES.read_text(encoding="utf-8")
@@ -418,6 +424,30 @@ def test_a_test_alert_names_an_event_of_the_vocabulary(
 
     assert refused.value.code == 2
     assert "invalid choice" in capsys.readouterr().err
+
+
+def alert_rates() -> dict[str, str]:
+    block = re.search(r"^  operations_alerts = \{\n(.*?)\n  \}$", monitoring(), re.S | re.M)
+    assert block
+    return dict(re.findall(r'^\s+(\w+)\s*=\s*\{[^}]*rate_limit\s*=\s*"(\d+s)"', block[1], re.M))
+
+
+def test_steps_waiting_page_through_their_own_policy_at_most_every_four_hours(
+    written: Callable[[str, bool], dict[str, Any]],
+) -> None:
+    event = EVENTS["pyracast_steps_waiting_for_platform_admin"]
+    line = written("pyracast_steps_waiting_for_platform_admin", True)
+    policy = " ".join(
+        resources(monitoring(), "google_monitoring_alert_policy")["operations"].split()
+    )
+
+    assert (event.severity, event.alerts, dict(event.sample)) == ("WARNING", "match", {"plants": 1})
+    assert [key for key, terms in log_policies().items() if matches(terms, line)] == [
+        "steps_waiting"
+    ]
+    assert operations_alerts()["delivery"] == "pyracast_delivery_unhealthy"
+    assert alert_rates() == {"steps_waiting": "14400s"}
+    assert 'period = lookup(each.value, "rate_limit", "3600s")' in policy
 
 
 RELEASE_RECOVERY_STATES = {

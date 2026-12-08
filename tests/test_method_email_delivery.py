@@ -14,7 +14,6 @@ from pyracast.mail.errors import NotSentError
 from pyracast.notifications.jobs import process_notification
 from pyracast.notifications.models import NotificationDelivery
 from pyracast.notifications.overview import reminder_overview
-from pyracast.notifications.preparation import prepare_delivery
 from pyracast.orchestration.delivery_health import delivery_health
 from pyracast.plants.models import ForecastSeries, Plant, PlantMethodFacts, PublishedSeries
 from tests.support.domain import System
@@ -23,7 +22,7 @@ from tests.support.method_email import local_mail as local_mail
 from tests.support.method_email import method_email as method_email
 from tests.support.notification_preparation import complete_saved
 from tests.support.notification_transmission import replying
-from tests.support.notifications import SLOT
+from tests.support.notifications import SLOT, prepare_without_wait
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -33,7 +32,7 @@ def test_delivery_records_and_protects_its_tomorrow_issue(
 ) -> None:
     system, _, delivery, facts = method_email
     issued = issue(facts, TOMORROW, SLOT - timedelta(hours=2), 70, delay=timedelta(minutes=2))
-    assert prepare_delivery(delivery, SLOT)
+    prepare_without_wait(delivery, SLOT)
     delivery.refresh_from_db()
     assert delivery.method_issue_id == issued.pk
     assert delivery.snapshot_id is None

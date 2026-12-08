@@ -971,3 +971,85 @@ def test_origin_pull_enforcement_is_checked_between_releases(
     expected = [("127.0.0.1", host.PUBLIC_HTTPS_PORT, "example.com", None, 5.0)]
     assert probes == (expected if origin_pull == "required" else [])
     assert watched.heartbeat() == {"state": "ok"}
+
+
+WAITING = "pyracast_steps_waiting_for_platform_admin"
+
+
+def waiting_report(alarms: dict[str, int], **fields: object) -> str:
+    return json.dumps(
+        {
+            "alarms": alarms,
+            "unhealthy_dispatch_phases": [],
+            "broker": {"reachable": True, "queues": {}},
+            **fields,
+        }
+    )
+
+
+def test_steps_waiting_alone_write_their_own_warning_and_no_delivery_failure(
+    watched: Host,
+) -> None:
+    watched.delivery = 1
+    watched.delivery_output = waiting_report({"steps_waiting_for_platform_admin": 2})
+
+    assert watchdog.main() == 0
+    assert [event for event in watched.events if event[0] == WAITING] == [
+        (WAITING, "WARNING", {"plants": 2})
+    ]
+    assert "pyracast_delivery_unhealthy" not in watched.names()
+
+
+def test_steps_waiting_beside_a_delivery_failure_write_both_events_each_check(
+    watched: Host,
+) -> None:
+    watched.delivery = 1
+    watched.delivery_output = waiting_report(
+        {"steps_waiting_for_platform_admin": 2, "overdue_collections": 1}
+    )
+
+    watchdog.main()
+    os.utime(watched.delivery_checked, (0, 0))
+    watchdog.main()
+
+    assert watched.details(WAITING) == [{"plants": 2}, {"plants": 2}]
+    assert (
+        watched.details("pyracast_delivery_unhealthy")
+        == [
+            {
+                "alarms": {"overdue_collections": 1},
+                "dispatch_phases": [],
+                "broker_unreachable": False,
+                "missing_queues": [],
+            }
+        ]
+        * 2
+    )
+
+
+def test_a_failed_check_that_names_no_cause_still_reports_a_delivery_failure(
+    watched: Host,
+) -> None:
+    watched.delivery = 1
+    watched.delivery_output = waiting_report({})
+
+    watchdog.main()
+
+    assert WAITING not in watched.names()
+    assert watched.details("pyracast_delivery_unhealthy") == [
+        {"alarms": {}, "dispatch_phases": [], "broker_unreachable": False, "missing_queues": []}
+    ]
+
+
+def test_an_unreadable_report_with_waiting_steps_reports_only_the_delivery_failure(
+    watched: Host,
+) -> None:
+    watched.delivery = 1
+    watched.delivery_output = '{"alarms": {"steps_waiting_for_platform_admin": 2}}'
+
+    watchdog.main()
+
+    assert WAITING not in watched.names()
+    assert watched.details("pyracast_delivery_unhealthy") == [
+        {"outcome": "unreadable", "exit_status": 1}
+    ]

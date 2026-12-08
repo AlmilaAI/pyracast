@@ -1,6 +1,6 @@
 import logging
 from collections import defaultdict
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from functools import reduce
@@ -52,6 +52,7 @@ from pyracast.notifications.models import (
     PreparedMessageKind,
 )
 from pyracast.notifications.operations import invalid_recipient_region_ids
+from pyracast.orchestration import waiting_steps as waiting
 from pyracast.orchestration.kinds import QUEUES
 from pyracast.plants import training
 from pyracast.plants.models import CalibrationRun, CalibrationStatus, Plant, active_plant
@@ -137,9 +138,17 @@ def _stale(window: Window) -> Q:
     )
 
 
-def _invalid_recipients(_: Window) -> Q:
+def _regions(ids: Collection[int]) -> Q:
     # An empty IN () would empty the whole aggregate statement; a primary key is never null.
-    return Q(pk__in=ids) if (ids := invalid_recipient_region_ids()) else Q(pk__isnull=True)
+    return Q(pk__in=ids) if ids else Q(pk__isnull=True)
+
+
+def _invalid_recipients(_: Window) -> Q:
+    return _regions(invalid_recipient_region_ids())
+
+
+def _steps_waiting(window: Window) -> Q:
+    return _regions(waiting.waiting_steps(window.now).keys())
 
 
 def _calibration_claimable_at() -> Greatest:
@@ -226,6 +235,7 @@ CHECKS: tuple[Check, ...] = (
         "plants",
         lambda window: Q(pk__in=regions_with_weather_key_refusal(window.recent)),
     ),
+    Check(waiting.CHECK_KEY, "plants", _steps_waiting),
     Check("regions_without_recent_forecasts", "plants", _stale),
     Check(
         "provider_cooldowns",

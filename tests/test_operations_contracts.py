@@ -1924,3 +1924,22 @@ def test_the_smoke_tells_an_enforcing_entrypoint_from_one_whose_authority_is_rej
     observed = rejected.index(f"[[ $refused == 1 && $observed == *'{probe_origin_pull.CLOSED}'* ]]")
     assert loopback < observed < rejected.index('refused_handshake "${edge[@]}"\n')
     assert rejected.index('refused_handshake "${edge[@]}"\n') < rejected.index("\nready\n")
+
+
+def test_only_the_watchdog_runs_the_delivery_health_check_and_it_splits_the_waiting_steps() -> None:
+    from pyracast.orchestration.delivery_health import check
+
+    runners = sorted(
+        path.relative_to(ROOT).as_posix()
+        for folder in ("deploy", ".github")
+        for path in (ROOT / folder).rglob("*")
+        if path.is_file()
+        and "__pycache__" not in path.parts
+        and any(
+            "check_delivery_health" in line and not line.lstrip().startswith("#")
+            for line in path.read_text(encoding="utf-8", errors="replace").splitlines()
+        )
+    )
+
+    assert runners == ["deploy/watchdog.py"]
+    assert check(watchdog.STEPS_WAITING).key == watchdog.STEPS_WAITING

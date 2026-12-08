@@ -583,3 +583,39 @@ def test_an_interrupted_purge_of_a_plant_with_saved_recipient_choices_resumes_to
     assert not Region.objects.filter(pk=system.region.pk).exists()
     assert not ReminderMemberRole.objects.exists()
     assert Membership.objects.filter(user=holder).exists()
+
+
+@pytest.mark.parametrize("declared", [True, False], ids=["declared_code", "no_declared_code"])
+def test_the_recycle_bin_disconnects_the_meter_in_the_name_of_the_person_who_trashed_it(
+    monkeypatch: pytest.MonkeyPatch, declared: bool
+) -> None:
+    from pyracast import trash
+    from pyracast.metering.models import EpiasConnection
+    from tests.support.metering import PROVIDER_PLANT, connect
+
+    system, plant = make_plant(monkeypatch, eic=(PROVIDER_PLANT.eic or "") if declared else "")
+    connect(plant, system.admin)
+
+    def fail_later(*arguments: object) -> None:
+        raise RuntimeError("after the meter")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(trash, "cancel_region_weather_loads", fail_later)
+        with pytest.raises(RuntimeError):
+            trash_region(Member(system.member), system.tenant.pk, system.region.pk)
+    assert not PlantEvent.objects.filter(plant=plant, action="epias_disconnected").exists()
+
+    trash_region(Member(system.member), system.tenant.pk, system.region.pk)
+
+    event = PlantEvent.objects.get(plant=plant, action="epias_disconnected")
+    assert (event.actor_id, event.details["origin"], event.details["cause"]) == (
+        system.member.pk,
+        "workspace",
+        "bin",
+    )
+    meter = EpiasConnection.objects.get(plant=plant)
+    assert (meter.enabled, meter.reconnect_required, meter.disconnected_by_id) == (
+        False,
+        not declared,
+        None,
+    )

@@ -325,7 +325,8 @@ Inspect the host from `/opt/pyracast/current` as root with
   so after a change there run `plan` and `apply`.
 - **Background delivery:** HTTP readiness does not prove the dispatcher or the queues. The
   watchdog runs `pyracast check_delivery_health` in `api` at most every five minutes; run it by
-  hand and read the administration Operations screen. Never resend an email marked `uncertain`
+  hand and read the administration Operations screen. The command exits non-zero while any alarm
+  counts, including steps waiting for the platform administrator; no release step reads it. Never resend an email marked `uncertain`
   automatically.
 - **Host supervision:** `pyracast-watchdog.timer` checks capacity, release block, backup age,
   restore rehearsal, the service unit, containers, delivery, the origin certificate and origin
@@ -462,7 +463,7 @@ writes the copy only to empty it when it expired or the person removed it on a s
 
 The host scripts write these events to the `pyracast-operations` log; `deploy/operations_events.py`
 holds the list with each event's severity and alert. A `match` event has its own log-match policy
-in `monitoring.tf` with at most one notification an hour; `pyracast_runtime_restarted` alerts
+in `monitoring.tf` with at most one notification an hour (`steps_waiting` every four hours); `pyracast_runtime_restarted` alerts
 through a threshold on its log-based metric, the heartbeat through its absence, and every other
 event raises no alert. Lines carry ids, states and counts only.
 `sudo python3 /opt/pyracast/current/deploy/operations_events.py --test-alert EVENT` writes one
@@ -478,6 +479,7 @@ as a heartbeat or a restart. Never delete `release-blocked` by hand.
 | `pyracast_runtime_unhealthy` | A container stays unhealthy after the restart, PostgreSQL or RabbitMQ is unhealthy (`services`), or `pyracast.service` is failed or inactive while no release or stop holds the release lock (`unit_state`) | `compose ps`, `compose logs --tail 100 SERVICE`, `systemctl status pyracast.service` | Fix the cause; `systemctl restart pyracast` once it is gone. When `journalctl -u pyracast-release-recovery.service` shows `unit_start_failed`, the host tried to start `pyracast.service` three times in this boot after a marker was removed: find the cause with `journalctl -u pyracast.service`, then start it by hand |
 | `pyracast_runtime_restarted` | The watchdog restarted `services` and they recovered. One line notifies nobody; three runs that restart containers within an hour raise the repeated-restarts alert (counted in total, not per service). A test alert writes a test line, which that count leaves out, so it can neither raise nor hide the alert | The container's last exit: `docker inspect --format '{{.State.ExitCode}} {{.State.OOMKilled}} {{.State.FinishedAt}}' CONTAINER`; memory: `free -m`, `docker stats --no-stream`; the release that preceded the first restart: the release log, `readlink /opt/pyracast/current` | Fix what the exit names; if the loop began with a release, release a fix or revert |
 | `pyracast_delivery_unhealthy` | The delivery health check failed: `alarms` with counts, `dispatch_phases`, `broker_unreachable`, `missing_queues`; `outcome: unreadable` when it printed no report | The Operations page, `pyracast check_delivery_health` in `api` | Restart the worker or dispatcher it names; correct the data the check lists |
+| `pyracast_steps_waiting_for_platform_admin` | `plants` plants each wait for a step only the platform administrator can take (plan link review, plan basis, outage reference, plant code); the delivery check names them under `steps_waiting_for_platform_admin`. Its policy mails at most every four hours | The console's Health page, item "Steps waiting for you", and its plant list | Act on each listed plant through its link. The outage reference has no console control: build a benchmark off the host and run `pyracast select_outage_reference --plant-id … --configuration-id … [--meter-identity-id …] --benchmark FILE` in `api` ([outage-management](flows/outage-management.md)). The alarm clears at the next check |
 | `pyracast_release_blocked` | The site has been in maintenance for `hours` since the attempt that began the block, and `recovery` names the state the host's recovery assessed; the recovery reports it on every run that finds the state, the watchdog with `over_an_hour` once the block is older than an hour | "Host recovery states" below, `journalctl -u pyracast-release-recovery.service`, the release log | What the state's line under "Host recovery states" says |
 | `pyracast_release_recovered` | The host finished what an interrupted release or recovery left. `database_unchanged`: the previous release serves again on its unchanged database and the marker is removed. `unit_start_unfinished`: a recovery had removed the marker and was stopped before it started `pyracast.service`; the host started it | `journalctl -u pyracast-release-recovery.service` | `database_unchanged`: release the interrupted revision again. `unit_start_unfinished`: nothing |
 | `pyracast_certificate_expiring` | The origin certificate has less than a quarter of its lifetime left: renewal is failing | Gateway logs, port 80 reachability | Fix the ACME challenge; the gateway renews by itself |

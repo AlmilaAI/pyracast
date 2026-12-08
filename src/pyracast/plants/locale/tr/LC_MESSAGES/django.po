@@ -181,3 +181,60 @@ msgstr "Geçici"
 
 msgid "Yes"
 msgstr "Evet"
+
+msgid "Plant code changed"
+msgstr "Santral kodu değiştirildi"
+
+msgid "Plant code removed"
+msgstr "Santral kodu kaldırıldı"
+
+msgid "Disconnected by hand"
+msgstr "Elle kesildi"
+
+msgid "Provider connection"
+msgstr "Sağlayıcı bağlantısı"
+
+msgid "Submission saved"
+msgstr "Başvuru kaydedildi"
+
+msgid "Observations imported"
+msgstr "Gözlemler içe aktarıldı"
+
+msgid "Production changed"
+msgstr "Üretim değişti"
+
+msgid "EPIAS connected"
+msgstr "EPİAŞ bağlandı"
+
+msgid "EPIAS disconnected"
+msgstr "EPİAŞ bağlantısı kesildi"
+
+msgid "Calibration requested"
+msgstr "Kalibrasyon istendi"
+
+msgid "Calibration scheduled"
+msgstr "Kalibrasyon planlandı"
+
+msgid "Calibration completed"
+msgstr "Kalibrasyon tamamlandı"
+
+msgid "Calibration activated"
+msgstr "Kalibrasyon etkinleştirildi"
+
+msgid "Calibration automatically activated"
+msgstr "Kalibrasyon otomatik etkinleştirildi"
+
+msgid "Calibration reset"
+msgstr "Kalibrasyon sıfırlandı"
+
+msgid "Automatic calibration enabled"
+msgstr "Otomatik kalibrasyon açıldı"
+
+msgid "Automatic calibration disabled"
+msgstr "Otomatik kalibrasyon kapatıldı"
+
+msgid "Automatic calibration skipped"
+msgstr "Otomatik kalibrasyon atlandı"
+
+msgid "Outage history rechecked"
+msgstr "Kesinti geçmişi yeniden kontrol edildi"

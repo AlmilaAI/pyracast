@@ -373,7 +373,7 @@ def test_interrupted_transmission_never_retries_ambiguous_delivery() -> None:
     assert delivery.status == "uncertain"
 
 
-def test_a_delivery_is_sending_only_with_prepared_content_in_a_known_state() -> None:
+def test_a_delivery_marked_for_transmission_holds_its_prepared_content() -> None:
     delivery = ready()
     rows = NotificationDelivery.objects.filter(pk=delivery.pk)
     lease = {"lease_token": uuid.uuid4(), "lease_expires_at": SLOT}
@@ -382,13 +382,15 @@ def test_a_delivery_is_sending_only_with_prepared_content_in_a_known_state() -> 
         transaction.atomic(),
     ):
         rows.update(status="unavailable")
+    rows.update(status="sending", prepared_message=None, **lease)
+    assert rows.get().status == "sending"
     with (
         pytest.raises(IntegrityError, match="notificationdelivery_prepared_message_chk"),
         transaction.atomic(),
     ):
-        rows.update(status="sending", prepared_message=None, **lease)
-    rows.update(status="sending", prepared_message={"kind": "unavailable"}, **lease)
-    assert rows.get().status == "sending"
+        rows.update(transmit_started_at=SLOT)
+    rows.update(prepared_message={"kind": "unavailable"}, transmit_started_at=SLOT)
+    assert rows.get().transmit_started_at == SLOT
 
 
 @pytest.mark.parametrize("field", ["region_revision", "preparation_deadline"])
