@@ -10,6 +10,16 @@ A landing on `main` reaches production through `.github/workflows/release.yml` a
   a commit that `main` has moved past ends green before `deploy` and cancels itself once `deploy` has started,
   so it records no deployment.
 - `deploy/release_authorization.py` reads CI jobs by display name: renaming a job it names breaks releases.
+- A push of `main` skips its test suites only when the newest merge queue run of that exact commit passed every
+  job and ended before `main` reached it, within 24 hours, and nothing `main` gained since its last successful
+  push run touches a pipeline path (`PIPELINE_DIRECTORIES` and `PIPELINE_FILES` there), so a pipeline change
+  runs `main` in full once. CI's first job, Release and Sonar main judge this one proof (`prove_landing`); a
+  fact that cannot be read proves nothing.
+- While `/var/lib/pyracast/release-blocked` exists, the first attempt of a Release that CI started exits 3
+  under the release lock and changes nothing; only an operator's dispatch or re-run installs over a held
+  maintenance. A held Release does not run again when the host's recovery timer later ends the maintenance.
+- Each Release is named after the CI run, attempt and commit it judges (`run-name`); the landing tools read the
+  commit from that name, because a `workflow_run` run's own head can be a newer `main` commit.
 - A change only to unshipped paths (`ALLOWLIST` in `deploy/release_scope.py`) does not release on its own. A
   dispatch of Release always releases; a dispatch of CI alone does not.
 - Checks that refuse a release run before maintenance, leaving the live release untouched; each release has
@@ -20,8 +30,8 @@ A landing on `main` reaches production through `.github/workflows/release.yml` a
 - When a release leaves its marker, the host's recovery timer restarts the release in `current` only while
   no session or upgrade checkpoint records a database change and no other broker image opened the broker
   data: once `migrate` may have run, nothing shows an older release can serve the schema, and RabbitMQ does
-  not guarantee downgrades. A release refuses to start while an interrupted `restore` holds the maintenance,
-  which would put it on a partly restored database.
+  not guarantee downgrades. Every release, automatic or not, refuses first (exit 2) while an interrupted
+  `restore` holds the maintenance, which would put it on a partly restored database.
 - Lock, marker, no `migrate --fake` and forward-only major upgrades: DEPLOYMENT.md
   [Operations and recovery](../DEPLOYMENT.md#operations-and-recovery) and
   [Major-upgrade recovery](../DEPLOYMENT.md#major-upgrade-recovery).

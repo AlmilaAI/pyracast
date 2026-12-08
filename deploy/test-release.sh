@@ -534,7 +534,7 @@ began = datetime.datetime.fromisoformat(record['started_at'])
 assert began.utcoffset() == datetime.timedelta(0), record
 PY
 }
-for MODE in killed-recovery-cleanup resume-after-broker-failed mixed-handoff interrupted-restore pg19-success pg19-stage-fails pg19-write-fails pg19-retry pg19-resume-promoted pg19-resume-same pg19-resume-sync-fails pg19-foreign-marker preflight deploy-check plan secrets units-invalid metadata check-secrets image public-broker live-artifact redeploy-preflight drain backup support-postgres support-rabbit resume-failed resume-unready stop-failed switch maintenance-backup migration legacy-migration health tls response success prune first-success redeploy final-start first-backup killed-backup killed lock-wait lock-timeout maintenance-success maintenance-migration maintenance-replaced maintenance-prepared maintenance-record-invalid record-invalid retry-migration retry-backup recovered cancelled origin-pull origin-pull-edge origin-pull-challenge first-origin-pull first-origin-pull-edge; do
+for MODE in killed-recovery-cleanup resume-after-broker-failed mixed-handoff interrupted-restore pg19-success pg19-stage-fails pg19-write-fails pg19-retry pg19-resume-promoted pg19-resume-same pg19-resume-sync-fails pg19-foreign-marker preflight deploy-check plan secrets units-invalid metadata check-secrets image public-broker live-artifact redeploy-preflight drain backup support-postgres support-rabbit resume-failed resume-unready stop-failed switch maintenance-backup migration legacy-migration health tls response success prune first-success redeploy final-start first-backup killed-backup killed lock-wait lock-timeout maintenance-success maintenance-migration maintenance-replaced maintenance-prepared maintenance-record-invalid record-invalid retry-migration retry-held retry-backup recovered cancelled origin-pull origin-pull-edge origin-pull-challenge first-origin-pull first-origin-pull-edge; do
   export MODE RUN=1
   cp /host.json /etc/pyracast/host.json
   if [[ $MODE == *origin-pull* ]]; then
@@ -778,6 +778,17 @@ PY
     marker_records
     cp /var/lib/pyracast/release-blocked /first-marker
     touch -d @946684800 /var/lib/pyracast/release-blocked
+    if [[ $MODE == retry-held ]]; then
+      # An automatic release never installs while production is blocked, and changes nothing.
+      revision=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb RELEASE_AUTOMATIC=1 next_run 2
+      [[ "$result" == 3 ]]
+      grep -Fxq 'Release bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb was not installed: production is blocked by an earlier release or a reset session (/var/lib/pyracast/release-blocked). Nothing was changed. Recover it as the release log of that attempt says, then dispatch Release or re-run this run.' /result
+      cmp /first-session.json "$session"
+      cmp /first-marker /var/lib/pyracast/release-blocked
+      [[ "$(stat -c %Y /var/lib/pyracast/release-blocked)" == 946684800 ]]
+      [[ "$(readlink /opt/pyracast/current)" == "$old_release" ]]
+      [[ ! -e /migration-entered && ! -e /backup-entered && ! -s /calls ]]
+    fi
     next_run 2
   elif [[ $MODE == recovered ]]; then
     # A release fails in migrate and the printed restore brings the data back from the archive
@@ -971,7 +982,7 @@ PY
           resume-unready) [[ "$result" == 42 ]] ;;
           stop-failed) [[ "$result" == 47 ]] ;;
           switch) [[ "$result" == 59 ]] ;;
-          migration|maintenance-migration|maintenance-replaced|maintenance-prepared|legacy-migration|retry-migration) [[ "$result" == 43 ]] ;;
+          migration|maintenance-migration|maintenance-replaced|maintenance-prepared|legacy-migration|retry-migration|retry-held) [[ "$result" == 43 ]] ;;
           health) [[ "$result" == 44 ]] ;;
           tls) [[ "$result" == 60 ]] ;;
           response) [[ "$result" == 1 ]] ;;

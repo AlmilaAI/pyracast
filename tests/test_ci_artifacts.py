@@ -81,8 +81,6 @@ def test_every_uploaded_artifact_has_a_consumer_or_is_a_report() -> None:
                 ), name
         elif name.startswith("release-images-"):
             assert (source, identifier) == ("ci.yml", "deployment")
-        elif name.startswith("pr-tested-"):
-            assert (source, identifier) == ("ci.yml", "pr_tested")
         elif name.startswith("ci-tree-"):
             assert (source, identifier) == ("ci.yml", "same_tree")
             assert "listArtifactsForRepo" in str(ci_jobs()[identifier]["steps"])
@@ -182,7 +180,12 @@ def test_sonar_project_identity_comes_from_the_repository_variables() -> None:
         "SONAR_PROJECT_KEY": "${{ vars.SONAR_PROJECT_KEY }}",
         "SONAR_ORGANIZATION": "${{ vars.SONAR_ORGANIZATION }}",
     }
-    assert "with" not in scan
+    assert scan["with"] == {
+        "args": "${{ github.event_name == 'merge_group' && "
+        "format('-Dsonar.pullrequest.key={0} -Dsonar.pullrequest.branch={1} "
+        "-Dsonar.pullrequest.base=main', steps.queued.outputs.pull_request, "
+        "steps.queued.outputs.branch) || '' }}"
+    }
 
 
 def test_no_consumer_derives_an_artifact_from_the_run_attempt() -> None:
@@ -258,7 +261,25 @@ def test_the_release_downloads_and_verifies_the_images_its_authorization_selecte
             "CI_RUN_ID": "${{ needs.authorize.outputs.ci_run_id }}",
             "CI_RUN_ATTEMPT": "${{ needs.authorize.outputs.ci_run_attempt }}",
         }
-        assert "github.run_attempt" not in str(jobs[identifier])
+        attempt_readers = [
+            candidate.get("env")
+            for candidate in jobs[identifier]["steps"]
+            if "github.run_attempt" in str(candidate)
+        ]
+        assert "github.run_attempt" not in str(
+            {key: value for key, value in jobs[identifier].items() if key != "steps"}
+        )
+        assert attempt_readers == (
+            [
+                {
+                    "AUTOMATIC_RELEASE": (
+                        "${{ github.event_name == 'workflow_run' && github.run_attempt == 1 }}"
+                    )
+                }
+            ]
+            if identifier == "deploy"
+            else []
+        )
 
 
 def test_the_release_judges_the_ci_attempt_that_triggered_it() -> None:
@@ -272,9 +293,13 @@ def test_the_release_judges_the_ci_attempt_that_triggered_it() -> None:
         "github.rest.actions.getWorkflowRunAttempt({ ...repository, "
         "run_id: Number(source.id), attempt_number: Number(source.run_attempt), })"
     ) in script
+    assert "jobs = await attemptJobs(github, repository, run);" in script
+    run_facts = " ".join(
+        (WORKFLOWS.parent / "scripts/run_facts.cjs").read_text(encoding="utf-8").split()
+    )
     assert (
         "github.paginate(github.rest.actions.listJobsForWorkflowRunAttempt, { ...repository, "
         "run_id: run.id, attempt_number: run.run_attempt, per_page: 100, })"
-    ) in script
+    ) in run_facts
     assert "getWorkflowRun(" not in script
     assert "listJobsForWorkflowRun," not in script

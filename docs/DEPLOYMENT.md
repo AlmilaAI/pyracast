@@ -107,8 +107,9 @@ and release the file as a runtime change.
 - The application containers are `dispatcher`, `worker`, `notifications`, `api` and `web`; stop them by hand
   in that order and leave `postgres`, `rabbitmq`, `gateway` and `maintenance` running.
 - To redeploy `main`, run **Actions → CI → Run workflow → main**; if its Release reports "Nothing to release",
-  run **Actions → Release → Run workflow → main**. A Release refused for want of an unexpired image artifact
-  (CI keeps it a day, a successful release removes it) needs CI run on `main` first.
+  or holds (exit 3) because the marker exists, run **Actions → Release → Run workflow → main**. A Release
+  refused for want of an unexpired image artifact (CI keeps it a day, a successful release removes it) needs
+  CI run on `main` first.
 - Never use `migrate --fake` or automatic reverse migrations, and never delete or prune a data volume.
 - Rollback is a reviewed revert on `main` whose code fits the current schema; an image tag cannot undo a
   schema.
@@ -164,7 +165,7 @@ initialize a new data directory.
 | `pyracast_delivery_unhealthy` | The delivery health check failed; `alarms`, `dispatch_phases`, `broker_unreachable` and `missing_queues` say where, `outcome: unreadable` that it printed no report | The console's operations page, `pyracast check_delivery_health` | Follow the advice the console shows beside each alarm |
 | `pyracast_steps_waiting_for_platform_admin` | Plants wait for a step only the platform administrator can take | The console's overview and plant list | Act on each plant through its link; an outage reference is set by command ([outage-management](flows/outage-management.md)) |
 | `pyracast_release_blocked` | The maintenance marker has stood for `hours` (0: a failed try could not write it back); `recovery` names the state: the host's recovery reports each state it must not fix but an operator's maintenance, the watchdog `over_an_hour` for any marker | `journalctl -u pyracast-release-recovery.service`, the release log or the reset tool's output | The state's line under "Host recovery states" |
-| `pyracast_release_recovered` | The host finished what an interrupted release left: `database_unchanged`, the release in `current` serves again and the marker is removed; `unit_start_unfinished`, it started `pyracast.service`, which an earlier try left stopped | `journalctl -u pyracast-release-recovery.service` | Redeploy `main` |
+| `pyracast_release_recovered` | The host finished what an interrupted release left; `recovery` is `database_unchanged` or `unit_start_unfinished`, as "Host recovery states" says | `journalctl -u pyracast-release-recovery.service` | Redeploy `main` |
 | `pyracast_certificate_expiring` | The origin certificate's renewal is failing | Gateway logs, port 80 reachability | Fix the ACME challenge; the gateway renews by itself |
 | `pyracast_origin_pull_unenforced` | Origin pulls are required, but port 443 did not refuse a handshake without the edge certificate; `observation` says what it saw | Gateway logs, `python3 /opt/pyracast/current/deploy/probe_origin_pull.py DOMAIN` | Redeploy; check `origin_pull_ca` |
 | `pyracast_backup_succeeded` | A dump was uploaded | None | None |
@@ -234,11 +235,12 @@ address another row. `prepare`, then `abort`, proves the tool on the host with m
 ### A release that fails during maintenance
 
 A release refused before maintenance, or that left the previous release serving, needs a fix and a new
-release; after promotion, run the command its log prints. Otherwise the site stays down: see "Host recovery
-states", then:
+release; after promotion, run the command its log prints. Otherwise the site stays down, also after an
+automatic release that held with exit 3 and changed nothing: see "Host recovery states", then:
 
-1. **Quiesce.** Cancel every waiting or running Release run and wait until each has ended: a cancelled run's
-   installer goes on in its own unit. Run `systemctl stop pyracast-release-recovery.timer` and wait until
+1. **Quiesce.** Stop enqueueing pull requests. Cancel every waiting or running Release run, also those of
+   entries still landing, and wait until each has ended: a cancelled run's installer goes on in its own unit.
+   Run `systemctl stop pyracast-release-recovery.timer` and wait until
    `systemctl list-jobs 'pyracast-release-*'` and
    `systemctl list-units --state=activating,active,deactivating 'pyracast-release-*'` list nothing. Act alone,
    start no release, and at the end run `systemctl start pyracast-release-recovery.timer`.
@@ -261,8 +263,9 @@ states", then:
      `bash /opt/pyracast/current/deploy/install-units.sh install /opt/pyracast/current && rm -f /var/lib/pyracast/release-blocked && systemctl reset-failed pyracast.service && systemctl start pyracast.service && python3 /opt/pyracast/current/deploy/release_record.py /etc/pyracast/host.json end`.
    - The upgrade checkpoint is this maintenance's: "Major-upgrade recovery".
    - An operator's marker that no release has run in: continue that procedure.
-   - Otherwise, the default, which destroys nothing: redeploy `main` (above), after a reboot first running
-     `python3 /opt/pyracast/current/deploy/runtime_secrets.py /etc/pyracast/host.json`.
+   - Otherwise, the default, which destroys nothing: after a reboot first run
+     `python3 /opt/pyracast/current/deploy/runtime_secrets.py /etc/pyracast/host.json`; then run
+     **Actions → Release → Run workflow → main** or re-run a held Release of `main`'s head.
 4. **The exception**: `python3 /opt/pyracast/current/deploy/reset_database.py /etc/pyracast/host.json abort`
    or `python3 /opt/pyracast/current/deploy/reset_database.py /etc/pyracast/host.json restore --confirm OBJECT`
    instead, only when all hold:
@@ -297,8 +300,8 @@ states", then:
 - `start_failed`: the try did not serve `current`'s release again; the host retries, three tries per marker
   and boot. A `Next:` line holds only for its own try.
 - `attempts_spent`: no more tries this boot: the procedure.
-- `unreadable`: the session, upgrade checkpoint, Compose configuration, broker record or the try's record
-  could not be read or written, on every run until repaired from verified evidence: the procedure.
+- `unreadable`: the recovery's evidence or its own record could not be read or written, on every run until
+  repaired from verified evidence: the procedure.
 - `unrecognized_marker`: the marker has none of step 2's formats, a damaged installer marker included:
   step 2.
 - `over_an_hour`: the watchdog's, for any marker older than an hour: the procedure.

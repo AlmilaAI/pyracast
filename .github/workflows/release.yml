@@ -1,4 +1,6 @@
 name: Release
+# The landing tools read which commit a Release judged from this name, not from its head SHA.
+run-name: ${{ github.event_name == 'workflow_run' && format('Release of CI run {0} attempt {1} at {2}', github.event.workflow_run.id, github.event.workflow_run.run_attempt, github.event.workflow_run.head_sha) || format('Release of {0} by dispatch', github.sha) }}
 
 on:
   workflow_run:
@@ -25,7 +27,6 @@ jobs:
       contents: read
       actions: read
       deployments: read
-      pull-requests: read
     outputs:
       authorized: ${{ steps.decision.outputs.authorized }}
       sha: ${{ steps.decision.outputs.sha }}
@@ -71,6 +72,7 @@ jobs:
         with:
           script: |
             const fs = require('fs');
+            const { describeRun, attemptJobs, runArtifacts } = require('./.github/scripts/run_facts.cjs');
             const repository = context.repo;
             const { data: workflow } = await github.rest.actions.getWorkflow({
               ...repository, workflow_id: 'ci.yml',
@@ -81,14 +83,6 @@ jobs:
             if (source && ![source.id, source.run_attempt].every(value => /^[1-9][0-9]*$/.test(String(value)))) {
               throw new Error('The CI run is not a run id and attempt.');
             }
-            const described = candidate => candidate && {
-              id: candidate.id, run_attempt: candidate.run_attempt, workflow_id: candidate.workflow_id,
-              path: candidate.path, repository: candidate.repository.full_name,
-              head_repository: candidate.head_repository?.full_name ?? null, event: candidate.event,
-              head_branch: candidate.head_branch, head_sha: candidate.head_sha, status: candidate.status,
-              conclusion: candidate.conclusion, created_at: candidate.created_at,
-              run_started_at: candidate.run_started_at,
-            };
             let run = null;
             if (source) {
               ({ data: run } = await github.rest.actions.getWorkflowRunAttempt({
@@ -105,17 +99,8 @@ jobs:
             let artifacts = [];
             const earlierAttempts = [];
             if (run) {
-              jobs = (await github.paginate(github.rest.actions.listJobsForWorkflowRunAttempt, {
-                ...repository, run_id: run.id, attempt_number: run.run_attempt, per_page: 100,
-              })).map(job => ({
-                name: job.name, conclusion: job.conclusion, started_at: job.started_at, completed_at: job.completed_at,
-              }));
-              artifacts = (await github.paginate(github.rest.actions.listWorkflowRunArtifacts, {
-                ...repository, run_id: run.id, per_page: 100,
-              })).map(artifact => ({
-                id: artifact.id, name: artifact.name, expired: artifact.expired,
-                head_sha: artifact.workflow_run?.head_sha ?? null, created_at: artifact.created_at,
-              }));
+              jobs = await attemptJobs(github, repository, run);
+              artifacts = await runArtifacts(github, repository, run);
               for (let attempt = 1; attempt < run.run_attempt; attempt += 1) {
                 const { data } = await github.rest.actions.getWorkflowRunAttempt({
                   ...repository, run_id: run.id, attempt_number: attempt,
@@ -146,14 +131,14 @@ jobs:
               main_sha: main.commit.sha,
               repository: `${repository.owner}/${repository.repo}`,
               workflow_id: workflow.id,
-              run: described(run),
+              run: run && describeRun(run),
               jobs,
               artifacts,
               earlier_attempts: earlierAttempts,
               deployments,
             };
             fs.writeFileSync(`${process.env.RUNNER_TEMP}/release-facts.json`, JSON.stringify(facts));
-      - name: Collect the pull request run that tested the tree of this commit
+      - name: Collect the merge queue run that tested this commit
         continue-on-error: true
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         env:
@@ -484,6 +469,9 @@ jobs:
       # The installer runs in a transient systemd unit, so a cancelled job or a dropped tunnel only
       # stops following it; a lost connection (ssh status 255) follows the same unit again.
       - name: Transfer the verified release and deploy through IAP
+        env:
+          # A dispatch or a re-run is the operator's authorization to install over a held maintenance.
+          AUTOMATIC_RELEASE: ${{ github.event_name == 'workflow_run' && github.run_attempt == 1 }}
         run: |
           set -euo pipefail
           umask 077
@@ -504,8 +492,10 @@ jobs:
           "${ssh[@]}" --command="umask 077; sudo install -d -m 0700 -o \"\$(id -u)\" -g \"\$(id -g)\" '$stage' && mkdir '$stage/bundle'"
           gcloud compute scp "$local_stage/release.tar.gz" "$local_stage/migration.json" "$GCP_INSTANCE:$stage/" \
             --project="$GCP_PROJECT_ID" --zone="$GCP_ZONE" --tunnel-through-iap --ssh-key-expire-after=1h --quiet
+          start_options=
+          if [[ $AUTOMATIC_RELEASE == true ]]; then start_options=--automatic; fi
           status=0
-          "${ssh[@]}" --command="tar -xzf '$stage/release.tar.gz' -C '$stage/bundle' && sudo python3 '$stage/bundle/deploy/release_unit.py' start '$stage' '$RELEASE_SHA' '$BACKEND_IMAGE' '$WEB_IMAGE' '$GATEWAY_IMAGE' '$POSTGRES_IMAGE' '$RABBITMQ_IMAGE'" || status=$?
+          "${ssh[@]}" --command="tar -xzf '$stage/release.tar.gz' -C '$stage/bundle' && sudo python3 '$stage/bundle/deploy/release_unit.py' start $start_options '$stage' '$RELEASE_SHA' '$BACKEND_IMAGE' '$WEB_IMAGE' '$GATEWAY_IMAGE' '$POSTGRES_IMAGE' '$RABBITMQ_IMAGE'" || status=$?
           attempt=0
           while (( status == 255 && attempt < 30 )); do
             attempt=$((attempt + 1))
