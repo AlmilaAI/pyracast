@@ -83,8 +83,8 @@ def test_the_activity_feed_names_provider_account_events() -> None:
 
     activity = overview_context()["recent_activity"]
 
-    rotated = next(row for row in activity if row["action"] == "provider_secret_rotated")
-    assert rotated["provider_account__external_account_id"] == "customer"
+    rotated = next(row for row in activity if row.label == "Provider key rotated")
+    assert rotated.place == "customer"
 
 
 def _final_day(mapping: OfficialScheduleMapping, offset: int) -> None:
@@ -254,4 +254,5 @@ def test_overview_queries_follow_candidate_plants_instead_of_plan_days(
     _final_day(other_mapping, 31)
     two, page = read()
     assert page.count(">Confirm basis") == 2
-    assert two - unmapped == 7, (one, four, thirty, unmapped, two)
+    # Seven statements for its overview row and seven for its waiting steps in the health report.
+    assert two - unmapped == 14, (one, four, thirty, unmapped, two)

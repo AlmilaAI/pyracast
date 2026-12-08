@@ -248,6 +248,25 @@ def test_an_unknown_workspace_access_raises_before_any_workspace_query(
     assert queries.captured_queries == []
 
 
+def test_an_unknown_workspace_access_names_no_one_who_acted() -> None:
+    @dataclass(frozen=True)
+    class FutureWorkspaceAccess:
+        user: User
+
+    access = cast(authorization.WorkspaceAccess, FutureWorkspaceAccess(User(username="operator")))
+
+    with pytest.raises(AssertionError, match="FutureWorkspaceAccess"):
+        authorization.ActedBy.of(access)
+
+
+def test_only_an_action_by_a_person_names_that_person() -> None:
+    member = User(username="member")
+
+    assert authorization.ActedBy.of(authorization.Member(member)).person is member
+    with pytest.raises(ValueError, match="An automatic action names no person"):
+        _ = authorization.ActedBy.system().person
+
+
 def test_one_mechanism_decides_authority_below_the_api() -> None:
     for name in ("confirm_access", "tenant_membership", "authorize_workspace_admin", "Reader"):
         assert not hasattr(authorization, name), name

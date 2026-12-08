@@ -8,6 +8,7 @@ import {
     headToHead,
     hourlyErrorShare,
     hourlyScores,
+    planDayCoverage,
     rangeCoverage,
     rangeTotals,
     type Closer,
@@ -225,6 +226,7 @@ export function RangeScores({ data }: { data: Performance }) {
     const hourly = plan && plan.compared_hour_days > 0 ? plan : null;
     const daily = plan && plan.compared_plan_days > 0 ? plan : null;
     const totals = rangeTotals(data);
+    const planDays = planDayCoverage(data);
     const hours = hourly?.matched_hours ?? data.matched_hours;
     const days = hourly
         ? hourly.compared_hour_days
@@ -275,9 +277,15 @@ export function RangeScores({ data }: { data: Performance }) {
                             : data.daily_mae_mwh
                     }
                     plan={daily?.plan_daily_mae_mwh ?? null}
-                    coverage={t("compared_days", {
-                        count: daily?.compared_plan_days ?? data.matched_days,
-                    })}
+                    coverage={
+                        planDays
+                            ? t("compared_days_of", planDays)
+                            : t("compared_days", {
+                                  count:
+                                      daily?.compared_plan_days ??
+                                      data.matched_days,
+                              })
+                    }
                 />
             )}
         </div>

@@ -8,6 +8,7 @@ from django.db import IntegrityError, transaction
 from pyracast.accounts.audit import SECURITY_EVENT_DETAILS, SecurityEvent
 from pyracast.accounts.authorization import Member
 from pyracast.db import violated_constraint
+from pyracast.event_details import texts
 from pyracast.plants.events import PLANT_EVENT_DETAILS, record_plant_event
 from pyracast.plants.models import PlantEvent, PlantEventAction
 from pyracast.regions.audit import AUDIT_DETAILS, record_audit
@@ -114,6 +115,15 @@ def test_a_plant_event_with_details_outside_its_shape_is_refused(
     with pytest.raises(ValueError, match=str(action)):
         record_plant_event(action, plant_id=plant.pk, actor=system.member, details=details)
     assert PlantEvent.objects.count() == stored
+
+
+@pytest.mark.parametrize(
+    "value",
+    [["binding", 1], [["binding"]], [{"binding": 1}], ["unknown"], "binding"],
+    ids=["number", "nested_list", "object", "unknown_text", "not_a_list"],
+)
+def test_a_list_of_allowed_texts_refuses_anything_but_allowed_texts(value: object) -> None:
+    assert texts(frozenset({"binding"})).accepts(value) is False
 
 
 @pytest.mark.parametrize(

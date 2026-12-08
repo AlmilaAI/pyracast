@@ -35,6 +35,18 @@ meter and invalidates any outstanding lease. Reviewed candidates keep their deci
 earlier source in their stored evidence. Same-source verification keeps its cursor and fitted
 reference when the measurement scope still matches.
 
+While the current configuration's scan reports `reference_unverified` and measured production a
+benchmark could use exists, the delivery health check counts the plant under
+`steps_waiting_for_platform_admin` ("Record the outage reference", linked to the plant page) and
+the platform administrator receives the steps-waiting alert. `reference_evidence_exists` reads the
+measured hours from the floor `record_outage_reference` uses (capacity history, installation date
+and a replacement meter's first full day, not the configuration's creation) to the start of the
+plant's day, keeps valid hours and applies the benchmark's coverage rule (`coverage_suffices`: at
+least 48 hours in three UTC ISO weeks with energy above zero). A forecast-only plant, a short new
+meter or only zero or invalid readings raise nothing. Recording the reference resets the scan and
+the step clears at the next check. No console action records it: the host command below is the
+way ([runbook](../DEPLOYMENT.md#alert-events)).
+
 Use `pyracast select_outage_reference --plant-id ID --configuration-id ID --benchmark FILE`, with
 `--meter-identity-id ID` for a verified EPİAŞ measurement identity. This privileged command records
 a benchmark decision and its evidence digest. The JSON report supplies `benchmark_id`,

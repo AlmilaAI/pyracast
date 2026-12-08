@@ -15,6 +15,7 @@ from pyracast.method_forecasts.assemble import canonical_json
 from pyracast.method_forecasts.outage_reference_benchmark import (
     ReferenceBenchmark,
     WeeklyErrors,
+    iso_week_start,
     scope_digest,
 )
 
@@ -98,8 +99,7 @@ def build_report(document: dict[str, Any], now: datetime) -> dict[str, object]:
         actual = actuals[start]
         solcast_mwh, satellite_mwh = solcast_hours[start], satellite_hours[start]
         if actual is not None and solcast_mwh is not None and satellite_mwh is not None:
-            monday = start.date() - timedelta(days=start.weekday())
-            paired[monday].append((actual, solcast_mwh, satellite_mwh))
+            paired[iso_week_start(start)].append((actual, solcast_mwh, satellite_mwh))
     weeks = tuple(_week(monday, rows) for monday, rows in paired.items())
     report: dict[str, object] = {
         "benchmark_id": document["benchmark_id"],

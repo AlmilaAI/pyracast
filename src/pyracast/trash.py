@@ -9,7 +9,7 @@ from django.db import transaction
 from django.db.models import BooleanField, Exists, ExpressionWrapper, F, OuterRef, Q, QuerySet
 from django.utils import timezone
 
-from pyracast.accounts.authorization import WorkspaceAccess, authorize_change
+from pyracast.accounts.authorization import ActedBy, WorkspaceAccess, authorize_change
 from pyracast.accounts.models import WorkspaceRole
 from pyracast.background.failures import BACK_OFF, Deferrals, isolate
 from pyracast.connections.models import ProviderAccount, SiteBinding
@@ -66,6 +66,7 @@ from pyracast.notifications.models import (
     ReminderSchedule,
 )
 from pyracast.plants.calibration_runs import SupersedeReason, supersede_open_runs
+from pyracast.plants.events import DisconnectCause
 from pyracast.plants.models import (
     CalibrationActivation,
     CalibrationRun,
@@ -150,7 +151,7 @@ def trash_region(access: WorkspaceAccess, tenant_id: int, region_id: int) -> Reg
         region.deleted_at = now
         region.save(update_fields=("deleted_at",))
         for plant in plants:
-            _disable_plant_meter(plant)
+            _disable_plant_meter(plant, ActedBy.of(access))
         # Without its earlier refusal, a job ended here is never taken for a planned skip.
         CollectionJob.objects.filter(
             binding__region=region,
@@ -213,7 +214,7 @@ def restore_region(access: WorkspaceAccess, tenant_id: int, region_id: int) -> R
             .order_by("pk")
         )
         for plant in legacy:
-            _disable_plant_meter(plant)
+            _disable_plant_meter(plant, ActedBy.of(access))
         region.deleted_at = region.purge_warning_sent_at = None
         region.save(update_fields=("deleted_at", "purge_warning_sent_at"))
         if region.approved_binding_id is not None:
@@ -227,7 +228,7 @@ def restore_region(access: WorkspaceAccess, tenant_id: int, region_id: int) -> R
         return region
 
 
-def _disable_plant_meter(plant: Plant) -> None:
+def _disable_plant_meter(plant: Plant, by: ActedBy) -> None:
     held = EpiasConnection.objects.filter(plant=plant).values_list("eic", flat=True).first()
     declared = (
         EicLookup.objects.filter(
@@ -241,7 +242,9 @@ def _disable_plant_meter(plant: Plant) -> None:
     EicLookup.lock_codes(held or "", declared or "")
     if held is not None:
         meter = EpiasConnection.objects.select_for_update().get(plant=plant)
-        meter.disable(require_reconnect=not declaration_eic(plant))
+        meter.disable(
+            by=by, cause=DisconnectCause.BIN, require_reconnect=not declaration_eic(plant)
+        )
     if declared is not None:
         EicLookup.cancel_plant_work(plant.pk)
 

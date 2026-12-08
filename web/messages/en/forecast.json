@@ -99,6 +99,7 @@
         "closer_days": "Closer on complete days: Pyracast {forecast, plural, one {# day} other {# days}}, plant plan {plan, plural, one {# day} other {# days}}{equal, plural, =0 {} other {, equal #}}",
         "compared_hours_days": "{hours, plural, one {# hour} other {# hours}} {coverage, select, partial {on {days, number} of {requested, number} days} other {on {days, plural, one {# day} other {# days}}}} compared",
         "compared_days": "{count, plural, one {# day compared} other {# days compared}}",
+        "compared_days_of": "{count, number} of {total, number} days compared",
         "not_compared_with_plan": "Pyracast was not compared with the plan on this day.",
         "all_provisional": "All production values are provisional.",
         "day_total": "Day total (MWh)",

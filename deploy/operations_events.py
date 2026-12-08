@@ -57,6 +57,7 @@ EVENTS: Mapping[str, Event] = {
             "missing_queues": [],
         },
     ),
+    "pyracast_steps_waiting_for_platform_admin": Event("WARNING", "match", {"plants": 1}),
     "pyracast_release_blocked": Event("WARNING", "match", {"hours": 2.0}),
     "pyracast_certificate_expiring": Event("WARNING", "match", {"days_remaining": 20.0}),
     "pyracast_origin_pull_unenforced": Event(

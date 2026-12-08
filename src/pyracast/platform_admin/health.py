@@ -7,6 +7,7 @@ from django.urls import reverse
 from django.utils.translation import gettext as _
 from django.utils.translation import gettext_lazy
 
+from pyracast.orchestration import waiting_steps as waiting
 from pyracast.orchestration.delivery_health import HealthReport, check
 
 if TYPE_CHECKING:
@@ -58,6 +59,12 @@ WEATHER_HISTORY_NO_DATA_HELP = gettext_lazy(
 )
 
 PRESENTATION: Mapping[str, Presentation] = {
+    waiting.CHECK_KEY: Presentation(
+        gettext_lazy("Steps waiting for you"),
+        gettext_lazy("Customers see an incomplete or paused result until you act."),
+        PLANTS,
+        "action",
+    ),
     "invalid_reminder_recipients": Presentation(
         gettext_lazy("Invalid forecast email recipients"),
         gettext_lazy("Ask the workspace administrator to correct the saved recipient addresses."),

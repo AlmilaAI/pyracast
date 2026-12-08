@@ -203,6 +203,7 @@ def test_daily_reconciliation_preserves_acquisitions_and_history(
         "eic": linked.eic,
         "revision": 1,
         "origin": "platform",
+        "cause": "operator",
     }
     assert enqueue_due_epias_jobs(now=next_day) == []
     assert EpiasSnapshot.objects.filter(pk=acquisitions[1].pk).exists()
@@ -673,16 +674,16 @@ def test_a_late_meter_failure_cannot_requeue_a_replaced_lease(
     assert not EpiasSnapshot.objects.filter(job=job).exists()
 
 
-def test_a_legacy_connection_event_can_be_recorded_without_an_origin(
+def test_a_connection_event_without_an_origin_is_refused(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     system, plant = make_plant(monkeypatch)
     details = {"provider_plant_id": PROVIDER_PLANT.id, "eic": PROVIDER_PLANT.eic, "revision": 1}
-    event = record_plant_event(
-        PlantEventAction.EPIAS_CONNECTED, plant_id=plant.pk, actor=system.admin, details=details
-    )
-    event.refresh_from_db()
-    assert event.details == details
+    with pytest.raises(ValueError, match="origin"):
+        record_plant_event(
+            PlantEventAction.EPIAS_CONNECTED, plant_id=plant.pk, actor=system.admin, details=details
+        )
+    assert not PlantEvent.objects.filter(plant=plant, action="epias_connected").exists()
 
 
 def test_a_live_job_lease_refuses_redelivery_even_if_the_market_permit_is_free(

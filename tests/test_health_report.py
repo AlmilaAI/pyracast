@@ -40,7 +40,7 @@ from pyracast.plants.training import LEASE_DURATION as LEASE
 from pyracast.regions.models import Region
 from tests.support.budgets import assert_scale_invariant, captured_statements
 from tests.support.command_output import process_streams
-from tests.support.delivery_health import NOW, AnsweringBroker, recent_forecast
+from tests.support.delivery_health import NOW, AnsweringBroker, dispatched, recent_forecast
 from tests.support.domain import System, make_system
 from tests.support.notifications import store
 from tests.support.plant_operations import make_plant
@@ -73,13 +73,6 @@ def printed(
     report: dict[str, Any] = json.loads(output.getvalue())
     assert report["healthy"] is not failed
     return report, failed
-
-
-def dispatched(at: datetime = NOW) -> None:
-    for phase in DispatcherPhase.values:
-        DispatcherStatus.objects.update_or_create(
-            phase=phase, defaults={"attempted_at": at, "succeeded_at": at, "last_error": ""}
-        )
 
 
 def healthy_plant(monkeypatch: pytest.MonkeyPatch) -> tuple[System, Plant]:
@@ -665,5 +658,5 @@ def test_the_whole_report_reads_a_fixed_number_of_statements_whatever_the_tenant
     assert_scale_invariant(seed, report, small=1, large=4)
     with captured_statements() as statements:
         report()
-    # BEGIN, SET LOCAL statement_timeout, eleven reads and COMMIT.
-    assert len(statements) <= 14
+    # BEGIN, SET LOCAL statement_timeout, twelve reads and COMMIT.
+    assert len(statements) <= 15

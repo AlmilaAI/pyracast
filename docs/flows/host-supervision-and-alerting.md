@@ -43,13 +43,14 @@ sequenceDiagram
         end
         W->>C: "exec -T api pyracast check_delivery_health, at most every 5 min"
         opt exit code not zero
-            W->>L: "ERROR pyracast_delivery_unhealthy with alarms, phases, broker and queues"
+            W->>L: "WARNING pyracast_steps_waiting_for_platform_admin with plants, when steps wait"
+            W->>L: "ERROR pyracast_delivery_unhealthy with alarms, phases, broker and queues, unless only steps wait"
         end
         W->>L: "WARNING pyracast_certificate_expiring, ERROR pyracast_origin_pull_unenforced"
         W->>L: "INFO pyracast_watchdog_heartbeat state ok, lock_busy or unit_failed"
     end
     L->>M: "log-match policy per alerted event; threshold on restarts; absence on heartbeats"
-    M->>O: "email, at most one per hour per policy"
+    M->>O: "email, at most one per hour per policy (steps_waiting every four hours)"
     M->>H: "GET /health/ready/ via Cloudflare and gateway, every 5 min"
     alt SELECT 1 raises DatabaseError
         H-->>M: 503 unavailable
@@ -85,7 +86,8 @@ sequenceDiagram
 | `pyracast.service` `failed` or `inactive` while the release lock is free and no marker exists | `pyracast_runtime_unhealthy` with `unit_state`; an `activating` unit, or one a release or stop holds the lock for, is not reported |
 | Marker present for more than an hour | `pyracast_release_blocked` with `hours`, counted from the `started_at` the installer recorded in the marker, else from the marker's file time |
 | A step times out (the run shares one deadline) or raises | `pyracast_watchdog_step_failed` with `step`, `outcome` `timeout` or `error`, and `error_type`; the other steps still run; exit 1. A run past `TimeoutStartSec=300` is killed by systemd with no heartbeat |
-| `check_delivery_health` exits non-zero | `pyracast_delivery_unhealthy` with `alarms`, `dispatch_phases`, `broker_unreachable` and `missing_queues` read from its stdout; stdout that is not such a report gives `outcome: unreadable` with `exit_status`; no remediation |
+| `check_delivery_health` exits non-zero with steps waiting for the platform administrator | `pyracast_steps_waiting_for_platform_admin` with `plants` only, on its own `steps_waiting` policy; the delivery event follows only for another failure ([delivery health](delivery-health-check.md)) |
+| `check_delivery_health` exits non-zero otherwise | `pyracast_delivery_unhealthy` with `alarms`, `dispatch_phases`, `broker_unreachable` and `missing_queues` read from its stdout; stdout that is not such a report gives `outcome: unreadable` with `exit_status`; no remediation |
 | Rehearsal record failed, or older than eight days of uptime | `pyracast_rehearsal_unhealthy` (warning) with `state` `failed` or `overdue` |
 | Certificate below a quarter of its lifetime | `pyracast_certificate_expiring` with `days_remaining`; the probe requires TLS 1.2 or later |
 | Origin pulls required and the host's port 443 accepts a handshake without the edge's certificate | `pyracast_origin_pull_unenforced` |
@@ -97,7 +99,7 @@ sequenceDiagram
 - Only `pyracast.service` carries `ConditionPathExists=!release-blocked`; while a release is blocked the watchdog checks capacity and sends the heartbeat only. It never recovers while blocked, stopped (heartbeat `unit_failed`) or locked (`lock_busy`).
 - Before recovery `starting` counts as healthy, afterwards only `running` and `healthy`; `restarting` counts as failed. `SERVICES` is a fixed list without `migrate`. Failed existing application containers are restarted first to reset the `on-failure:5` budget, then `up -d --no-deps` starts only the failed services, so a stopped PostgreSQL or RabbitMQ stays stopped.
 - Backup and rehearsal age are uptime since the pointer's mark; a pointer of an earlier boot, or none, counts as old as this boot.
-- `EVENTS` is the contract with `monitoring.tf`. A `match` event has its own log-match policy in `local.operations_alerts` (one notification per 3600 s); the `rate` event `pyracast_runtime_restarted` alerts above two non-test lines in a 3660 s window; a `Silent` event says why it needs none (the heartbeat, successes, `pyracast_backup_skipped`, and `pyracast_rehearsal_failed`, which the watchdog reports as `pyracast_rehearsal_unhealthy`). Each policy's text names the event and its runbook row.
+- `EVENTS` is the contract with `monitoring.tf`. A `match` event has its own log-match policy in `local.operations_alerts` (one notification per 3600 s unless its `rate_limit` says otherwise: `steps_waiting` 14400 s); the `rate` event `pyracast_runtime_restarted` alerts above two non-test lines in a 3660 s window; a `Silent` event says why it needs none (the heartbeat, successes, `pyracast_backup_skipped`, and `pyracast_rehearsal_failed`, which the watchdog reports as `pyracast_rehearsal_unhealthy`). Each policy's text names the event and its runbook row.
 - Threshold policies (repeated restarts over 3660 s, each security threshold over 660 s: the hour or ten minutes plus the 60 s the condition must hold) evaluate missing data as not met and auto-close after 3660 s, so an incident closes once its window holds no line and a later burst notifies again. The heartbeat policy alerts when no non-test heartbeat arrives for fifteen minutes; the readiness policy counts failing checker locations (more than 1 for 300 s).
 
 ## Tests

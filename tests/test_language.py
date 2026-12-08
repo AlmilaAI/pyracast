@@ -392,12 +392,10 @@ def test_admin_audit_activity_shows_each_action_label_translated_once() -> None:
         )
     with translation.override("tr"):
         activity = recent_activity_context(system.region.pk, limit=len(expected))
-    assert {event["action"]: event["action_label"] for event in activity} == expected
+    assert sorted(event.label for event in activity) == sorted(expected.values())
     with translation.override("en"):
         activity = recent_activity_context(system.region.pk, limit=len(expected))
-    assert {event["action"]: event["action_label"] for event in activity}[
-        "collection_schedule_updated"
-    ] == "Forecast update times changed"
+    assert "Forecast update times changed" in [event.label for event in activity]
     response = client.get("/admin/")
     assert response.status_code == 200
     assert "Konum değişikliği talep edildi" in response.content.decode()
@@ -413,3 +411,17 @@ def test_admin_language_switch_does_not_redirect_to_untrusted_target(destination
     response = client.post("/admin/language/", {"language": "en", "next": destination}, secure=True)
     assert response.status_code == 302
     assert response.headers["Location"] == "/admin/"
+
+
+def test_every_plant_event_label_has_a_turkish_translation() -> None:
+    from pyracast.plants.models import PlantEventAction
+
+    def labels(language: str) -> list[str]:
+        with translation.override(language):
+            return [str(action.label) for action in PlantEventAction]
+
+    assert [
+        english
+        for english, turkish in zip(labels("en"), labels("tr"), strict=True)
+        if english == turkish
+    ] == []

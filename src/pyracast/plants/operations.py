@@ -10,7 +10,7 @@ from django.utils import timezone
 from django.utils.formats import date_format
 from django.utils.translation import gettext, gettext_lazy
 
-from pyracast.accounts.authorization import Platform, WorkspaceAccess, authorize_change
+from pyracast.accounts.authorization import ActedBy, Platform, WorkspaceAccess, authorize_change
 from pyracast.accounts.models import WorkspaceRole
 from pyracast.connections.currency import binding_is_current, connection_is_authorized
 from pyracast.errors import (
@@ -39,8 +39,9 @@ from pyracast.plants.capacity import (
     in_force,
     local_day,
 )
-from pyracast.plants.events import record_plant_event
+from pyracast.plants.events import DisconnectCause, record_plant_event
 from pyracast.plants.models import (
+    COMPARED_CONFIGURATION_FIELDS,
     CalibrationRun,
     Plant,
     PlantConfiguration,
@@ -120,16 +121,31 @@ def _save_configuration(
     _enqueue_initial_metering(plant, previous_configuration)
 
 
+def _changed_fields(
+    previous: PlantConfiguration | None, configuration: PlantConfiguration
+) -> list[str]:
+    attributes = {
+        field.name: field.attname
+        for field in PlantConfiguration._meta.concrete_fields
+        if field.name in COMPARED_CONFIGURATION_FIELDS
+    }
+    return [
+        name
+        for name, attribute in attributes.items()
+        if previous is None or getattr(previous, attribute) != getattr(configuration, attribute)
+    ]
+
+
 def _activate_configuration(
     actor: User, plant: Plant, region: Region, parameters: PlantParameters
 ) -> None:
-    revision = 1
+    previous = None
     if plant.current_configuration_id is not None:
-        revision = PlantConfiguration.objects.get(pk=plant.current_configuration_id).revision + 1
+        previous = PlantConfiguration.objects.get(pk=plant.current_configuration_id)
     configuration = PlantConfiguration.objects.create(
         plant=plant,
         region=region,
-        revision=revision,
+        revision=1 if previous is None else previous.revision + 1,
         region_revision=region.revision,
         latitude=region.latitude,
         longitude=region.longitude,
@@ -146,7 +162,10 @@ def _activate_configuration(
         plant_id=plant.pk,
         actor=actor,
         action=PlantEventAction.CONFIGURATION_CREATED,
-        details={"configuration_id": configuration.pk},
+        details={
+            "configuration_id": configuration.pk,
+            "changed_fields": _changed_fields(previous, configuration),
+        },
     )
 
 
@@ -202,7 +221,7 @@ def create_plant(
             raise DomainError(ErrorCode.LOCATION_ALREADY_HAS_PLANT)
         plant = Plant.objects.create(region=region, name=parameters.name)
         save_locked_plant_parameters(
-            actor, plant, region, parameters, expected_revision=None, earliest_day=None
+            ActedBy.of(access), plant, region, parameters, expected_revision=None, earliest_day=None
         )
         declare_capacity(
             actor,
@@ -251,12 +270,12 @@ def revise_plant_outcome(
     expected_revision: int | None = None,
 ) -> PlantRevision:
     with transaction.atomic():
-        actor = authorize_change(access, tenant_id, role=WorkspaceRole.ADMIN).user
+        authorize_change(access, tenant_id, role=WorkspaceRole.ADMIN)
         region = Region.objects.active().select_for_update().get(pk=region_id, tenant_id=tenant_id)
         plant = lock_plant_for_parameter_edit(plant_id, region)
         before = plant.parameters_revision
         changed = save_locked_plant_parameters(
-            actor,
+            ActedBy.of(access),
             plant,
             region,
             parameters,
@@ -267,7 +286,7 @@ def revise_plant_outcome(
 
 
 def save_locked_plant_parameters(
-    actor: User,
+    by: ActedBy,
     plant: Plant,
     region: Region,
     parameters: PlantParameters,
@@ -279,6 +298,7 @@ def save_locked_plant_parameters(
 
     if block := plant_edit_block(region):
         raise DomainError(ErrorCode.PLANT_EDIT_BLOCKED, EDIT_BLOCK_MESSAGES[block])
+    actor = by.person
     current = declared_parameters(plant)
     configuration = plant.current_configuration
     approved = (
@@ -323,7 +343,14 @@ def save_locked_plant_parameters(
         plant.save(update_fields=("parameters_revision",))
     if manages_lookup:
         if held is not None and previous_eic != parameters.eic and held.eic != parameters.eic:
-            held.release_declaration()
+            held.release_declaration(
+                by=by,
+                cause=(
+                    DisconnectCause.PLANT_CODE_CHANGED
+                    if parameters.eic
+                    else DisconnectCause.CODE_REMOVED
+                ),
+            )
         EicLookup.record_declaration(
             plant.pk, previous_revision, plant.parameters_revision, parameters.eic
         )
