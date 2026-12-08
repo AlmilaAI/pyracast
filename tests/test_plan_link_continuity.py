@@ -389,6 +389,26 @@ def test_a_manual_plan_is_compared_only_with_production_of_the_plant_code_it_was
             _assert_plan_kept_without_difference(world, member, day)
 
 
+def test_a_manual_plan_whose_plant_code_was_never_recorded_is_not_compared(
+    plan_link_world: PlanLinkWorld,
+) -> None:
+    world = plan_link_world
+    world.connect()
+    world.clock.at(market_time(FIRST_DAY, 10))
+    legacy = OfficialScheduleMapping.objects.create(
+        plant=world.plant,
+        starts_on=FIRST_DAY,
+        measurement_basis=MeasurementBasis.NET_EXPORT,
+        configured_by=world.operator,
+    )
+    legacy.units.create(organization_id=ORGANIZATION, uevcb_id=UNIT[0], uevcb_eic=UNIT[1])
+    world.collect(FIRST_DAY)
+    world.meter_readings((FIRST_DAY,))
+
+    for member in (world.system.member, world.viewer):
+        _assert_plan_kept_without_difference(world, member, FIRST_DAY)
+
+
 @pytest.mark.parametrize("discovered", [False, True], ids=["unchecked", "checked"])
 def test_a_code_held_by_another_workspace_in_between_asks_again(
     plan_link_world: PlanLinkWorld, discovered: bool
