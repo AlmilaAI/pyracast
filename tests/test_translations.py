@@ -11,7 +11,12 @@ from django.utils import translation
 
 from pyracast.languages import browser_language
 from pyracast.platform_admin.forms import ProviderSetupForm
-from scripts.translations import catalog_problems, compile_catalogs
+from scripts.translations import (
+    catalog_problems,
+    compile_catalogs,
+    merge_catalogs,
+    sort_catalogs,
+)
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -339,3 +344,76 @@ def test_catalog_compilation_rejects_changed_interpolation_parameters(tmp_path: 
     catalog[0].msgstr = "%(plant)s tahmini"
     catalog.save(str(source))
     assert compile_catalogs(tmp_path, check=False) == 0
+
+
+def written(path: Path, *entries: tuple[str | None, str, str]) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    catalog = polib.POFile()
+    catalog.metadata = {"Language": "tr", "Content-Type": "text/plain; charset=UTF-8"}
+    for msgctxt, msgid, msgstr in entries:
+        catalog.append(polib.POEntry(msgctxt=msgctxt, msgid=msgid, msgstr=msgstr))
+    path.write_text(str(catalog), encoding="utf-8", newline="\n")
+    return path
+
+
+def keys(path: Path) -> list[tuple[str | None, str, str]]:
+    return [(entry.msgctxt, entry.msgid, entry.msgstr) for entry in polib.pofile(str(path))]
+
+
+def test_the_check_refuses_an_unordered_catalog_and_sorting_orders_it(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    marked(tmp_path, '_("Saved")\n_("Queued")\npgettext("console", "Saved")\n')
+    source = written(
+        tmp_path / "src/example/locale/tr/LC_MESSAGES/django.po",
+        ("console", "Saved", "Kayitli"),
+        (None, "Saved", "Kaydedildi"),
+        (None, "Queued", "Sirada"),
+    )
+
+    assert compile_catalogs(tmp_path, check=True) == 1
+    assert "Unordered translation catalog:" in capsys.readouterr().out
+    sort_catalogs(tmp_path)
+    assert keys(source) == [
+        (None, "Queued", "Sirada"),
+        (None, "Saved", "Kaydedildi"),
+        ("console", "Saved", "Kayitli"),
+    ]
+    assert compile_catalogs(tmp_path, check=True) == 0
+    text = source.read_bytes()
+    sort_catalogs(tmp_path)
+    assert source.read_bytes() == text
+
+
+def test_the_merge_driver_keeps_both_sides_entries_in_order(tmp_path: Path) -> None:
+    base = written(tmp_path / "base.po", (None, "B", "b"), (None, "A", "a"), (None, "C", "c"))
+    ours = written(tmp_path / "ours.po", (None, "A", "a"), (None, "B", "b"), (None, "D", "d"))
+    theirs = written(tmp_path / "theirs.po", (None, "B", "b2"), (None, "A", "a"), (None, "E", "e"))
+
+    assert merge_catalogs(base, ours, theirs) == 0
+    assert keys(ours) == [(None, "A", "a"), (None, "B", "b2"), (None, "D", "d"), (None, "E", "e")]
+    assert polib.pofile(str(ours)).metadata["Language"] == "tr"
+
+
+def test_the_merge_driver_refuses_an_entry_both_sides_changed(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    base = written(tmp_path / "base.po", (None, "A", "a"))
+    ours = written(tmp_path / "ours.po", (None, "A", "a1"), (None, "B", "b"))
+    theirs = written(tmp_path / "theirs.po", (None, "A", "a2"))
+    before = ours.read_bytes()
+
+    assert merge_catalogs(base, ours, theirs) == 1
+    assert ours.read_bytes() == before
+    assert "both sides changed 'A'" in capsys.readouterr().out
+
+
+def test_git_merges_the_catalogs_with_the_merge_driver() -> None:
+    attributes = (ROOT / ".gitattributes").read_text(encoding="utf-8").splitlines()
+    page = (ROOT / "docs/flows/i18n-and-language.md").read_text(encoding="utf-8")
+
+    assert "*.po merge=translations" in attributes
+    assert (
+        'git -c merge.translations.driver="uv run --locked python scripts/translations.py'
+        ' --merge %O %A %B" rebase origin/main'
+    ) in page

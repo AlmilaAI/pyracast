@@ -17,6 +17,9 @@ _CONTEXTUAL = frozenset({"pgettext", "pgettext_lazy", "npgettext", "npgettext_la
 
 type Msgid = tuple[str | None, str]
 
+CATALOGS = "src/**/locale/*/LC_MESSAGES/*.po"
+SORT = "uv run --locked python scripts/translations.py --sort"
+
 
 def _literal(node: ast.expr) -> str | None:
     return node.value if isinstance(node, ast.Constant) and isinstance(node.value, str) else None
@@ -104,8 +107,61 @@ def catalog_problems(root: Path) -> list[str]:
     return problems
 
 
+def _order(entry: polib.POEntry) -> tuple[str, bool, str]:
+    # GNU gettext's --sort-output order: by msgid, then an entry without context first.
+    return entry.msgid, entry.msgctxt is not None, entry.msgctxt or ""
+
+
+def ordered(catalog: polib.POFile) -> str:
+    """The catalogue's text with its entries in order, as polib writes them."""
+    catalog.sort(key=_order)
+    return str(catalog)
+
+
+def _write(target: Path, text: str) -> None:
+    target.write_text(text, encoding="utf-8", newline="\n")
+
+
+def sort_catalogs(root: Path) -> None:
+    for source in sorted(root.glob(CATALOGS)):
+        _write(source, ordered(polib.pofile(str(source), check_for_duplicates=True)))
+
+
+def _side(old: object, ours: object, theirs: object) -> int | None:
+    """The version a three-way merge keeps: 1 ours, 2 theirs, None when both changed it."""
+    if theirs in (old, ours):
+        return 1
+    return 2 if ours == old else None
+
+
+def merge_catalogs(base: Path, ours: Path, theirs: Path) -> int:
+    """Git merge driver: merges the three versions entry by entry into `ours`, in order. An
+    entry or header both sides changed differently leaves `ours` as it was and fails."""
+    sides = [polib.pofile(str(path), check_for_duplicates=True) for path in (base, ours, theirs)]
+    entries = [{(entry.msgctxt, entry.msgid): entry for entry in side} for side in sides]
+    texts = [{key: str(entry) for key, entry in side.items()} for side in entries]
+    catalog = polib.POFile()
+    conflicts: list[str] = []
+    header = _side(*[(side.header, side.metadata) for side in sides])
+    if header is None:
+        conflicts.append("the header")
+    else:
+        catalog.header, catalog.metadata = sides[header].header, sides[header].metadata
+    for key in set[Msgid]().union(*entries):
+        side = _side(*[version.get(key) for version in texts])
+        if side is None:
+            conflicts.append(repr(key[1]))
+        elif key in entries[side]:
+            catalog.append(entries[side][key])
+    if conflicts:
+        print(f"{ours}: both sides changed {', '.join(sorted(conflicts))}; merge by hand.")
+        return 1
+    _write(ours, ordered(catalog))
+    return 0
+
+
 def compile_catalogs(root: Path, *, check: bool) -> int:
-    for source in sorted(root.glob("src/**/locale/*/LC_MESSAGES/*.po")):
+    for source in sorted(root.glob(CATALOGS)):
         catalog = polib.pofile(str(source), check_for_duplicates=True)
         if catalog.untranslated_entries() or catalog.fuzzy_entries():
             print(f"Incomplete translation catalog: {source}")
@@ -117,6 +173,9 @@ def compile_catalogs(root: Path, *, check: bool) -> int:
                 print(f"Translation placeholders differ: {source}: {entry.msgid}")
                 return 1
         compiled = catalog.to_binary()
+        if check and source.read_text(encoding="utf-8") != ordered(catalog):
+            print(f"Unordered translation catalog: {source}; run {SORT}")
+            return 1
         if not check:
             source.with_suffix(".mo").write_bytes(compiled)
     if check:
@@ -132,9 +191,20 @@ def compile_catalogs(root: Path, *, check: bool) -> int:
 
 def main() -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--check", action="store_true")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--check", action="store_true")
+    mode.add_argument("--sort", action="store_true", help="write the catalogues in order")
+    mode.add_argument(
+        "--merge", nargs=3, type=Path, metavar=("BASE", "OURS", "THEIRS"), help="git merge driver"
+    )
     args = parser.parse_args()
-    return compile_catalogs(Path(__file__).resolve().parents[1], check=args.check)
+    root = Path(__file__).resolve().parents[1]
+    if args.merge:
+        return merge_catalogs(*args.merge)
+    if args.sort:
+        sort_catalogs(root)
+        return 0
+    return compile_catalogs(root, check=args.check)
 
 
 if __name__ == "__main__":
