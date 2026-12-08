@@ -21,7 +21,8 @@ from pyracast.incidents.detection_state import (
     OutageReferenceSource,
     current_outage_meter_revisions,
 )
-from pyracast.incidents.models import OutageCandidate
+from pyracast.incidents.models import OutageCandidate, OutageCandidateEvidence
+from pyracast.irradiance import local_day_bounds
 from pyracast.metering.jobs import claim_epias_job
 from pyracast.metering.lookup import current_eic_lookup, run_eic_lookup
 from pyracast.metering.lookup_models import EIC_LOCK_SPACE
@@ -55,18 +56,20 @@ from pyracast.method_forecasts.outage_runtime import (
 )
 from pyracast.method_forecasts.weather_history_eligibility import HistorySite, meter_evidence
 from pyracast.openmeteo import satellite
-from pyracast.openmeteo.satellite import SatelliteRequest, SatelliteSeries
+from pyracast.openmeteo.satellite import SatelliteHour, SatelliteRequest, SatelliteSeries
 from pyracast.plants import training
 from pyracast.plants.activation import record_activation
 from pyracast.plants.forecast_archive import prepare_forecast_issuances
 from pyracast.plants.measurements import production_identity_at, production_identity_current
 from pyracast.plants.models import CalibrationRun, Plant, PlantEvent, ProductionObservation
-from pyracast.plants.outage_signals import DetectionHour, ReferencePiece
+from pyracast.plants.outage_signals import initial_checkpoint
 from pyracast.plants.preparation import prepare_calibration
 from pyracast.schema_objects import SCHEMA_OBJECTS
+from pyracast.update_clock import update_windows
 from tests.support.concurrency import behind_open_transaction, paused_in
 from tests.support.domain import NOW, System
 from tests.support.historical_production_identity import record_identity
+from tests.support.incident_calibration import incident
 from tests.support.meter_periods import (
     CODE,
     OTHER_CODE,
@@ -1423,76 +1426,206 @@ def test_weather_history_counts_the_complete_days_of_the_meter_period(
 
 # M12 · The scan does not pass a day whose readings are still being collected.
 
+HELD_DAY = NOW.date() - 6 * DAY
+FIRST_STOP = {11, 12}
+SECOND_STOP = {14, 15}
 
-def missing_hours(monkeypatch: pytest.MonkeyPatch, held: date) -> None:
-    def comparable_day(
-        configuration: object, day: date, *args: object, **kwargs: object
-    ) -> tuple[DetectionHour, ...]:
-        start = datetime.combine(day, time(9), UTC)
-        return tuple(
-            DetectionHour(
-                start + index * HOUR,
-                start + (index + 1) * HOUR,
-                (ReferencePiece(1, 60.0, None),),
-                None if day == held and index > 1 else 60.0,
-            )
-            for index in range(4)
+
+def local_readings(day: date, hours: range, stops: set[int]) -> list[dict[str, Any]]:
+    """Hourly readings of the plant's local day; 55 MWh an hour, none in a stop."""
+    start, _ = local_day_bounds(day, "Europe/Istanbul")
+    return [
+        {
+            "period_start": (start + hour * HOUR).isoformat(),
+            "period_end": (start + (hour + 1) * HOUR).isoformat(),
+            "total_mwh": "0" if hour in stops else "55",
+        }
+        for hour in hours
+    ]
+
+
+def satellite_reference(monkeypatch: pytest.MonkeyPatch, settings: Any) -> None:
+    settings.PYRACAST_OPENMETEO_API_KEY = "fake-paid-key"
+
+    def response(request: SatelliteRequest, access: Any, **_: object) -> SatelliteSeries:
+        return SatelliteSeries(
+            {
+                request.start + index * HOUR: SatelliteHour(550, 600)
+                for index in range((request.end - request.start) // HOUR)
+            },
+            40,
+            29.005,
+            NOW,
         )
 
-    monkeypatch.setattr(outage_runtime, "comparable_day", comparable_day)
+    monkeypatch.setattr(outage_runtime, "fetch_satellite", response)
 
 
-def test_the_scan_waits_for_a_day_whose_collection_is_still_open(
-    capacity_site: CapacitySite, monkeypatch: pytest.MonkeyPatch
+def measured_plant(
+    monkeypatch: pytest.MonkeyPatch, settings: Any, *, partial: bool = True
+) -> tuple[System, Plant, EpiasCollectionJob]:
+    """A metered plant whose reread of one day published only its morning on the first attempt
+    and waits for its retry; every other day of the meter period is collected."""
+    system, plant = unconnected(monkeypatch)
+    linked = attach(monkeypatch, plant, system.admin, NOW - 20 * DAY)
+    collected(EpiasCollectionJob.objects.filter(connection=linked), NOW - 19 * DAY)
+    configuration = configuration_of_plant(plant)
+    reread = job_for(linked, configuration, REALTIME, HELD_DAY, NOW - 5 * DAY, attempts=1)
+    snapshot_of(
+        reread,
+        HELD_DAY,
+        NOW - 5 * DAY,
+        complete=not partial,
+        readings=local_readings(
+            HELD_DAY, range(14) if partial else range(24), FIRST_STOP | SECOND_STOP
+        ),
+    )
+    satellite_reference(monkeypatch, settings)
+    return system, plant, reread
+
+
+def verified_satellite_scan(plant: Plant) -> OutageDetectionScan:
+    configuration = configuration_of_plant(plant)
+    identity = current_outage_meter_revisions(configuration).values_list("pk", flat=True).first()
+    OutageReferenceDecision.objects.get_or_create(
+        configuration=configuration,
+        meter_identity_id=identity,
+        source=OutageReferenceSource.SATELLITE,
+        evidence={},
+    )
+    OutageDetectionScan.objects.filter(plant=plant).delete()
+    return OutageDetectionScan.objects.create(
+        plant=plant,
+        configuration=configuration,
+        next_scan_at=NOW,
+        processed_through=HELD_DAY - DAY,
+        checkpoint={
+            "detector": initial_checkpoint()
+            | {"reference_source": OutageReferenceSource.SATELLITE},
+            "meter_identity": identity,
+        },
+    )
+
+
+def scan_at(monkeypatch: pytest.MonkeyPatch, scan: OutageDetectionScan, moment: datetime) -> None:
+    OutageDetectionScan.objects.filter(pk=scan.pk).update(next_scan_at=moment)
+    monkeypatch.setattr(timezone, "now", lambda: moment)
+    deliver_outage_detection(scan.pk)
+
+
+def published(plant: Plant) -> tuple[list[tuple[datetime, datetime | None]], date | None, Any]:
+    scan = OutageDetectionScan.objects.get(plant=plant)
+    stops = sorted(OutageCandidate.objects.filter(plant=plant).values_list("starts_at", "ends_at"))
+    return stops, scan.processed_through, scan.checkpoint["detector"]
+
+
+def retried(reread: EpiasCollectionJob, at: datetime) -> None:
+    snapshot_of(
+        reread,
+        HELD_DAY,
+        at,
+        readings=local_readings(HELD_DAY, range(24), FIRST_STOP | SECOND_STOP),
+        attempt=2,
+    )
+    EpiasCollectionJob.objects.filter(pk=reread.pk).update(
+        status=EpiasJobStatus.SUCCEEDED, attempts=2
+    )
+
+
+def scanned_from_nothing(monkeypatch: pytest.MonkeyPatch, plant: Plant, at: datetime) -> Any:
+    OutageCandidateEvidence.objects.filter(candidate__plant=plant).delete()
+    OutageCandidate.objects.filter(plant=plant).delete()
+    scan_at(monkeypatch, verified_satellite_scan(plant), at)
+    return published(plant)
+
+
+def test_a_day_held_for_its_retry_ends_as_if_every_reading_had_been_there(
+    monkeypatch: pytest.MonkeyPatch, settings: Any
 ) -> None:
-    site = capacity_site
-    plant, admin = site.plant, site.system.admin
-    linked = attach(monkeypatch, plant, admin, MORNING - 30 * DAY)
-    collected(EpiasCollectionJob.objects.filter(connection=linked), MORNING - 29 * DAY)
-    held = MORNING.date() - 8 * DAY
-    open_job = job_for(linked, configuration_of(site), REALTIME, held, MORNING - 7 * DAY)
-    missing_hours(monkeypatch, held)
-    scan = new_scan(site)
-    OutageDetectionScan.objects.filter(pk=scan.pk).update(processed_through=held - 2 * DAY)
+    _, plant, reread = measured_plant(monkeypatch, settings)
+    scan = verified_satellite_scan(plant)
+    first, later = NOW + HOUR, NOW + 2 * HOUR
 
-    claim = _claim(scan.pk, MORNING)
-    assert claim is not None
-    result = evaluate_claim(claim, MORNING)
-    assert result.processed_through == held - DAY
-    assert result.status == DetectionDataStatus.MISSING_PRODUCTION
-    _publish(claim, result, MORNING)
+    scan_at(monkeypatch, scan, first)
+    held = OutageDetectionScan.objects.get(pk=scan.pk)
+    assert (held.processed_through, held.data_status) == (
+        HELD_DAY - DAY,
+        DetectionDataStatus.MISSING_PRODUCTION,
+    )
+    assert not OutageCandidate.objects.filter(plant=plant).exists()
+    retried(reread, first + MINUTE)
+    scan_at(monkeypatch, scan, later)
+    after_the_retry = published(plant)
+
+    from_the_start = scanned_from_nothing(monkeypatch, plant, later)
+    assert after_the_retry == from_the_start
+    assert len(from_the_start[0]) == 2
+    assert from_the_start[1] is not None
+    assert from_the_start[1] >= HELD_DAY
+
+
+def test_a_day_whose_retry_fails_is_passed_on_what_arrived(
+    monkeypatch: pytest.MonkeyPatch, settings: Any
+) -> None:
+    _, plant, reread = measured_plant(monkeypatch, settings)
+    scan = verified_satellite_scan(plant)
+    scan_at(monkeypatch, scan, NOW + HOUR)
+    EpiasCollectionJob.objects.filter(pk=reread.pk).update(status=EpiasJobStatus.FAILED)
+    scan_at(monkeypatch, scan, NOW + 2 * HOUR)
+
+    stops, processed_through, _ = published(plant)
+    assert len(stops) == 1
+    assert processed_through is not None
+    assert processed_through >= HELD_DAY
+
+
+@pytest.mark.parametrize("arrived", ["readings", "manual_half_hour", "incident"])
+def test_a_measured_day_with_an_open_reread_is_scanned_at_once(
+    monkeypatch: pytest.MonkeyPatch, settings: Any, arrived: str
+) -> None:
+    system, plant, _ = measured_plant(monkeypatch, settings, partial=False)
+    start, _ = local_day_bounds(HELD_DAY, "Europe/Istanbul")
+    if arrived == "manual_half_hour":
+        ProductionObservation.objects.create(
+            plant=plant,
+            configuration=configuration_of_plant(plant),
+            starts_at=start + 13 * HOUR,
+            ends_at=start + 13 * HOUR + 30 * MINUTE,
+            energy_mwh=27,
+            recorded_by=system.member,
+            source="meter",
+        )
+    elif arrived == "incident":
+        incident(system, plant, start + 9 * HOUR, start + 11 * HOUR)
+    scan = verified_satellite_scan(plant)
+
+    scan_at(monkeypatch, scan, NOW + HOUR)
+
     scan.refresh_from_db()
-    assert scan.processed_through == held - DAY
-
-    collected([open_job], MORNING)
-    OutageDetectionScan.objects.filter(pk=scan.pk).update(next_scan_at=MORNING)
-    claim = _claim(scan.pk, MORNING)
-    assert claim is not None
-    assert evaluate_claim(claim, MORNING).processed_through == claim.end_day
+    assert scan.processed_through is not None
+    assert scan.processed_through >= HELD_DAY
+    assert OutageCandidate.objects.filter(plant=plant).exists()
 
 
-def test_the_scan_measures_at_the_moment_it_holds_the_plant(
-    capacity_site: CapacitySite, monkeypatch: pytest.MonkeyPatch
+def test_a_retry_that_lands_before_the_scan_holds_the_plant_is_scanned(
+    monkeypatch: pytest.MonkeyPatch, settings: Any
 ) -> None:
-    site = capacity_site
-    linked = attach(monkeypatch, site.plant, site.system.admin, MORNING - 30 * DAY)
-    collected(EpiasCollectionJob.objects.filter(connection=linked), MORNING - 29 * DAY)
-    scan = new_scan(site)
-    locked = MORNING + timedelta(minutes=2)
-    clock = [MORNING]
-    cutoffs: list[datetime] = []
+    _, plant, reread = measured_plant(monkeypatch, settings)
+    scan = verified_satellite_scan(plant)
+    entered, locked = NOW + HOUR, NOW + HOUR + 2 * MINUTE
+    clock = [entered]
     monkeypatch.setattr(timezone, "now", lambda: clock[0])
 
     def windows(now: datetime, lease: timedelta) -> bool:
+        retried(reread, entered + MINUTE)
         clock[0] = locked
         return False
 
-    def measurements(configuration: Any, start: datetime, end: datetime, cutoff: datetime) -> Any:
-        cutoffs.append(cutoff)
-        return [], []
-
     monkeypatch.setattr(outage_runtime, "update_windows", windows)
-    monkeypatch.setattr(outage_runtime, "select_measurements", measurements)
+    OutageDetectionScan.objects.filter(pk=scan.pk).update(next_scan_at=entered)
     deliver_outage_detection(scan.pk)
+    monkeypatch.setattr(outage_runtime, "update_windows", update_windows)
 
-    assert cutoffs == [locked]
+    after_the_retry = published(plant)
+    assert after_the_retry == scanned_from_nothing(monkeypatch, plant, locked)
+    assert len(after_the_retry[0]) == 2
