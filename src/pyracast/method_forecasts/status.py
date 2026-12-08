@@ -83,7 +83,7 @@ def status(plant: Plant, limit: int) -> dict[str, object]:
     jobs = list(
         MethodSlotJob.objects.filter(plant=plant)
         .order_by("-slot_at")[:limit]
-        .values("id", "slot_at", "phase", "status", "attempts", "last_error")
+        .values("id", "slot_at", "phase", "status", "attempts", "started_check_at", "last_error")
     )
     issues: dict[datetime, list[dict[str, object]]] = {}
     for row in MethodIssue.objects.filter(

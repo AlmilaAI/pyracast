@@ -5,13 +5,14 @@ from datetime import date, datetime
 from pyracast.forecast_method.contract import Member
 from pyracast.irradiance import local_day_bounds
 from pyracast.plants.measurements import meter_configurations_at, select_configuration_meter
-from pyracast.plants.models import MethodIssue, MethodIssueStatus
-from pyracast.update_clock import catch_up_checks, window_checks
+from pyracast.plants.models import MethodIssue, MethodIssueStatus, PlantConfiguration
+from pyracast.update_clock import catch_up_checks, check_deadline, window_checks
 
 from .assemble import daylight_starts, horizons, hours_on, slot_day
 from .fetching import COMPLETE, LATE, SETTLED, RunCheck, RunOutcome
 from .gate import DAY, gate_run
 from .inputs import WeatherSite
+from .issue import day_cutoff
 from .models import SlotPhase
 
 
@@ -19,13 +20,46 @@ def next_check(checks: tuple[datetime, ...], now: datetime) -> datetime | None:
     return next((at for at in checks if at > now), None)
 
 
-def check_label(slot_at: datetime, check_at: datetime) -> datetime:
-    return slot_at if check_at in window_checks(slot_at) else check_at
+def due_check(slot_at: datetime, phase: SlotPhase, now: datetime) -> datetime | None:
+    checks = catch_up_checks(slot_at)
+    if phase == SlotPhase.WINDOW:
+        checks = (*window_checks(slot_at), *checks)
+    return max((at for at in checks if at <= now), default=None)
 
 
-def checked_days(site: WeatherSite) -> tuple[date, ...]:
+def next_catch_up(slot_at: datetime, now: datetime, after: datetime | None) -> datetime | None:
+    checks = catch_up_checks(slot_at)
+    if (following := next_check(checks, now)) is not None:
+        return following
+    final = checks[-1]
+    return final if after is None or final > after else None
+
+
+def check_label(
+    slot_at: datetime, check_at: datetime, read_from: datetime, snapshot_at: datetime
+) -> datetime:
+    if check_at in window_checks(slot_at):
+        nominal, deadline = slot_at, catch_up_checks(slot_at)[0]
+    else:
+        nominal, deadline = check_at, check_deadline(slot_at, check_at)
+    return nominal if read_from < deadline else snapshot_at
+
+
+def late_claim_at(slot_at: datetime, claimed_at: datetime) -> datetime | None:
+    final = catch_up_checks(slot_at)[-1]
+    return claimed_at if claimed_at >= check_deadline(slot_at, final) else None
+
+
+def checked_days(
+    site: WeatherSite,
+    configuration: PlantConfiguration | None = None,
+    after: datetime | None = None,
+) -> tuple[date, ...]:
     zone = site.plant.timezone
-    return slot_day(site.slot, zone), *horizons(site.slot, zone)
+    days = (slot_day(site.slot, zone), *horizons(site.slot, zone))
+    if after is None:
+        return days
+    return tuple(day for day in days if day_cutoff(day, site, configuration) > after)
 
 
 def meter_day_complete(site: WeatherSite) -> bool:
@@ -65,7 +99,13 @@ class Progress:
     def committed(self, day: date, label: datetime) -> bool:
         return (day, label) in self.labels
 
-    def needed(self, site: WeatherSite, label: datetime, catch_up: bool) -> dict[date, set[Member]]:
+    def unwritten(self, days: Iterable[date]) -> tuple[date, ...]:
+        written = {day for day, _ in self.labels}
+        return tuple(day for day in days if day not in written)
+
+    def needed(
+        self, site: WeatherSite, label: datetime, catch_up: bool, days: tuple[date, ...]
+    ) -> dict[date, set[Member]]:
         return {
             day: {
                 member
@@ -73,7 +113,7 @@ class Progress:
                 if (row := self.issued.get(day)) is None
                 or not picked_gate(row, member, gate_run(member, site.slot))
             }
-            for day in checked_days(site)
+            for day in days
             if not self.committed(day, label) and (catch_up or day not in self.issued)
         }
 
@@ -98,6 +138,11 @@ class MorningCheck:
     outcomes: dict[str, str]
     catch_up: bool
     refused: bool
+    days: tuple[date, ...] | None = None
+
+    @property
+    def checked(self) -> tuple[date, ...]:
+        return checked_days(self.site) if self.days is None else self.days
 
     @property
     def gate_records(self) -> tuple[RunCheck, ...]:
@@ -105,7 +150,7 @@ class MorningCheck:
 
     @property
     def ends_window(self) -> bool:
-        return not self.catch_up and (self.refused or self.at == window_checks(self.site.slot)[-1])
+        return not self.catch_up and (self.refused or self.at >= window_checks(self.site.slot)[-1])
 
     def ready(self, needed: dict[date, set[Member]]) -> set[date]:
         if self.catch_up:
@@ -126,7 +171,7 @@ class MorningCheck:
         if self.refused:
             return None
         window = window_checks(self.site.slot)
-        missing_days = set(checked_days(self.site)) - self.progress.issued.keys()
+        missing_days = set(self.checked) - self.progress.issued.keys()
         if not self.catch_up and self.at < window[-1]:
             if not missing_days:
                 return None
@@ -143,7 +188,7 @@ class MorningCheck:
             for member in Member
         )
         if (missing_days or recoverable) and (
-            following := next_check(catch_up_checks(self.site.slot), now)
+            following := next_catch_up(self.site.slot, now, self.at)
         ):
             return SlotPhase.CATCH_UP, following
         return None

@@ -214,6 +214,6 @@ def test_saved_observations_of_the_previous_release_are_recomputed_late(
 
     assert not provider.requests
     rows = MethodIssue.objects.filter(plant=release.plant)
-    assert sorted(rows.values_list("target_date", flat=True)) == [TOMORROW, AFTER]
+    assert list(rows.values_list("target_date", flat=True)) == [TOMORROW]
     assert_labelled_by_their_weather(rows.filter(status="issued"), LATE)
     assert release.checks().get().check_at == FINAL

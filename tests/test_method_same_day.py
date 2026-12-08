@@ -109,13 +109,14 @@ def test_a_failed_same_day_stage_keeps_ahead_rows_and_retries_held_inputs(
         as_of: datetime,
         errors: dict[str, str],
         *,
+        weather_ids: list[int] | None = None,
         target_days: tuple[date, ...] | None = None,
     ) -> Prepared:
         nonlocal failed
         if target_days == (TODAY,) and not failed and failure == "prepare":
             failed = True
             raise ValueError("Invalid input")
-        return prepare(site, as_of, errors, target_days=target_days)
+        return prepare(site, as_of, errors, weather_ids=weather_ids, target_days=target_days)
 
     def compute(version: str, inputs: MethodInput) -> MethodOutput:
         nonlocal failed
@@ -185,8 +186,9 @@ def test_a_reclaimed_final_check_preserves_ahead_rows(morning: Morning, attempts
     assert today.status == status
     if attempts:
         assert today.payloads is today.outage_scenarios is today.steps is None
-    assert job.attempts == attempts + 1
-    assert job.status == ("failed" if attempts else "succeeded")
+        assert (job.status, job.phase, job.attempts) == ("retry", "catch_up", 0)
+    else:
+        assert (job.status, job.attempts) == ("succeeded", 1)
     assert [received.target_days for received in calls] == ([] if attempts else [(TODAY,)])
 
 
@@ -202,7 +204,8 @@ def test_an_already_recorded_check_does_not_reissue_the_forecasts(morning: Morni
 
     assert list(morning.rows().values()) == original
     assert morning.checks().values().get() == check
-    assert (morning.job().status, morning.job().attempts) == ("succeeded", 0)
+    job = morning.job()
+    assert (job.status, job.attempts, job.available_at) == ("retry", 0, WINDOW[1])
     assert calls == []
     assert morning.received == []
 

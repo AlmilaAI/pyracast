@@ -3,7 +3,8 @@
 Enrolled plants in Europe/Istanbul have one job per morning for today, tomorrow and the day
 after. Its reference is 05:40 UTC (08:40 local). Each day issues when its weather is settled,
 or uses the available fallbacks at the 05:55 check. A later check can recover missing weather through
-08:55 UTC (11:55 local). Forecast emails use the newest eligible live issue for each day.
+08:55 UTC (11:55 local). A morning missed in downtime runs its final check once, late, until the
+reference's local midnight. Forecast emails use the newest eligible live issue for each day.
 
 ## Entry points
 
@@ -39,6 +40,7 @@ or uses the available fallbacks at the 05:55 check. A later check can recover mi
 - `forecast_method_status --username USER --plant-id ID --arrivals [--days N]` summarizes
   completed mornings, run requests and outcomes, forecast fallback choices, and sent emails
   from stored records. The default is 30 days, with a limit of 1 to 92; it makes no weather requests.
+  Request counts are those recorded by completed checks; a late final check counts under 08:55.
 - See [Past-day forecast calculations](retrospective-values.md) for the console and command.
 
 ## Sequence
@@ -53,18 +55,25 @@ or uses the available fallbacks at the 05:55 check. A later check can recover mi
    ready future days with the check's observations, then today and the check record. It finishes
    the job or sets the next check time.
 
-Window checks are scheduled at 05:40, 05:45, 05:50 and 05:55 UTC. A check can request
-weather only if claimed before the next point on the morning grid. The final window check can
-request before 06:25 UTC. A window job first claimed at or after that cutoff computes
-outstanding days from held weather and enters catch-up at the next check if needed. The record
-keeps the scheduled and actual start times. Window issues display 08:40.
-Catch-up checks run every 30 minutes from 06:25 through 08:55 UTC. They can issue an
-unpublished day or recover the morning run of an older or dropped member. The final catch-up
-check expires at 09:25 UTC. An unstarted catch-up claimed at or after that cutoff succeeds
-without requests or new issues. The worker uses the morning's committed issues to find missing
-runs after a restart. A known permanent gap for that day needs no further check. A catch-up
-displays its check time and keeps the morning reference for gate, history, meter,
-facts and configuration.
+Window checks are scheduled at 05:40, 05:45, 05:50 and 05:55 UTC. Catch-up checks run every
+30 minutes from 06:25 through 08:55 UTC. The dispatcher opens the day's job until the
+reference's local midnight for plants that lack it. A check can request weather only if a fresh
+claim starts it before the next point on the morning grid; the final check, 08:55, can be paid
+until local midnight. The claim records the started check before any request, and each check is
+paid at most once. A window job whose window checks have passed ends its window at the due
+check: the latest catch-up check, or the final check once the grid has passed. Missed checks
+collapse into that one paid check, and the final check is never skipped. A reclaim of an
+interrupted check stays unpaid; after its check's label deadline it computes nothing and hands
+the next unstarted check, at the latest the final check, to a fresh claim. The record keeps
+the scheduled and actual start times. Window issues display 08:40.
+Catch-up checks can issue an unpublished day or recover the morning run of an older or dropped
+member. A check read before its label deadline (06:25 for a window check, the next grid point
+otherwise, 09:25 for the final check) displays the window reference or its check time; a late
+check displays the time its weather was in hand. A retry reuses its first attempt's weather
+snapshot and label. No claim from 09:25 on writes today; today keeps yesterday's day-ahead
+issue. The worker uses the morning's committed issues to find missing runs after a restart. A
+known permanent gap for that day needs no further check. A catch-up keeps the morning
+reference for gate, history, meter, facts and configuration.
 
 ## Data
 
@@ -72,7 +81,7 @@ facts and configuration.
 | --- | --- |
 | `plants_plantmethodfacts` | Immutable altitude, coordinates and history start, with operator and reason |
 | `plants_plantcapacity`, `plants_plantcapacityrow` | Immutable dated panel capacities and export limits, selected at the live slot or pinned by the retrospective request |
-| `method_forecasts_methodslotjob` | Unique plant and morning reference, phase, lease, attempts, next check, request cooldown, refused-key flag and observations awaiting check completion |
+| `method_forecasts_methodslotjob` | Unique plant and morning reference, phase, lease, attempts, next check, latest started check, request cooldown, refused-key flag and observations awaiting check completion, with their weather snapshot |
 | `method_forecasts_methodcheck` | One immutable record per completed check with queue timing, per-day run outcomes, commits and fallbacks, late-arrival days and yesterday's meter coverage |
 | `hosted_weather_hostedrun` | Immutable, credential-free weather acquisitions keyed by point, model, kind, first hour, mode and version |
 | `plants_methodissue` | Unique plant, version, slot and target day. Stores the morning reference, pinned facts and capacity revisions, status, input digests, target run ids and SHA-256 digests, and issued figures with frozen outage scenarios. The immutable `stages` object stores hourly calculation checkpoints for issued days and is NULL when unrecorded. Origin is `live` or `retrospective`. A retrospective row requires `issued` status and a calculation time at or after its day's cutoff. |
@@ -101,8 +110,9 @@ or writing an issue.
   the issue's update time. Stored `ForecastIssuance` rows have no customer forecast reader.
 - The forecast email uses `issued_days` to select issues for both days at the current location.
   It bounds the update by the send slot and the issue time by the preparation deadline and
-  uses the issue's saved 60-minute figures. The email waits only for the morning window and
-  judges freshness by the morning reference. If today's update fails, the email uses the
+  uses the issue's saved 60-minute figures. A late issue's label is the time its check's
+  weather was in hand, so a reminder whose send slot is earlier never selects it. The email
+  waits only for the morning window and judges freshness by the morning reference. If today's update fails, the email uses the
   newest earlier eligible issue for today. The delivery stores tomorrow's selected issue.
   See [reminder delivery](reminder-delivery.md).
 
@@ -118,8 +128,8 @@ or writing an issue.
 | Provider sends Retry-After | Stop requests in the current check and skip requests in later checks before the cooldown expires. Keep the later of the stored and new deadlines. The window deadline still applies. |
 | Insufficient inputs | Reconsider the day at the next window check. Record the failure at the final window check or when a refused key closes the window. An unsuccessful or unchanged catch-up computation writes no issue. |
 | 40 s request start cutoff reached | Record each needed run skipped for time as a `transient` miss with `requested` false and compute ready days from held runs. |
-| Compute budget or calculation failure | Retry with held weather. The check record retains the first attempt's start, observations and committed days. Record exhaustion when attempts run out. |
-| Lost lease | Keep the spent attempt. Resume a check with saved observations and include its earlier commits in the record. Otherwise skip elapsed checks, computing outstanding window days from held runs after the final window check. A later morning supersedes yesterday's job. |
+| Compute budget or calculation failure | Retry with held weather and the first attempt's weather snapshot. The check record retains the first attempt's start, observations and committed days. A retry is paid only for a check later than the started check. When the window's attempts run out, record exhaustion for the days without a row and hand over to catch-up. |
+| Lost lease | Keep the spent attempt. Resume a check with saved observations and include its earlier commits in the record. Otherwise the unpaid reclaim skips to the next grid check, recomputes the window end at 05:55 before 06:25, or, after its check's label deadline, computes nothing and hands the next unstarted check to a fresh claim. An earlier interruption or failure never consumes the final check. A later morning supersedes yesterday's job. |
 | Location revision or approval changed before commit | End the job as stale and keep committed issues with their recorded provenance. |
 
 ## Rules and invariants
@@ -148,7 +158,9 @@ or writing an issue.
   run's 72-hour span when the latest version arrived less than 24 hours after initialization.
   Each day reads the newest version that covers its daylight.
 - A complete morning requests four runs. Each can be requested or refetched once per check,
-  up to 17 window requests and 24 catch-up requests per job. At the final paid window check,
+  up to 17 window requests and 24 catch-up requests per job. Each logical check is paid at most
+  once, by the fresh claim that starts it; a window end run at a catch-up time counts as that
+  check. At the final paid window check,
   the worker can request the optional ICON run once after checking all gate runs. It reuses
   a complete held version and observes the same cooldown, key and time limits as the gate
   requests. Fallback reasons, late days and catch-up decisions follow the gate outcomes.
@@ -168,7 +180,9 @@ or writing an issue.
   cutoffs, capacity, meter selection policy and source evidence. Issues recorded before the
   pair policy used valid whole hours.
 - The actor limit is 210 s and the lease is 300 s. Completed checks return their attempt.
-  Crashes and compute failures spend attempts within the five-attempt budget.
+  Crashes and compute failures spend attempts within a budget of five unsuccessful attempts per
+  phase. A spent window hands over to catch-up in the claim, without a lease or an attempt; a
+  refused key, a spent catch-up or a window that started the final check ends the job.
 - Keep `empty` and `invalid` outcomes readable in stored checks when rolling back the response
   classifier, so a worker can resume an in-flight morning.
 - Issued figures are stored at 30 and 60 minutes with the export limit in effect on the target

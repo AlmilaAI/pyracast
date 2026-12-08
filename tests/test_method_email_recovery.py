@@ -40,7 +40,10 @@ from tests.support.morning import (
 from tests.support.morning import morning as morning
 
 pytestmark = pytest.mark.django_db(transaction=True)
-DATA_LINE = {"en": "Forecast data: 13:00 (UTC+03:00)", "tr": "Tahmin verisi: 13:00 (UTC+03:00)"}
+DATA_LINE = {
+    "en": "Forecast data: 3 Dec 2026, 13:00 (UTC+3)",
+    "tr": "Tahmin verisi: 3 Aral\u0131k 2026, 13:00 (UTC+3)",
+}
 
 
 def late_icon(request: httpx.Request) -> httpx.Response:
@@ -57,6 +60,7 @@ def yesterdays_morning(morning: Morning, *clocks: str) -> MethodIssue:
 
 def sent(morning: Morning, send: datetime) -> NotificationDelivery:
     morning.cycle(max(morning.now, send), deliver=False)
+    morning.cycle(max(morning.now, reminder(send).available_at), deliver=False)
     assert process_notification(reminder(send).pk, morning.now)
     delivery = reminder(send)
     assert delivery.status == "sent"

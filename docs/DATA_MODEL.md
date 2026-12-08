@@ -2074,6 +2074,7 @@ erDiagram
         varchar_8 phase
         timestamp_with_time_zone requests_blocked_until "nullable"
         jsonb check_retry "nullable"
+        timestamp_with_time_zone started_check_at "nullable"
     }
     method_forecasts_outageshadowsample {
         bigint id PK
@@ -2137,7 +2138,7 @@ erDiagram
 
 #### `method_forecasts_methodslotjob`
 
-- `methodslotjob_check_retry_chk`: `CHECK ((jsonb_typeof("check_retry") = 'object' AND "check_retry" ?& '{check_at,started_at,runs,outcomes}' AND jsonb_typeof(("check_retry" -> 'check_at')) = 'string' AND jsonb_typeof(("check_retry" -> 'started_at')) = 'string' AND jsonb_typeof(("check_retry" -> 'runs')) = 'array' AND NOT (jsonb_path_exists(("check_retry" -> 'runs'), '$[*] ? (@.type() != "object")'::jsonpath, '{}', true)) AND jsonb_typeof(("check_retry" -> 'outcomes')) = 'object'))`
+- `methodslotjob_check_retry_chk`: `CHECK ((jsonb_typeof("check_retry") = 'object' AND "check_retry" ?& '{check_at,started_at,snapshot_at,weather_ids,runs,outcomes}' AND jsonb_typeof(("check_retry" -> 'check_at')) = 'string' AND jsonb_typeof(("check_retry" -> 'started_at')) = 'string' AND jsonb_typeof(("check_retry" -> 'snapshot_at')) = 'string' AND jsonb_typeof(("check_retry" -> 'weather_ids')) = 'array' AND NOT (jsonb_path_exists(("check_retry" -> 'weather_ids'), '$[*] ? (@.type() != "number")'::jsonpath, '{}', true)) AND jsonb_typeof(("check_retry" -> 'runs')) = 'array' AND NOT (jsonb_path_exists(("check_retry" -> 'runs'), '$[*] ? (@.type() != "object")'::jsonpath, '{}', true)) AND jsonb_typeof(("check_retry" -> 'outcomes')) = 'object'))`
 - `methodslotjob_due_idx`: `INDEX ("status", "available_at")`
 - `methodslotjob_lease_chk`: `CHECK ((("lease_expires_at" IS NOT NULL AND "lease_token" IS NOT NULL AND "status" IN ('running')) OR ("lease_expires_at" IS NULL AND "lease_token" IS NULL AND NOT ("status" IN ('running')))))`
 - `methodslotjob_phase_chk`: `CHECK ("phase" IN ('window', 'catch_up'))`

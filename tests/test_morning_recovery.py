@@ -109,6 +109,8 @@ def test_a_morning_still_computing_at_local_midnight_stores_nothing(morning: Mor
 
     morning_version(morning, before_return=cross_midnight)
     morning.hold_previous()
+    for member in Member:
+        hold_run(member, gate_run(member, REFERENCE), FINAL)
     pending_slot(morning.plant, REFERENCE)
 
     morning.cycle(midnight - TICK)
@@ -197,7 +199,7 @@ def test_an_interrupted_late_final_check_is_recorded_from_held_weather_without_a
     assert (check.check_at, check.started_at) == (FINAL, reclaimed)
     assert not any(run["requested"] for run in check.runs)
     rows = morning.rows()
-    assert sorted(rows.values_list("target_date", flat=True)) == [TOMORROW, AFTER]
+    assert list(rows.values_list("target_date", flat=True)) == [TOMORROW]
     assert_labelled_by_their_weather(rows, reclaimed)
     assert morning.job().status == "succeeded"
 
@@ -723,13 +725,13 @@ def test_a_window_spent_on_the_final_check_ends_failed(morning: Morning) -> None
     morning_version(morning)
     morning.hold_previous()
     retry_after_a_minute(morning)
-    ComputeClock(elapsed=10_000.0).install(morning)
+    morning.monkeypatch.setattr(runtime, "COMPUTE_START_LIMIT", 0.0)
     morning.cycle(LATE)
     for _ in range(4):
         morning.cycle(morning.job().available_at)
     job = morning.job()
     assert (job.status, job.phase, job.last_error) == ("failed", "window", "compute_budget")
-    assert not morning.received
+    assert 0 < len(morning.received) <= len(Member)
     assert list(morning.rows().values_list("target_date", "status")) == [
         (day, "attempts_exhausted") for day in (TOMORROW, AFTER)
     ]
@@ -816,7 +818,7 @@ def test_a_retry_without_a_saved_snapshot_after_the_deadline_is_a_late_check(
 
     assert not morning.received
     rows = morning.rows()
-    assert sorted(rows.values_list("target_date", flat=True)) == [TOMORROW, AFTER]
+    assert list(rows.values_list("target_date", flat=True)) == [TOMORROW]
     assert_labelled_by_their_weather(rows.filter(status="issued"), LATE)
     assert all(row.slot_at >= LATE - 20 * MINUTE for row in rows)
     assert any(newer in row.inputs.get("weather_ids", []) for row in rows)
