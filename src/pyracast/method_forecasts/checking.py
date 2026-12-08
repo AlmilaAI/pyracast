@@ -19,6 +19,10 @@ def next_check(checks: tuple[datetime, ...], now: datetime) -> datetime | None:
     return next((at for at in checks if at > now), None)
 
 
+def check_label(slot_at: datetime, check_at: datetime) -> datetime:
+    return slot_at if check_at in window_checks(slot_at) else check_at
+
+
 def checked_days(site: WeatherSite) -> tuple[date, ...]:
     zone = site.plant.timezone
     return slot_day(site.slot, zone), *horizons(site.slot, zone)

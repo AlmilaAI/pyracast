@@ -42,10 +42,11 @@ from pyracast.update_clock import (
 )
 
 from . import issue
-from .assemble import horizons, slot_day
+from .assemble import horizons, morning_day_over, slot_day
 from .checking import (
     MorningCheck,
     Progress,
+    check_label,
     checked_days,
     meter_day_complete,
     next_check,
@@ -123,10 +124,6 @@ class Lease:
     paid_check: bool
     recovery: bool
 
-    @property
-    def label(self) -> datetime:
-        return self.check_at if self.job.phase == SlotPhase.CATCH_UP else self.job.slot_at
-
     def current(self) -> tuple[MethodSlotJob, datetime] | None:
         job = self.scope.lock()
         now = timezone.now()
@@ -137,7 +134,7 @@ class Lease:
         if region.revision != self.region_revision or start is None or start > job.slot_at:
             _end(job, SlotStatus.STALE, now, "region_changed")
             return None
-        if slot_day(job.slot_at, region.timezone) < slot_day(now, region.timezone):
+        if morning_day_over(job.slot_at, region.timezone, now):
             _end(job, SlotStatus.STALE, now, "superseded")
             return None
         return job, now
@@ -194,10 +191,9 @@ def _end(job: MethodSlotJob, status: SlotStatus, now: datetime, error: str = "")
     )
 
 
-def _reschedule(job: MethodSlotJob, at: datetime, phase: SlotPhase, *, error: str = "") -> None:
+def _wait_until(job: MethodSlotJob, at: datetime, *, error: str) -> None:
     job.status = SlotStatus.RETRY
     job.last_error = error
-    job.phase = phase
     job.available_at = at
     release(job)
     job.save(
@@ -212,6 +208,15 @@ def _reschedule(job: MethodSlotJob, at: datetime, phase: SlotPhase, *, error: st
             "check_retry",
         )
     )
+
+
+def _retry_check(job: MethodSlotJob, at: datetime, error: str) -> None:
+    _wait_until(job, at, error=error)
+
+
+def _schedule_check(job: MethodSlotJob, at: datetime, phase: SlotPhase) -> None:
+    job.phase = phase
+    _wait_until(job, at, error="")
 
 
 def _select_check(job: MethodSlotJob, now: datetime) -> tuple[datetime, bool] | None:
@@ -236,7 +241,7 @@ def _select_check(job: MethodSlotJob, now: datetime) -> tuple[datetime, bool] | 
     ):
         return past, True
     if future is not None:
-        _reschedule(job, future, phase)
+        _schedule_check(job, future, phase)
     elif phase == SlotPhase.WINDOW:
         return checks[-1], False
     else:
@@ -269,7 +274,7 @@ def _claim(scope: Scope) -> Lease | None:
         if not is_morning(job.slot_at):
             _end(job, SlotStatus.STALE, now, "schedule_changed")
             return None
-        if slot_day(job.slot_at, region.timezone) < slot_day(now, region.timezone):
+        if morning_day_over(job.slot_at, region.timezone, now):
             _end(job, SlotStatus.STALE, now, "superseded")
             return None
         if start > job.slot_at:
@@ -389,7 +394,7 @@ def _compute(
         cast(PlantConfiguration, lease.configuration),
         prepared,
         lambda: elapsed() - started,
-        label=lease.label,
+        label=check_label(lease.job.slot_at, lease.check_at),
     )
     if all(row.status == MethodIssueStatus.METHOD_ERROR for row in rows):
         raise ComputationError
@@ -448,7 +453,9 @@ def _finish(
         if rows:
             MethodIssue.objects.bulk_create(rows)
         if not MethodCheck.objects.filter(job=job, check_at=lease.check_at).exists():
-            committed = _committed_issues(job, lease.check_at, lease.label)
+            committed = _committed_issues(
+                job, lease.check_at, check_label(job.slot_at, lease.check_at)
+            )
             MethodCheck.objects.create(
                 job=job,
                 check_at=lease.check_at,
@@ -468,9 +475,24 @@ def _finish(
         )
         if following := check.following(now, gaps):
             phase, at = following
-            _reschedule(job, at, phase)
+            _schedule_check(job, at, phase)
         else:
             _end(job, SlotStatus.SUCCEEDED, now)
+
+
+def _record_missing(
+    job: MethodSlotJob,
+    site: WeatherSite,
+    configuration: PlantConfiguration | None,
+    status: MethodIssueStatus,
+    outcomes: dict[str, str],
+    label: datetime,
+    days: tuple[date, ...],
+) -> None:
+    if job.phase == SlotPhase.WINDOW and days:
+        MethodIssue.objects.bulk_create(
+            issue.failure_rows(site, configuration, status, outcomes, days=days, label=label)
+        )
 
 
 def _fail(
@@ -492,22 +514,11 @@ def _fail(
         if retry and not METHOD_ISSUE.exhausted(job.attempts):
             if attempt is not None:
                 job.check_retry = attempt.record()
-            _reschedule(job, next_retry_at(now, job.attempts), SlotPhase(job.phase), error=error)
+            _retry_check(job, next_retry_at(now, job.attempts), error)
             return
-        missing = tuple(
-            day for day in checked_days(site) if not progress.committed(day, lease.label)
-        )
-        if job.phase == SlotPhase.WINDOW and missing:
-            MethodIssue.objects.bulk_create(
-                issue.failure_rows(
-                    site,
-                    lease.configuration,
-                    status,
-                    outcomes,
-                    days=missing,
-                    label=lease.label,
-                )
-            )
+        label = check_label(job.slot_at, lease.check_at)
+        missing = tuple(day for day in checked_days(site) if not progress.committed(day, label))
+        _record_missing(job, site, lease.configuration, status, outcomes, label, missing)
         if not retry and not lease.recovery:
             job.attempts -= 1
         _end(job, SlotStatus.FAILED, now, error)
@@ -564,7 +575,7 @@ def _deliver(lease: Lease, elapsed: Callable[[], float]) -> None:
     attempt = None
     try:
         catch_up = lease.job.phase == SlotPhase.CATCH_UP
-        needed = progress.needed(site, lease.label, catch_up)
+        needed = progress.needed(site, check_label(lease.job.slot_at, lease.check_at), catch_up)
         attempt = _observe(lease, fetches, needed)
         check = MorningCheck(
             site,
