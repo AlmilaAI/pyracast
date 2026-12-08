@@ -139,6 +139,12 @@ def end(host: Host) -> int:
     return 0
 
 
+def admission_host(config: Path) -> Host:
+    # admit reads the marker and the session at their fixed paths and no setting of the
+    # configuration: a missing unrelated setting must not turn a restore's 2 or the hold's 3 into 1.
+    return Host(config=config, release=Path("/opt/pyracast/current"), bucket="", runtime_version="")
+
+
 def admit(host: Host) -> int:
     # An unreadable session is left to discard, which refuses it before the maintenance begins.
     try:
@@ -190,6 +196,8 @@ def main(arguments: list[str] | None = None) -> int:
     if command is None:
         return 2
     config, action, record = command
+    if action == "admit":
+        return admit(admission_host(Path(config)))
     try:
         host = reset_database.load_host(Path(config))
     except Exception as error:
@@ -199,8 +207,6 @@ def main(arguments: list[str] | None = None) -> int:
         return end(host)
     if action == "discard":
         return discard_unnamed(host)
-    if action == "admit":
-        return admit(host)
     try:
         session = record_session(host, Path(record))
     except Exception as error:
