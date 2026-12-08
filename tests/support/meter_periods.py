@@ -81,6 +81,7 @@ MORE_PLACES = {
     "Decided": (37.5, 31),
     "Rejected": (36.5, 33),
     "Legacy": (39, 27),
+    "Held": (37, 28),
 }
 
 

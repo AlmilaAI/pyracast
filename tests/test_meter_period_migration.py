@@ -1,4 +1,5 @@
 from datetime import date, datetime, timedelta
+from typing import Any
 
 import pytest
 from django.contrib.auth.models import User
@@ -6,7 +7,12 @@ from django.core.management import call_command
 from django.db import connection
 from django.utils import timezone
 
+from pyracast.accounts.authorization import Member
+from pyracast.epias import TIMEZONE, EpiasPlant
+from pyracast.incidents.candidates import sync_signals
 from pyracast.incidents.detection_state import (
+    DetectionDataStatus,
+    OutageDetectionScan,
     OutageReferenceDecision,
     OutageReferenceSource,
     current_outage_meter_revisions,
@@ -19,8 +25,13 @@ from pyracast.metering.models import (
     EpiasJobStatus,
 )
 from pyracast.metering.scheduler import enqueue_due_epias_jobs
+from pyracast.method_forecasts.outage_runtime import _claim, _publish, evaluate_claim
+from pyracast.openmeteo.satellite import SATELLITE_MODEL
 from pyracast.plants.models import Plant, PlantEvent
-from tests.support.domain import NOW
+from pyracast.plants.operations import revise_plant
+from pyracast.plants.outage_signals import OutageSignal
+from pyracast.plants.parameters import PlantParameters
+from tests.support.domain import NOW, System
 from tests.support.meter_periods import (
     OTHER_CODE,
     Meter,
@@ -30,7 +41,8 @@ from tests.support.meter_periods import (
     job_for,
     second_plant,
 )
-from tests.support.metering import unconnected
+from tests.support.metering import day_data, run_admitted_epias_job, unconnected
+from tests.support.metering_settlement import month_data
 from tests.support.migrations import forward, migrate_schema
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -54,13 +66,15 @@ def stored_starts(plant: Plant) -> list[tuple[int, int]]:
         return [tuple(row) for row in cursor.fetchall()]
 
 
-def without_settlement_jobs(plant: Plant) -> None:
+def without_settlement_jobs(plant: Plant) -> list[date]:
+    """Delete the current revision's settlement jobs; the months they requested."""
     linked = EpiasConnection.objects.get(plant=plant)
-    EpiasCollectionJob.objects.filter(
-        connection=linked,
-        connection_revision=linked.revision,
-        source_kind="settlement_injection",
-    ).delete()
+    jobs = EpiasCollectionJob.objects.filter(
+        connection=linked, connection_revision=linked.revision, source_kind=SETTLEMENT
+    )
+    months = list(jobs.values_list("target_date", flat=True))
+    jobs.delete()
+    return months
 
 
 def reconnected_twice(
@@ -73,9 +87,25 @@ def reconnected_twice(
     return EpiasConnectionRevision.objects.get(connection__plant=plant, revision=2)
 
 
-def rejected_candidate(plant: Plant, admin: User, evidence: dict[str, object]) -> None:
+def scope_of(plant: Plant, meter: object) -> dict[str, object]:
+    """The scope a satellite scan of the plant's current configuration gives its signals."""
+    configuration = plant.current_configuration
+    assert configuration is not None
+    return {
+        "configuration_id": configuration.pk,
+        "measurement_basis": configuration.measurement_basis,
+        "meter_identity_revision_id": meter,
+        "reference_source": OutageReferenceSource.SATELLITE.value,
+        "reference_model": SATELLITE_MODEL,
+    }
+
+
+def candidate(
+    plant: Plant, admin: User, evidence: dict[str, object], *, review: str = "rejected"
+) -> OutageCandidate:
     observed_from, observed_through = NOW - 2 * HOUR, NOW - HOUR
-    OutageCandidate.objects.create(
+    reviewed = {"reviewed_at": NOW, "reviewed_by": admin} if review != "pending" else {}
+    return OutageCandidate.objects.create(
         plant=plant,
         kind="short_stop",
         status="recovered",
@@ -93,10 +123,53 @@ def rejected_candidate(plant: Plant, admin: User, evidence: dict[str, object]) -
         algorithm_version="outage-review-test",
         tracked_from=observed_from,
         tracked_through=observed_through,
-        review_status="rejected",
-        reviewed_at=NOW,
-        reviewed_by=admin,
+        review_status=review,
+        **reviewed,
     )
+
+
+def replayed(stored: OutageCandidate, meter: int | None) -> None:
+    """The scan finds the stored stop again under the plant's current outage meter."""
+    sync_signals(
+        stored.plant_id,
+        signals=[
+            OutageSignal(
+                "short_stop",
+                stored.starts_at,
+                stored.ends_at,
+                stored.observed_through,
+                stored.severity,
+                stored.actual_mwh,
+                stored.expected_mwh,
+                "recovered",
+                stored.evidence | {"meter_identity_revision_id": meter},
+                stored.algorithm_version,
+            )
+        ],
+        evaluated_at=NOW + HOUR,
+        evidence_start=stored.evidence_start,
+        evidence_end=stored.evidence_end,
+    )
+
+
+class Market:
+    """The market directory and readings service; records every request a worker makes."""
+
+    def __init__(self) -> None:
+        self.requests: list[tuple[str, int, date]] = []
+
+    def fetch_day(self, plant: EpiasPlant, day: date, *, deadline: float | None = None) -> Any:
+        self.requests.append((REALTIME, plant.id, day))
+        return day_data(plant, day)
+
+    def fetch_settlement(
+        self, plant: EpiasPlant, start: date, end: date, *, deadline: float | None = None
+    ) -> Any:
+        self.requests.append((SETTLEMENT, plant.id, start))
+        return month_data(plant, start, end)
+
+    def __getattr__(self, name: str) -> Any:
+        raise AssertionError(f"No other market request is expected: {name}")
 
 
 def live_shape(monkeypatch: pytest.MonkeyPatch, plant: Plant, admin: User) -> date:
@@ -141,6 +214,56 @@ def live_shape(monkeypatch: pytest.MonkeyPatch, plant: Plant, admin: User) -> da
     return hole.target_date
 
 
+def held_with_earlier_facts(
+    monkeypatch: pytest.MonkeyPatch, system: System, plant: Plant
+) -> tuple[OutageReferenceDecision, OutageCandidate, OutageDetectionScan]:
+    """The live plant without a hole: revision 1 under an earlier configuration with its
+    reference decision and a stop keyed to it, revision 2 under the current configuration with
+    its whole initial batch and a scan checkpoint keyed to it that has processed no day."""
+    meter = Meter(code="40X0000000000002", settlement=17)
+    linked = attach(monkeypatch, plant, system.admin, NOW - 4 * HOUR, meter)
+    collected(EpiasCollectionJob.objects.filter(connection=linked), NOW - 4 * HOUR)
+    earlier = plant.current_configuration
+    assert earlier is not None
+    first = EpiasConnectionRevision.objects.get(connection=linked, revision=1)
+    decision = OutageReferenceDecision.objects.create(
+        configuration=earlier,
+        meter_identity_id=first.pk,
+        source=OutageReferenceSource.SATELLITE,
+        evidence={},
+    )
+    stop = candidate(plant, system.admin, scope_of(plant, first.pk), review="pending")
+    detach(monkeypatch, plant, system.admin, NOW - 7 * HOUR / 2)
+    with monkeypatch.context() as clock:
+        clock.setattr(timezone, "now", lambda: NOW - 13 * HOUR / 4)
+        revise_plant(
+            Member(system.member),
+            system.tenant.pk,
+            plant.region_id,
+            plant.pk,
+            PlantParameters(
+                production_start=date(2025, 10, 22),
+                mounting_type="fixed",
+                name=plant.name,
+                eic="",
+            ),
+        )
+    attach(monkeypatch, plant, system.admin, NOW - 3 * HOUR, meter)
+    plant.refresh_from_db()
+    current = plant.current_configuration
+    assert current is not None
+    assert current.pk != earlier.pk
+    scan = OutageDetectionScan.objects.create(
+        plant=plant,
+        configuration=current,
+        next_scan_at=NOW,
+        checkpoint={
+            "meter_identity": EpiasConnectionRevision.objects.get(connection=linked, revision=2).pk
+        },
+    )
+    return decision, stop, scan
+
+
 def test_the_migration_joins_only_revisions_the_stored_evidence_proves_continuous(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -166,7 +289,7 @@ def test_the_migration_joins_only_revisions_the_stored_evidence_proves_continuou
 
     unproven = second_plant(system, monkeypatch, name="Unproven")
     reconnected_twice(monkeypatch, unproven, admin, NOW - 10 * HOUR, "40X0000000000003")
-    without_settlement_jobs(unproven)
+    unproven_months = without_settlement_jobs(unproven)
 
     vetoed = second_plant(system, monkeypatch, name="Vetoed")
     reconnected_twice(monkeypatch, vetoed, admin, NOW - 9 * HOUR, "40X0000000000004")
@@ -186,7 +309,7 @@ def test_the_migration_joins_only_revisions_the_stored_evidence_proves_continuou
         action="epias_connected",
         details={"provider_plant_id": 7, "eic": [legacy_code], "revision": 9},
     )
-    rejected_candidate(legacy, admin, {"meter_identity_revision_id": {"id": 1}})
+    candidate(legacy, admin, {"meter_identity_revision_id": {"id": 1}})
 
     decided = second_plant(system, monkeypatch, name="Decided")
     decided_revision = reconnected_twice(
@@ -204,10 +327,12 @@ def test_the_migration_joins_only_revisions_the_stored_evidence_proves_continuou
     rejected_revision = reconnected_twice(
         monkeypatch, rejected, admin, NOW - 6 * HOUR, "40X0000000000007"
     )
-    rejected_candidate(rejected, admin, {"meter_identity_revision_id": rejected_revision.pk})
+    rejected_stop = candidate(rejected, admin, scope_of(rejected, rejected_revision.pk))
 
     live = second_plant(system, monkeypatch, name="Live")
     hole = live_shape(monkeypatch, live, admin)
+    held = second_plant(system, monkeypatch, name="Held")
+    earlier_decision, earlier_stop, held_scan = held_with_earlier_facts(monkeypatch, system, held)
     capsys.readouterr()
 
     try:
@@ -220,6 +345,7 @@ def test_the_migration_joins_only_revisions_the_stored_evidence_proves_continuou
         for kept in (unproven, vetoed, legacy, decided, rejected):
             assert stored_starts(kept) == [(1, 1), (2, 2)]
         assert stored_starts(live) == [(1, 1), (2, 1)]
+        assert stored_starts(held) == [(1, 1), (2, 1)]
     finally:
         forward()
 
@@ -238,9 +364,10 @@ def test_the_migration_joins_only_revisions_the_stored_evidence_proves_continuou
         (decided, 2, "kept apart: outage fact keyed to it"),
         (rejected, 2, "kept apart: outage fact keyed to it"),
         (live, 2, "joined revision 1"),
+        (held, 2, "joined revision 1"),
     ):
         assert line(plant, revision, outcome) in printed
-    assert "EPIAS meter periods: 3 joined, 7 kept apart." in printed
+    assert "EPIAS meter periods: 4 joined, 7 kept apart." in printed
 
     for plant, fact in ((decided, decided_revision), (rejected, rejected_revision)):
         assert plant.current_configuration is not None
@@ -249,13 +376,59 @@ def test_the_migration_joins_only_revisions_the_stored_evidence_proves_continuou
         ) == [fact.pk]
     assert OutageReferenceDecision.objects.get(meter_identity_id=decided_revision.pk) == decision
 
-    monkeypatch.setattr(timezone, "now", lambda: NOW + HOUR)
+    rejected_stop.refresh_from_db()
+    assert (rejected_stop.review_status, rejected_stop.evidence) == (
+        "rejected",
+        scope_of(rejected, rejected_revision.pk),
+    )
+    replayed(rejected_stop, rejected_revision.pk)
+    assert list(OutageCandidate.objects.filter(plant=rejected).values_list("pk", flat=True)) == [
+        rejected_stop.pk
+    ]
+
+    after_release = NOW + HOUR
+    monkeypatch.setattr(timezone, "now", lambda: after_release)
+    market = Market()
+    for module in ("jobs", "settlement_directory", "lookup", "official_schedules"):
+        monkeypatch.setattr(f"pyracast.metering.{module}.get_epias_client", lambda: market)
     identifiers = set(EpiasCollectionJob.objects.values_list("pk", flat=True))
-    enqueue_due_epias_jobs(now=NOW + HOUR)
+    queued = enqueue_due_epias_jobs(now=after_release)
     added = EpiasCollectionJob.objects.exclude(pk__in=identifiers)
-    assert list(
-        added.filter(plant=live).values_list("connection_revision", "source_kind", "target_date")
-    ) == [(2, REALTIME, hole)]
-    queued = set(EpiasCollectionJob.objects.values_list("pk", flat=True))
-    assert enqueue_due_epias_jobs(now=NOW + HOUR) == []
-    assert set(EpiasCollectionJob.objects.values_list("pk", flat=True)) == queued
+    assert set(added.values_list("pk", flat=True)) <= set(queued)
+    assert sorted(
+        added.values_list("plant__name", "connection_revision", "source_kind", "target_date")
+    ) == sorted(
+        [("Live", 2, REALTIME, hole)]
+        + [("Unproven", 2, SETTLEMENT, month) for month in unproven_months]
+    )
+    assert market.requests == []
+    assert enqueue_due_epias_jobs(now=after_release) == []
+    assert set(EpiasCollectionJob.objects.values_list("pk", flat=True)) == identifiers | set(queued)
+    for job in list(added.values_list("pk", flat=True)):
+        run_admitted_epias_job(job, now=after_release)
+    assert sorted(market.requests) == sorted(
+        [(REALTIME, 7, hole)] + [(SETTLEMENT, 17, month) for month in unproven_months]
+    )
+
+    current = held.current_configuration
+    assert current is not None
+    held_first = EpiasConnectionRevision.objects.get(connection__plant=held, revision=1)
+    OutageDetectionScan.objects.filter(pk=held_scan.pk).update(next_scan_at=after_release)
+    claim = _claim(held_scan.pk, after_release)
+    assert claim is not None
+    assert (claim.measured_identity, claim.previous) == (held_first.pk, None)
+    assert claim.start_day == current.created_at.astimezone(TIMEZONE).date()
+    _publish(claim, evaluate_claim(claim, after_release), after_release)
+    held_scan.refresh_from_db()
+    assert held_scan.data_status == DetectionDataStatus.REFERENCE_UNVERIFIED
+    assert not OutageReferenceDecision.objects.filter(configuration=current).exists()
+    assert (
+        OutageReferenceDecision.objects.get(pk=earlier_decision.pk).meter_identity_id
+        == held_first.pk
+    )
+    unchanged = OutageCandidate.objects.get(pk=earlier_stop.pk)
+    assert (unchanged.review_status, unchanged.retired_at, unchanged.revision) == (
+        "pending",
+        None,
+        earlier_stop.revision,
+    )
