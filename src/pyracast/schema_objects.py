@@ -199,7 +199,6 @@ _SNAPSHOT_GUARD = """
                 RETURN NEW;
             END;
             """
-# The body forecasts 0003 created, while the collection still attached a weather reference.
 _MAPPING_IDENTITY_GUARD_BEFORE_VERIFICATION = """
             BEGIN
                 IF TG_OP = 'INSERT' THEN
@@ -299,6 +298,7 @@ _MAPPING_IDENTITY_GUARD = """
             END;
             """
 
+# The body forecasts 0003 created, while the collection still attached a weather reference.
 _SNAPSHOT_GUARD_WITH_WEATHER = """
             BEGIN
                 IF OLD.available_at IS NOT NULL
