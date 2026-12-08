@@ -655,6 +655,7 @@ start it, and the runtime role's password changes only while no API or web conta
 | State | Marker | `current` | Running | Recovery |
 | --- | --- | --- | --- | --- |
 | Refused before the lock, the lock timed out, or preflight failed (staging, images, checks, provisioning, plan, `check_secrets`) | unchanged | unchanged | unchanged | fix the cause and release again; an earlier maintenance's recovery still applies |
+| An automatic release held because production was blocked: the first attempt of a Release that CI started found the marker under the lock and exits 3 | unchanged | unchanged | unchanged | recover the earlier maintenance as its log says, then dispatch Release or re-run the held run |
 | Failed before `migrate`, previous release resumed | removed | previous | previous release | fix the cause and release again |
 | Failed; the database is unchanged in this maintenance | yes | previous | PostgreSQL, RabbitMQ and the notice, as the log says | `abort` |
 | Failed; the database changed (a release reached `migrate`, or a `reset` or `restore` ran) | yes | previous | PostgreSQL, RabbitMQ and the notice, as the log says | a forward fix, or `restore --confirm` the session's object |

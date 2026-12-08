@@ -468,6 +468,9 @@ jobs:
       # The installer runs in a transient systemd unit, so a cancelled job or a dropped tunnel only
       # stops following it; a lost connection (ssh status 255) follows the same unit again.
       - name: Transfer the verified release and deploy through IAP
+        env:
+          # A dispatch or a re-run is the operator's authorization to install over a held maintenance.
+          AUTOMATIC_RELEASE: ${{ github.event_name == 'workflow_run' && github.run_attempt == 1 }}
         run: |
           set -euo pipefail
           umask 077
@@ -488,8 +491,10 @@ jobs:
           "${ssh[@]}" --command="umask 077; sudo install -d -m 0700 -o \"\$(id -u)\" -g \"\$(id -g)\" '$stage' && mkdir '$stage/bundle'"
           gcloud compute scp "$local_stage/release.tar.gz" "$local_stage/migration.json" "$GCP_INSTANCE:$stage/" \
             --project="$GCP_PROJECT_ID" --zone="$GCP_ZONE" --tunnel-through-iap --ssh-key-expire-after=1h --quiet
+          start_options=
+          if [[ $AUTOMATIC_RELEASE == true ]]; then start_options=--automatic; fi
           status=0
-          "${ssh[@]}" --command="tar -xzf '$stage/release.tar.gz' -C '$stage/bundle' && sudo python3 '$stage/bundle/deploy/release_unit.py' start '$stage' '$RELEASE_SHA' '$BACKEND_IMAGE' '$WEB_IMAGE' '$GATEWAY_IMAGE' '$POSTGRES_IMAGE' '$RABBITMQ_IMAGE'" || status=$?
+          "${ssh[@]}" --command="tar -xzf '$stage/release.tar.gz' -C '$stage/bundle' && sudo python3 '$stage/bundle/deploy/release_unit.py' start $start_options '$stage' '$RELEASE_SHA' '$BACKEND_IMAGE' '$WEB_IMAGE' '$GATEWAY_IMAGE' '$POSTGRES_IMAGE' '$RABBITMQ_IMAGE'" || status=$?
           attempt=0
           while (( status == 255 && attempt < 30 )); do
             attempt=$((attempt + 1))

@@ -256,7 +256,25 @@ def test_the_release_downloads_and_verifies_the_images_its_authorization_selecte
             "CI_RUN_ID": "${{ needs.authorize.outputs.ci_run_id }}",
             "CI_RUN_ATTEMPT": "${{ needs.authorize.outputs.ci_run_attempt }}",
         }
-        assert "github.run_attempt" not in str(jobs[identifier])
+        attempt_readers = [
+            candidate.get("env")
+            for candidate in jobs[identifier]["steps"]
+            if "github.run_attempt" in str(candidate)
+        ]
+        assert "github.run_attempt" not in str(
+            {key: value for key, value in jobs[identifier].items() if key != "steps"}
+        )
+        assert attempt_readers == (
+            [
+                {
+                    "AUTOMATIC_RELEASE": (
+                        "${{ github.event_name == 'workflow_run' && github.run_attempt == 1 }}"
+                    )
+                }
+            ]
+            if identifier == "deploy"
+            else []
+        )
 
 
 def test_the_release_judges_the_ci_attempt_that_triggered_it() -> None:
