@@ -20,8 +20,8 @@ Who gets a plant's daily forecast email, and when (`src/pyracast/notifications/`
   rechecked at claim and just before transmission.
 - The email waits for the morning forecast, and after the check grid for a final check still in flight, until
   its preparation deadline, then uses the newest issued one or says none is available
-  ([forecast-issuance](forecast-issuance.md)). A late issue whose weather was read after the send slot is never
-  selected. Prepared content is frozen for retries.
+  ([forecast-issuance](forecast-issuance.md)). Only an issue labelled at or before the send slot and issued
+  by both preparation and its deadline is selected. Prepared content is frozen for retries.
 - An attempt is counted and committed before the email is composed, so an email that kills its worker
   while composing still ends failed instead of coming back forever; only a wait for the morning forecast
   spends none.
