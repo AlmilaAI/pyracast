@@ -759,16 +759,18 @@ jobs:
           PYTEST_XDIST_AUTO_NUM_WORKERS: '4'
         run: >-
           uv run --locked --no-sync --no-build python scripts/check.py --tests-only --shard ${{ matrix.part }}/${{ strategy.job-total }}
-          --shard-output "$RUNNER_TEMP/python-part" -- --session-timeout=1560
+          --shard-output "$RUNNER_TEMP/python-part-${{ matrix.part }}" -- --session-timeout=1560
       - name: Upload the part's verified execution and coverage data
         id: evidence
+        if: ${{ !cancelled() && (steps.tests.outcome == 'success' || steps.tests.outcome == 'failure') }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: python-part-${{ matrix.part }}
+          # The wildcard keeps each part's directory, so a closer reads one layout for any count.
           path: |
-            ${{ runner.temp }}/python-part/manifest.json
-            ${{ runner.temp }}/python-part/results.json
-            ${{ runner.temp }}/python-part/coverage.dat
+            ${{ runner.temp }}/python-part-*/manifest.json
+            ${{ runner.temp }}/python-part-*/results.json
+            ${{ runner.temp }}/python-part-*/coverage.dat
           if-no-files-found: error
           overwrite: true
           retention-days: 1
@@ -954,7 +956,7 @@ jobs:
   python_coverage:
     name: Python coverage
     needs: python_part
-    if: ${{ !cancelled() && needs.python_part.result == 'success' }}
+    if: ${{ !cancelled() && (needs.python_part.result == 'success' || needs.python_part.result == 'failure') }}
     runs-on: ubuntu-slim
     timeout-minutes: 10
     permissions: &read-artifacts
@@ -962,6 +964,7 @@ jobs:
       actions: read
     outputs:
       coverage: ${{ steps.coverage.outputs.artifact-id }}
+      failed-tests: ${{ steps.combine.outputs.failed-tests }}
     env: *test-database
     steps:
       - *checkout
@@ -971,13 +974,16 @@ jobs:
         with:
           pattern: python-part-*
           path: ${{ runner.temp }}/python-parts
+          merge-multiple: true
           github-token: ${{ github.token }}
           run-id: ${{ github.run_id }}
           digest-mismatch: error
       - id: combine
-        run: uv run --locked --no-sync --no-build python scripts/check.py --combine-shards "$RUNNER_TEMP/python-parts"
+        env:
+          PYTHON_PART_COUNT: *python-part-count
+        run: uv run --locked --no-sync --no-build python scripts/check.py --combine-shards "$RUNNER_TEMP/python-parts" --parts "$PYTHON_PART_COUNT"
       - id: coverage
-        if: &after-combine ${{ !cancelled() && steps.combine.outcome == 'success' }}
+        if: ${{ !cancelled() && (steps.combine.outcome == 'success' || (steps.combine.outcome == 'failure' && hashFiles('coverage.xml') != '')) }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: coverage
@@ -986,7 +992,7 @@ jobs:
           if-no-files-found: error
           retention-days: 7
       - id: test-results
-        if: *after-combine
+        if: ${{ !cancelled() && (steps.combine.outcome == 'success' || (steps.combine.outcome == 'failure' && hashFiles('test-results.json') != '')) }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: test-results
@@ -995,7 +1001,7 @@ jobs:
           overwrite: true
           retention-days: 7
       - id: test-durations
-        if: *after-combine
+        if: ${{ !cancelled() && (steps.combine.outcome == 'success' || (steps.combine.outcome == 'failure' && hashFiles('test-durations.json') != '')) }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: test-durations
@@ -1030,7 +1036,7 @@ jobs:
         run: npm run test:coverage-combine -- "$RUNNER_TEMP/web-parts"
         working-directory: web
       - id: web-coverage
-        if: *after-combine
+        if: ${{ !cancelled() && steps.combine.outcome == 'success' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: web-coverage
