@@ -1054,11 +1054,14 @@ jobs:
   sonar:
     name: Sonar quality gate
     needs: [python_coverage, web_coverage]
+    # A red pull request run still analyses coverage that both closers reported.
     if: >-
       vars.SONAR_ENABLED == 'true' &&
       !cancelled() &&
-      needs.python_coverage.result == 'success' &&
-      needs.web_coverage.result == 'success' &&
+      ((needs.python_coverage.result == 'success' && needs.web_coverage.result == 'success') ||
+      (github.event_name == 'pull_request' &&
+      (needs.python_coverage.result == 'success' || needs.python_coverage.outputs.coverage != '') &&
+      (needs.web_coverage.result == 'success' || needs.web_coverage.outputs.web-coverage != ''))) &&
       github.actor != 'dependabot[bot]' &&
       (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ubuntu-latest
@@ -1091,6 +1094,18 @@ jobs:
           github-token: ${{ github.token }}
           run-id: ${{ github.run_id }}
           digest-mismatch: error
+      - name: Label coverage measured while tests failed
+        shell: python
+        env:
+          PYTHON_FAILED_TESTS: ${{ needs.python_coverage.outputs.failed-tests }}
+          WEB_FAILED_TESTS: ${{ needs.web_coverage.outputs.failed-tests }}
+        run: |
+          import os
+
+          failed = int(os.environ["PYTHON_FAILED_TESTS"]) + int(os.environ["WEB_FAILED_TESTS"])
+          if failed:
+              with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
+                  summary.write(f"Sonar used coverage measured while {failed} tests failed.\n")
       - name: Validate Sonar configuration
         env:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
