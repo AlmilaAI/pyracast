@@ -153,6 +153,7 @@ MIGRATION = frozenset(
         "test_reminder_departure_mark_migration",
         "test_reminder_recipient_migration",
         "test_schema_naming_migrations",
+        "test_started_check_migration",
         "test_submission_change_time_migration",
         "test_support_read_resource_migration",
         "test_vocabulary_migrations",
