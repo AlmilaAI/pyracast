@@ -749,7 +749,7 @@ SCAN_IMAGES_COMMAND = (
     '"$POSTGRES_IMAGE" "$RABBITMQ_IMAGE"'
 )
 SCANNED = [*SUPPORT_IMAGE_IDENTITIES, SCAN_IMAGES_COMMAND]
-BROKER_ROUND_TRIP = "Move queued work to the built broker and back to the previous public broker"
+BROKER_ROUND_TRIP = "Move queued work to the built broker and back to the live release's broker"
 HANDED_TO_SMOKE = [
     'echo "POSTGRES_IMAGE=$POSTGRES_IMAGE" >> "$GITHUB_ENV"',
     'echo "RABBITMQ_IMAGE=$RABBITMQ_IMAGE" >> "$GITHUB_ENV"',

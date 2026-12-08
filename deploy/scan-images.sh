@@ -20,6 +20,8 @@ for service in backend web gateway rabbitmq postgres; do
     *) image=$(jq -er --arg service "$service" '.services[$service].image' "$reports/compose.json") ;;
   esac
   identity=$(docker image inspect "$image" --format '{{.Id}}')
+  digests=$(docker image inspect "$image" --format '{{join .RepoDigests " "}}')
+  printf '%s %s\n' "$service" "${digests:-$identity}"
   printf '%s\n' "$identity" >"$reports/$service.image"
   docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -v "$reports:/reports" -v "$cache:/cache" \
     aquasec/trivy:0.76.2@sha256:8f6bb947dbc528902e11f2f5be52f7b519f6a39d5d148f41166f2040499768fb image \

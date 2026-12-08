@@ -48,7 +48,7 @@ IMAGES: dict[str, tuple[str, tuple[str, ...]]] = {
     "PostgreSQL upgrade source": ("postgres", (POSTGRES_UPGRADE_REHEARSAL,)),
     "Python": ("python", ("Dockerfile",)),
     "RabbitMQ": ("rabbitmq", ("deploy/rabbitmq/Dockerfile",)),
-    "RabbitMQ of the releases before the built broker": (
+    "RabbitMQ of the live release's broker": (
         "rabbitmq",
         ("deploy/test-broker-rollback.sh",),
     ),
@@ -564,10 +564,16 @@ def image_references(image: str, path: str) -> set[str]:
     return set(re.findall(pattern, text)) - {image}
 
 
+# The rollback rehearsal pins the base of the live release's broker, which a person moves after
+# each broker release; the same tag may since have a newer digest.
+LIVE_BROKER_BASE = "deploy/test-broker-rollback.sh"
+
+
 def test_every_image_tag_resolves_to_one_digest() -> None:
     digests: dict[tuple[str, str], set[str]] = defaultdict(set)
-    for name, tag, digest, _ in pinned_images():
-        digests[name, tag].add(digest)
+    for name, tag, digest, path in pinned_images():
+        if path != LIVE_BROKER_BASE:
+            digests[name, tag].add(digest)
 
     assert {image: found for image, found in digests.items() if len(found) != 1} == {}
 

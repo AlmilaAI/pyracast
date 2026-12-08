@@ -382,7 +382,7 @@ jobs:
         if: *after-binding
         timeout-minutes: 8
         run: bash deploy/test-postgres-upgrade.sh pyracast-backend:ci "$POSTGRES_IMAGE"
-      - name: Move queued work to the built broker and back to the previous public broker
+      - name: Move queued work to the built broker and back to the live release's broker
         id: broker_rollback
         if: *after-binding
         run: bash deploy/test-broker-rollback.sh pyracast-backend:ci "$RABBITMQ_IMAGE"
