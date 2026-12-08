@@ -1,11 +1,15 @@
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
+from datetime import timedelta
 from threading import Barrier, Event
+from uuid import uuid4
 
 import pytest
 from django.db import connections
 
 from pyracast.accounts.authorization import Platform
+from pyracast.background.clock import Clock
+from pyracast.background.deadlines import ACTORS
 from pyracast.epias import EpiasError
 from pyracast.metering.models import (
     EpiasConnectionRevision,
@@ -15,14 +19,19 @@ from pyracast.metering.models import (
     OfficialScheduleMapping,
     OfficialScheduleSnapshot,
     OfficialScheduleSource,
+    ScheduleDiscoveryJob,
 )
 from pyracast.metering.official_schedules import (
+    SchedulePublication,
+    collect_official_schedule,
     discover_official_schedule_mapping,
     revoke_official_schedule,
 )
 from pyracast.metering.operations import reconnect_epias
 from pyracast.plants.models import PlantEvent
 from tests.support.plan_link import (
+    DISCOVERY,
+    LOOKUP,
     PLAN,
     RECONNECT_DAY,
     PlanLinkWorld,
@@ -118,7 +127,7 @@ def test_a_removal_during_a_discovery_read_vetoes_the_discovered_identity(
     assert _open_automatic(world) == []
 
 
-def test_a_removal_after_a_rediscovery_removes_both_periods(
+def test_a_removal_after_a_rediscovery_removes_the_reverified_link(
     plan_link_world: PlanLinkWorld,
 ) -> None:
     world = plan_link_world
@@ -131,10 +140,9 @@ def test_a_removal_after_a_rediscovery_removes_both_periods(
     world.discover()
     assert revoke_official_schedule(first.pk, actor=world.operator)
 
-    assert not OfficialScheduleMapping.objects.filter(revoked_by__isnull=True).exists()
-    assert PlantEvent.objects.filter(action="plan_link_revoked").count() == len(
-        OfficialScheduleMapping.objects.all()
-    )
+    [removed] = OfficialScheduleMapping.objects.all()
+    assert (removed.pk, removed.revoked_by_id) == (first.pk, world.operator.pk)
+    assert PlantEvent.objects.filter(action="plan_link_revoked").count() == 1
 
 
 @pytest.mark.parametrize("revision", [1, 2], ids=["first", "reverified"])
@@ -211,4 +219,104 @@ def test_a_collector_holding_the_market_permit_blocks_the_reverification(
         collecting.result(timeout=30)
     job = OfficialScheduleJob.objects.get(mapping=mapping, target_date=RECONNECT_DAY)
     assert job.status != EpiasJobStatus.SUCCEEDED
+    assert not OfficialScheduleSnapshot.objects.filter(target_date=RECONNECT_DAY).exists()
+
+
+def test_a_second_delivery_of_a_running_discovery_makes_no_provider_call(
+    plan_link_world: PlanLinkWorld,
+) -> None:
+    world = plan_link_world
+    world.connect()
+    reading, release = Event(), Event()
+
+    def hold() -> None:
+        reading.set()
+        assert release.wait(timeout=30)
+
+    world.server.before_directory = hold
+    with ThreadPoolExecutor(1) as pool:
+        running = pool.submit(_in_thread(lambda: world.run(DISCOVERY)))
+        assert reading.wait(timeout=30)
+        try:
+            world.server.before_directory = lambda: None
+            calls = len(world.server.calls)
+            world.actors[DISCOVERY](ScheduleDiscoveryJob.objects.get().pk)
+            assert len(world.server.calls) == calls
+        finally:
+            release.set()
+        running.result(timeout=30)
+
+    assert OfficialScheduleMapping.objects.count() == 1
+    assert PlantEvent.objects.filter(action="plan_link_started").count() == 1
+
+
+def _job_outcome(job_id: int) -> tuple[object, ...]:
+    return tuple(
+        OfficialScheduleJob.objects.filter(pk=job_id)
+        .values_list("status", "last_error", "attempts", "lease_token", "last_call")
+        .get()
+    )
+
+
+def test_a_collector_whose_permit_lapsed_cannot_publish_after_its_link_is_checked_again(
+    plan_link_world: PlanLinkWorld,
+) -> None:
+    world = plan_link_world
+    mapping = world.confirmed_link()
+    planning, release = Event(), Event()
+
+    def hold() -> None:
+        planning.set()
+        assert release.wait(timeout=60)
+
+    world.server.before_plan = hold
+    world.clock.at(market_time(RECONNECT_DAY))
+    with ThreadPoolExecutor(1) as pool:
+        stale = pool.submit(_in_thread(lambda: world.run(PLAN)))
+        assert planning.wait(timeout=30)
+        try:
+            world.server.before_plan = lambda: None
+            stale_job = MarketAccount.objects.values_list("work_id", flat=True).get(pk=1)
+            assert stale_job is not None
+            world.disconnect()
+            world.plant.refresh_from_db()
+            assert reconnect_epias(
+                world.plant.pk,
+                access=Platform(world.operator),
+                parameters_revision=world.plant.parameters_revision,
+                connection_revision=world.connection().revision,
+            )
+            world.clock.at(market_time(RECONNECT_DAY) + ACTORS[PLAN].lease + timedelta(minutes=1))
+            world.run(LOOKUP)
+            world.discover()
+            assert (
+                OfficialScheduleMapping.objects.values_list(
+                    "verified_revision__revision", flat=True
+                ).get(pk=mapping.pk)
+                == 2
+            )
+            before = _job_outcome(stale_job)
+        finally:
+            release.set()
+        assert stale.result(timeout=30) == stale_job
+    assert _job_outcome(stale_job) == before
+    assert not OfficialScheduleSnapshot.objects.filter(target_date=RECONNECT_DAY).exists()
+
+    world.run(PLAN)
+    assert (
+        OfficialScheduleSnapshot.objects.filter(mapping=mapping, target_date=RECONNECT_DAY).count()
+        == 1
+    )
+
+
+def test_a_publication_whose_permit_is_no_longer_current_writes_no_plan(
+    plan_link_world: PlanLinkWorld,
+) -> None:
+    world = plan_link_world
+    mapping = world.confirmed_link()
+    world.clock.at(market_time(RECONNECT_DAY))
+    publication = SchedulePublication(uuid4(), Clock(world.clock.now), lambda _: True)
+
+    with pytest.raises(EpiasError, match="epias_schedule_mapping_unavailable"):
+        collect_official_schedule(mapping.pk, RECONNECT_DAY, publication=publication)
     assert not OfficialScheduleSnapshot.objects.filter(target_date=RECONNECT_DAY).exists()

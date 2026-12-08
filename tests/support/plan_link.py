@@ -2,6 +2,7 @@ import json
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, time, timedelta
+from io import BytesIO
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -12,6 +13,7 @@ from django.test import Client
 from django.utils import timezone
 from dramatiq import Actor
 from dramatiq.brokers.stub import StubBroker
+from openpyxl import load_workbook
 
 from pyracast import epias
 from pyracast.accounts.authorization import Member, Platform
@@ -72,8 +74,8 @@ def market_time(day: date, hour: int = 16) -> datetime:
     return datetime.combine(day, time(hour), MARKET_ZONE).astimezone(UTC)
 
 
-def planned_noon(day: date) -> int:
-    return 10 + (day - FIRST_DAY).days
+def planned_noon(day: date, unit_id: int = UNIT[0]) -> int:
+    return 10 + (day - FIRST_DAY).days + (20 if unit_id == OTHER_UNIT[0] else 0)
 
 
 def measured_noon(day: date, realtime_id: int = REALTIME_ID) -> int:
@@ -161,7 +163,9 @@ class MarketServer:
         self.before_plan()
         day = date.fromisoformat(body["startDate"][:10])
         page = {"number": 1, "size": body["page"]["size"], "total": 24}
-        return httpx.Response(200, json={"items": _plan_items(day), "page": page})
+        return httpx.Response(
+            200, json={"items": _plan_items(day, int(body["uevcbId"])), "page": page}
+        )
 
     def catalogue_calls(self) -> list[str]:
         return [call for call in self.calls if call in CATALOGUE_CALLS]
@@ -170,13 +174,14 @@ class MarketServer:
         self.catalogue[code] = CataloguePlant(pms_id, list(units))
 
 
-def _plan_items(day: date) -> list[dict[str, object]]:
+def _plan_items(day: date, unit_id: int) -> list[dict[str, object]]:
+    noon = planned_noon(day, unit_id)
     return [
         {
             "date": f"{day.isoformat()}T{hour:02d}:00:00+03:00",
             "time": f"{hour:02d}:00",
-            "gunes": planned_noon(day) if hour == 12 else 0,
-            "toplam": planned_noon(day) if hour == 12 else 0,
+            "gunes": noon if hour == 12 else 0,
+            "toplam": noon if hour == 12 else 0,
         }
         for hour in range(24)
     ]
@@ -192,6 +197,25 @@ class MarketClock:
 
     def at(self, moment: datetime) -> None:
         self.now = moment
+
+
+@dataclass(frozen=True)
+class WorkbookPlanDay:
+    planned: float | None
+    difference: float | None
+    hourly_differences: tuple[float, ...]
+
+
+def _sheet_rows(sheet: Any) -> list[dict[str, Any]]:
+    header = [cell.value for cell in sheet[1]]
+    return [
+        dict(zip(header, row, strict=True)) for row in sheet.iter_rows(min_row=2, values_only=True)
+    ]
+
+
+def _day_of(value: object) -> date:
+    assert isinstance(value, datetime | date), value
+    return value.date() if isinstance(value, datetime) else value
 
 
 @dataclass
@@ -263,6 +287,11 @@ class PlanLinkWorld:
             parameters_revision=target.parameters_revision,
             connection_revision=self.connection(target).revision,
         )
+
+    def operator_reconnect(self, hour: int = 11, day: date = RECONNECT_DAY) -> None:
+        self.clock.at(market_time(day, hour))
+        self.disconnect()
+        self.reconnect()
 
     def reconnect(self) -> None:
         self.plant.refresh_from_db()
@@ -390,6 +419,33 @@ class PlanLinkWorld:
     ) -> dict[date, float | None]:
         answer = self.comparison(member, headers=headers, client=client, first=first, last=last)
         return {day: plan["plan_error_mwh"] if plan else None for day, plan in answer.items()}
+
+    def workbook_plans(self, member: User) -> dict[date, WorkbookPlanDay]:
+        moment = self.clock.now
+        self.clock.at(NOW)
+        response = _signed_in(member).get(
+            self.performance_path("performance/export"),
+            {
+                "plan_mode": "automatic",
+                "start_date": FIRST_DAY.isoformat(),
+                "end_date": LAST_DAY.isoformat(),
+            },
+            headers={"Accept-Language": "en"},
+        )
+        self.clock.at(moment)
+        assert response.status_code == 200, response.content
+        workbook = load_workbook(BytesIO(response.content))
+        plan, difference = "Plant plan (KGÜP), MWh", "Plan \u2212 actual (MWh)"
+        hourly: dict[date, list[float]] = {}
+        for row in _sheet_rows(workbook["Hourly comparison"]):
+            if row[difference] is not None:
+                hourly.setdefault(_day_of(row["Start"]), []).append(float(row[difference]))
+        return {
+            _day_of(row["Date"]): WorkbookPlanDay(
+                row[plan], row[difference], tuple(hourly.get(_day_of(row["Date"]), ()))
+            )
+            for row in _sheet_rows(workbook["Daily comparison"])
+        }
 
     def other_workspace_plant(self, code: str) -> Plant:
         other = second_workspace(self.system)

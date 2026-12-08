@@ -138,6 +138,7 @@ MIGRATION = frozenset(
         "test_method_issue_stages_migration",
         "test_official_schedule_refusal_migration",
         "test_official_schedule_returns_migration",
+        "test_plan_link_migration",
         "test_plant_parameters_migration",
         "test_platform_membership_migration",
         "test_production_admission_migration",
