@@ -2694,6 +2694,18 @@ def test_no_merge_queue_run_starts_a_release_or_sonar_main() -> None:
     assert "merge_group" not in triggers("codeql.yml")
 
 
+RELEASE_RUN_NAME = (
+    "${{ github.event_name == 'workflow_run' && "
+    "format('Release of CI run {0} attempt {1} at {2}', github.event.workflow_run.id, "
+    "github.event.workflow_run.run_attempt, github.event.workflow_run.head_sha) || "
+    "format('Release of {0} by dispatch', github.sha) }}"
+)
+
+
+def test_each_release_is_named_after_the_ci_run_attempt_and_commit_it_judges() -> None:
+    assert workflow("release.yml")["run-name"] == RELEASE_RUN_NAME
+
+
 NOT_ON_MERGE_GROUP = {"merge_proof", "same_tree", "stop_after_same_tree"}
 # The ruleset's check timeout (docs/flows/developer-quality-gate.md, "Landing a pull request").
 MERGE_QUEUE_CHECK_TIMEOUT_MINUTES = 90

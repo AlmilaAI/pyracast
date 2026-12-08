@@ -1,4 +1,6 @@
 name: Release
+# The landing tools read which commit a Release judged from this name, not from its head SHA.
+run-name: ${{ github.event_name == 'workflow_run' && format('Release of CI run {0} attempt {1} at {2}', github.event.workflow_run.id, github.event.workflow_run.run_attempt, github.event.workflow_run.head_sha) || format('Release of {0} by dispatch', github.sha) }}
 
 on:
   workflow_run:
