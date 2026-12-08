@@ -86,7 +86,6 @@ def refusal_text(call: Any, accept: str) -> list[str]:
         ({"name": "Solar\x00 One"}, "name", NAME, CHECK),
         ({"eic": "123"}, "eic", EIC_LENGTH, CHECK),
         ({"eic": "48W00000000012_4"}, "eic", EIC_CHARACTERS, CHECK),
-        # The writer refuses a new code's shape and last character; its refusal is the message.
         ({"eic": "4OW0000000000014"}, "eic", EIC_MISTYPED, EIC_MISTYPED),
         ({"eic": "40W0000000000015"}, "eic", EIC_MISTYPED, EIC_MISTYPED),
     ],
