@@ -103,6 +103,7 @@ SUBPROCESS = frozenset(
         "test_er_diagram",
         "test_forecast_method_purity",
         "test_hooks",
+        "test_image_scans",
         "test_irradiance_calibration",
         "test_operations_contracts",
         "test_package",
