@@ -64,7 +64,7 @@ No database table is read or written. Artifacts:
 
 - Both Sonar jobs use `scripts/sonar_configuration.py` to validate the `SONAR_TOKEN` secret and the `SONAR_PROJECT_KEY` and `SONAR_ORGANIZATION` variables. CI Sonar skips fork pull requests and `dependabot[bot]` runs. Sonar main uses `contents: read` for checkout and the current ref, `actions: read` for CI attempts and artifacts, and `pull-requests: read` for proof. Only validation and the scanner receive the Sonar token, after the same-repository trigger and landing checks.
 - Release: `authorize` runs only with `vars.GCP_DEPLOY_ENABLED == 'true'` on `main` after a successful CI `workflow_run` or a dispatch, and accepts only the current `main` SHA with a successful `push`/`workflow_dispatch` `ci.yml` run of this repository whose `CI result` job passed, and one unexpired image artifact. `scan` holds read permissions only and no cloud credential; `deploy` runs in environment `production` with a workload-identity token.
-- Rescan: only the read-only registry identity named by `GCP_IMAGE_RESCAN`; a run without the variable has no cloud access.
+- Rescan: only the read-only registry identity named by `GCP_IMAGE_RESCAN`; a run without the variable has no cloud access. The workflow declares `cache-mode: none`, so it has no cache access either.
 - Code scanning: the workflow token reads contents only; job `analyze` adds `security-events: write` for the upload, and the checkout keeps no credential (`persist-credentials: false`).
 
 ## Failure paths

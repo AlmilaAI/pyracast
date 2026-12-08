@@ -1,8 +1,11 @@
 import ast
 import json
+import os
 import re
 import runpy
 import shlex
+import shutil
+import subprocess
 import tomllib
 from collections import Counter, deque
 from collections.abc import Callable, Iterable, Iterator, Sequence
@@ -11,8 +14,9 @@ from textwrap import dedent
 from typing import Any
 
 import pytest
+import yaml
 
-from deploy import ci_images, release_authorization, release_unit
+from deploy import ci_images, release_authorization, release_scope, release_unit
 from scripts import ci_result
 from tests.support.workflows import (
     WORKFLOWS,
@@ -1276,35 +1280,148 @@ def test_every_release_probes_the_public_origin_or_warns_that_none_is_set() -> N
     assert re.search(r'PYRACAST_PUBLIC_ORIGIN\s*=\s*"https://\$\{var\.domain\}"', outputs)
 
 
-def test_scan_checks_out_the_authorized_commit() -> None:
-    scan = release_jobs()["scan"]
-    checkout = scan["steps"][step_index(scan, "actions/checkout")]
+CHECKOUT_MAIN = {
+    "ref": "refs/heads/main",
+    "fetch-depth": 0,
+    "persist-credentials": False,
+    "sparse-checkout-cone-mode": False,
+    "sparse-checkout": "\n".join(release_scope.sparse_patterns(release_scope.ALLOWLIST)) + "\n",
+}
+MOVE_TO_AUTHORIZED_COMMIT = "Move to the authorized commit, which must be on main"
+MOVE_LINES = [
+    '[[ "$RELEASE_SHA" =~ ^[0-9a-f]{40}$ ]]',
+    'git merge-base --is-ancestor "$RELEASE_SHA" HEAD',
+    'git checkout --detach "$RELEASE_SHA"',
+]
+CODE_RUNNING_RELEASE_JOBS = ("scan", "deploy")
+CACHE_MODE_IGNORE = (
+    '^unexpected key "cache-mode" for "workflow" section[.] expected one of "concurrency", '
+    '"defaults", "env", "jobs", "name", "on", "permissions", "run-name"$'
+)
 
-    assert checkout["with"]["ref"] == "${{ needs.authorize.outputs.sha }}"
+
+def holds_an_identity(job: dict[str, Any]) -> bool:
+    return job.get("permissions", {}).get("id-token") == "write" or "environment" in job
 
 
-def test_deploy_runs_the_authorized_commit_only_after_proving_it_is_on_main() -> None:
-    deploy = release_jobs()["deploy"]
-    checkout, move = deploy["steps"][:2]
+@pytest.mark.parametrize("path", workflow_files(), ids=lambda path: path.name)
+def test_a_workflow_whose_job_holds_an_identity_grants_no_cache_access(path: Path) -> None:
+    document = workflow(path.name)
+    jobs = document["jobs"].values()
 
-    assert step_index(deploy, "actions/checkout") == 0
-    assert step_index(deploy, "git checkout") == 1
-    assert checkout["with"] == {
-        "repository": "AlmilaAI/pyracast",
-        "ref": "refs/heads/main",
-        "fetch-depth": 0,
-        "persist-credentials": False,
-        "sparse-checkout-cone-mode": False,
-        "sparse-checkout": checkout["with"]["sparse-checkout"],
+    if any(holds_an_identity(job) for job in jobs):
+        assert document.get("cache-mode") == "none"
+    assert [job for job in jobs if "cache-mode" in job] == []
+
+
+def test_authorize_runs_only_the_tip_of_main_it_checked_out_itself() -> None:
+    checkout = release_jobs()["authorize"]["steps"][0]
+
+    assert str(checkout["uses"]).startswith("actions/checkout@")
+    assert checkout["with"] == CHECKOUT_MAIN
+
+
+@pytest.mark.parametrize("identifier", CODE_RUNNING_RELEASE_JOBS)
+def test_a_code_running_release_job_checks_out_main_then_proves_the_authorized_commit(
+    identifier: str,
+) -> None:
+    jobs = release_jobs()
+    checkout, move = jobs[identifier]["steps"][:2]
+
+    assert checkout == jobs["authorize"]["steps"][0]
+    assert move == {"name": MOVE_TO_AUTHORIZED_COMMIT, "run": "\n".join(MOVE_LINES) + "\n"}
+    assert jobs[identifier]["env"]["RELEASE_SHA"] == "${{ needs.authorize.outputs.sha }}"
+
+
+def git(repository: Path, *arguments: str) -> str:
+    executable = shutil.which("git")
+    assert executable is not None
+    environment = {name: value for name, value in os.environ.items() if not name.startswith("GIT_")}
+    return subprocess.run(  # noqa: S603 -- Resolved git on a temporary repository.
+        [
+            executable,
+            "-C",
+            str(repository),
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@t",
+            *arguments,
+        ],
+        check=True,
+        capture_output=True,
+        text=True,
+        env=environment,
+    ).stdout.strip()
+
+
+def current_branch(repository: Path) -> str:
+    return git(repository, "branch", "--show-current")
+
+
+@pytest.fixture
+def main_with_a_side_branch(tmp_path: Path) -> dict[str, str]:
+    git(tmp_path, "init", "-q", "-b", "main")
+    commits = {}
+    for name in ("ancestor", "head"):
+        git(tmp_path, "commit", "-q", "--allow-empty", "-m", name)
+        commits[name] = git(tmp_path, "rev-parse", "HEAD")
+    git(tmp_path, "checkout", "-q", "-b", "side", commits["ancestor"])
+    git(tmp_path, "commit", "-q", "--allow-empty", "-m", "side")
+    commits["side"] = git(tmp_path, "rev-parse", "HEAD")
+    git(tmp_path, "checkout", "-q", "main")
+    return commits
+
+
+@pytest.mark.skipif(os.name == "nt", reason="GitHub's step shell runs only on the POSIX runner")
+@pytest.mark.parametrize("identifier", CODE_RUNNING_RELEASE_JOBS)
+@pytest.mark.parametrize(
+    ("authorized", "moves"),
+    [("ancestor", True), ("head", True), ("side", False), ("abc", False)],
+)
+def test_the_move_refuses_a_commit_outside_main(
+    tmp_path: Path,
+    main_with_a_side_branch: dict[str, str],
+    identifier: str,
+    authorized: str,
+    moves: bool,
+) -> None:
+    move = step(release_jobs()[identifier], MOVE_TO_AUTHORIZED_COMMIT)
+    script = tmp_path / "move.sh"
+    script.write_text(move["run"], encoding="utf-8", newline="\n")
+    sha = main_with_a_side_branch.get(authorized, authorized)
+    bash = shutil.which("bash")
+    assert bash is not None
+    environment = {name: value for name, value in os.environ.items() if not name.startswith("GIT_")}
+
+    result = subprocess.run(  # noqa: S603 -- Resolved bash on the step's own script.
+        [bash, "-e", str(script)],
+        cwd=tmp_path,
+        env={**environment, "RELEASE_SHA": sha},
+        capture_output=True,
+        check=False,
+    )
+
+    assert (result.returncode == 0) is moves
+    if moves:
+        assert (git(tmp_path, "rev-parse", "HEAD"), current_branch(tmp_path)) == (sha, "")
+    else:
+        assert (git(tmp_path, "rev-parse", "HEAD"), current_branch(tmp_path)) == (
+            main_with_a_side_branch["head"],
+            "main",
+        )
+
+
+def test_the_cache_mode_lint_exception_names_exactly_the_declaring_workflows() -> None:
+    configuration = yaml.safe_load((ROOT / ".github" / "actionlint.yaml").read_text("utf-8"))
+    excepted = {
+        Path(path).name
+        for path, rules in configuration["paths"].items()
+        if CACHE_MODE_IGNORE in rules["ignore"]
     }
-    assert move["name"] == "Move to the authorized commit, which must be on main"
-    assert move["run"].splitlines() == [
-        '[[ "$RELEASE_SHA" =~ ^[0-9a-f]{40}$ ]]',
-        'git merge-base --is-ancestor "$RELEASE_SHA" HEAD',
-        'git checkout --detach "$RELEASE_SHA"',
-    ]
-    assert deploy["env"]["RELEASE_SHA"] == "${{ needs.authorize.outputs.sha }}"
-    assert "refs/heads/main" not in str(deploy["steps"][1:])
+    declaring = {path.name for path in workflow_files() if "cache-mode" in workflow(path.name)}
+
+    assert excepted == declaring
 
 
 AUDIT_COMMANDS = ("pip-audit --strict", "scripts/npm_audit.py web")

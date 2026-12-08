@@ -111,6 +111,7 @@ SUBPROCESS = frozenset(
         "test_release_authorization",
         "test_release_images",
         "test_release_scope",
+        "test_release_workflow",
         "test_shutdown_process",
         "test_solcast_capture",
         "test_sonar_configuration",
