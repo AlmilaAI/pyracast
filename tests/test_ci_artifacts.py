@@ -180,7 +180,10 @@ def test_sonar_project_identity_comes_from_the_repository_variables() -> None:
         "SONAR_PROJECT_KEY": "${{ vars.SONAR_PROJECT_KEY }}",
         "SONAR_ORGANIZATION": "${{ vars.SONAR_ORGANIZATION }}",
     }
-    assert "with" not in scan
+    assert scan["with"] == {
+        "args": "${{ github.event_name == 'merge_group' && "
+        "format('-Dsonar.branch.name={0}', steps.queued.outputs.branch) || '' }}"
+    }
 
 
 def test_no_consumer_derives_an_artifact_from_the_run_attempt() -> None:

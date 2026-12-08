@@ -1109,17 +1109,25 @@ jobs:
           if failed:
               with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
                   summary.write(f"Sonar used coverage measured while {failed} tests failed.\n")
+      - name: Name the merge queue branch
+        id: queued
+        if: github.event_name == 'merge_group'
+        run: python3 -m scripts.merge_queue
       - name: Validate Sonar configuration
         env:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
           SONAR_PROJECT_KEY: ${{ vars.SONAR_PROJECT_KEY }}
           SONAR_ORGANIZATION: ${{ vars.SONAR_ORGANIZATION }}
         run: python3 scripts/sonar_configuration.py
+      # SonarQube Cloud reads a merge group as main; a short-lived branch analysis of the queue
+      # commit leaves main's and the pull request's analyses untouched.
       - uses: SonarSource/sonarqube-scan-action@70bad232163b09d998ea0707ee80c0ec80798c16 # v8.5.1
         env:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
           SONAR_PROJECT_KEY: ${{ vars.SONAR_PROJECT_KEY }}
           SONAR_ORGANIZATION: ${{ vars.SONAR_ORGANIZATION }}
+        with:
+          args: ${{ github.event_name == 'merge_group' && format('-Dsonar.branch.name={0}', steps.queued.outputs.branch) || '' }}
 
   ci_result:
     name: CI result
