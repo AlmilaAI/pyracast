@@ -116,7 +116,9 @@ can resume a still-current job after restoration or reapproval.
   collection continues while the settlement ID is missing.
 - Initial backfill uses `scheduled_for = max(connection.updated_at, configuration.created_at)`.
   It holds the initial range minus the days and months a succeeded job of the meter period
-  collected for the configuration and the slots the current activation already holds, so a
+  collected for the configuration and the slots the current activation already holds; a job
+  counts for a slot only under the connection's current realtime or settlement ID and EIC, and
+  for a month only when it runs to the month's last day, so a
   same-meter reconnect queues only what the meter missed while a new meter or configuration gets
   the whole range. Uncollected slots are recovered within the current range under the connection
   lock. Later

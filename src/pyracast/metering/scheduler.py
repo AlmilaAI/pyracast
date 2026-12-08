@@ -137,11 +137,12 @@ def _job_slots(jobs: QuerySet[EpiasCollectionJob]) -> set[tuple[str, date]]:
     return set(_slots(jobs.values_list("source_kind", "target_date").distinct()))
 
 
-def _collected_before(
+def _whole_slots_of_the_meter(
     connection: EpiasConnection, jobs: QuerySet[EpiasCollectionJob]
 ) -> set[tuple[str, date]]:
-    """Slots an earlier activation of the meter period collected among these jobs."""
-    return _job_slots(
+    """Slots these jobs request whole from the connection's meter: a realtime day under its
+    realtime id, a calendar month to its last day under its settlement id."""
+    rows = (
         jobs.filter(
             Q(
                 source_kind=EpiasSourceKind.REALTIME_GENERATION,
@@ -151,11 +152,16 @@ def _collected_before(
                 source_kind=EpiasSourceKind.SETTLEMENT_INJECTION,
                 provider_plant__id=connection.settlement_plant_id,
             ),
-            connection_revision__lt=connection.revision,
-            status=EpiasJobStatus.SUCCEEDED,
             provider_plant__eic=connection.eic,
         )
+        .values_list("source_kind", "target_date", "period_end_day")
+        .distinct()
     )
+    return {
+        (kind, target)
+        for kind, target, end in rows
+        if kind == EpiasSourceKind.REALTIME_GENERATION or (target, end) == _calendar_month(target)
+    }
 
 
 def _uncovered(eligible: ProductionRange, held: set[tuple[str, date]]) -> ProductionRange:
@@ -187,7 +193,8 @@ def _initial_batch(
     now: datetime,
 ) -> tuple[ProductionRange, set[tuple[str, date]]]:
     """The initial range without the slots the meter period collected or the activation holds
-    at another time, and the slots among them the activation already holds at `slot`."""
+    at another time, and the slots among them the activation already holds at `slot` (any job
+    there, since the slot key admits no second one)."""
     if slot > now:
         return ProductionRange(), set()
     eligible = _initial_range(connection, slot, now)
@@ -199,8 +206,12 @@ def _initial_batch(
     jobs = _connection_jobs(connection, configuration).filter(target_date__gte=oldest)
     activation = jobs.filter(connection_revision=connection.revision)
     at_slot = _job_slots(activation.filter(scheduled_for=slot))
-    elsewhere = _job_slots(activation.exclude(scheduled_for=slot)) - at_slot
-    return _uncovered(eligible, _collected_before(connection, jobs) | elsewhere), at_slot
+    elsewhere = _whole_slots_of_the_meter(connection, activation.exclude(scheduled_for=slot))
+    collected = _whole_slots_of_the_meter(
+        connection,
+        jobs.filter(connection_revision__lt=connection.revision, status=EpiasJobStatus.SUCCEEDED),
+    )
+    return _uncovered(eligible, collected | (elsewhere - at_slot)), at_slot
 
 
 def uncollected_initial_slots(

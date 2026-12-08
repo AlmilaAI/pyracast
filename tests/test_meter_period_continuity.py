@@ -545,6 +545,53 @@ def test_a_reconnect_requests_again_only_the_settlement_months_without_a_success
     assert set(EpiasCollectionJob.objects.values_list("pk", flat=True)) == identifiers
 
 
+def test_a_month_an_earlier_activation_collected_only_in_part_is_requested_again(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system, linked, months = settlement_connection(monkeypatch)
+    collected(months, NOW + 2 * HOUR)
+    truncated = months[0]
+    EpiasCollectionJob.objects.filter(pk=truncated.pk).update(
+        period_end_day=truncated.target_date + 14 * DAY
+    )
+    detach(monkeypatch, linked.plant, system.admin, NOW + 3 * HOUR)
+    reconnected = attach(
+        monkeypatch, linked.plant, system.admin, NOW + 4 * HOUR, Meter(settlement=17)
+    )
+
+    assert pending_initial(reconnected) == {(SETTLEMENT, truncated.target_date)}
+
+
+@pytest.mark.parametrize("stored", ["another_settlement_id", "truncated_month"])
+def test_a_month_the_activation_holds_for_another_id_or_end_is_requested_in_full(
+    monkeypatch: pytest.MonkeyPatch, stored: str
+) -> None:
+    _, _, linked = connected(monkeypatch)
+    EpiasConnection.objects.filter(pk=linked.pk).update(settlement_plant_id=17)
+    linked.refresh_from_db()
+    assert enqueue_settlement_backfill(linked, NOW + HOUR)
+    month = EpiasCollectionJob.objects.filter(connection=linked, source_kind=SETTLEMENT).latest(
+        "target_date"
+    )
+    EpiasCollectionJob.objects.filter(pk=month.pk).update(
+        **(
+            {"provider_plant": month.provider_plant | {"id": 29}}
+            if stored == "another_settlement_id"
+            else {"period_end_day": month.target_date + 14 * DAY}
+        )
+    )
+    held = set(EpiasCollectionJob.objects.values_list("pk", flat=True))
+
+    monkeypatch.setattr(timezone, "now", lambda: NOW + 2 * HOUR)
+    enqueue_due_epias_jobs(now=NOW + 2 * HOUR)
+    added = EpiasCollectionJob.objects.exclude(pk__in=held)
+    assert list(
+        added.values_list("source_kind", "target_date", "period_end_day", "provider_plant__id")
+    ) == [(SETTLEMENT, month.target_date, month.period_end_day, 17)]
+    assert enqueue_due_epias_jobs(now=NOW + 2 * HOUR) == []
+    assert added.count() == 1
+
+
 def test_a_missing_initial_day_is_queued_alone_beside_months_learnt_later(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
