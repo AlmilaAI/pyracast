@@ -39,7 +39,7 @@ from pyracast.plants.operations import (
     revise_plant,
     save_locked_plant_parameters,
 )
-from pyracast.plants.parameters import PlantParameters
+from pyracast.plants.parameters import PlantParameters, declared_parameters
 from pyracast.plants.production_changes import (
     ObservationImportResult,
     ObservationInput,
@@ -1160,9 +1160,10 @@ def test_the_writer_refuses_a_mistyped_new_code_before_it_locks_any_code(
     assert not EicLookup.objects.exists()
 
 
+@pytest.mark.parametrize("code_changes", [True, False])
 @pytest.mark.parametrize("role", [ActingRole.WORKSPACE, ActingRole.SUPPORT_VISIT])
 def test_only_the_platform_administrator_confirms_a_plant_code_as_registered(
-    monkeypatch: pytest.MonkeyPatch, role: ActingRole
+    monkeypatch: pytest.MonkeyPatch, role: ActingRole, code_changes: bool
 ) -> None:
     system, plant = make_plant(monkeypatch)
     mistyped = PlantParameters(
@@ -1174,12 +1175,14 @@ def test_only_the_platform_administrator_confirms_a_plant_code_as_registered(
     with transaction.atomic():
         region = Region.objects.select_for_update().get(pk=system.region.pk)
         locked = lock_plant_for_parameter_edit(plant.pk, region)
+        saved = mistyped if code_changes else declared_parameters(locked)
+        assert saved is not None
         with pytest.raises(ValueError, match="platform administrator"):
             save_locked_plant_parameters(
                 ActedBy(system.member, role),
                 locked,
                 region,
-                mistyped,
+                saved,
                 None,
                 earliest_day=None,
                 eic_confirmed_as_registered=True,

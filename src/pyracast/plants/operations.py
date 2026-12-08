@@ -314,6 +314,8 @@ def save_locked_plant_parameters(
     last character does not match is exactly as registered; it waives nothing else."""
     from pyracast.metering.models import EicLookup, EpiasConnection
 
+    if eic_confirmed_as_registered and by.role is not ActingRole.PLATFORM:
+        raise ValueError("Only the platform administrator confirms a plant code as registered.")
     if block := plant_edit_block(region):
         raise DomainError(ErrorCode.PLANT_EDIT_BLOCKED, EDIT_BLOCK_MESSAGES[block])
     actor = by.person
@@ -331,7 +333,7 @@ def save_locked_plant_parameters(
         raise StaleParametersError(plant)
     previous_eic = current.eic if current is not None else ""
     confirmed = _require_acceptable_new_eic(
-        previous_eic, parameters.eic, by, confirmed_as_registered=eic_confirmed_as_registered
+        previous_eic, parameters.eic, confirmed_as_registered=eic_confirmed_as_registered
     )
     if parameters.production_start > local_day(timezone.now(), region.timezone):
         raise DomainError(ErrorCode.INVALID_REQUEST, EARLIER_DAY, field="production_start")
@@ -380,13 +382,9 @@ def save_locked_plant_parameters(
     return True
 
 
-def _require_acceptable_new_eic(
-    previous: str, eic: str, by: ActedBy, *, confirmed_as_registered: bool
-) -> bool:
+def _require_acceptable_new_eic(previous: str, eic: str, *, confirmed_as_registered: bool) -> bool:
     """True only when the platform administrator's confirmation let a mistyped-looking new code
     through. A blank or unchanged code is never checked, so a stored code never blocks a save."""
-    if confirmed_as_registered and by.role is not ActingRole.PLATFORM:
-        raise ValueError("Only the platform administrator confirms a plant code as registered.")
     if not eic or eic == previous:
         return False
     match check_eic(eic):
