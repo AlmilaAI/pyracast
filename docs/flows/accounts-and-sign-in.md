@@ -1,0 +1,55 @@
+# Accounts and sign-in
+
+How a person creates, enters and protects an account. Code: `src/pyracast/accounts`, screens in
+`web/src/features/auth` and `web/src/features/account`. Session lock, session limits, the console gate and
+rate-limit counters: [ARCHITECTURE.md](../ARCHITECTURE.md#authentication-and-sessions).
+
+## Rules every account change keeps
+
+- Answers never reveal whether an address has an account: sign-up, password reset, email change and refused
+  sign-ins answer alike; only the mail to that address says what happened.
+- Every pending code, sign-in step and confirmation ends when the account's credential state changes: password,
+  active flag, addresses, provider identities or authenticators (`pyracast.accounts.processes.account_state`).
+- A new credential write or sensitive action checks and writes inside `pyracast.accounts.processes.credential_write`,
+  which takes the locks in the shared order ([ARCHITECTURE.md](../ARCHITECTURE.md#tenancy-and-authorization)).
+- A password set, changed or reset, a confirmed email change, a factor added or removed, replaced recovery
+  codes and a removed provider identity end the account's other sessions; connecting an identity does not.
+- A sensitive change needs a confirmation by the account's strongest factor (authenticator, else password, else
+  a mailed code) inside allauth's reauthentication window; signing in never counts. Removing a factor or
+  replacing recovery codes needs a recent second-factor proof. The prompt in
+  `web/src/features/account/step-up.tsx` replays the asking action once.
+
+## Sign-up and sign-in
+
+- A password sign-up creates the account, its first workspace with the person as administrator and the
+  language preference in one transaction; with an invitation it creates only the account, and membership
+  comes from accepting the invitation ([workspace-membership.md](workspace-membership.md)).
+- Sign-up never answers before a floor set in `src/pyracast/settings.py`, so timing reveals nothing.
+- A refused password sign-in (unknown or ambiguous address, inactive account, staff without an operator
+  factor) answers like a wrong password. A failed sign-in counts towards the address's daily lock only once
+  its check has finished; the lock's one notice a day commits on its own, so a rollback cannot drop it.
+- Staff and superusers sign in only while they hold an authenticator or passkey and manage no factor in the
+  app: the operator provisions them ([platform-admin-access.md](platform-admin-access.md)).
+
+## Passwords and email change
+
+- A reset works by mailed code only (a system check in `src/pyracast/accounts/checks.py` keeps code mode on)
+  and only in the browser session that asked; it does not sign in and ends every session of the account.
+  It proves the mailbox: it verifies an unverified sign-up address and replaces a squatter's password; among
+  several unverified claimants only the oldest active account can recover.
+- A successful password change answers 401 on purpose: the session that made it has ended too.
+- Confirming a new address replaces the old one on the account and on the forecast email lists of its
+  workspaces, paused schedules and trashed plants included, in one transaction
+  ([forecast-email.md](forecast-email.md)).
+
+## Google and Microsoft
+
+- Providers come only from client credentials in the environment; provider rows in the database have no effect.
+- An identity is never matched to an account by email and never signs up by itself; provider tokens are never
+  stored. Google vouches for an address only when it marks it verified and it is a gmail.com or hosted-domain
+  address; Microsoft addresses are always verified by mailed code.
+- The callback only verifies and stores the login for the browser session that started it, after releasing
+  that session's lock; the app completes sign-in or connection in a separate request. The session cookie
+  stays `SameSite=Lax` so the top-level callback carries it.
+- Connecting needs a fresh confirmation before the redirect and again at completion. An identity can be removed
+  only while a usable password with a verified address, or an identity of an enabled provider, remains.

@@ -1,0 +1,35 @@
+# Browser app
+
+What the private app under `/app/` decides in the browser. Code: `web/src/features/session`,
+`web/src/lib/session-client.ts`, `web/src/lib/saved`, `web/public/app`.
+
+## Entry and session
+
+- The session answer only says who the caller is; the screen the browser picks carries no authority
+  ([ARCHITECTURE.md](../ARCHITECTURE.md#tenancy-and-authorization)).
+- A signed-in session is adopted only once the device's saved figures are handed over in time. Sign-out first
+  records the session's end on the device, or deletes the device's store when that fails, so it never blocks.
+
+## Installed app, worker and saved figures
+
+- The manifest's `id`, `start_url` and `scope` stay `/app/`; changing them makes a new app on installed devices.
+- The worker in `web/public/app/sw.js` passes every `/app/` page load to the server and answers only a load
+  that failed, with saved figures or a connection notice; it reads no session and sends no API request.
+- Every release serves `/app/sw.js` uncached, since an installed worker stays until an update finds another
+  script. Releases keep no compatibility with open windows: a window keeps its build until it navigates.
+- Customer accounts keep the figures of a bounded number of plants on the device; the server keeps nothing,
+  nor do platform accounts or support visits. A person's "off" mark or a session's "ended" mark refuses the copy,
+  and a copy no signed-in start confirmed within its lifetime is emptied. The worker repeats both rules:
+  change `web/src/lib/saved/store.ts` and `web/public/app/sw.js` together.
+
+## Operator steps
+
+- Check a release that touches the manifest, the worker, saved figures or sign-in by hand on Edge, Chrome
+  (Android) and Safari: install, sign in inside the window, go offline and back, remove figures, sign out.
+- Withdraw offline reading alone by setting the switch in `web/src/lib/saved/feature.ts` to false and serving
+  the worker without its reader; documents then delete the copy at start: keep that for a session lifetime.
+- Withdraw the worker in one release that only moves `web/public/app/sw.js` into `web/testing/` as
+  sw-previous.js, copies `web/testing/sw-withdraw.js` to `web/public/app/sw.js`, removes
+  `web/src/lib/worker-registration.tsx` and its use in `web/src/app/app/layout.tsx`, and withdraws offline
+  reading as above; `npm run test:production` proves it.
+- Roll back a faulty worker change by reverting it, never with an older image or by removing the worker.

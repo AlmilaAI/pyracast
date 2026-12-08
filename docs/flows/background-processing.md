@@ -1,0 +1,25 @@
+# Background processing
+
+One dispatcher publishes due work to RabbitMQ and workers run it (`src/pyracast/orchestration/`,
+`src/pyracast/background/`). Job guarantees: [ARCHITECTURE.md](../ARCHITECTURE.md#background-work); lock
+order: [ARCHITECTURE.md](../ARCHITECTURE.md#tenancy-and-authorization).
+
+- Each cycle runs every phase in `src/pyracast/orchestration/dispatcher.py`; a failing phase or item never
+  stops the others. A phase stores a failure code, never a message, which could carry provider answers.
+- A full queue gets nothing until it drains; the ids wait in the database. The heartbeat renews only after the
+  broker answers, so during a broker outage the watchdog restarts the dispatcher.
+- Background loads (weather history, initial production, past days) run one at a time and wait around the
+  morning update and while live work is open (`src/pyracast/method_forecasts/background_admission.py`).
+- Mail runs in its own `notifications` service ([ARCHITECTURE.md](../ARCHITECTURE.md)).
+- A new job kind needs its actor in `src/pyracast/orchestration/kinds.py` and its bound in
+  `pyracast.background.deadlines.ACTORS`. Dramatiq never retries: a claim that loses a lock ends quietly, any
+  other escaped exception dead-letters the message, and the dispatcher sends the row again while it is due.
+- Dramatiq's time limit works only after `process_boot`, which the `worker` command emits itself. Outside
+  development a missing broker URL is an error.
+
+## Clock ladder
+
+- Actor time limit < job lease < worker drain < Compose stop grace < systemd stop timeout, so an interrupted
+  actor stops before its lease can be claimed again and a service drains before it is killed. Derive bounds in
+  `src/pyracast/background/deadlines.py`; tests check the order.
+- The health lag must exceed one dispatcher cycle plus the poll interval, or every phase reads as stale.
