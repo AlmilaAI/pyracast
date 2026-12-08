@@ -541,33 +541,48 @@ def test_local_static_entrypoint_rejects_invalid_inputs_before_starting_checks(
 
 
 @pytest.mark.parametrize(
-    ("command", "expected"),
+    ("failing", "collections", "code", "manifest"),
     [
-        (("scripts/translations.py",), [("scripts/translations.py",)]),
-        (("-m", "pytest"), [("scripts/translations.py",), ("-m", "pytest")]),
+        (("scripts/translations.py",), [], 5, False),
+        (("-m", "pytest"), [{"selected": ["a"]}, {"selected": ["a"]}], 5, True),
+        ((), [{"selected": ["a"]}, {"selected": ["b"]}], 2, False),
     ],
-    ids=["catalogs", "pytest"],
+    ids=["catalogs failed", "pytest failed after collecting", "workers disagree"],
 )
-def test_a_failed_test_input_cannot_finalize_a_shard(
+def test_a_shard_is_finished_whenever_its_workers_collected(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
-    command: tuple[str, ...],
-    expected: list[tuple[str, ...]],
+    capsys: pytest.CaptureFixture[str],
+    failing: tuple[str, ...],
+    collections: list[dict[str, list[str]]],
+    code: int,
+    manifest: bool,
 ) -> None:
     commands: list[tuple[str, ...]] = []
 
-    def record(argv: Sequence[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+    def record(
+        argv: Sequence[str], *, env: dict[str, str], **kwargs: object
+    ) -> subprocess.CompletedProcess[str]:
         observed = ("-m", "pytest") if argv[1:3] == ["-m", "pytest"] else tuple(argv[1:])
         commands.append(observed)
-        return subprocess.CompletedProcess(argv, 5 if observed == command else 0)
+        if observed == ("-m", "pytest"):
+            output = Path(env["PYRACAST_TEST_SHARD_OUTPUT"])
+            for worker, collection in enumerate(collections):
+                (output / f"collection-gw{worker}.json").write_text(
+                    json.dumps(collection), encoding="utf-8"
+                )
+        return subprocess.CompletedProcess(argv, 5 if observed == failing else 0)
 
     monkeypatch.setattr(subprocess, "run", record)
     shard = tmp_path / "shard"
 
-    assert check.main(["--tests-only", "--shard", "1/2", "--shard-output", str(shard)]) == 5
+    assert check.main(["--tests-only", "--shard", "1/2", "--shard-output", str(shard)]) == code
 
-    assert commands == expected
-    assert not (shard / "manifest.json").exists()
+    assert commands[0] == ("scripts/translations.py",)
+    assert (("-m", "pytest") in commands) is (failing != ("scripts/translations.py",))
+    assert (shard / "manifest.json").exists() is manifest
+    disagreement = "Python part not finished: Test workers did not collect the same shard"
+    assert (disagreement in capsys.readouterr().err) is (code == 2)
 
 
 def test_changed_coverage_requires_a_test_selection(capsys: pytest.CaptureFixture[str]) -> None:

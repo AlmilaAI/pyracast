@@ -366,6 +366,15 @@ def test_the_web_report_must_belong_to_its_successful_job(
         sonar_coverage.select_reports(facts, COMMIT, MAIN)
 
 
+def test_a_coverage_report_from_an_earlier_red_attempt_is_not_selected(
+    facts: dict[str, Any],
+) -> None:
+    artifacts = facts["runs"][0]["artifacts"]
+    artifacts.append(artifacts[0] | {"id": 21, "created_at": "2026-12-07T09:04:58Z"})
+
+    assert sonar_coverage.select_reports(facts, COMMIT, MAIN)["python"] == 22
+
+
 def test_ambiguous_python_coverage_is_refused(facts: dict[str, Any]) -> None:
     artifacts = facts["runs"][0]["artifacts"]
     artifacts.append(artifacts[0] | {"id": 25})
