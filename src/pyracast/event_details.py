@@ -28,10 +28,11 @@ INTEGERS = Kind("a list of integers", _integers)
 
 
 def texts(allowed: Collection[str]) -> Kind:
-    """A list of strings, each one of `allowed`."""
     return Kind(
         f"a list of texts from {sorted(allowed)}",
-        lambda value: isinstance(value, list) and all(item in allowed for item in value),
+        lambda value: (
+            isinstance(value, list) and all(_text(item) and item in allowed for item in value)
+        ),
     )
 
 

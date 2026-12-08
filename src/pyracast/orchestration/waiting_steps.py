@@ -58,7 +58,7 @@ def _candidates() -> QuerySet[WithAnnotations[Plant, _Candidate]]:
             code_unresolved=Exists(unresolved_plant_codes(unresolved)),
         )
         .filter(Q(in_plan_scope=True) | Q(outage_unverified=True) | Q(code_unresolved=True))
-        .select_related("current_configuration")
+        .select_related("current_configuration__binding")
         .order_by("pk")
     )
 
