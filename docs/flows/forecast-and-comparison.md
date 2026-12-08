@@ -1,0 +1,24 @@
+# Forecast and Comparison
+
+Customers read the issued forecast per day in the Forecast view and score it against measured production in
+Comparison; `src/pyracast/plants/` serves both. They see only the forecast method's issues, never Solcast.
+
+## Which issue a day shows
+- A read takes only paid live issues known at read time: for a past day made before its first daylight, for
+  today and later made at the plant's current location. Reads use one read-only snapshot and call no provider.
+- For a past day Automatic picks the day-ahead issue closest to measured production (newest wins a tie), else
+  the newest day-ahead issue, and keeps its frozen outage scenario. Today and later show the newest issue with
+  outages recomputed from current reports.
+- Past days before the first live issue day show estimates
+  ([retrospective-values.md](retrospective-values.md)).
+- Damaged stored data is logged and left out of a read; it never breaks the whole read.
+
+## Comparison
+- Each day is scored with the Forecast view's pick, before outage adjustments, from energies rounded once half
+  away from zero (`src/pyracast/plants/compared_hours.py`), so screen, score and export agree.
+- Viewers see no money values; workspace administrators and support visits see modelled costs.
+- The EPİAŞ First KGÜP plan is compared only for plants in the market time zone with a confirmed meter
+  basis and matching plant code, against a forecast issued by the cutoff in
+  `src/pyracast/plants/plan_comparison.py`.
+- A recorded company plan never changes: a repeat is accepted, missing costs may be added once, all else
+  conflicts.

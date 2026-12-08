@@ -28,6 +28,7 @@ exclude:
       - src/pyracast/method_forecasts/outage_shadow.py
       - src/pyracast/method_forecasts/retrospective.py
       - src/pyracast/method_forecasts/weather_history_progress.py
+      - src/pyracast/orchestration/waiting_steps.py
       - src/pyracast/plants/issued_forecasts.py
       - src/pyracast/platform_admin/read_models.py
       - src/pyracast/platform_admin/records.py

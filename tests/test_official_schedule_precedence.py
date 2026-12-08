@@ -155,6 +155,7 @@ def automatic(
         ends_before=stop,
         source=OfficialScheduleSource.EPIAS_PMS,
         connection_revision=revision,
+        verified_revision=revision,
         plant_eic=PLANT_EIC,
         pms_plant_id=921,
     )

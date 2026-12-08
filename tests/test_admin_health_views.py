@@ -618,3 +618,31 @@ def test_dispatcher_records_name_both_preparation_and_background_work(
     assert records.status_code == 200
     assert preparation in records.content.decode()
     assert background in records.content.decode()
+
+
+@pytest.mark.parametrize("role", ["admin", "viewer"])
+def test_workspace_people_never_reach_the_console_lists_of_waiting_steps(
+    monkeypatch: pytest.MonkeyPatch, role: str
+) -> None:
+    from django.contrib.auth.models import User
+    from django.test import Client
+
+    from pyracast.accounts.models import Membership, WorkspaceRole
+    from tests.support.plant_operations import make_plant
+
+    system, _ = make_plant(monkeypatch)
+    person = system.member
+    if role == "viewer":
+        person = User.objects.create_user(username="viewer")
+        Membership.objects.create(user=person, tenant=system.tenant, role=WorkspaceRole.VIEWER)
+    client = Client()
+    client.force_login(person)
+
+    for url in (
+        reverse("admin:index"),
+        f"{reverse('admin:workspace_plants')}?issue=steps_waiting_for_platform_admin",
+        reverse("admin:workspace_plant", args=(system.region.pk,)),
+    ):
+        response = client.get(url)
+        assert response.status_code == 302, url
+        assert response["Location"].startswith(reverse("admin:login")), url

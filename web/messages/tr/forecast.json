@@ -99,6 +99,7 @@
         "closer_days": "Daha yakın olduğu tam gün: Pyracast {forecast, number}, santral planı {plan, number}{equal, plural, =0 {} other {, eşit #}}",
         "compared_hours_days": "{coverage, select, partial {Seçilen {requested, number} günün {days, number} gününde} other {{days, number} günde}} {hours, number} saat karşılaştırıldı",
         "compared_days": "{count, number} gün karşılaştırıldı",
+        "compared_days_of": "{total, number} günün {count, number} günü karşılaştırıldı",
         "not_compared_with_plan": "Bu gün Pyracast planla karşılaştırılmadı.",
         "all_provisional": "Üretim değerlerinin tümü geçici.",
         "day_total": "Gün toplamı (MWh)",

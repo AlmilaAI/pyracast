@@ -20,7 +20,15 @@ _CONSOLE_ONLY_CHOICES = {
         }
     ),
     "PlantEventActionEnum": frozenset(
-        {PlantEventAction.EPIAS_CONNECTED, PlantEventAction.EPIAS_DISCONNECTED}
+        {
+            PlantEventAction.EPIAS_CONNECTED,
+            PlantEventAction.EPIAS_DISCONNECTED,
+            PlantEventAction.PLAN_LINK_STARTED,
+            PlantEventAction.PLAN_LINK_REVERIFIED,
+            PlantEventAction.PLAN_LINK_ENDED,
+            PlantEventAction.PLAN_LINK_REVOKED,
+            PlantEventAction.PLAN_BASIS_CONFIRMED,
+        }
     ),
 }
 

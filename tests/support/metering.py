@@ -10,7 +10,13 @@ from django.db import connection, transaction
 from django.db.models import QuerySet
 from django.utils import timezone
 
-from pyracast.accounts.authorization import Platform, lock_platform_operator, require_platform_admin
+from pyracast.accounts.acting import ActingRole
+from pyracast.accounts.authorization import (
+    ActedBy,
+    Platform,
+    lock_platform_operator,
+    require_platform_admin,
+)
 from pyracast.epias import TIMEZONE, EpiasClient, EpiasDay, EpiasPlant, EpiasReading
 from pyracast.errors import DomainError, ErrorCode
 from pyracast.metering.jobs import Fetcher, run_epias_job
@@ -98,7 +104,13 @@ def connect(
         if locked is None or not metering_configuration_is_current(locked):
             raise DomainError(ErrorCode.CONFIGURATION_UNAVAILABLE)
         lock_metering_codes(locked, meter.eic)
-        _write_connection(locked, locked_connection(locked), meter, actor, replace=True)
+        _write_connection(
+            locked,
+            locked_connection(locked),
+            meter,
+            ActedBy(actor, ActingRole.PLATFORM),
+            replace=True,
+        )
     return EpiasConnection.objects.get(plant=plant)
 
 

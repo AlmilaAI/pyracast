@@ -296,7 +296,7 @@ def balance_lines(
             lines.append(REFRESH)
         if unmeasured:
             lines.append(f"Not in the table: {', '.join(unmeasured)}")
-    if test_limit:
+    if test_limit is not None:
         lines.extend(
             f"{node} took {result['seconds']:.0f} s, "
             f"more than two thirds of the {test_limit:g}-s test limit."
@@ -474,7 +474,9 @@ def finished_part(code: int, shard_output: Path | None) -> int:
 
 def per_test_limit(settings: dict[str, Any]) -> float | None:
     value = settings["tool"].get("pytest", {}).get("timeout")
-    return float(value) if value else None
+    limit = float(value) if value else 0.0
+    # pytest-timeout bounds a test only when its timeout is above zero.
+    return limit if limit > 0 else None
 
 
 def main(argv: list[str] | None = None) -> int:

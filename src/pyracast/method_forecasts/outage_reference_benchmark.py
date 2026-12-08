@@ -14,6 +14,15 @@ MIN_PAIRED_WEEKS = 3
 BENCHMARK_POLICY = "paired_holdout_v1"
 
 
+def coverage_suffices(hours: int, weeks: int, energy_mwh: float) -> bool:
+    return hours >= MIN_PAIRED_HOURS and weeks >= MIN_PAIRED_WEEKS and energy_mwh > 0
+
+
+def iso_week_start(hour: datetime) -> date:
+    day = hour.astimezone(UTC).date()
+    return day - timedelta(days=day.weekday())
+
+
 def scope_digest(plant_id: int, configuration_id: int, meter_identity_id: int | None) -> str:
     scope = {
         "plant_id": plant_id,
@@ -93,7 +102,7 @@ class ReferenceBenchmark:
             raise ValidationError("Use each ISO week once with complete hours inside the holdout.")
         hours = sum(week.hours for week in weeks)
         actual = fsum(week.actual_mwh for week in weeks)
-        if hours < MIN_PAIRED_HOURS or len(covered) < MIN_PAIRED_WEEKS or actual <= 0:
+        if not coverage_suffices(hours, len(covered), actual):
             raise ValidationError("The matched holdout has insufficient measured coverage.")
         solcast = fsum(week.solcast_absolute for week in weeks)
         satellite = fsum(week.satellite_absolute for week in weeks)

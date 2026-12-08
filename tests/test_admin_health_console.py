@@ -10,6 +10,7 @@ from django.core.exceptions import ImproperlyConfigured
 from django.core.paginator import Paginator
 from django.db.models import Model, QuerySet
 from django.test import Client
+from django.urls import reverse
 from django.utils import timezone
 from dramatiq.brokers.rabbitmq import RabbitmqBroker
 from dramatiq.common import xq_name
@@ -650,3 +651,48 @@ def test_running_calibrations_are_not_a_health_problem(monkeypatch: pytest.Monke
     client = console("en")
 
     assert client.get("/admin/").context["health_summary"].checks == ()
+
+
+WAITING_STEP_TEXTS = {
+    "en": ("Steps waiting for you", "Review affected plants", "Check the plant code"),
+    "tr": (
+        "Sizi bekleyen ad\u0131mlar",
+        "İlgili santralleri aç",
+        "Santral kodunu kontrol edin",
+    ),
+}
+
+
+@pytest.mark.parametrize("language", ["en", "tr"])
+def test_the_health_panel_names_the_steps_waiting_and_the_plant_list_links_each_step(
+    monkeypatch: pytest.MonkeyPatch, language: str
+) -> None:
+    from pyracast.metering.lookup_models import LookupOutcome
+    from pyracast.metering.models import EicLookup
+
+    system, plant = make_plant(monkeypatch)
+    EicLookup.objects.create(
+        plant=plant,
+        parameters_revision=plant.parameters_revision,
+        eic="48W0000000001234",
+        available_at=NOW,
+        outcome=LookupOutcome.NOT_FOUND,
+    )
+    label, action, step = WAITING_STEP_TEXTS[language]
+    client = console(language)
+    listed_url = "/admin/plants/?issue=steps_waiting_for_platform_admin"
+
+    (item,) = [
+        check
+        for check in client.get("/admin/").context["health_summary"].checks
+        if check.key == "steps_waiting_for_platform_admin"
+    ]
+    page = client.get(listed_url)
+
+    assert (item.label, item.count, item.category) == (label, 1, "action")
+    assert (item.action_url, item.action_label) == (listed_url, action)
+    assert [row.id for row in page.context["plants"]] == [system.region.pk]
+    target = reverse(
+        "admin:workspace_plant", args=(system.region.pk,), fragment="production-data-title"
+    )
+    assert f'<a class="text-link" href="{target}">{step}</a>' in page.content.decode()

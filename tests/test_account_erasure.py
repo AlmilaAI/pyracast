@@ -75,7 +75,6 @@ from pyracast.notifications.models import (
 )
 from pyracast.notifications.operations import configure_reminders
 from pyracast.notifications.outbox import send_outbound_mail
-from pyracast.notifications.preparation import prepare_delivery
 from pyracast.notifications.recipients import recipient_key
 from pyracast.notifications.scheduler import enqueue_due
 from pyracast.orchestration import dispatcher
@@ -106,7 +105,7 @@ from tests.support.concurrency import (
     short_lock_timeout,
 )
 from tests.support.domain import NOW, FakeAdapter, System, make_system, plant_today, provider_key
-from tests.support.notifications import SLOT, member_set, saved
+from tests.support.notifications import SLOT, member_set, prepare_without_wait, saved
 from tests.support.plant_operations import make_plant
 from tests.support.social_accounts import PROVIDERS, begin, complete, serve_provider_profile
 from tests.support.workspaces import administered_workspace, signed_in
@@ -182,6 +181,7 @@ KEPT = {
     "metering.EpiasConnection.disconnected_by": HISTORY,
     "metering.OfficialScheduleBasis.confirmed_by": HISTORY,
     "metering.OfficialScheduleMapping.configured_by": HISTORY,
+    "metering.OfficialScheduleMapping.revoked_by": HISTORY,
     "change_requests.ChangeRequest.proposed_by": HISTORY,
     "change_requests.ChangeRequest.reviewed_by": HISTORY,
 }
@@ -342,7 +342,7 @@ def seeded(monkeypatch: pytest.MonkeyPatch) -> Seeded:
     )
     saved(system)
     (delivery_id,) = enqueue_due(SLOT)
-    assert prepare_delivery(NotificationDelivery.objects.get(pk=delivery_id), NOW)
+    prepare_without_wait(NotificationDelivery.objects.get(pk=delivery_id), NOW)
     successor = User.objects.create(username="successor", email="successor@example.com")
     Membership.objects.create(tenant=system.tenant, user=successor)
     reassign_workspace_admin(

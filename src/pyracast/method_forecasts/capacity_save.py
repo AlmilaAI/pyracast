@@ -7,7 +7,8 @@ from django.db import transaction
 from django.db.models import Max
 from django.utils import timezone
 
-from pyracast.accounts.authorization import WorkspaceAccess, authorize_change
+from pyracast.accounts.acting import ActingRole
+from pyracast.accounts.authorization import ActedBy, WorkspaceAccess, authorize_change
 from pyracast.accounts.models import WorkspaceRole
 from pyracast.errors import DomainError, ErrorCode
 from pyracast.method_forecasts.outage_runtime import recheck_capacity_history
@@ -120,7 +121,7 @@ def revise_pending_declaration(
         plant=plant,
     )
     changed = save_locked_plant_parameters(
-        actor,
+        ActedBy(actor, ActingRole.PLATFORM),
         plant,
         region,
         parameters,

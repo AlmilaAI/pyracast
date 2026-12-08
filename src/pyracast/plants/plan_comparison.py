@@ -443,7 +443,8 @@ def _official_plans(
                 basis=hours[0].measurement_basis,
                 basis_matches=plant_basis is not None
                 and production.timezone == _MARKET_ZONE.key
-                and hours[0].measurement_basis == plant_basis,
+                and hours[0].measurement_basis == plant_basis
+                and hours[0].same_plant_code,
                 cutoff=cutoffs[day],
                 retrieved_at=hours[0].retrieved_at,
                 live_issue_id=live_id,

@@ -1,7 +1,7 @@
 # Data model
 
 > Generated from the Django migrations; do not edit by hand. Regenerate with
-> `uv run python scripts/generate_er_diagram.py`; its `--check` option fails when this file is stale.
+> `uv run --locked python scripts/generate_er_diagram.py`; its `--check` option fails when this file is stale.
 
 Column types are PostgreSQL types with every character outside letters, digits and
 underscores replaced by `_`. Keys: `PK` primary, `FK` foreign, `UK` unique. Column
@@ -17,281 +17,6 @@ from the migration files and listed with the constraints of their table as writt
 there, under their latest name, not drawn as relationships. Schema changes made by
 migration Python code are not visible to this document, and `django_migrations` has
 no model and is not shown.
-
-## Overview
-
-96 tables and 171 single-column foreign keys.
-
-```mermaid
-erDiagram
-    accounts_membership
-    accounts_supportchange
-    accounts_supportediting
-    accounts_supportread
-    accounts_supportvisit
-    accounts_tenant
-    accounts_userlanguagepreference
-    accounts_workspaceadminchange
-    accounts_workspaceinvitation
-    accounts_workspacememberremoval
-    pyracast_authentication_cache
-    regions_auditevent
-    regions_region
-    regions_regionlocationchangerequest
-    connections_provideraccount
-    connections_sitebinding
-    forecasts_collectionjob
-    forecasts_dispatcherstatus
-    forecasts_forecastresult
-    forecasts_forecastsnapshot
-    forecasts_historicalreferenceimport
-    forecasts_referencecapacitynormalization
-    forecasts_requestattempt
-    plants_calibrationactivation
-    plants_calibrationrun
-    plants_forecastissuance
-    plants_methodissue
-    plants_plant
-    plants_plantcapacity
-    plants_plantcapacityrow
-    plants_plantconfiguration
-    plants_plantevent
-    plants_plantmethodfacts
-    plants_plantproductionplan
-    plants_plantproductionplanhour
-    plants_plantsubmission
-    plants_productionobservation
-    plants_publishedseries
-    incidents_incidentrevision
-    incidents_outagecandidate
-    incidents_outagecandidateevidence
-    incidents_outagedetectionscan
-    incidents_outagereferencedecision
-    incidents_plantincident
-    notifications_deliveryrecipient
-    notifications_notificationdelivery
-    notifications_notificationsettings
-    notifications_outboundmail
-    notifications_remindermemberrole
-    notifications_reminderrecipient
-    notifications_reminderrecipienttie
-    notifications_reminderschedule
-    metering_eiclookup
-    metering_eicverification
-    metering_epiascollectionjob
-    metering_epiasconnection
-    metering_epiasconnectionrevision
-    metering_epiassnapshot
-    metering_marketaccount
-    metering_officialschedulebasis
-    metering_officialschedulehour
-    metering_officialschedulejob
-    metering_officialschedulemapping
-    metering_officialschedulesnapshot
-    metering_officialscheduleunit
-    metering_schedulediscoveryjob
-    hosted_weather_hostedrun
-    hosted_weather_hostedrunrecheck
-    hosted_weather_weatherhistoryallowance
-    hosted_weather_weatherhistoryhold
-    hosted_weather_weatherhistoryload
-    hosted_weather_weatherhistorysettings
-    method_forecasts_methodcheck
-    method_forecasts_methodslotjob
-    method_forecasts_outageshadowsample
-    method_forecasts_retrospectiverequest
-    method_forecasts_retrospectiveunit
-    change_requests_changerequest
-    change_requests_incidentchange
-    change_requests_productionchangeitem
-    auth_group
-    auth_group_permissions
-    auth_permission
-    auth_user
-    auth_user_groups
-    auth_user_user_permissions
-    django_content_type
-    django_session
-    django_admin_log
-    account_emailaddress
-    account_emailconfirmation
-    socialaccount_socialaccount
-    socialaccount_socialapp
-    socialaccount_socialtoken
-    mfa_authenticator
-    usersessions_usersession
-    auth_user ||--o{ accounts_membership : "user_id"
-    accounts_tenant ||--o{ accounts_membership : "tenant_id"
-    accounts_supportvisit ||--o{ accounts_supportchange : "visit_id"
-    accounts_supportvisit ||--o{ accounts_supportediting : "visit_id"
-    accounts_supportvisit ||--o{ accounts_supportread : "visit_id"
-    auth_user ||--o{ accounts_supportvisit : "user_id"
-    auth_user ||--o| accounts_userlanguagepreference : "user_id"
-    auth_user ||--o{ accounts_workspaceadminchange : "actor_id"
-    auth_user ||--o{ accounts_workspaceadminchange : "administrator_id"
-    auth_user |o--o{ accounts_workspaceadminchange : "previous_administrator_id"
-    accounts_tenant ||--o{ accounts_workspaceadminchange : "tenant_id"
-    auth_user ||--o{ accounts_workspaceinvitation : "created_by_id"
-    accounts_tenant ||--o{ accounts_workspaceinvitation : "tenant_id"
-    auth_user |o--o{ accounts_workspaceinvitation : "accepted_by_id"
-    auth_user ||--o{ accounts_workspacememberremoval : "actor_id"
-    accounts_tenant ||--o{ accounts_workspacememberremoval : "tenant_id"
-    auth_user ||--o{ accounts_workspacememberremoval : "user_id"
-    auth_user ||--o{ regions_auditevent : "actor_id"
-    connections_provideraccount |o--o{ regions_auditevent : "provider_account_id"
-    regions_region |o--o{ regions_auditevent : "region_id"
-    connections_sitebinding |o--o{ regions_region : "approved_binding_id"
-    accounts_tenant ||--o{ regions_region : "tenant_id"
-    regions_region ||--o{ regions_regionlocationchangerequest : "region_id"
-    auth_user ||--o{ regions_regionlocationchangerequest : "requested_by_id"
-    auth_user |o--o{ regions_regionlocationchangerequest : "reviewed_by_id"
-    auth_user |o--o{ connections_provideraccount : "authorized_by_id"
-    connections_provideraccount ||--o{ connections_sitebinding : "provider_account_id"
-    regions_region ||--o{ connections_sitebinding : "region_id"
-    connections_sitebinding ||--o{ forecasts_collectionjob : "binding_id"
-    forecasts_historicalreferenceimport |o--o{ forecasts_collectionjob : "reference_import_id"
-    forecasts_forecastsnapshot ||--o| forecasts_forecastresult : "snapshot_id"
-    connections_sitebinding ||--o{ forecasts_forecastsnapshot : "binding_id"
-    forecasts_collectionjob ||--o| forecasts_forecastsnapshot : "job_id"
-    connections_sitebinding ||--o{ forecasts_historicalreferenceimport : "binding_id"
-    auth_user ||--o{ forecasts_historicalreferenceimport : "imported_by_id"
-    auth_user ||--o{ forecasts_referencecapacitynormalization : "authorized_by_id"
-    forecasts_forecastsnapshot ||--o| forecasts_referencecapacitynormalization : "snapshot_id"
-    forecasts_forecastsnapshot ||--o{ forecasts_referencecapacitynormalization : "source_snapshot_id"
-    connections_sitebinding ||--o{ forecasts_referencecapacitynormalization : "target_binding_id"
-    connections_sitebinding |o--o{ forecasts_requestattempt : "binding_id"
-    forecasts_collectionjob |o--o{ forecasts_requestattempt : "job_id"
-    connections_provideraccount ||--o{ forecasts_requestattempt : "provider_account_id"
-    auth_user |o--o{ plants_calibrationactivation : "actor_id"
-    plants_calibrationrun |o--o{ plants_calibrationactivation : "calibration_id"
-    plants_plant ||--o{ plants_calibrationactivation : "plant_id"
-    plants_plantconfiguration ||--o{ plants_calibrationactivation : "configuration_id"
-    connections_sitebinding ||--o{ plants_calibrationrun : "binding_id"
-    plants_calibrationactivation |o--o{ plants_calibrationrun : "comparison_activation_id"
-    auth_user |o--o{ plants_calibrationrun : "requested_by_id"
-    plants_plant ||--o{ plants_calibrationrun : "plant_id"
-    plants_plantconfiguration ||--o{ plants_calibrationrun : "configuration_id"
-    plants_plantcapacity |o--o{ plants_calibrationrun : "capacity_id"
-    plants_calibrationrun |o--o{ plants_forecastissuance : "calibration_id"
-    forecasts_forecastsnapshot ||--o{ plants_forecastissuance : "snapshot_id"
-    plants_plant ||--o{ plants_forecastissuance : "plant_id"
-    plants_plantconfiguration ||--o{ plants_forecastissuance : "configuration_id"
-    plants_plantconfiguration |o--o{ plants_methodissue : "configuration_id"
-    plants_plant ||--o{ plants_methodissue : "plant_id"
-    plants_plantmethodfacts ||--o{ plants_methodissue : "facts_id"
-    plants_plantcapacity ||--o{ plants_methodissue : "capacity_id"
-    auth_user |o--o{ plants_plant : "automatic_calibration_enabled_by_id"
-    regions_region ||--o{ plants_plant : "region_id"
-    plants_plantconfiguration |o--o{ plants_plant : "current_configuration_id"
-    auth_user ||--o{ plants_plantcapacity : "actor_id"
-    plants_plant ||--o{ plants_plantcapacity : "plant_id"
-    plants_plantcapacity ||--o{ plants_plantcapacityrow : "capacity_id"
-    connections_sitebinding |o--o{ plants_plantconfiguration : "binding_id"
-    auth_user ||--o{ plants_plantconfiguration : "created_by_id"
-    plants_plant ||--o{ plants_plantconfiguration : "plant_id"
-    regions_region ||--o{ plants_plantconfiguration : "region_id"
-    auth_user |o--o{ plants_plantevent : "actor_id"
-    plants_plant ||--o{ plants_plantevent : "plant_id"
-    auth_user ||--o{ plants_plantmethodfacts : "actor_id"
-    plants_plant ||--o{ plants_plantmethodfacts : "plant_id"
-    plants_plant ||--o{ plants_plantproductionplan : "plant_id"
-    auth_user |o--o{ plants_plantproductionplan : "recorded_by_id"
-    auth_user |o--o{ plants_plantproductionplanhour : "cost_recorded_by_id"
-    plants_plantproductionplan ||--o{ plants_plantproductionplanhour : "plan_id"
-    plants_plant ||--o| plants_plantsubmission : "plant_id"
-    auth_user ||--o{ plants_plantsubmission : "submitted_by_id"
-    plants_plantconfiguration |o--o{ plants_plantsubmission : "base_configuration_id"
-    plants_plantconfiguration ||--o{ plants_productionobservation : "configuration_id"
-    plants_plant ||--o{ plants_productionobservation : "plant_id"
-    auth_user ||--o{ plants_productionobservation : "recorded_by_id"
-    plants_productionobservation |o--o| plants_productionobservation : "supersedes_id"
-    auth_user ||--o{ plants_publishedseries : "actor_id"
-    plants_plant ||--o{ plants_publishedseries : "plant_id"
-    auth_user ||--o{ incidents_incidentrevision : "actor_id"
-    incidents_plantincident ||--o{ incidents_incidentrevision : "incident_id"
-    incidents_plantincident |o--o{ incidents_outagecandidate : "incident_id"
-    plants_plant ||--o{ incidents_outagecandidate : "plant_id"
-    auth_user |o--o{ incidents_outagecandidate : "reviewed_by_id"
-    incidents_outagecandidate ||--o{ incidents_outagecandidateevidence : "candidate_id"
-    plants_plantconfiguration ||--o{ incidents_outagedetectionscan : "configuration_id"
-    plants_plant ||--o| incidents_outagedetectionscan : "plant_id"
-    plants_plantconfiguration ||--o{ incidents_outagereferencedecision : "configuration_id"
-    metering_epiasconnectionrevision |o--o{ incidents_outagereferencedecision : "meter_identity_id"
-    auth_user ||--o{ incidents_plantincident : "created_by_id"
-    plants_plantconfiguration ||--o{ incidents_plantincident : "declared_configuration_id"
-    plants_plant ||--o{ incidents_plantincident : "plant_id"
-    auth_user ||--o{ incidents_plantincident : "updated_by_id"
-    notifications_notificationdelivery ||--o{ notifications_deliveryrecipient : "delivery_id"
-    forecasts_forecastsnapshot |o--o{ notifications_notificationdelivery : "snapshot_id"
-    notifications_reminderschedule ||--o{ notifications_notificationdelivery : "schedule_id"
-    plants_methodissue |o--o{ notifications_notificationdelivery : "method_issue_id"
-    plants_methodissue |o--o{ notifications_notificationdelivery : "today_issue_id"
-    accounts_workspaceinvitation |o--o{ notifications_outboundmail : "invitation_id"
-    accounts_membership ||--o{ notifications_remindermemberrole : "membership_id"
-    notifications_reminderschedule ||--o{ notifications_remindermemberrole : "schedule_id"
-    notifications_reminderschedule ||--o{ notifications_reminderrecipient : "schedule_id"
-    notifications_reminderrecipient ||--o{ notifications_reminderrecipienttie : "recipient_id"
-    auth_user |o--o{ notifications_reminderschedule : "configured_by_id"
-    regions_region ||--o{ notifications_reminderschedule : "region_id"
-    plants_plant ||--o{ metering_eiclookup : "plant_id"
-    metering_eiclookup ||--o| metering_eicverification : "lookup_id"
-    auth_user ||--o{ metering_eicverification : "operator_id"
-    plants_plantconfiguration ||--o{ metering_epiascollectionjob : "configuration_id"
-    plants_plant ||--o{ metering_epiascollectionjob : "plant_id"
-    metering_epiasconnection ||--o{ metering_epiascollectionjob : "connection_id"
-    auth_user |o--o{ metering_epiasconnection : "connected_by_id"
-    plants_plant ||--o| metering_epiasconnection : "plant_id"
-    auth_user |o--o{ metering_epiasconnection : "disconnected_by_id"
-    metering_epiasconnection ||--o{ metering_epiasconnectionrevision : "connection_id"
-    plants_plantconfiguration ||--o{ metering_epiassnapshot : "configuration_id"
-    metering_epiasconnection ||--o{ metering_epiassnapshot : "connection_id"
-    metering_epiascollectionjob ||--o{ metering_epiassnapshot : "job_id"
-    metering_officialschedulemapping ||--o{ metering_officialschedulebasis : "mapping_id"
-    auth_user ||--o{ metering_officialschedulebasis : "confirmed_by_id"
-    metering_officialschedulesnapshot ||--o{ metering_officialschedulehour : "snapshot_id"
-    metering_officialschedulemapping ||--o{ metering_officialschedulejob : "mapping_id"
-    metering_epiasconnectionrevision |o--o{ metering_officialschedulemapping : "connection_revision_id"
-    auth_user |o--o{ metering_officialschedulemapping : "configured_by_id"
-    plants_plant ||--o{ metering_officialschedulemapping : "plant_id"
-    metering_officialschedulemapping ||--o{ metering_officialschedulesnapshot : "mapping_id"
-    metering_officialschedulemapping ||--o{ metering_officialscheduleunit : "mapping_id"
-    metering_epiasconnectionrevision ||--o| metering_schedulediscoveryjob : "connection_revision_id"
-    plants_plant ||--o{ hosted_weather_weatherhistoryload : "plant_id"
-    method_forecasts_methodslotjob ||--o{ method_forecasts_methodcheck : "job_id"
-    plants_plant ||--o{ method_forecasts_methodslotjob : "plant_id"
-    plants_plant ||--o{ method_forecasts_outageshadowsample : "plant_id"
-    auth_user ||--o{ method_forecasts_retrospectiverequest : "actor_id"
-    plants_plantmethodfacts ||--o{ method_forecasts_retrospectiverequest : "facts_id"
-    plants_plant ||--o{ method_forecasts_retrospectiverequest : "plant_id"
-    plants_plantcapacity ||--o{ method_forecasts_retrospectiverequest : "capacity_id"
-    method_forecasts_retrospectiverequest ||--o{ method_forecasts_retrospectiveunit : "request_id"
-    plants_plantconfiguration ||--o{ change_requests_changerequest : "configuration_id"
-    plants_plant ||--o{ change_requests_changerequest : "plant_id"
-    auth_user ||--o{ change_requests_changerequest : "proposed_by_id"
-    auth_user |o--o{ change_requests_changerequest : "reviewed_by_id"
-    incidents_incidentrevision |o--o{ change_requests_incidentchange : "applied_revision_id"
-    incidents_plantincident |o--o{ change_requests_incidentchange : "incident_id"
-    change_requests_changerequest ||--o| change_requests_incidentchange : "request_id"
-    plants_productionobservation |o--o{ change_requests_productionchangeitem : "applied_observation_id"
-    plants_productionobservation |o--o{ change_requests_productionchangeitem : "expected_head_id"
-    change_requests_changerequest ||--o{ change_requests_productionchangeitem : "request_id"
-    auth_group ||--o{ auth_group_permissions : "group_id"
-    auth_permission ||--o{ auth_group_permissions : "permission_id"
-    django_content_type ||--o{ auth_permission : "content_type_id"
-    auth_user ||--o{ auth_user_groups : "user_id"
-    auth_group ||--o{ auth_user_groups : "group_id"
-    auth_user ||--o{ auth_user_user_permissions : "user_id"
-    auth_permission ||--o{ auth_user_user_permissions : "permission_id"
-    django_content_type |o--o{ django_admin_log : "content_type_id"
-    auth_user ||--o{ django_admin_log : "user_id"
-    auth_user ||--o{ account_emailaddress : "user_id"
-    account_emailaddress ||--o{ account_emailconfirmation : "email_address_id"
-    auth_user ||--o{ socialaccount_socialaccount : "user_id"
-    socialaccount_socialaccount ||--o{ socialaccount_socialtoken : "account_id"
-    socialaccount_socialapp |o--o{ socialaccount_socialtoken : "app_id"
-    auth_user ||--o{ mfa_authenticator : "user_id"
-    auth_user ||--o{ usersessions_usersession : "user_id"
-```
 
 ## accounts (`pyracast.accounts`)
 
@@ -1134,7 +859,7 @@ erDiagram
 
 #### `plants_plantevent`
 
-- `plantevent_action_chk`: `CHECK ("action" IN ('capacity_changed', 'submission_saved', 'configuration_created', 'plant_renamed', 'observations_imported', 'production_changed', 'epias_connected', 'epias_disconnected', 'calibration_requested', 'calibration_scheduled', 'calibration_completed', 'calibration_activated', 'calibration_automatically_activated', 'calibration_reset', 'calibration_automation_enabled', 'calibration_automation_disabled', 'calibration_automatic_skipped', 'outage_history_rechecked'))`
+- `plantevent_action_chk`: `CHECK ("action" IN ('capacity_changed', 'submission_saved', 'configuration_created', 'plant_renamed', 'observations_imported', 'production_changed', 'epias_connected', 'epias_disconnected', 'calibration_requested', 'calibration_scheduled', 'calibration_completed', 'calibration_activated', 'calibration_automatically_activated', 'calibration_reset', 'calibration_automation_enabled', 'calibration_automation_disabled', 'calibration_automatic_skipped', 'outage_history_rechecked', 'plan_link_started', 'plan_link_reverified', 'plan_link_ended', 'plan_link_revoked', 'plan_basis_confirmed'))`
 
 #### `plants_plantmethodfacts`
 
@@ -1456,7 +1181,7 @@ erDiagram
 - `notificationdelivery_one_forecast_source_chk`: `CHECK (("snapshot_id" IS NULL OR "method_issue_id" IS NULL))`
 - `notificationdelivery_prepared_at_chk`: `CHECK ((("forecast_complete" IS NULL AND "forecast_kind" = '' AND "prepared_at" IS NULL) OR (NOT ("forecast_kind" = '') AND "prepared_at" IS NOT NULL)))`
 - `notificationdelivery_prepared_format_chk`: `CHECK (("prepared_message" -> 'format') IN ('"xlsx"'::jsonb, '"plain"'::jsonb))`
-- `notificationdelivery_prepared_message_chk`: `CHECK ((NOT ("status" = 'sending') OR "prepared_message" IS NOT NULL))`
+- `notificationdelivery_prepared_message_chk`: `CHECK ((NOT ("status" = 'sending') OR "transmit_started_at" IS NULL OR "prepared_message" IS NOT NULL))`
 - `notificationdelivery_schedule_scheduled_for_uniq`: `UNIQUE ("schedule_id", "scheduled_for")`
 - `notificationdelivery_status_chk`: `CHECK ("status" IN ('pending', 'retry', 'sending', 'sent', 'failed', 'uncertain', 'skipped', 'cancelled'))`
 - column check (name generated by PostgreSQL): `CHECK ("attempts" >= 0)`
@@ -1676,6 +1401,8 @@ erDiagram
         bigint connection_revision_id FK "nullable; references metering_epiasconnectionrevision.id"
         integer configured_by_id FK "nullable; references auth_user.id"
         bigint plant_id FK "references plants_plant.id"
+        bigint verified_revision_id FK "nullable; references metering_epiasconnectionrevision.id"
+        integer revoked_by_id FK "nullable; references auth_user.id"
     }
     metering_officialschedulesnapshot {
         bigint id PK
@@ -1727,6 +1454,8 @@ erDiagram
     metering_epiasconnectionrevision |o--o{ metering_officialschedulemapping : "connection_revision_id"
     auth_user |o--o{ metering_officialschedulemapping : "configured_by_id"
     plants_plant ||--o{ metering_officialschedulemapping : "plant_id"
+    metering_epiasconnectionrevision |o--o{ metering_officialschedulemapping : "verified_revision_id"
+    auth_user |o--o{ metering_officialschedulemapping : "revoked_by_id"
     metering_officialschedulemapping ||--o{ metering_officialschedulesnapshot : "mapping_id"
     metering_officialschedulemapping ||--o{ metering_officialscheduleunit : "mapping_id"
     metering_epiasconnectionrevision ||--o| metering_schedulediscoveryjob : "connection_revision_id"
@@ -1855,7 +1584,8 @@ erDiagram
 - `officialschedulemapping_identity_guard`: `TRIGGER BEFORE INSERT OR UPDATE FOR EACH ROW EXECUTE FUNCTION guard_officialschedulemapping_identity()`
 - `officialschedulemapping_measurement_basis_chk`: `CHECK ("measurement_basis" IN ('net_export', 'ac_generation'))`
 - `officialschedulemapping_plant_period_excl`: `EXCLUDE USING GIST ("plant_id" WITH =, "source" WITH =, (DATERANGE("starts_on", "ends_before", '[)')) WITH &&) WHERE ("revoked_at" IS NULL)`
-- `officialschedulemapping_provenance_chk`: `CHECK ((("connection_revision_id" IS NULL AND "plant_eic" IS NULL AND "pms_plant_id" IS NULL AND "source" = 'manual') OR ("configured_by_id" IS NULL AND "connection_revision_id" IS NOT NULL AND "measurement_basis" IS NULL AND "plant_eic" IS NOT NULL AND "plant_eic"::text ~ '^[A-Z0-9-]{16}$' AND "pms_plant_id" >= 1 AND "pms_plant_id" IS NOT NULL AND "source" = 'epias_pms')))`
+- `officialschedulemapping_provenance_chk`: `CHECK ((("connection_revision_id" IS NULL AND "pms_plant_id" IS NULL AND "source" = 'manual' AND "verified_revision_id" IS NULL) OR ("configured_by_id" IS NULL AND "connection_revision_id" IS NOT NULL AND "measurement_basis" IS NULL AND "plant_eic" IS NOT NULL AND "plant_eic"::text ~ '^[A-Z0-9-]{16}$' AND "pms_plant_id" >= 1 AND "pms_plant_id" IS NOT NULL AND "source" = 'epias_pms' AND "verified_revision_id" IS NOT NULL)))`
+- `officialschedulemapping_revoked_by_chk`: `CHECK (("revoked_by_id" IS NULL OR "revoked_at" IS NOT NULL))`
 - `officialschedulemapping_source_chk`: `CHECK ("source" IN ('manual', 'epias_pms'))`
 - column check (name generated by PostgreSQL): `CHECK ("pms_plant_id" >= 0)`
 
@@ -1880,7 +1610,7 @@ erDiagram
 - `schedulediscoveryjob_last_call_chk`: `CHECK ("last_call" IN ('', 'sign_in', 'plant_list', 'units_by_plant', 'units_by_org', 'organization_list', 'unit_check', 'plan', 'realtime_directory', 'settlement_directory', 'realtime_generation', 'settlement_injection'))`
 - `schedulediscoveryjob_last_call_pair_chk`: `CHECK ((("last_call" = '' AND "last_call_status" = '') OR (NOT ("last_call" = '') AND NOT ("last_call_status" = ''))))`
 - `schedulediscoveryjob_last_call_status_chk`: `CHECK ("last_call_status"::text ~ '^([1-9][0-9]{2}|timeout|network|too_large|slow_body)?$')`
-- `schedulediscoveryjob_last_error_chk`: `CHECK ("last_error" IN ('', 'unmatched', 'ambiguous', 'mapping_changed', 'provider_failure', 'credentials_unavailable'))`
+- `schedulediscoveryjob_last_error_chk`: `CHECK ("last_error" IN ('', 'unmatched', 'ambiguous', 'mapping_changed', 'provider_failure', 'credentials_unavailable', 'revoked'))`
 - `schedulediscoveryjob_lease_chk`: `CHECK ((("lease_expires_at" IS NOT NULL AND "lease_token" IS NOT NULL AND "status" IN ('running')) OR ("lease_expires_at" IS NULL AND "lease_token" IS NULL AND NOT ("status" IN ('running')))))`
 - `schedulediscoveryjob_status_chk`: `CHECK ("status" IN ('pending', 'running', 'succeeded', 'failed', 'superseded', 'awaiting_publication'))`
 - column check (name generated by PostgreSQL): `CHECK ("attempts" >= 0)`
