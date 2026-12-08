@@ -82,8 +82,8 @@ from tests.support.settlement_calibration import settlement
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
-EIC = "48W0000000001234"
-OTHER_EIC = "48W0000000001235"
+EIC = "40W0000000000014"
+OTHER_EIC = "40W0000000000022"
 REALTIME = EpiasPlant(71, EIC, "Realtime plant", "RT")
 OTHER_REALTIME = EpiasPlant(73, EIC, "Alternative realtime plant", "RT2")
 SETTLEMENT = EpiasPlant(911, EIC, "Settlement plant", "ST")

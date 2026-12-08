@@ -106,7 +106,7 @@ def test_a_schedule_job_observes_its_own_pause_on_dispatch_and_worker_delivery(
 def test_repeated_throttling_bounds_all_market_requests(
     monkeypatch: pytest.MonkeyPatch, header: str | None, seconds: int
 ) -> None:
-    system, plant = make_plant(monkeypatch, eic="40W000000000831Z")
+    system, plant = make_plant(monkeypatch, eic="40W0000000008310")
     monkeypatch.setattr(official_schedules, "get_epias_client", JobProvider)
     mapping = manual_mapping(system, plant)
     current = MIDNIGHT + timedelta(hours=1)

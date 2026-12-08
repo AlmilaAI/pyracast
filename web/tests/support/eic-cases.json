@@ -1,0 +1,262 @@
+[
+    {
+        "entered": "11XRWENET12345-2",
+        "result": "accepted",
+        "code": "11XRWENET12345-2",
+        "outsideMarket": true,
+        "why": "published: the implementation guide's party example"
+    },
+    {
+        "entered": "11Y123456789012T",
+        "result": "accepted",
+        "code": "11Y123456789012T",
+        "outsideMarket": true,
+        "why": "published: the implementation guide's area example"
+    },
+    {
+        "entered": "10X1001A1001A450",
+        "result": "accepted",
+        "code": "10X1001A1001A450",
+        "outsideMarket": true,
+        "why": "published: registry party code whose check character is 0"
+    },
+    {
+        "entered": "10YCB-TURKEY---V",
+        "result": "accepted",
+        "code": "10YCB-TURKEY---V",
+        "outsideMarket": true,
+        "why": "published: registry area code with hyphens"
+    },
+    {
+        "entered": "10XTR-TEIAS----9",
+        "result": "accepted",
+        "code": "10XTR-TEIAS----9",
+        "outsideMarket": true,
+        "why": "published: registry party code ending in a digit"
+    },
+    {
+        "entered": "40X000000000002P",
+        "result": "accepted",
+        "code": "40X000000000002P",
+        "outsideMarket": true,
+        "why": "published: a Turkish party code is accepted outside the plant prefix"
+    },
+    {
+        "entered": "40V000000000001I",
+        "result": "accepted",
+        "code": "40V000000000001I",
+        "outsideMarket": true,
+        "why": "published: registry location code"
+    },
+    {
+        "entered": "50WP00000000493N",
+        "result": "accepted",
+        "code": "50WP00000000493N",
+        "outsideMarket": true,
+        "why": "published: registry resource code of another office"
+    },
+    {
+        "entered": "10T-1001-10010AS",
+        "result": "accepted",
+        "code": "10T-1001-10010AS",
+        "outsideMarket": true,
+        "why": "published: registry tie-line code"
+    },
+    {
+        "entered": "10Z-1001-10010AI",
+        "result": "accepted",
+        "code": "10Z-1001-10010AI",
+        "outsideMarket": true,
+        "why": "published: registry measurement point code"
+    },
+    {
+        "entered": "11A0-0000-0001-W",
+        "result": "accepted",
+        "code": "11A0-0000-0001-W",
+        "outsideMarket": true,
+        "why": "published: registry substation code"
+    },
+    {
+        "entered": "11W0-0000-0004-B",
+        "result": "accepted",
+        "code": "11W0-0000-0004-B",
+        "outsideMarket": true,
+        "why": "published: registry resource code"
+    },
+    {
+        "entered": "22XWATTPLUS----G",
+        "result": "accepted",
+        "code": "22XWATTPLUS----G",
+        "outsideMarket": true,
+        "why": "published: independent validator's valid example"
+    },
+    {
+        "entered": "10YTR-TEIAS----W",
+        "result": "accepted",
+        "code": "10YTR-TEIAS----W",
+        "outsideMarket": true,
+        "why": "published: the Turkish control area"
+    },
+    {
+        "entered": "10X1001A1001A56W",
+        "result": "accepted",
+        "code": "10X1001A1001A56W",
+        "outsideMarket": true,
+        "why": "published: a Turkish party code issued by the central office"
+    },
+    {
+        "entered": "40W0000000000014",
+        "result": "accepted",
+        "code": "40W0000000000014",
+        "outsideMarket": false,
+        "why": "Turkish plant shape"
+    },
+    {
+        "entered": "40W000000000123R",
+        "result": "accepted",
+        "code": "40W000000000123R",
+        "outsideMarket": false,
+        "why": "Turkish plant shape with a letter check character"
+    },
+    {
+        "entered": "40W000000000788C",
+        "result": "accepted",
+        "code": "40W000000000788C",
+        "outsideMarket": false,
+        "why": "Turkish plant shape"
+    },
+    {
+        "entered": " 40w0000000000014 ",
+        "result": "accepted",
+        "code": "40W0000000000014",
+        "outsideMarket": false,
+        "why": "normalisation: surrounding spaces removed and lower case upper-cased"
+    },
+    {
+        "entered": "40W 0000 0000 0001 4",
+        "result": "accepted",
+        "code": "40W0000000000014",
+        "outsideMarket": false,
+        "why": "normalisation: inner spaces removed"
+    },
+    {
+        "entered": "40W0000\u00a000000000014",
+        "result": "accepted",
+        "code": "40W0000000000014",
+        "outsideMarket": false,
+        "why": "normalisation: a no-break space removed"
+    },
+    {
+        "entered": "40W00000\u200b00000014",
+        "result": "accepted",
+        "code": "40W0000000000014",
+        "outsideMarket": false,
+        "why": "normalisation: a zero-width space removed"
+    },
+    {
+        "entered": "\ufeff40W0000000000014",
+        "result": "accepted",
+        "code": "40W0000000000014",
+        "outsideMarket": false,
+        "why": "normalisation: a leading byte order mark removed"
+    },
+    {
+        "entered": "40W0000000000014\t",
+        "result": "accepted",
+        "code": "40W0000000000014",
+        "outsideMarket": false,
+        "why": "normalisation: a tab removed"
+    },
+    {
+        "entered": "40W00000000\n00014",
+        "result": "accepted",
+        "code": "40W0000000000014",
+        "outsideMarket": false,
+        "why": "normalisation: a line break removed"
+    },
+    {
+        "entered": "40W00000000001_4",
+        "result": "characters",
+        "why": "characters: an underscore"
+    },
+    {
+        "entered": "48w\u0131000000001234",
+        "result": "characters",
+        "why": "characters: a dotless i is never upper-cased into I"
+    },
+    {
+        "entered": "10YTR-TE\u0130AS----W",
+        "result": "characters",
+        "why": "characters: a dotted capital I in place of the I of a real code"
+    },
+    {
+        "entered": "\uff14\uff10W0000000000014",
+        "result": "characters",
+        "why": "characters: full-width digits"
+    },
+    {
+        "entered": "40W000000000001\u00c7",
+        "result": "characters",
+        "why": "characters: a Turkish letter"
+    },
+    {
+        "entered": "48W00",
+        "result": "length",
+        "why": "length: too short"
+    },
+    {
+        "entered": "40W00000000000014",
+        "result": "length",
+        "why": "length: 17 characters"
+    },
+    {
+        "entered": "4OW0000000000014",
+        "result": "shape",
+        "why": "shape: the letter O where the office needs a digit"
+    },
+    {
+        "entered": "40B0000000000014",
+        "result": "shape",
+        "why": "shape: B is no object type"
+    },
+    {
+        "entered": "23X--130302DLGW-",
+        "result": "shape",
+        "why": "shape: a hyphen is never the last character (independent validator's example)"
+    },
+    {
+        "entered": "40W000000000123-",
+        "result": "shape",
+        "why": "shape: a hyphen in place of the last character"
+    },
+    {
+        "entered": "22XWATTPLUS----X",
+        "result": "mistyped",
+        "why": "mistyped: independent validator's wrong last character"
+    },
+    {
+        "entered": "40W0000000000015",
+        "result": "mistyped",
+        "why": "mistyped: one character changed"
+    },
+    {
+        "entered": "40W000000000120W",
+        "result": "mistyped",
+        "why": "mistyped: two neighbours of 40W000000000210W swapped"
+    },
+    {
+        "entered": "10T1001C--001410",
+        "result": "mistyped",
+        "why": "mistyped: a registry code whose first fifteen characters allow no last character"
+    },
+    {
+        "entered": "40W0000000000120",
+        "result": "mistyped",
+        "why": "mistyped: a plant prefix whose first fifteen characters allow no last character"
+    },
+    {
+        "entered": "39W000000000123R",
+        "result": "mistyped",
+        "why": "mistyped: the office digits of 40W000000000123R mistyped"
+    }
+]

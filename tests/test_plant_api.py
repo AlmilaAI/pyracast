@@ -38,7 +38,7 @@ def test_the_plant_declaration_is_validated_and_versioned_in_api() -> None:
         "name": "Fixed PV",
         "mounting_type": "fixed",
         "production_start": configuration["production_start"],
-        "eic": "48W0000000001234",
+        "eic": "40W0000000000014",
         "expected_revision": plant["parameters_revision"],
     }
     detail = f"{base}{plant['id']}/"
@@ -47,7 +47,7 @@ def test_the_plant_declaration_is_validated_and_versioned_in_api() -> None:
     values["expected_revision"] = response.json()["parameters_revision"]
     fixed = response.json()["current_configuration"]
     assert fixed["mounting_type"] == "fixed"
-    assert fixed["eic"] == "48W0000000001234"
+    assert fixed["eic"] == "40W0000000000014"
     assert response.json()["capacity"] == plant["capacity"]
     assert fixed["inverter_capacity_mw"] is None
     for invalid in (

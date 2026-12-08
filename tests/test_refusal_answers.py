@@ -46,6 +46,10 @@ EIC_CHARACTERS = {
     "en": "Use only letters A-Z, digits or hyphens.",
     "tr": "Yaln\u0131zca A-Z harfleri, rakam veya k\u0131sa çizgi kullan\u0131n.",
 }
+EIC_MISTYPED = {
+    "en": "This code looks mistyped. Check each character.",
+    "tr": "Bu kod hatal\u0131 yaz\u0131lm\u0131ş görünüyor. Her karakteri kontrol edin.",
+}
 ROW_TIME = {
     "en": "Row 3: the date or time is not valid.",
     "tr": "Sat\u0131r 3: tarih veya saat geçerli değil.",
@@ -82,6 +86,8 @@ def refusal_text(call: Any, accept: str) -> list[str]:
         ({"name": "Solar\x00 One"}, "name", NAME),
         ({"eic": "123"}, "eic", EIC_LENGTH),
         ({"eic": "48W00000000012_4"}, "eic", EIC_CHARACTERS),
+        ({"eic": "4OW0000000000014"}, "eic", EIC_MISTYPED),
+        ({"eic": "40W0000000000015"}, "eic", EIC_MISTYPED),
     ],
 )
 def test_the_plant_form_answers_a_refused_name_or_eic_with_its_own_sentence(

@@ -38,7 +38,7 @@ from pyracast.plants.models import Plant
 from tests.support.domain import NOW, System
 from tests.support.plant_operations import make_plant
 
-PROVIDER_PLANT = EpiasPlant(7, "40X0000000000001", "Solar plant", "Solar")
+PROVIDER_PLANT = EpiasPlant(7, "40X000000000001R", "Solar plant", "Solar")
 
 
 NEXT_NIGHT = NOW + timedelta(hours=11)

@@ -12,6 +12,7 @@ from django.utils import timezone
 from pyracast.accounts.authorization import Member
 from pyracast.accounts.models import Membership, WorkspaceRole
 from pyracast.errors import DomainError, ErrorCode
+from pyracast.metering.models import EicLookup
 from pyracast.method_forecasts.capacity_save import save_capacity
 from pyracast.plants.capacity import Correct, Values, capacity_rows
 from pyracast.plants.models import Plant, PlantSubmission
@@ -25,6 +26,7 @@ from tests.support.domain import System, make_system
 from tests.support.method_issues import capacity_of
 from tests.support.ob4 import SiteFree, approve_without_site, site_free_approval
 from tests.support.ob4 import site_free as site_free
+from tests.support.openapi import components
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -32,6 +34,10 @@ TODAY = datetime(2026, 12, 9, 22, tzinfo=UTC)
 FIRST_ROW = date(2025, 10, 23)
 BEFORE_PRODUCTION = "Choose the production start date or a later day."
 OUTSIDE_ZONE = "Forecasts are not yet available for plants at this location."
+MISTYPED = "This code looks mistyped. Check each character."
+EIC_DESCRIPTION = (
+    "16 characters once spaces and invisible characters are removed; letters are upper-cased."
+)
 
 
 @pytest.fixture
@@ -83,17 +89,25 @@ def test_site_capacity_defaults_to_production_start(
         ("eic", "48W00", "Enter 16 characters."),
         ("eic", "48W00000000012_4", "Use only letters A-Z, digits or hyphens."),
         ("eic", "48w\u0131000000001234", "Use only letters A-Z, digits or hyphens."),
+        ("eic", "40B0000000000014", MISTYPED),
+        ("eic", "40W000000000123-", MISTYPED),
+        ("eic", "40W0000000000015", MISTYPED),
+        ("eic", "39W000000000123R", MISTYPED),
     ],
 )
 def test_site_names_the_rejected_declaration_field(
     workspace: tuple[System, Client, str], field: str, value: str, message: str
 ) -> None:
     _, client, path = workspace
+    regions = Region.objects.count()
     response = client.post(path, declaration(**{field: value}), content_type="application/json")
 
     assert response.status_code == 400, response.content
     assert response.json().get("fields") == {field: message}, response.content
+    assert Region.objects.count() == regions
     assert not Plant.objects.exists()
+    assert not PlantSubmission.objects.exists()
+    assert not EicLookup.objects.exists()
 
 
 @pytest.mark.parametrize("mounting", [{}, {"mounting_type": "unknown"}])
@@ -125,9 +139,14 @@ def test_plant_parameters_refuse_an_angle_as_an_unknown_field() -> None:
 
 @pytest.mark.parametrize(
     ("entered", "stored"),
-    [(" 48w0000000001234 ", "48W0000000001234"), ("48W000000000123-", "48W000000000123-")],
+    [
+        (" 40w 0000 0000 0001 4 ", "40W0000000000014"),
+        ("40W0000\u00a000000000014", "40W0000000000014"),
+        ("\u200b", ""),
+        ("\ufeff", ""),
+    ],
 )
-def test_a_declared_eic_uses_the_market_code_format(
+def test_a_declared_eic_ignores_spaces_and_invisible_characters(
     workspace: tuple[System, Client, str], entered: str, stored: str
 ) -> None:
     _, client, path = workspace
@@ -137,6 +156,29 @@ def test_a_declared_eic_uses_the_market_code_format(
     plant = response.json()["plant"]
     assert plant["parameters"]["eic"] == stored
     assert PlantSubmission.objects.values("eic").get(plant_id=plant["id"])["eic"] == stored
+    assert list(EicLookup.objects.values_list("eic", flat=True)) == ([stored] if stored else [])
+
+
+def test_the_customer_api_cannot_confirm_a_plant_code_as_registered(
+    workspace: tuple[System, Client, str],
+) -> None:
+    _, client, path = workspace
+    response = client.post(
+        path,
+        declaration(eic="40W0000000000014", eic_confirmed_as_registered=True),
+        content_type="application/json",
+    )
+
+    assert response.status_code == 400, response.content
+    assert not Plant.objects.exists()
+
+
+@pytest.mark.parametrize("component", ["SiteInput", "PlantInput", "PlantRevisionInput"])
+def test_the_api_describes_the_plant_code_without_a_length_cap(component: str) -> None:
+    assert components()[component]["properties"]["eic"] == {
+        "type": "string",
+        "description": EIC_DESCRIPTION,
+    }
 
 
 def test_market_schedule_import_and_catalog_share_the_eic_matcher() -> None:
@@ -318,7 +360,7 @@ def test_approval_accepts_an_unchanged_declaration(site_free: SiteFree) -> None:
 
 @pytest.mark.parametrize(
     ("start", "changes"),
-    [("2025-08-12", {}), ("2026-12-09", {"eic": "48W0000000001234"})],
+    [("2025-08-12", {}), ("2026-12-09", {"eic": "40W0000000000014"})],
 )
 def test_approval_refuses_a_change_to_the_production_start_or_eic(
     site_free: SiteFree, start: str, changes: dict[str, str]
