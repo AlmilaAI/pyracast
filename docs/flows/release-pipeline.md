@@ -16,8 +16,9 @@ A landing on `main` reaches production through `.github/workflows/release.yml` a
   runs `main` in full once. CI's first job, Release and Sonar main judge this one proof (`prove_landing`); a
   fact that cannot be read proves nothing.
 - While `/var/lib/pyracast/release-blocked` exists, the first attempt of a Release that CI started exits 3
-  under the release lock and changes nothing; only an operator's dispatch or re-run installs over a held
-  maintenance. A held Release does not run again when the host's recovery timer later ends the maintenance.
+  under the release lock once `admit` passes (a claimed restore exits 2 first) and changes nothing; only an
+  operator's dispatch or re-run installs over a held maintenance. A held Release does not run again when the
+  host's recovery timer later ends the maintenance.
 - Each Release is named after the CI run, attempt and commit it judges (`run-name`); the landing tools read the
   commit from that name, because a `workflow_run` run's own head can be a newer `main` commit.
 - A change only to unshipped paths (`ALLOWLIST` in `deploy/release_scope.py`) does not release on its own. A

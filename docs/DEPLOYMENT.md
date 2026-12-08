@@ -106,8 +106,9 @@ and release the file as a runtime change.
 - The application containers are `dispatcher`, `worker`, `notifications`, `api` and `web`; stop them by hand
   in that order and leave `postgres`, `rabbitmq`, `gateway` and `maintenance` running.
 - To redeploy `main`, run **Actions → CI → Run workflow → main**; if its Release reports "Nothing to release",
-  or holds (exit 3) because the marker exists, run **Actions → Release → Run workflow → main**. A Release
-  refused for want of an unexpired image artifact needs CI run on `main` first.
+  run **Actions → Release → Run workflow → main**. On exit 3, follow "A release that fails during
+  maintenance"; dispatch only as its branch says. A Release refused for want of an unexpired image artifact
+  needs CI run on `main` first.
 - Never use `migrate --fake` or automatic reverse migrations, and never delete or prune a data volume.
 - Rollback is a reviewed revert on `main` whose code fits the current schema; an image tag cannot undo a
   schema.
