@@ -969,27 +969,40 @@ def prepare(host: Host) -> None:
     print_prepared(host, record, solcast)
 
 
+def require_unchanged_database(host: Host) -> None:
+    if not host.marker.exists():
+        raise RefusedError(f"{host.marker} does not exist; abort runs only during maintenance.")
+    session = current_session(host)
+    if session is not None and session.replaced:
+        raise RefusedError(
+            "the database changed in this maintenance; starting the previous release now "
+            "would serve it without the data it served. Run "
+            f"{host.command(f'restore --confirm {session.object}')}"
+        )
+
+
+def start_support_of_current(host: Host) -> None:
+    write_runtime_secrets(host)
+    start_support(host)
+
+
+def serve_current_release(host: Host) -> None:
+    """The caller holds the release lock."""
+    if not release_serves(host):
+        raise RefusedError(
+            f"The release in {host.release} cannot serve database pyracast: migrate --check "
+            "reports unapplied migrations. Bring the data back with restore --confirm OBJECT "
+            "(see 'A release that fails during maintenance' in the deployment guide)."
+        )
+    start_release(host)
+    end_session(host)
+
+
 def abort(host: Host) -> None:
     with release_lock(host):
-        if not host.marker.exists():
-            raise RefusedError(f"{host.marker} does not exist; abort runs only during maintenance.")
-        session = current_session(host)
-        if session is not None and session.replaced:
-            raise RefusedError(
-                "the database changed in this maintenance; starting the previous release now "
-                "would serve it without the data it served. Run "
-                f"{host.command(f'restore --confirm {session.object}')}"
-            )
-        write_runtime_secrets(host)
-        start_support(host)
-        if not release_serves(host):
-            raise RefusedError(
-                f"The release in {host.release} cannot serve database pyracast: migrate --check "
-                "reports unapplied migrations. Bring the data back with restore --confirm OBJECT "
-                "(see 'A release that fails during maintenance' in the deployment guide)."
-            )
-        start_release(host)
-        end_session(host)
+        require_unchanged_database(host)
+        start_support_of_current(host)
+        serve_current_release(host)
     print("The previous release serves again and the marker is removed. Nothing else to do.")
 
 
@@ -1087,10 +1100,9 @@ def stop_outcome(problem: BaseException | None) -> str:
     return "interrupted" if isinstance(problem, KeyboardInterrupt) else "failed"
 
 
-def print_failed_start(host: Host, options: argparse.Namespace, error: StartFailedError) -> None:
-    rerun = "abort" if options.command == "abort" else f"restore --confirm {options.confirm}"
+def print_failed_start(host: Host, what: str, rerun: str, error: StartFailedError) -> None:
     shown = shlex.quote(error.identity.strip())
-    lines = [outcome(options.command, error.failure)]
+    lines = [outcome(what, error.failure)]
     lines += [outcome(what, problem) for what, problem in error.problems]
     lines += [
         f"{name} arrived after the start failed; every cleanup step was still attempted."
@@ -1116,7 +1128,7 @@ def print_failed_start(host: Host, options: argparse.Namespace, error: StartFail
         lines.append("No application container runs: the site is down.")
     if error.marker != "held":
         steps.append(f"write the identity back with printf %s {shown} > {host.marker} && sync")
-    steps.append(f"run {host.command(rerun)} again")
+    steps.append(f"run {rerun} again")
     lines.append("Next: " + "; then ".join(steps) + ".")
     print_safely("\n".join(lines), error=True)
 
@@ -1178,8 +1190,9 @@ def command_line(arguments: list[str] | None) -> int:
         print(f"Refused: {error} No data was changed.", file=sys.stderr)
         return 2
     except StartFailedError as error:
+        rerun = "abort" if options.command == "abort" else f"restore --confirm {options.confirm}"
         try:
-            print_failed_start(host, options, error)
+            print_failed_start(host, options.command, host.command(rerun), error)
         finally:
             restore_signals(error.handlers, error.signals)
         return 130 if error.interrupted else 1

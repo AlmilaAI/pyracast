@@ -6,6 +6,7 @@ import subprocess
 import sys
 import uuid
 from pathlib import Path
+from typing import Any
 
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -54,12 +55,22 @@ def image_major(image: str) -> int:
     return int(version.split()[-1].split(".")[0])
 
 
-def deployment_postgres(release: Path) -> tuple[Path, str]:
-    configuration = reset_database.capture(
-        [*backup.compose_command(release), "config", "--format", "json", "--no-env-resolution"],
-        timeout=30,
+def deployment_configuration(release: Path) -> dict[str, Any]:
+    configuration: dict[str, Any] = json.loads(
+        reset_database.capture(
+            [*backup.compose_command(release), "config", "--format", "json", "--no-env-resolution"],
+            timeout=30,
+        )
     )
-    postgres = json.loads(configuration)["services"]["postgres"]
+    return configuration
+
+
+def deployment_postgres(release: Path) -> tuple[Path, str]:
+    return postgres_data(deployment_configuration(release))
+
+
+def postgres_data(configuration: dict[str, Any]) -> tuple[Path, str]:
+    postgres = configuration["services"]["postgres"]
     volumes = postgres["volumes"]
     matches = [volume for volume in volumes if volume["target"] == POSTGRES_MOUNT]
     if len(matches) != 1 or matches[0]["type"] != "bind":
