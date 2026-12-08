@@ -29,6 +29,7 @@ from pyracast.epias import (
 from pyracast.metering.client import get_epias_client
 from pyracast.metering.market_admission import manual_request, owns_permit
 from pyracast.metering.models import (
+    EpiasConnection,
     EpiasConnectionRevision,
     OfficialScheduleBasis,
     OfficialScheduleHour,
@@ -675,6 +676,7 @@ def official_schedule_hours(
     known_basis = confirmations.order_by("-starts_on", "-confirmed_at", "-pk").values(
         "measurement_basis"
     )[:1]
+    meter_code = EpiasConnection.objects.filter(plant_id=OuterRef("snapshot__mapping__plant_id"))
     hours = (
         OfficialScheduleHour.objects.filter(
             interval_start__gte=start,
@@ -682,7 +684,8 @@ def official_schedule_hours(
             snapshot__in=Subquery(snapshot_ids),
         )
         .annotate(
-            active_basis=Coalesce(Subquery(known_basis), F("snapshot__mapping__measurement_basis"))
+            active_basis=Coalesce(Subquery(known_basis), F("snapshot__mapping__measurement_basis")),
+            meter_code=Subquery(meter_code.values("eic")[:1]),
         )
         .order_by("interval_start")
         .values_list(
@@ -692,6 +695,8 @@ def official_schedule_hours(
             "active_basis",
             "snapshot_id",
             "snapshot__mapping_id",
+            "snapshot__mapping__plant_eic",
+            "meter_code",
         )
     )
     return [
@@ -703,6 +708,7 @@ def official_schedule_hours(
             measurement_basis=MeasurementBasis(basis) if basis is not None else None,
             snapshot_id=snapshot_id,
             mapping_id=mapping_id,
+            same_plant_code=plan_code is None or plan_code == meter,
         )
-        for stamp, energy, retrieved_at, basis, snapshot_id, mapping_id in hours
+        for stamp, energy, retrieved_at, basis, snapshot_id, mapping_id, plan_code, meter in hours
     ]
