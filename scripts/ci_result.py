@@ -21,7 +21,7 @@ JOB_NAMES = {
     "audit": "Dependency audit",
     "browser_scenarios": "Browser scenarios",
     "deployment": "Deployment checks",
-    "merge_proof": "Proof from PR run",
+    "merge_proof": "Proof from merge queue run",
     "python_coverage": "Python coverage",
     "python_part": "Python tests",
     "same_tree": "Check each tree once",

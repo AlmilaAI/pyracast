@@ -5,7 +5,8 @@ import re
 import shutil
 import subprocess
 import sys
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Collection, Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -15,11 +16,11 @@ type JSONValue = str | bool | int | float | list[JSONValue] | dict[str, JSONValu
 
 REQUIRED_CI_JOB = "CI result"
 IMAGE_JOB = "Deployment checks"
-MERGE_PROOF_JOB = "Proof from PR run"
-TESTED_TREE_JOB = "Record the tested tree"
+MERGE_PROOF_JOB = "Proof from merge queue run"
+TREE_CHECK_JOB = "Check each tree once"
 SONAR_JOB = "Sonar quality gate"
 STOP_JOBS = frozenset({"Stop on tree check"})
-# A run of main skips these jobs when the merged pull request's run passed them on its tree.
+# A push to main skips these jobs when the merge queue run of its commit passed them.
 PROVEN_JOBS = frozenset(
     {
         "Python coverage",
@@ -31,7 +32,7 @@ PROVEN_JOBS = frozenset(
 )
 PROVING_RUN_JOBS = PROVEN_JOBS | {
     IMAGE_JOB,
-    "Check each tree once",
+    TREE_CHECK_JOB,
     "Web production build",
     "Dependency audit",
     SONAR_JOB,
@@ -43,7 +44,10 @@ FACTS_FILE = "release-facts.json"
 PROOF_FILE = "merge-proof.json"
 DEPLOYMENTS_FILE = "release-deployments.json"
 RELEASED_EVENTS = frozenset({"push", "workflow_dispatch"})
-# What the workflows execute or read to reach a verdict, beyond product and test code.
+QUEUE_BRANCH_PREFIX = "gh-readonly-queue/main/"
+# What the workflows execute or read to reach a verdict, beyond product and test code. A commit is
+# proven only when the pipeline that judged its merge queue run is the one main last ran
+# successfully.
 PIPELINE_DIRECTORIES = (".github/", "deploy/", "infra/", "scripts/", "web/eslint/", "web/testing/")
 PIPELINE_FILES = frozenset(
     {
@@ -75,16 +79,11 @@ PIPELINE_FILES = frozenset(
 )
 SHA = re.compile(r"[0-9a-f]{40}")
 IMAGE_ARTIFACT = re.compile(r"release-images-(?P<sha>[0-9a-f]{40})-(?P<attempt>[1-9][0-9]*)")
-TESTED_TREE_ARTIFACT = re.compile(
-    r"pr-tested-(?P<number>[1-9][0-9]*)-(?P<base>[0-9a-f]{40})-(?P<tree>[0-9a-f]{40})"
-    r"-(?P<attempt>[1-9][0-9]*)"
-)
 GIT_TIMEOUT_SECONDS = 25
 
 
 @dataclass(frozen=True)
 class Proof:
-    pull_request: int
     run: int
 
 
@@ -227,10 +226,10 @@ def _proof_of_skipped_jobs(
     if run["event"] != "push":
         raise RefusedError(f"Only a push to main may skip suites in CI run {run['id']}")
     try:
-        return merge_proof(facts.get("proof"), facts.get("commit"), main_sha)
+        return merge_proof(facts.get("proof"), facts.get("landed"), main_sha)
     except UnprovenError as unproven:
         raise RefusedError(
-            f"CI run {run['id']} skipped jobs that no pull request run proved: {unproven}"
+            f"CI run {run['id']} skipped jobs that no merge queue run proved: {unproven}"
         ) from None
 
 
@@ -249,22 +248,26 @@ def _release_baseline(
     return str(run.get("run_started_at" if rebuilt else "created_at") or "")
 
 
-def merge_proof(proof: object, commit: object, main_sha: str) -> Proof:
-    if commit is None:
-        raise UnprovenError(f"Git could not read the main commit {main_sha}")
-    if not isinstance(proof, Mapping) or "error" in proof:
-        detail = proof.get("error") if isinstance(proof, Mapping) else None
-        raise UnprovenError(f"The pull request facts are unavailable: {detail}")
+def merge_proof(facts: object, changed_paths: Collection[str] | None, main_sha: str) -> Proof:
+    with _readable(facts) as known:
+        return _proof(known, changed_paths, main_sha)
+
+
+@contextmanager
+def _readable(facts: object) -> Iterator[Mapping[str, Any]]:
+    if not isinstance(facts, Mapping) or "error" in facts:
+        detail = facts.get("error") if isinstance(facts, Mapping) else None
+        raise UnprovenError(f"The merge queue facts are unavailable: {detail}")
     try:
-        return _proof(proof, commit, main_sha)
+        yield facts
     except (KeyError, TypeError, ValueError, AttributeError) as error:
-        raise UnprovenError(f"The pull request facts are malformed ({error!r})") from None
+        raise UnprovenError(f"The merge queue facts are malformed ({error!r})") from None
 
 
-def _skippable(proof: Mapping[str, Any]) -> frozenset[str]:
-    # Sonar skips only while off; the push-only job and an idle stop job always skip.
-    skippable = STOP_JOBS | {MERGE_PROOF_JOB}
-    if proof.get("sonar_enabled") is False:
+def _skippable(facts: Mapping[str, Any]) -> frozenset[str]:
+    # Sonar skips only while off; the push-only jobs and an idle stop job always skip.
+    skippable = STOP_JOBS | {MERGE_PROOF_JOB, TREE_CHECK_JOB}
+    if facts.get("sonar_enabled") is False:
         return skippable | {SONAR_JOB}
     return skippable
 
@@ -280,130 +283,69 @@ def passed_every_job(
     )
 
 
-def _tested_tree_records(
-    artifacts: Sequence[Mapping[str, Any]], attempt: int
-) -> list[tuple[re.Match[str], Mapping[str, Any]]]:
-    return [
-        (match, artifact)
-        for artifact in artifacts
-        if (match := TESTED_TREE_ARTIFACT.fullmatch(artifact["name"]))
-        and int(match["attempt"]) == attempt
-    ]
+def _landing(facts: Mapping[str, Any], main_sha: str) -> Mapping[str, Any]:
+    # The first push run of the commit is created when main reaches it.
+    landings = list(facts["landings"])
+    if not landings:
+        raise UnprovenError(f"{main_sha} has no push run of main")
+    return min(landings, key=lambda landing: int(landing["id"]))
 
 
-def _proves_another_pull_request(candidate: Mapping[str, Any], number: int) -> bool:
-    run = candidate["run"]
-    if (run["status"], run["conclusion"]) != ("completed", "success"):
-        return False
-    records = _tested_tree_records(candidate["artifacts"], int(run["run_attempt"]))
-    return len(records) == 1 and int(records[0][0]["number"]) != number
-
-
-def _run_to_judge(
-    runs: Sequence[Mapping[str, Any]], merged: object, number: int
+def _queue_run(
+    facts: Mapping[str, Any], main_sha: str, landed: datetime
 ) -> Mapping[str, Any] | None:
-    candidates = []
-    for candidate in runs:
-        age = _merge_age(candidate["run"]["created_at"], merged)
-        if age is None or age >= timedelta(0):
-            candidates.append((candidate, age))
-    for candidate, age in sorted(
-        candidates, key=lambda entry: int(entry[0]["run"]["id"]), reverse=True
-    ):
-        if age is None or not _proves_another_pull_request(candidate, number):
-            return candidate
-    return None
+    candidates = [
+        candidate
+        for candidate in facts["runs"]
+        if _repository_ci(run := candidate["run"], facts)
+        and run["event"] == "merge_group"
+        and run["head_sha"] == main_sha
+        and str(run["head_branch"]).startswith(QUEUE_BRANCH_PREFIX)
+        and _instant(run["created_at"]) <= landed
+    ]
+    return max(candidates, key=lambda candidate: int(candidate["run"]["id"]), default=None)
 
 
-def _proof(proof: Mapping[str, Any], commit: Any, main_sha: str) -> Proof:
-    if proof["sha"] != main_sha:
-        raise UnprovenError(f"The pull request facts name {proof['sha']}, not {main_sha}")
-    parents = list(commit["parents"])
-    if len(parents) != 1:
-        raise UnprovenError(f"The main commit {main_sha} is not a squash merge")
-    changed = [path for path in commit["paths"] if changes_pipeline(path)]
-    if changed:
-        raise UnprovenError(f"The main commit {main_sha} changes the pipeline ({changed[0]})")
-    pulls = [pull for pull in proof["pull_requests"] if pull["merge_commit_sha"] == main_sha]
-    if len(pulls) != 1:
-        raise UnprovenError(
-            f"The main commit {main_sha} is not the squash merge of exactly one pull request"
-        )
-    (pull,) = pulls
-    number = int(pull["number"])
-    repository = proof["repository"]
-    if (pull["base_ref"], pull["base_repository"], pull["head_repository"]) != (
-        "main",
-        repository,
-        repository,
-    ):
-        raise UnprovenError(
-            f"Pull request #{number} is not a branch of this repository merged into main"
-        )
-    candidate = _run_to_judge(proof["runs"], pull["merged_at"], number)
-    if not (
-        candidate is not None
-        and _repository_ci(tested := candidate["run"], proof)
-        and tested["event"] == "pull_request"
-        and tested["head_sha"] == pull["head_sha"]
-    ):
-        raise UnprovenError(
-            f"No CI run of pull request #{number} in this repository tested its final head "
-            f"{pull['head_sha']}"
-        )
-    identifier = int(tested["id"])
-    if (tested["status"], tested["conclusion"]) != ("completed", "success") or (
-        not passed_every_job(candidate["jobs"], PROVING_RUN_JOBS, _skippable(proof))
-    ):
-        raise UnprovenError(f"CI run {identifier} of pull request #{number} did not pass every job")
-    if not _merged_within(tested["created_at"], pull["merged_at"]):
-        raise UnprovenError(
-            f"Pull request #{number} was not merged within {PROOF_HOURS} hours of CI run "
-            f"{identifier}"
-        )
-    attempt = int(tested["run_attempt"])
-    evidence = _tested_tree_records(candidate["artifacts"], attempt)
-    if len(evidence) != 1:
-        raise UnprovenError(
-            f"CI run {identifier} recorded no single tested tree for attempt {attempt}"
-        )
-    ((match, artifact),) = evidence
-    recorders = [job for job in candidate["jobs"] if job["name"] == TESTED_TREE_JOB]
-    tested_start = {attempt: tested.get("run_started_at")}
-    if len(recorders) != 1 or not _made_by(artifact, recorders[0], attempt, tested_start):
-        raise UnprovenError(
-            f"The tested tree of CI run {identifier} was not recorded by its {TESTED_TREE_JOB} job"
-        )
-    if artifact["expired"] or artifact["head_sha"] != pull["head_sha"]:
-        raise UnprovenError(
-            f"The tested tree of CI run {identifier} has expired or belongs to another head"
-        )
-    if match["base"] != parents[0] or not _committed_before(
-        commit["parent_committed_at"], tested["created_at"]
-    ):
-        raise UnprovenError(
-            f"main moved after CI run {identifier}: it tested a merge onto {match['base']}, "
-            f"the squash sits on {parents[0]}"
-        )
-    if match["tree"] != commit["tree"]:
-        raise UnprovenError(
-            f"CI run {identifier} tested tree {match['tree']}, but the main commit has tree "
-            f"{commit['tree']}"
-        )
-    return Proof(number, identifier)
+def pipeline_base(facts: Mapping[str, Any], main_sha: str) -> str:
+    landing = int(_landing(facts, main_sha)["id"])
+    earlier = [run for run in facts["main_runs"] if int(run["id"]) < landing]
+    if not earlier:
+        raise UnprovenError(f"No successful CI run of main precedes the landing of {main_sha}")
+    return str(max(earlier, key=lambda run: int(run["id"]))["head_sha"])
 
 
-def _merged_within(created: object, merged: object) -> bool:
+def _proof(facts: Mapping[str, Any], changed_paths: Collection[str] | None, main_sha: str) -> Proof:
+    if facts["sha"] != main_sha:
+        raise UnprovenError(f"The merge queue facts name {facts['sha']}, not {main_sha}")
+    landed = _instant(_landing(facts, main_sha)["created_at"])
+    candidate = _queue_run(facts, main_sha, landed)
+    if candidate is None:
+        raise UnprovenError(f"No merge queue run of this repository tested {main_sha}")
+    run = candidate["run"]
+    identifier = int(run["id"])
+    if (run["status"], run["conclusion"]) != ("completed", "success") or not passed_every_job(
+        candidate["jobs"], PROVING_RUN_JOBS, _skippable(facts)
+    ):
+        raise UnprovenError(f"Merge queue run {identifier} did not pass every job")
+    if any(_instant(job["completed_at"]) > landed for job in candidate["jobs"]):
+        raise UnprovenError(
+            f"Merge queue run {identifier} was not complete when main reached {main_sha}"
+        )
     # Tests that read the real clock are inherited only from a run of the same day.
-    age = _merge_age(created, merged)
-    return age is not None and timedelta(0) <= age <= timedelta(hours=PROOF_HOURS)
-
-
-def _merge_age(created: object, merged: object) -> timedelta | None:
-    try:
-        return _instant(merged) - _instant(created)
-    except (TypeError, ValueError):
-        return None
+    if landed - _instant(run["created_at"]) > timedelta(hours=PROOF_HOURS):
+        raise UnprovenError(
+            f"Main reached {main_sha} more than {PROOF_HOURS} hours after merge queue run "
+            f"{identifier} was created"
+        )
+    base = pipeline_base(facts, main_sha)
+    if changed_paths is None:
+        raise UnprovenError(f"Git could not read what main gained from {base} to {main_sha}")
+    changed = [path for path in changed_paths if changes_pipeline(path)]
+    if changed:
+        raise UnprovenError(
+            f"Main gained a pipeline change from {base} to {main_sha} ({changed[0]})"
+        )
+    return Proof(identifier)
 
 
 def _made_by(
@@ -458,13 +400,6 @@ def _unbuilt_images(attempt: int) -> str:
     )
 
 
-def _committed_before(committed: object, created: object) -> bool:
-    try:
-        return _instant(committed) <= _instant(created)
-    except (TypeError, ValueError):
-        return False
-
-
 def _newest_images(
     artifacts: Sequence[Mapping[str, Any]], sha: str, run_attempt: int
 ) -> tuple[int, Mapping[str, Any]]:
@@ -513,20 +448,30 @@ def _git(root: Path, *arguments: str) -> str:
     return result.stdout.decode("utf-8")
 
 
-def commit_facts(root: Path, sha: str) -> dict[str, Any] | None:
-    if SHA.fullmatch(sha) is None:
+def landed_paths(root: Path, base: str, sha: str) -> list[str] | None:
+    if SHA.fullmatch(base) is None or SHA.fullmatch(sha) is None:
         return None
     try:
-        tree = _git(root, "rev-parse", "--verify", f"{sha}^{{tree}}").strip()
-        parents = _git(root, "rev-list", "--parents", "--max-count=1", sha).split()[1:]
-        if len(parents) != 1:
-            return {"tree": tree, "parents": parents, "paths": [], "parent_committed_at": None}
-        changed = _git(root, "diff", "--name-only", "--no-renames", "-z", parents[0], sha)
-        committed = _git(root, "log", "--max-count=1", "--format=%cI", parents[0]).strip()
+        _git(root, "merge-base", "--is-ancestor", base, sha)
+        changed = _git(root, "diff", "--name-only", "--no-renames", "-z", base, sha)
     except (OSError, subprocess.SubprocessError, UnicodeDecodeError):
         return None
-    paths = [path for path in changed.split("\0") if path]
-    return {"tree": tree, "parents": parents, "paths": paths, "parent_committed_at": committed}
+    return [path for path in changed.split("\0") if path]
+
+
+def _paths_main_gained(root: Path, facts: object, sha: str) -> list[str] | None:
+    # Unreadable facts gain nothing here; merge_proof names what is wrong with them.
+    if not isinstance(facts, Mapping):
+        return None
+    try:
+        base = pipeline_base(facts, sha)
+    except (UnprovenError, KeyError, TypeError, ValueError, AttributeError):
+        return None
+    return landed_paths(root, base, sha)
+
+
+def prove_landing(root: Path, facts: object, sha: str) -> Proof:
+    return merge_proof(facts, _paths_main_gained(root, facts, sha), sha)
 
 
 def _append(path: str | None, line: str) -> None:
@@ -540,8 +485,8 @@ def _authorize(facts_path: Path, proof_path: Path, environ: Mapping[str, str], r
     summary = environ.get("GITHUB_STEP_SUMMARY")
     try:
         facts = json.loads(facts_path.read_text(encoding="utf-8"))
-        facts["commit"] = commit_facts(root, str(facts.get("main_sha")))
         facts["proof"] = _read_records(proof_path)
+        facts["landed"] = _paths_main_gained(root, facts["proof"], str(facts.get("main_sha")))
         decision = decide(facts)
     except RefusedError as refused:
         _append(output, "authorized=false")
@@ -564,8 +509,7 @@ def _authorize(facts_path: Path, proof_path: Path, environ: Mapping[str, str], r
     message = f"Authorized main commit {decision.sha} using CI run {decision.ci_run_id}"
     if decision.proof is not None:
         message += (
-            f"; CI run {decision.proof.run} of pull request #{decision.proof.pull_request} "
-            "passed the jobs it skipped on the same tree"
+            f"; merge queue run {decision.proof.run} passed the jobs it skipped on this commit"
         )
     _append(summary, f"{message}.")
     return 0
@@ -576,7 +520,7 @@ def _prove(proof_path: Path, environ: Mapping[str, str], root: Path) -> None:
     summary = environ.get("GITHUB_STEP_SUMMARY")
     main_sha = environ.get("GITHUB_SHA", "")
     try:
-        proof = merge_proof(_read_records(proof_path), commit_facts(root, main_sha), main_sha)
+        proof = prove_landing(root, _read_records(proof_path), main_sha)
     except UnprovenError as unproven:
         _append(output, "proven=false")
         _append(summary, f"Every job runs: {unproven}.")
@@ -584,7 +528,7 @@ def _prove(proof_path: Path, environ: Mapping[str, str], root: Path) -> None:
     _append(output, "proven=true")
     _append(
         summary,
-        f"CI run {proof.run} of pull request #{proof.pull_request} passed every job on this tree; "
+        f"Merge queue run {proof.run} passed every job on this commit; "
         f"{', '.join(sorted(PROVEN_JOBS))} are not run again.",
     )
 

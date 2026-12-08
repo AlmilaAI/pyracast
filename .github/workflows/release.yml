@@ -25,7 +25,6 @@ jobs:
       contents: read
       actions: read
       deployments: read
-      pull-requests: read
     outputs:
       authorized: ${{ steps.decision.outputs.authorized }}
       sha: ${{ steps.decision.outputs.sha }}
@@ -137,7 +136,7 @@ jobs:
               deployments,
             };
             fs.writeFileSync(`${process.env.RUNNER_TEMP}/release-facts.json`, JSON.stringify(facts));
-      - name: Collect the pull request run that tested the tree of this commit
+      - name: Collect the merge queue run that tested this commit
         continue-on-error: true
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         env:
