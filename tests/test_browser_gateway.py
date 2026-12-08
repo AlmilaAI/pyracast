@@ -1,6 +1,7 @@
 import http.client
 import json
 import shutil
+import socket
 import subprocess
 import threading
 from collections.abc import Iterator
@@ -14,7 +15,7 @@ from urllib.parse import urlsplit
 import pytest
 
 from tests.support import browser
-from tests.support.browser import Gateway
+from tests.support.gateway import Gateway, serving
 
 
 class Upstream(ThreadingHTTPServer):
@@ -24,10 +25,28 @@ class Upstream(ThreadingHTTPServer):
         super().__init__(("127.0.0.1", 0), Answer)
         self.name = name
         self.requests: list[tuple[str, str, str, bytes]] = []
+        self.fields: list[list[tuple[str, str]]] = []
 
     @property
     def url(self) -> str:
         return f"http://127.0.0.1:{self.server_port}"
+
+
+def raw_answer(head: bytes) -> bytes:
+    return head + b"\r\nContent-Length: 0\r\n\r\n"
+
+
+RAW_ANSWERS = {
+    "/folded/": raw_answer(b"HTTP/1.1 200 OK\r\nX-Test: first\r\n Injected: yes"),
+    "/reason/": raw_answer(b"HTTP/1.1 200 OK\rInjected: yes"),
+    "/nul/": raw_answer(b"HTTP/1.1 200 OK\r\nX-Nul: a\x00b"),
+    "/name/": raw_answer(b"HTTP/1.1 200 OK\r\nX(Test): 1"),
+    "/private/": raw_answer(b"HTTP/1.1 200 OK\r\nConnection: X-Private\r\nX-Private: 1"),
+    "/control/": raw_answer(b"HTTP/1.1 200 OK\r\nX-Ctl: a\x01b"),
+    "/delete/": raw_answer(b"HTTP/1.1 200 OK\r\nX-Ctl: a\x7fb"),
+    "/option/": raw_answer(b"HTTP/1.1 200 OK\r\nConnection: X(Bad)"),
+    "/latin/": raw_answer(b"HTTP/1.1 200 OK\r\nX-Latin: caf\xe9"),
+}
 
 
 class Answer(BaseHTTPRequestHandler):
@@ -41,10 +60,9 @@ class Answer(BaseHTTPRequestHandler):
         length = int(self.headers.get("Content-Length") or 0)
         body = self.rfile.read(length) if length else b""
         self.server.requests.append((self.command, self.path, str(self.headers["Host"]), body))
-        if self.path == "/folded/":
-            self.wfile.write(
-                b"HTTP/1.1 200 OK\r\nX-Test: first\r\n Injected: yes\r\nContent-Length: 0\r\n\r\n"
-            )
+        self.server.fields.append(self.headers.items())
+        if self.path in RAW_ANSWERS:
+            self.wfile.write(RAW_ANSWERS[self.path])
             return
         payload = self.server.name.encode()
         if self.path == "/redirect/":
@@ -66,7 +84,7 @@ class Answer(BaseHTTPRequestHandler):
 
 
 @contextmanager
-def serving(server: ThreadingHTTPServer) -> Iterator[None]:
+def running(server: ThreadingHTTPServer) -> Iterator[None]:
     thread = threading.Thread(target=server.serve_forever)
     thread.start()
     try:
@@ -81,7 +99,7 @@ def serving(server: ThreadingHTTPServer) -> Iterator[None]:
 def upstreams() -> Iterator[tuple[Upstream, Upstream, Gateway]]:
     backend, frontend = Upstream("backend"), Upstream("frontend")
     gateway = Gateway(backend.url, frontend.url)
-    with serving(backend), serving(frontend), serving(gateway):
+    with running(backend), running(frontend), running(gateway):
         yield backend, frontend, gateway
 
 
@@ -140,17 +158,113 @@ def test_the_browser_gateway_forwards_bodies_cookies_and_redirects_unchanged(
     assert gateway.origin == f"http://127.0.0.1:{gateway.server_port}"
 
 
-def test_the_browser_gateway_answers_bad_gateway_for_a_folded_upstream_header(
+def test_the_browser_gateway_sends_the_standard_reason_phrase_only(
+    upstreams: tuple[Upstream, Upstream, Gateway],
+) -> None:
+    _, _, gateway = upstreams
+
+    response = request(gateway, "GET", "/reason/")
+
+    assert (response.status, response.reason) == (200, "OK")
+    assert "Injected" not in response.headers
+
+
+@pytest.mark.parametrize(
+    ("path", "name", "value"),
+    [
+        ("/folded/", "X-Test", "first   Injected: yes"),
+        ("/nul/", "X-Nul", "a b"),
+        ("/latin/", "X-Latin", "caf\xe9"),
+    ],
+)
+def test_the_browser_gateway_relays_an_upstream_value_with_its_line_breaks_and_nul_as_spaces(
+    upstreams: tuple[Upstream, Upstream, Gateway], path: str, name: str, value: str
+) -> None:
+    _, frontend, gateway = upstreams
+
+    response = request(gateway, "GET", path)
+
+    assert response.status == 200
+    assert response.headers.get_all(name) == [value]
+    assert "Injected" not in response.headers
+    assert [requested for _, requested, _, _ in frontend.requests] == [path]
+
+
+@pytest.mark.parametrize("path", ["/name/", "/control/", "/delete/", "/option/"])
+def test_the_browser_gateway_answers_bad_gateway_for_a_malformed_upstream_field(
+    upstreams: tuple[Upstream, Upstream, Gateway], path: str
+) -> None:
+    _, _, gateway = upstreams
+
+    response = request(gateway, "GET", path)
+
+    assert response.status == 502
+    assert {"X(Test)", "X-Ctl"}.isdisjoint(response.headers.keys())
+
+
+def test_the_browser_gateway_drops_the_fields_an_upstream_connection_field_names(
+    upstreams: tuple[Upstream, Upstream, Gateway],
+) -> None:
+    _, _, gateway = upstreams
+
+    response = request(gateway, "GET", "/private/")
+
+    assert response.status == 200
+    assert "X-Private" not in response.headers
+
+
+def raw_request(gateway: Gateway, message: bytes) -> tuple[bytes, list[bytes], bool]:
+    received = b""
+    with socket.create_connection(("127.0.0.1", gateway.server_port), timeout=10) as client:
+        client.sendall(message)
+        try:
+            while chunk := client.recv(65536):
+                received += chunk
+            closed = True
+        except TimeoutError:
+            closed = False
+    status, *fields = received.partition(b"\r\n\r\n")[0].split(b"\r\n")
+    return status, fields, closed
+
+
+def test_the_browser_gateway_forwards_a_folded_request_value_unfolded(
     upstreams: tuple[Upstream, Upstream, Gateway],
 ) -> None:
     _, frontend, gateway = upstreams
 
-    response = request(gateway, "GET", "/folded/")
+    status, _, _ = raw_request(
+        gateway,
+        b"GET /app/ HTTP/1.1\r\nHost: gateway\r\nX-Test: first\r\n second\r\n"
+        b"Connection: close\r\n\r\n",
+    )
 
-    assert response.status == 502
-    assert "X-Test" not in response.headers
-    assert "Injected" not in response.headers
-    assert [path for _, path, _, _ in frontend.requests] == ["/folded/"]
+    assert status == b"HTTP/1.1 200 OK"
+    assert [value for name, value in frontend.fields[0] if name == "X-Test"] == ["first   second"]
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        b"X(Test): 1",
+        b"Content-Length: abc",
+        b"Content-Length: 1\r\nContent-Length: 2",
+        b"X-Ctl: a\x01b",
+        b"Transfer-Encoding: chunked",
+    ],
+)
+def test_the_browser_gateway_refuses_a_malformed_request_before_its_body_or_any_upstream(
+    upstreams: tuple[Upstream, Upstream, Gateway], fields: bytes
+) -> None:
+    backend, frontend, gateway = upstreams
+
+    status, answered, closed = raw_request(
+        gateway, b"POST /api/session/ HTTP/1.1\r\nHost: gateway\r\n" + fields + b"\r\n\r\n"
+    )
+
+    assert status == b"HTTP/1.1 400 Bad Request"
+    assert b"Connection: close" in answered
+    assert closed
+    assert backend.requests == frontend.requests == []
 
 
 @pytest.mark.parametrize("name", ["X-Test\r\nInjected", "X-Test\rInjected", "X-Test\nInjected"])
@@ -178,7 +292,7 @@ def test_the_browser_gateway_answers_bad_gateway_while_an_upstream_is_down() -> 
     backend.server_close()
     frontend = Upstream("frontend")
     gateway = Gateway(stopped, frontend.url)
-    with serving(frontend), serving(gateway):
+    with running(frontend), running(gateway):
         response = request(gateway, "GET", "/api/session/")
 
     assert response.status == 502
@@ -188,7 +302,7 @@ def test_the_browser_gateway_answers_bad_gateway_while_an_upstream_is_down() -> 
 @pytest.mark.django_db(transaction=True, databases=["default", "auth_cache"])
 def test_the_browser_gateway_authenticates_against_the_live_database(live_server: Any) -> None:
     accounts = browser.seed_accounts()
-    with browser.serving(live_server.url) as gateway, browser.live_settings(gateway.origin):
+    with serving(live_server.url) as gateway, browser.live_settings(gateway.origin):
         connection = http.client.HTTPConnection("127.0.0.1", gateway.server_port, timeout=5)
         try:
             connection.request("GET", "/api/session/")

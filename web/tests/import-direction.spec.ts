@@ -18,11 +18,13 @@ const imports = (specifier: string) => `import "${specifier}";`;
 
 // Linting needs a file in the TypeScript project, so a path without one is probed through its configuration.
 async function guardedModules(file: string) {
-    const config = (await eslint.calculateConfigForFile(
-        path.join(web, file),
-    )) as { rules: Record<string, [unknown, { paths?: { name: string }[] }?]> };
-    return Object.values(config.rules)
-        .flatMap(([, options]) => options?.paths ?? [])
+    const config = await eslint.calculateConfigForFile(path.join(web, file));
+    return Object.values(config?.rules ?? {})
+        .flatMap(
+            ([, options]) =>
+                (options as { paths?: { name: string }[] } | undefined)
+                    ?.paths ?? [],
+        )
         .map((entry) => entry.name)
         .sort();
 }

@@ -2,11 +2,11 @@
 set -euo pipefail
 umask 077
 [[ $# == 2 ]] || { echo 'Usage: test-broker-rollback.sh BACKEND_IMAGE RABBITMQ_IMAGE' >&2; exit 2; }
-# The public broker of every release before the built one. A failed release returns to the previous
-# release on the data the built broker wrote, and RabbitMQ does not guarantee downgrades.
-previous=rabbitmq:4.4.0@sha256:1166559c9e77b0208b9d96bfaf265ddbdd491ce3cebb8cf990aabe9274f16d2c
+# The base of the broker the live release runs; a failed release returns to that broker on the data
+# the built broker wrote, and RabbitMQ does not guarantee downgrades.
+previous_base=rabbitmq:4.4.1@sha256:183272aa2ff82718cabeef343de8d9a900931ea65fda4e563fed2a6d9efde578
 built=$2
-export BACKEND_IMAGE=$1 WEB_IMAGE=unused GATEWAY_IMAGE=unused POSTGRES_IMAGE=unused RABBITMQ_IMAGE=$previous
+export BACKEND_IMAGE=$1 WEB_IMAGE=unused GATEWAY_IMAGE=unused POSTGRES_IMAGE=unused RABBITMQ_IMAGE=$built
 export SITE_ADDRESS=localhost ACME_EMAIL=rollback@example.com
 root=$(cd "$(dirname "$0")/.." && pwd)
 temporary=$(mktemp -d)
@@ -21,6 +21,13 @@ cleanup() {
   exit "$result"
 }
 trap cleanup EXIT
+context="$temporary/previous-broker"
+cp -R "$root/deploy/rabbitmq" "$context"
+sed -i "s|^FROM rabbitmq:[^ ]*$|FROM $previous_base|" "$context/Dockerfile"
+[[ $(grep -c '^FROM ' "$context/Dockerfile") == 1 ]]
+grep -qxF "FROM $previous_base" "$context/Dockerfile"
+previous=pyracast-rabbitmq:previous
+docker buildx build --load --tag "$previous" "$context"
 cat > "$RUNTIME_ENV_FILE" <<'ENV'
 PYRACAST_SECRET_KEY=broker-rollback-only-5d0c8e2b7a41f9366e3b1c04d2a8f75b9e6c1d3a0f4b8e27
 PGUSER=pyracast_app
@@ -59,4 +66,4 @@ start_broker "$built"
 queue_and_count 2
 start_broker "$previous"
 queue_and_count 3
-echo 'The built broker kept the work the previous public broker queued, that broker kept the work the built one queued, and each accepted more.'
+echo "The built broker kept the work the live release's broker queued, that broker kept the work the built one queued, and each accepted more."

@@ -116,7 +116,7 @@ def test_main_writes_the_release_environment_file(tmp_path: Path) -> None:
             "Host setting domain is missing; it is required.",
         ),
         (settings(origin_pull_ca="not a certificate"), "Host setting origin_pull_ca must hold"),
-        (settings(zone="europe-west1-b"), "Host setting zone is unknown"),
+        (settings(zone="europe-west1-b"), host_contract.UNKNOWN_SETTING),
     ],
 )
 def test_a_refused_host_configuration_ends_the_release_in_one_line_before_anything_is_written(

@@ -10,6 +10,9 @@ on:
 permissions:
   contents: read
 
+# No job reads or writes a cache, so none may: GitHub enforces this with a scoped cache token.
+cache-mode: none
+
 jobs:
   authorize:
     if: >-
@@ -32,12 +35,13 @@ jobs:
       ci_started_at: ${{ steps.decision.outputs.ci_started_at }}
       release: ${{ steps.classify.outputs.release }}
     steps:
-      # The default ref is main (workflow_run, or a dispatch on main), never a fork's code. A main
-      # that moves after this clone leaves the authorized commit out of it; classification then
-      # fails and the release goes ahead.
-      - name: Check out main with full history
+      # Only the tip of protected main runs here. A main that moves after this clone leaves the
+      # authorized commit out of it; classification then fails and the release goes ahead.
+      - &checkout-main
+        name: Check out main with full history
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: refs/heads/main
           fetch-depth: 0
           persist-credentials: false
           sparse-checkout-cone-mode: false
@@ -225,33 +229,15 @@ jobs:
     outputs:
       current: ${{ steps.current.outputs.current }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ needs.authorize.outputs.sha }}
-          persist-credentials: false
-          sparse-checkout-cone-mode: false
-          # The output of: python3 deploy/release_scope.py sparse-patterns
-          sparse-checkout: |
-            /*
-            !/docs/
-            !/tests/
-            !/scripts/
-            !/web/tests/
-            !/web/integration/
-            !/web/production-tests/
-            !/.agents/
-            !/AGENTS.md
-            !/CLAUDE.md
-            !/.claude/settings.json
-            !/.codex/hooks.json
-            !/.github/dependabot.yml
-            !/qodana.yaml
-            !/qodana-js.yaml
-            !/sonar-project.properties
-            !/.gitignore
-            !/web/.gitignore
-            !/web/.prettierignore
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      # No repository code runs before the move: the authorized commit is trusted only on main.
+      - *checkout-main
+      - &move-to-authorized-commit
+        name: Move to the authorized commit, which must be on main
+        run: |
+          [[ "$RELEASE_SHA" =~ ^[0-9a-f]{40}$ ]]
+          git merge-base --is-ancestor "$RELEASE_SHA" HEAD
+          git checkout --detach "$RELEASE_SHA"
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: 0.13.10
           enable-cache: false
@@ -381,40 +367,9 @@ jobs:
       GCP_MIGRATION_SECRET: ${{ vars.GCP_MIGRATION_SECRET }}
       GCP_MIGRATION_SECRET_VERSION: ${{ vars.GCP_MIGRATION_SECRET_VERSION }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: AlmilaAI/pyracast
-          ref: refs/heads/main
-          fetch-depth: 0
-          persist-credentials: false
-          sparse-checkout-cone-mode: false
-          # The output of: python3 deploy/release_scope.py sparse-patterns
-          sparse-checkout: |
-            /*
-            !/docs/
-            !/tests/
-            !/scripts/
-            !/web/tests/
-            !/web/integration/
-            !/web/production-tests/
-            !/.agents/
-            !/AGENTS.md
-            !/CLAUDE.md
-            !/.claude/settings.json
-            !/.codex/hooks.json
-            !/.github/dependabot.yml
-            !/qodana.yaml
-            !/qodana-js.yaml
-            !/sonar-project.properties
-            !/.gitignore
-            !/web/.gitignore
-            !/web/.prettierignore
-      - name: Move to the authorized commit, which must be on main
-        run: |
-          [[ "$RELEASE_SHA" =~ ^[0-9a-f]{40}$ ]]
-          git merge-base --is-ancestor "$RELEASE_SHA" HEAD
-          git checkout --detach "$RELEASE_SHA"
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - *checkout-main
+      - *move-to-authorized-commit
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: 0.13.10
           enable-cache: false

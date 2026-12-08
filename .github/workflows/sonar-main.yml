@@ -32,7 +32,7 @@ jobs:
       SONAR_ENABLED: ${{ vars.SONAR_ENABLED }}
     steps:
       - name: Check out the workflow revision for routing
-        uses: &checkout actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.workflow_sha }}
           # A later checkout into this repository would keep its sparse patterns. The analysed
@@ -51,7 +51,7 @@ jobs:
         env: &github-read
           GH_TOKEN: ${{ github.token }}
         run: python3 -m scripts.sonar_main
-      - uses: *checkout
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: &proven steps.landing.outputs.analyse == 'true'
         with:
           ref: ${{ github.event.workflow_run.head_sha }}

@@ -1,5 +1,8 @@
 import json
+import os
 import re
+import shutil
+import subprocess
 from collections.abc import Mapping
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
@@ -331,55 +334,70 @@ def test_two_exceptions_for_one_finding_are_refused(pair: list[ScanException]) -
         load_exceptions(json.dumps(pair))
 
 
-def test_the_tracked_exceptions_are_exactly_the_reviewed_entries() -> None:
+def test_no_exception_is_tracked() -> None:
     tracked = load_exceptions(
         (ROOT / "deploy" / "image-scan-exceptions.json").read_text(encoding="utf-8")
     )
-    fix_status = (
-        "Rechecked 2026-12-04. Fixed in Debian 3.5.10-1~deb13u1 (DSA-6682-1, 2026-12-04); "
-        "a distroless digest carrying it is expected by 2026-12-08."
-    )
-    web_reason = (
-        "Not affected: no process in this image loads this library: the image runs only "
-        "the official Node.js binary, which links its own OpenSSL statically and is built "
-        f"without QUIC. {fix_status}"
+
+    assert tracked == []
+
+
+DOCKER_STUB = """#!/usr/bin/env bash
+if [[ "$1 $2" == 'image inspect' ]]; then
+  if [[ $5 == '{{.Id}}' ]]; then
+    echo "sha256:id-${3##*/}"
+  elif [[ $3 == registry.example/* ]]; then
+    echo "$3"
+  else
+    echo
+  fi
+fi
+"""
+JQ_STUB = """#!/usr/bin/env bash
+case $4 in
+  gateway) echo "$GATEWAY_IMAGE" ;;
+  rabbitmq) echo "$RABBITMQ_IMAGE" ;;
+  postgres) echo "$POSTGRES_IMAGE" ;;
+esac
+"""
+PULLED_POSTGRES = f"registry.example/postgres@sha256:{'1' * 64}"
+PULLED_RABBITMQ = f"registry.example/rabbitmq@sha256:{'2' * 64}"
+
+
+@pytest.mark.skipif(os.name == "nt", reason="The scan's bash runs only on the POSIX runner")
+def test_the_scan_names_the_registry_digest_of_a_pulled_image_and_the_id_of_a_built_one(
+    tmp_path: Path,
+) -> None:
+    stubs = tmp_path / "bin"
+    stubs.mkdir()
+    for name, source in {"docker": DOCKER_STUB, "jq": JQ_STUB}.items():
+        (stubs / name).write_text(source, encoding="utf-8")
+        (stubs / name).chmod(0o755)
+    images = ["pyracast-backend:ci", "pyracast-web:ci", "pyracast-gateway:ci"]
+    bash = shutil.which("bash")
+    assert bash is not None
+
+    result = subprocess.run(  # noqa: S603 -- Resolved bash on the tracked scan script.
+        [
+            bash,
+            str(ROOT / "deploy" / "scan-images.sh"),
+            *images,
+            PULLED_POSTGRES,
+            PULLED_RABBITMQ,
+        ],
+        env={**os.environ, "PATH": f"{stubs}{os.pathsep}{os.environ['PATH']}"},
+        capture_output=True,
+        text=True,
+        check=False,
     )
 
-    assert tracked == [
-        {
-            "service": "backend",
-            "vulnerability": "CVE-2026-124709",
-            "package": "libssl3t64",
-            "reason": "Not affected: the flaw is in OpenSSL's QUIC server, and nothing in this "
-            "image uses it: the only users of this library are CPython's ssl and hashlib modules, "
-            "which have no QUIC API; Gunicorn serves plain HTTP over TCP behind the gateway; "
-            f"outbound HTTP, AMQP and PostgreSQL clients use TCP. {fix_status}",
-            "expires": "2027-01-08",
-        },
-        {
-            "service": "web",
-            "vulnerability": "CVE-2026-124709",
-            "package": "libssl3t64",
-            "reason": web_reason,
-            "expires": "2027-01-08",
-        },
-        {
-            "service": "backend",
-            "vulnerability": "CVE-2026-107494",
-            "package": "libssl3t64",
-            "reason": "Not affected: the flaw is in OpenSSL's QUIC stack, and nothing in this "
-            "image uses it: the only users of this library are CPython's ssl and hashlib modules, "
-            "which have no QUIC API; Gunicorn serves plain HTTP over TCP behind the gateway; "
-            f"outbound HTTP, AMQP and PostgreSQL clients use TCP. {fix_status}",
-            "expires": "2027-01-08",
-        },
-        {
-            "service": "web",
-            "vulnerability": "CVE-2026-107494",
-            "package": "libssl3t64",
-            "reason": web_reason,
-            "expires": "2027-01-08",
-        },
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.splitlines() == [
+        "backend sha256:id-pyracast-backend:ci",
+        "web sha256:id-pyracast-web:ci",
+        "gateway sha256:id-pyracast-gateway:ci",
+        f"rabbitmq {PULLED_RABBITMQ}",
+        f"postgres {PULLED_POSTGRES}",
     ]
 
 

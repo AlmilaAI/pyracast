@@ -12,7 +12,7 @@ from pyracast.accounts.operations import register_account
 # Control, format (zero-width, bidirectional) and line or paragraph separator characters.
 HIDDEN_CATEGORIES = frozenset({"Cc", "Cf", "Zl", "Zp"})
 # Mail clients turn these into links, so a name in the invitation mail cannot carry one.
-ADDRESS_TEXT = re.compile(r"://|www\.|@|\b[a-z0-9-]+\.[a-z]{2,}\b", re.IGNORECASE | re.ASCII)
+ADDRESS_TEXT = re.compile(r"://|www\.|@|[a-z0-9-]\.[a-z]{2,}\b", re.IGNORECASE | re.ASCII)
 
 
 def workspace_name(value: str) -> str:

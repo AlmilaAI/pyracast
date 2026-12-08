@@ -7,12 +7,17 @@ import os
 import re
 import stringprep
 import subprocess
+import sys
 import unicodedata
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from pathlib import Path
 
-RUNTIME_ROLE = "pyracast_app"
-ROLES = {"runtime.env": RUNTIME_ROLE, "migration.env": "pyracast_owner"}
+if __package__ in (None, ""):
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from deploy.host_contract import OWNER_ROLE, RUNTIME_ROLE
+
+ROLE_FILES: Mapping[str, str] = {OWNER_ROLE: "migration.env", RUNTIME_ROLE: "runtime.env"}
 # PostgreSQL's default. The client computes the verifier the server would, so the plaintext never
 # reaches the server or its logs.
 ITERATIONS = 4096
@@ -97,22 +102,30 @@ def scram_matches(verifier: str | None, password: str) -> bool:
     return hmac.compare_digest(expected[0], stored) and hmac.compare_digest(expected[1], server)
 
 
+def stale_roles(
+    stored: Mapping[str, str | None], passwords: Mapping[str, str], roles: Sequence[str]
+) -> list[str]:
+    return [role for role in roles if not scram_matches(stored.get(role), passwords[role])]
+
+
 def password_statements(
-    stored: Mapping[str, str | None],
-    passwords: dict[str, str],
+    roles: Iterable[str],
+    passwords: Mapping[str, str],
     salt: Callable[[], bytes] = lambda: os.urandom(16),
 ) -> list[str]:
     return [
-        f"ALTER ROLE {role} PASSWORD '{scram_verifier(password, salt())}';"
-        for role, password in sorted(passwords.items())
-        if not scram_matches(stored.get(role), password)
+        f"ALTER ROLE {role} PASSWORD '{scram_verifier(passwords[role], salt())}';" for role in roles
     ]
 
 
-def role_passwords(directory: Path, names: Mapping[str, str]) -> dict[str, str]:
+def script(statements: Iterable[str]) -> str:
+    return "".join(f"{statement}\n" for statement in statements)
+
+
+def role_passwords(directory: Path, roles: Iterable[str]) -> dict[str, str]:
     passwords = {}
-    for name, role in names.items():
-        values = read_environment(directory / name)
+    for role in roles:
+        values = read_environment(directory / ROLE_FILES[role])
         if values.get("PGUSER") != role:
             raise ValueError("Database role names must match the provisioning definition.")
         passwords[role] = values["PGPASSWORD"]
@@ -162,23 +175,23 @@ def apply(psql: list[str], statements: str) -> None:
 
 
 def converge_database(release: Path, directory: Path) -> list[str]:
-    # The runtime role's password changes in switch_runtime, once the serving release stopped.
-    passwords = role_passwords(directory, ROLES)
-    del passwords[RUNTIME_ROLE]
+    # Both files are read, so a wrong runtime.env is refused before maintenance; the runtime role's
+    # password changes in switch_runtime, once the serving release stopped.
+    passwords = role_passwords(directory, ROLE_FILES)
     psql = psql_command(release)
-    changes = password_statements(stored_verifiers(psql), passwords)
-    statements = (release / "deploy/bootstrap.sql").read_text()
-    apply(psql, statements + "".join(f"{change}\n" for change in changes))
-    return [change.split()[2] for change in changes]
+    changed = stale_roles(stored_verifiers(psql), passwords, (OWNER_ROLE,))
+    definition = (release / "deploy/bootstrap.sql").read_text()
+    apply(psql, definition + script(password_statements(changed, passwords)))
+    return changed
 
 
 def switch_runtime(release: Path, directory: Path) -> bool:
-    passwords = role_passwords(directory, {"runtime.env": RUNTIME_ROLE})
+    passwords = role_passwords(directory, (RUNTIME_ROLE,))
     psql = psql_command(release)
-    changes = password_statements(stored_verifiers(psql), passwords)
-    if changes:
-        apply(psql, "".join(f"{change}\n" for change in changes))
-    return bool(changes)
+    changed = stale_roles(stored_verifiers(psql), passwords, (RUNTIME_ROLE,))
+    if changed:
+        apply(psql, script(password_statements(changed, passwords)))
+    return bool(changed)
 
 
 def main() -> None:

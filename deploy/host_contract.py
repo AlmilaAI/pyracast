@@ -92,6 +92,11 @@ SETTINGS = (
 )
 BY_KEY = {setting.key: setting for setting in SETTINGS}
 KEYS = frozenset(BY_KEY)
+# A key is never echoed, whatever it holds: the installer's stderr reaches a public Actions log.
+UNKNOWN_SETTING = (
+    "Host configuration holds an unknown setting (not shown); compare its keys with SETTINGS in "
+    "deploy/host_contract.py."
+)
 
 
 @dataclasses.dataclass(frozen=True)
@@ -116,12 +121,8 @@ def _refusal(setting: Setting) -> str:
 def parse(values: object) -> HostConfig:
     if not isinstance(values, dict):
         raise HostConfigError("Host configuration must be a JSON object of settings.")
-    unknown = sorted(set(values) - KEYS)
-    if unknown:
-        name = unknown[0] if unknown[0].isprintable() else repr(unknown[0])
-        raise HostConfigError(
-            f"Host setting {name} is unknown; remove it or add it to deploy/host_contract.py."
-        )
+    if set(values) - KEYS:
+        raise HostConfigError(UNKNOWN_SETTING)
     parsed: dict[str, Any] = {}
     for setting in SETTINGS:
         if setting.key in values:

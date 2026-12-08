@@ -111,9 +111,9 @@ entry, stored document, script or API answer is involved.
   browser makes of an install (an app or a shortcut), of the installing tab and of a resumed window is not promised.
 - A release keeps no compatibility while the product is in development: request shapes, stored formats and the
   manifest change in place (`docs/DEPLOYMENT.md`, "Releases under open windows").
-- The pinned Next router (`next` 16.4.6, `dist/client/components/router-reducer/fetch-server-response.js`) loads a
+- The pinned Next router (`next` 16.5.0, `dist/client/components/router-reducer/fetch-server-response.js`) loads a
   document instead of a soft change when the navigation answer is not a successful (2xx) Flight answer
-  (`text/x-component`) with a body, or when the build id in it differs from its own. No deployment id, release header or "new version" notice exists. Two builds
+  (`text/x-component`) with a body, when the build id in it differs from its own (no deployment id header is sent), or when it names a document to load. No deployment id, release header or "new version" notice exists. Two builds
   of one source share their static file names; a file of a replaced build that is gone shows the section's error
   screen with Reload.
 - The worker calls `skipWaiting()` on install and enables navigation preload on activate; it never calls
