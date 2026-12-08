@@ -1,4 +1,5 @@
 import json
+import logging
 import runpy
 import sys
 
@@ -100,6 +101,23 @@ def test_operator_command_can_select_a_fixed_lead_or_named_run(
     assert report["hours"] == 24
     if lead:
         assert report["ranges"]["cloud_cover_low"] == {"min": None, "max": None}
+
+
+def test_operator_command_keeps_the_logging_of_a_process_that_set_django_up(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    def bindings() -> list[tuple[logging.Handler, object]]:
+        return [
+            (handler, getattr(handler, "stream", None)) for handler in logging.getLogger().handlers
+        ]
+
+    before = bindings()
+    arguments = [*ARGS[:4], "--start", "2026-11-29T00:00Z", "--end", "2026-11-30T00:00Z"]
+    with override_settings(DEBUG=True, PYRACAST_OPENMETEO_API_KEY=""):
+        assert openmeteo_fetch.main([*arguments, "--lead", "1"], transport=recorder([])) == 0
+
+    assert bindings() == before
+    assert json.loads(capsys.readouterr().out)["hours"] == 24
 
 
 @pytest.mark.parametrize(

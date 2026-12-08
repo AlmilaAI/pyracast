@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 from django.conf import settings as django_settings
 from django.core.cache import caches
+from django.db import connections
 from django.db.backends.base.base import NO_DB_ALIAS, BaseDatabaseWrapper
 from django.db.backends.signals import connection_created
 from django.utils.log import configure_logging
@@ -242,6 +243,16 @@ def pytest_runtest_call(item: pytest.Item) -> Iterator[None]:
         from tests.support.invariants import stored_violations
 
         assert stored_violations() == {}
+
+
+@pytest.hookimpl(wrapper=True)
+def pytest_runtest_teardown() -> Iterator[None]:
+    # pytest-django leaves a non-transactional test's connection open; the next test on the
+    # worker would then reach the database through close_old_connections without access.
+    try:
+        yield
+    finally:
+        connections.close_all()
 
 
 @pytest.fixture(autouse=True)
