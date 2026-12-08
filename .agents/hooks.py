@@ -49,6 +49,7 @@ PUBLISH_REASON = (
     "Agent sessions push only pull request branches (pr/*) and do not merge pull requests or "
     f"dispatch workflows; the orchestrator sets {PUBLISH_MARKER}=1 for that."
 )
+PULL_REQUEST_MERGE = re.compile(r"(?:^|/)pulls/\d+/merge$")
 MARKER_ASSIGNMENT = re.compile(rf"(?:\$env:)?{PUBLISH_MARKER}=1", re.IGNORECASE)
 ASSIGNMENT = re.compile(r"(?:\$env:)?[A-Za-z_]\w*=.*", re.IGNORECASE)
 PUSH_SCOPE_OPTIONS = frozenset({"--all", "--mirror", "--tags"})
@@ -350,7 +351,12 @@ def _gh_refused(arguments: list[str]) -> bool:
         and (index == 0 or arguments[index - 1] not in {"-R", "--repo"})
     ]
     return words[:2] in (["pr", "merge"], ["workflow", "run"]) or (
-        words[:1] == ["api"] and any(word.endswith("/dispatches") for word in words)
+        words[:1] == ["api"]
+        and (
+            any(word.endswith("/dispatches") for word in words)
+            or any(PULL_REQUEST_MERGE.search(word) for word in words)
+            or any("enqueuePullRequest" in argument for argument in arguments)
+        )
     )
 
 
