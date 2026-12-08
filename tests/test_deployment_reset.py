@@ -197,7 +197,7 @@ def test_prepare_records_nothing_when_the_verification_restore_differs(
         reset_database.prepare(host)
     assert host.marker.exists()
     name = next(iter(uploads))
-    with pytest.raises(RefusedError, match="not the archive that prepare verified"):
+    with pytest.raises(RefusedError, match="not the pre-reset archive that prepare verified"):
         reset_database.reset(host, name)
     assert commands.destructive_calls() == []
 
@@ -334,7 +334,7 @@ def test_prepare_records_nothing_when_the_solcast_export_does_not_verify(
     name = next(iter(uploads))
     assert list(uploads) == [name]
     assert host.marker.exists()
-    with pytest.raises(RefusedError, match="not the archive that prepare verified"):
+    with pytest.raises(RefusedError, match="not the pre-reset archive that prepare verified"):
         reset_database.reset(host, name)
     assert commands.destructive_calls() == []
 
@@ -358,7 +358,7 @@ def test_prepare_records_nothing_when_the_bucket_reports_another_hash_for_the_ex
         reset_database.prepare(host)
     name = next(iter(stored))
     assert list(stored) == [name, solcast_object(name)]
-    with pytest.raises(RefusedError, match="not the archive that prepare verified"):
+    with pytest.raises(RefusedError, match="not the pre-reset archive that prepare verified"):
         reset_database.reset(host, name)
     assert commands.destructive_calls() == []
 
@@ -508,7 +508,7 @@ def test_abort_serves_the_new_database_after_a_successful_reset_release(
     reset_database.prepare(host)
     earlier = f"Earlier archives in {host.state}: {kept_archive(host, name).name}."
     assert earlier in capsys.readouterr().out
-    with pytest.raises(RefusedError, match="not the archive that prepare verified"):
+    with pytest.raises(RefusedError, match="not the pre-reset archive that prepare verified"):
         reset_database.reset(host, name)
     assert commands.live == {"accounts_tenant": 1, "django_migrations": 89}
 

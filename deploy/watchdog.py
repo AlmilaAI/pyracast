@@ -155,7 +155,12 @@ def check_release_blocked() -> None:
         return
     age = time.time() - began
     if age > RELEASE_BLOCKED_WARNING_SECONDS:
-        report("pyracast_release_blocked", "WARNING", hours=round(age / 3600, 1))
+        report(
+            "pyracast_release_blocked",
+            "WARNING",
+            hours=round(age / 3600, 1),
+            recovery="over_an_hour",
+        )
 
 
 def schedule_rehearsal() -> None:

@@ -151,7 +151,7 @@ release_inodes() {
     /var/lib/pyracast/last-rehearsal.json
 }
 timers_enabled() {
-  grep -Fxq 'systemctl enable --now pyracast-backup.timer pyracast-rehearsal.timer pyracast-watchdog.timer' /calls
+  grep -Fxq 'systemctl enable --now pyracast-backup.timer pyracast-rehearsal.timer pyracast-release-recovery.timer pyracast-watchdog.timer' /calls
 }
 no_downloaded_key() {
   [[ -z $(find /tmp -maxdepth 1 -name 'tmp.*' -print -quit) ]]

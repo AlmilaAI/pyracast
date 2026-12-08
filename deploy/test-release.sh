@@ -555,7 +555,7 @@ PY
     mkdir -p /var/lib/pyracast/reset
     replaced=false
     if [[ $MODE == maintenance-replaced ]]; then replaced=true; fi
-    printf '{"marker": "reset-session", "object": "postgres/reset-archive.dump", "release": "%s", "replaced": %s}\n' "${old_release##*/}" "$replaced" \
+    printf '{"marker": "reset-session", "object": "postgres/reset-archive.dump", "release": "%s", "replaced": %s, "restoring": false}\n' "${old_release##*/}" "$replaced" \
       >"$session"
   fi
   # An operator's restore was interrupted after it claimed the maintenance.

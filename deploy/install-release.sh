@@ -25,6 +25,7 @@ done
 exec 9>>/var/lib/pyracast/release.lock
 # systemd stop takes the same lock; releases must drain containers directly.
 flock --timeout 300 9 || { echo 'Timed out waiting for another release, backup or watchdog operation; nothing was changed.' >&2; exit 1; }
+python3 "$bundle/deploy/release_record.py" /etc/pyracast/host.json admit || exit $?
 mkdir -p /run/pyracast
 chmod 700 /run/pyracast
 session=$(mktemp -d /run/pyracast/release.XXXXXX)
@@ -340,6 +341,8 @@ else
 fi
 wait_for_database
 postgres_release verify
+# RabbitMQ does not guarantee downgrades: the host's recovery reads which images opened this data.
+python3 "$release/deploy/release_recovery.py" /etc/pyracast/host.json opening-broker "$rabbitmq"
 "${compose[@]}" up -d rabbitmq
 # Once per maintenance, before the database changes, the reset helper's session names the object
 # that holds what the previous release served, kept on the data disk and counted by a throwaway

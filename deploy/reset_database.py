@@ -177,6 +177,10 @@ class Session:
     object: str
     release: str
     replaced: bool
+    restoring: bool = False
+
+
+SESSION_FIELDS = frozenset(field.name for field in dataclasses.fields(Session))
 
 
 @dataclasses.dataclass(frozen=True)
@@ -189,6 +193,10 @@ class Host:
     lock: Path = RELEASE_LOCK
     state: Path = Path("/var/lib/pyracast/reset")
     environment: Path = Path("/run/pyracast")
+
+    @property
+    def release_run(self) -> Path:
+        return self.marker.with_name("release-run")
 
     @property
     def session(self) -> Path:
@@ -418,12 +426,21 @@ def current_session(host: Host) -> Session | None:
     # session whose identity the marker no longer holds belongs to a maintenance that has ended.
     if not host.session.is_file() or not host.marker.is_file():
         return None
-    session = Session(**json.loads(host.session.read_text()))
+    # A newer installer may write fields this release does not declare; they are ignored.
+    data = json.loads(host.session.read_text())
+    if not isinstance(data, dict):
+        raise TypeError("the session is not a JSON object")
+    session = Session(**{key: value for key, value in data.items() if key in SESSION_FIELDS})
     return session if host.marker.read_text().strip() == session.marker else None
 
 
 def save_session(host: Host, session: Session) -> None:
     write_synced(host.session, json.dumps(dataclasses.asdict(session), indent=2, sort_keys=True))
+
+
+def withdraw_release_run(host: Host) -> None:
+    # A release's automatic retry refuses once a helper command has taken the maintenance over.
+    write_synced(host.release_run, "withdrawn\n")
 
 
 def marker_identity(host: Host) -> str:
@@ -949,6 +966,7 @@ def prepare(host: Host) -> None:
         if not site_ready(host, attempts=0):
             raise RefusedError("The site does not answer /health/ready/ with ok.")
         host.state.mkdir(mode=0o700, parents=True, exist_ok=True)
+        withdraw_release_run(host)
         step(f"Blocking automatic starts with {host.marker}")
         identity = uuid.uuid4().hex
         write_synced(host.marker, identity)
@@ -1001,6 +1019,7 @@ def serve_current_release(host: Host) -> None:
 def abort(host: Host) -> None:
     with release_lock(host):
         require_unchanged_database(host)
+        withdraw_release_run(host)
         start_support_of_current(host)
         serve_current_release(host)
     print("The previous release serves again and the marker is removed. Nothing else to do.")
@@ -1011,12 +1030,13 @@ def reset(host: Host, name: str) -> None:
     with release_lock(host):
         require_maintenance(host)
         session = current_session(host)
-        if session is None or session.object != name:
+        if session is None or session.object != name or PRERESET not in name or session.restoring:
             raise RefusedError(
-                f"{name} is not the archive that prepare verified in this maintenance. "
-                "Run prepare first and confirm the object it printed."
+                f"{name} is not the pre-reset archive that prepare verified in this maintenance, "
+                "or a restore holds it. Run prepare first and confirm the object it printed."
             )
         verified_record(host, name)
+        withdraw_release_run(host)
         write_runtime_secrets(host)
         start_support(host)
         require_roles(host)
@@ -1052,12 +1072,17 @@ def restore(host: Host, name: str) -> None:
                 f"{name} holds no applied migration, so no release can serve it. Name the archive "
                 "prepare printed, or the pre-release dump of a release that failed without a reset."
             )
+        # The claim precedes every change: neither the host nor a release takes this maintenance.
+        withdraw_release_run(host)
+        release = host.release.resolve().name
+        identity = marker_identity(host)
+        save_session(
+            host,
+            Session(marker=identity, object=name, release=release, replaced=True, restoring=True),
+        )
         start_support(host)
         require_roles(host)
         purge_queues(host)
-        release = host.release.resolve().name
-        identity = marker_identity(host)
-        save_session(host, Session(marker=identity, object=name, release=release, replaced=True))
         recreate_database(host)
         restore_live(host, archive)
         provision(host)

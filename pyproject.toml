@@ -85,6 +85,7 @@ line-length = 100
 "deploy/release_authorization.py" = "py312"
 "deploy/release_environment.py" = "py312"
 "deploy/release_record.py" = "py312"
+"deploy/release_recovery.py" = "py312"
 "deploy/release_scope.py" = "py312"
 "deploy/release_state.py" = "py312"
 "deploy/release_unit.py" = "py312"

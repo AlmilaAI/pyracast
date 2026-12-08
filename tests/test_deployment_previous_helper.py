@@ -494,7 +494,6 @@ def test_once_the_database_changed_the_helper_refuses_every_other_recovery(
         "not json",
         json.dumps([ARCHIVE]),
         json.dumps({key: REPLACED[key] for key in ("marker", "object", "replaced")}),
-        json.dumps(REPLACED | {"x": 1}),
         json.dumps(REPLACED | {"object": "postgres/x.dump; touch /x"}),
     ],
 )
@@ -538,6 +537,7 @@ def test_the_record_names_this_runs_dump_when_no_session_holds_the_marker(
         "object": name,
         "release": "current",
         "replaced": True,
+        "restoring": False,
     }
 
 
@@ -552,6 +552,7 @@ def test_the_record_keeps_a_prepared_reset_archive_and_marks_it_replaced(tmp_pat
         "object": ARCHIVE,
         "release": "previous",
         "replaced": True,
+        "restoring": False,
     }
 
 

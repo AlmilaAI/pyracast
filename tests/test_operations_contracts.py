@@ -1118,7 +1118,7 @@ def test_an_ordinary_release_records_the_maintenance_recovery_point_before_migra
     assert script.index("--kind prerelease") < script.index('"${compose[@]}" up -d rabbitmq')
     assert script.index('"${compose[@]}" up -d rabbitmq') < script.index(guard)
     assert script.index(guard) < script.index(migrate)
-    assert script.count("release_record.py") == 5
+    assert script.count("release_record.py") == 6
     assert script.count(host.PRERELEASE_RECORD) == 2
     assert (
         f'rm -f "$release/{host.PRERELEASE_RECORD}"' in script[: script.index("--kind prerelease")]

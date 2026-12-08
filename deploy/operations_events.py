@@ -57,7 +57,17 @@ EVENTS: Mapping[str, Event] = {
             "missing_queues": [],
         },
     ),
-    "pyracast_release_blocked": Event("WARNING", "match", {"hours": 2.0}),
+    "pyracast_release_blocked": Event(
+        "WARNING", "match", {"hours": 2.0, "recovery": "migration_may_have_started"}
+    ),
+    "pyracast_release_recovered": Event(
+        "WARNING",
+        Silent(
+            "the host finished what an interrupted release or recovery left; an interrupted "
+            "release must be released again"
+        ),
+        {"revision": "a" * 40, "recovery": "database_unchanged"},
+    ),
     "pyracast_certificate_expiring": Event("WARNING", "match", {"days_remaining": 20.0}),
     "pyracast_origin_pull_unenforced": Event(
         "ERROR", "match", {"observation": "completed a handshake without a client certificate"}

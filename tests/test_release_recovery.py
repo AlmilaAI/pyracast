@@ -12,7 +12,7 @@ from typing import Any
 import pytest
 
 from deploy import host as host_files
-from deploy import operations_log, reset_database
+from deploy import operations_log, postgres_upgrade, reset_database
 from deploy.reset_database import Host
 from tests.support.reset_host import (
     APPLICATION,
@@ -55,6 +55,7 @@ class Recovery:
         self.commands = commands
         self.boot_id = boot_id
         self.events: list[tuple[str, str, dict[str, object]]] = []
+        self.synced: list[Path] = []
 
     def report(self, event: str, severity: str, **details: object) -> bool:
         self.events.append((event, severity, details))
@@ -130,6 +131,8 @@ def recovery(
     (host.environment / "runtime.env").unlink()
     recovery = Recovery(host, commands, boot_id)
     monkeypatch.setattr(operations_log, "report", recovery.report)
+    # Windows cannot open a directory to fsync it; the host is Ubuntu.
+    monkeypatch.setattr(postgres_upgrade, "sync_directory", recovery.synced.append)
     return recovery
 
 
@@ -196,6 +199,7 @@ def assert_served(recovery: Recovery, revision: str = REVISION) -> None:
         )
     ]
     assert recovery.record()["phase"] == "done"
+    assert set(recovery.synced) == {recovery.record_path.parent}
 
 
 def test_a_release_interrupted_before_its_recovery_point_serves_the_previous_release_once(
@@ -238,7 +242,10 @@ def test_the_command_line_runs_the_recovery_with_the_host_configuration(
 
 
 def test_the_command_line_refuses_unknown_arguments(recovery: Recovery) -> None:
-    assert recovery.main("forward") == 2
+    with pytest.raises(SystemExit) as refused:
+        recovery.main("forward")
+
+    assert refused.value.code == 2
     assert recovery.commands.calls == []
 
 

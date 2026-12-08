@@ -5,6 +5,7 @@ A systemd timer runs `deploy/watchdog.py` about once a minute on the production 
 ## Entry points
 
 - `pyracast-watchdog.timer` and `.service` run `deploy/watchdog.py` `main`. The unit files come from `deploy/systemd/` through `deploy/install-units.sh`. `pyracast.service` (oneshot, `RemainAfterExit`) starts Compose and drains it on stop; only it and the Docker drop-in are written by `infra/terraform/templates/startup.sh.tftpl` on every VM boot.
+- `pyracast-release-recovery.timer` and `.service` run `deploy/release_recovery.py` `main` from `/opt/pyracast/current` 60 s after boot and 60 s after each run ends (`AccuracySec=1s`, after `docker.service` and `google-startup-scripts.service`, `TimeoutStartSec=3600`). It recovers a release an interruption left in maintenance when the database is provably unchanged and alerts at once otherwise (flow `release-pipeline`; states in DEPLOYMENT.md, "Host recovery states").
 - `GET /health/live/` and `GET /health/ready/`: `pyracast.health.live` and `pyracast.health.ready` in `pyracast.urls`. The Compose `api` healthcheck uses `live` (no database); `deploy/install-release.sh`, `deploy/smoke.sh` and the uptime check use `ready`.
 - `deploy/operations_log.py` `report` (the only event writer, shared with `deploy/backup.py` and `deploy/rehearsal.py`) and `infra/terraform/monitoring.tf` (notification channel, uptime check, readiness, log-match, repeated-restart, heartbeat-absence and security policies). No frontend screen.
 - `deploy/operations_events.py` `EVENTS` (each event's severity, alert kind and sample fields) and `main`: `--test-alert EVENT` writes one sample line with `test: true` and changes nothing else, exit 1 when the line could not be written. Each event's runbook row is under "Alert events" in `docs/DEPLOYMENT.md`.
@@ -23,7 +24,7 @@ sequenceDiagram
     T->>W: "180 s after boot, then 60 s after each run ends"
     W->>L: "WARNING pyracast_host_capacity when disk free under 15 percent or memory under 10 percent"
     alt release-blocked exists
-        W->>L: "WARNING pyracast_release_blocked with hours, when blocked over 1 h"
+        W->>L: "WARNING pyracast_release_blocked with hours and recovery over_an_hour, when blocked over 1 h"
         W->>L: "heartbeat state blocked, nothing else checked"
     else
         W->>L: "ERROR pyracast_backup_failed when the pointer's mark is over 90 min of uptime old"
@@ -83,7 +84,9 @@ sequenceDiagram
 | Application services not recovered | `pyracast_runtime_unhealthy` with `services`; retried next run |
 | Services recovered by a restart in more than two runs within an hour | `pyracast_runtime_restarted` each run; the `runtime_restarts` policy alerts on the total |
 | `pyracast.service` `failed` or `inactive` while the release lock is free and no marker exists | `pyracast_runtime_unhealthy` with `unit_state`; an `activating` unit, or one a release or stop holds the lock for, is not reported |
-| Marker present for more than an hour | `pyracast_release_blocked` with `hours`, counted from the `started_at` the installer recorded in the marker, else from the marker's file time |
+| Marker present for more than an hour | `pyracast_release_blocked` with `hours`, counted from the `started_at` the installer recorded in the marker, else from the marker's file time, and `recovery` `over_an_hour` |
+| A release marker the host must not recover (`migration_may_have_started`, `support_changed`, `postgres_upgrade`, `unreadable`, `unrecognized_marker`), a failed recovery (`start_failed`, `restart_inputs_unavailable`) or spent attempts (`attempts_spent`) | The release recovery reports `pyracast_release_blocked` with `hours` and `recovery` on every run that finds it; the policy extracts `recovery` as a label and names it in the email. A busy lock, no marker and an operator's maintenance write nothing |
+| The host served the previous release, or started `pyracast.service` after a recovery removed the marker | `pyracast_release_recovered` with `revision` and `recovery` `database_unchanged` or `unit_start_unfinished`; no notification |
 | A step times out (the run shares one deadline) or raises | `pyracast_watchdog_step_failed` with `step`, `outcome` `timeout` or `error`, and `error_type`; the other steps still run; exit 1. A run past `TimeoutStartSec=300` is killed by systemd with no heartbeat |
 | `check_delivery_health` exits non-zero | `pyracast_delivery_unhealthy` with `alarms`, `dispatch_phases`, `broker_unreachable` and `missing_queues` read from its stdout; stdout that is not such a report gives `outcome: unreadable` with `exit_status`; no remediation |
 | Rehearsal record failed, or older than eight days of uptime | `pyracast_rehearsal_unhealthy` (warning) with `state` `failed` or `overdue` |
@@ -93,7 +96,7 @@ sequenceDiagram
 
 ## Rules and invariants
 
-- One lock, `/var/lib/pyracast/release.lock`. The watchdog takes it without waiting, to read the unit state of a stopped `pyracast.service` and to restart containers; the hourly backup waits for it up to 600 s; `install-release.sh` waits 300 s and `ExecStop` waits for it, then drains within `TimeoutStopSec=960`.
+- One lock, `/var/lib/pyracast/release.lock`. The watchdog takes it without waiting, to read the unit state of a stopped `pyracast.service` and to restart containers; the release recovery takes it without waiting and leaves a busy lock to its next run; the hourly backup waits for it up to 600 s; `install-release.sh` waits 300 s and `ExecStop` waits for it, then drains within `TimeoutStopSec=960`.
 - Only `pyracast.service` carries `ConditionPathExists=!release-blocked`; while a release is blocked the watchdog checks capacity and sends the heartbeat only. It never recovers while blocked, stopped (heartbeat `unit_failed`) or locked (`lock_busy`).
 - Before recovery `starting` counts as healthy, afterwards only `running` and `healthy`; `restarting` counts as failed. `SERVICES` is a fixed list without `migrate`. Failed existing application containers are restarted first to reset the `on-failure:5` budget, then `up -d --no-deps` starts only the failed services, so a stopped PostgreSQL or RabbitMQ stays stopped.
 - Backup and rehearsal age are uptime since the pointer's mark; a pointer of an earlier boot, or none, counts as old as this boot.
@@ -103,4 +106,5 @@ sequenceDiagram
 ## Tests
 
 - `tests/test_health.py`, `tests/test_deployment_watchdog.py` (recovery only under the lock, blocked and stopped-unit reports, release block age, delivery report fields, step failures, the TLS minimum, backup and rehearsal age), `tests/test_deployment_backup.py`.
-- `tests/test_operations_events.py` (test alerts, every written event declared) and `tests/test_operations_contracts.py` (`watchdog.SERVICES` equals the long-running Compose services; policies match the alert kinds of `EVENTS`).
+- `tests/test_release_recovery.py` (the recovery's assessment, alarms, lock, attempts and record).
+- `tests/test_operations_events.py` (test alerts, every written event declared, the `recovery` label and the runbook line of each state) and `tests/test_operations_contracts.py` (`watchdog.SERVICES` equals the long-running Compose services; policies match the alert kinds of `EVENTS`).

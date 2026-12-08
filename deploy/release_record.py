@@ -139,6 +139,23 @@ def end(host: Host) -> int:
     return 0
 
 
+def admit(host: Host) -> int:
+    # An unreadable session is left to discard, which refuses it before the maintenance begins.
+    try:
+        session = held_session(host)
+    except (OSError, ValueError, TypeError):
+        return 0
+    if session is None or not session.restoring:
+        return 0
+    print(
+        "An interrupted restore holds this maintenance; a release now would start on a partly "
+        f"restored database. Run {host.command(f'restore --confirm {session.object}')} again "
+        "first. Nothing was changed.",
+        file=sys.stderr,
+    )
+    return 2
+
+
 def recovery(host: Host) -> str:
     try:
         session = held_session(host)
@@ -163,7 +180,7 @@ def _command(arguments: list[str]) -> tuple[str, str, str] | None:
     match arguments:
         case [config, "record", record]:
             return config, "record", record
-        case [config, "recovery" | "end" | "discard" as action]:
+        case [config, "recovery" | "end" | "discard" | "admit" as action]:
             return config, action, ""
     return None
 
@@ -185,6 +202,8 @@ def main(arguments: list[str] | None = None) -> int:
         return end(host)
     if action == "discard":
         return discard_unnamed(host)
+    if action == "admit":
+        return admit(host)
     try:
         session = record_session(host, Path(record))
     except Exception as error:
