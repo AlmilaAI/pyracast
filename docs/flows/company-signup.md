@@ -86,6 +86,6 @@ sequenceDiagram
 
 ## Tests
 
-- `tests/test_company_registration.py`: end to end signup, verification and tenant access, duplicate email, rollback, attempt limit, minimum answer time.
+- `tests/test_company_registration.py`: end to end signup, verification and tenant access, duplicate email, rollback, attempt limit, minimum answer time, refused company names (control characters, web and email address text), and an address check of a 32 000-character name that ends within a 2 s deadline in a child process.
 - `tests/test_plain_addresses.py` (an address that is not plain creates nothing), `tests/test_session_serialization.py` (resend throttle and cap), `tests/test_stale_account_processes.py` (address verified meanwhile), `tests/test_account_retention.py` (abandoned signups).
 - `web/tests/auth-registration.spec.ts` and `web/tests/workspace-roles.spec.ts` mock the API; no browser test reaches Django. Untested: the password endpoint's 5/h/ip limit through the real middleware and the `email_taken` answer.

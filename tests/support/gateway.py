@@ -1,8 +1,12 @@
 import http.client
+import re
 import threading
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
+from email.message import Message
+from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from typing import NamedTuple
 from urllib.parse import urlsplit
 
 from tests.support.gateway_routes import SITE, backend_route
@@ -20,6 +24,75 @@ HOP_BY_HOP = frozenset(
         "upgrade",
     }
 )
+OWS = " \t"
+# RFC 9110 section 5.6.2: a field name and a Connection option are tokens.
+_TOKEN = re.compile(r"[!#$%&'*+.^_`|~0-9A-Za-z-]+")
+# RFC 9110 section 5.5: field-content holds only HTAB, SP, VCHAR and obs-text octets.
+_FIELD_VALUE = re.compile(r"[\t\x20-\x7e\x80-\xff]*")
+_DIGITS = re.compile(r"[0-9]+")
+
+
+class Field(NamedTuple):
+    name: str
+    value: str
+
+
+class MalformedFieldError(ValueError):
+    pass
+
+
+class Reply(NamedTuple):
+    status: int
+    fields: list[Field]
+    payload: bytes
+
+
+BAD_GATEWAY = Reply(HTTPStatus.BAD_GATEWAY, [], b"")
+BAD_REQUEST = Reply(HTTPStatus.BAD_REQUEST, [Field("Connection", "close")], b"")
+
+
+def relayed_field(name: str, value: str) -> Field:
+    value = value.replace("\r", " ").replace("\n", " ").replace("\0", " ").strip(OWS)
+    if _TOKEN.fullmatch(name) is None:
+        raise MalformedFieldError("A field name is not a token.")
+    if _FIELD_VALUE.fullmatch(value) is None:
+        raise MalformedFieldError("A field value holds a control character.")
+    return Field(name, value)
+
+
+def _connection_options(value: str) -> set[str]:
+    options = set()
+    for element in value.split(","):
+        option = element.strip(OWS)
+        if not option:
+            continue
+        if _TOKEN.fullmatch(option) is None:
+            raise MalformedFieldError("A Connection option is not a token.")
+        options.add(option.lower())
+    return options
+
+
+def end_to_end(fields: Iterable[tuple[str, str]]) -> list[Field]:
+    relayed = [relayed_field(name, value) for name, value in fields]
+    dropped = HOP_BY_HOP.union(
+        *(
+            _connection_options(field.value)
+            for field in relayed
+            if field.name.lower() == "connection"
+        )
+    )
+    return [field for field in relayed if field.name.lower() not in dropped]
+
+
+def request_length(headers: Message) -> int:
+    if headers.get_all("Transfer-Encoding"):
+        raise MalformedFieldError("The gateway implements no transfer coding.")
+    lengths = {str(value).strip(OWS) for value in headers.get_all("Content-Length", [])}
+    if not lengths:
+        return 0
+    if len(lengths) > 1 or any(_DIGITS.fullmatch(length) is None for length in lengths):
+        raise MalformedFieldError("Content-Length is not one decimal length.")
+    return int(lengths.pop())
 
 
 class Gateway(ThreadingHTTPServer):
@@ -47,35 +120,35 @@ class Forward(BaseHTTPRequestHandler):
         pass
 
     def forward(self) -> None:
-        upstream = urlsplit(self.server.upstream(urlsplit(self.path).path))
-        length = int(self.headers.get("Content-Length") or 0)
+        try:
+            length = request_length(self.headers)
+            fields = end_to_end(self.headers.items())
+        except MalformedFieldError:
+            self._answer(BAD_REQUEST)
+            return
         body = self.rfile.read(length) if length else None
-        headers = {
-            name: value for name, value in self.headers.items() if name.lower() not in HOP_BY_HOP
-        }
+        self._answer(self._exchange(body, fields))
+
+    def _exchange(self, body: bytes | None, fields: list[Field]) -> Reply:
+        upstream = urlsplit(self.server.upstream(urlsplit(self.path).path))
         connection = http.client.HTTPConnection(str(upstream.hostname), upstream.port, timeout=120)
         try:
-            connection.request(self.command, self.path, body=body, headers=headers)
+            connection.request(self.command, self.path, body=body, headers=dict(fields))
             response = connection.getresponse()
-            status, reason, payload = response.status, response.reason, response.read()
-            fields = [
-                (name, value)
-                for name, value in response.getheaders()
-                if name.lower() not in HOP_BY_HOP
-            ]
-            if any("\r" in part or "\n" in part for field in fields for part in field):
-                status, reason, payload, fields = 502, "Bad Gateway", b"", []
-        except OSError:
-            status, reason, payload, fields = 502, "Bad Gateway", b"", []
+            return Reply(response.status, end_to_end(response.getheaders()), response.read())
+        except OSError, MalformedFieldError:
+            return BAD_GATEWAY
         finally:
             connection.close()
-        self.send_response_only(status, reason)
-        for name, value in fields:
+
+    def _answer(self, reply: Reply) -> None:
+        self.send_response_only(reply.status)
+        for name, value in reply.fields:
             self.send_header(name, value)
-        self.send_header("Content-Length", str(len(payload)))
+        self.send_header("Content-Length", str(len(reply.payload)))
         self.end_headers()
         if self.command != "HEAD":
-            self.wfile.write(payload)
+            self.wfile.write(reply.payload)
 
     def do_GET(self) -> None:
         self.forward()

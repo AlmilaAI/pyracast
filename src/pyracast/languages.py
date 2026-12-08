@@ -1,36 +1,53 @@
 import re
-from typing import Literal, cast, get_args
+from typing import Literal, NamedTuple, get_args
 
 Language = Literal["en", "tr"]
 LANGUAGES: tuple[Language, ...] = get_args(Language)
 LANGUAGE_COOKIE = "pyracast_language"
-_LANGUAGE_RANGE = re.compile(
-    r"\s*([a-z]{1,8}(?:-[a-z0-9]{1,8})*|\*)\s*"
-    r"(?:;\s*q=(0(?:\.[0-9]{0,3})?|1(?:\.0{0,3})?)\s*)?",
-    re.IGNORECASE,
-)
+# Counts characters of the header as received, which WSGI gives as one Latin-1 character per octet.
+ACCEPT_LANGUAGE_LIMIT = 8192
+OWS = " \t"
+_RANGE = re.compile(r"[a-z]{1,8}(?:-[a-z0-9]{1,8})*|\*", re.IGNORECASE | re.ASCII)
+_QVALUE = re.compile(r"0(?:\.[0-9]{0,3})?|1(?:\.0{0,3})?", re.ASCII)
+
+
+class LanguageRange(NamedTuple):
+    primary: str
+    weight: float
 
 
 def explicit_language(value: str | None) -> Language | None:
     return value if value in LANGUAGES else None
 
 
+def language_range(item: str) -> LanguageRange | None:
+    tag, separator, parameter = item.partition(";")
+    tag = tag.strip(OWS)
+    if _RANGE.fullmatch(tag) is None:
+        return None
+    primary = tag.lower().split("-", 1)[0]
+    if not separator:
+        return LanguageRange(primary, 1.0)
+    parameter = parameter.strip(OWS)
+    quality = parameter[2:]
+    if parameter[:2] not in {"q=", "Q="} or _QVALUE.fullmatch(quality) is None:
+        return None
+    return LanguageRange(primary, float(quality))
+
+
 def browser_language(header: str) -> tuple[Language | None, frozenset[str]]:
-    if len(header) > 8192:
+    if len(header) > ACCEPT_LANGUAGE_LIMIT:
         return None, frozenset({"*"})
     ranked: list[tuple[float, Language]] = []
     rejected: set[str] = set()
     for item in header.split(","):
-        match = _LANGUAGE_RANGE.fullmatch(item)
-        if match is None:
+        found = language_range(item)
+        if found is None:
             continue
-        tag, quality = match.groups()
-        base = tag.lower().split("-", 1)[0]
-        weight = float(quality) if quality is not None else 1.0
-        if weight == 0:
-            rejected.add(base)
-        elif base in LANGUAGES:
-            ranked.append((weight, cast(Language, base)))
+        if found.weight == 0:
+            rejected.add(found.primary)
+        elif found.primary in LANGUAGES:
+            ranked.append((found.weight, found.primary))
     if ranked:
         return max(ranked, key=lambda candidate: candidate[0])[1], frozenset(rejected)
     return None, frozenset(rejected)
