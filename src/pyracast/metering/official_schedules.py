@@ -629,14 +629,17 @@ def collect_official_schedule(
     provider = client or get_epias_client()
     pms_id = None
     dated_units = units
-    if mapping.plant_eic is None:
+    catalogue_code = (
+        mapping.plant_eic if mapping.source == OfficialScheduleSource.EPIAS_PMS else None
+    )
+    if catalogue_code is None:
         _verify_units(provider, units, target_date, deadline)
     else:
         if deadline is None:
             deadline = monotonic() + DISCOVERY_SECONDS
-        pms_id, identities = _pms_identity(provider, mapping.plant_eic, target_date, deadline)
+        pms_id, identities = _pms_identity(provider, catalogue_code, target_date, deadline)
         if plan_identity(
-            mapping.plant_id, mapping.plant_eic, (eic for _, eic in identities)
+            mapping.plant_id, catalogue_code, (eic for _, eic in identities)
         ) != mapping_plan_identity(mapping):
             raise EpiasError("epias_schedule_identity_mismatch", retryable=False)
         verified = _discover_units(provider, identities, target_date, deadline)
