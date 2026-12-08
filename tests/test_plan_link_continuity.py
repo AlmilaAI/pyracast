@@ -765,7 +765,8 @@ CONSOLE_TEXTS = {
             "What the plan measures was confirmed",
         ),
         "A platform administrator removed this plan link",
-        "Removes every automatic link of this plant EIC to exactly these market units, for all dates. "
+        "Removes every automatic link of this plant EIC to exactly these market units, "
+        "for all dates. "
         "Automatic matching will not add them again.",
     ),
     "tr": (
