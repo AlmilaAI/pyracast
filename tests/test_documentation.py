@@ -1,26 +1,21 @@
 import ast
 import os
 import re
-from collections.abc import Iterator
-from fnmatch import fnmatchcase
+from collections import Counter
+from collections.abc import Iterable, Iterator
+from dataclasses import dataclass
 from functools import cache
 from pathlib import Path, PurePosixPath
 from urllib.parse import unquote
 
 import pytest
 
-ROOT = Path(__file__).resolve().parents[1]
-DOCUMENTS = (
-    "README.md",
-    "AGENTS.md",
-    "docs/README.md",
-    "docs/STACK.md",
-    "docs/ARCHITECTURE.md",
-    "docs/DEPLOYMENT.md",
-    "docs/IRRADIANCE.md",
-    "docs/DATA_MODEL.md",
-    *sorted(path.relative_to(ROOT).as_posix() for path in (ROOT / "docs" / "flows").glob("*.md")),
-)
+from tests.support.documents import DOCUMENTS, ROOT, documentation, is_ignored
+
+# Ceilings in words, so line length cannot hide growth: cut or split a page that passes one.
+AREA_PAGE_WORDS = 800
+TOP_LEVEL_PAGE_WORDS = 1400
+DEPLOYMENT_WORDS = 3100
 # A backticked word that starts with one of these directories is read as a repository path.
 TOP_DIRECTORIES = (
     ".agents",
@@ -113,47 +108,6 @@ def _exists(relative: PurePosixPath) -> bool:
     return True
 
 
-@cache
-def _ignore_rules(directory: PurePosixPath) -> tuple[tuple[bool, bool, tuple[str, ...]], ...]:
-    """(negated, anchored, segments) of the `.gitignore` in a repository directory."""
-    file = ROOT / directory / ".gitignore"
-    if not file.is_file():
-        return ()
-    rules = []
-    for line in file.read_text(encoding="utf-8").splitlines():
-        pattern = line.strip()
-        if not pattern or pattern.startswith("#"):
-            continue
-        negated = pattern.startswith("!")
-        pattern = pattern.removeprefix("!").rstrip("/")
-        anchored = "/" in pattern
-        rules.append((negated, anchored, tuple(pattern.lstrip("/").split("/"))))
-    return tuple(rules)
-
-
-def _ignored(relative: PurePosixPath) -> bool:
-    """Git's rule without `**`: the last matching pattern wins and nothing under an ignored
-    directory comes back."""
-    parts = relative.parts
-    for end in range(1, len(parts) + 1):
-        ignored = False
-        for start in range(end):
-            for negated, anchored, segments in _ignore_rules(PurePosixPath(*parts[:start])):
-                candidate = parts[start:end]
-                if anchored:
-                    matches = len(segments) == len(candidate) and all(
-                        fnmatchcase(name, segment)
-                        for name, segment in zip(candidate, segments, strict=True)
-                    )
-                else:
-                    matches = fnmatchcase(candidate[-1], segments[0])
-                if matches:
-                    ignored = not negated
-        if ignored:
-            return True
-    return False
-
-
 def _alternatives(path: str) -> list[str]:
     match = BRACES.search(path)
     if match is None:
@@ -174,7 +128,7 @@ def _path_problem(token: str) -> str | None:
     for alternative in _alternatives(path):
         pattern = PLACEHOLDER.sub("*", alternative)
         relative = PurePosixPath(pattern)
-        if _ignored(relative):
+        if is_ignored(relative):
             continue
         if "*" in pattern or "?" in pattern:
             escaped = pattern.rstrip("/").replace("[", "[[]")
@@ -247,20 +201,27 @@ def _anchors(document: str) -> frozenset[str]:
     return frozenset(anchors)
 
 
-def _link_problem(document: str, target: str) -> str | None:
-    path, _, anchor = target.partition("#")
-    path = unquote(path)
+def _target(document: str, target: str) -> PurePosixPath | None:
+    """The repository path a link of `document` names, or None when it leaves the repository."""
+    path = unquote(target.partition("#")[0])
     base = PurePosixPath(document).parent
     resolved = PurePosixPath(path.lstrip("/")) if path.startswith("/") else base / path
     parts: list[str] = []
     for part in resolved.parts if path else PurePosixPath(document).parts:
         if part == "..":
             if not parts:
-                return f"{target} leaves the repository"
+                return None
             parts.pop()
         elif part != ".":
             parts.append(part)
-    file = PurePosixPath(*parts)
+    return PurePosixPath(*parts)
+
+
+def _link_problem(document: str, target: str) -> str | None:
+    anchor = target.partition("#")[2]
+    file = _target(document, target)
+    if file is None:
+        return f"{target} leaves the repository"
     if not _exists(file):
         return f"{target} does not exist"
     if not anchor:
@@ -338,11 +299,11 @@ def _code_text() -> str:
     for top in CODE_ROOTS:
         for directory, children, files in os.walk(ROOT / top):
             relative = PurePosixPath(Path(directory).relative_to(ROOT).as_posix())
-            children[:] = [child for child in children if not _ignored(relative / child)]
+            children[:] = [child for child in children if not is_ignored(relative / child)]
             texts.extend(
                 (Path(directory) / file).read_text(encoding="utf-8", errors="replace")
                 for file in files
-                if Path(file).suffix in CODE_SUFFIXES and not _ignored(relative / file)
+                if Path(file).suffix in CODE_SUFFIXES and not is_ignored(relative / file)
             )
     return "\n".join([*texts, (ROOT / "Dockerfile").read_text(encoding="utf-8")])
 
@@ -361,14 +322,21 @@ def _name_problem(token: str) -> str | None:
     return problem
 
 
-def _problems(document: str) -> list[str]:
-    found = []
+def _links(document: str) -> Iterator[tuple[int, str]]:
+    """Targets of the links and reference definitions in prose, external ones left out."""
     for number, line in _lines(document):
         prose = CODE_SPAN.sub("code", line)
-        targets = [*LINK.findall(prose), *REFERENCE.findall(prose)]
-        for target in targets:
-            if not SCHEME.match(target) and (problem := _link_problem(document, target)):
-                found.append(f"{document}:{number}: link {problem}")
+        for target in [*LINK.findall(prose), *REFERENCE.findall(prose)]:
+            if not SCHEME.match(target):
+                yield number, target
+
+
+def _problems(document: str) -> list[str]:
+    found = [
+        f"{document}:{number}: link {problem}"
+        for number, target in _links(document)
+        if (problem := _link_problem(document, target))
+    ]
     for number, word in _words(document):
         if problem := _word_problem(word):
             found.append(f"{document}:{number}: `{word}`: {problem}")
@@ -378,11 +346,312 @@ def _problems(document: str) -> list[str]:
     return found
 
 
+def _index_problems(
+    index: str, linked: Iterable[str], pages: Iterable[str], *, once: bool
+) -> list[str]:
+    counts = Counter(linked)
+    problems = []
+    for page in sorted(pages):
+        if not counts[page]:
+            problems.append(f"{index} has no link to {page}")
+        elif once and counts[page] > 1:
+            problems.append(f"{index} links {page} {counts[page]} times, not once")
+    return problems
+
+
+def _index_links(index: str) -> tuple[list[str], list[str]]:
+    """The pages an index links, once per link, and its links that do not resolve."""
+    linked, problems = [], []
+    for number, target in _links(index):
+        if problem := _link_problem(index, target):
+            problems.append(f"{index}:{number}: link {problem}")
+        elif (path := _target(index, target)) and path.as_posix() != index:
+            linked.append(path.as_posix())
+    return linked, problems
+
+
+@dataclass(frozen=True)
+class Pointer:
+    """Words in code or a fixture that send a reader to a document heading. `holds` is text the
+    section under that heading must keep, such as the row an alert names."""
+
+    code: str
+    says: str
+    document: str
+    heading: str
+    holds: str = ""
+
+
+MAINTENANCE = "A release that fails during maintenance"
+POINTERS = (
+    Pointer(
+        "infra/terraform/monitoring.tf",
+        "the event's row under Alert events in DEPLOYMENT.md",
+        "docs/DEPLOYMENT.md",
+        "Alert events",
+    ),
+    Pointer(
+        "infra/terraform/monitoring.tf",
+        "the Project access changed row under Other alerts in DEPLOYMENT.md",
+        "docs/DEPLOYMENT.md",
+        "Other alerts",
+        holds="Project access changed",
+    ),
+    Pointer(
+        "deploy/install-release.sh",
+        f'See "{MAINTENANCE}" in the deployment guide.',
+        "docs/DEPLOYMENT.md",
+        MAINTENANCE,
+    ),
+    Pointer(
+        "deploy/release_unit.py",
+        f"See '{MAINTENANCE}' in the deployment guide.",
+        "docs/DEPLOYMENT.md",
+        MAINTENANCE,
+    ),
+    Pointer(
+        "deploy/reset_database.py",
+        f"'{MAINTENANCE}' in the deployment guide",
+        "docs/DEPLOYMENT.md",
+        MAINTENANCE,
+    ),
+    Pointer(
+        "deploy/install-release.sh",
+        "the major-upgrade recovery procedure",
+        "docs/DEPLOYMENT.md",
+        "Major-upgrade recovery",
+    ),
+    Pointer(
+        "scripts/evaluate_tracker_geometry.py",
+        'docs/IRRADIANCE.md, "Tracking geometry transfer"',
+        "docs/IRRADIANCE.md",
+        "Tracking geometry transfer",
+    ),
+    Pointer(
+        "tests/test_tracking.py",
+        'docs/IRRADIANCE.md, "Tracking geometry transfer"',
+        "docs/IRRADIANCE.md",
+        "Tracking geometry transfer",
+    ),
+    Pointer(
+        "tests/fixtures/forecast_method/README.md",
+        '`FORECAST_METHOD.md`, "Weather-to-power chain"',
+        "docs/FORECAST_METHOD.md",
+        "Weather-to-power chain",
+    ),
+)
+STRING_BREAK = re.compile(r"\"\s*\n\s*f?\"")
+COMMENT_BREAK = re.compile(r"\n\s*#\s*")
+
+
+def _spoken(code: str) -> str:
+    """Code text as a reader sees it: adjacent string literals and comment lines joined, every
+    run of whitespace one space."""
+    return " ".join(COMMENT_BREAK.sub(" ", STRING_BREAK.sub("", code)).split())
+
+
+def _section(text: str, heading: str) -> str | None:
+    """The lines under the first heading named `heading`, up to the next one of its level or
+    above; None without such a heading."""
+    found: list[str] | None = None
+    level = 0
+    fenced = False
+    for line in text.splitlines():
+        if FENCE.match(line):
+            fenced = not fenced
+        elif not fenced and (match := HEADING.match(line)):
+            depth = len(line.lstrip()) - len(line.lstrip().lstrip("#"))
+            if found is not None and depth <= level:
+                break
+            if found is None and match.group(1) == heading:
+                found, level = [], depth
+                continue
+        if found is not None:
+            found.append(line)
+    return None if found is None else "\n".join(found)
+
+
+def _pointer_problem(pointer: Pointer, code: str, document: str) -> str | None:
+    if pointer.says not in _spoken(code):
+        return f"{pointer.code} no longer says {pointer.says!r}: update or drop its pointer"
+    section = _section(document, pointer.heading)
+    if section is None:
+        return f"{pointer.document} has no heading {pointer.heading!r}, which {pointer.code} cites"
+    if pointer.holds not in section:
+        return f"{pointer.document} {pointer.heading!r} no longer holds {pointer.holds!r}"
+    return None
+
+
+def _word_count(text: str) -> int:
+    """Words with a letter or digit, so table rules and list marks do not count."""
+    return sum(1 for word in text.split() if any(character.isalnum() for character in word))
+
+
+def _word_ceiling(document: str) -> tuple[str, int] | None:
+    path = PurePosixPath(document)
+    if path.parent == PurePosixPath("docs/flows"):
+        return "an area page", AREA_PAGE_WORDS
+    if document == "docs/DEPLOYMENT.md":
+        return "the runbook", DEPLOYMENT_WORDS
+    if path.parent == PurePosixPath("docs") and path.name != "DATA_MODEL.md":
+        return "a top-level page", TOP_LEVEL_PAGE_WORDS
+    return None
+
+
+def _size_problem(document: str, text: str) -> str | None:
+    if (ceiling := _word_ceiling(document)) is None:
+        return None
+    kind, words = ceiling
+    if (count := _word_count(text)) <= words:
+        return None
+    return (
+        f"{document} has {count} words, over the ceiling of {words} for {kind}: cut or split the "
+        "page; raise the ceiling only with the reason in the commit."
+    )
+
+
 @pytest.mark.parametrize("document", DOCUMENTS)
 def test_links_paths_and_names_of_a_document_match_the_tree(document: str) -> None:
     problems = _problems(document)
 
     assert not problems, "\n".join(problems)
+
+
+def test_the_checked_pages_are_the_tracked_guides_outside_the_working_notes() -> None:
+    tracked = [
+        "README.md",
+        "AGENTS.md",
+        "CLAUDE.md",
+        "docs/STACK.md",
+        "docs/flows/new-area.md",
+        "docs/agents/work/notes.md",
+        "docs/json_schema.json",
+        ".agents/skills/verify/SKILL.md",
+        ".agents/skills/verify/notes.md",
+        "tests/fixtures/forecast_method/README.md",
+        "tests/fixtures/a/b/README.md",
+        "src/README.md",
+        "deploy/gateway/LICENSE.md",
+    ]
+
+    assert documentation(tracked) == (
+        ".agents/skills/verify/SKILL.md",
+        "AGENTS.md",
+        "README.md",
+        "docs/STACK.md",
+        "docs/flows/new-area.md",
+        "tests/fixtures/a/b/README.md",
+        "tests/fixtures/forecast_method/README.md",
+    )
+    assert {"README.md", "AGENTS.md", "docs/README.md", "docs/flows/README.md"} <= set(DOCUMENTS)
+
+
+def test_every_area_page_has_one_link_in_the_area_index() -> None:
+    index = "docs/flows/README.md"
+    pages = [
+        page
+        for page in DOCUMENTS
+        if PurePosixPath(page).parent == PurePosixPath("docs/flows") and page != index
+    ]
+    linked, problems = _index_links(index)
+
+    problems += _index_problems(index, linked, pages, once=True)
+
+    assert pages
+    assert not problems, "\n".join(problems)
+
+
+def test_every_top_level_page_is_linked_from_the_documentation_index() -> None:
+    index = "docs/README.md"
+    pages = [
+        page
+        for page in DOCUMENTS
+        if PurePosixPath(page).parent == PurePosixPath("docs") and page != index
+    ]
+    linked, problems = _index_links(index)
+
+    problems += _index_problems(index, linked, pages, once=False)
+
+    assert pages
+    assert not problems, "\n".join(problems)
+
+
+def test_an_index_reports_an_orphan_page_and_a_page_with_two_rows() -> None:
+    pages = ["docs/flows/a.md", "docs/flows/b.md", "docs/flows/orphan.md"]
+    linked = ["docs/flows/a.md", "docs/flows/b.md", "docs/flows/b.md", "docs/ARCHITECTURE.md"]
+    index = "docs/flows/README.md"
+
+    assert _index_problems(index, linked, pages, once=True) == [
+        f"{index} links docs/flows/b.md 2 times, not once",
+        f"{index} has no link to docs/flows/orphan.md",
+    ]
+    assert _index_problems(index, linked, pages, once=False) == [
+        f"{index} has no link to docs/flows/orphan.md"
+    ]
+
+
+@pytest.mark.parametrize(
+    "pointer", POINTERS, ids=lambda pointer: f"{pointer.code}:{pointer.heading}"
+)
+def test_every_heading_that_code_cites_exists_in_its_document(pointer: Pointer) -> None:
+    code = (ROOT / pointer.code).read_text(encoding="utf-8")
+    document = (ROOT / pointer.document).read_text(encoding="utf-8")
+
+    assert _pointer_problem(pointer, code, document) is None
+
+
+def test_a_renamed_heading_or_reworded_pointer_is_reported() -> None:
+    pointer = Pointer("x.py", "see 'Other alerts' in the guide", "docs/X.md", "Other alerts", "Row")
+    code = 'raise Error(\n    "Refused; see \'Other "\n    f"alerts\' in the guide."\n)\n'
+    document = "# Guide\n\n## Alerts\n\n### Other alerts\n\n| Row | meaning |\n\n## Restore\n"
+
+    assert _pointer_problem(pointer, code, document) is None
+    assert _pointer_problem(pointer, code, document.replace("### Other alerts", "### Others"))
+    assert _pointer_problem(pointer, code.replace("guide", "runbook"), document)
+    assert _pointer_problem(pointer, code, document.replace("| Row |", "| Line |"))
+    moved = document.replace(
+        "| Row | meaning |\n\n## Restore\n", "## Restore\n\n| Row | meaning |\n"
+    )
+    assert _pointer_problem(pointer, code, moved)
+
+
+def test_a_section_ends_at_the_next_heading_of_its_level_outside_fences() -> None:
+    text = "## A\n\n### B\n\n```sh\n# not a heading\n```\n\nb\n\n## C\n\nc\n"
+
+    assert _section(text, "A") == "\n### B\n\n```sh\n# not a heading\n```\n\nb\n"
+    assert _section(text, "B") == "\n```sh\n# not a heading\n```\n\nb\n"
+    assert _section(text, "not a heading") is None
+
+
+@pytest.mark.parametrize("document", DOCUMENTS)
+def test_every_page_stays_under_the_word_ceiling_of_its_kind(document: str) -> None:
+    problem = _size_problem(document, (ROOT / document).read_text(encoding="utf-8"))
+
+    assert problem is None, problem
+
+
+@pytest.mark.parametrize(
+    ("document", "words"),
+    [
+        ("docs/flows/area.md", AREA_PAGE_WORDS),
+        ("docs/flows/README.md", AREA_PAGE_WORDS),
+        ("docs/STACK.md", TOP_LEVEL_PAGE_WORDS),
+        ("docs/DEPLOYMENT.md", DEPLOYMENT_WORDS),
+    ],
+)
+def test_a_page_over_the_ceiling_of_its_kind_is_reported(document: str, words: int) -> None:
+    page = "# Title\n\n| Rule | Reason |\n| --- | --- |\n" + "- word\n" * (words - 3)
+
+    assert _word_count(page) == words
+    assert _size_problem(document, page) is None
+    assert "cut or split the page" in (_size_problem(document, page + "more\n") or "")
+
+
+def test_the_generated_data_model_and_pages_outside_docs_have_no_word_ceiling() -> None:
+    page = "word " * (DEPLOYMENT_WORDS + 1)
+
+    for document in ("docs/DATA_MODEL.md", "README.md", ".agents/skills/verify/SKILL.md"):
+        assert _size_problem(document, page) is None
 
 
 def test_deployment_sets_the_required_weather_key_before_checking_secrets() -> None:
