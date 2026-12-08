@@ -530,6 +530,7 @@ def test_each_automatic_mapping_has_its_own_basis_item_and_confirmation(
         starts_on=closed.ends_before,
         source=closed.source,
         connection_revision=closed.connection_revision,
+        verified_revision=closed.connection_revision,
         plant_eic=closed.plant_eic,
         pms_plant_id=closed.pms_plant_id,
     )

@@ -85,8 +85,8 @@ def region_point(plant: Plant) -> tuple[float, float]:
     return Region.objects.values_list("latitude", "longitude").get(pk=plant.region_id)
 
 
-def neutral_plant(monkeypatch: pytest.MonkeyPatch) -> tuple[System, Plant]:
-    system, plant = make_plant(monkeypatch)
+def neutral_plant(monkeypatch: pytest.MonkeyPatch, *, eic: str = "") -> tuple[System, Plant]:
+    system, plant = make_plant(monkeypatch, eic=eic)
     system.region.latitude = 39.0
     system.region.longitude = 35.0
     system.region.save(update_fields=("latitude", "longitude"))

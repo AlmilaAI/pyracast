@@ -1,3 +1,4 @@
+import re
 from datetime import timedelta
 
 import httpx
@@ -81,7 +82,8 @@ def test_refused_lookup_or_plan_records_only_the_call_and_status(
         f"official_schedule_fetch_failed job={job.pk} call={call} status=400 "
         "error_type=EpiasError origin="
     )
-    details = line.split(" call=", 1)[1]
+    details, origin = line.split(" call=", 1)[1].split(" origin=", 1)
+    assert re.fullmatch(r"pyracast(\.[a-z_]+)+:\d+:([a-z_]+|<[a-z]+>)", origin), origin
     for value in (
         str(UNIT.uevcb_id),
         str(UNIT.organization_id),

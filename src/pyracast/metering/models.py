@@ -361,6 +361,7 @@ class OfficialScheduleDiscoveryError(models.TextChoices):
     MAPPING_CHANGED = "mapping_changed", gettext_lazy("The verified market unit mapping changed")
     PROVIDER_FAILURE = "provider_failure", gettext_lazy("Market catalog request failed")
     CREDENTIALS_UNAVAILABLE = "credentials_unavailable", gettext_lazy("EPİAŞ access unavailable")
+    REVOKED = "revoked", gettext_lazy("A platform administrator removed this plan link")
 
 
 class ScheduleDiscoveryJob(models.Model):

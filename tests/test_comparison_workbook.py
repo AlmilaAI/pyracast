@@ -19,6 +19,7 @@ from pyracast.metering.models import (
     OfficialScheduleSnapshot,
     OfficialScheduleUnit,
 )
+from pyracast.metering.official_schedules import production_plant_code
 from pyracast.plants.compared_hours import ComparedHour
 from pyracast.plants.comparison_workbook import comparison_workbook
 from pyracast.plants.models import MeasurementBasis, ProductionObservation
@@ -146,7 +147,10 @@ def test_automatic_workbook_exports_both_measures_and_hourly_values(
     gap = datetime.combine(incomplete_day, time(12), ZONE)
     ProductionObservation.objects.filter(plant=read.plant, starts_at=gap).delete()
     mapping = OfficialScheduleMapping.objects.create(
-        plant=read.plant, starts_on=target, measurement_basis=MeasurementBasis.NET_EXPORT
+        plant=read.plant,
+        starts_on=target,
+        measurement_basis=MeasurementBasis.NET_EXPORT,
+        plant_eic=production_plant_code(read.plant.pk),
     )
     OfficialScheduleUnit.objects.create(
         mapping=mapping, organization_id=17, uevcb_id=29, uevcb_eic="40W0123456789ABC"

@@ -23,6 +23,7 @@ from pyracast.metering.models import (
     OfficialScheduleSnapshot,
     OfficialScheduleUnit,
 )
+from pyracast.metering.official_schedules import production_plant_code
 from pyracast.method_forecasts.gate import gate_run
 from pyracast.plants.capacity import Row, capacity_rows, in_force
 from pyracast.plants.forecasting import configuration_payload
@@ -98,6 +99,7 @@ def official_mapping(read: SeriesReads, basis: MeasurementBasis | None) -> Offic
         plant=read.plant,
         starts_on=local_day(-30),
         measurement_basis=basis,
+        plant_eic=production_plant_code(read.plant.pk),
     )
     OfficialScheduleUnit.objects.create(
         mapping=mapping,

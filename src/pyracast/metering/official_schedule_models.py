@@ -33,12 +33,19 @@ class OfficialScheduleMapping(models.Model):
     )
     created_at = models.DateTimeField(auto_now_add=True)
     revoked_at = models.DateTimeField(null=True)
+    revoked_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, on_delete=models.PROTECT, related_name="+"
+    )
     source = models.CharField(
         max_length=12, choices=OfficialScheduleSource, default=OfficialScheduleSource.MANUAL
     )
     connection_revision = models.ForeignKey(
         "metering.EpiasConnectionRevision", null=True, on_delete=models.PROTECT, related_name="+"
     )
+    verified_revision = models.ForeignKey(
+        "metering.EpiasConnectionRevision", null=True, on_delete=models.PROTECT, related_name="+"
+    )
+    # The plant code the link was set for; a plan of a link without one is never compared.
     plant_eic = models.CharField(max_length=16, null=True)
     pms_plant_id = models.PositiveBigIntegerField(null=True)
 
@@ -54,12 +61,13 @@ class OfficialScheduleMapping(models.Model):
                 condition=Q(
                     source=OfficialScheduleSource.MANUAL,
                     connection_revision__isnull=True,
-                    plant_eic__isnull=True,
+                    verified_revision__isnull=True,
                     pms_plant_id__isnull=True,
                 )
                 | Q(
                     source=OfficialScheduleSource.EPIAS_PMS,
                     connection_revision__isnull=False,
+                    verified_revision__isnull=False,
                     configured_by__isnull=True,
                     measurement_basis__isnull=True,
                     plant_eic__isnull=False,
@@ -68,6 +76,10 @@ class OfficialScheduleMapping(models.Model):
                     pms_plant_id__gte=1,
                 ),
                 name="%(class)s_provenance_chk",
+            ),
+            models.CheckConstraint(
+                condition=Q(revoked_by__isnull=True) | Q(revoked_at__isnull=False),
+                name="%(class)s_revoked_by_chk",
             ),
             ExclusionConstraint(
                 name="%(class)s_plant_period_excl",

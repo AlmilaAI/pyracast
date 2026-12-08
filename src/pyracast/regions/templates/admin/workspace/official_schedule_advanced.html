@@ -154,7 +154,8 @@
               {% csrf_token %}
               <input type="hidden" name="action" value="revoke">
               <input type="hidden" name="mapping" value="{{ mapping.pk|unlocalize }}">
-              <button class="btn btn--quiet" type="submit">{% translate "Revoke this mapping" %}</button>
+              {% if mapping.connection_revision_id %}<p class="row-meta" id="revoke-help-{{ mapping.pk|unlocalize }}">{% translate "Removes every automatic link of this plant EIC to exactly these market units, for all dates. Automatic matching will not add them again." %}</p>{% endif %}
+              <button class="btn btn--quiet" type="submit"{% if mapping.connection_revision_id %} aria-describedby="revoke-help-{{ mapping.pk|unlocalize }}"{% endif %}>{% translate "Revoke this mapping" %}</button>
             </form>
           {% endif %}
         </li>
