@@ -25,6 +25,7 @@ from pyracast.forecasts.faults import log_fault
 from pyracast.incidents.candidates import Interval, pending_intervals_as_of
 from pyracast.incidents.detection_state import OutageReferenceDecision
 from pyracast.irradiance import local_day_bounds
+from pyracast.metering.meter_periods import meter_period_first_revision
 from pyracast.metering.models import EpiasConnectionRevision
 from pyracast.plants.capacity import covering, history_start
 from pyracast.plants.compared_hours import compared_hours, finite_mean
@@ -190,7 +191,12 @@ def with_outage_scope(issues: QuerySet[MethodIssue]) -> QuerySet[ScopedMethodIss
         EpiasConnectionRevision.objects.filter(
             connection__plant_id=OuterRef("plant_id"), connected_at__lt=OuterRef("reference_at")
         )
-        .annotate(active_id=Case(When(Exists(disconnected), then=Value(None)), default=F("pk")))
+        .annotate(
+            active_id=Case(
+                When(Exists(disconnected), then=Value(None)),
+                default=meter_period_first_revision(),
+            )
+        )
         .order_by("-connected_at", "-revision")
     )
     scoped = issues.annotate(

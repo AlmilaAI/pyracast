@@ -27,6 +27,17 @@ Solcast estimated actuals and DWD satellite radiation through the commercial Ope
 Satellite timestamps mark the end of the preceding hour.
 [Satellite Radiation API](https://open-meteo.com/en/docs/satellite-radiation-api).
 
+The EPİAŞ meter identity is the first revision of the connection's meter period (see
+[Production collection](epias-collection.md)), so a reconnect to the same meter keeps the scan's
+cursor, candidates and reference decision; a replacement meter's history starts at its first
+full day. A scan claimed before a reconnect or disconnect is not published after it. While the
+meter is disconnected no scan runs; a rescan or capacity correction in that gap keeps the meter
+and its replacement floor, and a reference recorded for no meter switches the scan to no meter.
+The scan measures at one instant read under the plant lock and does not pass a day whose
+readings have not arrived while a collection job of the meter period is open for it; readings
+a recorded outage or a manual mark excludes, and an hour a manual reading covers, count as
+arrived. Re-recording an identical reference switches the scan to that reference's scope.
+
 A scope without a reference decision reports `reference_unverified`. A gap in the selected
 reference reports `missing_reference` when meter evidence is available. It leaves those hours
 unassessed, including dates before the selected reference's archive. A decision for a different
@@ -48,7 +59,8 @@ the step clears at the next check. No console action records it: the host comman
 way ([runbook](../DEPLOYMENT.md#alert-events)).
 
 Use `pyracast select_outage_reference --plant-id ID --configuration-id ID --benchmark FILE`, with
-`--meter-identity-id ID` for a verified EPİAŞ measurement identity. This privileged command records
+`--meter-identity-id ID` for a verified EPİAŞ measurement identity (the meter period's first
+revision, also each input series' `scope` below). This privileged command records
 a benchmark decision and its evidence digest. The JSON report supplies `benchmark_id`,
 `scope_sha256`, `evidence_sha256`, offset-aware `fit_through`, `holdout_start`, `holdout_end`, and
 `weekly` rows.

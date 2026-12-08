@@ -20,6 +20,7 @@ from pyracast.forecasts.intraday import completed_actual_intervals
 from pyracast.forecasts.models import CollectionEndpoint
 from pyracast.incidents.evidence import IncidentEvidence, pinned_incidents, select_incidents
 from pyracast.irradiance import local_day_bounds
+from pyracast.metering.meter_periods import meter_period_jobs
 from pyracast.metering.models import (
     EpiasCollectionJob,
     EpiasConnection,
@@ -78,10 +79,15 @@ def _json(column: str) -> Func:
 
 
 def _current_production(
-    configurations: Sequence[PlantConfiguration], cutoff: datetime, policy: str
+    configurations: Sequence[PlantConfiguration],
+    cutoff: datetime,
+    policy: str,
+    *,
+    settlement_of_current_period: bool = False,
 ) -> QuerySet[EpiasSnapshot]:
     """Snapshots of the plant's enabled connection for its current provider identities;
-    the configurations belong to one plant."""
+    the configurations belong to one plant. Calibration inputs take settlement readings only
+    from the current meter period: a period's settlement id may have meant another meter."""
     net_export = [row for row in configurations if row.measurement_basis == "net_export"]
     query = EpiasSnapshot.objects.filter(
         configuration__in=net_export,
@@ -91,15 +97,22 @@ def _current_production(
     )
     if not net_export:
         return query.none()
+    settlement = Q(
+        source_kind="settlement_injection",
+        provider_plant__id=_json("connection__settlement_plant_id"),
+    )
+    if settlement_of_current_period:
+        connection = EpiasConnection.objects.filter(
+            plant_id=net_export[0].plant_id, enabled=True
+        ).first()
+        if connection is not None:
+            settlement &= meter_period_jobs(connection, prefix="job__")
     return query.filter(
         Q(
             source_kind="realtime_generation",
             provider_plant__id=_json("connection__provider_plant_id"),
         )
-        | Q(
-            source_kind="settlement_injection",
-            provider_plant__id=_json("connection__settlement_plant_id"),
-        ),
+        | settlement,
         connection__plant_id=net_export[0].plant_id,
         connection__enabled=True,
         provider_plant__eic=_json("connection__eic"),
@@ -113,6 +126,7 @@ def latest_measurement_day(
     observation_id_cutoff: int,
     *,
     policy: str = MEASUREMENT_POLICY,
+    settlement_of_current_period: bool = False,
 ) -> date | None:
     zone = ZoneInfo(configuration.timezone)
     last_manual = (
@@ -132,7 +146,12 @@ def latest_measurement_day(
         else None
     )
     days = (
-        _current_production([configuration], cutoff, policy)
+        _current_production(
+            [configuration],
+            cutoff,
+            policy,
+            settlement_of_current_period=settlement_of_current_period,
+        )
         .filter(
             target_date__lte=(completed_before - timedelta(microseconds=1))
             .astimezone(TIMEZONE)
@@ -178,6 +197,7 @@ def select_measurements(
     production_snapshot_ids: list[int] | None = None,
     incident_revision_ids: list[int] | None = None,
     policy: str = MEASUREMENT_POLICY,
+    settlement_of_current_period: bool = False,
 ) -> tuple[list[Measurement], list[int]]:
     selection = _select_sources(
         [configuration],
@@ -188,6 +208,7 @@ def select_measurements(
         production_snapshot_ids=production_snapshot_ids,
         incident_revision_ids=incident_revision_ids,
         policy=policy,
+        settlement_of_current_period=settlement_of_current_period,
     )[configuration.pk]
     return selection.effective, selection.snapshot_ids
 
@@ -229,6 +250,7 @@ def _select_sources(
     incident_revision_ids: list[int] | None = None,
     policy: str = MEASUREMENT_POLICY,
     applied_limits_only: bool = False,
+    settlement_of_current_period: bool = False,
 ) -> dict[int, MeasurementSelection]:
     manual: dict[int, list[ProductionObservation]] = {row.pk: [] for row in configurations}
     for observation in observation_heads(
@@ -248,6 +270,7 @@ def _select_sources(
         cutoff,
         production_snapshot_ids=production_snapshot_ids,
         policy=policy,
+        settlement_of_current_period=settlement_of_current_period,
     )
     plant_id = configurations[0].plant_id
     incidents = (
@@ -455,10 +478,16 @@ def _provider_selection(
     *,
     production_snapshot_ids: list[int] | None = None,
     policy: str = MEASUREMENT_POLICY,
+    settlement_of_current_period: bool = False,
 ) -> dict[int, tuple[list[Measurement], list[int]]]:
     kinds = _source_kinds(policy)
     if production_snapshot_ids is None:
-        snapshots = _current_production(configurations, cutoff, policy)
+        snapshots = _current_production(
+            configurations,
+            cutoff,
+            policy,
+            settlement_of_current_period=settlement_of_current_period,
+        )
     else:
         snapshots = EpiasSnapshot.objects.filter(
             configuration__in=configurations,
@@ -644,6 +673,17 @@ def current_production_identities(runs: Collection[CalibrationRun]) -> set[int]:
     scoped = [(run, connections[run.plant_id]) for run in bound if run.plant_id in connections]
     if not scoped:
         return current
+    starts = dict(
+        EpiasConnectionRevision.objects.filter(
+            reduce(
+                or_,
+                (
+                    Q(connection_id=connection.pk, revision=connection.revision)
+                    for _, connection in scoped
+                ),
+            )
+        ).values_list("connection_id", "meter_period_start")
+    )
     snapshots = {
         row.pk: row
         for row in EpiasSnapshot.objects.filter(
@@ -651,7 +691,14 @@ def current_production_identities(runs: Collection[CalibrationRun]) -> set[int]:
         ).select_related("job")
     }
     current.update(
-        run.pk for run, connection in scoped if _evidence_current(run, connection, snapshots)
+        run.pk
+        for run, connection in scoped
+        if _evidence_current(
+            run,
+            connection,
+            snapshots,
+            range(starts.get(connection.pk, connection.revision), connection.revision + 1),
+        )
     )
     return current
 
@@ -665,8 +712,19 @@ def _evidence_scope(run: CalibrationRun, connection: EpiasConnection) -> Q:
     )
 
 
+def _collected_in_period(snapshot: EpiasSnapshot, connection_id: int, revisions: range) -> bool:
+    """A settlement id may name another meter outside the period that collected under it."""
+    return snapshot.source_kind != "settlement_injection" or (
+        snapshot.job.connection_id == connection_id
+        and snapshot.job.connection_revision in revisions
+    )
+
+
 def _evidence_current(
-    run: CalibrationRun, connection: EpiasConnection, snapshots: dict[int, EpiasSnapshot]
+    run: CalibrationRun,
+    connection: EpiasConnection,
+    snapshots: dict[int, EpiasSnapshot],
+    period: range,
 ) -> bool:
     kinds = _source_kinds(run.measurement_selection_policy)
     # The batched read holds every run's scope, so each run checks its rows against its own.
@@ -690,6 +748,7 @@ def _evidence_current(
         and snapshot.job.source_kind == snapshot.source_kind
         and snapshot.job.configuration_id == run.configuration_id
         and snapshot.normalization_policy == "hour-start-istanbul-v1"
+        and _collected_in_period(snapshot, connection.pk, period)
         for snapshot in evidence.values()
     )
 
@@ -704,8 +763,17 @@ def production_identity_at(run: CalibrationRun, as_of: datetime) -> bool:
         .order_by("-connected_at", "-revision")
         .first()
     )
-    if identity is None:
+    if (
+        identity is None
+        # A job of a later activation proves a revision whose row is missing was in force.
+        or EpiasCollectionJob.objects.filter(
+            connection_id=identity.connection_id,
+            connection_revision__gt=identity.revision,
+            created_at__lte=as_of,
+        ).exists()
+    ):
         return False
+    period = range(identity.meter_period_start, identity.revision + 1)
     snapshots = list(
         EpiasSnapshot.objects.filter(
             pk__in=run.production_snapshot_ids,
@@ -726,9 +794,10 @@ def production_identity_at(run: CalibrationRun, as_of: datetime) -> bool:
     settlement_providers = (
         list(
             EpiasCollectionJob.objects.filter(
-                connection__plant_id=run.plant_id,
+                connection_id=identity.connection_id,
                 plant_id=run.plant_id,
-                connection_revision=identity.revision,
+                connection_revision__gte=period.start,
+                connection_revision__lte=identity.revision,
                 source_kind="settlement_injection",
                 created_at__lte=as_of,
             ).values_list("provider_plant", flat=True)
@@ -738,6 +807,7 @@ def production_identity_at(run: CalibrationRun, as_of: datetime) -> bool:
     )
     return all(
         _historical_provider_matches(snapshot, identity, settlement_providers)
+        and _collected_in_period(snapshot, identity.connection_id, period)
         for snapshot in snapshots
     )
 

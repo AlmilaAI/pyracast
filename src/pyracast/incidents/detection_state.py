@@ -5,6 +5,7 @@ from django.db.models.functions import Cast, Coalesce
 
 from pyracast.db import choices_check
 from pyracast.json_transforms import KeyTextTransform
+from pyracast.metering.meter_periods import current_meter_period_start
 from pyracast.metering.models import EpiasConnectionRevision
 
 if TYPE_CHECKING:
@@ -19,7 +20,7 @@ def current_outage_meter_revisions(
     return EpiasConnectionRevision.objects.filter(
         connection__plant_id=configuration.plant_id,
         connection__enabled=True,
-        revision=models.F("connection__revision"),
+        revision=current_meter_period_start(),
     )
 
 

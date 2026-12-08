@@ -23,6 +23,7 @@ from pyracast.metering.lookup_models import (
     LookupOutcome,
     VerificationAction,
 )
+from pyracast.metering.meter_periods import next_meter_period_start
 from pyracast.metering.models import (
     EpiasConnection,
     EpiasConnectionRevision,
@@ -421,9 +422,17 @@ def _write_connection(
             return True
         if not replace or (same_meter and connection.settlement_plant_id == settlement_id):
             return False
+    previous = None
+    previous_settlement_id = None
     if connection is None:
         connection = EpiasConnection(plant=plant, connected_by=by.user)
     else:
+        previous = (
+            EpiasConnectionRevision.objects.filter(connection=connection)
+            .order_by("-revision")
+            .first()
+        )
+        previous_settlement_id = connection.settlement_plant_id
         connection.revision += 1
         connection.supersede_open_jobs()
     connection.provider_plant_id = identity.provider_plant_id
@@ -444,6 +453,9 @@ def _write_connection(
         provider_plant_id=connection.provider_plant_id,
         eic=connection.eic,
         connected_at=at,
+        meter_period_start=next_meter_period_start(
+            previous, previous_settlement_id, identity, settlement_id, connection.revision
+        ),
     )
     from pyracast.metering.scheduler import enqueue_initial_backfill
 

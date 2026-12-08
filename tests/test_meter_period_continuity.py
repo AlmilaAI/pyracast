@@ -49,12 +49,12 @@ from pyracast.method_forecasts.outage_runtime import (
     record_outage_reference,
     request_outage_rescan,
 )
-from pyracast.method_forecasts.outage_sources import DetectionHour, ReferencePiece
 from pyracast.method_forecasts.weather_history_eligibility import HistorySite, meter_evidence
 from pyracast.openmeteo import satellite
 from pyracast.openmeteo.satellite import SatelliteRequest, SatelliteSeries
 from pyracast.plants.measurements import production_identity_at, production_identity_current
 from pyracast.plants.models import CalibrationRun, PlantEvent, ProductionObservation
+from pyracast.plants.outage_signals import DetectionHour, ReferencePiece
 from pyracast.schema_objects import SCHEMA_OBJECTS
 from tests.support.concurrency import behind_open_transaction, paused_in
 from tests.support.domain import NOW
@@ -300,13 +300,16 @@ def test_two_identical_reconnect_requests_queue_one_verification(
         parameters_revision=plant.parameters_revision,
         connection_revision=linked.revision,
     )
-    request = {
-        "access": access,
-        "parameters_revision": plant.parameters_revision,
-        "connection_revision": linked.revision,
-    }
-    assert reconnect_epias(plant.pk, **request)
-    assert not reconnect_epias(plant.pk, **request)
+    requests = [
+        reconnect_epias(
+            plant.pk,
+            access=access,
+            parameters_revision=plant.parameters_revision,
+            connection_revision=linked.revision,
+        )
+        for _ in range(2)
+    ]
+    assert requests == [True, False]
 
 
 def test_two_verified_reconnects_applied_together_write_one_revision(
@@ -390,7 +393,12 @@ def test_a_verified_reconnect_continues_the_meter_and_queues_only_what_it_missed
         return
     assert starts(linked) == [(1, 1), (2, 1)]
     assert events.count() == before[0] + 1
-    assert pending_initial(linked) == {(REALTIME, job.target_date) for job in missed}
+    # The two days between the first batch and the verification were never queued either.
+    newest = missed[0].target_date
+    never_queued = {(REALTIME, newest + DAY), (REALTIME, newest + 2 * DAY)}
+    assert pending_initial(linked) == {(REALTIME, job.target_date) for job in missed} | (
+        never_queued
+    )
 
 
 # M10 · Worker fences stay per activation.

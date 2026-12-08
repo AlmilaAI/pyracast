@@ -38,9 +38,11 @@ time zone. Its current capacity list must cover a day on or after its declared p
 The planning interval begins at the latest of the local day 365 days ago, the declared start, the
 first day of the latest capacity list and the applicable method facts date.
 
-Valid effective manual meter hours and current EPİAŞ jobs establish eligible days. A realtime job
-covers its target date. A settlement job contributes every day of its period inside the planning
-interval. Failed or superseded jobs do not qualify. An enabled connection with no covered day
+Valid effective manual meter hours and EPİAŞ collection establish eligible days. A day of the
+current meter period with complete readings is eligible whatever the outcome of the job that
+collected it; a finished job adds no day without complete readings. Open (pending or running)
+jobs of the current revision count by range: a realtime job covers its target date and a
+settlement job every day of its period inside the planning interval. An enabled connection with no covered day
 shows Waiting for production data. The preview and dispatcher use the same paid-mode planner and
 read stored evidence without contacting providers.
 

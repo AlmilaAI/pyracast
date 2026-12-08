@@ -29,6 +29,7 @@ from pyracast.plants.forecasting import power_limit
 from pyracast.plants.incident_policy import exclusions_changed
 from pyracast.plants.measurements import (
     Measurement,
+    current_production_identities,
     latest_measurement_day,
     select_measurements,
 )
@@ -138,7 +139,9 @@ def prepare_calibration(plant_id: int, now: datetime | None = None) -> Calibrati
             .first()
         )
         watermark = latest.pk if latest else 0
-        end_day = latest_measurement_day(configuration, day_start, moment, watermark)
+        end_day = latest_measurement_day(
+            configuration, day_start, moment, watermark, settlement_of_current_period=True
+        )
         if end_day is None:
             return None
         first_day = max(capacity.first_day, end_day - timedelta(days=AUTOMATIC_POOL_DAYS - 1))
@@ -147,7 +150,12 @@ def prepare_calibration(plant_id: int, now: datetime | None = None) -> Calibrati
         start, _ = local_day_bounds(first_day, configuration.timezone)
         _, end = local_day_bounds(end_day, configuration.timezone)
         rows, _ = select_measurements(
-            configuration, start, end, moment, observation_id_cutoff=watermark
+            configuration,
+            start,
+            end,
+            moment,
+            observation_id_cutoff=watermark,
+            settlement_of_current_period=True,
         )
         days = _matched_days(configuration, rows, moment, capacity)
         if not days:
@@ -177,7 +185,9 @@ def prepare_calibration(plant_id: int, now: datetime | None = None) -> Calibrati
             window_start__lte=days[0],
             window_end__gte=days[-1],
         ).select_related("binding")
-        if any(not exclusions_changed(run, moment) for run in previous):
+        # A run whose pins the current reader rejects is never trained, so it prepares nothing.
+        usable = current_production_identities(list(previous))
+        if any(run.pk in usable and not exclusions_changed(run, moment) for run in previous):
             return None
         return create_run(
             plant,

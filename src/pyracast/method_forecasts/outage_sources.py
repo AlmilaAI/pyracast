@@ -41,6 +41,8 @@ class PowerEvidence:
     sources: tuple[str, ...] = ()
     observation_ids: tuple[int, ...] = ()
     snapshot_ids: tuple[int, ...] = ()
+    # The hour's readings arrived but do not count: no collection job can change them.
+    excluded: bool = False
 
 
 def solcast_hours(
@@ -157,8 +159,11 @@ def _spans_hour(hour: datetime, rows: list[Measurement]) -> bool:
 
 
 def _measurement_evidence(hour: datetime, rows: list[Measurement]) -> PowerEvidence:
-    if not _spans_hour(hour, rows) or any(row.quality != ObservationQuality.VALID for row in rows):
-        return PowerEvidence(None)
+    spans = _spans_hour(hour, rows)
+    if not spans or any(row.quality != ObservationQuality.VALID for row in rows):
+        # Manual precedence drops every provider reading a manual one overlaps.
+        manual = any(row.snapshot is None for row in rows)
+        return PowerEvidence(None, excluded=spans or manual)
     return PowerEvidence(
         sum(row.energy_mwh for row in sorted(rows, key=lambda reading: reading.starts_at)),
         tuple(sorted({"manual" if row.snapshot is None else row.source for row in rows})),

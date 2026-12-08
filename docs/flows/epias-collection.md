@@ -106,7 +106,8 @@ can resume a still-current job after restoration or reapproval.
 - Measured work follows the shared account, region, plant, connection and job lock order. Both directory and data requests run outside the database transaction. `request_preparation` only updates the already locked plant row; the preparation after commit takes Tenant, Region and Plant in its own transaction. The dispatcher expires open slots with a bulk update.
 - Nightly window: region-local 00:00 (first existing half hour) to 09:00 (`collection_window.nightly_window`); no daily jobs if the connection changed inside tonight's window. Deadline-bearing and other nightly jobs remain eligible during the morning update. Target days are counted in Europe/Istanbul.
 - Daily run: the eligible days among yesterday and the six older days, and the eligible months among the last two completed months (three on Monday) once a settlement ID is known. Each nightly job gets the 09:00 retry deadline. Only yesterday's realtime job retries without an attempt cap; claiming a windowed job pushes `available_at` 30 min forward.
-- Repair: inside the window, an eligible realtime day 8 to 90 days back or settlement month 4 to 12 months back that has no snapshot for the current revision and configuration and no open job gets a job, newest first, at most 31 jobs per connection and night in that range, and at most 3 nights per slot whose repair failed after a request; it has the window's `retry_until` and three attempts.
+- Meter period: the unbroken run of a connection's revisions that measure the same meter, recorded on each revision as `meter_period_start`. A reconnect continues the period when the previous revision is the one just before it, the plant EIC and realtime ID are the same, the settlement ID is unchanged or newly learnt, and no other connection recorded the EIC in between. A new realtime ID, a replaced settlement ID or a handover starts a new period. The database keeps revisions of one EIC in append order and refuses a stored start that breaks these rules. Each activation keeps its own job keys and fence; collection, repair and the initial batch read every activation of the period.
+- Repair: inside the window, an eligible realtime day 8 to 90 days back or settlement month 4 to 12 months back that has no snapshot in the current meter period and configuration and no open job gets a job of the current revision, newest first, at most 31 jobs per connection and night in that range, and at most 3 nights per slot whose repair failed after a request; it has the window's `retry_until` and three attempts.
 - For market day D, the collection floor is the later of the production start and D minus 366 days.
   Realtime covers completed days from the later of that floor and D minus 90 days. Settlement covers
   the last 12 completed months whose last day is on or after the floor. Empty ranges create no
@@ -114,7 +115,11 @@ can resume a still-current job after restoration or reapproval.
   in the first production month. An empty result schedules the next check one day later. Realtime
   collection continues while the settlement ID is missing.
 - Initial backfill uses `scheduled_for = max(connection.updated_at, configuration.created_at)`.
-  Missing oldest slots are recovered within the current range under the connection lock. Later
+  It holds the initial range minus the days and months a succeeded job of the meter period
+  collected for the configuration and the slots the current activation already holds, so a
+  same-meter reconnect queues only what the meter missed while a new meter or configuration gets
+  the whole range. Uncollected slots are recovered within the current range under the connection
+  lock. Later
   nightly cycles can begin collection when a newly operating plant reaches its first completed
   day or month. Only the previous-day job inherits a deadline when backfill starts inside the
   window. A changed production start creates a new configuration and its own eligible backfill.
@@ -135,6 +140,7 @@ can resume a still-current job after restoration or reapproval.
 
 - `tests/test_production_range.py`: initial and nightly ranges, settlement discovery and fences, repair limits, admitted publication and configuration isolation.
 - `tests/test_claim_contention.py`: a delivery behind a held region lock ends without claiming.
+- `tests/test_meter_period_continuity.py`: the stored meter period and its database guard, collection, outage scope, settlement evidence and weather days across a same-meter reconnect; `tests/test_meter_period_migration.py`: the backfill of stored periods.
 - `tests/test_metering.py`: scope, duplicate workers, lease expiry, failure redaction, identity mismatch, supersession, partial data, purge during claim or scheduling. `tests/test_metering_nightly.py`: window, deadlines, 30-minute retries and collection while forecasts are paused. `tests/test_metering_repair.py`: repair horizon, nightly cap, three repair nights.
 - `tests/test_metering_settlement.py`, `tests/test_metering_history_backfill.py`: monthly split, unpublished settlement, EIC lookup outside locks, 90-day and 12-month backfill idempotency, backfill after a configuration revision, publication standing while preparation raises.
 - `tests/test_epias.py`, `tests/test_epias_settlement.py`, `tests/test_epias_credentials.py`, `tests/test_epias_deadline.py`, `tests/test_collection_window.py`: client parsing, pagination, TGT reuse, redaction, credential outcomes, request and body deadlines, window edges. `tests/test_metering_runtime.py`: credentials cache, duplicate dispatch through the stub broker, opt-in RabbitMQ delivery (`PYRACAST_LIVE_QUEUE=1`). `tests/test_epias_live.py`: captured-fixture replay and opt-in live check (`PYRACAST_EPIAS_LIVE=1`).

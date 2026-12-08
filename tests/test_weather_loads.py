@@ -13,6 +13,7 @@ import httpx
 import pytest
 from django.db import IntegrityError, connections, transaction
 from django.db import connection as database
+from django.db.models import Q
 from django.test import override_settings
 from django.urls import reverse
 from django.utils.html import strip_tags
@@ -25,6 +26,7 @@ from pyracast.metering.models import (
     EpiasCollectionJob,
     EpiasConnection,
     EpiasJobStatus,
+    EpiasSnapshot,
     EpiasSourceKind,
 )
 from pyracast.openmeteo.series import HourWindow, Model
@@ -54,6 +56,7 @@ from pyracast.regions.operations import correct_location
 from pyracast.trash import RETENTION, purge_expired, restore_region, trash_region
 from tests.support.admin_setup import form_fields
 from tests.support.concurrency import behind_open_transaction, committed_elsewhere
+from tests.support.meter_periods import collected
 from tests.support.method_issues import enrol_capacity, fake_version
 from tests.support.production_changes import edit
 from tests.support.weather_loads import (
@@ -147,10 +150,14 @@ def _facts(weather: WeatherScenario, plant: Plant, first: date) -> None:
 
 
 def _annual_plant(
-    weather: WeatherScenario, *, name: str = "Annual plant", longitude: float = 35
+    weather: WeatherScenario,
+    *,
+    name: str = "Annual plant",
+    longitude: float = 35,
+    measured: bool = True,
 ) -> Plant:
     plant = weather.plant(name, longitude=longitude)
-    weather.connect(plant)
+    weather.connect(plant, measured=measured)
     return plant
 
 
@@ -211,13 +218,14 @@ def test_weather_plan_intersects_production_and_pins_the_quote(
         )
         assert december.period_end_day == date(2025, 12, 31)
         if evidence == "without-overlap":
-            december.delete()
-            EpiasCollectionJob.objects.filter(
+            december_jobs = EpiasCollectionJob.objects.filter(
+                Q(source_kind=EpiasSourceKind.REALTIME_GENERATION) | Q(pk=december.pk),
                 connection=source,
-                source_kind=EpiasSourceKind.REALTIME_GENERATION,
                 target_date__year=2025,
                 target_date__month=12,
-            ).delete()
+            )
+            EpiasSnapshot.objects.filter(job__in=december_jobs).delete()
+            december_jobs.delete()
     quote = _quote(plant, AS_OF)
     assert (quote.first_day, quote.planned) == (first, planned)
     assert all(item.kind in {"fixed_24h", "single_run"} for item in quote.keys)
@@ -416,7 +424,7 @@ def test_reapproval_quotes_production_at_the_reviewed_point(weather: WeatherScen
 
 def test_weather_waits_until_the_first_current_meter_day(weather: WeatherScenario) -> None:
     plant = weather.plant()
-    link = weather.connect(plant)
+    link = weather.connect(plant, measured=False)
     jobs = EpiasCollectionJob.objects.filter(connection=link)
     jobs.filter(source_kind=EpiasSourceKind.SETTLEMENT_INJECTION).update(
         status=EpiasJobStatus.FAILED
@@ -428,8 +436,9 @@ def test_weather_waits_until_the_first_current_meter_day(weather: WeatherScenari
     assert "Waiting for production data" in weather.page(plant)
     assert not weather.loads(plant).exists()
     assert _allowance(AS_OF) == 0
-    jobs.filter(source_kind=EpiasSourceKind.REALTIME_GENERATION, target_date=TODAY - DAY).update(
-        status=EpiasJobStatus.SUCCEEDED
+    collected(
+        jobs.filter(source_kind=EpiasSourceKind.REALTIME_GENERATION, target_date=TODAY - DAY),
+        weather.clock.now,
     )
     load = _new_load(weather, plant)
     assert (load.first_day, load.created_at, load.calls) == (TODAY - DAY, AS_OF, 0)
@@ -2949,7 +2958,7 @@ def test_mismatched_series_from_the_weather_adapter_cannot_be_stored(
 def test_a_limited_load_with_no_remaining_production_days_waits_for_new_data(
     weather: WeatherScenario,
 ) -> None:
-    plant = _annual_plant(weather)
+    plant = _annual_plant(weather, measured=False)
     load = _new_load(weather, plant)
     weather.loads(plant).update(status="limit")
     EpiasCollectionJob.objects.filter(plant=plant).update(status="superseded")

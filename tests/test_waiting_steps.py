@@ -103,6 +103,7 @@ def schedule_connection(plant: Plant, system: System) -> EpiasConnectionRevision
     return EpiasConnectionRevision.objects.create(
         connection=connection,
         revision=connection.revision,
+        meter_period_start=connection.revision,
         provider_plant_id=connection.provider_plant_id,
         eic=connection.eic,
         connected_at=NOW,
@@ -519,6 +520,7 @@ def test_a_replacement_meter_counts_only_hours_from_its_first_full_day(
     EpiasConnectionRevision.objects.create(
         connection=connection,
         revision=2,
+        meter_period_start=2,
         provider_plant_id=connection.provider_plant_id,
         eic=connection.eic,
         connected_at=datetime(2026, 10, 13, 10, tzinfo=UTC),
