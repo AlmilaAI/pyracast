@@ -8,6 +8,17 @@ the day after; the method itself is in [FORECAST_METHOD.md](../FORECAST_METHOD.m
   weather grid cell and its approved location is in a supported time zone.
 - Each morning has one job at a fixed UTC reference (`src/pyracast/update_clock.py`): window checks, then
   catch-up checks that can still issue a missing day. A location change ends the job; committed issues stay.
+- A morning missed in downtime still runs: the dispatcher opens its job until the reference's local midnight,
+  missed checks collapse into the one due check, and the final check is never skipped.
+- Each check is paid at most once, by the fresh claim that starts it: the claim records its started check
+  before any request. A reclaim of an interrupted check stays unpaid; past its label deadline it computes
+  nothing and leaves the next unstarted check to a fresh claim, and an interrupted final check is recomputed
+  from held weather.
+- Attempts are counted per phase: a spent window hands over to catch-up, while a refused key, a spent catch-up
+  or a window that started the final check ends the job.
+- A check read after its label deadline shows the time its weather was in hand; a retry reuses its first
+  weather snapshot and label. No claim after the final check's deadline writes today: today keeps its newest
+  issue, or yesterday's day-ahead issue when the whole morning was missed.
 
 ## Which weather a day uses
 - A model's run is tried only after its inferred publication time
