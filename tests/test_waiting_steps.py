@@ -53,7 +53,7 @@ from pyracast.platform_admin import read_models
 from pyracast.platform_admin.read_models import plant_list_context
 from pyracast.regions.models import Region, RegionStatus
 from tests.support.budgets import captured_statements
-from tests.support.delivery_health import AnsweringBroker, recent_forecast
+from tests.support.delivery_health import AnsweringBroker, dispatched, recent_forecast
 from tests.support.domain import NOW, System, declared_start
 from tests.support.metering import disconnect
 from tests.support.official_schedule import automatic_mapping, stored_snapshot
@@ -348,8 +348,6 @@ def test_the_health_command_fails_while_a_step_waits_and_passes_after(
     system, waiting = plant
     recent_forecast(system, NOW)
     monkeypatch.setattr("pyracast.background.broker.make_broker", AnsweringBroker)
-    from tests.test_health_report import dispatched
-
     dispatched(NOW)
     act = plant_code_unresolved(system, waiting)
 
