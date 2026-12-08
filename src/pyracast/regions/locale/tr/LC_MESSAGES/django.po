@@ -3529,10 +3529,10 @@ msgid "Revoke this mapping"
 msgstr "Bu eşlemeyi iptal et"
 
 msgid ""
-"Removes every automatic link of this plant to exactly these market units, "
+"Removes every automatic link of this plant EIC to exactly these market units, "
 "for all dates. Automatic matching will not add them again."
 msgstr ""
-"Bu santralin tam olarak bu piyasa birimlerine olan tüm otomatik "
+"Bu santral EIC kodunun tam olarak bu piyasa birimlerine olan tüm otomatik "
 "bağlantılarını tüm tarihler için kaldırır. Otomatik eşleştirme onları "
 "yeniden eklemez."
 
