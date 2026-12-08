@@ -306,12 +306,7 @@ def repair_connection(
     if not horizon:
         return []
     oldest = min(target for _, target in horizon)
-    jobs = EpiasCollectionJob.objects.filter(
-        connection=connection,
-        connection_revision=connection.revision,
-        configuration=configuration,
-        target_date__gte=oldest,
-    )
+    jobs = _connection_jobs(connection, configuration).filter(target_date__gte=oldest)
     kinds_and_dates = ("source_kind", "target_date")
     tonight = set(_slots(jobs.filter(scheduled_for=slot).values_list(*kinds_and_dates)))
     busy = set(
@@ -479,6 +474,13 @@ def enqueue_settlement_backfill(connection: EpiasConnection, now: datetime) -> l
     )
 
 
+def enqueue_initial_backfill(connection: EpiasConnection, now: datetime) -> list[int]:
+    configuration = connection.plant.current_configuration
+    if configuration is None or not _missing_initial_slots(connection, configuration, now):
+        return []
+    return enqueue_connection(connection, now, initial=True)
+
+
 def _missing_initial_slots(
     connection: EpiasConnection, configuration: PlantConfiguration, now: datetime
 ) -> bool:
@@ -519,8 +521,7 @@ def _enqueue_due_connection(connection: EpiasConnection, now: datetime) -> list[
         configuration = plant.current_configuration
         if configuration is None:
             return identifiers
-        if _missing_initial_slots(current, configuration, now):
-            identifiers.extend(enqueue_connection(current, now, initial=True))
+        identifiers.extend(enqueue_initial_backfill(current, now))
         identifiers.extend(enqueue_connection(current, now))
         identifiers.extend(repair_connection(current, configuration, now))
     return identifiers

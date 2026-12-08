@@ -28,6 +28,7 @@ from pyracast.incidents.detection_state import (
 from pyracast.incidents.models import OutageCandidate, OutageCandidateKind, OutageReviewStatus
 from pyracast.incidents.rescan import retire_scan_results
 from pyracast.irradiance import local_day_bounds
+from pyracast.metering.models import EpiasConnectionRevision
 from pyracast.method_forecasts.outage_reference_benchmark import (
     ReferenceBenchmark,
     coverage_suffices,
@@ -115,6 +116,16 @@ class ScanClaim:
 
 
 @dataclass(frozen=True, slots=True)
+class OutageMeter:
+    identity: int | None
+    activation: int | None
+    replacement_starts_at: datetime | None
+
+
+NO_METER = OutageMeter(None, None, None)
+
+
+@dataclass(frozen=True, slots=True)
 class ScanResult:
     signals: list[OutageSignal]
     processed_through: date | None
@@ -180,12 +191,24 @@ def dispatch_outage_detection(actor: Actor[[int], None], *, now: datetime) -> in
     return len(reserved)
 
 
-def _meter_identity(configuration: PlantConfiguration) -> tuple[int | None, datetime | None]:
+def _replacement_starts_at(revision: int, connected_at: datetime) -> datetime | None:
+    # A plant's first verified meter can supply authorized historical readings.
+    return connected_at if revision > 1 else None
+
+
+def _meter_identity(configuration: PlantConfiguration) -> OutageMeter:
     meter = current_outage_meter_revisions(configuration).only("revision", "connected_at").first()
     if meter is None:
-        return None, None
-    # A plant's first verified meter can supply authorized historical readings.
-    return meter.pk, meter.connected_at if meter.revision > 1 else None
+        return NO_METER
+    return OutageMeter(
+        meter.pk, meter.pk, _replacement_starts_at(meter.revision, meter.connected_at)
+    )
+
+
+def _checkpoint_meter(
+    scan: OutageDetectionScan, configuration: PlantConfiguration, meter: OutageMeter
+) -> int | None:
+    return meter.identity
 
 
 def _first_full_meter_day(meter_starts_at: datetime, zone: ZoneInfo) -> date:
@@ -233,7 +256,9 @@ def reference_evidence_exists(configuration: PlantConfiguration, now: datetime) 
     day."""
     zone = configuration.timezone
     today = now.astimezone(ZoneInfo(zone)).date()
-    first = _evidence_floor(configuration, today, _meter_identity(configuration)[1])
+    first = _evidence_floor(
+        configuration, today, _meter_identity(configuration).replacement_starts_at
+    )
     if first >= today:
         return False
     start, end = local_day_bounds(first, zone)[0], local_day_bounds(today, zone)[0]
@@ -267,7 +292,8 @@ def record_outage_reference(
     Region.objects.select_for_update().filter(pk=region_id).first()
     plant = _eligible_plants().select_for_update(of=("self",)).get(pk=plant_id)
     configuration = cast(PlantConfiguration, plant.current_configuration)
-    identity, meter_starts_at = _meter_identity(configuration)
+    meter = _meter_identity(configuration)
+    identity, meter_starts_at = meter.identity, meter.replacement_starts_at
     if configuration.pk != configuration_id or identity != meter_identity_id:
         raise ValidationError(
             "The outage benchmark no longer matches the plant configuration or meter."
@@ -315,7 +341,7 @@ def record_outage_reference(
         or state["reference_source"] != source
         or (current is None and meter_starts_at is not None)
     ):
-        _restart_scan(scan, configuration, now, actor_id=None)
+        _restart_scan(scan, configuration, identity, now, actor_id=None)
         return decision
     scan.checkpoint = {**scan.checkpoint, "generation": uuid4().hex}
     scan.next_scan_at = now
@@ -325,9 +351,17 @@ def record_outage_reference(
     return decision
 
 
-def _history_start(configuration: PlantConfiguration, now: datetime) -> tuple[date, date]:
+def _history_start(
+    configuration: PlantConfiguration, now: datetime, meter_identity: int | None
+) -> tuple[date, date]:
     today = now.astimezone(ZoneInfo(configuration.timezone)).date()
-    return _historical_limit(configuration, today, _meter_identity(configuration)[1]), today
+    starts_at = None
+    if meter_identity is not None:
+        revision, connected_at = EpiasConnectionRevision.objects.values_list(
+            "revision", "connected_at"
+        ).get(pk=meter_identity)
+        starts_at = _replacement_starts_at(revision, connected_at)
+    return _historical_limit(configuration, today, starts_at), today
 
 
 @transaction.atomic
@@ -338,13 +372,14 @@ def request_outage_rescan(access: Platform, plant_id: int, *, reason: str, now: 
         raise ValidationError("A reason is required.")
     plant = _eligible_plants().select_for_update(of=("self",)).get(pk=plant_id)
     configuration = cast(PlantConfiguration, plant.current_configuration)
-    first, today = _history_start(configuration, now)
-    if first >= today:
-        raise ValidationError("No completed day to check for this plant.")
     scan, _ = OutageDetectionScan.objects.select_for_update().get_or_create(
         plant=plant, defaults={"configuration": configuration, "next_scan_at": now}
     )
-    _restart_scan(scan, configuration, now, actor_id=actor.pk)
+    meter = _checkpoint_meter(scan, configuration, _meter_identity(configuration))
+    first, today = _history_start(configuration, now, meter)
+    if first >= today:
+        raise ValidationError("No completed day to check for this plant.")
+    _restart_scan(scan, configuration, meter, now, actor_id=actor.pk)
     record_plant_event(
         PlantEventAction.OUTAGE_HISTORY_RECHECKED,
         plant_id=plant.pk,
@@ -365,19 +400,20 @@ def recheck_capacity_history(plant: Plant, first_day: date, now: datetime) -> No
         or first_day > scan.processed_through
     ):
         return
-    _restart_scan(scan, configuration, now, actor_id=None)
+    meter = _checkpoint_meter(scan, configuration, _meter_identity(configuration))
+    _restart_scan(scan, configuration, meter, now, actor_id=None)
 
 
 def _restart_scan(
     scan: OutageDetectionScan,
     configuration: PlantConfiguration,
+    identity: int | None,
     now: datetime,
     *,
     actor_id: int | None,
 ) -> None:
     """Leave the scan as a fresh one would start: nothing it found or learned before is kept."""
-    identity = _meter_identity(configuration)[0]
-    first, today = _history_start(configuration, now)
+    first, today = _history_start(configuration, now, identity)
     # Read after the plant lock: a publication committed while the caller waited precedes it.
     retire_scan_results(
         scan.plant_id,
@@ -428,7 +464,9 @@ def _claim(scan_id: int, now: datetime) -> ScanClaim | None:
         return None
     zone = ZoneInfo(configuration.timezone)
     today = now.astimezone(zone).date()
-    identity, meter_starts_at = _meter_identity(configuration)
+    meter = _meter_identity(configuration)
+    identity = _checkpoint_meter(scan, configuration, meter)
+    meter_starts_at = meter.replacement_starts_at
     checkpoint = cast(StoredCheckpoint, scan.checkpoint)
     same_scope = (
         configuration.pk == scan.configuration_id and checkpoint.get("meter_identity") == identity
@@ -735,7 +773,7 @@ def _publish(claim: ScanClaim, result: ScanResult, now: datetime) -> None:
         capacity is None
         or capacity.pk != claim.capacity_id
         or plant.current_configuration_id != configuration.pk
-        or _meter_identity(configuration)[0] != claim.measured_identity
+        or _meter_identity(configuration).identity != claim.measured_identity
     ):
         scan.claimed_until = None
         scan.next_scan_at = now

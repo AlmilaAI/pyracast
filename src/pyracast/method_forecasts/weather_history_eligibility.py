@@ -12,7 +12,7 @@ from pyracast.errors import DomainError
 from pyracast.hosted_weather.points import rounded_point
 from pyracast.incidents.evidence import select_incidents
 from pyracast.irradiance import local_day_bounds
-from pyracast.metering.jobs import job_matches_connection
+from pyracast.metering.jobs import job_collects_current_meter
 from pyracast.metering.models import (
     EpiasCollectionJob,
     EpiasConnection,
@@ -137,7 +137,7 @@ def _job_days(link: EpiasConnection, site: HistorySite) -> frozenset[date]:
     )
     days: set[date] = set()
     for job in jobs:
-        if job_matches_connection(job, link):
+        if job_collects_current_meter(job, link):
             first = max(site.first, job.target_date)
             period_end = (
                 job.period_end_day

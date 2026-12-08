@@ -171,13 +171,13 @@ def _activate_configuration(
 
 def _enqueue_initial_metering(plant: Plant, previous_configuration: int | None) -> None:
     from pyracast.metering.models import EpiasCollectionJob, EpiasConnection
-    from pyracast.metering.scheduler import enqueue_connection
+    from pyracast.metering.scheduler import enqueue_initial_backfill
 
     if previous_configuration is not None:
         EpiasCollectionJob.supersede_configuration(previous_configuration)
     connection = EpiasConnection.objects.filter(plant=plant, enabled=True).first()
     if connection is not None:
-        enqueue_connection(connection, timezone.now(), initial=True)
+        enqueue_initial_backfill(connection, timezone.now())
 
 
 def _rename(actor: User, plant: Plant, region: Region, name: str) -> None:

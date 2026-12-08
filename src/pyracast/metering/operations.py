@@ -445,9 +445,9 @@ def _write_connection(
         eic=connection.eic,
         connected_at=at,
     )
-    from pyracast.metering.scheduler import enqueue_connection
+    from pyracast.metering.scheduler import enqueue_initial_backfill
 
-    enqueue_connection(connection, timezone.now(), initial=True)
+    enqueue_initial_backfill(connection, timezone.now())
     return True
 
 
