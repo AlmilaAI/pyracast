@@ -499,7 +499,7 @@ from pathlib import Path
 session = json.loads(Path(sys.argv[1]).read_text())
 marker = Path(sys.argv[2]).read_text().strip()
 assert marker, 'The marker holds no identity'
-expected = {'marker': marker, 'object': sys.argv[3], 'release': sys.argv[4], 'replaced': True, 'restoring': False}
+expected = {'marker': marker, 'object': sys.argv[3], 'release': sys.argv[4], 'replaced': True}
 assert session == expected, session
 PY
 }

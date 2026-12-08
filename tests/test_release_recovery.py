@@ -11,8 +11,8 @@ from typing import Any
 
 import pytest
 
+from deploy import backup, operations_log, postgres_upgrade, reset_database
 from deploy import host as host_files
-from deploy import operations_log, postgres_upgrade, reset_database
 from deploy.reset_database import Host
 from tests.support.reset_host import (
     APPLICATION,
@@ -285,9 +285,17 @@ def broker_record_corrupt(recovery: Recovery) -> None:
     recovery.broker_record.write_text("not json")
 
 
+def broker_record_of_a_malformed_marker(recovery: Recovery) -> None:
+    recovery.broker_record.write_text(json.dumps({"marker": "bad", "images": [CANDIDATE_BROKER]}))
+
+
 def session_corrupt(recovery: Recovery) -> None:
     recovery.session()
     recovery.host.session.write_text("{not json")
+
+
+def session_without_marker(recovery: Recovery) -> None:
+    recovery.session(marker=None)
 
 
 def session_replaced_as_text(recovery: Recovery) -> None:
@@ -320,6 +328,10 @@ def marker_by_hand(recovery: Recovery) -> None:
     recovery.host.marker.write_text("stopped by hand for a disk check\n")
 
 
+def marker_not_text(recovery: Recovery) -> None:
+    recovery.host.marker.write_bytes(b"\xff\n")
+
+
 @pytest.mark.parametrize(
     ("state", "hours", "arrange"),
     [
@@ -331,7 +343,9 @@ def marker_by_hand(recovery: Recovery) -> None:
         ("support_changed", 2.0, broker_missing),
         ("support_changed", 2.0, broker_opened_by_the_candidate),
         ("unreadable", 2.0, broker_record_corrupt),
+        ("unreadable", 2.0, broker_record_of_a_malformed_marker),
         ("unreadable", 2.0, session_corrupt),
+        ("unreadable", 2.0, session_without_marker),
         ("unreadable", 2.0, session_replaced_as_text),
         ("unreadable", 2.0, session_without_release),
         ("unreadable", 2.0, session_naming_no_release_directory),
@@ -339,6 +353,7 @@ def marker_by_hand(recovery: Recovery) -> None:
         ("unreadable", 2.0, compose_config_fails),
         ("unrecognized_marker", 2.0, marker_without_revision),
         ("unrecognized_marker", 0.0, marker_by_hand),
+        ("unrecognized_marker", 0.0, marker_not_text),
     ],
 )
 def test_every_state_the_host_must_not_fix_stays_untouched_and_alarms_at_once(
@@ -564,6 +579,68 @@ def test_a_cleanup_whose_stop_failed_is_stopped_again_until_nothing_runs(
     assert recovery.run() == 0
 
     assert shown(commands.calls) == assessment(host)
+
+
+def test_an_attempt_that_cannot_be_recorded_stops_nothing_and_alarms(recovery: Recovery) -> None:
+    recovery.record_path.mkdir()
+    marker = recovery.host.marker.read_bytes()
+
+    assert recovery.run() == 0
+
+    assert changing(recovery.commands.calls) == []
+    assert recovery.host.marker.read_bytes() == marker
+    assert recovery.blocked() == [{"hours": 2.0, "recovery": "unreadable"}]
+
+
+@pytest.mark.parametrize(
+    ("fault", "phase"),
+    [("unservable", "stopped"), ("switch-runtime", "starting"), ("stop -t 660", "starting")],
+)
+def test_a_previous_release_that_does_not_start_keeps_the_marker_and_alarms(
+    recovery: Recovery, fault: str, phase: str
+) -> None:
+    if fault == "unservable":
+        recovery.commands.unservable = True
+    else:
+        recovery.commands.fail = fault
+    marker = recovery.host.marker.read_bytes()
+
+    assert recovery.run() == 1
+
+    assert recovery.host.marker.read_bytes() == marker
+    assert recovery.blocked() == [{"hours": 2.0, "recovery": "start_failed"}]
+    assert (recovery.record()["attempts"], recovery.record()["phase"]) == (1, phase)
+
+
+@pytest.mark.parametrize("ready", [False, True])
+def test_an_outcome_that_cannot_be_recorded_is_still_reported(
+    recovery: Recovery,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    ready: bool,
+) -> None:
+    recovery.commands.ready = ready
+    write = backup.write_atomically
+    saved: list[Path] = []
+
+    def disk_full_after_the_attempt(path: Path, content: str) -> None:
+        if path == recovery.record_path and saved:
+            raise OSError(28, "No space left on device")
+        saved.append(path)
+        write(path, content)
+
+    monkeypatch.setattr(backup, "write_atomically", disk_full_after_the_attempt)
+
+    assert recovery.run() == (0 if ready else 1)
+
+    assert (recovery.record()["attempts"], recovery.record()["phase"]) == (1, "starting")
+    reported = (
+        ("pyracast_release_recovered", {"revision": REVISION, "recovery": "database_unchanged"})
+        if ready
+        else ("pyracast_release_blocked", {"hours": 2.0, "recovery": "start_failed"})
+    )
+    assert [(event, details) for event, _, details in recovery.events] == [reported]
+    assert "No space left on device" in capsys.readouterr().err
 
 
 def unit_start_pending(recovery: Recovery) -> None:

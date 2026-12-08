@@ -537,7 +537,6 @@ def test_the_record_names_this_runs_dump_when_no_session_holds_the_marker(
         "object": name,
         "release": "current",
         "replaced": True,
-        "restoring": False,
     }
 
 
@@ -552,7 +551,6 @@ def test_the_record_keeps_a_prepared_reset_archive_and_marks_it_replaced(tmp_pat
         "object": ARCHIVE,
         "release": "previous",
         "replaced": True,
-        "restoring": False,
     }
 
 
@@ -615,9 +613,9 @@ def test_both_helpers_read_the_session_the_installer_records(tmp_path: Path, hel
         check=True,
     )
 
-    assert json.loads(result.stdout) == json.loads(
-        maintenance.host.session.read_text(encoding="utf-8")
-    )
+    read = json.loads(result.stdout)
+    assert read.pop("restoring", False) is False
+    assert read == json.loads(maintenance.host.session.read_text(encoding="utf-8"))
 
 
 @pytest.mark.parametrize("helper", ["current", "main", "previous"])
