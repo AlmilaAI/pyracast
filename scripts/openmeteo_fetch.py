@@ -8,6 +8,7 @@ from datetime import UTC, datetime
 
 import django
 import httpx
+from django.apps import apps
 
 from pyracast.openmeteo.access import configured_access
 from pyracast.openmeteo.client import OpenMeteoError
@@ -72,8 +73,11 @@ def main(argv: Sequence[str] | None = None, *, transport: httpx.BaseTransport | 
     selection.add_argument("--run", type=_hour)
     args = parser.parse_args(argv)
 
-    os.environ.setdefault("DJANGO_SETTINGS_MODULE", "pyracast.settings")
-    django.setup()
+    if not apps.ready:
+        # django.setup() also rebuilds logging on the streams current now, which a caller that
+        # already set Django up may replace and close.
+        os.environ.setdefault("DJANGO_SETTINGS_MODULE", "pyracast.settings")
+        django.setup()
 
     def now() -> datetime:
         return datetime.now(UTC)
