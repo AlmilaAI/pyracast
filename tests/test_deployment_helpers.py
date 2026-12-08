@@ -56,9 +56,8 @@ def test_smoke_helpers_run_without_application_dependencies_or_project_working_d
     tmp_path: Path,
     helper: str,
 ) -> None:
-    root = Path(__file__).resolve().parents[1]
     result = subprocess.run(  # noqa: S603 -- The interpreter and helper path are repository controlled.
-        [sys.executable, "-I", "-S", str(root / "deploy" / helper), "--help"],
+        [sys.executable, "-I", "-S", str(ROOT / "deploy" / helper), "--help"],
         cwd=tmp_path,
         capture_output=True,
         text=True,
@@ -69,7 +68,6 @@ def test_smoke_helpers_run_without_application_dependencies_or_project_working_d
 
 
 def test_the_installers_recovery_reader_runs_as_a_host_script(tmp_path: Path) -> None:
-    root = Path(__file__).resolve().parents[1]
     config = tmp_path / "host.json"
     config.write_text('{"backup_bucket": "pyracast-backups", "runtime_secret_version": "1"}')
     result = subprocess.run(  # noqa: S603 -- The interpreter and helper path are repository controlled.
@@ -77,7 +75,7 @@ def test_the_installers_recovery_reader_runs_as_a_host_script(tmp_path: Path) ->
             sys.executable,
             "-I",
             "-S",
-            str(root / "deploy/release_record.py"),
+            str(ROOT / "deploy/release_record.py"),
             str(config),
             "recovery",
         ],
