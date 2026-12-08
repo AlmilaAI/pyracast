@@ -814,11 +814,45 @@ def test_only_a_merge_queue_run_of_the_day_before_the_landing_proves_it(
 
 
 PIPELINE_PATHS = [
-    *(f"{directory}x" for directory in release_authorization.PIPELINE_DIRECTORIES),
-    *sorted(release_authorization.PIPELINE_FILES),
     ".github/workflows/ci.yml",
+    ".github/workflows/release.yml",
+    ".github/actions/setup/action.yml",
+    ".github/dependabot.yml",
+    "deploy/release_authorization.py",
+    "deploy/compose.yaml",
+    "infra/terraform/main.tf",
     "infra/terraform/.terraform.lock.hcl",
+    "scripts/ci_result.py",
+    "scripts/check.py",
+    "scripts/check_scientific.py",
+    "scripts/npm_audit.py",
+    "scripts/start_postgres.py",
+    "sonar-project.properties",
+    "pyproject.toml",
+    "uv.lock",
+    ".python-version",
+    "Dockerfile",
+    ".dockerignore",
+    ".gitattributes",
+    ".gitignore",
+    ".editorconfig",
+    "web/package.json",
+    "web/package-lock.json",
+    "web/Dockerfile",
+    "web/.dockerignore",
+    "web/.gitignore",
+    "web/.prettierignore",
+    "web/coverage-floor.json",
+    "web/bundle-budget.json",
+    "web/audit-exceptions.json",
+    "web/eslint.config.mjs",
+    "web/tsconfig.json",
+    "web/playwright.config.ts",
+    "web/playwright.integration.config.ts",
+    "web/testing/run-coverage.mjs",
     "web/testing/coverage-floor.ts",
+    "web/eslint/design-tokens.mjs",
+    "web/tests/support/server.ts",
 ]
 PRODUCT_AND_DOCUMENT_PATHS = [
     "src/pyracast/views.py",
@@ -846,6 +880,20 @@ PRODUCT_AND_DOCUMENT_PATHS = [
 )
 def test_every_pipeline_path_is_a_pipeline_change(path: str, pipeline: bool) -> None:
     assert release_authorization.changes_pipeline(path) is pipeline
+
+
+@pytest.mark.parametrize("path", PIPELINE_PATHS)
+def test_a_landing_that_gained_any_pipeline_path_is_never_proven(path: str) -> None:
+    unproven(
+        queue_facts(),
+        f"Main gained a pipeline change from {PARENT} to {MAIN} ({path})",
+        ["src/pyracast/views.py", path],
+    )
+
+
+@pytest.mark.parametrize("path", PRODUCT_AND_DOCUMENT_PATHS)
+def test_a_landing_of_product_tests_and_documents_is_proven(path: str) -> None:
+    assert merge_proof(queue_facts(), [path], MAIN) == Proof(6001)
 
 
 @pytest.mark.parametrize(
@@ -1254,6 +1302,14 @@ def pipeline_then_product(root: Path) -> dict[str, str]:
     }
 
 
+def root_configuration_then_product(root: Path) -> dict[str, str]:
+    return {
+        "B": commit(root, "src/a.py", ".editorconfig"),
+        "A": commit(root, ".editorconfig"),
+        "X": commit(root, "src/a.py"),
+    }
+
+
 def pipeline_restored(root: Path) -> dict[str, str]:
     base = commit(root, "src/a.py", "deploy/x.sh")
     return {
@@ -1302,6 +1358,12 @@ def landing_facts(sha: str, *bases: str) -> dict[str, Any]:
             ["B"],
             "Main gained a pipeline change from {B} to {X} (deploy/x.sh)",
             id="a cancelled push run of the pipeline change",
+        ),
+        pytest.param(
+            root_configuration_then_product,
+            ["B"],
+            "Main gained a pipeline change from {B} to {X} (.editorconfig)",
+            id="a root configuration change in an intermediate commit",
         ),
         pytest.param(pipeline_restored, ["B"], None, id="a change and its revert"),
         pytest.param(pipeline_renamed_back, ["B"], None, id="a rename and its restore"),
