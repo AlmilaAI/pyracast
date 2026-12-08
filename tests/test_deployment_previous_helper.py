@@ -918,3 +918,51 @@ def test_the_recovery_command_names_an_unreadable_host_configuration(
     error = capsys.readouterr().err
     assert str(config) in error
     assert "backup_bucket" in error
+
+
+def interrupted_restore(maintenance: Maintenance) -> None:
+    maintenance.release(migrates=True)
+    session = json.loads(maintenance.host.session.read_text(encoding="utf-8"))
+    maintenance.host.session.write_text(json.dumps(session | {"restoring": True}))
+
+
+def test_a_release_refuses_a_maintenance_an_interrupted_restore_holds(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    maintenance = cli_host(tmp_path, monkeypatch)
+    interrupted_restore(maintenance)
+    session = maintenance.host.session.read_bytes()
+    restore = maintenance.host.command(f"restore --confirm {maintenance.runs[0]}")
+
+    assert release_record.main(["/etc/pyracast/host.json", "admit"]) == 2
+
+    assert capsys.readouterr().err == (
+        "An interrupted restore holds this maintenance; a release now would start on a partly "
+        f"restored database. Run {restore} again first. Nothing was changed.\n"
+    )
+    assert maintenance.host.session.read_bytes() == session
+
+
+@pytest.mark.parametrize(
+    "scenario", ["no maintenance", "release failed in migrate", "prepared", "unreadable session"]
+)
+def test_a_release_is_admitted_unless_a_restore_holds_the_maintenance(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    scenario: str,
+) -> None:
+    maintenance = cli_host(tmp_path, monkeypatch)
+    match scenario:
+        case "release failed in migrate":
+            maintenance.release(migrates=True)
+        case "prepared":
+            maintenance.prepare()
+        case "unreadable session":
+            maintenance.host.marker.write_text("m", encoding="utf-8")
+            maintenance.host.state.mkdir()
+            maintenance.host.session.write_text("not json", encoding="utf-8")
+
+    assert release_record.main(["/etc/pyracast/host.json", "admit"]) == 0
+
+    assert capsys.readouterr() == ("", "")

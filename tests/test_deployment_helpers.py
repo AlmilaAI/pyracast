@@ -20,6 +20,7 @@ HOST_HELPERS = (
     "pinned_image.py",
     "rehearsal.py",
     "release_record.py",
+    "release_recovery.py",
     "release_scope.py",
     "release_state.py",
     "reset_database.py",

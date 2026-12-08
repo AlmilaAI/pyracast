@@ -5,7 +5,7 @@ import sys
 import time
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
+from typing import IO, Any
 
 import pytest
 
@@ -19,6 +19,9 @@ BACKEND_IMAGE = "registry.example/backend@sha256:" + "1" * 64
 SUPPORT = {"postgres", "rabbitmq"}
 EDGE = {"gateway", "maintenance"}
 APPLICATION = {"api", "web", "dispatcher", "worker", "notifications"}
+CURRENT_BROKER = "registry.example/rabbitmq@sha256:" + "6" * 64
+CANDIDATE_BROKER = "registry.example/rabbitmq@sha256:" + "7" * 64
+POSTGRES_MOUNT = "/var/lib/postgresql"
 
 
 class FakeCommands:
@@ -48,14 +51,30 @@ class FakeCommands:
         self.fail: str | None = None
         self.lock_held = False
         self.locks = SimpleNamespace(LOCK_EX=2, LOCK_NB=4, flock=self.flock)
+        self.lock_handle: IO[str] | None = None
+        self.locked: list[bool] = []
+        self.release_run: Path | None = None
+        self.claims: list[str | None] = []
+        self.broker_image = CURRENT_BROKER
+        self.broker_container: str | None = CURRENT_BROKER
+        self.postgres_data = environment.parent / "postgres"
+        self.unit_active = False
 
-    def flock(self, _handle: object, _operation: int) -> None:
+    def flock(self, handle: IO[str], _operation: int) -> None:
         if self.lock_held:
             raise BlockingIOError
+        self.lock_handle = handle
+
+    def claim(self) -> str | None:
+        if self.release_run is None or not self.release_run.is_file():
+            return None
+        return self.release_run.read_text()
 
     def __call__(self, command: list[str], **kwargs: Any) -> subprocess.CompletedProcess[Any]:
         script = kwargs.get("input")
         self.calls.append([*command, script] if isinstance(script, str) and script else [*command])
+        self.locked.append(self.lock_handle is not None and not self.lock_handle.closed)
+        self.claims.append(self.claim())
         if isinstance(script, str):
             self.inputs.append(script)
         if self.fail is not None and self.fail in " ".join(command):
@@ -69,6 +88,13 @@ class FakeCommands:
             return subprocess.CompletedProcess(
                 command, 0 if self.ready else 22, "ok\n" if self.ready else "", ""
             )
+        if command[:2] == ["docker", "inspect"]:
+            # An image ID models the reference the image was pulled by.
+            return subprocess.CompletedProcess(command, 0, f"id:{self.broker_container}\n", "")
+        if command[:3] == ["docker", "image", "inspect"]:
+            return subprocess.CompletedProcess(command, 0, f"id:{command[-1]}\n", "")
+        if command[:2] == ["systemctl", "is-active"]:
+            return subprocess.CompletedProcess(command, 0 if self.unit_active else 3, "", "")
         if "migrate" in command and "--check" in command:
             applied = bool(self.live.get("django_migrations")) and not self.unservable
             return subprocess.CompletedProcess(command, 0 if applied else 1, "", "")
@@ -77,6 +103,8 @@ class FakeCommands:
             (self.environment / "runtime.env").write_text("PGUSER=pyracast_app\n")
         elif command[0] == "gzip":
             self.compress(Path(command[-1]))
+        elif "ps" in command and "--all" in command:
+            stdout = "rabbitmq-container\n" if self.broker_container else ""
         elif "ps" in command:
             stdout = "".join(f"{service}\n" for service in sorted(self.running))
         elif "stop" in command:
@@ -101,16 +129,28 @@ class FakeCommands:
             stdout = self.psql(command)
         elif "rabbitmqctl" in command:
             stdout = self.rabbitmq(command)
-        elif "config" in command:
-            stdout = json.dumps({"services": {"postgres": {"image": "postgres@sha256:fixture"}}})
+        elif "config" in command and "--quiet" not in command:
+            stdout = json.dumps(self.configuration())
+        elif command[:2] == ["systemctl", "start"]:
+            self.unit_active = True
         return subprocess.CompletedProcess(command, 0, stdout, "")
 
     def needs_missing_environment(self, command: list[str]) -> bool:
         return (
             command[:2] == ["docker", "compose"]
             and bool({"config", "up", "run"} & set(command))
+            and "--no-env-resolution" not in command
             and not (self.environment / "runtime.env").is_file()
         )
+
+    def configuration(self) -> dict[str, Any]:
+        data = {"type": "bind", "source": str(self.postgres_data), "target": POSTGRES_MOUNT}
+        return {
+            "services": {
+                "postgres": {"image": "postgres@sha256:fixture", "volumes": [data]},
+                "rabbitmq": {"image": self.broker_image},
+            }
+        }
 
     def psql(self, command: list[str]) -> str:
         if reset_database.COUNT_SQL in command:
@@ -184,6 +224,7 @@ def host_fixture(tmp_path: Path) -> Host:
 @pytest.fixture(name="commands")
 def commands_fixture(host: Host, monkeypatch: pytest.MonkeyPatch) -> FakeCommands:
     fake = FakeCommands(host.environment)
+    fake.release_run = host.marker.with_name("release-run")
     monkeypatch.setattr(subprocess, "run", fake)
     monkeypatch.setattr(time, "sleep", lambda _seconds: None)
     monkeypatch.setattr(

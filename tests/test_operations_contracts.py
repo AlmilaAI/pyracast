@@ -780,6 +780,8 @@ def test_release_ships_the_watchdog_backup_and_rehearsal_units_and_the_host_keep
         "pyracast-backup.timer",
         "pyracast-rehearsal.service",
         "pyracast-rehearsal.timer",
+        "pyracast-release-recovery.service",
+        "pyracast-release-recovery.timer",
         "pyracast-watchdog.service",
         "pyracast-watchdog.timer",
     }
@@ -791,6 +793,25 @@ def test_release_ships_the_watchdog_backup_and_rehearsal_units_and_the_host_keep
     assert not any(f"/etc/systemd/system/{name}" in template for name in shipped)
     assert "write_if_changed /etc/systemd/system/pyracast.service 0644 <<'EOF'" in template
     assert "deploy/install-units.sh install /opt/pyracast/current" in template
+
+
+def test_the_release_recovery_runs_from_current_a_minute_after_boot_and_after_each_run() -> None:
+    service = shipped_unit("pyracast-release-recovery.service")
+    timer = shipped_unit("pyracast-release-recovery.timer")
+
+    assert service["Type"] == ["oneshot"]
+    assert service["ExecStart"] == [
+        "/usr/bin/python3 /opt/pyracast/current/deploy/release_recovery.py /etc/pyracast/host.json"
+    ]
+    assert service["ConditionPathExists"] == ["/opt/pyracast/current/deploy/release_recovery.py"]
+    assert service["Requires"] == ["docker.service"]
+    assert set(service["After"][0].split()) == {"docker.service", "google-startup-scripts.service"}
+    assert service["RequiresMountsFor"] == ["/var/lib/pyracast"]
+    assert int(service["TimeoutStartSec"][0]) >= 3600
+    assert timer["OnBootSec"] == ["60"]
+    assert timer["OnUnitInactiveSec"] == ["60"]
+    assert timer["AccuracySec"] == ["1s"]
+    assert timer["WantedBy"] == ["timers.target"]
 
 
 def test_the_weekly_rehearsal_runs_detached_from_the_site_and_outlasts_its_deadline() -> None:

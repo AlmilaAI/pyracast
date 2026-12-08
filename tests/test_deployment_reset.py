@@ -1696,3 +1696,162 @@ def test_script_entry_point_prints_usage(monkeypatch: pytest.MonkeyPatch) -> Non
     with pytest.raises(SystemExit) as finished:
         runpy.run_path(str(ROOT / "deploy/reset_database.py"), run_name="__main__")
     assert finished.value.code == 0
+
+
+CLAIM = "withdrawn\n"
+SESSION_FIELDS = {"marker", "object", "release", "replaced", "restoring"}
+
+
+def release_run(host: Host) -> Path:
+    return host.marker.with_name("release-run")
+
+
+def installer_maintenance(host: Host, commands: FakeCommands, **session: object) -> str:
+    """An installer killed after its recovery point: its JSON marker, session and verified dump."""
+    host.state.mkdir(parents=True, exist_ok=True)
+    marker = json.dumps({"revision": REVISION, "started_at": "2026-12-08T10:00:00Z"})
+    reset_database.write_synced(host.marker, marker + "\n")
+    archive = kept_archive(host, FOREIGN_OBJECT)
+    archive.write_text(json.dumps(commands.live))
+    digest = reset_database.file_sha256(archive)
+    record = reset_database.Record(object=FOREIGN_OBJECT, sha256=digest, counts=commands.live)
+    reset_database.save_record(host, record)
+    values = {
+        "marker": marker,
+        "object": FOREIGN_OBJECT,
+        "release": host.release.name,
+        "replaced": True,
+    }
+    host.session.write_text(json.dumps(values | session))
+    commands.running = set(SUPPORT)
+    return FOREIGN_OBJECT
+
+
+@pytest.mark.parametrize("interrupted", ["purge_queue", "pg_restore"])
+def test_a_restore_claims_its_maintenance_before_it_changes_the_database_or_the_queues(
+    host: Host, commands: FakeCommands, uploads: dict[str, bytes], interrupted: str
+) -> None:
+    name = prepared(host, uploads)
+    commands.fail = interrupted
+
+    with pytest.raises(subprocess.CalledProcessError):
+        reset_database.restore(host, name)
+
+    session = json.loads(host.session.read_text())
+    assert session["object"] == name
+    assert session["replaced"] is True
+    assert session.get("restoring") is True
+    assert release_run(host).read_text() == CLAIM
+    assert host.marker.exists()
+
+
+def test_a_restore_reads_the_session_a_newer_installer_wrote_and_keeps_only_its_own_fields(
+    host: Host, commands: FakeCommands
+) -> None:
+    name = installer_maintenance(host, commands, target="c" * 40 + "-fedcba987654")
+    session = json.loads(host.session.read_text())
+    host.session.write_text(json.dumps(session | {"later": {"field": 1}}))
+    commands.fail = "purge_queue"
+
+    with pytest.raises(subprocess.CalledProcessError):
+        reset_database.restore(host, name)
+
+    saved = json.loads(host.session.read_text())
+    assert set(saved) == SESSION_FIELDS
+    assert (saved["object"], saved["replaced"], saved["restoring"]) == (name, True, True)
+
+
+def restoring_prepared_session(
+    host: Host, commands: FakeCommands, uploads: dict[str, bytes]
+) -> str:
+    name = prepared(host, uploads)
+    session = json.loads(host.session.read_text())
+    host.session.write_text(json.dumps(session | {"replaced": True, "restoring": True}))
+    return name
+
+
+@pytest.mark.parametrize("maintenance", ["installer", "restoring"])
+def test_reset_refuses_a_maintenance_that_prepare_did_not_begin(
+    host: Host, commands: FakeCommands, uploads: dict[str, bytes], maintenance: str
+) -> None:
+    if maintenance == "installer":
+        name = installer_maintenance(host, commands)
+    else:
+        name = restoring_prepared_session(host, commands, uploads)
+    release_run(host).write_text("run-1\n")
+    kept = {
+        path: path.read_bytes()
+        for path in (host.marker, host.session, kept_archive(host, name), release_run(host))
+    }
+    commands.calls.clear()
+
+    with pytest.raises(
+        RefusedError,
+        match=f"{re.escape(name)} is not the pre-reset archive that prepare verified in this "
+        "maintenance, or a restore holds it. Run prepare first and confirm the object it printed.",
+    ):
+        reset_database.reset(host, name)
+
+    assert commands.destructive_calls() == []
+    assert secrets_call(host) not in commands.calls
+    assert not [call for call in commands.calls if "up" in call]
+    assert {path: path.read_bytes() for path in kept} == kept
+
+
+def test_reset_runs_again_on_prepares_archive_after_a_release_replaced_the_database(
+    host: Host, commands: FakeCommands, uploads: dict[str, bytes]
+) -> None:
+    name = prepared(host, uploads)
+    session = json.loads(host.session.read_text())
+    host.session.write_text(json.dumps(session | {"replaced": True}))
+    fail_release(commands, host)
+
+    reset_database.reset(host, name)
+
+    assert commands.live == {}
+    assert json.loads(host.session.read_text())["replaced"] is True
+
+
+def first_change(calls: list[list[str]]) -> int:
+    reads = ("curl", "--services", "runtime_secrets.py")
+    return next(
+        position
+        for position, call in enumerate(calls)
+        if not any(read in " ".join(call) for read in reads)
+    )
+
+
+@pytest.mark.parametrize("claim", ["run-1\n", None])
+@pytest.mark.parametrize("command", ["prepare", "reset", "restore", "abort"])
+def test_every_helper_command_withdraws_the_release_run_claim_before_its_first_change(
+    host: Host,
+    commands: FakeCommands,
+    uploads: dict[str, bytes],
+    command: str,
+    claim: str | None,
+) -> None:
+    name = None if command == "prepare" else prepared(host, uploads)
+    if claim is None:
+        release_run(host).unlink(missing_ok=True)
+    else:
+        release_run(host).parent.mkdir(parents=True, exist_ok=True)
+        release_run(host).write_text(claim)
+    commands.calls.clear()
+    commands.claims.clear()
+    if command == "reset" or command == "restore":
+        commands.running = set(SUPPORT)
+
+    match command:
+        case "prepare":
+            reset_database.prepare(host)
+        case "reset":
+            reset_database.reset(host, str(name))
+        case "restore":
+            reset_database.restore(host, str(name))
+        case _:
+            reset_database.abort(host)
+
+    changed = first_change(commands.calls)
+    assert commands.claims[:changed] == [claim] * changed
+    assert set(commands.claims[changed:]) == {CLAIM}
+    assert release_run(host).read_text() == CLAIM
