@@ -29,7 +29,7 @@ PROVEN_JOBS = frozenset(
         "Browser scenarios",
     }
 )
-PR_REQUIRED_JOBS = PROVEN_JOBS | {
+PROVING_RUN_JOBS = PROVEN_JOBS | {
     IMAGE_JOB,
     "Check each tree once",
     "Web production build",
@@ -269,9 +269,11 @@ def _skippable(proof: Mapping[str, Any]) -> frozenset[str]:
     return skippable
 
 
-def _passed_every_job(jobs: Sequence[Mapping[str, Any]], skippable: Collection[str]) -> bool:
+def passed_every_job(
+    jobs: Sequence[Mapping[str, Any]], required: Collection[str], skippable: Collection[str]
+) -> bool:
     names = [job["name"] for job in jobs]
-    return all(names.count(name) == 1 for name in PR_REQUIRED_JOBS) and all(
+    return all(names.count(name) == 1 for name in required) and all(
         job["conclusion"] == "success"
         or (job["conclusion"] == "skipped" and job["name"] in skippable)
         for job in jobs
@@ -351,7 +353,7 @@ def _proof(proof: Mapping[str, Any], commit: Any, main_sha: str) -> Proof:
         )
     identifier = int(tested["id"])
     if (tested["status"], tested["conclusion"]) != ("completed", "success") or (
-        not _passed_every_job(candidate["jobs"], _skippable(proof))
+        not passed_every_job(candidate["jobs"], PROVING_RUN_JOBS, _skippable(proof))
     ):
         raise UnprovenError(f"CI run {identifier} of pull request #{number} did not pass every job")
     if not _merged_within(tested["created_at"], pull["merged_at"]):

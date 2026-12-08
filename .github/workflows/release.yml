@@ -71,6 +71,7 @@ jobs:
         with:
           script: |
             const fs = require('fs');
+            const { describeRun, attemptJobs, runArtifacts } = require('./.github/scripts/run_facts.cjs');
             const repository = context.repo;
             const { data: workflow } = await github.rest.actions.getWorkflow({
               ...repository, workflow_id: 'ci.yml',
@@ -81,14 +82,6 @@ jobs:
             if (source && ![source.id, source.run_attempt].every(value => /^[1-9][0-9]*$/.test(String(value)))) {
               throw new Error('The CI run is not a run id and attempt.');
             }
-            const described = candidate => candidate && {
-              id: candidate.id, run_attempt: candidate.run_attempt, workflow_id: candidate.workflow_id,
-              path: candidate.path, repository: candidate.repository.full_name,
-              head_repository: candidate.head_repository?.full_name ?? null, event: candidate.event,
-              head_branch: candidate.head_branch, head_sha: candidate.head_sha, status: candidate.status,
-              conclusion: candidate.conclusion, created_at: candidate.created_at,
-              run_started_at: candidate.run_started_at,
-            };
             let run = null;
             if (source) {
               ({ data: run } = await github.rest.actions.getWorkflowRunAttempt({
@@ -105,17 +98,8 @@ jobs:
             let artifacts = [];
             const earlierAttempts = [];
             if (run) {
-              jobs = (await github.paginate(github.rest.actions.listJobsForWorkflowRunAttempt, {
-                ...repository, run_id: run.id, attempt_number: run.run_attempt, per_page: 100,
-              })).map(job => ({
-                name: job.name, conclusion: job.conclusion, started_at: job.started_at, completed_at: job.completed_at,
-              }));
-              artifacts = (await github.paginate(github.rest.actions.listWorkflowRunArtifacts, {
-                ...repository, run_id: run.id, per_page: 100,
-              })).map(artifact => ({
-                id: artifact.id, name: artifact.name, expired: artifact.expired,
-                head_sha: artifact.workflow_run?.head_sha ?? null, created_at: artifact.created_at,
-              }));
+              jobs = await attemptJobs(github, repository, run);
+              artifacts = await runArtifacts(github, repository, run);
               for (let attempt = 1; attempt < run.run_attempt; attempt += 1) {
                 const { data } = await github.rest.actions.getWorkflowRunAttempt({
                   ...repository, run_id: run.id, attempt_number: attempt,
@@ -146,7 +130,7 @@ jobs:
               main_sha: main.commit.sha,
               repository: `${repository.owner}/${repository.repo}`,
               workflow_id: workflow.id,
-              run: described(run),
+              run: run && describeRun(run),
               jobs,
               artifacts,
               earlier_attempts: earlierAttempts,

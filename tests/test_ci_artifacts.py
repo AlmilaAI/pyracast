@@ -270,9 +270,13 @@ def test_the_release_judges_the_ci_attempt_that_triggered_it() -> None:
         "github.rest.actions.getWorkflowRunAttempt({ ...repository, "
         "run_id: Number(source.id), attempt_number: Number(source.run_attempt), })"
     ) in script
+    assert "jobs = await attemptJobs(github, repository, run);" in script
+    run_facts = " ".join(
+        (WORKFLOWS.parent / "scripts/run_facts.cjs").read_text(encoding="utf-8").split()
+    )
     assert (
         "github.paginate(github.rest.actions.listJobsForWorkflowRunAttempt, { ...repository, "
         "run_id: run.id, attempt_number: run.run_attempt, per_page: 100, })"
-    ) in script
+    ) in run_facts
     assert "getWorkflowRun(" not in script
     assert "listJobsForWorkflowRun," not in script
