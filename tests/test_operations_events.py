@@ -520,7 +520,10 @@ def test_the_runbook_says_what_to_do_in_each_state_the_host_reports() -> None:
 
     assert section
     listed = re.findall(r"^- `([a-z_]+)`: \S", section[1], re.M)
-    assert sorted(listed) == sorted(RELEASE_RECOVERY_STATES | {"database_unchanged"})
+    assert sorted(listed) == sorted(
+        RELEASE_RECOVERY_STATES
+        | {"database_unchanged", "unit_start_unfinished", "unit_start_failed"}
+    )
     assert "`database_unchanged`" in means
     assert "`unit_start_unfinished`" in means
     for path in RECOVERY_TEXTS:
