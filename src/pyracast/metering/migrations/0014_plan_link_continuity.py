@@ -42,6 +42,14 @@ def forget_manual_plant_codes(apps: Apps, schema_editor: BaseDatabaseSchemaEdito
     )
 
 
+def forget_revoked_discoveries(apps: Apps, schema_editor: BaseDatabaseSchemaEditor) -> None:
+    # Reverse only: the earlier code queues a new discovery for a revision without a job.
+    stored_rows(apps, schema_editor, "metering.ScheduleDiscoveryJob").filter(
+        last_error="revoked"
+    ).delete()
+    fire_deferred_checks(schema_editor)
+
+
 class Migration(migrations.Migration):
     dependencies: ClassVar = [
         ("metering", "0013_background_collection"),
@@ -106,6 +114,7 @@ class Migration(migrations.Migration):
         migrations.RemoveConstraint(
             model_name="schedulediscoveryjob", name="schedulediscoveryjob_last_error_chk"
         ),
+        migrations.RunPython(migrations.RunPython.noop, forget_revoked_discoveries),
         migrations.AlterField(
             model_name="schedulediscoveryjob",
             name="last_error",
