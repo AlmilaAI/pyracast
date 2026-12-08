@@ -1,4 +1,4 @@
-module github.com/erkurtharun/pyracast/deploy/gateway
+module github.com/AlmilaAI/pyracast/deploy/gateway
 
 go 1.27.4
 
