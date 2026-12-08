@@ -1,6 +1,6 @@
 from dataclasses import replace
 from datetime import UTC, date, datetime, time, timedelta
-from typing import Any
+from typing import Any, cast
 
 import httpx
 import pytest
@@ -11,7 +11,7 @@ from django.test import Client
 from django.utils import timezone
 
 from pyracast.accounts.authorization import Member, Platform
-from pyracast.epias import TIMEZONE, EpiasDay, EpiasPlant
+from pyracast.epias import TIMEZONE, EpiasClient, EpiasDay, EpiasPlant
 from pyracast.hosted_weather.points import rounded_point
 from pyracast.incidents.candidates import RejectCandidate, review_candidate
 from pyracast.incidents.detection_state import (
@@ -351,7 +351,7 @@ def verify_reconnect(monkeypatch: pytest.MonkeyPatch, plant_id: int, client: Fix
     with monkeypatch.context() as clock:
         clock.setattr(timezone, "now", lambda: afternoon)
         assert reserve(afternoon, "look_up_eic") == ("look_up_eic", lookup.pk)
-        run_eic_lookup(lookup.pk, client=client)  # type: ignore[arg-type]
+        run_eic_lookup(lookup.pk, client=cast(EpiasClient, client))
 
 
 @pytest.mark.parametrize("declaration_changes", [False, True])

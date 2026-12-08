@@ -133,13 +133,24 @@ def test_a_changed_or_restored_connection_records_a_new_revision(
 
 def test_a_revision_holds_only_a_usable_identity(monkeypatch: pytest.MonkeyPatch) -> None:
     _, _, linked = connected(monkeypatch)
-    for values in (
-        {"revision": 0},
-        {"provider_plant_id": 0},
-        {"eic": ""},
-        {"revision": 1},
+    for values, sqlstate, constraints in (
+        (
+            {"revision": 0, "meter_period_start": 0},
+            "23514",
+            {
+                "epiasconnectionrevision_revision_chk",
+                "epiasconnectionrevision_meter_period_start_chk",
+            },
+        ),
+        ({"provider_plant_id": 0}, "23514", {"epiasconnectionrevision_provider_plant_id_chk"}),
+        ({"eic": ""}, "23514", {"epiasconnectionrevision_eic_chk"}),
+        (
+            {"revision": 1, "meter_period_start": 1},
+            "23505",
+            {"epiasconnectionrevision_connection_revision_uniq"},
+        ),
     ):
-        with pytest.raises(IntegrityError), transaction.atomic():
+        with pytest.raises(IntegrityError) as error, transaction.atomic():
             revisions().create(
                 connection=linked,
                 **{
@@ -151,6 +162,9 @@ def test_a_revision_holds_only_a_usable_identity(monkeypatch: pytest.MonkeyPatch
                 }
                 | values,
             )
+        cause = error.value.__cause__
+        assert getattr(cause, "sqlstate", None) == sqlstate
+        assert getattr(getattr(cause, "diag", None), "constraint_name", None) in constraints
 
 
 def day_end(plant: Plant) -> datetime:
