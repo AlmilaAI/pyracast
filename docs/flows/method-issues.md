@@ -70,9 +70,9 @@ Catch-up checks can issue an unpublished day or recover the morning run of an ol
 member. A check read before its label deadline (06:25 for a window check, the next grid point
 otherwise, 09:25 for the final check) displays the window reference or its check time; a late
 check displays the time its weather was in hand. A retry reuses its first attempt's weather
-snapshot and label. No claim from 09:25 on writes today; today keeps yesterday's day-ahead
-issue. The worker uses the morning's committed issues to find missing runs after a restart. A
-known permanent gap for that day needs no further check. A catch-up keeps the morning
+snapshot and label. No claim from 09:25 on writes today; today keeps the newest issue it
+already has, yesterday's day-ahead issue when the whole morning was missed. The worker uses
+the morning's committed issues to find missing runs after a restart. A known permanent gap for that day needs no further check. A catch-up keeps the morning
 reference for gate, history, meter, facts and configuration.
 
 ## Data
@@ -112,7 +112,8 @@ or writing an issue.
   It bounds the update by the send slot and the issue time by the preparation deadline and
   uses the issue's saved 60-minute figures. A late issue's label is the time its check's
   weather was in hand, so a reminder whose send slot is earlier never selects it. The email
-  waits only for the morning window and judges freshness by the morning reference. If today's update fails, the email uses the
+  waits for a morning job in its window and, from 09:25, for the morning's final check still in
+  flight, and judges freshness by the morning reference. If today's update fails, the email uses the
   newest earlier eligible issue for today. The delivery stores tomorrow's selected issue.
   See [reminder delivery](reminder-delivery.md).
 
@@ -129,7 +130,7 @@ or writing an issue.
 | Insufficient inputs | Reconsider the day at the next window check. Record the failure at the final window check or when a refused key closes the window. An unsuccessful or unchanged catch-up computation writes no issue. |
 | 40 s request start cutoff reached | Record each needed run skipped for time as a `transient` miss with `requested` false and compute ready days from held runs. |
 | Compute budget or calculation failure | Retry with held weather and the first attempt's weather snapshot. The check record retains the first attempt's start, observations and committed days. A retry is paid only for a check later than the started check. When the window's attempts run out, record exhaustion for the days without a row and hand over to catch-up. |
-| Lost lease | Keep the spent attempt. Resume a check with saved observations and include its earlier commits in the record. Otherwise the unpaid reclaim skips to the next grid check, recomputes the window end at 05:55 before 06:25, or, after its check's label deadline, computes nothing and hands the next unstarted check to a fresh claim. An earlier interruption or failure never consumes the final check. A later morning supersedes yesterday's job. |
+| Lost lease | Keep the spent attempt. Resume a check with saved observations and include its earlier commits in the record. Otherwise the unpaid reclaim skips to the next grid check, recomputes the window end at 05:55 before 06:25, or, after its check's label deadline, computes nothing and hands the next unstarted check to a fresh claim; an interrupted final check is recomputed unpaid from held weather. An earlier interruption or failure never consumes the final check. A later morning supersedes yesterday's job. |
 | Location revision or approval changed before commit | End the job as stale and keep committed issues with their recorded provenance. |
 
 ## Rules and invariants

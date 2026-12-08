@@ -6,7 +6,7 @@ from pyracast.forecast_method.contract import Member
 from pyracast.irradiance import local_day_bounds
 from pyracast.plants.measurements import meter_configurations_at, select_configuration_meter
 from pyracast.plants.models import MethodIssue, MethodIssueStatus, PlantConfiguration
-from pyracast.update_clock import catch_up_checks, check_deadline, window_checks
+from pyracast.update_clock import catch_up_checks, check_deadline, grid_passed, window_checks
 
 from .assemble import daylight_starts, horizons, hours_on, slot_day
 from .fetching import COMPLETE, LATE, SETTLED, RunCheck, RunOutcome
@@ -46,8 +46,7 @@ def check_label(
 
 
 def late_claim_at(slot_at: datetime, claimed_at: datetime) -> datetime | None:
-    final = catch_up_checks(slot_at)[-1]
-    return claimed_at if claimed_at >= check_deadline(slot_at, final) else None
+    return claimed_at if grid_passed(slot_at, claimed_at) else None
 
 
 def checked_days(
@@ -171,7 +170,8 @@ class MorningCheck:
         if self.refused:
             return None
         window = window_checks(self.site.slot)
-        missing_days = set(self.checked) - self.progress.issued.keys()
+        checked = set(self.checked)
+        missing_days = checked - self.progress.issued.keys()
         if not self.catch_up and self.at < window[-1]:
             if not missing_days:
                 return None
@@ -185,6 +185,7 @@ class MorningCheck:
             (day, member) not in gaps
             and not picked_gate(row, member, gate_run(member, self.site.slot))
             for day, row in self.progress.issued.items()
+            if day in checked
             for member in Member
         )
         if (missing_days or recoverable) and (
