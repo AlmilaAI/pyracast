@@ -130,27 +130,27 @@ def _connection_jobs(
     )
 
 
+def _job_slots(jobs: QuerySet[EpiasCollectionJob]) -> set[tuple[str, date]]:
+    return set(_slots(jobs.values_list("source_kind", "target_date").distinct()))
+
+
 def _collected_before(
-    connection: EpiasConnection, configuration: PlantConfiguration
+    connection: EpiasConnection, jobs: QuerySet[EpiasCollectionJob]
 ) -> set[tuple[str, date]]:
-    """Slots an earlier activation of the meter period collected for this configuration."""
-    return set(
-        _slots(
-            _connection_jobs(connection, configuration)
-            .filter(
-                Q(
-                    source_kind=EpiasSourceKind.REALTIME_GENERATION,
-                    provider_plant__id=connection.provider_plant_id,
-                )
-                | Q(
-                    source_kind=EpiasSourceKind.SETTLEMENT_INJECTION,
-                    provider_plant__id=connection.settlement_plant_id,
-                ),
-                connection_revision__lt=connection.revision,
-                status=EpiasJobStatus.SUCCEEDED,
-                provider_plant__eic=connection.eic,
+    """Slots an earlier activation of the meter period collected among these jobs."""
+    return _job_slots(
+        jobs.filter(
+            Q(
+                source_kind=EpiasSourceKind.REALTIME_GENERATION,
+                provider_plant__id=connection.provider_plant_id,
             )
-            .values_list("source_kind", "target_date")
+            | Q(
+                source_kind=EpiasSourceKind.SETTLEMENT_INJECTION,
+                provider_plant__id=connection.settlement_plant_id,
+            ),
+            connection_revision__lt=connection.revision,
+            status=EpiasJobStatus.SUCCEEDED,
+            provider_plant__eic=connection.eic,
         )
     )
 
@@ -170,6 +170,36 @@ def _uncovered(eligible: ProductionRange, held: set[tuple[str, date]]) -> Produc
     )
 
 
+def _oldest_target(eligible: ProductionRange) -> date | None:
+    return min(
+        (*eligible.realtime_days, *(month for month, _ in eligible.settlement_months)),
+        default=None,
+    )
+
+
+def _initial_batch(
+    connection: EpiasConnection,
+    configuration: PlantConfiguration,
+    slot: datetime,
+    now: datetime,
+) -> tuple[ProductionRange, set[tuple[str, date]]]:
+    """The initial range without the slots the meter period collected or the activation holds
+    at another time, and the slots among them the activation already holds at `slot`."""
+    if slot > now:
+        return ProductionRange(), set()
+    eligible = _initial_range(connection, slot, now)
+    if connection.settlement_plant_id is None:
+        eligible = ProductionRange(eligible.realtime_days)
+    oldest = _oldest_target(eligible)
+    if oldest is None:
+        return eligible, set()
+    jobs = _connection_jobs(connection, configuration).filter(target_date__gte=oldest)
+    activation = jobs.filter(connection_revision=connection.revision)
+    at_slot = _job_slots(activation.filter(scheduled_for=slot))
+    elsewhere = _job_slots(activation.exclude(scheduled_for=slot)) - at_slot
+    return _uncovered(eligible, _collected_before(connection, jobs) | elsewhere), at_slot
+
+
 def uncollected_initial_slots(
     connection: EpiasConnection,
     configuration: PlantConfiguration,
@@ -178,19 +208,8 @@ def uncollected_initial_slots(
 ) -> ProductionRange:
     """The initial batch's slots that neither an earlier activation of the meter period
     collected nor the current activation holds a job for."""
-    if slot > now:
-        return ProductionRange()
-    eligible = _initial_range(connection, slot, now)
-    if connection.settlement_plant_id is None:
-        eligible = ProductionRange(eligible.realtime_days)
-    held = _collected_before(connection, configuration) | set(
-        _slots(
-            _connection_jobs(connection, configuration)
-            .filter(connection_revision=connection.revision)
-            .values_list("source_kind", "target_date")
-        )
-    )
-    return _uncovered(eligible, held)
+    batch, at_slot = _initial_batch(connection, configuration, slot, now)
+    return _uncovered(batch, at_slot)
 
 
 def _nightly_slot(
@@ -247,10 +266,7 @@ def enqueue_connection(
     today = market_slot.astimezone(MARKET_ZONE).date()
     yesterday = _prior_day(today, 1)
     eligible = (
-        _uncovered(
-            _initial_range(connection, scheduled_for, now),
-            _collected_before(connection, configuration),
-        )
+        _initial_batch(connection, configuration, scheduled_for, now)[0]
         if initial
         else production_range(connection, today)
     )

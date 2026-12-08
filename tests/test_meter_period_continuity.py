@@ -37,7 +37,11 @@ from pyracast.metering.models import (
     ScheduleDiscoveryJob,
 )
 from pyracast.metering.operations import disconnect_epias, reconnect_epias
-from pyracast.metering.scheduler import enqueue_due_epias_jobs, repair_connection
+from pyracast.metering.scheduler import (
+    enqueue_due_epias_jobs,
+    enqueue_settlement_backfill,
+    repair_connection,
+)
 from pyracast.method_forecasts import outage_runtime
 from pyracast.method_forecasts.outage_reference_benchmark import scope_digest
 from pyracast.method_forecasts.outage_runtime import (
@@ -528,6 +532,27 @@ def test_a_reconnect_requests_again_only_the_settlement_months_without_a_success
     monkeypatch.setattr(timezone, "now", lambda: NOW + 5 * HOUR)
     enqueue_due_epias_jobs(now=NOW + 5 * HOUR)
     assert set(EpiasCollectionJob.objects.values_list("pk", flat=True)) == identifiers
+
+
+def test_a_missing_initial_day_is_queued_alone_beside_months_learnt_later(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _, _, linked = connected(monkeypatch)
+    EpiasConnection.objects.filter(pk=linked.pk).update(settlement_plant_id=17)
+    linked.refresh_from_db()
+    assert enqueue_settlement_backfill(linked, NOW + HOUR)
+    hole = EpiasCollectionJob.objects.filter(connection=linked, source_kind=REALTIME).order_by(
+        "-target_date"
+    )[40]
+    hole.delete()
+    held = set(EpiasCollectionJob.objects.values_list("pk", flat=True))
+
+    monkeypatch.setattr(timezone, "now", lambda: NOW + 2 * HOUR)
+    enqueue_due_epias_jobs(now=NOW + 2 * HOUR)
+    added = EpiasCollectionJob.objects.exclude(pk__in=held)
+    assert list(added.values_list("source_kind", "target_date")) == [(REALTIME, hole.target_date)]
+    assert enqueue_due_epias_jobs(now=NOW + 2 * HOUR) == []
+    assert added.count() == 1
 
 
 def test_the_night_after_a_reconnect_rereads_the_week_and_repairs_only_what_the_period_lacks(
