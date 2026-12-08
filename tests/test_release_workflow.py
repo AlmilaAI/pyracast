@@ -2584,15 +2584,17 @@ def test_the_run_facts_name_each_run_its_jobs_of_one_attempt_and_its_artifacts()
         assert selection not in script
 
 
-QUEUE_BRANCH_ARGS = (
+QUEUED_PULL_REQUEST_ARGS = (
     "${{ github.event_name == 'merge_group' && "
-    "format('-Dsonar.branch.name={0}', steps.queued.outputs.branch) || '' }}"
+    "format('-Dsonar.pullrequest.key={0} -Dsonar.pullrequest.branch={1} "
+    "-Dsonar.pullrequest.base=main', steps.queued.outputs.pull_request, "
+    "steps.queued.outputs.branch) || '' }}"
 )
 
 
-def test_a_merge_queue_run_analyses_its_queue_commit_as_a_sonar_branch() -> None:
+def test_a_merge_queue_run_analyses_its_queue_commit_as_its_pull_request_into_main() -> None:
     sonar = ci_jobs()["sonar"]
-    queued = step(sonar, "Name the merge queue branch")
+    queued = step(sonar, "Name the queued pull request")
     (scan,) = [
         candidate
         for candidate in sonar["steps"]
@@ -2605,8 +2607,8 @@ def test_a_merge_queue_run_analyses_its_queue_commit_as_a_sonar_branch() -> None
     assert "${{" not in queued["run"]
     validate = step(sonar, "Validate Sonar configuration")
     assert sonar["steps"].index(queued) < sonar["steps"].index(validate)
-    assert scan["with"] == {"args": QUEUE_BRANCH_ARGS}
-    assert "sonar.pullrequest" not in (WORKFLOWS / "ci.yml").read_text(encoding="utf-8")
+    assert scan["with"] == {"args": QUEUED_PULL_REQUEST_ARGS}
+    assert "sonar.branch.name" not in (WORKFLOWS / "ci.yml").read_text(encoding="utf-8")
 
 
 def test_the_first_job_has_one_name_in_ci_and_in_the_release_proof() -> None:

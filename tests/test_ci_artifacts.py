@@ -182,7 +182,9 @@ def test_sonar_project_identity_comes_from_the_repository_variables() -> None:
     }
     assert scan["with"] == {
         "args": "${{ github.event_name == 'merge_group' && "
-        "format('-Dsonar.branch.name={0}', steps.queued.outputs.branch) || '' }}"
+        "format('-Dsonar.pullrequest.key={0} -Dsonar.pullrequest.branch={1} "
+        "-Dsonar.pullrequest.base=main', steps.queued.outputs.pull_request, "
+        "steps.queued.outputs.branch) || '' }}"
     }
 
 
