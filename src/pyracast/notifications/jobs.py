@@ -1,6 +1,6 @@
 import logging
 import uuid
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
@@ -33,7 +33,7 @@ from pyracast.notifications.models import (
     PreparedMessageKind,
 )
 from pyracast.notifications.operations import recipient_limit
-from pyracast.notifications.preparation import prepare_delivery
+from pyracast.notifications.preparation import defer_for_morning_forecast, prepare_delivery
 from pyracast.notifications.recipients import (
     Resolved,
     carries_exactly,
@@ -168,9 +168,57 @@ def _mark_transmit(
         return True
 
 
-def _claim(
-    delivery_id: int, clock: Clock
-) -> tuple[NotificationDelivery, EmailMultiAlternatives, uuid.UUID, datetime] | None:
+@dataclass(frozen=True, slots=True)
+class ReminderClaim:
+    delivery: NotificationDelivery
+    token: uuid.UUID
+    now: datetime
+    addresses: list[str]
+
+
+def _freeze_unavailable(
+    delivery: NotificationDelivery, now: datetime, frozen: bool
+) -> EmailMultiAlternatives:
+    """Freezes the plain notice; a delivery prepared before keeps its day-ahead link and time."""
+    if frozen:
+        delivery.prepared_at = delivery.prepared_at or delivery.scheduled_for
+    else:
+        delivery.snapshot_id, delivery.method_issue_id, delivery.prepared_at = None, None, now
+    delivery.today_issue_id = None
+    delivery.forecast_kind = PreparedMessageKind.UNAVAILABLE
+    delivery.forecast_complete = None
+    message, delivery.prepared_message = build_unavailable_message(delivery)
+    delivery.save(
+        update_fields=(
+            "snapshot",
+            "method_issue",
+            "today_issue",
+            "prepared_at",
+            "forecast_kind",
+            "forecast_complete",
+            "prepared_message",
+        )
+    )
+    return message
+
+
+def _prepared_message(
+    delivery: NotificationDelivery, now: datetime
+) -> EmailMultiAlternatives | None:
+    frozen = delivery.prepared_message is not None
+    try:
+        if defer_for_morning_forecast(delivery, now):
+            return None
+        prepare_delivery(delivery, now)
+        return build_message(delivery)
+    except DatabaseError:
+        raise
+    except Exception as error:
+        log_failure(logger, "notification_preparation_failed", error, delivery_id=delivery.pk)
+        return _freeze_unavailable(delivery, now, frozen)
+
+
+def _claim(delivery_id: int, clock: Clock) -> tuple[ReminderClaim, EmailMultiAlternatives] | None:
     with transaction.atomic():
         _lock_workspace(delivery_id)
         limit = recipient_limit(lock=True)
@@ -182,50 +230,23 @@ def _claim(
             if expired(delivery, now):
                 _recover_interrupted(delivery, now)
             return None
-        if (
-            delivery.status
-            not in {NotificationDeliveryStatus.PENDING, NotificationDeliveryStatus.RETRY}
-            or delivery.available_at > now
-        ):
+        if delivery.status not in WAITING or delivery.available_at > now:
             return None
         resolved, reason = _authorize(delivery, limit)
         if resolved is None:
-            delivery.status, delivery.last_error = NotificationDeliveryStatus.SKIPPED, reason
-            delivery.save()
+            _skip(delivery, reason)
             return None
         if now - delivery.scheduled_for > MAX_LATENESS:
-            delivery.status, delivery.last_error = (
-                NotificationDeliveryStatus.SKIPPED,
-                NotificationDeliveryError.MISSED_SCHEDULE,
-            )
-            delivery.save()
+            _skip(delivery, NotificationDeliveryError.MISSED_SCHEDULE)
             return None
-        frozen = delivery.prepared_message is not None
-        frozen_snapshot_id, frozen_at = delivery.snapshot_id, delivery.prepared_at
-        frozen_issue_id = delivery.method_issue_id
-        try:
-            if not prepare_delivery(delivery, now):
-                return None
-            message = build_message(delivery)
-        except DatabaseError:
-            raise
-        except Exception as error:
-            log_failure(logger, "notification_preparation_failed", error, delivery_id=delivery.pk)
-            delivery.snapshot_id, delivery.prepared_at = None, now
-            delivery.method_issue_id = None
-            delivery.today_issue_id = None
-            if frozen:
-                delivery.snapshot_id = frozen_snapshot_id
-                delivery.method_issue_id = frozen_issue_id
-                delivery.prepared_at = frozen_at or delivery.scheduled_for
-            delivery.forecast_kind = PreparedMessageKind.UNAVAILABLE
-            delivery.forecast_complete = None
-            message, delivery.prepared_message = build_unavailable_message(delivery)
+        message = _prepared_message(delivery, now)
+        if message is None:
+            return None
         message.bcc = resolved.addresses
         token = take(delivery, NotificationDeliveryStatus.SENDING, now, LEASE_DURATION)
         delivery.transmit_started_at = None
         delivery.save()
-        return delivery, message, token, now
+        return ReminderClaim(delivery, token, now, resolved.addresses), message
 
 
 def process_notification(delivery_id: int, now: datetime) -> bool:
@@ -235,7 +256,8 @@ def process_notification(delivery_id: int, now: datetime) -> bool:
     )
     if claimed is None:
         return False
-    delivery, message, token, now = claimed
+    claim, message = claimed
+    delivery, token, now = claim.delivery, claim.token, claim.now
     available_at = now
     error_code: str
     transmitting = False

@@ -3,11 +3,10 @@ from datetime import timedelta
 import pytest
 
 from pyracast.notifications.models import NotificationDelivery
-from pyracast.notifications.preparation import prepare_delivery
 from pyracast.notifications.scheduler import enqueue_due
 from tests.support.invariants import stored_again
 from tests.support.method_email import TOMORROW, enroll_reminder, issue
-from tests.support.notifications import SLOT, configured
+from tests.support.notifications import SLOT, configured, prepare_without_wait
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -25,7 +24,7 @@ def test_delivery_completeness_matches_the_electrical_total(
         stored_again(selected)
     delivery = NotificationDelivery.objects.get(pk=enqueue_due(SLOT)[0])
 
-    assert prepare_delivery(delivery, SLOT)
+    prepare_without_wait(delivery, SLOT)
 
     assert delivery.prepared_message is not None
     assert delivery.method_issue_id == selected.pk
@@ -37,6 +36,6 @@ def test_delivery_completeness_matches_the_electrical_total(
 def test_unavailable_delivery_has_no_complete_total() -> None:
     configured()
     delivery = NotificationDelivery.objects.get(pk=enqueue_due(SLOT)[0])
-    assert prepare_delivery(delivery, SLOT)
+    prepare_without_wait(delivery, SLOT)
     assert delivery.prepared_message is not None
     assert delivery.forecast_complete is False
