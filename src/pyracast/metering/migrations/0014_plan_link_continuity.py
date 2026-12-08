@@ -26,6 +26,22 @@ def verified_by_first_revision(apps: Apps, schema_editor: BaseDatabaseSchemaEdit
     fire_deferred_checks(schema_editor)
 
 
+def forget_manual_plant_codes(apps: Apps, schema_editor: BaseDatabaseSchemaEditor) -> None:
+    # The earlier check allows no manual plant code, and the identity guard refuses changing one.
+    schema_editor.execute(
+        "ALTER TABLE metering_officialschedulemapping "
+        "DISABLE TRIGGER officialschedulemapping_identity_guard"
+    )
+    stored_rows(apps, schema_editor, "metering.OfficialScheduleMapping").filter(
+        source="manual", plant_eic__isnull=False
+    ).update(plant_eic=None)
+    fire_deferred_checks(schema_editor)
+    schema_editor.execute(
+        "ALTER TABLE metering_officialschedulemapping "
+        "ENABLE TRIGGER officialschedulemapping_identity_guard"
+    )
+
+
 class Migration(migrations.Migration):
     dependencies: ClassVar = [
         ("metering", "0013_background_collection"),
@@ -53,10 +69,10 @@ class Migration(migrations.Migration):
                 to=settings.AUTH_USER_MODEL,
             ),
         ),
-        migrations.RunPython(verified_by_first_revision, migrations.RunPython.noop),
         migrations.RemoveConstraint(
             model_name="officialschedulemapping", name="officialschedulemapping_provenance_chk"
         ),
+        migrations.RunPython(verified_by_first_revision, forget_manual_plant_codes),
         migrations.AddConstraint(
             model_name="officialschedulemapping",
             constraint=models.CheckConstraint(
