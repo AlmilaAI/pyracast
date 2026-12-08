@@ -3256,7 +3256,7 @@
   ["usersessions_usersession", "usersessions_usersession_user_id_not_null", "n", "NOT NULL user_id", "false", "false", "true", "false", "true"]
  ],
  "extensions": [
-  ["btree_gist", "1.8", "public"],
+  ["btree_gist", "1.9", "public"],
   ["plpgsql", "1.0", "pg_catalog"]
  ],
  "functions": [
