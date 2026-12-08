@@ -57,6 +57,7 @@ TOOLING = frozenset(
         "test_host_secrets",
         "test_image_scans",
         "test_infrastructure_settings",
+        "test_merge_queue",
         "test_npm_audit",
         "test_openmeteo_access",
         "test_openmeteo_script",

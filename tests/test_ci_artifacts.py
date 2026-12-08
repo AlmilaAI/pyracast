@@ -81,8 +81,6 @@ def test_every_uploaded_artifact_has_a_consumer_or_is_a_report() -> None:
                 ), name
         elif name.startswith("release-images-"):
             assert (source, identifier) == ("ci.yml", "deployment")
-        elif name.startswith("pr-tested-"):
-            assert (source, identifier) == ("ci.yml", "pr_tested")
         elif name.startswith("ci-tree-"):
             assert (source, identifier) == ("ci.yml", "same_tree")
             assert "listArtifactsForRepo" in str(ci_jobs()[identifier]["steps"])
