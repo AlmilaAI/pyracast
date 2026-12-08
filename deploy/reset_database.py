@@ -431,11 +431,21 @@ def current_session(host: Host) -> Session | None:
     if not isinstance(data, dict):
         raise TypeError("the session is not a JSON object")
     session = Session(**{key: value for key, value in data.items() if key in SESSION_FIELDS})
+    if not isinstance(session.marker, str):
+        raise TypeError("the session names no marker identity")
     return session if host.marker.read_text().strip() == session.marker else None
 
 
+def session_record(session: Session) -> dict[str, object]:
+    # Helpers released before this field refuse it, so it is written only when true.
+    record = dataclasses.asdict(session)
+    if not session.restoring:
+        del record["restoring"]
+    return record
+
+
 def save_session(host: Host, session: Session) -> None:
-    write_synced(host.session, json.dumps(dataclasses.asdict(session), indent=2, sort_keys=True))
+    write_synced(host.session, json.dumps(session_record(session), indent=2, sort_keys=True))
 
 
 def withdraw_release_run(host: Host) -> None:

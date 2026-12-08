@@ -87,12 +87,13 @@ def release_blocked_since(marker: Path) -> float | None:
     # The installer records the start in the marker it creates; a marker of the reset helper,
     # or of an installer before that record, counts from its file time, which no attempt renews.
     try:
-        content = marker.read_text()
         modified = marker.stat().st_mtime
     except FileNotFoundError:
         return None
     try:
-        began = datetime.fromisoformat(json.loads(content)["started_at"])
+        began = datetime.fromisoformat(json.loads(marker.read_text())["started_at"])
+    except FileNotFoundError:
+        return None
     except (ValueError, TypeError, KeyError):
         return modified
     return began.timestamp() if began.tzinfo is not None else modified

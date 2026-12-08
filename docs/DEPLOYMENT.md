@@ -668,13 +668,13 @@ start it, and the runtime role's password changes only while no API or web conta
 | --- | --- | --- | --- | --- |
 | Refused before the lock, the lock timed out, or preflight failed (staging, images, checks, provisioning, plan, `check_secrets`) | unchanged | unchanged | unchanged | fix the cause and release again; an earlier maintenance's recovery still applies |
 | Failed before `migrate`, previous release resumed | removed | previous | previous release | fix the cause and release again |
-| Failed; the database is unchanged in this maintenance | yes | previous | PostgreSQL, RabbitMQ and the notice, as the log says | `abort` |
+| Failed; the database is unchanged in this maintenance | yes | previous | PostgreSQL, RabbitMQ and the notice, as the log says | `abort`, unless `broker-opened.json` names a broker image other than `current`'s: then `support_changed` under "Host recovery states" |
 | Failed; the database changed (a release reached `migrate`, or a `reset` or `restore` ran) | yes | previous | PostgreSQL, RabbitMQ and the notice, as the log says | a forward fix, or `restore --confirm` the session's object |
 | The session file cannot be read | yes | previous | as above | none the helper accepts; the log names the file |
 | A stop or the password change failed: this row applies before the rows above | yes | previous | what `compose ps` lists | with the database unchanged the host recovers it; otherwise stop it, run the password command below, then the recovery of the session's row |
 | First installation failed after its marker | yes | none | PostgreSQL, the notice, as the log says | fix the cause and release again |
 | Failed after promotion | removed | new | new release | the printed command that finishes the release |
-| Killed or rebooted after the marker, before promotion | yes | previous | after a reboot PostgreSQL and RabbitMQ | before the recovery point with the broker unchanged the host serves the previous release by itself, then release again; otherwise its alert names the state: release again, or stop the application, run the password command, then the recovery `python3 /opt/pyracast/releases/<release>/deploy/release_record.py /etc/pyracast/host.json recovery` prints |
+| Killed or rebooted after the marker, before promotion | yes | previous | after a reboot PostgreSQL and RabbitMQ | before the recovery point with the broker unchanged the host serves the previous release by itself, then release again; otherwise its alert names the state, and that state's procedure under "Host recovery states" comes first: release again, or stop the application, run the password command, then the recovery `python3 /opt/pyracast/releases/<release>/deploy/release_record.py /etc/pyracast/host.json recovery` prints, never under `support_changed` |
 | Killed after `current` moved | yes | new | the new release, or after a reboot PostgreSQL and RabbitMQ | `bash /opt/pyracast/current/deploy/install-units.sh install /opt/pyracast/current && rm /var/lib/pyracast/release-blocked && systemctl start pyracast.service` |
 
 The recovery commands are
@@ -715,7 +715,8 @@ PostgreSQL checkpoint `.pyracast-pg19-writes`.
   release, follow "Killed after `current` moved".
 - `support_changed`: a broker image other than `current`'s opened the broker data in this
   maintenance (`broker-opened.json` names it), or `current`'s broker container is missing or
-  runs another image. Release the same revision again so its broker serves.
+  runs another image. Release the same revision again so its broker serves. Do not run `abort`
+  or `restore`, even when the log printed them: both start `current`'s broker on that data.
 - `postgres_upgrade`: retry a PostgreSQL 19 release, or use the major-upgrade recovery procedure
   above.
 - `restart_inputs_unavailable`: the runtime secrets of `current` could not be written or its

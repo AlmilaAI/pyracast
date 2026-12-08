@@ -31,6 +31,7 @@ HELPER_MARKER = re.compile(r"[0-9a-f]{32}")
 REVISION = re.compile(r"[0-9a-f]{40}")
 # install-release.sh names a release directory <commit>-<image digest prefix>.
 RELEASE_NAME = re.compile(r"[0-9a-f]{40}-[0-9a-f]{12}")
+MARKER_DIGEST = re.compile(r"[0-9a-f]{64}")
 ATTEMPTS_PER_BOOT = 3
 UNIT = "pyracast.service"
 
@@ -154,8 +155,10 @@ def broker_record(host: Host) -> tuple[str, list[str]] | None:
         return None
     data = json.loads(path.read_text())
     marker, images = data["marker"], data["images"]
-    if not isinstance(marker, str) or not isinstance(images, list):
-        raise ValueError("the broker record is not a marker with a list of images")
+    if not isinstance(marker, str) or not MARKER_DIGEST.fullmatch(marker):
+        raise ValueError("the broker record names no marker digest")
+    if not isinstance(images, list):
+        raise ValueError("the broker record lists no images")
     if not all(isinstance(image, str) for image in images):
         raise ValueError("the broker record lists an image that is not a reference")
     return marker, images
@@ -259,6 +262,14 @@ def switch_runtime_of_current(host: Host) -> None:
     )
 
 
+def record_phase(host: Host, progress: Progress, phase: Phase) -> None:
+    # The outcome is reported even when the data disk cannot record it.
+    try:
+        save_progress(host, dataclasses.replace(progress, phase=phase))
+    except OSError as error:
+        print_safely(reset_database.outcome("Recording the recovery's outcome", error), error=True)
+
+
 def rerun(host: Host) -> str:
     return f"python3 {host.release}/deploy/release_recovery.py {host.config}"
 
@@ -293,19 +304,19 @@ def serve_previous_release(host: Host, progress: Progress, revision: str | None)
             reset_database.restore_signals(error.handlers, error.signals)
         # Only a cleanup that wrote the marker back and saw nothing running has stopped.
         if error.marker == "held" and error.running == set():
-            save_progress(host, dataclasses.replace(progress, phase="stopped"))
+            record_phase(host, progress, "stopped")
         alarm(host, RecoveryState.START_FAILED)
         return 1
     except RefusedError as error:
         print_safely(f"Release recovery refused: {error}", error=True)
-        save_progress(host, dataclasses.replace(progress, phase="stopped"))
+        record_phase(host, progress, "stopped")
         alarm(host, RecoveryState.START_FAILED)
         return 1
     except Exception as error:
         print_safely(reset_database.outcome("Release recovery", error), error=True)
         alarm(host, RecoveryState.START_FAILED)
         return 1
-    save_progress(host, dataclasses.replace(progress, phase="done"))
+    record_phase(host, progress, "done")
     recovered(revision, RecoveryState.DATABASE_UNCHANGED)
     print_safely(
         "Release recovery: the previous release serves again on its unchanged database; "
@@ -418,7 +429,7 @@ def main(arguments: list[str] | None = None) -> int:
     options = parser.parse_args(arguments)
     try:
         host = reset_database.load_host(options.host_config)
-    except (OSError, ValueError, KeyError) as error:
+    except (OSError, ValueError, KeyError, TypeError) as error:
         print_safely(
             f"Cannot read the host configuration {options.host_config}: {error!r}", error=True
         )
