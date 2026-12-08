@@ -1,3 +1,4 @@
+from collections.abc import Mapping
 from datetime import date, timedelta
 
 from pyracast.irradiance import local_day_bounds
@@ -15,6 +16,7 @@ def settlement(
     source_kind: str = "settlement_injection",
     identity: dict[str, object] | None = None,
     hours: range = range(24),
+    by_hour: Mapping[int, int] | None = None,
 ) -> EpiasSnapshot:
     start, end = local_day_bounds(day, configuration.timezone)
     stamp = end + timedelta(hours=2, minutes=minute)
@@ -35,7 +37,7 @@ def settlement(
         {
             "period_start": (start + timedelta(hours=h)).isoformat(),
             "period_end": (start + timedelta(hours=h + 1)).isoformat(),
-            "total_mwh": str(value),
+            "total_mwh": str(value if by_hour is None else by_hour.get(h, 0)),
         }
         for h in hours
     ]

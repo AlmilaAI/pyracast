@@ -416,10 +416,12 @@ def test_discovery_rechecks_manual_priority_at_publication(
             )
 
 
+@pytest.mark.parametrize("unit_changed", [False, True], ids=["same_units", "changed_unit"])
 @pytest.mark.parametrize("same_day", [False, True])
-def test_a_new_verified_meter_revision_ends_the_previous_automatic_scope(
+def test_a_new_verified_meter_revision_keeps_or_ends_the_automatic_scope_by_plan_identity(
     trusted: tuple[System, Plant, EpiasConnectionRevision],
     same_day: bool,
+    unit_changed: bool,
 ) -> None:
     _, plant, revision = trusted
     if same_day:
@@ -429,6 +431,7 @@ def test_a_new_verified_meter_revision_ends_the_previous_automatic_scope(
             ends_before=TODAY,
             source=OfficialScheduleSource.EPIAS_PMS,
             connection_revision=revision,
+            verified_revision=revision,
             plant_eic=PLANT_EIC,
             pms_plant_id=71,
         )
@@ -449,13 +452,24 @@ def test_a_new_verified_meter_revision_ends_the_previous_automatic_scope(
             eic=revision.eic,
             connected_at=NOW,
         )
+        if unit_changed:
+            changed = {"id": 841, "eic": "40W000000000941X", "name": "Changed unit"}
+            server.pms_units = [changed]
+            server.bulk_rows = [{**changed, "orgId": 502}]
+            server.known_units = [changed]
         newer = discover_official_schedule_mapping(
             new.connection_id, new.revision, now=NOW, client=provider
         )
     assert newer is not None
+    initial.refresh_from_db()
+    if not unit_changed:
+        assert newer == initial
+        assert initial.verified_revision_id == new.pk
+        assert (initial.ends_before, initial.revoked_at) == (None, None)
+        return
     assert newer.connection_revision_id == new.pk
     assert newer.starts_on == TODAY
-    initial.refresh_from_db()
+    assert initial.revoked_by_id is None
     if same_day:
         assert initial.revoked_at is not None
     else:
