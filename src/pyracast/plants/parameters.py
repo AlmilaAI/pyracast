@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING, NoReturn, Self, TypeIs
 
 from django.utils.translation import gettext_lazy as _
 
-from pyracast.eic import AcceptedEic, EicRefusal, RefusedEic, check_eic_format, normalize_eic
+from pyracast.eic import AcceptedEic, EicRefusal, check_eic_format, normalize_eic
 from pyracast.errors import DomainError, ErrorCode
 from pyracast.plants.models import (
     CONFIGURATION_PARAMETERS,
@@ -43,8 +43,8 @@ def require_eic_format(value: str) -> str:
     match check_eic_format(value):
         case AcceptedEic(code=code):
             return code
-        case RefusedEic(reason=reason):
-            _refuse("eic", EIC_REFUSALS[reason])
+        case refused:
+            _refuse("eic", EIC_REFUSALS[refused.reason])
 
 
 def without_negative_zero[T](value: T) -> T | float:

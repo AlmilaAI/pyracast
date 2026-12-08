@@ -392,8 +392,8 @@ def _require_acceptable_new_eic(previous: str, eic: str, *, confirmed_as_registe
             return False
         case RefusedEic(reason=EicRefusal.MISTYPED) if confirmed_as_registered:
             return True
-        case RefusedEic(reason=reason):
-            raise DomainError(ErrorCode.INVALID_REQUEST, EIC_REFUSALS[reason], field="eic")
+        case refused:
+            raise DomainError(ErrorCode.INVALID_REQUEST, EIC_REFUSALS[refused.reason], field="eic")
 
 
 def _submit(
