@@ -136,14 +136,14 @@ sections and a row here.
 | [backup-and-restore-rehearsal](backup-and-restore-rehearsal.md) | Hourly and pre-release database backups and the weekly restore rehearsal |
 | [database-reset-and-restore](database-reset-and-restore.md) | Reset the production database or restore it from a verified archive, with its Solcast export |
 | [database-migration](database-migration.md) | Database service, role convergence and locked schema migrations |
-| [release-pipeline](release-pipeline.md) | CI image build and scan, release authorization (including the early release of a proven squash merge) and the production release |
+| [release-pipeline](release-pipeline.md) | CI image build and scan, release authorization and production deployment |
 | [infrastructure-provisioning](infrastructure-provisioning.md) | Provision the Google Cloud environment with Terraform |
 | [secret-provisioning](secret-provisioning.md) | Generate, upload and materialise production secrets |
 | [encryption-key-rotation](encryption-key-rotation.md) | Rotate the application key, check and re-encrypt stored secrets |
 | [gmail-sender-authorization](gmail-sender-authorization.md) | Authorise the send-only Gmail sender |
 | [edge-gateway-and-tls](edge-gateway-and-tls.md) | Edge gateway, TLS, per-client limits, maintenance notice and the API process entry |
 | [local-dev-stack](local-dev-stack.md) | Start, stop and inspect the local development stack |
-| [developer-quality-gate](developer-quality-gate.md) | Run the backend and frontend quality gate locally and in CI |
+| [developer-quality-gate](developer-quality-gate.md) | Local and CI quality checks and pull request landing |
 | [dependency-and-code-scanning](dependency-and-code-scanning.md) | Scan code, dependencies and images, including the daily image rescan |
 | [offline-irradiance-calibration](offline-irradiance-calibration.md) | Calibrate the irradiance inverse model offline from exported files |
 | [fixture-demo](fixture-demo.md) | Create or resume a synthetic demo plant and its first forecast locally |
