@@ -56,12 +56,17 @@ from pyracast.method_forecasts.outage_runtime import (
 from pyracast.method_forecasts.weather_history_eligibility import HistorySite, meter_evidence
 from pyracast.openmeteo import satellite
 from pyracast.openmeteo.satellite import SatelliteRequest, SatelliteSeries
+from pyracast.plants import training
+from pyracast.plants.activation import record_activation
+from pyracast.plants.forecast_archive import prepare_forecast_issuances
 from pyracast.plants.measurements import production_identity_at, production_identity_current
-from pyracast.plants.models import CalibrationRun, PlantEvent, ProductionObservation
+from pyracast.plants.models import CalibrationRun, Plant, PlantEvent, ProductionObservation
 from pyracast.plants.outage_signals import DetectionHour, ReferencePiece
+from pyracast.plants.preparation import prepare_calibration
 from pyracast.schema_objects import SCHEMA_OBJECTS
 from tests.support.concurrency import behind_open_transaction, paused_in
-from tests.support.domain import NOW
+from tests.support.domain import NOW, System
+from tests.support.historical_production_identity import record_identity
 from tests.support.meter_periods import (
     CODE,
     OTHER_CODE,
@@ -97,8 +102,11 @@ from tests.support.outage_scan import (
 )
 from tests.support.plant_capacity import FIRST, MORNING, CapacitySite
 from tests.support.plant_capacity import capacity_site as capacity_site
+from tests.support.plant_operations import make_plant, snapshot_for
+from tests.support.plant_training import actual_snapshot_for
 from tests.support.provisional_measurements import DAY as SNAPSHOT_DAY
 from tests.support.provisional_measurements import hourly_readings
+from tests.support.settlement_calibration import settlement
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -1238,6 +1246,97 @@ def test_a_later_activation_without_its_row_takes_the_evidence_out_of_force(
     assert production_identity_at(run, activated - MINUTE)
     assert not production_identity_at(run, NOW)
     assert not production_identity_current(run)
+
+
+def replacement_meter(monkeypatch: pytest.MonkeyPatch) -> tuple[System, Plant, EpiasConnection]:
+    """A plant whose real-time meter was replaced under the same code; the settlement id stays."""
+    system, plant = make_plant(monkeypatch)
+    connection = EpiasConnection.objects.create(
+        plant=plant,
+        provider_plant_id=2,
+        settlement_plant_id=77,
+        eic="EIC",
+        name="Plant",
+        connected_by=system.member,
+    )
+    record_identity(monkeypatch, connection, NOW - 80 * DAY)
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
+    return system, plant, connection
+
+
+def replace_meter(monkeypatch: pytest.MonkeyPatch, connection: EpiasConnection) -> None:
+    connection.provider_plant_id = 3
+    connection.revision += 1
+    record_identity(monkeypatch, connection, NOW - 10 * DAY)
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
+
+
+NEW_METER = {"id": 3, "eic": "EIC", "name": "Plant"}
+TRAINING_DAYS = [date(2026, 9, 1) + offset * DAY for offset in range(7)]
+
+
+def test_calibration_after_a_replacement_trains_and_issues_on_the_new_meter_period(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system, plant, connection = replacement_meter(monkeypatch)
+    configuration = plant.current_configuration
+    assert configuration is not None
+    for day in TRAINING_DAYS:
+        actual_snapshot_for(system, day)
+        settlement(connection, configuration, day)
+    latest = date(2026, 11, 8)
+    settlement(connection, configuration, latest)
+    replace_meter(monkeypatch, connection)
+    pinned = [
+        settlement(connection, configuration, day, source_kind=REALTIME, identity=NEW_METER)
+        for day in TRAINING_DAYS[:5]
+    ]
+    pinned += [settlement(connection, configuration, day) for day in TRAINING_DAYS[5:]]
+    settlement(
+        connection, configuration, latest, source_kind=REALTIME, identity=NEW_METER, hours=range(0)
+    )
+
+    run = prepare_calibration(plant.pk)
+    assert run is not None
+    assert (run.window_start, run.window_end) == (TRAINING_DAYS[0], TRAINING_DAYS[-1])
+    assert sorted(run.production_snapshot_ids) == sorted(snapshot.pk for snapshot in pinned)
+    assert training.run_calibration(run.pk, NOW)
+    run.refresh_from_db()
+    assert run.status == "ready"
+    assert prepare_calibration(plant.pk) is None
+    assert CalibrationRun.objects.filter(plant=plant).count() == 1
+
+    record_activation(None, plant, configuration, run)
+    issued = prepare_forecast_issuances(
+        snapshot_for(system, NOW.date() + DAY, collected_at=NOW + HOUR)
+    )
+    assert issued
+    assert run.factor is not None
+    assert {(row.calibration_id, row.factor) for row in issued} == {(run.pk, float(run.factor))}
+
+
+def test_a_run_on_the_earlier_meter_period_does_not_hold_back_its_recollected_replacement(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system, plant, connection = replacement_meter(monkeypatch)
+    configuration = plant.current_configuration
+    assert configuration is not None
+    for day in TRAINING_DAYS:
+        actual_snapshot_for(system, day)
+        settlement(connection, configuration, day)
+    earlier = prepare_calibration(plant.pk)
+    assert earlier is not None
+    assert training.run_calibration(earlier.pk, NOW)
+    replace_meter(monkeypatch, connection)
+    recollected = [settlement(connection, configuration, day, minute=1) for day in TRAINING_DAYS]
+
+    replacement = prepare_calibration(plant.pk)
+    assert replacement is not None
+    assert replacement.input_sha256 == CalibrationRun.objects.get(pk=earlier.pk).input_sha256
+    assert sorted(replacement.production_snapshot_ids) == [row.pk for row in recollected]
+    assert training.run_calibration(replacement.pk, NOW)
+    assert prepare_calibration(plant.pk) is None
+    assert CalibrationRun.objects.filter(plant=plant).count() == 2
 
 
 # M6 · Weather history counts the meter period's complete days.

@@ -179,6 +179,7 @@ def latest_measurement_day(
                     cutoff,
                     observation_id_cutoff=observation_id_cutoff,
                     policy=policy,
+                    settlement_of_current_period=settlement_of_current_period,
                 )
                 if rows:
                     return day
