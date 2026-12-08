@@ -76,10 +76,13 @@ def _recent_days(today: date, count: int) -> tuple[date, ...]:
     return tuple(_prior_day(today, offset) for offset in range(1, count + 1))
 
 
+def _calendar_month(day: date) -> tuple[date, date]:
+    return day.replace(day=1), day.replace(day=monthrange(day.year, day.month)[1])
+
+
 def _completed_month(today: date, offset: int) -> tuple[date, date]:
     year, month_index = divmod(today.year * 12 + today.month - 1 - offset, 12)
-    month = month_index + 1
-    return date(year, month, 1), date(year, month, monthrange(year, month)[1])
+    return _calendar_month(date(year, month_index + 1, 1))
 
 
 def _completed_months(today: date, count: int) -> tuple[tuple[date, date], ...]:
