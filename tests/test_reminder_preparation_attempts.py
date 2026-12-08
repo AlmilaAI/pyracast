@@ -275,7 +275,7 @@ def test_a_kill_after_the_freeze_spends_one_attempt_and_leaves_the_delivery_unpr
     assert len(sent) == 1
 
 
-def test_a_kill_reading_a_frozen_message_spends_one_attempt_and_resends_the_same_bytes(
+def test_a_kill_reading_a_frozen_message_spends_one_attempt_and_resends_the_same_content(
     monkeypatch: pytest.MonkeyPatch, monotonic: list[float]
 ) -> None:
     delivery = ready()
@@ -309,9 +309,10 @@ def test_a_kill_reading_a_frozen_message_spends_one_attempt_and_resends_the_same
         assert stored(delivery.pk, "status", "attempts") == ("sending", 2)
         assert not jobs.process_notification(delivery.pk, retry_at + CYCLE)
         assert len(decoded) == 1
-        armed[0] = False
         ended = lease_end(delivery.pk)
         assert not jobs.process_notification(delivery.pk, ended)
+        assert len(decoded) == 1
+        armed[0] = False
         assert stored(delivery.pk, "status", "attempts", "prepared_message") == (
             "retry",
             2,
@@ -490,6 +491,7 @@ def test_a_failed_readiness_check_spends_an_attempt_and_sends_the_plain_notice(
 
     def failing_check(record: NotificationDelivery, plant_id: int, at: datetime) -> bool:
         checks.append(record.pk)
+        record.available_at = sentinel
         if failure == "ordinary_error":
             raise ValueError("The readiness check failed.")
         with connection.cursor() as cursor:
