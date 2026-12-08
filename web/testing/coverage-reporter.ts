@@ -19,6 +19,7 @@ import {
     requireActiveSides,
     scriptRecords,
     type CoveragePartIdentity,
+    type TestResultRecord,
 } from "./merge-coverage";
 
 function browserScriptErrors(): string[] {
@@ -50,6 +51,24 @@ function browserScriptErrors(): string[] {
         );
 }
 
+export type PartTestResults =
+    | { recorded: true; results: TestResultRecord[] }
+    | { recorded: false; test: string };
+
+export function partTestResults(tests: TestCase[]): PartTestResults {
+    const results: TestResultRecord[] = [];
+    for (const test of tests) {
+        const status = test.results[0]?.status;
+        if (
+            test.results.length !== 1 ||
+            (status !== "passed" && status !== "skipped")
+        )
+            return { recorded: false, test: test.id };
+        results.push({ id: test.id, outcome: test.outcome() });
+    }
+    return { recorded: true, results };
+}
+
 export default class CoverageReporter implements Reporter {
     private tests: TestCase[] = [];
 
@@ -71,17 +90,12 @@ export default class CoverageReporter implements Reporter {
         if (part) {
             requireActiveSides({ browser, server });
             const baseline = await baselineRecords(measuredSources());
-            const results = this.tests.map((test) => {
-                const status = test.results[0]?.status;
-                if (
-                    test.results.length !== 1 ||
-                    (status !== "passed" && status !== "skipped")
-                )
-                    throw new Error(
-                        `Web test did not pass or skip once: ${test.id}`,
-                    );
-                return { id: test.id, outcome: test.outcome() };
-            });
+            const tests = partTestResults(this.tests);
+            if (!tests.recorded)
+                throw new Error(
+                    `Web test did not pass or skip once: ${tests.test}`,
+                );
+            const { results } = tests;
             await writeFile(
                 "coverage/part.json",
                 JSON.stringify({

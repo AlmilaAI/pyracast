@@ -107,7 +107,7 @@ class PytestFailures:
         self.summary = summary
         self.test_failures: dict[str, list[tuple[str, str]]] = defaultdict(list)
         self.collection_errors: set[tuple[str, str]] = set()
-        self.runner_errors: list[tuple[str, str]] = []
+        self.worker_crashes: list[tuple[str, str]] = []
 
     def pytest_runtest_logreport(self, report: pytest.TestReport) -> None:
         if not report.failed:
@@ -119,7 +119,7 @@ class PytestFailures:
             self.test_failures[node].append((report.when, brief))
         else:
             print(f"\nRunner error: {plain_text(node)} — {brief}", flush=True)
-            self.runner_errors.append((node, brief))
+            self.worker_crashes.append((node, brief))
 
     def pytest_collectreport(self, report: pytest.CollectReport) -> None:
         if report.failed:
@@ -138,7 +138,7 @@ class PytestFailures:
                     )
         for label, errors in (
             ("Collection error", sorted(self.collection_errors)),
-            ("Runner error", sorted(self.runner_errors)),
+            ("Runner error", sorted(self.worker_crashes)),
         ):
             lines.extend(
                 f"- {label}: {literal_markdown(node)} — {literal_markdown(message)}"
@@ -243,39 +243,58 @@ def downloaded_shards(root: Path) -> list[Path]:
     return [found[index] for index in range(1, count + 1)]
 
 
-def validate_execution(
-    output: Path, selected: list[str], execution: dict[str, TestOutcome]
+def require_selection(
+    output: Path, selected: list[str], results: dict[str, object], executed: set[str]
 ) -> None:
-    results = read_manifest(output / "results.json")
     missing = sorted(set(selected) - results.keys())
     foreign = sorted(results.keys() - set(selected))
-    repeated = sorted(results.keys() & execution.keys())
+    repeated = sorted(results.keys() & executed)
     if missing or foreign or repeated:
         raise ValueError(
             f"{output.name} test results differ from its selection. "
             f"Not run: {missing}. Run twice: {repeated}. Unexpected: {foreign}."
         )
+
+
+def valid_seconds(value: object) -> bool:
+    return (
+        not isinstance(value, bool)
+        and isinstance(value, (int, float))
+        and isfinite(value)
+        and value >= 0
+    )
+
+
+def recorded_outcomes(output: Path, results: dict[str, object]) -> dict[str, TestOutcome]:
     for node, result in results.items():
         if not isinstance(result, dict) or not (
             (result.get("outcome") == "passed" and result.get("reason") is None)
             or (result.get("outcome") == "skipped" and isinstance(result.get("reason"), str))
         ):
             raise ValueError(f"{output.name} has unsuccessful test execution: {node}")
-        seconds = result.get("seconds")
-        if (
-            isinstance(seconds, bool)
-            or not isinstance(seconds, (int, float))
-            or not isfinite(seconds)
-            or seconds < 0
-        ):
+        if not valid_seconds(result.get("seconds")):
             raise ValueError(f"{output.name} has invalid elapsed seconds: {node}")
-        execution[node] = cast("TestOutcome", result)
+    return cast("dict[str, TestOutcome]", results)
+
+
+@dataclass(frozen=True)
+class PartEvidence:
+    index: int
+    coverage: Path
+    results: dict[str, TestOutcome]
 
 
 @dataclass(frozen=True)
 class ShardEvidence:
-    files: list[Path]
-    results: dict[str, TestOutcome]
+    parts: list[PartEvidence]
+
+    @property
+    def files(self) -> list[Path]:
+        return [part.coverage for part in self.parts]
+
+    @property
+    def results(self) -> dict[str, TestOutcome]:
+        return {node: outcome for part in self.parts for node, outcome in part.results.items()}
 
     def durations(self) -> dict[str, float]:
         totals: dict[str, float] = defaultdict(float)
@@ -323,8 +342,8 @@ def validate_shards(
     if inventory is not None and collected != inventory:
         difference = sorted(set(collected) ^ set(inventory))
         raise ValueError(f"Shards differ from the independent collection: {difference}")
-    coverage_files = []
-    execution: dict[str, TestOutcome] = {}
+    parts: list[PartEvidence] = []
+    executed: set[str] = set()
     for output, manifest in zip(outputs, manifests, strict=True):
         index = manifest["index"]
         if (
@@ -337,8 +356,11 @@ def validate_shards(
         selected = selected_nodes(collected, index, count, durations=durations)
         if manifest.get("selected") != selected:
             raise ValueError("Test shard provenance or partition does not match")
-        coverage_files.append(part_coverage(output))
-        validate_execution(output, selected, execution)
-    if sorted(execution) != collected:
+        coverage = part_coverage(output)
+        results = read_manifest(output / "results.json")
+        require_selection(output, selected, results, executed)
+        parts.append(PartEvidence(index, coverage, recorded_outcomes(output, results)))
+        executed.update(results)
+    if sorted(executed) != collected:
         raise ValueError("Executed test results do not match the collected test inventory")
-    return ShardEvidence(coverage_files, execution)
+    return ShardEvidence(parts)

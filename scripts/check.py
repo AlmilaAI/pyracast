@@ -18,6 +18,7 @@ if TYPE_CHECKING or __package__:
     from scripts.check_web import web_static_stages
     from scripts.pytest_shard import (
         DURATIONS,
+        ShardEvidence,
         downloaded_shards,
         finish_shard,
         parse_shard,
@@ -28,6 +29,7 @@ else:
     from check_web import web_static_stages
     from pytest_shard import (
         DURATIONS,
+        ShardEvidence,
         downloaded_shards,
         finish_shard,
         parse_shard,
@@ -232,45 +234,57 @@ def collect_tests(output: Path, root: Path, environment: dict[str, str]) -> int:
     )
 
 
-def combine_shards(artifacts: Path, floor: int, root: Path, environment: dict[str, str]) -> int:
-    durations = root / DURATIONS
-    try:
-        (root / "coverage.xml").unlink(missing_ok=True)
-        outputs = downloaded_shards(artifacts.resolve())
-        with tempfile.TemporaryDirectory() as temporary:
-            inventory = Path(temporary) / "inventory.json"
-            if collect_tests(inventory, root, environment):
-                return 2
-            expected: object = json.loads(inventory.read_text(encoding="utf-8"))
-        if not isinstance(expected, list) or not all(isinstance(node, str) for node in expected):
-            raise ValueError("Invalid independent test collection")
-        evidence = validate_shards(outputs, durations=durations, inventory=expected)
-    except (ValueError, OSError) as error:
-        print(f"Invalid test shards: {error}", file=sys.stderr)
-        return 2
-    coverage = [sys.executable, "-m", "coverage"]
+def independent_inventory(root: Path, environment: dict[str, str]) -> list[str] | None:
     with tempfile.TemporaryDirectory() as temporary:
-        if result := run_stages(
-            [
-                Stage(
-                    "coverage combine", [*coverage, "combine", "--keep", *map(str, evidence.files)]
-                ),
-                Stage(
-                    "coverage report",
-                    [*coverage, "report", f"--fail-under={floor}"],
-                    requires=("coverage combine",),
-                ),
-                Stage("coverage xml", [*coverage, "xml"], requires=("coverage report",)),
-            ],
-            root,
-            environment | {"COVERAGE_FILE": str(Path(temporary) / ".coverage")},
-        ):
-            return result
+        inventory = Path(temporary) / "inventory.json"
+        if collect_tests(inventory, root, environment):
+            return None
+        expected: object = json.loads(inventory.read_text(encoding="utf-8"))
+    if not isinstance(expected, list) or not all(isinstance(node, str) for node in expected):
+        raise ValueError("Invalid independent test collection")
+    return expected
+
+
+def coverage_stages(files: list[Path], floor: int) -> list[Stage]:
+    coverage = [sys.executable, "-m", "coverage"]
+    return [
+        Stage("coverage combine", [*coverage, "combine", "--keep", *map(str, files)]),
+        Stage(
+            "coverage report",
+            [*coverage, "report", f"--fail-under={floor}"],
+            requires=("coverage combine",),
+        ),
+        Stage("coverage xml", [*coverage, "xml"], requires=("coverage report",)),
+    ]
+
+
+def write_run_records(root: Path, evidence: ShardEvidence) -> None:
     for filename, content in (
         ("test-results.json", dict(sorted(evidence.results.items()))),
         ("test-durations.json", evidence.durations()),
     ):
         (root / filename).write_text(json.dumps(content, indent=2) + "\n", encoding="utf-8")
+
+
+def combine_shards(artifacts: Path, floor: int, root: Path, environment: dict[str, str]) -> int:
+    try:
+        (root / "coverage.xml").unlink(missing_ok=True)
+        outputs = downloaded_shards(artifacts.resolve())
+        inventory = independent_inventory(root, environment)
+        if inventory is None:
+            return 2
+        evidence = validate_shards(outputs, durations=root / DURATIONS, inventory=inventory)
+    except (ValueError, OSError) as error:
+        print(f"Invalid test shards: {error}", file=sys.stderr)
+        return 2
+    with tempfile.TemporaryDirectory() as temporary:
+        if result := run_stages(
+            coverage_stages(evidence.files, floor),
+            root,
+            environment | {"COVERAGE_FILE": str(Path(temporary) / ".coverage")},
+        ):
+            return result
+    write_run_records(root, evidence)
     return 0
 
 
@@ -361,6 +375,14 @@ def changed_coverage(
         return int(bool(result or missing))
 
 
+def finished_part(code: int, shard_output: Path | None) -> int:
+    if code:
+        return code
+    if shard_output is not None:
+        finish_shard(shard_output)
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     args, pytest_arguments = arguments(argv)
     root = Path(__file__).resolve().parents[1]
@@ -398,11 +420,7 @@ def main(argv: list[str] | None = None) -> int:
             PYRACAST_TEST_SHARD_OUTPUT=str(shard_output),
             COVERAGE_FILE=str(shard_output / "coverage.dat"),
         )
-    if code := run_stages(stages, root, environment, inputs=inputs):
-        return code
-    if shard_output is not None:
-        finish_shard(shard_output)
-    return 0
+    return finished_part(run_stages(stages, root, environment, inputs=inputs), shard_output)
 
 
 if __name__ == "__main__":
