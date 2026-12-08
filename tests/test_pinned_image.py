@@ -76,7 +76,16 @@ def test_a_platform_flag_before_the_image_is_read(tmp_path: Path) -> None:
         ("FROM python:3.15.2-slim AS base\n", "base", "not pinned by digest"),
         (f"FROM python@{DIGEST} AS base\n", "base", "not pinned by digest"),
         (f"FROM python:3.15.2@{DIGEST} AS base\n", "runtime", "has no stage runtime"),
-        (f"FROM python:3.15.2@{DIGEST} AS base\nFROM base AS build\n", "build", "earlier stage"),
+        (
+            f"FROM python:3.15.2@{DIGEST} AS base\nFROM base AS build\n",
+            "build",
+            "Stage build of .* is not built from an external image",
+        ),
+        (
+            "FROM scratch AS files\n",
+            "files",
+            "Stage files of .* is not built from an external image",
+        ),
         (f"FROM python:3.15.2@{DIGEST} AS a\nFROM python:3.15.3@{DIGEST} AS b\n", None, "has 2"),
         ("FROM scratch\n", None, "has 0 external FROM lines"),
     ],

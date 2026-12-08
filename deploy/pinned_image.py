@@ -69,7 +69,9 @@ def _chosen(dockerfile: Path, stage: str | None) -> _Base:
     if not named:
         raise UnpinnedImageError(f"{dockerfile} has no stage {stage}.")
     if named[0] not in external:
-        raise UnpinnedImageError(f"Stage {stage} of {dockerfile} is built from an earlier stage.")
+        raise UnpinnedImageError(
+            f"Stage {stage} of {dockerfile} is not built from an external image."
+        )
     return named[0]
 
 
