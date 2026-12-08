@@ -8,7 +8,7 @@ GitHub Actions runs the scans: CI on every push to `main`, a ready pull request 
 - `.github/workflows/codeql.yml` job `analyze` ("CodeQL Advanced"; push to `main`, ready pull request targeting `main`, weekly schedule): one matrix entry per language (`actions`, `javascript-typescript`, `python`, each `build-mode: none`) runs `github/codeql-action` `init` and `analyze` and uploads its results to GitHub code scanning under `/language:<language>`.
 - The CI and daily `audit` jobs run on `ubuntu-slim`. The Python audit needs the locked environment and exported requirements. The npm audit needs Node and runs `uv run --no-config --locked --no-build --script scripts/npm_audit.py web`: the script's inline metadata and `scripts/npm_audit.py.lock` pin the interpreter and an empty dependency list, so neither the project environment nor its settings take part. After changing that metadata, relock with `uv lock --no-config --script scripts/npm_audit.py`. A failure specific to either toolchain leaves the other audit eligible.
 - `.github/workflows/ci.yml` job `deployment`, step "Scan every image; block every high or critical vulnerability": `deploy/scan-images.sh` for the backend, web, gateway, RabbitMQ and PostgreSQL images, which ends in `deploy/check_image_scans.py`.
-- `.github/workflows/ci.yml` job `sonar` with `sonar-project.properties`: Sonar quality gate over Python, TypeScript, deployment code and Dockerfiles, only when `vars.SONAR_ENABLED == 'true'`.
+- `.github/workflows/ci.yml` job `sonar` with `sonar-project.properties`: Sonar quality gate over Python, TypeScript, deployment code and Dockerfiles, only when `vars.SONAR_ENABLED == 'true'`. A push to `main` needs both coverage closers green. A pull request run also analyses a red run when each closer succeeded or still uploaded its report.
 - `.github/workflows/sonar-main.yml` job `sonar` inspects completed same-repository pushes to `main` from `ci.yml`. It analyses a proven landing with the reports of the pull request run that tested the same tree. Routing runs from a sparse checkout of the workflow revision in `routing/`. The analysis checks out the landed commit with full history into a new repository at the workspace root, because a checkout into the sparse repository would keep its patterns. The workflow runs independently of Release.
 - `.github/workflows/release.yml` job `scan`: downloads the CI image archives, verifies and loads them and runs `deploy/scan-images.sh` again before job `deploy` authenticates to the cloud. Job `authorize` (`deploy/release_authorization.py`) accepts a CI run only when its `CI result` job succeeded.
 - `.github/workflows/image-rescan.yml` job `rescan` ("Image rescan", daily and on dispatch): with the repository variable `GCP_IMAGE_RESCAN` (Terraform's `image_rescan_setting`, read by `deploy/image_rescan.py`) it logs in to the registry with a read-only workload identity and scans the five deployed `production` images; without it, it rebuilds the five images from `main` and scans those. The log names what it judged: one line per image with the registry digest of a pulled image or the image ID of a built one.
@@ -33,7 +33,7 @@ flowchart TD
   py -->|"coverage.xml"| son
   web -->|"combined lcov.info"| son{"sonar: enabled, eligible branch or pull request"}
   son -->|"runs"| qg["quality gate, wait up to 300 s"]
-  son -->|"skipped: off, fork, Dependabot or proven landing"| skip["no analysis in CI"]
+  son -->|"skipped: off, fork, Dependabot, proven landing or a missing report"| skip["no analysis in CI"]
   aud --> ok["CI result green"]
   chk --> ok
   qg --> ok
@@ -81,6 +81,7 @@ No database table is read or written. Artifacts:
 | Wrong argument count, Compose config error, an image reference `jq` cannot read from the rendered Compose file, or a Trivy error | `scan-images.sh` exits non-zero under `set -e` (usage: exit 2) before the checker runs |
 | Sonar quality gate red or timeout (300 s) | In CI, `sonar` fails and `authorize` finds no passing `CI result`. In Sonar main, the follow-up fails independently of the release. |
 | `SONAR_ENABLED` is unset or off | CI skips `sonar`. Sonar main logs a notice and skips analysis. |
+| Tests failed in a pull request run and both closers uploaded their reports | `sonar` runs and its summary reads "Sonar used coverage measured while {n} tests failed." The failed closers keep `CI result` red, so the run never proves a landing. A closer without a report leaves `sonar` not run. |
 | Sonar enabled but a required setting is missing | The shared check names the missing settings and fails the Sonar job in either workflow. |
 | Cancelled CI attempt or superseded landing | Sonar main logs a notice and skips analysis. |
 | Sonar main fails during proof, report preparation or scanning | Check the logs and Sonar's background tasks or activity for the SHA. If Sonar has not accepted the analysis, rerun the failed Sonar main workflow while the commit is still the tip and the reports are live. If Sonar accepted it, use the recorded result and fix findings in a later change. |

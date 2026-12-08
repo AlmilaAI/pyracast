@@ -1,3 +1,7 @@
+import os
+import shutil
+import subprocess
+import sys
 from datetime import date
 from pathlib import Path
 from types import SimpleNamespace
@@ -11,9 +15,16 @@ from django.utils import translation
 
 from pyracast.languages import browser_language
 from pyracast.platform_admin.forms import ProviderSetupForm
-from scripts.translations import catalog_problems, compile_catalogs
+from scripts.translations import (
+    catalog_problems,
+    compile_catalogs,
+    merge_catalogs,
+    sort_catalogs,
+)
 
 ROOT = Path(__file__).resolve().parents[1]
+SCRIPT = ROOT / "scripts/translations.py"
+GIT = shutil.which("git")
 
 
 def ci_jobs() -> dict[str, dict[str, Any]]:
@@ -339,3 +350,143 @@ def test_catalog_compilation_rejects_changed_interpolation_parameters(tmp_path: 
     catalog[0].msgstr = "%(plant)s tahmini"
     catalog.save(str(source))
     assert compile_catalogs(tmp_path, check=False) == 0
+
+
+def written(path: Path, *entries: tuple[str | None, str, str]) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    catalog = polib.POFile()
+    catalog.metadata = {"Language": "tr", "Content-Type": "text/plain; charset=UTF-8"}
+    for msgctxt, msgid, msgstr in entries:
+        catalog.append(polib.POEntry(msgctxt=msgctxt, msgid=msgid, msgstr=msgstr))
+    path.write_text(str(catalog), encoding="utf-8", newline="\n")
+    return path
+
+
+def keys(path: Path) -> list[tuple[str | None, str, str]]:
+    return [(entry.msgctxt, entry.msgid, entry.msgstr) for entry in polib.pofile(str(path))]
+
+
+def test_the_check_refuses_an_unordered_catalog_and_sorting_orders_it(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    marked(tmp_path, '_("Saved")\n_("Queued")\npgettext("console", "Saved")\n')
+    source = written(
+        tmp_path / "src/example/locale/tr/LC_MESSAGES/django.po",
+        ("console", "Saved", "Kayitli"),
+        (None, "Saved", "Kaydedildi"),
+        (None, "Queued", "Sirada"),
+    )
+
+    assert compile_catalogs(tmp_path, check=True) == 1
+    assert "Unordered translation catalog:" in capsys.readouterr().out
+    sort_catalogs(tmp_path)
+    assert keys(source) == [
+        (None, "Queued", "Sirada"),
+        (None, "Saved", "Kaydedildi"),
+        ("console", "Saved", "Kayitli"),
+    ]
+    assert compile_catalogs(tmp_path, check=True) == 0
+    text = source.read_bytes()
+    sort_catalogs(tmp_path)
+    assert source.read_bytes() == text
+
+
+def test_the_merge_driver_keeps_both_sides_entries_in_order(tmp_path: Path) -> None:
+    base = written(tmp_path / "base.po", (None, "B", "b"), (None, "A", "a"), (None, "C", "c"))
+    ours = written(tmp_path / "ours.po", (None, "A", "a"), (None, "B", "b"), (None, "D", "d"))
+    theirs = written(tmp_path / "theirs.po", (None, "B", "b2"), (None, "A", "a"), (None, "E", "e"))
+
+    assert merge_catalogs(base, ours, theirs) == 0
+    assert keys(ours) == [(None, "A", "a"), (None, "B", "b2"), (None, "D", "d"), (None, "E", "e")]
+    assert polib.pofile(str(ours)).metadata["Language"] == "tr"
+
+
+def test_the_merge_driver_refuses_an_entry_both_sides_changed(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    base = written(tmp_path / "base.po", (None, "A", "a"))
+    ours = written(tmp_path / "ours.po", (None, "A", "a1"), (None, "B", "b"))
+    theirs = written(tmp_path / "theirs.po", (None, "A", "a2"))
+    before = ours.read_bytes()
+
+    assert merge_catalogs(base, ours, theirs) == 1
+    assert ours.read_bytes() == before
+    assert "both sides changed 'A'" in capsys.readouterr().out
+
+
+def test_git_merges_the_catalogs_with_the_merge_driver() -> None:
+    attributes = (ROOT / ".gitattributes").read_text(encoding="utf-8").splitlines()
+    page = (ROOT / "docs/flows/i18n-and-language.md").read_text(encoding="utf-8")
+
+    assert "*.po merge=translations" in attributes
+    assert (
+        'git -c merge.translations.driver="uv run --locked python scripts/translations.py'
+        ' --merge %O %A %B" rebase origin/main'
+    ) in page
+
+
+def merge_driver(directory: Path, *paths: Path) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(  # noqa: S603 -- The project's interpreter runs the project's script.
+        [sys.executable, str(SCRIPT), "--merge", *map(str, paths)],
+        cwd=directory,
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=60,
+    )
+
+
+@pytest.mark.parametrize("escape", ["outside", "through-parent"])
+def test_the_merge_driver_refuses_a_file_outside_its_working_directory(
+    tmp_path: Path, escape: str
+) -> None:
+    tree = tmp_path / "tree"
+    base = written(tree / "base.po", (None, "A", "a"))
+    theirs = written(tree / "theirs.po", (None, "A", "a"), (None, "B", "b"))
+    # Starts with the tree's own path, so only a separator-terminated prefix check refuses it.
+    outside = written(tmp_path / "tree.po", (None, "A", "a"))
+    before = outside.read_bytes()
+    ours = outside if escape == "outside" else tree / ".." / outside.name
+
+    result = merge_driver(tree, base, ours, theirs)
+
+    assert result.returncode != 0
+    assert outside.read_bytes() == before
+    assert "outside the working directory" in result.stderr
+
+
+def git(repository: Path, *arguments: str) -> None:
+    assert GIT is not None
+    identity = ("-c", "user.name=Test", "-c", "user.email=test@example.invalid")
+    # GIT_DIR and similar variables exported to hooks would redirect these commands into the
+    # repository that runs the tests.
+    environment = {name: value for name, value in os.environ.items() if not name.startswith("GIT_")}
+    subprocess.run(  # noqa: S603 -- Resolved git executable on a test repository.
+        [GIT, "-C", str(repository), *identity, "-c", "commit.gpgsign=false", *arguments],
+        check=True,
+        capture_output=True,
+        env=environment,
+        timeout=60,
+    )
+
+
+def test_git_runs_the_merge_driver_on_its_own_temporary_files(tmp_path: Path) -> None:
+    repository = tmp_path / "repository"
+    catalog = written(repository / "locale/django.po", (None, "A", "a"))
+    (repository / ".gitattributes").write_text(
+        "*.po merge=translations\n", encoding="utf-8", newline="\n"
+    )
+    git(repository, "init", "--quiet")
+    git(repository, "add", "--all")
+    git(repository, "commit", "--quiet", "--message", "base")
+    git(repository, "checkout", "--quiet", "-b", "theirs")
+    written(catalog, (None, "A", "a"), (None, "C", "c"))
+    git(repository, "commit", "--quiet", "--all", "--message", "theirs")
+    git(repository, "checkout", "--quiet", "-")
+    written(catalog, (None, "A", "a"), (None, "B", "b"))
+    git(repository, "commit", "--quiet", "--all", "--message", "ours")
+    driver = f'"{Path(sys.executable).as_posix()}" "{SCRIPT.as_posix()}" --merge %O %A %B'
+
+    git(repository, "-c", f"merge.translations.driver={driver}", "merge", "--no-edit", "theirs")
+
+    assert keys(catalog) == [(None, "A", "a"), (None, "B", "b"), (None, "C", "c")]

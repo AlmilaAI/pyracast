@@ -116,10 +116,12 @@ def test_every_ci_download_reads_the_artifact_ids_its_producers_uploaded() -> No
                 assert set(options) == {
                     "pattern",
                     "path",
+                    "merge-multiple",
                     "github-token",
                     "run-id",
                     "digest-mismatch",
                 }
+                assert options["merge-multiple"] is True
                 assert options["github-token"] == "${{ github.token }}"
                 assert options["run-id"] == "${{ github.run_id }}"
                 assert options["digest-mismatch"] == "error"
@@ -189,7 +191,10 @@ def test_no_consumer_derives_an_artifact_from_the_run_attempt() -> None:
             assert "github.run_attempt" not in str(job), identifier
 
 
-def test_only_the_closing_jobs_read_numbered_evidence_uploaded_by_successful_parts() -> None:
+PART_TESTS = {"python": "tests", "web": "build_and_test"}
+
+
+def test_only_the_closing_jobs_read_numbered_evidence_uploaded_by_finished_parts() -> None:
     jobs = ci_jobs()
     patterns = {}
     for name, job in jobs.items():
@@ -197,7 +202,7 @@ def test_only_the_closing_jobs_read_numbered_evidence_uploaded_by_successful_par
             if pattern := download["with"].get("pattern"):
                 assert name not in patterns
                 patterns[name] = pattern
-                assert not download["with"].get("merge-multiple")
+                assert download["with"]["merge-multiple"] is True
                 assert download["with"]["digest-mismatch"] == "error"
     assert patterns == {"python_coverage": "python-part-*", "web_coverage": "web-part-*"}
 
@@ -208,8 +213,17 @@ def test_only_the_closing_jobs_read_numbered_evidence_uploaded_by_successful_par
             for candidate in job["steps"]
             if uses(candidate, UPLOAD) and candidate["with"]["name"].startswith(f"{suite}-part-")
         ]
-        assert evidence.get("if", "success()") in {"success()", "${{ success() }}"}
+        tests = PART_TESTS[suite]
+        assert evidence["if"] == (
+            f"${{{{ !cancelled() && (steps.{tests}.outcome == 'success' || "
+            f"steps.{tests}.outcome == 'failure') }}}}"
+        )
         assert evidence["with"]["name"] == f"{suite}-part-${{{{ matrix.part }}}}"
+        assert all(
+            f"{suite}-part-*/" in line
+            for line in evidence["with"]["path"].splitlines()
+            if line.strip()
+        )
         assert evidence["with"]["if-no-files-found"] == "error"
         assert evidence["with"]["overwrite"] is True
         assert evidence["with"]["retention-days"] == 1

@@ -1212,7 +1212,7 @@ test("a web part failure summary preserves the case, observed phase and first li
             { category: "hook", title: "beforeEach" },
         );
         await reportFailedCases(
-            [new CoverageReporter({ part }), new FailureReporter({ part })],
+            [new FailureReporter({ part })],
             [
                 observedCase(
                     "tests/sample.spec.ts",
@@ -1224,7 +1224,6 @@ test("a web part failure summary preserves the case, observed phase and first li
             ],
         );
 
-        expect(existsSync("coverage/part.json")).toBe(false);
         const report = readFileSync(summary, "utf8");
         expect(report).toContain("Failed tests (1):");
         expect(report).toContain("case-1");
@@ -1239,7 +1238,7 @@ test("a web part failure summary preserves the case, observed phase and first li
     });
 });
 
-test("a web part failure summary counts a flaky retry once and withholds evidence", async () => {
+test("a web part failure summary counts a flaky retry once", async () => {
     await withSummary(
         {
             CI: "true",
@@ -1249,7 +1248,7 @@ test("a web part failure summary counts a flaky retry once and withholds evidenc
         async (summary) => {
             const part = { ...coverageIdentity, index: 2, count: 2 };
             await reportFailedCases(
-                [new CoverageReporter({ part }), new FailureReporter({ part })],
+                [new FailureReporter({ part })],
                 [
                     observedCase(
                         "tests/retry.spec.ts",
@@ -1271,7 +1270,6 @@ test("a web part failure summary counts a flaky retry once and withholds evidenc
                 true,
             );
 
-            expect(existsSync("coverage/part.json")).toBe(false);
             const report = readFileSync(summary, "utf8");
             expect(report).toContain("Failed tests (1):");
             expect(report).toContain("flaky-case");
@@ -1504,7 +1502,7 @@ test("a test part records coverage below the floor without judging it", async ()
             );
             await quietly(() => reporter.onEnd());
             const evidence = JSON.parse(
-                readFileSync("coverage/part.json", "utf8"),
+                readFileSync("coverage/web-part-1/part.json", "utf8"),
             );
             expect(evidence.identity).toEqual(part);
             expect(evidence.results).toEqual([
@@ -1537,7 +1535,7 @@ for (const idle of ["browser", "Next server"] as const) {
             ).rejects.toThrow(
                 `No mapped execution of an authored source in the coverage of: ${idle}`,
             );
-            expect(existsSync("coverage/part.json")).toBe(false);
+            expect(existsSync("coverage/web-part-1/part.json")).toBe(false);
         });
     });
 }
@@ -2837,9 +2835,9 @@ for (const buildExit of [0, 7]) {
                         "The coverage reporter did not verify the run.",
                     );
                 }
-                expect(existsSync(path.join(web, "coverage/part.json"))).toBe(
-                    false,
-                );
+                expect(
+                    existsSync(path.join(web, "coverage/web-part-1/part.json")),
+                ).toBe(false);
             },
         );
     });
@@ -2858,7 +2856,7 @@ test("the coverage wrapper refuses to run while its port is held and leaves no l
             expect(refused.kept).toBe(true);
             const combine = wrapperRun(
                 web,
-                ["parts"],
+                ["parts", "--parts=2"],
                 port,
                 "combine-parts.mjs",
             );
