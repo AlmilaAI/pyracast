@@ -13,6 +13,10 @@ Scans in `.github/workflows/` and Dependabot keep known vulnerabilities out of p
   run.
 - An enabled Sonar quality gate is part of `CI result`; CodeQL findings stay in GitHub code scanning and gate
   nothing.
+- On a merge group Sonar analyses the queue commit as its pull request into `main` (`scripts/merge_queue.py`
+  reads both from the queue ref), because the organization's Free plan analyses no branch but `main`. `main`'s
+  analysis stays as it was; the pull request's analysis then shows the queue commit. `CI result` requires the
+  scan on a merge group while Sonar is on.
 - Dependabot sends version updates together in one monthly pull request after a cooldown, security updates at
   once. It never moves the Python, PostgreSQL or RabbitMQ release, the Node.js major or uv: a person moves
   each with its other pins ([STACK.md](../STACK.md)).

@@ -5,6 +5,9 @@ on:
     branches: [main]
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
+  merge_group:
+    types: [checks_requested]
+    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -16,20 +19,19 @@ concurrency:
 
 jobs:
   merge_proof:
-    name: Proof from PR run
+    name: Proof from merge queue run
     if: github.event_name == 'push'
     runs-on: ubuntu-slim
     timeout-minutes: 5
     permissions:
       contents: read
       actions: read
-      pull-requests: read
     outputs:
       proven: ${{ steps.decision.outputs.proven }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 2
+          fetch-depth: 0
           persist-credentials: false
           sparse-checkout-cone-mode: false
           # The output of: python3 deploy/release_scope.py sparse-patterns
@@ -53,7 +55,7 @@ jobs:
             !/.gitignore
             !/web/.gitignore
             !/web/.prettierignore
-      - name: Collect the pull request run that tested the tree of this commit
+      - name: Collect the merge queue run that tested this commit
         continue-on-error: true
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         env:
@@ -63,7 +65,7 @@ jobs:
             const collect = require('./.github/scripts/merge_proof_facts.cjs');
             const proof = await collect({ github, context });
             require('fs').writeFileSync(`${process.env.RUNNER_TEMP}/merge-proof.json`, JSON.stringify(proof));
-      - name: Decide whether that run passed every job on this tree
+      - name: Decide whether that run passed every job on this commit
         id: decision
         run: python3 deploy/release_authorization.py prove "$RUNNER_TEMP/merge-proof.json"
 
@@ -85,17 +87,15 @@ jobs:
           fetch-depth: 1
           sparse-checkout: /scripts/same_tree.py
           sparse-checkout-cone-mode: false
-      - &read-tested-tree
-        name: Read the tree this pull request run tested
+      - name: Read the tree this pull request run tested
         id: tested
         env:
           PULL_REQUEST_HEAD: ${{ github.event.pull_request.head.sha }}
         run: |
           mapfile -t parents < <(git cat-file commit HEAD | sed -n '/^$/q; s/^parent //p')
           if [[ ${#parents[@]} -eq 2 && "${parents[1]}" == "$PULL_REQUEST_HEAD" ]]; then
-            git rev-parse 'HEAD^{tree}' > "$RUNNER_TEMP/pr-tested.txt"
-            echo "base=${parents[0]}" >> "$GITHUB_OUTPUT"
-            echo "tree=$(cat "$RUNNER_TEMP/pr-tested.txt")" >> "$GITHUB_OUTPUT"
+            git rev-parse 'HEAD^{tree}' > "$RUNNER_TEMP/tested-tree.txt"
+            echo "tree=$(cat "$RUNNER_TEMP/tested-tree.txt")" >> "$GITHUB_OUTPUT"
           else
             echo '::warning::HEAD is not the merge of this pull request; no tested tree is recorded.'
           fi
@@ -114,7 +114,7 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ci-tree-${{ steps.tested.outputs.tree }}
-          path: ${{ runner.temp }}/pr-tested.txt
+          path: ${{ runner.temp }}/tested-tree.txt
           if-no-files-found: error
           overwrite: true
           retention-days: 1
@@ -1106,22 +1106,31 @@ jobs:
           if failed:
               with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
                   summary.write(f"Sonar used coverage measured while {failed} tests failed.\n")
+      - name: Name the queued pull request
+        id: queued
+        if: github.event_name == 'merge_group'
+        run: python3 -m scripts.merge_queue
       - name: Validate Sonar configuration
         env:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
           SONAR_PROJECT_KEY: ${{ vars.SONAR_PROJECT_KEY }}
           SONAR_ORGANIZATION: ${{ vars.SONAR_ORGANIZATION }}
         run: python3 scripts/sonar_configuration.py
+      # SonarQube Cloud reads a merge group as main, and its Free plan analyses no other branch,
+      # so the queue commit is analysed as its pull request into main.
       - uses: SonarSource/sonarqube-scan-action@70bad232163b09d998ea0707ee80c0ec80798c16 # v8.5.1
         env:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
           SONAR_PROJECT_KEY: ${{ vars.SONAR_PROJECT_KEY }}
           SONAR_ORGANIZATION: ${{ vars.SONAR_ORGANIZATION }}
+        with:
+          args: ${{ github.event_name == 'merge_group' && format('-Dsonar.pullrequest.key={0} -Dsonar.pullrequest.branch={1} -Dsonar.pullrequest.base=main', steps.queued.outputs.pull_request, steps.queued.outputs.branch) || '' }}
 
   ci_result:
     name: CI result
     needs: [merge_proof, same_tree, deployment, web_production, audit, static, python_part, web_part, browser_scenarios, scientific, python_coverage, web_coverage, sonar]
-    if: *not-cancelled
+    # A skipped required check reports success, so a cancelled run must still report a failure.
+    if: ${{ always() }}
     runs-on: ubuntu-slim
     timeout-minutes: 5
     steps:
@@ -1130,28 +1139,8 @@ jobs:
         env:
           NEEDS: ${{ toJSON(needs) }}
           PULL_REQUEST_DRAFT: ${{ github.event.pull_request.draft }}
+          SONAR_ENABLED: ${{ vars.SONAR_ENABLED }}
         run: python3 scripts/ci_result.py
-
-  # Outside CI result, and no repository code runs here: the push of the squash merge compares this
-  # record of the tested base and tree with its own commit. Without it that push runs every job.
-  pr_tested:
-    name: Record the tested tree
-    needs: ci_result
-    if: ${{ !cancelled() && github.event_name == 'pull_request' && !github.event.pull_request.draft && needs.ci_result.result == 'success' }}
-    runs-on: ubuntu-slim
-    timeout-minutes: 5
-    continue-on-error: true
-    steps:
-      - *checkout
-      - *read-tested-tree
-      - name: Record the tested tree for the push of its squash merge
-        if: steps.tested.outputs.tree != ''
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: pr-tested-${{ github.event.pull_request.number }}-${{ steps.tested.outputs.base }}-${{ steps.tested.outputs.tree }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/pr-tested.txt
-          if-no-files-found: error
-          retention-days: 7
 
   stop_after_same_tree:
     name: Stop on tree check

@@ -10,6 +10,16 @@ A landing on `main` reaches production through `.github/workflows/release.yml` a
   a commit that `main` has moved past ends green before `deploy` and cancels itself once `deploy` has started,
   so it records no deployment.
 - `deploy/release_authorization.py` reads CI jobs by display name: renaming a job it names breaks releases.
+- A push of `main` skips its test suites only when the newest merge queue run of that exact commit passed every
+  job and ended before `main` reached it, within 24 hours, and nothing `main` gained since its last successful
+  push run touches a pipeline path (`PIPELINE_DIRECTORIES` and `PIPELINE_FILES` there), so a pipeline change
+  runs `main` in full once. CI's first job, Release and Sonar main judge this one proof (`prove_landing`); a
+  fact that cannot be read proves nothing.
+- While `/var/lib/pyracast/release-blocked` exists, the first attempt of a Release that CI started exits 3
+  under the release lock and changes nothing; only an operator's dispatch or re-run installs over a held
+  maintenance.
+- Each Release is named after the CI run, attempt and commit it judges (`run-name`); the landing tools read the
+  commit from that name, because a `workflow_run` run's own head can be a newer `main` commit.
 - A change only to unshipped paths (`ALLOWLIST` in `deploy/release_scope.py`) does not release on its own. A
   dispatch of Release always releases; a dispatch of CI alone does not.
 - Checks that refuse a release run before maintenance, leaving the live release untouched; each release has

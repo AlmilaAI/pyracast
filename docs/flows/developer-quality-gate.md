@@ -19,9 +19,30 @@ land.
 ## Landing a pull request
 
 - A draft pull request runs no CI and its required `CI result` fails; mark it ready to run the checks.
-- The `main` ruleset in the GitHub repository settings, which has no bypass, takes only a squash merge, with
-  the pull request title as subject, of a branch up to date with `main` whose `CI result` passed.
-- A merge before the previous release ends skips that release's deploy
-  ([release-pipeline.md](release-pipeline.md)). After a failed release, land only what its recovery in
+- The `main` ruleset in the GitHub repository settings, which has no bypass, requires a pull request,
+  `CI result` from GitHub Actions, linear history and a merge queue. It takes only a squash merge with the pull
+  request title as subject and no body; auto-merge stays off. Strict checks (branch up to date) stay off: the
+  queue tests the exact commit that lands.
+- Its merge queue rule: method squash; grouping all green (`ALLGREEN`), so every commit that reaches `main`
+  passed every required check in its own run; 5 entries built at once, within the organization's concurrent-job
+  cap; 1 to 5 merged at once, no wait; check timeout 90 min, above the longest chain of job limits on a merge
+  group plus 15 min for runner pickup. GitHub removes an entry whose run reports nothing by then.
+- One coordinator lands. It adds a ready pull request of this repository whose `CI result` passed to the queue
+  by GraphQL `enqueuePullRequest` with `expectedHeadOid` set to the reviewed head, and never updates the
+  branch first. The queue runs the full gate, Sonar included while it is on, on the entry built on top of the
+  entries ahead of it; `main` advances only to commits whose run passed. `CI result` runs on every outcome, so
+  a cancelled run fails it.
+- A queue run that fails or is cancelled removes its entry and leaves `main` unchanged; the entries behind it
+  are rebuilt without it. Fix the branch if the failure is its own, and enqueue it again only after its pull
+  request run passed and Sonar analysed its head again: the queue's analysis replaced that pull request's.
+- Nothing waits for an earlier entry's push run or Release: a landing before the previous release ends skips
+  that release's deploy, and a commit landed inside a group is deployed by the Release of the group's head
+  ([release-pipeline.md](release-pipeline.md)). Enqueue a pull request that needs an earlier one deployed only
+  after that one's release has ended.
+- After a failed release, stop enqueueing; entries already queued still land, and while production is blocked
+  their automatic releases install nothing. Land only what its recovery in
   [DEPLOYMENT.md](../DEPLOYMENT.md#a-release-that-fails-during-maintenance) calls for: a release that starts
   on a blocked host and fails never restarts the previous one.
+- The way back is the earlier ruleset (strict checks on, no merge queue rule) and a direct squash of an
+  up-to-date branch whose `CI result` passed; every push of `main` then runs in full, because no merge queue
+  run proves it.

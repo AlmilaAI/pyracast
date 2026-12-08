@@ -8,7 +8,8 @@ from pathlib import Path
 from typing import Any
 from zipfile import BadZipFile, ZipFile
 
-from deploy.release_authorization import UnprovenError, commit_facts, merge_proof
+from deploy import release_authorization
+from deploy.release_authorization import UnprovenError
 
 
 def _artifact_id(candidate: Mapping[str, Any], name: str, producer: str) -> int:
@@ -29,8 +30,8 @@ def _artifact_id(candidate: Mapping[str, Any], name: str, producer: str) -> int:
     return ids[0]
 
 
-def select_reports(facts: Mapping[str, Any], commit: object, sha: str) -> dict[str, int]:
-    proof = merge_proof(facts, commit, sha)
+def select_reports(facts: Mapping[str, Any], root: Path, sha: str) -> dict[str, int]:
+    proof = release_authorization.prove_landing(root, facts, sha)
     (candidate,) = [candidate for candidate in facts["runs"] if candidate["run"]["id"] == proof.run]
     return {
         "run": proof.run,
@@ -44,7 +45,7 @@ def main() -> None:
     proof_path = Path(os.environ["RUNNER_TEMP"]) / "merge-proof.json"
     facts = json.loads(proof_path.read_text(encoding="utf-8"))
     try:
-        reports = select_reports(facts, commit_facts(Path.cwd(), sha), sha)
+        reports = select_reports(facts, Path.cwd(), sha)
     except (UnprovenError, ValueError) as error:
         raise SystemExit(f"Cannot analyse main at {sha}: {error}") from error
     print(

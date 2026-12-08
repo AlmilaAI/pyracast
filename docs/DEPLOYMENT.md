@@ -238,6 +238,7 @@ The release log names the state and prints its recovery from `/var/lib/pyracast/
 | --- | --- |
 | A stop or the runtime password change failed (check first) | Stop any application container still running, run the password command the log prints, then the recovery it prints |
 | Refused before maintenance, failed before `migrate` with the previous release serving again, or a first installation failed | Fix the cause and release again |
+| An automatic release held because production was blocked (exit 3; nothing changed) | Recover the earlier maintenance as its log says, then run **Actions → Release → Run workflow → main** or re-run the held run |
 | Failed; the database is unchanged in this maintenance | `abort` |
 | Failed; the database changed (a release reached `migrate`, or `reset` or `restore` ran) | A forward fix, or `restore --confirm` the session's object, which also drops what customers wrote if the failed release had started serving |
 | Failed after promotion: the new release serves | The printed command that finishes the release |

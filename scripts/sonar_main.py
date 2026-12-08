@@ -65,7 +65,7 @@ def _owns_follow_up(repository: str, run: LandingRun) -> bool:
     if missing:
         raise SystemExit("Missing CI job conclusions: " + ", ".join(missing))
     if not _uses_proof(current):
-        print("::notice::This CI attempt did not skip coverage using pull request proof.")
+        print("::notice::This CI attempt did not skip coverage using a merge queue proof.")
         return False
 
     for number in range(1, run["run_attempt"]):

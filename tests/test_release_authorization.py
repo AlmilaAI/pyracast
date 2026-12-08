@@ -18,7 +18,6 @@ from deploy.release_authorization import (
     RefusedError,
     Superseded,
     UnprovenError,
-    commit_facts,
     decide,
     merge_proof,
     released_since,
@@ -39,10 +38,6 @@ BEFORE_RUN = "2026-11-21T04:00:00Z"
 AFTER_START = "2026-11-21T05:10:00Z"
 SECOND_LATER = "2026-11-21T05:10:01Z"
 RERUN_STARTED = "2026-11-21T05:20:00Z"
-PULL_RUN_CREATED = "2026-11-21T04:30:00Z"
-RECORD_STARTED = "2026-11-21T04:50:00Z"
-RECORDED = "2026-11-21T04:50:30Z"
-RECORD_ENDED = "2026-11-21T04:51:00Z"
 GIT = shutil.which("git")
 IMAGE_JOB = "Deployment checks"
 FIRST_ATTEMPT_STARTED = "2026-11-21T04:10:00Z"
@@ -479,8 +474,7 @@ def test_the_released_check_needs_a_readable_start_of_the_ci_run() -> None:
 
 
 SONAR = "Sonar quality gate"
-RECORD = "Record the tested tree"
-MERGE_PROOF = "Proof from PR run"
+MERGE_PROOF = "Proof from merge queue run"
 TREE_STOP = "Stop on tree check"
 RETIRED_STOPS = (
     "Stop on deployment",
@@ -492,478 +486,334 @@ RETIRED_STOPS = (
     "Stop on Python coverage",
     "Stop on web coverage",
 )
-MERGED = "2026-11-21T04:52:00Z"
-PULL_REQUEST_JOBS = [
+QUEUE_RUN_CREATED = "2026-11-21T04:30:00Z"
+QUEUE_JOBS_ENDED = "2026-11-21T04:50:00Z"
+LANDED = "2026-11-21T04:52:00Z"
+QUEUE_BRANCH = f"gh-readonly-queue/main/pr-82-{PARENT}"
+LANDING = 7001
+PROVING_JOBS = (
     IMAGE_JOB,
     *SUITES,
-    TREE_CHECK,
     "Web production build",
     "Dependency audit",
     SONAR,
     "CI result",
-    RECORD,
-]
-PROVEN = Proof(82, 6001)
-NEWER_RUN_FAILED = "CI run 6002 of pull request #82 did not pass every job"
-NEWER_RUN_NOT_RECORDED = "CI run 6002 recorded no single tested tree for attempt 1"
+)
+PRODUCT_PATHS = ["src/pyracast/views.py", "docs/DEPLOYMENT.md"]
+NO_QUEUE_RUN = f"No merge queue run of this repository tested {MAIN}"
 
 
-def pull_request_job(name: str, conclusion: str | None, **changes: Any) -> dict[str, Any]:
-    job: dict[str, Any] = {"name": name, "conclusion": conclusion}
-    if name == RECORD:
-        job |= {"started_at": RECORD_STARTED, "completed_at": RECORD_ENDED}
+def queue_job(name: str, conclusion: str | None = "success", **changes: Any) -> dict[str, Any]:
+    job = {
+        "name": name,
+        "conclusion": conclusion,
+        "started_at": QUEUE_RUN_CREATED,
+        "completed_at": QUEUE_JOBS_ENDED,
+    }
     return job | changes
+
+
+def queue_jobs() -> list[dict[str, Any]]:
+    return [
+        *(queue_job(name) for name in PROVING_JOBS),
+        queue_job(TREE_CHECK, "skipped"),
+        queue_job(MERGE_PROOF, "skipped"),
+    ]
 
 
 def jobs_with(name: str, conclusion: str | None) -> list[dict[str, Any]]:
     return [
-        pull_request_job(job, conclusion if job == name else "success") for job in PULL_REQUEST_JOBS
+        job | {"conclusion": conclusion} if job["name"] == name else job for job in queue_jobs()
     ]
 
 
-def evidence_artifact(
-    base: str = PARENT, tree: str = TREE, attempt: int = 1, number: int = 82, **changes: Any
-) -> dict[str, Any]:
-    name = f"pr-tested-{number}-{base}-{tree}-{attempt}"
-    return {
-        "id": 52,
-        "name": name,
-        "expired": False,
-        "head_sha": HEAD,
-        "created_at": RECORDED,
-        **changes,
-    }
-
-
-def candidate_run(
-    tested: dict[str, Any] | None = None,
-    jobs: list[dict[str, Any]] | None = None,
-    artifacts: list[dict[str, Any]] | None = None,
+def queue_run(
+    run_id: int = 6001, jobs: list[dict[str, Any]] | None = None, **changes: Any
 ) -> dict[str, Any]:
     return {
         "run": {
-            "id": 6001,
+            "id": run_id,
             "run_attempt": 1,
             "workflow_id": WORKFLOW,
             "path": ".github/workflows/ci.yml",
             "repository": REPOSITORY,
             "head_repository": REPOSITORY,
-            "event": "pull_request",
-            "head_branch": "feature",
-            "head_sha": HEAD,
+            "event": "merge_group",
+            "head_branch": QUEUE_BRANCH,
+            "head_sha": MAIN,
             "status": "completed",
             "conclusion": "success",
-            "created_at": PULL_RUN_CREATED,
-            "run_started_at": PULL_RUN_CREATED,
-            **(tested or {}),
+            "created_at": QUEUE_RUN_CREATED,
+            "run_started_at": QUEUE_RUN_CREATED,
+            **changes,
         },
-        "jobs": jobs if jobs is not None else jobs_with(RECORD, "success"),
-        "artifacts": (
-            artifacts
-            if artifacts is not None
-            else [
-                {"id": 51, "name": "pytest-results-1", "expired": False, "head_sha": HEAD},
-                evidence_artifact(),
-            ]
-        ),
+        "jobs": queue_jobs() if jobs is None else jobs,
+        "artifacts": [],
     }
 
 
-def pull_request_run(
-    run_id: int,
-    number: int,
-    *,
-    conclusion: str | None = "success",
-    status: str = "completed",
-    created: str = PULL_RUN_CREATED,
-    attempt: int = 1,
-    recorded: bool = True,
-) -> dict[str, Any]:
-    return candidate_run(
-        {
-            "id": run_id,
-            "status": status,
-            "conclusion": conclusion,
-            "created_at": created,
-            "run_attempt": attempt,
-        },
-        artifacts=[evidence_artifact(number=number, attempt=attempt)] if recorded else [],
-    )
-
-
-def proof_facts(
-    *,
-    pull: dict[str, Any] | None = None,
-    tested: dict[str, Any] | None = None,
-    tested_jobs: list[dict[str, Any]] | None = None,
-    evidence: list[dict[str, Any]] | None = None,
-    runs: list[dict[str, Any]] | None = None,
-    **changes: Any,
-) -> dict[str, Any]:
+def queue_facts(*, runs: list[dict[str, Any]] | None = None, **changes: Any) -> dict[str, Any]:
     value: dict[str, Any] = {
         "sha": MAIN,
         "repository": REPOSITORY,
         "workflow_id": WORKFLOW,
         "sonar_enabled": True,
-        "pull_requests": [
-            {
-                "number": 82,
-                "merge_commit_sha": MAIN,
-                "merged_at": MERGED,
-                "base_ref": "main",
-                "base_repository": REPOSITORY,
-                "head_repository": REPOSITORY,
-                "head_sha": HEAD,
-                **(pull or {}),
-            }
-        ],
-        "runs": runs if runs is not None else [candidate_run(tested, tested_jobs, evidence)],
+        "landings": [{"id": LANDING, "created_at": LANDED}],
+        "main_runs": [{"id": 6990, "head_sha": PARENT, "created_at": BEFORE_RUN}],
+        "runs": [queue_run()] if runs is None else runs,
     }
     value.update(changes)
     return value
 
 
-def commit_of_main(**changes: Any) -> dict[str, Any]:
-    return {
-        "tree": TREE,
-        "parents": [PARENT],
-        "paths": ["src/pyracast/views.py", "docs/DEPLOYMENT.md"],
-        "parent_committed_at": BEFORE_RUN,
-        **changes,
-    }
-
-
-def unproven(proof: object, reason: str, commit: object = None) -> None:
+def unproven(facts: object, reason: str, paths: list[str] | None = PRODUCT_PATHS) -> None:
     with pytest.raises(UnprovenError) as refused:
-        merge_proof(proof, commit_of_main() if commit is None else commit, MAIN)
+        merge_proof(facts, paths, MAIN)
 
-    assert reason in str(refused.value), refused.value
-
-
-def test_a_squash_merge_whose_pull_request_run_passed_on_the_same_tree_is_proven() -> None:
-    assert merge_proof(proof_facts(), commit_of_main(), MAIN) == PROVEN
+    assert str(refused.value) == reason
 
 
-def test_proof_accepts_passed_jobs_retained_from_an_earlier_attempt() -> None:
-    jobs = jobs_with(SONAR, "success")
-    retained = next(job for job in jobs if job["name"] == "Static checks")
-    rerun_part = next(job for job in jobs if job["name"] == "Browser scenarios")
-    assert merge_proof(proof_facts(tested_jobs=jobs), commit_of_main(), MAIN) == PROVEN
-
-    retained.update(started_at=PULL_RUN_CREATED, completed_at=RECORD_STARTED)
-    rerun_part.update(started_at=RECORD_STARTED, completed_at=RECORDED)
-    rerun = proof_facts(
-        tested={"run_attempt": 2, "run_started_at": RECORD_STARTED},
-        tested_jobs=jobs,
-        evidence=[evidence_artifact(), evidence_artifact(attempt=2)],
-    )
-    assert merge_proof(rerun, commit_of_main(), MAIN) == PROVEN
-    assert decide(proven_run(proof=rerun)) == authorized(proof=PROVEN)
-
-    rerun_part["conclusion"] = "failure"
-    unproven(rerun, "every job")
+def test_main_is_proven_by_the_merge_queue_run_of_this_exact_commit() -> None:
+    assert merge_proof(queue_facts(), PRODUCT_PATHS, MAIN) == Proof(6001)
 
 
-@pytest.mark.parametrize("name", [*CLOSING_JOBS, TREE_CHECK])
-@pytest.mark.parametrize("defect", ["missing", "doubled", "failed"])
-def test_proof_requires_each_closing_job_once_and_passed(name: str, defect: str) -> None:
-    jobs = jobs_with(SONAR, "success")
-    job = next(job for job in jobs if job["name"] == name)
-    if defect == "missing":
-        jobs.remove(job)
-    elif defect == "doubled":
-        jobs.append(job.copy())
+@pytest.mark.parametrize(
+    ("facts", "reason"),
+    [
+        pytest.param(queue_facts(), None, id="its own merge queue run"),
+        pytest.param(
+            queue_facts(runs=[queue_run(head_sha=OTHER)]), NO_QUEUE_RUN, id="another commit"
+        ),
+        pytest.param(
+            queue_facts(runs=[queue_run(event="pull_request", head_branch="feature")]),
+            NO_QUEUE_RUN,
+            id="a pull request run",
+        ),
+        pytest.param(
+            queue_facts(runs=[queue_run(event="push", head_branch="main")]),
+            NO_QUEUE_RUN,
+            id="a push run",
+        ),
+        pytest.param(
+            queue_facts(runs=[queue_run(event="push")]), NO_QUEUE_RUN, id="a push to a queue ref"
+        ),
+        pytest.param(
+            queue_facts(runs=[queue_run(head_branch=f"gh-readonly-queue/release/pr-82-{PARENT}")]),
+            NO_QUEUE_RUN,
+            id="the queue of another branch",
+        ),
+        pytest.param(
+            queue_facts(runs=[queue_run(head_branch="feature")]),
+            NO_QUEUE_RUN,
+            id="a merge group event outside the queue",
+        ),
+        pytest.param(
+            queue_facts(runs=[queue_run(repository=FORK)]), NO_QUEUE_RUN, id="another repository"
+        ),
+        pytest.param(
+            queue_facts(runs=[queue_run(head_repository=FORK)]), NO_QUEUE_RUN, id="a fork"
+        ),
+        pytest.param(
+            queue_facts(runs=[queue_run(path=".github/workflows/image-rescan.yml")]),
+            NO_QUEUE_RUN,
+            id="another workflow path",
+        ),
+        pytest.param(
+            queue_facts(runs=[queue_run(workflow_id=42)]), NO_QUEUE_RUN, id="another workflow"
+        ),
+        pytest.param(
+            queue_facts(runs=[queue_run(created_at="2026-11-21T04:52:01Z")]),
+            NO_QUEUE_RUN,
+            id="a run created after the landing",
+        ),
+        pytest.param(
+            queue_facts(
+                runs=[queue_run(created_at="2026-11-21T04:53:00Z")],
+                landings=[
+                    {"id": 7005, "created_at": "2026-11-21T05:30:00Z"},
+                    {"id": LANDING, "created_at": LANDED},
+                ],
+            ),
+            NO_QUEUE_RUN,
+            id="a run created after the first push run of the commit",
+        ),
+        pytest.param(queue_facts(runs=[]), NO_QUEUE_RUN, id="no run"),
+        pytest.param(queue_facts(landings=[]), f"{MAIN} has no push run of main", id="no landing"),
+    ],
+)
+def test_a_merge_queue_run_proves_only_its_own_commit_of_main(
+    facts: dict[str, Any], reason: str | None
+) -> None:
+    if reason is None:
+        assert merge_proof(facts, PRODUCT_PATHS, MAIN) == Proof(6001)
     else:
-        job["conclusion"] = "failure"
-    unproven(proof_facts(tested_jobs=jobs), "every job")
+        unproven(facts, reason)
 
 
-def test_the_pull_request_run_may_skip_the_first_job_of_a_push_and_sonar_while_sonar_is_off() -> (
-    None
-):
-    push_only = [*jobs_with(SONAR, "success"), {"name": MERGE_PROOF, "conclusion": "skipped"}]
-    sonar_off = [*jobs_with(SONAR, "skipped"), {"name": MERGE_PROOF, "conclusion": "skipped"}]
-
-    assert merge_proof(proof_facts(tested_jobs=push_only), commit_of_main(), MAIN) == PROVEN
-    off = proof_facts(tested_jobs=sonar_off, sonar_enabled=False)
-    assert merge_proof(off, commit_of_main(), MAIN) == PROVEN
-
-
-def test_a_pull_request_run_that_skipped_the_dependency_audit_is_no_proof() -> None:
-    unproven(proof_facts(tested_jobs=jobs_with("Dependency audit", "skipped")), "every job")
-
-
-@pytest.mark.parametrize("name", INDEPENDENT_CHECKS)
-@pytest.mark.parametrize("conclusion", ["failure", "cancelled", "skipped"])
-def test_proof_requires_both_independent_checks_to_pass(name: str, conclusion: str) -> None:
-    unproven(proof_facts(tested_jobs=jobs_with(name, conclusion)), "every job")
+def partial_rerun_jobs(completed: str) -> list[dict[str, Any]]:
+    kept = {"started_at": QUEUE_RUN_CREATED, "completed_at": "2026-11-21T04:35:00Z"}
+    rerun = {"started_at": "2026-11-21T04:41:00Z", "completed_at": completed}
+    return [job | (rerun if job["name"] == "Static checks" else kept) for job in queue_jobs()]
 
 
 @pytest.mark.parametrize(
-    "name", [name for name in PULL_REQUEST_JOBS if name not in {"CI result", RECORD}]
+    ("runs", "result"),
+    [
+        pytest.param(
+            [
+                queue_run(),
+                queue_run(6002, jobs_with("Static checks", "failure"), conclusion="failure"),
+            ],
+            "Merge queue run 6002 did not pass every job",
+            id="the newest failed",
+        ),
+        pytest.param(
+            [queue_run(6002), queue_run(jobs=jobs_with("Static checks", "failure"))],
+            6002,
+            id="the newest passed",
+        ),
+        pytest.param(
+            [queue_run(6002, status="in_progress", conclusion=None), queue_run()],
+            "Merge queue run 6002 did not pass every job",
+            id="the newest still runs",
+        ),
+        pytest.param(
+            [
+                queue_run(
+                    jobs=partial_rerun_jobs(QUEUE_JOBS_ENDED),
+                    run_attempt=2,
+                    run_started_at="2026-11-21T04:40:00Z",
+                )
+            ],
+            6001,
+            id="a partial re-run that kept passed jobs",
+        ),
+        pytest.param(
+            [
+                queue_run(
+                    6002,
+                    partial_rerun_jobs("2026-11-21T04:52:01Z"),
+                    run_attempt=2,
+                    run_started_at="2026-11-21T04:40:00Z",
+                )
+            ],
+            f"Merge queue run 6002 was not complete when main reached {MAIN}",
+            id="a re-run that passed after the landing",
+        ),
+    ],
 )
+def test_the_newest_merge_queue_run_of_the_commit_is_judged(
+    runs: list[dict[str, Any]], result: int | str
+) -> None:
+    if isinstance(result, int):
+        assert merge_proof(queue_facts(runs=runs), PRODUCT_PATHS, MAIN) == Proof(result)
+    else:
+        unproven(queue_facts(runs=runs), result)
+
+
+QUEUE_RUN_FAILED = "Merge queue run 6001 did not pass every job"
+
+
+@pytest.mark.parametrize(
+    ("jobs", "sonar_enabled", "proven"),
+    [
+        pytest.param(jobs_with(SONAR, "skipped"), True, False, id="sonar skipped while on"),
+        pytest.param(jobs_with(SONAR, "skipped"), False, True, id="sonar skipped while off"),
+        pytest.param(jobs_with(SONAR, "skipped"), "false", False, id="sonar state unreadable"),
+        pytest.param(jobs_with(SONAR, "skipped"), None, False, id="sonar state unknown"),
+        pytest.param(jobs_with(SONAR, "failure"), False, False, id="sonar failed while off"),
+        pytest.param(jobs_with(TREE_CHECK, "failure"), True, False, id="tree check failed"),
+        pytest.param(jobs_with(TREE_CHECK, "success"), True, True, id="tree check passed"),
+        pytest.param(jobs_with(MERGE_PROOF, "failure"), True, False, id="first job failed"),
+    ],
+)
+def test_a_merge_queue_run_passes_sonar_while_sonar_is_on(
+    jobs: list[dict[str, Any]], sonar_enabled: object, proven: bool
+) -> None:
+    facts = queue_facts(runs=[queue_run(jobs=jobs)], sonar_enabled=sonar_enabled)
+
+    if proven:
+        assert merge_proof(facts, PRODUCT_PATHS, MAIN) == Proof(6001)
+    else:
+        unproven(facts, QUEUE_RUN_FAILED)
+
+
+@pytest.mark.parametrize(
+    ("jobs", "proven"),
+    [
+        *(
+            pytest.param(jobs_with(name, "skipped"), False, id=f"{name} skipped")
+            for name in PROVING_JOBS
+            if name != SONAR
+        ),
+        *(
+            pytest.param(jobs_with(name, "cancelled"), False, id=f"{name} cancelled")
+            for name in PROVING_JOBS
+        ),
+        pytest.param([*queue_jobs(), queue_job(TREE_STOP, "skipped")], True, id="idle stop job"),
+        *(
+            pytest.param([*queue_jobs(), queue_job(TREE_STOP, conclusion)], False, id=conclusion)
+            for conclusion in ("failure", "cancelled")
+        ),
+        *(
+            pytest.param([*queue_jobs(), queue_job(name, "skipped")], False, id=name)
+            for name in (*RETIRED_STOPS, "Stop the pull request run")
+        ),
+        pytest.param(
+            [*queue_jobs(), queue_job("Web tests (part 1)", "failure")], False, id="a failed part"
+        ),
+    ],
+)
+def test_a_merge_queue_run_may_skip_only_the_push_job_the_tree_check_and_an_idle_stop(
+    jobs: list[dict[str, Any]], proven: bool
+) -> None:
+    facts = queue_facts(runs=[queue_run(jobs=jobs)], sonar_enabled=False)
+
+    if proven:
+        assert merge_proof(facts, PRODUCT_PATHS, MAIN) == Proof(6001)
+    else:
+        unproven(facts, QUEUE_RUN_FAILED)
+
+
+@pytest.mark.parametrize("name", [*PROVING_JOBS, TREE_CHECK])
 @pytest.mark.parametrize("count", [0, 2])
-def test_a_pull_request_run_must_record_each_required_job_once(name: str, count: int) -> None:
-    jobs = [job for job in jobs_with(name, "success") if job["name"] != name]
-    jobs.extend(pull_request_job(name, "success") for _ in range(count))
+def test_a_merge_queue_run_must_report_each_proving_job_once(name: str, count: int) -> None:
+    jobs = [job for job in queue_jobs() if job["name"] != name]
+    jobs.extend(queue_job(name) for _ in range(count))
 
-    unproven(proof_facts(tested_jobs=jobs), "every job")
-
-
-def draft_run_jobs(result: str) -> list[dict[str, Any]]:
-    return [
-        pull_request_job(name, result if name == "CI result" else "skipped")
-        for name in PULL_REQUEST_JOBS
-    ]
+    unproven(queue_facts(runs=[queue_run(jobs=jobs)]), QUEUE_RUN_FAILED)
 
 
-@pytest.mark.parametrize(("result", "conclusion"), [("failure", "failure"), ("success", "success")])
-def test_the_run_of_a_draft_pull_request_is_no_proof(result: str, conclusion: str) -> None:
-    value = proof_facts(tested={"conclusion": conclusion}, tested_jobs=draft_run_jobs(result))
-
-    unproven(value, "did not pass every job")
-
-
-def test_a_pull_request_run_may_skip_the_duplicate_stop_job() -> None:
-    tested = [*jobs_with(SONAR, "success"), pull_request_job(TREE_STOP, "skipped")]
-
-    assert merge_proof(proof_facts(tested_jobs=tested), commit_of_main(), MAIN) == PROVEN
-
-
-@pytest.mark.parametrize("conclusion", ["failure", "cancelled"])
-def test_a_pull_request_run_whose_stop_job_ended_without_success_is_no_proof(
-    conclusion: str,
-) -> None:
-    stopped = [*jobs_with(SONAR, "success"), pull_request_job(TREE_STOP, conclusion)]
-
-    unproven(proof_facts(tested_jobs=stopped), "did not pass every job")
-
-
-@pytest.mark.parametrize("name", [*RETIRED_STOPS, "Stop the pull request run", "Stop on lint"])
-def test_a_pull_request_run_cannot_skip_a_job_outside_the_stop_allowlist(name: str) -> None:
-    tested = [*jobs_with(SONAR, "success"), pull_request_job(name, "skipped")]
-
-    unproven(proof_facts(tested_jobs=tested), "did not pass every job")
-
-
-@pytest.mark.parametrize("enabled", [True, "false", None, "absent"])
-def test_a_pull_request_run_that_skipped_sonar_while_it_is_on_is_no_proof(enabled: object) -> None:
-    value = proof_facts(tested_jobs=jobs_with(SONAR, "skipped"), sonar_enabled=enabled)
-    if enabled == "absent":
-        value.pop("sonar_enabled")
-
-    unproven(value, "did not pass every job")
-
-
-def test_a_pull_request_run_whose_tree_record_failed_is_no_proof() -> None:
-    unproven(proof_facts(tested_jobs=jobs_with(RECORD, "failure")), "did not pass every job")
-
-
-def record_job(**changes: Any) -> list[dict[str, Any]]:
-    others = [pull_request_job(name, "success") for name in PULL_REQUEST_JOBS if name != RECORD]
-    return [*others, pull_request_job(RECORD, "success", **changes)]
+def created_before_the_landing(age: str) -> dict[str, Any]:
+    jobs = [job | {"started_at": age, "completed_at": age} for job in queue_jobs()]
+    return queue_facts(runs=[queue_run(jobs=jobs, created_at=age, run_started_at=age)])
 
 
 @pytest.mark.parametrize(
-    "value",
+    ("created", "reason"),
     [
-        proof_facts(evidence=[evidence_artifact(created_at="2026-11-21T04:49:59Z")]),
-        proof_facts(evidence=[evidence_artifact(created_at="2026-11-21T04:51:01Z")]),
-        proof_facts(evidence=[evidence_artifact(created_at=None)]),
-        proof_facts(tested_jobs=record_job(completed_at=None)),
-        proof_facts(tested_jobs=record_job(started_at="soon")),
-        proof_facts(
-            tested_jobs=[*jobs_with(RECORD, "success"), pull_request_job(RECORD, "success")]
+        pytest.param(LANDED, None, id="0"),
+        pytest.param("2026-11-20T04:52:00Z", None, id="24 h"),
+        pytest.param(
+            "2026-11-20T04:51:59Z",
+            f"Main reached {MAIN} more than 24 hours after merge queue run 6001 was created",
+            id="24 h + 1 s",
         ),
-        proof_facts(
-            tested_jobs=[job for job in jobs_with(RECORD, "success") if job["name"] != RECORD]
-        ),
-        proof_facts(
-            tested={"run_attempt": 2, "run_started_at": "2026-11-21T04:55:00Z"},
-            evidence=[evidence_artifact(attempt=2)],
-        ),
-        proof_facts(tested={"run_started_at": None}),
-    ],
-    ids=[
-        "before the record job",
-        "after the record job",
-        "no record time",
-        "record job without an end",
-        "unreadable record job start",
-        "two record jobs",
-        "no record job",
-        "record job kept from an earlier attempt",
-        "no start of the tested attempt",
+        pytest.param("2026-11-21T04:52:01Z", NO_QUEUE_RUN, id="-1 s"),
     ],
 )
-def test_only_a_record_made_while_the_record_job_ran_is_evidence(value: dict[str, Any]) -> None:
-    unproven(value, "not recorded by its Record the tested tree job")
-
-
-def test_a_record_made_at_the_first_or_last_second_of_the_record_job_is_evidence() -> None:
-    for at in (RECORD_STARTED, RECORD_ENDED):
-        value = proof_facts(evidence=[evidence_artifact(created_at=at)])
-        assert merge_proof(value, commit_of_main(), MAIN) == PROVEN
-
-
-@pytest.mark.parametrize(
-    ("value", "commit", "reason"),
-    [
-        (proof_facts(evidence=[evidence_artifact(base=OTHER)]), {}, "main moved after CI run 6001"),
-        (proof_facts(), {"parents": [OTHER]}, "main moved after CI run 6001"),
-        (
-            proof_facts(),
-            {"parent_committed_at": "2026-11-21T04:45:00Z"},
-            "main moved after CI run 6001",
-        ),
-        (proof_facts(), {"parent_committed_at": None}, "main moved after CI run 6001"),
-        (proof_facts(tested={"head_sha": OTHER}), {}, "tested its final head"),
-        (proof_facts(pull={"head_sha": OTHER}), {}, "tested its final head"),
-        (proof_facts(tested={"event": "push"}), {}, "tested its final head"),
-        (proof_facts(tested={"workflow_id": 42}), {}, "tested its final head"),
-        (
-            proof_facts(tested={"path": ".github/workflows/image-rescan.yml"}),
-            {},
-            "tested its final head",
-        ),
-        (proof_facts(tested={"repository": FORK}), {}, "tested its final head"),
-        (proof_facts(tested={"head_repository": FORK}), {}, "tested its final head"),
-        (proof_facts(runs=[]), {}, "tested its final head"),
-        (proof_facts(pull_requests=[]), {}, "exactly one"),
-        (proof_facts(pull={"head_repository": FORK}), {}, "a branch of this repository"),
-        (proof_facts(pull={"head_repository": None}), {}, "a branch of this repository"),
-        (proof_facts(pull={"base_repository": FORK}), {}, "a branch of this repository"),
-        (proof_facts(pull={"base_ref": "release"}), {}, "a branch of this repository"),
-        (proof_facts(tested={"conclusion": "failure"}), {}, "did not pass every job"),
-        (proof_facts(tested={"conclusion": "cancelled"}), {}, "did not pass every job"),
-        (
-            proof_facts(tested={"status": "in_progress", "conclusion": None}),
-            {},
-            "did not pass every job",
-        ),
-        (
-            proof_facts(
-                tested_jobs=[
-                    *jobs_with(SONAR, "success"),
-                    pull_request_job("Web tests (part 1)", "failure"),
-                ]
-            ),
-            {},
-            "did not pass every job",
-        ),
-        (
-            proof_facts(tested_jobs=jobs_with("Web production build", "failure")),
-            {},
-            "did not pass every job",
-        ),
-        (
-            proof_facts(tested_jobs=jobs_with("Dependency audit", "cancelled")),
-            {},
-            "did not pass every job",
-        ),
-        (
-            proof_facts(tested_jobs=jobs_with("Python coverage", "skipped")),
-            {},
-            "did not pass every job",
-        ),
-        (proof_facts(tested_jobs=jobs_with("CI result", "skipped")), {}, "did not pass every job"),
-        (
-            proof_facts(
-                tested_jobs=[
-                    {"name": name, "conclusion": "success"}
-                    for name in PULL_REQUEST_JOBS
-                    if name != "CI result"
-                ]
-            ),
-            {},
-            "did not pass every job",
-        ),
-        (proof_facts(evidence=[]), {}, "no single tested tree"),
-        (proof_facts(evidence=[evidence_artifact(attempt=2)]), {}, "no single tested tree"),
-        (
-            proof_facts(tested={"run_attempt": 2}, evidence=[evidence_artifact(attempt=1)]),
-            {},
-            "no single tested tree for attempt 2",
-        ),
-        (
-            proof_facts(
-                evidence=[{**evidence_artifact(), "name": f"pr-tested-82-{PARENT}-{TREE}"}]
-            ),
-            {},
-            "no single",
-        ),
-        (
-            proof_facts(evidence=[{**evidence_artifact(), "name": f"pr-tested-{PARENT}-{TREE}-1"}]),
-            {},
-            "no single",
-        ),
-        (
-            proof_facts(evidence=[{**evidence_artifact(), "name": "pr-tested-82-main-tree-1"}]),
-            {},
-            "no single",
-        ),
-        (proof_facts(evidence=[evidence_artifact(number=83)]), {}, "tested its final head"),
-        (
-            proof_facts(evidence=[evidence_artifact(), evidence_artifact(tree=OTHER)]),
-            {},
-            "no single tested tree",
-        ),
-        (
-            proof_facts(evidence=[evidence_artifact(), evidence_artifact()]),
-            {},
-            "no single tested tree",
-        ),
-        (
-            proof_facts(evidence=[evidence_artifact(expired=True)]),
-            {},
-            "expired or belongs to another head",
-        ),
-        (
-            proof_facts(evidence=[evidence_artifact(head_sha=OTHER)]),
-            {},
-            "expired or belongs to another head",
-        ),
-        (proof_facts(evidence=[evidence_artifact(tree=OTHER)]), {}, f"tested tree {OTHER}"),
-        (proof_facts(), {"tree": OTHER}, f"has tree {OTHER}"),
-    ],
-)
-def test_a_proof_needs_the_pull_request_run_of_this_exact_tree(
-    value: dict[str, Any], commit: dict[str, Any], reason: str
+def test_only_a_merge_queue_run_of_the_day_before_the_landing_proves_it(
+    created: str, reason: str | None
 ) -> None:
-    unproven(value, reason, commit_of_main(**commit))
-
-
-@pytest.mark.parametrize(
-    ("merged", "reason"),
-    [
-        (PULL_RUN_CREATED, None),
-        ("2026-11-22T04:30:00Z", None),
-        ("2026-11-22T04:30:01Z", "was not merged within 24 hours of CI run 6001"),
-        ("2026-11-21T04:29:59Z", "tested its final head"),
-        (None, "was not merged within 24 hours of CI run 6001"),
-        ("today", "was not merged within 24 hours of CI run 6001"),
-    ],
-    ids=[
-        "merged as the run began",
-        "merged a day after",
-        "merged later than a day after",
-        "merged before the run began",
-        "no merge time",
-        "unreadable merge time",
-    ],
-)
-def test_only_a_pull_request_run_of_the_day_before_the_merge_is_a_proof(
-    merged: object, reason: str | None
-) -> None:
-    value = proof_facts(pull={"merged_at": merged})
+    facts = created_before_the_landing(created)
 
     if reason is None:
-        assert merge_proof(value, commit_of_main(), MAIN) == PROVEN
+        assert merge_proof(facts, PRODUCT_PATHS, MAIN) == Proof(6001)
     else:
-        unproven(value, reason)
+        unproven(facts, reason)
 
 
-PIPELINE = [
+PIPELINE_PATHS = [
     ".github/workflows/ci.yml",
     ".github/workflows/release.yml",
     ".github/actions/setup/action.yml",
@@ -1004,81 +854,140 @@ PIPELINE = [
     "web/eslint/design-tokens.mjs",
     "web/tests/support/server.ts",
 ]
-
-
-@pytest.mark.parametrize("path", PIPELINE)
-def test_a_commit_that_changes_the_pipeline_is_never_proven(path: str) -> None:
-    commit = commit_of_main(paths=["src/pyracast/views.py", path])
-
-    unproven(proof_facts(), f"pipeline ({path})", commit)
+PRODUCT_AND_DOCUMENT_PATHS = [
+    "src/pyracast/views.py",
+    "tests/test_release_authorization.py",
+    "tests/conftest.py",
+    "web/src/app/page.tsx",
+    "web/tests/workspace.spec.ts",
+    "web/next.config.ts",
+    "web/messages/en/core.json",
+    "docs/DEPLOYMENT.md",
+    "README.md",
+    "deployment/notes.md",
+    "scripts.md",
+    "web/package.json.md",
+    "src/pyproject.toml",
+]
 
 
 @pytest.mark.parametrize(
-    "path",
+    ("path", "pipeline"),
     [
-        "src/pyracast/views.py",
-        "tests/test_release_authorization.py",
-        "tests/conftest.py",
-        "web/src/app/page.tsx",
-        "web/tests/workspace.spec.ts",
-        "web/next.config.ts",
-        "web/messages/en/core.json",
-        "docs/DEPLOYMENT.md",
-        "README.md",
-        "deployment/notes.md",
-        "scripts.md",
-        "web/package.json.md",
-        "src/pyproject.toml",
+        *((path, True) for path in PIPELINE_PATHS),
+        *((path, False) for path in PRODUCT_AND_DOCUMENT_PATHS),
     ],
 )
-def test_product_tests_and_documents_are_outside_the_pipeline(path: str) -> None:
-    assert merge_proof(proof_facts(), commit_of_main(paths=[path]), MAIN) == PROVEN
+def test_every_pipeline_path_is_a_pipeline_change(path: str, pipeline: bool) -> None:
+    assert release_authorization.changes_pipeline(path) is pipeline
+
+
+@pytest.mark.parametrize("path", PIPELINE_PATHS)
+def test_a_landing_that_gained_any_pipeline_path_is_never_proven(path: str) -> None:
+    unproven(
+        queue_facts(),
+        f"Main gained a pipeline change from {PARENT} to {MAIN} ({path})",
+        ["src/pyracast/views.py", path],
+    )
+
+
+@pytest.mark.parametrize("path", PRODUCT_AND_DOCUMENT_PATHS)
+def test_a_landing_of_product_tests_and_documents_is_proven(path: str) -> None:
+    assert merge_proof(queue_facts(), [path], MAIN) == Proof(6001)
 
 
 @pytest.mark.parametrize(
-    ("value", "commit", "reason"),
+    ("paths", "reason"),
     [
-        (proof_facts(), {"parents": [PARENT, HEAD], "paths": []}, "not a squash merge"),
-        (proof_facts(), {"parents": [], "paths": []}, "not a squash merge"),
-        (proof_facts(pull={"merge_commit_sha": OTHER}), {}, "exactly one pull request"),
         (
-            proof_facts(
-                pull_requests=[
-                    {**proof_facts()["pull_requests"][0], "number": number} for number in (82, 83)
-                ]
-            ),
-            {},
-            "exactly one pull request",
+            ["src/pyracast/views.py", "deploy/compose.yaml", ".github/workflows/ci.yml"],
+            f"Main gained a pipeline change from {PARENT} to {MAIN} (deploy/compose.yaml)",
         ),
+        (None, f"Git could not read what main gained from {PARENT} to {MAIN}"),
     ],
 )
-def test_a_merge_that_is_not_the_squash_of_one_pull_request_is_never_proven(
-    value: dict[str, Any], commit: dict[str, Any], reason: str
+def test_a_landing_that_gained_a_pipeline_change_or_cannot_be_read_is_never_proven(
+    paths: list[str] | None, reason: str
 ) -> None:
-    unproven(value, reason, commit_of_main(**commit))
+    unproven(queue_facts(), reason, paths)
+
+
+@pytest.mark.parametrize(
+    "main_runs",
+    [[], [{"id": LANDING, "head_sha": PARENT}], [{"id": 7002, "head_sha": PARENT}]],
+    ids=["none", "the landing itself", "a later run"],
+)
+def test_the_pipeline_base_is_a_successful_run_of_main_before_the_landing(
+    main_runs: list[dict[str, Any]],
+) -> None:
+    unproven(
+        queue_facts(main_runs=main_runs),
+        f"No successful CI run of main precedes the landing of {MAIN}",
+    )
+
+
+def test_the_newest_successful_run_of_main_before_the_landing_is_the_pipeline_base() -> None:
+    main_runs = [
+        {"id": 6990, "head_sha": OLDER},
+        {"id": 6995, "head_sha": PARENT},
+        {"id": 6980, "head_sha": HEAD},
+        {"id": 7003, "head_sha": OTHER},
+    ]
+
+    unproven(
+        queue_facts(main_runs=main_runs),
+        f"Main gained a pipeline change from {PARENT} to {MAIN} (deploy/x.sh)",
+        ["deploy/x.sh"],
+    )
 
 
 @pytest.mark.parametrize(
     ("value", "reason"),
     [
-        (proof_facts(sha=OTHER), f"name {OTHER}, not {MAIN}"),
-        ({"error": "Request timed out"}, "unavailable: Request timed out"),
-        (None, "unavailable"),
-        ([], "unavailable"),
-        (proof_facts(pull_requests="unreadable"), "malformed"),
-        (proof_facts(pull_requests=[{"merge_commit_sha": MAIN}]), "malformed"),
-        (proof_facts(tested={"run_attempt": "first"}), "malformed"),
-        (proof_facts(tested_jobs=[{"conclusion": "success"}]), "malformed"),
-        (without(proof_facts(), "sha"), "malformed"),
+        (queue_facts(sha=OTHER), f"The merge queue facts name {OTHER}, not {MAIN}"),
+        (
+            {"error": "Request timed out"},
+            "The merge queue facts are unavailable: Request timed out",
+        ),
+        (None, "The merge queue facts are unavailable: None"),
+        ([], "The merge queue facts are unavailable: None"),
+        ({**queue_facts(), "runs": "unreadable"}, "The merge queue facts are malformed ("),
+        (without(queue_facts(), "landings"), "The merge queue facts are malformed ("),
+        (without(queue_facts(), "main_runs"), "The merge queue facts are malformed ("),
+        (without(queue_facts(), "sha"), "The merge queue facts are malformed ("),
+        (queue_facts(runs=[queue_run(id="first")]), "The merge queue facts are malformed ("),
+        (
+            queue_facts(runs=[queue_run(created_at="today")]),
+            "The merge queue facts are malformed (",
+        ),
+        (
+            queue_facts(landings=[{"id": LANDING, "created_at": None}]),
+            "The merge queue facts are malformed (",
+        ),
+        (
+            queue_facts(runs=[queue_run(jobs=[{"conclusion": "success"}])]),
+            "The merge queue facts are malformed (",
+        ),
+        (
+            queue_facts(
+                runs=[
+                    queue_run(
+                        jobs=[
+                            *queue_jobs()[:-1],
+                            queue_job(MERGE_PROOF, "skipped", completed_at=None),
+                        ]
+                    )
+                ]
+            ),
+            "The merge queue facts are malformed (",
+        ),
     ],
 )
 def test_an_api_failure_or_malformed_facts_are_no_proof(value: object, reason: str) -> None:
-    unproven(value, reason)
+    with pytest.raises(UnprovenError) as refused:
+        merge_proof(value, PRODUCT_PATHS, MAIN)
 
-
-def test_a_failed_git_read_is_no_proof() -> None:
-    with pytest.raises(UnprovenError, match="Git could not read the main commit"):
-        merge_proof(proof_facts(), None, MAIN)
+    assert str(refused.value).startswith(reason), refused.value
 
 
 def skipped_suites(**changes: str | None) -> list[dict[str, Any]]:
@@ -1090,217 +999,20 @@ def skipped_suites(**changes: str | None) -> list[dict[str, Any]]:
     ]
 
 
-def proven_run(proof: object = None, commit: object = None, **changes: Any) -> dict[str, Any]:
+def proven_run(proof: object = None, **changes: Any) -> dict[str, Any]:
     value = facts(**({"jobs": skipped_suites()} | changes))
-    value["proof"] = proof_facts() if proof is None else proof
-    value["commit"] = commit_of_main() if commit is None else commit
+    value["proof"] = queue_facts() if proof is None else proof
+    value.setdefault("landed", list(PRODUCT_PATHS))
     return value
 
 
-@pytest.fixture(params=[False, True], ids=["main", "release"])
-def release_proof(request: pytest.FixtureRequest) -> bool:
-    return request.param is True
-
-
-def assert_merged_run_proves(proof: dict[str, Any], release: bool) -> None:
-    if release:
-        assert decide(proven_run(proof=proof)) == authorized(proof=PROVEN)
-    else:
-        assert merge_proof(proof, commit_of_main(), MAIN) == PROVEN
-
-
-def assert_merged_run_does_not_prove(
-    proof: dict[str, Any], release: bool, reason: str, *, exact: bool = True
-) -> None:
-    if release:
-        with pytest.raises(RefusedError) as release_refusal:
-            decide(proven_run(proof=proof))
-        message = str(release_refusal.value)
-        expected = f"CI run 7001 skipped jobs that no pull request run proved: {reason}"
-    else:
-        with pytest.raises(UnprovenError) as ci_refusal:
-            merge_proof(proof, commit_of_main(), MAIN)
-        message = str(ci_refusal.value)
-        expected = reason
-    if exact:
-        assert message == expected
-    else:
-        assert message.startswith(expected)
-
-
-def test_a_merge_is_proven_behind_six_newer_runs_of_another_pull_request(
-    release_proof: bool,
-) -> None:
-    runs = [pull_request_run(run_id, 83) for run_id in range(6002, 6008)]
-    assert_merged_run_proves(proof_facts(runs=[*runs, candidate_run()]), release_proof)
-
-
-@pytest.mark.parametrize("attempt", [1, 2])
-def test_only_the_current_attempts_record_can_identify_another_pull_request(
-    release_proof: bool, attempt: int
-) -> None:
-    newer = pull_request_run(6002, 83, attempt=attempt)
-    newer["artifacts"] = [evidence_artifact(number=83)]
-    proof = proof_facts(runs=[candidate_run(), newer])
-
-    if attempt == 1:
-        assert_merged_run_proves(proof, release_proof)
-    else:
-        assert_merged_run_does_not_prove(
-            proof, release_proof, "CI run 6002 recorded no single tested tree for attempt 2"
-        )
-
-
-@pytest.mark.parametrize("recorded", [False, True])
-def test_a_newer_failure_of_the_merged_pull_request_prevents_proof(
-    release_proof: bool, recorded: bool
-) -> None:
-    newer = pull_request_run(6002, 82, conclusion="failure", recorded=recorded)
-
-    assert_merged_run_does_not_prove(
-        proof_facts(runs=[candidate_run(), newer]),
-        release_proof,
-        NEWER_RUN_FAILED,
-    )
-
-
-@pytest.mark.parametrize(
-    ("status", "conclusion", "artifacts", "reason"),
-    [
-        pytest.param("completed", "failure", [], NEWER_RUN_FAILED, id="failed"),
-        pytest.param("completed", "cancelled", [], NEWER_RUN_FAILED, id="cancelled"),
-        pytest.param("in_progress", None, [], NEWER_RUN_FAILED, id="running"),
-        pytest.param("completed", "success", [], NEWER_RUN_NOT_RECORDED, id="without a record"),
-        pytest.param(
-            "completed",
-            "success",
-            [evidence_artifact(number=83), evidence_artifact(number=84)],
-            NEWER_RUN_NOT_RECORDED,
-            id="two records",
-        ),
-        pytest.param(
-            "completed",
-            "success",
-            [evidence_artifact(tree=OTHER)],
-            f"CI run 6002 tested tree {OTHER}, but the main commit has tree {TREE}",
-            id="later tree",
-        ),
-    ],
-)
-def test_a_newer_run_without_evidence_of_another_pull_request_prevents_proof(
-    release_proof: bool,
-    status: str,
-    conclusion: str | None,
-    artifacts: list[dict[str, Any]],
-    reason: str,
-) -> None:
-    newer = pull_request_run(6002, 83, status=status, conclusion=conclusion, recorded=False)
-    newer["artifacts"] = artifacts
-    assert_merged_run_does_not_prove(
-        proof_facts(runs=[newer, candidate_run()]), release_proof, reason
-    )
-
-
-@pytest.mark.parametrize(
-    ("status", "conclusion"),
-    [
-        pytest.param("completed", "failure", id="failed"),
-        pytest.param("completed", "cancelled", id="cancelled"),
-        pytest.param("in_progress", None, id="running"),
-        pytest.param("in_progress", "success", id="running with success"),
-    ],
-)
-def test_a_newer_run_of_another_pull_request_must_complete_successfully_to_be_passed_over(
-    release_proof: bool, status: str, conclusion: str | None
-) -> None:
-    newer = pull_request_run(6002, 83, status=status, conclusion=conclusion)
-
-    assert_merged_run_does_not_prove(
-        proof_facts(runs=[newer, candidate_run()]), release_proof, NEWER_RUN_FAILED
-    )
-
-
-@pytest.mark.parametrize(
-    ("created", "reason"),
-    [
-        ("2026-11-21T04:52:01Z", None),
-        (MERGED, NEWER_RUN_FAILED),
-        ("unreadable", "Pull request #82 was not merged within 24 hours of CI run 6002"),
-    ],
-    ids=["after the merge", "at the merge", "unreadable creation time"],
-)
-def test_only_a_run_created_after_the_merge_is_ignored(
-    release_proof: bool, created: str, reason: str | None
-) -> None:
-    newer = (
-        pull_request_run(6002, 83, created=created)
-        if created == "unreadable"
-        else pull_request_run(6002, 83, conclusion="failure", created=created, recorded=False)
-    )
-    proof = proof_facts(runs=[newer, candidate_run()])
-
-    if reason is None:
-        assert_merged_run_proves(proof, release_proof)
-    else:
-        assert_merged_run_does_not_prove(proof, release_proof, reason)
-
-
-@pytest.mark.parametrize(
-    ("status", "conclusion"),
-    [("in_progress", None), ("completed", "success")],
-    ids=["running", "passed"],
-)
-def test_release_requires_proof_from_a_runs_current_attempt(
-    status: str, conclusion: str | None
-) -> None:
-    rerun = pull_request_run(
-        6001, 82, status=status, conclusion=conclusion, attempt=2, recorded=False
-    )
-    rerun["run"]["run_started_at"] = "2026-11-21T04:48:00Z"
-    rerun["artifacts"] = [evidence_artifact()]
-    if status == "completed":
-        rerun["artifacts"].append(evidence_artifact(attempt=2))
-    proof = proof_facts(runs=[rerun])
-
-    if status == "completed":
-        assert_merged_run_proves(proof, release=True)
-    else:
-        assert_merged_run_does_not_prove(
-            proof, release=True, reason="CI run 6001 of pull request #82 did not pass every job"
-        )
-
-
-@pytest.mark.parametrize("foreign_run", [False, True], ids=["empty", "only another pull request"])
-def test_without_a_candidate_the_merge_has_no_proof(release_proof: bool, foreign_run: bool) -> None:
-    runs = [pull_request_run(6002, 83)] if foreign_run else []
-
-    assert_merged_run_does_not_prove(
-        proof_facts(runs=runs),
-        release_proof,
-        f"No CI run of pull request #82 in this repository tested its final head {HEAD}",
-    )
-
-
-@pytest.mark.parametrize(
-    "proof",
-    [without(proof_facts(), "runs"), proof_facts(tested={"id": "first"})],
-    ids=["missing candidates", "unreadable run id"],
-)
-def test_malformed_candidates_cannot_prove_a_merge(
-    release_proof: bool, proof: dict[str, Any]
-) -> None:
-    assert_merged_run_does_not_prove(
-        proof, release_proof, "The pull request facts are malformed (", exact=False
-    )
-
-
-def test_a_run_of_main_that_skipped_the_suites_a_pull_request_run_proved_is_released() -> None:
-    assert decide(proven_run()) == authorized(proof=PROVEN)
+def test_main_releases_a_run_whose_skipped_suites_a_merge_queue_run_proved() -> None:
+    assert decide(proven_run()) == authorized(proof=Proof(6001))
 
 
 @pytest.mark.parametrize("extra", CLOSING_JOBS)
 def test_a_skipped_coverage_job_must_appear_once_in_the_jobs_api(extra: str) -> None:
-    jobs = [*skipped_suites(), pull_request_job(extra, "skipped")]
+    jobs = [*skipped_suites(), {"name": extra, "conclusion": "skipped"}]
 
     with pytest.raises(RefusedError, match="did not end each of"):
         decide(proven_run(jobs=jobs))
@@ -1321,7 +1033,7 @@ def test_a_manually_dispatched_ci_run_cannot_skip_an_independent_check(name: str
 
 
 def test_a_run_of_main_that_ran_every_suite_needs_no_proof() -> None:
-    value = facts(proof={"error": "Request timed out"}, commit=None)
+    value = facts(proof={"error": "Request timed out"}, landed=None)
 
     assert decide(value) == authorized()
 
@@ -1329,30 +1041,45 @@ def test_a_run_of_main_that_ran_every_suite_needs_no_proof() -> None:
 @pytest.mark.parametrize(
     ("value", "reason"),
     [
-        (proven_run(proof={"error": "Request timed out"}), "Request timed out"),
-        (proven_run(proof=proof_facts(evidence=[])), "no single tested tree"),
-        (proven_run(commit=commit_of_main(tree=OTHER)), f"has tree {OTHER}"),
-        (proven_run(proof=proof_facts(sha=OLDER)), f"name {OLDER}"),
-        (proven_run(proof=proof_facts(pull={"merged_at": "2026-11-23T00:00:00Z"})), "24 hours"),
+        (
+            proven_run(proof={"error": "Request timed out"}),
+            "The merge queue facts are unavailable: Request timed out",
+        ),
+        (proven_run(proof=queue_facts(runs=[])), NO_QUEUE_RUN),
+        (
+            proven_run(landed=["deploy/x.sh"]),
+            f"Main gained a pipeline change from {PARENT} to {MAIN} (deploy/x.sh)",
+        ),
+        (proven_run(landed=None), f"Git could not read what main gained from {PARENT} to {MAIN}"),
+        (
+            proven_run(proof=queue_facts(sha=OLDER)),
+            f"The merge queue facts name {OLDER}, not {MAIN}",
+        ),
+        (
+            proven_run(
+                proof=queue_facts(landings=[{"id": LANDING, "created_at": "2026-11-23T00:00:00Z"}])
+            ),
+            f"Main reached {MAIN} more than 24 hours after merge queue run 6001 was created",
+        ),
     ],
 )
 def test_a_run_of_main_that_skipped_suites_without_a_proof_is_refused(
     value: dict[str, Any], reason: str
 ) -> None:
-    with pytest.raises(
-        RefusedError, match="CI run 7001 skipped jobs that no pull request"
-    ) as refused:
+    with pytest.raises(RefusedError) as refused:
         decide(value)
 
-    assert reason in str(refused.value)
+    assert (
+        str(refused.value) == f"CI run 7001 skipped jobs that no merge queue run proved: {reason}"
+    )
 
 
 def test_one_skipped_suite_also_needs_the_proof() -> None:
     one = proven_run(jobs=skipped_suites(**dict.fromkeys(SUITES[1:], "success")))
 
-    assert decide(one) == authorized(proof=PROVEN)
+    assert decide(one) == authorized(proof=Proof(6001))
     one["proof"] = None
-    with pytest.raises(RefusedError, match="no pull request run proved"):
+    with pytest.raises(RefusedError, match="no merge queue run proved"):
         decide(one)
 
 
@@ -1490,15 +1217,19 @@ def git(root: Path, *arguments: str, date: str = BEFORE_RUN) -> str:
     return result.stdout.strip()
 
 
+def commit_staged(root: Path, date: str = BEFORE_RUN) -> str:
+    git(root, "add", "--all")
+    git(root, "commit", "--quiet", "--message", "change", date=date)
+    return git(root, "rev-parse", "HEAD")
+
+
 def commit(root: Path, *paths: str, date: str = BEFORE_RUN) -> str:
     for path in paths:
         file = root / path
         file.parent.mkdir(parents=True, exist_ok=True)
         with file.open("a", encoding="utf-8") as stream:
             stream.write("change\n")
-    git(root, "add", "--all")
-    git(root, "commit", "--quiet", "--message", "change", date=date)
-    return git(root, "rev-parse", "HEAD")
+    return commit_staged(root, date)
 
 
 @pytest.fixture
@@ -1509,112 +1240,180 @@ def repository(tmp_path: Path) -> Path:
     return root
 
 
-def test_the_commit_facts_name_the_tree_the_single_parent_and_every_changed_path(
+def test_landed_paths_name_every_path_main_gained_since_the_base_as_git_names_it(
     repository: Path,
 ) -> None:
-    parent = commit(repository, "deploy/release.sh", "src/a.py")
+    base = commit(repository, "deploy/release.sh", "src/a.py")
     (repository / "scripts").mkdir()
     git(repository, "mv", "deploy/release.sh", "scripts/release.sh")
-    head = commit(repository, "src/a.py")
-
-    assert commit_facts(repository, head) == {
-        "tree": git(repository, "rev-parse", f"{head}^{{tree}}"),
-        "parents": [parent],
-        "paths": ["deploy/release.sh", "scripts/release.sh", "src/a.py"],
-        "parent_committed_at": git(repository, "log", "-1", "--format=%cI", parent),
-    }
-
-
-def test_the_commit_facts_of_a_merge_or_a_root_commit_list_no_paths(repository: Path) -> None:
-    root = commit(repository, "a.txt")
-    git(repository, "switch", "--quiet", "-c", "feature")
-    side = commit(repository, "b.txt")
-    git(repository, "switch", "--quiet", "main")
-    commit(repository, "c.txt")
-    git(repository, "merge", "--quiet", "--no-edit", "feature")
-    merge = git(repository, "rev-parse", "HEAD")
-
-    merged = commit_facts(repository, merge)
-    first = commit_facts(repository, root)
-
-    assert merged is not None
-    assert first is not None
-    assert (merged["parents"][1], merged["paths"]) == (side, [])
-    assert (first["parents"], first["paths"], first["parent_committed_at"]) == ([], [], None)
-
-
-def test_the_commit_facts_keep_each_changed_path_exactly_as_git_names_it(
-    repository: Path,
-) -> None:
-    parent = commit(repository, "src/a.py")
+    commit(repository, "src/a.py")
     blob = git(repository, "hash-object", "-w", "src/a.py")
     git(repository, "update-index", "--add", "--cacheinfo", "100644", blob, " deploy.md")
     git(repository, "commit", "--quiet", "--message", "change")
     head = git(repository, "rev-parse", "HEAD")
 
-    facts_of_head = commit_facts(repository, head)
-
-    assert facts_of_head is not None
-    assert (facts_of_head["parents"], facts_of_head["paths"]) == ([parent], [" deploy.md"])
-
-
-def test_a_one_commit_rebase_onto_an_unmoved_main_has_the_facts_of_a_squash(
-    repository: Path,
-) -> None:
-    base = commit(repository, "src/a.py")
-    git(repository, "switch", "--quiet", "-c", "feature")
-    first = commit(repository, "src/b.py", date=STARTED)
-    second = commit(repository, "src/c.py", date=STARTED)
-    git(repository, "switch", "--quiet", "--detach", base)
-    git(repository, "merge", "--quiet", "--squash", first)
-    git(repository, "commit", "--quiet", "--message", "squash", date=AFTER_START)
-    squash = git(repository, "rev-parse", "HEAD")
-    git(repository, "switch", "--quiet", "--detach", base)
-    git(repository, "cherry-pick", first, date=AFTER_START)
-    rebased_first = git(repository, "rev-parse", "HEAD")
-    git(repository, "cherry-pick", second, date=AFTER_START)
-    rebased_last = git(repository, "rev-parse", "HEAD")
-
-    squashed = commit_facts(repository, squash)
-    rebased = commit_facts(repository, rebased_last)
-
-    assert squash != rebased_first
-    assert squashed is not None
-    assert squashed["parents"] == [base]
-    assert commit_facts(repository, rebased_first) == squashed
-    assert rebased is not None
-    assert rebased["parents"] == [rebased_first] != [base]
+    assert release_authorization.landed_paths(repository, base, head) == [
+        " deploy.md",
+        "deploy/release.sh",
+        "scripts/release.sh",
+        "src/a.py",
+    ]
+    assert release_authorization.landed_paths(repository, head, head) == []
 
 
-def test_the_commit_facts_are_absent_when_git_cannot_read_the_commit(
+def test_landed_paths_are_absent_when_git_cannot_read_them(
     repository: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    head = commit(repository, "a.txt")
+    base = commit(repository, "a.txt")
+    git(repository, "switch", "--quiet", "-c", "side")
+    side = commit(repository, "b.txt")
+    git(repository, "switch", "--quiet", "main")
+    head = commit(repository, "c.txt")
+    landed_paths = release_authorization.landed_paths
 
-    assert commit_facts(repository, OTHER) is None
-    assert commit_facts(repository, "HEAD") is None
+    assert landed_paths(repository, base, head) == ["c.txt"]
+    assert landed_paths(repository, side, head) is None
+    assert landed_paths(repository, head, base) is None
+    assert landed_paths(repository, OTHER, head) is None
+    assert landed_paths(repository, "HEAD", head) is None
+    assert landed_paths(repository, base, "HEAD") is None
     monkeypatch.setattr(shutil, "which", lambda _name: None)
-    assert commit_facts(repository, head) is None
+    assert landed_paths(repository, base, head) is None
 
 
-def evidence_for(repository: Path) -> tuple[str, dict[str, Any]]:
-    parent = commit(repository, "src/a.py")
+def restore(root: Path, path: str, content: str) -> str:
+    (root / path).write_text(content, encoding="utf-8")
+    return commit_staged(root)
+
+
+def pipeline_then_document(root: Path) -> dict[str, str]:
+    return {
+        "B": commit(root, "src/a.py", "deploy/x.sh"),
+        "A": commit(root, "deploy/x.sh"),
+        "X": commit(root, "docs/y.md"),
+    }
+
+
+def pipeline_then_product(root: Path) -> dict[str, str]:
+    return {
+        "B": commit(root, "src/a.py", "deploy/x.sh"),
+        "A": commit(root, "deploy/x.sh"),
+        "X": commit(root, "src/a.py"),
+    }
+
+
+def root_configuration_then_product(root: Path) -> dict[str, str]:
+    return {
+        "B": commit(root, "src/a.py", ".editorconfig"),
+        "A": commit(root, ".editorconfig"),
+        "X": commit(root, "src/a.py"),
+    }
+
+
+def pipeline_restored(root: Path) -> dict[str, str]:
+    base = commit(root, "src/a.py", "deploy/x.sh")
+    return {
+        "B": base,
+        "A": commit(root, "deploy/x.sh"),
+        "X": restore(root, "deploy/x.sh", "change\n"),
+    }
+
+
+def pipeline_renamed_back(root: Path) -> dict[str, str]:
+    base = commit(root, "src/a.py", "deploy/x.sh")
+    git(root, "mv", "deploy/x.sh", "deploy/y.sh")
+    renamed = commit_staged(root)
+    git(root, "mv", "deploy/y.sh", "deploy/x.sh")
+    return {"B": base, "A": renamed, "X": commit_staged(root)}
+
+
+def side_base(root: Path) -> dict[str, str]:
+    commit(root, "src/a.py")
+    git(root, "switch", "--quiet", "-c", "side")
+    side = commit(root, "src/side.py")
+    git(root, "switch", "--quiet", "main")
+    return {"S": side, "X": commit(root, "docs/y.md")}
+
+
+def landing_facts(sha: str, *bases: str) -> dict[str, Any]:
+    main_runs = [
+        {"id": 6990 + index, "head_sha": base, "created_at": BEFORE_RUN}
+        for index, base in enumerate(bases)
+    ]
+    return queue_facts(sha=sha, runs=[queue_run(head_sha=sha)], main_runs=main_runs)
+
+
+@pytest.mark.parametrize(
+    ("history", "bases", "reason"),
+    [
+        pytest.param(
+            pipeline_then_document,
+            ["B"],
+            "Main gained a pipeline change from {B} to {X} (deploy/x.sh)",
+            id="a pipeline change since the last successful run",
+        ),
+        pytest.param(pipeline_then_document, ["B", "A"], None, id="its pipeline ran on main"),
+        pytest.param(
+            pipeline_then_product,
+            ["B"],
+            "Main gained a pipeline change from {B} to {X} (deploy/x.sh)",
+            id="a cancelled push run of the pipeline change",
+        ),
+        pytest.param(
+            root_configuration_then_product,
+            ["B"],
+            "Main gained a pipeline change from {B} to {X} (.editorconfig)",
+            id="a root configuration change in an intermediate commit",
+        ),
+        pytest.param(pipeline_restored, ["B"], None, id="a change and its revert"),
+        pytest.param(pipeline_renamed_back, ["B"], None, id="a rename and its restore"),
+        pytest.param(
+            side_base,
+            ["S"],
+            "Git could not read what main gained from {S} to {X}",
+            id="a base that is not an ancestor",
+        ),
+        pytest.param(
+            pipeline_then_document,
+            [],
+            "No successful CI run of main precedes the landing of {X}",
+            id="no earlier successful run",
+        ),
+    ],
+)
+def test_main_measures_the_pipeline_from_its_last_successful_ci_run(
+    repository: Path,
+    history: Callable[[Path], dict[str, str]],
+    bases: list[str],
+    reason: str | None,
+) -> None:
+    commits = history(repository)
+    landed = commits["X"]
+    value = landing_facts(landed, *(commits[name] for name in bases))
+
+    if reason is None:
+        assert release_authorization.prove_landing(repository, value, landed) == Proof(6001)
+    else:
+        with pytest.raises(UnprovenError) as refused:
+            release_authorization.prove_landing(repository, value, landed)
+        assert str(refused.value) == reason.format(**commits)
+
+
+def landing_from(repository: Path) -> tuple[str, dict[str, Any]]:
+    base = commit(repository, "src/a.py")
     head = commit(repository, "src/b.py", date=STARTED)
-    tree = git(repository, "rev-parse", f"{head}^{{tree}}")
-    proof = proof_facts(sha=head, evidence=[evidence_artifact(base=parent, tree=tree)])
-    proof["pull_requests"][0]["merge_commit_sha"] = head
-    return head, proof
+    return head, landing_facts(head, base)
 
 
 def released_from(repository: Path) -> dict[str, Any]:
-    head, proof = evidence_for(repository)
+    head, proof = landing_from(repository)
     value = facts(jobs=skipped_suites(), event_sha=head, main_sha=head, proof=proof)
     value["run"]["head_sha"] = head
     value["artifacts"] = [{**images(2, 91), "name": f"release-images-{head}-2", "head_sha": head}]
     return value
 
 
-def test_main_releases_a_run_whose_skipped_suites_the_commit_git_reads_proves(
+def test_main_releases_a_run_whose_skipped_suites_its_merge_queue_run_passed(
     tmp_path: Path, repository: Path
 ) -> None:
     value = released_from(repository)
@@ -1623,8 +1422,8 @@ def test_main_releases_a_run_whose_skipped_suites_the_commit_git_reads_proves(
 
     assert (status, outputs["authorized"], outputs["ci_run_attempt"]) == (0, "true", "2")
     assert summary == (
-        f"Authorized main commit {value['main_sha']} using CI run 7001; CI run 6001 of pull "
-        "request #82 passed the jobs it skipped on the same tree.\n"
+        f"Authorized main commit {value['main_sha']} using CI run 7001; merge queue run 6001 "
+        "passed the jobs it skipped on this commit.\n"
     )
 
 
@@ -1632,21 +1431,42 @@ def test_main_refuses_a_run_whose_skipped_suites_nothing_proves(
     tmp_path: Path, repository: Path
 ) -> None:
     value = released_from(repository)
-    value["proof"]["runs"][0]["artifacts"] = []
+    value["proof"]["runs"] = []
 
     status, outputs, summary = run_main(tmp_path, value, repository)
 
     assert (status, outputs) == (1, {"authorized": "false"})
     assert summary == (
-        "Refused: CI run 7001 skipped jobs that no pull request run proved: CI run 6001 "
-        "recorded no single tested tree for attempt 1\n"
+        "Refused: CI run 7001 skipped jobs that no merge queue run proved: No merge queue run "
+        f"of this repository tested {value['main_sha']}\n"
     )
 
 
-def test_the_first_job_of_a_push_proves_a_commit_git_reads(
+def test_main_refuses_a_run_whose_landing_gained_a_pipeline_change(
     tmp_path: Path, repository: Path
 ) -> None:
-    head, proof = evidence_for(repository)
+    value = released_from(repository)
+    base = value["proof"]["main_runs"][0]["head_sha"]
+    commit(repository, "deploy/x.sh")
+    head = commit(repository, "src/c.py", date=STARTED)
+    value.update(event_sha=head, main_sha=head)
+    value["run"]["head_sha"] = head
+    value["artifacts"][0] |= {"name": f"release-images-{head}-2", "head_sha": head}
+    value["proof"] = landing_facts(head, base)
+
+    status, outputs, summary = run_main(tmp_path, value, repository)
+
+    assert (status, outputs) == (1, {"authorized": "false"})
+    assert summary == (
+        "Refused: CI run 7001 skipped jobs that no merge queue run proved: Main gained a "
+        f"pipeline change from {base} to {head} (deploy/x.sh)\n"
+    )
+
+
+def test_the_first_job_of_a_push_proves_a_commit_its_merge_queue_run_passed(
+    tmp_path: Path, repository: Path
+) -> None:
+    head, proof = landing_from(repository)
 
     status, outputs, summary = run_command(
         tmp_path, "prove", str(write_proof(tmp_path, proof)), root=repository, sha=head
@@ -1654,7 +1474,7 @@ def test_the_first_job_of_a_push_proves_a_commit_git_reads(
 
     assert (status, outputs) == (0, {"proven": "true"})
     assert summary == (
-        "CI run 6001 of pull request #82 passed every job on this tree; Browser scenarios, "
+        "Merge queue run 6001 passed every job on this commit; Browser scenarios, "
         "Python coverage, Scientific libraries, Static checks, Web coverage are not run again.\n"
     )
 
@@ -1663,10 +1483,8 @@ def test_the_first_job_of_a_push_proves_a_commit_git_reads(
     ("change", "reason"),
     [
         (
-            lambda proof, path: write_proof(
-                path.parent, {**proof, "runs": [{**proof["runs"][0], "artifacts": []}]}
-            ),
-            "CI run 6001 recorded no single tested",
+            lambda proof, path: write_proof(path.parent, {**proof, "runs": []}),
+            "No merge queue run of this repository tested",
         ),
         (
             lambda _, path: write_proof(path.parent, {"error": "Server Error"}),
@@ -1675,7 +1493,7 @@ def test_the_first_job_of_a_push_proves_a_commit_git_reads(
         (lambda _, path: path.unlink(), "unavailable: None"),
         (lambda _, path: path.write_text("{", encoding="utf-8"), "unavailable: None"),
     ],
-    ids=["no tested tree", "lookup failed", "no facts", "unreadable facts"],
+    ids=["no merge queue run", "lookup failed", "no facts", "unreadable facts"],
 )
 def test_the_first_job_of_a_push_runs_every_job_when_nothing_proves_the_commit(
     tmp_path: Path,
@@ -1683,7 +1501,7 @@ def test_the_first_job_of_a_push_runs_every_job_when_nothing_proves_the_commit(
     change: Callable[[dict[str, Any], Path], object],
     reason: str,
 ) -> None:
-    head, proof = evidence_for(repository)
+    head, proof = landing_from(repository)
     path = write_proof(tmp_path, proof)
     change(proof, path)
 
@@ -1695,17 +1513,17 @@ def test_the_first_job_of_a_push_runs_every_job_when_nothing_proves_the_commit(
 
 
 @pytest.mark.parametrize("sha", [None, "", OTHER])
-def test_the_first_job_of_a_push_needs_a_commit_git_can_read(
+def test_the_first_job_of_a_push_proves_only_the_commit_its_facts_name(
     tmp_path: Path, repository: Path, sha: str | None
 ) -> None:
-    _, proof = evidence_for(repository)
+    head, proof = landing_from(repository)
 
     status, outputs, summary = run_command(
         tmp_path, "prove", str(write_proof(tmp_path, proof)), root=repository, sha=sha
     )
 
     assert (status, outputs) == (0, {"proven": "false"})
-    assert summary.startswith("Every job runs: Git could not read the main commit")
+    assert summary == f"Every job runs: The merge queue facts name {head}, not {sha or ''}.\n"
 
 
 def test_a_release_whose_commit_is_still_main_goes_on_to_deploy(tmp_path: Path) -> None:

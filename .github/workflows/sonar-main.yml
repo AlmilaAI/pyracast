@@ -10,7 +10,6 @@ on:
 permissions:
   contents: read
   actions: read
-  pull-requests: read
 
 jobs:
   sonar:
@@ -64,7 +63,7 @@ jobs:
           SONAR_PROJECT_KEY: ${{ vars.SONAR_PROJECT_KEY }}
           SONAR_ORGANIZATION: ${{ vars.SONAR_ORGANIZATION }}
         run: python3 scripts/sonar_configuration.py
-      - name: Collect the pull request proof for this landing
+      - name: Collect the merge queue proof for this landing
         if: *proven
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         with:
