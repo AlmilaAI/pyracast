@@ -98,9 +98,7 @@ def _freeze(
     delivery.forecast_kind = prepared.kind
     delivery.forecast_complete = report_summary(normal).get("energy_mwh") is not None
     delivery.prepared_at = prepared_at
-    NotificationDelivery.objects.filter(
-        pk=delivery.pk, prepared_message__isnull=True, attempts=0
-    ).update(
+    NotificationDelivery.objects.filter(pk=delivery.pk, prepared_message__isnull=True).update(
         snapshot=None,
         method_issue=delivery.method_issue,
         today_issue=delivery.today_issue,

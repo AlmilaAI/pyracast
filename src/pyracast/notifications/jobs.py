@@ -1,3 +1,4 @@
+import enum
 import logging
 import uuid
 from dataclasses import dataclass, replace
@@ -14,7 +15,15 @@ from pyracast.background.claims import claim_unless_contended
 from pyracast.background.clock import Clock
 from pyracast.background.deadlines import ACTORS
 from pyracast.background.failures import log_failure
-from pyracast.background.lease import RELEASED, carries, claimable, expired, release, take
+from pyracast.background.lease import (
+    RELEASED,
+    carries,
+    claimable,
+    expired,
+    owns,
+    release,
+    take,
+)
 from pyracast.background.retry_policy import MAIL
 from pyracast.mail.errors import (
     DeliveryUncertainError,
@@ -48,6 +57,14 @@ from pyracast.regions.models import Region, active_region
 
 LEASE_DURATION = ACTORS["send_forecast_reminder"].lease
 WAITING = (NotificationDeliveryStatus.PENDING, NotificationDeliveryStatus.RETRY)
+CLAIMED_FIELDS = (
+    "status",
+    "attempts",
+    "lease_token",
+    "lease_expires_at",
+    "transmit_started_at",
+    "last_error",
+)
 logger = logging.getLogger(__name__)
 
 
@@ -110,7 +127,12 @@ def _locked_delivery(delivery_id: int) -> NotificationDelivery | None:
         return None
     if Region.objects.select_for_update().filter(pk=region_id).first() is None:
         return None
-    return NotificationDelivery.objects.select_for_update().filter(pk=delivery_id).first()
+    return (
+        NotificationDelivery.objects.select_for_update()
+        .defer("prepared_message")
+        .filter(pk=delivery_id)
+        .first()
+    )
 
 
 def _lock_workspace(delivery_id: int) -> None:
@@ -168,16 +190,34 @@ def _mark_transmit(
         return True
 
 
+class Readiness(enum.Enum):
+    WAIT = enum.auto()
+    READY = enum.auto()
+    FAILED = enum.auto()
+
+
 @dataclass(frozen=True, slots=True)
 class ReminderClaim:
     delivery: NotificationDelivery
     token: uuid.UUID
     now: datetime
     addresses: list[str]
+    readiness: Readiness
+
+
+def _readiness(delivery: NotificationDelivery, now: datetime) -> Readiness:
+    """A check that fails is no reason to wait: the caller spends the attempt it would save."""
+    try:
+        with transaction.atomic():
+            waiting = defer_for_morning_forecast(delivery, now)
+    except Exception as error:
+        log_failure(logger, "notification_readiness_check_failed", error, delivery_id=delivery.pk)
+        return Readiness.FAILED
+    return Readiness.WAIT if waiting else Readiness.READY
 
 
 def _freeze_unavailable(
-    delivery: NotificationDelivery, now: datetime, frozen: bool
+    delivery: NotificationDelivery, now: datetime, *, frozen: bool
 ) -> EmailMultiAlternatives:
     """Freezes the plain notice; a delivery prepared before keeps its day-ahead link and time."""
     if frozen:
@@ -203,22 +243,23 @@ def _freeze_unavailable(
 
 
 def _prepared_message(
-    delivery: NotificationDelivery, now: datetime
-) -> EmailMultiAlternatives | None:
+    delivery: NotificationDelivery, now: datetime, readiness: Readiness
+) -> EmailMultiAlternatives:
     frozen = delivery.prepared_message is not None
+    if readiness is Readiness.FAILED and not frozen:
+        return _freeze_unavailable(delivery, now, frozen=False)
     try:
-        if defer_for_morning_forecast(delivery, now):
-            return None
         prepare_delivery(delivery, now)
         return build_message(delivery)
     except DatabaseError:
         raise
     except Exception as error:
         log_failure(logger, "notification_preparation_failed", error, delivery_id=delivery.pk)
-        return _freeze_unavailable(delivery, now, frozen)
+        return _freeze_unavailable(delivery, now, frozen=frozen)
 
 
-def _claim(delivery_id: int, clock: Clock) -> tuple[ReminderClaim, EmailMultiAlternatives] | None:
+def _claim(delivery_id: int, clock: Clock) -> ReminderClaim | None:
+    """Ends with the attempt counted and committed, before anything is composed."""
     with transaction.atomic():
         _lock_workspace(delivery_id)
         limit = recipient_limit(lock=True)
@@ -239,24 +280,40 @@ def _claim(delivery_id: int, clock: Clock) -> tuple[ReminderClaim, EmailMultiAlt
         if now - delivery.scheduled_for > MAX_LATENESS:
             _skip(delivery, NotificationDeliveryError.MISSED_SCHEDULE)
             return None
-        message = _prepared_message(delivery, now)
-        if message is None:
+        readiness = _readiness(delivery, now)
+        if readiness is Readiness.WAIT:
             return None
-        message.bcc = resolved.addresses
         token = take(delivery, NotificationDeliveryStatus.SENDING, now, LEASE_DURATION)
-        delivery.transmit_started_at = None
-        delivery.save()
-        return ReminderClaim(delivery, token, now, resolved.addresses), message
+        delivery.transmit_started_at, delivery.last_error = None, ""
+        delivery.save(update_fields=CLAIMED_FIELDS)
+        return ReminderClaim(delivery, token, now, resolved.addresses, readiness)
+
+
+def _prepare(claim: ReminderClaim, clock: Clock) -> EmailMultiAlternatives | None:
+    """Composes under the claim's lease and the Region lock that every plant rename takes first,
+    so one email names one plant; a failure here is counted when the lease is recovered."""
+    with transaction.atomic():
+        delivery = _locked_delivery(claim.delivery.pk)
+        if delivery is None or not owns(
+            delivery, claim.token, NotificationDeliveryStatus.SENDING, clock.now()
+        ):
+            return None
+        delivery.refresh_from_db(fields=("prepared_message",))
+        message = _prepared_message(delivery, claim.now, claim.readiness)
+    message.bcc = claim.addresses
+    return message
 
 
 def process_notification(delivery_id: int, now: datetime) -> bool:
     clock = Clock(now)
-    claimed = claim_unless_contended(
+    claim = claim_unless_contended(
         "send_forecast_reminder", delivery_id, lambda: _claim(delivery_id, clock)
     )
-    if claimed is None:
+    if claim is None:
         return False
-    claim, message = claimed
+    message = _prepare(claim, clock)
+    if message is None:
+        return False
     delivery, token, now = claim.delivery, claim.token, claim.now
     available_at = now
     error_code: str

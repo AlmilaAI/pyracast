@@ -320,7 +320,15 @@ def test_a_kill_reading_a_frozen_message_spends_one_attempt_and_resends_the_same
         assert jobs.process_notification(delivery.pk, ended)
     assert stored(delivery.pk, "status", "attempts") == ("sent", 3)
     first, second = messages
-    assert second.message().as_bytes() == first.message().as_bytes()
+    assert isinstance(first, EmailMultiAlternatives)
+    assert isinstance(second, EmailMultiAlternatives)
+    assert (
+        second.subject,
+        second.body,
+        second.alternatives,
+        second.attachments,
+        second.extra_headers,
+    ) == (first.subject, first.body, first.alternatives, first.attachments, first.extra_headers)
 
 
 def test_a_wait_for_the_morning_forecast_spends_no_attempt(
