@@ -455,7 +455,7 @@ def _publish_discovery(
             return current
         previous = current.verified_revision
         if previous is not None and continues_plan_link(current, source, identity):
-            return _reverify(current, previous, source, units)
+            return _reverify(plant, current, previous, source, units)
     if vetoed(plant, identity):
         raise EpiasError("epias_schedule_plan_link_revoked", retryable=False)
     if current is not None:
@@ -478,12 +478,13 @@ def _publish_discovery(
 
 
 def _reverify(
+    plant: Plant,
     current: OfficialScheduleMapping,
     previous: EpiasConnectionRevision,
     source: EpiasConnectionRevision,
     units: dict[OfficialScheduleUnitInput, EpiasScheduleUnit],
 ) -> OfficialScheduleMapping:
-    _reject_shared_units(current.plant, tuple(units), current.starts_on, current.ends_before)
+    _reject_shared_units(plant, tuple(units), current.starts_on, current.ends_before)
     current.verified_revision = source
     current.save(update_fields=("verified_revision",))
     record_plan_link_event(
@@ -576,6 +577,7 @@ def revoke_official_schedule(mapping_id: int, *, actor: User) -> bool:
                 revoked_at__isnull=True,
             )
             .select_related("verified_revision")
+            .prefetch_related("units")
             .order_by("pk")
             if mapping_plan_identity(candidate) == removal
         ]

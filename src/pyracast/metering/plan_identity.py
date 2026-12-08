@@ -28,7 +28,7 @@ def mapping_plan_identity(mapping: OfficialScheduleMapping) -> PlanIdentity:
     return plan_identity(
         mapping.plant_id,
         mapping.plant_eic,
-        mapping.units.values_list("uevcb_eic", flat=True),
+        (unit.uevcb_eic for unit in mapping.units.all()),
     )
 
 
@@ -52,5 +52,5 @@ def vetoed(plant: Plant, identity: PlanIdentity) -> bool:
         source=OfficialScheduleSource.EPIAS_PMS,
         plant_eic=identity.plant_code,
         revoked_by__isnull=False,
-    )
+    ).prefetch_related("units")
     return any(mapping_plan_identity(mapping) == identity for mapping in removed)
