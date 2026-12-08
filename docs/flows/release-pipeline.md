@@ -17,9 +17,10 @@ A landing on `main` reaches production through `.github/workflows/release.yml` a
 - A failure before `migrate` restarts the previous release; a later one leaves the site stopped for an
   operator ([DEPLOYMENT.md](../DEPLOYMENT.md#a-release-that-fails-during-maintenance)); one after promotion
   keeps the new release serving and prints the command that finishes it.
-- When a release leaves its marker, the host's recovery timer restarts the previous release only while the
-  database and broker are provably unchanged: once `migrate` may have run, nothing shows that release can
-  serve the schema, and RabbitMQ does not guarantee downgrades. A release refuses to start while an interrupted `restore` holds the maintenance,
+- When a release leaves its marker, the host's recovery timer restarts the release in `current` only while
+  no session or upgrade checkpoint records a database change and no other broker image opened the broker
+  data: once `migrate` may have run, nothing shows an older release can serve the schema, and RabbitMQ does
+  not guarantee downgrades. A release refuses to start while an interrupted `restore` holds the maintenance,
   which would put it on a partly restored database.
 - Lock, marker, no `migrate --fake` and forward-only major upgrades: DEPLOYMENT.md
   [Operations and recovery](../DEPLOYMENT.md#operations-and-recovery) and
