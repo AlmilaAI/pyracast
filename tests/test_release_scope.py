@@ -492,7 +492,6 @@ JOBS_THAT_NEED_EVERY_PATH = frozenset(
         "ci.yml audit",
         "ci.yml sonar",
         "ci.yml ci_result",
-        "ci.yml pr_tested",
         "codeql.yml analyze",
         "dependency-audit.yml audit",
         "sonar-main.yml sonar",

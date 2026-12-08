@@ -27,7 +27,7 @@ def unit_name(stage: Path) -> str:
     return f"{stage.name}.service"
 
 
-def start(stage: Path, arguments: Sequence[str]) -> int:
+def start(stage: Path, arguments: Sequence[str], *, automatic: bool = False) -> int:
     subprocess.run(
         [
             "systemd-run",
@@ -35,6 +35,7 @@ def start(stage: Path, arguments: Sequence[str]) -> int:
             "--service-type=exec",
             f"--description=Pyracast release {arguments[0]}",
             "--quiet",
+            *(["--setenv=RELEASE_AUTOMATIC=1"] if automatic else []),
             "--",
             sys.executable,
             str(stage / "bundle" / "deploy" / "release_unit.py"),
@@ -122,10 +123,12 @@ def main(arguments: Sequence[str] | None = None) -> int:
         command = commands.add_parser(name)
         command.add_argument("stage", type=_stage)
         command.add_argument("installer_arguments", nargs=6, metavar="SHA_AND_IMAGES")
+        if name == "start":
+            command.add_argument("--automatic", action="store_true")
     commands.add_parser("follow").add_argument("stage", type=_stage)
     options = parser.parse_args(arguments)
     if options.command == "start":
-        return start(options.stage, options.installer_arguments)
+        return start(options.stage, options.installer_arguments, automatic=options.automatic)
     if options.command == "run":
         return run(options.stage, options.installer_arguments)
     return follow(options.stage)

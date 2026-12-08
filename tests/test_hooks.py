@@ -579,6 +579,9 @@ def test_configured_matchers_cover_reads_through_the_ide_and_shell_tools() -> No
         "gh -R owner/repo pr merge 18",
         "gh workflow run release.yml --ref main",
         "gh api repos/owner/repo/actions/workflows/release.yml/dispatches -f ref=main",
+        'gh api graphql -f query=\'mutation { enqueuePullRequest(input: {pullRequestId: "x"}) '
+        "{ clientMutationId } }'",
+        "gh api -X PUT repos/o/r/pulls/7/merge",
         'git commit -m "Document PYRACAST_ORCHESTRATOR_PUSH=1"; git push origin main',
         "echo PYRACAST_ORCHESTRATOR_PUSH=1 && git push origin main",
         "git log --grep PYRACAST_ORCHESTRATOR_PUSH=1\ngit push origin main",
@@ -973,6 +976,12 @@ def test_shell_tools_that_pass_an_argument_vector_are_checked(
         ("git push origin main", {"PYRACAST_ORCHESTRATOR_PUSH": "1"}),
         ("$env:PYRACAST_ORCHESTRATOR_PUSH='1'; git push origin main", {}),
         ("PYRACAST_ORCHESTRATOR_PUSH=1 gh pr merge 18 --squash", {}),
+        (
+            "gh api graphql -f query='mutation { enqueuePullRequest(input: "
+            '{pullRequestId: "x"}) { clientMutationId } }\'',
+            {"PYRACAST_ORCHESTRATOR_PUSH": "1"},
+        ),
+        ("gh api -X PUT repos/o/r/pulls/7/merge", {"PYRACAST_ORCHESTRATOR_PUSH": "1"}),
         ("export PYRACAST_ORCHESTRATOR_PUSH=1\ngit push origin main", {}),
     ],
 )
