@@ -38,7 +38,7 @@ from pyracast.platform_admin.read_models import (
     summarize_plant,
     workspace_regions,
 )
-from pyracast.regions.models import AuditEvent, Region, RegionStatus
+from pyracast.regions.models import AuditAction, AuditEvent, Region, RegionStatus
 from pyracast.regions.operations import request_location_change
 from pyracast.regions.review import set_review_status
 from tests.support.admin_setup import (
@@ -944,12 +944,15 @@ def test_the_plant_page_lists_plant_and_audit_events_newest_first_without_automa
     system, plant = make_plant(monkeypatch)
     plant_history(plant, system)
 
+    audit = AuditEvent.objects.filter(region=system.region).latest("created_at", "pk")
+
     with translation.override(language):
         activity = recent_activity_context(system.region.pk, limit=5)
+        audit_label = str(AuditAction(audit.action).label)
 
     assert [(row.label, row.detail, row.who) for row in activity[:4]] == ACTIVITY[language]
     assert len(activity) == 5
-    assert activity[4].created_at < activity[3].created_at
+    assert (activity[4].label, activity[4].created_at) == (audit_label, audit.created_at)
     page = verified_admin()[0].get(reverse("admin:workspace_plant", args=(system.region.pk,)))
     assert "Provider connection, Inverter capacity (MW AC)" in page.content.decode()
 

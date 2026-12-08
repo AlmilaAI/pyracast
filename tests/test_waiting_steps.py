@@ -71,7 +71,7 @@ WEEKS = (date(2026, 10, 5), date(2026, 10, 12), date(2026, 10, 19))
 # Measured once on PostgreSQL: the fixed statements one plan-linked plant and one gated outage
 # candidate add to the report.
 PLAN_STEP_STATEMENTS = 7
-REFERENCE_GATE_STATEMENTS = 7
+REFERENCE_GATE_STATEMENTS = 6
 
 type Scenario = Callable[[System, Plant], Callable[[], None]]
 
