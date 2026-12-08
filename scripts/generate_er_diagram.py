@@ -21,7 +21,7 @@ from django.db.migrations.operations import RunSQL, SeparateDatabaseAndState
 from django.db.migrations.operations.base import Operation
 
 OUTPUT = Path(__file__).resolve().parents[1] / "docs" / "DATA_MODEL.md"
-COMMAND = "uv run python scripts/generate_er_diagram.py"
+COMMAND = "uv run --locked python scripts/generate_er_diagram.py"
 _TOKEN = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 _MIGRATION_DDL = re.compile(
     r"\b(?:ADD CONSTRAINT\b|(?:CREATE|DROP) (?!(?:OR REPLACE )?FUNCTION\b)\w)", re.IGNORECASE
@@ -300,8 +300,6 @@ def code(text: str) -> str:
 
 
 def render(groups: tuple[App, ...]) -> str:
-    tables = [item for group in groups for item in group.tables]
-    relationships = [relation for item in tables for relation in item.relationships]
     lines = [
         "# Data model",
         "",
@@ -322,16 +320,6 @@ def render(groups: tuple[App, ...]) -> str:
         "there, under their latest name, not drawn as relationships. Schema changes made by",
         "migration Python code are not visible to this document, and `django_migrations` has",
         "no model and is not shown.",
-        "",
-        "## Overview",
-        "",
-        f"{len(tables)} tables and {len(relationships)} single-column foreign keys.",
-        "",
-        "```mermaid",
-        "erDiagram",
-        *(f"    {item.name}" for item in tables),
-        *(link(item) for item in relationships),
-        "```",
     ]
     for group in groups:
         lines += ["", f"## {group.label} ({code(group.module)})", "", "```mermaid", "erDiagram"]
