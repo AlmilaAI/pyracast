@@ -7,7 +7,7 @@ from django.db.backends.base.schema import BaseDatabaseSchemaEditor
 from django.db.migrations.operations.base import Operation
 
 from pyracast import schema_objects
-from pyracast.db import fire_deferred_checks
+from pyracast.db import fire_deferred_checks, stored_rows
 
 DISCOVERY_ERRORS = [
     ("unmatched", "No verified market unit matched"),
@@ -20,10 +20,9 @@ DISCOVERY_ERRORS = [
 
 
 def verified_by_first_revision(apps: Apps, schema_editor: BaseDatabaseSchemaEditor) -> None:
-    schema_editor.execute(
-        "UPDATE metering_officialschedulemapping SET verified_revision_id = connection_revision_id "
-        "WHERE source = 'epias_pms'"
-    )
+    stored_rows(apps, schema_editor, "metering.OfficialScheduleMapping").filter(
+        source="epias_pms"
+    ).update(verified_revision=models.F("connection_revision"))
     fire_deferred_checks(schema_editor)
 
 
