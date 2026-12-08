@@ -27,7 +27,7 @@ dependencies = [
 
 [dependency-groups]
 dev = [
-    "coverage==7.17.2",
+    "coverage==7.18.0",
     "django-stubs[compatible-mypy]>=6.1.2",
     "django-stubs-ext>=6.1.2",
     "djangorestframework-stubs>=3.18.2",
@@ -40,6 +40,7 @@ dev = [
     "pytest",
     "pytest-cov",
     "pytest-django>=4.14.0",
+    "pytest-timeout>=2.4.0",
     "pytest-xdist>=3.8.0",
     "pyyaml>=6.0.3",
     "ruff",
@@ -75,8 +76,10 @@ line-length = 100
 "deploy/host.py" = "py312"
 "deploy/host_contract.py" = "py312"
 "deploy/image_rescan.py" = "py312"
+"deploy/operations_events.py" = "py312"
 "deploy/operations_log.py" = "py312"
 "deploy/pin_release_images.py" = "py312"
+"deploy/pinned_image.py" = "py312"
 "deploy/probe_origin.py" = "py312"
 "deploy/probe_origin_pull.py" = "py312"
 "deploy/rehearsal.py" = "py312"
@@ -124,6 +127,7 @@ addopts = [
     "-q",
     "--tb=short",
     "-ra",
+    "--dist=worksteal",
     "--liveserver=127.0.0.1",
     "-m",
     "not browser",
@@ -140,6 +144,9 @@ markers = [
     "live: tests that need a live broker or provider",
 ]
 faulthandler_timeout = 300
+# The thread method ends the xdist worker, which names the test; the faulthandler dump at 300 s is its stack.
+timeout = "360"
+timeout_method = "thread"
 
 [tool.coverage.run]
 branch = true

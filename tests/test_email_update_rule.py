@@ -14,7 +14,7 @@ from pyracast.connections.models import SiteBinding
 from pyracast.forecasts.models import CollectionJob
 from pyracast.forecasts.validation import validate_binding
 from pyracast.notifications.models import NotificationDelivery, ReminderSchedule
-from pyracast.notifications.preparation import compose, prepare_delivery
+from pyracast.notifications.preparation import compose
 from pyracast.notifications.reminder_slot import update_slot
 from pyracast.notifications.report_data import ReportDay
 from pyracast.notifications.scheduler import enqueue_due
@@ -24,7 +24,7 @@ from pyracast.regions.operations import configure_binding, correct_location
 from tests.support.domain import FakeAdapter
 from tests.support.method_email import issue
 from tests.support.method_issues import enroll, neutral_plant
-from tests.support.notifications import member_bound
+from tests.support.notifications import member_bound, prepare_without_wait
 
 pytestmark = pytest.mark.django_db(transaction=True)
 DAY = date(2026, 12, 3)
@@ -224,7 +224,7 @@ def test_email_after_an_approved_move_uses_only_the_new_locations_forecasts(
     assert early_forecast.kind == "unavailable"
     days = cast(list[ReportDay], early_forecast.context["days"])
     assert all(row["normal"] is None for row in days)
-    assert prepare_delivery(early, at("08:00"))
+    prepare_without_wait(early, at("08:00"))
     assert early.prepared_message is not None
     assert "attachment_base64" not in early.prepared_message
     assert "62.0" not in early.prepared_message["body"]

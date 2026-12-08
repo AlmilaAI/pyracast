@@ -42,7 +42,9 @@ def choose(client: Client, language: object, **extra: Any) -> Any:
 
 @pytest.mark.parametrize("case", NEGOTIATION["cases"])
 def test_negotiation_follows_the_shared_case_table(case: dict[str, Any]) -> None:
-    header = " " * case.get("padding", 0) + case["acceptLanguage"]
+    header = (
+        " " * case.get("padding", 0) + case["acceptLanguage"] + "a" * case.get("trailingLetters", 0)
+    )
     assert negotiated_language(case.get("cookie"), header, case.get("country")) == case["expected"]
 
 
@@ -51,7 +53,7 @@ def test_negotiation_follows_the_shared_case_table(case: dict[str, Any]) -> None
     [
         (case["acceptLanguage"], case["expected"])
         for case in NEGOTIATION["cases"]
-        if not {"cookie", "country", "padding"} & case.keys()
+        if not {"cookie", "country", "padding", "trailingLetters"} & case.keys()
     ],
 )
 def test_browser_language_priorities(header: str, expected: str) -> None:

@@ -13,7 +13,7 @@ from django.conf import settings
 from psycopg import sql
 from psycopg.conninfo import conninfo_to_dict
 
-from deploy import bootstrap_database, reset_database
+from deploy import bootstrap_database, host_contract, reset_database
 
 ROOT = Path(__file__).resolve().parents[1]
 BOOTSTRAP = (ROOT / "deploy/bootstrap.sql").read_text()
@@ -227,24 +227,43 @@ def test_an_unreadable_verifier_never_matches(stored: str | None) -> None:
     assert not bootstrap_database.scram_matches(stored, "password")
 
 
-def test_password_statements_set_only_the_roles_whose_verifier_differs() -> None:
+def test_stale_roles_are_the_given_roles_whose_stored_verifier_does_not_match() -> None:
     owner = bootstrap_database.scram_verifier("owner-password", SALT)
     stored = {"pyracast_owner": owner, "pyracast_app": "SCRAM-SHA-256$4096:AAAA$AAAA:AAAA"}
     passwords = {"pyracast_owner": "owner-password", "pyracast_app": "new-app-password"}
 
-    statements = bootstrap_database.password_statements(stored, passwords, salt=lambda: SALT)
+    assert bootstrap_database.stale_roles(
+        stored, passwords, ("pyracast_owner", "pyracast_app")
+    ) == ["pyracast_app"]
+    assert bootstrap_database.stale_roles(stored, passwords, ("pyracast_owner",)) == []
+    assert bootstrap_database.stale_roles({}, passwords, ("pyracast_owner",)) == ["pyracast_owner"]
+
+
+def test_password_statements_render_one_verifier_for_each_given_role() -> None:
+    passwords = {"pyracast_owner": "owner-password", "pyracast_app": "new-app-password"}
+
+    statements = bootstrap_database.password_statements(
+        ["pyracast_app"], passwords, salt=lambda: SALT
+    )
 
     assert statements == [
         "ALTER ROLE pyracast_app PASSWORD "
         f"'{bootstrap_database.scram_verifier('new-app-password', SALT)}';"
     ]
-    assert (
-        bootstrap_database.password_statements(
-            {"pyracast_owner": owner, "pyracast_app": stored["pyracast_app"]},
-            {"pyracast_owner": "owner-password"},
-        )
-        == []
-    )
+    assert bootstrap_database.password_statements([], passwords) == []
+
+
+def test_the_role_files_name_exactly_the_roles_of_the_host_contract() -> None:
+    assert bootstrap_database.ROLE_FILES == {
+        host_contract.OWNER_ROLE: "migration.env",
+        host_contract.RUNTIME_ROLE: "runtime.env",
+    }
+
+
+def test_the_stored_verifier_query_names_exactly_the_roles_of_the_host_contract() -> None:
+    named = re.findall(r"'(\w+)'", bootstrap_database.STORED_VERIFIERS)
+
+    assert sorted(named) == sorted((host_contract.OWNER_ROLE, host_contract.RUNTIME_ROLE))
 
 
 @pytest.mark.parametrize(
@@ -289,10 +308,10 @@ def test_scram_verifier_matches_postgresql_for_every_password_it_accepts(passwor
         connection.rollback()
 
     assert bootstrap_database.scram_matches(stored, password)
-    statements = bootstrap_database.password_statements(
-        {"pyracast_app": stored}, {"pyracast_app": password}
+    stale = bootstrap_database.stale_roles(
+        {"pyracast_app": stored}, {"pyracast_app": password}, ("pyracast_app",)
     )
-    assert statements == []
+    assert stale == []
 
 
 class Psql:
@@ -423,7 +442,7 @@ class ServerPsql:
         return subprocess.CompletedProcess(command, 0, stdout="")
 
 
-def role_verifier(database: str, role: str = bootstrap_database.RUNTIME_ROLE) -> str | None:
+def role_verifier(database: str, role: str = host_contract.RUNTIME_ROLE) -> str | None:
     with psycopg.connect(**server_parameters(database)) as connection:
         (verifier,) = connection.execute(
             "SELECT rolpassword FROM pg_authid WHERE rolname = %s", (role,)
@@ -432,7 +451,7 @@ def role_verifier(database: str, role: str = bootstrap_database.RUNTIME_ROLE) ->
 
 
 def set_role_verifier(
-    database: str, verifier: str | None, role: str = bootstrap_database.RUNTIME_ROLE
+    database: str, verifier: str | None, role: str = host_contract.RUNTIME_ROLE
 ) -> list[str]:
     emitted: list[str] = []
     parameters = server_parameters(database) | {"options": bootstrap_database.UNLOGGED}
@@ -498,7 +517,7 @@ def logging_database(scratch_database: str) -> Iterator[str]:
                 )
             )
     with cluster_roles():
-        roles = bootstrap_database.ROLES.values()
+        roles = bootstrap_database.ROLE_FILES
         originals = {role: role_verifier(scratch_database, role) for role in roles}
         try:
             yield scratch_database
@@ -539,7 +558,7 @@ def test_password_changes_run_in_a_session_whose_statements_postgresql_never_log
     assert not any("SCRAM" in argument for command in psql.commands for argument in command)
 
 
-@pytest.mark.parametrize("role", sorted(bootstrap_database.ROLES.values()))
+@pytest.mark.parametrize("role", sorted((host_contract.OWNER_ROLE, host_contract.RUNTIME_ROLE)))
 def test_restoring_a_role_verifier_logs_nothing_where_every_statement_is_logged(
     logging_database: str, role: str
 ) -> None:
@@ -603,3 +622,20 @@ def test_converge_names_each_role_whose_password_it_changed(
     bootstrap_database.main()
 
     assert capsys.readouterr().out == "pyracast_owner\npyracast_app\n"
+
+
+def test_converge_prints_exactly_the_changed_role_names_and_no_secret(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    environment(tmp_path / "secrets")
+    monkeypatch.setattr(subprocess, "run", Psql(""))
+    target = release(tmp_path / "release")
+    monkeypatch.setattr(
+        sys, "argv", ["bootstrap_database.py", "converge", str(target), str(tmp_path / "secrets")]
+    )
+
+    bootstrap_database.main()
+
+    printed = capsys.readouterr()
+    assert printed.out == "pyracast_owner\n"
+    assert re.search("secret|scram|password", printed.out + printed.err, re.IGNORECASE) is None

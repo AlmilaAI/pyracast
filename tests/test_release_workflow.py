@@ -1,8 +1,12 @@
 import ast
 import json
+import os
 import re
 import runpy
 import shlex
+import shutil
+import subprocess
+import sys
 import tomllib
 from collections import Counter, deque
 from collections.abc import Callable, Iterable, Iterator, Sequence
@@ -11,9 +15,11 @@ from textwrap import dedent
 from typing import Any
 
 import pytest
+import yaml
 
-from deploy import ci_images, release_authorization, release_unit
+from deploy import ci_images, release_authorization, release_scope, release_unit
 from scripts import ci_result
+from scripts.check_stages import run_command
 from tests.support.workflows import (
     WORKFLOWS,
     ci_job_names,
@@ -28,6 +34,7 @@ from tests.support.workflows import (
 )
 
 ROOT = Path(__file__).resolve().parents[1]
+PYTHON_PARTS = len(ci_jobs()["python_part"]["strategy"]["matrix"]["part"])
 TRANSFER = "Transfer the verified release and deploy through IAP"
 STOP_JOBS = {"stop_after_same_tree": "same_tree"}
 STOP_NAMES = {
@@ -184,7 +191,7 @@ def test_each_job_name_release_reads_belongs_to_one_ci_job() -> None:
         ),
         pytest.param(
             {"python_part": "Python coverage"},
-            {"'Python coverage' occurs 5 times"},
+            {f"'Python coverage' occurs {PYTHON_PARTS + 1} times"},
             id="matrix repeats a required name",
         ),
         pytest.param(
@@ -223,8 +230,9 @@ def test_each_broken_shape_of_the_display_name_rule_is_named(
 def test_matrices_keep_every_concrete_part_independent() -> None:
     jobs = ci_jobs()
     assert {job for job in jobs if "strategy" in jobs[job]} == {"python_part", "web_part"}
-    for job, suite, size in (("python_part", "Python", 4), ("web_part", "Web", 2)):
+    for job, suite in (("python_part", "Python"), ("web_part", "Web")):
         strategy = jobs[job]["strategy"]
+        size = len(strategy["matrix"]["part"])
         assert strategy["fail-fast"] is False
         assert strategy["matrix"] == {"part": list(range(1, size + 1))}
         assert job_names(job, jobs[job]) == [
@@ -232,15 +240,66 @@ def test_matrices_keep_every_concrete_part_independent() -> None:
         ]
 
 
+def test_each_part_count_is_written_once_in_its_matrix() -> None:
+    text = (WORKFLOWS / "ci.yml").read_text(encoding="utf-8")
+    jobs = ci_jobs()
+    for suite in ("python", "web"):
+        part = jobs[f"{suite}_part"]
+        parts = part["strategy"]["matrix"]["part"]
+        count = len(parts)
+        variable = f"{suite.upper()}_PART_COUNT"
+        assert parts == list(range(1, count + 1))
+        assert text.count(f"&{suite}-part-count") == 1
+        assert re.search(
+            rf"^ +part: \[(?:[0-9]+, )*&{suite}-part-count {count}\]$", text, re.MULTILINE
+        )
+        assert re.search(rf"^ +{variable}: \*{suite}-part-count$", text, re.MULTILINE)
+        assert job_step(jobs[f"{suite}_coverage"], "combine")["env"] == {variable: count}
+        assert job_names(f"{suite}_part", part) == [
+            f"{suite.title()} tests (part {index})" for index in range(1, count + 1)
+        ]
+
+
+def part_evidence_condition(step_id: str) -> str:
+    return (
+        f"${{{{ !cancelled() && (steps.{step_id}.outcome == 'success' || "
+        f"steps.{step_id}.outcome == 'failure') }}}}"
+    )
+
+
+def report_upload_condition(path: str) -> str:
+    return (
+        "${{ !cancelled() && (steps.combine.outcome == 'success' || "
+        f"(steps.combine.outcome == 'failure' && hashFiles('{path}') != '')) }}}}"
+    )
+
+
+def test_part_limits_nest_from_test_to_job() -> None:
+    settings = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    pytest_settings = settings["tool"]["pytest"]
+    jobs = ci_jobs()
+    python = jobs["python_part"]
+    tests = job_step(python, "tests")
+    test_limit = int(pytest_settings["timeout"])
+
+    assert pytest_settings["timeout_method"] == "thread"
+    assert pytest_settings["faulthandler_timeout"] < test_limit
+    (session,) = re.findall(r"--session-timeout=([0-9]+)", tests["run"])
+    assert int(session) + test_limit + 60 <= tests["timeout-minutes"] * 60
+    assert tests["timeout-minutes"] + 5 <= python["timeout-minutes"] == 38
+    assert jobs["static"]["timeout-minutes"] == 15
+    assert jobs["browser_scenarios"]["timeout-minutes"] == 15
+
+
 def test_python_parts_use_one_tests_only_command_with_live_dependencies() -> None:
     python = ci_jobs()["python_part"]
     assert [entry["run"] for entry in steps_running(python, "scripts/check.py")] == [
         "uv run --locked --no-sync --no-build python scripts/check.py --tests-only "
         "--shard ${{ matrix.part }}/${{ strategy.job-total }} "
-        '--shard-output "$RUNNER_TEMP/python-part"'
+        '--shard-output "$RUNNER_TEMP/python-part-${{ matrix.part }}" -- --session-timeout=1560'
     ]
     (tests,) = steps_running(python, "scripts/check.py")
-    assert tests["env"] == {"PYTEST_XDIST_AUTO_NUM_WORKERS": "2"}
+    assert tests["env"] == {"PYTEST_XDIST_AUTO_NUM_WORKERS": "4"}
     assert "matrix.part" not in tests.get("if", "")
     assert step_index(python, "start_postgres --ephemeral --non-durable") < python["steps"].index(
         tests
@@ -250,14 +309,14 @@ def test_python_parts_use_one_tests_only_command_with_live_dependencies() -> Non
     assert "uv build" not in commands(python)
     evidence = step(python, "Upload the part's verified execution and coverage data")
     assert python["steps"].index(tests) < python["steps"].index(evidence)
-    assert evidence.get("if", "success()") in {"success()", "${{ success() }}"}
+    assert evidence["if"] == part_evidence_condition("tests")
     assert str(evidence["uses"]).startswith("actions/upload-artifact@")
     assert evidence["with"] == {
         "name": "python-part-${{ matrix.part }}",
         "path": (
-            "${{ runner.temp }}/python-part/manifest.json\n"
-            "${{ runner.temp }}/python-part/results.json\n"
-            "${{ runner.temp }}/python-part/coverage.dat\n"
+            "${{ runner.temp }}/python-part-*/manifest.json\n"
+            "${{ runner.temp }}/python-part-*/results.json\n"
+            "${{ runner.temp }}/python-part-*/coverage.dat\n"
         ),
         "if-no-files-found": "error",
         "overwrite": True,
@@ -282,7 +341,7 @@ def test_each_suite_closes_its_own_coverage() -> None:
             "same_tree",
         )
     } == {
-        "python_part": 35,
+        "python_part": 38,
         "web_part": 35,
         "python_coverage": 10,
         "web_coverage": 10,
@@ -338,21 +397,24 @@ def test_coverage_closers_upload_every_expected_report_after_successful_combinat
     assert download["with"] == {
         "pattern": f"{producer}-part-*",
         "path": f"${{{{ runner.temp }}}}/{producer}-parts",
+        "merge-multiple": True,
         "github-token": "${{ github.token }}",
         "run-id": "${{ github.run_id }}",
         "digest-mismatch": "error",
     }
     assert job["steps"].index(download) < job["steps"].index(combine)
     assert combine.get("if", "success()") in {"success()", "${{ success() }}"}
-    assert_step_dependencies(job, {report: ("combine",) for report in uploads})
     assert combine["run"] == (
         "uv run --locked --no-sync --no-build python scripts/check.py --combine-shards "
-        '"$RUNNER_TEMP/python-parts"'
+        '"$RUNNER_TEMP/python-parts" --parts "$PYTHON_PART_COUNT"'
         if identifier == "python_coverage"
-        else 'npm run test:coverage-combine -- "$RUNNER_TEMP/web-parts"'
+        else 'npm run test:coverage-combine -- "$RUNNER_TEMP/web-parts" --parts="$WEB_PART_COUNT"'
     )
     for report, path in uploads.items():
-        assert job_step(job, report)["with"] == {
+        upload = job_step(job, report)
+        assert upload["if"] == report_upload_condition(path)
+        assert job["steps"].index(combine) < job["steps"].index(upload)
+        assert upload["with"] == {
             "name": report,
             "path": path,
             "overwrite": True,
@@ -360,7 +422,10 @@ def test_coverage_closers_upload_every_expected_report_after_successful_combinat
             "retention-days": 7,
         }
     output = next(iter(uploads))
-    assert job["outputs"] == {output: f"${{{{ steps.{output}.outputs.artifact-id }}}}"}
+    assert job["outputs"] == {
+        output: f"${{{{ steps.{output}.outputs.artifact-id }}}}",
+        "failed-tests": "${{ steps.combine.outputs.failed-tests }}",
+    }
 
 
 @pytest.mark.parametrize(
@@ -390,13 +455,14 @@ def test_coverage_contract_rejects_tolerating_each_required_upload(
 
 def test_web_parts_run_only_their_instrumented_suite_and_upload_its_own_evidence() -> None:
     web = ci_jobs()["web_part"]
-    checkout, node, install, chromium, tests, traces, evidence, report = web["steps"]
+    checkout, release, node, install, chromium, tests, traces, evidence, report = web["steps"]
 
     assert str(checkout["uses"]).startswith("actions/checkout@")
     assert checkout["with"] == {"persist-credentials": False}
     assert str(node["uses"]).startswith("actions/setup-node@")
+    assert release["id"] == "node_release"
     assert node["with"] == {
-        "node-version": "26.13.1",
+        "node-version": "${{ steps.node_release.outputs.version }}",
         "cache": "npm",
         "cache-dependency-path": "web/package-lock.json",
     }
@@ -420,10 +486,10 @@ def test_web_parts_run_only_their_instrumented_suite_and_upload_its_own_evidence
         "if-no-files-found": "ignore",
         "retention-days": 3,
     }
-    assert evidence.get("if", "success()") in {"success()", "${{ success() }}"}
+    assert evidence["if"] == part_evidence_condition("build_and_test")
     assert evidence["with"] == {
         "name": "web-part-${{ matrix.part }}",
-        "path": "web/coverage/part.json",
+        "path": "web/coverage/web-part-*/part.json",
         "if-no-files-found": "error",
         "overwrite": True,
         "retention-days": 1,
@@ -439,7 +505,8 @@ DATABASE_START = (
 )
 STATIC_DEPENDENCIES = {
     "uv": ("checkout",),
-    "node": ("checkout",),
+    "node_release": ("checkout",),
+    "node": ("node_release",),
     "sync": ("checkout", "uv"),
     "web_dependencies": ("checkout", "node"),
     "database": ("sync",),
@@ -493,7 +560,8 @@ def test_static_validation_keeps_its_independent_commands_eligible() -> None:
 
 BROWSER_DEPENDENCIES = {
     "uv": ("checkout",),
-    "node": ("checkout",),
+    "node_release": ("checkout",),
+    "node": ("node_release",),
     "sync": ("checkout", "uv"),
     "database": ("sync",),
     "catalogs": ("sync",),
@@ -742,7 +810,7 @@ SCAN_IMAGES_COMMAND = (
     '"$POSTGRES_IMAGE" "$RABBITMQ_IMAGE"'
 )
 SCANNED = [*SUPPORT_IMAGE_IDENTITIES, SCAN_IMAGES_COMMAND]
-BROKER_ROUND_TRIP = "Move queued work to the built broker and back to the previous public broker"
+BROKER_ROUND_TRIP = "Move queued work to the built broker and back to the live release's broker"
 HANDED_TO_SMOKE = [
     'echo "POSTGRES_IMAGE=$POSTGRES_IMAGE" >> "$GITHUB_ENV"',
     'echo "RABBITMQ_IMAGE=$RABBITMQ_IMAGE" >> "$GITHUB_ENV"',
@@ -1276,35 +1344,158 @@ def test_every_release_probes_the_public_origin_or_warns_that_none_is_set() -> N
     assert re.search(r'PYRACAST_PUBLIC_ORIGIN\s*=\s*"https://\$\{var\.domain\}"', outputs)
 
 
-def test_scan_checks_out_the_authorized_commit() -> None:
-    scan = release_jobs()["scan"]
-    checkout = scan["steps"][step_index(scan, "actions/checkout")]
+CHECKOUT_MAIN = {
+    "ref": "refs/heads/main",
+    "fetch-depth": 0,
+    "persist-credentials": False,
+    "sparse-checkout-cone-mode": False,
+    "sparse-checkout": "\n".join(release_scope.sparse_patterns(release_scope.ALLOWLIST)) + "\n",
+}
+MOVE_TO_AUTHORIZED_COMMIT = "Move to the authorized commit, which must be on main"
+MOVE_LINES = [
+    '[[ "$RELEASE_SHA" =~ ^[0-9a-f]{40}$ ]]',
+    'git merge-base --is-ancestor "$RELEASE_SHA" HEAD',
+    'git checkout --detach "$RELEASE_SHA"',
+]
+CODE_RUNNING_RELEASE_JOBS = ("scan", "deploy")
+CACHE_MODE_IGNORE = (
+    '^unexpected key "cache-mode" for "workflow" section[.] expected one of "concurrency", '
+    '"defaults", "env", "jobs", "name", "on", "permissions", "run-name"$'
+)
 
-    assert checkout["with"]["ref"] == "${{ needs.authorize.outputs.sha }}"
+
+COMMIT_CHANGES = ("actions/checkout@", "git checkout", "git switch", "refs/heads/")
 
 
-def test_deploy_runs_the_authorized_commit_only_after_proving_it_is_on_main() -> None:
-    deploy = release_jobs()["deploy"]
-    checkout, move = deploy["steps"][:2]
+def changes_the_checked_out_commit(steps: list[dict[str, Any]]) -> bool:
+    text = str(steps)
+    return any(change in text for change in COMMIT_CHANGES)
 
-    assert step_index(deploy, "actions/checkout") == 0
-    assert step_index(deploy, "git checkout") == 1
-    assert checkout["with"] == {
-        "repository": "AlmilaAI/pyracast",
-        "ref": "refs/heads/main",
-        "fetch-depth": 0,
-        "persist-credentials": False,
-        "sparse-checkout-cone-mode": False,
-        "sparse-checkout": checkout["with"]["sparse-checkout"],
+
+def holds_an_identity(job: dict[str, Any]) -> bool:
+    return job.get("permissions", {}).get("id-token") == "write" or "environment" in job
+
+
+@pytest.mark.parametrize("path", workflow_files(), ids=lambda path: path.name)
+def test_a_workflow_whose_job_holds_an_identity_grants_no_cache_access(path: Path) -> None:
+    document = workflow(path.name)
+    jobs = document["jobs"].values()
+
+    if any(holds_an_identity(job) for job in jobs):
+        assert document.get("cache-mode") == "none"
+    assert [job for job in jobs if "cache-mode" in job] == []
+
+
+def test_authorize_runs_only_the_tip_of_main_it_checked_out_itself() -> None:
+    checkout, *later = release_jobs()["authorize"]["steps"]
+
+    assert str(checkout["uses"]).startswith("actions/checkout@")
+    assert checkout["with"] == CHECKOUT_MAIN
+    assert not changes_the_checked_out_commit(later)
+
+
+@pytest.mark.parametrize("identifier", CODE_RUNNING_RELEASE_JOBS)
+def test_a_code_running_release_job_checks_out_main_then_proves_the_authorized_commit(
+    identifier: str,
+) -> None:
+    jobs = release_jobs()
+    checkout, move, *later = jobs[identifier]["steps"]
+
+    assert checkout == jobs["authorize"]["steps"][0]
+    assert move == {"name": MOVE_TO_AUTHORIZED_COMMIT, "run": "\n".join(MOVE_LINES) + "\n"}
+    assert not changes_the_checked_out_commit(later)
+    assert jobs[identifier]["env"]["RELEASE_SHA"] == "${{ needs.authorize.outputs.sha }}"
+
+
+def git(repository: Path, *arguments: str) -> str:
+    executable = shutil.which("git")
+    assert executable is not None
+    environment = {name: value for name, value in os.environ.items() if not name.startswith("GIT_")}
+    return subprocess.run(  # noqa: S603 -- Resolved git on a temporary repository.
+        [
+            executable,
+            "-C",
+            str(repository),
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@t",
+            *arguments,
+        ],
+        check=True,
+        capture_output=True,
+        text=True,
+        env=environment,
+    ).stdout.strip()
+
+
+def current_branch(repository: Path) -> str:
+    return git(repository, "branch", "--show-current")
+
+
+@pytest.fixture
+def main_with_a_side_branch(tmp_path: Path) -> dict[str, str]:
+    git(tmp_path, "init", "-q", "-b", "main")
+    commits = {}
+    for name in ("ancestor", "head"):
+        git(tmp_path, "commit", "-q", "--allow-empty", "-m", name)
+        commits[name] = git(tmp_path, "rev-parse", "HEAD")
+    git(tmp_path, "checkout", "-q", "-b", "side", commits["ancestor"])
+    git(tmp_path, "commit", "-q", "--allow-empty", "-m", "side")
+    commits["side"] = git(tmp_path, "rev-parse", "HEAD")
+    git(tmp_path, "checkout", "-q", "main")
+    return commits
+
+
+@pytest.mark.skipif(os.name == "nt", reason="GitHub's step shell runs only on the POSIX runner")
+@pytest.mark.parametrize("identifier", CODE_RUNNING_RELEASE_JOBS)
+@pytest.mark.parametrize(
+    ("authorized", "moves"),
+    [("ancestor", True), ("head", True), ("side", False), ("abc", False)],
+)
+def test_the_move_refuses_a_commit_outside_main(
+    tmp_path: Path,
+    main_with_a_side_branch: dict[str, str],
+    identifier: str,
+    authorized: str,
+    moves: bool,
+) -> None:
+    move = step(release_jobs()[identifier], MOVE_TO_AUTHORIZED_COMMIT)
+    script = tmp_path / "move.sh"
+    script.write_text(move["run"], encoding="utf-8", newline="\n")
+    sha = main_with_a_side_branch.get(authorized, authorized)
+    bash = shutil.which("bash")
+    assert bash is not None
+    environment = {name: value for name, value in os.environ.items() if not name.startswith("GIT_")}
+
+    result = subprocess.run(  # noqa: S603 -- Resolved bash on the step's own script.
+        [bash, "-e", str(script)],
+        cwd=tmp_path,
+        env={**environment, "RELEASE_SHA": sha},
+        capture_output=True,
+        check=False,
+    )
+
+    assert (result.returncode == 0) is moves
+    if moves:
+        assert (git(tmp_path, "rev-parse", "HEAD"), current_branch(tmp_path)) == (sha, "")
+    else:
+        assert (git(tmp_path, "rev-parse", "HEAD"), current_branch(tmp_path)) == (
+            main_with_a_side_branch["head"],
+            "main",
+        )
+
+
+def test_the_cache_mode_lint_exception_names_exactly_the_declaring_workflows() -> None:
+    configuration = yaml.safe_load((ROOT / ".github" / "actionlint.yaml").read_text("utf-8"))
+    excepted = {
+        Path(path).name
+        for path, rules in configuration["paths"].items()
+        if CACHE_MODE_IGNORE in rules["ignore"]
     }
-    assert move["name"] == "Move to the authorized commit, which must be on main"
-    assert move["run"].splitlines() == [
-        '[[ "$RELEASE_SHA" =~ ^[0-9a-f]{40}$ ]]',
-        'git merge-base --is-ancestor "$RELEASE_SHA" HEAD',
-        'git checkout --detach "$RELEASE_SHA"',
-    ]
-    assert deploy["env"]["RELEASE_SHA"] == "${{ needs.authorize.outputs.sha }}"
-    assert "refs/heads/main" not in str(deploy["steps"][1:])
+    declaring = {path.name for path in workflow_files() if "cache-mode" in workflow(path.name)}
+
+    assert excepted == declaring
 
 
 AUDIT_COMMANDS = ("pip-audit --strict", "scripts/npm_audit.py web")
@@ -1323,7 +1514,8 @@ def audit_jobs() -> list[tuple[str, str]]:
 AUDIT_DEPENDENCIES = {
     "sync": ("uv",),
     "uv": ("checkout",),
-    "node": ("checkout",),
+    "node_release": ("checkout",),
+    "node": ("node_release",),
     "export": ("uv",),
     "python": ("sync", "export"),
     "web": ("uv", "node"),
@@ -1617,7 +1809,8 @@ RELEASABLE_RUN = (
 PASS_ON_RETRY = {"PLAYWRIGHT_ACCEPT_PASS_ON_RETRY": "1"}
 BUILD_SELECTORS = ("NEXT_DIST_DIR", "PLAYWRIGHT_COVERAGE")
 PRODUCTION_DEPENDENCIES = {
-    "node": ("checkout",),
+    "node_release": ("checkout",),
+    "node": ("node_release",),
     "web_dependencies": ("node",),
     "chromium": ("web_dependencies",),
     "build": ("web_dependencies",),
@@ -1719,6 +1912,7 @@ MATRIX_SUMMARY_STEPS = {
     "python_part": ("checkout", "uv", "sync", "database", "rabbitmq", "tests", "evidence"),
     "web_part": (
         "checkout",
+        "node_release",
         "node",
         "web_dependencies",
         "chromium",
@@ -1754,6 +1948,11 @@ def test_a_matrix_reports_failed_steps_with_its_part_identity(identifier: str) -
         ("python_part", "checkout", MATRIX_SUMMARY_STEPS["python_part"][1:]),
         ("web_part", "web_dependencies", ("chromium", "build_and_test", "evidence")),
         ("web_part", "build_and_test", ("evidence",)),
+        (
+            "web_part",
+            "node_release",
+            ("node", "web_dependencies", "chromium", "build_and_test", "evidence"),
+        ),
     ],
 )
 def test_the_matrix_reports_setup_and_command_failures_without_a_checkout(
@@ -1902,6 +2101,22 @@ def test_summary_contract_detects_a_prerequisite_change_without_a_matching_map(
         ),
         ("web_production", "worker", (), "", "Failed steps: worker"),
         ("browser_scenarios", "build", ("scenarios",), "", "scenarios: Not run: needs build"),
+        pytest.param(
+            "web_production",
+            "node_release",
+            ("node", "web_dependencies", "chromium", "build", "second_build", "worker", "mocked"),
+            "",
+            "node: Not run: needs node_release",
+            id="unread-node-release",
+        ),
+        pytest.param(
+            "static",
+            "node_release",
+            ("node", "web_dependencies"),
+            "",
+            "node: Not run: needs node_release",
+            id="unread-node-release-static",
+        ),
     ],
 )
 def test_hosted_summary_reports_failures_and_skips_without_repository_files(
@@ -2049,7 +2264,10 @@ TREE_CONDITION = "${{ github.event_name == 'pull_request' && !github.event.pull_
 
 
 def closer_condition(producer: str) -> str:
-    return f"${{{{ !cancelled() && needs.{producer}.result == 'success' }}}}"
+    return (
+        f"${{{{ !cancelled() && (needs.{producer}.result == 'success' || "
+        f"needs.{producer}.result == 'failure') }}}}"
+    )
 
 
 PUSH_ONLY = "github.event_name == 'push'"
@@ -2059,10 +2277,67 @@ UNPROVEN = (
 )
 SONAR_CONDITION = (
     "vars.SONAR_ENABLED == 'true' && !cancelled() && "
-    "needs.python_coverage.result == 'success' && needs.web_coverage.result == 'success' && "
+    "((needs.python_coverage.result == 'success' && needs.web_coverage.result == 'success') || "
+    "(github.event_name == 'pull_request' && "
+    "(needs.python_coverage.result == 'success' || "
+    "needs.python_coverage.outputs.coverage != '') && "
+    "(needs.web_coverage.result == 'success' || "
+    "needs.web_coverage.outputs.web-coverage != ''))) && "
     "github.actor != 'dependabot[bot]' && (github.event_name != 'pull_request' || "
     "github.event.pull_request.head.repo.full_name == github.repository)"
 )
+SONAR_LABEL = "Label coverage measured while tests failed"
+
+
+@pytest.mark.parametrize(
+    ("python", "web", "label"),
+    [
+        ("0", "0", None),
+        ("2", "0", "Sonar used coverage measured while 2 tests failed."),
+        ("1", "3", "Sonar used coverage measured while 4 tests failed."),
+    ],
+)
+def test_sonar_labels_coverage_measured_while_tests_failed(
+    tmp_path: Path, python: str, web: str, label: str | None
+) -> None:
+    sonar = ci_jobs()["sonar"]
+    steps = sonar["steps"]
+    labelling = step(sonar, SONAR_LABEL)
+    downloads = [
+        index
+        for index, candidate in enumerate(steps)
+        if str(candidate.get("uses", "")).startswith("actions/download-artifact@")
+    ]
+    (scan,) = [
+        index
+        for index, candidate in enumerate(steps)
+        if str(candidate.get("uses", "")).startswith("SonarSource/")
+    ]
+    assert steps.index(labelling) == max(downloads) + 1 < scan
+    assert labelling["env"] == {
+        "PYTHON_FAILED_TESTS": "${{ needs.python_coverage.outputs.failed-tests }}",
+        "WEB_FAILED_TESTS": "${{ needs.web_coverage.outputs.failed-tests }}",
+    }
+    assert "if" not in labelling
+    assert labelling["shell"] == "python"
+    assert "${{" not in labelling["run"]
+    summary = tmp_path / "summary.md"
+    environment = os.environ | {
+        "GITHUB_STEP_SUMMARY": str(summary),
+        "PYTHON_FAILED_TESTS": python,
+        "WEB_FAILED_TESTS": web,
+    }
+
+    result = run_command(
+        [sys.executable, "-c", labelling["run"]], tmp_path, environment, capture=True
+    )
+
+    assert result.returncode == 0, result.stderr
+
+    written = summary.read_text(encoding="utf-8") if summary.is_file() else ""
+    assert written == ("" if label is None else f"{label}\n")
+
+
 PROVE = 'python3 deploy/release_authorization.py prove "$RUNNER_TEMP/merge-proof.json"'
 COLLECT_PROOF = "Collect the pull request run that tested the tree of this commit"
 PROOF_COLLECTOR = ".github/scripts/merge_proof_facts.cjs"
@@ -2488,9 +2763,9 @@ def test_ci_jobs_keep_their_runner_limits_and_own_token_scopes() -> None:
             ("merge_proof", "same_tree", "ci_result", "pr_tested", "stop_after_same_tree"), 5
         ),
         **dict.fromkeys(("audit", "python_coverage", "web_coverage"), 10),
-        **dict.fromkeys(
-            ("deployment", "static", "python_part", "web_part", "browser_scenarios"), 35
-        ),
+        **dict.fromkeys(("static", "browser_scenarios"), 15),
+        **dict.fromkeys(("deployment", "web_part"), 35),
+        "python_part": 38,
         "web_production": 45,
         "scientific": 20,
         "sonar": 15,
@@ -2514,7 +2789,7 @@ def test_a_failed_python_part_leaves_every_sibling_eligible(failed_part: int) ->
     jobs = ci_jobs()
     strategy = jobs["python_part"]["strategy"]
     siblings = set(strategy["matrix"]["part"]) - {failed_part}
-    assert len(siblings) == 3
+    assert len(siblings) == len(strategy["matrix"]["part"]) - 1
     assert strategy["fail-fast"] is False
     assert not any(
         "python_part" in needed_jobs(job) and "cancelWorkflowRun" in str(job["steps"])
@@ -3143,6 +3418,22 @@ def test_no_workflow_runs_for_pull_request_targets_and_every_action_is_pinned_by
             for candidate in job["steps"]:
                 if "uses" in candidate:
                     assert PINNED_ACTION.fullmatch(str(candidate["uses"])), candidate["uses"]
+
+
+USES_LINE = re.compile(r"\s*(?:- )?uses: (?P<value>.*)")
+PINNED_ACTION_WITH_RELEASE = re.compile(rf"{PINNED_ACTION.pattern} # v\d+(?:\.\d+){{0,2}}")
+
+
+@pytest.mark.parametrize("path", workflow_files(), ids=lambda path: path.name)
+def test_every_uses_line_names_its_action_commit_and_release_in_plain_text(path: Path) -> None:
+    values = [
+        found["value"]
+        for line in path.read_text(encoding="utf-8").splitlines()
+        if (found := USES_LINE.fullmatch(line))
+    ]
+
+    assert values
+    assert [value for value in values if not PINNED_ACTION_WITH_RELEASE.fullmatch(value)] == []
 
 
 def test_in_ci_only_jobs_of_one_api_call_may_write_and_only_to_actions() -> None:

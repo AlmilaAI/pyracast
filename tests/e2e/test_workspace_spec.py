@@ -11,13 +11,13 @@ from pyracast.plants.models import (
 )
 from pyracast.plants.parameters import PlantParameters
 from tests.support.browser import (
-    Gateway,
     issue_forecast_days,
     run_spec,
     seed_accounts,
     seed_forecast_days,
     seed_other_workspace,
 )
+from tests.support.gateway import Gateway
 from tests.support.method_issues import capacity_of
 from tests.support.notifications import schedule_addresses
 

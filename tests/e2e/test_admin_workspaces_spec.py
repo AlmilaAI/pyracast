@@ -6,13 +6,8 @@ import pytest
 
 from pyracast.accounts.models import Membership, Tenant, WorkspaceInvitation, WorkspaceRole
 from pyracast.plants.models import Plant
-from tests.support.browser import (
-    Gateway,
-    run_spec,
-    seed_accounts,
-    seed_forecast_days,
-    seed_other_workspace,
-)
+from tests.support.browser import run_spec, seed_accounts, seed_forecast_days, seed_other_workspace
+from tests.support.gateway import Gateway
 from tests.support.hosted_weather import refuse_socket
 from tests.support.weather_loads import (
     AS_OF,

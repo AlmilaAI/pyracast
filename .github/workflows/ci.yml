@@ -200,14 +200,14 @@ jobs:
       RELEASE_BUILD: ${{ github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') }}
     steps:
       - id: checkout
-        uses: &checkout-action actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           sparse-checkout-cone-mode: false
           sparse-checkout: *shipped-paths
       - id: uv
         if: &after-checkout ${{ !cancelled() && steps.checkout.outcome == 'success' }}
-        uses: &setup-uv astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: 0.13.10
           enable-cache: false
@@ -228,19 +228,15 @@ jobs:
       - name: Verify release failure recovery without cloud access
         id: release_recovery
         if: *after-checkout
-        run: >-
-          docker run --rm --network none --cap-drop ALL --entrypoint bash
-          -v "$PWD/deploy:/source:ro"
-          python:3.15.2-slim-trixie@sha256:65a65fc7b30b06cb6df4930fd4650697cb23f4c2698ab81fc87e4b031bc36928
-          /source/test-release.sh
+        run: |
+          image=$(python3 deploy/pinned_image.py Dockerfile python --stage base)
+          docker run --rm --network none --cap-drop ALL --entrypoint bash -v "$PWD/deploy:/source:ro" "$image" /source/test-release.sh
       - name: Verify the boot script on a stubbed host without cloud access
         id: boot
         if: *after-checkout
-        run: >-
-          docker run --rm --network none --entrypoint bash
-          -v "$PWD/deploy:/source:ro" -v "$PWD/infra/terraform/templates:/templates:ro"
-          python:3.15.2-slim-trixie@sha256:65a65fc7b30b06cb6df4930fd4650697cb23f4c2698ab81fc87e4b031bc36928
-          /source/test-boot.sh
+        run: |
+          image=$(python3 deploy/pinned_image.py Dockerfile python --stage base)
+          docker run --rm --network none --entrypoint bash -v "$PWD/deploy:/source:ro" -v "$PWD/infra/terraform/templates:/templates:ro" "$image" /source/test-boot.sh
       - name: Verify the systemd units a release installs
         id: systemd
         if: *after-checkout
@@ -386,7 +382,7 @@ jobs:
         if: *after-binding
         timeout-minutes: 8
         run: bash deploy/test-postgres-upgrade.sh pyracast-backend:ci "$POSTGRES_IMAGE"
-      - name: Move queued work to the built broker and back to the previous public broker
+      - name: Move queued work to the built broker and back to the live release's broker
         id: broker_rollback
         if: *after-binding
         run: bash deploy/test-broker-rollback.sh pyracast-backend:ci "$RABBITMQ_IMAGE"
@@ -494,16 +490,24 @@ jobs:
       - &checkout
         name: Check out the source
         id: checkout
-        uses: *checkout-action
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - &node-release
+        name: Read the Node.js release of the web image
+        id: node_release
+        if: *after-checkout
+        working-directory: ${{ github.workspace }}
+        run: |
+          version=$(python3 deploy/pinned_image.py web/Dockerfile node --stage base --release)
+          echo "version=$version" >> "$GITHUB_OUTPUT"
       - &cached-node
         name: Set up Node.js
         id: node
-        if: *after-checkout
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        if: &after-node-release ${{ !cancelled() && steps.node_release.outcome == 'success' }}
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 26.13.1
+          node-version: ${{ steps.node_release.outputs.version }}
           cache: npm
           cache-dependency-path: web/package-lock.json
       - id: web_dependencies
@@ -553,6 +557,7 @@ jobs:
         working-directory: .
         env:
           OUTCOME_checkout: ${{ steps.checkout.outcome }}
+          OUTCOME_node_release: ${{ steps.node_release.outcome }}
           OUTCOME_node: ${{ steps.node.outcome }}
           OUTCOME_web_dependencies: ${{ steps.web_dependencies.outcome }}
           OUTCOME_chromium: ${{ steps.chromium.outcome }}
@@ -564,7 +569,8 @@ jobs:
           NOT_APPLICABLE_STEP: >-
             ${{ !(github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')) && 'mocked' || '' }}
           PREREQUISITES: >-
-            {"checkout": [], "node": ["checkout"], "web_dependencies": ["node"],
+            {"checkout": [], "node_release": ["checkout"], "node": ["node_release"],
+            "web_dependencies": ["node"],
             "chromium": ["web_dependencies"], "build": ["web_dependencies"],
             "second_build": ["web_dependencies"], "worker": ["chromium", "build", "second_build"],
             "mocked": ["chromium", "build"], "traces": []}
@@ -581,16 +587,17 @@ jobs:
         name: Set up uv
         id: uv
         if: *after-checkout
-        uses: *setup-uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: 0.13.10
           enable-cache: true
+      - *node-release
       - name: Set up Node.js
         id: node
-        if: *after-checkout
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        if: *after-node-release
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 26.13.1
+          node-version: ${{ steps.node_release.outputs.version }}
       - name: Sync locked Python dependencies
         id: sync
         if: &after-uv ${{ !cancelled() && steps.uv.outcome == 'success' }}
@@ -613,7 +620,7 @@ jobs:
     needs: merge_proof
     if: &unproven ${{ !cancelled() && !github.event.pull_request.draft && needs.merge_proof.outputs.proven != 'true' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    timeout-minutes: 15
     env: &test-database
       PGHOST: 127.0.0.1
       PGPORT: 55432
@@ -624,6 +631,7 @@ jobs:
     steps:
       - *checkout
       - *cached-uv
+      - *node-release
       - *cached-node
       - &sync-project
         name: Sync locked Python dependencies
@@ -690,6 +698,7 @@ jobs:
         env:
           OUTCOME_checkout: ${{ steps.checkout.outcome }}
           OUTCOME_uv: ${{ steps.uv.outcome }}
+          OUTCOME_node_release: ${{ steps.node_release.outcome }}
           OUTCOME_node: ${{ steps.node.outcome }}
           OUTCOME_sync: ${{ steps.sync.outcome }}
           OUTCOME_web_dependencies: ${{ steps.web_dependencies.outcome }}
@@ -701,8 +710,9 @@ jobs:
           OUTCOME_wheel: ${{ steps.wheel.outcome }}
           OUTCOME_wheel_import: ${{ steps.wheel_import.outcome }}
           PREREQUISITES: >-
-            {"checkout": [], "uv": ["checkout"], "node": ["checkout"], "sync": ["checkout", "uv"],
-            "web_dependencies": ["checkout", "node"], "database": ["sync"], "source_checks": ["sync"],
+            {"checkout": [], "uv": ["checkout"], "node_release": ["checkout"], "node": ["node_release"],
+            "sync": ["checkout", "uv"], "web_dependencies": ["checkout", "node"], "database": ["sync"],
+            "source_checks": ["sync"],
             "migrate": ["sync", "database"], "migration_check": ["sync", "database"],
             "application_check": ["sync", "database"], "wheel": ["checkout", "uv"], "wheel_import": ["wheel"]}
         run: *report-step-outcomes
@@ -712,11 +722,12 @@ jobs:
     needs: merge_proof
     if: *unproven
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    timeout-minutes: 38
     strategy:
       fail-fast: false
       matrix:
-        part: [1, 2, 3, 4]
+        # The last part number is the part count the coverage closer expects.
+        part: [1, 2, 3, 4, 5, &python-part-count 6]
     env: *test-database
     steps:
       - *checkout
@@ -726,10 +737,11 @@ jobs:
       - name: Start RabbitMQ
         id: rabbitmq
         run: |
+          image=$(python3 deploy/pinned_image.py deploy/rabbitmq/Dockerfile rabbitmq)
           RABBITMQ_DEFAULT_PASS="$(openssl rand -hex 24)"
           echo "::add-mask::${RABBITMQ_DEFAULT_PASS}"
           export RABBITMQ_DEFAULT_PASS
-          docker run -d --name pyracast-rabbitmq -p 127.0.0.1:5672:5672 -e RABBITMQ_DEFAULT_USER=pyracast -e RABBITMQ_DEFAULT_PASS rabbitmq:4.4.1@sha256:183272aa2ff82718cabeef343de8d9a900931ea65fda4e563fed2a6d9efde578
+          docker run -d --name pyracast-rabbitmq -p 127.0.0.1:5672:5672 -e RABBITMQ_DEFAULT_USER=pyracast -e RABBITMQ_DEFAULT_PASS "$image"
           for _ in $(seq 1 90); do
             if docker exec --user rabbitmq pyracast-rabbitmq rabbitmq-diagnostics -q check_running; then
               echo 'PYRACAST_LIVE_QUEUE=1' >> "$GITHUB_ENV"
@@ -742,20 +754,23 @@ jobs:
           exit 1
       - name: Run the Python tests
         id: tests
+        timeout-minutes: 33
         env:
-          PYTEST_XDIST_AUTO_NUM_WORKERS: '2'
+          PYTEST_XDIST_AUTO_NUM_WORKERS: '4'
         run: >-
           uv run --locked --no-sync --no-build python scripts/check.py --tests-only --shard ${{ matrix.part }}/${{ strategy.job-total }}
-          --shard-output "$RUNNER_TEMP/python-part"
+          --shard-output "$RUNNER_TEMP/python-part-${{ matrix.part }}" -- --session-timeout=1560
       - name: Upload the part's verified execution and coverage data
         id: evidence
+        if: ${{ !cancelled() && (steps.tests.outcome == 'success' || steps.tests.outcome == 'failure') }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: python-part-${{ matrix.part }}
+          # The wildcard keeps each part's directory, so a closer reads one layout for any count.
           path: |
-            ${{ runner.temp }}/python-part/manifest.json
-            ${{ runner.temp }}/python-part/results.json
-            ${{ runner.temp }}/python-part/coverage.dat
+            ${{ runner.temp }}/python-part-*/manifest.json
+            ${{ runner.temp }}/python-part-*/results.json
+            ${{ runner.temp }}/python-part-*/coverage.dat
           if-no-files-found: error
           overwrite: true
           retention-days: 1
@@ -783,11 +798,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [1, 2]
+        # The last part number is the part count the coverage closer expects.
+        part: [1, &web-part-count 2]
     env:
       NEXT_TELEMETRY_DISABLED: '1'
     steps:
       - *checkout
+      - *node-release
       - *cached-node
       - name: Install web dependencies
         id: web_dependencies
@@ -816,10 +833,11 @@ jobs:
           retention-days: 3
       - name: Upload the part's verified execution and coverage data
         id: evidence
+        if: ${{ !cancelled() && (steps.build_and_test.outcome == 'success' || steps.build_and_test.outcome == 'failure') }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: web-part-${{ matrix.part }}
-          path: web/coverage/part.json
+          path: web/coverage/web-part-*/part.json
           if-no-files-found: error
           overwrite: true
           retention-days: 1
@@ -830,6 +848,7 @@ jobs:
         env:
           MATRIX_PART: ${{ matrix.part }}
           OUTCOME_checkout: ${{ steps.checkout.outcome }}
+          OUTCOME_node_release: ${{ steps.node_release.outcome }}
           OUTCOME_node: ${{ steps.node.outcome }}
           OUTCOME_web_dependencies: ${{ steps.web_dependencies.outcome }}
           OUTCOME_chromium: ${{ steps.chromium.outcome }}
@@ -843,11 +862,12 @@ jobs:
     needs: merge_proof
     if: *unproven
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    timeout-minutes: 15
     env: *test-database
     steps:
       - *checkout
       - *cached-uv
+      - *node-release
       - *cached-node
       - *sync-project
       - *start-postgres
@@ -896,6 +916,7 @@ jobs:
         env:
           OUTCOME_checkout: ${{ steps.checkout.outcome }}
           OUTCOME_uv: ${{ steps.uv.outcome }}
+          OUTCOME_node_release: ${{ steps.node_release.outcome }}
           OUTCOME_node: ${{ steps.node.outcome }}
           OUTCOME_sync: ${{ steps.sync.outcome }}
           OUTCOME_database: ${{ steps.database.outcome }}
@@ -906,8 +927,9 @@ jobs:
           OUTCOME_scenarios: ${{ steps.scenarios.outcome }}
           OUTCOME_traces: ${{ steps.traces.outcome }}
           PREREQUISITES: >-
-            {"checkout": [], "uv": ["checkout"], "node": ["checkout"], "sync": ["checkout", "uv"],
-            "database": ["sync"], "catalogs": ["sync"], "web_dependencies": ["checkout", "node"],
+            {"checkout": [], "uv": ["checkout"], "node_release": ["checkout"], "node": ["node_release"],
+            "sync": ["checkout", "uv"], "database": ["sync"], "catalogs": ["sync"],
+            "web_dependencies": ["checkout", "node"],
             "chromium": ["web_dependencies"], "build": ["web_dependencies"],
             "scenarios": ["database", "catalogs", "chromium", "build"], "traces": []}
         run: *report-step-outcomes
@@ -920,7 +942,7 @@ jobs:
     timeout-minutes: 20
     steps:
       - *checkout
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: 0.13.10
           enable-cache: true
@@ -936,7 +958,7 @@ jobs:
   python_coverage:
     name: Python coverage
     needs: python_part
-    if: ${{ !cancelled() && needs.python_part.result == 'success' }}
+    if: ${{ !cancelled() && (needs.python_part.result == 'success' || needs.python_part.result == 'failure') }}
     runs-on: ubuntu-slim
     timeout-minutes: 10
     permissions: &read-artifacts
@@ -944,6 +966,7 @@ jobs:
       actions: read
     outputs:
       coverage: ${{ steps.coverage.outputs.artifact-id }}
+      failed-tests: ${{ steps.combine.outputs.failed-tests }}
     env: *test-database
     steps:
       - *checkout
@@ -953,13 +976,16 @@ jobs:
         with:
           pattern: python-part-*
           path: ${{ runner.temp }}/python-parts
+          merge-multiple: true
           github-token: ${{ github.token }}
           run-id: ${{ github.run_id }}
           digest-mismatch: error
       - id: combine
-        run: uv run --locked --no-sync --no-build python scripts/check.py --combine-shards "$RUNNER_TEMP/python-parts"
+        env:
+          PYTHON_PART_COUNT: *python-part-count
+        run: uv run --locked --no-sync --no-build python scripts/check.py --combine-shards "$RUNNER_TEMP/python-parts" --parts "$PYTHON_PART_COUNT"
       - id: coverage
-        if: &after-combine ${{ !cancelled() && steps.combine.outcome == 'success' }}
+        if: ${{ !cancelled() && (steps.combine.outcome == 'success' || (steps.combine.outcome == 'failure' && hashFiles('coverage.xml') != '')) }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: coverage
@@ -968,7 +994,7 @@ jobs:
           if-no-files-found: error
           retention-days: 7
       - id: test-results
-        if: *after-combine
+        if: ${{ !cancelled() && (steps.combine.outcome == 'success' || (steps.combine.outcome == 'failure' && hashFiles('test-results.json') != '')) }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: test-results
@@ -977,7 +1003,7 @@ jobs:
           overwrite: true
           retention-days: 7
       - id: test-durations
-        if: *after-combine
+        if: ${{ !cancelled() && (steps.combine.outcome == 'success' || (steps.combine.outcome == 'failure' && hashFiles('test-durations.json') != '')) }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: test-durations
@@ -989,14 +1015,16 @@ jobs:
   web_coverage:
     name: Web coverage
     needs: web_part
-    if: ${{ !cancelled() && needs.web_part.result == 'success' }}
+    if: ${{ !cancelled() && (needs.web_part.result == 'success' || needs.web_part.result == 'failure') }}
     runs-on: ubuntu-slim
     timeout-minutes: 10
     permissions: *read-artifacts
     outputs:
       web-coverage: ${{ steps.web-coverage.outputs.artifact-id }}
+      failed-tests: ${{ steps.combine.outputs.failed-tests }}
     steps:
       - *checkout
+      - *node-release
       - *cached-node
       - run: npm ci --ignore-scripts
         working-directory: web
@@ -1004,14 +1032,17 @@ jobs:
         with:
           pattern: web-part-*
           path: ${{ runner.temp }}/web-parts
+          merge-multiple: true
           github-token: ${{ github.token }}
           run-id: ${{ github.run_id }}
           digest-mismatch: error
       - id: combine
-        run: npm run test:coverage-combine -- "$RUNNER_TEMP/web-parts"
+        env:
+          WEB_PART_COUNT: *web-part-count
+        run: npm run test:coverage-combine -- "$RUNNER_TEMP/web-parts" --parts="$WEB_PART_COUNT"
         working-directory: web
       - id: web-coverage
-        if: *after-combine
+        if: ${{ !cancelled() && (steps.combine.outcome == 'success' || (steps.combine.outcome == 'failure' && hashFiles('web/coverage/lcov.info') != '')) }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: web-coverage
@@ -1023,11 +1054,14 @@ jobs:
   sonar:
     name: Sonar quality gate
     needs: [python_coverage, web_coverage]
+    # A red pull request run still analyses coverage that both closers reported.
     if: >-
       vars.SONAR_ENABLED == 'true' &&
       !cancelled() &&
-      needs.python_coverage.result == 'success' &&
-      needs.web_coverage.result == 'success' &&
+      ((needs.python_coverage.result == 'success' && needs.web_coverage.result == 'success') ||
+      (github.event_name == 'pull_request' &&
+      (needs.python_coverage.result == 'success' || needs.python_coverage.outputs.coverage != '') &&
+      (needs.web_coverage.result == 'success' || needs.web_coverage.outputs.web-coverage != ''))) &&
       github.actor != 'dependabot[bot]' &&
       (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ubuntu-latest
@@ -1060,6 +1094,18 @@ jobs:
           github-token: ${{ github.token }}
           run-id: ${{ github.run_id }}
           digest-mismatch: error
+      - name: Label coverage measured while tests failed
+        shell: python
+        env:
+          PYTHON_FAILED_TESTS: ${{ needs.python_coverage.outputs.failed-tests }}
+          WEB_FAILED_TESTS: ${{ needs.web_coverage.outputs.failed-tests }}
+        run: |
+          import os
+
+          failed = int(os.environ["PYTHON_FAILED_TESTS"]) + int(os.environ["WEB_FAILED_TESTS"])
+          if failed:
+              with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
+                  summary.write(f"Sonar used coverage measured while {failed} tests failed.\n")
       - name: Validate Sonar configuration
         env:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}

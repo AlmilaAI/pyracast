@@ -1,4 +1,10 @@
 paths:
+  .github/workflows/image-rescan.yml:
+    ignore:
+      - '^unexpected key "cache-mode" for "workflow" section[.] expected one of "concurrency", "defaults", "env", "jobs", "name", "on", "permissions", "run-name"$'
+  .github/workflows/release.yml:
+    ignore:
+      - '^unexpected key "cache-mode" for "workflow" section[.] expected one of "concurrency", "defaults", "env", "jobs", "name", "on", "permissions", "run-name"$'
   .github/workflows/sonar-main.yml:
     ignore:
       - '^unexpected key "queue" for "concurrency" section[.] expected one of "cancel-in-progress", "group"$'

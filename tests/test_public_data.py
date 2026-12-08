@@ -14,11 +14,10 @@ from pyracast.connections.models import ProviderAccount
 from pyracast.connections.secrets import encrypt_secret
 from pyracast.notifications.mail import build_message
 from pyracast.notifications.models import NotificationDelivery
-from pyracast.notifications.preparation import prepare_delivery
 from pyracast.notifications.scheduler import enqueue_due
 from tests.support.domain import NOW
 from tests.support.method_email import TOMORROW, enroll_reminder, issue
-from tests.support.notifications import SLOT, attached_sheet, configured
+from tests.support.notifications import SLOT, attached_sheet, configured, prepare_without_wait
 
 
 def test_projection_applies_the_allowlist_to_each_tuple_item() -> None:
@@ -175,7 +174,7 @@ def test_saved_forecast_email_hides_the_provider_in_all_alternatives(
         encrypted_api_key=encrypt_secret("test-only-solcast-key"),
     )
     account.refresh_from_db()
-    assert prepare_delivery(delivery, delivery.scheduled_for)
+    prepare_without_wait(delivery, delivery.scheduled_for)
     message = build_message(delivery)
     assert "solcast" not in message.body.casefold()
     assert "private-account" not in message.body

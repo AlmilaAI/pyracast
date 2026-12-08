@@ -6,7 +6,8 @@ from django.contrib.auth.models import User
 from django.contrib.sessions.models import Session
 
 from pyracast.accounts.models import Membership, WorkspaceRole
-from tests.support.browser import PASSWORD, Gateway, run_spec
+from tests.support.browser import PASSWORD, run_spec
+from tests.support.gateway import Gateway
 
 pytestmark = pytest.mark.django_db(transaction=True, databases=["default", "auth_cache"])
 

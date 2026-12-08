@@ -10,6 +10,7 @@ import pytest
 import yaml
 
 from scripts import start_postgres
+from tests.support.documents import DOCUMENTS
 from tests.support.workflows import WORKFLOWS
 
 ROOT = WORKFLOWS.parents[1]
@@ -46,12 +47,9 @@ IMAGES: dict[str, tuple[str, tuple[str, ...]]] = {
     "Node.js": ("node", ("web/Dockerfile",)),
     "PostgreSQL in production and CI": ("postgres", ("deploy/postgres/Dockerfile",)),
     "PostgreSQL upgrade source": ("postgres", (POSTGRES_UPGRADE_REHEARSAL,)),
-    "Python": ("python", ("Dockerfile", ".github/workflows/ci.yml", "deploy/scan-images.sh")),
-    "RabbitMQ": (
-        "rabbitmq",
-        ("deploy/rabbitmq/Dockerfile", ".github/workflows/ci.yml", "README.md"),
-    ),
-    "RabbitMQ of the releases before the built broker": (
+    "Python": ("python", ("Dockerfile",)),
+    "RabbitMQ": ("rabbitmq", ("deploy/rabbitmq/Dockerfile",)),
+    "RabbitMQ of the live release's broker": (
         "rabbitmq",
         ("deploy/test-broker-rollback.sh",),
     ),
@@ -114,11 +112,9 @@ PINS: dict[str, list[Text | ActionInput]] = {
         Text(".python-version", rf"^{VERSION}$"),
         Text("pyproject.toml", rf'requires-python = "=={VERSION}"'),
         Text("Dockerfile", rf"FROM python:{VERSION}-"),
-        Text(".github/workflows/ci.yml", rf"python:{VERSION}-slim"),
         Text(".github/workflows/ci.yml", rf"--python {VERSION}"),
         Text(".github/workflows/ci.yml", rf"'uv', 'python', '(?:install|find)', '{VERSION}'"),
         Text(".github/workflows/release.yml", rf"--python {VERSION}"),
-        Text("deploy/scan-images.sh", rf"python:{VERSION}-slim"),
         Text("deploy/smoke.sh", rf"--python {VERSION}"),
         Text("scripts/npm_audit.py", rf'^# requires-python = "=={VERSION}"$'),
         Text("scripts/npm_audit.py.lock", rf'^requires-python = "=={VERSION}"$'),
@@ -140,11 +136,7 @@ PINS: dict[str, list[Text | ActionInput]] = {
         Text("Dockerfile", rf"ghcr\.io/astral-sh/uv:{VERSION}@"),
         Text("docs/STACK.md", rf"; uv {VERSION}"),
     ],
-    "Node.js": [
-        *action_inputs("actions/setup-node", "node-version"),
-        Text("web/Dockerfile", rf"FROM node:{VERSION}-"),
-        Text("docs/STACK.md", rf"Node\.js {VERSION} \(image and CI"),
-    ],
+    "Node.js": [Text("web/Dockerfile", rf"FROM node:{VERSION}-")],
     "Node.js local floor": [
         Text("web/package.json", rf'"node": ">={VERSION}"'),
         Text("scripts/dev.py", rf"Node\.js {VERSION}"),
@@ -158,24 +150,14 @@ PINS: dict[str, list[Text | ActionInput]] = {
         Text("docs/DEPLOYMENT.md", r"PostgreSQL (\d+\.\d+) on Alpine"),
         Text("docs/STACK.md", r"PostgreSQL (\d+\.\d+) in every cluster"),
     ],
-    "RabbitMQ": [
-        Text("deploy/rabbitmq/Dockerfile", rf"^FROM rabbitmq:{VERSION}@"),
-        Text(".github/workflows/ci.yml", rf"rabbitmq:{VERSION}@"),
-        Text("README.md", rf"rabbitmq:{VERSION}@"),
+    "RabbitMQ": [Text("deploy/rabbitmq/Dockerfile", rf"^FROM rabbitmq:{VERSION}@")],
+    "RabbitMQ for Windows development": [
         Text("scripts/start_rabbitmq.py", rf"rabbitmq-server-windows-{VERSION}\.zip"),
         Text("scripts/start_rabbitmq.py", rf"/download/v{VERSION}/"),
         Text("scripts/start_rabbitmq.py", rf"rabbitmq_server-{VERSION}"),
-        Text("docs/STACK.md", rf"RabbitMQ {VERSION}"),
     ],
-    "Traefik": [
-        Text("deploy/gateway/go.mod", rf"github\.com/traefik/traefik/v3 v{VERSION}"),
-        Text("docs/STACK.md", rf"Traefik {VERSION}"),
-    ],
-    "Go": [
-        Text("deploy/gateway/Dockerfile", rf"FROM golang:{VERSION}-"),
-        Text("deploy/gateway/go.mod", rf"^go {VERSION}$"),
-        Text("docs/STACK.md", rf"Go {VERSION}"),
-    ],
+    "Traefik": [Text("deploy/gateway/go.mod", rf"github\.com/traefik/traefik/v3 v{VERSION}")],
+    "Go": [Text("deploy/gateway/Dockerfile", rf"FROM golang:{VERSION}-")],
     "Terraform": [
         Text(".github/workflows/ci.yml", rf"terraform_version: {VERSION}"),
         Text("infra/terraform/versions.tf", rf'required_version = "= {VERSION}"'),
@@ -213,6 +195,97 @@ def test_every_location_of_a_pinned_version_names_the_same_version(name: str) ->
 
 def test_the_python_feature_release_follows_the_pinned_interpreter() -> None:
     assert single("Python").rsplit(".", 1)[0] == single("Python feature release")
+
+
+# docs/STACK.md names these by release line; Dependabot moves the one exact location.
+RELEASE_LINES = {
+    "Node.js": Text("docs/STACK.md", r"Node\.js (\d+) \(image and CI"),
+    "Go": Text("docs/STACK.md", r"Go (\d+\.\d+)(?![\d.])"),
+    "Traefik": Text("docs/STACK.md", r"Traefik (\d+)(?![\d.])"),
+    "RabbitMQ": Text("docs/STACK.md", r"RabbitMQ (\d+)(?![\d.])"),
+}
+
+
+@pytest.mark.parametrize("name", sorted(RELEASE_LINES))
+def test_the_stack_reference_names_the_release_line_of_each_single_pin(name: str) -> None:
+    (location,) = pinned(name)
+    line = RELEASE_LINES[name].values()
+
+    assert line == {".".join(single(name).split(".")[: 2 if name == "Go" else 1])}, location
+
+
+def test_the_gateway_module_needs_at_most_the_go_release_of_its_build_image() -> None:
+    (directive,) = Text("deploy/gateway/go.mod", r"^go (\d+\.\d+(?:\.\d+)?)$").values()
+    image = single("Go")
+
+    assert release(directive)[:2] == release(image)[:2]
+    assert release(directive) <= release(image)
+
+
+def test_the_windows_rabbitmq_runs_the_release_of_the_broker_image() -> None:
+    assert single("RabbitMQ for Windows development") == single("RabbitMQ"), (
+        "Move the release, the download URL, SHA256 and SERVER in scripts/start_rabbitmq.py to "
+        "the RabbitMQ release of deploy/rabbitmq/Dockerfile."
+    )
+
+
+PINNED_IMAGE_READ = re.compile(
+    r'^\s*image=\$\(python3 (\S*)deploy/pinned_image\.py"? (.+)\)$', re.M
+)
+IMAGE_CONSUMERS = {
+    (".github/workflows/ci.yml", "", "Dockerfile python --stage base"): 2,
+    (".github/workflows/ci.yml", "", "deploy/rabbitmq/Dockerfile rabbitmq"): 1,
+    ("deploy/scan-images.sh", '"$root/', '"$root/Dockerfile" python --stage base'): 1,
+    ("README.md", "", "deploy/rabbitmq/Dockerfile rabbitmq"): 1,
+}
+
+
+def test_every_consumer_of_the_python_and_rabbitmq_images_reads_their_dockerfile() -> None:
+    reads: dict[tuple[str, str, str], int] = defaultdict(int)
+    for path in IMAGE_SOURCES:
+        for source in sorted(ROOT.glob(path)):
+            text = source.read_text(encoding="utf-8")
+            for prefix, arguments in PINNED_IMAGE_READ.findall(text):
+                reads[source.relative_to(ROOT).as_posix(), prefix, arguments] += 1
+
+    assert dict(reads) == IMAGE_CONSUMERS
+
+
+NODE_RELEASE_RUN = (
+    "version=$(python3 deploy/pinned_image.py web/Dockerfile node --stage base --release)\n"
+    'echo "version=$version" >> "$GITHUB_OUTPUT"\n'
+)
+AFTER_NODE_RELEASE = "${{ !cancelled() && steps.node_release.outcome == 'success' }}"
+
+
+def node_setups() -> list[tuple[str, list[dict[str, Any]], int]]:
+    found: list[tuple[str, list[dict[str, Any]], int]] = []
+    for path in sorted(WORKFLOWS.glob("*.yml")):
+        jobs = yaml.safe_load(path.read_text(encoding="utf-8"))["jobs"]
+        for name, job in jobs.items():
+            steps = job.get("steps", [])
+            found.extend(
+                (f"{path.name} {name}", steps, index)
+                for index, step in enumerate(steps)
+                if str(step.get("uses", "")).startswith("actions/setup-node@")
+            )
+    return found
+
+
+def test_every_node_setup_takes_the_release_the_step_before_it_read_from_the_web_image() -> None:
+    setups = node_setups()
+
+    assert {job for job, _, _ in setups} >= {"ci.yml audit", "dependency-audit.yml audit"}
+    for job, steps, index in setups:
+        setup = steps[index]
+        (reader,) = [step for step in steps[:index] if step.get("id") == "node_release"]
+        assert setup["with"]["node-version"] == "${{ steps.node_release.outputs.version }}", job
+        assert setup["if"] == AFTER_NODE_RELEASE, job
+        assert reader["run"] == NODE_RELEASE_RUN, job
+        assert reader["working-directory"] == "${{ github.workspace }}", job
+        assert reader["if"] == "${{ !cancelled() && steps.checkout.outcome == 'success' }}", job
+        python = [step for step in steps if step.get("id") == "python"]
+        assert all("node" not in step["if"] for step in python), job
 
 
 def test_the_local_node_floor_admits_the_pinned_node_of_the_same_major() -> None:
@@ -332,70 +405,101 @@ def test_a_postgresql_minor_is_read_from_an_image_source(text: str) -> None:
     assert postgresql_minors(text) == {"18.6"}
 
 
-def stack_postgresql_minors(stack: str, major: str) -> set[str]:
-    """Every minor of `major` in the PostgreSQL row and section of the stack reference, whatever
-    surrounds it, and every version after the product's name, whatever its major; other numbers
-    (the driver, linked framework releases) are not server versions."""
-    lines = stack.splitlines()
-    start = lines.index("## PostgreSQL")
-    end = next(
-        (index for index in range(start + 1, len(lines)) if re.match(r"#{1,2} ", lines[index])),
-        len(lines),
-    )
-    text = "\n".join(
-        [*(line for line in lines if line.startswith("| PostgreSQL |")), *lines[start:end]]
-    )
-    return postgresql_minors(text) | {
+def postgresql_text(page: str) -> str:
+    """The lines of a page that name PostgreSQL, and every line of a section whose heading does."""
+    found: list[str] = []
+    section = 0
+    fenced = False
+    for line in page.splitlines():
+        if re.match(r"\s*(```|~~~)", line):
+            fenced = not fenced
+        heading = None if fenced else re.match(r"(#{1,6}) ", line)
+        if heading and (section == 0 or len(heading[1]) <= section):
+            section = len(heading[1]) if re.search(r"postgres", line, re.I) else 0
+        if section or re.search(r"postgres", line, re.I):
+            found.append(line)
+    return "\n".join(found)
+
+
+def page_postgresql_minors(page: str, major: str) -> set[str]:
+    """Every version after the product's name anywhere in a page, whatever its major, and every
+    minor of `major` in its PostgreSQL text; other numbers (React, the driver, linked framework
+    releases) are not server versions."""
+    text = postgresql_text(page)
+    return postgresql_minors(page) | {
         f"{found}.{minor}"
         for found, minor in re.findall(r"(?<!\d)(?<!\d\.)(\d+)\.(\d+)(?!\d)", text)
         if found == major
     }
 
 
-def stack_reference() -> tuple[str, str, str]:
-    """The stack reference, the production PostgreSQL minor and its major."""
+def with_postgresql_line(line: str, section: str = "PostgreSQL") -> tuple[str, str, str]:
+    """A stack page with `line` in the section named `section`, or in place of the version cell's
+    start when `line` begins with it; `{other}` is another minor of the production major, `{older}`
+    a minor of the previous major. Frontend lines name the production major of another product."""
     production = single("PostgreSQL in production and CI")
-    stack = (ROOT / "docs/STACK.md").read_text(encoding="utf-8")
-    return stack, production, production.split(".")[0]
-
-
-def with_postgresql_line(line: str) -> tuple[str, str, str]:
-    """The stack reference with `line` in its PostgreSQL section, or in place of the version
-    cell's start when `line` begins with it; `{other}` is another minor of the production major,
-    `{older}` a minor of the previous major."""
-    stack, production, major = stack_reference()
+    major = production.split(".")[0]
     other = f"{major}.{int(production.split('.')[1]) + 1}"
     filled = line.format(
         major=major, other=other, older=f"{int(major) - 1}.9", production=production
     )
     cell = f"PostgreSQL {production} in every cluster"
-    page = (
-        stack.replace(cell, filled, 1)
-        if filled.startswith(cell)
-        else stack.replace("## PostgreSQL\n", f"## PostgreSQL\n\n{filled}\n", 1)
+
+    def placed(name: str) -> str:
+        return filled if name == section and not filled.startswith(cell) else ""
+
+    page = "\n".join(
+        [
+            "# Stack",
+            "",
+            "| Part | Release line |",
+            "| --- | --- |",
+            f"| PostgreSQL | {filled if filled.startswith(cell) else cell}; psycopg 3.3 |",
+            f"| Frontend | React {major}.3; Next.js 16.5 |",
+            "",
+            "## PostgreSQL",
+            "",
+            placed("PostgreSQL"),
+            "",
+            "```sh",
+            "# a comment, not a heading",
+            "```",
+            "",
+            "### Backups",
+            "",
+            placed("Backups"),
+            "",
+            "## Frontend",
+            "",
+            f"React {major}.2 and later render the screens.",
+            placed("Frontend"),
+            "",
+        ]
     )
-    assert page != stack
     return page, other, major
 
 
 @pytest.mark.parametrize(
-    "line",
+    ("line", "section"),
     [
-        "Development runs **PostgreSQL** **{other}**.",
-        "Development runs PostgreSQL `{other}`.",
-        "| Backups | PostgreSQL **{other}** dumps |",
-        "the PostgreSQL ({other}) client",
-        "- Development runs {other}.1.",
-        "Clusters run *pg{other}*.",
-        "PostgreSQL {production} in every cluster, development {other}",
+        ("Development runs **PostgreSQL** **{other}**.", "PostgreSQL"),
+        ("Development runs PostgreSQL `{other}`.", "PostgreSQL"),
+        ("| Backups | PostgreSQL **{other}** dumps |", "PostgreSQL"),
+        ("the PostgreSQL ({other}) client", "PostgreSQL"),
+        ("- Development runs {other}.1.", "PostgreSQL"),
+        ("Clusters run *pg{other}*.", "PostgreSQL"),
+        ("PostgreSQL {production} in every cluster, development {other}", "PostgreSQL"),
+        ("- Development runs {other}.1.", "Backups"),
+        ("Backups restore into PostgreSQL {other}.", "Frontend"),
+        ("Local PostgreSQL clusters run {other} too.", "Frontend"),
     ],
 )
-def test_another_minor_of_the_production_major_in_the_stack_postgresql_text_is_read(
-    line: str,
+def test_another_minor_of_the_production_major_in_the_postgresql_text_of_a_page_is_read(
+    line: str, section: str
 ) -> None:
-    page, other, major = with_postgresql_line(line)
+    page, other, major = with_postgresql_line(line, section)
 
-    assert other in stack_postgresql_minors(page, major)
+    assert other in page_postgresql_minors(page, major)
 
 
 @pytest.mark.parametrize(
@@ -415,26 +519,30 @@ def test_another_minor_of_the_production_major_in_the_stack_postgresql_text_is_r
         "PostgreSQL {production} in every cluster, development PostgreSQL v{older}",
     ],
 )
-def test_a_version_after_the_postgresql_name_in_the_stack_text_is_read_whatever_its_major(
-    line: str,
+@pytest.mark.parametrize("section", ["PostgreSQL", "Frontend"])
+def test_a_version_after_the_postgresql_name_anywhere_in_a_page_is_read_whatever_its_major(
+    line: str, section: str
 ) -> None:
-    page, _, major = with_postgresql_line(line)
+    page, _, major = with_postgresql_line(line, section)
 
-    assert f"{int(major) - 1}.9" in stack_postgresql_minors(page, major)
+    assert f"{int(major) - 1}.9" in page_postgresql_minors(page, major)
 
 
 @pytest.mark.parametrize(
-    "line",
+    ("line", "section"),
     [
-        "[PostgreSQL docs](https://www.postgresql.org/docs/{major}/index.html)",
-        "psycopg 3.3.9 is the driver",
-        "moving within {major}.x needs no dump",
+        ("[PostgreSQL docs](https://www.postgresql.org/docs/{major}/index.html)", "PostgreSQL"),
+        ("psycopg 3.3.9 is the driver", "PostgreSQL"),
+        ("moving within {major}.x needs no dump", "PostgreSQL"),
+        ("React {other} is the next release line.", "Frontend"),
     ],
 )
-def test_a_major_a_link_or_the_driver_names_no_other_postgresql_minor(line: str) -> None:
-    page, _, major = with_postgresql_line(line)
+def test_a_major_a_link_the_driver_or_another_product_names_no_other_postgresql_minor(
+    line: str, section: str
+) -> None:
+    page, _, major = with_postgresql_line(line, section)
 
-    assert stack_postgresql_minors(page, major) == {single("PostgreSQL in production and CI")}
+    assert page_postgresql_minors(page, major) == {single("PostgreSQL in production and CI")}
 
 
 def test_no_image_source_names_another_postgresql_minor() -> None:
@@ -461,10 +569,40 @@ def test_postgresql_upgrade_source_pins_the_previous_major() -> None:
     assert int(previous.split(".")[0]) == int(production.split(".")[0]) - 1
 
 
-def test_the_stack_reference_names_only_the_production_postgresql_minor() -> None:
-    stack, production, major = stack_reference()
+@pytest.mark.parametrize("document", DOCUMENTS)
+def test_no_document_names_another_postgresql_minor(document: str) -> None:
+    production = single("PostgreSQL in production and CI")
+    page = (ROOT / document).read_text(encoding="utf-8")
 
-    assert stack_postgresql_minors(stack, major) == {production}
+    assert page_postgresql_minors(page, production.split(".")[0]) <= {production}
+
+
+def python_releases(text: str) -> set[str]:
+    return set(re.findall(rf"(?<![\w.])c?python[\s*`]*{VERSION}", text, re.I))
+
+
+@pytest.mark.parametrize(
+    ("text", "releases"),
+    [
+        ("Use CPython **3.15.1** and uv.", {"3.15.1"}),
+        ("uv venv --python 3.15.1", {"3.15.1"}),
+        ("Python `3.15.1` and uv", {"3.15.1"}),
+        ("python3 deploy/host_secrets.py 1.2.3", set()),
+        ("The Python 3.15 feature release", set()),
+        ("psycopg 3.3.9 is the driver", set()),
+    ],
+)
+def test_a_cpython_release_is_read_after_the_interpreter_name(
+    text: str, releases: set[str]
+) -> None:
+    assert python_releases(text) == releases
+
+
+@pytest.mark.parametrize("document", DOCUMENTS)
+def test_no_document_names_another_cpython_release(document: str) -> None:
+    page = (ROOT / document).read_text(encoding="utf-8")
+
+    assert python_releases(page) <= {single("Python")}
 
 
 def test_the_build_backend_range_admits_the_pinned_uv() -> None:
@@ -492,10 +630,16 @@ def image_references(image: str, path: str) -> set[str]:
     return set(re.findall(pattern, text)) - {image}
 
 
+# The rollback rehearsal pins the base of the live release's broker, which a person moves after
+# each broker release; the same tag may since have a newer digest.
+LIVE_BROKER_BASE = "deploy/test-broker-rollback.sh"
+
+
 def test_every_image_tag_resolves_to_one_digest() -> None:
     digests: dict[tuple[str, str], set[str]] = defaultdict(set)
-    for name, tag, digest, _ in pinned_images():
-        digests[name, tag].add(digest)
+    for name, tag, digest, path in pinned_images():
+        if path != LIVE_BROKER_BASE:
+            digests[name, tag].add(digest)
 
     assert {image: found for image, found in digests.items() if len(found) != 1} == {}
 
@@ -641,34 +785,66 @@ def test_every_dependabot_update_waits_out_a_cooldown_before_it_can_release() ->
     ] == []
 
 
-def dependabot_groups() -> dict[str, list[dict[str, Any]]]:
-    return {
-        update["package-ecosystem"]: list(update.get("groups", {}).values())
-        for update in dependabot_updates()
+def dependabot_configuration() -> dict[str, Any]:
+    configuration: dict[str, Any] = yaml.safe_load(
+        (ROOT / ".github/dependabot.yml").read_text(encoding="utf-8")
+    )
+    return configuration
+
+
+def docker_ignores() -> dict[str, list[str]]:
+    (docker,) = [
+        update for update in dependabot_updates() if update["package-ecosystem"] == "docker"
+    ]
+    return {item["dependency-name"]: item.get("update-types", []) for item in docker["ignore"]}
+
+
+EVERY_UPDATE_TYPE = [
+    "version-update:semver-major",
+    "version-update:semver-minor",
+    "version-update:semver-patch",
+]
+
+
+def test_dependabot_opens_one_pull_request_a_month_for_every_ecosystem() -> None:
+    configuration = dependabot_configuration()
+
+    for update in configuration["updates"]:
+        name = update["package-ecosystem"]
+        assert "schedule" not in update, name
+        assert "groups" not in update, name
+        assert update.get("multi-ecosystem-group") == "dependencies", name
+        assert update.get("patterns") == ["*"], name
+    assert configuration.get("multi-ecosystem-groups") == {
+        "dependencies": {
+            "schedule": {"interval": "monthly", "time": "05:00", "timezone": "Europe/Istanbul"}
+        }
     }
 
 
-def test_dependabot_opens_version_updates_once_a_month() -> None:
-    schedules = {update["package-ecosystem"]: update["schedule"] for update in dependabot_updates()}
-
-    assert schedules == {
-        name: {"interval": "monthly", "time": "05:00", "timezone": "Europe/Istanbul"}
-        for name in ["uv", "github-actions", "docker", "gomod", "terraform", "npm"]
-    }
-
-
-def test_dependabot_groups_every_update_of_actions_images_modules_and_providers() -> None:
-    groups = dependabot_groups()
-
-    for name in ["github-actions", "docker", "gomod", "terraform"]:
-        assert groups[name] == [{"patterns": ["*"]}], name
-
-
-def test_dependabot_groups_uv_and_npm_updates_by_dependency_type() -> None:
-    groups = dependabot_groups()
+def test_uv_and_npm_majors_wait_two_weeks() -> None:
+    cooldowns = {update["package-ecosystem"]: update["cooldown"] for update in dependabot_updates()}
 
     for name in ["uv", "npm"]:
-        assert groups[name] == [
-            {"dependency-type": "development"},
-            {"dependency-type": "production", "update-types": ["minor", "patch"]},
-        ], name
+        assert cooldowns[name].get("semver-major-days", 0) >= 14, name
+
+
+def test_dependabot_moves_only_the_digest_of_an_image_a_person_versions() -> None:
+    ignores = docker_ignores()
+
+    for image in ["python", "postgres", "rabbitmq"]:
+        assert ignores[image] == EVERY_UPDATE_TYPE, image
+    assert ignores["node"] == ["version-update:semver-major"]
+    assert ignores["astral-sh/uv"] == []
+
+
+def test_every_dependabot_ignore_states_its_reason() -> None:
+    lines = (ROOT / ".github/dependabot.yml").read_text(encoding="utf-8").splitlines()
+    ignored = [
+        index for index, line in enumerate(lines) if line.lstrip().startswith("- dependency-name:")
+    ]
+
+    assert ignored
+    assert [
+        lines[index] for index in ignored if not lines[index - 1].lstrip().startswith("#")
+    ] == []

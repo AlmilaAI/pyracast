@@ -79,7 +79,7 @@ export async function baselineRecords(
 
 type CoverageSides = { browser: ScriptRecords; server: ScriptRecords };
 type CoverageRecords = CoverageSides & { baseline: ScriptRecords };
-type Result = { id: string; outcome: string };
+export type TestResultRecord = { id: string; outcome: string };
 
 type CoverageRunIdentity = {
     sha: string;
@@ -92,7 +92,7 @@ export type CoveragePartIdentity = CoverageRunIdentity & {
 };
 export type CoveragePart = CoverageRecords & {
     identity: CoveragePartIdentity;
-    results: Result[];
+    results: TestResultRecord[];
 };
 
 export function runIdentity(): CoverageRunIdentity {
@@ -175,21 +175,44 @@ export function mergeEvidence(
     return records;
 }
 
+type TestInventoryFindings = {
+    invalidList: boolean;
+    unexpected: string[];
+    unsuccessful: string[];
+    missing: string[];
+};
+
+function testInventoryFindings(
+    expected: string[],
+    results: TestResultRecord[],
+): TestInventoryFindings {
+    const missing = new Set(expected);
+    const invalidList = !missing.size || missing.size !== expected.length;
+    const unexpected: string[] = [];
+    const unsuccessful: string[] = [];
+    for (const { id, outcome } of results) {
+        if (!missing.delete(id)) unexpected.push(id);
+        else if (outcome !== "expected" && outcome !== "skipped")
+            unsuccessful.push(id);
+    }
+    return { invalidList, unexpected, unsuccessful, missing: [...missing] };
+}
+
+// Returns the unsuccessful tests; a list that differs from the inventory throws.
 export function requireTestInventory(
     expected: string[],
-    results: Result[],
-): void {
-    const missing = new Set(expected);
-    if (!missing.size || missing.size !== expected.length)
+    results: TestResultRecord[],
+): string[] {
+    const findings = testInventoryFindings(expected, results);
+    if (findings.invalidList)
         throw new Error("The web test list is empty or contains repeats");
-    for (const { id, outcome } of results) {
-        if (!missing.delete(id))
-            throw new Error(`Unexpected or repeated web test: ${id}`);
-        if (outcome !== "expected" && outcome !== "skipped")
-            throw new Error(`Unsuccessful web test: ${id}`);
-    }
-    if (missing.size)
-        throw new Error(`Missing web tests: ${[...missing].join(", ")}`);
+    if (findings.unexpected.length)
+        throw new Error(
+            `Unexpected or repeated web test: ${findings.unexpected[0]}`,
+        );
+    if (findings.missing.length)
+        throw new Error(`Missing web tests: ${findings.missing.join(", ")}`);
+    return findings.unsuccessful;
 }
 
 export function requireActiveSides({ browser, server }: CoverageSides): void {
@@ -218,13 +241,37 @@ function requireExecutableSourceCoverage(coverage: CoverageMap): void {
         );
 }
 
-export async function finalizeCoverage({
+const lcovFile = "coverage/lcov.info";
+
+export async function requireLcovOfSources(sources: string[]): Promise<string> {
+    const lcov = (await readFile(lcovFile, "utf8")).replace(
+        /^SF:(.+)$/gm,
+        (_, file: string) => `SF:${file.trim().replaceAll("\\", "/")}`,
+    );
+    await writeFile(lcovFile, lcov);
+    const measured = lcov
+        .split("\n")
+        .filter((line) => line.startsWith("SF:"))
+        .map((line) => line.slice(3).trim());
+    const unique = new Set(measured);
+    if (
+        measured.length !== unique.size ||
+        measured.length !== sources.length ||
+        sources.some((file) => !unique.has(file))
+    ) {
+        await rm(lcovFile, { force: true });
+        throw new Error("LCOV must contain every measured source exactly once");
+    }
+    return lcov;
+}
+
+export async function writeCoverageReport({
     browser,
     server,
     baseline,
 }: CoverageSides & {
     baseline?: ScriptRecords;
-}): Promise<void> {
+}): Promise<string> {
     requireActiveSides({ browser, server });
     const sources = measuredSources();
     baseline ??= await baselineRecords(sources);
@@ -238,23 +285,7 @@ export async function finalizeCoverage({
     const report = new CoverageReport(combinedCoverage());
     await report.add(coverage);
     await report.generate();
-    const lcov = (await readFile("coverage/lcov.info", "utf8")).replace(
-        /^SF:(.+)$/gm,
-        (_, file: string) => `SF:${file.trim().replaceAll("\\", "/")}`,
-    );
-    await writeFile("coverage/lcov.info", lcov);
-    const measured = lcov
-        .split("\n")
-        .filter((line) => line.startsWith("SF:"))
-        .map((line) => line.slice(3).trim());
-    const unique = new Set(measured);
-    if (
-        measured.length !== unique.size ||
-        measured.length !== sources.length ||
-        sources.some((file) => !unique.has(file))
-    ) {
-        throw new Error("LCOV must contain every measured source exactly once");
-    }
+    const lcov = await requireLcovOfSources(sources);
     console.log(
         `Measured frontend coverage: ${JSON.stringify(coverageFigures(lcovUnder(lcov, frontendSourcePrefix)))}`,
     );
@@ -262,10 +293,22 @@ export async function finalizeCoverage({
         `Measured console script coverage: ${JSON.stringify(coverageFigures(lcovUnder(lcov, `${consoleDirectory}/`)))}`,
     );
     console.log(`Coverage union statistics: ${JSON.stringify(statistics)}`);
+    return lcov;
+}
+
+export async function floorShortfalls(lcov: string): Promise<string[]> {
     const floor = JSON.parse(
         await readFile("coverage-floor.json", "utf8"),
     ) as Floor;
-    const shortfalls = coverageShortfalls(lcov, floor);
+    return coverageShortfalls(lcov, floor);
+}
+
+export async function finalizeCoverage(
+    records: CoverageSides & { baseline?: ScriptRecords },
+): Promise<void> {
+    const shortfalls = await floorShortfalls(
+        await writeCoverageReport(records),
+    );
     if (shortfalls.length)
         throw new Error(`Frontend coverage fell: ${shortfalls.join("; ")}`);
 }

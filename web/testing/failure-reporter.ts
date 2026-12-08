@@ -24,7 +24,7 @@ const htmlEntities: Record<string, string> = {
 type FailureScope =
     { browser: true } | { part: Pick<CoveragePartIdentity, "index" | "count"> };
 
-function literalText(text: string): string {
+export function literalText(text: string): string {
     return stripVTControlCharacters(text)
         .replace(/[\p{Cc}\p{Cf}\u2028\u2029]+/gu, " ")
         .replace(

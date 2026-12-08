@@ -44,10 +44,10 @@ def test_a_delivery_in_preparation_holds_back_no_other_workspace(
     (delivery_id,) = enqueue_due(SLOT)
     preparing, release = Event(), Event()
 
-    def slow_preparation(delivery: NotificationDelivery, now: datetime) -> bool:
+    def slow_preparation(delivery: NotificationDelivery, now: datetime) -> None:
         preparing.set()
         assert release.wait(10)
-        return prepare_delivery(delivery, now)
+        prepare_delivery(delivery, now)
 
     monkeypatch.setattr(jobs, "prepare_delivery", slow_preparation)
 

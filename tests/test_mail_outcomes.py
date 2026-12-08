@@ -368,11 +368,13 @@ def request_unknown_account_notice() -> None:
 
 def account_mail_failures(logs: pytest.LogCaptureFixture) -> list[str]:
     deliver_mail()
-    return [
+    failures = [
         record.getMessage()
         for record in logs.records
         if record.getMessage().startswith(("outbound_mail_retry ", "outbound_mail_failed "))
     ]
+    assert [line for line in failures if "@" in line] == []
+    return failures
 
 
 @ACCOUNT_MAIL

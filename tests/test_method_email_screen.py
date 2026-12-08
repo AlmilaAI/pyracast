@@ -9,14 +9,13 @@ from pyracast.forecasts.models import CollectionJob
 from pyracast.incidents.operations import save_incident
 from pyracast.notifications.mail import build_message
 from pyracast.notifications.models import NotificationDelivery
-from pyracast.notifications.preparation import prepare_delivery
 from pyracast.plants.issue_choice import chosen_days
 from pyracast.plants.models import Plant, PlantMethodFacts
 from tests.support.domain import System
 from tests.support.method_email import MORNING, TODAY, TOMORROW, issue
 from tests.support.method_email import local_mail as local_mail
 from tests.support.method_email import method_email as method_email
-from tests.support.notifications import SLOT, attached_sheet
+from tests.support.notifications import SLOT, attached_sheet, prepare_without_wait
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -30,7 +29,7 @@ def test_workbook_matches_the_published_issue_before_the_next_update_completes(
     tomorrow = issue(facts, TOMORROW, SLOT, 73, delay=timedelta(minutes=1))
     later = issue(facts, TOMORROW, SLOT + timedelta(minutes=5), 92, delay=timedelta(minutes=1))
     now = SLOT + timedelta(minutes=2)
-    assert prepare_delivery(delivery, now)
+    prepare_without_wait(delivery, now)
     assert delivery.prepared_message is not None
     report = delivery.prepared_message["report_context"]
     sheet = attached_sheet(build_message(delivery))
@@ -80,7 +79,7 @@ def test_workbook_matches_the_published_issue_before_the_next_update_completes(
         available_at=second_slot,
         preparation_deadline=second_slot + timedelta(minutes=15),
     )
-    assert prepare_delivery(second, second_slot)
+    prepare_without_wait(second, second_slot)
     selection = chosen_days(plant, TOMORROW, TOMORROW, now=second_slot, production=lambda _: None)[
         TOMORROW
     ]
@@ -136,7 +135,7 @@ def test_later_update_inside_grace_does_not_replace_the_send_slots_issue(
     now = SLOT + timedelta(minutes=7)
     selection = chosen_days(plant, TOMORROW, TOMORROW, now=now, production=lambda _: None)[TOMORROW]
     assert selection.issue == newer
-    assert prepare_delivery(delivery, now)
+    prepare_without_wait(delivery, now)
     assert delivery.prepared_message is not None
     row = delivery.prepared_message["report_context"]["days"][1]
     assert row.get("issue_id") == preferred.pk

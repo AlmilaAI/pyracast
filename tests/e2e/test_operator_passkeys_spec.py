@@ -31,8 +31,9 @@ from pyracast.platform_admin import plant_review
 from pyracast.regions.models import Region
 from tests.support.account_sessions import account, with_totp
 from tests.support.auth_lifecycle import PASSWORD
-from tests.support.browser import Gateway, live_settings, run_spec
+from tests.support.browser import live_settings, run_spec
 from tests.support.domain import FakeAdapter, seed_binding
+from tests.support.gateway import Gateway
 from tests.support.historical_reference_import import allow_import
 from tests.support.notifications import store
 from tests.support.passkeys import PasskeyDevice

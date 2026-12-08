@@ -10,6 +10,7 @@ import time
 import urllib.error
 import urllib.request
 from collections.abc import Mapping
+from enum import StrEnum
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote
@@ -27,24 +28,47 @@ SECRETS = Path("/run/pyracast/releases")
 RETRY_SECONDS = 60
 METADATA_TIMEOUT_SECONDS = 10
 SECRET_TIMEOUT_SECONDS = 15
-MESSAGES = {
-    "configuration": "{detail}",
-    "identity": "the metadata server gave no access token for the VM's service account.",
-    "permission": (
+
+
+class Category(StrEnum):
+    CONFIGURATION = "configuration"
+    IDENTITY = "identity"
+    PERMISSION = "permission"
+    VERSION = "version"
+    UNAVAILABLE = "unavailable"
+    FORMAT = "format"
+    WRITE = "write"
+    UNEXPECTED = "unexpected"
+
+
+class SecretName(StrEnum):
+    HOST = "host"
+    MIGRATION = "migration"
+    RUNTIME = "runtime"
+    DATABASE = "database"
+
+
+MESSAGES: Mapping[Category, str] = {
+    Category.CONFIGURATION: "{detail}",
+    Category.IDENTITY: "the metadata server gave no access token for the VM's service account.",
+    Category.PERMISSION: (
         "Secret Manager refused the {secret} secret to the VM's service account; check its "
         "secretAccessor binding."
     ),
-    "version": "the pinned {secret} secret version does not exist or is disabled.",
-    "unavailable": "{detail} within {seconds} s.",
-    "format": "the {secret} secret is not a JSON object of environment strings with its keys.",
-    "write": "the environment files of the release could not be written ({detail}).",
-    "unexpected": "{detail} while preparing the {secret} secret.",
+    Category.VERSION: "the pinned {secret} secret version does not exist or is disabled.",
+    Category.UNAVAILABLE: "{detail} within {seconds} s.",
+    Category.FORMAT: (
+        "the {secret} secret is not a JSON object of environment strings with its keys."
+    ),
+    Category.WRITE: "the environment files of the release could not be written ({detail}).",
+    Category.UNEXPECTED: "{detail} while preparing the {secret} secret.",
 }
+UNNUMBERED_WRITE_FAILURE = "write failed"
 Files = dict[str, dict[str, str]]
 
 
 class SecretPreparationError(Exception):
-    def __init__(self, category: str, secret: str, detail: str = "") -> None:
+    def __init__(self, category: Category, secret: SecretName, detail: str = "") -> None:
         super().__init__(category)
         self.category = category
         self.secret = secret
@@ -165,37 +189,37 @@ def instance_token(deadline: Deadline) -> str:
         headers={"Metadata-Flavor": "Google"},
     )
     unavailable = SecretPreparationError(
-        "unavailable", "host", "the metadata server did not answer"
+        Category.UNAVAILABLE, SecretName.HOST, "the metadata server did not answer"
     )
     try:
         token = fetch_json(request, METADATA_TIMEOUT_SECONDS, deadline, unavailable)["access_token"]
     except (urllib.error.HTTPError, ValueError, KeyError, TypeError):
-        raise SecretPreparationError("identity", "host") from None
+        raise SecretPreparationError(Category.IDENTITY, SecretName.HOST) from None
     if not isinstance(token, str) or not token:
-        raise SecretPreparationError("identity", "host")
+        raise SecretPreparationError(Category.IDENTITY, SecretName.HOST)
     return token
 
 
-def access_secret(resource: str, token: str, secret: str, deadline: Deadline) -> object:
+def access_secret(resource: str, token: str, secret: SecretName, deadline: Deadline) -> object:
     request = urllib.request.Request(
         f"https://secretmanager.googleapis.com/v1/{resource}:access",
         headers={"Authorization": f"Bearer {token}"},
     )
     unavailable = SecretPreparationError(
-        "unavailable", secret, f"Secret Manager did not answer for the {secret} secret"
+        Category.UNAVAILABLE, secret, f"Secret Manager did not answer for the {secret} secret"
     )
     try:
         payload = fetch_json(request, SECRET_TIMEOUT_SECONDS, deadline, unavailable)
     except urllib.error.HTTPError as error:
-        category = "permission" if error.code in (401, 403) else "version"
+        category = Category.PERMISSION if error.code in (401, 403) else Category.VERSION
         raise SecretPreparationError(category, secret) from None
     except ValueError:
-        raise SecretPreparationError("format", secret) from None
+        raise SecretPreparationError(Category.FORMAT, secret) from None
     try:
         data = base64.b64decode(payload["payload"]["data"], validate=True)
         return json.loads(data)
     except (KeyError, TypeError, ValueError):
-        raise SecretPreparationError("format", secret) from None
+        raise SecretPreparationError(Category.FORMAT, secret) from None
 
 
 def staged_directory(script: Path) -> Path:
@@ -207,42 +231,59 @@ def migration_secret(path: Path) -> Files:
         return migration_files(json.loads(path.read_text(encoding="utf-8")))
     except OSError:
         raise SecretPreparationError(
-            "configuration", "migration", "the migration secret file cannot be read."
+            Category.CONFIGURATION,
+            SecretName.MIGRATION,
+            "the migration secret file cannot be read.",
         ) from None
     except ValueError:
-        raise SecretPreparationError("format", "migration") from None
+        raise SecretPreparationError(Category.FORMAT, SecretName.MIGRATION) from None
 
 
 def host_secrets(path: Path) -> Files:
     try:
         config = host_contract.load(path)
     except HostConfigError as error:
-        raise SecretPreparationError("configuration", "host", str(error)) from None
+        raise SecretPreparationError(Category.CONFIGURATION, SecretName.HOST, str(error)) from None
     deadline = Deadline(time.monotonic() + RETRY_SECONDS)
     token = instance_token(deadline)
-    runtime = access_secret(config.runtime_secret_version, token, "runtime", deadline)
+    runtime = access_secret(config.runtime_secret_version, token, SecretName.RUNTIME, deadline)
     try:
         files = runtime_files(environment_values(runtime))
     except ValueError:
-        raise SecretPreparationError("format", "runtime") from None
-    database = access_secret(config.database_secret_version, token, "database", deadline)
+        raise SecretPreparationError(Category.FORMAT, SecretName.RUNTIME) from None
+    database = access_secret(config.database_secret_version, token, SecretName.DATABASE, deadline)
     try:
         return files | database_files(database)
     except ValueError:
-        raise SecretPreparationError("format", "database") from None
+        raise SecretPreparationError(Category.FORMAT, SecretName.DATABASE) from None
 
 
-def prepare(arguments: argparse.Namespace, directory: Path) -> None:
-    if arguments.migration is not None:
-        files, secret = migration_secret(arguments.migration), "migration"
-    else:
-        files, secret = host_secrets(arguments.host_config), "host"
+def write_failure(error: OSError) -> str:
+    return UNNUMBERED_WRITE_FAILURE if error.errno is None else os.strerror(error.errno)
+
+
+def stage(directory: Path, files: Files, secret: SecretName) -> None:
     try:
         write_files(directory, files)
     except OSError as error:
-        raise SecretPreparationError(
-            "write", secret, error.strerror or type(error).__name__
-        ) from None
+        raise SecretPreparationError(Category.WRITE, secret, write_failure(error)) from None
+
+
+def prepare(arguments: argparse.Namespace, script: Path) -> None:
+    migration = arguments.migration is not None
+    secret = SecretName.MIGRATION if migration else SecretName.HOST
+    try:
+        directory = staged_directory(script)
+        files = (
+            migration_secret(arguments.migration)
+            if migration
+            else host_secrets(arguments.host_config)
+        )
+        stage(directory, files, secret)
+    except SecretPreparationError:
+        raise
+    except Exception as error:
+        raise SecretPreparationError(Category.UNEXPECTED, secret, type(error).__name__) from None
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -250,16 +291,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("host_config", type=Path)
     parser.add_argument("--migration", type=Path)
     arguments = parser.parse_args(argv)
-    secret = "migration" if arguments.migration is not None else "host"
     try:
-        prepare(arguments, staged_directory(Path(__file__)))
+        prepare(arguments, Path(__file__))
     except SecretPreparationError as failure:
         print(failure, file=sys.stderr)
         report("pyracast_secrets_failed", "ERROR", category=failure.category, secret=failure.secret)
-        return 1
-    except Exception as error:
-        print(SecretPreparationError("unexpected", secret, type(error).__name__), file=sys.stderr)
-        report("pyracast_secrets_failed", "ERROR", category="unexpected", secret=secret)
         return 1
     return 0
 
