@@ -1,0 +1,204 @@
+from collections.abc import Iterable
+from datetime import date, datetime, timedelta
+from typing import Any
+from uuid import uuid4
+
+import pytest
+from django.contrib.auth.models import User
+from django.db.models import QuerySet
+from django.utils import timezone
+
+from pyracast.accounts.authorization import Member
+from pyracast.epias import EpiasPlant
+from pyracast.forecasts.validation import validate_binding
+from pyracast.metering.models import (
+    EpiasCollectionJob,
+    EpiasConnection,
+    EpiasConnectionRevision,
+    EpiasJobStatus,
+    EpiasSnapshot,
+)
+from pyracast.plants.approval import approve_region
+from pyracast.plants.capacity import Values
+from pyracast.plants.models import Plant, PlantConfiguration
+from pyracast.plants.operations import create_plant
+from pyracast.plants.parameters import PlantParameters
+from pyracast.regions.operations import submit_region
+from tests.support.domain import NOW, FakeAdapter, System, seed_binding
+from tests.support.metering import PROVIDER_PLANT, FixtureClient, connect
+
+CODE = PROVIDER_PLANT.eic or ""
+OTHER_CODE = "40X0000000000009"
+
+
+class Meter(FixtureClient):
+    """A market directory that lists one plant code with its real-time and settlement ids."""
+
+    def __init__(
+        self, realtime: int = PROVIDER_PLANT.id, settlement: int | None = None, code: str = CODE
+    ) -> None:
+        super().__init__()
+        self.identity = EpiasPlant(realtime, code, "Solar plant", "Solar")
+        self.settlement = settlement
+
+    def list_plants(self, *, deadline: float | None = None) -> tuple[EpiasPlant, ...]:
+        self.calls += 1
+        return (self.identity,)
+
+    def resolve_settlement_plant(self, eic: str) -> EpiasPlant | None:
+        if self.settlement is None:
+            return None
+        return EpiasPlant(self.settlement, eic, "Solar plant", "Solar")
+
+
+def attach(
+    monkeypatch: pytest.MonkeyPatch,
+    plant: Plant,
+    actor: User,
+    at: datetime,
+    meter: Meter | None = None,
+) -> EpiasConnection:
+    """Connect the meter as a platform administrator with the clock at `at`."""
+    meter = Meter() if meter is None else meter
+    with monkeypatch.context() as clock:
+        clock.setattr(timezone, "now", lambda: at)
+        return connect(plant, actor, meter, identity=meter.identity)
+
+
+def detach(monkeypatch: pytest.MonkeyPatch, plant: Plant, actor: User, at: datetime) -> None:
+    from tests.support.metering import disconnect
+
+    with monkeypatch.context() as clock:
+        clock.setattr(timezone, "now", lambda: at)
+        assert disconnect(plant, actor)
+
+
+PLACES = {"Neighbour": (41, 29), "Third": (39, 32), "Handed": (38, 30), "Holder": (37, 35)}
+MORE_PLACES = {"Unproven": (39.5, 35), "Vetoed": (38.5, 33)}
+
+
+def second_plant(
+    system: System, monkeypatch: pytest.MonkeyPatch, *, name: str = "Neighbour"
+) -> Plant:
+    """An approved plant of the same workspace in its own region, declared as the main plant."""
+    latitude, longitude = (PLACES | MORE_PLACES)[name]
+    with monkeypatch.context() as clock:
+        clock.setattr(timezone, "now", lambda: NOW)
+        region = submit_region(
+            Member(system.member),
+            system.tenant.pk,
+            name=name,
+            latitude=latitude,
+            longitude=longitude,
+        )
+        binding = seed_binding(
+            system.admin,
+            region.pk,
+            provider_account_id=system.account.pk,
+            site_id=f"site-{name}",
+            capacity_kw=1,
+        )
+        validate_binding(system.admin, binding.pk, FakeAdapter(), NOW - timedelta(hours=1))
+        approve_region(system.admin, region.pk, binding.pk, NOW)
+        clock.setattr(timezone, "now", lambda: NOW - timedelta(days=100))
+        return create_plant(
+            Member(system.member),
+            system.tenant.pk,
+            region.pk,
+            PlantParameters(
+                production_start=date(2025, 10, 23),
+                mounting_type="fixed",
+                name=name,
+                eic="",
+            ),
+            Values(100, 130, date(2025, 10, 23)),
+        )
+
+
+def revision_rows(connection: EpiasConnection) -> QuerySet[EpiasConnectionRevision]:
+    return EpiasConnectionRevision.objects.filter(connection=connection).order_by("revision")
+
+
+def snapshot_of(
+    job: EpiasCollectionJob,
+    day: date,
+    at: datetime,
+    *,
+    complete: bool = True,
+    readings: list[dict[str, Any]] | None = None,
+    attempt: int = 1,
+) -> EpiasSnapshot:
+    return EpiasSnapshot.objects.create(
+        job=job,
+        attempt=attempt,
+        connection_id=job.connection_id,
+        configuration_id=job.configuration_id,
+        target_date=day,
+        source_kind=job.source_kind,
+        provider_plant=job.provider_plant,
+        collected_at=at,
+        available_at=at,
+        raw_payload={},
+        readings=[] if readings is None else readings,
+        content_sha256="0" * 64,
+        complete=complete,
+    )
+
+
+def collected(jobs: Iterable[EpiasCollectionJob], at: datetime) -> None:
+    """Store each job as the worker ends a complete reply: succeeded with a complete snapshot of
+    every day it covers."""
+    for job in jobs:
+        last = job.period_end_day or job.target_date
+        day = job.target_date
+        while day <= last:
+            snapshot_of(job, day, at)
+            day += timedelta(days=1)
+        EpiasCollectionJob.objects.filter(pk=job.pk).update(
+            status=EpiasJobStatus.SUCCEEDED, lease_token=None, lease_expires_at=None
+        )
+
+
+def job_for(
+    connection: EpiasConnection,
+    configuration: PlantConfiguration,
+    kind: str,
+    day: date,
+    at: datetime,
+    *,
+    revision: int | None = None,
+    status: str = EpiasJobStatus.PENDING,
+    period_end_day: date | None = None,
+    provider: dict[str, object] | None = None,
+    retry_until: datetime | None = None,
+    attempts: int = 0,
+) -> EpiasCollectionJob:
+    settlement = kind == "settlement_injection"
+    lease = (
+        {"lease_token": uuid4(), "lease_expires_at": at + timedelta(hours=1)}
+        if status == EpiasJobStatus.RUNNING
+        else {}
+    )
+    return EpiasCollectionJob.objects.create(
+        **lease,
+        connection=connection,
+        plant_id=connection.plant_id,
+        configuration=configuration,
+        connection_revision=connection.revision if revision is None else revision,
+        provider_plant=provider
+        if provider is not None
+        else {
+            "id": connection.settlement_plant_id if settlement else connection.provider_plant_id,
+            "eic": connection.eic,
+            "name": connection.name,
+            "short_name": "",
+        },
+        source_kind=kind,
+        target_date=day,
+        period_end_day=period_end_day,
+        scheduled_for=at,
+        available_at=at,
+        status=status,
+        retry_until=retry_until,
+        attempts=attempts,
+    )

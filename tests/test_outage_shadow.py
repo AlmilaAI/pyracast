@@ -35,6 +35,7 @@ from pyracast.plants.models import MethodIssue, Plant, PlantConfiguration, Produ
 from pyracast.plants.outage_signals import OutageSignal
 from tests.support.domain import System
 from tests.support.invariants import stored_again
+from tests.support.meter_periods import Meter
 from tests.support.metering import connect, disconnect
 from tests.support.method_issues import LIVE_SLOT, capacity_of, enroll, neutral_plant
 
@@ -225,18 +226,19 @@ def test_operator_pairs_only_valid_daylight_and_never_writes(
 @pytest.mark.parametrize(
     ("change_at", "reconnect", "matching_revision"),
     [
-        (-30, True, False),
-        (0, True, True),
-        (30, True, True),
-        (-30, False, False),
-        (30, False, True),
+        (-30, "same", True),
+        (-30, "replacement", False),
+        (0, "same", True),
+        (30, "same", True),
+        (-30, None, False),
+        (30, None, True),
     ],
 )
 def test_shadow_scope_uses_the_meter_at_the_forecast_reference(
     archived: Archived,
     monkeypatch: pytest.MonkeyPatch,
     change_at: int,
-    reconnect: bool,
+    reconnect: str | None,
     matching_revision: bool,
 ) -> None:
     actor, plant = archived.system.admin, archived.plant
@@ -253,8 +255,9 @@ def test_shadow_scope_uses_the_meter_at_the_forecast_reference(
     with monkeypatch.context() as clock:
         clock.setattr(timezone, "now", lambda: LIVE_SLOT + timedelta(minutes=change_at))
         assert disconnect(plant, actor)
-        if reconnect:
-            replacement = connect(plant, actor)
+        if reconnect is not None:
+            returned = Meter() if reconnect == "same" else Meter(realtime=8)
+            replacement = connect(plant, actor, returned, identity=returned.identity)
             assert replacement.eic == meter.eic
             assert replacement.revision > first_identity.revision
 
