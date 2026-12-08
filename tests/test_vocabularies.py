@@ -70,6 +70,17 @@ WEB = Path(__file__).resolve().parents[1] / "web"
 OPENAPI = WEB / "openapi.json"
 TYPESCRIPT = WEB / "src" / "lib" / "schema.d.ts"
 SLOT = NOW - timedelta(days=30)
+CONSOLE_PLANT_EVENT_ACTIONS = frozenset(
+    {
+        "epias_connected",
+        "epias_disconnected",
+        "plan_link_started",
+        "plan_link_reverified",
+        "plan_link_ended",
+        "plan_link_revoked",
+        "plan_basis_confirmed",
+    }
+)
 UNAVAILABLE_MESSAGE = {
     "format": PreparedMessageFormat.PLAIN,
     "subject": "Pyracast forecast unavailable",
@@ -157,10 +168,8 @@ def test_stored_vocabulary_is_exported_by_name_to_the_api_schema(
     assert len(exported) == 1
     values = [value for value, _ in vocabulary.choices]
     if vocabulary.model is PlantEvent and vocabulary.field == "action":
-        assert {"epias_connected", "epias_disconnected"} <= set(values)
-        values = [
-            value for value in values if value not in {"epias_connected", "epias_disconnected"}
-        ]
+        assert set(values) >= CONSOLE_PLANT_EVENT_ACTIONS
+        values = [value for value in values if value not in CONSOLE_PLANT_EVENT_ACTIONS]
     components = json.loads(OPENAPI.read_text(encoding="utf-8"))["components"]["schemas"]
     assert components[exported[0]]["enum"] == values
     union = re.search(rf"\b{exported[0]}:([^;]+);", TYPESCRIPT.read_text(encoding="utf-8"))

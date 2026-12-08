@@ -64,6 +64,7 @@ def automatic_mapping(
         starts_on=first,
         source=OfficialScheduleSource.EPIAS_PMS,
         connection_revision=revision,
+        verified_revision=revision,
         plant_eic=revision.eic,
         pms_plant_id=provider_plant_id,
     )

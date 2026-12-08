@@ -20,7 +20,7 @@ no model and is not shown.
 
 ## Overview
 
-96 tables and 171 single-column foreign keys.
+96 tables and 173 single-column foreign keys.
 
 ```mermaid
 erDiagram
@@ -253,6 +253,8 @@ erDiagram
     metering_epiasconnectionrevision |o--o{ metering_officialschedulemapping : "connection_revision_id"
     auth_user |o--o{ metering_officialschedulemapping : "configured_by_id"
     plants_plant ||--o{ metering_officialschedulemapping : "plant_id"
+    metering_epiasconnectionrevision |o--o{ metering_officialschedulemapping : "verified_revision_id"
+    auth_user |o--o{ metering_officialschedulemapping : "revoked_by_id"
     metering_officialschedulemapping ||--o{ metering_officialschedulesnapshot : "mapping_id"
     metering_officialschedulemapping ||--o{ metering_officialscheduleunit : "mapping_id"
     metering_epiasconnectionrevision ||--o| metering_schedulediscoveryjob : "connection_revision_id"
@@ -1134,7 +1136,7 @@ erDiagram
 
 #### `plants_plantevent`
 
-- `plantevent_action_chk`: `CHECK ("action" IN ('capacity_changed', 'submission_saved', 'configuration_created', 'plant_renamed', 'observations_imported', 'production_changed', 'epias_connected', 'epias_disconnected', 'calibration_requested', 'calibration_scheduled', 'calibration_completed', 'calibration_activated', 'calibration_automatically_activated', 'calibration_reset', 'calibration_automation_enabled', 'calibration_automation_disabled', 'calibration_automatic_skipped', 'outage_history_rechecked'))`
+- `plantevent_action_chk`: `CHECK ("action" IN ('capacity_changed', 'submission_saved', 'configuration_created', 'plant_renamed', 'observations_imported', 'production_changed', 'epias_connected', 'epias_disconnected', 'calibration_requested', 'calibration_scheduled', 'calibration_completed', 'calibration_activated', 'calibration_automatically_activated', 'calibration_reset', 'calibration_automation_enabled', 'calibration_automation_disabled', 'calibration_automatic_skipped', 'outage_history_rechecked', 'plan_link_started', 'plan_link_reverified', 'plan_link_ended', 'plan_link_revoked', 'plan_basis_confirmed'))`
 
 #### `plants_plantmethodfacts`
 
@@ -1676,6 +1678,8 @@ erDiagram
         bigint connection_revision_id FK "nullable; references metering_epiasconnectionrevision.id"
         integer configured_by_id FK "nullable; references auth_user.id"
         bigint plant_id FK "references plants_plant.id"
+        bigint verified_revision_id FK "nullable; references metering_epiasconnectionrevision.id"
+        integer revoked_by_id FK "nullable; references auth_user.id"
     }
     metering_officialschedulesnapshot {
         bigint id PK
@@ -1727,6 +1731,8 @@ erDiagram
     metering_epiasconnectionrevision |o--o{ metering_officialschedulemapping : "connection_revision_id"
     auth_user |o--o{ metering_officialschedulemapping : "configured_by_id"
     plants_plant ||--o{ metering_officialschedulemapping : "plant_id"
+    metering_epiasconnectionrevision |o--o{ metering_officialschedulemapping : "verified_revision_id"
+    auth_user |o--o{ metering_officialschedulemapping : "revoked_by_id"
     metering_officialschedulemapping ||--o{ metering_officialschedulesnapshot : "mapping_id"
     metering_officialschedulemapping ||--o{ metering_officialscheduleunit : "mapping_id"
     metering_epiasconnectionrevision ||--o| metering_schedulediscoveryjob : "connection_revision_id"
@@ -1855,7 +1861,8 @@ erDiagram
 - `officialschedulemapping_identity_guard`: `TRIGGER BEFORE INSERT OR UPDATE FOR EACH ROW EXECUTE FUNCTION guard_officialschedulemapping_identity()`
 - `officialschedulemapping_measurement_basis_chk`: `CHECK ("measurement_basis" IN ('net_export', 'ac_generation'))`
 - `officialschedulemapping_plant_period_excl`: `EXCLUDE USING GIST ("plant_id" WITH =, "source" WITH =, (DATERANGE("starts_on", "ends_before", '[)')) WITH &&) WHERE ("revoked_at" IS NULL)`
-- `officialschedulemapping_provenance_chk`: `CHECK ((("connection_revision_id" IS NULL AND "plant_eic" IS NULL AND "pms_plant_id" IS NULL AND "source" = 'manual') OR ("configured_by_id" IS NULL AND "connection_revision_id" IS NOT NULL AND "measurement_basis" IS NULL AND "plant_eic" IS NOT NULL AND "plant_eic"::text ~ '^[A-Z0-9-]{16}$' AND "pms_plant_id" >= 1 AND "pms_plant_id" IS NOT NULL AND "source" = 'epias_pms')))`
+- `officialschedulemapping_provenance_chk`: `CHECK ((("connection_revision_id" IS NULL AND "pms_plant_id" IS NULL AND "source" = 'manual' AND "verified_revision_id" IS NULL) OR ("configured_by_id" IS NULL AND "connection_revision_id" IS NOT NULL AND "measurement_basis" IS NULL AND "plant_eic" IS NOT NULL AND "plant_eic"::text ~ '^[A-Z0-9-]{16}$' AND "pms_plant_id" >= 1 AND "pms_plant_id" IS NOT NULL AND "source" = 'epias_pms' AND "verified_revision_id" IS NOT NULL)))`
+- `officialschedulemapping_revoked_by_chk`: `CHECK (("revoked_by_id" IS NULL OR "revoked_at" IS NOT NULL))`
 - `officialschedulemapping_source_chk`: `CHECK ("source" IN ('manual', 'epias_pms'))`
 - column check (name generated by PostgreSQL): `CHECK ("pms_plant_id" >= 0)`
 
@@ -1880,7 +1887,7 @@ erDiagram
 - `schedulediscoveryjob_last_call_chk`: `CHECK ("last_call" IN ('', 'sign_in', 'plant_list', 'units_by_plant', 'units_by_org', 'organization_list', 'unit_check', 'plan', 'realtime_directory', 'settlement_directory', 'realtime_generation', 'settlement_injection'))`
 - `schedulediscoveryjob_last_call_pair_chk`: `CHECK ((("last_call" = '' AND "last_call_status" = '') OR (NOT ("last_call" = '') AND NOT ("last_call_status" = ''))))`
 - `schedulediscoveryjob_last_call_status_chk`: `CHECK ("last_call_status"::text ~ '^([1-9][0-9]{2}|timeout|network|too_large|slow_body)?$')`
-- `schedulediscoveryjob_last_error_chk`: `CHECK ("last_error" IN ('', 'unmatched', 'ambiguous', 'mapping_changed', 'provider_failure', 'credentials_unavailable'))`
+- `schedulediscoveryjob_last_error_chk`: `CHECK ("last_error" IN ('', 'unmatched', 'ambiguous', 'mapping_changed', 'provider_failure', 'credentials_unavailable', 'revoked'))`
 - `schedulediscoveryjob_lease_chk`: `CHECK ((("lease_expires_at" IS NOT NULL AND "lease_token" IS NOT NULL AND "status" IN ('running')) OR ("lease_expires_at" IS NULL AND "lease_token" IS NULL AND NOT ("status" IN ('running')))))`
 - `schedulediscoveryjob_status_chk`: `CHECK ("status" IN ('pending', 'running', 'succeeded', 'failed', 'superseded', 'awaiting_publication'))`
 - column check (name generated by PostgreSQL): `CHECK ("attempts" >= 0)`

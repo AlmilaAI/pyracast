@@ -3,7 +3,7 @@ from dataclasses import dataclass
 from datetime import date, datetime
 from typing import TYPE_CHECKING, Literal, TypedDict
 
-from django.db.models import Count, F, OuterRef, Q, QuerySet, Subquery
+from django.db.models import Count, Exists, F, OuterRef, Q, QuerySet, Subquery
 from django.db.models.functions import Least
 
 from pyracast.epias import TIMEZONE
@@ -135,16 +135,24 @@ def schedule_collection(
     plant: Plant, today: date, discovery: ScheduleDiscoveryJob | None
 ) -> OfficialScheduleCollection:
     mappings = eligible_collection_mappings().filter(plant=plant, starts_on__lte=today)
-    source = preferred_schedule_mappings(mappings, today).values_list("source", flat=True).first()
+    held = mapping_change_holds().filter(connection_revision_id=OuterRef("connection_revision_id"))
+    source, on_hold = preferred_schedule_mappings(mappings, today).annotate(
+        on_hold=Exists(held)
+    ).values_list("source", "on_hold").first() or (None, False)
     history_available = source is not None or mappings.exists()
     reason = discovery.last_error if discovery else ""
     status: CollectionStatus
     if source == OfficialScheduleSource.MANUAL:
         status = "manual"
-    elif reason in (
-        OfficialScheduleDiscoveryError.UNMATCHED,
-        OfficialScheduleDiscoveryError.AMBIGUOUS,
-        OfficialScheduleDiscoveryError.MAPPING_CHANGED,
+    elif (
+        reason
+        in (
+            OfficialScheduleDiscoveryError.UNMATCHED,
+            OfficialScheduleDiscoveryError.AMBIGUOUS,
+            OfficialScheduleDiscoveryError.MAPPING_CHANGED,
+            OfficialScheduleDiscoveryError.REVOKED,
+        )
+        or on_hold
     ):
         status = "review"
     elif source == OfficialScheduleSource.EPIAS_PMS:

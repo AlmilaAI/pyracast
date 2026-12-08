@@ -149,6 +149,21 @@ msgstr "%(date)s veya sonrasında başlayan bir dönem seçin."
 msgid "Capacity changed"
 msgstr "Kurulu güç değişti"
 
+msgid "Plan link started"
+msgstr "Plan bağlantısı başladı"
+
+msgid "Plan link checked again"
+msgstr "Plan bağlantısı yeniden doğrulandı"
+
+msgid "Plan link ended"
+msgstr "Plan bağlantısı bitti"
+
+msgid "Plan link removed"
+msgstr "Plan bağlantısı kaldırıldı"
+
+msgid "What the plan measures was confirmed"
+msgstr "Planın neyi ölçtüğü onaylandı"
+
 msgid "Plan − actual (MWh)"
 msgstr "Plan − gerçekleşen (MWh)"
 

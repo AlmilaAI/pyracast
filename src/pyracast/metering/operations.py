@@ -1,4 +1,5 @@
 from dataclasses import dataclass
+from datetime import datetime
 
 from django.contrib.auth.models import User
 from django.core.exceptions import PermissionDenied
@@ -79,6 +80,28 @@ class EicOwnership:
     owner: Plant | None
     competing: tuple[Plant, ...]
     previous_workspace: bool
+
+
+def code_held_continuously(
+    plant: Plant, eic: str, *, since: EpiasConnectionRevision, through: datetime
+) -> bool:
+    other_code_here = (
+        EpiasConnectionRevision.objects.filter(
+            connection_id=since.connection_id,
+            revision__gt=since.revision,
+            connected_at__lte=through,
+        )
+        .exclude(eic=eic)
+        .exists()
+    )
+    code_elsewhere = (
+        EpiasConnectionRevision.objects.filter(
+            eic=eic, connected_at__gt=since.connected_at, connected_at__lte=through
+        )
+        .exclude(connection__plant=plant)
+        .exists()
+    )
+    return not other_code_here and not code_elsewhere
 
 
 def eic_ownership(plant: Plant, eic: str) -> EicOwnership:

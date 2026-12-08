@@ -1422,6 +1422,7 @@ def test_a_legacy_enabled_feed_survives_an_unrelated_edit_or_declaring_its_eic(
         starts_on=START,
         source=OfficialScheduleSource.EPIAS_PMS,
         connection_revision=revision,
+        verified_revision=revision,
         plant_eic=EIC,
         pms_plant_id=971,
     )

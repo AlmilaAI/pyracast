@@ -8,7 +8,7 @@ from django.db.migrations.operations.base import Operation
 class Migration(migrations.Migration):
     dependencies: ClassVar[list[tuple[str, str]]] = [
         ("connections", "0005_provider_account_key_fingerprint"),
-        ("plants", "0023_background_service"),
+        ("plants", "0024_plan_link_continuity"),
     ]
 
     operations: ClassVar[list[Operation]] = [

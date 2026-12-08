@@ -41,6 +41,16 @@ CHANGED_FIELDS: DetailShape = {
     "configuration_id": INTEGER,
     "changed_fields": texts(COMPARED_CONFIGURATION_FIELDS),
 }
+PLAN_LINK: DetailShape = {
+    "mapping_id": INTEGER,
+    "source": TEXT,
+    "starts_on": TEXT,
+    "ends_before": OPTIONAL_TEXT,
+    "revision": OPTIONAL_INTEGER,
+    "measurement_basis": OPTIONAL_TEXT,
+}
+PLAN_LINK_REVERIFIED: DetailShape = {**PLAN_LINK, "previous_revision": INTEGER}
+PLAN_BASIS: DetailShape = {"mapping_id": INTEGER, "starts_on": TEXT, "measurement_basis": TEXT}
 ACTIVATION: DetailShape = {
     "activation_id": INTEGER,
     "calibration_id": OPTIONAL_INTEGER,
@@ -114,6 +124,11 @@ PLANT_EVENT_DETAILS: Mapping[str, DetailShape] = {
         "enabled_by_id": OPTIONAL_INTEGER,
     },
     PlantEventAction.OUTAGE_HISTORY_RECHECKED: {"first_day": TEXT, "reason": TEXT},
+    PlantEventAction.PLAN_LINK_STARTED: PLAN_LINK,
+    PlantEventAction.PLAN_LINK_REVERIFIED: PLAN_LINK_REVERIFIED,
+    PlantEventAction.PLAN_LINK_ENDED: PLAN_LINK,
+    PlantEventAction.PLAN_LINK_REVOKED: PLAN_LINK,
+    PlantEventAction.PLAN_BASIS_CONFIRMED: PLAN_BASIS,
 }
 
 CONSOLE_PLANT_EVENT_DETAILS: Mapping[str, frozenset[str]] = {
@@ -149,6 +164,11 @@ CONSOLE_PLANT_EVENT_DETAILS: Mapping[str, frozenset[str]] = {
         {"calibration_id", "configuration_id", "reason", "origin", "enabled_by_id"}
     ),
     PlantEventAction.OUTAGE_HISTORY_RECHECKED: frozenset({"first_day", "reason"}),
+    PlantEventAction.PLAN_LINK_STARTED: frozenset(PLAN_LINK),
+    PlantEventAction.PLAN_LINK_REVERIFIED: frozenset(PLAN_LINK_REVERIFIED),
+    PlantEventAction.PLAN_LINK_ENDED: frozenset(PLAN_LINK),
+    PlantEventAction.PLAN_LINK_REVOKED: frozenset(PLAN_LINK),
+    PlantEventAction.PLAN_BASIS_CONFIRMED: frozenset(PLAN_BASIS),
 }
 
 

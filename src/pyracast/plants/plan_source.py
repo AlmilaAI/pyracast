@@ -16,6 +16,7 @@ class OfficialPlanHour:
     measurement_basis: MeasurementBasis | None
     snapshot_id: int
     mapping_id: int
+    same_plant_code: bool
 
 
 class OfficialPlanHours(Protocol):

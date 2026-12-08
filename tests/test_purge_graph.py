@@ -85,6 +85,7 @@ FOREIGN_KEYS = {
     ("metering.OfficialScheduleJob", "mapping"): ORDERED,
     ("metering.OfficialScheduleMapping", "connection_revision"): ORDERED,
     ("metering.OfficialScheduleMapping", "plant"): ORDERED,
+    ("metering.OfficialScheduleMapping", "verified_revision"): ORDERED,
     ("metering.OfficialScheduleSnapshot", "mapping"): ORDERED,
     ("metering.OfficialScheduleUnit", "mapping"): ORDERED,
     ("method_forecasts.MethodCheck", "job"): ORDERED,
