@@ -11,14 +11,14 @@ from openpyxl import load_workbook
 from pyracast.forecasts.models import CollectionJob, ForecastSnapshot, RequestAttempt
 from pyracast.notifications.jobs import process_notification
 from pyracast.notifications.models import NotificationDelivery
-from pyracast.notifications.preparation import compose, prepare_delivery
+from pyracast.notifications.preparation import compose
 from pyracast.plants.models import Plant, PlantConfiguration, PlantMethodFacts
 from tests.support.domain import System
 from tests.support.incident_calibration import incident
 from tests.support.method_email import TODAY, TOMORROW, issue
 from tests.support.method_email import local_mail as local_mail
 from tests.support.method_email import method_email as method_email
-from tests.support.notifications import SLOT
+from tests.support.notifications import SLOT, prepare_without_wait
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -103,7 +103,7 @@ def test_frozen_report_survives_later_input_changes_and_retry(
 ) -> None:
     system, plant, delivery, facts = method_email
     issue(facts, TOMORROW, SLOT - timedelta(hours=2), 50)
-    assert prepare_delivery(delivery, SLOT)
+    prepare_without_wait(delivery, SLOT)
     assert delivery.prepared_message is not None
     original = delivery.prepared_message["report_context"]
     Plant.objects.filter(pk=plant.pk).update(name="Later name")
@@ -113,7 +113,7 @@ def test_frozen_report_survives_later_input_changes_and_retry(
     )
     issue(facts, TOMORROW, SLOT, 75)
     prepared = delivery.prepared_message
-    assert prepare_delivery(delivery, SLOT + timedelta(minutes=3))
+    prepare_without_wait(delivery, SLOT + timedelta(minutes=3))
     assert delivery.prepared_message == prepared
     assert cast(dict[str, Any], original)["plant_name"] == "Electrical plant"
     assert system.region.revision == delivery.region_revision
@@ -129,7 +129,7 @@ def test_the_sent_workbook_lists_the_daylight_hours_of_both_days_under_the_total
     system, _, delivery, facts = method_email
     issue(facts, TODAY, SLOT - timedelta(days=1), 55)
     issue(facts, TOMORROW, SLOT - timedelta(hours=1), 75)
-    assert prepare_delivery(delivery, SLOT)
+    prepare_without_wait(delivery, SLOT)
     assert process_notification(delivery.pk, SLOT)
     (message,) = mail.outbox
     book = load_workbook(BytesIO(cast(bytes, message.attachments[0][1])))

@@ -59,16 +59,21 @@ def compose(
     )
 
 
-def prepare_delivery(delivery: NotificationDelivery, now: datetime) -> bool:
-    if delivery.prepared_message is not None:
-        return True
-    plant = report_plant(delivery)
-    if plant is not None and method_waiting(delivery, plant.pk, now):
-        delivery.available_at = min(now + timedelta(seconds=30), delivery.preparation_deadline)
-        delivery.save(update_fields=("available_at",))
+def defer_for_morning_forecast(delivery: NotificationDelivery, now: datetime) -> bool:
+    """Never loads the stored message."""
+    if NotificationDelivery.objects.filter(pk=delivery.pk, prepared_message__isnull=False).exists():
         return False
-    _freeze(delivery, compose(delivery, now, plant=plant), now)
+    plant = report_plant(delivery)
+    if plant is None or not method_waiting(delivery, plant.pk, now):
+        return False
+    delivery.available_at = min(now + timedelta(seconds=30), delivery.preparation_deadline)
+    delivery.save(update_fields=("available_at",))
     return True
+
+
+def prepare_delivery(delivery: NotificationDelivery, now: datetime) -> None:
+    if delivery.prepared_message is None:
+        _freeze(delivery, compose(delivery, now), now)
 
 
 def _freeze(
@@ -93,9 +98,7 @@ def _freeze(
     delivery.forecast_kind = prepared.kind
     delivery.forecast_complete = report_summary(normal).get("energy_mwh") is not None
     delivery.prepared_at = prepared_at
-    NotificationDelivery.objects.filter(
-        pk=delivery.pk, prepared_message__isnull=True, attempts=0
-    ).update(
+    NotificationDelivery.objects.filter(pk=delivery.pk, prepared_message__isnull=True).update(
         snapshot=None,
         method_issue=delivery.method_issue,
         today_issue=delivery.today_issue,

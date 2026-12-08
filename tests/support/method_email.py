@@ -14,7 +14,6 @@ from openpyxl.writer import excel
 from pyracast.accounts.authorization import Member
 from pyracast.irradiance import local_day_bounds
 from pyracast.notifications.models import NotificationDelivery
-from pyracast.notifications.preparation import prepare_delivery
 from pyracast.plants.capacity import Values
 from pyracast.plants.models import (
     ForecastSeries,
@@ -30,7 +29,7 @@ from tests.support.domain import NOW, System, plant_today
 from tests.support.hosted_weather import refuse_socket
 from tests.support.method_issues import capacity_of, enroll
 from tests.support.notification_report_data import report_delivery
-from tests.support.notifications import LOCAL_MAIL, SLOT, candidates, freeze
+from tests.support.notifications import LOCAL_MAIL, SLOT, candidates, freeze, prepare_without_wait
 
 if TYPE_CHECKING:
     from _typeshed import SizedBuffer
@@ -193,7 +192,7 @@ def prepared_message(delivery_id: int, now: datetime = SLOT) -> bytes:
     with transaction.atomic():
         delivery = NotificationDelivery.objects.get(pk=delivery_id)
         assert delivery.prepared_message is None
-        assert prepare_delivery(delivery, now)
+        prepare_without_wait(delivery, now)
         payload = NotificationDelivery.objects.values_list("prepared_message", flat=True).get(
             pk=delivery_id
         )

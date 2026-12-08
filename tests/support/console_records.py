@@ -19,7 +19,6 @@ from pyracast.forecasts.models import CollectionJob, DispatcherStatus, ForecastR
 from pyracast.incidents.operations import save_incident
 from pyracast.notifications.models import NotificationDelivery, NotificationSettings
 from pyracast.notifications.operations import configure_reminders
-from pyracast.notifications.preparation import prepare_delivery
 from pyracast.notifications.scheduler import enqueue_due
 from pyracast.plants.calibration_data import build_calibration_dataset
 from pyracast.plants.events import record_plant_event
@@ -37,7 +36,7 @@ from tests.support.domain import NOW, System
 from tests.support.invariants import stored_again
 from tests.support.method_email import TOMORROW, issue
 from tests.support.method_issues import enroll
-from tests.support.notifications import SLOT, member_set
+from tests.support.notifications import SLOT, member_set, prepare_without_wait
 from tests.support.plant_operations import publish_snapshot, ready_run, snapshot_for
 
 MARKER_FORECAST = 913.5827
@@ -174,7 +173,7 @@ def console_records(monkeypatch: pytest.MonkeyPatch) -> ConsoleRecords:
     (delivery_id,) = enqueue_due(SLOT)
     delivery = NotificationDelivery.objects.get(pk=delivery_id)
     assert list(delivery.recipient_rows.values_list("address", flat=True)) == [MARKER_RECIPIENT]
-    assert prepare_delivery(delivery, SLOT)
+    prepare_without_wait(delivery, SLOT)
     delivery.refresh_from_db()
     assert str(MARKER_FORECAST) in str(delivery.prepared_message)
     observation, calibration = meter_and_calibration(system, plant)
