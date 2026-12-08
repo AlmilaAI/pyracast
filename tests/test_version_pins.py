@@ -713,34 +713,66 @@ def test_every_dependabot_update_waits_out_a_cooldown_before_it_can_release() ->
     ] == []
 
 
-def dependabot_groups() -> dict[str, list[dict[str, Any]]]:
-    return {
-        update["package-ecosystem"]: list(update.get("groups", {}).values())
-        for update in dependabot_updates()
+def dependabot_configuration() -> dict[str, Any]:
+    configuration: dict[str, Any] = yaml.safe_load(
+        (ROOT / ".github/dependabot.yml").read_text(encoding="utf-8")
+    )
+    return configuration
+
+
+def docker_ignores() -> dict[str, list[str]]:
+    (docker,) = [
+        update for update in dependabot_updates() if update["package-ecosystem"] == "docker"
+    ]
+    return {item["dependency-name"]: item.get("update-types", []) for item in docker["ignore"]}
+
+
+EVERY_UPDATE_TYPE = [
+    "version-update:semver-major",
+    "version-update:semver-minor",
+    "version-update:semver-patch",
+]
+
+
+def test_dependabot_opens_one_pull_request_a_month_for_every_ecosystem() -> None:
+    configuration = dependabot_configuration()
+
+    for update in configuration["updates"]:
+        name = update["package-ecosystem"]
+        assert "schedule" not in update, name
+        assert "groups" not in update, name
+        assert update.get("multi-ecosystem-group") == "dependencies", name
+        assert update.get("patterns") == ["*"], name
+    assert configuration.get("multi-ecosystem-groups") == {
+        "dependencies": {
+            "schedule": {"interval": "monthly", "time": "05:00", "timezone": "Europe/Istanbul"}
+        }
     }
 
 
-def test_dependabot_opens_version_updates_once_a_month() -> None:
-    schedules = {update["package-ecosystem"]: update["schedule"] for update in dependabot_updates()}
-
-    assert schedules == {
-        name: {"interval": "monthly", "time": "05:00", "timezone": "Europe/Istanbul"}
-        for name in ["uv", "github-actions", "docker", "gomod", "terraform", "npm"]
-    }
-
-
-def test_dependabot_groups_every_update_of_actions_images_modules_and_providers() -> None:
-    groups = dependabot_groups()
-
-    for name in ["github-actions", "docker", "gomod", "terraform"]:
-        assert groups[name] == [{"patterns": ["*"]}], name
-
-
-def test_dependabot_groups_uv_and_npm_updates_by_dependency_type() -> None:
-    groups = dependabot_groups()
+def test_uv_and_npm_majors_wait_two_weeks() -> None:
+    cooldowns = {update["package-ecosystem"]: update["cooldown"] for update in dependabot_updates()}
 
     for name in ["uv", "npm"]:
-        assert groups[name] == [
-            {"dependency-type": "development"},
-            {"dependency-type": "production", "update-types": ["minor", "patch"]},
-        ], name
+        assert cooldowns[name].get("semver-major-days", 0) >= 14, name
+
+
+def test_dependabot_moves_only_the_digest_of_an_image_a_person_versions() -> None:
+    ignores = docker_ignores()
+
+    for image in ["python", "postgres", "rabbitmq"]:
+        assert ignores[image] == EVERY_UPDATE_TYPE, image
+    assert ignores["node"] == ["version-update:semver-major"]
+    assert ignores["astral-sh/uv"] == []
+
+
+def test_every_dependabot_ignore_states_its_reason() -> None:
+    lines = (ROOT / ".github/dependabot.yml").read_text(encoding="utf-8").splitlines()
+    ignored = [
+        index for index, line in enumerate(lines) if line.lstrip().startswith("- dependency-name:")
+    ]
+
+    assert ignored
+    assert [
+        lines[index] for index in ignored if not lines[index - 1].lstrip().startswith("#")
+    ] == []
