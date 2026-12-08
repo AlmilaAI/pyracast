@@ -183,21 +183,21 @@ for (const language of ["en", "tr"] as const) {
 const codeTexts = {
     en: {
         label: "EIC code (optional)",
-        hint: "16 characters: letters, digits and hyphens. It is in your plant's EPİAŞ registration.",
+        hint: "16 characters: letters, digits and hyphens. It is in your plant's market registration.",
         length: "Enter 16 characters.",
         mistyped:
             "This code looks mistyped. Check each character. If it matches your documents, write to Pyracast: info@pyracast.app",
         outside:
-            "This code does not start with 40W. Compare it with the code in your plant's EPİAŞ registration.",
+            "This code does not start with 40W. Compare it with the code in your plant's market registration.",
     },
     tr: {
         label: "EIC kodu (isteğe bağlı)",
-        hint: "16 karakter: harf, rakam ve kısa çizgi. Santralinizin EPİAŞ kaydında yazar.",
+        hint: "16 karakter: harf, rakam ve kısa çizgi. Santralinizin piyasa kaydında yazar.",
         length: "16 karakter girin.",
         mistyped:
             "Bu kod hatalı yazılmış görünüyor. Her karakteri kontrol edin. Belgelerinizdekiyle aynıysa Pyracast'e yazın: info@pyracast.app",
         outside:
-            "Bu kod 40W ile başlamıyor. Santralinizin EPİAŞ kaydındaki kodla karşılaştırın.",
+            "Bu kod 40W ile başlamıyor. Santralinizin piyasa kaydındaki kodla karşılaştırın.",
     },
 } as const;
 
