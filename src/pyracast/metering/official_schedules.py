@@ -743,6 +743,12 @@ def official_schedule_configured(plant: Plant) -> bool:
     return _mappings().filter(plant=plant).exists()
 
 
+def _production_plant_code(plant: str) -> Coalesce:
+    # Compared readings come from the enabled connection, else from entries under the configuration.
+    enabled = EpiasConnection.objects.filter(plant_id=OuterRef(f"{plant}_id"), enabled=True)
+    return Coalesce(Subquery(enabled.values("eic")[:1]), F(f"{plant}__current_configuration__eic"))
+
+
 def official_schedule_hours(
     plant: Plant, start: datetime, end: datetime, *, known_by: datetime | None = None
 ) -> list[OfficialPlanHour]:
@@ -776,7 +782,6 @@ def official_schedule_hours(
     known_basis = confirmations.order_by("-starts_on", "-confirmed_at", "-pk").values(
         "measurement_basis"
     )[:1]
-    meter_code = EpiasConnection.objects.filter(plant_id=OuterRef("snapshot__mapping__plant_id"))
     hours = (
         OfficialScheduleHour.objects.filter(
             interval_start__gte=start,
@@ -785,7 +790,7 @@ def official_schedule_hours(
         )
         .annotate(
             active_basis=Coalesce(Subquery(known_basis), F("snapshot__mapping__measurement_basis")),
-            meter_code=Subquery(meter_code.values("eic")[:1]),
+            production_code=_production_plant_code("snapshot__mapping__plant"),
         )
         .order_by("interval_start")
         .values_list(
@@ -796,7 +801,7 @@ def official_schedule_hours(
             "snapshot_id",
             "snapshot__mapping_id",
             "snapshot__mapping__plant_eic",
-            "meter_code",
+            "production_code",
         )
     )
     return [
@@ -808,7 +813,16 @@ def official_schedule_hours(
             measurement_basis=MeasurementBasis(basis) if basis is not None else None,
             snapshot_id=snapshot_id,
             mapping_id=mapping_id,
-            same_plant_code=plan_code is None or plan_code == meter,
+            same_plant_code=plan_code is None or plan_code == production_code,
         )
-        for stamp, energy, retrieved_at, basis, snapshot_id, mapping_id, plan_code, meter in hours
+        for (
+            stamp,
+            energy,
+            retrieved_at,
+            basis,
+            snapshot_id,
+            mapping_id,
+            plan_code,
+            production_code,
+        ) in hours
     ]
