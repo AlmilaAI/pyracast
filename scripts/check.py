@@ -16,8 +16,10 @@ from coverage import CoverageData
 if TYPE_CHECKING or __package__:
     from scripts.check_stages import Stage, run_command, run_stages
     from scripts.check_web import web_static_stages
+    from scripts.ci_summary import append_summary, literal_markdown
     from scripts.pytest_shard import (
         DURATIONS,
+        ShardEvidence,
         downloaded_shards,
         finish_shard,
         parse_shard,
@@ -26,14 +28,18 @@ if TYPE_CHECKING or __package__:
 else:
     from check_stages import Stage, run_command, run_stages
     from check_web import web_static_stages
+    from ci_summary import append_summary, literal_markdown
     from pytest_shard import (
         DURATIONS,
+        ShardEvidence,
         downloaded_shards,
         finish_shard,
         parse_shard,
         validate_shards,
     )
 
+REPORT_FILES = ("coverage.xml", "test-results.json", "test-durations.json")
+REFRESH = "Refresh tests/support/test-durations.json from this run's test-durations artifact."
 XDIST_WORKERS = "PYTEST_XDIST_AUTO_NUM_WORKERS"
 # Each worker runs its own interpreter and test database; the cap bounds peak memory on 16 GB hosts.
 MAX_XDIST_WORKERS = 6
@@ -69,12 +75,17 @@ def arguments(argv: list[str] | None) -> tuple[argparse.Namespace, list[str]]:
     mode.add_argument("--changed-coverage", action="store_true")
     parser.add_argument("--base")
     parser.add_argument("--shard-output", type=Path)
+    parser.add_argument("--parts", type=int, help="the part count --combine-shards expects")
     scope = parser.add_mutually_exclusive_group()
     scope.add_argument("--static-only", action="store_true", help="skip pytest")
     scope.add_argument("--tests-only", action="store_true", help="run only pytest")
     args = parser.parse_args(argv[:split])
     if args.combine_shards and (args.static_only or args.tests_only or pytest_arguments):
         parser.error("--combine-shards takes no stage selection or pytest arguments")
+    if bool(args.combine_shards) != (args.parts is not None):
+        parser.error("--combine-shards and --parts go together")
+    if args.parts is not None and args.parts < 2:
+        parser.error("--parts must be at least 2")
     if args.changed_coverage and (
         args.static_only
         or args.tests_only
@@ -232,46 +243,135 @@ def collect_tests(output: Path, root: Path, environment: dict[str, str]) -> int:
     )
 
 
-def combine_shards(artifacts: Path, floor: int, root: Path, environment: dict[str, str]) -> int:
-    durations = root / DURATIONS
+def independent_inventory(root: Path, environment: dict[str, str]) -> list[str] | None:
+    with tempfile.TemporaryDirectory() as temporary:
+        inventory = Path(temporary) / "inventory.json"
+        if collect_tests(inventory, root, environment):
+            return None
+        expected: object = json.loads(inventory.read_text(encoding="utf-8"))
+    if not isinstance(expected, list) or not all(isinstance(node, str) for node in expected):
+        raise ValueError("Invalid independent test collection")
+    return expected
+
+
+def coverage_stages(files: list[Path]) -> list[Stage]:
+    coverage = [sys.executable, "-m", "coverage"]
+    return [
+        Stage("coverage combine", [*coverage, "combine", "--keep", *map(str, files)]),
+        Stage("coverage xml", [*coverage, "xml", "--fail-under=0"], requires=("coverage combine",)),
+    ]
+
+
+def floor_stage(floor: int) -> Stage:
+    return Stage(
+        "coverage report", [sys.executable, "-m", "coverage", "report", f"--fail-under={floor}"]
+    )
+
+
+def write_step_output(environment: dict[str, str], name: str, value: object) -> None:
+    if output := environment.get("GITHUB_OUTPUT"):
+        with Path(output).open("a", encoding="utf-8") as stream:
+            stream.write(f"{name}={value}\n")
+
+
+def write_json(path: Path, content: object) -> None:
+    path.write_text(json.dumps(content, indent=2) + "\n", encoding="utf-8")
+
+
+def covered_percent(root: Path, environment: dict[str, str]) -> str:
+    command = [sys.executable, "-m", "coverage", "report", "--format=total", "--fail-under=0"]
+    return run_command(command, root, environment, capture=True).stdout.strip()
+
+
+def balance_lines(
+    evidence: ShardEvidence, table: Path, test_limit: float | None, *, passed: bool
+) -> list[str]:
+    seconds = [part.seconds for part in evidence.parts]
+    lines = [f"Part {part.index}: {part.seconds:.0f} s" for part in evidence.parts]
+    if passed:
+        measured = json.loads(table.read_text(encoding="utf-8")) if table.is_file() else {}
+        modules = {node.split("::", 1)[0] for node in evidence.collected}
+        unmeasured = sorted(modules - measured.keys())
+        if max(seconds) > 1.1 * min(seconds) or unmeasured:
+            lines.append(REFRESH)
+        if unmeasured:
+            lines.append(f"Not in the table: {', '.join(unmeasured)}")
+    if test_limit is not None:
+        lines.extend(
+            f"{node} took {result['seconds']:.0f} s, "
+            f"more than two thirds of the {test_limit:g}-s test limit."
+            for node, result in sorted(evidence.results.items())
+            if result["outcome"] == "passed" and result["seconds"] > test_limit * 2 / 3
+        )
+    return lines
+
+
+def report_lines(lines: list[str], environment: dict[str, str]) -> None:
+    print("\n".join(lines), flush=True)
+    append_summary(
+        environment.get("GITHUB_STEP_SUMMARY"),
+        "Python coverage",
+        [f"- {literal_markdown(line)}" for line in lines],
+    )
+
+
+def shard_evidence(
+    artifacts: Path, count: int, root: Path, environment: dict[str, str]
+) -> ShardEvidence | None:
+    outputs = downloaded_shards(artifacts.resolve(), count)
+    inventory = None
+    if outputs:
+        inventory = independent_inventory(root, environment)
+        if inventory is None:
+            return None
+    return validate_shards(outputs, count, durations=root / DURATIONS, inventory=inventory)
+
+
+def combine_shards(
+    artifacts: Path,
+    count: int,
+    floor: int,
+    test_limit: float | None,
+    root: Path,
+    environment: dict[str, str],
+) -> int:
+    for name in REPORT_FILES:
+        (root / name).unlink(missing_ok=True)
     try:
-        (root / "coverage.xml").unlink(missing_ok=True)
-        outputs = downloaded_shards(artifacts.resolve())
-        with tempfile.TemporaryDirectory() as temporary:
-            inventory = Path(temporary) / "inventory.json"
-            if collect_tests(inventory, root, environment):
-                return 2
-            expected: object = json.loads(inventory.read_text(encoding="utf-8"))
-        if not isinstance(expected, list) or not all(isinstance(node, str) for node in expected):
-            raise ValueError("Invalid independent test collection")
-        evidence = validate_shards(outputs, durations=durations, inventory=expected)
+        evidence = shard_evidence(artifacts, count, root, environment)
     except (ValueError, OSError) as error:
         print(f"Invalid test shards: {error}", file=sys.stderr)
         return 2
-    coverage = [sys.executable, "-m", "coverage"]
-    with tempfile.TemporaryDirectory() as temporary:
-        if result := run_stages(
+    if evidence is None:
+        return 2
+    if evidence.incomplete:
+        report_lines(
             [
-                Stage(
-                    "coverage combine", [*coverage, "combine", "--keep", *map(str, evidence.files)]
-                ),
-                Stage(
-                    "coverage report",
-                    [*coverage, "report", f"--fail-under={floor}"],
-                    requires=("coverage combine",),
-                ),
-                Stage("coverage xml", [*coverage, "xml"], requires=("coverage report",)),
+                f"Python coverage not measured: part {index} is incomplete ({reason})."
+                for index, reason in sorted(evidence.incomplete.items())
             ],
-            root,
-            environment | {"COVERAGE_FILE": str(Path(temporary) / ".coverage")},
-        ):
+            environment,
+        )
+        return 1
+    failures = evidence.failures
+    with tempfile.TemporaryDirectory() as temporary:
+        coverage_environment = environment | {"COVERAGE_FILE": str(Path(temporary) / ".coverage")}
+        if result := run_stages(coverage_stages(evidence.files), root, coverage_environment):
             return result
-    for filename, content in (
-        ("test-results.json", dict(sorted(evidence.results.items()))),
-        ("test-durations.json", evidence.durations()),
-    ):
-        (root / filename).write_text(json.dumps(content, indent=2) + "\n", encoding="utf-8")
-    return 0
+        write_json(root / "test-results.json", dict(sorted(evidence.results.items())))
+        write_step_output(environment, "failed-tests", len(failures))
+        if not failures:
+            # A failed or bounded test's time is not its healthy time.
+            write_json(root / "test-durations.json", evidence.durations())
+        verdict = run_stages([floor_stage(floor)], root, coverage_environment)
+        lines: list[str] = []
+        if failures:
+            total = covered_percent(root, coverage_environment)
+            lines.append(f"Python coverage {total} %, measured while {len(failures)} tests failed.")
+            lines.extend(f"{node} [{outcome}]" for node, outcome in failures.items())
+    lines.extend(balance_lines(evidence, root / DURATIONS, test_limit, passed=not failures))
+    report_lines(lines, environment)
+    return verdict or int(bool(failures))
 
 
 def changed_python_files(
@@ -361,6 +461,24 @@ def changed_coverage(
         return int(bool(result or missing))
 
 
+def finished_part(code: int, shard_output: Path | None) -> int:
+    if shard_output is None or (code and not any(shard_output.glob("collection-*.json"))):
+        return code
+    try:
+        finish_shard(shard_output)
+    except ValueError as error:
+        print(f"Python part not finished: {error}", file=sys.stderr)
+        return 2
+    return code
+
+
+def per_test_limit(settings: dict[str, Any]) -> float | None:
+    value = settings["tool"].get("pytest", {}).get("timeout")
+    limit = float(value) if value else 0.0
+    # pytest-timeout bounds a test only when its timeout is above zero.
+    return limit if limit > 0 else None
+
+
 def main(argv: list[str] | None = None) -> int:
     args, pytest_arguments = arguments(argv)
     root = Path(__file__).resolve().parents[1]
@@ -370,7 +488,14 @@ def main(argv: list[str] | None = None) -> int:
     coverage_floor = coverage["report"]["fail_under"]
     environment = os.environ.copy()
     if args.combine_shards:
-        return combine_shards(args.combine_shards, coverage_floor, root, environment)
+        return combine_shards(
+            args.combine_shards,
+            args.parts,
+            coverage_floor,
+            per_test_limit(settings),
+            root,
+            environment,
+        )
     if not args.static_only:
         try:
             environment[XDIST_WORKERS] = xdist_workers(environment)
@@ -398,11 +523,7 @@ def main(argv: list[str] | None = None) -> int:
             PYRACAST_TEST_SHARD_OUTPUT=str(shard_output),
             COVERAGE_FILE=str(shard_output / "coverage.dat"),
         )
-    if code := run_stages(stages, root, environment, inputs=inputs):
-        return code
-    if shard_output is not None:
-        finish_shard(shard_output)
-    return 0
+    return finished_part(run_stages(stages, root, environment, inputs=inputs), shard_output)
 
 
 if __name__ == "__main__":

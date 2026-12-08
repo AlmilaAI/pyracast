@@ -325,8 +325,6 @@ def render(groups: tuple[App, ...]) -> str:
         "",
         "## Overview",
         "",
-        f"{len(tables)} tables and {len(relationships)} single-column foreign keys.",
-        "",
         "```mermaid",
         "erDiagram",
         *(f"    {item.name}" for item in tables),

@@ -20,8 +20,6 @@ no model and is not shown.
 
 ## Overview
 
-96 tables and 173 single-column foreign keys.
-
 ```mermaid
 erDiagram
     accounts_membership

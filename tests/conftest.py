@@ -121,47 +121,20 @@ SUBPROCESS = frozenset(
         "test_sonar_configuration",
         "test_sonar_main",
         "test_test_settings",
+        "test_translations",
     }
 )
-MIGRATION = frozenset(
-    {
-        "test_approval_migrations",
-        "test_calibration_preparation_migration",
-        "test_calibration_wait_migration",
-        "test_capacity_migration",
-        "test_collection_outcome_migration",
-        "test_collection_times_migration",
-        "test_declaration_migration",
-        "test_delivery_metadata_migration",
-        "test_epias_revision_migration",
-        "test_hosted_weather_version_migration",
-        "test_invariant_migrations",
-        "test_invitation_lifecycle_migration",
-        "test_invitation_link_migration",
-        "test_invitation_role_migration",
-        "test_ledger_invitation_and_recipient_migrations",
-        "test_location_request_migration",
-        "test_method_issue_origin_migration",
-        "test_method_issue_stages_migration",
-        "test_official_schedule_refusal_migration",
-        "test_official_schedule_returns_migration",
-        "test_plan_link_migration",
-        "test_plant_parameters_migration",
-        "test_platform_membership_migration",
-        "test_production_admission_migration",
-        "test_provider_key_fingerprint_migration",
-        "test_purge_warning_migration",
-        "test_recipient_role_migration",
-        "test_reminder_departure_mark_migration",
-        "test_reminder_recipient_migration",
-        "test_schema_naming_migrations",
-        "test_submission_change_time_migration",
-        "test_support_read_resource_migration",
-        "test_vocabulary_migrations",
-        "test_weather_removal_migration",
-        "test_workspace_name_migration",
-    }
-)
+
+
+def migration_modules(tests: Path) -> frozenset[str]:
+    return frozenset(
+        path.stem
+        for path in tests.glob("test_*.py")
+        if path.stem.endswith(("_migration", "_migrations"))
+    )
+
+
+MIGRATION = migration_modules(Path(__file__).resolve().parent)
 # Modules that drive every writer of the tables with stored invariants. After each passing test
 # of these modules the rows are checked with raw queries written independently of the CHECK and
 # trigger definitions.

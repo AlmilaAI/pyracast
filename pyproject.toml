@@ -40,6 +40,7 @@ dev = [
     "pytest",
     "pytest-cov",
     "pytest-django>=4.14.0",
+    "pytest-timeout>=2.4.0",
     "pytest-xdist>=3.8.0",
     "pyyaml>=6.0.3",
     "ruff",
@@ -127,6 +128,7 @@ addopts = [
     "-q",
     "--tb=short",
     "-ra",
+    "--dist=worksteal",
     "--liveserver=127.0.0.1",
     "-m",
     "not browser",
@@ -143,6 +145,9 @@ markers = [
     "live: tests that need a live broker or provider",
 ]
 faulthandler_timeout = 300
+# The thread method ends the xdist worker, which names the test; the faulthandler dump at 300 s is its stack.
+timeout = "360"
+timeout_method = "thread"
 
 [tool.coverage.run]
 branch = true
