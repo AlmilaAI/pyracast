@@ -106,6 +106,21 @@ def test_selection_markers_cover_every_module_that_needs_them(marker: str, patte
     assert marked == _modules_matching(pattern) - {"test_suite_conventions"}
 
 
+def test_a_module_named_like_a_migration_test_is_a_migration_module(tmp_path: Path) -> None:
+    from tests.conftest import migration_modules
+
+    for name in (
+        "test_plan_link_migration",
+        "test_vocabulary_migrations",
+        "test_migration_command",
+        "test_migrations_cleanup",
+        "helper_migration",
+    ):
+        (tmp_path / f"{name}.py").touch()
+
+    assert migration_modules(tmp_path) == {"test_plan_link_migration", "test_vocabulary_migrations"}
+
+
 TOOLING_PATTERN = (
     r"(?m)^\s*(?:from|import) (?:deploy|scripts)\b"
     r'|/ "(?:deploy|\.agents|\.github)\b'
