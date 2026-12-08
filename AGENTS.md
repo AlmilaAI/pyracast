@@ -1,7 +1,7 @@
 # Working agreement
 
 Pyracast is a multi-tenant backend for authorized irradiance forecasts and daily energy estimates.
-Start at `docs/README.md`: it indexes the stack reference, the per-flow maps and the data model. Read `docs/IRRADIANCE.md` when changing provider data or calculations.
+Start at `docs/README.md`: it indexes the stack reference, the area guides and the data model. Read `docs/IRRADIANCE.md` when changing provider data or reference-path calculations, and `docs/FORECAST_METHOD.md` when changing the forecast method.
 Write code, documents and commits in English; explain progress and decisions in Turkish.
 
 ## Engineering
@@ -14,6 +14,7 @@ Write code, documents and commits in English; explain progress and decisions in 
 - CI runs on Ubuntu, the production system. Use focused checks for fast feedback on Windows and run long or resource-intensive verification in CI. Do not infer OS or live-provider support from mocks or metadata.
 - Keep comments only for non-obvious contracts, units, external limits or hazards. No narrative comments, boilerplate docstrings or commented-out code.
 - Keep one short source of truth per decision; update existing documents instead of creating routine reports or speculative plans.
+- A change that makes a statement in a document false fixes or deletes it in the same pull request; `docs/README.md` says what belongs in a document.
 
 ## Workflow
 
@@ -26,7 +27,7 @@ Write code, documents and commits in English; explain progress and decisions in 
 - Make the smallest complete change. Bug fixes include a regression test that fails before the fix. Test observable behavior at the relevant boundary.
 - Complete authorized work autonomously; resolve routine choices from evidence. Preserve other writers' changes and escalate only missing authority or consequential unresolved choices.
 - Commit verified work on a `pr/*` branch. Land temporary branches before removing them locally and remotely. Keep only `main` after integration. From an agent shell, a push to anything but a `pr/*` branch, a pull request merge or a workflow dispatch needs `PYRACAST_ORCHESTRATOR_PUSH=1`; the shell hook refuses it otherwise.
-- Write each commit message and pull request title as one plain sentence that says what changes; add a body only when the reason is not obvious. Never mention an AI model, assistant or tool in a commit message, a pull request, a code comment or a document: no `Co-Authored-By` line for a model and no "Generated with" line.
+- Write each commit subject and pull request title as one plain sentence that says what changes, at most 72 characters including the ` (#N)` the squash adds; add a body only when the reason is not obvious. Never mention an AI model, assistant or tool in a commit message, a pull request, a code comment or a document: no `Co-Authored-By` line for a model and no "Generated with" line.
 - Work in a draft pull request and run quick, relevant local checks before each push. Mark the pull request ready only when the change is ready for full verification. CI verifies ready pull requests and `main`, and every push to a ready pull request starts a full run. Follow the [landing rule](docs/flows/developer-quality-gate.md#landing-a-pull-request).
 - After a change that ships lands, verify `main` CI and the deployment for the squash commit. Check existing runs before using the manual CI dispatch to recover a missing automatic run.
 - `uv run --locked python scripts/check.py` is the full local gate. For focused checks, use `--static-only`, `--tests-only` or pytest arguments after `--` (add `--no-cov` when selecting tests; the floor applies to the whole suite). Use `--changed-coverage [--base REF] -- TEST_PATH ...` to check changed Python files (default base `origin/main`). See `docs/flows/developer-quality-gate.md` for stages, skips and modes. Never lower the measured coverage floor or weaken checks to obtain green.
@@ -36,7 +37,4 @@ Write code, documents and commits in English; explain progress and decisions in 
 
 ## Agent allocation
 
-Development is written by Codex and reviewed by Claude; a change is never reviewed by the model family that wrote it.
-Codex: `gpt-6.2-sol` writes, at `medium` for plain features and screens and at `high` for concurrency, timing, email, money, migrations, security, data collection and sign-in; `xhigh` only for a named problem that `high` did not settle. `gpt-6.2-astra` at `high` writes consequential briefs and designs and integrates; it leads `gpt-6.2-sol` subagents only when a change has several independent parts.
-Claude: Opus reviews, checks designs and verifies, read-only, by an agent that did not write the change, at `high` for the consequential changes above and at `medium` for bounded ones and for a recheck of its own findings. Sonnet at `low` or `medium` only relays commands and reproduces tests; Haiku waits and does mechanical work. Prefer a stronger model at a lower effort to a weaker one at a higher.
-Use exposed model IDs and efforts; report an unavailable profile or a spent limit instead of silently substituting. When Claude's limit is spent, Gemini 4 Neon through `agy` reviews at the same efforts. Simple tasks can proceed without a separate review. Keep the selected Claude profile of a session unless the user explicitly requests another.
+Claude Opus writes briefs, designs and code: at `high` for concurrency, timing, email, money, migrations, security, data collection and sign-in, at `medium` for plain features and screens. A change is never accepted on the word of the model that wrote it: Gemini 4 Neon (through `agy`) reviews first, and for the consequential changes above Codex `gpt-6.2-astra` at `high` gives a second, independent review. Simple changes need no separate review. A spent limit never pauses work: the next model stands in (Codex, then Gemini, then a Claude model that did not write the change) and the report says which one did. Sonnet and Haiku only relay commands, wait and do mechanical work. Prefer a stronger model at a lower effort to a weaker one at a higher; use exposed model IDs and efforts.
