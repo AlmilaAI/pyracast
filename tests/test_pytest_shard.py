@@ -1,8 +1,11 @@
 import json
 import os
 import re
+import shlex
+import shutil
 import subprocess
 import sys
+import tomllib
 from html import unescape
 from pathlib import Path
 from typing import Literal
@@ -11,14 +14,13 @@ from unittest.mock import Mock
 import pytest
 from coverage import CoverageData
 
-from scripts import check
+from scripts import check, pytest_shard
 from scripts.check_stages import run_command
 from scripts.ci_summary import plain_text
 from scripts.pytest_shard import (
     DURATIONS,
     finish_shard,
     parse_shard,
-    part_coverage,
     pytest_configure,
     read_manifest,
     run_identity,
@@ -28,8 +30,9 @@ from scripts.pytest_shard import (
 
 
 @pytest.fixture(autouse=True)
-def isolate_step_summary(monkeypatch: pytest.MonkeyPatch) -> None:
+def isolate_step_files(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
+    monkeypatch.delenv("GITHUB_OUTPUT", raising=False)
 
 
 def test_coverage_xml_resolves_each_package_initializer_to_one_source(tmp_path: Path) -> None:
@@ -175,23 +178,30 @@ def test_partition_balances_file_durations_and_estimates_unmeasured_files(
     assert abs(loads[0] - loads[1]) <= max(*durations.values(), estimate)
 
 
-def write_shard(root: Path, index: int, nodes: list[str]) -> Path:
+def write_shard(
+    root: Path,
+    index: int,
+    nodes: list[str],
+    *,
+    results: dict[str, object] | None = None,
+    durations: Path | None = None,
+) -> Path:
     output = root / f"python-part-{index}"
-    output.mkdir()
+    output.mkdir(parents=True)
+    selected = selected_nodes(nodes, index, 2, durations=durations or root / DURATIONS)
     manifest = {
         "index": index,
         "count": 2,
         "identity": run_identity(),
         "collected": nodes,
-        "selected": selected_nodes(nodes, index, 2, durations=root / DURATIONS),
+        "selected": selected,
     }
     (output / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
     (output / "results.json").write_text(
         json.dumps(
-            {
-                node: {"outcome": "passed", "reason": None, "seconds": 1.0}
-                for node in selected_nodes(nodes, index, 2, durations=root / DURATIONS)
-            }
+            {node: {"outcome": "passed", "reason": None, "seconds": 1.0} for node in selected}
+            if results is None
+            else results
         ),
         encoding="utf-8",
     )
@@ -200,6 +210,10 @@ def write_shard(root: Path, index: int, nodes: list[str]) -> Path:
     data.write()
     data.close(force=True)
     return output
+
+
+def indexed(outputs: list[Path]) -> dict[int, Path]:
+    return dict(enumerate(outputs, start=1))
 
 
 def test_combining_checks_each_executed_test_against_its_selection(tmp_path: Path) -> None:
@@ -211,15 +225,13 @@ def test_combining_checks_each_executed_test_against_its_selection(tmp_path: Pat
     second = outputs[1] / "results.json"
     second.write_text(json.dumps({nodes[1]: skipped}), encoding="utf-8")
 
-    assert validate_shards(outputs, durations=tmp_path / DURATIONS).files == [
+    assert validate_shards(indexed(outputs), 2, durations=tmp_path / DURATIONS).files == [
         output / "coverage.dat" for output in outputs
     ]
 
 
-@pytest.mark.parametrize(
-    "defect", ["missing", "duplicate", "foreign", "failed", "errored", "missing results"]
-)
-def test_combining_rejects_an_incomplete_or_unsuccessful_execution(
+@pytest.mark.parametrize("defect", ["duplicate", "foreign", "duplicate outcome"])
+def test_combining_rejects_a_test_run_twice_or_outside_its_selection(
     tmp_path: Path, defect: str
 ) -> None:
     nodes = ["tests/a.py::test_first", "tests/b.py::test_second"]
@@ -227,40 +239,26 @@ def test_combining_rejects_an_incomplete_or_unsuccessful_execution(
     passed = {"outcome": "passed", "reason": None, "seconds": 1.0}
     (outputs[0] / "results.json").write_text(json.dumps({nodes[0]: passed}), encoding="utf-8")
     results = {
-        "missing": {},
         "duplicate": {nodes[0]: passed, nodes[1]: passed},
         "foreign": {"tests/c.py::test_foreign": passed},
-        "failed": {nodes[1]: {"outcome": "failed", "reason": None}},
-        "errored": {nodes[1]: {"outcome": "error", "reason": None}},
+        "duplicate outcome": {nodes[1]: passed | {"outcome": "duplicate"}},
     }
-    path = outputs[1] / "results.json"
-    if defect == "missing results":
-        path.unlink()
-        with pytest.raises(FileNotFoundError, match=r"results\.json"):
-            validate_shards(outputs, durations=tmp_path / DURATIONS)
-    else:
-        path.write_text(json.dumps(results[defect]), encoding="utf-8")
-        expected = {
-            "missing": "Not run:.*test_second",
-            "duplicate": "Run twice:.*test_first",
-            "foreign": "Unexpected:.*test_foreign",
-            "failed": "unsuccessful test execution",
-            "errored": "unsuccessful test execution",
-        }
-        with pytest.raises(ValueError, match=expected[defect]):
-            validate_shards(outputs, durations=tmp_path / DURATIONS)
+    (outputs[1] / "results.json").write_text(json.dumps(results[defect]), encoding="utf-8")
+    expected = {
+        "duplicate": "Run twice:.*test_first",
+        "foreign": "Unexpected:.*test_foreign",
+        "duplicate outcome": "invalid outcome: tests/b.py::test_second",
+    }
+    with pytest.raises(ValueError, match=expected[defect]):
+        validate_shards(indexed(outputs), 2, durations=tmp_path / DURATIONS)
 
 
-@pytest.mark.parametrize(
-    "defect", ["missing", "duplicate", "overlap", "inventory", "identity", "run", "coverage"]
-)
-def test_aggregate_rejects_incomplete_or_unrelated_shards(tmp_path: Path, defect: str) -> None:
+@pytest.mark.parametrize("defect", ["duplicate", "overlap", "inventory", "identity", "run"])
+def test_aggregate_rejects_unrelated_shards(tmp_path: Path, defect: str) -> None:
     nodes = ["tests/a.py::test_first", "tests/b.py::test_second"]
     outputs = [write_shard(tmp_path, index, nodes) for index in (1, 2)]
     manifest = read_manifest(outputs[1] / "manifest.json")
-    if defect == "missing":
-        outputs.pop()
-    elif defect == "duplicate":
+    if defect == "duplicate":
         outputs[1] = outputs[0]
     elif defect == "overlap":
         manifest["selected"] = nodes
@@ -268,14 +266,12 @@ def test_aggregate_rejects_incomplete_or_unrelated_shards(tmp_path: Path, defect
         manifest["collected"] = ["tests/c.py::test_unexpected"]
     elif defect == "identity":
         manifest["identity"] = {**run_identity(), "sha": "another-commit"}
-    elif defect == "run":
-        manifest["identity"] = {**run_identity(), "run_id": "another-run"}
     else:
-        (outputs[1] / "coverage.dat").unlink()
-    if defect not in {"missing", "duplicate"}:
+        manifest["identity"] = {**run_identity(), "run_id": "another-run"}
+    if defect != "duplicate":
         (outputs[1] / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
     with pytest.raises(ValueError, match=r"shard|inventory"):
-        validate_shards(outputs, durations=tmp_path / DURATIONS)
+        validate_shards(indexed(outputs), 2, durations=tmp_path / DURATIONS)
 
 
 def test_shards_from_different_attempts_of_one_run_combine(
@@ -289,7 +285,7 @@ def test_shards_from_different_attempts_of_one_run_combine(
         monkeypatch.setenv("GITHUB_RUN_ATTEMPT", attempt)
         outputs.append(write_shard(tmp_path, index, nodes))
 
-    assert validate_shards(outputs, durations=tmp_path / DURATIONS).files == [
+    assert validate_shards(indexed(outputs), 2, durations=tmp_path / DURATIONS).files == [
         output / "coverage.dat" for output in outputs
     ]
 
@@ -356,7 +352,7 @@ def test_downloaded_shards_require_complete_independently_collected_evidence(
         return subprocess.CompletedProcess(command, 2 if failure in command else 0)
 
     monkeypatch.setattr(subprocess, "run", record)
-    code = check.main(["--combine-shards", str(parts)])
+    code = check.main(["--combine-shards", str(parts), "--parts", "2"])
 
     if defect is None:
         assert code == 0
@@ -370,22 +366,30 @@ def test_downloaded_shards_require_complete_independently_collected_evidence(
         ]
     elif defect in {"failed collection", "failed combination", "failed floor"}:
         assert code == 2
-        assert not any("xml" in command for command in commands)
+        assert any("xml" in command for command in commands) is (defect == "failed floor")
         if defect == "failed collection":
             assert not any("combine" in command for command in commands)
         if defect == "failed combination":
             assert not any("report" in command for command in commands)
-        assert not (tmp_path / "test-results.json").exists()
-        assert not (tmp_path / "test-durations.json").exists()
+        written = defect == "failed floor"
+        assert (tmp_path / "test-results.json").exists() is written
+        assert (tmp_path / "test-durations.json").exists() is written
+    elif defect in {"missing part", "missing coverage"}:
+        assert code == 1
+        assert not any("combine" in command for command in commands)
+        reason = {
+            "missing part": "no evidence uploaded",
+            "missing coverage": "coverage.dat was not uploaded",
+        }[defect]
+        line = f"Python coverage not measured: part 2 is incomplete ({reason})."
+        assert line in capsys.readouterr().out
     else:
         assert code == 2
         assert not any("combine" in command for command in commands)
         expected_message = {
-            "missing part": "part 2",
-            "missing coverage": "no coverage data",
             "different inventory": "tests/c.py::test_third",
-            "malformed": "Invalid test part artifact",
-            "mismatch": "Unexpected identity in Python part 3",
+            "malformed": "Invalid test part artifact: python-part-2-1",
+            "mismatch": "Invalid test part artifact: python-part-3",
         }[defect]
         assert expected_message in capsys.readouterr().err
 
@@ -496,7 +500,7 @@ def test_check_script_keeps_its_direct_entrypoint() -> None:
 
 
 @pytest.mark.parametrize("remaining", [180, 0], ids=["pointer-fits", "no-space"])
-def test_runner_error_uses_the_log_when_the_step_summary_is_full(
+def test_a_worker_crash_uses_the_log_when_the_step_summary_is_full(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
@@ -523,13 +527,14 @@ def test_runner_error_uses_the_log_when_the_step_summary_is_full(
     assert len(body) <= 1024 * 1024
     details = unescape(body[len(before) :].decode("utf-8"))
     if remaining:
-        assert "See Browser scenarios details (1 line) in this step's log." in details
+        assert "See Browser scenarios details (3 lines) in this step's log." in details
     else:
         assert details == ""
     log = unescape(capsys.readouterr().out)
-    assert f"Runner error: {node} — {error}" in log
-    assert log.count(error) == 2
-    assert "Failed tests" not in log + details
+    assert f"Browser scenario failed [worker ended] {node}: {error}" in log
+    assert log.count(error) == 1
+    assert f"- {node} [worker ended]: {WORKER_ENDED}" in log
+    assert "Runner error" not in log + details
     assert "[???]" not in log + details
 
 
@@ -867,14 +872,16 @@ def test_real_xdist_shards_merge_at_the_unchanged_project_floor(
         finish_shard(output)
         assert (output / "results.json").is_file(), output / "results.json"
         outputs.append(output)
-    assert len(validate_shards(outputs, durations=tmp_path / DURATIONS).files) == 2
+    assert len(validate_shards(indexed(outputs), 2, durations=tmp_path / DURATIONS).files) == 2
     # A valid inventory cannot conceal missing executed coverage from one shard.
     full_data = (outputs[1] / "coverage.dat").read_bytes()
     (outputs[1] / "coverage.dat").write_bytes((outputs[0] / "coverage.dat").read_bytes())
-    arguments = ["--combine-shards", str(parts)]
+    arguments = ["--combine-shards", str(parts), "--parts", "2"]
     monkeypatch.setenv("COVERAGE_FILE", str(tmp_path / "combined.dat"))
+    capfd.readouterr()
     assert check.main(arguments) == 2
-    assert not (tmp_path / "coverage.xml").exists()
+    assert "Coverage failure:" in capfd.readouterr().out
+    assert (tmp_path / "coverage.xml").is_file()
     (outputs[1] / "coverage.dat").write_bytes(full_data)
     if stale:
         stale_file = tmp_path / ".coverage.stale"
@@ -898,46 +905,12 @@ def test_real_xdist_shards_merge_at_the_unchanged_project_floor(
         assert "Coverage failure:" in report
     if stale:
         assert (tmp_path / ".coverage.stale").is_file()
-    assert (tmp_path / "coverage.xml").is_file() is not unexecuted
+    assert (tmp_path / "coverage.xml").is_file()
     assert outer_data.read_bytes() == b"outer coverage must be preserved"
 
 
-def test_combine_rejects_corrupt_coverage_even_when_the_other_part_reaches_the_floor(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    monkeypatch.setattr(check, "__file__", str(tmp_path / "scripts/check.py"))
-    monkeypatch.setenv("COVERAGE_FILE", str(tmp_path / "combined.dat"))
-    (tmp_path / "pyproject.toml").write_text(
-        '[tool.coverage.run]\nbranch = true\nsource = ["sample"]\n'
-        "[tool.coverage.report]\nfail_under = 100\n",
-        encoding="utf-8",
-    )
-    source = tmp_path / "sample.py"
-    source.write_text("value = 1\n", encoding="utf-8")
-    nodes = ["test_a.py::test_a", "test_b.py::test_b"]
-    parts = tmp_path / "parts"
-    parts.mkdir()
-    first, second = (write_shard(parts, index, nodes) for index in (1, 2))
-    (second / "coverage.dat").write_bytes(b"coverage")
-    valid = first / "coverage.dat"
-    valid.unlink()
-    data = CoverageData(basename=str(valid))
-    data.add_arcs({str(source): [(-1, 1), (1, -1)]})
-    data.write()
-    data.close(force=True)
-
-    def collect(out: Path, root: Path, env: dict[str, str]) -> int:
-        out.write_text(json.dumps(nodes), encoding="utf-8")
-        return 0
-
-    monkeypatch.setattr(check, "collect_tests", collect)
-    assert check.main(["--combine-shards", str(parts)]) == 2
-    assert "python-part-2" in capsys.readouterr().err
-    assert not (tmp_path / "coverage.xml").exists()
-
-
 @pytest.mark.parametrize("kind", ["empty", "lines"])
-def test_part_requires_measured_branch_data(tmp_path: Path, kind: str) -> None:
+def test_coverage_without_measured_branches_is_unreadable(tmp_path: Path, kind: str) -> None:
     part = tmp_path / "python-part-1"
     part.mkdir()
     data = CoverageData(basename=str(part / "coverage.dat"))
@@ -948,5 +921,414 @@ def test_part_requires_measured_branch_data(tmp_path: Path, kind: str) -> None:
     data.write()
     data.close(force=True)
 
-    with pytest.raises(ValueError, match=r"python-part-1.*coverage data"):
-        part_coverage(part)
+    assert not pytest_shard.readable_branch_coverage(part / "coverage.dat")
+
+
+WORKER_ENDED = (
+    "the test ran past its time limit or crashed its worker. "
+    "A hung test's stack is in this step's log."
+)
+
+
+def isolated_pytest_environment(project: Path, **variables: str) -> dict[str, str]:
+    inherited = {
+        name: value
+        for name, value in os.environ.items()
+        if not name.startswith(("COV_CORE_", "COVERAGE_", "PYRACAST_TEST_SHARD"))
+    }
+    return inherited | {
+        "PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1",
+        "PYTEST_ADDOPTS": "",
+        "PYTEST_PLUGINS": "",
+        "PYTHONIOENCODING": "utf-8",
+        "PYTHONPATH": str(project),
+        **variables,
+    }
+
+
+def test_a_hung_test_ends_its_worker_and_is_named_while_the_part_finishes(tmp_path: Path) -> None:
+    project = Path(__file__).resolve().parents[1]
+    (tmp_path / "pytest.ini").write_text("[pytest]\n", encoding="utf-8")
+    (tmp_path / "test_part.py").write_text(
+        "import threading\n"
+        "def test_before():\n    pass\n"
+        "def test_hangs():\n    threading.Event().wait()\n"
+        "def test_after():\n    pass\n",
+        encoding="utf-8",
+    )
+    output = tmp_path / "part"
+    output.mkdir()
+    summary = tmp_path / "summary.md"
+
+    result = run_command(
+        [
+            sys.executable,
+            "-m",
+            "pytest",
+            "-p",
+            "xdist.plugin",
+            "-p",
+            "pytest_timeout",
+            "-p",
+            "scripts.pytest_shard",
+            "-n",
+            "2",
+            "-o",
+            "timeout=3",
+            "-o",
+            "timeout_method=thread",
+            "--color=no",
+            "-q",
+        ],
+        tmp_path,
+        isolated_pytest_environment(
+            project,
+            GITHUB_STEP_SUMMARY=str(summary),
+            PYRACAST_TEST_SHARD="1/2",
+            PYRACAST_TEST_SHARD_OUTPUT=str(output),
+        ),
+        capture=True,
+        encoding="utf-8",
+        timeout=60,
+    )
+
+    log = result.stdout + result.stderr
+    assert result.returncode == 1, log
+    details = unescape(summary.read_text(encoding="utf-8")) if summary.is_file() else ""
+    assert f"- test_part.py::test_hangs [worker ended]: {WORKER_ENDED}\n" in details, log
+    assert {
+        node: value["outcome"]
+        for node, value in read_manifest(output / "results.json").items()
+        if isinstance(value, dict)
+    } == {
+        "test_part.py::test_before": "passed",
+        "test_part.py::test_hangs": "crashed",
+        "test_part.py::test_after": "passed",
+    }
+
+
+def test_a_crash_report_is_recorded_as_a_crashed_test(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    summary = tmp_path / "summary.md"
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary))
+    monkeypatch.setenv("PYRACAST_TEST_SHARD", "1/2")
+    monkeypatch.setenv("PYRACAST_TEST_SHARD_OUTPUT", str(tmp_path))
+    manager = pytest.PytestPluginManager()
+    pytest_configure(Mock(spec=pytest.Config, pluginmanager=manager))
+    node = "tests/test_example.py::test_hangs"
+    manager.hook.pytest_runtest_logreport(
+        report=pytest.TestReport(
+            nodeid=node,
+            location=("tests/test_example.py", 1, "test_hangs"),
+            keywords={},
+            outcome="passed",
+            longrepr=None,
+            when="setup",
+            sections=[],
+            duration=0.5,
+            start=0,
+            stop=0.5,
+            user_properties=[],
+        )
+    )
+    manager.hook.pytest_runtest_logreport(
+        report=Mock(
+            spec=pytest.TestReport,
+            nodeid=node,
+            when="???",
+            failed=True,
+            skipped=False,
+            duration=0.0,
+            longrepr=f"worker 'gw0' crashed while running '{node}'",
+        )
+    )
+    manager.hook.pytest_sessionfinish(
+        session=Mock(spec=pytest.Session), exitstatus=pytest.ExitCode.TESTS_FAILED
+    )
+
+    assert read_manifest(tmp_path / "results.json") == {
+        node: {"outcome": "crashed", "reason": None, "seconds": 0.5}
+    }
+    details = unescape(summary.read_text(encoding="utf-8"))
+    assert "Failed tests (1):" in details
+    assert f"- {node} [worker ended]: {WORKER_ENDED}\n" in details
+    log = capsys.readouterr().out
+    assert f"Python shard failed [worker ended] {node}: worker 'gw0' crashed" in log
+    assert "Runner error" not in log + details
+
+
+def test_the_suite_distributes_by_work_stealing_with_a_per_test_bound() -> None:
+    project = Path(__file__).resolve().parents[1]
+    settings = tomllib.loads((project / "pyproject.toml").read_text(encoding="utf-8"))
+    pytest_settings = settings["tool"]["pytest"]
+
+    assert "--dist=worksteal" in pytest_settings["addopts"]
+    assert float(pytest_settings["timeout"]) > 0
+    shard_options = check.pytest_addopts_without_reports(settings).removeprefix("addopts=")
+    assert "--dist=worksteal" in shlex.split(shard_options)
+
+
+def test_a_part_stopped_at_its_session_limit_still_writes_its_evidence_and_is_incomplete(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+) -> None:
+    project = Path(__file__).resolve().parents[1]
+    monkeypatch.setattr(check, "__file__", str(tmp_path / "scripts" / "check.py"))
+    (tmp_path / "scripts").mkdir()
+    (tmp_path / "scripts/translations.py").write_text("", encoding="utf-8")
+    (tmp_path / "pyproject.toml").write_text(
+        '[tool.pytest]\naddopts = ["-q", "--cov=sample"]\n'
+        '[tool.coverage.run]\nbranch = true\nrelative_files = true\nsource = ["sample"]\n'
+        "[tool.coverage.report]\nfail_under = 100\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "sample").mkdir()
+    (tmp_path / "sample/__init__.py").write_text(
+        "import time\ndef wait(seconds):\n    time.sleep(seconds)\n", encoding="utf-8"
+    )
+    (tmp_path / "test_slow.py").write_text(
+        "import pytest\nfrom sample import wait\n"
+        "@pytest.mark.parametrize('case', range(12))\n"
+        "def test_slow(case):\n    wait(1)\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "test_quick.py").write_text("def test_quick():\n    pass\n", encoding="utf-8")
+    for name in list(os.environ):
+        if name.startswith(("COV_CORE_", "COVERAGE_", "PYRACAST_TEST_SHARD")):
+            monkeypatch.delenv(name)
+    monkeypatch.delenv("PYTEST_ADDOPTS", raising=False)
+    monkeypatch.setenv("PYTEST_DISABLE_PLUGIN_AUTOLOAD", "1")
+    monkeypatch.setenv("PYTEST_PLUGINS", "pytest_cov,xdist.plugin,pytest_timeout")
+    monkeypatch.setenv("PYTEST_XDIST_AUTO_NUM_WORKERS", "2")
+    monkeypatch.setenv("PYTHONPATH", str(project))
+    parts = tmp_path / "parts"
+    first = parts / "python-part-1"
+
+    stopped = check.main(
+        [
+            "--tests-only",
+            "--shard",
+            "1/2",
+            "--shard-output",
+            str(first),
+            "--",
+            "--session-timeout=2",
+        ]
+    )
+
+    assert stopped != 0
+    for name in ("manifest.json", "results.json", "coverage.dat"):
+        assert (first / name).is_file(), name
+    manifest = read_manifest(first / "manifest.json")
+    selected = manifest["selected"]
+    assert isinstance(selected, list)
+    not_run = len(set(selected) - read_manifest(first / "results.json").keys())
+    assert not_run
+    collected = manifest["collected"]
+    assert isinstance(collected, list)
+    write_shard(parts, 2, collected, durations=tmp_path / DURATIONS)
+    capfd.readouterr()
+
+    assert check.main(["--combine-shards", str(parts), "--parts", "2"]) == 1
+
+    reason = f"{not_run} selected tests did not run"
+    assert (
+        f"Python coverage not measured: part 1 is incomplete ({reason})." in capfd.readouterr().out
+    )
+    assert not (tmp_path / "coverage.xml").exists()
+
+
+CLOSER_NODES = ["tests/a.py::test_first", "tests/b.py::test_second"]
+TEST_LIMIT = '[tool.pytest]\ntimeout = "360"\n'
+
+
+def result_of(state: str, seconds: float = 1.0) -> dict[str, object]:
+    return {"outcome": state, "reason": None, "seconds": seconds}
+
+
+def closer_checkout(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    pytest_table: str = "",
+    source: str = "value = 1\n",
+) -> Path:
+    monkeypatch.setattr(check, "__file__", str(tmp_path / "scripts" / "check.py"))
+    (tmp_path / "pyproject.toml").write_text(
+        f"{pytest_table}[tool.coverage.run]\nbranch = true\nrelative_files = true\n"
+        "[tool.coverage.report]\nfail_under = 100\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "sample.py").write_text(source, encoding="utf-8")
+
+    def collect(out: Path, root: Path, env: dict[str, str]) -> int:
+        out.write_text(json.dumps(CLOSER_NODES), encoding="utf-8")
+        return 0
+
+    monkeypatch.setattr(check, "collect_tests", collect)
+    monkeypatch.setenv("GITHUB_OUTPUT", str(tmp_path / "output"))
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(tmp_path / "summary.md"))
+    return tmp_path / "parts"
+
+
+def close_parts(tmp_path: Path) -> int:
+    return check.main(["--combine-shards", str(tmp_path / "parts"), "--parts", "2"])
+
+
+def step_file(tmp_path: Path, name: str) -> str:
+    path = tmp_path / name
+    return unescape(path.read_text(encoding="utf-8")) if path.is_file() else ""
+
+
+def test_the_closer_reports_coverage_while_tests_failed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    parts = closer_checkout(tmp_path, monkeypatch)
+    write_shard(parts, 1, CLOSER_NODES, results={CLOSER_NODES[0]: result_of("failed")})
+    write_shard(parts, 2, CLOSER_NODES, results={CLOSER_NODES[1]: result_of("error")})
+
+    assert close_parts(tmp_path) == 1
+
+    red = "Python coverage 100 %, measured while 2 tests failed."
+    log = capsys.readouterr().out
+    assert red in log
+    assert all(node in log for node in CLOSER_NODES)
+    assert (tmp_path / "coverage.xml").is_file()
+    assert set(read_manifest(tmp_path / "test-results.json")) == set(CLOSER_NODES)
+    assert not (tmp_path / "test-durations.json").exists()
+    assert step_file(tmp_path, "output").splitlines() == ["failed-tests=2"]
+    assert red in step_file(tmp_path, "summary.md")
+
+
+@pytest.mark.parametrize(
+    ("case", "reasons"),
+    [
+        ("absent root", {1: "no evidence uploaded", 2: "no evidence uploaded"}),
+        ("only part 2", {1: "no evidence uploaded"}),
+        ("no manifest", {1: "manifest.json was not uploaded"}),
+        ("no results", {1: "results.json was not uploaded"}),
+        ("no coverage", {1: "coverage.dat was not uploaded"}),
+        ("corrupt coverage", {1: "unreadable coverage data"}),
+        ("not run", {1: "1 selected tests did not run"}),
+        ("crashed", {1: f"a worker ended while running {CLOSER_NODES[0]}"}),
+        ("incomplete", {1: f"{CLOSER_NODES[0]} did not finish"}),
+        ("awaiting teardown", {1: f"{CLOSER_NODES[0]} did not finish"}),
+    ],
+)
+def test_an_incomplete_part_is_named_and_yields_no_percentage(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    case: str,
+    reasons: dict[int, str],
+) -> None:
+    parts = closer_checkout(tmp_path, monkeypatch)
+    if case != "absent root":
+        results: dict[str, object] | None = (
+            {}
+            if case == "not run"
+            else {CLOSER_NODES[0]: result_of(case)}
+            if case in {"crashed", "incomplete", "awaiting teardown"}
+            else None
+        )
+        first = write_shard(parts, 1, CLOSER_NODES, results=results)
+        write_shard(parts, 2, CLOSER_NODES)
+        if case == "only part 2":
+            shutil.rmtree(first)
+        missing = {
+            "no manifest": "manifest.json",
+            "no results": "results.json",
+            "no coverage": "coverage.dat",
+        }
+        if case in missing:
+            (first / missing[case]).unlink()
+        if case == "corrupt coverage":
+            (first / "coverage.dat").write_bytes(b"coverage")
+
+    assert close_parts(tmp_path) == 1
+
+    expected = [
+        f"Python coverage not measured: part {index} is incomplete ({reason})."
+        for index, reason in sorted(reasons.items())
+    ]
+    log = capsys.readouterr().out
+    assert [line for line in log.splitlines() if "coverage not measured" in line] == expected
+    assert all(line in step_file(tmp_path, "summary.md") for line in expected)
+    assert not (tmp_path / "coverage.xml").exists()
+    assert not step_file(tmp_path, "output")
+
+
+@pytest.mark.parametrize("defect", ["part count", "outcome"])
+def test_evidence_that_contradicts_its_run_is_refused_as_invalid(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], defect: str
+) -> None:
+    parts = closer_checkout(tmp_path, monkeypatch)
+    first = write_shard(
+        parts,
+        1,
+        CLOSER_NODES,
+        results={CLOSER_NODES[0]: result_of("lost")} if defect == "outcome" else None,
+    )
+    write_shard(parts, 2, CLOSER_NODES, results={CLOSER_NODES[1]: result_of("crashed")})
+    if defect == "part count":
+        manifest = read_manifest(first / "manifest.json")
+        manifest["count"] = 3
+        (first / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+
+    assert close_parts(tmp_path) == 2
+
+    assert "Invalid test shards" in capsys.readouterr().err
+    assert not (tmp_path / "coverage.xml").exists()
+
+
+def test_combined_coverage_below_the_floor_still_writes_the_report(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    parts = closer_checkout(tmp_path, monkeypatch, source="value = 1\nif value:\n    other = 2\n")
+    for index in (1, 2):
+        write_shard(parts, index, CLOSER_NODES)
+
+    assert close_parts(tmp_path) != 0
+
+    assert (tmp_path / "coverage.xml").is_file()
+    assert (tmp_path / "test-durations.json").is_file()
+    assert step_file(tmp_path, "output").splitlines() == ["failed-tests=0"]
+
+
+@pytest.mark.parametrize("case", ["unbalanced", "balanced", "red", "no limit"])
+def test_the_closer_summary_shows_balance_missing_modules_and_the_bound_margin(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, case: str
+) -> None:
+    parts = closer_checkout(
+        tmp_path, monkeypatch, pytest_table="" if case == "no limit" else TEST_LIMIT
+    )
+    table = tmp_path / DURATIONS
+    table.parent.mkdir(parents=True)
+    measured = {"tests/a.py": 1.0} | ({"tests/b.py": 1.0} if case == "balanced" else {})
+    table.write_text(json.dumps(measured), encoding="utf-8")
+    first, second = (200.0, 190.0) if case == "balanced" else (250.0, 200.0)
+    write_shard(
+        parts,
+        1,
+        CLOSER_NODES,
+        durations=table,
+        results={CLOSER_NODES[0]: result_of("passed", first)},
+    )
+    write_shard(
+        parts,
+        2,
+        CLOSER_NODES,
+        durations=table,
+        results={CLOSER_NODES[1]: result_of("failed" if case == "red" else "passed", second)},
+    )
+
+    assert close_parts(tmp_path) == (1 if case == "red" else 0)
+
+    summary = step_file(tmp_path, "summary.md")
+    assert f"Part 1: {first:.0f} s" in summary
+    assert f"Part 2: {second:.0f} s" in summary
+    refresh = "Refresh tests/support/test-durations.json from this run's test-durations artifact."
+    assert (refresh in summary) is (case in {"unbalanced", "no limit"})
+    assert ("Not in the table: tests/b.py" in summary) is (case in {"unbalanced", "no limit"})
+    margin = f"{CLOSER_NODES[0]} took 250 s, more than two thirds of the 360-s test limit."
+    assert (margin in summary) is (case in {"unbalanced", "red"})

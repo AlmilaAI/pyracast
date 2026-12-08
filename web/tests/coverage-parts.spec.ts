@@ -1,6 +1,12 @@
 import { expect, test } from "@playwright/test";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import {
+    existsSync,
+    mkdirSync,
+    readFileSync,
+    rmSync,
+    writeFileSync,
+} from "node:fs";
 import path from "node:path";
 import { createRequire } from "node:module";
 import { shardNumbers } from "../testing/coverage-shard";
@@ -8,7 +14,16 @@ import {
     combineCoverage,
     type FileCoverage,
 } from "../testing/coverage-combine";
-import { partRecords, type CoveragePart } from "../testing/merge-coverage";
+import {
+    partRecords,
+    requireLcovOfSources,
+    type CoveragePart,
+} from "../testing/merge-coverage";
+import CoverageReporter, {
+    partTestResults,
+    writesPartEvidence,
+} from "../testing/coverage-reporter";
+import type { TestCase, TestResult } from "@playwright/test/reporter";
 import { CoverageReport } from "monocart-coverage-reports";
 
 const web = path.resolve(".");
@@ -83,6 +98,8 @@ test("one", () => {}); test.skip("two", () => {});`,
         ...process.env,
         GITHUB_SHA: run.sha,
         GITHUB_RUN_ID: run.runId,
+        GITHUB_OUTPUT: path.join(root, "output"),
+        GITHUB_STEP_SUMMARY: path.join(root, "summary.md"),
     };
     const capture = (script: string, ...args: string[]) =>
         spawnSync(
@@ -147,7 +164,11 @@ test("one", () => {}); test.skip("two", () => {});`,
             path.join(checkout, "coverage-floor.json"),
             JSON.stringify({ lines, branches: 0, functions: 0 }),
         );
-        return capture(command, artifacts);
+        return capture(command, artifacts, "--parts=2");
+    };
+    const stepFile = (name: "output" | "summary.md") => {
+        const file = path.join(root, name);
+        return existsSync(file) ? readFileSync(file, "utf8") : "";
     };
     const report = () =>
         readFileSync(path.join(checkout, "coverage/lcov.info"), "utf8");
@@ -157,7 +178,16 @@ test("one", () => {}); test.skip("two", () => {});`,
         server: { [source]: { server, sibling: file(source, 1) } },
         baseline: { [idle]: { unexecuted: file(idle, 0) } },
     });
-    return { parts, save, combine, report, single };
+    return {
+        artifacts,
+        checkout,
+        parts,
+        save,
+        combine,
+        report,
+        stepFile,
+        single,
+    };
 }
 
 test("the closer reports the same sibling functions and branch arms as one union", async () => {
@@ -257,13 +287,11 @@ test("the closer keeps a type-only source with no part record", () => {
 });
 
 for (const [defect, message] of [
-    ["missing part", "Missing web part 2"],
     ["doubled part", "Unexpected or repeated identity"],
     ["foreign part", "belongs to a different run or partition"],
     ["missing test", "Missing web tests"],
     ["doubled test", "Unexpected or repeated web test"],
     ["foreign test", "Unexpected or repeated web test"],
-    ["failed test", "Unsuccessful web test"],
 ] as const) {
     test(`the coverage combine refuses a ${defect}`, () => {
         const {
@@ -278,12 +306,160 @@ for (const [defect, message] of [
         if (defect === "doubled test") second.results.push(...first.results);
         if (defect === "foreign test")
             second.results.push({ id: "foreign", outcome: "expected" });
-        if (defect === "failed test") second.results[0]!.outcome = "unexpected";
         if (defect === "doubled part") save(first, "web-part-3");
-        if (defect !== "missing part") save(second);
+        save(second);
 
         const result = combine(0);
         expect(result.status).toBe(1);
         expect(result.stderr + result.stdout).toContain(message);
     });
 }
+
+const redLine =
+    /^Web coverage lines [0-9.]+ %, branches [0-9.]+ %, functions [0-9.]+ %, measured while 2 tests failed\.$/m;
+
+test("the closer writes the report and lists unsuccessful tests", () => {
+    const { parts, save, combine, report, stepFile } = fixture(
+        test.info().outputPath("checkout"),
+    );
+    const [first, second] = parts;
+    if (!first || !second) throw new Error("Incomplete coverage fixture");
+    first.results[0]!.outcome = "unexpected";
+    second.results[0]!.outcome = "flaky";
+    for (const part of parts) save(part);
+
+    const result = combine(0);
+
+    expect(result.status, result.stdout + result.stderr).not.toBe(0);
+    expect(result.stdout).toMatch(redLine);
+    for (const part of parts)
+        expect(result.stdout).toContain(part.results[0]!.id);
+    expect(report()).toContain("end_of_record");
+    expect(stepFile("output")).toBe("failed-tests=2\n");
+    expect(stepFile("summary.md")).toMatch(redLine);
+});
+
+for (const layout of ["only part 2", "no download root"] as const) {
+    test(`a missing part leaves no report: ${layout}`, () => {
+        const { artifacts, checkout, parts, save, combine, stepFile } = fixture(
+            test.info().outputPath("checkout"),
+        );
+        const missing = layout === "only part 2" ? [1] : [1, 2];
+        if (layout === "only part 2") save(parts[1]!);
+        else rmSync(artifacts, { recursive: true });
+
+        const result = combine(0);
+
+        expect(result.status, result.stdout + result.stderr).not.toBe(0);
+        for (const index of missing) {
+            const line = `Web coverage not measured: part ${index} is incomplete (no evidence uploaded).`;
+            expect(result.stdout).toContain(line);
+            expect(stepFile("summary.md")).toContain(line);
+        }
+        expect(existsSync(path.join(checkout, "coverage/lcov.info"))).toBe(
+            false,
+        );
+        expect(stepFile("output")).toBe("");
+    });
+}
+
+test("an invalid LCOV is not left behind", async () => {
+    const directory = test.info().outputPath("report");
+    const lcov = path.join(directory, "coverage/lcov.info");
+    mkdirSync(path.dirname(lcov), { recursive: true });
+    writeFileSync(
+        lcov,
+        "SF:web/src/sample.ts\nend_of_record\nSF:web/src/sample.ts\nend_of_record\n",
+    );
+    const previous = process.cwd();
+    process.chdir(directory);
+    try {
+        await expect(
+            requireLcovOfSources(["web/src/sample.ts"]),
+        ).rejects.toThrow(
+            "LCOV must contain every measured source exactly once",
+        );
+    } finally {
+        process.chdir(previous);
+    }
+    expect(existsSync(lcov)).toBe(false);
+});
+
+function observedTest(
+    id: string,
+    statuses: TestResult["status"][],
+    outcome: ReturnType<TestCase["outcome"]>,
+    expectedStatus: TestCase["expectedStatus"] = "passed",
+): TestCase {
+    return {
+        id,
+        expectedStatus,
+        results: statuses.map((status) => ({ status })),
+        outcome: () => outcome,
+    } as unknown as TestCase;
+}
+
+test("partTestResults never reads a test that did not finish as skipped", () => {
+    for (const unfinished of [
+        observedTest("no-result", [], "skipped"),
+        observedTest("interrupted", ["interrupted"], "skipped"),
+        observedTest(
+            "passed-then-interrupted",
+            ["passed", "interrupted"],
+            "expected",
+        ),
+        observedTest("did-not-run", ["skipped"], "skipped"),
+    ])
+        expect(partTestResults([unfinished])).toEqual({
+            recorded: false,
+            test: unfinished.id,
+        });
+    expect(
+        partTestResults([
+            observedTest("expected-skip", ["skipped"], "skipped", "skipped"),
+        ]),
+    ).toEqual({
+        recorded: true,
+        results: [{ id: "expected-skip", outcome: "skipped" }],
+    });
+});
+
+test("a failed run writes its part", () => {
+    expect(writesPartEvidence("passed")).toBe(true);
+    expect(writesPartEvidence("failed")).toBe(true);
+    expect(writesPartEvidence("timedout")).toBe(false);
+    expect(writesPartEvidence("interrupted")).toBe(false);
+    expect(
+        partTestResults([
+            observedTest(
+                "failed",
+                ["failed", "failed", "failed"],
+                "unexpected",
+            ),
+            observedTest("flaky", ["failed", "passed"], "flaky"),
+        ]),
+    ).toEqual({
+        recorded: true,
+        results: [
+            { id: "failed", outcome: "unexpected" },
+            { id: "flaky", outcome: "flaky" },
+        ],
+    });
+});
+
+test("a failed local run writes no verified coverage", async () => {
+    const directory = test.info().outputPath("local");
+    mkdirSync(path.join(directory, "coverage"), { recursive: true });
+    const previous = process.cwd();
+    process.chdir(directory);
+    try {
+        await new CoverageReporter().onEnd({
+            status: "failed",
+            startTime: new Date(0),
+            duration: 1,
+        });
+    } finally {
+        process.chdir(previous);
+    }
+    expect(existsSync(path.join(directory, "coverage/verified"))).toBe(false);
+});
