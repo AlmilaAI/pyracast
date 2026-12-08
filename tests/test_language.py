@@ -411,3 +411,17 @@ def test_admin_language_switch_does_not_redirect_to_untrusted_target(destination
     response = client.post("/admin/language/", {"language": "en", "next": destination}, secure=True)
     assert response.status_code == 302
     assert response.headers["Location"] == "/admin/"
+
+
+def test_every_plant_event_label_has_a_turkish_translation() -> None:
+    from pyracast.plants.models import PlantEventAction
+
+    def labels(language: str) -> list[str]:
+        with translation.override(language):
+            return [str(action.label) for action in PlantEventAction]
+
+    assert [
+        english
+        for english, turkish in zip(labels("en"), labels("tr"), strict=True)
+        if english == turkish
+    ] == []

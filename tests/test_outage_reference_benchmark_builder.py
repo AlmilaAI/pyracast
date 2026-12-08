@@ -154,3 +154,28 @@ def test_malformed_scope_is_rejected(scope: dict[str, object], message: str) -> 
     document["solcast"]["scope"] = scope
     with pytest.raises(ValueError, match=message):
         build_report(document, NOW)
+
+
+@pytest.mark.parametrize(
+    ("hours", "weeks", "energy_mwh", "suffices"),
+    [(48, 3, 0.1, True), (47, 3, 1.0, False), (48, 2, 1.0, False), (48, 3, 0.0, False)],
+)
+def test_the_coverage_rule_needs_48_hours_in_three_weeks_with_measured_energy(
+    hours: int, weeks: int, energy_mwh: float, suffices: bool
+) -> None:
+    from pyracast.method_forecasts.outage_reference_benchmark import coverage_suffices
+
+    assert coverage_suffices(hours, weeks, energy_mwh) is suffices
+
+
+def test_an_hour_belongs_to_the_iso_week_of_its_utc_start() -> None:
+    from datetime import date
+
+    from pyracast.method_forecasts.outage_reference_benchmark import iso_week_start
+
+    sunday_night = datetime(2026, 10, 11, 23, tzinfo=UTC)
+    istanbul_monday = sunday_night.astimezone(timezone(timedelta(hours=3)))
+
+    assert iso_week_start(sunday_night) == date(2026, 10, 5)
+    assert iso_week_start(istanbul_monday) == date(2026, 10, 5)
+    assert iso_week_start(sunday_night + timedelta(hours=1)) == date(2026, 10, 12)

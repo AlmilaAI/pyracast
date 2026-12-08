@@ -1,0 +1,602 @@
+from collections.abc import Callable
+from dataclasses import replace
+from datetime import UTC, date, datetime, timedelta
+from typing import Any
+
+import pytest
+from django.core.management import CommandError, call_command
+from django.urls import reverse
+
+from pyracast.accounts.authorization import Member
+from pyracast.accounts.models import Tenant
+from pyracast.connections.models import SiteBinding
+from pyracast.incidents.detection_state import (
+    DetectionDataStatus,
+    OutageDetectionScan,
+    OutageReferenceSource,
+)
+from pyracast.metering import official_schedules
+from pyracast.metering.lookup_models import LookupOutcome
+from pyracast.metering.models import (
+    EicLookup,
+    EpiasConnection,
+    EpiasConnectionRevision,
+    EpiasJobStatus,
+    OfficialScheduleDiscoveryError,
+    OfficialScheduleMapping,
+    ScheduleDiscoveryJob,
+)
+from pyracast.metering.official_schedules import confirm_official_schedule_basis
+from pyracast.method_forecasts import outage_runtime
+from pyracast.method_forecasts.outage_reference_benchmark import scope_digest
+from pyracast.method_forecasts.outage_runtime import record_outage_reference
+from pyracast.orchestration.delivery_health import (
+    DISPATCH_LAG,
+    Window,
+    check,
+    delivery_health,
+    listed,
+)
+from pyracast.plants.models import (
+    MeasurementBasis,
+    ObservationQuality,
+    Plant,
+    PlantConfiguration,
+    PlantEvent,
+    PlantEventAction,
+    ProductionObservation,
+)
+from pyracast.plants.operations import revise_plant
+from pyracast.plants.parameters import PlantParameters
+from pyracast.platform_admin import read_models
+from pyracast.platform_admin.read_models import plant_list_context
+from pyracast.regions.models import Region, RegionStatus
+from tests.support.budgets import captured_statements
+from tests.support.delivery_health import AnsweringBroker, recent_forecast
+from tests.support.domain import NOW, System, declared_start
+from tests.support.metering import disconnect
+from tests.support.official_schedule import automatic_mapping, stored_snapshot
+from tests.support.official_schedule_jobs import TODAY, JobProvider, manual_mapping
+from tests.support.outage_scan import benchmark
+from tests.support.plant_operations import make_plant
+from tests.support.trash_operations import sibling_plant
+from tests.support.weather_loads import history_load
+
+pytestmark = pytest.mark.django_db(transaction=True)
+KEY = "steps_waiting_for_platform_admin"
+DAY = timedelta(days=1)
+HOUR = timedelta(hours=1)
+WEEKS = (date(2026, 10, 5), date(2026, 10, 12), date(2026, 10, 19))
+# Measured once on PostgreSQL: the fixed statements one plan-linked plant and one gated outage
+# candidate add to the report.
+PLAN_STEP_STATEMENTS = 40
+REFERENCE_GATE_STATEMENTS = 8
+
+type Scenario = Callable[[System, Plant], Callable[[], None]]
+
+
+def waiting_count(now: datetime = NOW) -> int:
+    return delivery_health(now).counts.get(KEY, 0)
+
+
+def listed_regions(now: datetime = NOW) -> list[int]:
+    return sorted(listed(check(KEY), Window(now, DISPATCH_LAG)).values_list("pk", flat=True))
+
+
+def schedule_link(region_id: int, fragment: str) -> str:
+    return f"{reverse('admin:workspace_official_schedules', args=(region_id,))}{fragment}"
+
+
+def plant_page(region_id: int, fragment: str | None = None) -> str:
+    return reverse("admin:workspace_plant", args=(region_id,), fragment=fragment)
+
+
+def schedule_connection(plant: Plant, system: System) -> EpiasConnectionRevision:
+    connection = EpiasConnection.objects.create(
+        plant=plant,
+        provider_plant_id=788,
+        eic="40W000000000788C",
+        name=plant.name,
+        connected_by=system.admin,
+    )
+    return EpiasConnectionRevision.objects.create(
+        connection=connection,
+        revision=connection.revision,
+        provider_plant_id=connection.provider_plant_id,
+        eic=connection.eic,
+        connected_at=NOW,
+    )
+
+
+def discovery(revision: EpiasConnectionRevision, reason: str) -> ScheduleDiscoveryJob:
+    return ScheduleDiscoveryJob.objects.create(
+        connection_revision=revision,
+        available_at=NOW,
+        status=EpiasJobStatus.FAILED,
+        last_error=reason,
+    )
+
+
+def observe(
+    system: System,
+    plant: Plant,
+    mondays: tuple[date, ...],
+    *,
+    hours: int = 16,
+    mwh: float = 1.0,
+    quality: str = ObservationQuality.VALID,
+    configuration_id: int | None = None,
+) -> None:
+    configuration_id = configuration_id or plant.current_configuration_id
+    assert configuration_id is not None
+    ProductionObservation.objects.bulk_create(
+        ProductionObservation(
+            plant=plant,
+            configuration_id=configuration_id,
+            starts_at=datetime.combine(monday, datetime.min.time(), UTC) + (6 + index) * HOUR,
+            ends_at=datetime.combine(monday, datetime.min.time(), UTC) + (7 + index) * HOUR,
+            energy_mwh=mwh,
+            quality=quality,
+            recorded_by=system.member,
+            source="tenant-entered",
+        )
+        for monday in mondays
+        for index in range(hours)
+    )
+
+
+def unverified_scan(plant: Plant) -> OutageDetectionScan:
+    plant.refresh_from_db()
+    assert plant.current_configuration_id is not None
+    scan, _ = OutageDetectionScan.objects.update_or_create(
+        plant=plant,
+        defaults={
+            "configuration_id": plant.current_configuration_id,
+            "next_scan_at": NOW,
+            "data_status": DetectionDataStatus.REFERENCE_UNVERIFIED,
+        },
+    )
+    return scan
+
+
+def plan_link_review(system: System, plant: Plant) -> Callable[[], None]:
+    discovery(schedule_connection(plant, system), OfficialScheduleDiscoveryError.UNMATCHED)
+
+    def map_by_hand() -> None:
+        manual_mapping(system, plant)
+
+    return map_by_hand
+
+
+def plan_basis_unconfirmed(system: System, plant: Plant) -> Callable[[], None]:
+    mapping = automatic_mapping(system, plant, TODAY - 4 * DAY, NOW)
+    stored_snapshot(mapping, TODAY, NOW)
+
+    def confirm() -> None:
+        confirm_official_schedule_basis(
+            mapping.pk,
+            actor=system.admin,
+            starts_on=None,
+            measurement_basis=MeasurementBasis.NET_EXPORT,
+        )
+
+    return confirm
+
+
+def outage_reference_missing(system: System, plant: Plant) -> Callable[[], None]:
+    observe(system, plant, WEEKS)
+    unverified_scan(plant)
+
+    def record() -> None:
+        configuration_id = plant.current_configuration_id
+        assert configuration_id is not None
+        record_outage_reference(
+            plant.pk,
+            configuration_id=configuration_id,
+            meter_identity_id=None,
+            benchmark=replace(
+                benchmark(OutageReferenceSource.SOLCAST),
+                scope_sha256=scope_digest(plant.pk, configuration_id, None),
+            ),
+            now=NOW,
+        )
+
+    return record
+
+
+def plant_code_unresolved(system: System, plant: Plant) -> Callable[[], None]:
+    lookup = EicLookup.objects.create(
+        plant=plant,
+        parameters_revision=plant.parameters_revision,
+        eic="48W0000000001234",
+        available_at=NOW,
+        outcome=LookupOutcome.NOT_FOUND,
+    )
+
+    def match() -> None:
+        EicLookup.objects.filter(pk=lookup.pk).update(outcome=LookupOutcome.MATCHED)
+
+    return match
+
+
+SCENARIOS: dict[str, tuple[Scenario, str, Callable[[int], str]]] = {
+    "plan_link_review": (
+        plan_link_review,
+        "Review the plant and units",
+        lambda region: schedule_link(region, "?advanced=1#catalog-title"),
+    ),
+    "plan_basis_unconfirmed": (
+        plan_basis_unconfirmed,
+        "Confirm what the plan measures",
+        lambda region: schedule_link(region, "#basis-title"),
+    ),
+    "outage_reference_missing": (
+        outage_reference_missing,
+        "Record the outage reference",
+        plant_page,
+    ),
+    "plant_code_unresolved": (
+        plant_code_unresolved,
+        "Check the plant code",
+        lambda region: plant_page(region, "production-data-title"),
+    ),
+}
+
+
+@pytest.fixture
+def plant(monkeypatch: pytest.MonkeyPatch) -> tuple[System, Plant]:
+    system, plant = make_plant(monkeypatch)
+    monkeypatch.setattr(official_schedules, "get_epias_client", JobProvider)
+    return system, plant
+
+
+def other_workspace_plant(system: System) -> Plant:
+    other = sibling_plant(system)
+    Region.objects.filter(pk=other.region_id).update(tenant=Tenant.objects.create(name="Other"))
+    return other
+
+
+def actions(region_id: int) -> list[tuple[str, str]]:
+    (summary,) = [row for row in plant_list_context("", "", "1", KEY)["plants"]]
+    assert summary.id == region_id
+    return [(action.label, action.url) for action in summary.issue_actions]
+
+
+@pytest.mark.parametrize("reason", sorted(SCENARIOS))
+def test_the_count_the_listed_plants_and_their_action_links_agree_for_each_step(
+    plant: tuple[System, Plant], reason: str
+) -> None:
+    system, waiting = plant
+    other_workspace_plant(system)
+    scenario, label, url = SCENARIOS[reason]
+    scenario(system, waiting)
+
+    assert waiting_count() == 1
+    assert listed_regions() == [waiting.region_id]
+    assert actions(waiting.region_id) == [(label, url(waiting.region_id))]
+
+
+def test_a_plant_with_two_steps_counts_once_and_shows_both_links_in_step_order(
+    plant: tuple[System, Plant], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    system, waiting = plant
+    plant_code_unresolved(system, waiting)
+    outage_reference_missing(system, waiting)
+    decided: list[int] = []
+    decide = read_models.__dict__.get("waiting_steps")
+
+    def spy(now: datetime) -> Any:
+        decided.append(1)
+        assert decide is not None
+        return decide(now)
+
+    monkeypatch.setattr(read_models, "waiting_steps", spy, raising=False)
+
+    assert waiting_count() == 1
+    assert actions(waiting.region_id) == [
+        ("Record the outage reference", plant_page(waiting.region_id)),
+        ("Check the plant code", plant_page(waiting.region_id, "production-data-title")),
+    ]
+    assert decided == [1]
+
+
+@pytest.mark.parametrize("case", ["closed_period", "manual_over_automatic"])
+def test_a_plan_link_that_needs_nobody_raises_no_step(
+    plant: tuple[System, Plant], case: str
+) -> None:
+    system, linked = plant
+    mapping = automatic_mapping(system, linked, TODAY - 30 * DAY, NOW)
+    if case == "closed_period":
+        OfficialScheduleMapping.objects.filter(pk=mapping.pk).update(ends_before=TODAY - 20 * DAY)
+    else:
+        assert mapping.connection_revision is not None
+        discovery(mapping.connection_revision, OfficialScheduleDiscoveryError.UNMATCHED)
+        manual_mapping(system, linked)
+
+    assert check(KEY).scope == "plants"
+    assert waiting_count() == 0
+
+
+@pytest.mark.parametrize("reason", sorted(SCENARIOS))
+def test_each_step_clears_at_the_next_report_after_the_person_acts(
+    plant: tuple[System, Plant], reason: str
+) -> None:
+    system, waiting = plant
+    act = SCENARIOS[reason][0](system, waiting)
+    assert waiting_count() == 1
+
+    act()
+
+    assert waiting_count() == 0
+    assert KEY in delivery_health(NOW).counts
+
+
+def exit_failed() -> bool:
+    try:
+        call_command("check_delivery_health")
+    except CommandError:
+        return True
+    return False
+
+
+def test_the_health_command_fails_while_a_step_waits_and_passes_after(
+    plant: tuple[System, Plant], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    system, waiting = plant
+    recent_forecast(system, NOW)
+    monkeypatch.setattr("pyracast.background.broker.make_broker", AnsweringBroker)
+    from tests.test_health_report import dispatched
+
+    dispatched(NOW)
+    act = plant_code_unresolved(system, waiting)
+
+    assert exit_failed() is True
+    assert delivery_health(NOW).alarms == {KEY: 1}
+    act()
+    assert exit_failed() is False
+
+
+def missed_plan_day(system: System, plant: Plant) -> None:
+    from pyracast.metering.models import EpiasJobError, OfficialScheduleJob
+
+    mapping = automatic_mapping(system, plant, TODAY - 4 * DAY, NOW)
+    confirm_official_schedule_basis(
+        mapping.pk,
+        actor=system.admin,
+        starts_on=None,
+        measurement_basis=MeasurementBasis.NET_EXPORT,
+    )
+    OfficialScheduleJob.objects.create(
+        mapping=mapping,
+        target_date=TODAY - DAY,
+        available_at=NOW,
+        status=EpiasJobStatus.FAILED,
+        last_error=EpiasJobError.PROVIDER_FAILURE,
+    )
+
+
+def manual_hold(system: System, plant: Plant) -> None:
+    from tests.support.metering import connect
+
+    connect(plant, system.admin)
+    disconnect(plant, system.admin)
+
+
+def discovery_waiting_for_access(system: System, plant: Plant) -> None:
+    revision = schedule_connection(plant, system)
+    ScheduleDiscoveryJob.objects.create(
+        connection_revision=revision,
+        available_at=NOW,
+        status=EpiasJobStatus.PENDING,
+        last_error=OfficialScheduleDiscoveryError.CREDENTIALS_UNAVAILABLE,
+    )
+
+
+def pending_region(system: System, plant: Plant) -> None:
+    Region.objects.filter(pk=plant.region_id).update(status=RegionStatus.PENDING)
+    plant_code_unresolved(system, plant)
+
+
+def automatic_calibration(system: System, plant: Plant) -> None:
+    PlantEvent.objects.create(
+        plant=plant,
+        actor=None,
+        action=PlantEventAction.CALIBRATION_AUTOMATIC_SKIPPED,
+        details={},
+    )
+
+
+@pytest.mark.parametrize(
+    "state",
+    [
+        missed_plan_day,
+        manual_hold,
+        discovery_waiting_for_access,
+        pending_region,
+        automatic_calibration,
+    ],
+)
+def test_states_outside_the_class_raise_no_step(
+    plant: tuple[System, Plant], state: Callable[[System, Plant], None]
+) -> None:
+    state(*plant)
+
+    assert waiting_count() == 0
+
+
+def test_a_stopped_weather_history_keeps_its_own_alarm_and_raises_no_step(
+    plant: tuple[System, Plant],
+) -> None:
+    history_load(plant[1], "stopped")
+
+    counts = delivery_health(NOW).counts
+
+    assert counts["weather_history_stopped"] == 1
+    assert counts.get(KEY, 0) == 0
+
+
+def gate(system: System, plant: Plant, **observed: Any) -> int:
+    observe(system, plant, **observed)
+    unverified_scan(plant)
+    return waiting_count()
+
+
+@pytest.mark.parametrize(
+    ("observed", "steps"),
+    [
+        ({"mondays": WEEKS}, 1),
+        ({"mondays": WEEKS[:2], "hours": 24}, 0),
+        ({"mondays": WEEKS, "hours": 15}, 0),
+        ({"mondays": WEEKS, "mwh": 0.0}, 0),
+        ({"mondays": WEEKS, "quality": ObservationQuality.INVALID}, 0),
+    ],
+    ids=["enough", "two_weeks", "too_few_hours", "zero_energy", "invalid_quality"],
+)
+def test_the_outage_step_waits_for_measured_production_a_benchmark_could_use(
+    plant: tuple[System, Plant], observed: dict[str, Any], steps: int
+) -> None:
+    assert gate(*plant, **observed) == steps
+
+
+def test_hours_with_a_gap_do_not_count_toward_the_outage_evidence(
+    plant: tuple[System, Plant],
+) -> None:
+    system, waiting = plant
+    observe(system, waiting, WEEKS[:2])
+    third = datetime.combine(WEEKS[2], datetime.min.time(), UTC)
+    ProductionObservation.objects.bulk_create(
+        ProductionObservation(
+            plant=waiting,
+            configuration_id=waiting.current_configuration_id,
+            starts_at=third + (6 + index) * HOUR,
+            ends_at=third + (6 + index) * HOUR + timedelta(minutes=30),
+            energy_mwh=1.0,
+            recorded_by=system.member,
+            source="tenant-entered",
+        )
+        for index in range(16)
+    )
+    unverified_scan(waiting)
+
+    assert waiting_count() == 0
+
+
+def test_a_new_configuration_alarms_at_once_on_production_stored_under_it_before_it_began(
+    plant: tuple[System, Plant],
+) -> None:
+    system, waiting = plant
+    schedule_connection(waiting, system)
+    revised = revise_plant(
+        Member(system.member),
+        system.tenant.pk,
+        system.region.pk,
+        waiting.pk,
+        PlantParameters(
+            production_start=declared_start(waiting),
+            mounting_type="fixed",
+            name="Plant",
+            inverter_capacity_mw=105,
+        ),
+    )
+    configuration = revised.current_configuration
+    assert configuration is not None
+    assert configuration.revision == 2
+    observe(system, revised, WEEKS, configuration_id=configuration.pk)
+
+    assert gate(system, revised, mondays=()) == 1
+
+
+def test_a_replacement_meter_counts_only_hours_from_its_first_full_day(
+    plant: tuple[System, Plant],
+) -> None:
+    system, waiting = plant
+    revision = schedule_connection(waiting, system)
+    connection = revision.connection
+    connection.revision = 2
+    connection.save(update_fields=("revision",))
+    EpiasConnectionRevision.objects.create(
+        connection=connection,
+        revision=2,
+        provider_plant_id=connection.provider_plant_id,
+        eic=connection.eic,
+        connected_at=datetime(2026, 10, 13, 10, tzinfo=UTC),
+    )
+
+    assert gate(system, waiting, mondays=WEEKS) == 0
+    assert gate(system, waiting, mondays=(date(2026, 10, 26), date(2026, 11, 2))) == 1
+
+
+def test_a_plant_whose_first_evidence_day_is_today_reads_no_production(
+    plant: tuple[System, Plant], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    system, waiting = plant
+    SiteBinding.objects.filter(pk=system.binding.pk).update(installation_date=TODAY + DAY)
+    read: list[object] = []
+    selected = outage_runtime.select_measurements
+
+    def spy(*arguments: Any, **options: Any) -> Any:
+        read.append(arguments)
+        return selected(*arguments, **options)
+
+    monkeypatch.setattr(outage_runtime, "select_measurements", spy)
+
+    assert gate(system, waiting, mondays=WEEKS) == 0
+    assert read == []
+
+
+def test_a_plant_without_measured_production_never_raises_the_outage_step(
+    plant: tuple[System, Plant],
+) -> None:
+    assert gate(*plant, mondays=()) == 0
+
+
+def test_a_scan_of_an_earlier_configuration_raises_no_step(
+    plant: tuple[System, Plant],
+) -> None:
+    system, waiting = plant
+    observe(system, waiting, WEEKS)
+    scan = unverified_scan(waiting)
+    earlier = PlantConfiguration.objects.create(
+        **{
+            field.attname: getattr(waiting.current_configuration, field.attname)
+            for field in PlantConfiguration._meta.concrete_fields
+            if field.name not in ("id", "revision", "created_at")
+        },
+        revision=9,
+    )
+    OutageDetectionScan.objects.filter(pk=scan.pk).update(configuration=earlier)
+
+    assert waiting_count() == 0
+
+
+def report_statements() -> int:
+    delivery_health(NOW)
+    with captured_statements() as statements:
+        delivery_health(NOW)
+    return len(statements)
+
+
+def test_each_plan_linked_plant_and_outage_candidate_adds_a_fixed_number_of_statements(
+    plant: tuple[System, Plant],
+) -> None:
+    system, first = plant
+    second = sibling_plant(system)
+    assert KEY in delivery_health(NOW).counts
+    none = report_statements()
+    plan_basis_unconfirmed(system, first)
+    one = report_statements()
+    mapping = automatic_mapping(
+        system, second, TODAY - 4 * DAY, NOW, provider_plant_id=789, plant_eic="40W000000000789A"
+    )
+    stored_snapshot(mapping, TODAY, NOW)
+    two = report_statements()
+
+    assert two - one == one - none <= PLAN_STEP_STATEMENTS
+
+    outage_reference_missing(system, first)
+    one_candidate = report_statements()
+    outage_reference_missing(system, second)
+    two_candidates = report_statements()
+
+    assert two_candidates - one_candidate == one_candidate - two <= REFERENCE_GATE_STATEMENTS
+    assert waiting_count() == 2

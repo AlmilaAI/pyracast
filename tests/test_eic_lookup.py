@@ -1015,7 +1015,11 @@ def test_disconnect_is_held_across_cycles_and_renames_until_verified_reconnect(
     assert not linked.enabled
     assert linked.disconnected_by_id == operator.pk
     event = PlantEvent.objects.get(plant=plant, action="epias_disconnected")
-    assert (event.actor_id, event.details["origin"]) == (operator.pk, "platform")
+    assert (event.actor_id, event.details["origin"], event.details["cause"]) == (
+        operator.pk,
+        "platform",
+        "operator",
+    )
     assert set(
         EpiasCollectionJob.objects.filter(connection=linked).values_list("status", flat=True)
     ) == {"superseded"}
@@ -1490,7 +1494,11 @@ def test_an_eic_edit_disables_the_old_feed_before_queuing_the_new_configuration(
     linked.refresh_from_db()
     assert (linked.enabled, linked.revision, linked.disconnected_by_id) == (False, 1, None)
     event = PlantEvent.objects.get(plant=plant, action="epias_disconnected")
-    assert (event.actor_id, event.details["origin"]) == (None, "system")
+    assert (event.actor_id, event.details["origin"], event.details["cause"]) == (
+        space.member.pk,
+        "workspace",
+        "plant_code_changed" if declared_eic else "code_removed",
+    )
     assert set(jobs.values_list("pk", "status")) == {(pk, "superseded") for pk in old_ids}
     reconcile(old_lookup.pk)
     assert directories.calls == []

@@ -883,3 +883,128 @@ def test_a_change_of_any_submitted_field_resubmits(field: str) -> None:
     for name, value in submission.items():
         if name != "name":
             assert getattr(saved, name) == value
+
+
+COMPARED_CONFIGURATION_FIELDS = [
+    "binding",
+    "latitude",
+    "longitude",
+    "timezone",
+    "inverter_capacity_mw",
+    "mounting_type",
+    "production_start",
+    "eic",
+    "measurement_basis",
+]
+
+
+def configuration_events(plant: Plant) -> list[tuple[object, int | None]]:
+    return [
+        (event.details.get("changed_fields"), event.actor_id)
+        for event in PlantEvent.objects.filter(
+            plant=plant, action="configuration_created"
+        ).order_by("pk")
+    ]
+
+
+def save_as_member(system: System, plant: Plant, parameters: PlantParameters) -> Plant:
+    return revise_plant(
+        Member(system.member), system.tenant.pk, system.region.pk, plant.pk, parameters
+    )
+
+
+def test_each_configuration_event_names_the_fields_its_save_changed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from dataclasses import replace
+
+    from pyracast.connections.models import SiteBinding
+
+    system, plant = make_plant(monkeypatch)
+    parameters = PlantParameters(
+        production_start=declared_start(plant), mounting_type="fixed", name="Plant"
+    )
+    save_as_member(system, plant, parameters)
+    larger = replace(parameters, inverter_capacity_mw=105)
+    revised = save_as_member(system, plant, larger)
+    assert revised.current_configuration_id is not None
+    replacement = SiteBinding.objects.get(pk=system.binding.pk)
+    replacement.pk = None
+    replacement.site_id = "replacement"
+    replacement.region_revision = system.region.revision + 1
+    replacement.save()
+    Region.objects.filter(pk=system.region.pk).update(
+        revision=replacement.region_revision,
+        approved_revision=replacement.region_revision,
+        approved_binding=replacement,
+    )
+    save_as_member(system, plant, larger)
+
+    assert configuration_events(plant) == [
+        (COMPARED_CONFIGURATION_FIELDS, system.member.pk),
+        (["inverter_capacity_mw"], system.member.pk),
+        (["binding"], system.member.pk),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("eic", "cause"), [("", "code_removed"), ("48W0000000001234", "plant_code_changed")]
+)
+def test_a_workspace_code_change_disconnects_the_meter_with_its_cause_and_person(
+    monkeypatch: pytest.MonkeyPatch, eic: str, cause: str
+) -> None:
+    from pyracast.metering.models import EicLookup, EpiasConnection
+    from tests.support.metering import PROVIDER_PLANT, connect
+
+    system, plant = make_plant(monkeypatch, eic=PROVIDER_PLANT.eic or "")
+    connect(plant, system.admin)
+    parameters = PlantParameters(
+        production_start=declared_start(plant), mounting_type="fixed", name="Plant", eic=eic
+    )
+    recorded = EicLookup.record_declaration
+
+    def fail_later(*arguments: Any) -> None:
+        raise RuntimeError("after the events")
+
+    monkeypatch.setattr(EicLookup, "record_declaration", fail_later)
+    with pytest.raises(RuntimeError):
+        save_as_member(system, plant, parameters)
+    assert not PlantEvent.objects.filter(
+        action__in=("epias_disconnected", "plant_renamed"), plant=plant
+    ).exists()
+    assert len(configuration_events(plant)) == 1
+    assert EpiasConnection.objects.get(plant=plant).enabled
+
+    monkeypatch.setattr(EicLookup, "record_declaration", recorded)
+    save_as_member(system, plant, parameters)
+
+    event = PlantEvent.objects.get(plant=plant, action="epias_disconnected")
+    assert (event.actor_id, event.details["origin"], event.details["cause"]) == (
+        system.member.pk,
+        "workspace",
+        cause,
+    )
+    assert not EpiasConnection.objects.get(plant=plant).reconnect_required
+
+
+def test_every_access_names_who_acted_and_in_which_role(monkeypatch: pytest.MonkeyPatch) -> None:
+    from pyracast.accounts.authorization import ActedBy, Support, VisitAct
+    from pyracast.accounts.models import SupportVisit
+
+    system, _ = make_plant(monkeypatch)
+    visit = SupportVisit(user=system.admin, tenant=system.tenant)
+
+    assert [
+        (acted.user, acted.role)
+        for acted in (
+            ActedBy.of(Member(system.member)),
+            ActedBy.of(Platform(system.admin)),
+            ActedBy.of(Support(visit, VisitAct("PUT", "plant", None))),
+            ActedBy.system(),
+        )
+    ] == [
+        (system.member, "workspace"),
+        (system.admin, "platform"),
+        (system.admin, "support_visit"),
+        (None, "system"),
+    ]

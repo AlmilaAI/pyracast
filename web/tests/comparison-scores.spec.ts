@@ -537,3 +537,93 @@ async function expectDayInView(heading: Locator) {
         )
         .toBe(true);
 }
+
+const planDayCounts = {
+    en: {
+        partial: "2 of 3 days compared",
+        one: "1 day compared",
+        all: "3 days compared",
+    },
+    tr: {
+        partial: "3 günün 2 günü karşılaştırıldı",
+        one: "1 gün karşılaştırıldı",
+        all: "3 gün karşılaştırıldı",
+    },
+} as const;
+
+function planDays(planned: readonly string[], compared: number) {
+    const data = hourlyComparison();
+    const extra = ["2026-11-07", "2026-11-08"].map((date) => ({
+        ...data.days[0]!,
+        date,
+        plan_comparison: null,
+    }));
+    const days = [...extra, ...data.days].map((day) => ({
+        ...day,
+        plan_comparison: planned.includes(day.date)
+            ? {
+                  measurement_basis_matches: true,
+                  forecast_slot_at: null,
+                  planned_energy_mwh: 8,
+                  matched_hours: 0,
+                  hours: [],
+              }
+            : null,
+    }));
+    return {
+        ...data,
+        start_date: days[0]!.date,
+        requested_days: days.length,
+        days,
+        plan_comparison: {
+            mode: "automatic",
+            source: "first_kgup",
+            availability: "available",
+            compared_hour_days: 2,
+            compared_plan_days: compared,
+            forecast_closer_days: 1,
+            plan_closer_days: 1,
+            equal_days: 0,
+            matched_hours: 12,
+            forecast_hourly_mae_mwh: 3.5,
+            plan_hourly_mae_mwh: 4,
+            forecast_daily_mae_mwh: 5,
+            plan_daily_mae_mwh: 6,
+        },
+    } as unknown as ReturnType<typeof hourlyComparison>;
+}
+
+for (const language of ["en", "tr"] as const) {
+    test(`the daily score says how many of the plan days were compared in ${language}`, async ({
+        page,
+    }) => {
+        const counts = planDayCounts[language];
+        const cases = [
+            [["2026-11-09", "2026-11-10", "2026-11-11"], 2, counts.partial],
+            [["2026-11-11"], 1, counts.one],
+            [["2026-11-09", "2026-11-10", "2026-11-11"], 3, counts.all],
+            [["2026-11-08", "2026-11-10", "2026-11-11"], 2, counts.partial],
+        ] as const;
+        let current: (typeof cases)[number] = cases[0];
+        await mockHourlyComparison(page, language, "viewer", () =>
+            planDays(current[0], current[1]),
+        );
+        for (const scenario of cases) {
+            current = scenario;
+            await page.goto(
+                `${comparison}&start=2026-11-07&end=${methodDate}`,
+            );
+            await expect(
+                page.getByText(scenario[2], { exact: true }),
+            ).toBeVisible();
+            await expect(
+                page.getByText(
+                    language === "tr"
+                        ? "Seçilen 5 günün 2 gününde 12 saat karşılaştırıldı"
+                        : "12 hours on 2 of 5 days compared",
+                    { exact: true },
+                ),
+            ).toBeVisible();
+        }
+    });
+}

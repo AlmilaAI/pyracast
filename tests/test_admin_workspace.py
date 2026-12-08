@@ -32,6 +32,7 @@ from pyracast.platform_admin.read_models import (
     operations_context,
     overview_context,
     plant_list_context,
+    recent_activity_context,
     recent_work_context,
     review_context,
     summarize_plant,
@@ -871,3 +872,92 @@ def test_a_console_workspace_links_to_its_visit_record(
     assert label.encode() in page.content
     assert f'/admin/accounts/supportvisit/?tenant_id={tenant.pk}"'.encode() in page.content
     assert one.encode() in page.content
+
+
+ACTIVITY = {
+    "en": [
+        ("EPIAS disconnected", "Plant code changed", "member"),
+        (
+            "Technical details revision created",
+            "Provider connection, Inverter capacity (MW AC)",
+            "member",
+        ),
+        ("Technical details revision created", "", "member"),
+        ("EPIAS disconnected", "", "Automatic"),
+    ],
+    "tr": [
+        (
+            "EP\u0130A\u015e ba\u011flant\u0131s\u0131 kesildi",
+            "Santral kodu de\u011fi\u015ftirildi",
+            "member",
+        ),
+        (
+            "Teknik bilgilerin yeni revizyonu olu\u015fturuldu",
+            "Sa\u011flay\u0131c\u0131 ba\u011flant\u0131s\u0131, "
+            "\u0130nverter g\u00fcc\u00fc (MW AC)",
+            "member",
+        ),
+        ("Teknik bilgilerin yeni revizyonu olu\u015fturuldu", "", "member"),
+        ("EP\u0130A\u015e ba\u011flant\u0131s\u0131 kesildi", "", "Otomatik"),
+    ],
+}
+
+
+def plant_history(plant: Plant, system: Any) -> None:
+    from pyracast.plants.models import PlantEvent
+
+    connection = {"provider_plant_id": 7, "eic": "40X0000000000001", "revision": 1}
+    rows = [
+        (
+            system.member,
+            "epias_disconnected",
+            {**connection, "origin": "workspace", "cause": "plant_code_changed"},
+        ),
+        (
+            None,
+            "calibration_scheduled",
+            {"calibration_id": 1, "observation_id_cutoff": 1, "origin": "automatic"},
+        ),
+        (
+            system.member,
+            "configuration_created",
+            {
+                "configuration_id": plant.current_configuration_id,
+                "changed_fields": ["binding", "inverter_capacity_mw"],
+            },
+        ),
+        (
+            system.member,
+            "configuration_created",
+            {"configuration_id": plant.current_configuration_id},
+        ),
+        (None, "epias_disconnected", {**connection, "origin": "system"}),
+    ]
+    later = timezone.now() + timedelta(days=1)
+    for index, (actor, action, details) in enumerate(rows):
+        event = PlantEvent.objects.create(plant=plant, actor=actor, action=action, details=details)
+        PlantEvent.objects.filter(pk=event.pk).update(created_at=later - timedelta(minutes=index))
+
+
+@pytest.mark.parametrize("language", ["en", "tr"])
+def test_the_plant_page_lists_plant_and_audit_events_newest_first_without_automatic_calibration(
+    monkeypatch: pytest.MonkeyPatch, language: str
+) -> None:
+    system, plant = make_plant(monkeypatch)
+    plant_history(plant, system)
+
+    with translation.override(language):
+        activity = recent_activity_context(system.region.pk, limit=5)
+
+    assert [(row.label, row.detail, row.who) for row in activity[:4]] == ACTIVITY[language]
+    assert len(activity) == 5
+    assert activity[4].created_at < activity[3].created_at
+    page = verified_admin()[0].get(reverse("admin:workspace_plant", args=(system.region.pk,)))
+    assert "Provider connection, Inverter capacity (MW AC)" in page.content.decode()
+
+
+def test_the_records_list_shows_the_changed_fields_of_a_configuration_event() -> None:
+    from pyracast.plants.events import CONSOLE_PLANT_EVENT_DETAILS
+    from pyracast.plants.models import PlantEventAction
+
+    assert "changed_fields" in CONSOLE_PLANT_EVENT_DETAILS[PlantEventAction.CONFIGURATION_CREATED]
