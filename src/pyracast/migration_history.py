@@ -107,6 +107,7 @@ HISTORY: tuple[tuple[str, str], ...] = (
     ("plants", "0021_outage_history_rechecked_event"),
     ("plants", "0022_system_metering"),
     ("plants", "0023_background_service"),
+    ("plants", "0024_configuration_binding_label"),
     ("regions", "0001_initial"),
     ("regions", "0002_audit_event_details"),
     ("regions", "0003_schema_naming_convention"),
