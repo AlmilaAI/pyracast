@@ -376,11 +376,14 @@ def changed_coverage(
 
 
 def finished_part(code: int, shard_output: Path | None) -> int:
-    if code:
+    if shard_output is None or (code and not any(shard_output.glob("collection-*.json"))):
         return code
-    if shard_output is not None:
+    try:
         finish_shard(shard_output)
-    return 0
+    except ValueError as error:
+        print(f"Python part not finished: {error}", file=sys.stderr)
+        return 2
+    return code
 
 
 def main(argv: list[str] | None = None) -> int:

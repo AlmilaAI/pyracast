@@ -3,6 +3,7 @@ import os
 import platform
 import re
 from collections import defaultdict
+from collections.abc import Generator
 from dataclasses import dataclass
 from math import isfinite
 from pathlib import Path
@@ -19,6 +20,13 @@ else:
 DURATIONS = Path("tests/support/test-durations.json")
 ARTIFACT = re.compile(r"python-part-([1-9][0-9]*)")
 TEST_PHASES = ("setup", "call", "teardown")
+WORKER_ENDED = "worker ended"
+FAILURE_PHASES = (*TEST_PHASES, WORKER_ENDED)
+WORKER_ENDED_TEXT = (
+    "the test ran past its time limit or crashed its worker. "
+    "A hung test's stack is in this step's log."
+)
+UNFINISHED = {"incomplete", "awaiting teardown"}
 
 
 def parse_shard(value: str) -> tuple[int, int]:
@@ -107,19 +115,18 @@ class PytestFailures:
         self.summary = summary
         self.test_failures: dict[str, list[tuple[str, str]]] = defaultdict(list)
         self.collection_errors: set[tuple[str, str]] = set()
-        self.worker_crashes: list[tuple[str, str]] = []
 
     def pytest_runtest_logreport(self, report: pytest.TestReport) -> None:
         if not report.failed:
             return
         node = report.nodeid
         brief = first_failure_line(report)
-        if report.when in TEST_PHASES:
-            print(f"\n{self.log_prefix} [{report.when}] {plain_text(node)}: {brief}", flush=True)
-            self.test_failures[node].append((report.when, brief))
-        else:
-            print(f"\nRunner error: {plain_text(node)} — {brief}", flush=True)
-            self.worker_crashes.append((node, brief))
+        # xdist reports a worker that ended mid-test under the phase "???".
+        phase = report.when if report.when in TEST_PHASES else WORKER_ENDED
+        print(f"\n{self.log_prefix} [{phase}] {plain_text(node)}: {brief}", flush=True)
+        self.test_failures[node].append(
+            (phase, brief if phase in TEST_PHASES else WORKER_ENDED_TEXT)
+        )
 
     def pytest_collectreport(self, report: pytest.CollectReport) -> None:
         if report.failed:
@@ -131,19 +138,15 @@ class PytestFailures:
             lines.extend((f"Failed tests ({len(self.test_failures)}):", ""))
             for node, failures in sorted(self.test_failures.items()):
                 for phase, message in sorted(
-                    failures, key=lambda failure: TEST_PHASES.index(failure[0])
+                    failures, key=lambda failure: FAILURE_PHASES.index(failure[0])
                 ):
                     lines.append(
                         f"- {literal_markdown(node)} [{phase}]: {literal_markdown(message)}"
                     )
-        for label, errors in (
-            ("Collection error", sorted(self.collection_errors)),
-            ("Runner error", sorted(self.worker_crashes)),
-        ):
-            lines.extend(
-                f"- {label}: {literal_markdown(node)} — {literal_markdown(message)}"
-                for node, message in errors
-            )
+        lines.extend(
+            f"- Collection error: {literal_markdown(node)} — {literal_markdown(message)}"
+            for node, message in sorted(self.collection_errors)
+        )
         if not lines and exitstatus:
             lines.append(f"Pytest exited with status {exitstatus}. See this step's log.")
         if lines:
@@ -160,6 +163,7 @@ class ShardResults:
     def __init__(self, output: Path) -> None:
         self.output = output
         self.results: dict[str, TestOutcome] = {}
+        self.session_stop: BaseException | None = None
 
     def pytest_runtest_logreport(self, report: pytest.TestReport) -> None:
         node = report.nodeid
@@ -175,11 +179,13 @@ class ShardResults:
         previous["seconds"] += report.duration
         if previous["outcome"] == "duplicate":
             return
-        if report.failed:
+        if report.when not in TEST_PHASES:
+            previous.update({"outcome": "crashed", "reason": None})
+        elif report.failed:
             previous.update(
                 {"outcome": "failed" if report.when == "call" else "error", "reason": None}
             )
-        elif report.skipped and previous["outcome"] in {"incomplete", "awaiting teardown"}:
+        elif report.skipped and previous["outcome"] in UNFINISHED:
             reason = report.longrepr
             previous.update(
                 {
@@ -191,6 +197,25 @@ class ShardResults:
             previous["outcome"] = "awaiting teardown"
         elif report.when == "teardown" and previous["outcome"] == "awaiting teardown":
             previous["outcome"] = "passed"
+
+    # pytest-cov saves coverage only when the test loop returns, so the session-timeout stop is
+    # held inside its wrapper and raised again outside it.
+    @pytest.hookimpl(wrapper=True, trylast=True, specname="pytest_runtestloop")
+    def pytest_runtestloop_inner(self, session: pytest.Session) -> Generator[None, object, object]:
+        try:
+            return (yield)
+        except (session.Failed, KeyboardInterrupt) as stop:
+            if not str(stop).startswith("session-timeout"):
+                raise
+            self.session_stop = stop
+            return True
+
+    @pytest.hookimpl(wrapper=True, tryfirst=True, specname="pytest_runtestloop")
+    def pytest_runtestloop_outer(self) -> Generator[None, object, object]:
+        result = yield
+        if self.session_stop is not None:
+            raise self.session_stop
+        return result
 
     def pytest_sessionfinish(self) -> None:
         (self.output / "results.json").write_text(json.dumps(self.results), encoding="utf-8")

@@ -620,7 +620,7 @@ jobs:
     needs: merge_proof
     if: &unproven ${{ !cancelled() && !github.event.pull_request.draft && needs.merge_proof.outputs.proven != 'true' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    timeout-minutes: 15
     env: &test-database
       PGHOST: 127.0.0.1
       PGPORT: 55432
@@ -722,11 +722,12 @@ jobs:
     needs: merge_proof
     if: *unproven
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    timeout-minutes: 38
     strategy:
       fail-fast: false
       matrix:
-        part: [1, 2, 3, 4]
+        # The last part number is the part count the coverage closer expects.
+        part: [1, 2, 3, 4, 5, &python-part-count 6]
     env: *test-database
     steps:
       - *checkout
@@ -753,11 +754,12 @@ jobs:
           exit 1
       - name: Run the Python tests
         id: tests
+        timeout-minutes: 33
         env:
-          PYTEST_XDIST_AUTO_NUM_WORKERS: '2'
+          PYTEST_XDIST_AUTO_NUM_WORKERS: '4'
         run: >-
           uv run --locked --no-sync --no-build python scripts/check.py --tests-only --shard ${{ matrix.part }}/${{ strategy.job-total }}
-          --shard-output "$RUNNER_TEMP/python-part"
+          --shard-output "$RUNNER_TEMP/python-part" -- --session-timeout=1560
       - name: Upload the part's verified execution and coverage data
         id: evidence
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -856,7 +858,7 @@ jobs:
     needs: merge_proof
     if: *unproven
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    timeout-minutes: 15
     env: *test-database
     steps:
       - *checkout

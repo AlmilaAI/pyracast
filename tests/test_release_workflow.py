@@ -34,6 +34,7 @@ from tests.support.workflows import (
 )
 
 ROOT = Path(__file__).resolve().parents[1]
+PYTHON_PARTS = len(ci_jobs()["python_part"]["strategy"]["matrix"]["part"])
 TRANSFER = "Transfer the verified release and deploy through IAP"
 STOP_JOBS = {"stop_after_same_tree": "same_tree"}
 STOP_NAMES = {
@@ -190,7 +191,7 @@ def test_each_job_name_release_reads_belongs_to_one_ci_job() -> None:
         ),
         pytest.param(
             {"python_part": "Python coverage"},
-            {"'Python coverage' occurs 5 times"},
+            {f"'Python coverage' occurs {PYTHON_PARTS + 1} times"},
             id="matrix repeats a required name",
         ),
         pytest.param(
