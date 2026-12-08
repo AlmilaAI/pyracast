@@ -1,6 +1,10 @@
+import os
+import subprocess
+import sys
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
+from pathlib import Path
 from threading import Barrier
 from types import SimpleNamespace
 from typing import Any
@@ -31,6 +35,9 @@ from tests.support.outbox import deliver_mail
 from tests.support.workspaces import invitation_token
 
 pytestmark = pytest.mark.django_db(transaction=True, databases=["default", "auth_cache"])
+ROOT = Path(__file__).resolve().parents[1]
+# The linear search takes milliseconds; the quadratic one took about 10 s for this name.
+NAME_CHECK_DEADLINE_SECONDS = 2
 
 
 def test_signup_requires_verification_before_tenant_access() -> None:
@@ -655,6 +662,8 @@ def test_a_signup_waits_after_its_session_is_released(monkeypatch: pytest.Monkey
         "Visit https://sunfield.test now",
         "www.sunfield",
         "Sunfield.energy",
+        "Sunfield_x.energy",
+        "-.energy",
         "billing@sunfield",
     ],
 )
@@ -665,6 +674,38 @@ def test_workspace_names_with_control_characters_or_addresses_are_refused(name: 
     assert response.json()["fields"].keys() == {"company_name"}
     assert not User.objects.exists()
     assert not Tenant.objects.exists()
+
+
+LONG_NAME_CHECK = """
+import sys
+import django
+
+django.setup()
+from pyracast.accounts.forms import workspace_name
+
+print("ready", flush=True)
+sys.stdin.read()
+workspace_name("a-" * 16000)
+"""
+
+
+def test_the_address_check_of_a_long_company_name_ends_within_its_deadline() -> None:
+    child = subprocess.Popen(  # noqa: S603 -- The running interpreter on a fixed program.
+        [sys.executable, "-c", LONG_NAME_CHECK],
+        cwd=ROOT,
+        env={**os.environ, "DJANGO_SETTINGS_MODULE": "tests.settings"},
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        text=True,
+    )
+    try:
+        assert child.stdout is not None
+        assert child.stdout.readline() == "ready\n"
+        child.communicate(timeout=NAME_CHECK_DEADLINE_SECONDS)
+        assert child.returncode == 0
+    finally:
+        child.kill()
+        child.wait()
 
 
 def test_workspace_name_whitespace_is_collapsed() -> None:

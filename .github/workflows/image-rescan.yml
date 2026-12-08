@@ -8,6 +8,9 @@ on:
 permissions:
   contents: read
 
+# No step reads or writes a cache, so none may: GitHub enforces this with a scoped cache token.
+cache-mode: none
+
 concurrency:
   group: image-rescan-${{ github.ref }}
   cancel-in-progress: false

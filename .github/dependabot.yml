@@ -1,22 +1,20 @@
 version: 2
-# Every merged update releases to production, so version updates wait out a cooldown;
-# security updates are not delayed by it.
-updates:
-  - package-ecosystem: uv
-    directory: /
+# Every merged update releases to production, so version updates wait out a cooldown and arrive
+# together in one monthly pull request; security updates are separate and not delayed by either.
+multi-ecosystem-groups:
+  dependencies:
     schedule:
       interval: monthly
       time: '05:00'
       timezone: Europe/Istanbul
+updates:
+  - package-ecosystem: uv
+    directory: /
+    multi-ecosystem-group: dependencies
+    patterns: ['*']
     cooldown:
       default-days: 5
       semver-major-days: 14
-    groups:
-      development:
-        dependency-type: development
-      production-minor-and-patch:
-        dependency-type: production
-        update-types: [minor, patch]
     ignore:
       # The build backend follows the uv release pinned in CI and the image.
       - dependency-name: uv-build
@@ -25,71 +23,50 @@ updates:
         versions: ['>=1.5']
   - package-ecosystem: github-actions
     directory: /
-    schedule:
-      interval: monthly
-      time: '05:00'
-      timezone: Europe/Istanbul
+    multi-ecosystem-group: dependencies
+    patterns: ['*']
     cooldown:
       default-days: 5
-    groups:
-      actions:
-        patterns: ['*']
   - package-ecosystem: docker
     directories: [/, /web, /deploy/gateway, /deploy/postgres, /deploy/rabbitmq]
-    schedule:
-      interval: monthly
-      time: '05:00'
-      timezone: Europe/Istanbul
+    multi-ecosystem-group: dependencies
+    patterns: ['*']
     cooldown:
       default-days: 5
-    groups:
-      images:
-        patterns: ['*']
     ignore:
-      # Runtime minor/major upgrades require a coordinated compatibility review.
+      # CPython is exactly 3.15.2 in .python-version, requires-python and CI's --python 3.15.2.
       - dependency-name: python
-        update-types: ['version-update:semver-major', 'version-update:semver-minor']
+        update-types: ['version-update:semver-major', 'version-update:semver-minor', 'version-update:semver-patch']
+      # The PostgreSQL release also pins the Windows archive in scripts/start_postgres.py and the upgrade rehearsal.
+      - dependency-name: postgres
+        update-types: ['version-update:semver-major', 'version-update:semver-minor', 'version-update:semver-patch']
+      # The RabbitMQ release also pins the Windows zip and its SHA-256 in scripts/start_rabbitmq.py.
+      - dependency-name: rabbitmq
+        update-types: ['version-update:semver-major', 'version-update:semver-minor', 'version-update:semver-patch']
+      # A Node.js major needs a coordinated compatibility review and moves the local floor.
       - dependency-name: node
         update-types: ['version-update:semver-major']
       # uv is pinned in several places that only a coordinated change can move together.
       - dependency-name: astral-sh/uv
   - package-ecosystem: gomod
     directory: /deploy/gateway
-    schedule:
-      interval: monthly
-      time: '05:00'
-      timezone: Europe/Istanbul
+    multi-ecosystem-group: dependencies
+    patterns: ['*']
     cooldown:
       default-days: 5
-    groups:
-      go-modules:
-        patterns: ['*']
   - package-ecosystem: terraform
     directory: /infra/terraform
-    schedule:
-      interval: monthly
-      time: '05:00'
-      timezone: Europe/Istanbul
+    multi-ecosystem-group: dependencies
+    patterns: ['*']
     cooldown:
       default-days: 5
-    groups:
-      providers:
-        patterns: ['*']
   - package-ecosystem: npm
     directory: /web
-    schedule:
-      interval: monthly
-      time: '05:00'
-      timezone: Europe/Istanbul
+    multi-ecosystem-group: dependencies
+    patterns: ['*']
     cooldown:
       default-days: 5
       semver-major-days: 14
-    groups:
-      development:
-        dependency-type: development
-      production-minor-and-patch:
-        dependency-type: production
-        update-types: [minor, patch]
     ignore:
       # Upgrade with the OpenAPI generator when its TypeScript peer range permits it.
       - dependency-name: typescript

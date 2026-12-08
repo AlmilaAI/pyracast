@@ -218,6 +218,7 @@ def test_retries_end_after_a_bound_and_the_failure_is_reported(
     ]
     assert report.levelno == logging.ERROR
     assert "guest@example.com" not in report.getMessage()
+    assert "relay unavailable" not in pyracast_logs.text
     assert delivery_health(moment, timedelta(minutes=5)).counts["failed_outbound_mail"] == 1
 
 

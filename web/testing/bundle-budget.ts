@@ -1,5 +1,6 @@
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
+import { runInNewContext } from "node:vm";
 
 type ClientManifest = {
     entryJSFiles?: Record<string, string[]>;
@@ -25,14 +26,14 @@ function firstLoadFiles(dist: string, route: string) {
     const build = JSON.parse(
         readFileSync(path.join(page, "build-manifest.json"), "utf8"),
     ) as { rootMainFiles: string[] };
-    const source = readFileSync(`${page}_client-reference-manifest.js`, "utf8");
-    const start = source.indexOf(
-        `__RSC_MANIFEST[${JSON.stringify(`${route}/page`)}]`,
+    // The manifest is a script of our own build that registers the route on a global.
+    const registry: { __RSC_MANIFEST?: Record<string, ClientManifest> } = {};
+    runInNewContext(
+        readFileSync(`${page}_client-reference-manifest.js`, "utf8"),
+        registry,
     );
-    if (start < 0) throw new Error(`No client manifest for ${route}.`);
-    const manifest = JSON.parse(
-        source.slice(source.indexOf("=", start) + 1, source.lastIndexOf(";")),
-    ) as ClientManifest;
+    const manifest = registry.__RSC_MANIFEST?.[`${route}/page`];
+    if (!manifest) throw new Error(`No client manifest for ${route}.`);
     const entries = (record: Record<string, unknown[]> = {}) =>
         Object.entries(record)
             .filter(([entry]) => !entry.endsWith("--metadata"))

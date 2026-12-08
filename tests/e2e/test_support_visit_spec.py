@@ -10,7 +10,6 @@ from pyracast.plants.models import MethodIssue
 from pyracast.plants.operations import create_plant
 from pyracast.plants.parameters import PlantParameters
 from tests.support.browser import (
-    Gateway,
     issue_forecast_days,
     live_settings,
     run_spec,
@@ -18,6 +17,7 @@ from tests.support.browser import (
     seed_forecast_days,
     seed_other_workspace,
 )
+from tests.support.gateway import Gateway
 
 pytestmark = pytest.mark.django_db(transaction=True, databases=["default", "auth_cache"])
 

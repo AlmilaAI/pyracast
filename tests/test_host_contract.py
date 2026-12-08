@@ -15,6 +15,10 @@ from deploy import host_contract, release_environment
 from deploy.host_contract import HostConfigError
 
 ROOT = Path(__file__).resolve().parents[1]
+UNKNOWN_SETTING = (
+    "Host configuration holds an unknown setting (not shown); compare its keys with SETTINGS in "
+    "deploy/host_contract.py."
+)
 TERRAFORM = ROOT / "infra" / "terraform"
 AUTHORITY = (ROOT / "deploy" / "origin-pull-off.pem").read_text(encoding="utf-8")
 HOST = {
@@ -243,11 +247,11 @@ def test_an_acme_email_whose_domain_has_an_empty_label_is_refused(email: str) ->
             "Host setting runtime_secret_version is missing; it is required.",
             id="missing",
         ),
+        pytest.param(host(region="europe-west1"), UNKNOWN_SETTING, id="unknown"),
         pytest.param(
-            host(region="europe-west1"),
-            "Host setting region is unknown; remove it or add it to deploy/host_contract.py.",
-            id="unknown",
+            {**HOST, "operator@example.invalid": 1}, UNKNOWN_SETTING, id="unknown-address"
         ),
+        pytest.param({**HOST, "daily_backup_x": True}, UNKNOWN_SETTING, id="unknown-look-alike"),
         pytest.param(
             host(domain="https://pyracast.app"),
             "Host setting domain must be a lowercase DNS hostname.",
@@ -332,9 +336,7 @@ def test_an_acme_email_whose_domain_has_an_empty_label_is_refused(email: str) ->
             id="daily-backups-null",
         ),
         pytest.param(
-            {**HOST, "region\nX": "europe-west1"},
-            "Host setting 'region\\nX' is unknown; remove it or add it to deploy/host_contract.py.",
-            id="unknown-control-character",
+            {**HOST, "region\nX": "europe-west1"}, UNKNOWN_SETTING, id="unknown-control-character"
         ),
     ],
 )

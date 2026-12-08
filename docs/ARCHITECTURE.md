@@ -142,10 +142,15 @@ them. See [session-and-csrf](flows/session-and-csrf.md),
 - **Mail is sent at most once.** A send records a transmit marker before it hands the message to
   the mail service; a send interrupted after the marker ends `uncertain` and is never retried
   automatically ([email-transport](flows/email-transport.md)).
-- **Failures are logged without messages.** `background.failures.log_failure` records an event,
-  fields, the error type and code location, never the exception text, which can carry provider
-  URLs or keys. Security events that report a change are logged when their transaction commits
-  ([audit-trail](flows/audit-trail.md)).
+- **What reaches a log.** A line carries identifiers, counts, closed-set labels (enum values,
+  error codes, mail kinds, role and secret names), the error type with its code location, the
+  client IP on security lines, and the keyed hash `subject` in place of an address. It never
+  carries a password, code, token, a link with a token, a secret value or verifier, an address, a
+  personal name or exception text. Owners: `record_security_event` (an allow-list of typed details
+  per event), `background.failures.log_failure` (failures) and, in `deploy/`,
+  `operations_log.report` with fixed messages. The one exception is the API's server-error
+  traceback ([api-error-contract](flows/api-error-contract.md)). Security events that report a
+  change are logged when their transaction commits ([audit-trail](flows/audit-trail.md)).
 
 [delivery-health-check](flows/delivery-health-check.md) turns these records into one health verdict.
 

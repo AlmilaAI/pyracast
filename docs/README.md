@@ -20,5 +20,5 @@ Read on demand. The code is the source of truth; these pages hold what it cannot
 - A change to a flow updates that flow's page in the same commit.
 - A change to models or migrations regenerates the data model with
   `uv run python scripts/generate_er_diagram.py`; the quality gate fails on drift.
-- A change to a pinned version updates its row in `STACK.md`.
+- A change to a release line, or to a pin a person coordinates, updates its row in `STACK.md`.
 - Where `ARCHITECTURE.md` and a flow page disagree, the flow page and the code win.

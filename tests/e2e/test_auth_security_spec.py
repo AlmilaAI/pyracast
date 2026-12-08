@@ -7,7 +7,8 @@ from allauth.mfa.models import Authenticator
 from django.contrib.auth.models import User
 
 from tests.support.account_sessions import totp_clock
-from tests.support.browser import PASSWORD, Gateway, run_spec
+from tests.support.browser import PASSWORD, run_spec
+from tests.support.gateway import Gateway
 
 pytestmark = pytest.mark.django_db(transaction=True, databases=["default", "auth_cache"])
 

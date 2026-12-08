@@ -18,6 +18,8 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 from uuid import uuid4
 
+from deploy.pinned_image import UnpinnedImageError, pinned_image
+
 # Every cluster runs production's minor: on Windows this archive, on Linux production's base image.
 ARCHIVE_VERSION = "19.0"
 ARCHIVE_URL = "https://get.enterprisedb.com/postgresql/postgresql-19.0-1-windows-x64-binaries.zip"
@@ -401,14 +403,10 @@ def wait_for_container(docker: str, name: str) -> None:
 
 
 def production_image() -> str:
-    found = re.search(
-        r"^FROM (postgres:\S+@sha256:[0-9a-f]{64})$",
-        PRODUCTION_DOCKERFILE.read_text(encoding="utf-8"),
-        re.MULTILINE,
-    )
-    if found is None:
-        raise RuntimeError(f"{PRODUCTION_DOCKERFILE} names no pinned PostgreSQL image.")
-    return found[1]
+    try:
+        return pinned_image(PRODUCTION_DOCKERFILE, "postgres").reference
+    except UnpinnedImageError as error:
+        raise RuntimeError(f"{PRODUCTION_DOCKERFILE} names no pinned PostgreSQL image.") from error
 
 
 def provision_docker(

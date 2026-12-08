@@ -47,7 +47,8 @@ uv run --locked python -m scripts.start_rabbitmq
 `scripts.start_rabbitmq` is Windows-only. On Ubuntu, run RabbitMQ in Docker:
 
 ```text
-docker run -d --name pyracast-rabbitmq --hostname pyracast-rabbitmq -v pyracast-rabbitmq-data:/var/lib/rabbitmq -p 127.0.0.1:5672:5672 rabbitmq:4.4.1@sha256:183272aa2ff82718cabeef343de8d9a900931ea65fda4e563fed2a6d9efde578
+image=$(python3 deploy/pinned_image.py deploy/rabbitmq/Dockerfile rabbitmq)
+docker run -d --name pyracast-rabbitmq --hostname pyracast-rabbitmq -v pyracast-rabbitmq-data:/var/lib/rabbitmq -p 127.0.0.1:5672:5672 "$image"
 ```
 
 Both helpers are for development only and listen on loopback; the PostgreSQL helper trusts every

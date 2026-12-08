@@ -1,6 +1,7 @@
 import base64
 import io
 import json
+import os
 import urllib.error
 import urllib.request
 from email.message import Message
@@ -10,7 +11,7 @@ from urllib.parse import urlsplit
 
 import pytest
 
-from deploy import runtime_secrets
+from deploy import operations_log, runtime_secrets
 from deploy.runtime_secrets import (
     database_files,
     environment_values,
@@ -259,7 +260,12 @@ def test_a_secret_is_read_with_the_instance_identity_from_its_pinned_version(
 
     token = runtime_secrets.instance_token(deadline)
 
-    assert runtime_secrets.access_secret(DATABASE_VERSION, token, "database", deadline) == DATABASE
+    assert (
+        runtime_secrets.access_secret(
+            DATABASE_VERSION, token, runtime_secrets.SecretName.DATABASE, deadline
+        )
+        == DATABASE
+    )
     assert seen[0][1] == {"Metadata-flavor": "Google"}
     assert seen[1][1] == {"Authorization": "Bearer instance-token"}
 
@@ -526,3 +532,133 @@ def test_an_unexpected_error_names_only_its_type(
     assert runtime_secrets.main([str(host)]) == 1
 
     assert_refused(capsys, reports, "unexpected", "host", "RuntimeError while preparing")
+
+
+def test_every_failure_category_has_a_message_for_every_secret() -> None:
+    assert set(runtime_secrets.MESSAGES) == set(runtime_secrets.Category)
+    for category in runtime_secrets.Category:
+        for secret in runtime_secrets.SecretName:
+            failure = runtime_secrets.SecretPreparationError(category, secret, "detail")
+            assert str(failure).startswith(f"Secret preparation failed ({category.value}): ")
+
+
+ADDRESS = "operator@example.invalid"
+UNKNOWN_SETTING = (
+    "Host configuration holds an unknown setting (not shown); compare its keys with SETTINGS in "
+    "deploy/host_contract.py."
+)
+WRITE_REFUSAL = "the environment files of the release could not be written ({reason})."
+
+
+@pytest.fixture
+def offline_operations_log(monkeypatch: pytest.MonkeyPatch) -> None:
+    def unreachable(_path: str) -> str:
+        raise OSError("The metadata server is unreachable in tests.")
+
+    monkeypatch.setattr(operations_log, "metadata", unreachable)
+
+
+def installer_stderr(category: str, secret: str, message: str) -> str:
+    event = {"event": "pyracast_secrets_failed", "category": category, "secret": secret}
+    return (
+        f"Secret preparation failed ({category}): {message}\n"
+        f"{json.dumps(event)}\n"
+        '{"event":"pyracast_operations_log_failed"}\n'
+    )
+
+
+def migration_file(tmp_path: Path) -> Path:
+    path = tmp_path / "migration.json"
+    path.write_text(json.dumps({"PGUSER": "pyracast_owner", "PGPASSWORD": VALUE}))
+    return path
+
+
+def raising(error: BaseException) -> Any:
+    def raise_error(*_arguments: object) -> Any:
+        raise error
+
+    return raise_error
+
+
+def serve_host_secrets(monkeypatch: pytest.MonkeyPatch) -> None:
+    serve(
+        monkeypatch,
+        {
+            IDENTITY: [{"access_token": "instance-token"}],
+            RUNTIME_RESOURCE: [secret_answer(RUNTIME)],
+            DATABASE_RESOURCE: [secret_answer(DATABASE)],
+        },
+    )
+
+
+@pytest.mark.parametrize(
+    ("broken", "migration", "secret"),
+    [
+        ("instance_token", False, "host"),
+        ("write_files", False, "host"),
+        ("migration_files", True, "migration"),
+    ],
+)
+@pytest.mark.usefixtures("clock", "offline_operations_log")
+def test_an_unexpected_error_reaches_the_installer_as_one_line_without_its_text(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    host: Path,
+    broken: str,
+    migration: bool,
+    secret: str,
+) -> None:
+    serve_host_secrets(monkeypatch)
+    monkeypatch.setattr(runtime_secrets, broken, raising(RuntimeError(VALUE)))
+    arguments = (
+        [str(host), "--migration", str(migration_file(tmp_path))] if migration else [str(host)]
+    )
+
+    assert runtime_secrets.main(arguments) == 1
+
+    assert capsys.readouterr().err == installer_stderr(
+        "unexpected", secret, f"RuntimeError while preparing the {secret} secret."
+    )
+
+
+@pytest.mark.parametrize(
+    ("error", "reason"),
+    [
+        (OSError(28, "No space left on device", f"/run/x/{ADDRESS}"), "No space left on device"),
+        (OSError(13, ADDRESS), os.strerror(13)),
+        (OSError(ADDRESS), "write failed"),
+    ],
+)
+@pytest.mark.usefixtures("clock", "offline_operations_log")
+def test_a_write_error_is_worded_by_its_number_and_never_by_its_text(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    host: Path,
+    error: OSError,
+    reason: str,
+) -> None:
+    monkeypatch.setattr(runtime_secrets, "write_files", raising(error))
+
+    assert runtime_secrets.main([str(host), "--migration", str(migration_file(tmp_path))]) == 1
+
+    assert capsys.readouterr().err == installer_stderr(
+        "write", "migration", WRITE_REFUSAL.format(reason=reason)
+    )
+
+
+@pytest.mark.parametrize("key", [ADDRESS, "region\nX", "daily_backup_x"])
+@pytest.mark.usefixtures("clock", "offline_operations_log")
+def test_an_unknown_host_setting_reaches_the_installer_without_its_name(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], key: str
+) -> None:
+    monkeypatch.setattr(runtime_secrets, "SECRETS", tmp_path / "secrets")
+    path = tmp_path / "host.json"
+    path.write_text(json.dumps({**HOST, key: 1}), encoding="utf-8")
+
+    assert runtime_secrets.main([str(path)]) == 1
+
+    error = capsys.readouterr().err
+    assert error == installer_stderr("configuration", "host", UNKNOWN_SETTING)
+    assert key not in error

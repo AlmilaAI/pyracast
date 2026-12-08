@@ -46,12 +46,9 @@ IMAGES: dict[str, tuple[str, tuple[str, ...]]] = {
     "Node.js": ("node", ("web/Dockerfile",)),
     "PostgreSQL in production and CI": ("postgres", ("deploy/postgres/Dockerfile",)),
     "PostgreSQL upgrade source": ("postgres", (POSTGRES_UPGRADE_REHEARSAL,)),
-    "Python": ("python", ("Dockerfile", ".github/workflows/ci.yml", "deploy/scan-images.sh")),
-    "RabbitMQ": (
-        "rabbitmq",
-        ("deploy/rabbitmq/Dockerfile", ".github/workflows/ci.yml", "README.md"),
-    ),
-    "RabbitMQ of the releases before the built broker": (
+    "Python": ("python", ("Dockerfile",)),
+    "RabbitMQ": ("rabbitmq", ("deploy/rabbitmq/Dockerfile",)),
+    "RabbitMQ of the live release's broker": (
         "rabbitmq",
         ("deploy/test-broker-rollback.sh",),
     ),
@@ -114,11 +111,9 @@ PINS: dict[str, list[Text | ActionInput]] = {
         Text(".python-version", rf"^{VERSION}$"),
         Text("pyproject.toml", rf'requires-python = "=={VERSION}"'),
         Text("Dockerfile", rf"FROM python:{VERSION}-"),
-        Text(".github/workflows/ci.yml", rf"python:{VERSION}-slim"),
         Text(".github/workflows/ci.yml", rf"--python {VERSION}"),
         Text(".github/workflows/ci.yml", rf"'uv', 'python', '(?:install|find)', '{VERSION}'"),
         Text(".github/workflows/release.yml", rf"--python {VERSION}"),
-        Text("deploy/scan-images.sh", rf"python:{VERSION}-slim"),
         Text("deploy/smoke.sh", rf"--python {VERSION}"),
         Text("scripts/npm_audit.py", rf'^# requires-python = "=={VERSION}"$'),
         Text("scripts/npm_audit.py.lock", rf'^requires-python = "=={VERSION}"$'),
@@ -140,11 +135,7 @@ PINS: dict[str, list[Text | ActionInput]] = {
         Text("Dockerfile", rf"ghcr\.io/astral-sh/uv:{VERSION}@"),
         Text("docs/STACK.md", rf"; uv {VERSION}"),
     ],
-    "Node.js": [
-        *action_inputs("actions/setup-node", "node-version"),
-        Text("web/Dockerfile", rf"FROM node:{VERSION}-"),
-        Text("docs/STACK.md", rf"Node\.js {VERSION} \(image and CI"),
-    ],
+    "Node.js": [Text("web/Dockerfile", rf"FROM node:{VERSION}-")],
     "Node.js local floor": [
         Text("web/package.json", rf'"node": ">={VERSION}"'),
         Text("scripts/dev.py", rf"Node\.js {VERSION}"),
@@ -158,24 +149,14 @@ PINS: dict[str, list[Text | ActionInput]] = {
         Text("docs/DEPLOYMENT.md", r"PostgreSQL (\d+\.\d+) on Alpine"),
         Text("docs/STACK.md", r"PostgreSQL (\d+\.\d+) in every cluster"),
     ],
-    "RabbitMQ": [
-        Text("deploy/rabbitmq/Dockerfile", rf"^FROM rabbitmq:{VERSION}@"),
-        Text(".github/workflows/ci.yml", rf"rabbitmq:{VERSION}@"),
-        Text("README.md", rf"rabbitmq:{VERSION}@"),
+    "RabbitMQ": [Text("deploy/rabbitmq/Dockerfile", rf"^FROM rabbitmq:{VERSION}@")],
+    "RabbitMQ for Windows development": [
         Text("scripts/start_rabbitmq.py", rf"rabbitmq-server-windows-{VERSION}\.zip"),
         Text("scripts/start_rabbitmq.py", rf"/download/v{VERSION}/"),
         Text("scripts/start_rabbitmq.py", rf"rabbitmq_server-{VERSION}"),
-        Text("docs/STACK.md", rf"RabbitMQ {VERSION}"),
     ],
-    "Traefik": [
-        Text("deploy/gateway/go.mod", rf"github\.com/traefik/traefik/v3 v{VERSION}"),
-        Text("docs/STACK.md", rf"Traefik {VERSION}"),
-    ],
-    "Go": [
-        Text("deploy/gateway/Dockerfile", rf"FROM golang:{VERSION}-"),
-        Text("deploy/gateway/go.mod", rf"^go {VERSION}$"),
-        Text("docs/STACK.md", rf"Go {VERSION}"),
-    ],
+    "Traefik": [Text("deploy/gateway/go.mod", rf"github\.com/traefik/traefik/v3 v{VERSION}")],
+    "Go": [Text("deploy/gateway/Dockerfile", rf"FROM golang:{VERSION}-")],
     "Terraform": [
         Text(".github/workflows/ci.yml", rf"terraform_version: {VERSION}"),
         Text("infra/terraform/versions.tf", rf'required_version = "= {VERSION}"'),
@@ -213,6 +194,97 @@ def test_every_location_of_a_pinned_version_names_the_same_version(name: str) ->
 
 def test_the_python_feature_release_follows_the_pinned_interpreter() -> None:
     assert single("Python").rsplit(".", 1)[0] == single("Python feature release")
+
+
+# docs/STACK.md names these by release line; Dependabot moves the one exact location.
+RELEASE_LINES = {
+    "Node.js": Text("docs/STACK.md", r"Node\.js (\d+) \(image and CI"),
+    "Go": Text("docs/STACK.md", r"Go (\d+\.\d+)(?![\d.])"),
+    "Traefik": Text("docs/STACK.md", r"Traefik (\d+)(?![\d.])"),
+    "RabbitMQ": Text("docs/STACK.md", r"RabbitMQ (\d+)(?![\d.])"),
+}
+
+
+@pytest.mark.parametrize("name", sorted(RELEASE_LINES))
+def test_the_stack_reference_names_the_release_line_of_each_single_pin(name: str) -> None:
+    (location,) = pinned(name)
+    line = RELEASE_LINES[name].values()
+
+    assert line == {".".join(single(name).split(".")[: 2 if name == "Go" else 1])}, location
+
+
+def test_the_gateway_module_needs_at_most_the_go_release_of_its_build_image() -> None:
+    (directive,) = Text("deploy/gateway/go.mod", r"^go (\d+\.\d+(?:\.\d+)?)$").values()
+    image = single("Go")
+
+    assert release(directive)[:2] == release(image)[:2]
+    assert release(directive) <= release(image)
+
+
+def test_the_windows_rabbitmq_runs_the_release_of_the_broker_image() -> None:
+    assert single("RabbitMQ for Windows development") == single("RabbitMQ"), (
+        "Move the release, the download URL, SHA256 and SERVER in scripts/start_rabbitmq.py to "
+        "the RabbitMQ release of deploy/rabbitmq/Dockerfile."
+    )
+
+
+PINNED_IMAGE_READ = re.compile(
+    r'^\s*image=\$\(python3 (\S*)deploy/pinned_image\.py"? (.+)\)$', re.M
+)
+IMAGE_CONSUMERS = {
+    (".github/workflows/ci.yml", "", "Dockerfile python --stage base"): 2,
+    (".github/workflows/ci.yml", "", "deploy/rabbitmq/Dockerfile rabbitmq"): 1,
+    ("deploy/scan-images.sh", '"$root/', '"$root/Dockerfile" python --stage base'): 1,
+    ("README.md", "", "deploy/rabbitmq/Dockerfile rabbitmq"): 1,
+}
+
+
+def test_every_consumer_of_the_python_and_rabbitmq_images_reads_their_dockerfile() -> None:
+    reads: dict[tuple[str, str, str], int] = defaultdict(int)
+    for path in IMAGE_SOURCES:
+        for source in sorted(ROOT.glob(path)):
+            text = source.read_text(encoding="utf-8")
+            for prefix, arguments in PINNED_IMAGE_READ.findall(text):
+                reads[source.relative_to(ROOT).as_posix(), prefix, arguments] += 1
+
+    assert dict(reads) == IMAGE_CONSUMERS
+
+
+NODE_RELEASE_RUN = (
+    "version=$(python3 deploy/pinned_image.py web/Dockerfile node --stage base --release)\n"
+    'echo "version=$version" >> "$GITHUB_OUTPUT"\n'
+)
+AFTER_NODE_RELEASE = "${{ !cancelled() && steps.node_release.outcome == 'success' }}"
+
+
+def node_setups() -> list[tuple[str, list[dict[str, Any]], int]]:
+    found: list[tuple[str, list[dict[str, Any]], int]] = []
+    for path in sorted(WORKFLOWS.glob("*.yml")):
+        jobs = yaml.safe_load(path.read_text(encoding="utf-8"))["jobs"]
+        for name, job in jobs.items():
+            steps = job.get("steps", [])
+            found.extend(
+                (f"{path.name} {name}", steps, index)
+                for index, step in enumerate(steps)
+                if str(step.get("uses", "")).startswith("actions/setup-node@")
+            )
+    return found
+
+
+def test_every_node_setup_takes_the_release_the_step_before_it_read_from_the_web_image() -> None:
+    setups = node_setups()
+
+    assert {job for job, _, _ in setups} >= {"ci.yml audit", "dependency-audit.yml audit"}
+    for job, steps, index in setups:
+        setup = steps[index]
+        (reader,) = [step for step in steps[:index] if step.get("id") == "node_release"]
+        assert setup["with"]["node-version"] == "${{ steps.node_release.outputs.version }}", job
+        assert setup["if"] == AFTER_NODE_RELEASE, job
+        assert reader["run"] == NODE_RELEASE_RUN, job
+        assert reader["working-directory"] == "${{ github.workspace }}", job
+        assert reader["if"] == "${{ !cancelled() && steps.checkout.outcome == 'success' }}", job
+        python = [step for step in steps if step.get("id") == "python"]
+        assert all("node" not in step["if"] for step in python), job
 
 
 def test_the_local_node_floor_admits_the_pinned_node_of_the_same_major() -> None:
@@ -492,10 +564,16 @@ def image_references(image: str, path: str) -> set[str]:
     return set(re.findall(pattern, text)) - {image}
 
 
+# The rollback rehearsal pins the base of the live release's broker, which a person moves after
+# each broker release; the same tag may since have a newer digest.
+LIVE_BROKER_BASE = "deploy/test-broker-rollback.sh"
+
+
 def test_every_image_tag_resolves_to_one_digest() -> None:
     digests: dict[tuple[str, str], set[str]] = defaultdict(set)
-    for name, tag, digest, _ in pinned_images():
-        digests[name, tag].add(digest)
+    for name, tag, digest, path in pinned_images():
+        if path != LIVE_BROKER_BASE:
+            digests[name, tag].add(digest)
 
     assert {image: found for image, found in digests.items() if len(found) != 1} == {}
 
@@ -641,34 +719,66 @@ def test_every_dependabot_update_waits_out_a_cooldown_before_it_can_release() ->
     ] == []
 
 
-def dependabot_groups() -> dict[str, list[dict[str, Any]]]:
-    return {
-        update["package-ecosystem"]: list(update.get("groups", {}).values())
-        for update in dependabot_updates()
+def dependabot_configuration() -> dict[str, Any]:
+    configuration: dict[str, Any] = yaml.safe_load(
+        (ROOT / ".github/dependabot.yml").read_text(encoding="utf-8")
+    )
+    return configuration
+
+
+def docker_ignores() -> dict[str, list[str]]:
+    (docker,) = [
+        update for update in dependabot_updates() if update["package-ecosystem"] == "docker"
+    ]
+    return {item["dependency-name"]: item.get("update-types", []) for item in docker["ignore"]}
+
+
+EVERY_UPDATE_TYPE = [
+    "version-update:semver-major",
+    "version-update:semver-minor",
+    "version-update:semver-patch",
+]
+
+
+def test_dependabot_opens_one_pull_request_a_month_for_every_ecosystem() -> None:
+    configuration = dependabot_configuration()
+
+    for update in configuration["updates"]:
+        name = update["package-ecosystem"]
+        assert "schedule" not in update, name
+        assert "groups" not in update, name
+        assert update.get("multi-ecosystem-group") == "dependencies", name
+        assert update.get("patterns") == ["*"], name
+    assert configuration.get("multi-ecosystem-groups") == {
+        "dependencies": {
+            "schedule": {"interval": "monthly", "time": "05:00", "timezone": "Europe/Istanbul"}
+        }
     }
 
 
-def test_dependabot_opens_version_updates_once_a_month() -> None:
-    schedules = {update["package-ecosystem"]: update["schedule"] for update in dependabot_updates()}
-
-    assert schedules == {
-        name: {"interval": "monthly", "time": "05:00", "timezone": "Europe/Istanbul"}
-        for name in ["uv", "github-actions", "docker", "gomod", "terraform", "npm"]
-    }
-
-
-def test_dependabot_groups_every_update_of_actions_images_modules_and_providers() -> None:
-    groups = dependabot_groups()
-
-    for name in ["github-actions", "docker", "gomod", "terraform"]:
-        assert groups[name] == [{"patterns": ["*"]}], name
-
-
-def test_dependabot_groups_uv_and_npm_updates_by_dependency_type() -> None:
-    groups = dependabot_groups()
+def test_uv_and_npm_majors_wait_two_weeks() -> None:
+    cooldowns = {update["package-ecosystem"]: update["cooldown"] for update in dependabot_updates()}
 
     for name in ["uv", "npm"]:
-        assert groups[name] == [
-            {"dependency-type": "development"},
-            {"dependency-type": "production", "update-types": ["minor", "patch"]},
-        ], name
+        assert cooldowns[name].get("semver-major-days", 0) >= 14, name
+
+
+def test_dependabot_moves_only_the_digest_of_an_image_a_person_versions() -> None:
+    ignores = docker_ignores()
+
+    for image in ["python", "postgres", "rabbitmq"]:
+        assert ignores[image] == EVERY_UPDATE_TYPE, image
+    assert ignores["node"] == ["version-update:semver-major"]
+    assert ignores["astral-sh/uv"] == []
+
+
+def test_every_dependabot_ignore_states_its_reason() -> None:
+    lines = (ROOT / ".github/dependabot.yml").read_text(encoding="utf-8").splitlines()
+    ignored = [
+        index for index, line in enumerate(lines) if line.lstrip().startswith("- dependency-name:")
+    ]
+
+    assert ignored
+    assert [
+        lines[index] for index in ignored if not lines[index - 1].lstrip().startswith("#")
+    ] == []
