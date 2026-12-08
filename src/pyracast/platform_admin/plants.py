@@ -155,7 +155,9 @@ class SiteForm(forms.Form):
         ),
     )
     eic_confirmed_as_registered = forms.BooleanField(
-        label=gettext_lazy("This code is exactly as registered with EPİAŞ"), required=False
+        label=gettext_lazy("This code is exactly as registered with EPİAŞ"),
+        required=False,
+        initial=False,
     )
     site: SiteInput
 
