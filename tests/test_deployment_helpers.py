@@ -1,36 +1,44 @@
 import ast
 import subprocess
 import sys
+import tomllib
 from pathlib import Path
 
 import pytest
 
-
-@pytest.mark.parametrize(
-    "helper",
-    [
-        "backup.py",
-        "bootstrap_database.py",
-        "edge_gate.py",
-        "host.py",
-        "host_contract.py",
-        "image_rescan.py",
-        "operations_events.py",
-        "operations_log.py",
-        "pin_release_images.py",
-        "pinned_image.py",
-        "rehearsal.py",
-        "release_record.py",
-        "release_scope.py",
-        "release_state.py",
-        "reset_database.py",
-        "runtime_secrets.py",
-        "watchdog.py",
-    ],
+ROOT = Path(__file__).resolve().parents[1]
+HOST_HELPERS = (
+    "backup.py",
+    "bootstrap_database.py",
+    "edge_gate.py",
+    "host.py",
+    "host_contract.py",
+    "image_rescan.py",
+    "operations_events.py",
+    "operations_log.py",
+    "pin_release_images.py",
+    "pinned_image.py",
+    "rehearsal.py",
+    "release_record.py",
+    "release_scope.py",
+    "release_state.py",
+    "reset_database.py",
+    "runtime_secrets.py",
+    "watchdog.py",
 )
+
+
+@pytest.mark.parametrize("helper", HOST_HELPERS)
 def test_host_helpers_accept_ubuntu_system_python_312_syntax(helper: str) -> None:
-    source = Path(__file__).resolve().parents[1] / "deploy" / helper
+    source = ROOT / "deploy" / helper
     ast.parse(source.read_text(), filename=str(source), feature_version=(3, 12))
+
+
+def test_ruff_lints_every_host_helper_for_ubuntu_system_python_312() -> None:
+    project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    targets = project["tool"]["ruff"]["per-file-target-version"]
+
+    assert [helper for helper in HOST_HELPERS if targets.get(f"deploy/{helper}") != "py312"] == []
 
 
 @pytest.mark.parametrize(
