@@ -125,7 +125,6 @@ export function EicField({ initial = "" }: { initial?: string }) {
                 })
             }
             onBlur={(event) => {
-                if (!entered) return;
                 const next = event.relatedTarget;
                 // A send reports the code itself (onInvalid); showing it here first would move the button from under the pointer.
                 const sending =
@@ -134,7 +133,7 @@ export function EicField({ initial = "" }: { initial?: string }) {
                     next.form === event.currentTarget.form;
                 setField({
                     value: entered,
-                    checked: field.checked || !sending,
+                    checked: field.checked || (entered !== "" && !sending),
                 });
             }}
             onInvalid={() =>

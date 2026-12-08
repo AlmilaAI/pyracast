@@ -245,6 +245,21 @@ test("the plant code is checked when it is left and its error clears at the keys
     await expect(length).toBeVisible();
 });
 
+test("a plant code of only spaces and invisible characters is emptied when it is left", async ({
+    page,
+}) => {
+    await declaration(page);
+    const eic = page.getByLabel(codeTexts.en.label);
+    await eic.fill(" \u200b\u00a0 ");
+    await eic.blur();
+    await expect(eic).toHaveValue("");
+    await expect(eic).not.toHaveAttribute("aria-invalid", "true");
+    await eic.fill("40W0000000000015");
+    await expect(
+        page.getByText(codeTexts.en.mistyped, { exact: true }),
+    ).toHaveCount(0);
+});
+
 test("nothing is sent while the plant code is refused and a code outside 40W is sent with a warning", async ({
     page,
 }) => {
