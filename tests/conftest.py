@@ -119,6 +119,7 @@ SUBPROCESS = frozenset(
         "test_sonar_configuration",
         "test_sonar_main",
         "test_test_settings",
+        "test_translations",
     }
 )
 

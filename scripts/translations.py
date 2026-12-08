@@ -1,5 +1,6 @@
 import argparse
 import ast
+import os
 import re
 from collections.abc import Iterable, Iterator
 from pathlib import Path
@@ -160,6 +161,16 @@ def merge_catalogs(base: Path, ours: Path, theirs: Path) -> int:
     return 0
 
 
+def _in_working_directory(path: str) -> Path:
+    """`path` with symlinks resolved. Git runs the merge driver from the top of the working tree
+    and passes its own temporary files there, so a path anywhere else is refused."""
+    directory = os.path.realpath(os.getcwd())
+    resolved = os.path.realpath(path)
+    if not resolved.startswith(directory + os.sep):
+        raise SystemExit(f"{path} is outside the working directory {directory}; refused.")
+    return Path(resolved)
+
+
 def compile_catalogs(root: Path, *, check: bool) -> int:
     for source in sorted(root.glob(CATALOGS)):
         catalog = polib.pofile(str(source), check_for_duplicates=True)
@@ -195,12 +206,15 @@ def main() -> int:
     mode.add_argument("--check", action="store_true")
     mode.add_argument("--sort", action="store_true", help="write the catalogues in order")
     mode.add_argument(
-        "--merge", nargs=3, type=Path, metavar=("BASE", "OURS", "THEIRS"), help="git merge driver"
+        "--merge",
+        nargs=3,
+        metavar=("BASE", "OURS", "THEIRS"),
+        help="git merge driver; the files must lie inside the directory it runs in",
     )
     args = parser.parse_args()
     root = Path(__file__).resolve().parents[1]
     if args.merge:
-        return merge_catalogs(*args.merge)
+        return merge_catalogs(*[_in_working_directory(path) for path in args.merge])
     if args.sort:
         sort_catalogs(root)
         return 0

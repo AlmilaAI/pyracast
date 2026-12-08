@@ -1,3 +1,7 @@
+import os
+import shutil
+import subprocess
+import sys
 from datetime import date
 from pathlib import Path
 from types import SimpleNamespace
@@ -19,6 +23,8 @@ from scripts.translations import (
 )
 
 ROOT = Path(__file__).resolve().parents[1]
+SCRIPT = ROOT / "scripts/translations.py"
+GIT = shutil.which("git")
 
 
 def ci_jobs() -> dict[str, dict[str, Any]]:
@@ -417,3 +423,70 @@ def test_git_merges_the_catalogs_with_the_merge_driver() -> None:
         'git -c merge.translations.driver="uv run --locked python scripts/translations.py'
         ' --merge %O %A %B" rebase origin/main'
     ) in page
+
+
+def merge_driver(directory: Path, *paths: Path) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(  # noqa: S603 -- The project's interpreter runs the project's script.
+        [sys.executable, str(SCRIPT), "--merge", *map(str, paths)],
+        cwd=directory,
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=60,
+    )
+
+
+@pytest.mark.parametrize("escape", ["outside", "through-parent"])
+def test_the_merge_driver_refuses_a_file_outside_its_working_directory(
+    tmp_path: Path, escape: str
+) -> None:
+    tree = tmp_path / "tree"
+    base = written(tree / "base.po", (None, "A", "a"))
+    theirs = written(tree / "theirs.po", (None, "A", "a"), (None, "B", "b"))
+    # Starts with the tree's own path, so only a separator-terminated prefix check refuses it.
+    outside = written(tmp_path / "tree.po", (None, "A", "a"))
+    before = outside.read_bytes()
+    ours = outside if escape == "outside" else tree / ".." / outside.name
+
+    result = merge_driver(tree, base, ours, theirs)
+
+    assert result.returncode != 0
+    assert outside.read_bytes() == before
+    assert "outside the working directory" in result.stderr
+
+
+def git(repository: Path, *arguments: str) -> None:
+    assert GIT is not None
+    identity = ("-c", "user.name=Test", "-c", "user.email=test@example.invalid")
+    # GIT_DIR and similar variables exported to hooks would redirect these commands into the
+    # repository that runs the tests.
+    environment = {name: value for name, value in os.environ.items() if not name.startswith("GIT_")}
+    subprocess.run(  # noqa: S603 -- Resolved git executable on a test repository.
+        [GIT, "-C", str(repository), *identity, "-c", "commit.gpgsign=false", *arguments],
+        check=True,
+        capture_output=True,
+        env=environment,
+        timeout=60,
+    )
+
+
+def test_git_runs_the_merge_driver_on_its_own_temporary_files(tmp_path: Path) -> None:
+    repository = tmp_path / "repository"
+    catalog = written(repository / "locale/django.po", (None, "A", "a"))
+    (repository / ".gitattributes").write_text(
+        "*.po merge=translations\n", encoding="utf-8", newline="\n"
+    )
+    git(repository, "init", "--quiet")
+    git(repository, "add", "--all")
+    git(repository, "commit", "--quiet", "--message", "base")
+    git(repository, "checkout", "--quiet", "-b", "theirs")
+    written(catalog, (None, "A", "a"), (None, "C", "c"))
+    git(repository, "commit", "--quiet", "--all", "--message", "theirs")
+    git(repository, "checkout", "--quiet", "-")
+    written(catalog, (None, "A", "a"), (None, "B", "b"))
+    git(repository, "commit", "--quiet", "--all", "--message", "ours")
+    driver = f'"{Path(sys.executable).as_posix()}" "{SCRIPT.as_posix()}" --merge %O %A %B'
+
+    git(repository, "-c", f"merge.translations.driver={driver}", "merge", "--no-edit", "theirs")
+
+    assert keys(catalog) == [(None, "A", "a"), (None, "B", "b"), (None, "C", "c")]
