@@ -8,7 +8,7 @@ A landing on `main` reaches production through `.github/workflows/release.yml` a
   before any cloud credential exists ([dependency-and-code-scanning.md](dependency-and-code-scanning.md)).
 - Release deploys only the current `main` commit whose CI passed `CI result` and still has its image artifact;
   a commit that `main` has moved past ends green before `deploy` and cancels itself once `deploy` has started,
-  so it records no deployment.
+  so it records no successful deployment.
 - `deploy/release_authorization.py` reads CI jobs by display name: renaming a job it names breaks releases.
 - A push of `main` skips its test suites only when the newest merge queue run of that exact commit passed every
   job and ended before `main` reached it, within 24 hours, and nothing `main` gained since its last successful
