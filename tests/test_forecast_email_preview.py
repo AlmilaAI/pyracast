@@ -290,7 +290,7 @@ def test_preview_matches_the_frozen_email_without_selecting_a_series(
     from django.test.utils import CaptureQueriesContext
 
     from pyracast.notifications.mail import build_message
-    from pyracast.notifications.preparation import prepare_delivery
+    from tests.support.notifications import prepare_without_wait
 
     system, plant, delivery, facts = method_email
     monkeypatch.setattr(timezone, "now", lambda: SLOT)
@@ -299,7 +299,7 @@ def test_preview_matches_the_frozen_email_without_selecting_a_series(
     issue(facts, TOMORROW, SLOT, 75)
 
     with transaction.atomic():
-        assert prepare_delivery(delivery, SLOT)
+        prepare_without_wait(delivery, SLOT)
         expected = build_message(delivery)
         transaction.set_rollback(True)
 

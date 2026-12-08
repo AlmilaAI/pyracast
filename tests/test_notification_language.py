@@ -13,11 +13,16 @@ from pyracast.forecasts.models import RequestAttempt
 from pyracast.notifications.jobs import process_notification
 from pyracast.notifications.mail import build_message
 from pyracast.notifications.models import NotificationDelivery
-from pyracast.notifications.preparation import prepare_delivery
 from pyracast.notifications.scheduler import enqueue_due
 from tests.support.domain import NOW
 from tests.support.method_email import TODAY, TOMORROW, enroll_reminder, issue
-from tests.support.notifications import SLOT, attached_sheet, configured, store
+from tests.support.notifications import (
+    SLOT,
+    attached_sheet,
+    configured,
+    prepare_without_wait,
+    store,
+)
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -101,7 +106,7 @@ def test_mail_rendering_restores_the_caller_language_and_preserves_typed_workboo
     delivery = NotificationDelivery.objects.get(pk=delivery_id)
     delivery.language = "tr"
     with translation.override("en"):
-        assert prepare_delivery(delivery, SLOT)
+        prepare_without_wait(delivery, SLOT)
         message = build_message(delivery)
         assert translation.get_language() == "en"
     assert "\u00fcretim tahmini" in message.body
@@ -140,7 +145,7 @@ def test_an_old_forecast_shows_its_localized_time_under_the_unavailable_sentence
     (delivery_id,) = enqueue_due(SLOT)
     delivery = NotificationDelivery.objects.get(pk=delivery_id)
     delivery.language = "tr"
-    assert prepare_delivery(delivery, SLOT)
+    prepare_without_wait(delivery, SLOT)
     message = build_message(delivery)
     assert (
         "Daha yeni tahmin verisi al\u0131namad\u0131.\n"

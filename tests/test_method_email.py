@@ -12,14 +12,18 @@ from pyracast.incidents.operations import save_incident
 from pyracast.notifications.jobs import process_notification
 from pyracast.notifications.mail import build_message
 from pyracast.notifications.models import NotificationDelivery
-from pyracast.notifications.preparation import prepare_delivery
 from pyracast.plants.models import Plant, PlantMethodFacts
 from tests.support.console_records import meter_and_calibration
 from tests.support.domain import System
 from tests.support.method_email import MORNING, TODAY, TOMORROW, UPDATE_LEAD, issue, morning_sends
 from tests.support.method_email import local_mail as local_mail
 from tests.support.method_email import method_email as method_email
-from tests.support.notifications import SLOT, attached_sheet, reminder_schedule_payload
+from tests.support.notifications import (
+    SLOT,
+    attached_sheet,
+    prepare_without_wait,
+    reminder_schedule_payload,
+)
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -153,7 +157,7 @@ def test_email_and_history_mark_the_update_issue_as_saved_only_after_the_age_lim
     update = MORNING
     selected = issue(facts, TOMORROW, update, 75, delay=timedelta(minutes=2))
 
-    assert prepare_delivery(delivery, selected.issued_at + age)
+    prepare_without_wait(delivery, selected.issued_at + age)
     delivery.refresh_from_db()
     assert delivery.method_issue_id == selected.pk
     assert delivery.forecast_kind == kind
