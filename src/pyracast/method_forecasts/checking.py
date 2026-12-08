@@ -20,11 +20,13 @@ def next_check(checks: tuple[datetime, ...], now: datetime) -> datetime | None:
     return next((at for at in checks if at > now), None)
 
 
-def due_check(slot_at: datetime, phase: SlotPhase, now: datetime) -> datetime | None:
+def due_check(slot_at: datetime, phase: SlotPhase, now: datetime) -> datetime:
+    # A job is claimable only from its available time, which never precedes the first check of
+    # its phase: a job opens at the first window check and enters catch-up at a catch-up check.
     checks = catch_up_checks(slot_at)
     if phase == SlotPhase.WINDOW:
         checks = (*window_checks(slot_at), *checks)
-    return max((at for at in checks if at <= now), default=None)
+    return max(at for at in checks if at <= now)
 
 
 def next_catch_up(slot_at: datetime, now: datetime, after: datetime | None) -> datetime | None:
