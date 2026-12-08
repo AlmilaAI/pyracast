@@ -4,8 +4,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
-# The verdict judges Sonar's prerequisites even when the scan is skipped.
-SKIPPABLE = frozenset({"sonar"})
+SONAR_JOB = "sonar"
 PROOF_JOB = "merge_proof"
 PROVEN_JOBS = frozenset(
     {
@@ -47,17 +46,23 @@ def proven(needs: Mapping[str, Mapping[str, Any]]) -> bool:
     )
 
 
-def skippable(needs: Mapping[str, Mapping[str, Any]], event: str) -> frozenset[str]:
-    base = SKIPPABLE
-    if event in {"push", "workflow_dispatch"}:
+def skippable(
+    needs: Mapping[str, Mapping[str, Any]], event: str, *, sonar_enabled: bool
+) -> frozenset[str]:
+    # The verdict judges Sonar's prerequisites even when the scan is skipped; the run that tests
+    # what lands on main must also pass the scan while Sonar is on.
+    base = frozenset() if event == "merge_group" and sonar_enabled else frozenset({SONAR_JOB})
+    if event in {"push", "workflow_dispatch", "merge_group"}:
         base |= {"same_tree"}
     if event != "push":
         return base | {PROOF_JOB}
     return base | PROVEN_JOBS if proven(needs) else base
 
 
-def failures(needs: Mapping[str, Mapping[str, Any]], event: str) -> list[str]:
-    allowed = skippable(needs, event)
+def failures(
+    needs: Mapping[str, Mapping[str, Any]], event: str, *, sonar_enabled: bool
+) -> list[str]:
+    allowed = skippable(needs, event, sonar_enabled=sonar_enabled)
     return sorted(
         name
         for name, need in needs.items()
@@ -114,14 +119,16 @@ def report_failed_jobs(
 def report_result(
     needs: Mapping[str, Mapping[str, Any]], event: str, environ: Mapping[str, str]
 ) -> int:
-    skipped = {name for name in skippable(needs, event) if needs[name]["result"] == "skipped"}
+    sonar_enabled = environ.get("SONAR_ENABLED") == "true"
+    allowed = skippable(needs, event, sonar_enabled=sonar_enabled)
+    skipped = {name for name in allowed if needs[name]["result"] == "skipped"}
     applicable = len(needs) - len(skipped)
-    if failed := failures(needs, event):
+    if failed := failures(needs, event, sonar_enabled=sonar_enabled):
         report_failed_jobs(needs, failed, applicable, environ)
         return 1
     proved = skipped & PROVEN_JOBS
     counts = (
-        f"Jobs verified by the pull request: {len(proved)}. "
+        f"Jobs verified by the merge queue run: {len(proved)}. "
         f"Other jobs skipped: {len(skipped - proved)}."
         if proved
         else f"Jobs skipped: {len(skipped)}."

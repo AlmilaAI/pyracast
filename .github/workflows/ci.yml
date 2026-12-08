@@ -5,6 +5,9 @@ on:
     branches: [main]
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
+  merge_group:
+    types: [checks_requested]
+    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -1121,7 +1124,8 @@ jobs:
   ci_result:
     name: CI result
     needs: [merge_proof, same_tree, deployment, web_production, audit, static, python_part, web_part, browser_scenarios, scientific, python_coverage, web_coverage, sonar]
-    if: *not-cancelled
+    # A skipped required check reports success, so a cancelled run must still report a failure.
+    if: ${{ always() }}
     runs-on: ubuntu-slim
     timeout-minutes: 5
     steps:
@@ -1130,6 +1134,7 @@ jobs:
         env:
           NEEDS: ${{ toJSON(needs) }}
           PULL_REQUEST_DRAFT: ${{ github.event.pull_request.draft }}
+          SONAR_ENABLED: ${{ vars.SONAR_ENABLED }}
         run: python3 scripts/ci_result.py
 
   # Outside CI result, and no repository code runs here: the push of the squash merge compares this

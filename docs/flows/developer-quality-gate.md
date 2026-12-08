@@ -1,6 +1,6 @@
 # Run the backend and frontend quality gate locally and in CI
 
-A developer runs `scripts/check.py`, the `web` npm scripts or `scripts/check_scientific.py`; GitHub Actions runs the same commands on push to `main`, pull requests that are ready for review and manual dispatch; a draft pull request runs none of them. The outcome is a pass or a nonzero exit, a 100% Python branch-coverage floor, a frontend coverage floor, and the coverage artifacts that Sonar consumes. No production data or tenant is involved; tests build their own fixtures in a throwaway test database.
+A developer runs `scripts/check.py`, the `web` npm scripts or `scripts/check_scientific.py`; GitHub Actions runs the same commands on push to `main`, pull requests that are ready for review, merge queue groups for `main` and manual dispatch; a draft pull request runs none of them. The outcome is a pass or a nonzero exit, a 100% Python branch-coverage floor, a frontend coverage floor, and the coverage artifacts that Sonar consumes. No production data or tenant is involved; tests build their own fixtures in a throwaway test database.
 
 ## Entry points
 
@@ -17,17 +17,31 @@ A push first checks whether the merged pull request verified the same tree. A pr
 
 ## Landing a pull request
 
-Protect `main` with an active ruleset that requires a pull request and one status check, `CI result`.
-Select GitHub Actions as the expected source. Enable strict checks by requiring branches to be up to
-date before merging. Leave the bypass list empty. Allow only squash merges and use the pull request
-title as the squash commit subject.
+Protect `main` with an active ruleset that requires a pull request, one status check, `CI result`,
+from GitHub Actions as the expected source, linear history, and a merge queue. Leave the bypass
+list empty. Allow only squash merges and use the pull request title as the squash commit subject,
+with no body; auto-merge stays off. Branches need not be up to date (strict checks off): the queue
+tests the exact commit that lands, which is stronger. The merge queue rule:
 
-One coordinator lands ready pull requests. Squash only when the branch is up to date with `main`
-and its `CI result` passes. As soon as the squash commit is on `main`, update the next ready branch so
-its CI runs during the preceding commit's `main` CI and Release. Resume merging once that commit's
-Release deploys it, finds nothing to ship, or confirms it was already deployed. If an operator's
-dispatch replaces the automatic run, wait for the dispatched Release. When `GCP_DEPLOY_ENABLED`
-is anything other than `true`, the Release gate ends the wait. Stop landing after a failed release.
+| Parameter | Value | Why |
+| --- | --- | --- |
+| Merge method | squash | The only allowed method; the subject is `<title> (#n)`. |
+| Grouping | all green (`ALLGREEN`) | Every commit that reaches `main` passed every required check in its own run. |
+| Entries built at once | 5 | Covers a burst of ready pull requests within the organization's concurrent-job limit. |
+| Entries merged at once | 1 to 5, no wait | A lone entry lands as soon as its run passes; ready entries land together. |
+| Check timeout | 90 min | Above the longest chain of job limits on a merge group (68 min) plus 15 min for runner pickup. A run that never reports is removed from the queue. |
+
+One coordinator lands ready pull requests. It adds a ready pull request of a branch of this
+repository whose `CI result` passed to the queue by GraphQL with its head pinned, and never updates
+the branch first. The queue builds the entry on top of the entries ahead of it and runs CI on that
+`merge_group` commit, the full gate a ready pull request gets, Sonar included while it is on. `main`
+advances only to commits whose merge queue run passed. Nothing waits for an earlier entry's push
+run or Release. A pull request that needs an earlier one deployed first is enqueued only after that
+one's release wait has ended. A commit landed inside a group is deployed by the Release of the
+group's head. After a failed Release, stop enqueueing: entries already queued still land, and their
+automatic releases hold until the operator recovers production. The way back is the earlier ruleset
+(strict checks, no merge queue) and a direct squash of an up-to-date branch; every push of `main`
+then runs in full.
 
 ## Sequence
 
@@ -121,6 +135,9 @@ Sonar runs in CI after both coverage closing jobs succeed. On a pull request run
 | An installed scientific validation fails | Both the smoke check and the forecast reference run. The job reports each failure and returns the first nonzero status. |
 | Sonar enabled but token, project key or organization missing | "Missing Sonar configuration: ...". The Sonar job fails in either workflow. |
 | The result lists a missing or unexpected job, or a required job failed, was cancelled or skipped without authorization | `CI result` fails and names the jobs. |
+| A run is cancelled, a merge queue run included | `CI result` runs under `always()` and fails, naming the cancelled jobs; a skipped required check would report success. |
+| A merge queue run fails or is cancelled | The entry leaves the queue and `main` is unchanged; the entries behind it are rebuilt without it. |
+| A merge queue run reports nothing within the check timeout (90 min) | GitHub removes the entry from the queue. |
 | A pull request is a draft (opened, pushed to, reopened or converted, which also cancels its running run) | Only `CI result` runs and fails with "A draft pull request is not verified; mark it ready for review to run CI."; nothing records a tested tree, and the release never takes the run as proof. Marking it ready starts the full run on its head. |
 | An independent job fails | Every eligible sibling finishes. The required result lists the failed, cancelled and blocked direct jobs. The recorder skips. |
 
@@ -143,8 +160,8 @@ Sonar runs in CI after both coverage closing jobs succeed. On a pull request run
 - Local static checks skip web once when dependencies are absent. Hosted Static checks requires the locked npm install to succeed, installed modules and npm. Static checks runs type generation before TypeScript and the ordinary build before its budget. The two hosted instrumented builds and the Browser scenarios build set `CI_WEB_TEST_BUILD=1` for their production build phase. The required static type check, ordinary production builds and Docker build retain type checking.
 - Selection sets in `tests/conftest.py` mark modules by name; `migration` holds the modules that move the schema to an earlier state, and `tests/test_suite_conventions.py` requires every module that drives `MigrationExecutor` or `tests.support.migrations` to be in it. After each passing database test of an `INVARIANT_AUDIT` module the stored rows are checked against the raw rules of `tests/support/invariants.py` (`STORED_RULES`); `tests/test_invariant_audit.py` stages its listed breaches of each rule on the current schema: one case per breach shows the database's own guard refusing it, a second that the audit reports exactly that rule once the guard is lifted; a rule without a breach fails the suite.
 - `tests/settings.py` fixes every settings-derived `PYRACAST_*` value in `os.environ` before importing `pyracast.settings`, so neither the shell nor a local `.env` changes test settings or the environment subprocess tests inherit; `PG*`, `PYRACAST_RABBITMQ_URL`, the live-test gates and the shard variables stay external.
-- A newer CI run on the same ref supersedes the previous run, even on the same head. This covers PR pushes, reopening, draft and ready transitions, repeat dispatches and newer main pushes. Both matrices finish eligible siblings on every event. A part whose tests step succeeded or failed uploads one-day evidence keyed by part number. A rerun replaces its part. Rerun all parts after expiry.
-- Read **CI result** for the failed direct job IDs. Each matrix counts once in the 13-job contract. The denominator omits only jobs actually skipped with permission on that event. A blocked required closer counts against the result. A proven push distinguishes actual PR-verified skips from other allowed skips.
+- A newer CI run on the same ref supersedes the previous run, even on the same head. This covers PR pushes, reopening, draft and ready transitions, repeat dispatches and newer main pushes. A merge queue ref (`refs/heads/gh-readonly-queue/main/…`) is never `refs/heads/main` or a pull request ref, so a push or a pull request update never cancels a merge queue run. CodeQL does not run on merge groups; it analyses ready pull requests and every push of `main`. Both matrices finish eligible siblings on every event. A part whose tests step succeeded or failed uploads one-day evidence keyed by part number. A rerun replaces its part. Rerun all parts after expiry.
+- Read **CI result** for the failed direct job IDs. It runs on every outcome, so a cancelled run reports a failure. Each matrix counts once in the 13-job contract. On a merge group the first job and the tree check skip, and Sonar must pass while it is on. The denominator omits only jobs actually skipped with permission on that event. A blocked required closer counts against the result. A proven push distinguishes actual PR-verified skips from other allowed skips.
 - If setup fails before a matrix suite starts, the part summary names the failed and skipped steps. Open the failed step for its command log. Green jobs omit event-only skips from their summaries. On a release-eligible main run, a failed deployment step blocks image retention, and the deployment summary identifies the prerequisite failures. A green ready PR with Sonar enabled executes 18 CI jobs over the run, plus the three separate CodeQL jobs.
 - Open the owning job for failed steps, stages and tests. Pytest records distinct failed node IDs and each observed phase, including teardown. Regular parts discover `tests` before selection; the browser job collects `tests/e2e`. Web and browser summaries identify the failing Playwright execution. Browser traces and error contexts have a separate directory per invocation and an attempt-specific three-day artifact. A red part still supplies its evidence. A closer measures coverage only when every part is complete. Once the closer writes its report, each upload is attempted even after failed tests, a missed floor or a failed sibling upload. After a failed combine an upload runs only if its file exists.
 
@@ -152,8 +169,8 @@ Sonar runs in CI after both coverage closing jobs succeed. On a pull request run
 
 - `tests/test_pytest_shard.py`: shard parsing, partition, aggregate rejections, shards of different attempts, worker mismatch, the `--help` entrypoint, a real two-shard xdist run merged through `check.main` (shards run by direct pytest calls, not `check.py --shard`), a hung test that ends its worker, a part stopped at its session limit, and the closer's integrity, incomplete and red classes with its balance and margin lines.
 - `tests/test_quality_gate.py` pins worker counts and diagnostics, catalog compilation before pytest, local and hosted web dependency discovery, the local npm modes, stage selection, argument forwarding, per-stage timing, independent failures and blocked consumers. `tests/test_release_workflow.py::test_static_validation_keeps_its_independent_commands_eligible` pins the hosted `--static-only` invocation and the commands and prerequisites for migrations, the application check, wheel build and isolated import.
-- `tests/test_release_workflow.py`: the jobs `ci_result` needs, the duplicate stop and each independent job's prerequisites, the display name of every job Release reads (each must occur once), the stop names Release may skip, one job runs both dependency audits in CI and the same steps daily and both report, the draft rule on every job without `needs`, each with a synthetic workflow for each broken shape, the small jobs run on `ubuntu-slim` within its limits and Python 3.12 and every other job on `ubuntu-latest`, and the suite against the shipped build (its command, condition, environment and build, that a failure fails the job, that `ci_result` needs its job), the first job of a push and the only jobs it may skip, each with a synthetic workflow for each broken shape.
-- `tests/test_operations_contracts.py`: CI job names, uv caches. `tests/test_ci_result.py` (a draft's run never passes; skipped suites pass only on a push whose first job passed and said proven), `tests/test_ci_artifacts.py`, `tests/test_npm_audit.py`, `tests/test_version_pins.py` (one version, digest and action commit everywhere, each image read from its one Dockerfile; CI clusters run production's PostgreSQL).
+- `tests/test_release_workflow.py`: the jobs `ci_result` needs, the duplicate stop and each independent job's prerequisites, the display name of every job Release reads (each must occur once), the stop names Release may skip, one job runs both dependency audits in CI and the same steps daily and both report, the draft rule on every job without `needs`, each with a synthetic workflow for each broken shape, the small jobs run on `ubuntu-slim` within its limits and Python 3.12 and every other job on `ubuntu-latest`, and the suite against the shipped build (its command, condition, environment and build, that a failure fails the job, that `ci_result` needs its job), the first job of a push and the only jobs it may skip, each with a synthetic workflow for each broken shape, the `merge_group` trigger, the result's `always()` condition, the concurrency group a merge queue ref never shares, and the longest chain of job limits on a merge group against the check timeout.
+- `tests/test_operations_contracts.py`: CI job names, uv caches. `tests/test_ci_result.py` (a draft's run never passes; skipped suites pass only on a push whose first job passed and said proven; a merge queue run may skip only the first job, the tree check and Sonar while it is off), `tests/test_ci_artifacts.py`, `tests/test_npm_audit.py`, `tests/test_version_pins.py` (one version, digest and action commit everywhere, each image read from its one Dockerfile; CI clusters run production's PostgreSQL).
 - `tests/test_api_schema_generation.py`: generation ignores local configuration, the runtime cookie name; `--check` reports a semantically or only formatting-wise stale `openapi.json` and stale `schema.d.ts` without writing them, reports a missing or unparsable committed file as stale, accepts current files, and returns the exit code of a missing `npx` or a failing Node tool.
 - `tests/test_browser_gateway.py`: the test gateway routes as production does, answers 502 while an upstream is down, relays only valid fields in both directions (unfolded values, NUL as SP, `Connection` options dropped, the standard reason phrase) and refuses a malformed request with 400 before its body or any upstream.
 - `tests/test_session_cookies.py`: under the `pyracast.production` cookie names and flags both `Set-Cookie` headers carry `Secure`, `Path=/` and no `Domain`.
