@@ -58,19 +58,30 @@ def eligible_mappings() -> QuerySet[OfficialScheduleMapping]:
     )
 
 
+def verified_by(revision: int | OuterRef) -> Q:
+    return Q(connection_revision_id=revision)
+
+
+def verified_by_current_meter() -> Q:
+    return Q(
+        connection_revision__connection__enabled=True,
+        connection_revision__connection__plant_id=F("plant_id"),
+        connection_revision__connection__revision=F("connection_revision__revision"),
+        connection_revision__connection__provider_plant_id=F(
+            "connection_revision__provider_plant_id"
+        ),
+        connection_revision__connection__eic=F("plant_eic"),
+        connection_revision__eic=F("plant_eic"),
+    )
+
+
+def removed_under(revision: int | OuterRef) -> Q:
+    return Q(revoked_at__isnull=False, connection_revision_id=revision)
+
+
 def eligible_collection_mappings() -> QuerySet[OfficialScheduleMapping]:
     return eligible_mappings().filter(
-        Q(connection_revision__isnull=True)
-        | Q(
-            connection_revision__connection__enabled=True,
-            connection_revision__connection__plant_id=F("plant_id"),
-            connection_revision__connection__revision=F("connection_revision__revision"),
-            connection_revision__connection__provider_plant_id=F(
-                "connection_revision__provider_plant_id"
-            ),
-            connection_revision__connection__eic=F("plant_eic"),
-            connection_revision__eic=F("plant_eic"),
-        )
+        Q(connection_revision__isnull=True) | verified_by_current_meter()
     )
 
 

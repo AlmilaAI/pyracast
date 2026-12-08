@@ -42,6 +42,7 @@ from pyracast.metering.official_schedule_precedence import (
     preferred_schedule_snapshots,
 )
 from pyracast.metering.official_schedule_scheduler import (
+    removed_under,
     resume_shadowed_schedule_jobs,
     schedule_plants,
 )
@@ -349,9 +350,7 @@ def discover_official_schedule_mapping(
         return None
     if current is not None and current.connection_revision_id == source.pk:
         return current
-    if OfficialScheduleMapping.objects.filter(
-        plant=plant, connection_revision=source, revoked_at__isnull=False
-    ).exists():
+    if OfficialScheduleMapping.objects.filter(removed_under(source.pk), plant=plant).exists():
         return None
     if deadline is None:
         deadline = monotonic() + DISCOVERY_SECONDS
@@ -361,38 +360,15 @@ def discover_official_schedule_mapping(
     return _publish_discovery(source, plant, day, pms_id, units, publication)
 
 
-@transaction.atomic
-def _publish_discovery(
-    source: EpiasConnectionRevision,
-    plant: Plant,
-    day: date,
-    pms_id: int,
-    units: dict[OfficialScheduleUnitInput, EpiasScheduleUnit],
-    publication: SchedulePublication | None,
-) -> OfficialScheduleMapping | None:
-    if publication is not None and not publication.lock_permit():
-        return None
+def _lock_plan_scope(plant: Plant) -> None:
     Tenant.objects.select_for_update().filter(pk=plant.region.tenant_id).first()
     Region.objects.select_for_update().filter(pk=plant.region_id).first()
     Plant.objects.select_for_update().filter(pk=plant.pk).first()
-    if publication is not None and not publication.lock_current_job():
-        return None
-    if (
-        not _trusted_meter_revisions().filter(pk=source.pk, eic=source.eic).exists()
-        or OfficialScheduleMapping.objects.filter(
-            plant=plant, connection_revision=source, revoked_at__isnull=False
-        ).exists()
-    ):
-        return None
-    mappings = _mappings().filter(plant=plant)
-    current = preferred_schedule_mappings(mappings, day).first()
-    if current is not None:
-        if current.source == OfficialScheduleSource.MANUAL:
-            return None
-        if current.connection_revision_id == source.pk:
-            return current
-        _close_mapping(current, day)
-    automatic = mappings.filter(source=OfficialScheduleSource.EPIAS_PMS)
+
+
+def _automatic_period(
+    automatic: QuerySet[OfficialScheduleMapping], day: date
+) -> tuple[date, date | None]:
     first = day - timedelta(days=AUTO_HISTORY_DAYS)
     previous_end = (
         automatic.filter(ends_before__lte=day)
@@ -408,6 +384,37 @@ def _publish_discovery(
         .values_list("starts_on", flat=True)
         .first()
     )
+    return first, last
+
+
+@transaction.atomic
+def _publish_discovery(
+    source: EpiasConnectionRevision,
+    plant: Plant,
+    day: date,
+    pms_id: int,
+    units: dict[OfficialScheduleUnitInput, EpiasScheduleUnit],
+    publication: SchedulePublication | None,
+) -> OfficialScheduleMapping | None:
+    if publication is not None and not publication.lock_permit():
+        return None
+    _lock_plan_scope(plant)
+    if publication is not None and not publication.lock_current_job():
+        return None
+    if (
+        not _trusted_meter_revisions().filter(pk=source.pk, eic=source.eic).exists()
+        or OfficialScheduleMapping.objects.filter(removed_under(source.pk), plant=plant).exists()
+    ):
+        return None
+    mappings = _mappings().filter(plant=plant)
+    current = preferred_schedule_mappings(mappings, day).first()
+    if current is not None:
+        if current.source == OfficialScheduleSource.MANUAL:
+            return None
+        if current.connection_revision_id == source.pk:
+            return current
+        _close_mapping(current, day)
+    first, last = _automatic_period(mappings.filter(source=OfficialScheduleSource.EPIAS_PMS), day)
     _reject_shared_units(plant, tuple(units), first, last)
     mapping = OfficialScheduleMapping.objects.create(
         plant=plant,

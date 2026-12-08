@@ -36,6 +36,7 @@ from pyracast.metering.models import (
     OfficialScheduleMapping,
     ScheduleDiscoveryJob,
 )
+from pyracast.metering.official_schedule_scheduler import removed_under, verified_by
 from pyracast.plants.models import active_plant
 from pyracast.regions.models import approved_at_current_revision
 
@@ -79,11 +80,9 @@ def enqueue_discovery(now: datetime) -> None:
     existing = (
         _current_mappings(now)
         .filter(plant_id=OuterRef("connection__plant_id"))
-        .filter(Q(connection_revision__isnull=True) | Q(connection_revision_id=OuterRef("pk")))
+        .filter(Q(connection_revision__isnull=True) | verified_by(OuterRef("pk")))
     )
-    revoked = OfficialScheduleMapping.objects.filter(
-        connection_revision_id=OuterRef("pk"), revoked_at__isnull=False
-    )
+    revoked = OfficialScheduleMapping.objects.filter(removed_under(OuterRef("pk")))
     identifiers = (
         _revisions()
         .filter(
@@ -149,7 +148,7 @@ def _claim(job_id: int, now: datetime) -> DiscoveryLease | None:
         or active.filter(connection_revision__isnull=True).exists()
     ):
         _save_outcome(job, EpiasJobStatus.SUPERSEDED)
-    elif active.filter(connection_revision=revision).exists():
+    elif active.filter(verified_by(revision.pk)).exists():
         _save_outcome(job, EpiasJobStatus.SUCCEEDED)
     elif PROVIDER_JOB.exhausted(job.attempts):
         _save_outcome(job, EpiasJobStatus.FAILED, OfficialScheduleDiscoveryError.PROVIDER_FAILURE)
@@ -280,8 +279,7 @@ def due_discoveries(now: datetime) -> QuerySet[ScheduleDiscoveryJob]:
 
 def actionable_discovery(now: datetime) -> bool:
     covered = _current_mappings(now).filter(
-        Q(connection_revision__isnull=True)
-        | Q(connection_revision_id=OuterRef("connection_revision_id")),
+        Q(connection_revision__isnull=True) | verified_by(OuterRef("connection_revision_id")),
         plant_id=OuterRef("connection_revision__connection__plant_id"),
     )
     return (
