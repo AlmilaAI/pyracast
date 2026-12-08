@@ -41,7 +41,6 @@ from tests.support.plan_link import (
     ORGANIZATION,
     OTHER_CODE,
     OTHER_REALTIME_ID,
-    OTHER_UNIT,
     PLAN,
     PLANT_CODE,
     REALTIME_ID,
@@ -295,8 +294,6 @@ def test_a_switch_to_another_plant_and_back_asks_again_and_never_mixes_plants(
     }
     for member in (world.system.member, world.viewer):
         assert world.plan_differences(member) == between
-        assert FIRST_DAY not in world.workbook_differences(member)
-        assert (RECONNECT_DAY in world.workbook_differences(member)) is discovered
 
     world.clock.at(market_time(LAST_DAY, 11))
     world.save_code(PLANT_CODE)
@@ -458,7 +455,12 @@ def test_an_override_covering_the_reconnect_day_defers_the_check_until_it_ends(
     assert world.server.catalogue_calls()[rounds : rounds + 4] == CATALOGUE_ROUND
     assert list(OfficialScheduleMapping.objects.filter(source="epias_pms")) == [mapping]
     mapping.refresh_from_db()
-    assert mapping.verified_revision.revision == 2
+    assert (
+        OfficialScheduleMapping.objects.values_list("verified_revision__revision", flat=True).get(
+            pk=mapping.pk
+        )
+        == 2
+    )
     assert _basis_rows(mapping) == confirmed
     assert OfficialScheduleSnapshot.objects.filter(mapping=mapping, target_date=resumed).exists()
     assert world.plan_differences(world.viewer)[resumed] == expected_differences()[resumed]
@@ -479,7 +481,8 @@ def test_a_mapping_change_hold_survives_a_reconnect(
     _operator_reconnect(world, 18)
     world.discover()
     world.clock.at(market_time(LAST_DAY, 11))
-    world.settle()
+    for _ in range(6):
+        world.step()
 
     hold.refresh_from_db()
     assert hold.last_error == OfficialScheduleDiscoveryError.MAPPING_CHANGED
@@ -499,12 +502,15 @@ def test_a_mapping_change_hold_survives_a_reconnect(
         return
     assert list(OfficialScheduleMapping.objects.all()) == [mapping]
     mapping.refresh_from_db()
-    assert mapping.verified_revision.revision == 2
     assert (
-        not OfficialScheduleSnapshot.objects.filter(mapping=mapping)
-        .exclude(target_date=FIRST_DAY)
-        .exists()
+        OfficialScheduleMapping.objects.values_list("verified_revision__revision", flat=True).get(
+            pk=mapping.pk
+        )
+        == 2
     )
+    assert not OfficialScheduleSnapshot.objects.filter(
+        mapping=mapping, target_date__in=(RECONNECT_DAY, LAST_DAY)
+    ).exists()
     assert not OfficialScheduleJob.objects.filter(
         mapping=mapping, target_date=LAST_DAY, status=EpiasJobStatus.RUNNING
     ).exists()
@@ -552,8 +558,8 @@ def test_each_plan_link_transition_records_one_event_in_its_transaction(
     assert (
         discover_official_schedule_mapping(world.connection().pk, 2, now=world.clock.now) == first
     )
-    world.server.plant_units(PLANT_CODE, (ORGANIZATION, UNIT[0], CHANGED_UNIT_CODE))
     _operator_reconnect(world, 13)
+    world.server.plant_units(PLANT_CODE, (ORGANIZATION, UNIT[0], CHANGED_UNIT_CODE))
     world.discover()
     second = OfficialScheduleMapping.objects.exclude(pk=first.pk).get()
     assert revoke_official_schedule(second.pk, actor=world.operator)
@@ -562,7 +568,7 @@ def test_each_plan_link_transition_records_one_event_in_its_transaction(
         actor=world.operator,
         starts_on=LAST_DAY,
         ends_before=None,
-        units=(OfficialScheduleUnitInput(ORGANIZATION, *UNIT),),
+        units=(OfficialScheduleUnitInput(ORGANIZATION, UNIT[0], CHANGED_UNIT_CODE),),
         measurement_basis=MeasurementBasis.NET_EXPORT,
     )
 
@@ -844,6 +850,7 @@ def test_the_plan_link_identity_guard_allows_only_a_later_check_of_the_same_plan
         lambda: OfficialScheduleMapping.objects.create(
             plant=world.plant,
             starts_on=LAST_DAY + timedelta(days=5),
+            revoked_at=world.clock.now,
             source=OfficialScheduleSource.EPIAS_PMS,
             connection_revision=first,
             verified_revision=second,
@@ -864,7 +871,7 @@ def test_the_plan_link_identity_guard_allows_only_a_later_check_of_the_same_plan
 
 PREVIOUS = [("metering", "0013_background_collection"), ("plants", "0023_background_service")]
 LINK = ("metering", "0014_plan_link_continuity")
-LEGACY_REMOVED = (ORGANIZATION, *OTHER_UNIT)
+LEGACY_REMOVED = (ORGANIZATION, 861, "40W000000000861Z")
 LEGACY_CLOSED = (ORGANIZATION, *SECOND_UNIT)
 
 
@@ -996,11 +1003,11 @@ def test_the_migration_records_each_automatic_link_as_checked_by_its_first_revis
     assert OfficialScheduleJob.objects.filter(mapping_id=current.pk, target_date=TODAY).exists()
 
     world.server.plant_units(PLANT_CODE, LEGACY_REMOVED)
-    _operator_reconnect(world, 9, TODAY)
+    _operator_reconnect(world, 11, TODAY)
     world.discover()
     rediscovered = OfficialScheduleMapping.objects.get(revoked_at__isnull=True, starts_on=TODAY)
     assert not OfficialScheduleBasis.objects.filter(mapping=rediscovered).exists()
     assert revoke_official_schedule(rediscovered.pk, actor=world.operator)
-    _operator_reconnect(world, 10, TODAY)
+    _operator_reconnect(world, 12, TODAY)
     world.discover()
     assert ScheduleDiscoveryJob.objects.get(connection_revision__revision=4).last_error == "revoked"

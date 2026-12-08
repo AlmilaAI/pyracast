@@ -209,6 +209,7 @@ def _finish(
             "epias_schedule_discovery_unmatched": OfficialScheduleDiscoveryError.UNMATCHED,
             "epias_schedule_discovery_ambiguous": OfficialScheduleDiscoveryError.AMBIGUOUS,
             "epias_schedule_unit_scope_overlap": OfficialScheduleDiscoveryError.AMBIGUOUS,
+            "epias_schedule_plan_link_revoked": OfficialScheduleDiscoveryError.REVOKED,
         }
         reason = identities.get(str(error), reason)
     exhausted = PROVIDER_JOB.exhausted(job.attempts)

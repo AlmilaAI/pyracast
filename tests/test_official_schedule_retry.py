@@ -215,6 +215,7 @@ def test_resuming_rate_limited_collection_keeps_the_jobs_delay_and_attempts(
         mapping = OfficialScheduleMapping.objects.create(
             plant=plant,
             connection_revision=revision,
+            verified_revision=revision,
             source=OfficialScheduleSource.EPIAS_PMS,
             plant_eic=revision.eic,
             pms_plant_id=22,

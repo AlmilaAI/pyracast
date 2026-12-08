@@ -87,6 +87,14 @@ class PlantEventAction(models.TextChoices):
         "Automatic calibration skipped",
     )
     OUTAGE_HISTORY_RECHECKED = "outage_history_rechecked", "Outage history rechecked"
+    PLAN_LINK_STARTED = "plan_link_started", gettext_lazy("Plan link started")
+    PLAN_LINK_REVERIFIED = "plan_link_reverified", gettext_lazy("Plan link checked again")
+    PLAN_LINK_ENDED = "plan_link_ended", gettext_lazy("Plan link ended")
+    PLAN_LINK_REVOKED = "plan_link_revoked", gettext_lazy("Plan link removed")
+    PLAN_BASIS_CONFIRMED = (
+        "plan_basis_confirmed",
+        gettext_lazy("What the plan measures was confirmed"),
+    )
 
 
 CONFIGURATION_PARAMETERS = (

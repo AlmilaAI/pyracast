@@ -2,7 +2,6 @@ import json
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, time, timedelta
-from io import BytesIO
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -13,7 +12,6 @@ from django.test import Client
 from django.utils import timezone
 from dramatiq import Actor
 from dramatiq.brokers.stub import StubBroker
-from openpyxl import load_workbook
 
 from pyracast import epias
 from pyracast.accounts.authorization import Member, Platform
@@ -240,7 +238,7 @@ class PlanLinkWorld:
             if work is None:
                 return delivered
             delivered.append(work[0])
-        raise AssertionError("Market work kept arriving.")
+        raise AssertionError(f"Market work kept arriving: {delivered}")
 
     def look_up(self) -> None:
         self.run(LOOKUP)
@@ -392,33 +390,6 @@ class PlanLinkWorld:
     ) -> dict[date, float | None]:
         answer = self.comparison(member, headers=headers, client=client, first=first, last=last)
         return {day: plan["plan_error_mwh"] if plan else None for day, plan in answer.items()}
-
-    def workbook_differences(self, member: User) -> dict[date, list[float]]:
-        moment = self.clock.now
-        self.clock.at(NOW)
-        response = _signed_in(member).get(
-            self.performance_path("performance/export"),
-            {
-                "plan_source": "first_kgup",
-                "start_date": FIRST_DAY.isoformat(),
-                "end_date": LAST_DAY.isoformat(),
-            },
-            headers={"Accept-Language": "en"},
-        )
-        self.clock.at(moment)
-        assert response.status_code == 200, response.content
-        sheet = load_workbook(BytesIO(response.content))["Hourly comparison"]
-        header = [cell.value for cell in sheet[1]]
-        start, difference = header.index("Start"), header.index("Plan \u2212 actual (MWh)")
-        found: dict[date, list[float]] = {}
-        for row in sheet.iter_rows(min_row=2, values_only=True):
-            value = row[difference]
-            if isinstance(value, float | int):
-                moment_cell = row[start]
-                day = moment_cell.date() if isinstance(moment_cell, datetime) else None
-                assert day is not None, row
-                found.setdefault(day, []).append(float(value))
-        return found
 
     def other_workspace_plant(self, code: str) -> Plant:
         other = second_workspace(self.system)

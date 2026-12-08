@@ -47,7 +47,14 @@ from pyracast.metering.official_schedule_scheduler import (
     resume_shadowed_schedule_jobs,
     schedule_plants,
 )
-from pyracast.plants.models import MeasurementBasis, Plant, active_plant
+from pyracast.metering.plan_identity import (
+    continues_plan_link,
+    mapping_plan_identity,
+    plan_identity,
+    vetoed,
+)
+from pyracast.plants.events import record_plant_event
+from pyracast.plants.models import MeasurementBasis, Plant, PlantEventAction, active_plant
 from pyracast.plants.plan_source import OfficialPlanHour
 from pyracast.regions.models import Region, approved_at_current_revision
 
@@ -241,7 +248,7 @@ def configure_official_schedule(
                 or previous.starts_on >= starts_on
             ):
                 raise EpiasError("epias_schedule_mapping_overlap", retryable=False)
-            _close_mapping(previous, starts_on)
+            _close_mapping(previous, starts_on, actor)
         mapping = OfficialScheduleMapping.objects.create(
             plant=plant,
             starts_on=starts_on,
@@ -250,18 +257,45 @@ def configure_official_schedule(
             configured_by=actor,
         )
         _save_units(mapping, confirmed)
+        record_plan_link_event(PlantEventAction.PLAN_LINK_STARTED, mapping, actor)
         if conflicts and ends_before is not None:
             resume_shadowed_schedule_jobs(plant.pk, ends_before, None, now=timezone.now())
     return mapping
 
 
-def _close_mapping(mapping: OfficialScheduleMapping, ends_before: date) -> None:
+def record_plan_link_event(
+    action: PlantEventAction,
+    mapping: OfficialScheduleMapping,
+    actor: User | None,
+    **details: object,
+) -> None:
+    verified = mapping.verified_revision
+    record_plant_event(
+        action,
+        plant_id=mapping.plant_id,
+        actor=actor,
+        details={
+            "mapping_id": mapping.pk,
+            "source": mapping.source,
+            "starts_on": mapping.starts_on.isoformat(),
+            "ends_before": mapping.ends_before.isoformat() if mapping.ends_before else None,
+            "revision": verified.revision if verified is not None else None,
+            "measurement_basis": mapping.measurement_basis,
+            **details,
+        },
+    )
+
+
+def _close_mapping(
+    mapping: OfficialScheduleMapping, ends_before: date, actor: User | None = None
+) -> None:
     if mapping.starts_on < ends_before:
         mapping.ends_before = ends_before
         mapping.save(update_fields=("ends_before",))
     else:
         mapping.revoked_at = timezone.now()
         mapping.save(update_fields=("revoked_at",))
+    record_plan_link_event(PlantEventAction.PLAN_LINK_ENDED, mapping, actor)
 
 
 def _trusted_meter_revisions() -> QuerySet[EpiasConnectionRevision]:
@@ -349,7 +383,7 @@ def discover_official_schedule_mapping(
     current = preferred_schedule_mappings(_mappings().filter(plant=plant), day).first()
     if current is not None and current.source == OfficialScheduleSource.MANUAL:
         return None
-    if current is not None and current.connection_revision_id == source.pk:
+    if current is not None and current.verified_revision_id == source.pk:
         return current
     if OfficialScheduleMapping.objects.filter(removed_under(source.pk), plant=plant).exists():
         return None
@@ -408,12 +442,23 @@ def _publish_discovery(
     ):
         return None
     mappings = _mappings().filter(plant=plant)
-    current = preferred_schedule_mappings(mappings, day).first()
+    current = (
+        preferred_schedule_mappings(mappings, day)
+        .select_related("plant", "verified_revision")
+        .first()
+    )
+    identity = plan_identity(plant.pk, source.eic, (unit.uevcb_eic for unit in units))
     if current is not None:
         if current.source == OfficialScheduleSource.MANUAL:
             return None
-        if current.connection_revision_id == source.pk:
+        if current.verified_revision_id == source.pk:
             return current
+        previous = current.verified_revision
+        if previous is not None and continues_plan_link(current, source, identity):
+            return _reverify(current, previous, source, units)
+    if vetoed(plant, identity):
+        raise EpiasError("epias_schedule_plan_link_revoked", retryable=False)
+    if current is not None:
         _close_mapping(current, day)
     first, last = _automatic_period(mappings.filter(source=OfficialScheduleSource.EPIAS_PMS), day)
     _reject_shared_units(plant, tuple(units), first, last)
@@ -423,11 +468,31 @@ def _publish_discovery(
         ends_before=last,
         source=OfficialScheduleSource.EPIAS_PMS,
         connection_revision=source,
+        verified_revision=source,
         plant_eic=source.eic,
         pms_plant_id=pms_id,
     )
     _save_units(mapping, units)
+    record_plan_link_event(PlantEventAction.PLAN_LINK_STARTED, mapping, None)
     return mapping
+
+
+def _reverify(
+    current: OfficialScheduleMapping,
+    previous: EpiasConnectionRevision,
+    source: EpiasConnectionRevision,
+    units: dict[OfficialScheduleUnitInput, EpiasScheduleUnit],
+) -> OfficialScheduleMapping:
+    _reject_shared_units(current.plant, tuple(units), current.starts_on, current.ends_before)
+    current.verified_revision = source
+    current.save(update_fields=("verified_revision",))
+    record_plan_link_event(
+        PlantEventAction.PLAN_LINK_REVERIFIED,
+        current,
+        None,
+        previous_revision=previous.revision,
+    )
+    return current
 
 
 @transaction.atomic
@@ -456,13 +521,24 @@ def confirm_official_schedule_basis(
             return latest
         if starts_on is None:
             raise EpiasError("official_schedule_basis_confirmed", retryable=False)
-    return confirmations.create(
+    confirmation = confirmations.create(
         mapping=mapping,
         starts_on=first,
         measurement_basis=measurement_basis,
         confirmed_by=actor,
         confirmed_at=timezone.now(),
     )
+    record_plant_event(
+        PlantEventAction.PLAN_BASIS_CONFIRMED,
+        plant_id=mapping.plant_id,
+        actor=actor,
+        details={
+            "mapping_id": mapping.pk,
+            "starts_on": first.isoformat(),
+            "measurement_basis": measurement_basis,
+        },
+    )
+    return confirmation
 
 
 @transaction.atomic
@@ -480,19 +556,41 @@ def revoke_official_schedule(mapping_id: int, *, actor: User) -> bool:
     Tenant.objects.select_for_update().filter(pk=tenant_id).first()
     Region.objects.select_for_update().filter(pk=region_id).first()
     Plant.objects.select_for_update().filter(pk=plant_id).first()
-    mapping = OfficialScheduleMapping.objects.filter(pk=mapping_id, revoked_at__isnull=True).first()
+    mapping = (
+        OfficialScheduleMapping.objects.filter(pk=mapping_id, revoked_at__isnull=True)
+        .select_related("verified_revision")
+        .first()
+    )
     if mapping is None:
         return False
     now = timezone.now()
-    mapping.revoked_at = now
-    mapping.save(update_fields=("revoked_at",))
+    removed = [mapping]
+    if mapping.source == OfficialScheduleSource.EPIAS_PMS:
+        removal = mapping_plan_identity(mapping)
+        removed = [
+            candidate
+            for candidate in OfficialScheduleMapping.objects.filter(
+                plant_id=plant_id,
+                source=OfficialScheduleSource.EPIAS_PMS,
+                plant_eic=mapping.plant_eic,
+                revoked_at__isnull=True,
+            )
+            .select_related("verified_revision")
+            .order_by("pk")
+            if mapping_plan_identity(candidate) == removal
+        ]
+    for row in removed:
+        row.revoked_at = now
+        row.revoked_by = actor
+        row.save(update_fields=("revoked_at", "revoked_by"))
+        record_plan_link_event(PlantEventAction.PLAN_LINK_REVOKED, row, actor)
     if mapping.source == OfficialScheduleSource.MANUAL:
         resume_shadowed_schedule_jobs(plant_id, mapping.starts_on, mapping.ends_before, now=now)
     return True
 
 
 def _mapping_source_current(mapping: OfficialScheduleMapping) -> bool:
-    revision_id = mapping.connection_revision_id
+    revision_id = mapping.verified_revision_id
     if revision_id is None:
         return mapping.source == OfficialScheduleSource.MANUAL
     return (
@@ -535,7 +633,9 @@ def collect_official_schedule(
         if deadline is None:
             deadline = monotonic() + DISCOVERY_SECONDS
         pms_id, identities = _pms_identity(provider, mapping.plant_eic, target_date, deadline)
-        if {eic for _, eic in identities} != {unit.uevcb_eic for unit in units}:
+        if plan_identity(
+            mapping.plant_id, mapping.plant_eic, (eic for _, eic in identities)
+        ) != mapping_plan_identity(mapping):
             raise EpiasError("epias_schedule_identity_mismatch", retryable=False)
         verified = _discover_units(provider, identities, target_date, deadline)
         dated_by_eic = {unit.uevcb_eic: unit for unit in verified}

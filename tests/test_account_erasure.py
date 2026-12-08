@@ -182,6 +182,7 @@ KEPT = {
     "metering.EpiasConnection.disconnected_by": HISTORY,
     "metering.OfficialScheduleBasis.confirmed_by": HISTORY,
     "metering.OfficialScheduleMapping.configured_by": HISTORY,
+    "metering.OfficialScheduleMapping.revoked_by": HISTORY,
     "change_requests.ChangeRequest.proposed_by": HISTORY,
     "change_requests.ChangeRequest.reviewed_by": HISTORY,
 }

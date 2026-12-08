@@ -155,6 +155,7 @@
               <input type="hidden" name="action" value="revoke">
               <input type="hidden" name="mapping" value="{{ mapping.pk|unlocalize }}">
               <button class="btn btn--quiet" type="submit">{% translate "Revoke this mapping" %}</button>
+              {% if mapping.connection_revision_id %}<p class="row-meta">{% translate "Removes these market units from this plant for all dates. Their plans are no longer collected or compared. Automatic matching will not add them again." %}</p>{% endif %}
             </form>
           {% endif %}
         </li>

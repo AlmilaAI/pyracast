@@ -370,6 +370,7 @@ def test_discovery_keeps_automatic_scope_between_and_beyond_manual_periods(
             plant_eic=PLANT_EIC,
             pms_plant_id=71,
             connection_revision=revision,
+            verified_revision=revision,
         )
 
 

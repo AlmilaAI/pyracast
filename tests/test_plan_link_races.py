@@ -156,7 +156,12 @@ def test_two_results_of_one_discovery_publish_one_link_and_one_event(
 
     [mapping] = OfficialScheduleMapping.objects.filter(plant=world.plant)
     assert mappings == {mapping}
-    assert mapping.verified_revision.revision == revision
+    assert (
+        OfficialScheduleMapping.objects.values_list("verified_revision__revision", flat=True).get(
+            pk=mapping.pk
+        )
+        == revision
+    )
     action = "plan_link_started" if revision == 1 else "plan_link_reverified"
     assert PlantEvent.objects.filter(action=action).count() == 1
 
@@ -195,7 +200,12 @@ def test_a_collector_holding_the_market_permit_blocks_the_reverification(
             assert (account.kind, account.work_id, account.lease_token) == held
             assert EpiasConnectionRevision.objects.count() == revisions
             mapping.refresh_from_db()
-            assert mapping.verified_revision.revision == 1
+            assert (
+                OfficialScheduleMapping.objects.values_list(
+                    "verified_revision__revision", flat=True
+                ).get(pk=mapping.pk)
+                == 1
+            )
         finally:
             release.set()
         collecting.result(timeout=30)
