@@ -270,7 +270,8 @@ def _assert_plan_kept_without_difference(world: PlanLinkWorld, member: User, day
         False,
     )
     assert kept["plan_error_mwh"] is None
-    assert world.workbook_plans(member)[day] == WorkbookPlanDay(float(planned_noon(day)), None, ())
+    planned = float(planned_noon(day))
+    assert world.workbook_plans(member)[day] == WorkbookPlanDay(planned, None, (planned, None))
 
 
 @pytest.mark.parametrize("discovered", [False, True], ids=["unchecked", "checked"])
@@ -302,10 +303,11 @@ def test_a_switch_to_another_plant_and_back_asks_again_and_never_mixes_plants(
         _assert_plan_kept_without_difference(world, member, FIRST_DAY)
         own_day = world.workbook_plans(member)[RECONNECT_DAY]
         if discovered:
-            assert (own_day.planned, own_day.difference) == (own_plan, own_difference)
-            assert own_difference in own_day.hourly_differences
+            assert own_day == WorkbookPlanDay(
+                own_plan, own_difference, (own_plan, own_difference)
+            )
         else:
-            assert own_day == WorkbookPlanDay(None, None, ())
+            assert own_day == WorkbookPlanDay(None, None, None)
 
     world.clock.at(market_time(LAST_DAY, 11))
     world.save_code(PLANT_CODE)
@@ -329,23 +331,64 @@ def test_a_plan_is_not_compared_with_production_entered_while_another_code_await
     world.clock.at(market_time(RECONNECT_DAY, 11))
     world.save_code(OTHER_CODE)
     assert not world.connection().enabled
-    noon = market_time(FIRST_DAY, 12)
+    _reading_under_current_configuration(world, FIRST_DAY)
+
+    for member in (world.system.member, world.viewer):
+        _assert_plan_kept_without_difference(world, member, FIRST_DAY)
+
+
+def _reading_under_current_configuration(world: PlanLinkWorld, day: date) -> None:
+    world.plant.refresh_from_db()
     configuration = world.plant.current_configuration
     assert configuration is not None
     assert configuration.eic == OTHER_CODE
+    noon = market_time(day, 12)
     ProductionObservation.objects.create(
         plant=world.plant,
         configuration=configuration,
         starts_at=noon,
         ends_at=noon + timedelta(hours=1),
-        energy_mwh=5.0,
+        energy_mwh=float(measured_noon(day, OTHER_REALTIME_ID)),
         recorded_by=world.system.member,
         source="meter",
         quality="valid",
     )
 
+
+@pytest.mark.parametrize("connected", [False, True], ids=["awaiting_check", "connected"])
+def test_a_manual_plan_is_compared_only_with_production_of_the_plant_code_it_was_set_for(
+    plan_link_world: PlanLinkWorld, connected: bool
+) -> None:
+    world = plan_link_world
+    world.connect()
+    world.clock.at(market_time(FIRST_DAY, 10))
+    configure_official_schedule(
+        world.plant.pk,
+        actor=world.operator,
+        starts_on=FIRST_DAY,
+        ends_before=None,
+        units=(OfficialScheduleUnitInput(ORGANIZATION, *UNIT),),
+        measurement_basis=MeasurementBasis.NET_EXPORT,
+    )
+    world.collect(FIRST_DAY)
+    world.meter_readings((FIRST_DAY,))
     for member in (world.system.member, world.viewer):
-        _assert_plan_kept_without_difference(world, member, FIRST_DAY)
+        assert world.plan_differences(member)[FIRST_DAY] == expected_differences()[FIRST_DAY]
+    world.collect(RECONNECT_DAY)
+
+    world.clock.at(market_time(RECONNECT_DAY, 17))
+    world.save_code(OTHER_CODE)
+    if connected:
+        world.look_up()
+        assert world.connection().eic == OTHER_CODE
+        world.meter_readings((RECONNECT_DAY,))
+    else:
+        assert not world.connection().enabled
+        _reading_under_current_configuration(world, RECONNECT_DAY)
+
+    for member in (world.system.member, world.viewer):
+        for day in (FIRST_DAY, RECONNECT_DAY):
+            _assert_plan_kept_without_difference(world, member, day)
 
 
 @pytest.mark.parametrize("discovered", [False, True], ids=["unchecked", "checked"])

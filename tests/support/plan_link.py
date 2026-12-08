@@ -203,7 +203,7 @@ class MarketClock:
 class WorkbookPlanDay:
     planned: float | None
     difference: float | None
-    hourly_differences: tuple[float, ...]
+    noon: tuple[float | None, float | None] | None
 
 
 def _sheet_rows(sheet: Any) -> list[dict[str, Any]]:
@@ -436,13 +436,14 @@ class PlanLinkWorld:
         assert response.status_code == 200, response.content
         workbook = load_workbook(BytesIO(response.content))
         plan, difference = "Plant plan (KGÜP), MWh", "Plan \u2212 actual (MWh)"
-        hourly: dict[date, list[float]] = {}
-        for row in _sheet_rows(workbook["Hourly comparison"]):
-            if row[difference] is not None:
-                hourly.setdefault(_day_of(row["Start"]), []).append(float(row[difference]))
+        noon = {
+            row["Start"].date(): (row[plan], row[difference])
+            for row in _sheet_rows(workbook["Hourly comparison"])
+            if row["Start"].time() == time(12)
+        }
         return {
             _day_of(row["Date"]): WorkbookPlanDay(
-                row[plan], row[difference], tuple(hourly.get(_day_of(row["Date"]), ()))
+                row[plan], row[difference], noon.get(_day_of(row["Date"]))
             )
             for row in _sheet_rows(workbook["Daily comparison"])
         }
