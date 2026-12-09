@@ -475,35 +475,51 @@ jobs:
         run: |
           set -euo pipefail
           umask 077
-          stage="/run/pyracast-release-$RELEASE_SHA-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
-          unit="${stage#/run/}.service"
+          run_stage="/run/pyracast-release-$RELEASE_SHA-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          stages=()
           local_stage="$(mktemp -d)"
           ssh=(gcloud compute ssh "$GCP_INSTANCE" --project="$GCP_PROJECT_ID" --zone="$GCP_ZONE"
             --tunnel-through-iap --ssh-key-expire-after=1h --quiet)
           cleanup() {
             rm -f "$local_stage/migration.json" "$local_stage/release.tar.gz"
             rmdir "$local_stage"
-            "${ssh[@]}" --command="if sudo systemctl is-active --quiet '$unit'; then echo 'The release unit $unit still runs; its stage stays until the host restarts.'; else sudo rm -rf -- '$stage'; fi" || true
+            local stage unit
+            for stage in "${stages[@]}"; do
+              unit="${stage#/run/}.service"
+              "${ssh[@]}" --command="if sudo systemctl is-active --quiet '$unit'; then echo 'The release unit $unit still runs; its stage stays until the host restarts.'; else sudo rm -rf -- '$stage'; fi" || true
+            done
           }
           trap cleanup EXIT
           git archive --format=tar.gz --output="$local_stage/release.tar.gz" "$RELEASE_SHA" deploy
           gcloud secrets versions access "${GCP_MIGRATION_SECRET_VERSION:-latest}" --secret="$GCP_MIGRATION_SECRET" \
             --project="$GCP_PROJECT_ID" --out-file="$local_stage/migration.json"
-          "${ssh[@]}" --command="umask 077; sudo install -d -m 0700 -o \"\$(id -u)\" -g \"\$(id -g)\" '$stage' && mkdir '$stage/bundle'"
-          gcloud compute scp "$local_stage/release.tar.gz" "$local_stage/migration.json" "$GCP_INSTANCE:$stage/" \
-            --project="$GCP_PROJECT_ID" --zone="$GCP_ZONE" --tunnel-through-iap --ssh-key-expire-after=1h --quiet
           start_options=
           if [[ $AUTOMATIC_RELEASE == true ]]; then start_options=--automatic; fi
+          # One try in its own stage; set -e does not hold in a function called in a condition.
+          deploy_try() {
+            local stage="$run_stage-$1" attempt=0 status=0
+            stages+=("$stage")
+            "${ssh[@]}" --command="umask 077; sudo install -d -m 0700 -o \"\$(id -u)\" -g \"\$(id -g)\" '$stage' && mkdir '$stage/bundle'" || return $?
+            gcloud compute scp "$local_stage/release.tar.gz" "$local_stage/migration.json" "$GCP_INSTANCE:$stage/" \
+              --project="$GCP_PROJECT_ID" --zone="$GCP_ZONE" --tunnel-through-iap --ssh-key-expire-after=1h --quiet || return $?
+            "${ssh[@]}" --command="tar -xzf '$stage/release.tar.gz' -C '$stage/bundle' && sudo python3 '$stage/bundle/deploy/release_unit.py' start $start_options '$stage' '$RELEASE_SHA' '$BACKEND_IMAGE' '$WEB_IMAGE' '$GATEWAY_IMAGE' '$POSTGRES_IMAGE' '$RABBITMQ_IMAGE'" || status=$?
+            while (( status == 255 && attempt < 30 )); do
+              attempt=$((attempt + 1))
+              echo "The connection to the host was lost; following the release unit again ($attempt)."
+              sleep 20
+              status=0
+              "${ssh[@]}" --command="if [ -d '$stage' ]; then sudo python3 '$stage/bundle/deploy/release_unit.py' follow '$stage'; else echo 'The release stage is gone.'; exit 75; fi" || status=$?
+            done
+            return "$status"
+          }
+          # 75: nothing completed, so the same release runs once more; any other status ends the job.
           status=0
-          "${ssh[@]}" --command="tar -xzf '$stage/release.tar.gz' -C '$stage/bundle' && sudo python3 '$stage/bundle/deploy/release_unit.py' start $start_options '$stage' '$RELEASE_SHA' '$BACKEND_IMAGE' '$WEB_IMAGE' '$GATEWAY_IMAGE' '$POSTGRES_IMAGE' '$RABBITMQ_IMAGE'" || status=$?
-          attempt=0
-          while (( status == 255 && attempt < 30 )); do
-            attempt=$((attempt + 1))
-            echo "The connection to the host was lost; following the release unit again ($attempt)."
-            sleep 20
+          deploy_try 1 || status=$?
+          if (( status == 75 )); then
+            echo 'The release did not run to its end; trying the same release once more.'
             status=0
-            "${ssh[@]}" --command="sudo python3 '$stage/bundle/deploy/release_unit.py' follow '$stage'" || status=$?
-          done
+            deploy_try 2 || status=$?
+          fi
           trap - EXIT
           cleanup
           exit "$status"

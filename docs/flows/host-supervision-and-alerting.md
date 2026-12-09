@@ -9,7 +9,8 @@ A watchdog checks and repairs the production host; Cloud Monitoring turns host e
   never a stopped or unhealthy PostgreSQL or RabbitMQ.
 - The watchdog never ends a maintenance and reports any marker older than an hour. Of the timers only
   `deploy/release_recovery.py` ends one, that of an interrupted release with no recorded database or broker
-  change, never an operator's ([DEPLOYMENT.md](../DEPLOYMENT.md#host-recovery-states)).
+  change or one promoted before it was interrupted, never an operator's
+  ([DEPLOYMENT.md](../DEPLOYMENT.md#host-recovery-states)).
 - `/health/live/` skips the database (container check); `/health/ready/` runs one query (releases, uptime).
 - Each host event is declared once in `deploy/operations_events.py`, with its policy in
   `infra/terraform/monitoring.tf` or its reason to stay silent, and its row under

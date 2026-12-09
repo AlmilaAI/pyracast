@@ -54,12 +54,16 @@ def authenticator_tokens(kind: str, data: object) -> tuple[str, ...] | None:
 
 
 def stored_secrets() -> Iterator[StoredSecret]:
-    providers = ProviderAccount.objects.exclude(encrypted_api_key="").order_by("pk")
-    for pk, token in providers.values_list("pk", "encrypted_api_key"):
-        yield StoredSecret(PROVIDERS, pk, (token,), _provider)
-    authenticators = Authenticator.objects.filter(type__in=ENCRYPTED_AUTHENTICATORS).order_by("pk")
-    for pk, kind, data in authenticators.values_list("pk", "type", "data"):
-        yield StoredSecret(AUTHENTICATORS, pk, authenticator_tokens(kind, data), _authenticator)
+    """Reads the secret tables that exist; check_secrets decides whether a missing one may be."""
+    present = set(connection.introspection.table_names())
+    if PROVIDERS in present:
+        providers = ProviderAccount.objects.exclude(encrypted_api_key="").order_by("pk")
+        for pk, token in providers.values_list("pk", "encrypted_api_key"):
+            yield StoredSecret(PROVIDERS, pk, (token,), _provider)
+    if AUTHENTICATORS in present:
+        authenticators = Authenticator.objects.filter(type__in=ENCRYPTED_AUTHENTICATORS)
+        for pk, kind, data in authenticators.order_by("pk").values_list("pk", "type", "data"):
+            yield StoredSecret(AUTHENTICATORS, pk, authenticator_tokens(kind, data), _authenticator)
 
 
 @sensitive_variables()
