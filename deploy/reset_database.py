@@ -178,6 +178,8 @@ class Session:
     release: str
     replaced: bool
     restoring: bool = False
+    # The release directory whose migration the session guards, written before each migrate.
+    target: str | None = None
 
 
 SESSION_FIELDS = frozenset(field.name for field in dataclasses.fields(Session))
@@ -437,10 +439,12 @@ def current_session(host: Host) -> Session | None:
 
 
 def session_record(session: Session) -> dict[str, object]:
-    # Helpers released before this field refuse it, so it is written only when true.
+    # Helpers released before these fields refuse restoring, so each is written only when set.
     record = dataclasses.asdict(session)
     if not session.restoring:
         del record["restoring"]
+    if session.target is None:
+        del record["target"]
     return record
 
 

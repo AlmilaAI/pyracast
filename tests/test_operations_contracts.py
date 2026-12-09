@@ -1162,8 +1162,13 @@ def test_a_successful_release_ends_the_maintenance_session_without_risking_the_r
     script = installer()
     finish = function_body(script, "finish_maintenance")
     end = 'python3 "$release/deploy/release_record.py" /etc/pyracast/host.json end'
-    assert finish.index("rm -f /var/lib/pyracast/release-blocked") < finish.index(end)
-    assert finish.index("systemctl start pyracast.service") < finish.index(end)
+    finished = (
+        'python3 "$release/deploy/release_recovery.py" /etc/pyracast/host.json --lock-fd 9 '
+        "finish-maintenance"
+    )
+    assert finish.index(finished) < finish.index(end)
+    assert "rm -f /var/lib/pyracast/release-blocked" not in finish
+    assert "systemctl start" not in finish
     assert finish.index(end) < finish.index("|| echo 'WARNING: the pre-release archives")
     install = 'bash "$release/deploy/install-units.sh" install "$release"'
     resume = function_body(script, "finish_promoted_upgrade")
@@ -1219,14 +1224,21 @@ def test_the_printed_recovery_runs_the_helper_in_current_with_the_host_configura
 
 def test_a_release_that_cannot_get_the_lock_says_nothing_changed() -> None:
     script = text(DEPLOY / "install-release.sh")
-    wait = re.search(
-        r"^flock --timeout (\d+) 9 \|\| \{ echo '([^']*)' >&2; exit 1; \}$", script, re.M
+    wait = (
+        "flock --timeout 300 --conflict-exit-code 75 9 || {\n"
+        "  status=$?\n"
+        "  if (( status == 75 )); then\n"
+        "    echo 'Timed out waiting for another release, backup or watchdog operation; nothing "
+        "was changed.' >&2\n"
+        "    exit 75\n"
+        "  fi\n"
+        "  echo 'The release lock could not be taken; nothing was changed.' >&2\n"
+        "  exit 1\n"
+        "}\n"
     )
 
-    assert wait
-    assert "backup" in wait[2]
-    assert "nothing was changed" in wait[2]
-    assert script.index(wait[0]) < script.index("mkdir -p /run/pyracast")
+    assert wait in script
+    assert script.index(wait) < script.index("mkdir -p /run/pyracast")
 
 
 def installer() -> str:

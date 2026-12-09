@@ -1,7 +1,13 @@
 from collections import Counter
+from collections.abc import Mapping
 from typing import Any
 
+from allauth.mfa.models import Authenticator
 from django.core.management.base import BaseCommand, CommandError, CommandParser
+from django.db import connection, models
+from django.db.migrations import CreateModel, Migration
+from django.db.migrations.loader import MigrationLoader
+from django.db.migrations.recorder import MigrationRecorder
 
 from pyracast.accounts.stored_secrets import (
     AUTHENTICATORS,
@@ -10,13 +16,49 @@ from pyracast.accounts.stored_secrets import (
     readability,
     stored_secrets,
 )
+from pyracast.connections.models import ProviderAccount
+
+SECRET_MODELS: dict[str, type[models.Model]] = {
+    PROVIDERS: ProviderAccount,
+    AUTHENTICATORS: Authenticator,
+}
+
+
+def creating_migrations(
+    migrations: Mapping[tuple[str, str], Migration], model: type[models.Model]
+) -> set[tuple[str, str]]:
+    meta = model._meta
+    return {
+        key
+        for key, migration in migrations.items()
+        if key[0] == meta.app_label
+        and any(
+            isinstance(operation, CreateModel) and operation.name_lower == meta.model_name
+            for operation in migration.operations
+        )
+    }
+
+
+def not_created_yet(missing: set[str]) -> set[str]:
+    if not missing:
+        return set()
+    # An atomic migration commits with its ledger row, so an unrecorded creator never ran.
+    applied = MigrationRecorder(connection).applied_migrations()
+    loader = MigrationLoader(None, load=False)
+    loader.load_disk()
+    creators = {
+        table: creating_migrations(loader.disk_migrations, SECRET_MODELS[table])
+        for table in missing
+    }
+    return {table for table, keys in creators.items() if keys and keys.isdisjoint(applied)}
 
 
 class Command(BaseCommand):
     help = (
         "Prove that every stored provider and MFA secret decrypts with the configured keys. "
-        "Exit 1: a secret is unreadable or malformed, or one secret table is missing; exit 2: "
-        "--require-primary and a secret still needs a fallback key."
+        "A secret table none of whose creating migrations is applied yet holds no secret. Exit "
+        "1: a secret is unreadable or malformed, or a secret table its applied migration created "
+        "is missing; exit 2: --require-primary and a secret still needs a fallback key."
     )
 
     def add_arguments(self, parser: CommandParser) -> None:
@@ -28,15 +70,16 @@ class Command(BaseCommand):
 
     def handle(self, *args: Any, **options: Any) -> None:
         missing = missing_tables()
-        if missing == {PROVIDERS, AUTHENTICATORS}:
-            self.stdout.write("No stored secrets: the tables do not exist yet.")
-            return
-        if missing:
+        uncreated = not_created_yet(missing)
+        if lost := missing - uncreated:
             raise CommandError(
-                f"{', '.join(sorted(missing))} does not exist; the schema is incomplete.",
+                f"{', '.join(sorted(lost))} does not exist; the schema is incomplete.",
                 returncode=1,
             )
-        counts = {PROVIDERS: Counter[str](), AUTHENTICATORS: Counter[str]()}
+        if uncreated == set(SECRET_MODELS):
+            self.stdout.write("No stored secrets: the tables do not exist yet.")
+            return
+        counts = {table: Counter[str]() for table in SECRET_MODELS if table not in uncreated}
         unreadable = []
         for secret in stored_secrets():
             state = readability(secret)

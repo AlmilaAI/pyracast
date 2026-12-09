@@ -1,15 +1,22 @@
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, cast
 
+import django.core.management.commands.migrate as django_migrate
 from django.apps import apps
 from django.core.management.base import CommandError, CommandParser
 from django.core.management.commands.migrate import Command as DjangoMigrateCommand
 from django.db import connections
 from django.db.backends.base.base import BaseDatabaseWrapper
 from django.db.backends.postgresql.base import DatabaseWrapper
+from django.db.migrations.executor import MigrationExecutor
 from django.db.migrations.loader import MigrationLoader
+from django.db.migrations.migration import Migration
 from django.db.migrations.recorder import MigrationRecorder
+from django.db.migrations.state import ProjectState
+
+if TYPE_CHECKING:
+    from django.db.migrations.executor import _ProgressCallbackT as ProgressCallback
 
 # Session locks survive the commits between atomic and non-atomic migrations.
 MIGRATION_LOCK = (0x50595241, 0x4D494752)
@@ -108,6 +115,51 @@ def refuse_replaced_history(connection: BaseDatabaseWrapper) -> None:
         )
 
 
+class LedgeredMigrationExecutor(MigrationExecutor):
+    """Records an atomic migration in its own transaction, before its deferred SQL runs."""
+
+    progress_callback: ProgressCallback
+
+    def __init__(
+        self, connection: BaseDatabaseWrapper | None, progress_callback: ProgressCallback
+    ) -> None:
+        super().__init__(connection, progress_callback)
+
+    def apply_migration(
+        self,
+        state: ProjectState,
+        migration: Migration,
+        fake: bool = False,
+        fake_initial: bool = False,
+    ) -> ProjectState:
+        if (
+            fake
+            or fake_initial
+            or not migration.atomic
+            or not self.connection.features.can_rollback_ddl
+        ):
+            return super().apply_migration(state, migration, fake, fake_initial)
+        self.progress_callback("apply_start", migration, fake)
+        with self.connection.schema_editor(atomic=True) as schema_editor:
+            state = migration.apply(state, schema_editor)
+            self.record_migration(migration.app_label, migration.name)
+        self.progress_callback("apply_success", migration, fake)
+        return state
+
+
+@contextmanager
+def ledgered_executor() -> Iterator[None]:
+    # Django's migrate command looks its executor up by this module name (6.1.4); an upgrade
+    # that stops doing so reopens the ledger gap the interrupted-migration test pins.
+    names = vars(django_migrate)
+    django_executor = names["MigrationExecutor"]
+    names["MigrationExecutor"] = LedgeredMigrationExecutor
+    try:
+        yield
+    finally:
+        names["MigrationExecutor"] = django_executor
+
+
 class Command(DjangoMigrateCommand):
     def add_arguments(self, parser: CommandParser) -> None:
         super().add_arguments(parser)
@@ -123,4 +175,5 @@ class Command(DjangoMigrateCommand):
             idle_in_transaction_timeout=options["idle_in_transaction_timeout_seconds"],
         ):
             refuse_replaced_history(connections[options["database"]])
-            return super().handle(*args, **options)
+            with ledgered_executor():
+                return super().handle(*args, **options)

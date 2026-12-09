@@ -64,10 +64,11 @@ EVENTS: Mapping[str, Event] = {
     "pyracast_release_recovered": Event(
         "WARNING",
         Silent(
-            "the host finished what an interrupted release or recovery left; an interrupted "
-            "release must be released again"
+            "the host finished what an interrupted release or recovery left; after "
+            "database_unchanged the interrupted release must be released again, after promoted it "
+            "serves"
         ),
-        {"revision": "a" * 40, "recovery": "database_unchanged"},
+        {"revision": "a" * 40, "recovery": "promoted"},
     ),
     "pyracast_certificate_expiring": Event("WARNING", "match", {"days_remaining": 20.0}),
     "pyracast_origin_pull_unenforced": Event(
