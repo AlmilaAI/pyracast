@@ -4,6 +4,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime, time, timedelta
 from email.message import EmailMessage as ParsedMessage
+from functools import partial
 from threading import Barrier
 from types import SimpleNamespace
 from typing import Any, cast
@@ -903,20 +904,25 @@ def test_a_trash_marks_an_interrupted_send_so_a_late_refusal_is_not_resent(
     assert (len(sent), resent) == (0 if refused else 1, [])
 
 
-def test_parallel_schedulers_at_recovery_create_one_row_per_slot() -> None:
-    configured()
-    barrier = Barrier(2)
+def in_parallel[T](*actions: Callable[[], T]) -> list[T]:
+    barrier = Barrier(len(actions))
 
-    def enqueue() -> list[int]:
+    def together(action: Callable[[], T]) -> T:
         close_old_connections()
         try:
             barrier.wait(timeout=10)
-            return enqueue_due(local("13:00"))
+            return action()
         finally:
             connections.close_all()
 
-    with ThreadPoolExecutor(max_workers=2) as pool:
-        first, second = list(pool.map(lambda _: enqueue(), range(2)))
+    with ThreadPoolExecutor(max_workers=len(actions)) as pool:
+        return list(pool.map(together, actions))
+
+
+def test_parallel_schedulers_at_recovery_create_one_row_per_slot() -> None:
+    configured()
+    enqueue = partial(enqueue_due, local("13:00"))
+    first, second = in_parallel(enqueue, enqueue)
     assert first == second
     assert NotificationDelivery.objects.get().status == "pending"
 
