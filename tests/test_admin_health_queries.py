@@ -14,7 +14,7 @@ from pyracast.forecasts.models import (
 )
 from pyracast.metering.models import EpiasCollectionJob
 from pyracast.notifications.models import NotificationDelivery, ReminderSchedule
-from pyracast.notifications.scheduler import PREPARATION_GRACE
+from pyracast.notifications.send_window import PREPARATION_GRACE
 from pyracast.orchestration.delivery_health import TABLES, Window, check, delivery_health, listed
 from pyracast.regions.models import Region
 from tests.support.domain import System, make_system

@@ -22,6 +22,7 @@ from pyracast.forecasts.models import (
     CollectionJob,
     RequestAttempt,
 )
+from pyracast.irradiance import local_day_bounds
 from pyracast.local_time import local_slot
 from pyracast.mail.errors import NotSentError, PermanentlyNotSentError
 from pyracast.mail.send import send
@@ -77,7 +78,7 @@ def test_saved_delivery_pins_vintage_recipient_and_never_fetches(
     requests, jobs = RequestAttempt.objects.count(), CollectionJob.objects.count()
     ids = enqueue_due(SLOT)
     assert enqueue_due(SLOT) == ids
-    future = issue(facts, TOMORROW, SLOT + timedelta(minutes=2), 80)
+    future = issue(facts, TOMORROW, SLOT + timedelta(minutes=3), 80)
     assert process_notification(ids[0], SLOT + timedelta(minutes=2))
     assert not process_notification(ids[0], SLOT + timedelta(minutes=3))
     delivery = NotificationDelivery.objects.get(pk=ids[0])
@@ -434,7 +435,7 @@ def test_stale_source_and_missed_schedule_are_visible(monkeypatch: pytest.Monkey
     assert process_notification(ids[0], SLOT)
     assert "Newer forecast data was not available." in mail.outbox[0].body
     next_slot = SLOT + timedelta(days=1)
-    missed_ids = enqueue_due(next_slot + timedelta(hours=3))
+    missed_ids = enqueue_due(local_day_bounds(TOMORROW, "Europe/Istanbul")[1])
     missed = NotificationDelivery.objects.get(pk=missed_ids[-1])
     assert missed.status == "skipped"
     assert missed.last_error == "missed_schedule"
@@ -445,9 +446,9 @@ def test_stale_source_and_missed_schedule_are_visible(monkeypatch: pytest.Monkey
     assert deliveries[missed.pk]["stale"] is None
 
 
-def test_worker_drops_old_pending_after_outage() -> None:
+def test_worker_drops_a_pending_reminder_once_its_local_day_ended() -> None:
     delivery = ready()
-    assert not process_notification(delivery.pk, SLOT + timedelta(hours=3))
+    assert not process_notification(delivery.pk, local_day_bounds(TODAY, "Europe/Istanbul")[1])
     delivery.refresh_from_db()
     assert delivery.last_error == "missed_schedule"
 
@@ -912,7 +913,7 @@ def test_removed_time_cancels_with_settings_change_code(change: str, status: str
         reconfigure(system, ["default@example.com"], enabled=False)
     assert not process_notification(key, SLOT + timedelta(seconds=2))
     delivery = NotificationDelivery.objects.get(pk=key)
-    assert (delivery.status, delivery.last_error) == ("skipped", "cancelled_by_settings_change")
+    assert (delivery.status, delivery.last_error) == ("cancelled", "cancelled_by_settings_change")
     assert not mail.outbox
 
 

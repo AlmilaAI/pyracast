@@ -21,7 +21,7 @@ from pyracast.notifications.models import (
     NotificationDeliveryStatus,
     ReminderSchedule,
 )
-from pyracast.notifications.scheduler import PREPARATION_GRACE
+from pyracast.notifications.send_window import PREPARATION_GRACE
 from pyracast.plants.models import (
     CalibrationError,
     CalibrationRun,

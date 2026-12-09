@@ -19,11 +19,8 @@ from pyracast.notifications.models import (
 )
 from pyracast.notifications.operations import recipient_limit, validate_recipient
 from pyracast.notifications.recipients import effective_recipients, freeze_recipients
+from pyracast.notifications.send_window import PREPARATION_GRACE, slot_closed
 from pyracast.regions.models import Region, active_region
-
-MAX_LATENESS = timedelta(hours=2)
-PREPARATION_GRACE = timedelta(minutes=15)
-
 
 logger = logging.getLogger(__name__)
 _deferrals = Deferrals(BACK_OFF)
@@ -123,7 +120,7 @@ def _create_slot(
             return existing
         current.region = region
         recipients, reason = slot_recipients(current, limit)
-        late = now - slot > MAX_LATENESS
+        closed = slot_closed(slot, region.timezone, now)
         if reason:
             logger.info("notification_slot_skipped schedule_id=%s reason=%s", current.pk, reason)
         delivery = NotificationDelivery.objects.create(
@@ -134,9 +131,9 @@ def _create_slot(
             preparation_deadline=slot + PREPARATION_GRACE,
             available_at=now,
             status=NotificationDeliveryStatus.SKIPPED
-            if reason or late
+            if reason or closed
             else NotificationDeliveryStatus.PENDING,
-            last_error=reason or (NotificationDeliveryError.MISSED_SCHEDULE if late else ""),
+            last_error=reason or (NotificationDeliveryError.MISSED_SCHEDULE if closed else ""),
         )
         if not reason:
             freeze_recipients(delivery, recipients)

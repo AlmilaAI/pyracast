@@ -9,6 +9,7 @@ from django.db import OperationalError
 from django.test import override_settings
 
 from pyracast.accounts.authorization import Platform
+from pyracast.irradiance import local_day_bounds
 from pyracast.mail.errors import MailFailure, NotSentError
 from pyracast.notifications import jobs
 from pyracast.notifications.jobs import LEASE_DURATION, process_notification
@@ -19,7 +20,6 @@ from pyracast.notifications.models import (
 )
 from pyracast.notifications.operations import recipient_limit
 from pyracast.notifications.recipients import Headers, carries_exactly
-from pyracast.notifications.scheduler import MAX_LATENESS
 from pyracast.regions.models import Region
 from pyracast.regions.operations import correct_location
 from tests.support.api import verified_admin
@@ -27,6 +27,7 @@ from tests.support.notification_transmission import BACKEND, OpeningBackend
 from tests.support.notifications import SLOT, candidates, ready, store
 
 pytestmark = pytest.mark.django_db(transaction=True)
+LAST_SECOND = local_day_bounds(SLOT.date(), "Europe/Istanbul")[1] - timedelta(seconds=1)
 
 
 @pytest.fixture(autouse=True)
@@ -120,7 +121,7 @@ def test_open_connection_does_not_authorize_a_changed_delivery(
     monkeypatch.setattr(
         "pyracast.background.clock.time", SimpleNamespace(monotonic=lambda: clock[0])
     )
-    start = SLOT + MAX_LATENESS - timedelta(seconds=1) if change == "deadline" else SLOT
+    start = LAST_SECOND if change == "deadline" else SLOT
 
     def change_delivery() -> None:
         if change == "authority":
@@ -232,7 +233,7 @@ def test_mail_authentication_failure_remains_retryable_and_visible() -> None:
     ("start", "passed", "outcome"),
     [
         pytest.param(
-            SLOT + MAX_LATENESS - timedelta(seconds=1),
+            LAST_SECOND,
             timedelta(seconds=2),
             ("skipped", "delivery_deadline_exceeded"),
             id="deadline",

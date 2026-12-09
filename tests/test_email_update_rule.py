@@ -59,7 +59,7 @@ def test_the_email_reference_uses_yesterday_only_before_the_morning_update(
         region_revision=binding.region_revision, schedule=schedule, scheduled_for=at(case["send"])
     )
     expected = at("08:40", YESTERDAY if case["previous"] else DAY)
-    assert update_slot(delivery) == expected
+    assert update_slot(delivery, delivery.scheduled_for) == expected
 
 
 @pytest.mark.parametrize(

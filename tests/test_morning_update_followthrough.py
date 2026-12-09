@@ -653,7 +653,7 @@ def test_morning_and_meter_paths_do_not_read_the_customer_schedule(
             )
             is not None
         )
-        assert update_slot(delivery) == REFERENCE
+        assert update_slot(delivery, delivery.scheduled_for) == REFERENCE
         computable_period(plant, at)
         in_update_window(at)
         enqueue_connection(meter, NEXT_NIGHT)

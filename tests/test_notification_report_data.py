@@ -48,23 +48,28 @@ def test_report_uses_the_pinned_issue_and_outage_without_external_work(
     assert [model.objects.count() for model in sources] == counts
 
 
-def test_report_excludes_incidents_recorded_after_the_send_slot(
+def test_report_holds_incidents_recorded_by_its_composition_moment(
     method_email: tuple[System, Plant, NotificationDelivery, PlantMethodFacts],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     system, plant, delivery, facts = method_email
-    prepared_at = SLOT + timedelta(minutes=1)
-    monkeypatch.setattr(timezone, "now", lambda: prepared_at)
-    incident(system, plant, SLOT - timedelta(hours=1), None)
+    composed = SLOT + timedelta(minutes=2)
+    monkeypatch.setattr(timezone, "now", lambda: SLOT + timedelta(minutes=1))
+    known = incident(system, plant, SLOT - timedelta(minutes=15), None)
+    monkeypatch.setattr(timezone, "now", lambda: composed + timedelta(minutes=1))
+    incident(system, plant, SLOT - timedelta(hours=1), SLOT - timedelta(minutes=30))
+    issue(facts, TODAY, SLOT - timedelta(hours=24), 80)
     selected = issue(facts, TOMORROW, SLOT - timedelta(hours=1), 50)
 
-    context = compose(delivery, prepared_at).context
-    tomorrow = cast(list[dict[str, Any]], context["days"])[1]
+    context = compose(delivery, composed).context
+    today, tomorrow = cast(list[dict[str, Any]], context["days"])
 
     assert tomorrow["issue_id"] == selected.pk
     assert tomorrow["normal"]["energy_mwh"] == 100
-    assert tomorrow["outage"] is None
-    assert tomorrow["incident_revision_ids"] == []
+    assert tomorrow["outage"] is not None
+    known_revision = [known.revisions.get().pk]
+    assert tomorrow["incident_revision_ids"] == known_revision
+    assert today["incident_revision_ids"] == known_revision
 
 
 def test_a_calculation_defect_is_not_left_out_as_an_unavailable_day(

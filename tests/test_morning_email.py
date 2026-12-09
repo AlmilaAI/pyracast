@@ -70,7 +70,7 @@ def test_early_email_waits_for_the_window_and_uses_the_same_issue_as_nine(
     delivery = NotificationDelivery.objects.get(
         schedule__region=morning.system.region, scheduled_for=early
     )
-    assert update_slot(delivery) == REFERENCE
+    assert update_slot(delivery, delivery.scheduled_for) == REFERENCE
     assert delivery.preparation_deadline == REFERENCE + 20 * MINUTE
     job = morning.job()
     assert (job.phase, job.status, job.available_at) == ("window", "retry", WINDOW[2])

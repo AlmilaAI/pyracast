@@ -70,6 +70,52 @@ def _backend_pid() -> int:
     return int(row[0])
 
 
+def behind_held_statement[T, U](
+    matches: Callable[[str], bool], holder: Callable[[], T], waiter: Callable[[], U]
+) -> tuple[T, U]:
+    # The holder's first statement that `matches` runs in a transaction of its own, kept open
+    # until the waiter blocks on one of its locks (or has finished); then it commits.
+    held, release = Event(), Event()
+    pids: dict[str, int] = {}
+
+    def hold(execute: Callable[..., object], sql: str, *args: object) -> object:
+        if held.is_set() or not matches(sql):
+            return execute(sql, *args)
+        with transaction.atomic():
+            result = execute(sql, *args)
+            held.set()
+            assert release.wait(timeout=20)
+        return result
+
+    def run[R](name: str, action: Callable[[], R]) -> R:
+        try:
+            pids[name] = _backend_pid()
+            if name == "waiter":
+                return action()
+            with connection.execute_wrapper(hold):
+                return action()
+        finally:
+            connections.close_all()
+
+    with ThreadPoolExecutor(2) as pool:
+        holding = pool.submit(run, "holder", holder)
+        try:
+            deadline = time.monotonic() + 10
+            while not held.is_set():
+                assert not holding.done(), holding.exception(timeout=0)
+                assert time.monotonic() < deadline
+                time.sleep(0.02)
+            waiting = pool.submit(run, "waiter", waiter)
+            while "waiter" not in pids or not _waits_for(pids["holder"], pids["waiter"]):
+                if waiting.done():
+                    break
+                assert time.monotonic() < deadline
+                time.sleep(0.02)
+        finally:
+            release.set()
+        return holding.result(timeout=20), waiting.result(timeout=20)
+
+
 def paused_in[T, U](
     monkeypatch: pytest.MonkeyPatch,
     owner: object,
