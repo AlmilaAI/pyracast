@@ -31,9 +31,12 @@ def states(**changes: str) -> dict[str, str]:
 
 
 def container(service: str, state: str) -> dict[str, object]:
+    # The Engine marks every stopped container that has a health check unhealthy.
     status: dict[str, object] = {"Status": state}
     if state in ("healthy", "unhealthy", "starting"):
         status = {"Status": "running", "Health": {"Status": state}}
+    elif state not in ("running", "created"):
+        status = {"Status": state, "Health": {"Status": "unhealthy"}}
     return {"Config": {"Labels": {"com.docker.compose.service": service}}, "State": status}
 
 
@@ -309,6 +312,85 @@ def test_missing_containers_are_created_again(watched: Host) -> None:
     assert watchdog.main() == 0
     assert not any("restart" in command for command in watched.commands)
     assert watched.details("pyracast_runtime_restarted") == [{"services": ["rabbitmq"]}]
+
+
+def test_a_stopped_application_container_with_a_health_check_is_reported_as_stopped(
+    watched: Host,
+) -> None:
+    watched.snapshots = [states(api="exited")]
+
+    assert watchdog.main() == 0
+    assert watched.compose("restart", "--timeout", "60", "api")
+    assert watched.details("pyracast_runtime_unhealthy") == [{"services": {"api": "exited"}}]
+
+
+def test_a_restarting_container_is_restarted_and_reported_as_restarting_while_it_stays_so(
+    watched: Host,
+) -> None:
+    watched.snapshots = [states(dispatcher="restarting")]
+
+    assert watchdog.main() == 0
+    assert watched.compose("restart", "--timeout", "60", "dispatcher")
+    assert watched.details("pyracast_runtime_unhealthy") == [
+        {"services": {"dispatcher": "restarting"}}
+    ]
+
+
+def test_a_stopped_postgres_with_a_health_check_is_reported_as_exited(watched: Host) -> None:
+    watched.snapshots = [states(postgres="exited")]
+
+    assert watchdog.main() == 0
+    assert watched.details("pyracast_runtime_unhealthy") == [{"services": {"postgres": "exited"}}]
+
+
+def test_a_container_never_started_reads_created_and_a_stopped_one_its_engine_status() -> None:
+    listing = Listing(
+        "one\ntwo\nthree\n",
+        [
+            container("rabbitmq", "created"),
+            container("worker", "exited"),
+            container("dispatcher", "restarting"),
+        ],
+    )
+
+    inspected = watchdog.inspect_services(cast(watchdog.Run, listing), ["compose"])
+    assert {service: inspected[service] for service in ("rabbitmq", "worker", "dispatcher")} == {
+        "rabbitmq": "created",
+        "worker": "exited",
+        "dispatcher": "restarting",
+    }
+
+
+@pytest.mark.parametrize(
+    ("before", "after", "restarted", "unhealthy"),
+    [
+        (
+            states(worker="exited", postgres="unhealthy"),
+            states(postgres="unhealthy"),
+            ["worker"],
+            [{"services": {"postgres": "unhealthy"}}],
+        ),
+        (
+            states(worker="exited", api="exited"),
+            states(api="exited"),
+            ["worker"],
+            [{"services": {"api": "exited"}}],
+        ),
+        (states(api="exited"), states(api="healthy", dispatcher="starting"), ["api"], []),
+    ],
+)
+def test_a_heal_is_judged_only_by_the_services_it_acted_on(
+    watched: Host,
+    before: dict[str, str],
+    after: dict[str, str],
+    restarted: list[str],
+    unhealthy: list[dict[str, object]],
+) -> None:
+    watched.snapshots = [before, before, after]
+
+    assert watchdog.main() == 0
+    assert watched.details("pyracast_runtime_restarted") == [{"services": restarted}]
+    assert watched.details("pyracast_runtime_unhealthy") == unhealthy
 
 
 def test_blocked_release_reports_heartbeat_and_capacity_without_touching_containers(
