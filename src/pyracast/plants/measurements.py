@@ -78,7 +78,7 @@ def _json(column: str) -> Func:
     return Func(F(column), function="to_jsonb", output_field=JSONField())
 
 
-def _current_production(
+def _current_meter_snapshots(
     configurations: Sequence[PlantConfiguration],
     cutoff: datetime,
     policy: str,
@@ -146,7 +146,7 @@ def latest_measurement_day(
         else None
     )
     days = (
-        _current_production(
+        _current_meter_snapshots(
             [configuration],
             cutoff,
             policy,
@@ -483,7 +483,7 @@ def _provider_selection(
 ) -> dict[int, tuple[list[Measurement], list[int]]]:
     kinds = _source_kinds(policy)
     if production_snapshot_ids is None:
-        snapshots = _current_production(
+        snapshots = _current_meter_snapshots(
             configurations,
             cutoff,
             policy,
@@ -498,7 +498,15 @@ def _provider_selection(
             pk__in=production_snapshot_ids,
         )
     grouped: dict[int, list[EpiasSnapshot]] = {row.pk: [] for row in configurations}
-    for snapshot in (
+    for snapshot in _effective_snapshots(snapshots, start, end):
+        grouped[snapshot.configuration_id].append(snapshot)
+    return {pk: _provider_rows(pk, rows, kinds, start, end, cutoff) for pk, rows in grouped.items()}
+
+
+def _effective_snapshots(
+    snapshots: QuerySet[EpiasSnapshot], start: datetime, end: datetime
+) -> QuerySet[EpiasSnapshot]:
+    return (
         snapshots.filter(
             target_date__gte=start.astimezone(TIMEZONE).date(),
             target_date__lte=(end - timedelta(microseconds=1)).astimezone(TIMEZONE).date(),
@@ -514,9 +522,7 @@ def _provider_selection(
         .distinct("configuration_id", "target_date", "source_kind")
         .select_related("job")
         .defer("raw_payload")
-    ):
-        grouped[snapshot.configuration_id].append(snapshot)
-    return {pk: _provider_rows(pk, rows, kinds, start, end, cutoff) for pk, rows in grouped.items()}
+    )
 
 
 def _provider_rows(
