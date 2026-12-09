@@ -24,17 +24,12 @@ def python_312_targets() -> set[str]:
 
 
 def system_python_callers(root: Path) -> list[Path]:
-    deploy_files = [
-        path
-        for path in (root / "deploy").rglob("*")
-        if path.is_file() and path.suffix not in {".py", ".pyc"}
-    ]
-    return [
+    found = [
         *(root / ".github" / "workflows").glob("*.yml"),
-        *deploy_files,
+        *(path for path in (root / "deploy").rglob("*") if path.suffix not in {".py", ".pyc"}),
         *(root / "infra" / "terraform" / "templates").glob("*"),
-        root / "docs" / "DEPLOYMENT.md",
     ]
+    return [*(path for path in found if path.is_file()), root / "docs" / "DEPLOYMENT.md"]
 
 
 def local_module(root: Path, module: str, importer: Path) -> Path | None:
@@ -97,10 +92,12 @@ def test_the_system_python_derivation_follows_every_call_form_and_import(
         "scripts/c.py": "try:\n    from scripts import e\nexcept ImportError:\n    import e\n",
         "scripts/e.py": "",
         "scripts/unused.py": "",
+        "infra/terraform/templates/startup.sh.tftpl": "python3 /opt/x/deploy/a.py\n",
     }
     for name, text in files.items():
         (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
         (tmp_path / name).write_text(text, encoding="utf-8")
+    (tmp_path / "infra" / "terraform" / "templates" / "modules").mkdir()
 
     assert system_python_files(tmp_path) == {
         "deploy/a.py",
