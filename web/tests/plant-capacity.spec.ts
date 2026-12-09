@@ -1562,9 +1562,15 @@ test("a station count must be a whole number from 1 to 100 before it is sent", a
             "validationMessage",
             "Enter a whole number from 1 to 100.",
         );
+        await expect(form.stations).toHaveAttribute("aria-invalid", "true");
+        await expect(form.stations).toHaveAccessibleDescription(
+            "Enter a whole number from 1 to 100.",
+        );
     }
     expect(writes).toEqual([]);
     await form.stations.fill("28");
+    await expect(form.stations).not.toHaveAttribute("aria-invalid");
+    await expect(form.stations).toHaveAccessibleDescription("");
     await form.save.click();
     await expect(savedReceipt(form)).toBeVisible();
     expect(writes).toEqual([

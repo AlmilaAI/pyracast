@@ -725,6 +725,7 @@ function StationCountField({
 }) {
     const t = useTranslations("PlantCapacity");
     const input = useRef<HTMLInputElement>(null);
+    const [blocked, setBlocked] = useState(false);
     const refusal =
         stationCount(value) === undefined ? t("stationCountRange") : "";
     useLayoutEffect(() => input.current?.setCustomValidity(refusal), [refusal]);
@@ -735,7 +736,13 @@ function StationCountField({
             name="inverter_station_count"
             inputMode="numeric"
             value={value}
+            feedback={
+                blocked && refusal
+                    ? { message: refusal, status: "invalid" }
+                    : undefined
+            }
             onChange={(event) => onChange(event.currentTarget.value)}
+            onInvalid={() => setBlocked(true)}
         />
     );
 }
