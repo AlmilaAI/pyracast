@@ -1,6 +1,6 @@
 import socketserver
 import threading
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 
@@ -20,6 +20,7 @@ class Script:
     recipient_replies: dict[str, str] = field(default_factory=dict)
     data_reply: str = "250 2.0.0 queued"
     drop_at: str = ""
+    before_reply: Callable[[str], None] = lambda _verb: None
     transactions: list[Transaction] = field(default_factory=list)
     commands: list[str] = field(default_factory=list)
 
@@ -42,6 +43,7 @@ class _Handler(socketserver.StreamRequestHandler):
             script.commands.append(verb)
             if script.drop_at == verb.lower():
                 return
+            script.before_reply(verb)
             if verb == "EHLO":
                 lines = ["loopback", *script.extensions]
                 for extension in lines[:-1]:

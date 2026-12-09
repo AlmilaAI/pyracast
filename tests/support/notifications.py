@@ -1,5 +1,5 @@
 import re
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -147,7 +147,9 @@ def attached_sheet(message: EmailMessage) -> Worksheet:
     return sheet
 
 
-def configured() -> tuple[System, ReminderSchedule]:
+def configured(
+    recipients: Sequence[str] = ("default@example.com",),
+) -> tuple[System, ReminderSchedule]:
     system = make_system(approved=True)
     system.member.email = "default@example.com"
     system.member.save()
@@ -158,7 +160,7 @@ def configured() -> tuple[System, ReminderSchedule]:
         expected_member_set=member_set(system.tenant.pk),
         language="en",
         enabled=True,
-        recipients=["default@example.com"],
+        recipients=list(recipients),
         times=["10:00"],
         now=NOW,
     )
@@ -217,8 +219,8 @@ def cache_saved_days(snapshot: ForecastSnapshot, when: datetime = NOW) -> None:
     )
 
 
-def ready() -> NotificationDelivery:
-    system, _ = configured()
+def ready(recipients: Sequence[str] = ("default@example.com",)) -> NotificationDelivery:
+    system, _ = configured(recipients)
     saved(system)
     ids = enqueue_due(SLOT)
     assert len(ids) == 1
