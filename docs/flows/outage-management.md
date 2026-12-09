@@ -12,15 +12,16 @@ Recorded outages and detected candidates (`src/pyracast/incidents/`, `src/pyraca
   estimated actuals or Open-Meteo satellite horizontal radiation, which is used only from its archive start
   and inside the area set in `src/pyracast/method_forecasts/outage_sources.py`. A tracking plant turns that
   radiation into the tracker plane with the reference path's tracker model; a fixed plant stays horizontal.
-  A tilted fixed plane's ratio to the horizontal changes over the year by far more than the detector's
-  thresholds, so such a reference would show a false derating every year; the benchmark rule keeps it from
-  being chosen.
+  A tilted fixed plane's ratio to the horizontal drifts with the season by more than the detector's
+  thresholds, and a short holdout can miss that drift, so choose a satellite reference for a fixed plant only
+  on a holdout that spans the seasons.
 - A recorded reference steers only while the series it compared are the plant's current ones ([reference
   models](../IRRADIANCE.md#tracking-geometry-transfer)); otherwise the plant waits for a new benchmark. A
   release that renames a reference model therefore stops detection on every plant whose reference names the
   old one until a new benchmark is recorded. While a plant waits, the earlier series' detector state and
-  pending candidates are kept, not continued; recording a reference or a rescan retires them. The shadow
-  reads references as recorded.
+  pending candidates are kept, not continued. Recording a reference retires them when its series differs
+  from the checkpoint's and keeps them when the checkpoint already holds that series; a rescan retires them.
+  The shadow reads references as recorded.
 - A restart (a rescan, a changed reference source or reference model, or a capacity change) replays from the
   history limit and retires pending candidates; reviewed candidates and recorded outages stay.
 - The meter a scan and a reference belong to is the first revision of its meter period
@@ -38,3 +39,7 @@ Recorded outages and detected candidates (`src/pyracast/incidents/`, `src/pyraca
   each naming its reference model, into `pyracast build_outage_reference_benchmark`, then pass its report to
   `pyracast select_outage_reference` (see its `--help`); a report of other series is refused with the models
   the plant expects. After correcting older data, `pyracast rescan_outages` scans one plant again.
+- Once a reference is recorded under the current reference models, repair forward. An earlier image accepts
+  a recorded reference by its source alone, so it would apply the factor fitted on the new series to its old
+  geometry, and it cannot read the comparison windows stored now. A rescan clears those windows but does not
+  make the recorded benchmark valid for the old geometry.
