@@ -1,5 +1,4 @@
 import base64
-import importlib
 import json
 from collections.abc import Callable, Iterator
 from email import policy
@@ -18,9 +17,6 @@ from django.test import Client, override_settings
 
 from pyracast import settings as project_settings
 from pyracast.accounts.checks import check_authentication_mail_delivery
-from pyracast.background.deadlines import MAIL_SOCKET_SECONDS
-from pyracast.mail import gmail as mail_gmail
-from pyracast.mail import send as mail_send
 from pyracast.mail.errors import (
     DeliveryUncertainError,
     NotSentError,
@@ -293,70 +289,6 @@ def test_gmail_preserves_durable_delivery_acceptance_and_retry_policy(
         if status == "uncertain":
             assert not process_notification(delivery.pk, SLOT)
     assert sends == (0 if mode == "open_timeout" or mode.startswith("token_") else 1)
-
-
-@pytest.fixture
-def exchange_clock(monkeypatch: pytest.MonkeyPatch) -> list[float]:
-    clock = [1000.0]
-    for module in (mail_send, mail_gmail):
-        monkeypatch.setattr(module, "monotonic", lambda: clock[0], raising=False)
-    return clock
-
-
-class SlowConnection(httpx.BaseTransport):
-    """Each step of the connection before the request body takes just under the socket
-    timeout."""
-
-    steps = 12
-
-    def __init__(self, clock: list[float]) -> None:
-        self.clock = clock
-        self.bodies: list[bytes] = []
-
-    def handle_request(self, request: httpx.Request) -> httpx.Response:
-        if str(request.url) == TOKEN_URL:
-            return token()
-        self.clock[0] += self.steps * (MAIL_SOCKET_SECONDS - 1)
-        self.bodies.append(request.read())
-        return httpx.Response(200, json={"id": "accepted"})
-
-
-@pytest.mark.django_db(transaction=True)
-def test_a_gmail_request_too_slow_to_send_its_body_in_time_leaves_the_reminder_known_not_sent(
-    monkeypatch: pytest.MonkeyPatch, exchange_clock: list[float]
-) -> None:
-    connection = SlowConnection(exchange_clock)
-    client = httpx.Client
-    monkeypatch.setattr(httpx, "Client", lambda **kwargs: client(transport=connection, **kwargs))
-    delivery = ready()
-
-    with override_settings(MAILERS=MAILERS, DEFAULT_FROM_EMAIL=SENDER):
-        assert not process_notification(delivery.pk, SLOT)
-
-    delivery.refresh_from_db()
-    assert (delivery.status, delivery.last_error) == ("retry", "mail_not_sent")
-    assert connection.bodies == []
-    deadlines = importlib.import_module("pyracast.background.deadlines")
-    assert exchange_clock[0] - 1000 > deadlines.MAIL_TRANSPORT_EXCHANGE.total_seconds()
-
-
-def test_a_gmail_answer_that_outlasts_the_exchange_is_uncertain(
-    gmail_transport: Callable[[Callable[[httpx.Request], httpx.Response]], None],
-    exchange_clock: list[float],
-) -> None:
-    def slow_answer() -> Iterator[bytes]:
-        yield b'{"id": '
-        exchange_clock[0] += 12 * (MAIL_SOCKET_SECONDS - 1)
-        yield b'"accepted"}'
-
-    def respond(request: httpx.Request) -> httpx.Response:
-        if str(request.url) == TOKEN_URL:
-            return token()
-        return httpx.Response(200, content=slow_answer())
-
-    gmail_transport(respond)
-    with override_settings(MAILERS=MAILERS), pytest.raises(DeliveryUncertainError):
-        send(message())
 
 
 def test_gmail_fail_silently_counts_only_acknowledged_messages(

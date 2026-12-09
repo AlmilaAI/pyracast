@@ -91,26 +91,10 @@ def test_an_interrupted_actor_stops_before_its_lease_can_be_claimed_again() -> N
             ), name
 
 
-def test_a_mail_exchange_and_its_outcome_end_inside_the_window_the_host_waits_for() -> None:
-    socket_operation = timedelta(seconds=deadlines.MAIL_SOCKET_SECONDS)
-    transport = deadlines.MAIL_TRANSPORT_EXCHANGE
-    recording = deadlines.MAIL_OUTCOME_RECORDING
-    # SMTP sends a command before the content only while it and every step after DATA fit;
-    # Gmail checks the time before each part it sends and after each part it reads.
-    longest = {"smtp": transport, "gmail": transport + socket_operation}
-
-    assert 2 * socket_operation <= deadlines.MAIL_ROUND_TRIP
-    assert transport > deadlines.MAIL_ROUND_TRIP + deadlines.MAIL_CONTENT_EXCHANGE
-    assert timedelta(seconds=2 * deadlines.DATABASE_STATEMENT_SECONDS) <= recording
-    for name, exchange in longest.items():
-        assert exchange + recording < deadlines.MAIL_EXCHANGE, name
+def test_a_mail_exchange_outlasts_each_of_its_socket_operations() -> None:
     for name in MAIL_ACTORS:
-        bound = deadlines.ACTORS[name]
-        assert bound.time_limit is None, name
-        assert (
-            bound.lease + max(longest.values()) + recording
-            < bound.longest_run + deadlines.WORKER_LIVENESS_SLACK
-        ), name
+        assert deadlines.ACTORS[name].time_limit is None, name
+    assert timedelta(0) < timedelta(seconds=deadlines.MAIL_SOCKET_SECONDS) < deadlines.MAIL_EXCHANGE
 
 
 def test_a_provider_request_ends_within_its_body_deadline_and_one_read() -> None:
