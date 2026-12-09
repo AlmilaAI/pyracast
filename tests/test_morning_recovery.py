@@ -1,21 +1,46 @@
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from datetime import UTC, datetime, time, timedelta
 from functools import partial
+from threading import Event, current_thread, main_thread
 
 import httpx
 import pytest
+from django.db import connections
 
 from pyracast import update_clock
 from pyracast.background.deadlines import LEASE
 from pyracast.forecast_method.contract import Member, MethodInput, MethodOutput
 from pyracast.forecasts.models import CollectionJob
+from pyracast.hosted_weather.models import HostedRun
 from pyracast.method_forecasts import issue, runtime
 from pyracast.method_forecasts.gate import gate_run
 from pyracast.method_forecasts.models import MethodSlotJob
+from pyracast.method_forecasts.runtime import deliver_method_issue
+from pyracast.notifications.preparation import compose
 from pyracast.orchestration.delivery_health import delivery_health
 from pyracast.orchestration.kinds import COLLECTION
 from tests.support import morning as morning_support
-from tests.support.method_issues import enroll, neutral_plant, pending_slot
+from tests.support.late_morning import (
+    FINAL,
+    LAST_LABEL_DEADLINE,
+    LATE,
+    SECOND,
+    ComputeClock,
+    Provider,
+    assert_labelled_by_their_weather,
+    assert_labels_never_decrease,
+    catch_up_job,
+    fail_access_once,
+    plant_at_the_same_point,
+    reminder,
+    retry_after_a_minute,
+    send_reminders_at,
+    stop,
+    unavailable,
+    used_weather,
+)
+from tests.support.method_issues import pending_slot
 from tests.support.morning import (
     AFTER,
     CATCH_UP,
@@ -84,6 +109,8 @@ def test_a_morning_still_computing_at_local_midnight_stores_nothing(morning: Mor
 
     morning_version(morning, before_return=cross_midnight)
     morning.hold_previous()
+    for member in Member:
+        hold_run(member, gate_run(member, REFERENCE), FINAL)
     pending_slot(morning.plant, REFERENCE)
 
     morning.cycle(midnight - TICK)
@@ -98,7 +125,7 @@ def test_a_morning_still_computing_at_local_midnight_stores_nothing(morning: Mor
 
 @pytest.mark.parametrize("single_check", [False, True])
 @pytest.mark.parametrize("before_catch_up", [False, True])
-def test_a_window_claim_requests_weather_only_before_catch_up_starts(
+def test_a_window_claim_requests_once_and_issues_every_day_with_the_held_fallback(
     morning: Morning, single_check: bool, before_catch_up: bool
 ) -> None:
     morning_version(morning)
@@ -112,10 +139,10 @@ def test_a_window_claim_requests_weather_only_before_catch_up_starts(
 
     morning.cycle(CATCH_UP[0] + (-TICK if before_catch_up else TICK))
 
-    request_count = len(morning.received)
-    assert request_count == int(before_catch_up)
+    label = REFERENCE if before_catch_up else CATCH_UP[0]
+    assert len(morning.received) == 1
     assert list(morning.rows().values_list("target_date", "slot_at", "status")) == [
-        (day, REFERENCE, "issued") for day in DAYS
+        (day, label, "issued") for day in DAYS
     ]
     tomorrow = morning.rows().get(target_date=TOMORROW)
     assert (
@@ -130,24 +157,56 @@ def test_a_window_claim_requests_weather_only_before_catch_up_starts(
 
 @pytest.mark.parametrize(
     "claim_at",
-    [REFERENCE.replace(hour=9, minute=25) + TICK, REFERENCE.replace(hour=14, minute=0)],
+    [LAST_LABEL_DEADLINE + TICK, REFERENCE.replace(hour=14, minute=0)],
     ids=["after-cutoff", "afternoon"],
 )
-def test_a_catch_up_claim_after_the_morning_grid_ends_without_issuing(
+def test_a_catch_up_missed_in_downtime_runs_its_final_check_late_once(
     morning: Morning, claim_at: datetime
 ) -> None:
     morning_version(morning)
-    job = MethodSlotJob.objects.create(
-        plant=morning.plant, slot_at=REFERENCE, phase="catch_up", available_at=CATCH_UP[-1]
-    )
+    morning.hold_previous()
+    Provider(morning, answer_takes=TICK)
+    job = catch_up_job(morning, CATCH_UP[-2])
 
     morning.cycle(claim_at)
 
-    request_count = len(morning.received)
-    assert request_count == 0
-    assert not morning.rows().exists()
-    job.refresh_from_db()
-    assert job.status == "succeeded"
+    assert 0 < len(morning.received) <= len(Member)
+    check = morning.checks().get()
+    assert (check.check_at, check.started_at) == (FINAL, claim_at)
+    rows = morning.rows()
+    assert sorted(rows.values_list("target_date", flat=True)) == [TOMORROW, AFTER]
+    assert_labelled_by_their_weather(rows, claim_at + TICK)
+    requested = len(morning.received)
+    deliver_method_issue(job.pk)
+    morning.cycle(claim_at + 30 * SECOND)
+    assert len(morning.received) == requested
+    assert morning.checks().count() == 1
+    assert morning.job().status == "succeeded"
+    assert_labels_never_decrease(morning)
+
+
+def test_an_interrupted_late_final_check_is_recorded_from_held_weather_without_a_request(
+    morning: Morning,
+) -> None:
+    morning_version(morning)
+    morning.hold_previous()
+    provider = Provider(morning, stop)
+    catch_up_job(morning, CATCH_UP[-2])
+    with pytest.raises(SystemExit):
+        morning.cycle(LATE)
+    assert len(provider.requests) == 1
+    provider.answer = weather
+    reclaimed = LATE + LEASE
+    morning.cycle(reclaimed)
+    morning.cycle(reclaimed + 30 * SECOND)
+    assert len(provider.requests) == 1
+    check = morning.checks().get()
+    assert (check.check_at, check.started_at) == (FINAL, reclaimed)
+    assert not any(run["requested"] for run in check.runs)
+    rows = morning.rows()
+    assert list(rows.values_list("target_date", flat=True)) == [TOMORROW]
+    assert_labelled_by_their_weather(rows, reclaimed)
+    assert morning.job().status == "succeeded"
 
 
 def test_a_store_that_locks_after_lease_expiry_leaves_the_job_for_reclaim(
@@ -193,16 +252,7 @@ def test_the_first_cycle_holds_provider_publication_only_until_catch_up(
 
 
 def test_plants_at_one_point_share_a_partial_run_within_each_check(morning: Morning) -> None:
-    system = morning.system
-    system.member.username = "first-member"
-    system.member.save(update_fields=("username",))
-    system.admin.username = "first-admin"
-    system.admin.save(update_fields=("username",))
-    system.account.external_account_id = "first-customer"
-    system.account.save(update_fields=("external_account_id",))
-    with morning.monkeypatch.context() as clock:
-        other, plant = neutral_plant(clock)
-        enroll(other, plant, clock, at=REFERENCE - 4 * DAY)
+    plant_at_the_same_point(morning)
     morning_version(morning)
 
     def partial_gfs(request: httpx.Request) -> httpx.Response:
@@ -219,6 +269,40 @@ def test_plants_at_one_point_share_a_partial_run_within_each_check(morning: Morn
         MethodSlotJob.objects.filter(slot_at=REFERENCE, methodcheck__check_at=WINDOW[1]).count()
         == 2
     )
+
+
+def test_plants_at_one_point_share_a_stored_partial_run_of_the_late_final_check(
+    morning: Morning,
+) -> None:
+    plant_at_the_same_point(morning)
+    morning_version(morning)
+    morning.hold_previous()
+    morning.transport(
+        lambda request: weather(request, missing=33) if is_gate(request, GFS) else weather(request)
+    )
+    for at in (LATE, LATE + 30 * SECOND, LATE + 30 * MINUTE):
+        morning.cycle(at)
+    assert sum(is_gate(request, GFS) for request in morning.received) == 1
+    assert MethodSlotJob.objects.filter(slot_at=REFERENCE, methodcheck__check_at=FINAL).count() == 2
+
+
+def test_a_lost_answer_at_one_plant_is_requested_once_by_the_other(morning: Morning) -> None:
+    plant_at_the_same_point(morning)
+    morning_version(morning)
+    morning.hold_previous()
+    lost: list[httpx.Request] = []
+
+    def lose_the_first_gfs_answer(request: httpx.Request) -> httpx.Response:
+        if is_gate(request, GFS) and not lost:
+            lost.append(request)
+            raise httpx.ReadTimeout("The answer was lost", request=request)
+        return weather(request)
+
+    morning.transport(lose_the_first_gfs_answer)
+    for at in (LATE, LATE + 30 * SECOND, LATE + 30 * MINUTE, LATE.replace(hour=14)):
+        morning.cycle(at)
+    assert sum(is_gate(request, GFS) for request in morning.received) == 2
+    assert MethodSlotJob.objects.filter(slot_at=REFERENCE, methodcheck__check_at=FINAL).count() == 2
 
 
 def test_a_calculation_retry_keeps_the_failed_checks_observations(morning: Morning) -> None:
@@ -542,3 +626,379 @@ def test_a_clock_step_back_does_not_finish_a_check_before_it_started(morning: Mo
     morning.cycle(started)
     record = morning.checks().get()
     assert (record.started_at, record.finished_at) == (started, started)
+
+
+def crash(*_: object) -> None:
+    raise SystemExit
+
+
+def spent_window(morning: Morning, **values: object) -> MethodSlotJob:
+    job = pending_slot(morning.plant, REFERENCE)
+    MethodSlotJob.objects.filter(pk=job.pk).update(attempts=5, **values)
+    return job
+
+
+def test_five_interrupted_window_claims_hand_the_morning_to_catch_up(morning: Morning) -> None:
+    morning_version(morning)
+    morning.hold_previous()
+    with morning.monkeypatch.context() as worker:
+        worker.setattr(runtime, "_finish", crash)
+        for claim in range(5):
+            with pytest.raises(SystemExit):
+                morning.cycle(REFERENCE + TICK + claim * LEASE)
+    assert (morning.job().status, morning.job().attempts) == ("running", 5)
+    assert list(morning.rows().values_list("target_date", flat=True)) == [TOMORROW, AFTER]
+
+    morning.cycle(REFERENCE + TICK + 5 * LEASE)
+
+    job = morning.job()
+    assert (job.status, job.phase, job.attempts, job.available_at) == (
+        "retry",
+        "catch_up",
+        0,
+        CATCH_UP[0],
+    )
+    assert (job.lease_token, job.check_retry) == (None, None)
+    exhausted = morning.rows().get(target_date=TODAY)
+    assert (exhausted.status, exhausted.slot_at) == ("attempts_exhausted", REFERENCE)
+    requested = len(morning.received)
+    morning.cycle(CATCH_UP[0] + TICK)
+    assert len(morning.received) == requested
+    today = morning.rows().get(target_date=TODAY, slot_at=CATCH_UP[0])
+    assert today.status == "issued"
+    assert morning.checks().get().check_at == CATCH_UP[0]
+    assert_labels_never_decrease(morning)
+
+
+def test_a_morning_spent_in_its_window_hands_over_to_the_final_check(morning: Morning) -> None:
+    morning_version(morning)
+    morning.hold_previous()
+    spent_window(morning)
+
+    morning.cycle(FINAL + 5 * MINUTE)
+
+    assert not morning.received
+    assert list(morning.rows().values_list("target_date", "slot_at", "status")) == [
+        (day, REFERENCE, "attempts_exhausted") for day in DAYS
+    ]
+    job = morning.job()
+    assert (job.status, job.phase, job.attempts, job.available_at) == (
+        "retry",
+        "catch_up",
+        0,
+        FINAL,
+    )
+    morning.cycle(FINAL + 5 * MINUTE + 30 * SECOND)
+    assert len(morning.received) == len(Member)
+    assert list(morning.rows().filter(status="issued").values_list("target_date", "slot_at")) == [
+        (day, FINAL) for day in DAYS
+    ]
+    assert morning.job().status == "succeeded"
+    assert_labels_never_decrease(morning)
+
+
+def test_a_retry_after_from_the_window_still_blocks_requests_after_the_handover(
+    morning: Morning,
+) -> None:
+    morning_version(morning)
+    morning.hold_previous()
+    blocked_until = CATCH_UP[0] + 10 * MINUTE
+    spent_window(morning, requests_blocked_until=blocked_until)
+    morning.cycle(WINDOW[-1] + 10 * MINUTE)
+    assert morning.job().available_at == CATCH_UP[0]
+    morning.cycle(CATCH_UP[0] + TICK)
+    assert not morning.received
+    blocked = morning.checks().get(check_at=CATCH_UP[0])
+    assert {run["outcome"] for run in blocked.runs} == {"skipped_retry_after"}
+    morning.cycle(CATCH_UP[1] + TICK)
+    assert len(morning.received) == len(Member)
+
+
+def test_a_spent_window_with_a_refused_key_ends_failed(morning: Morning) -> None:
+    morning_version(morning)
+    spent_window(morning, key_refused=True)
+    morning.cycle(WINDOW[-1] + 10 * MINUTE)
+    job = morning.job()
+    assert (job.status, job.last_error, job.lease_token) == ("failed", "attempts_exhausted", None)
+    assert {row.inputs["provider_outcomes"]["access"] for row in morning.rows()} == {
+        "provider_access_denied"
+    }
+    assert morning.rows().count() == len(DAYS)
+
+
+def test_a_window_spent_on_the_final_check_ends_failed(morning: Morning) -> None:
+    morning_version(morning)
+    morning.hold_previous()
+    retry_after_a_minute(morning)
+    morning.monkeypatch.setattr(runtime, "COMPUTE_START_LIMIT", 0.0)
+    morning.cycle(LATE)
+    for _ in range(4):
+        morning.cycle(morning.job().available_at)
+    job = morning.job()
+    assert (job.status, job.phase, job.last_error) == ("failed", "window", "compute_budget")
+    assert 0 < len(morning.received) <= len(Member)
+    assert list(morning.rows().values_list("target_date", "status")) == [
+        (day, "attempts_exhausted") for day in (TOMORROW, AFTER)
+    ]
+
+
+def first_snapshot_saved(morning: Morning, *, fail_today: bool = False) -> ComputeClock:
+    morning_version(morning)
+    morning.hold_previous()
+    retry_after_a_minute(morning)
+    clock = ComputeClock(spent_after_requests=None if fail_today else len(Member))
+    clock.install(morning)
+    Provider(morning, clock.counted(weather), answer_takes=SECOND)
+    catch_up_job(morning, FINAL)
+    forecast = issue.forecast
+
+    def fail_on_today(version: str, inputs: MethodInput) -> MethodOutput:
+        if inputs.target_days == (TODAY,):
+            raise ValueError("Forecast calculation failed")
+        return forecast(version, inputs)
+
+    with morning.monkeypatch.context() as calculation:
+        if fail_today:
+            calculation.setattr(issue, "forecast", fail_on_today)
+        morning.cycle(LAST_LABEL_DEADLINE - MINUTE)
+    clock.elapsed = 0.0
+    clock.spent_after_requests = None
+    assert len(morning.received) == len(Member)
+    assert morning.job().status == "retry"
+    assert morning.job().check_retry is not None
+    return clock
+
+
+def newer_icon_at_the_point(version: int = 2) -> int:
+    return hold_run(ICON, gate_run(ICON, REFERENCE), LATE - 20 * MINUTE, version=version)
+
+
+def test_a_retry_after_the_deadline_reuses_its_first_snapshot_and_skips_today(
+    morning: Morning,
+) -> None:
+    first_snapshot_saved(morning)
+    assert not morning.rows().exists()
+    newer = newer_icon_at_the_point()
+
+    morning.cycle(LATE)
+
+    assert len(morning.received) == len(Member)
+    rows = morning.rows()
+    assert sorted(rows.values_list("target_date", flat=True)) == [TOMORROW, AFTER]
+    assert set(rows.values_list("slot_at", flat=True)) == {FINAL}
+    for row in rows:
+        assert newer not in row.inputs["weather_ids"]
+        assert all(run.fetched_at < LAST_LABEL_DEADLINE for run in used_weather(row))
+    assert morning.checks().get().check_at == FINAL
+    assert morning.job().status == "succeeded"
+    assert_labels_never_decrease(morning)
+
+
+def test_a_replay_after_the_deadline_leaves_today_as_it_was(morning: Morning) -> None:
+    first_snapshot_saved(morning, fail_today=True)
+    stored = list(morning.rows().values_list("pk", flat=True))
+    assert sorted(morning.rows().values_list("target_date", flat=True)) == [TOMORROW, AFTER]
+    newer_icon_at_the_point()
+
+    morning.cycle(LATE)
+
+    assert len(morning.received) == len(Member)
+    assert list(morning.rows().values_list("pk", flat=True)) == stored
+    assert morning.checks().get().check_at == FINAL
+    assert morning.job().status == "succeeded"
+    assert_labels_never_decrease(morning)
+
+
+def test_a_retry_without_a_saved_snapshot_after_the_deadline_is_a_late_check(
+    morning: Morning,
+) -> None:
+    morning_version(morning)
+    morning.hold_previous()
+    fail_access_once(morning)
+    catch_up_job(morning, FINAL)
+    morning.cycle(LAST_LABEL_DEADLINE - MINUTE)
+    assert (morning.job().status, morning.job().check_retry) == ("retry", None)
+    newer = newer_icon_at_the_point(version=1)
+    morning.transport(unavailable)
+
+    morning.cycle(LATE)
+
+    assert not morning.received
+    rows = morning.rows()
+    assert list(rows.values_list("target_date", flat=True)) == [TOMORROW]
+    assert_labelled_by_their_weather(rows.filter(status="issued"), LATE)
+    assert all(row.slot_at >= LATE - 20 * MINUTE for row in rows)
+    assert any(newer in row.inputs.get("weather_ids", []) for row in rows)
+    assert_labels_never_decrease(morning)
+
+
+def test_a_replay_excludes_weather_sent_before_its_snapshot_and_stored_after_it(
+    morning: Morning,
+) -> None:
+    sibling_plant = plant_at_the_same_point(morning)
+    morning_version(morning)
+    morning.hold_previous()
+    retry_after_a_minute(morning)
+    send_reminders_at(morning, "13:15")
+    sibling_sent, release = Event(), Event()
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        if current_thread() is not main_thread():
+            if is_gate(request, ICON):
+                sibling_sent.set()
+                assert release.wait(timeout=30)
+            return weather(request)
+        return httpx.Response(503) if is_gate(request, ICON) else weather(request)
+
+    morning.transport(answer)
+    sent_at = LATE.replace(minute=14, second=58)
+    morning.cycle(sent_at, deliver=False)
+    jobs = dict(MethodSlotJob.objects.values_list("plant_id", "pk"))
+    forecast = issue.forecast
+    failing: list[bool] = []
+
+    def fail_days_ahead(version: str, inputs: MethodInput) -> MethodOutput:
+        if failing and inputs.target_days == (TOMORROW, AFTER):
+            raise ValueError("Forecast calculation failed")
+        return forecast(version, inputs)
+
+    morning.monkeypatch.setattr(issue, "forecast", fail_days_ahead)
+
+    def deliver_sibling() -> None:
+        try:
+            deliver_method_issue(jobs[sibling_plant.pk])
+        finally:
+            connections.close_all()
+
+    snapshot = sent_at + SECOND
+    with ThreadPoolExecutor(max_workers=1) as worker:
+        sibling = worker.submit(deliver_sibling)
+        assert sibling_sent.wait(timeout=30)
+        morning.now = snapshot
+        failing.append(True)
+        deliver_method_issue(jobs[morning.plant.pk])
+        failing.clear()
+        morning.now = sent_at + 4 * SECOND
+        release.set()
+        sibling.result(timeout=60)
+    sibling_icon = HostedRun.objects.get(model=ICON, run_time=gate_run(ICON, REFERENCE))
+    assert sibling_icon.fetched_at == sent_at
+    assert not morning.rows().exists()
+
+    retried = sent_at + 2 * MINUTE
+    morning.cycle(retried)
+
+    rows = morning.rows()
+    assert sorted(rows.values_list("target_date", flat=True)) == [TOMORROW, AFTER]
+    assert set(rows.values_list("slot_at", flat=True)) == {snapshot}
+    assert all(sibling_icon.pk not in row.inputs["weather_ids"] for row in rows)
+    selected = compose(reminder(LATE.replace(minute=15)), retried).issue
+    assert selected is not None
+    assert sibling_icon.pk not in selected.inputs["weather_ids"]
+    assert all(run.fetched_at <= snapshot for run in used_weather(selected))
+    assert_labels_never_decrease(morning)
+
+
+def test_a_replay_after_the_deadline_schedules_no_check_for_today_alone(
+    morning: Morning,
+) -> None:
+    morning_version(morning)
+    morning.hold_previous()
+    retry_after_a_minute(morning)
+    clock = ComputeClock()
+    clock.install(morning)
+    provider = Provider(
+        morning,
+        clock.counted(
+            lambda request: httpx.Response(400) if is_gate(request, ICON) else weather(request)
+        ),
+    )
+    for check in WINDOW:
+        morning.cycle(check + TICK)
+    assert set(morning.rows().values_list("target_date", flat=True)) == set(DAYS)
+    provider.answer = clock.counted(weather)
+    clock.spent_after_requests = len(clock.requests) + 1
+    morning.cycle(CATCH_UP[0] + TICK)
+    assert morning.job().check_retry is not None
+    clock.elapsed, clock.spent_after_requests = 0.0, None
+
+    morning.cycle(LATE)
+
+    improved = morning.rows().filter(slot_at=CATCH_UP[0])
+    assert sorted(improved.values_list("target_date", flat=True)) == [TOMORROW, AFTER]
+    assert morning.job().status == "succeeded"
+    morning.cycle(LATE + 30 * SECOND)
+    assert not morning.checks().filter(check_at=FINAL).exists()
+
+
+def test_a_retry_due_before_the_window_from_the_earlier_release_waits_for_its_first_check(
+    morning: Morning,
+) -> None:
+    morning_version(morning)
+    morning.hold_previous()
+    job = pending_slot(morning.plant, REFERENCE)
+    # Only the release before migration 0007 left a retry due before the first check.
+    MethodSlotJob.objects.filter(pk=job.pk).update(
+        status="retry",
+        attempts=1,
+        last_error="compute_budget",
+        available_at=REFERENCE - 90 * SECOND,
+    )
+    morning.now = REFERENCE - MINUTE
+
+    deliver_method_issue(job.pk)
+
+    job = morning.job()
+    assert (job.status, job.phase, job.attempts, job.available_at, job.last_error) == (
+        "retry",
+        "window",
+        1,
+        REFERENCE,
+        "",
+    )
+    assert (job.started_check_at, job.lease_token) == (None, None)
+    assert not morning.rows().exists()
+    assert not morning.checks().exists()
+    assert not morning.received
+    morning.cycle(REFERENCE + TICK)
+    assert morning.checks().get().check_at == REFERENCE
+    assert sorted(morning.rows().values_list("target_date", flat=True)) == sorted(DAYS)
+
+
+def test_a_retry_of_a_recorded_check_from_the_earlier_release_keeps_its_record(
+    morning: Morning,
+) -> None:
+    morning_version(morning)
+    morning.hold_previous()
+    morning.transport(
+        lambda request: weather(request, missing=9) if is_gate(request, GFS) else weather(request)
+    )
+    morning.cycle(CATCH_UP[0] + TICK)
+    record = morning.checks().values().get()
+    issued = list(morning.rows().values())
+    assert record["check_at"] == CATCH_UP[0]
+    # Only the release before migration 0007 could retry the recorded check without a snapshot.
+    MethodSlotJob.objects.filter(pk=morning.job().pk).update(
+        status="retry",
+        phase="catch_up",
+        attempts=4,
+        last_error="compute_budget",
+        available_at=CATCH_UP[0] + 11 * MINUTE + 30 * SECOND,
+        started_check_at=CATCH_UP[0],
+        check_retry=None,
+        finished_at=None,
+    )
+    morning.now = CATCH_UP[0] + 12 * MINUTE
+
+    deliver_method_issue(morning.job().pk)
+
+    assert list(morning.checks().values()) == [record]
+    assert list(morning.rows().values()) == issued
+    job = morning.job()
+    assert (job.status, job.phase, job.available_at, job.last_error) == (
+        "retry",
+        "catch_up",
+        CATCH_UP[1],
+        "",
+    )
+    assert (job.started_check_at, job.check_retry, job.lease_token) == (CATCH_UP[0], None, None)

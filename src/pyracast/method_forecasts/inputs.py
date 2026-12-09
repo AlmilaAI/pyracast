@@ -110,9 +110,7 @@ def held_weather(point: Point, mode: Mode) -> QuerySet[HostedRun]:
     )
 
 
-def _weather(
-    site: WeatherSite, as_of: datetime, weather_ids: list[int] | None
-) -> Iterable[StoredWeather]:
+def _held_rows(site: WeatherSite) -> QuerySet[HostedRun]:
     first = history_start(site.facts.history_from, site.capacity)
     start, _ = local_day_bounds(first, site.plant.timezone)
     days = horizons(site.slot, site.plant.timezone)
@@ -124,14 +122,23 @@ def _weather(
             for run in history_candidates(member, site.slot, first, days[0])
         ),
     )
+    return held_weather(site.point, site.mode).filter(
+        kind__in=("single_run", "fixed_24h"),
+        first_hour__gte=oldest,
+        first_hour__lte=site.slot,
+    )
+
+
+def visible_weather_ids(site: WeatherSite) -> tuple[int, ...]:
+    return tuple(_held_rows(site).order_by("pk").values_list("pk", flat=True))
+
+
+def _weather(
+    site: WeatherSite, as_of: datetime, weather_ids: list[int] | None
+) -> Iterable[StoredWeather]:
     rows = (
-        held_weather(site.point, site.mode)
-        .filter(
-            kind__in=("single_run", "fixed_24h"),
-            fetched_at__lte=as_of,
-            first_hour__gte=oldest,
-            first_hour__lte=site.slot,
-        )
+        _held_rows(site)
+        .filter(fetched_at__lte=as_of)
         .defer("request", "cell_latitude", "cell_longitude")
     )
     if weather_ids is not None:

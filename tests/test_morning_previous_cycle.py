@@ -374,7 +374,7 @@ def test_previous_cycle_request_requires_the_final_paid_check_and_missing_day_af
         for check_at in WINDOW[:-1]:
             morning.cycle(check_at + TICK)
         morning.cycle(CATCH_UP[0] + TICK)
-        assert len(morning.received) == 6
+        assert len(morning.received) == 7
     else:
         assert sum(window(morning)) == (4 if kind == "complete" else 7)
     assert not any(map(is_previous, morning.received))

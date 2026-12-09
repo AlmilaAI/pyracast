@@ -39,7 +39,7 @@ from pyracast.update_clock import (
     window_checks,
 )
 
-from .assemble import slot_day
+from .assemble import morning_day_over, slot_day
 from .fetching import LATE, RunOutcome
 from .gate import gate_run
 from .models import MethodCheck, MethodSlotJob, SlotPhase, SlotStatus
@@ -59,7 +59,7 @@ def _schedule(facts: PlantMethodFacts, now: datetime) -> None:
     if (
         start is None
         or reference < max(facts.recorded_at, start)
-        or now > catch_up_checks(reference)[-1]
+        or morning_day_over(reference, plant.region.timezone, now)
     ):
         return
     MethodSlotJob.objects.filter(
@@ -78,8 +78,9 @@ def _schedule(facts: PlantMethodFacts, now: datetime) -> None:
 
 
 def _schedule_enrolled(now: datetime) -> None:
+    opened = MethodSlotJob.objects.filter(plant_id=OuterRef("plant_id"), slot_at=morning_of(now))
     enrolled = (
-        PlantMethodFacts.objects.filter(active_plant("plant__"))
+        PlantMethodFacts.objects.filter(active_plant("plant__"), ~Exists(opened))
         .exclude(plant_id__in=DEFERRED.active(now))
         .select_related("plant__region")
         .order_by("plant_id", "recorded_at", "pk")

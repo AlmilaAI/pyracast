@@ -33,7 +33,7 @@ def site_cutoff(day: date, plant: PlantFacts) -> datetime:
     return daylight.windows[0][0] if daylight.windows else local_day_bounds(day, plant.timezone)[0]
 
 
-def _cutoff(day: date, site: WeatherSite, configuration: PlantConfiguration | None) -> datetime:
+def day_cutoff(day: date, site: WeatherSite, configuration: PlantConfiguration | None) -> datetime:
     if configuration is not None:
         return forecast_cutoff(day, configuration)
     return site_cutoff(day, site.plant)
@@ -60,7 +60,7 @@ def _row(
         slot_at=label,
         reference_at=site.slot,
         target_date=day,
-        cutoff_at=_cutoff(day, site, configuration),
+        cutoff_at=day_cutoff(day, site, configuration),
         issued_at=issued_at,
         mode=site.mode.value,
         status=status,
