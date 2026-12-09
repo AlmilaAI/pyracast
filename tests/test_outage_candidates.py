@@ -601,7 +601,7 @@ def test_recovery_survives_replay_and_evidence_from_incompatible_meter_scope() -
 def test_a_retired_candidate_is_never_matched_again_and_keeps_its_history(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from pyracast.incidents.rescan import retire_scan_results
+    from pyracast.incidents.candidate_retirement import retire_scan_results
 
     system, plant = make_plant(monkeypatch)
     configuration_id = plant.current_configuration_id

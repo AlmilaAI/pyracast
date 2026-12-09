@@ -1,3 +1,4 @@
+from dataclasses import dataclass
 from datetime import datetime
 
 from django.db.models import OuterRef, Subquery
@@ -8,6 +9,25 @@ from pyracast.incidents.models import (
     OutageCandidateEvidence,
     OutageReviewStatus,
 )
+
+
+@dataclass(frozen=True, slots=True)
+class CandidateScope:
+    configuration_id: int
+    meter_identity_id: int | None
+    reference_source: str
+    reference_model: str
+
+    def _evidence(self) -> dict[str, object]:
+        return {
+            "configuration_id": self.configuration_id,
+            "meter_identity_revision_id": self.meter_identity_id,
+            "reference_source": self.reference_source,
+            "reference_model": self.reference_model,
+        }
+
+    def lookups(self) -> dict[str, object]:
+        return {f"evidence__{key}": value for key, value in self._evidence().items()}
 
 
 def retire_scan_results(
