@@ -346,9 +346,34 @@ def mail_in_flight(run: Run, compose: list[str]) -> int | None:
     return None
 
 
-def thread_past_bound(run: Run, compose: list[str], service: str, check: list[str]) -> bool:
-    answer = run.probe([*compose, "exec", "-T", service, *check], LIVENESS_PROBE_SECONDS)
+def thread_past_bound(
+    run: Run, compose: list[str], service: str, container: dict[str, Any]
+) -> bool:
+    check = [*compose, "exec", "-T", service, *container_check(container)]
+    answer = run.probe(check, LIVENESS_PROBE_SECONDS)
     return answer is None or answer.returncode != 0
+
+
+def threads_back_in_bound(
+    run: Run, compose: list[str], services: list[str], containers: dict[str, dict[str, Any]]
+) -> set[str]:
+    return {
+        service
+        for service in services
+        if not thread_past_bound(run, compose, service, containers[service])
+    }
+
+
+def hold_mail_consumers(
+    run: Run, compose: list[str], consumers: dict[str, str]
+) -> tuple[set[str], dict[str, str]]:
+    in_flight = mail_in_flight(run, compose)
+    if in_flight == 0:
+        return set(), {}
+    if in_flight is None:
+        report_refusals({MAIL_STATE_UNREADABLE: consumers})
+        return set(consumers), {}
+    return set(consumers), dict.fromkeys(consumers, "mail_transmitting")
 
 
 def confirm_stuck_threads(
@@ -356,28 +381,20 @@ def confirm_stuck_threads(
 ) -> tuple[HealPlan, dict[str, str]]:
     # Docker keeps a container unhealthy until its next passing check, so a thread that has
     # finished meanwhile may already run a healthy message; a mail consumer also waits for every
-    # mail whose sender may still be in its exchange.
+    # mail whose sender may still be in its exchange. The mail guard runs right before the mail
+    # consumer's own re-probe, so no other probe widens the window between them.
     states = states_of(containers)
     stuck = [
         service
         for service in THREAD_SERVICES
         if service in plan.restart and states[service] == "unhealthy"
     ]
-    left_running: set[str] = set()
-    deferred: dict[str, str] = {}
-    mail_consumers = [service for service in stuck if service in MAIL_SERVICES]
-    if mail_consumers:
-        in_flight = mail_in_flight(run, compose)
-        if in_flight is None:
-            report_refusals({MAIL_STATE_UNREADABLE: {s: states[s] for s in mail_consumers}})
-        elif in_flight:
-            deferred |= dict.fromkeys(mail_consumers, "mail_transmitting")
-        if in_flight != 0:
-            left_running |= set(mail_consumers)
-    for service in stuck:
-        check = container_check(containers[service])
-        if service not in left_running and not thread_past_bound(run, compose, service, check):
-            left_running.add(service)
+    workers = [service for service in stuck if service not in MAIL_SERVICES]
+    consumers = {service: states[service] for service in stuck if service in MAIL_SERVICES}
+    left_running = threads_back_in_bound(run, compose, workers, containers)
+    held, deferred = hold_mail_consumers(run, compose, consumers) if consumers else (set(), {})
+    unheld = [service for service in consumers if service not in held]
+    left_running |= held | threads_back_in_bound(run, compose, unheld, containers)
     return plan.without(left_running), deferred
 
 
@@ -588,8 +605,7 @@ def supervise(run: Run, release: Path) -> dict[str, object]:
 
 def main(arguments: Sequence[str] = ()) -> int:
     argparse.ArgumentParser(
-        description="Check the production host once, restart failed application services and "
-        "report the outcome."
+        description="Check the production host once, heal failed services and report the outcome."
     ).parse_args(arguments)
     run = Run()
     heartbeat = supervise(run, host.CURRENT_RELEASE)
