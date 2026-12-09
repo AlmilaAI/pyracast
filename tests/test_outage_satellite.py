@@ -4,9 +4,12 @@ from typing import Any
 import httpx
 import pytest
 
+from pyracast.method_forecasts.outage_sources import satellite_request
 from pyracast.openmeteo.access import access_for
 from pyracast.openmeteo.client import OpenMeteoError
 from pyracast.openmeteo.satellite import SATELLITE_MODEL, SatelliteRequest, fetch_satellite
+from pyracast.plants.models import PlantConfiguration
+from tests.support.satellite import satellite_provider, steady
 
 HOUR = timedelta(hours=1)
 START = datetime(2026, 11, 16, 8, tzinfo=UTC)
@@ -98,3 +101,31 @@ def test_satellite_requires_paid_access_and_bounded_range() -> None:
             access_for("fake-paid-key", production=True),
             now=lambda: START + HOUR,
         )
+
+
+def test_the_outage_reference_asks_for_horizontal_radiation_only() -> None:
+    requests: list[httpx.Request] = []
+    tracker = PlantConfiguration(
+        latitude=39, longitude=35, timezone="Europe/Istanbul", mounting_type="tracking"
+    )
+    request = satellite_request(tracker, START, START + 3 * HOUR)
+    assert request is not None
+
+    fetch_satellite(
+        request,
+        access_for("fake-paid-key", production=True),
+        now=lambda: START + 5 * HOUR,
+        transport=satellite_provider(steady(500, 600), requests),
+    )
+
+    [sent] = requests
+    assert (sent.url.host, sent.url.path) == (
+        "customer-satellite-api.open-meteo.com",
+        "/v1/archive",
+    )
+    params = sent.url.params
+    assert params["hourly"] == "shortwave_radiation"
+    assert "tilt" not in params
+    assert "azimuth" not in params
+    assert (params["models"], params["timezone"]) == (SATELLITE_MODEL, "GMT")
+    assert (params["start_hour"], params["end_hour"]) == ("2026-11-16T09:00", "2026-11-16T11:00")

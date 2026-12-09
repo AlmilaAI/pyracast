@@ -13,6 +13,7 @@ from django.test import Client
 from django.utils import timezone
 
 from pyracast.accounts.authorization import Member, Platform
+from pyracast.connections.models import SiteBinding
 from pyracast.epias import TIMEZONE, EpiasClient, EpiasDay, EpiasPlant
 from pyracast.hosted_weather.points import rounded_point
 from pyracast.incidents.candidates import RejectCandidate, review_candidate
@@ -45,7 +46,6 @@ from pyracast.metering.scheduler import (
     enqueue_settlement_backfill,
     repair_connection,
 )
-from pyracast.method_forecasts import outage_runtime
 from pyracast.method_forecasts.outage_reference_benchmark import scope_digest
 from pyracast.method_forecasts.outage_runtime import (
     RECHECK,
@@ -57,8 +57,6 @@ from pyracast.method_forecasts.outage_runtime import (
     request_outage_rescan,
 )
 from pyracast.method_forecasts.weather_history_eligibility import HistorySite, meter_evidence
-from pyracast.openmeteo import satellite
-from pyracast.openmeteo.satellite import SatelliteHour, SatelliteRequest, SatelliteSeries
 from pyracast.plants import training
 from pyracast.plants.activation import record_activation
 from pyracast.plants.forecast_archive import prepare_forecast_issuances
@@ -104,9 +102,11 @@ from tests.support.outage_scan import (
     STOP_THEN_RECOVERY,
     benchmark,
     configuration_of,
+    decision_evidence,
     history_limit,
     listed,
     new_scan,
+    reference_series,
     restart,
     scan_days,
     scan_through,
@@ -117,6 +117,7 @@ from tests.support.plant_operations import make_plant, snapshot_for
 from tests.support.plant_training import actual_snapshot_for
 from tests.support.provisional_measurements import DAY as SNAPSHOT_DAY
 from tests.support.provisional_measurements import hourly_readings
+from tests.support.satellite import serve_satellite, steady
 from tests.support.settlement_calibration import settlement
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -936,7 +937,7 @@ def test_a_rejected_stop_stays_rejected_after_a_same_meter_reconnect(
             configuration=configuration_of(site),
             meter_identity_id=identity,
             source=OutageReferenceSource.SOLCAST,
-            evidence={},
+            evidence=decision_evidence(configuration_of(site)),
         )
 
     restart("rescan", site)
@@ -947,38 +948,8 @@ def test_a_rejected_stop_stays_rejected_after_a_same_meter_reconnect(
 
 
 def satellite_counter(monkeypatch: pytest.MonkeyPatch, settings: Any) -> list[httpx.Request]:
-    settings.PYRACAST_OPENMETEO_API_KEY = "fake-paid-key"
     requests: list[httpx.Request] = []
-
-    def send(request: httpx.Request) -> httpx.Response:
-        requests.append(request)
-        first = datetime.fromisoformat(request.url.params["start_hour"]).replace(tzinfo=UTC)
-        last = datetime.fromisoformat(request.url.params["end_hour"]).replace(tzinfo=UTC)
-        hours = [first + index * HOUR for index in range((last - first) // HOUR + 1)]
-        return httpx.Response(
-            200,
-            json={
-                "latitude": 39.0,
-                "longitude": 35.0,
-                "utc_offset_seconds": 0,
-                "hourly_units": {
-                    "shortwave_radiation": "W/m²",
-                    "global_tilted_irradiance": "W/m²",
-                },
-                "hourly": {
-                    "time": [hour.strftime("%Y-%m-%dT%H:%M") for hour in hours],
-                    "shortwave_radiation": [500] * len(hours),
-                    "global_tilted_irradiance": [600] * len(hours),
-                },
-            },
-        )
-
-    def fetch(request: SatelliteRequest, access: Any, **kwargs: Any) -> SatelliteSeries:
-        return satellite.fetch_satellite(
-            request, access, now=kwargs["now"], transport=httpx.MockTransport(send)
-        )
-
-    monkeypatch.setattr(outage_runtime, "fetch_satellite", fetch)
+    serve_satellite(monkeypatch, settings, steady(500, 600), requests)
     return requests
 
 
@@ -987,7 +958,7 @@ def satellite_scan(site: CapacitySite) -> OutageDetectionScan:
         configuration=configuration_of(site),
         meter_identity_id=outage_meter(site),
         source=OutageReferenceSource.SATELLITE,
-        evidence={},
+        evidence=decision_evidence(configuration_of(site)),
     )
     return new_scan(site)
 
@@ -1041,6 +1012,42 @@ def test_a_scan_crossing_a_same_meter_reconnect_is_replayed_from_where_it_was(
     assert replay.start_day == first
     _publish(replay, evaluate_claim(replay, MORNING), MORNING + timedelta(minutes=5))
     assert OutageCandidate.objects.filter(plant=plant).count() == 1
+
+
+def test_eleven_days_of_scan_ask_one_horizontal_request_and_a_rescan_one_more(
+    capacity_site: CapacitySite, monkeypatch: pytest.MonkeyPatch, settings: Any
+) -> None:
+    site = capacity_site
+    first = MORNING.date() - 20 * DAY
+    SiteBinding.objects.filter(pk=site.system.binding.pk).update(installation_date=first)
+    assert history_limit(site) == first
+    requests = satellite_counter(monkeypatch, settings)
+    scan = satellite_scan(site)
+    manual_hour(site, at(first + 2 * DAY, 9))
+    window = (first, first + 10 * DAY)
+
+    claim = _claim(scan.pk, MORNING)
+    assert claim is not None
+    assert (claim.start_day, claim.end_day) == window
+    _publish(claim, evaluate_claim(claim, MORNING), MORNING)
+    restart("rescan", site)
+    rescan = _claim(scan.pk, MORNING)
+    assert rescan is not None
+    assert (rescan.start_day, rescan.end_day) == window
+    _publish(rescan, evaluate_claim(rescan, MORNING), MORNING)
+
+    zone = configuration_of(site).timezone
+    start, end = local_day_bounds(first, zone)[0], local_day_bounds(first + 10 * DAY, zone)[1]
+    assert len(requests) == 2
+    for request in requests:
+        params = request.url.params
+        assert params["hourly"] == "shortwave_radiation"
+        assert "tilt" not in params
+        assert "azimuth" not in params
+        assert (params["start_hour"], params["end_hour"]) == (
+            (start + HOUR).strftime("%Y-%m-%dT%H:%M"),
+            end.strftime("%Y-%m-%dT%H:%M"),
+        )
 
 
 def test_a_plant_without_a_meter_is_scanned_as_before(
@@ -1505,17 +1512,10 @@ def local_readings(day: date, hours: range, stops: Collection[int]) -> list[dict
 def satellite_reference(
     monkeypatch: pytest.MonkeyPatch, settings: Any, *, missing: datetime | None = None
 ) -> None:
-    settings.PYRACAST_OPENMETEO_API_KEY = "fake-paid-key"
+    def radiation(_variable: str, stamp: datetime) -> float | None:
+        return None if stamp - HOUR == missing else 600
 
-    def response(request: SatelliteRequest, access: Any, **_: object) -> SatelliteSeries:
-        hours = (
-            request.start + index * HOUR for index in range((request.end - request.start) // HOUR)
-        )
-        return SatelliteSeries(
-            {hour: SatelliteHour(550, 600) for hour in hours if hour != missing}, 40, 29.005, NOW
-        )
-
-    monkeypatch.setattr(outage_runtime, "fetch_satellite", response)
+    serve_satellite(monkeypatch, settings, radiation)
 
 
 def days_between(first: date, last: date) -> list[date]:
@@ -1575,7 +1575,7 @@ def verified_satellite_scan(plant: Plant) -> OutageDetectionScan:
         configuration=configuration,
         meter_identity_id=identity,
         source=OutageReferenceSource.SATELLITE,
-        evidence={},
+        evidence=decision_evidence(configuration),
     )
     OutageDetectionScan.objects.filter(plant=plant).delete()
     return OutageDetectionScan.objects.create(
@@ -1585,7 +1585,7 @@ def verified_satellite_scan(plant: Plant) -> OutageDetectionScan:
         processed_through=SCAN_FROM,
         checkpoint={
             "detector": initial_checkpoint()
-            | {"reference_source": OutageReferenceSource.SATELLITE},
+            | reference_series(configuration, OutageReferenceSource.SATELLITE),
             "meter_identity": identity,
         },
     )

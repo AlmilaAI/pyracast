@@ -1,5 +1,6 @@
 from datetime import UTC, date, datetime, timedelta
 
+import httpx
 import pytest
 from django.conf import LazySettings
 from django.utils import timezone
@@ -29,11 +30,13 @@ from pyracast.openmeteo.satellite import (
     SatelliteSeries,
 )
 from pyracast.plants.capacity import capacity_rows
-from pyracast.plants.models import Plant, ProductionObservation
+from pyracast.plants.models import Plant, PlantConfiguration, ProductionObservation
 from pyracast.plants.outage_signals import DetectionCheckpoint, initial_checkpoint
 from tests.support.domain import NOW, System, plant_today
 from tests.support.method_issues import capacity_of
+from tests.support.outage_scan import decision_evidence, readings, reference_series
 from tests.support.plant_operations import make_plant, snapshot_for
+from tests.support.satellite import serve_satellite, steady
 
 HOUR = timedelta(hours=1)
 DAY = timedelta(days=1)
@@ -55,42 +58,27 @@ def verified_scan(
     identity: int | None = None,
     status: DetectionDataStatus = DetectionDataStatus.PENDING,
 ) -> OutageDetectionScan:
-    configuration_id = approved_configuration_id(plant)
+    configuration = plant.current_configuration
+    assert configuration is not None
     OutageReferenceDecision.objects.create(
-        configuration_id=configuration_id, meter_identity_id=identity, source=source, evidence={}
+        configuration=configuration,
+        meter_identity_id=identity,
+        source=source,
+        evidence=decision_evidence(configuration),
     )
     return OutageDetectionScan.objects.create(
         plant=plant,
-        configuration_id=configuration_id,
+        configuration=configuration,
         next_scan_at=NOW,
         processed_through=processed_through,
         data_status=status,
         checkpoint={
-            "detector": {**(state or initial_checkpoint()), "reference_source": source},
+            "detector": {
+                **(state or initial_checkpoint()),
+                **reference_series(configuration, source),
+            },
             "meter_identity": identity,
         },
-    )
-
-
-def readings(
-    system: System, plant: Plant, day: date, low_indices: set[int], *, healthy_mwh: float = 55.0
-) -> None:
-    utc_start = datetime.combine(day, datetime.min.time(), tzinfo=UTC)
-    configuration_id = plant.current_configuration_id
-    assert configuration_id is not None
-    ProductionObservation.objects.bulk_create(
-        [
-            ProductionObservation(
-                plant=plant,
-                configuration_id=configuration_id,
-                starts_at=utc_start + index * HOUR,
-                ends_at=utc_start + (index + 1) * HOUR,
-                energy_mwh=0 if index in low_indices else healthy_mwh,
-                recorded_by=system.member,
-                source="tenant-entered",
-            )
-            for index in range(5, 14)
-        ],
     )
 
 
@@ -320,15 +308,16 @@ def test_scan_uses_only_the_verified_reference_even_if_it_has_no_data(
     monkeypatch.setattr(f"{runtime}.solcast_hours", no_solcast)
     monkeypatch.setattr(f"{runtime}._satellite", no_satellite)
     if source is None:
+        configuration = plant.current_configuration
+        assert configuration is not None
         scan = OutageDetectionScan.objects.create(
             plant=plant,
             configuration_id=approved_configuration_id(plant),
             next_scan_at=NOW,
             processed_through=TARGET_DAY - DAY,
             checkpoint={
-                "detector": dict(
-                    initial_checkpoint(), reference_source=OutageReferenceSource.SOLCAST
-                ),
+                "detector": initial_checkpoint()
+                | reference_series(configuration, OutageReferenceSource.SOLCAST),
                 "meter_identity": None,
             },
         )
@@ -943,7 +932,13 @@ def test_persistent_recovery_evidence_includes_the_recovery_witness() -> None:
     assert _evidence_end(signal) == recovery
 
 
-def pending_short_stop(plant: Plant, day: date) -> OutageCandidate:
+def pending_short_stop(
+    plant: Plant,
+    day: date,
+    *,
+    source: str = OutageReferenceSource.SATELLITE,
+    model: str = SATELLITE_MODEL,
+) -> OutageCandidate:
     from pyracast.incidents.candidates import sync_signals
     from pyracast.plants.outage_signals import OutageSignal
 
@@ -961,8 +956,8 @@ def pending_short_stop(plant: Plant, day: date) -> OutageCandidate:
         {
             "comparison_intervals": [[starts_at.isoformat(), ends_at.isoformat()]],
             "reference_factor": 0.75,
-            "reference_source": "dwd_mtg_open_meteo",
-            "reference_model": SATELLITE_MODEL,
+            "reference_source": source,
+            "reference_model": model,
             "configuration_id": approved_configuration_id(plant),
             "meter_identity_revision_id": None,
             "measurement_basis": "net_export",
@@ -1178,3 +1173,146 @@ def test_worker_does_not_treat_zero_power_under_dense_cloud_as_a_stop(
     earlier.refresh_from_db()
     assert earlier.status == "ongoing"
     assert earlier.revision == 1
+
+
+def tracking_configuration(
+    system: System, plant: Plant, *, site: bool = True
+) -> PlantConfiguration:
+    SiteBinding.objects.filter(pk=system.binding.pk).update(dc_capacity_kw=130_000)
+    PlantConfiguration.objects.filter(pk=approved_configuration_id(plant)).update(
+        mounting_type="tracking", **({} if site else {"binding": None})
+    )
+    plant.refresh_from_db()
+    configuration = plant.current_configuration
+    assert configuration is not None
+    return configuration
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize(
+    ("source", "evidence"),
+    [
+        (OutageReferenceSource.SATELLITE, {}),
+        (OutageReferenceSource.SOLCAST, {}),
+        (
+            OutageReferenceSource.SATELLITE,
+            {
+                "reference_models": {
+                    OutageReferenceSource.SATELLITE: "dwd_sis_europe_africa_v4",
+                    OutageReferenceSource.SOLCAST: "tracking-geometry-transfer-v1",
+                }
+            },
+        ),
+        (
+            OutageReferenceSource.SOLCAST,
+            {
+                "reference_models": {
+                    OutageReferenceSource.SATELLITE: (
+                        "dwd_sis_europe_africa_v4/tracking-geometry-transfer-v1"
+                    ),
+                    OutageReferenceSource.SOLCAST: "tracking-geometry-transfer-v2",
+                }
+            },
+        ),
+    ],
+    ids=[
+        "satellite_without_models",
+        "solcast_without_models",
+        "satellite_of_the_provider_plane",
+        "solcast_of_another_transfer",
+    ],
+)
+def test_a_decision_of_other_reference_series_waits_for_a_reference_and_keeps_its_candidates(
+    monkeypatch: pytest.MonkeyPatch,
+    settings: LazySettings,
+    source: OutageReferenceSource,
+    evidence: dict[str, object],
+) -> None:
+    from django.test import Client
+
+    from pyracast.method_forecasts.outage_runtime import (
+        _claim,
+        _publish,
+        awaiting_reference,
+        evaluate_claim,
+    )
+
+    system, plant = make_plant(monkeypatch)
+    configuration = tracking_configuration(system, plant)
+    readings(system, plant, TARGET_DAY, {8, 9})
+    requests: list[httpx.Request] = []
+    serve_satellite(monkeypatch, settings, steady(600, 650), requests)
+    OutageReferenceDecision.objects.create(
+        configuration=configuration, source=source, evidence=evidence
+    )
+    scan = OutageDetectionScan.objects.create(
+        plant=plant,
+        configuration=configuration,
+        next_scan_at=NOW,
+        processed_through=TARGET_DAY - DAY,
+        checkpoint={
+            "detector": initial_checkpoint() | {"reference_source": source},
+            "meter_identity": None,
+        },
+    )
+    earlier = pending_short_stop(plant, TARGET_DAY - 2 * DAY, source=source, model="earlier-series")
+
+    claim = _claim(scan.pk, NOW)
+    assert claim is not None
+    assert claim.reference_source is None
+    _publish(claim, evaluate_claim(claim, NOW), NOW)
+
+    assert requests == []
+    scan.refresh_from_db()
+    assert scan.data_status == DetectionDataStatus.REFERENCE_UNVERIFIED
+    assert awaiting_reference().filter(pk=plant.pk).exists()
+    client = Client()
+    client.force_login(system.member)
+    response = client.get(
+        f"/api/tenants/{system.tenant.pk}/regions/{system.region.pk}/plants/{plant.pk}/"
+        "outage-candidates/"
+    )
+    assert response.status_code == 200, response.content
+    assert [row["id"] for row in response.json()["results"]] == [earlier.pk]
+    kept = OutageCandidate.objects.get(pk=earlier.pk)
+    assert (kept.retired_at, kept.observed_through, kept.revision) == (
+        None,
+        earlier.observed_through,
+        earlier.revision,
+    )
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize(
+    ("mounting", "site", "model"),
+    [
+        ("tracking", True, "dwd_sis_europe_africa_v4/tracking-geometry-transfer-v1"),
+        ("tracking", False, "dwd_sis_europe_africa_v4/tracking-geometry-transfer-v1"),
+        ("fixed", True, "dwd_sis_europe_africa_v4/horizontal-irradiance-v1"),
+    ],
+    ids=["tracking_with_reference_site", "tracking_without_reference_site", "fixed"],
+)
+def test_each_signal_records_the_satellite_series_it_was_compared_with(
+    monkeypatch: pytest.MonkeyPatch,
+    settings: LazySettings,
+    mounting: str,
+    site: bool,
+    model: str,
+) -> None:
+    from dataclasses import replace
+
+    from pyracast.method_forecasts.outage_runtime import _claim, evaluate_claim
+
+    system, plant = make_plant(monkeypatch)
+    if mounting == "tracking":
+        tracking_configuration(system, plant, site=site)
+    readings(system, plant, TARGET_DAY, {8, 9})
+    serve_satellite(monkeypatch, settings, steady(600, 650))
+    scan = verified_scan(plant)
+
+    claim = _claim(scan.pk, NOW)
+    assert claim is not None
+    result = evaluate_claim(replace(claim, start_day=TARGET_DAY, end_day=TARGET_DAY), NOW)
+
+    assert result.signals
+    assert {signal.evidence["reference_model"] for signal in result.signals} == {model}

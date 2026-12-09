@@ -13,6 +13,7 @@ from pyracast.connections.models import SiteBinding
 from pyracast.incidents.detection_state import (
     DetectionDataStatus,
     OutageDetectionScan,
+    OutageReferenceDecision,
     OutageReferenceSource,
 )
 from pyracast.metering import official_schedules
@@ -37,6 +38,7 @@ from pyracast.orchestration.delivery_health import (
     delivery_health,
     listed,
 )
+from pyracast.orchestration.waiting_steps import WaitingStep, waiting_steps
 from pyracast.plants.measurements import select_measurements
 from pyracast.plants.models import (
     MeasurementBasis,
@@ -48,6 +50,7 @@ from pyracast.plants.models import (
     ProductionObservation,
 )
 from pyracast.plants.operations import revise_plant
+from pyracast.plants.outage_signals import initial_checkpoint
 from pyracast.plants.parameters import PlantParameters
 from pyracast.platform_admin import read_models
 from pyracast.platform_admin.read_models import plant_list_context
@@ -60,6 +63,7 @@ from tests.support.official_schedule import automatic_mapping, stored_snapshot
 from tests.support.official_schedule_jobs import TODAY, JobProvider, manual_mapping
 from tests.support.outage_scan import benchmark
 from tests.support.plant_operations import make_plant
+from tests.support.satellite import serve_satellite, steady
 from tests.support.trash_operations import sibling_plant
 from tests.support.weather_loads import history_load
 
@@ -604,3 +608,30 @@ def test_each_plan_linked_plant_and_outage_candidate_adds_a_fixed_number_of_stat
 
     assert two_candidates - one_candidate == one_candidate - two <= REFERENCE_GATE_STATEMENTS
     assert waiting_count() == 2
+
+
+def test_a_plant_whose_reference_compared_other_series_shows_the_reference_step(
+    plant: tuple[System, Plant], monkeypatch: pytest.MonkeyPatch, settings: Any
+) -> None:
+    system, waiting = plant
+    observe(system, waiting, WEEKS)
+    configuration = waiting.current_configuration
+    assert configuration is not None
+    OutageReferenceDecision.objects.create(
+        configuration=configuration, source=OutageReferenceSource.SATELLITE, evidence={}
+    )
+    scan = OutageDetectionScan.objects.create(
+        plant=waiting,
+        configuration=configuration,
+        next_scan_at=NOW,
+        checkpoint={
+            "detector": initial_checkpoint()
+            | {"reference_source": OutageReferenceSource.SATELLITE},
+            "meter_identity": None,
+        },
+    )
+    serve_satellite(monkeypatch, settings, steady(600, 650))
+
+    outage_runtime.deliver_outage_detection(scan.pk)
+
+    assert WaitingStep.OUTAGE_REFERENCE_MISSING in waiting_steps(NOW).get(waiting.region_id, ())

@@ -1,0 +1,71 @@
+from collections.abc import Callable
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+import httpx
+import pytest
+
+from pyracast.method_forecasts import outage_runtime
+from pyracast.openmeteo import satellite
+from pyracast.openmeteo.satellite import SatelliteRequest, SatelliteSeries
+
+HOUR = timedelta(hours=1)
+GHI = "shortwave_radiation"
+
+# Receives the requested hourly variable and the provider stamp T of the hour [T - 1 h, T).
+type Answer = Callable[[str, datetime], float | None]
+
+
+def steady(ghi_wm2: float, gti_wm2: float) -> Answer:
+    return lambda variable, _stamp: ghi_wm2 if variable == GHI else gti_wm2
+
+
+def satellite_provider(
+    answer: Answer, requests: list[httpx.Request] | None = None
+) -> httpx.MockTransport:
+    """The provider's archive answering every hourly variable a request names."""
+
+    def send(request: httpx.Request) -> httpx.Response:
+        if requests is not None:
+            requests.append(request)
+        params = request.url.params
+        first, last = (
+            datetime.fromisoformat(params[name]).replace(tzinfo=UTC)
+            for name in ("start_hour", "end_hour")
+        )
+        stamps = [first + index * HOUR for index in range((last - first) // HOUR + 1)]
+        variables = params["hourly"].split(",")
+        return httpx.Response(
+            200,
+            json={
+                "latitude": float(params["latitude"]),
+                "longitude": float(params["longitude"]),
+                "utc_offset_seconds": 0,
+                "hourly_units": dict.fromkeys(variables, "W/m²"),
+                "hourly": {
+                    "time": [stamp.strftime("%Y-%m-%dT%H:%M") for stamp in stamps],
+                    **{
+                        variable: [answer(variable, stamp) for stamp in stamps]
+                        for variable in variables
+                    },
+                },
+            },
+        )
+
+    return httpx.MockTransport(send)
+
+
+def serve_satellite(
+    monkeypatch: pytest.MonkeyPatch,
+    settings: Any,
+    answer: Answer,
+    requests: list[httpx.Request] | None = None,
+) -> None:
+    """Let the outage scan fetch through the real client from a simulated provider."""
+    settings.PYRACAST_OPENMETEO_API_KEY = "fake-paid-key"
+    transport = satellite_provider(answer, requests)
+
+    def fetch(request: SatelliteRequest, access: Any, **options: Any) -> SatelliteSeries:
+        return satellite.fetch_satellite(request, access, now=options["now"], transport=transport)
+
+    monkeypatch.setattr(outage_runtime, "fetch_satellite", fetch)

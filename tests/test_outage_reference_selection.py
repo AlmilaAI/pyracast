@@ -1,4 +1,5 @@
 import json
+import re
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from hashlib import sha256
@@ -6,12 +7,14 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 import pytest
+from django.conf import LazySettings
 from django.core.exceptions import ValidationError
 from django.core.management import CommandError, call_command
 from django.utils import timezone
 
 from pyracast.accounts.authorization import Member, Platform
 from pyracast.accounts.models import Membership, Tenant
+from pyracast.connections.models import SiteBinding
 from pyracast.incidents.candidates import (
     RejectCandidate,
     pending_intervals_as_of,
@@ -26,6 +29,7 @@ from pyracast.incidents.detection_state import (
 from pyracast.incidents.models import OutageCandidate, OutageCandidateEvidence
 from pyracast.irradiance import local_day_bounds
 from pyracast.metering.models import EpiasConnectionRevision
+from pyracast.method_forecasts.assemble import canonical_json
 from pyracast.method_forecasts.outage_reference_benchmark import (
     ReferenceBenchmark,
     scope_digest,
@@ -38,14 +42,22 @@ from pyracast.method_forecasts.outage_runtime import (
     record_outage_reference,
     request_outage_rescan,
 )
+from pyracast.plants.models import PlantConfiguration
 from pyracast.plants.outage_signals import OutageSignal, initial_checkpoint
 from pyracast.trash import RETENTION, purge_expired, trash_region
 from tests.support.concurrency import behind_open_transaction
 from tests.support.domain import NOW
 from tests.support.historical_production_identity import record_identity
 from tests.support.metering import connect
-from tests.support.outage_scan import benchmark
+from tests.support.outage_scan import (
+    benchmark,
+    decision_evidence,
+    readings,
+    reference_models_of,
+    reference_series,
+)
 from tests.support.plant_operations import make_plant
+from tests.support.satellite import serve_satellite, steady
 from tests.support.trash_operations import sibling_plant
 
 DAY = timedelta(days=1)
@@ -257,14 +269,15 @@ def test_verified_meter_identity_limits_the_decision_and_respects_plant_purge(
         )
     assert OutageReferenceDecision.objects.get() == decision
     if legacy_checkpoint:
+        configuration = plant.current_configuration
+        assert configuration is not None
         OutageDetectionScan.objects.filter(pk=scan.pk).update(
             processed_through=cutover_day - 2 * DAY,
             last_usable_at=later - 2 * DAY,
             checkpoint={
                 **scan.checkpoint,
-                "detector": dict(
-                    initial_checkpoint(), reference_source=OutageReferenceSource.SATELLITE
-                ),
+                "detector": initial_checkpoint()
+                | reference_series(configuration, OutageReferenceSource.SATELLITE),
             },
         )
     replacement = replace(
@@ -330,14 +343,15 @@ def test_a_stale_checkpoint_cannot_reuse_its_prior_reference_or_cursor(
         processed_through=NOW.date() - DAY,
         last_usable_at=NOW - DAY,
         checkpoint={
-            "detector": dict(
-                initial_checkpoint(), reference_source=OutageReferenceSource.SATELLITE
-            ),
+            "detector": initial_checkpoint()
+            | reference_series(configuration, OutageReferenceSource.SATELLITE),
             "meter_identity": None,
         },
     )
     OutageReferenceDecision.objects.create(
-        configuration=configuration, source=OutageReferenceSource.SOLCAST, evidence={}
+        configuration=configuration,
+        source=OutageReferenceSource.SOLCAST,
+        evidence=decision_evidence(configuration),
     )
     claim = _claim(scan.pk, NOW)
     assert claim is not None
@@ -365,7 +379,7 @@ def test_switch_rescans_and_isolates_older_source_evidence(
         processed_through=NOW.date() - DAY,
         data_status="available",
         checkpoint={
-            "detector": dict(initial_checkpoint(), reference_source=old_source),
+            "detector": initial_checkpoint() | reference_series(configuration, old_source),
             "meter_identity": None,
         },
     )
@@ -469,3 +483,281 @@ def test_switch_rescans_and_isolates_older_source_evidence(
     assert reviewed.revision == revision
     assert reviewed.review_status == "rejected"
     assert reviewed.evidence["reference_source"] == old_source
+
+
+def report_file(
+    path: Path, selected: ReferenceBenchmark, reference_models: dict[str, str] | None
+) -> Path:
+    """A benchmark report as build_outage_reference_benchmark writes it, naming the given
+    reference models or, for None, none at all."""
+    _, report = selected.selection(NOW)
+    del report["evidence_sha256"]
+    report.pop("reference_models", None)
+    if reference_models is not None:
+        report["reference_models"] = reference_models
+    report["evidence_sha256"] = sha256(canonical_json(report).encode("utf-8")).hexdigest()
+    path.write_text(json.dumps(report), encoding="utf-8")
+    return path
+
+
+def short_stop(
+    configuration: PlantConfiguration, start: datetime, *, ends: bool, model: str
+) -> OutageSignal:
+    stop = start + 2 * HOUR
+    return OutageSignal(
+        "short_stop",
+        start,
+        stop if ends else None,
+        stop,
+        1,
+        0,
+        40,
+        "recovered" if ends else "ongoing",
+        {
+            "configuration_id": configuration.pk,
+            "measurement_basis": configuration.measurement_basis,
+            "meter_identity_revision_id": None,
+            "reference_source": OutageReferenceSource.SATELLITE,
+            "reference_model": model,
+            "comparison_intervals": [[start.isoformat(), stop.isoformat()]],
+        },
+        "fixture-v1",
+    )
+
+
+@pytest.mark.django_db(transaction=True)
+def test_a_detector_state_of_other_series_is_never_applied_to_the_current_one(
+    monkeypatch: pytest.MonkeyPatch, settings: LazySettings
+) -> None:
+    system, plant = make_plant(monkeypatch)
+    assert plant.current_configuration_id is not None
+    PlantConfiguration.objects.filter(pk=plant.current_configuration_id).update(
+        mounting_type="tracking"
+    )
+    plant.refresh_from_db()
+    configuration = plant.current_configuration
+    assert configuration is not None
+    satellite = OutageReferenceSource.SATELLITE
+    day = NOW.date() - DAY
+    seed_start = datetime(2026, 10, 1, 9, tzinfo=UTC)
+    window = {
+        "day": "2026-10-01",
+        "begins": seed_start.isoformat(),
+        "ends": (seed_start + HOUR).isoformat(),
+        "actual_mwh": 102.0,
+        "expected_mwh": 78.0,
+        "compared_hours": 1,
+        "comparison_intervals": [[seed_start.isoformat(), (seed_start + HOUR).isoformat()]],
+        "deficit_intervals": [],
+        "satellite_gti": [[seed_start.isoformat(), 600.0]],
+        "reference_snapshot_ids": [],
+        "meter_sources": ["manual"],
+        "meter_observation_ids": [],
+        "meter_snapshot_ids": [],
+    }
+    scan = OutageDetectionScan.objects.create(
+        plant=plant,
+        configuration=configuration,
+        next_scan_at=NOW,
+        processed_through=day - DAY,
+        last_usable_at=NOW - 2 * DAY,
+        checkpoint={
+            "detector": initial_checkpoint()
+            | {
+                "reference_source": satellite,
+                "seed": [window],
+                "baseline": {"factor": 1.31, "windows": [window]},
+                "healthy_through": window["ends"],
+            },
+            "meter_identity": None,
+        },
+    )
+    OutageReferenceDecision.objects.create(
+        configuration=configuration, source=satellite, evidence=decision_evidence(configuration)
+    )
+    older_stop = datetime.combine(day - 2 * DAY, datetime.min.time(), UTC) + 8 * HOUR
+    sync_signals(
+        plant.pk,
+        signals=(
+            short_stop(configuration, older_stop, ends=False, model="dwd_sis_europe_africa_v4"),
+        ),
+        evaluated_at=NOW - DAY,
+        evidence_start=older_stop,
+        evidence_end=older_stop + 2 * HOUR,
+    )
+    earlier = OutageCandidate.objects.get(plant=plant)
+    readings(system, plant, day, {8, 9})
+    serve_satellite(monkeypatch, settings, steady(600, 650))
+
+    claim = _claim(scan.pk, NOW)
+
+    assert claim is not None
+    assert claim.state == initial_checkpoint() | reference_series(configuration, satellite)
+    assert (claim.previous, claim.last_usable_at) == (None, None)
+    one_day = replace(claim, start_day=day, end_day=day)
+    _publish(one_day, evaluate_claim(one_day, NOW), NOW)
+    found = OutageCandidate.objects.exclude(pk=earlier.pk).get(plant=plant)
+    assert found.evidence["reference_model"] == (
+        "dwd_sis_europe_africa_v4/tracking-geometry-transfer-v1"
+    )
+    assert found.evidence["satellite_ghi_wm2"]
+    kept = OutageCandidate.objects.get(pk=earlier.pk)
+    assert (kept.status, kept.ends_at, kept.observed_through, kept.revision) == (
+        "ongoing",
+        None,
+        earlier.observed_through,
+        earlier.revision,
+    )
+
+
+@pytest.mark.django_db(transaction=True)
+def test_a_report_of_other_reference_series_is_refused_and_one_of_the_current_series_steers(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _, plant = make_plant(monkeypatch)
+    configuration = plant.current_configuration
+    assert configuration is not None
+    selected = replace(
+        benchmark(OutageReferenceSource.SATELLITE),
+        scope_sha256=scope_digest(plant.pk, configuration.pk, None),
+    )
+    options = {"plant_id": plant.pk, "configuration_id": configuration.pk}
+    provider_plane: dict[str, str] = {
+        OutageReferenceSource.SATELLITE: "dwd_sis_europe_africa_v4",
+        OutageReferenceSource.SOLCAST: "reference-power-transfer-v1",
+    }
+
+    with pytest.raises(
+        CommandError,
+        match=re.escape(
+            "The outage benchmark compared other reference series than the plant's current "
+            "ones: expected satellite=dwd_sis_europe_africa_v4/horizontal-irradiance-v1, "
+            "solcast=reference-power-transfer-v1; the report names "
+            "satellite=dwd_sis_europe_africa_v4, solcast=reference-power-transfer-v1."
+        ),
+    ):
+        call_command(
+            "select_outage_reference",
+            benchmark=report_file(tmp_path / "older.json", selected, provider_plane),
+            **options,
+        )
+    assert not OutageReferenceDecision.objects.exists()
+
+    current = reference_models_of(configuration)
+    call_command(
+        "select_outage_reference",
+        benchmark=report_file(tmp_path / "current.json", selected, current),
+        **options,
+    )
+    decision = OutageReferenceDecision.objects.get()
+    assert decision.evidence["reference_models"] == current
+    claim = _claim(OutageDetectionScan.objects.get(plant=plant).pk, NOW)
+    assert claim is not None
+    assert claim.reference_source == OutageReferenceSource.SATELLITE
+
+
+@pytest.mark.django_db(transaction=True)
+def test_a_report_without_reference_models_is_refused_with_the_models_it_needs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    system, plant = make_plant(monkeypatch)
+    configuration_id = plant.current_configuration_id
+    assert configuration_id is not None
+    SiteBinding.objects.filter(pk=system.binding.pk).update(dc_capacity_kw=130_000)
+    PlantConfiguration.objects.filter(pk=configuration_id).update(mounting_type="tracking")
+    report = report_file(
+        tmp_path / "report.json",
+        replace(
+            benchmark(OutageReferenceSource.SATELLITE),
+            scope_sha256=scope_digest(plant.pk, configuration_id, None),
+        ),
+        None,
+    )
+
+    with pytest.raises(
+        CommandError,
+        match=re.escape(
+            "The outage benchmark compared other reference series than the plant's current "
+            "ones: expected satellite=dwd_sis_europe_africa_v4/tracking-geometry-transfer-v1, "
+            "solcast=tracking-geometry-transfer-v1; the report names none."
+        ),
+    ):
+        call_command(
+            "select_outage_reference",
+            benchmark=report,
+            plant_id=plant.pk,
+            configuration_id=configuration_id,
+        )
+    assert not OutageReferenceDecision.objects.exists()
+
+
+@pytest.mark.django_db(transaction=True)
+def test_recording_a_reference_over_a_state_of_other_series_restarts_the_scan(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    system, plant = make_plant(monkeypatch)
+    configuration = plant.current_configuration
+    assert configuration is not None
+    satellite = OutageReferenceSource.SATELLITE
+    earlier = NOW - DAY
+    OutageReferenceDecision.objects.create(
+        configuration=configuration, source=satellite, evidence={"benchmark_id": "before"}
+    )
+    scan = OutageDetectionScan.objects.create(
+        plant=plant,
+        configuration=configuration,
+        next_scan_at=NOW,
+        processed_through=NOW.date() - DAY,
+        data_status="available",
+        checkpoint={
+            "detector": initial_checkpoint() | {"reference_source": satellite},
+            "meter_identity": None,
+        },
+    )
+    begin = FIRST + 7 * DAY
+    monkeypatch.setattr(timezone, "now", lambda: earlier)
+    sync_signals(
+        plant.pk,
+        signals=tuple(
+            short_stop(configuration, start, ends=True, model="dwd_sis_europe_africa_v4")
+            for start in (begin, begin + DAY)
+        ),
+        evaluated_at=earlier,
+        evidence_start=begin,
+        evidence_end=begin + DAY + 2 * HOUR,
+    )
+    pending = OutageCandidate.objects.get(starts_at=begin)
+    reviewed = OutageCandidate.objects.get(starts_at=begin + DAY)
+    review_candidate(
+        Member(system.member),
+        system.tenant.pk,
+        system.region.pk,
+        plant.pk,
+        candidate_id=reviewed.pk,
+        expected_revision=reviewed.revision,
+        decision=RejectCandidate("Known meter service"),
+    )
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
+
+    call_command(
+        "select_outage_reference",
+        benchmark=report_file(
+            tmp_path / "current.json",
+            replace(
+                benchmark(satellite), scope_sha256=scope_digest(plant.pk, configuration.pk, None)
+            ),
+            reference_models_of(configuration),
+        ),
+        plant_id=plant.pk,
+        configuration_id=configuration.pk,
+    )
+
+    pending.refresh_from_db()
+    reviewed.refresh_from_db()
+    assert pending.retired_at == NOW
+    assert (reviewed.retired_at, reviewed.review_status) == (None, "rejected")
+    scan.refresh_from_db()
+    assert scan.processed_through == _historical_limit(configuration, NOW.date()) - DAY
+    assert scan.checkpoint["detector"] == initial_checkpoint() | reference_series(
+        configuration, satellite
+    )
