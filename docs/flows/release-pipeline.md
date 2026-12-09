@@ -22,8 +22,9 @@ A landing on `main` reaches production through `.github/workflows/release.yml` a
   again when the host's recovery timer later ends the maintenance.
 - A unit that ends without a status, a lost stage or a lock timeout gives 75; the job then runs the same
   release once more, which acts only while its run's claim (`/var/lib/pyracast/release-run`) stands: every
-  reset-helper command withdraws it first. Stop a release unit with `systemctl stop`, never SIGKILL: a
-  migration that outlives its killed client keeps its lock, and the second try ends 1 at `migrate --plan`.
+  reset-helper command withdraws it before its first change. Stop a release unit with `systemctl stop`,
+  never SIGKILL: a migration that outlives its killed client keeps its lock, and the second try ends 1 at
+  `migrate --plan`.
 - A release under a marker that stood before it starts the existing PostgreSQL container before its checks,
   because a clean shutdown leaves it stopped.
 - Each Release is named after the CI run, attempt and commit it judges (`run-name`); the landing tools read the
@@ -55,9 +56,9 @@ A landing on `main` reaches production through `.github/workflows/release.yml` a
   forward retry continues there. It must never end its own transaction (no `COMMIT` or `ROLLBACK` in
   `RunSQL`) and writes only through the migration's connection, or its ledger row is no longer part of its
   commit. A non-atomic migration must be written to repeat; a guard test names each one.
-- `check_secrets` treats a secret table whose creating migration is not recorded as not created yet.
-- It refuses a ledger that names a project migration no longer on disk, because Django would treat replaced
-  history as migrated; recover with [DEPLOYMENT.md](../DEPLOYMENT.md#database-reset-and-restore).
+- `check_secrets` treats a secret table whose creating migrations are all unrecorded as not created yet.
+- `migrate` refuses a ledger that names a project migration no longer on disk, because Django would treat
+  replaced history as migrated; recover with [DEPLOYMENT.md](../DEPLOYMENT.md#database-reset-and-restore).
 - Only the owner role runs DDL and writes the ledger. Neither role may create at database level, so an
   extension goes into `deploy/bootstrap.sql`, which runs on every release and must stay idempotent.
 - What a model change regenerates: [ARCHITECTURE.md](../ARCHITECTURE.md#database).

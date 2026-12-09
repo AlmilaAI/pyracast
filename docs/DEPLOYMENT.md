@@ -302,8 +302,8 @@ states", then:
 - `postgres_upgrade`: an upgrade of this maintenance: "Major-upgrade recovery".
 - `restart_inputs_unavailable`: before this try stopped anything, staging `current`'s restart inputs failed,
   or its last check refused; fix it, the host retries.
-- `start_failed`: the try failed to serve `current`'s release; the host retries, three tries per marker
-  and boot. A `Next:` line holds only for its own try.
+- `start_failed`: the try failed to serve `current`; the host retries, three tries per marker, boot and
+  release. A `Next:` line holds only for its own try.
 - `attempts_spent`: no more tries this boot: the procedure.
 - `unreadable`: the recovery's evidence or record could not be read or written; repair it only from verified
   evidence: the procedure.
