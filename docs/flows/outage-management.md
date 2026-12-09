@@ -18,13 +18,18 @@ Recorded outages and detected candidates (`src/pyracast/incidents/`, `src/pyraca
 - A recorded reference steers only while the series it compared are the plant's current ones ([reference
   models](../IRRADIANCE.md#tracking-geometry-transfer)); otherwise the plant waits for a new benchmark. A
   release that renames a reference model therefore stops detection on every plant whose reference names the
-  old one until a new benchmark is recorded. While a plant waits, the earlier series' detector state and
-  pending candidates are kept, not continued. Recording a reference retires them when its series differs
-  from the checkpoint's. When the checkpoint already holds that series, a plant on its first meter keeps
-  them and one on a replacement meter restarts from that meter's first full day. A rescan retires them. The
-  shadow reads references as recorded.
+  old one until a new benchmark is recorded, and its pending candidates of the renamed series are retired at
+  the plant's next scan. While a plant waits, the earlier series' detector state and the pending candidates
+  of series the product still builds are kept, not continued. Recording a reference retires them when its
+  series differs from the checkpoint's. When the checkpoint already holds that series, a plant on its first
+  meter keeps them and one on a replacement meter restarts from that meter's first full day. A rescan
+  retires them. The shadow reads references as recorded.
+- A possible outage stays open for review only while the detector stands behind it. At every scan and
+  recording, a pending candidate whose reference series the product no longer builds for its configuration
+  is retired. A pending candidate still observed, whose configuration, meter, source or series the scan no
+  longer evaluates, reads "evidence out of date" and stays reviewable. Reviewed candidates never change.
 - A restart (a rescan, a changed reference source or reference model, or a capacity change) replays from the
-  history limit and retires pending candidates; reviewed candidates and recorded outages stay.
+  history limit and also retires the restarted scope's pending candidates; recorded outages stay.
 - The meter a scan and a reference belong to is the first revision of its meter period
   ([epias-collection.md](epias-collection.md)), so a same-meter reconnect keeps the cursor, candidates and
   reference, while a replacement meter's history starts at its first full day. A scan claimed before a

@@ -15,6 +15,7 @@ from pyracast.forecasts.models import (
 )
 from pyracast.forecasts.sources import stored_intervals
 from pyracast.forecasts.trust import reference_problems
+from pyracast.incidents.candidate_retirement import ReferenceSeries
 from pyracast.irradiance import local_day_bounds
 from pyracast.openmeteo.satellite import (
     ARCHIVE_START,
@@ -68,6 +69,18 @@ def current_reference_models(configuration: PlantConfiguration) -> dict[str, str
         source: reference_model(configuration, source)
         for source in (SATELLITE_SOURCE, SOLCAST_SOURCE)
     }
+
+
+def current_reference_series(plant_id: int) -> frozenset[ReferenceSeries]:
+    # Prefetched, not joined: a plant without a reference site reads no provider table.
+    configurations = PlantConfiguration.objects.filter(plant_id=plant_id).prefetch_related(
+        "binding"
+    )
+    return frozenset(
+        ReferenceSeries(configuration.pk, source, model)
+        for configuration in configurations
+        for source, model in current_reference_models(configuration).items()
+    )
 
 
 def solcast_hours(

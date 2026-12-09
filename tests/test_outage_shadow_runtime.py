@@ -147,7 +147,7 @@ def test_admission_excludes_an_earlier_decision_but_keeps_later_decisions(
 def test_shadow_admission_counts_a_retired_candidate_only_until_its_retirement(
     monkeypatch: pytest.MonkeyPatch, retired_at: timedelta, admitted: int
 ) -> None:
-    from pyracast.incidents.rescan import retire_scan_results
+    from pyracast.incidents.candidate_retirement import retire_scan_results
 
     system, plant = make_plant(monkeypatch)
     facts = enroll(system, plant, monkeypatch)

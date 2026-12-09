@@ -1211,7 +1211,7 @@ def tracking_configuration(
         "solcast_of_another_transfer",
     ],
 )
-def test_a_decision_of_other_reference_series_waits_for_a_reference_and_keeps_its_candidates(
+def test_a_decision_of_other_reference_series_waits_and_retires_candidates_of_unbuilt_series(
     monkeypatch: pytest.MonkeyPatch,
     settings: LazySettings,
     source: OutageReferenceSource,
@@ -1262,10 +1262,10 @@ def test_a_decision_of_other_reference_series_waits_for_a_reference_and_keeps_it
         "outage-candidates/"
     )
     assert response.status_code == 200, response.content
-    assert [row["id"] for row in response.json()["results"]] == [earlier.pk]
-    kept = OutageCandidate.objects.get(pk=earlier.pk)
-    assert (kept.retired_at, kept.observed_through, kept.revision) == (
-        None,
+    assert response.json()["results"] == []
+    retired = OutageCandidate.objects.get(pk=earlier.pk)
+    assert (retired.retired_at, retired.observed_through, retired.revision) == (
+        NOW,
         earlier.observed_through,
         earlier.revision,
     )
