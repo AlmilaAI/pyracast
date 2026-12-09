@@ -320,6 +320,18 @@ def presented(key: str, count: int) -> HealthCheck:
     )
 
 
+def queue_check(key: str, label: str, help_text: str, queues: list[str]) -> HealthCheck:
+    return HealthCheck(
+        key=key,
+        label=label,
+        count=len(queues),
+        help=help_text % {"queues": ", ".join(queues)},
+        action_url=f"{reverse('admin:workspace_operations')}#queues-title",
+        action_label=_("Review queues"),
+        category="action",
+    )
+
+
 def summarize_health(report: HealthReport) -> HealthSummary:
     checks = [presented(key, report.counts[key]) for key in PRESENTATION if report.counts[key] > 0]
     unhealthy_phases = [state for state in report.phases if not state.healthy]
@@ -340,18 +352,14 @@ def summarize_health(report: HealthReport) -> HealthSummary:
     if missing := report.missing_queues:
         checks.insert(
             0,
-            HealthCheck(
-                key="missing_queues",
-                label=_("Missing message queues"),
-                count=len(missing),
-                help=_(
+            queue_check(
+                "missing_queues",
+                _("Missing message queues"),
+                _(
                     "The broker has not declared %(queues)s, so nothing consumes its messages. "
                     "Check that its worker runs."
-                )
-                % {"queues": ", ".join(missing)},
-                action_url=f"{reverse('admin:workspace_operations')}#queues-title",
-                action_label=_("Review queues"),
-                category="action",
+                ),
+                missing,
             ),
         )
     if report.broker_unreachable:
