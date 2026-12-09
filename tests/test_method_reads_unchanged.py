@@ -194,11 +194,8 @@ def _unexpected_forecast_reads(relative: Path, source: str) -> set[str]:
         }
         | selectors,
         "notifications/models.py": {"MethodIssue"},
-        "notifications/preparation.py": {
-            "MethodIssue",
-            "issued_days",
-            "issued_forecasts",
-        },
+        "notifications/preparation.py": {"MethodIssue"},
+        "notifications/reminder_slot.py": {"issued_days", "issued_forecasts"},
         "notifications/report_data.py": {"issued_forecasts"},
         "platform_admin/read_models.py": {"issued_forecasts", "latest_current_issue_at"},
         "schema_objects.py": tables,

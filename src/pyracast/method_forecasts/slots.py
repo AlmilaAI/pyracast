@@ -32,6 +32,17 @@ def morning_to_open(facts: PlantMethodFacts, now: datetime) -> datetime | None:
     return reference
 
 
+def plant_morning_to_open(plant_id: int, now: datetime) -> datetime | None:
+    """The morning whose job the dispatcher would open for the plant at `now`; reads only."""
+    facts = (
+        PlantMethodFacts.objects.filter(plant_id=plant_id)
+        .select_related("plant__region")
+        .order_by("recorded_at", "pk")
+        .first()
+    )
+    return morning_to_open(facts, now) if facts is not None else None
+
+
 def claimable_slots(now: datetime) -> QuerySet[MethodSlotJob]:
     return MethodSlotJob.objects.filter(available_slots(now))
 

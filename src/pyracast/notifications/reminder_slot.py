@@ -6,11 +6,10 @@ from pyracast.irradiance import local_day_bounds
 from pyracast.local_time import local_slot
 from pyracast.method_forecasts.assemble import morning_day_over
 from pyracast.method_forecasts.models import MethodSlotJob, SlotPhase, SlotStatus
-from pyracast.method_forecasts.slots import morning_to_open
+from pyracast.method_forecasts.slots import plant_morning_to_open
 from pyracast.notifications.models import NotificationDelivery, NotificationDeliveryStatus
 from pyracast.notifications.send_window import is_late, may_wait, wait_cutoff
 from pyracast.plants.issued_forecasts import Issued, issued_days
-from pyracast.plants.models import PlantMethodFacts
 from pyracast.update_clock import grid_passed, morning_of
 
 _UNSENT = (
@@ -73,13 +72,7 @@ def _late_row_waits(
     if published is not None and published.issue.reference_at == reference:
         return False
     if job is None:
-        facts = (
-            PlantMethodFacts.objects.filter(plant_id=plant_id)
-            .select_related("plant__region")
-            .order_by("recorded_at", "pk")
-            .first()
-        )
-        return facts is not None and morning_to_open(facts, now) == reference
+        return plant_morning_to_open(plant_id, now) == reference
     return job.status == SlotStatus.RUNNING or (
         job.status in (SlotStatus.PENDING, SlotStatus.RETRY) and _due_in_time(job, delivery)
     )
