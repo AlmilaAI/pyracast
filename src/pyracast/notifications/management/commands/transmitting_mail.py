@@ -8,7 +8,10 @@ from pyracast.notifications.transmitting import transmitting_mail
 
 
 class Command(BaseCommand):
-    help = "Print how many mails may still be in transmission; the host waits for none."
+    help = "Print how many mails a restart could cut and how long the oldest has been in flight."
 
     def handle(self, *args: Any, **options: Any) -> None:
-        self.stdout.write(json.dumps({"transmitting": transmitting_mail(timezone.now())}))
+        now = timezone.now()
+        mail = transmitting_mail(now)
+        oldest = 0 if mail.since is None else max(0, int((now - mail.since).total_seconds()))
+        self.stdout.write(json.dumps({"transmitting": mail.count, "oldest_seconds": oldest}))

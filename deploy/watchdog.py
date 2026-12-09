@@ -13,7 +13,7 @@ from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, TypeGuard
 
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -47,6 +47,11 @@ INSPECTION_SECONDS = 10
 OUT_OF_RUN_TIME = "out_of_run_time"
 PING_SECONDS = 20
 TRANSMITTING_MAIL_SECONDS = 30
+MAIL_TRANSMITTING = "mail_transmitting"
+# A mail in flight this long has outlasted any mail actor's busy bound (its longest run plus the
+# liveness slack), so its sender is stuck or gone and waiting cannot end the deferral: a person
+# decides, because a restart stores a marked mail as not known whether sent.
+LASTING_DEFERRAL_SECONDS = 660
 LIVENESS_PROBE_SECONDS = 15
 # An activating unit is still starting or waiting to restart after a failure.
 STOPPED_UNIT_STATES = ("failed", "inactive")
@@ -247,6 +252,7 @@ LEFT_TO_DOCKER = Refusal("not_restarted", "left_to_docker")
 PAUSED = Refusal("not_restarted", "paused")
 BROKER_ANSWERS = Refusal("not_restarted", "broker_answers")
 MAIL_STATE_UNREADABLE = Refusal("not_restarted", "mail_state_unreadable")
+LASTING_MAIL = Refusal("not_restarted", MAIL_TRANSMITTING)
 POSTGRES_NEVER_RESTARTED = Refusal("not_restarted", "postgres_never_restarted")
 type HealAction = Literal["restart", "start"]
 
@@ -337,7 +343,17 @@ def rabbitmq_answers_ping(run: Run, compose: list[str]) -> bool:
     return answer is not None and answer.returncode == 0
 
 
-def mail_in_flight(run: Run, compose: list[str]) -> int | None:
+@dataclass(frozen=True)
+class MailInFlight:
+    count: int
+    oldest_seconds: int
+
+
+def is_count(value: object) -> TypeGuard[int]:
+    return isinstance(value, int) and not isinstance(value, bool) and value >= 0
+
+
+def mail_in_flight(run: Run, compose: list[str]) -> MailInFlight | None:
     answer = run.probe(
         [*compose, "exec", "-T", "api", "pyracast", "transmitting_mail"], TRANSMITTING_MAIL_SECONDS
     )
@@ -347,9 +363,11 @@ def mail_in_flight(run: Run, compose: list[str]) -> int | None:
         printed = json.loads(answer.stdout)
     except ValueError:
         return None
-    count = printed.get("transmitting") if isinstance(printed, dict) else None
-    if isinstance(count, int) and not isinstance(count, bool) and count >= 0:
-        return count
+    if not isinstance(printed, dict):
+        return None
+    count, oldest = printed.get("transmitting"), printed.get("oldest_seconds")
+    if is_count(count) and is_count(oldest):
+        return MailInFlight(count, oldest)
     return None
 
 
@@ -375,20 +393,23 @@ def hold_mail_consumers(
     run: Run, compose: list[str], consumers: dict[str, str]
 ) -> tuple[set[str], dict[str, str]]:
     in_flight = mail_in_flight(run, compose)
-    if in_flight == 0:
-        return set(), {}
     if in_flight is None:
         report_refusals({MAIL_STATE_UNREADABLE: consumers})
         return set(consumers), {}
-    return set(consumers), dict.fromkeys(consumers, "mail_transmitting")
+    if in_flight.count == 0:
+        return set(), {}
+    if in_flight.oldest_seconds >= LASTING_DEFERRAL_SECONDS:
+        report_refusals({LASTING_MAIL: consumers})
+        return set(consumers), {}
+    return set(consumers), dict.fromkeys(consumers, MAIL_TRANSMITTING)
 
 
 def confirm_stage(
     run: Run, compose: list[str], stage: tuple[str, ...], containers: dict[str, dict[str, Any]]
 ) -> tuple[list[str], dict[str, str]]:
     # Docker keeps a container unhealthy until its next passing check, so a thread that has
-    # finished meanwhile may already run a healthy message; a mail consumer also waits for every
-    # mail whose sender may still be in its exchange.
+    # finished meanwhile may already run a healthy message; a mail consumer also waits while any
+    # mail is in flight.
     states = states_of(containers)
     stuck = [
         service

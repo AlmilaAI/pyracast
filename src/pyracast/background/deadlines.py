@@ -37,7 +37,8 @@ PROVIDER_REQUEST = timedelta(seconds=HTTP_BODY_SECONDS + HTTP_READ_SECONDS)
 # The last moment after its start at which a job may send a provider request: the request and the
 # commit after it still end before the time limit.
 LAST_REQUEST_START = TIME_LIMIT - PROVIDER_REQUEST - timedelta(seconds=DATABASE_STATEMENT_SECONDS)
-# A mail actor past its transmit marker finishes its exchange, bounded per socket operation.
+# A mail actor past its transmit marker finishes its exchange, bounded per socket operation. A
+# liveness figure only: a sender past it counts as stuck, never as safe to stop.
 MAIL_EXCHANGE = timedelta(minutes=5)
 
 
