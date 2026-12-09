@@ -1,7 +1,7 @@
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
-from itertools import pairwise
+from itertools import groupby, pairwise
 from math import isfinite
 from typing import Literal, Protocol, TypedDict
 from zoneinfo import ZoneInfo
@@ -53,8 +53,12 @@ class Row:
     dc_capacity_mw: float
 
     @property
-    def values(self) -> tuple[float, float]:
+    def limits(self) -> tuple[float, float]:
         return self.export_limit_mw, self.dc_capacity_mw
+
+    @property
+    def values(self) -> tuple[float, float]:
+        return self.limits
 
 
 @dataclass(frozen=True)
@@ -106,11 +110,16 @@ def history_start(history_from: date, capacity: PlantCapacity) -> date:
     return max(history_from, capacity_rows(capacity)[0].first_day)
 
 
+def limit_changes(rows: Sequence[Row]) -> tuple[Row, ...]:
+    """The first row of each run of consecutive rows with equal limits: the dated limits."""
+    return tuple(next(run) for _, run in groupby(rows, key=lambda row: row.limits))
+
+
 def first_difference(before: Sequence[Row], after: Sequence[Row]) -> date | None:
     dates = sorted({row.first_day for row in (*before, *after)})
     for day in dates:
         old, new = in_force(before, day), in_force(after, day)
-        if (old.values if old else None) != (new.values if new else None):
+        if (old.limits if old else None) != (new.limits if new else None):
             return day
     return None
 

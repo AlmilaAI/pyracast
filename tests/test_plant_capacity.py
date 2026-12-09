@@ -22,6 +22,7 @@ from pyracast.plants.capacity import (
     covering,
     current_capacity,
     first_difference,
+    limit_changes,
 )
 from pyracast.plants.models import PlantConfiguration, PlantEvent
 from pyracast.regions.models import RegionStatus
@@ -768,6 +769,17 @@ def test_the_first_difference_of_equal_lists_is_none() -> None:
     rows = (Row(1, EARLIEST, 93.01, 121.08), Row(2, STEP, 100, 130.48))
     assert first_difference(rows, rows) is None
     assert first_difference(rows, rows[:1]) == STEP
+
+
+def test_the_dated_limits_keep_the_first_row_of_each_run_of_equal_limits() -> None:
+    rows = (
+        Row(1, EARLIEST, 93.01, 121.08),
+        Row(2, STEP, 93.01, 121.08),
+        Row(3, TODAY, 100, 130.48),
+        Row(4, PLANNED, 93.01, 121.08),
+    )
+    assert limit_changes(rows) == (rows[0], rows[2], rows[3])
+    assert limit_changes(()) == ()
 
 
 def test_a_day_before_the_earliest_row_is_not_covered() -> None:
