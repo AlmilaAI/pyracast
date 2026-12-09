@@ -99,6 +99,7 @@ def test_settlement_resolution_never_guesses_eic(mode: str) -> None:
         {"hour": 24},
         {"powerplantId": 3154},
         {"total": -1},
+        {"total": 10**309},
         {"sun": -1},
     ],
 )
