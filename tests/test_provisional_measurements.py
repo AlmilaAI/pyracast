@@ -9,6 +9,7 @@ from pyracast.metering.models import EpiasCollectionJob, EpiasConnection
 from pyracast.plants.measurements import (
     MEASUREMENT_POLICY,
     latest_measurement_day,
+    meter_hours_by_source,
     production_identity_current,
     select_measurements,
     select_plant_meter,
@@ -94,6 +95,11 @@ def test_an_answer_without_a_reading_never_hides_an_earlier_one(
     earlier = acquisition(source, kind, values=["20"] * 24)
     acquisition(source, kind, minute=1, readings=readings)
     start, end = local_day_bounds(DAY, configuration.timezone)
+    hours = meter_hours_by_source(configuration.plant, start, end, NOW)
+    collected = {start + timedelta(hours=hour): 20.0 for hour in range(24)}
+    assert (hours.provisional, hours.settlement) == (
+        (collected, {}) if kind == "realtime_generation" else ({}, collected)
+    )
     for rows, ids in (
         select_measurements(configuration, start, end, NOW),
         select_provider_measurements(configuration, start, end, NOW),
@@ -358,8 +364,6 @@ def test_acquisitions_cannot_cross_configuration_boundaries(
 def test_the_provisional_and_settlement_meters_are_read_apart_and_missing_stays_missing(
     source: tuple[PlantConfiguration, EpiasConnection],
 ) -> None:
-    from pyracast.plants.measurements import meter_hours_by_source
-
     configuration, connection = source
     EpiasConnection.objects.filter(pk=connection.pk).update(revision=2)
     connection.refresh_from_db()
