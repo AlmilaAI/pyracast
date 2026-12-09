@@ -407,8 +407,10 @@ def start(root: Path, state: dict[str, Any]) -> None:
 
 def wait_for_jobs(timeout: float = DRAIN.total_seconds()) -> None:
     import django
+    from django.apps import apps
 
-    django.setup()
+    if not apps.ready:
+        django.setup()
     from pyracast.accounts.models import OutboundMail
     from pyracast.forecasts.models import CollectionJob
     from pyracast.metering.models import EpiasCollectionJob
