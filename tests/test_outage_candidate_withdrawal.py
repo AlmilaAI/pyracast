@@ -54,6 +54,7 @@ from tests.support.outage_scan import (
     reference_models_of,
     reference_series,
     restart,
+    scan_days,
 )
 from tests.support.plant_capacity import MORNING, CapacitySite
 from tests.support.plant_capacity import capacity_site as capacity_site
@@ -171,13 +172,16 @@ def recovered_stop(evidence_scope: dict[str, object], day: date) -> OutageSignal
     )
 
 
-def record(site: CapacitySite, *signals: OutageSignal) -> list[OutageCandidate]:
+def record(
+    site: CapacitySite, *signals: OutageSignal, evidence_end: datetime | None = None
+) -> list[OutageCandidate]:
     sync_signals(
         site.plant.pk,
         signals=signals,
         evaluated_at=DETECTED,
         evidence_start=min(signal.starts_at for signal in signals),
-        evidence_end=max(signal.ends_at or signal.observed_through for signal in signals),
+        evidence_end=evidence_end
+        or max(signal.ends_at or signal.observed_through for signal in signals),
     )
     return [
         OutageCandidate.objects.get(plant=site.plant, starts_at=signal.starts_at)
@@ -520,13 +524,20 @@ def unevaluated_derating(
         [row] = record(site, derating(built(configuration, SOLCAST)))
         void = reference_models_of(configuration) | {SATELLITE: EARLIER_SATELLITE_MODEL}
         return row, steering_scan(site, models=void)
+    if why == "unnamed_meter":
+        unnamed = built(configuration, SOLCAST)
+        del unnamed["meter_identity_revision_id"]
+        [row] = record(site, derating(unnamed))
+        assert "meter_identity_revision_id" not in row.evidence
+        return row, steering_scan(site)
     assert why == "other_source"
     [row] = record(site, derating(built(configuration, SATELLITE)))
     return row, steering_scan(site, source=SOLCAST)
 
 
 @pytest.mark.parametrize(
-    "why", ["earlier_configuration", "earlier_meter", "void_decision", "other_source"]
+    "why",
+    ["earlier_configuration", "earlier_meter", "void_decision", "other_source", "unnamed_meter"],
 )
 def test_an_open_derating_no_scan_evaluates_reads_out_of_date_and_stays_reviewable(
     capacity_site: CapacitySite, monkeypatch: pytest.MonkeyPatch, why: str
@@ -615,12 +626,16 @@ def test_a_wait_marks_the_open_derating_out_of_date_and_the_detector_resumes_it(
     site = capacity_site
     configuration = configuration_of(site)
     current = reference_models_of(configuration)
+    yesterday = local_yesterday(configuration)
     scan = steering_scan(
         site,
         models=current | {SATELLITE: EARLIER_SATELLITE_MODEL},
         state=derating_state(configuration, SOLCAST),
     )
-    [row] = record(site, derating(built(configuration, SOLCAST)))
+    OutageDetectionScan.objects.filter(pk=scan.pk).update(processed_through=yesterday - DAY)
+    [row] = record(site, derating(built(configuration, SOLCAST)), evidence_end=DETECTED)
+    assert row.evidence_end > row.observed_through
+    scan_days(monkeypatch, {yesterday: [(60.0, 36.0)] * 5})
 
     claim(monkeypatch, scan, CLAIM_AT)
 
@@ -632,6 +647,7 @@ def test_a_wait_marks_the_open_derating_out_of_date_and_the_detector_resumes_it(
 
     [resumed] = OutageCandidate.objects.filter(plant=site.plant)
     assert (resumed.pk, resumed.status, resumed.retired_at) == (row.pk, "ongoing", None)
+    assert resumed.observed_through > row.observed_through
 
 
 @pytest.mark.parametrize("missing", ["reference_model", "configuration_id"])
