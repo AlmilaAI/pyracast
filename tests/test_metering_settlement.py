@@ -20,6 +20,7 @@ from pyracast.epias import (
     EpiasError,
     EpiasPlant,
 )
+from pyracast.irradiance import local_day_bounds
 from pyracast.metering import settlement_directory
 from pyracast.metering.jobs import pending_epias_ids, run_epias_job
 from pyracast.metering.market_admission import reserve
@@ -41,6 +42,7 @@ from pyracast.metering.settlement_directory import (
     deliver_settlement_directory,
     refresh_settlement_directory,
 )
+from pyracast.plants.measurements import select_measurements
 from pyracast.plants.models import Plant, ProductionObservation
 from pyracast.regions.models import Region
 from tests.support.concurrency import (
@@ -150,7 +152,7 @@ def test_a_throttled_settlement_page_pauses_the_account_before_another_request(
 
 
 @pytest.mark.parametrize("empty", [True, False])
-def test_unpublished_and_partial_settlement_remain_missing_and_reconcile_in_next_slot(
+def test_unpublished_settlement_reread_keeps_the_published_day_and_a_partial_one_replaces_it(
     monkeypatch: pytest.MonkeyPatch,
     empty: bool,
 ) -> None:
@@ -197,6 +199,18 @@ def test_unpublished_and_partial_settlement_remain_missing_and_reconcile_in_next
     assert original.complete
     assert len(original.readings) == 24
     assert latest.content_sha256 != original.content_sha256
+    configuration = latest.configuration
+    start, end = local_day_bounds(original.target_date, configuration.timezone)
+    selected, ids = select_measurements(configuration, start, end, latest.available_at)
+    shown = [(row.starts_at, row.energy_mwh, row.source) for row in selected]
+    if empty:
+        assert shown == [
+            (start + timedelta(hours=hour), 1.5, "settlement_injection") for hour in range(24)
+        ]
+        assert ids == [original.pk]
+    else:
+        assert shown == [(start, 0.0, "settlement_injection")]
+        assert ids == [latest.pk]
     next_ids = enqueue_due_epias_jobs(now=NEXT_NIGHT + timedelta(days=1))
     assert len(next_ids) == 9
     monday_ids = enqueue_due_epias_jobs(now=NEXT_NIGHT + timedelta(days=6))

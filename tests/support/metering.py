@@ -68,7 +68,7 @@ class FixtureClient:
 
 
 def day_data(plant: EpiasPlant, day: date) -> EpiasDay:
-    timestamp = datetime.combine(day, datetime.min.time(), tzinfo=timezone.get_current_timezone())
+    timestamp = datetime.combine(day, datetime.min.time(), tzinfo=TIMEZONE)
     return EpiasDay(
         plant,
         day,

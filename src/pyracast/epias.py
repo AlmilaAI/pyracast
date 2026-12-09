@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from enum import StrEnum
+from math import isfinite
 from threading import Lock
 from typing import Literal, NoReturn
 from zoneinfo import ZoneInfo
@@ -200,7 +201,8 @@ def _energy(value: object) -> Decimal | None:
     if isinstance(value, bool) or not isinstance(value, int | float | Decimal):
         raise EpiasError("invalid_epias_energy")
     result = Decimal(str(value))
-    if not result.is_finite() or result < 0:
+    # Readers decode stored totals with float(), so a total must stay finite there too.
+    if not isfinite(float(result)) or result < 0:
         raise EpiasError("invalid_epias_energy")
     return result
 
