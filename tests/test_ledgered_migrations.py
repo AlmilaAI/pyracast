@@ -195,11 +195,17 @@ def probe_tables() -> Iterator[list[str]]:
             cursor.execute("DELETE FROM django_migrations WHERE app = 'ledger_probe'")
 
 
-def test_an_atomic_migration_is_recorded_before_its_deferred_statements_run() -> None:
-    progress: list[tuple[str, bool]] = []
-    executor = project_migrate.LedgeredMigrationExecutor(
+def reporting_executor(
+    progress: list[tuple[str, bool]],
+) -> project_migrate.LedgeredMigrationExecutor:
+    return project_migrate.LedgeredMigrationExecutor(
         connection, lambda action, migration=None, fake=False: progress.append((action, fake))
     )
+
+
+def test_an_atomic_migration_is_recorded_before_its_deferred_statements_run() -> None:
+    progress: list[tuple[str, bool]] = []
+    executor = reporting_executor(progress)
     migration = probe_migration()
 
     with probe_tables() as statements:
@@ -237,11 +243,12 @@ def test_every_other_migration_is_applied_as_django_applies_it(
     if case == "no transactional DDL":
         monkeypatch.setattr(connection.features, "can_rollback_ddl", False)
 
-    project_migrate.LedgeredMigrationExecutor(connection).apply_migration(
-        ProjectState(), migration, **options
-    )
+    progress: list[tuple[str, bool]] = []
+
+    reporting_executor(progress).apply_migration(ProjectState(), migration, **options)
 
     assert applied == [("0001_probe", options["fake"], options["fake_initial"])]
+    assert progress == []
 
 
 def test_the_migrate_command_applies_with_the_ledgered_executor_only_while_it_runs(

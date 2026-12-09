@@ -1,6 +1,6 @@
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, cast
 
 import django.core.management.commands.migrate as django_migrate
 from django.apps import apps
@@ -14,6 +14,9 @@ from django.db.migrations.loader import MigrationLoader
 from django.db.migrations.migration import Migration
 from django.db.migrations.recorder import MigrationRecorder
 from django.db.migrations.state import ProjectState
+
+if TYPE_CHECKING:
+    from django.db.migrations.executor import _ProgressCallbackT as ProgressCallback
 
 # Session locks survive the commits between atomic and non-atomic migrations.
 MIGRATION_LOCK = (0x50595241, 0x4D494752)
@@ -115,6 +118,13 @@ def refuse_replaced_history(connection: BaseDatabaseWrapper) -> None:
 class LedgeredMigrationExecutor(MigrationExecutor):
     """Records an atomic migration in its own transaction, before its deferred SQL runs."""
 
+    progress_callback: ProgressCallback
+
+    def __init__(
+        self, connection: BaseDatabaseWrapper | None, progress_callback: ProgressCallback
+    ) -> None:
+        super().__init__(connection, progress_callback)
+
     def apply_migration(
         self,
         state: ProjectState,
@@ -129,13 +139,11 @@ class LedgeredMigrationExecutor(MigrationExecutor):
             or not self.connection.features.can_rollback_ddl
         ):
             return super().apply_migration(state, migration, fake, fake_initial)
-        if self.progress_callback:
-            self.progress_callback("apply_start", migration, fake)
+        self.progress_callback("apply_start", migration, fake)
         with self.connection.schema_editor(atomic=True) as schema_editor:
             state = migration.apply(state, schema_editor)
             self.record_migration(migration.app_label, migration.name)
-        if self.progress_callback:
-            self.progress_callback("apply_success", migration, fake)
+        self.progress_callback("apply_success", migration, fake)
         return state
 
 
