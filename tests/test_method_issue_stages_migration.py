@@ -25,6 +25,7 @@ def test_the_upgrade_keeps_issued_and_failed_rows_and_accepts_old_writers(
     method_email: tuple[System, Plant, NotificationDelivery, PlantMethodFacts],
 ) -> None:
     _, plant, template, facts = method_email
+    capacity = capacity_of(plant)
     migrate(*PREVIOUS)
     try:
         apps = MigrationExecutor(connection).loader.project_state(list(PREVIOUS)).apps
@@ -34,7 +35,7 @@ def test_the_upgrade_keeps_issued_and_failed_rows_and_accepts_old_writers(
             "plant_id": plant.pk,
             "facts_id": facts.pk,
             "configuration_id": plant.current_configuration_id,
-            "capacity_id": capacity_of(plant).pk,
+            "capacity_id": capacity.pk,
             "version": "open-blend-v2",
             "slot_at": NOW,
             "reference_at": NOW,
