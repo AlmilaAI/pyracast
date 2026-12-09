@@ -109,7 +109,7 @@ def follow(stage: Path) -> int:
     while True:
         # The unit writes its status before it ends, so an ended unit without one never wrote it.
         state = subprocess.run(
-            ["systemctl", "show", "--property=ActiveState", "--value", unit],
+            ["systemctl", "show", "--property=ActiveState", "--value", "--", unit],
             check=False,
             capture_output=True,
             text=True,

@@ -124,7 +124,7 @@ def test_start_runs_the_installer_in_a_transient_unit_and_follows_it(host: Host)
         SHA,
         *IMAGES,
     ]
-    assert followed[0] == ["systemctl", "show", "--property=ActiveState", "--value", unit]
+    assert followed[0] == ["systemctl", "show", "--property=ActiveState", "--value", "--", unit]
     assert followed[1] == [
         "journalctl",
         f"--unit={unit}",
