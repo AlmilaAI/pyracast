@@ -2648,14 +2648,6 @@ msgstr ""
 msgid "Queue"
 msgstr "Kuyruk"
 
-msgid ""
-"Queue counts are a diagnostic; only a message broker that does not answer or"
-" a work queue the broker has not declared changes the health result."
-msgstr ""
-"Kuyruk sayıları yalnızca tanılama içindir; sağlık sonucunu yalnızca yanıt "
-"vermeyen bir mesaj kuyruğu ya da mesaj kuyruğunda tanımlı olmayan bir iş "
-"kuyruğu değiştirir."
-
 msgid "Queued"
 msgstr "Sırada"
 
