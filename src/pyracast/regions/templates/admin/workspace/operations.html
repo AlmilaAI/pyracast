@@ -182,7 +182,7 @@
                     <span class="row-meta">{{ delivery.company }}</span>
                   </span>
                 </th>
-                <td data-label="{% translate "Recipients" %}">{{ delivery.recipient_count }}</td>
+                <td data-label="{% translate "Recipients" %}">{% if delivery.recipient_count is None %}<span class="muted">{% translate "Recipients not known" %}</span>{% else %}{{ delivery.recipient_count }}{% endif %}</td>
                 <td data-label="{% translate "Status" %}">
                   <span class="cell">
                     <span class="badge badge--{{ delivery.status|slugify }}">{{ delivery.status_label }}</span>
@@ -191,7 +191,7 @@
                   </span>
                 </td>
                 <td data-label="{% translate "Scheduled for" %}"><time datetime="{{ delivery.scheduled_for|date:'c' }}">{{ delivery.scheduled_for|date:"j M Y, H:i T" }}</time></td>
-                <td data-label="{% translate "Accepted" %}">{% if delivery.sent_at %}<time datetime="{{ delivery.sent_at|date:'c' }}">{{ delivery.sent_at|date:"j M Y, H:i T" }}</time>{% elif delivery.status == "uncertain" or delivery.status == "sending" %}<span class="muted">{% translate "Not confirmed" %}</span>{% else %}<span class="muted">{% translate "Not sent" %}</span>{% endif %}</td>
+                <td data-label="{% translate "Accepted" %}">{% if delivery.sent_at %}<time datetime="{{ delivery.sent_at|date:'c' }}">{{ delivery.sent_at|date:"j M Y, H:i T" }}</time>{% elif delivery.status == "uncertain" or delivery.status == "sending" or delivery.last_error == "restored" %}<span class="muted">{% translate "Not confirmed" %}</span>{% else %}<span class="muted">{% translate "Not sent" %}</span>{% endif %}</td>
                 <td data-label="{% translate "Attempts" %}">{{ delivery.attempts }}</td>
                 <td data-label="{% translate "Last error" %}">{% if delivery.error_label %}{{ delivery.error_label }}{% else %}<span class="muted">{% translate "None" %}</span>{% endif %}</td>
               </tr>

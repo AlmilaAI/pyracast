@@ -12,6 +12,12 @@ from tests.support.rabbitmq import install_fake_rabbitmq
 
 
 @pytest.fixture(autouse=True)
+def no_restore_hold(monkeypatch: pytest.MonkeyPatch) -> None:
+    """These dispatcher runs stub the database, which holds no restore hold."""
+    monkeypatch.setattr("pyracast.orchestration.dispatcher.standing_hold", lambda: None)
+
+
+@pytest.fixture(autouse=True)
 def isolated_outage_dispatch(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(command, "dispatch_outage_detection", MagicMock(return_value=0))
     monkeypatch.setattr(command, "dispatch_outage_shadow", MagicMock(return_value=0))

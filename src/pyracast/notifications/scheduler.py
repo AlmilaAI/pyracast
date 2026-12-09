@@ -6,9 +6,11 @@ from zoneinfo import ZoneInfo
 
 from django.core.exceptions import ValidationError
 from django.db import transaction
+from django.db.models import Max
 
 from pyracast.accounts.models import Tenant
 from pyracast.background.failures import BACK_OFF, Deferrals, isolate
+from pyracast.forecasts.models import RestoreHold
 from pyracast.local_time import local_slot
 from pyracast.notifications.eligibility import revision_can_notify
 from pyracast.notifications.models import (
@@ -29,6 +31,7 @@ _deferrals = Deferrals(BACK_OFF)
 def enqueue_due(now: datetime) -> list[int]:
     if now.tzinfo is None:
         raise ValidationError("An aware timestamp is required.")
+    cutoff = restored_cutoff()
     schedules = list(
         ReminderSchedule.objects.filter(active_region("region__"), enabled=True)
         .exclude(pk__in=_deferrals.active(now))
@@ -37,13 +40,22 @@ def enqueue_due(now: datetime) -> list[int]:
     )
     batches = isolate(
         schedules,
-        partial(_enqueue_schedule, now=now),
+        partial(_enqueue_schedule, now=now, cutoff=cutoff),
         logger=logger,
         event="notification_schedule_failed",
         name=lambda schedule: f"schedule:{schedule.pk}",
         back_off=lambda schedule: _deferrals.defer(schedule.pk, now),
     )
     return list(chain.from_iterable(batches))
+
+
+def restored_cutoff() -> datetime | None:
+    """Slots at or before this were due while an older database served, before it was restored,
+    and may have gone out then: they are recorded, never sent."""
+    cutoff: datetime | None = RestoreHold.objects.aggregate(cutoff=Max("suppress_through"))[
+        "cutoff"
+    ]
+    return cutoff
 
 
 def recipient_refusal(recipients: list[str], limit: int) -> str:
@@ -82,7 +94,9 @@ def due_slots(schedule: ReminderSchedule, now: datetime) -> list[tuple[str, date
     ]
 
 
-def _enqueue_schedule(schedule: ReminderSchedule, now: datetime) -> list[int]:
+def _enqueue_schedule(
+    schedule: ReminderSchedule, now: datetime, cutoff: datetime | None = None
+) -> list[int]:
     slots = due_slots(schedule, now)
     revision = schedule.region.approved_revision
     if not slots or revision is None:
@@ -94,14 +108,21 @@ def _enqueue_schedule(schedule: ReminderSchedule, now: datetime) -> list[int]:
     )
     ids: list[int] = []
     for clock, slot in slots:
-        delivery_id = existing.get(slot) or _create_slot(schedule, revision, clock, slot, now)
+        delivery_id = existing.get(slot) or _create_slot(
+            schedule, revision, clock, slot, now, cutoff
+        )
         if delivery_id is not None:
             ids.append(delivery_id)
     return ids
 
 
 def _create_slot(
-    schedule: ReminderSchedule, revision: int, clock: str, slot: datetime, now: datetime
+    schedule: ReminderSchedule,
+    revision: int,
+    clock: str,
+    slot: datetime,
+    now: datetime,
+    cutoff: datetime | None = None,
 ) -> int | None:
     with transaction.atomic():
         Tenant.objects.select_for_update().get(pk=schedule.region.tenant_id)
@@ -126,6 +147,8 @@ def _create_slot(
         )
         if existing is not None:
             return existing
+        if cutoff is not None and slot <= cutoff:
+            return _record_restored(current, revision, slot, now)
         current.region = region
         recipients, reason = slot_recipients(current, limit)
         closed = slot_closed(slot, region.timezone, now)
@@ -146,3 +169,18 @@ def _create_slot(
         if not reason:
             freeze_recipients(delivery, recipients)
         return delivery.pk
+
+
+def _record_restored(
+    schedule: ReminderSchedule, revision: int, slot: datetime, now: datetime
+) -> int:
+    return NotificationDelivery.objects.create(
+        schedule=schedule,
+        scheduled_for=slot,
+        language=schedule.language,
+        region_revision=revision,
+        preparation_deadline=slot + PREPARATION_GRACE,
+        available_at=now,
+        status=NotificationDeliveryStatus.SKIPPED,
+        last_error=NotificationDeliveryError.RESTORED,
+    ).pk

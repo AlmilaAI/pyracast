@@ -25,6 +25,7 @@ from pyracast.forecasts.models import (
     DispatcherStatus,
     ForecastSnapshot,
     RequestAttempt,
+    RestoreHold,
     SnapshotSourceKind,
 )
 from pyracast.mail.errors import CREDENTIAL_FAILURES
@@ -57,6 +58,7 @@ from pyracast.notifications.models import (
 from pyracast.notifications.operations import invalid_recipient_region_ids
 from pyracast.orchestration import waiting_steps as waiting
 from pyracast.orchestration.kinds import QUEUES
+from pyracast.orchestration.restore_hold import standing_hold
 from pyracast.plants import training
 from pyracast.plants.models import CalibrationRun, CalibrationStatus, Plant, active_plant
 from pyracast.regions.models import Region, RegionStatus, active_region
@@ -566,6 +568,8 @@ class HealthReport:
     counts: Mapping[str, int]
     requests: tuple[BindingRequests, ...]
     broker: BrokerState | None = None
+    # While a restore hold stands, no scheduled work runs and only requested mail goes out.
+    restore_hold: RestoreHold | None = None
 
     @property
     def unhealthy_phases(self) -> list[str]:
@@ -606,11 +610,14 @@ class HealthReport:
 
     @property
     def alarms(self) -> dict[str, int]:
-        return {
+        alarms = {
             item.key: self.counts[item.key]
             for item in CHECKS
             if item.alarm and self.counts[item.key]
         }
+        if self.restore_hold is not None:
+            alarms["restore_hold"] = 1
+        return alarms
 
     def as_json(self) -> dict[str, object]:
         report: dict[str, object] = {
@@ -628,6 +635,15 @@ class HealthReport:
                 (item.busiest_day for item in self.requests), default=0
             ),
         }
+        report["restore_hold"] = (
+            None
+            if self.restore_hold is None
+            else {
+                "recovery": str(self.restore_hold.recovery),
+                "held_since": self.restore_hold.held_since.isoformat(),
+                "restored_at": self.restore_hold.restored_at.isoformat(),
+            }
+        )
         if self.broker is not None:
             report["broker"] = self.broker.as_json()
         return report
@@ -646,4 +662,5 @@ def delivery_health(
         counts=_counts(window),
         requests=_requests(window),
         broker=broker,
+        restore_hold=standing_hold(),
     )

@@ -117,6 +117,8 @@ function DeliveryRecipients({
         return delivery.recipients.map((email, index) => (
             <div key={index}>{email}</div>
         ));
+    if (delivery.recipient_count === null)
+        return t("deliveryRecipientsUnknown");
     return t("deliveryRecipientCount", { count: delivery.recipient_count });
 }
 

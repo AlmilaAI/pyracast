@@ -132,6 +132,9 @@ class Region(models.Model):
     # Set when the administrators are warned before the purge, cleared by a restore. Regions
     # already in the trash when the column was added carry the migration time: never warned.
     purge_warning_sent_at = models.DateTimeField(null=True)
+    # Set when a restore hold is lifted near the purge, so the warning sent again can be read
+    # before it; the purge waits for the later of this and the end of the retention period.
+    purge_not_before = models.DateTimeField(null=True)
     # What the first purge transaction found, for the record of the purge that ends later:
     # plant ids and "provider:account:site" of every binding.
     purge_plant_ids = ArrayField(models.BigIntegerField(), null=True)
@@ -174,6 +177,11 @@ class Region(models.Model):
                     purge_bindings__isnull=False,
                 ),
                 name="%(class)s_purge_found_chk",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(purge_not_before__isnull=True)
+                | models.Q(deleted_at__isnull=False),
+                name="%(class)s_purge_not_before_chk",
             ),
         )
 

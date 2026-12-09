@@ -98,6 +98,7 @@ def readable_session(host: Host) -> Session | None:
         isinstance(session.marker, str)
         and type(session.replaced) is bool
         and type(session.restoring) is bool
+        and type(session.quiet_since_dump) is bool
         and release_directory(session.release)
         and (session.target is None or release_directory(session.target))
     ):
@@ -189,6 +190,8 @@ def record_session(host: Host, record: Path, target: str) -> Session:
             release=host.release.resolve().name,
             replaced=True,
             target=target,
+            # The installer stopped every writer before this dump, and serving clears it.
+            quiet_since_dump=True,
         )
         reset_database.save_session(host, recorded)
     except BaseException:
@@ -315,12 +318,34 @@ def recovery(host: Host) -> str:
         return (
             f"The database is unchanged in this maintenance. Recover with: {host.command('abort')}"
         )
-    return (
+    advice = (
         f"The database changed in this maintenance: {host.session} names {session.object}, "
         "which holds the data the previous release served.\n"
         "Release a forward fix, or recover with: "
         f"{host.command(f'restore --confirm {session.object}')}"
     )
+    if session.quiet_since_dump is True:
+        return advice
+    return f"{advice}\n{HOLD_ADVICE}"
+
+
+HOLD_ADVICE = (
+    "An application served after that dump, so the restore holds mail and scheduled work until "
+    "a person lifts the hold ('Restore a backup' in the deployment guide)."
+)
+
+
+def serving(host: Host) -> int:
+    try:
+        reset_database.mark_served(host)
+    except Exception as error:
+        print(
+            f"The session {host.session} could not record that the release serves: "
+            f"{reset_database.describe(error)}",
+            file=sys.stderr,
+        )
+        return 1
+    return 0
 
 
 def _admission(options: list[str]) -> Admission | None:
@@ -341,7 +366,7 @@ def _command(arguments: list[str]) -> tuple[str, str, list[str]] | None:
     match arguments:
         case [config, "record", record, target] if RELEASE_NAME.fullmatch(target):
             return config, "record", [record, target]
-        case [config, "end" | "discard" as action]:
+        case [config, "end" | "discard" | "serving" as action]:
             return config, action, []
         case [config, "admit", *options]:
             return config, "admit", options
@@ -365,6 +390,8 @@ def main(arguments: list[str] | None = None) -> int:
         return end(host)
     if action == "discard":
         return discard_unnamed(host)
+    if action == "serving":
+        return serving(host)
     try:
         session = record_session(host, Path(values[0]), values[1])
     except Exception as error:

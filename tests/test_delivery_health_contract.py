@@ -96,9 +96,11 @@ def assert_contract(report: dict[str, object], failed: bool) -> None:
         assert type(value) is int, key
         assert value >= 0, key
     # The host watchdog names these in its alert; the counts of the other checks stay here.
-    assert report["alarms"] == {
-        item.key: report[item.key] for item in CHECKS if item.alarm and report[item.key]
-    }
+    held = {"restore_hold": 1} if report["restore_hold"] is not None else {}
+    assert (
+        report["alarms"]
+        == {item.key: report[item.key] for item in CHECKS if item.alarm and report[item.key]} | held
+    )
 
 
 @pytest.mark.django_db(transaction=True)

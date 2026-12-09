@@ -281,7 +281,11 @@ class Maintenance:
         )
         reset_database.save_record(self.host, record)
         session = reset_database.Session(
-            marker=identity, object=ARCHIVE, release="previous", replaced=False
+            marker=identity,
+            object=ARCHIVE,
+            release="previous",
+            replaced=False,
+            quiet_since_dump=True,
         )
         reset_database.save_session(self.host, session)
 
@@ -565,6 +569,7 @@ def test_the_record_names_this_runs_dump_when_no_session_holds_the_marker(
         "release": "current",
         "replaced": True,
         "target": TARGET,
+        "quiet_since_dump": True,
     }
 
 
@@ -580,6 +585,7 @@ def test_the_record_keeps_a_prepared_reset_archive_and_marks_it_replaced(tmp_pat
         "release": "previous",
         "replaced": True,
         "target": TARGET,
+        "quiet_since_dump": True,
     }
 
 
@@ -611,6 +617,7 @@ def test_each_attempt_records_its_target_and_keeps_the_recovery_point(tmp_path: 
         "release": "current",
         "replaced": True,
         "target": OTHER_TARGET,
+        "quiet_since_dump": True,
     }
     assert kept.target == OTHER_TARGET
     assert maintenance.host.marker.read_bytes() == marker
@@ -627,13 +634,9 @@ def test_the_recorded_session_has_the_shape_the_serving_helper_reads(
     maintenance.release(migrates=True)
 
     written = json.loads(maintenance.host.session.read_text(encoding="utf-8"))
-    assert set(written) == {"marker", "object", "release", "replaced", "target"}
-    assert [type(written[key]) for key in ("marker", "object", "release", "replaced")] == [
-        str,
-        str,
-        str,
-        bool,
-    ]
+    assert set(written) == {"marker", "object", "release", "replaced", "target", "quiet_since_dump"}
+    keys = ("marker", "object", "release", "replaced", "quiet_since_dump")
+    assert [type(written[key]) for key in keys] == [str, str, str, bool, bool]
     session = reset_database.current_session(maintenance.host)
     assert session is not None
     assert dataclasses.asdict(session) == written | {"restoring": False}

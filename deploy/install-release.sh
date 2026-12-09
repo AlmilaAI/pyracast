@@ -414,6 +414,10 @@ python3 "$release/deploy/bootstrap_database.py" converge "$release" "$secrets"
 rm -f "$secrets/migration.env"
 
 if [[ $postgres_plan == upgrade ]]; then postgres_release accept; fi
+# From here an application may send, so a restore of the recorded dump must hold until lifted.
+if (( recorded == 1 )); then
+  python3 "$release/deploy/release_record.py" /etc/pyracast/host.json serving
+fi
 "${compose[@]}" up -d --wait --wait-timeout 180
 ready "$release"
 if (( gated == 0 )); then edge_answers; fi

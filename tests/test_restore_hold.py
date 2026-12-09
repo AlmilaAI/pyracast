@@ -150,7 +150,7 @@ class Archive:
     signed_in: Client
     expired_visit: SupportVisit
     open_visit: SupportVisit
-    recovery: str | None
+    recovery: str
 
 
 def restored_archive(now: Now) -> Archive:
@@ -295,7 +295,7 @@ def test_a_lock_notice_waits_for_the_lift_while_a_fresh_challenge_is_sent(
         OutboundMail.objects.using("auth_cache").filter(kind="account/email/login_locked").exists()
     )
     assert submit(client, "auth/password/request", {"email": MEMBER}).status_code == 401
-    now.at = local("10:50")
+    now.at = local("10:45")
 
     assert dispatch(monkeypatch) == Counter({MAIL: 1})
 
@@ -355,7 +355,9 @@ def test_the_lift_ends_what_may_have_gone_out_and_sends_the_rest_once(
     assert proposed_cutoff(previewed) == local("10:40")
     administrator = Client()
     administrator.force_login(system.member)
-    listed = administrator.get(f"/api/tenants/{system.tenant.pk}/invitations/").json()
+    listed = administrator.get(f"/api/tenants/{system.tenant.pk}/invitations/").json()[
+        "invitations"
+    ]
     assert [row["delivery_status"] for row in listed if row["email"] == INVITEE] == ["uncertain"]
     resent = administrator.post(
         f"/api/tenants/{system.tenant.pk}/invitations/{archive.invitation.pk}/resend/"
@@ -476,10 +478,10 @@ def test_a_plant_suspended_and_reinstated_around_the_lift_never_sends_a_suppress
     now.at = local("10:55")
     approve_region(system.admin, system.region.pk, system.binding.pk, now.at)
 
-    dispatch(monkeypatch)
+    published = dispatch(monkeypatch)
 
     assert outcome(slot(archive.plant, local("10:00"))) == ("skipped", "restored")
-    assert MEMBER not in recipients()
+    assert published[REMINDERS] == 0
 
 
 def trashed(plant: Plant, name: str, longitude: float, deleted_at: datetime) -> Region:
@@ -512,6 +514,8 @@ def test_a_lift_gives_every_trashed_plant_its_warning_time_again(
     lift(plant.operator, recovery, local("10:40"))
     now.at = local("11:25")
     dispatch(monkeypatch)
+    now.at = local("11:26")
+    dispatch(monkeypatch)
     kept_until = lifted + WEEK
     assert dict(
         Region.objects.filter(pk__in=(due.pk, warned.pk, later.pk)).values_list(
@@ -524,7 +528,7 @@ def test_a_lift_gives_every_trashed_plant_its_warning_time_again(
     ) == [(due.pk, kept_until, "sent"), (warned.pk, kept_until, "sent")]
     client = Client()
     client.force_login(plant.system.member)
-    bin_rows = client.get(f"/api/tenants/{plant.system.tenant.pk}/trash/regions/").json()
+    bin_rows = client.get(f"/api/tenants/{plant.system.tenant.pk}/trash/regions/").json()["results"]
     shown = {row["id"]: (row["purge_after"], row["restore_blocker"]) for row in bin_rows}
     assert shown[due.pk] == (kept_until.isoformat().replace("+00:00", "Z"), None)
     assert shown[later.pk][0] == later_due.isoformat().replace("+00:00", "Z")

@@ -199,8 +199,9 @@ class NotificationDeliveryAdmin(ReadOnlyAdmin):
         return obj.display_plant_name
 
     @admin.display(description=gettext_lazy("Recipients"))
-    def recipients(self, obj: NotificationDelivery) -> int:
-        return delivery_recipient_count(obj)
+    def recipients(self, obj: NotificationDelivery) -> int | str:
+        count = delivery_recipient_count(obj)
+        return _("Recipients not known") if count is None else count
 
 
 class OutboundMailAdmin(ReadOnlyAdmin):

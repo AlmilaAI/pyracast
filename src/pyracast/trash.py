@@ -17,7 +17,8 @@ from django.db.models import (
     Q,
     QuerySet,
 )
-from django.db.models.lookups import GreaterThan, LessThanOrEqual
+from django.db.models.functions import Greatest
+from django.db.models.lookups import GreaterThan, LessThan, LessThanOrEqual
 from django.utils import timezone
 
 from pyracast.accounts.authorization import ActedBy, WorkspaceAccess, authorize_change
@@ -139,12 +140,34 @@ def with_restore_facts(regions: QuerySet[Region]) -> QuerySet[Region]:
 
 
 def purge_due() -> Expression:
-    """When a trashed region's purge is due; null for a region in use."""
-    return ExpressionWrapper(F("deleted_at") + RETENTION, output_field=DateTimeField())
+    """When a trashed region's purge is due; null for a region in use. PostgreSQL's GREATEST
+    ignores a null `purge_not_before`."""
+    return Greatest(
+        ExpressionWrapper(F("deleted_at") + RETENTION, output_field=DateTimeField()),
+        F("purge_not_before"),
+        output_field=DateTimeField(),
+    )
 
 
 def purge_due_of(region: Region) -> datetime:
-    return cast(datetime, region.deleted_at) + RETENTION
+    due = cast(datetime, region.deleted_at) + RETENTION
+    return due if region.purge_not_before is None else max(due, region.purge_not_before)
+
+
+def postpone_purges(now: datetime) -> list[int]:
+    """After a restore hold is lifted, keeps each trashed region due before the end of a fresh
+    warning period until then and warns again: a warning sent after the dump may be lost."""
+    kept_until = now + PURGE_WARNING_LEAD
+    near = Q(purge_started_at__isnull=True, deleted_at__isnull=False) & Q(
+        LessThan(purge_due(), kept_until)
+    )
+    ids = list(
+        Region.objects.select_for_update().filter(near).order_by("pk").values_list("pk", flat=True)
+    )
+    Region.objects.filter(near, pk__in=ids).update(
+        purge_not_before=kept_until, purge_warning_sent_at=None
+    )
+    return ids
 
 
 def restore_blocker(region: Region, now: datetime) -> ErrorCode | None:
@@ -220,8 +243,8 @@ def restore_region(access: WorkspaceAccess, tenant_id: int, region_id: int) -> R
         )
         for plant in legacy:
             _disable_plant_meter(plant, ActedBy.of(access))
-        region.deleted_at = region.purge_warning_sent_at = None
-        region.save(update_fields=("deleted_at", "purge_warning_sent_at"))
+        region.deleted_at = region.purge_warning_sent_at = region.purge_not_before = None
+        region.save(update_fields=("deleted_at", "purge_warning_sent_at", "purge_not_before"))
         if region.approved_binding_id is not None:
             queue_revalidation(region.approved_binding_id, now)
         ReminderSchedule.objects.filter(region=region).update(

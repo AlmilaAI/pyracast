@@ -32,7 +32,10 @@ function ForecastEmailLine({
     const t = useTranslations("Dashboard");
     const label = useLabel();
     const { state } = reminder;
-    const outcome = reminder.last_delivery?.status;
+    const last = reminder.last_delivery;
+    // A slot recorded after a restore may have gone out from the older database.
+    const outcome =
+        last?.last_error === "restored" ? "uncertain" : last?.status;
     const text = (): string | null => {
         if (status === "rejected" || status === "suspended") return null;
         if (state === "paused_by_user") return t("forecastEmailOff");

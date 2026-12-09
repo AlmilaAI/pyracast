@@ -25,30 +25,24 @@ MAIL = OUTBOUND_MAIL.actor
 REMINDERS = REMINDER.actor
 
 
-def run(name: str, *arguments: str) -> str | None:
-    """The command's output; None at a release before the restore hold, which held nothing."""
+def run(name: str, *arguments: str) -> str:
     output = StringIO()
-    try:
-        call_command(name, *arguments, stdout=output)
-    except CommandError as error:
-        if str(error).startswith("Unknown command"):
-            return None
-        raise
+    call_command(name, *arguments, stdout=output)
     return output.getvalue()
 
 
-def hold(archive: str = ARCHIVE) -> str | None:
+def hold(archive: str = ARCHIVE) -> str:
     """The recovery id of the hold the restore sets."""
-    output = run("hold_after_restore", "--archive", archive)
-    found = None if output is None else RECOVERY.search(output)
-    return None if found is None else found[1]
+    found = RECOVERY.search(run("hold_after_restore", "--archive", archive))
+    assert found is not None
+    return found[1]
 
 
 def preview(username: str, suppress_through: datetime | None = None) -> str:
     chosen = (
         () if suppress_through is None else ("--suppress-through", suppress_through.isoformat())
     )
-    return run("lift_restore_hold", "--username", username, "--dry-run", *chosen) or ""
+    return run("lift_restore_hold", "--username", username, "--dry-run", *chosen)
 
 
 def proposed_cutoff(previewed: str) -> datetime | None:
@@ -56,18 +50,15 @@ def proposed_cutoff(previewed: str) -> datetime | None:
     return None if found is None else datetime.fromisoformat(found[1])
 
 
-def lift(username: str, recovery: str | None, suppress_through: datetime) -> str:
-    return (
-        run(
-            "lift_restore_hold",
-            "--username",
-            username,
-            "--recovery",
-            str(recovery),
-            "--suppress-through",
-            suppress_through.isoformat(),
-        )
-        or ""
+def lift(username: str, recovery: str, suppress_through: datetime) -> str:
+    return run(
+        "lift_restore_hold",
+        "--username",
+        username,
+        "--recovery",
+        recovery,
+        "--suppress-through",
+        suppress_through.isoformat(),
     )
 
 

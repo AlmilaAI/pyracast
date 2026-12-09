@@ -2060,3 +2060,30 @@ def test_a_start_that_cannot_clear_the_quiet_dump_evidence_starts_nothing(
 
     assert not started(commands)
     assert host.marker.exists()
+
+
+def test_serving_without_a_session_writes_nothing(
+    host: Host, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(reset_database, "load_host", lambda _path: host)
+
+    assert release_record.main([str(host.config), "serving"]) == 0
+
+    assert not host.session.exists()
+
+
+def test_serving_clears_a_malformed_quiet_dump_field_and_the_reader_refuses_it(
+    host: Host, commands: FakeCommands, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    installer_maintenance(host, commands, quiet_since_dump="yes")
+    with pytest.raises(ValueError, match="does not name a database"):
+        release_record.readable_session(host)
+    monkeypatch.setattr(reset_database, "load_host", lambda _path: host)
+
+    assert release_record.main([str(host.config), "serving"]) == 0
+
+    # A false field is written by leaving it out, as every optional session field is.
+    assert "quiet_since_dump" not in json.loads(host.session.read_text())
+    session = release_record.readable_session(host)
+    assert session is not None
+    assert session.quiet_since_dump is False

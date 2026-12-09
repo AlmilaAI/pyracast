@@ -404,3 +404,37 @@ def pending_notification_ids(now: datetime, limit: int = 100) -> list[int]:
         .order_by("available_at", "pk")
         .values_list("pk", flat=True)[:limit]
     )
+
+
+def settle_interrupted_deliveries(now: datetime) -> None:
+    """A restored archive's in-flight deliveries, before any process starts: no process owns
+    their leases. Past the transmit marker a delivery may have left, so it stays unsent."""
+    released = {"lease_token": None, "lease_expires_at": None}
+    sending = NotificationDelivery.objects.filter(status=NotificationDeliveryStatus.SENDING)
+    sending.filter(transmit_started_at__isnull=False).update(
+        status=NotificationDeliveryStatus.UNCERTAIN,
+        last_error=NotificationDeliveryError.INTERRUPTED_SEND,
+        **released,
+    )
+    sending.filter(transmit_started_at__isnull=True).update(
+        status=NotificationDeliveryStatus.RETRY,
+        last_error=NotificationDeliveryError.INTERRUPTED_CONNECTION,
+        available_at=now,
+        **released,
+    )
+    NotificationDelivery.objects.filter(
+        status=NotificationDeliveryStatus.UNCERTAIN, lease_token__isnull=False
+    ).update(**released)
+
+
+def settle_archive_deliveries() -> int:
+    """At a restore hold's lift, every delivery still waiting may already have gone out before
+    the restore; each is recorded, never sent. Recipients and markers stay as they were."""
+    waiting = NotificationDelivery.objects.filter(status__in=WAITING)
+    ids = list(waiting.select_for_update().order_by("pk").values_list("pk", flat=True))
+    return waiting.filter(pk__in=ids).update(
+        status=NotificationDeliveryStatus.SKIPPED,
+        last_error=NotificationDeliveryError.RESTORED,
+        lease_token=None,
+        lease_expires_at=None,
+    )

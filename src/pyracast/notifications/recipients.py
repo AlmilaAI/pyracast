@@ -19,6 +19,7 @@ from pyracast.notifications.addressing import Candidate, members_choice, roles
 from pyracast.notifications.models import (
     DeliveryRecipient,
     NotificationDelivery,
+    NotificationDeliveryError,
     NotificationDeliveryStatus,
     RecipientRole,
     ReminderMemberRole,
@@ -554,8 +555,13 @@ def delivery_addresses(delivery: NotificationDelivery) -> list[str]:
     return [row.address for row in _envelope(delivery)]
 
 
-def delivery_recipient_count(delivery: NotificationDelivery) -> int:
-    return len(_envelope(delivery))
+def delivery_recipient_count(delivery: NotificationDelivery) -> int | None:
+    """None when nobody knows: a slot recorded after a restore without an envelope may have
+    gone out from the older database to whoever its recipients were then."""
+    envelope = _envelope(delivery)
+    if not envelope and delivery.last_error == NotificationDeliveryError.RESTORED:
+        return None
+    return len(envelope)
 
 
 def delivery_roles(delivery: NotificationDelivery) -> list[tuple[str, RecipientRole]] | None:
