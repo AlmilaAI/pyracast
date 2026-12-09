@@ -558,21 +558,23 @@ run_recovery() {
 
 tool='python3 /opt/pyracast/current/deploy/reset_database.py /etc/pyracast/host.json'
 session=/var/lib/pyracast/reset/session.json
-# The maintenance session holds the marker's identity and names $1 as the database's recovery point.
+# The maintenance session holds the marker's identity and names $1 as the database's recovery point;
+# $2 is quiet when nothing served since that dump, unproven otherwise (the field is then absent).
 session_names() {
-  /usr/local/bin/python3 - "$session" /var/lib/pyracast/release-blocked "$1" "${old_release##*/}" "${new_release##*/}" <<'PY'
+  /usr/local/bin/python3 - "$session" /var/lib/pyracast/release-blocked "$1" "${old_release##*/}" "${new_release##*/}" "$2" <<'PY'
 import json
 import sys
 from pathlib import Path
 session = json.loads(Path(sys.argv[1]).read_text())
 marker = Path(sys.argv[2]).read_text().strip()
 assert marker, 'The marker holds no identity'
-# Written only while true; each mode that decides it checks it below.
-assert session.pop('quiet_since_dump', True) is True, session
+assert sys.argv[6] in {'quiet', 'unproven'}, sys.argv[6]
 expected = {
     'marker': marker, 'object': sys.argv[3], 'release': sys.argv[4], 'replaced': True,
     'target': sys.argv[5],
 }
+if sys.argv[6] == 'quiet':
+    expected['quiet_since_dump'] = True
 assert session == expected, session
 PY
 }
@@ -1037,7 +1039,7 @@ PY
       ;;
     mixed-handoff)
       [[ "$result" == 137 && -f /migration-entered ]]
-      session_names postgres/fixture-prerelease-1.dump
+      session_names postgres/fixture-prerelease-1.dump quiet
       # The session as a newer installer writes it, with fields this release does not declare.
       /usr/local/bin/python3 - "$session" "${new_release##*/}" <<'PY'
 import json
@@ -1109,7 +1111,7 @@ PY
   if [[ $MODE == retry-* ]]; then
     # The first run failed in migrate; a second release runs in the same maintenance.
     [[ "$result" == 43 ]]
-    session_names postgres/fixture-prerelease-1.dump
+    session_names postgres/fixture-prerelease-1.dump quiet
     cp "$session" /first-session.json
     marker_records
     cp /var/lib/pyracast/release-blocked /first-marker
@@ -1175,7 +1177,7 @@ PY
     if [[ $MODE == killed ]]; then
       [[ -f /migration-entered ]]
       # The session names this run's dump before migrate starts.
-      session_names postgres/fixture-prerelease-1.dump
+      session_names postgres/fixture-prerelease-1.dump quiet
       recovery_point_kept 1
       # The candidate's broker opened the broker data, so no helper command is printed.
       /usr/local/bin/python3 "$new_release/deploy/release_recovery.py" /etc/pyracast/host.json advice >/recovery
@@ -1362,12 +1364,21 @@ PY
             no_prerelease_files
             ;;
           maintenance-prepared)
-            session_names postgres/reset-archive.dump
+            # The seeded session never claimed a quiet dump, and the installer adds no such claim.
+            session_names postgres/reset-archive.dump unproven
             release_printed
             no_prerelease_files
             ;;
           migration|maintenance-migration|legacy-migration|health|tls|response|retry-*)
-            session_names postgres/fixture-prerelease-1.dump
+            # Only a dump no application served after catches up; the installer clears that before serving.
+            if [[ $MODE =~ ^(health|tls|response)$ ]]; then
+              session_names postgres/fixture-prerelease-1.dump unproven
+              served=$(grep -n "^python3 $new_release/deploy/release_record.py /etc/pyracast/host.json serving$" /calls | cut -d: -f1)
+              started=$(grep -n "$new_release/deploy/compose.yaml up -d --wait --wait-timeout 180$" /calls | head -n 1 | cut -d: -f1)
+              [[ -n $served && -n $started && $served -lt $started ]]
+            else
+              session_names postgres/fixture-prerelease-1.dump quiet
+            fi
             release_printed
             recovery_point_kept 1
             [[ ! -e /var/lib/pyracast/reset/fixture-prerelease-2.dump ]]
@@ -1382,16 +1393,6 @@ PY
             grep -Fxq "The database is unchanged in this maintenance. Recover with: $tool abort" /result
             [[ "$(grep -c 'reset_database.py' /result)" == 1 ]]
             no_prerelease_files
-            ;;
-        esac
-        # Only a dump no application served after catches up; the installer clears that before serving.
-        case "$MODE" in
-          migration|maintenance-migration) grep -Fq '"quiet_since_dump": true' "$session" ;;
-          health)
-            if grep -Fq '"quiet_since_dump": true' "$session"; then exit 1; fi
-            served=$(grep -n "^python3 $new_release/deploy/release_record.py /etc/pyracast/host.json serving$" /calls | cut -d: -f1)
-            started=$(grep -n "$new_release/deploy/compose.yaml up -d --wait --wait-timeout 180$" /calls | head -n 1 | cut -d: -f1)
-            [[ -n $served && -n $started && $served -lt $started ]]
             ;;
         esac
         if [[ $MODE == retry-* ]]; then

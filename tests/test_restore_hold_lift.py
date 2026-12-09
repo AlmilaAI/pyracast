@@ -384,13 +384,25 @@ def save_reminders(system: System) -> None:
     )
 
 
+def reminders_saved(system: System) -> bool:
+    return ReminderSchedule.objects.filter(region=system.region, times=["23:00"]).exists()
+
+
 def trash_plant(system: System) -> None:
     trash_region(Member(system.member), system.tenant.pk, system.region.pk)
 
 
-@pytest.mark.parametrize("writer", [save_reminders, trash_plant], ids=["schedule save", "trash"])
+def plant_trashed(system: System) -> bool:
+    return Region.objects.get(pk=system.region.pk).deleted_at == LIFTED_AT
+
+
+@pytest.mark.parametrize(
+    ("writer", "written"),
+    [(save_reminders, reminders_saved), (trash_plant, plant_trashed)],
+    ids=["schedule save", "trash"],
+)
 def test_a_writer_racing_the_lift_commits_with_it(
-    clock: Clock, writer: Callable[[System], None]
+    clock: Clock, writer: Callable[[System], None], written: Callable[[System], bool]
 ) -> None:
     system = archive(clock)
     operator()
@@ -400,7 +412,7 @@ def test_a_writer_racing_the_lift_commits_with_it(
     behind_open_transaction(lambda: writer(system), lambda: lift("operator", recovery, RESTORED_AT))
 
     assert RestoreHold.objects.get().lifted_at == LIFTED_AT
-    # The hold recorded the archive's slot; neither writer calls it unsent.
+    assert written(system)
     delivery = NotificationDelivery.objects.get()
     assert (delivery.status, delivery.last_error) == ("skipped", "restored")
 
