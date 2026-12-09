@@ -17,7 +17,9 @@ stores runs. Units and missing values are in [IRRADIANCE.md](../IRRADIANCE.md).
 - Approving a tracking plant in a supported time zone opens a history load, which runs in the shared
   background slot ([background-processing.md](background-processing.md)).
 - A load covers only days of the past year on or after the plant's production start, first capacity day and
-  history date, and only days with production evidence: weather nothing can be trained on is not bought.
+  history date, and only days with production evidence: weather nothing can be trained on is not bought. A
+  meter day counts once the meter period holds its complete readings, whatever became of the job, or while
+  an open job of the current activation is collecting it.
 - Open-Meteo's archive refuses named runs before a fixed start, so earlier days use fixed 24-hour leads. The
   start is in `src/pyracast/hosted_weather/plan.py` and also bounds the first past-day estimate.
 - Each call is reserved against the load and UTC-month limits before it is sent and keeps its charge if it

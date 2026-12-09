@@ -9,6 +9,12 @@ never reads it. `src/pyracast/plants/` owns it; what a fit claims is in [IRRADIA
 - A plant has at most one open run, and every writer of a run holds the plant lock. A run pins its inputs; the
   worker rebuilds them and supersedes the run if configuration, reference site, capacity, production source or
   outages changed. A configuration revision, a capacity save and the recycle bin supersede open runs.
+- Preparation creates no run while an earlier run with equal inputs stands
+  (`src/pyracast/plants/preparation.py`); that run counts only when its pins pass the current production
+  identity, and a run without meter pins always passes.
+- A pinned settlement snapshot is meter evidence only when a job of the meter period in force collected it,
+  because a settlement ID may have named another meter before ([epias-collection.md](epias-collection.md));
+  inputs take settlement readings only of the current meter period, other hours realtime readings.
 
 ## Selection and promotion
 - Only a platform administrator selects a run or restores the baseline (commands in

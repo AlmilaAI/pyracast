@@ -55,6 +55,7 @@ def automatic_mapping(
     revision = EpiasConnectionRevision.objects.create(
         connection=connection,
         revision=connection.revision,
+        meter_period_start=connection.revision,
         provider_plant_id=connection.provider_plant_id,
         eic=connection.eic,
         connected_at=now,

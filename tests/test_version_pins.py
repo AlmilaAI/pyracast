@@ -116,8 +116,14 @@ PINS: dict[str, list[Text | ActionInput]] = {
         Text(".github/workflows/ci.yml", rf"'uv', 'python', '(?:install|find)', '{VERSION}'"),
         Text(".github/workflows/release.yml", rf"--python {VERSION}"),
         Text("deploy/smoke.sh", rf"--python {VERSION}"),
-        Text("scripts/npm_audit.py", rf'^# requires-python = "=={VERSION}"$'),
-        Text("scripts/npm_audit.py.lock", rf'^requires-python = "=={VERSION}"$'),
+        *(
+            text
+            for lock in sorted(ROOT.glob("scripts/*.py.lock"))
+            for text in (
+                Text(f"scripts/{lock.stem}", rf'^# requires-python = "=={VERSION}"$'),
+                Text(f"scripts/{lock.name}", rf'^requires-python = "=={VERSION}"$'),
+            )
+        ),
         Text(POSTGRES_UPGRADE_REHEARSAL, rf"(?:--python|uv python find) {VERSION}"),
         Text("README.md", rf"CPython \*\*{VERSION}\*\*"),
         Text("README.md", rf"--python {VERSION}"),

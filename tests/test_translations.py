@@ -1,5 +1,3 @@
-import os
-import shutil
 import subprocess
 import sys
 from datetime import date
@@ -21,10 +19,10 @@ from scripts.translations import (
     merge_catalogs,
     sort_catalogs,
 )
+from tests.support.isolated_git import git
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts/translations.py"
-GIT = shutil.which("git")
 
 
 def ci_jobs() -> dict[str, dict[str, Any]]:
@@ -453,21 +451,6 @@ def test_the_merge_driver_refuses_a_file_outside_its_working_directory(
     assert result.returncode != 0
     assert outside.read_bytes() == before
     assert "outside the working directory" in result.stderr
-
-
-def git(repository: Path, *arguments: str) -> None:
-    assert GIT is not None
-    identity = ("-c", "user.name=Test", "-c", "user.email=test@example.invalid")
-    # GIT_DIR and similar variables exported to hooks would redirect these commands into the
-    # repository that runs the tests.
-    environment = {name: value for name, value in os.environ.items() if not name.startswith("GIT_")}
-    subprocess.run(  # noqa: S603 -- Resolved git executable on a test repository.
-        [GIT, "-C", str(repository), *identity, "-c", "commit.gpgsign=false", *arguments],
-        check=True,
-        capture_output=True,
-        env=environment,
-        timeout=60,
-    )
 
 
 def test_git_runs_the_merge_driver_on_its_own_temporary_files(tmp_path: Path) -> None:

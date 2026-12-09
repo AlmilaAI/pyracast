@@ -1,3 +1,7 @@
+# /// script
+# requires-python = "==3.15.2"
+# dependencies = []
+# ///
 import argparse
 import os
 import shutil

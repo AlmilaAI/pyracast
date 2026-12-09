@@ -1,7 +1,8 @@
 from collections import OrderedDict
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
-from functools import partial
+from functools import partial, reduce
+from operator import or_
 from threading import Lock
 from zoneinfo import ZoneInfo
 
@@ -12,11 +13,13 @@ from pyracast.errors import DomainError
 from pyracast.hosted_weather.points import rounded_point
 from pyracast.incidents.evidence import select_incidents
 from pyracast.irradiance import local_day_bounds
-from pyracast.metering.jobs import job_matches_connection
+from pyracast.metering.jobs import job_collects_current_meter
+from pyracast.metering.meter_periods import meter_period_jobs
 from pyracast.metering.models import (
     EpiasCollectionJob,
     EpiasConnection,
     EpiasJobStatus,
+    EpiasSnapshot,
     EpiasSourceKind,
 )
 from pyracast.openmeteo.series import Point
@@ -115,29 +118,51 @@ def _connection(plant: Plant) -> EpiasConnection | None:
 
 
 def _job_days(link: EpiasConnection, site: HistorySite) -> frozenset[date]:
+    """Days the meter period measured completely, and the days open work of the current
+    activation is collecting."""
     if site.configuration_id is None:
         return frozenset()
-    jobs = (
-        EpiasCollectionJob.objects.filter(
-            Q(target_date__gte=site.first) | Q(period_end_day__gte=site.first),
-            connection=link,
-            connection_revision=link.revision,
-            configuration_id=site.configuration_id,
-            target_date__lte=site.today,
-        )
-        .exclude(status__in=(EpiasJobStatus.FAILED, EpiasJobStatus.SUPERSEDED))
-        .only(
-            "source_kind",
-            "provider_plant",
-            "target_date",
-            "period_end_day",
-            "connection_revision",
-            "configuration_id",
-        )
+    period = EpiasCollectionJob.objects.filter(
+        meter_period_jobs(link), configuration_id=site.configuration_id
     )
-    days: set[date] = set()
+    provider_ids = {EpiasSourceKind.REALTIME_GENERATION: link.provider_plant_id}
+    if link.settlement_plant_id is not None:
+        provider_ids[EpiasSourceKind.SETTLEMENT_INJECTION] = link.settlement_plant_id
+    measured = EpiasSnapshot.objects.filter(
+        reduce(
+            or_,
+            (
+                Q(
+                    source_kind=kind,
+                    provider_plant__id=provider_id,
+                    job__provider_plant__id=provider_id,
+                )
+                for kind, provider_id in provider_ids.items()
+            ),
+        ),
+        job__in=period.values("pk"),
+        complete=True,
+        provider_plant__eic=link.eic,
+        job__provider_plant__eic=link.eic,
+        target_date__gte=site.first,
+        target_date__lte=site.today,
+    ).values_list("target_date", flat=True)
+    jobs = period.filter(
+        Q(target_date__gte=site.first) | Q(period_end_day__gte=site.first),
+        connection_revision=link.revision,
+        target_date__lte=site.today,
+        status__in=(EpiasJobStatus.PENDING, EpiasJobStatus.RUNNING),
+    ).only(
+        "source_kind",
+        "provider_plant",
+        "target_date",
+        "period_end_day",
+        "connection_revision",
+        "configuration_id",
+    )
+    days: set[date] = set(measured)
     for job in jobs:
-        if job_matches_connection(job, link):
+        if job_collects_current_meter(job, link):
             first = max(site.first, job.target_date)
             period_end = (
                 job.period_end_day

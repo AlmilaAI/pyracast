@@ -35,6 +35,7 @@ def test_existing_pending_collections_are_dispatched_after_scheduler_failure(
         runtime, "enqueue_due", MagicMock(side_effect=RuntimeError("private response"))
     )
     monkeypatch.setattr(runtime, "pending_job_ids", MagicMock(return_value=[11, 19]))
+    monkeypatch.setattr(runtime, "defer_held_back_jobs", MagicMock())
     reconnect = MagicMock()
     monkeypatch.setattr(runtime, "close_old_connections", reconnect)
     actor = MagicMock()

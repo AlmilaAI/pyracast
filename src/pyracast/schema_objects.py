@@ -235,6 +235,43 @@ _MAPPING_IDENTITY_GUARD_BEFORE_VERIFICATION = """
             END;
             """
 
+# Takes the plant-code lock EicLookup.lock_codes takes (EIC_LOCK_SPACE), so every inserter of a
+# code's revisions is serialized and a revision can never land before a later one of its code.
+_METER_PERIOD_GUARD = """
+            DECLARE
+                previous metering_epiasconnectionrevision%ROWTYPE;
+            BEGIN
+                PERFORM pg_advisory_xact_lock(1348027721, hashtext(NEW.eic));
+                IF EXISTS (
+                    SELECT 1 FROM metering_epiasconnectionrevision
+                    WHERE eic = NEW.eic AND id >= NEW.id
+                ) THEN
+                    RAISE EXCEPTION 'EPIAS revisions of a plant code are stored in order'
+                        USING ERRCODE = '23514';
+                END IF;
+                IF NEW.meter_period_start = NEW.revision THEN
+                    RETURN NEW;
+                END IF;
+                SELECT * INTO previous FROM metering_epiasconnectionrevision
+                WHERE connection_id = NEW.connection_id AND revision = NEW.revision - 1;
+                IF NOT FOUND
+                    OR previous.eic <> NEW.eic
+                    OR previous.provider_plant_id <> NEW.provider_plant_id
+                    OR previous.meter_period_start <> NEW.meter_period_start
+                    OR EXISTS (
+                        SELECT 1 FROM metering_epiasconnectionrevision AS other
+                        WHERE other.eic = NEW.eic
+                            AND other.connection_id <> NEW.connection_id
+                            AND other.id > previous.id
+                    )
+                THEN
+                    RAISE EXCEPTION 'A meter period continues only the same meter without a break'
+                        USING ERRCODE = '23514';
+                END IF;
+                RETURN NEW;
+            END;
+            """
+
 _MAPPING_IDENTITY_GUARD = """
             BEGIN
                 IF TG_OP = 'INSERT' THEN
@@ -668,6 +705,19 @@ SCHEMA_OBJECTS: tuple[SchemaObject, ...] = (
         BodyRevision(
             _MAPPING_IDENTITY_GUARD_BEFORE_VERIFICATION, ("metering", "0014_plan_link_continuity")
         ),
+    ),
+    RowTrigger(
+        "epiasconnectionrevision_meter_period_guard",
+        "metering_epiasconnectionrevision",
+        "BEFORE INSERT",
+        "guard_epiasconnectionrevision_meter_period",
+        _METER_PERIOD_GUARD,
+        ("metering", "0015_meter_periods"),
+    ),
+    _immutable(
+        "metering_epiasconnectionrevision",
+        "Recorded EPIAS meter revisions",
+        ("metering", "0015_meter_periods"),
     ),
     _immutable(
         "metering_officialschedulebasis",

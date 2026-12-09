@@ -27,7 +27,7 @@ sed -i "s|^FROM rabbitmq:[^ ]*$|FROM $previous_base|" "$context/Dockerfile"
 [[ $(grep -c '^FROM ' "$context/Dockerfile") == 1 ]]
 grep -qxF "FROM $previous_base" "$context/Dockerfile"
 previous=pyracast-rabbitmq:previous
-docker buildx build --load --tag "$previous" "$context"
+docker buildx build --platform linux/amd64 --load --tag "$previous" "$context"
 cat > "$RUNTIME_ENV_FILE" <<'ENV'
 PYRACAST_SECRET_KEY=broker-rollback-only-5d0c8e2b7a41f9366e3b1c04d2a8f75b9e6c1d3a0f4b8e27
 PGUSER=pyracast_app

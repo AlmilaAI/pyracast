@@ -1,4 +1,4 @@
-from datetime import timedelta
+from datetime import datetime, timedelta
 from uuid import uuid4
 
 import pytest
@@ -11,6 +11,9 @@ from dramatiq import Message
 from dramatiq.brokers.stub import StubBroker
 
 from pyracast.accounts.authorization import Member
+from pyracast.collection_window import INTRADAY_HISTORY_WINDOW
+from pyracast.forecasts.jobs import ready as collection_jobs
+from pyracast.forecasts.jobs.claim import LEASE_DURATION
 from pyracast.forecasts.jobs.ready import pending_job_ids
 from pyracast.forecasts.models import CollectionJob
 from pyracast.forecasts.scheduler import enqueue_due
@@ -18,7 +21,9 @@ from pyracast.method_forecasts.models import MethodSlotJob
 from pyracast.method_forecasts.scheduler import awaiting_method_issue
 from pyracast.orchestration import dispatcher
 from pyracast.orchestration.kinds import COLLECTION, METHOD_ISSUE, register_actors
+from pyracast.plants.models import Plant
 from pyracast.trash import trash_region
+from tests.support.concurrency import behind_open_transaction
 from tests.support.method_issues import SLOT, enroll, pending_slot
 from tests.support.plant_operations import make_plant
 from tests.support.trash_operations import sibling_plant
@@ -34,6 +39,25 @@ FIRST_CATCH_UP = MORNING + timedelta(minutes=45)
 def collection_messages(broker: StubBroker) -> set[int]:
     queue = broker.queues[COLLECTION.queue]
     return {int(Message.decode(queue.get_nowait()).args[0]) for _ in range(queue.qsize())}
+
+
+def collection_cycle(monkeypatch: pytest.MonkeyPatch, at: datetime) -> set[int]:
+    monkeypatch.setattr(timezone, "now", lambda: at)
+    broker = StubBroker()
+    dict(dispatcher.phases(register_actors(broker), at))["collection"]()
+    return collection_messages(broker)
+
+
+def morning_forecast_job(plant: Plant, available_at: datetime, **values: object) -> CollectionJob:
+    binding = plant.region.approved_binding
+    assert binding is not None
+    return CollectionJob.objects.create(
+        binding=binding,
+        scheduled_for=MORNING,
+        available_at=available_at,
+        target_date=SLOT.date() + timedelta(days=1),
+        **values,
+    )
 
 
 @pytest.mark.parametrize(
@@ -326,3 +350,89 @@ def test_ready_collection_selection_uses_one_statement(
         assert len(ids) == count * 2
         assert set(ids) == publishable
     assert len(queries) == 1
+
+
+def test_a_held_collection_is_due_at_each_cycle_that_holds_it_and_nothing_else_moves(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system, plant = make_plant(monkeypatch)
+    enroll(system, plant, monkeypatch)
+    morning_job = pending_slot(plant, MORNING)
+    midnight = SLOT.replace(hour=21, minute=0) - timedelta(days=1)
+    nightly = CollectionJob.objects.create(
+        binding=system.binding,
+        endpoint="estimated_actuals",
+        scheduled_for=midnight,
+        available_at=MORNING - timedelta(minutes=10),
+        retry_until=midnight + timedelta(hours=9),
+        target_date=midnight.date(),
+        status="retry",
+    )
+    unheld = morning_forecast_job(sibling_plant(system), MORNING)
+    throttled_plant = sibling_plant(system)
+    enroll(system, throttled_plant, monkeypatch)
+    pending_slot(throttled_plant, MORNING)
+    throttled = morning_forecast_job(
+        throttled_plant,
+        MORNING + timedelta(minutes=12),
+        status="retry",
+        last_error="provider_throttled",
+    )
+    assert throttled.binding.provider_account.request_blocked_until is None
+    unmoved = {job.pk: job.available_at for job in (nightly, unheld, throttled)}
+    held = CollectionJob.objects.filter(binding=system.binding, scheduled_for=MORNING)
+
+    for at in (AFTER_MORNING, MORNING + timedelta(minutes=5), MORNING + timedelta(minutes=10)):
+        sent = collection_cycle(monkeypatch, at)
+        assert {
+            job.endpoint: (job.available_at, job.attempts, job.status, job.last_error)
+            for job in held.all()
+        } == {
+            "forecasts": (at, 0, "pending", ""),
+            "estimated_actuals": (at, 0, "pending", ""),
+        }
+        assert (
+            dict(CollectionJob.objects.filter(pk__in=unmoved).values_list("pk", "available_at"))
+            == unmoved
+        )
+        assert sent & {*held.values_list("pk", flat=True), throttled.pk} == set()
+        assert {nightly.pk, unheld.pk} <= sent
+
+    MethodSlotJob.objects.filter(pk=morning_job.pk).update(phase="catch_up")
+    sent = collection_cycle(monkeypatch, MORNING + timedelta(minutes=10, seconds=30))
+    assert set(held.values_list("pk", flat=True)) <= sent
+    assert set(held.values_list("available_at", flat=True)) == {MORNING + timedelta(minutes=10)}
+    assert throttled.pk not in sent
+
+
+def test_a_deferral_never_undoes_a_concurrent_claim(monkeypatch: pytest.MonkeyPatch) -> None:
+    system, plant = make_plant(monkeypatch)
+    enroll(system, plant, monkeypatch)
+    pending_slot(plant, MORNING)
+    intraday = CollectionJob.objects.create(
+        binding=system.binding,
+        endpoint="estimated_actuals",
+        scheduled_for=MORNING,
+        available_at=MORNING,
+        retry_until=MORNING + INTRADAY_HISTORY_WINDOW,
+        target_date=MORNING.date(),
+    )
+    claimed_at = MORNING + timedelta(minutes=5)
+    claim = {
+        "status": "running",
+        "lease_token": uuid4(),
+        "lease_expires_at": claimed_at + LEASE_DURATION,
+        "attempts": 1,
+        "available_at": claimed_at + LEASE_DURATION,
+    }
+
+    def concurrent_claim() -> None:
+        CollectionJob.objects.filter(pk=intraday.pk).update(**claim)
+
+    def deferral() -> int:
+        return collection_jobs.defer_held_back_jobs(claimed_at, awaiting_method_issue(claimed_at))
+
+    _, deferred = behind_open_transaction(concurrent_claim, deferral)
+
+    assert deferred == 0
+    assert CollectionJob.objects.filter(pk=intraday.pk).values(*claim).get() == claim

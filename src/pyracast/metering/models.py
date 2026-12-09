@@ -138,6 +138,8 @@ class EpiasConnectionRevision(models.Model):
     provider_plant_id = models.PositiveBigIntegerField()
     eic = models.CharField(max_length=100)
     connected_at = models.DateTimeField()
+    # The revision at which this revision's unbroken run of the same meter began.
+    meter_period_start = models.PositiveIntegerField()
 
     class Meta:
         constraints = (
@@ -149,6 +151,10 @@ class EpiasConnectionRevision(models.Model):
                 condition=Q(provider_plant_id__gte=1), name="%(class)s_provider_plant_id_chk"
             ),
             models.CheckConstraint(condition=~Q(eic=""), name="%(class)s_eic_chk"),
+            models.CheckConstraint(
+                condition=Q(meter_period_start__gte=1, meter_period_start__lte=F("revision")),
+                name="%(class)s_meter_period_start_chk",
+            ),
         )
 
 

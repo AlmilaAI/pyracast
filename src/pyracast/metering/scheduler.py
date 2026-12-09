@@ -16,6 +16,7 @@ from django.utils import timezone
 
 from pyracast.background.failures import BACK_OFF, Deferrals, isolate
 from pyracast.collection_window import nightly_window
+from pyracast.metering.meter_periods import meter_period_jobs
 from pyracast.metering.models import (
     EpiasCollectionJob,
     EpiasConnection,
@@ -75,10 +76,13 @@ def _recent_days(today: date, count: int) -> tuple[date, ...]:
     return tuple(_prior_day(today, offset) for offset in range(1, count + 1))
 
 
+def _calendar_month(day: date) -> tuple[date, date]:
+    return day.replace(day=1), day.replace(day=monthrange(day.year, day.month)[1])
+
+
 def _completed_month(today: date, offset: int) -> tuple[date, date]:
     year, month_index = divmod(today.year * 12 + today.month - 1 - offset, 12)
-    month = month_index + 1
-    return date(year, month, 1), date(year, month, monthrange(year, month)[1])
+    return _calendar_month(date(year, month_index + 1, 1))
 
 
 def _completed_months(today: date, count: int) -> tuple[tuple[date, date], ...]:
@@ -123,11 +127,103 @@ def _initial_range(
 def _connection_jobs(
     connection: EpiasConnection, configuration: PlantConfiguration
 ) -> QuerySet[EpiasCollectionJob]:
+    """The jobs of the connection's current meter period for this configuration."""
     return EpiasCollectionJob.objects.filter(
-        connection=connection,
-        connection_revision=connection.revision,
-        configuration=configuration,
+        meter_period_jobs(connection), configuration=configuration
     )
+
+
+def _job_slots(jobs: QuerySet[EpiasCollectionJob]) -> set[tuple[str, date]]:
+    return set(_slots(jobs.values_list("source_kind", "target_date").distinct()))
+
+
+def _whole_slots_of_the_meter(
+    connection: EpiasConnection, jobs: QuerySet[EpiasCollectionJob]
+) -> set[tuple[str, date]]:
+    """Slots these jobs request whole from the connection's meter: a realtime day under its
+    realtime id, a calendar month to its last day under its settlement id."""
+    rows = (
+        jobs.filter(
+            Q(
+                source_kind=EpiasSourceKind.REALTIME_GENERATION,
+                provider_plant__id=connection.provider_plant_id,
+            )
+            | Q(
+                source_kind=EpiasSourceKind.SETTLEMENT_INJECTION,
+                provider_plant__id=connection.settlement_plant_id,
+            ),
+            provider_plant__eic=connection.eic,
+        )
+        .values_list("source_kind", "target_date", "period_end_day")
+        .distinct()
+    )
+    return {
+        (kind, target)
+        for kind, target, end in rows
+        if kind == EpiasSourceKind.REALTIME_GENERATION or (target, end) == _calendar_month(target)
+    }
+
+
+def _uncovered(eligible: ProductionRange, held: set[tuple[str, date]]) -> ProductionRange:
+    return ProductionRange(
+        tuple(
+            day
+            for day in eligible.realtime_days
+            if (EpiasSourceKind.REALTIME_GENERATION, day) not in held
+        ),
+        tuple(
+            month
+            for month in eligible.settlement_months
+            if (EpiasSourceKind.SETTLEMENT_INJECTION, month[0]) not in held
+        ),
+    )
+
+
+def _oldest_target(eligible: ProductionRange) -> date | None:
+    return min(
+        (*eligible.realtime_days, *(month for month, _ in eligible.settlement_months)),
+        default=None,
+    )
+
+
+def _initial_batch(
+    connection: EpiasConnection,
+    configuration: PlantConfiguration,
+    slot: datetime,
+    now: datetime,
+) -> tuple[ProductionRange, set[tuple[str, date]]]:
+    """The initial range without the slots the meter period collected or the activation holds
+    at another time, and the slots among them the activation already holds at `slot` (any job
+    there, since the slot key admits no second one)."""
+    if slot > now:
+        return ProductionRange(), set()
+    eligible = _initial_range(connection, slot, now)
+    if connection.settlement_plant_id is None:
+        eligible = ProductionRange(eligible.realtime_days)
+    oldest = _oldest_target(eligible)
+    if oldest is None:
+        return eligible, set()
+    jobs = _connection_jobs(connection, configuration).filter(target_date__gte=oldest)
+    activation = jobs.filter(connection_revision=connection.revision)
+    at_slot = _job_slots(activation.filter(scheduled_for=slot))
+    elsewhere = _whole_slots_of_the_meter(connection, activation.exclude(scheduled_for=slot))
+    collected = _whole_slots_of_the_meter(
+        connection,
+        jobs.filter(connection_revision__lt=connection.revision, status=EpiasJobStatus.SUCCEEDED),
+    )
+    return _uncovered(eligible, collected | (elsewhere - at_slot)), at_slot
+
+
+def uncollected_initial_slots(
+    connection: EpiasConnection,
+    configuration: PlantConfiguration,
+    slot: datetime,
+    now: datetime,
+) -> ProductionRange:
+    """The initial batch's slots that neither an earlier activation of the meter period
+    collected nor the current activation holds a job for."""
+    batch, at_slot = _initial_batch(connection, configuration, slot, now)
+    return _uncovered(batch, at_slot)
 
 
 def _nightly_slot(
@@ -184,7 +280,7 @@ def enqueue_connection(
     today = market_slot.astimezone(MARKET_ZONE).date()
     yesterday = _prior_day(today, 1)
     eligible = (
-        _initial_range(connection, scheduled_for, now)
+        _initial_batch(connection, configuration, scheduled_for, now)[0]
         if initial
         else production_range(connection, today)
     )
@@ -306,12 +402,7 @@ def repair_connection(
     if not horizon:
         return []
     oldest = min(target for _, target in horizon)
-    jobs = EpiasCollectionJob.objects.filter(
-        connection=connection,
-        connection_revision=connection.revision,
-        configuration=configuration,
-        target_date__gte=oldest,
-    )
+    jobs = _connection_jobs(connection, configuration).filter(target_date__gte=oldest)
     kinds_and_dates = ("source_kind", "target_date")
     tonight = set(_slots(jobs.filter(scheduled_for=slot).values_list(*kinds_and_dates)))
     busy = set(
@@ -356,7 +447,9 @@ def repair_connection(
         )
     return [
         pk
-        for pk, kind, target in jobs.filter(scheduled_for=slot)
+        for pk, kind, target in jobs.filter(
+            scheduled_for=slot, connection_revision=connection.revision
+        )
         .order_by("source_kind", "-target_date", "pk")
         .values_list("pk", *kinds_and_dates)
         if (kind, target) in horizon
@@ -479,31 +572,19 @@ def enqueue_settlement_backfill(connection: EpiasConnection, now: datetime) -> l
     )
 
 
+def enqueue_initial_backfill(connection: EpiasConnection, now: datetime) -> list[int]:
+    configuration = connection.plant.current_configuration
+    if configuration is None or not _missing_initial_slots(connection, configuration, now):
+        return []
+    return enqueue_connection(connection, now, initial=True)
+
+
 def _missing_initial_slots(
     connection: EpiasConnection, configuration: PlantConfiguration, now: datetime
 ) -> bool:
     slot = max(connection.updated_at, configuration.created_at)
-    eligible = _initial_range(connection, slot, now)
-    jobs = _connection_jobs(connection, configuration)
-    if (
-        eligible.realtime_days
-        and not jobs.filter(
-            source_kind=EpiasSourceKind.REALTIME_GENERATION,
-            target_date=eligible.realtime_days[-1],
-            scheduled_for=slot,
-        ).exists()
-    ):
-        return True
-    if not eligible.settlement_months or connection.settlement_plant_id is None:
-        return False
-    oldest_month, oldest_month_end = eligible.settlement_months[-1]
-    return not jobs.filter(
-        source_kind=EpiasSourceKind.SETTLEMENT_INJECTION,
-        target_date=oldest_month,
-        period_end_day=oldest_month_end,
-        provider_plant__id=connection.settlement_plant_id,
-        provider_plant__eic=connection.eic,
-    ).exists()
+    missing = uncollected_initial_slots(connection, configuration, slot, now)
+    return bool(missing.realtime_days or missing.settlement_months)
 
 
 def _enqueue_due_connection(connection: EpiasConnection, now: datetime) -> list[int]:
@@ -519,8 +600,7 @@ def _enqueue_due_connection(connection: EpiasConnection, now: datetime) -> list[
         configuration = plant.current_configuration
         if configuration is None:
             return identifiers
-        if _missing_initial_slots(current, configuration, now):
-            identifiers.extend(enqueue_connection(current, now, initial=True))
+        identifiers.extend(enqueue_initial_backfill(current, now))
         identifiers.extend(enqueue_connection(current, now))
         identifiers.extend(repair_connection(current, configuration, now))
     return identifiers

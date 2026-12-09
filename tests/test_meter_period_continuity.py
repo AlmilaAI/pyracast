@@ -1,0 +1,1801 @@
+from collections.abc import Collection
+from dataclasses import replace
+from datetime import UTC, date, datetime, time, timedelta
+from types import SimpleNamespace
+from typing import Any, cast
+
+import httpx
+import pytest
+from django.contrib.auth.models import User
+from django.db import IntegrityError, connection, transaction
+from django.db.models import F
+from django.test import Client
+from django.utils import timezone
+
+from pyracast.accounts.authorization import Member, Platform
+from pyracast.epias import TIMEZONE, EpiasClient, EpiasDay, EpiasPlant
+from pyracast.hosted_weather.points import rounded_point
+from pyracast.incidents.candidates import RejectCandidate, review_candidate
+from pyracast.incidents.detection_state import (
+    DetectionDataStatus,
+    OutageDetectionScan,
+    OutageReferenceDecision,
+    OutageReferenceSource,
+    current_outage_meter_revisions,
+)
+from pyracast.incidents.models import OutageCandidate, OutageCandidateEvidence
+from pyracast.irradiance import local_day_bounds
+from pyracast.metering.jobs import claim_epias_job
+from pyracast.metering.lookup import current_eic_lookup, run_eic_lookup
+from pyracast.metering.lookup_models import EIC_LOCK_SPACE
+from pyracast.metering.market_admission import reserve
+from pyracast.metering.models import (
+    EpiasCollectionJob,
+    EpiasConnection,
+    EpiasConnectionRevision,
+    EpiasJobStatus,
+    EpiasSnapshot,
+    EpiasSourceKind,
+    OfficialScheduleJob,
+    ScheduleDiscoveryJob,
+)
+from pyracast.metering.operations import disconnect_epias, reconnect_epias
+from pyracast.metering.scheduler import (
+    enqueue_due_epias_jobs,
+    enqueue_settlement_backfill,
+    repair_connection,
+)
+from pyracast.method_forecasts import outage_runtime
+from pyracast.method_forecasts.outage_reference_benchmark import scope_digest
+from pyracast.method_forecasts.outage_runtime import (
+    RECHECK,
+    _claim,
+    _publish,
+    deliver_outage_detection,
+    evaluate_claim,
+    record_outage_reference,
+    request_outage_rescan,
+)
+from pyracast.method_forecasts.weather_history_eligibility import HistorySite, meter_evidence
+from pyracast.openmeteo import satellite
+from pyracast.openmeteo.satellite import SatelliteHour, SatelliteRequest, SatelliteSeries
+from pyracast.plants import training
+from pyracast.plants.activation import record_activation
+from pyracast.plants.forecast_archive import prepare_forecast_issuances
+from pyracast.plants.measurements import production_identity_at, production_identity_current
+from pyracast.plants.models import (
+    CalibrationRun,
+    CalibrationStatus,
+    Plant,
+    PlantConfiguration,
+    PlantEvent,
+    ProductionObservation,
+)
+from pyracast.plants.outage_signals import initial_checkpoint
+from pyracast.plants.preparation import prepare_calibration
+from pyracast.schema_objects import SCHEMA_OBJECTS
+from tests.support.concurrency import behind_open_transaction, paused_in
+from tests.support.domain import NOW, System
+from tests.support.historical_production_identity import record_identity
+from tests.support.incident_calibration import incident
+from tests.support.meter_periods import (
+    CODE,
+    OTHER_CODE,
+    Meter,
+    attach,
+    collected,
+    detach,
+    job_for,
+    revision_rows,
+    second_plant,
+    snapshot_of,
+)
+from tests.support.metering import (
+    NEXT_NIGHT,
+    FixtureClient,
+    connected,
+    day_data,
+    run_admitted_epias_job,
+    unconnected,
+)
+from tests.support.outage_scan import (
+    STOP_AT_END,
+    STOP_AT_START,
+    STOP_THEN_RECOVERY,
+    benchmark,
+    configuration_of,
+    history_limit,
+    listed,
+    new_scan,
+    restart,
+    scan_days,
+    scan_through,
+)
+from tests.support.plant_capacity import FIRST, MORNING, CapacitySite
+from tests.support.plant_capacity import capacity_site as capacity_site
+from tests.support.plant_operations import make_plant, snapshot_for
+from tests.support.plant_training import actual_snapshot_for
+from tests.support.provisional_measurements import DAY as SNAPSHOT_DAY
+from tests.support.provisional_measurements import hourly_readings
+from tests.support.settlement_calibration import settlement
+
+pytestmark = pytest.mark.django_db(transaction=True)
+
+HOUR = timedelta(hours=1)
+MINUTE = timedelta(minutes=1)
+DAY = timedelta(days=1)
+REALTIME = EpiasSourceKind.REALTIME_GENERATION
+SETTLEMENT = EpiasSourceKind.SETTLEMENT_INJECTION
+
+
+def at(day: date, hour: int) -> datetime:
+    return datetime.combine(day, time(hour), UTC)
+
+
+def starts(connection: EpiasConnection) -> list[tuple[int, int]]:
+    return list(revision_rows(connection).values_list("revision", "meter_period_start"))
+
+
+def refused(error: pytest.ExceptionInfo[IntegrityError]) -> str | None:
+    return getattr(error.value.__cause__, "sqlstate", None)
+
+
+def market_day(moment: datetime) -> date:
+    return moment.astimezone(TIMEZONE).date()
+
+
+def pending_initial(connection: EpiasConnection) -> set[tuple[str, date]]:
+    return set(
+        EpiasCollectionJob.objects.filter(
+            connection=connection, connection_revision=connection.revision, status="pending"
+        ).values_list("source_kind", "target_date")
+    )
+
+
+# M8 · The writer records where each meter period starts; the database refuses another value.
+
+
+def test_the_writer_continues_a_meter_period_only_for_the_same_meter_held_without_a_break(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system, plant, linked = connected(monkeypatch)
+    admin = system.admin
+    moment = NOW
+
+    def step(meter: Meter, *, reconnect: bool = True) -> EpiasConnection:
+        nonlocal moment
+        moment += HOUR
+        if reconnect:
+            detach(monkeypatch, plant, admin, moment)
+            moment += HOUR
+        return attach(monkeypatch, plant, admin, moment, meter)
+
+    step(Meter())
+    step(Meter(settlement=17))
+    step(Meter(settlement=29), reconnect=False)
+    step(Meter(realtime=8, settlement=29))
+    step(Meter(settlement=29))
+    step(Meter(code=OTHER_CODE))
+    step(Meter())
+    EpiasConnection.objects.filter(pk=linked.pk).update(revision=F("revision") + 1)
+    current = step(Meter())
+
+    assert starts(current) == [
+        (1, 1),
+        (2, 1),
+        (3, 1),
+        (4, 4),
+        (5, 5),
+        (6, 6),
+        (7, 7),
+        (8, 8),
+        (10, 10),
+    ]
+
+
+@pytest.mark.parametrize("frozen", [True, False], ids=["same_instant", "apart"])
+def test_a_code_held_by_another_plant_in_between_starts_a_new_meter_period(
+    monkeypatch: pytest.MonkeyPatch, frozen: bool
+) -> None:
+    system, plant, _linked = connected(monkeypatch)
+    neighbour = second_plant(system, monkeypatch)
+    moments = iter([NOW] * 5 if frozen else [NOW + offset * HOUR for offset in range(1, 6)])
+    detach(monkeypatch, plant, system.admin, next(moments))
+    attach(monkeypatch, neighbour, system.admin, next(moments))
+    detach(monkeypatch, neighbour, system.admin, next(moments))
+    current = attach(monkeypatch, plant, system.admin, next(moments))
+
+    assert starts(current) == [(1, 1), (2, 2)]
+    if frozen:
+        assert len(set(EpiasConnectionRevision.objects.values_list("connected_at", flat=True))) == 1
+
+
+def bare_connection(plant_id: int, actor: User, code: str = CODE) -> EpiasConnection:
+    return EpiasConnection.objects.create(
+        plant_id=plant_id, provider_plant_id=7, eic=code, name="Plant", connected_by=actor
+    )
+
+
+def stored(connection: EpiasConnection, revision: int, start: int, **values: Any) -> Any:
+    return EpiasConnectionRevision.objects.create(
+        **{
+            "connection": connection,
+            "revision": revision,
+            "provider_plant_id": 7,
+            "eic": connection.eic,
+            "connected_at": NOW,
+            "meter_period_start": start,
+        }
+        | values
+    )
+
+
+def test_the_database_refuses_a_meter_period_the_stored_revisions_do_not_support(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system, _, _ = connected(monkeypatch)
+    code, replacement = "40X0000000000005", "40X0000000000006"
+    own = bare_connection(second_plant(system, monkeypatch).pk, system.admin, code)
+    other = bare_connection(second_plant(system, monkeypatch, name="Third").pk, system.admin, code)
+    first = stored(own, 1, 1)
+
+    def refusal(**values: Any) -> str | None:
+        with pytest.raises(IntegrityError) as error, transaction.atomic():
+            stored(**values)
+        return refused(error)
+
+    assert refusal(connection=own, revision=2, start=0) == "23514"
+    assert refusal(connection=own, revision=2, start=3) == "23514"
+    assert refusal(connection=own, revision=3, start=1) == "23514"
+    assert refusal(connection=own, revision=2, start=1, provider_plant_id=8) == "23514"
+    assert refusal(connection=own, revision=2, start=1, eic=replacement) == "23514"
+    assert refusal(connection=other, revision=1, start=1, id=first.pk) == "23514"
+    stored(other, 1, 1)
+    assert refusal(connection=own, revision=2, start=1) == "23514"
+    second = stored(own, 2, 2)
+    stored(own, 3, 3, eic=replacement)
+    assert refusal(connection=own, revision=4, start=2) == "23514"
+    assert stored(own, 4, 4).meter_period_start == 4
+
+    with pytest.raises(IntegrityError) as error, transaction.atomic():
+        EpiasConnectionRevision.objects.filter(pk=second.pk).update(connected_at=NOW + HOUR)
+    assert refused(error) == "23514"
+    with pytest.raises(IntegrityError) as error, transaction.atomic():
+        EpiasConnectionRevision.objects.filter(pk=second.pk).update(meter_period_start=1)
+    assert refused(error) == "23514"
+
+
+def test_the_guard_takes_the_plant_code_lock_the_application_takes() -> None:
+    guard = next(
+        item
+        for item in SCHEMA_OBJECTS
+        if getattr(item, "name", "") == "epiasconnectionrevision_meter_period_guard"
+    )
+    assert f"pg_advisory_xact_lock({EIC_LOCK_SPACE}, hashtext(NEW.eic))" in getattr(
+        guard, "body", ""
+    )
+
+
+def test_an_insert_that_skips_the_code_lock_waits_and_cannot_land_before_a_later_revision(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system, plant, linked = connected(monkeypatch)
+    neighbour = second_plant(system, monkeypatch)
+    other = bare_connection(neighbour.pk, system.admin)
+    stored(other, 1, 1)
+    detach(monkeypatch, plant, system.admin, NOW + HOUR)
+
+    def raw_insert(start: int) -> str | None:
+        try:
+            with transaction.atomic(), connection.cursor() as cursor:
+                cursor.execute(
+                    "INSERT INTO metering_epiasconnectionrevision "
+                    "(connection_id, revision, provider_plant_id, eic, connected_at, "
+                    "meter_period_start) VALUES (%s, 2, 7, %s, %s, %s)",
+                    [other.pk, CODE, NOW, start],
+                )
+        except IntegrityError as error:
+            return getattr(error.__cause__, "sqlstate", None)
+        return None
+
+    reconnected, raced = paused_in(
+        monkeypatch,
+        EpiasConnectionRevision.objects,
+        "create",
+        lambda: attach(monkeypatch, plant, system.admin, NOW + 2 * HOUR),
+        lambda: raw_insert(2),
+        require_blocking=True,
+    )
+    assert starts(reconnected) == [(1, 1), (2, 2)]
+    assert raced == "23514"
+    assert raw_insert(1) == "23514"
+    assert linked.pk == reconnected.pk
+
+
+def test_two_identical_reconnect_requests_queue_one_verification(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system, plant, linked = connected(monkeypatch)
+    access = Platform(system.admin)
+    assert disconnect_epias(
+        plant.pk,
+        access=access,
+        parameters_revision=plant.parameters_revision,
+        connection_revision=linked.revision,
+    )
+    requests = [
+        reconnect_epias(
+            plant.pk,
+            access=access,
+            parameters_revision=plant.parameters_revision,
+            connection_revision=linked.revision,
+        )
+        for _ in range(2)
+    ]
+    assert requests == [True, False]
+
+
+def test_two_verified_reconnects_applied_together_write_one_revision(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system, plant, _ = connected(monkeypatch)
+    detach(monkeypatch, plant, system.admin, NOW + HOUR)
+    first, second = behind_open_transaction(
+        lambda: attach(monkeypatch, plant, system.admin, NOW + 2 * HOUR),
+        lambda: attach(monkeypatch, plant, system.admin, NOW + 2 * HOUR),
+    )
+    assert first.revision == second.revision == 2
+    assert starts(first) == [(1, 1), (2, 1)]
+
+
+def verify_reconnect(monkeypatch: pytest.MonkeyPatch, plant_id: int, client: FixtureClient) -> None:
+    """Run the queued verification in the afternoon, when the market directories are read."""
+    plant = EpiasConnection.objects.get(plant_id=plant_id).plant
+    lookup = current_eic_lookup(plant)
+    if lookup is None:
+        return
+    afternoon = timezone.now() + 8 * HOUR
+    later = afternoon + DAY
+    for waiting in (ScheduleDiscoveryJob, OfficialScheduleJob):
+        waiting.objects.update(available_at=later)
+    EpiasCollectionJob.objects.filter(status="pending").update(available_at=later)
+    with monkeypatch.context() as clock:
+        clock.setattr(timezone, "now", lambda: afternoon)
+        assert reserve(afternoon, "look_up_eic") == ("look_up_eic", lookup.pk)
+        run_eic_lookup(lookup.pk, client=cast(EpiasClient, client))
+
+
+@pytest.mark.parametrize("declaration_changes", [False, True])
+def test_a_verified_reconnect_continues_the_meter_and_queues_only_what_it_missed(
+    capacity_site: CapacitySite, monkeypatch: pytest.MonkeyPatch, declaration_changes: bool
+) -> None:
+    site = capacity_site
+    plant, admin = site.plant, site.system.admin
+    linked = attach(monkeypatch, plant, admin, MORNING - 2 * DAY)
+    first_batch = EpiasCollectionJob.objects.filter(connection=linked).order_by("-target_date")
+    missed = list(first_batch[:2])
+    collected(first_batch[2:], MORNING - DAY)
+    EpiasCollectionJob.objects.filter(pk__in=[job.pk for job in missed]).update(
+        status=EpiasJobStatus.FAILED
+    )
+    access = Platform(admin)
+    assert disconnect_epias(
+        plant.pk,
+        access=access,
+        parameters_revision=plant.parameters_revision,
+        connection_revision=1,
+    )
+    plant.refresh_from_db()
+    assert reconnect_epias(
+        plant.pk,
+        access=access,
+        parameters_revision=plant.parameters_revision,
+        connection_revision=1,
+    )
+    events = PlantEvent.objects.filter(plant=plant, action="epias_connected")
+    before = (events.count(), EpiasCollectionJob.objects.count())
+    if declaration_changes:
+        configuration = configuration_of(site)
+        response = site.client.put(
+            site.plant_url,
+            {
+                "name": plant.name,
+                "mounting_type": configuration.mounting_type,
+                "production_start": (configuration.production_start - DAY).isoformat(),
+                "expected_revision": plant.parameters_revision,
+            },
+            content_type="application/json",
+        )
+        assert response.status_code == 200, response.content
+    verify_reconnect(monkeypatch, plant.pk, Meter())
+
+    linked.refresh_from_db()
+    if declaration_changes:
+        assert (linked.revision, linked.enabled) == (1, False)
+        assert (events.count(), EpiasCollectionJob.objects.count()) == before
+        return
+    assert starts(linked) == [(1, 1), (2, 1)]
+    assert events.count() == before[0] + 1
+    # The two days between the first batch and the verification were never queued either.
+    newest = missed[0].target_date
+    never_queued = {(REALTIME, newest + DAY), (REALTIME, newest + 2 * DAY)}
+    assert pending_initial(linked) == {(REALTIME, job.target_date) for job in missed} | (
+        never_queued
+    )
+
+
+# M10 · Worker fences stay per activation.
+
+
+def test_a_job_leased_before_a_same_meter_reconnect_cannot_publish_after_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system, plant, linked = connected(monkeypatch)
+    job = EpiasCollectionJob.objects.filter(connection=linked).first()
+    assert job is not None
+
+    def fetch(provider: EpiasPlant, day: date) -> EpiasDay:
+        detach(monkeypatch, plant, system.admin, NOW + HOUR)
+        attach(monkeypatch, plant, system.admin, NOW + 2 * HOUR)
+        return day_data(provider, day)
+
+    assert not run_admitted_epias_job(job.pk, fetch=fetch, now=NOW)
+    assert not EpiasSnapshot.objects.filter(job=job).exists()
+    assert EpiasConnection.objects.get(pk=linked.pk).revision == 2
+
+
+# M3 · A same-meter reconnect queues only what the meter period did not collect.
+
+
+def test_a_reconnect_after_the_night_queues_only_the_days_the_meter_did_not_collect(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system, plant, linked = connected(monkeypatch)
+    batch = EpiasCollectionJob.objects.filter(connection=linked).order_by("-target_date")
+    yesterday, failed_day, *rest = batch
+    collected(rest[:-1], NOW)
+    EpiasCollectionJob.objects.filter(pk=failed_day.pk).update(
+        status=EpiasJobStatus.FAILED, attempts=3
+    )
+    snapshot_of(failed_day, failed_day.target_date, NOW, complete=False)
+    detach(monkeypatch, plant, system.admin, NOW + HOUR)
+    reconnected = attach(monkeypatch, plant, system.admin, NOW + 2 * HOUR)
+
+    queued = EpiasCollectionJob.objects.filter(connection=linked, connection_revision=2)
+    assert set(queued.values_list("target_date", flat=True)) == {
+        yesterday.target_date,
+        failed_day.target_date,
+        rest[-1].target_date,
+    }
+    assert all(row["background"] for row in queued.values("background"))
+    identifiers = set(EpiasCollectionJob.objects.values_list("pk", flat=True))
+    monkeypatch.setattr(timezone, "now", lambda: NOW + 3 * HOUR)
+    assert enqueue_due_epias_jobs(now=NOW + 3 * HOUR) == []
+    assert enqueue_due_epias_jobs(now=NOW + 3 * HOUR) == []
+    assert set(EpiasCollectionJob.objects.values_list("pk", flat=True)) == identifiers
+    assert reconnected.revision == 2
+
+
+def test_a_reconnect_inside_the_night_retries_yesterday_before_the_morning_deadline(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system, plant, linked = connected(monkeypatch)
+    collected(EpiasCollectionJob.objects.filter(connection=linked), NOW)
+    monkeypatch.setattr(timezone, "now", lambda: NEXT_NIGHT)
+    nightly = EpiasCollectionJob.objects.filter(
+        pk__in=enqueue_due_epias_jobs(now=NEXT_NIGHT), retry_until__isnull=False
+    ).order_by("-target_date")
+    yesterday = nightly.first()
+    assert yesterday is not None
+    assert yesterday.target_date == market_day(NEXT_NIGHT) - DAY
+    deadline = yesterday.retry_until
+    EpiasCollectionJob.objects.filter(pk=yesterday.pk).update(
+        status=EpiasJobStatus.FAILED, attempts=3
+    )
+    for attempt in (1, 2, 3):
+        snapshot_of(yesterday, yesterday.target_date, NEXT_NIGHT, complete=False, attempt=attempt)
+    detach(monkeypatch, plant, system.admin, NEXT_NIGHT + HOUR)
+    attach(monkeypatch, plant, system.admin, NEXT_NIGHT + 2 * HOUR)
+
+    retried = EpiasCollectionJob.objects.get(
+        connection=linked, connection_revision=2, status="pending"
+    )
+    assert retried.target_date == yesterday.target_date
+    assert (retried.retry_until, retried.background) == (deadline, False)
+    lease = claim_epias_job(retried.pk, NEXT_NIGHT + 2 * HOUR)
+    assert lease is not None
+    assert deadline is not None
+    assert deadline > NEXT_NIGHT + 2 * HOUR
+
+
+def settlement_connection(
+    monkeypatch: pytest.MonkeyPatch,
+) -> tuple[Any, EpiasConnection, list[EpiasCollectionJob]]:
+    system, plant, linked = connected(monkeypatch)
+    detach(monkeypatch, plant, system.admin, NOW + HOUR)
+    linked = attach(monkeypatch, plant, system.admin, NOW + 2 * HOUR, Meter(settlement=17))
+    months = list(
+        EpiasCollectionJob.objects.filter(
+            connection=linked, connection_revision=2, source_kind=SETTLEMENT
+        ).order_by("-target_date")
+    )
+    collected(
+        EpiasCollectionJob.objects.filter(
+            connection=linked, connection_revision=2, source_kind=REALTIME
+        ),
+        NOW + 2 * HOUR,
+    )
+    return system, linked, months
+
+
+def test_a_reconnect_requests_again_only_the_settlement_months_without_a_successful_job(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system, linked, months = settlement_connection(monkeypatch)
+    awaiting, failed, *settled = months
+    collected(settled, NOW + 2 * HOUR)
+    EpiasCollectionJob.objects.filter(pk=awaiting.pk).update(
+        status=EpiasJobStatus.AWAITING_PUBLICATION
+    )
+    snapshot_of(awaiting, awaiting.target_date, NOW + 2 * HOUR, complete=False)
+    EpiasCollectionJob.objects.filter(pk=failed.pk).update(status=EpiasJobStatus.FAILED)
+    plant = linked.plant
+    detach(monkeypatch, plant, system.admin, NOW + 3 * HOUR)
+    reconnected = attach(monkeypatch, plant, system.admin, NOW + 4 * HOUR, Meter(settlement=17))
+
+    assert pending_initial(reconnected) == {
+        (SETTLEMENT, awaiting.target_date),
+        (SETTLEMENT, failed.target_date),
+    }
+    identifiers = set(EpiasCollectionJob.objects.values_list("pk", flat=True))
+    monkeypatch.setattr(timezone, "now", lambda: NOW + 5 * HOUR)
+    enqueue_due_epias_jobs(now=NOW + 5 * HOUR)
+    assert set(EpiasCollectionJob.objects.values_list("pk", flat=True)) == identifiers
+
+
+def test_a_month_an_earlier_activation_collected_only_in_part_is_requested_again(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system, linked, months = settlement_connection(monkeypatch)
+    collected(months, NOW + 2 * HOUR)
+    truncated = months[0]
+    EpiasCollectionJob.objects.filter(pk=truncated.pk).update(
+        period_end_day=truncated.target_date + 14 * DAY
+    )
+    detach(monkeypatch, linked.plant, system.admin, NOW + 3 * HOUR)
+    reconnected = attach(
+        monkeypatch, linked.plant, system.admin, NOW + 4 * HOUR, Meter(settlement=17)
+    )
+
+    assert pending_initial(reconnected) == {(SETTLEMENT, truncated.target_date)}
+
+
+@pytest.mark.parametrize("stored", ["another_settlement_id", "truncated_month"])
+def test_a_month_the_activation_holds_for_another_id_or_end_is_requested_in_full(
+    monkeypatch: pytest.MonkeyPatch, stored: str
+) -> None:
+    _, _, linked = connected(monkeypatch)
+    EpiasConnection.objects.filter(pk=linked.pk).update(settlement_plant_id=17)
+    linked.refresh_from_db()
+    assert enqueue_settlement_backfill(linked, NOW + HOUR)
+    month = EpiasCollectionJob.objects.filter(connection=linked, source_kind=SETTLEMENT).latest(
+        "target_date"
+    )
+    EpiasCollectionJob.objects.filter(pk=month.pk).update(
+        **(
+            {"provider_plant": month.provider_plant | {"id": 29}}
+            if stored == "another_settlement_id"
+            else {"period_end_day": month.target_date + 14 * DAY}
+        )
+    )
+    held = set(EpiasCollectionJob.objects.values_list("pk", flat=True))
+
+    monkeypatch.setattr(timezone, "now", lambda: NOW + 2 * HOUR)
+    enqueue_due_epias_jobs(now=NOW + 2 * HOUR)
+    added = EpiasCollectionJob.objects.exclude(pk__in=held)
+    assert list(
+        added.values_list("source_kind", "target_date", "period_end_day", "provider_plant__id")
+    ) == [(SETTLEMENT, month.target_date, month.period_end_day, 17)]
+    assert enqueue_due_epias_jobs(now=NOW + 2 * HOUR) == []
+    assert added.count() == 1
+
+
+def test_a_missing_initial_day_is_queued_alone_beside_months_learnt_later(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _, _, linked = connected(monkeypatch)
+    EpiasConnection.objects.filter(pk=linked.pk).update(settlement_plant_id=17)
+    linked.refresh_from_db()
+    assert enqueue_settlement_backfill(linked, NOW + HOUR)
+    hole = EpiasCollectionJob.objects.filter(connection=linked, source_kind=REALTIME).order_by(
+        "-target_date"
+    )[40]
+    hole.delete()
+    held = set(EpiasCollectionJob.objects.values_list("pk", flat=True))
+
+    monkeypatch.setattr(timezone, "now", lambda: NOW + 2 * HOUR)
+    enqueue_due_epias_jobs(now=NOW + 2 * HOUR)
+    added = EpiasCollectionJob.objects.exclude(pk__in=held)
+    assert list(added.values_list("source_kind", "target_date")) == [(REALTIME, hole.target_date)]
+    assert enqueue_due_epias_jobs(now=NOW + 2 * HOUR) == []
+    assert added.count() == 1
+
+
+def test_the_night_after_a_reconnect_rereads_the_week_and_repairs_only_what_the_period_lacks(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system, plant, linked = connected(monkeypatch)
+    batch = list(EpiasCollectionJob.objects.filter(connection=linked).order_by("-target_date"))
+    hole, spent = batch[20], batch[30]
+    collected([job for job in batch if job not in (hole, spent)], NOW)
+    EpiasCollectionJob.objects.filter(pk__in=(hole.pk, spent.pk)).update(
+        status=EpiasJobStatus.FAILED
+    )
+    for night in (1, 2, 3):
+        moment = NEXT_NIGHT - night * DAY
+        job_for(
+            linked,
+            configuration_of_plant(plant),
+            REALTIME,
+            spent.target_date,
+            moment,
+            status=EpiasJobStatus.FAILED,
+            retry_until=moment + 6 * HOUR,
+            attempts=3,
+        )
+    detach(monkeypatch, plant, system.admin, NOW + HOUR)
+    reconnected = attach(monkeypatch, plant, system.admin, NOW + 2 * HOUR)
+    collected(
+        EpiasCollectionJob.objects.filter(connection=linked, connection_revision=2).exclude(
+            target_date__in=(hole.target_date, spent.target_date)
+        ),
+        NOW + 2 * HOUR,
+    )
+    EpiasCollectionJob.objects.filter(connection=linked, connection_revision=2).update(
+        status=EpiasJobStatus.FAILED
+    )
+    reconnected.refresh_from_db()
+    configuration = configuration_of_plant(plant)
+
+    monkeypatch.setattr(timezone, "now", lambda: NEXT_NIGHT)
+    repairs = EpiasCollectionJob.objects.filter(
+        pk__in=repair_connection(reconnected, configuration, NEXT_NIGHT)
+    )
+    assert set(repairs.values_list("target_date", flat=True)) == {hole.target_date}
+
+
+def configuration_of_plant(plant: Any) -> Any:
+    plant.refresh_from_db()
+    return plant.current_configuration
+
+
+def test_uncollected_initial_slots_follow_the_limits_of_the_initial_batch(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from pyracast.metering.scheduler import ProductionRange, uncollected_initial_slots
+
+    _, plant, linked = connected(monkeypatch)
+    configuration = configuration_of_plant(plant)
+    slot = max(linked.updated_at, configuration.created_at)
+    assert uncollected_initial_slots(linked, configuration, slot, slot - HOUR) == ProductionRange()
+    EpiasCollectionJob.objects.all().delete()
+    missing = uncollected_initial_slots(linked, configuration, slot, slot)
+    assert len(missing.realtime_days) == 90
+    assert missing.settlement_months == ()
+
+
+# M11 · The customer's source status across a same-meter reconnect.
+
+
+@pytest.mark.parametrize("yesterday_failed", [True, False])
+def test_the_source_status_follows_yesterdays_job_across_a_same_meter_reconnect(
+    monkeypatch: pytest.MonkeyPatch, yesterday_failed: bool
+) -> None:
+    system, plant, linked = connected(monkeypatch)
+    client = Client()
+    client.force_login(system.member)
+    url = (
+        f"/api/tenants/{system.tenant.pk}/regions/{system.region.pk}"
+        f"/plants/{plant.pk}/production-source/"
+    )
+
+    def failed() -> bool:
+        response = client.get(url)
+        assert response.status_code == 200, response.content
+        return bool(response.json()["update_failed"])
+
+    batch = EpiasCollectionJob.objects.filter(connection=linked).order_by("-target_date")
+    yesterday = batch[0]
+    assert yesterday.target_date == market_day(NOW) - DAY
+    collected(batch[1:], NOW)
+    if yesterday_failed:
+        EpiasCollectionJob.objects.filter(pk=yesterday.pk).update(status=EpiasJobStatus.FAILED)
+    else:
+        collected([yesterday], NOW)
+    assert failed() is yesterday_failed
+    detach(monkeypatch, plant, system.admin, NOW + HOUR)
+    attach(monkeypatch, plant, system.admin, NOW + 2 * HOUR)
+    retry = EpiasCollectionJob.objects.filter(
+        connection=linked, connection_revision=2, target_date=yesterday.target_date
+    )
+    assert failed() is False
+    if not yesterday_failed:
+        assert not retry.exists()
+        return
+    retry.update(status=EpiasJobStatus.FAILED)
+    assert failed() is True
+    monkeypatch.setattr(timezone, "now", lambda: NEXT_NIGHT)
+    daily = EpiasCollectionJob.objects.filter(
+        pk__in=enqueue_due_epias_jobs(now=NEXT_NIGHT), target_date=market_day(NEXT_NIGHT) - DAY
+    )
+    collected(daily, NEXT_NIGHT)
+    assert failed() is False
+
+
+# M4 · A new configuration during a disconnect queues its whole range once.
+
+
+def test_a_new_configuration_during_a_disconnect_is_collected_whole_and_once(
+    capacity_site: CapacitySite, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    site = capacity_site
+    plant, admin = site.plant, site.system.admin
+    linked = attach(monkeypatch, plant, admin, MORNING - 2 * DAY)
+    collected(EpiasCollectionJob.objects.filter(connection=linked), MORNING - DAY)
+    detach(monkeypatch, plant, admin, MORNING - HOUR)
+    previous = configuration_of(site)
+    response = site.client.put(
+        site.plant_url,
+        {
+            "name": plant.name,
+            "mounting_type": previous.mounting_type,
+            "production_start": (previous.production_start - DAY).isoformat(),
+            "expected_revision": plant.parameters_revision,
+        },
+        content_type="application/json",
+    )
+    assert response.status_code == 200, response.content
+    configuration = configuration_of(site)
+    assert configuration.pk != previous.pk
+    reconnected = attach(monkeypatch, plant, admin, MORNING)
+
+    queued = EpiasCollectionJob.objects.filter(configuration=configuration)
+    slot = max(reconnected.updated_at, configuration.created_at)
+    assert queued.filter(source_kind=REALTIME).count() == 90
+    assert set(queued.values_list("scheduled_for", flat=True)) == {slot}
+    identifiers = set(queued.values_list("pk", flat=True))
+    enqueue_due_epias_jobs(now=MORNING + HOUR)
+    enqueue_due_epias_jobs(now=MORNING + HOUR)
+    assert set(queued.filter(scheduled_for=slot).values_list("pk", flat=True)) == identifiers
+    assert starts(reconnected) == [(1, 1), (2, 1)]
+
+
+# M2 · A different meter starts a new period, with everything a new period means.
+
+
+def test_a_replaced_settlement_id_collects_the_whole_range_and_repairs_again(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system, linked, months = settlement_connection(monkeypatch)
+    plant = linked.plant
+    realtime = EpiasCollectionJob.objects.filter(
+        connection=linked, connection_revision=2, source_kind=REALTIME
+    ).order_by("-target_date")
+    spent = realtime[30]
+    for night in (1, 2, 3):
+        moment = NEXT_NIGHT - night * DAY
+        job_for(
+            linked,
+            configuration_of_plant(plant),
+            REALTIME,
+            spent.target_date,
+            moment,
+            status=EpiasJobStatus.FAILED,
+            retry_until=moment + 6 * HOUR,
+            attempts=3,
+        )
+    EpiasSnapshot.objects.filter(job__target_date=spent.target_date).delete()
+    replaced = attach(monkeypatch, plant, system.admin, NOW + 3 * HOUR, Meter(settlement=29))
+
+    queued = EpiasCollectionJob.objects.filter(connection=linked, connection_revision=3)
+    assert queued.filter(source_kind=REALTIME).count() == 90
+    assert queued.filter(source_kind=SETTLEMENT).count() == len(months)
+    queued.update(status=EpiasJobStatus.FAILED)
+    monkeypatch.setattr(timezone, "now", lambda: NEXT_NIGHT)
+    repairs = EpiasCollectionJob.objects.filter(
+        pk__in=repair_connection(replaced, configuration_of_plant(plant), NEXT_NIGHT)
+    )
+    assert spent.target_date in set(repairs.values_list("target_date", flat=True))
+
+
+def outage_meter(site: CapacitySite) -> int | None:
+    return (
+        current_outage_meter_revisions(configuration_of(site)).values_list("pk", flat=True).first()
+    )
+
+
+@pytest.mark.parametrize(
+    "change", ["realtime_id", "code_and_back", "handover_same_instant", "handover", "settlement"]
+)
+def test_a_different_meter_needs_its_own_decision_and_history(
+    capacity_site: CapacitySite, monkeypatch: pytest.MonkeyPatch, change: str
+) -> None:
+    site = capacity_site
+    plant, admin = site.plant, site.system.admin
+    start = MORNING - 20 * DAY
+    attach(monkeypatch, plant, admin, start, Meter(settlement=17))
+    first = outage_meter(site)
+    scan_days(monkeypatch, {MORNING.date() - 15 * DAY: STOP_AT_END})
+    scan = new_scan(site)
+    scan_through(scan, MORNING.date() - 15 * DAY)
+    [open_stop] = OutageCandidate.objects.filter(plant=plant, ends_at__isnull=True)
+    moment = MORNING - 10 * DAY
+    if change == "realtime_id":
+        attach(monkeypatch, plant, admin, moment, Meter(realtime=8, settlement=17))
+    elif change == "code_and_back":
+        attach(monkeypatch, plant, admin, moment, Meter(code=OTHER_CODE))
+        attach(monkeypatch, plant, admin, moment + HOUR, Meter(settlement=17))
+    elif change == "settlement":
+        attach(monkeypatch, plant, admin, moment, Meter(settlement=29))
+    else:
+        steps = moment if change == "handover_same_instant" else None
+        neighbour = second_plant(site.system, monkeypatch)
+        detach(monkeypatch, plant, admin, steps or moment)
+        attach(monkeypatch, neighbour, admin, steps or moment + HOUR)
+        detach(monkeypatch, neighbour, admin, steps or moment + 2 * HOUR)
+        attach(monkeypatch, plant, admin, steps or moment + 3 * HOUR, Meter(settlement=17))
+
+    current = EpiasConnectionRevision.objects.get(
+        connection__plant=plant, revision=F("connection__revision")
+    )
+    assert outage_meter(site) == current.pk != first
+    first_full_day = current.connected_at.astimezone(TIMEZONE).date() + DAY
+    assert history_limit(site) == first_full_day
+    OutageDetectionScan.objects.filter(pk=scan.pk).update(next_scan_at=MORNING)
+    claim = _claim(scan.pk, MORNING)
+    assert claim is not None
+    assert claim.reference_source is None
+    assert claim.start_day == first_full_day
+    open_stop.refresh_from_db()
+    assert (open_stop.ends_at, open_stop.retired_at) == (None, None)
+
+
+# M1 · The outage scope survives a same-meter reconnect.
+
+
+def test_a_same_meter_reconnect_keeps_the_scan_where_it_was(
+    capacity_site: CapacitySite, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    site = capacity_site
+    plant, admin = site.plant, site.system.admin
+    attach(monkeypatch, plant, admin, MORNING - 20 * DAY)
+    floor = history_limit(site)
+    stop_day = MORNING.date() - 6 * DAY
+    scan_days(monkeypatch, {stop_day: STOP_AT_END, stop_day + DAY: STOP_AT_START})
+    scan = new_scan(site)
+    scan_through(scan, stop_day)
+    scan.refresh_from_db()
+    kept = (scan.processed_through, scan.checkpoint)
+    [open_stop] = OutageCandidate.objects.filter(plant=plant)
+
+    detach(monkeypatch, plant, admin, MORNING - 5 * DAY)
+    gap = MORNING - 5 * DAY + 3 * HOUR
+    OutageDetectionScan.objects.filter(pk=scan.pk).update(next_scan_at=gap)
+    assert _claim(scan.pk, gap) is None
+    scan.refresh_from_db()
+    assert (scan.processed_through, scan.checkpoint) == kept
+    assert scan.next_scan_at == gap + RECHECK
+    attach(monkeypatch, plant, admin, MORNING - 4 * DAY)
+
+    assert history_limit(site) == floor
+    response = site.client.get(f"{site.plant_url}outage-candidates/")
+    assert response.json()["data_status"] != "reference_unverified"
+    OutageDetectionScan.objects.filter(pk=scan.pk).update(next_scan_at=MORNING)
+    claim = _claim(scan.pk, MORNING)
+    assert claim is not None
+    assert claim.start_day == stop_day + DAY
+    assert claim.state == kept[1]["detector"]
+    _publish(claim, evaluate_claim(replace(claim, end_day=stop_day + DAY), MORNING), MORNING)
+    open_stop.refresh_from_db()
+    assert open_stop.ends_at is not None
+    assert OutageCandidate.objects.filter(plant=plant).count() == 1
+
+
+def reject(site: CapacitySite, candidate: OutageCandidate) -> None:
+    system = site.system
+    review_candidate(
+        Member(system.member),
+        system.tenant.pk,
+        system.region.pk,
+        site.plant.pk,
+        candidate_id=candidate.pk,
+        expected_revision=candidate.revision,
+        decision=RejectCandidate("Known meter test"),
+    )
+
+
+def test_a_rejected_stop_stays_rejected_after_a_same_meter_reconnect(
+    capacity_site: CapacitySite, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    site = capacity_site
+    plant, admin = site.plant, site.system.admin
+    connected_at = MORNING - 30 * DAY
+    attach(monkeypatch, plant, admin, connected_at)
+    stop_day = MORNING.date() - 6 * DAY
+    scan_days(monkeypatch, {stop_day: STOP_AT_END})
+    scan = new_scan(site)
+    scan_through(scan, stop_day)
+    [candidate] = OutageCandidate.objects.filter(plant=plant)
+    OutageDetectionScan.objects.filter(pk=scan.pk).update(data_status=DetectionDataStatus.AVAILABLE)
+    reject(site, candidate)
+    detach(monkeypatch, plant, admin, connected_at + DAY)
+    attach(monkeypatch, plant, admin, connected_at + DAY + 3 * HOUR)
+    identity = outage_meter(site)
+    if not OutageReferenceDecision.objects.filter(meter_identity_id=identity).exists():
+        OutageReferenceDecision.objects.create(
+            configuration=configuration_of(site),
+            meter_identity_id=identity,
+            source=OutageReferenceSource.SOLCAST,
+            evidence={},
+        )
+
+    restart("rescan", site)
+    scan_through(scan, stop_day)
+    candidate.refresh_from_db()
+    assert (candidate.review_status, candidate.retired_at) == ("rejected", None)
+    assert not OutageCandidate.objects.filter(plant=plant, review_status="pending").exists()
+
+
+def satellite_counter(monkeypatch: pytest.MonkeyPatch, settings: Any) -> list[httpx.Request]:
+    settings.PYRACAST_OPENMETEO_API_KEY = "fake-paid-key"
+    requests: list[httpx.Request] = []
+
+    def send(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        first = datetime.fromisoformat(request.url.params["start_hour"]).replace(tzinfo=UTC)
+        last = datetime.fromisoformat(request.url.params["end_hour"]).replace(tzinfo=UTC)
+        hours = [first + index * HOUR for index in range((last - first) // HOUR + 1)]
+        return httpx.Response(
+            200,
+            json={
+                "latitude": 39.0,
+                "longitude": 35.0,
+                "utc_offset_seconds": 0,
+                "hourly_units": {
+                    "shortwave_radiation": "W/m²",
+                    "global_tilted_irradiance": "W/m²",
+                },
+                "hourly": {
+                    "time": [hour.strftime("%Y-%m-%dT%H:%M") for hour in hours],
+                    "shortwave_radiation": [500] * len(hours),
+                    "global_tilted_irradiance": [600] * len(hours),
+                },
+            },
+        )
+
+    def fetch(request: SatelliteRequest, access: Any, **kwargs: Any) -> SatelliteSeries:
+        return satellite.fetch_satellite(
+            request, access, now=kwargs["now"], transport=httpx.MockTransport(send)
+        )
+
+    monkeypatch.setattr(outage_runtime, "fetch_satellite", fetch)
+    return requests
+
+
+def satellite_scan(site: CapacitySite) -> OutageDetectionScan:
+    OutageReferenceDecision.objects.create(
+        configuration=configuration_of(site),
+        meter_identity_id=outage_meter(site),
+        source=OutageReferenceSource.SATELLITE,
+        evidence={},
+    )
+    return new_scan(site)
+
+
+def manual_hour(site: CapacitySite, starts_at: datetime, energy: float = 50.0) -> None:
+    ProductionObservation.objects.create(
+        plant=site.plant,
+        configuration=configuration_of(site),
+        starts_at=starts_at,
+        ends_at=starts_at + HOUR,
+        energy_mwh=energy,
+        recorded_by=site.system.member,
+        source="meter",
+    )
+
+
+def test_a_scan_crossing_a_same_meter_reconnect_is_replayed_from_where_it_was(
+    capacity_site: CapacitySite, monkeypatch: pytest.MonkeyPatch, settings: Any
+) -> None:
+    site = capacity_site
+    plant, admin = site.plant, site.system.admin
+    linked = attach(monkeypatch, plant, admin, MORNING - 30 * DAY)
+    collected(EpiasCollectionJob.objects.filter(connection=linked), MORNING - 29 * DAY)
+    requests = satellite_counter(monkeypatch, settings)
+    scan = satellite_scan(site)
+    first = MORNING.date() - 20 * DAY
+    OutageDetectionScan.objects.filter(pk=scan.pk).update(processed_through=first - DAY)
+    scan_days(monkeypatch, {first + 2 * DAY: STOP_THEN_RECOVERY})
+    manual_hour(site, at(first + 4 * DAY, 9))
+    scan.refresh_from_db()
+    kept = (scan.processed_through, scan.checkpoint)
+
+    claim = _claim(scan.pk, MORNING)
+    assert claim is not None
+    assert claim.start_day == first
+    detach(monkeypatch, plant, admin, MORNING + timedelta(minutes=1))
+    result = evaluate_claim(claim, MORNING)
+    attach(monkeypatch, plant, admin, MORNING + timedelta(minutes=2))
+    _publish(claim, result, MORNING + timedelta(minutes=3))
+
+    assert len(requests) == 1
+    assert result.processed_through is not None
+    assert result.processed_through >= first + 2 * DAY
+    assert len(result.signals) == 1
+    scan.refresh_from_db()
+    assert (scan.processed_through, scan.checkpoint) == kept
+    assert not OutageCandidate.objects.filter(plant=plant).exists()
+    OutageDetectionScan.objects.filter(pk=scan.pk).update(next_scan_at=MORNING)
+    replay = _claim(scan.pk, MORNING + timedelta(minutes=4))
+    assert replay is not None
+    assert replay.start_day == first
+    _publish(replay, evaluate_claim(replay, MORNING), MORNING + timedelta(minutes=5))
+    assert OutageCandidate.objects.filter(plant=plant).count() == 1
+
+
+def test_a_plant_without_a_meter_is_scanned_as_before(
+    capacity_site: CapacitySite, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    site = capacity_site
+    day = history_limit(site) + DAY
+    scan_days(monkeypatch, {day: STOP_THEN_RECOVERY})
+    scan = new_scan(site)
+    scan_through(scan, day)
+    assert len(listed(site)) == 1
+
+
+def meterless_reference(site: CapacitySite, now: datetime) -> None:
+    configuration = configuration_of(site)
+    record_outage_reference(
+        site.plant.pk,
+        configuration_id=configuration.pk,
+        meter_identity_id=None,
+        benchmark=replace(
+            benchmark(OutageReferenceSource.SOLCAST),
+            scope_sha256=scope_digest(site.plant.pk, configuration.pk, None),
+        ),
+        now=now,
+    )
+
+
+def test_a_meterless_scan_is_not_published_across_a_reconnect_and_a_disconnect(
+    capacity_site: CapacitySite, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    site = capacity_site
+    plant, admin = site.plant, site.system.admin
+    attach(monkeypatch, plant, admin, MORNING - 30 * DAY)
+    detach(monkeypatch, plant, admin, MORNING - 20 * DAY)
+    meterless_reference(site, MORNING)
+    scan = OutageDetectionScan.objects.get(plant=plant)
+    day = history_limit(site) + DAY
+    scan_days(monkeypatch, {day: STOP_AT_END})
+    scan.refresh_from_db()
+    kept = (scan.processed_through, scan.checkpoint)
+
+    claim = _claim(scan.pk, MORNING)
+    assert claim is not None
+    attach(monkeypatch, plant, admin, MORNING + timedelta(minutes=1))
+    result = evaluate_claim(replace(claim, end_day=day), MORNING)
+    assert result.signals
+    detach(monkeypatch, plant, admin, MORNING + timedelta(minutes=2))
+    _publish(claim, result, MORNING + timedelta(minutes=3))
+
+    scan.refresh_from_db()
+    assert (scan.processed_through, scan.checkpoint) == kept
+    assert scan.next_scan_at == MORNING + timedelta(minutes=3)
+    assert not OutageCandidate.objects.filter(plant=plant).exists()
+    again = _claim(scan.pk, MORNING + timedelta(minutes=4))
+    assert again is not None
+    assert again.start_day == (kept[0] + DAY if kept[0] is not None else claim.start_day)
+    assert again.state == claim.state
+
+
+# M13 · A restart in the gap keeps the meter.
+
+
+@pytest.mark.parametrize("kind", ["rescan", "capacity"])
+@pytest.mark.parametrize("comes_back", ["same_meter", "replacement"])
+def test_a_restart_while_the_meter_is_away_keeps_its_meter(
+    capacity_site: CapacitySite, monkeypatch: pytest.MonkeyPatch, kind: str, comes_back: str
+) -> None:
+    site = capacity_site
+    plant, admin = site.plant, site.system.admin
+    attach(monkeypatch, plant, admin, MORNING - 30 * DAY)
+    identity = outage_meter(site)
+    day = history_limit(site) + DAY
+    scan_days(monkeypatch, {day: STOP_THEN_RECOVERY})
+    scan = new_scan(site)
+    scan_through(scan, day)
+    pending = OutageCandidate.objects.filter(plant=plant, retired_at__isnull=True)
+    assert pending.count() == 1
+    detach(monkeypatch, plant, admin, MORNING - HOUR)
+
+    restart(kind, site, entry=1, row=FIRST | {"dc_capacity_mw": 122})
+    scan.refresh_from_db()
+    assert scan.checkpoint["meter_identity"] == identity
+    assert not pending.exists()
+    OutageDetectionScan.objects.filter(pk=scan.pk).update(next_scan_at=MORNING)
+    assert _claim(scan.pk, MORNING) is None
+
+    meter = Meter() if comes_back == "same_meter" else Meter(realtime=8)
+    attach(monkeypatch, plant, admin, MORNING + timedelta(minutes=1), meter)
+    OutageDetectionScan.objects.filter(pk=scan.pk).update(next_scan_at=MORNING)
+    claim = _claim(scan.pk, MORNING + timedelta(minutes=2))
+    assert claim is not None
+    if comes_back == "same_meter":
+        assert claim.measured_identity == identity
+        assert claim.start_day == history_limit(site)
+    else:
+        assert claim.measured_identity != identity
+        assert claim.start_day > MORNING.date() - DAY
+
+
+def test_a_rescan_in_the_gap_of_a_replacement_meter_keeps_its_first_full_day(
+    capacity_site: CapacitySite, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    site = capacity_site
+    plant, admin = site.plant, site.system.admin
+    attach(monkeypatch, plant, admin, MORNING - 30 * DAY)
+    replaced_at = MORNING - 10 * DAY + 3 * HOUR
+    attach(monkeypatch, plant, admin, replaced_at, Meter(realtime=8))
+    first_full_day = replaced_at.date() + DAY
+    scan = new_scan(site)
+    detach(monkeypatch, plant, admin, MORNING - HOUR)
+    request_outage_rescan(Platform(admin), plant.pk, reason="Corrected readings", now=MORNING)
+    event = PlantEvent.objects.get(plant=plant, action="outage_history_rechecked")
+    assert event.details["first_day"] == first_full_day.isoformat()
+    scan.refresh_from_db()
+    assert scan.processed_through == first_full_day - DAY
+
+
+def test_a_rescan_in_the_gap_of_a_replacement_connected_today_is_refused(
+    capacity_site: CapacitySite, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from django.core.exceptions import ValidationError
+
+    site = capacity_site
+    plant, admin = site.plant, site.system.admin
+    attach(monkeypatch, plant, admin, MORNING - 30 * DAY)
+    attach(monkeypatch, plant, admin, MORNING - 2 * HOUR, Meter(realtime=8))
+    scan = new_scan(site)
+    detach(monkeypatch, plant, admin, MORNING - HOUR)
+    scan.refresh_from_db()
+    kept = (scan.processed_through, scan.checkpoint)
+    with pytest.raises(ValidationError, match="No completed day to check"):
+        request_outage_rescan(Platform(admin), plant.pk, reason="Corrected readings", now=MORNING)
+    scan.refresh_from_db()
+    assert (scan.processed_through, scan.checkpoint) == kept
+    assert not PlantEvent.objects.filter(action="outage_history_rechecked").exists()
+
+
+def test_a_reference_for_no_meter_in_the_gap_scans_without_the_meter(
+    capacity_site: CapacitySite, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    site = capacity_site
+    plant, admin = site.plant, site.system.admin
+    attach(monkeypatch, plant, admin, MORNING - 30 * DAY)
+    day = history_limit(site) + DAY
+    scan_days(monkeypatch, {day: STOP_AT_END})
+    scan = new_scan(site)
+    scan_through(scan, day)
+    pending = OutageCandidate.objects.filter(plant=plant, review_status="pending")
+    assert pending.count() == 1
+    detach(monkeypatch, plant, admin, MORNING - HOUR)
+    meterless_reference(site, MORNING)
+    scan.refresh_from_db()
+    assert scan.checkpoint["meter_identity"] is None
+    assert pending.filter(retired_at__isnull=True).count() == 1
+    claim = _claim(scan.pk, MORNING)
+    assert claim is not None
+    assert claim.measured_identity is None
+
+
+def test_recording_the_same_meterless_reference_again_switches_the_scan_to_no_meter(
+    capacity_site: CapacitySite, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    site = capacity_site
+    plant, admin = site.plant, site.system.admin
+    meterless_reference(site, MORNING - 40 * DAY)
+    attach(monkeypatch, plant, admin, MORNING - 30 * DAY)
+    scan = new_scan(site)
+    assert scan.checkpoint["meter_identity"] is not None
+    detach(monkeypatch, plant, admin, MORNING - HOUR)
+    meterless_reference(site, MORNING)
+    assert OutageReferenceDecision.objects.filter(meter_identity__isnull=True).count() == 1
+    scan.refresh_from_db()
+    assert scan.checkpoint["meter_identity"] is None
+    claim = _claim(scan.pk, MORNING)
+    assert claim is not None
+    assert claim.measured_identity is None
+
+
+# M5 · Settlement evidence counts inside the meter period it was collected in.
+
+
+def settlement_evidence(plant: Any, at_moment: datetime) -> tuple[CalibrationRun, EpiasSnapshot]:
+    linked = EpiasConnection.objects.get(plant=plant)
+    configuration = configuration_of_plant(plant)
+    job = job_for(
+        linked,
+        configuration,
+        SETTLEMENT,
+        SNAPSHOT_DAY,
+        at_moment,
+        status=EpiasJobStatus.SUCCEEDED,
+        period_end_day=SNAPSHOT_DAY,
+    )
+    EpiasCollectionJob.objects.filter(pk=job.pk).update(created_at=at_moment)
+    snapshot = snapshot_of(job, SNAPSHOT_DAY, at_moment, readings=hourly_readings(["26"] * 24))
+    run = CalibrationRun(
+        plant=plant, configuration=configuration, production_snapshot_ids=[snapshot.pk]
+    )
+    return run, snapshot
+
+
+def without_settlement_jobs(plant: Any) -> None:
+    linked = EpiasConnection.objects.get(plant=plant)
+    EpiasCollectionJob.objects.filter(
+        connection=linked, connection_revision=linked.revision, source_kind=SETTLEMENT
+    ).delete()
+
+
+def test_settlement_evidence_carries_across_a_same_meter_reconnect(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system, plant = unconnected(monkeypatch)
+    attach(monkeypatch, plant, system.admin, NOW - 3 * HOUR, Meter(settlement=17))
+    run, _ = settlement_evidence(plant, NOW - 170 * MINUTE)
+    detach(monkeypatch, plant, system.admin, NOW - 2 * HOUR)
+    attach(monkeypatch, plant, system.admin, NOW - HOUR, Meter(settlement=17))
+    without_settlement_jobs(plant)
+
+    assert production_identity_at(run, NOW)
+    assert production_identity_current(run)
+
+
+def test_settlement_evidence_of_an_earlier_period_of_the_same_id_does_not_count(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system, plant = unconnected(monkeypatch)
+    admin = system.admin
+    attach(monkeypatch, plant, admin, NOW - 4 * HOUR, Meter(settlement=17))
+    first, _ = settlement_evidence(plant, NOW - 230 * MINUTE)
+    attach(monkeypatch, plant, admin, NOW - 3 * HOUR, Meter(settlement=29))
+    replaced, _ = settlement_evidence(plant, NOW - 170 * MINUTE)
+    attach(monkeypatch, plant, admin, NOW - 2 * HOUR, Meter(settlement=17))
+    third, _ = settlement_evidence(plant, NOW - 110 * MINUTE)
+    assert not production_identity_at(first, NOW - 100 * MINUTE)
+    detach(monkeypatch, plant, admin, NOW - 90 * MINUTE)
+    attach(monkeypatch, plant, admin, NOW - HOUR, Meter(settlement=17))
+    without_settlement_jobs(plant)
+
+    linked = EpiasConnection.objects.get(plant=plant)
+    assert starts(linked)[-1] == (4, 3)
+    assert not production_identity_at(first, NOW)
+    assert not production_identity_at(replaced, NOW)
+    assert production_identity_at(third, NOW)
+    assert not production_identity_current(first)
+    assert production_identity_current(third)
+
+
+def test_a_later_activation_without_its_row_takes_the_evidence_out_of_force(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system, plant = unconnected(monkeypatch)
+    attach(monkeypatch, plant, system.admin, NOW - 3 * HOUR, Meter(settlement=17))
+    run, _ = settlement_evidence(plant, NOW - 170 * MINUTE)
+    linked = EpiasConnection.objects.get(plant=plant)
+    EpiasConnection.objects.filter(pk=linked.pk).update(revision=2, provider_plant_id=8)
+    linked.refresh_from_db()
+    activated = NOW - HOUR
+    job = job_for(linked, configuration_of_plant(plant), REALTIME, SNAPSHOT_DAY, activated)
+    EpiasCollectionJob.objects.filter(pk=job.pk).update(created_at=activated)
+
+    assert production_identity_at(run, activated - MINUTE)
+    assert not production_identity_at(run, NOW)
+    assert not production_identity_current(run)
+
+
+def replacement_meter(monkeypatch: pytest.MonkeyPatch) -> tuple[System, Plant, EpiasConnection]:
+    """A plant whose real-time meter was replaced under the same code; the settlement id stays."""
+    system, plant = make_plant(monkeypatch)
+    connection = EpiasConnection.objects.create(
+        plant=plant,
+        provider_plant_id=2,
+        settlement_plant_id=77,
+        eic="EIC",
+        name="Plant",
+        connected_by=system.member,
+    )
+    record_identity(monkeypatch, connection, NOW - 80 * DAY)
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
+    return system, plant, connection
+
+
+def replace_meter(monkeypatch: pytest.MonkeyPatch, connection: EpiasConnection) -> None:
+    connection.provider_plant_id = 3
+    connection.revision += 1
+    record_identity(monkeypatch, connection, NOW - 10 * DAY)
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
+
+
+NEW_METER = {"id": 3, "eic": "EIC", "name": "Plant"}
+TRAINING_DAYS = [date(2026, 9, 1) + offset * DAY for offset in range(7)]
+
+
+def test_calibration_after_a_replacement_trains_and_issues_on_the_new_meter_period(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system, plant, connection = replacement_meter(monkeypatch)
+    configuration = plant.current_configuration
+    assert configuration is not None
+    for day in TRAINING_DAYS:
+        actual_snapshot_for(system, day)
+        settlement(connection, configuration, day)
+    latest = date(2026, 11, 8)
+    settlement(connection, configuration, latest)
+    replace_meter(monkeypatch, connection)
+    pinned = [
+        settlement(connection, configuration, day, source_kind=REALTIME, identity=NEW_METER)
+        for day in TRAINING_DAYS[:5]
+    ]
+    pinned += [settlement(connection, configuration, day) for day in TRAINING_DAYS[5:]]
+    settlement(
+        connection, configuration, latest, source_kind=REALTIME, identity=NEW_METER, hours=range(0)
+    )
+
+    run = prepare_calibration(plant.pk)
+    assert run is not None
+    assert (run.window_start, run.window_end) == (TRAINING_DAYS[0], TRAINING_DAYS[-1])
+    assert sorted(run.production_snapshot_ids) == sorted(snapshot.pk for snapshot in pinned)
+    assert training.run_calibration(run.pk, NOW)
+    run.refresh_from_db()
+    assert run.status == "ready"
+    assert prepare_calibration(plant.pk) is None
+    assert CalibrationRun.objects.filter(plant=plant).count() == 1
+
+    record_activation(None, plant, configuration, run)
+    issued = prepare_forecast_issuances(
+        snapshot_for(system, NOW.date() + DAY, collected_at=NOW + HOUR)
+    )
+    assert issued
+    assert run.factor is not None
+    assert {(row.calibration_id, row.factor) for row in issued} == {(run.pk, float(run.factor))}
+
+
+def test_a_run_on_the_earlier_meter_period_does_not_hold_back_its_recollected_replacement(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system, plant, connection = replacement_meter(monkeypatch)
+    configuration = plant.current_configuration
+    assert configuration is not None
+    for day in TRAINING_DAYS:
+        actual_snapshot_for(system, day)
+        settlement(connection, configuration, day)
+    earlier = prepare_calibration(plant.pk)
+    assert earlier is not None
+    assert training.run_calibration(earlier.pk, NOW)
+    assert CalibrationRun.objects.get(pk=earlier.pk).status == CalibrationStatus.READY
+    replace_meter(monkeypatch, connection)
+    recollected = [settlement(connection, configuration, day, minute=1) for day in TRAINING_DAYS]
+
+    replacement = prepare_calibration(plant.pk)
+    assert replacement is not None
+    assert replacement.input_sha256 == CalibrationRun.objects.get(pk=earlier.pk).input_sha256
+    assert sorted(replacement.production_snapshot_ids) == [row.pk for row in recollected]
+    assert training.run_calibration(replacement.pk, NOW)
+    assert prepare_calibration(plant.pk) is None
+    assert CalibrationRun.objects.filter(plant=plant).count() == 2
+
+
+# M6 · Weather history counts the meter period's complete days.
+
+
+def weather_site(plant: Any, today: date) -> HistorySite:
+    configuration = configuration_of_plant(plant)
+    return HistorySite(
+        1,
+        rounded_point(40, 29),
+        TIMEZONE,
+        1,
+        None,
+        configuration.pk,
+        today - 60 * DAY,
+        today,
+    )
+
+
+def test_weather_history_counts_the_complete_days_of_the_meter_period(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system, plant = unconnected(monkeypatch)
+    admin = system.admin
+    linked = attach(monkeypatch, plant, admin, NOW - 3 * HOUR, Meter(settlement=17))
+    EpiasCollectionJob.objects.filter(connection=linked).delete()
+    detach(monkeypatch, plant, admin, NOW - 2 * HOUR)
+    attach(monkeypatch, plant, admin, NOW - HOUR, Meter(settlement=17))
+    EpiasCollectionJob.objects.filter(connection=linked).delete()
+    linked.refresh_from_db()
+    configuration = configuration_of_plant(plant)
+    today = market_day(NOW)
+    day = {name: today - offset * DAY for offset, name in enumerate("abcdefghijklmn", start=30)}
+
+    def made(kind: str, first: date, revision: int, status: str, last: date | None = None) -> Any:
+        return job_for(
+            linked,
+            configuration,
+            kind,
+            first,
+            NOW - 3 * HOUR,
+            revision=revision,
+            status=status,
+            period_end_day=last,
+            provider={
+                "id": 17 if kind == SETTLEMENT else 7,
+                "eic": CODE,
+                "name": "Plant",
+                "short_name": "",
+            },
+        )
+
+    old = made(REALTIME, day["a"], 1, EpiasJobStatus.SUCCEEDED)
+    snapshot_of(old, day["a"], NOW)
+    mixed = made(SETTLEMENT, day["c"], 1, EpiasJobStatus.AWAITING_PUBLICATION, day["b"])
+    snapshot_of(mixed, day["c"], NOW)
+    snapshot_of(mixed, day["b"], NOW, complete=False)
+    made(SETTLEMENT, day["c"], 2, EpiasJobStatus.FAILED, day["b"])
+    current_mixed = made(SETTLEMENT, day["e"], 2, EpiasJobStatus.AWAITING_PUBLICATION, day["d"])
+    snapshot_of(current_mixed, day["e"], NOW)
+    snapshot_of(current_mixed, day["d"], NOW, complete=False)
+    succeeded = made(REALTIME, day["f"], 2, EpiasJobStatus.SUCCEEDED)
+    snapshot_of(succeeded, day["f"], NOW)
+    made(REALTIME, day["g"], 1, EpiasJobStatus.SUPERSEDED)
+    incomplete = made(REALTIME, day["h"], 1, EpiasJobStatus.FAILED)
+    snapshot_of(incomplete, day["h"], NOW, complete=False)
+    made(REALTIME, day["i"], 2, EpiasJobStatus.PENDING)
+    made(REALTIME, day["j"], 2, EpiasJobStatus.RUNNING)
+    site = weather_site(plant, today)
+
+    expected = meter_evidence(plant, site, NOW).expected
+    assert {name for name, value in day.items() if value in expected} == {
+        "a",
+        "c",
+        "e",
+        "f",
+        "i",
+        "j",
+    }
+    attach(monkeypatch, plant, admin, NOW, Meter(realtime=8, settlement=17))
+    EpiasCollectionJob.objects.filter(connection=linked, connection_revision=3).delete()
+    assert meter_evidence(plant, site, NOW).expected == frozenset()
+
+
+# M12 · The scan does not pass a day whose readings are still being collected.
+
+HELD_DAY = NOW.date() - 6 * DAY
+SCAN_FROM = HELD_DAY - 3 * DAY
+LAST_DAY = NOW.date() - DAY
+FIRST_STOP = {11, 12}
+SECOND_STOP = {14, 15}
+
+
+def local_readings(day: date, hours: range, stops: Collection[int]) -> list[dict[str, Any]]:
+    """Hourly readings of the plant's local day; 55 MWh an hour, none in a stop."""
+    start, _ = local_day_bounds(day, "Europe/Istanbul")
+    return [
+        {
+            "period_start": (start + hour * HOUR).isoformat(),
+            "period_end": (start + (hour + 1) * HOUR).isoformat(),
+            "total_mwh": "0" if hour in stops else "55",
+        }
+        for hour in hours
+    ]
+
+
+def satellite_reference(
+    monkeypatch: pytest.MonkeyPatch, settings: Any, *, missing: datetime | None = None
+) -> None:
+    settings.PYRACAST_OPENMETEO_API_KEY = "fake-paid-key"
+
+    def response(request: SatelliteRequest, access: Any, **_: object) -> SatelliteSeries:
+        hours = (
+            request.start + index * HOUR for index in range((request.end - request.start) // HOUR)
+        )
+        return SatelliteSeries(
+            {hour: SatelliteHour(550, 600) for hour in hours if hour != missing}, 40, 29.005, NOW
+        )
+
+    monkeypatch.setattr(outage_runtime, "fetch_satellite", response)
+
+
+def days_between(first: date, last: date) -> list[date]:
+    return [first + offset * DAY for offset in range((last - first).days + 1)]
+
+
+def measured_whole(
+    linked: EpiasConnection, days: list[date], at: datetime, stops: Collection[int] = ()
+) -> None:
+    """The realtime job of each day, the activation's own or a new one, succeeds with every
+    hour of the day measured."""
+    linked.refresh_from_db()
+    configuration = configuration_of_plant(linked.plant)
+    for day in days:
+        job = EpiasCollectionJob.objects.filter(
+            connection=linked,
+            connection_revision=linked.revision,
+            source_kind=REALTIME,
+            target_date=day,
+        ).first() or job_for(linked, configuration, REALTIME, day, at)
+        snapshot_of(job, day, at, readings=local_readings(day, range(24), stops))
+        EpiasCollectionJob.objects.filter(pk=job.pk).update(status=EpiasJobStatus.SUCCEEDED)
+
+
+def measured_plant(
+    monkeypatch: pytest.MonkeyPatch, settings: Any, *, partial: bool = True
+) -> tuple[System, Plant, EpiasCollectionJob]:
+    """A metered plant whose reread of one day published only its morning on the first attempt
+    and waits for its retry; every other day the scan reads is measured whole."""
+    system, plant = unconnected(monkeypatch)
+    linked = attach(monkeypatch, plant, system.admin, NOW - 20 * DAY)
+    collected(EpiasCollectionJob.objects.filter(connection=linked), NOW - 19 * DAY)
+    configuration = configuration_of_plant(plant)
+    reread = job_for(linked, configuration, REALTIME, HELD_DAY, NOW - 5 * DAY, attempts=1)
+    snapshot_of(
+        reread,
+        HELD_DAY,
+        NOW - 5 * DAY,
+        complete=not partial,
+        readings=local_readings(
+            HELD_DAY, range(14) if partial else range(24), FIRST_STOP | SECOND_STOP
+        ),
+    )
+    measured_whole(
+        linked,
+        [day for day in days_between(SCAN_FROM + DAY, LAST_DAY) if day != HELD_DAY],
+        NOW - HOUR,
+    )
+    satellite_reference(monkeypatch, settings)
+    return system, plant, reread
+
+
+def verified_satellite_scan(plant: Plant) -> OutageDetectionScan:
+    configuration = configuration_of_plant(plant)
+    identity = current_outage_meter_revisions(configuration).values_list("pk", flat=True).first()
+    OutageReferenceDecision.objects.get_or_create(
+        configuration=configuration,
+        meter_identity_id=identity,
+        source=OutageReferenceSource.SATELLITE,
+        evidence={},
+    )
+    OutageDetectionScan.objects.filter(plant=plant).delete()
+    return OutageDetectionScan.objects.create(
+        plant=plant,
+        configuration=configuration,
+        next_scan_at=NOW,
+        processed_through=SCAN_FROM,
+        checkpoint={
+            "detector": initial_checkpoint()
+            | {"reference_source": OutageReferenceSource.SATELLITE},
+            "meter_identity": identity,
+        },
+    )
+
+
+def scan_at(monkeypatch: pytest.MonkeyPatch, scan: OutageDetectionScan, moment: datetime) -> None:
+    OutageDetectionScan.objects.filter(pk=scan.pk).update(next_scan_at=moment)
+    monkeypatch.setattr(timezone, "now", lambda: moment)
+    deliver_outage_detection(scan.pk)
+
+
+def published(plant: Plant) -> tuple[list[tuple[datetime, datetime | None]], date | None, Any]:
+    scan = OutageDetectionScan.objects.get(plant=plant)
+    stops = sorted(OutageCandidate.objects.filter(plant=plant).values_list("starts_at", "ends_at"))
+    return stops, scan.processed_through, scan.checkpoint["detector"]
+
+
+def held_at(plant: Plant) -> tuple[date | None, str]:
+    scan = OutageDetectionScan.objects.get(plant=plant)
+    return scan.processed_through, scan.data_status
+
+
+def retried(reread: EpiasCollectionJob, at: datetime) -> None:
+    snapshot_of(
+        reread,
+        HELD_DAY,
+        at,
+        readings=local_readings(HELD_DAY, range(24), FIRST_STOP | SECOND_STOP),
+        attempt=2,
+    )
+    EpiasCollectionJob.objects.filter(pk=reread.pk).update(
+        status=EpiasJobStatus.SUCCEEDED, attempts=2
+    )
+
+
+def scanned_from_nothing(monkeypatch: pytest.MonkeyPatch, plant: Plant, at: datetime) -> Any:
+    OutageCandidateEvidence.objects.filter(candidate__plant=plant).delete()
+    OutageCandidate.objects.filter(plant=plant).delete()
+    scan_at(monkeypatch, verified_satellite_scan(plant), at)
+    return published(plant)
+
+
+def test_a_day_held_for_its_retry_ends_as_if_every_reading_had_been_there(
+    monkeypatch: pytest.MonkeyPatch, settings: Any
+) -> None:
+    _, plant, reread = measured_plant(monkeypatch, settings)
+    scan = verified_satellite_scan(plant)
+    first, later = NOW + HOUR, NOW + 2 * HOUR
+
+    scan_at(monkeypatch, scan, first)
+    assert held_at(plant) == (HELD_DAY - DAY, DetectionDataStatus.MISSING_PRODUCTION)
+    assert not OutageCandidate.objects.filter(plant=plant).exists()
+    retried(reread, first + MINUTE)
+    scan_at(monkeypatch, scan, later)
+    after_the_retry = published(plant)
+
+    from_the_start = scanned_from_nothing(monkeypatch, plant, later)
+    assert after_the_retry == from_the_start
+    assert len(from_the_start[0]) == 2
+    assert from_the_start[1] == LAST_DAY
+
+
+def test_a_day_whose_retry_fails_is_passed_on_what_arrived(
+    monkeypatch: pytest.MonkeyPatch, settings: Any
+) -> None:
+    _, plant, reread = measured_plant(monkeypatch, settings)
+    scan = verified_satellite_scan(plant)
+    scan_at(monkeypatch, scan, NOW + HOUR)
+    EpiasCollectionJob.objects.filter(pk=reread.pk).update(status=EpiasJobStatus.FAILED)
+    scan_at(monkeypatch, scan, NOW + 2 * HOUR)
+
+    stops, processed_through, _ = published(plant)
+    assert len(stops) == 1
+    assert processed_through == LAST_DAY
+
+
+def test_a_held_day_without_a_reference_hour_reports_missing_production(
+    monkeypatch: pytest.MonkeyPatch, settings: Any
+) -> None:
+    _, plant, _ = measured_plant(monkeypatch, settings)
+    start, _ = local_day_bounds(HELD_DAY, "Europe/Istanbul")
+    satellite_reference(monkeypatch, settings, missing=start + 10 * HOUR)
+
+    scan_at(monkeypatch, verified_satellite_scan(plant), NOW + HOUR)
+
+    assert held_at(plant) == (HELD_DAY - DAY, DetectionDataStatus.MISSING_PRODUCTION)
+
+
+@pytest.mark.parametrize("arrived", ["readings", "manual_half_hour", "manual_outage", "incident"])
+def test_a_measured_day_with_an_open_reread_is_scanned_at_once(
+    monkeypatch: pytest.MonkeyPatch, settings: Any, arrived: str
+) -> None:
+    system, plant, reread = measured_plant(monkeypatch, settings, partial=False)
+    start, _ = local_day_bounds(HELD_DAY, "Europe/Istanbul")
+    if arrived in ("manual_half_hour", "manual_outage"):
+        ProductionObservation.objects.create(
+            plant=plant,
+            configuration=configuration_of_plant(plant),
+            starts_at=start + 13 * HOUR,
+            ends_at=start + 13 * HOUR + (30 * MINUTE if arrived == "manual_half_hour" else HOUR),
+            energy_mwh=27 if arrived == "manual_half_hour" else 0,
+            quality="valid" if arrived == "manual_half_hour" else "outage",
+            recorded_by=system.member,
+            source="meter",
+        )
+    elif arrived == "incident":
+        incident(system, plant, start + 9 * HOUR, start + 11 * HOUR)
+
+    scan_at(monkeypatch, verified_satellite_scan(plant), NOW + HOUR)
+    at_once = published(plant)
+
+    EpiasCollectionJob.objects.filter(pk=reread.pk).update(status=EpiasJobStatus.SUCCEEDED)
+    assert at_once == scanned_from_nothing(monkeypatch, plant, NOW + HOUR)
+    assert at_once[1] == LAST_DAY
+    assert at_once[0]
+
+
+def test_a_retry_that_commits_while_the_scan_waits_for_the_plant_is_scanned(
+    monkeypatch: pytest.MonkeyPatch, settings: Any
+) -> None:
+    _, plant, reread = measured_plant(monkeypatch, settings)
+    scan = verified_satellite_scan(plant)
+    entered, locked = NOW + HOUR, NOW + HOUR + 2 * MINUTE
+    clock = [entered]
+    monkeypatch.setattr(timezone, "now", lambda: clock[0])
+    collector = SimpleNamespace(publishing=lambda: None)
+
+    def retry_under_the_plant_lock() -> None:
+        with transaction.atomic():
+            Plant.objects.select_for_update().get(pk=plant.pk)
+            retried(reread, entered + MINUTE)
+            collector.publishing()
+            clock[0] = locked
+
+    OutageDetectionScan.objects.filter(pk=scan.pk).update(next_scan_at=entered)
+    paused_in(
+        monkeypatch,
+        collector,
+        "publishing",
+        retry_under_the_plant_lock,
+        lambda: deliver_outage_detection(scan.pk),
+        require_blocking=True,
+    )
+
+    after_the_retry = published(plant)
+    assert after_the_retry == scanned_from_nothing(monkeypatch, plant, locked)
+    assert len(after_the_retry[0]) == 2
+    assert after_the_retry[1] == LAST_DAY
+
+
+def test_a_day_missed_in_a_reconnect_gap_is_scanned_once_it_is_collected(
+    monkeypatch: pytest.MonkeyPatch, settings: Any
+) -> None:
+    system, plant = unconnected(monkeypatch)
+    linked = attach(monkeypatch, plant, system.admin, NOW - 20 * DAY)
+    collected(EpiasCollectionJob.objects.filter(connection=linked), NOW - 19 * DAY)
+    detach(monkeypatch, plant, system.admin, NOW - 12 * DAY)
+    attach(monkeypatch, plant, system.admin, NOW - 5 * DAY)
+    linked.refresh_from_db()
+    missed = EpiasCollectionJob.objects.get(
+        connection=linked, connection_revision=2, source_kind=REALTIME, target_date=HELD_DAY
+    )
+    measured_whole(
+        linked,
+        [day for day in days_between(SCAN_FROM + DAY, LAST_DAY) if day != HELD_DAY],
+        NOW - HOUR,
+    )
+    satellite_reference(monkeypatch, settings)
+    scan = verified_satellite_scan(plant)
+
+    scan_at(monkeypatch, scan, NOW + HOUR)
+    assert held_at(plant) == (HELD_DAY - DAY, DetectionDataStatus.MISSING_PRODUCTION)
+    assert not OutageCandidate.objects.filter(plant=plant).exists()
+    measured_whole(linked, [HELD_DAY], NOW + HOUR + MINUTE, FIRST_STOP)
+    assert EpiasCollectionJob.objects.get(pk=missed.pk).status == EpiasJobStatus.SUCCEEDED
+    scan_at(monkeypatch, scan, NOW + 2 * HOUR)
+    once_collected = published(plant)
+
+    assert once_collected == scanned_from_nothing(monkeypatch, plant, NOW + 2 * HOUR)
+    assert len(once_collected[0]) == 1
+    assert once_collected[1] == LAST_DAY
+
+
+def test_a_plant_measured_by_hand_is_not_held_by_an_open_meter_job(
+    monkeypatch: pytest.MonkeyPatch, settings: Any
+) -> None:
+    system, plant, _ = measured_plant(monkeypatch, settings)
+    configuration = configuration_of_plant(plant)
+    PlantConfiguration.objects.filter(pk=configuration.pk).update(
+        measurement_basis="ac_generation", inverter_capacity_mw=100
+    )
+    gap = local_day_bounds(HELD_DAY, "Europe/Istanbul")[0] + 12 * HOUR
+    ProductionObservation.objects.bulk_create(
+        ProductionObservation(
+            plant=plant,
+            configuration=configuration,
+            starts_at=start,
+            ends_at=start + HOUR,
+            energy_mwh=55,
+            recorded_by=system.member,
+            source="meter",
+        )
+        for day in days_between(SCAN_FROM + DAY, LAST_DAY)
+        for start in (
+            local_day_bounds(day, "Europe/Istanbul")[0] + hour * HOUR for hour in range(24)
+        )
+        if start != gap
+    )
+
+    scan_at(monkeypatch, verified_satellite_scan(plant), NOW + HOUR)
+
+    assert held_at(plant) == (LAST_DAY, DetectionDataStatus.AVAILABLE)
+    assert not OutageCandidate.objects.filter(plant=plant).exists()

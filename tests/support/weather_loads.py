@@ -24,7 +24,7 @@ from pyracast.epias import EpiasPlant
 from pyracast.forecasts.models import CollectionJobStatus
 from pyracast.forecasts.validation import validate_binding
 from pyracast.hosted_weather.models import HostedRun
-from pyracast.metering.models import EpiasCollectionJob, EpiasConnection, EpiasJobStatus
+from pyracast.metering.models import EpiasCollectionJob, EpiasConnection
 from pyracast.openmeteo import fetch
 from pyracast.openmeteo.client import open_client
 from pyracast.openmeteo.series import VARIABLES, Model
@@ -39,6 +39,7 @@ from pyracast.regions.operations import submit_region
 from tests.support.api import verified_admin
 from tests.support.domain import FakeAdapter, System, seed_binding
 from tests.support.hosted_weather import refuse_socket
+from tests.support.meter_periods import collected
 from tests.support.metering import FixtureClient, connect
 from tests.support.method_issues import recorded_access
 from tests.support.plant_operations import saved_actuals
@@ -276,10 +277,14 @@ class WeatherScenario:
             plant.refresh_from_db()
         return plant
 
-    def connect(self, plant: Plant, *, settlement: bool = True) -> EpiasConnection:
+    def connect(
+        self, plant: Plant, *, settlement: bool = True, measured: bool = True
+    ) -> EpiasConnection:
+        """`measured` stores the initial batch as collected; otherwise it stays pending."""
         provider = WeatherPlantMeter(plant, settlement=settlement)
         link = connect(plant, self.admin, provider, identity=provider.identity)
-        EpiasCollectionJob.objects.filter(connection=link).update(status=EpiasJobStatus.SUCCEEDED)
+        if measured:
+            collected(EpiasCollectionJob.objects.filter(connection=link), self.clock.now)
         return link
 
     def phase(self, phase: str) -> None:

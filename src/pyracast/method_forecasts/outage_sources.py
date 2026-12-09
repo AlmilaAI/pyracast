@@ -41,6 +41,8 @@ class PowerEvidence:
     sources: tuple[str, ...] = ()
     observation_ids: tuple[int, ...] = ()
     snapshot_ids: tuple[int, ...] = ()
+    # The hour's readings arrived but do not count: no collection job can change them.
+    excluded: bool = False
 
 
 def solcast_hours(
@@ -141,25 +143,29 @@ def measured_hours(rows: Iterable[Measurement]) -> dict[datetime, PowerEvidence]
     return {hour: _measurement_evidence(hour, readings) for hour, readings in by_hour.items()}
 
 
-def _measurement_evidence(hour: datetime, rows: list[Measurement]) -> PowerEvidence:
+def _spans_hour(hour: datetime, rows: list[Measurement]) -> bool:
     cursor = hour
-    values = []
     for row in sorted(rows, key=lambda reading: reading.starts_at):
         if (
-            row.quality != ObservationQuality.VALID
-            or row.starts_at != cursor
+            row.starts_at != cursor
             or row.ends_at <= cursor
             or row.ends_at > hour + HOUR
             or not isfinite(row.energy_mwh)
             or row.energy_mwh < 0
         ):
-            return PowerEvidence(None)
-        values.append(row.energy_mwh)
+            return False
         cursor = row.ends_at
-    if cursor != hour + HOUR:
-        return PowerEvidence(None)
+    return cursor == hour + HOUR
+
+
+def _measurement_evidence(hour: datetime, rows: list[Measurement]) -> PowerEvidence:
+    spans = _spans_hour(hour, rows)
+    if not spans or any(row.quality != ObservationQuality.VALID for row in rows):
+        # Manual precedence drops every provider reading a manual one overlaps.
+        manual = any(row.snapshot is None for row in rows)
+        return PowerEvidence(None, excluded=spans or manual)
     return PowerEvidence(
-        sum(values),
+        sum(row.energy_mwh for row in sorted(rows, key=lambda reading: reading.starts_at)),
         tuple(sorted({"manual" if row.snapshot is None else row.source for row in rows})),
         tuple(sorted(row.pk for row in rows if row.pk is not None)),
         tuple(sorted({row.snapshot.pk for row in rows if row.snapshot is not None})),

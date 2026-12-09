@@ -1,6 +1,7 @@
 import argparse
 import re
 import sys
+from collections import Counter
 from collections.abc import Sequence
 from pathlib import Path
 from typing import NamedTuple
@@ -9,7 +10,9 @@ FROM_LINE = re.compile(
     r"FROM\s+(?:--platform=\S+\s+)?(?P<image>\S+)(?:\s+AS\s+(?P<stage>\S+))?\s*",
     re.IGNORECASE,
 )
-REFERENCE = re.compile(r"(?P<name>[a-z0-9._/-]+):(?P<tag>[\w.-]+)@(?P<digest>sha256:[0-9a-f]{64})")
+REFERENCE = re.compile(
+    r"(?P<name>[a-z0-9._/-]+):(?P<tag>[\w.-]+)@(?P<digest>sha256:[0-9a-f]{64})", re.ASCII
+)
 
 
 class UnpinnedImageError(ValueError):
@@ -56,8 +59,16 @@ def _external(bases: Sequence[_Base]) -> list[_Base]:
     return external
 
 
+def _refuse_duplicate_stages(dockerfile: Path, bases: Sequence[_Base]) -> None:
+    named = Counter(base.stage for base in bases if base.stage)
+    for name, count in named.items():
+        if count > 1:
+            raise UnpinnedImageError(f"{dockerfile} names stage {name} twice.")
+
+
 def _chosen(dockerfile: Path, stage: str | None) -> _Base:
     bases = _bases(dockerfile)
+    _refuse_duplicate_stages(dockerfile, bases)
     external = _external(bases)
     if stage is None:
         if len(external) != 1:

@@ -1,9 +1,9 @@
 import json
-import os
 import subprocess
 import sys
+from collections.abc import Mapping
 from pathlib import Path
-from shutil import copyfile, which
+from shutil import copyfile
 from tempfile import mkdtemp
 from typing import Any
 from zipfile import ZipFile
@@ -13,9 +13,9 @@ import pytest
 from deploy import release_authorization
 from deploy.release_authorization import UnprovenError
 from scripts import sonar_coverage, sonar_main
-from tests.support.workflows import WORKFLOWS, ci_jobs, step, workflow
+from tests.support.isolated_git import git
+from tests.support.workflows import WORKFLOWS, ci_jobs, run_directory, step, workflow
 
-GIT = which("git")
 MAIN = "a" * 40
 BASE = "b" * 40
 HEAD = "d" * 40
@@ -468,55 +468,58 @@ def test_staging_refuses_an_invalid_or_ambiguous_download(
     assert not checkout.exists()
 
 
-def _routed_files(routing_checkout: dict[str, Any]) -> list[str]:
+def _routed_files(routing_checkout: Mapping[str, Any]) -> list[str]:
     return [
         pattern.removeprefix("/")
         for pattern in routing_checkout["with"]["sparse-checkout"].splitlines()
     ]
 
 
-def _git(root: Path, *arguments: str, check: bool = True) -> str:
-    assert GIT is not None
-    identity = ("-c", "user.name=Test", "-c", "user.email=test@example.invalid")
-    # GIT_DIR and similar variables exported to hooks would redirect these commands into the
-    # repository that runs the tests.
-    environment = {name: value for name, value in os.environ.items() if not name.startswith("GIT_")}
-    result = subprocess.run(  # noqa: S603 -- Resolved git executable on a test repository.
-        [GIT, "-C", str(root), *identity, "-c", "commit.gpgsign=false", *arguments],
-        check=check,
-        capture_output=True,
-        text=True,
-        env=environment,
-        timeout=60,
-    )
-    return result.stdout.strip()
+def _under_workspace(workspace: Path, relative: str) -> Path:
+    resolved = (workspace / relative).resolve()
+    if not resolved.is_relative_to(workspace.resolve()):
+        raise ValueError(f"Repository path '{resolved}' is not under '{workspace.resolve()}'")
+    return resolved
+
+
+def _place_routed_files(workspace: Path, routing_checkout: Mapping[str, Any]) -> Path:
+    routing_path = str(routing_checkout["with"]["path"])
+    routing = _under_workspace(workspace, routing_path)
+    copies = [
+        (_under_workspace(CHECKOUT, path), _under_workspace(workspace, f"{routing_path}/{path}"))
+        for path in _routed_files(routing_checkout)
+    ]
+    for source, destination in copies:
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        copyfile(source, destination)
+    return routing
 
 
 def _check_out(workspace: Path, source: Path, sha: str, options: dict[str, Any]) -> Path:
     # The git sequence of the pinned checkout action, as its source and the hosted log show it.
-    root = workspace / str(options.get("path", "."))
+    root = _under_workspace(workspace, str(options.get("path", ".")))
     if (root / ".git").is_dir():
-        _git(root, "clean", "-ffdx")
-        _git(root, "reset", "--hard", "HEAD")
+        git(root, "clean", "-ffdx")
+        git(root, "reset", "--hard", "HEAD")
     else:
         root.mkdir(parents=True, exist_ok=True)
         removed = Path(mkdtemp(dir=workspace.parent))
         for entry in root.iterdir():
             entry.rename(removed / entry.name)
-        _git(root, "init", "--quiet")
-        _git(root, "remote", "add", "origin", str(source))
-    _git(root, "fetch", "--quiet", "origin", sha)
+        git(root, "init", "--quiet")
+        git(root, "remote", "add", "origin", str(source))
+    git(root, "fetch", "--quiet", "origin", sha)
     if "sparse-checkout" in options:
         assert options["sparse-checkout-cone-mode"] is False
-        _git(root, "config", "core.sparseCheckout", "true")
-        patterns = root / _git(root, "rev-parse", "--git-path", "info/sparse-checkout")
+        git(root, "config", "core.sparseCheckout", "true")
+        patterns = root / git(root, "rev-parse", "--git-path", "info/sparse-checkout")
         patterns.parent.mkdir(exist_ok=True)
         with patterns.open("a", encoding="utf-8", newline="") as stream:
             stream.write("\n" + "\n".join(options["sparse-checkout"].splitlines()) + "\n")
     else:
-        _git(root, "sparse-checkout", "disable")
-        _git(root, "config", "--local", "--unset-all", "extensions.worktreeConfig", check=False)
-    _git(root, "checkout", "--quiet", "--force", sha)
+        git(root, "sparse-checkout", "disable")
+        git(root, "config", "--local", "--unset-all", "extensions.worktreeConfig", check=False)
+    git(root, "checkout", "--quiet", "--force", sha)
     return root
 
 
@@ -538,10 +541,10 @@ def test_the_analysed_checkout_holds_the_landed_tree_not_the_routing_patterns(
     for path in landed:
         (source / path).parent.mkdir(parents=True, exist_ok=True)
         (source / path).write_text(path, encoding="utf-8")
-    _git(source, "init", "--quiet")
-    _git(source, "add", "--all")
-    _git(source, "commit", "--quiet", "--message", "landing")
-    sha = _git(source, "rev-parse", "HEAD")
+    git(source, "init", "--quiet")
+    git(source, "add", "--all")
+    git(source, "commit", "--quiet", "--message", "landing")
+    sha = git(source, "rev-parse", "HEAD")
     workspace = tmp_path / "workspace"
     workspace.mkdir()
 
@@ -553,20 +556,66 @@ def test_the_analysed_checkout_holds_the_landed_tree_not_the_routing_patterns(
     assert _working_tree(analysed) == landed
 
 
+@pytest.mark.parametrize("absolute", [False, True], ids=["relative", "absolute"])
+def test_the_checkout_replay_refuses_a_path_outside_its_workspace(
+    tmp_path: Path, absolute: bool
+) -> None:
+    source = tmp_path / "source"
+    source.mkdir()
+    (source / "landed.txt").write_text("landed", encoding="utf-8")
+    git(source, "init", "--quiet")
+    git(source, "add", "--all")
+    git(source, "commit", "--quiet", "--message", "landing")
+    sha = git(source, "rev-parse", "HEAD")
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "sentinel.txt").write_text("kept", encoding="utf-8")
+    entries = set(tmp_path.iterdir())
+
+    with pytest.raises(ValueError, match="is not under"):
+        _check_out(
+            workspace,
+            source,
+            sha,
+            {"path": str(outside) if absolute else "../outside", "persist-credentials": False},
+        )
+
+    assert (outside / "sentinel.txt").read_text(encoding="utf-8") == "kept"
+    assert not (outside / ".git").exists()
+    assert set(tmp_path.iterdir()) == entries
+
+
+@pytest.mark.parametrize(
+    ("path", "pattern"),
+    [("../outside", "/scripts/sonar_main.py"), ("routing", "/../../outside.py")],
+    ids=["routing-path", "sparse-pattern"],
+)
+def test_placing_the_routed_files_refuses_a_path_outside_the_workspace(
+    tmp_path: Path, path: str, pattern: str
+) -> None:
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    routing_checkout = {"with": {"path": path, "sparse-checkout": f"{pattern}\n"}}
+
+    with pytest.raises(ValueError, match="is not under"):
+        _place_routed_files(workspace, routing_checkout)
+
+    assert [entry for entry in tmp_path.rglob("*") if not entry.is_relative_to(workspace)] == []
+
+
 def test_sonar_main_routes_from_only_the_sparse_checkout(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     routing_checkout, route, *_ = workflow("sonar-main.yml")["jobs"]["sonar"]["steps"]
-    for path in _routed_files(routing_checkout):
-        destination = tmp_path / routing_checkout["with"]["path"] / path
-        destination.parent.mkdir(parents=True, exist_ok=True)
-        copyfile(WORKFLOWS.parents[1] / path, destination)
+    routing = _place_routed_files(tmp_path, routing_checkout)
 
     monkeypatch.delenv("SONAR_ENABLED", raising=False)
     _, *arguments = route["run"].split()
     result = subprocess.run(  # noqa: S603
         [sys.executable, "-E", "-S", *arguments],
-        cwd=tmp_path / route["working-directory"],
+        cwd=routing,
         capture_output=True,
         text=True,
         timeout=10,
@@ -615,7 +664,7 @@ def test_proven_main_analysis_runs_outside_release_ci_with_read_only_permissions
         ),
     }
     assert route["id"] == "landing"
-    assert route["working-directory"] == routing_checkout["with"]["path"]
+    assert run_directory(document, job, route) == routing_checkout["with"]["path"]
     assert route["run"] == "python3 -m scripts.sonar_main"
     assert route["env"] == confirm["env"] == {"GH_TOKEN": "${{ github.token }}"}
     assert checkout["with"] == {
@@ -627,9 +676,10 @@ def test_proven_main_analysis_runs_outside_release_ci_with_read_only_permissions
         candidate.get("if") == PROVEN_ONLY
         for candidate in [checkout, validate, *report_steps, confirm]
     )
-    assert all(
-        "working-directory" not in candidate for candidate in [validate, *report_steps, confirm]
-    )
+    run_steps = [
+        candidate for candidate in [validate, *report_steps, confirm] if "run" in candidate
+    ]
+    assert {run_directory(document, job, candidate) for candidate in run_steps} == {"."}
     assert scan["with"].keys() == {"args"}
     assert report_steps[-1]["run"] == "python3 -m scripts.sonar_coverage --stage"
     assert confirm["run"] == "python3 -m scripts.sonar_main --confirm-tip"

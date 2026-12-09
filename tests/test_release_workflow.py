@@ -20,6 +20,13 @@ import yaml
 from deploy import ci_images, release_authorization, release_scope, release_unit
 from scripts import ci_result
 from scripts.check_stages import run_command
+from tests.support.isolated_git import git
+from tests.support.locked_scripts import (
+    CHECK_WEB,
+    WEB,
+    assert_locked_script_run,
+    web_package_scripts,
+)
 from tests.support.workflows import (
     WORKFLOWS,
     ci_job_names,
@@ -27,6 +34,7 @@ from tests.support.workflows import (
     commands,
     job_names,
     release_jobs,
+    run_directory,
     step,
     step_index,
     workflow,
@@ -1385,12 +1393,71 @@ CACHE_MODE_IGNORE = (
 )
 
 
-COMMIT_CHANGES = ("actions/checkout@", "git checkout", "git switch", "refs/heads/")
+CHECKOUT_CHANGES = ("actions/checkout@", "refs/heads/")
+READ_ONLY_GIT_COMMANDS = frozenset(
+    {
+        "archive",
+        "cat-file",
+        "diff",
+        "log",
+        "ls-files",
+        "ls-tree",
+        "merge-base",
+        "rev-list",
+        "rev-parse",
+        "show",
+    }
+)
+GIT_COMMAND = re.compile(
+    r"(?<![\w.-])git(?:\s+(?:-C\s+\S+|-c\s+\S+|--[\w-]+(?:=\S+)?))*\s+(?P<command>[\w-]+)"
+)
+
+
+def strings_in(value: object) -> Iterator[str]:
+    if isinstance(value, str):
+        yield value
+    elif isinstance(value, dict):
+        for item in value.values():
+            yield from strings_in(item)
+    elif isinstance(value, list):
+        for item in value:
+            yield from strings_in(item)
 
 
 def changes_the_checked_out_commit(steps: list[dict[str, Any]]) -> bool:
-    text = str(steps)
-    return any(change in text for change in COMMIT_CHANGES)
+    return any(
+        any(change in text for change in CHECKOUT_CHANGES)
+        or any(command not in READ_ONLY_GIT_COMMANDS for command in GIT_COMMAND.findall(text))
+        for text in strings_in(steps)
+    )
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "git reset --hard origin/main",
+        "git pull --ff-only",
+        "git fetch origin main",
+        "echo x\ngit rebase origin/main",
+        "git -C . restore --source=HEAD~1 .",
+        "git -c advice.detachedHead=false switch main",
+    ],
+)
+def test_the_checkout_guard_sees_a_git_command_that_is_not_read_only(command: str) -> None:
+    later = [{"name": "Package", "run": 'git archive --format=tar.gz HEAD > "$RUNNER_TEMP/a"'}]
+
+    assert changes_the_checked_out_commit([*later, {"name": "Move", "run": command}])
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        'git archive --format=tar.gz --output "$RUNNER_TEMP/release.tar.gz" HEAD',
+        "gh api repos/owner/repository/git/refs",
+    ],
+)
+def test_the_checkout_guard_allows_a_read_only_command(command: str) -> None:
+    assert not changes_the_checked_out_commit([{"name": "Read", "run": command}])
 
 
 def holds_an_identity(job: dict[str, Any]) -> bool:
@@ -1426,28 +1493,6 @@ def test_a_code_running_release_job_checks_out_main_then_proves_the_authorized_c
     assert move == {"name": MOVE_TO_AUTHORIZED_COMMIT, "run": "\n".join(MOVE_LINES) + "\n"}
     assert not changes_the_checked_out_commit(later)
     assert jobs[identifier]["env"]["RELEASE_SHA"] == "${{ needs.authorize.outputs.sha }}"
-
-
-def git(repository: Path, *arguments: str) -> str:
-    executable = shutil.which("git")
-    assert executable is not None
-    environment = {name: value for name, value in os.environ.items() if not name.startswith("GIT_")}
-    return subprocess.run(  # noqa: S603 -- Resolved git on a temporary repository.
-        [
-            executable,
-            "-C",
-            str(repository),
-            "-c",
-            "user.name=t",
-            "-c",
-            "user.email=t@t",
-            *arguments,
-        ],
-        check=True,
-        capture_output=True,
-        text=True,
-        env=environment,
-    ).stdout.strip()
 
 
 def current_branch(repository: Path) -> str:
@@ -1712,29 +1757,24 @@ def test_dependency_audits_use_only_their_own_required_setup() -> None:
     assert job_step(audit, "sync")["run"] == "uv sync --locked --no-build"
 
 
-# PEP 723 reference pattern for an inline script metadata block.
-INLINE_METADATA = re.compile(
-    r"(?m)^# /// (?P<type>[a-zA-Z0-9-]+)$\s(?P<content>(^#(| .*)$\s)+)^# ///$"
-)
-
-
-def inline_script_metadata(path: Path) -> dict[str, Any]:
-    (block,) = INLINE_METADATA.finditer(path.read_text(encoding="utf-8"))
-    assert block["type"] == "script"
-    lines = block["content"].splitlines(keepends=True)
-    return tomllib.loads("".join(line.removeprefix("#").removeprefix(" ") for line in lines))
-
-
 def test_the_web_audit_runs_its_locked_script_outside_the_project_environment() -> None:
     command = shlex.split(job_step(ci_jobs()["audit"], "web")["run"])
-    script = ROOT / "scripts/npm_audit.py"
-    lock = tomllib.loads((ROOT / "scripts/npm_audit.py.lock").read_text(encoding="utf-8"))
 
-    assert command[:2] == ["uv", "run"]
-    assert {"--no-config", "--locked", "--no-build"} <= set(command)
-    assert command[command.index("--script") :] == ["--script", "scripts/npm_audit.py", "web"]
-    assert inline_script_metadata(script)["dependencies"] == []
-    assert set(lock) == {"version", "revision", "requires-python"}
+    assert_locked_script_run(command, ROOT / "scripts/npm_audit.py", ["web"])
+
+
+@pytest.mark.parametrize(
+    ("name", "mode"),
+    [
+        ("typecheck", "typecheck"),
+        ("lint", "lint"),
+        ("check", "test"),
+        ("check:static", "static"),
+        ("check:coverage", "test:coverage"),
+    ],
+)
+def test_every_web_quality_command_runs_the_locked_check_script(name: str, mode: str) -> None:
+    assert_locked_script_run(shlex.split(web_package_scripts()[name]), CHECK_WEB, [mode], WEB)
 
 
 SLIM_RUNNER = "ubuntu-slim"
@@ -3133,34 +3173,22 @@ def named_in(text: str, bases: Sequence[Path], files: frozenset[str]) -> set[str
     return named
 
 
-def workflow_steps() -> Iterator[tuple[dict[str, Any], str | None]]:
+def workflow_steps() -> Iterator[tuple[dict[str, Any], str]]:
     for path in workflow_files():
-        for job in workflow(path.name)["jobs"].values():
-            default = job.get("defaults", {}).get("run", {}).get("working-directory")
+        document = workflow(path.name)
+        for job in document["jobs"].values():
             for candidate in job["steps"]:
-                yield candidate, candidate.get("working-directory", default)
+                yield candidate, run_directory(document, job, candidate)
 
 
-def test_workflow_system_python_scripts_have_python_312_targets() -> None:
-    script_command = re.compile(
-        r"""^[ \t]*python3[ \t]+(?P<quote>["']?)(?P<script>[\w./-]+\.py)(?P=quote)"""
-        r"(?=[ \t;|&<>]|$)",
-        re.MULTILINE,
-    )
-    settings = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
-    targets: dict[str, str] = settings["tool"]["ruff"]["per-file-target-version"]
-    scripts = {
-        (Path(directory or ".") / match["script"]).as_posix()
-        for candidate, directory in workflow_steps()
-        for match in script_command.finditer(candidate.get("run", ""))
-    }
-    wrong_targets = sorted(script for script in scripts if targets.get(script) != "py312")
-    missing_paths = sorted(path for path in targets if not (ROOT / path).is_file())
+def test_a_run_step_takes_its_own_then_the_job_then_the_workflow_working_directory() -> None:
+    document = {"defaults": {"run": {"working-directory": "routing"}}}
+    web_job = {"defaults": {"run": {"working-directory": "web"}}}
 
-    assert (wrong_targets, missing_paths) == ([], []), (
-        f"Scripts missing a py312 target: {wrong_targets}; "
-        f"nonexistent target paths: {missing_paths}"
-    )
+    assert run_directory(document, {}, {"run": "make"}) == "routing"
+    assert run_directory(document, web_job, {"run": "make"}) == "web"
+    assert run_directory(document, web_job, {"run": "make", "working-directory": "app"}) == "app"
+    assert run_directory({}, {}, {"run": "make"}) == "."
 
 
 def npm_scripts_run_by_workflows() -> list[str]:
@@ -3186,7 +3214,7 @@ def files_named_by_workflow_steps(files: frozenset[str]) -> set[str]:
     named: set[str] = set()
     for candidate, directory in workflow_steps():
         text = f"{candidate.get('run', '')}\n{candidate.get('with', {})}"
-        bases = (ROOT,) if directory is None else (ROOT, ROOT / directory)
+        bases = (ROOT,) if directory == "." else (ROOT, ROOT / directory)
         named |= named_in(text, bases, files)
     for script in npm_scripts_run_by_workflows():
         named |= named_in(script, (ROOT / "web",), files)

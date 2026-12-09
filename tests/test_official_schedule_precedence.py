@@ -139,6 +139,7 @@ def site(monkeypatch: pytest.MonkeyPatch) -> tuple[System, Plant, EpiasConnectio
     revision = EpiasConnectionRevision.objects.create(
         connection=connection,
         revision=1,
+        meter_period_start=1,
         provider_plant_id=788,
         eic=PLANT_EIC,
         connected_at=NOW - 30 * DAY,

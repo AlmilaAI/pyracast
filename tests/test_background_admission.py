@@ -53,6 +53,7 @@ from pyracast.plants.operations import revise_plant
 from pyracast.plants.parameters import declared_parameters
 from tests.support.concurrency import committed_elsewhere
 from tests.support.domain import NOW, System
+from tests.support.meter_periods import collected
 from tests.support.metering import NEXT_NIGHT, PROVIDER_PLANT, FixtureClient, connect
 from tests.support.method_issues import (
     capacity_of,
@@ -147,7 +148,7 @@ def production_job(
         state["background"] = background
     configuration = linked.plant.current_configuration
     assert configuration is not None
-    return EpiasCollectionJob.objects.create(
+    job = EpiasCollectionJob.objects.create(
         connection=linked,
         plant=linked.plant,
         configuration=configuration,
@@ -163,6 +164,10 @@ def production_job(
         available_at=available_at or now,
         **state,
     )
+    if job.status == "succeeded":
+        # A job succeeds only with a complete snapshot of its day.
+        collected([job], now)
+    return job
 
 
 def tracking_site(monkeypatch: pytest.MonkeyPatch) -> tuple[System, Plant]:
@@ -611,7 +616,7 @@ def test_due_running_and_soon_live_work_blocks_publication_and_delayed_claim(
 def seed_weather_scope(linked: EpiasConnection, now: datetime) -> None:
     jobs = EpiasCollectionJob.objects.filter(pk__in=enqueue_connection(linked, now, initial=True))
     assert jobs.exists()
-    jobs.update(status="succeeded")
+    collected(jobs, now)
 
 
 def acquisition_scopes(cycle: DispatchCycle) -> list[str]:
@@ -878,6 +883,7 @@ def test_only_actionable_or_admitted_first_kgup_work_has_priority_over_weather(
         revision = EpiasConnectionRevision.objects.create(
             connection=linked,
             revision=linked.revision,
+            meter_period_start=linked.revision,
             provider_plant_id=linked.provider_plant_id,
             eic=linked.eic,
             connected_at=NOW,
