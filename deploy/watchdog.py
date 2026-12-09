@@ -9,7 +9,9 @@ import subprocess
 import sys
 import time
 import uuid
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
+from contextlib import contextmanager
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -94,15 +96,6 @@ def inspect_services(run: Run, compose: list[str]) -> dict[str, str]:
             health = state.get("Health", {}).get("Status")
             states[service] = health if state["Status"] == "running" and health else state["Status"]
     return states
-
-
-def failed_services(states: dict[str, str]) -> list[str]:
-    return [
-        service
-        for service, state in states.items()
-        if state not in (*HEALTHY, "starting")
-        and (service in APPLICATION_SERVICES or state == "missing")
-    ]
 
 
 def unit_state(run: Run) -> str:
@@ -194,35 +187,71 @@ def check_rehearsal() -> None:
         report("pyracast_rehearsal_unhealthy", "WARNING", state="overdue")
 
 
-def recover(run: Run, compose: list[str]) -> dict[str, str]:
+@dataclass(frozen=True)
+class HealPlan:
+    restart: tuple[str, ...]
+    start: tuple[str, ...]
+
+
+def heal_plan(states: dict[str, str]) -> HealPlan:
+    failed = tuple(
+        service
+        for service, state in states.items()
+        if state not in (*HEALTHY, "starting")
+        and (service in APPLICATION_SERVICES or state == "missing")
+    )
+    return HealPlan(
+        restart=tuple(service for service in failed if states[service] != "missing"),
+        start=failed,
+    )
+
+
+@contextmanager
+def heal_gate(run: Run) -> Iterator[tuple[str, str | None] | None]:
     with host.release_lock(0) as locked:
         if not locked:
-            return {"state": "lock_busy"}
-        if host.RELEASE_BLOCKED.exists():
-            return {"state": "blocked"}
-        unit = unit_state(run)
-        if unit != "active":
-            return {"state": "unit_failed", "unit_state": unit}
-        states = inspect_services(run, compose)
-        failed = failed_services(states)
-        if not failed:
-            return {"state": "ok"}
-        existing = [service for service in failed if states[service] != "missing"]
-        if existing:
-            run.command([*compose, "restart", "--timeout", "60", *existing], capture_output=True)
-        wait = max(1, int(run.remaining()) - 10)
-        # Without --no-deps, up also starts stopped dependencies such as PostgreSQL.
-        run.command(
-            [*compose, "up", "-d", "--no-deps", "--wait", "--wait-timeout", str(wait), *failed],
-            capture_output=True,
-        )
-        after = inspect_services(run, compose)
-    recovered = [service for service in failed if after[service] in HEALTHY]
-    unrecovered = {service: after[service] for service in failed if service not in recovered}
+            yield ("lock_busy", None)
+        elif host.RELEASE_BLOCKED.exists():
+            yield ("blocked", None)
+        elif (unit := unit_state(run)) != "active":
+            yield ("unit_failed", unit)
+        else:
+            yield None
+
+
+def apply_heals(run: Run, compose: list[str], plan: HealPlan) -> None:
+    if plan.restart:
+        run.command([*compose, "restart", "--timeout", "60", *plan.restart], capture_output=True)
+    wait = max(1, int(run.remaining()) - 10)
+    # Without --no-deps, up also starts stopped dependencies such as PostgreSQL.
+    run.command(
+        [*compose, "up", "-d", "--no-deps", "--wait", "--wait-timeout", str(wait), *plan.start],
+        capture_output=True,
+    )
+
+
+def report_heals(plan: HealPlan, after: dict[str, str]) -> None:
+    recovered = [service for service in plan.start if after[service] in HEALTHY]
+    unrecovered = {service: after[service] for service in plan.start if service not in recovered}
     if recovered:
         report("pyracast_runtime_restarted", "WARNING", services=recovered)
     if unrecovered:
         report("pyracast_runtime_unhealthy", "ERROR", services=unrecovered)
+
+
+def recover(run: Run, compose: list[str]) -> dict[str, str]:
+    with heal_gate(run) as closed:
+        if closed is not None:
+            state, unit = closed
+            if unit is None:
+                return {"state": state}
+            return {"state": state, "unit_state": unit}
+        plan = heal_plan(inspect_services(run, compose))
+        if not plan.start:
+            return {"state": "ok"}
+        apply_heals(run, compose, plan)
+        after = inspect_services(run, compose)
+    report_heals(plan, after)
     return {"state": "ok"}
 
 
@@ -235,7 +264,7 @@ def check_runtime(run: Run, compose: list[str]) -> dict[str, str]:
     }
     if unhealthy_support:
         report("pyracast_runtime_unhealthy", "ERROR", services=unhealthy_support)
-    if not failed_services(states):
+    if not heal_plan(states).start:
         return {"state": "ok"}
     return recover(run, compose)
 
