@@ -31,6 +31,14 @@ PING = ["rabbitmq-diagnostics", "-q", "ping", "--timeout", "15"]
 
 DAY = 86400
 UPTIME = 30 * DAY
+# A mail counted longer than this belongs to a sender past its contract, or to one that is gone.
+MAIL_BUSY_SECONDS = int(
+    max(
+        deadlines.ACTORS[actor].longest_run
+        for actor in ("send_forecast_reminder", "send_outbound_mail")
+    ).total_seconds()
+    + deadlines.WORKER_LIVENESS_SLACK.total_seconds()
+)
 
 
 def states(**changes: str) -> dict[str, str]:
@@ -100,7 +108,7 @@ class Host:
         self.ping: int | BaseException = 1
         self.liveness: dict[str, int | BaseException] = {"worker": 1, "notifications": 1}
         self.checks: dict[str, list[str]] = {}
-        self.transmitting: tuple[int, str] | BaseException = (0, '{"transmitting": 0}')
+        self.transmitting: tuple[int, str] | BaseException = in_flight(0)
         self.budget = root / "restart-budget.json"
         self.budgets: list[str | None] = []
         self.commands: list[list[str]] = []
@@ -215,6 +223,10 @@ class Host:
         self.locked.clear()
         self.timeouts.clear()
         self.budgets.clear()
+
+
+def in_flight(count: int, oldest_seconds: int = 60) -> tuple[int, str]:
+    return 0, json.dumps({"transmitting": count, "oldest_seconds": oldest_seconds if count else 0})
 
 
 def answered(
@@ -532,9 +544,12 @@ def test_a_worker_whose_check_passes_again_is_left_running_without_a_line_or_a_m
     assert watched.heartbeat() == {"state": "ok"}
 
 
-def test_a_notifications_restart_waits_while_a_mail_may_be_transmitting(watched: Host) -> None:
+@pytest.mark.parametrize("oldest_seconds", [1, MAIL_BUSY_SECONDS - 1])
+def test_a_notifications_restart_waits_silently_while_mail_is_in_flight(
+    watched: Host, oldest_seconds: int
+) -> None:
     watched.snapshots = [states(notifications="unhealthy")]
-    watched.transmitting = (0, '{"transmitting": 1}')
+    watched.transmitting = in_flight(1, oldest_seconds)
 
     assert watchdog.main() == 0
     assert len(watched.guards()) == 1
@@ -546,6 +561,41 @@ def test_a_notifications_restart_waits_while_a_mail_may_be_transmitting(watched:
         "deferred": {"notifications": "mail_transmitting"},
     }
     assert not watched.budget.exists()
+
+
+@pytest.mark.parametrize("oldest_seconds", [MAIL_BUSY_SECONDS, 10 * MAIL_BUSY_SECONDS])
+def test_mail_in_flight_longer_than_any_sender_may_be_busy_is_told_and_never_cut(
+    watched: Host, oldest_seconds: int
+) -> None:
+    for _ in range(2):
+        watched.next_run()
+        watched.snapshots = [states(notifications="unhealthy")]
+        watched.transmitting = in_flight(1, oldest_seconds)
+
+        assert watchdog.main() == 0
+        assert len(watched.guards()) == 1
+        assert watched.probes() == []
+        assert watched.heals() == []
+        assert watched.details("pyracast_runtime_unhealthy") == [
+            refused({"notifications": "unhealthy"}, "mail_transmitting")
+        ]
+        assert "pyracast_runtime_restarted" not in watched.names()
+        assert watched.heartbeat() == {"state": "ok"}
+        assert not watched.budget.exists()
+
+
+def test_mail_in_flight_for_long_never_holds_back_the_worker_heal(watched: Host) -> None:
+    stuck = states(worker="unhealthy", notifications="unhealthy")
+    watched.snapshots = [stuck, stuck, states(notifications="unhealthy")]
+    watched.transmitting = in_flight(1, MAIL_BUSY_SECONDS)
+
+    assert watchdog.main() == 0
+    assert watched.heals() == heal_commands("worker")
+    assert watched.details("pyracast_runtime_restarted") == restarted(worker="unhealthy")
+    assert watched.details("pyracast_runtime_unhealthy") == [
+        refused({"notifications": "unhealthy"}, "mail_transmitting")
+    ]
+    assert watched.marks() == {"worker": [UPTIME]}
 
 
 def test_a_stuck_notifications_worker_is_checked_for_mail_then_again_then_restarted(
@@ -577,7 +627,14 @@ def test_a_stuck_notifications_worker_is_checked_for_mail_then_again_then_restar
 
 @pytest.mark.parametrize(
     "answer",
-    [(1, ""), (0, "not json"), (0, '{"transmitting": "1"}'), subprocess.TimeoutExpired("x", 30)],
+    [
+        (1, ""),
+        (0, "not json"),
+        (0, '{"transmitting": "1", "oldest_seconds": 60}'),
+        (0, '{"transmitting": 1}'),
+        (0, '{"transmitting": 1, "oldest_seconds": -1}'),
+        subprocess.TimeoutExpired("x", 30),
+    ],
 )
 def test_unreadable_mail_state_leaves_notifications_running_and_still_heals_the_worker(
     watched: Host, answer: tuple[int, str] | BaseException
@@ -600,7 +657,7 @@ def test_a_paused_mail_consumer_is_left_to_the_operator_even_with_mail_in_flight
     watched: Host,
 ) -> None:
     watched.snapshots = [states(notifications="paused")]
-    watched.transmitting = (0, '{"transmitting": 1}')
+    watched.transmitting = in_flight(1)
 
     assert watchdog.main() == 0
     assert watched.guards() == []
@@ -682,7 +739,7 @@ def test_a_heal_starts_only_with_time_left_for_the_stop_and_the_inspection_after
 def test_one_run_restarts_the_worker_defers_mail_and_reports_postgres_once(watched: Host) -> None:
     stuck = states(worker="unhealthy", notifications="unhealthy", postgres="unhealthy")
     watched.snapshots = [stuck, stuck, states(notifications="unhealthy", postgres="unhealthy")]
-    watched.transmitting = (0, '{"transmitting": 2}')
+    watched.transmitting = in_flight(2)
 
     assert watchdog.main() == 0
     assert watched.heals() == heal_commands("worker")
@@ -736,7 +793,7 @@ def test_a_deferred_notifications_check_is_never_read_and_the_worker_is_still_he
     stuck = states(worker="unhealthy", notifications="unhealthy")
     watched.snapshots = [stuck, stuck, states(notifications="unhealthy")]
     watched.checks["notifications"] = ["CMD-SHELL", "exit 1"]
-    watched.transmitting = (0, '{"transmitting": 1}')
+    watched.transmitting = in_flight(1)
 
     assert watchdog.main() == 0
     assert watched.heals() == heal_commands("worker")

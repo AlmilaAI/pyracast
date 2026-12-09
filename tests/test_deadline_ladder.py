@@ -15,6 +15,7 @@ import yaml
 from django.conf import LazySettings, settings
 from dramatiq.brokers.stub import StubBroker
 
+from deploy import watchdog
 from pyracast import outbound
 from pyracast.background import broker as broker_module
 from pyracast.background import deadlines
@@ -91,10 +92,15 @@ def test_an_interrupted_actor_stops_before_its_lease_can_be_claimed_again() -> N
             ), name
 
 
-def test_a_mail_exchange_outlasts_each_of_its_socket_operations() -> None:
-    for name in MAIL_ACTORS:
-        assert deadlines.ACTORS[name].time_limit is None, name
+def test_mail_in_flight_is_told_to_a_person_once_no_sender_inside_its_contract_holds_it() -> None:
+    lasting = timedelta(seconds=watchdog.LASTING_DEFERRAL_SECONDS)
+
     assert timedelta(0) < timedelta(seconds=deadlines.MAIL_SOCKET_SECONDS) < deadlines.MAIL_EXCHANGE
+    for name in MAIL_ACTORS:
+        bound = deadlines.ACTORS[name]
+        assert bound.time_limit is None, name
+        assert bound.longest_run == bound.lease + deadlines.MAIL_EXCHANGE, name
+        assert lasting == bound.longest_run + deadlines.WORKER_LIVENESS_SLACK, name
 
 
 def test_a_provider_request_ends_within_its_body_deadline_and_one_read() -> None:
