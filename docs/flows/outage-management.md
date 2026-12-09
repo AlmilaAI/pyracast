@@ -29,7 +29,8 @@ Recorded outages and detected candidates (`src/pyracast/incidents/`, `src/pyraca
   reconnect or disconnect is not published after it.
 - While the meter is disconnected, a scan of it waits, and a rescan or capacity correction in the gap keeps
   it; the scan runs without a meter only when it already did, after a configuration change, or once a
-  reference is recorded for no meter. Re-recording an identical reference moves the scan to its scope.
+  reference is recorded for no meter. Re-recording an identical reference moves the scan to its scope and
+  series.
 - A scan reads the time once under the plant lock and does not pass a day an open collection job of the meter
   period may still fill; an hour whose readings do not count, or that a manual reading covers, is not waited
   for.

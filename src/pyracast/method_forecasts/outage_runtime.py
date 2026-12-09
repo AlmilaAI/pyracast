@@ -379,9 +379,12 @@ def record_outage_reference(
         if benchmark.fit_through < first_hour:
             raise ValidationError("The fit ends before the replacement meter's first full day.")
     current = _steering_decision(configuration, identity)
+    model = current_models[source]
     if current is not None and current.source == source and current.evidence == evidence:
         scan = OutageDetectionScan.objects.select_for_update().filter(plant=plant).first()
-        if scan is not None and not _scope_matches(scan, configuration_id, identity):
+        if scan is not None and not _scan_holds_series(
+            scan, configuration_id, identity, source, model
+        ):
             _restart_scan(scan, configuration, identity, now, actor_id=None)
         return current
     if OutageReferenceDecision.objects.filter(
@@ -396,15 +399,10 @@ def record_outage_reference(
     scan, _ = OutageDetectionScan.objects.select_for_update().get_or_create(
         plant=plant, defaults={"configuration": configuration, "next_scan_at": now}
     )
-    checkpoint = cast(StoredCheckpoint, scan.checkpoint)
-    scope_matches = _scope_matches(scan, configuration_id, identity)
-    state = (
-        checkpoint.get("detector", initial_checkpoint()) if scope_matches else initial_checkpoint()
-    )
-    series_kept = _state_matches(state, source, current_models[source])
+    series_kept = _scan_holds_series(scan, configuration_id, identity, source, model)
     if current is not None and current.source == source and series_kept:
         return decision
-    if not scope_matches or not series_kept or (current is None and meter_starts_at is not None):
+    if not series_kept or (current is None and meter_starts_at is not None):
         _restart_scan(scan, configuration, identity, now, actor_id=None)
         return decision
     scan.checkpoint = {**scan.checkpoint, "generation": uuid4().hex}
@@ -420,6 +418,15 @@ def _scope_matches(scan: OutageDetectionScan, configuration_id: int, identity: i
     return scan.configuration_id == configuration_id and (
         checkpoint.get("meter_identity") == identity
     )
+
+
+def _scan_holds_series(
+    scan: OutageDetectionScan, configuration_id: int, identity: int | None, source: str, model: str
+) -> bool:
+    if not _scope_matches(scan, configuration_id, identity):
+        return False
+    state = cast(StoredCheckpoint, scan.checkpoint).get("detector", initial_checkpoint())
+    return _state_matches(state, source, model)
 
 
 def _history_start(
