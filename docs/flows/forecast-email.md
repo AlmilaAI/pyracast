@@ -23,15 +23,16 @@ Who gets a plant's daily forecast email, and when (`src/pyracast/notifications/`
   retried. Permission, settings and recipients are rechecked at claim and just before transmission.
 - An email first handled more than the dispatcher's heartbeat lag after its preparation deadline, for example
   after downtime, is late: it gets one fixed wait from that moment, never renewed, and says when it was due.
-  The history's late flag means sent after its time.
+  A retry first handled on time becomes late the same way when it is claimed again that long after its
+  deadline. The history's late flag means sent after its time.
 - The email waits for the morning forecast, and after the check grid for a final check still in flight, until
   its preparation deadline ([forecast-issuance](forecast-issuance.md)). A late email waits only while the
   morning's job can still publish in time and that forecast is not yet published. No email waits for a
   morning whose local day is over, no wait reaches into the last heartbeat lag of the slot's day, and no wait
   starts a weather request.
 - Each composition selects as of its own moment: the issues labelled and issued by then, the morning that makes
-  one current, its age and the outages known. Without the morning forecast it uses the newest issued one or
-  says none is available.
+  one current and the outages known. Only an issue of that moment's morning is current.
+  Without the morning forecast it uses the newest issued one or says none is available.
 - Prepared content is frozen for retries. A retry that is overdue, or in a later morning than its freeze,
   discards it and composes again.
 - An attempt is counted and committed before the email is composed, so an email that kills its worker
