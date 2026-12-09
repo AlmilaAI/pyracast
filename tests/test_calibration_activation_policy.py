@@ -11,8 +11,8 @@ from pyracast.plants.automation import set_calibration_automation
 from pyracast.plants.management.commands import activate_calibration as command
 from pyracast.plants.models import CalibrationRun, Plant, PlantEvent
 from tests.support.calibration_automation import evaluated_run, promote
-from tests.support.domain import System
-from tests.support.plant_operations import make_plant, ready_run
+from tests.support.domain import NOW, System
+from tests.support.plant_operations import add_capacity_row, make_plant, ready_run
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -100,3 +100,23 @@ def test_re_enabling_automation_does_not_reevaluate_the_active_run(
     set_calibration_automation(*scope, enabled=True)
 
     assert skip_reasons(plant) == []
+
+
+@pytest.mark.parametrize(
+    "change",
+    [{"inverter_station_count": 28}, {"dc_capacity_mw": 131}],
+    ids=["station-count", "panel-capacity"],
+)
+def test_a_run_of_the_capacity_list_before_a_save_cannot_be_activated(
+    monkeypatch: pytest.MonkeyPatch, change: dict[str, object]
+) -> None:
+    system, plant = make_plant(monkeypatch)
+    run = ready_run(system, plant)
+    today = {"first_day": NOW.date().isoformat(), "export_limit_mw": 100, "dc_capacity_mw": 130}
+    response = add_capacity_row(system, plant, **(today | change))
+    assert response.status_code == 200, response.content
+
+    with pytest.raises(CommandError, match=r"^Activation refused: configuration_changed\.$"):
+        call_command(
+            "activate_calibration", username="admin", plant_id=plant.pk, calibration_id=run.pk
+        )

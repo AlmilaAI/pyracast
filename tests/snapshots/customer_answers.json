@@ -360,6 +360,7 @@
           "entry": 1,
           "export_limit_mw": 100,
           "first_day": "2025-10-23",
+          "inverter_station_count": null,
           "state": "current"
          }
         ]
@@ -1718,6 +1719,7 @@
            "entry": 1,
            "export_limit_mw": 100,
            "first_day": "2025-10-23",
+           "inverter_station_count": null,
            "state": "current"
           }
          ]
@@ -1775,6 +1777,7 @@
            "entry": 1,
            "export_limit_mw": 10,
            "first_day": "2026-11-09",
+           "inverter_station_count": null,
            "state": "current"
           }
          ]
@@ -2174,6 +2177,7 @@
           "entry": 1,
           "export_limit_mw": 100,
           "first_day": "2025-10-23",
+          "inverter_station_count": null,
           "state": "current"
          }
         ]
@@ -3462,6 +3466,7 @@
            "entry": 1,
            "export_limit_mw": 100,
            "first_day": "2025-10-23",
+           "inverter_station_count": null,
            "state": "current"
           }
          ]
@@ -3519,6 +3524,7 @@
            "entry": 1,
            "export_limit_mw": 10,
            "first_day": "2026-11-09",
+           "inverter_station_count": null,
            "state": "current"
           }
          ]

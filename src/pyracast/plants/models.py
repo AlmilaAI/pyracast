@@ -211,12 +211,16 @@ class PlantCapacity(models.Model):
         )
 
 
+MOST_INVERTER_STATIONS = 100
+
+
 class PlantCapacityRow(models.Model):
     capacity = models.ForeignKey(PlantCapacity, related_name="rows", on_delete=models.PROTECT)
     entry = models.PositiveIntegerField()
     first_day = models.DateField()
     export_limit_mw = models.FloatField()
     dc_capacity_mw = models.FloatField()
+    inverter_station_count = models.PositiveSmallIntegerField(null=True)
 
     class Meta:
         ordering = ("first_day",)
@@ -235,6 +239,14 @@ class PlantCapacityRow(models.Model):
             models.CheckConstraint(
                 condition=Q(export_limit_mw__gt=0, export_limit_mw__lt=float("inf")),
                 name="plantcapacityrow_export_limit_mw_chk",
+            ),
+            models.CheckConstraint(
+                condition=Q(inverter_station_count__isnull=True)
+                | Q(
+                    inverter_station_count__gte=1,
+                    inverter_station_count__lte=MOST_INVERTER_STATIONS,
+                ),
+                name="plantcapacityrow_inverter_station_count_chk",
             ),
         )
 

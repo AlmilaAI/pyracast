@@ -39,6 +39,7 @@ from pyracast.plants.capacity import (
     declare_capacity,
     first_capacity_day,
     in_force,
+    limit_changes,
     local_day,
 )
 from pyracast.plants.events import DisconnectCause, record_plant_event
@@ -460,7 +461,9 @@ def request_calibration(
                 gettext("Choose a period of 7 to 90 days that ends before today.")
             )
         capacity = current_capacity(plant.pk)
-        row = in_force(capacity_rows(capacity), local_day(now, configuration.timezone))
+        row = in_force(
+            limit_changes(capacity_rows(capacity)), local_day(now, configuration.timezone)
+        )
         if row is None:
             raise DomainError(ErrorCode.CONFIGURATION_UNAVAILABLE)
         if start_date < row.first_day:

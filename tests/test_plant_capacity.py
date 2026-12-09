@@ -8,15 +8,24 @@ from django.db import IntegrityError, transaction
 from django.test import Client
 
 from pyracast.accounts.authorization import Member, Platform
-from pyracast.accounts.models import Membership, WorkspaceRole
+from pyracast.accounts.models import Membership, Tenant, WorkspaceRole
 from pyracast.accounts.operations import reassign_workspace_admin
 from pyracast.errors import DomainError
 from pyracast.forecasts.models import CollectionJob
 from pyracast.incidents.detection_state import OutageDetectionScan
 from pyracast.metering.models import EpiasCollectionJob
 from pyracast.method_forecasts.capacity_save import save_capacity
-from pyracast.plants.capacity import Correct, Row, covering, first_difference
-from pyracast.plants.models import PlantConfiguration, PlantEvent
+from pyracast.plants.capacity import (
+    EQUAL_BEFORE,
+    Correct,
+    Row,
+    capacity_rows,
+    covering,
+    current_capacity,
+    first_difference,
+    limit_changes,
+)
+from pyracast.plants.models import PlantCapacityRow, PlantConfiguration, PlantEvent
 from pyracast.regions.models import RegionStatus
 from pyracast.trash import trash_region
 from tests.support.concurrency import behind_open_transaction
@@ -121,6 +130,143 @@ def test_capacity_writes_require_the_workspace_administrator(capacity_site: Capa
     )
     assert response.status_code == 403, response.content
     assert response.json()["code"] == "workspace_admin_required"
+
+
+STATION_COUNT_ERROR = "Enter a whole number from 1 to 100."
+
+
+def test_the_workspace_administrator_records_the_station_count_of_a_capacity_row(
+    capacity_site: CapacitySite,
+) -> None:
+    site = capacity_site
+    response = site.save("correct", entry=2, **(SECOND | {"inverter_station_count": 28}))
+    assert response.status_code == 200, response.content
+    shown = response.json()["capacity"]
+    assert shown["revision"] == 2
+    assert [(row["entry"], row["inverter_station_count"]) for row in shown["rows"]] == [
+        (2, 28),
+        (1, None),
+    ]
+    assert [
+        row.inverter_station_count for row in capacity_rows(current_capacity(site.plant.pk))
+    ] == [
+        None,
+        28,
+    ]
+    event = PlantEvent.objects.get(plant=site.plant, action="capacity_changed")
+    assert [row.get("inverter_station_count") for row in event.details["after"]] == [None, 28]
+    _, viewer = add_viewer(site)
+    assert viewer.get(site.plants_url).json()["results"][0]["capacity"] == shown
+
+
+@pytest.mark.parametrize("count", [0, -1, 2.5, 101, "text", True])
+def test_a_station_count_is_a_whole_number_from_1_to_100(
+    capacity_site: CapacitySite, count: object
+) -> None:
+    response = capacity_site.save(
+        "correct", entry=2, **(SECOND | {"inverter_station_count": count})
+    )
+    assert response.status_code == 400, response.content
+    assert response.json()["fields"] == {"inverter_station_count": STATION_COUNT_ERROR}
+    assert not PlantEvent.objects.filter(plant=capacity_site.plant, action="capacity_changed")
+
+
+def test_a_correction_keeps_or_clears_the_station_count_only_when_it_says_so(
+    capacity_site: CapacitySite,
+) -> None:
+    site = capacity_site
+    counted = SECOND | {"inverter_station_count": 28}
+    assert site.save("correct", entry=2, **counted).status_code == 200
+    silent = {key: value for key, value in counted.items() if key != "inverter_station_count"}
+    refused = site.save("correct", revision=2, entry=2, **(silent | {"export_limit_mw": 96}))
+    assert refused.status_code == 400, refused.content
+    assert refused.json()["fields"].keys() == {"inverter_station_count"}
+    kept = site.save("correct", revision=2, entry=2, **(counted | {"export_limit_mw": 96}))
+    assert kept.status_code == 200, kept.content
+    cleared = site.save("correct", revision=3, entry=2, **(SECOND | {"export_limit_mw": 96}))
+    assert cleared.status_code == 200, cleared.content
+    assert [row.values for row in capacity_rows(current_capacity(site.plant.pk))] == [
+        (93.01, 121.08, None),
+        (96, 130.48, None),
+    ]
+    events = PlantEvent.objects.filter(plant=site.plant, action="capacity_changed")
+    assert [
+        event.details["after"][1]["inverter_station_count"] for event in events.order_by("pk")
+    ] == [
+        28,
+        28,
+        None,
+    ]
+
+
+def test_a_row_that_repeats_the_station_count_before_it_is_refused(
+    capacity_site: CapacitySite,
+) -> None:
+    site = capacity_site
+    assert (
+        site.save("correct", entry=2, **(SECOND | {"inverter_station_count": 28})).status_code
+        == 200
+    )
+    repeated = SECOND | {"first_day": "2026-06-01", "inverter_station_count": 28}
+    response = site.save("add", revision=2, **repeated)
+    assert response.status_code == 400, response.content
+    assert response.json()["fields"] == {"export_limit_mw": str(EQUAL_BEFORE)}
+
+
+@pytest.mark.parametrize("count", [0, 101])
+def test_the_database_refuses_a_station_count_outside_1_to_100(
+    capacity_site: CapacitySite, count: int
+) -> None:
+    row = PlantCapacityRow.objects.get(capacity=current_capacity(capacity_site.plant.pk), entry=2)
+    with pytest.raises(IntegrityError), transaction.atomic():
+        PlantCapacityRow.objects.create(
+            capacity=row.capacity,
+            entry=3,
+            first_day=date(2026, 6, 1),
+            export_limit_mw=100,
+            dc_capacity_mw=130.48,
+            inverter_station_count=count,
+        )
+
+
+@pytest.mark.parametrize("count", [0, 101, True])
+def test_a_capacity_save_refuses_a_station_count_outside_1_to_100_before_storing_it(
+    capacity_site: CapacitySite, count: int
+) -> None:
+    site = capacity_site
+    with pytest.raises(DomainError) as refused:
+        save_capacity(
+            Member(site.system.member),
+            site.system.tenant.pk,
+            site.system.region.pk,
+            site.plant.pk,
+            1,
+            Correct(Row(2, STEP, 100, 130.48, count)),
+        )
+    assert refused.value.field == "inverter_station_count"
+    assert not PlantEvent.objects.filter(plant=site.plant, action="capacity_changed")
+
+
+def test_only_the_workspace_administrator_of_the_plant_sets_its_station_count(
+    capacity_site: CapacitySite,
+) -> None:
+    site = capacity_site
+    body = {"operation": "correct", "revision": 1, "entry": 2, **SECOND}
+    body["inverter_station_count"] = 28
+    _, viewer = add_viewer(site)
+    response = viewer.post(f"{site.plant_url}capacity/", body, content_type="application/json")
+    assert response.status_code == 403, response.content
+    assert response.json()["code"] == "workspace_admin_required"
+    other = Tenant.objects.create(name="Other")
+    outsider = User.objects.create_user("capacity-outsider", email="outsider@example.com")
+    Membership.objects.create(user=outsider, tenant=other, role=WorkspaceRole.ADMIN)
+    client = Client()
+    client.force_login(outsider)
+    foreign = (
+        f"/api/tenants/{other.pk}/regions/{site.system.region.pk}/plants/{site.plant.pk}/capacity/"
+    )
+    assert client.post(foreign, body, content_type="application/json").status_code == 404
+    assert not PlantEvent.objects.filter(plant=site.plant, action="capacity_changed")
 
 
 def test_suspended_plants_refuse_capacity_edits(capacity_site: CapacitySite) -> None:
@@ -671,8 +817,13 @@ def test_an_unknown_entry_or_revision_is_refused_on_its_field(
     assert not PlantEvent.objects.filter(plant=capacity_site.plant, action="capacity_changed")
 
 
-def test_a_delete_carrying_values_is_refused(capacity_site: CapacitySite) -> None:
-    response = capacity_site.save("delete", entry=2, **FUTURE)
+@pytest.mark.parametrize(
+    "values", [FUTURE, {"inverter_station_count": 28}], ids=["row", "station-count"]
+)
+def test_a_delete_carrying_values_is_refused(
+    capacity_site: CapacitySite, values: dict[str, Any]
+) -> None:
+    response = capacity_site.save("delete", entry=2, **values)
     assert response.status_code == 400, response.content
     assert response.json()["code"] == "invalid_request"
     assert not PlantEvent.objects.filter(plant=capacity_site.plant, action="capacity_changed")
@@ -700,6 +851,17 @@ def test_the_first_difference_of_equal_lists_is_none() -> None:
     rows = (Row(1, EARLIEST, 93.01, 121.08), Row(2, STEP, 100, 130.48))
     assert first_difference(rows, rows) is None
     assert first_difference(rows, rows[:1]) == STEP
+
+
+def test_the_dated_limits_keep_the_first_row_of_each_run_of_equal_limits() -> None:
+    rows = (
+        Row(1, EARLIEST, 93.01, 121.08),
+        Row(2, STEP, 93.01, 121.08),
+        Row(3, TODAY, 100, 130.48),
+        Row(4, PLANNED, 93.01, 121.08),
+    )
+    assert limit_changes(rows) == (rows[0], rows[2], rows[3])
+    assert limit_changes(()) == ()
 
 
 def test_a_day_before_the_earliest_row_is_not_covered() -> None:
