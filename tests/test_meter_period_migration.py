@@ -66,6 +66,20 @@ def stored_starts(plant: Plant) -> list[tuple[int, int]]:
         return [tuple(row) for row in cursor.fetchall()]
 
 
+def record_periods(capsys: pytest.CaptureFixture[str]) -> str:
+    """Take the schema back before the meter periods and forward through them; what the
+    migration printed. The caller restores the leaf schema."""
+    capsys.readouterr()
+    migrate_schema(BEFORE)
+    call_command("migrate", *PERIODS, interactive=False, verbosity=0)
+    return capsys.readouterr().out
+
+
+def line(plant: Plant, revision: int, outcome: str) -> str:
+    link = EpiasConnection.objects.get(plant=plant)
+    return f"EPIAS meter periods: connection {link.pk} revision {revision} {outcome}."
+
+
 def without_settlement_jobs(plant: Plant) -> list[date]:
     """Delete the current revision's settlement jobs; the months they requested."""
     linked = EpiasConnection.objects.get(plant=plant)
@@ -333,12 +347,9 @@ def test_the_migration_joins_only_revisions_the_stored_evidence_proves_continuou
     hole = live_shape(monkeypatch, live, admin)
     held = second_plant(system, monkeypatch, name="Held")
     earlier_decision, earlier_stop, held_scan = held_with_earlier_facts(monkeypatch, system, held)
-    capsys.readouterr()
 
     try:
-        migrate_schema(BEFORE)
-        call_command("migrate", *PERIODS, interactive=False, verbosity=0)
-        printed = capsys.readouterr().out
+        printed = record_periods(capsys)
         assert stored_starts(replaced) == [(1, 1), (2, 1), (3, 3), (4, 3)]
         assert stored_starts(handed) == [(1, 1), (2, 2)]
         assert stored_starts(holder) == [(1, 1)]
@@ -348,10 +359,6 @@ def test_the_migration_joins_only_revisions_the_stored_evidence_proves_continuou
         assert stored_starts(held) == [(1, 1), (2, 1)]
     finally:
         forward()
-
-    def line(plant: Plant, revision: int, outcome: str) -> str:
-        link = EpiasConnection.objects.get(plant=plant)
-        return f"EPIAS meter periods: connection {link.pk} revision {revision} {outcome}."
 
     for plant, revision, outcome in (
         (replaced, 2, "joined revision 1"),
