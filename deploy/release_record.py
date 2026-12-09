@@ -13,6 +13,11 @@ from deploy.reset_database import Host, Record, Session
 # The installer prints the name into a shell command: no whitespace, quotes, NUL or dot segments.
 OBJECT = re.compile(r"postgres(?:/[A-Za-z0-9_.-]+)+\.dump")
 PRERELEASE = "-prerelease-"
+# The reset helper's marker is uuid4().hex; the installer's is {"revision", "started_at"}.
+HELPER_MARKER = re.compile(r"[0-9a-f]{32}")
+REVISION = re.compile(r"[0-9a-f]{40}")
+# install-release.sh names a release directory <commit>-<image digest prefix>.
+RELEASE_NAME = re.compile(r"[0-9a-f]{40}-[0-9a-f]{12}")
 
 
 def valid_object(value: object) -> str | None:
@@ -39,6 +44,41 @@ def held_session(host: Host) -> Session | None:
     session = reset_database.current_session(host)
     if session is not None and valid_object(session.object) is None:
         raise ValueError("it names no valid archive object")
+    return session
+
+
+def installer_revision(marker: str) -> str | None:
+    try:
+        record = json.loads(marker)
+    except ValueError:
+        return None
+    if not isinstance(record, dict) or not isinstance(record.get("started_at"), str):
+        return None
+    revision = record.get("revision")
+    return revision if isinstance(revision, str) and REVISION.fullmatch(revision) else None
+
+
+def readable_session(host: Host) -> Session | None:
+    session = held_session(host)
+    if session is None:
+        return None
+    releases = host.release.resolve().parent
+    if not (
+        isinstance(session.marker, str)
+        and type(session.replaced) is bool
+        and type(session.restoring) is bool
+        and isinstance(session.release, str)
+        and RELEASE_NAME.fullmatch(session.release)
+        and (releases / session.release).is_dir()
+    ):
+        raise ValueError("the session does not name a database of a release directory")
+    return session
+
+
+def valid_session(host: Host) -> Session | None:
+    session = readable_session(host)
+    if session is not None and session.replaced is not True:
+        raise ValueError("the session does not name a replaced database of a release directory")
     return session
 
 

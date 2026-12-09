@@ -24,13 +24,9 @@ from deploy import (
     reset_database,
 )
 from deploy import host as host_files
-from deploy.reset_database import Host, RefusedError, Session, StartFailedError, print_safely
+from deploy.release_record import HELPER_MARKER, installer_revision, valid_session
+from deploy.reset_database import Host, RefusedError, StartFailedError, print_safely
 
-# The reset helper's marker is uuid4().hex; the installer's is {"revision", "started_at"}.
-HELPER_MARKER = re.compile(r"[0-9a-f]{32}")
-REVISION = re.compile(r"[0-9a-f]{40}")
-# install-release.sh names a release directory <commit>-<image digest prefix>.
-RELEASE_NAME = re.compile(r"[0-9a-f]{40}-[0-9a-f]{12}")
 MARKER_DIGEST = re.compile(r"[0-9a-f]{64}")
 UNREADABLE_EVIDENCE = (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError)
 ATTEMPTS_PER_BOOT = 3
@@ -120,34 +116,6 @@ def unit_start_pending(host: Host, boot: str) -> Progress | None:
     if progress is None or progress.boot_id != boot or progress.phase != "starting":
         return None
     return progress
-
-
-def installer_revision(marker: str) -> str | None:
-    try:
-        record = json.loads(marker)
-    except ValueError:
-        return None
-    if not isinstance(record, dict) or not isinstance(record.get("started_at"), str):
-        return None
-    revision = record.get("revision")
-    return revision if isinstance(revision, str) and REVISION.fullmatch(revision) else None
-
-
-def valid_session(host: Host) -> Session | None:
-    session = release_record.held_session(host)
-    if session is None:
-        return None
-    releases = host.release.resolve().parent
-    if not (
-        isinstance(session.marker, str)
-        and session.replaced is True
-        and type(session.restoring) is bool
-        and isinstance(session.release, str)
-        and RELEASE_NAME.fullmatch(session.release)
-        and (releases / session.release).is_dir()
-    ):
-        raise ValueError("the session does not name a replaced database of a release directory")
-    return session
 
 
 def broker_record(host: Host) -> tuple[str, list[str]] | None:
