@@ -12,6 +12,7 @@ SATELLITE_SOURCE = "dwd_mtg_open_meteo"
 SATELLITE_MODEL = "dwd_sis_europe_africa_v4"
 HOUR = timedelta(hours=1)
 MAX_HOURS = 12 * 24
+ARCHIVE_START = datetime(2026, 2, 14, tzinfo=UTC)
 
 
 @dataclass(frozen=True, slots=True)
@@ -49,7 +50,7 @@ def fetch_satellite(
         raise OpenMeteoError("paid_mode_required", retryable=False)
     if not (
         HOUR <= request.end - request.start <= MAX_HOURS * HOUR
-        and request.start >= datetime(2026, 2, 14, tzinfo=UTC)
+        and request.start >= ARCHIVE_START
         and all(
             bound.tzinfo == UTC and bound == bound.replace(minute=0, second=0, microsecond=0)
             for bound in (request.start, request.end)

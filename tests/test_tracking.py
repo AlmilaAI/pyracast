@@ -30,6 +30,10 @@ REFERENCE_CHAIN_V2 = json.loads((FIXTURES / "tracking_gain_reference_v2.json").r
 # modules (see docs/IRRADIANCE.md, "Tracking geometry transfer"). Compared to a relative 1e-12
 # because the platform libm differs in the last bits.
 GOLDEN_V1 = json.loads((FIXTURES / "tracking_v1_golden.json").read_text("utf-8"))
+# Outputs of origin/main ba18431 with a decomposition zenith apart from the geometry zenith
+# (edges at the GHI floor, the zenith cutoff, the clearness clamp and the gain cap, then seeded
+# random rows) and of interval_gain under v2, as float.hex.
+GOLDEN_TWO_ZENITHS = json.loads((FIXTURES / "tracking_two_zenith_golden.json").read_text("utf-8"))
 GOLDEN_REL_TOL = 1e-12
 assert REFERENCE_CHAIN, "Tracker gain reference table must contain cases."
 assert REFERENCE_CHAIN_V2, "Tracker gain v2 reference table must contain cases."
@@ -102,6 +106,32 @@ def test_v1_interval_gain_equals_main() -> None:
                 row[3],
                 row[4],
                 model=MODEL_V1,
+            ),
+            row[5],
+        )
+    ] == []
+
+
+def test_the_gain_with_two_zeniths_equals_main() -> None:
+    rows = GOLDEN_TWO_ZENITHS["tracking_gain"]
+    assert len(rows) == 313
+    assert [row for row in rows if not _matches_golden(tracking_gain(*row[:5]), row[5])] == []
+
+
+def test_v2_interval_gain_equals_main() -> None:
+    rows = GOLDEN_TWO_ZENITHS["interval_gain_v2"]
+    assert len(rows) == 144
+    assert [
+        row
+        for row in rows
+        if not _matches_golden(
+            interval_gain(
+                datetime.fromisoformat(row[0]),
+                datetime.fromisoformat(row[1]),
+                row[2],
+                row[3],
+                row[4],
+                model=MODEL_V2,
             ),
             row[5],
         )

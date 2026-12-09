@@ -1,5 +1,6 @@
 from datetime import UTC, datetime
 from math import acos, atan2, cos, degrees, pi, radians, sin, sqrt
+from typing import NamedTuple
 
 from astral import Observer, sun
 
@@ -62,31 +63,32 @@ def _rotation(across_axis: float, vertical: float) -> float:
     return max(-MAX_ROTATION_DEGREES, min(MAX_ROTATION_DEGREES, rotation))
 
 
-def tracking_gain(
-    reference_fraction: float,
+def reference_ghi(reference_fraction: float) -> float:
+    """Horizontal irradiance in W/m2 that the reference curve maps to `reference_fraction`."""
+    discriminant = REFERENCE_LINEAR**2 + 4 * REFERENCE_QUADRATIC * reference_fraction
+    return 1000 * (sqrt(max(discriminant, 0.0)) - REFERENCE_LINEAR) / (2 * REFERENCE_QUADRATIC)
+
+
+def plane_gain(
+    ghi_wm2: float,
     decomposition_zenith: float,
     geometry_zenith: float,
     azimuth: float,
     day_of_year: int,
 ) -> float:
-    """Ratio of tracker plane output to horizontal output for one interval mean.
+    """Ratio of tracker plane output to horizontal output for one interval mean GHI in W/m2.
 
-    `reference_fraction` is loss-free horizontal reference power per unit DC capacity;
-    angles are degrees with azimuth clockwise from north. The Erbs split takes
-    `decomposition_zenith`, rotation and transposition take `geometry_zenith`. Low sun
-    returns 1.
+    Angles are degrees with azimuth clockwise from north. The Erbs split takes
+    `decomposition_zenith`, rotation and transposition take `geometry_zenith`. Low sun or
+    darkness returns 1.
     """
-    if reference_fraction <= 0 or max(decomposition_zenith, geometry_zenith) >= MAX_ZENITH_DEGREES:
-        return 1.0
-    discriminant = REFERENCE_LINEAR**2 + 4 * REFERENCE_QUADRATIC * reference_fraction
-    ghi = 1000 * (sqrt(max(discriminant, 0.0)) - REFERENCE_LINEAR) / (2 * REFERENCE_QUADRATIC)
-    if ghi <= MIN_GHI_WM2:
+    if ghi_wm2 <= MIN_GHI_WM2 or max(decomposition_zenith, geometry_zenith) >= MAX_ZENITH_DEGREES:
         return 1.0
     extraterrestrial = _extraterrestrial(day_of_year)
     cos_decomposition = cos(radians(decomposition_zenith))
-    clearness = min(ghi / (extraterrestrial * max(cos_decomposition, _MIN_COS_ZENITH)), 1.0)
-    dhi = ghi * _diffuse_fraction(clearness)
-    dni = (ghi - dhi) / cos_decomposition
+    clearness = min(ghi_wm2 / (extraterrestrial * max(cos_decomposition, _MIN_COS_ZENITH)), 1.0)
+    dhi = ghi_wm2 * _diffuse_fraction(clearness)
+    dni = (ghi_wm2 - dhi) / cos_decomposition
     cos_zenith = cos(radians(geometry_zenith))
     across_axis = sin(radians(geometry_zenith)) * sin(radians(azimuth - 180))
     rotation = radians(_rotation(across_axis, cos_zenith))
@@ -96,10 +98,53 @@ def tracking_gain(
     plane = (
         dni * cos_incidence
         + dhi * (anisotropy * cos_incidence / cos_zenith + (1 - anisotropy) * sky_view)
-        + ghi * ALBEDO * (1 - sky_view)
+        + ghi_wm2 * ALBEDO * (1 - sky_view)
     )
-    excess = max(-200.0, min(600.0, plane - ghi))
-    return min(plane / ghi, MAX_GAIN) * (1 + RELATIVE_TEMPERATURE_PER_WM2 * excess)
+    excess = max(-200.0, min(600.0, plane - ghi_wm2))
+    return min(plane / ghi_wm2, MAX_GAIN) * (1 + RELATIVE_TEMPERATURE_PER_WM2 * excess)
+
+
+def tracking_gain(
+    reference_fraction: float,
+    decomposition_zenith: float,
+    geometry_zenith: float,
+    azimuth: float,
+    day_of_year: int,
+) -> float:
+    """`plane_gain` of the irradiance behind `reference_fraction`, the loss-free horizontal
+    reference power per unit DC capacity."""
+    if reference_fraction <= 0:
+        return 1.0
+    return plane_gain(
+        reference_ghi(reference_fraction),
+        decomposition_zenith,
+        geometry_zenith,
+        azimuth,
+        day_of_year,
+    )
+
+
+class _MidpointSun(NamedTuple):
+    decomposition_zenith: float
+    geometry_zenith: float
+    azimuth: float
+    day_of_year: int
+
+
+def _midpoint_sun(
+    start: datetime, end: datetime, latitude: float, longitude: float, model: str
+) -> _MidpointSun:
+    """The zeniths geometry version `model` takes at the interval midpoint for a sea-level
+    observer."""
+    if model not in MODELS:
+        raise ValueError("Unknown tracker geometry version")
+    midpoint = (start + (end - start) / 2).astimezone(UTC)
+    observer = Observer(latitude, longitude, 0.0)
+    apparent, azimuth = sun.zenith(observer, midpoint), sun.azimuth(observer, midpoint)
+    decomposition = (
+        apparent if model == MODEL_V1 else sun.zenith(observer, midpoint, with_refraction=False)
+    )
+    return _MidpointSun(decomposition, apparent, azimuth, midpoint.timetuple().tm_yday)
 
 
 def interval_gain(
@@ -111,16 +156,4 @@ def interval_gain(
     *,
     model: str,
 ) -> float:
-    """Evaluate the gain of geometry version `model` at the interval midpoint with a sea-level
-    observer."""
-    if model not in MODELS:
-        raise ValueError("Unknown tracker geometry version")
-    midpoint = (start + (end - start) / 2).astimezone(UTC)
-    observer = Observer(latitude, longitude, 0.0)
-    apparent, azimuth = sun.zenith(observer, midpoint), sun.azimuth(observer, midpoint)
-    decomposition = (
-        apparent if model == MODEL_V1 else sun.zenith(observer, midpoint, with_refraction=False)
-    )
-    return tracking_gain(
-        reference_fraction, decomposition, apparent, azimuth, midpoint.timetuple().tm_yday
-    )
+    return tracking_gain(reference_fraction, *_midpoint_sun(start, end, latitude, longitude, model))

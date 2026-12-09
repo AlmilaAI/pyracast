@@ -16,7 +16,14 @@ from pyracast.forecasts.models import (
 from pyracast.forecasts.sources import stored_intervals
 from pyracast.forecasts.trust import reference_problems
 from pyracast.irradiance import local_day_bounds
-from pyracast.openmeteo.satellite import HOUR, SatelliteRequest, SatelliteSeries
+from pyracast.openmeteo.satellite import (
+    ARCHIVE_START,
+    HOUR,
+    SATELLITE_MODEL,
+    SATELLITE_SOURCE,
+    SatelliteRequest,
+    SatelliteSeries,
+)
 from pyracast.plants.capacity import Row, covering, local_day
 from pyracast.plants.measurements import Measurement
 from pyracast.plants.models import MountingType, ObservationQuality, PlantConfiguration
@@ -26,7 +33,6 @@ from pyracast.plants.transfer import reference_power_mw, transfer_model
 SOLCAST_SOURCE = "solcast_estimated_actuals"
 HALF_HOUR = HOUR / 2
 MIN_ELEVATION_DEGREES = 15
-SATELLITE_START = datetime(2026, 2, 14, tzinfo=UTC)
 
 
 @dataclass(frozen=True, slots=True)
@@ -43,6 +49,12 @@ class PowerEvidence:
     snapshot_ids: tuple[int, ...] = ()
     # The hour's readings arrived but do not count: no collection job can change them.
     excluded: bool = False
+
+
+def reference_model(configuration: PlantConfiguration, source: str) -> str:
+    if source == SATELLITE_SOURCE:
+        return SATELLITE_MODEL
+    return transfer_model(configuration, None)
 
 
 def solcast_hours(
@@ -177,7 +189,7 @@ def satellite_request(
 ) -> SatelliteRequest | None:
     if not (-38 <= configuration.latitude <= 65 and -20 <= configuration.longitude < 60):
         return None
-    utc_hours = _full_hours(max(start, SATELLITE_START), end)
+    utc_hours = _full_hours(max(start, ARCHIVE_START), end)
     if not utc_hours:
         return None
     tilt = "nan" if configuration.mounting_type == MountingType.TRACKING else "0"

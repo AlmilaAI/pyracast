@@ -46,13 +46,13 @@ from pyracast.method_forecasts.outage_sources import (
     ReferenceHours,
     comparable_day,
     measured_hours,
+    reference_model,
     satellite_request,
     solcast_hours,
 )
 from pyracast.openmeteo.access import configured_access
 from pyracast.openmeteo.client import OpenMeteoError
 from pyracast.openmeteo.satellite import (
-    SATELLITE_MODEL,
     SATELLITE_SOURCE,
     SatelliteSeries,
     fetch_satellite,
@@ -82,7 +82,6 @@ from pyracast.plants.outage_signals import (
     recover_stop,
     short_stops,
 )
-from pyracast.plants.transfer import transfer_model
 from pyracast.regions.models import Region, approved_at_current_revision
 from pyracast.update_clock import update_windows
 
@@ -630,14 +629,8 @@ def _collect(
     return ReferenceHours({}, _satellite(claim, start, end))
 
 
-def _reference_model(claim: ScanClaim) -> str:
-    if claim.reference_source == OutageReferenceSource.SATELLITE:
-        return SATELLITE_MODEL
-    return transfer_model(claim.configuration, None)
-
-
 def _attach_scope(
-    signal: OutageSignal, claim: ScanClaim, references: ReferenceHours
+    signal: OutageSignal, claim: ScanClaim, references: ReferenceHours, model: str
 ) -> OutageSignal:
     configuration = claim.configuration
     source = signal.evidence.get("reference_source")
@@ -645,7 +638,7 @@ def _attach_scope(
         **signal.evidence,
         "configuration_id": configuration.pk,
         "measurement_basis": configuration.measurement_basis,
-        "reference_model": _reference_model(claim),
+        "reference_model": model,
         "meter_identity_revision_id": claim.measured_identity,
     }
     if source == SATELLITE_SOURCE and references.satellite is not None:
@@ -654,7 +647,7 @@ def _attach_scope(
     return replace(signal, evidence=evidence)
 
 
-def _open_short_stops(claim: ScanClaim) -> list[OutageSignal]:
+def _open_short_stops(claim: ScanClaim, model: str) -> list[OutageSignal]:
     configuration = claim.configuration
     # Only stops on days this scan has passed.
     rows = OutageCandidate.objects.filter(
@@ -667,7 +660,7 @@ def _open_short_stops(claim: ScanClaim) -> list[OutageSignal]:
         evidence__configuration_id=configuration.pk,
         evidence__meter_identity_revision_id=claim.measured_identity,
         evidence__reference_source=claim.reference_source,
-        evidence__reference_model=_reference_model(claim),
+        evidence__reference_model=model,
     ).order_by("-observed_through", "-pk")[:MAX_BATCH_DAYS]
     return [
         OutageSignal(
@@ -709,13 +702,14 @@ def evaluate_claim(claim: ScanClaim, now: datetime) -> ScanResult:
             DetectionDataStatus.REFERENCE_UNVERIFIED,
             None,
         )
+    model = reference_model(configuration, source)
     state = claim.state
     signals: list[OutageSignal] = []
     processed, usable = claim.previous, claim.last_usable_at
     status = DetectionDataStatus.PENDING
     bounds: tuple[datetime, datetime] | None = None
     references = ReferenceHours({}, None)
-    awaiting_recovery = _open_short_stops(claim)
+    awaiting_recovery = _open_short_stops(claim, model)
     if claim.start_day <= claim.end_day:
         zone = configuration.timezone
         start = local_day_bounds(claim.start_day, zone)[0]
@@ -821,7 +815,7 @@ def evaluate_claim(claim: ScanClaim, now: datetime) -> ScanResult:
     if active is not None:
         signals.append(active)
     return ScanResult(
-        [_attach_scope(signal, claim, references) for signal in signals],
+        [_attach_scope(signal, claim, references, model) for signal in signals],
         processed,
         usable,
         state,
