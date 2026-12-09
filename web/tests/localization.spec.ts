@@ -54,14 +54,13 @@ async function mockLanguage(page: Page, initial: Language, anonymous = false) {
 
 test("a Turkish public signup applies guest language before showing the form and keeps a later choice", async ({
     page,
+    baseURL,
 }) => {
-    await page.context().addCookies([
-        {
-            name: "pyracast_language",
-            value: "en",
-            url: "http://127.0.0.1:3100",
-        },
-    ]);
+    await page
+        .context()
+        .addCookies([
+            { name: "pyracast_language", value: "en", url: baseURL! },
+        ]);
     await mockLanguage(page, "en", true);
     let release!: () => void;
     const pending = new Promise<void>((resolve) => {
@@ -236,14 +235,13 @@ test("focus reads wait while the language hand-off is pending or failed", async 
 
 test("a resolved account language overrides the browser and stale cookie without flashing another workspace", async ({
     page,
+    baseURL,
 }) => {
-    await page.context().addCookies([
-        {
-            name: "pyracast_language",
-            value: "en",
-            url: "http://127.0.0.1:3100",
-        },
-    ]);
+    await page
+        .context()
+        .addCookies([
+            { name: "pyracast_language", value: "en", url: baseURL! },
+        ]);
     await mockLanguage(page, "tr");
     await page.addInitScript(() => {
         const headings: string[] = [];

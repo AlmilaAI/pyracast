@@ -1,11 +1,8 @@
 import json
 import os
 import re
-import runpy
-import shlex
 import shutil
 import subprocess
-import sys
 from collections.abc import Sequence
 from pathlib import Path
 from unittest.mock import Mock
@@ -15,6 +12,7 @@ import pytest
 
 from scripts import check
 from scripts.check_stages import run_command
+from tests.support.locked_scripts import run_web_check_script
 
 
 @pytest.fixture(autouse=True)
@@ -431,22 +429,6 @@ def test_hosted_gate_requires_install_success_and_usable_web_tools(
         assert "SKIPPED web:" not in output
 
 
-def run_local_npm_script(
-    monkeypatch: pytest.MonkeyPatch,
-    script: str,
-    arguments: tuple[str, ...] = (),
-) -> None:
-    root = Path(check.__file__).resolve().parents[1]
-    web = root / "web"
-    package = json.loads((web / "package.json").read_text(encoding="utf-8"))
-    command = shlex.split(package["scripts"][script])
-    assert command[:4] == ["uv", "run", "--locked", "python"]
-    monkeypatch.chdir(web)
-    monkeypatch.syspath_prepend(str(root / "scripts"))
-    monkeypatch.setattr(sys, "argv", [*command[4:], *arguments])
-    runpy.run_path(command[4], run_name="__main__")
-
-
 @pytest.mark.parametrize(
     ("script", "suite", "suite_exit", "lint_exit", "arguments"),
     [
@@ -480,7 +462,7 @@ def test_local_npm_check_runs_its_selected_checks_and_keeps_the_first_exit(
     commands = record_stage_runs(monkeypatch, failures)
     monkeypatch.setattr(shutil, "which", lambda name: "npm" if name == "npm" else None)
     with pytest.raises(SystemExit) as result:
-        run_local_npm_script(monkeypatch, script, arguments)
+        run_web_check_script(monkeypatch, script, arguments)
 
     assert result.value.code == (lint_exit or suite_exit)
     observed = [parts[-2:] for parts, _ in commands]
@@ -505,7 +487,7 @@ def test_local_typecheck_runs_only_type_generation_and_its_consumer(
     monkeypatch.setattr(shutil, "which", lambda name: "npm" if name == "npm" else None)
 
     with pytest.raises(SystemExit) as result:
-        run_local_npm_script(monkeypatch, "typecheck")
+        run_web_check_script(monkeypatch, "typecheck")
 
     assert result.value.code == typegen_exit
     assert [parts[-2:] for parts, _ in commands] == [
@@ -533,7 +515,7 @@ def test_local_static_entrypoint_rejects_invalid_inputs_before_starting_checks(
     monkeypatch.setattr(shutil, "which", lambda name: npm if name == "npm" else None)
 
     with pytest.raises(SystemExit) as result:
-        run_local_npm_script(monkeypatch, "check:static", arguments)
+        run_web_check_script(monkeypatch, "check:static", arguments)
 
     assert result.value.code == 2
     assert commands == []

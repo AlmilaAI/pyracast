@@ -1,7 +1,12 @@
 import path from "node:path";
 
-export const productionServer =
-    process.env.PLAYWRIGHT_COVERAGE === "1" || !!process.env.CI;
+type Environment = Record<string, string | undefined>;
+
+function servesProductionBuild(env: Environment): boolean {
+    return env.PLAYWRIGHT_COVERAGE === "1" || !!env.CI;
+}
+
+export const productionServer = servesProductionBuild(process.env);
 export const serverInspector = { host: "127.0.0.1", port: 9102 };
 const coveragePort = 3102;
 export const coverageLockPort = 9103;
@@ -11,7 +16,7 @@ export const coverageOrigin = `http://127.0.0.1:${coveragePort}`;
 export const coverageReadinessPath = "/identity/microsoft.svg";
 
 export function coverageRun(
-    env: Record<string, string | undefined> = process.env,
+    env: Environment = process.env,
 ): string | undefined {
     if (env.PLAYWRIGHT_COVERAGE !== "1") return undefined;
     const run = env[coverageRunVariable];
@@ -26,8 +31,27 @@ export function serverSnapshots(run: string): string {
     return path.resolve("coverage", "v8", run);
 }
 
-export function serverOrigin(coverageRun: boolean): string {
-    return coverageRun ? coverageOrigin : "http://127.0.0.1:3100";
+const webPortVariable = "PLAYWRIGHT_WEB_PORT";
+const defaultWebPort = 3100;
+
+function webTestPort(env: Environment): number {
+    const value = env[webPortVariable];
+    if (!value) return defaultWebPort;
+    const port = Number(value);
+    if (!/^\d+$/.test(value) || port < 1024 || port > 65535)
+        throw new Error(
+            `${webPortVariable} must be a port number from 1024 to 65535`,
+        );
+    return port;
+}
+
+export function serverOrigin(
+    coverageRun: boolean,
+    env: Environment = process.env,
+): string {
+    return coverageRun
+        ? coverageOrigin
+        : `http://127.0.0.1:${webTestPort(env)}`;
 }
 
 type WebServer = {
@@ -38,8 +62,11 @@ type WebServer = {
     timeout: number;
 };
 
-export function webServer(run: string | undefined): WebServer {
-    const origin = serverOrigin(!!run);
+export function webServer(
+    run: string | undefined,
+    env: Environment = process.env,
+): WebServer {
+    const origin = serverOrigin(!!run, env);
     const start = `npm start -- --port ${new URL(origin).port}`;
     const settings = { timeout: 120_000 };
     return run
@@ -52,11 +79,11 @@ export function webServer(run: string | undefined): WebServer {
           }
         : {
               ...settings,
-              command: productionServer
+              command: servesProductionBuild(env)
                   ? start
                   : `npm run dev -- --port ${new URL(origin).port}`,
               env: {},
               url: origin,
-              reuseExistingServer: !process.env.CI,
+              reuseExistingServer: !env.CI,
           };
 }

@@ -177,13 +177,14 @@ async function replaceCodes(page: Page) {
 
 test("a viewer enrolls with one code and receives the recovery codes with the activation", async ({
     page,
+    baseURL,
 }) => {
     const state = await mockTwoFactor(page, { viewer: true });
     const leakedRequests: string[] = [];
     page.on("request", (request) => {
         const url = new URL(request.url());
         if (
-            url.origin !== "http://127.0.0.1:3100" &&
+            url.origin !== new URL(baseURL!).origin &&
             (request.url().includes(secret) ||
                 request.url().includes("otpauth"))
         )
