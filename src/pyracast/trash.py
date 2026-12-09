@@ -168,6 +168,7 @@ def trash_region(access: WorkspaceAccess, tenant_id: int, region_id: int) -> Reg
         cancel_open_deliveries(
             NotificationDelivery.objects.filter(schedule__region=region),
             NotificationDeliveryError.DEFINITION_TRASHED,
+            now,
         )
         record_audit(
             actor=actor, region=region, action=AuditAction.REGION_TRASHED, revision=region.revision

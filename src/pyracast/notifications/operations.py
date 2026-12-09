@@ -348,7 +348,9 @@ def record_schedule_update(actor: User, schedule: ReminderSchedule, resolved: Re
     )
 
 
-def _cancel_withdrawn(schedule: ReminderSchedule, settings: ReminderSettings) -> None:
+def _cancel_withdrawn(
+    schedule: ReminderSchedule, settings: ReminderSettings, now: datetime
+) -> None:
     """Cancels the open deliveries this save takes away: every one when email is turned off,
     else those whose local clock is no longer a sending time."""
     deliveries = NotificationDelivery.objects.filter(schedule=schedule)
@@ -360,7 +362,7 @@ def _cancel_withdrawn(schedule: ReminderSchedule, settings: ReminderSettings) ->
             if slot_clock(slot, timezone) not in settings.times
         ]
         deliveries = deliveries.filter(pk__in=withdrawn)
-    cancel_open_deliveries(deliveries, NotificationDeliveryError.CANCELLED_BY_SETTINGS_CHANGE)
+    cancel_open_deliveries(deliveries, NotificationDeliveryError.CANCELLED_BY_SETTINGS_CHANGE, now)
 
 
 def configure_reminders(
@@ -445,7 +447,7 @@ def configure_reminders(
             schedule, explicit, planned, selected_roles=roles, stored_roles=stored_roles
         )
         chosen = store_member_choices(schedule, decided)
-        _cancel_withdrawn(schedule, submitted)
+        _cancel_withdrawn(schedule, submitted, now)
         schedule.enabled, schedule.times, schedule.language = (
             enabled,
             list(submitted.times),
