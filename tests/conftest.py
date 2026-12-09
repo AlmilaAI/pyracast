@@ -89,6 +89,7 @@ TOOLING = frozenset(
         "test_suite_conventions",
         "test_tracker_geometry_evaluation",
         "test_translations",
+        "test_transmitting_mail",
         "test_version_pins",
     }
 )
