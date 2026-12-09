@@ -15,7 +15,7 @@
   {% elif work_window == "all" %}<div class="panel-head"><p>{% translate "All work." %}</p><a class="text-link" href="{% url 'admin:workspace_operations' %}{{ window_links.recent }}">{% translate "Show recent and open work" %}</a></div>{% endif %}
   {% if show_dispatch %}
   <section class="panel" aria-labelledby="dispatch-title">
-    <div class="panel-head"><h2 id="dispatch-title">{% translate "Workers" %}</h2><p class="row-meta">{% translate "Queue counts are a diagnostic; only a message broker that does not answer or a work queue the broker has not declared changes the health result." %}</p></div>
+    <div class="panel-head"><h2 id="dispatch-title">{% translate "Workers" %}</h2></div>
       <div class="table-wrap" role="region" aria-labelledby="dispatch-title" tabindex="0">
         <table class="table table--stack">
           <thead>

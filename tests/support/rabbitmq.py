@@ -14,6 +14,7 @@ class FakeRabbitmq:
         self.reachable = True
         self.refusal: int | None = None
         self.queues: dict[str, list[bytes]] = {}
+        self.consumers: dict[str, int] = {}
         self.channels: list[FakeChannel] = []
         self.attempts = 0
 
@@ -86,7 +87,9 @@ class FakeChannel:
             )
         messages = queues.setdefault(queue, [])
         return SimpleNamespace(
-            method=SimpleNamespace(message_count=len(messages), consumer_count=0)
+            method=SimpleNamespace(
+                message_count=len(messages), consumer_count=server.consumers.get(queue, 0)
+            )
         )
 
     def basic_publish(

@@ -162,12 +162,20 @@ def monitoring() -> str:
     return MONITORING.read_text(encoding="utf-8")
 
 
-def operations_alerts() -> dict[str, str]:
+def alert_entries() -> dict[str, dict[str, str]]:
+    """Each operations_alerts entry's attributes by policy key; every entry is one line."""
     block = re.search(r"^  operations_alerts = \{\n(.*?)\n  \}$", monitoring(), re.S | re.M)
     assert block
-    return dict(
-        re.findall(r'^\s+(\w+)\s*=\s*\{\s*event\s*=\s*"(pyracast_[a-z_]+)"', block[1], re.M)
-    )
+    alerts: dict[str, dict[str, str]] = {}
+    for line in block[1].splitlines():
+        entry = re.fullmatch(r"\s+(\w+)\s*=\s*\{(.*)\}", line)
+        assert entry, line
+        alerts[entry[1]] = dict(re.findall(r'(\w+)\s*=\s*"([^"]*)"', entry[2]))
+    return alerts
+
+
+def operations_alerts() -> dict[str, str]:
+    return {key: alert["event"] for key, alert in alert_entries().items()}
 
 
 def log_policies() -> dict[str, list[str]]:
@@ -296,7 +304,7 @@ def test_each_alerted_event_has_its_own_policy_and_the_existing_keys_keep_their_
     )
     rates = alert_rates()
     assert {key: rates.get(key, "3600s") for key in alerts} == {
-        key: "14400s" if key == "steps_waiting" else "3600s" for key in alerts
+        key: "14400s" if key in ("steps_waiting", "delivery") else "3600s" for key in alerts
     }
     assert '"${each.value.event}: ${each.value.description} ' in policy
     assert "alert_policy_per_event" not in monitoring()
@@ -445,10 +453,23 @@ def test_a_test_alert_names_an_event_of_the_vocabulary(
     assert "invalid choice" in capsys.readouterr().err
 
 
+def alert_labels() -> dict[str, tuple[str, str]]:
+    """Each labelled policy's extracted line field and its word in the mail; a label needs both."""
+    return {
+        key: (alert["label"], alert["label_title"])
+        for key, alert in alert_entries().items()
+        if "label" in alert or "label_title" in alert
+    }
+
+
+def alert_descriptions() -> dict[str, str]:
+    return {key: alert["description"] for key, alert in alert_entries().items()}
+
+
 def alert_rates() -> dict[str, str]:
-    block = re.search(r"^  operations_alerts = \{\n(.*?)\n  \}$", monitoring(), re.S | re.M)
-    assert block
-    return dict(re.findall(r'^\s+(\w+)\s*=\s*\{[^}]*rate_limit\s*=\s*"(\d+s)"', block[1], re.M))
+    return {
+        key: alert["rate_limit"] for key, alert in alert_entries().items() if "rate_limit" in alert
+    }
 
 
 def test_steps_waiting_page_through_their_own_policy_at_most_every_four_hours(
@@ -465,7 +486,7 @@ def test_steps_waiting_page_through_their_own_policy_at_most_every_four_hours(
         "steps_waiting"
     ]
     assert operations_alerts()["delivery"] == "pyracast_delivery_unhealthy"
-    assert alert_rates() == {"steps_waiting": "14400s"}
+    assert alert_rates() == {"steps_waiting": "14400s", "delivery": "14400s"}
     assert 'period = lookup(each.value, "rate_limit", "3600s")' in policy
 
 
@@ -476,9 +497,16 @@ RELEASE_RECOVERY_STATES = {
     "migration_may_have_started",
     "support_changed",
     "attempts_spent",
-    "start_failed",
     "restart_inputs_unavailable",
-    "over_an_hour",
+    "longer_than_a_release",
+}
+# Journal lines only: the host serves or retries, or another event already alerts.
+JOURNAL_RECOVERY_STATES = {
+    "database_unchanged",
+    "promoted",
+    "unit_start_unfinished",
+    "unit_start_failed",
+    "start_failed",
 }
 RECOVERY_TEXTS = (
     RUNBOOK,
@@ -514,20 +542,25 @@ def test_every_blocked_release_line_names_the_state_the_host_assessed() -> None:
 
 
 def test_the_release_blocked_alert_extracts_the_state_and_shows_it() -> None:
-    alerts = re.search(r"^  operations_alerts = \{\n(.*?)\n  \}$", monitoring(), re.S | re.M)
     policy = " ".join(
         resources(monitoring(), "google_monitoring_alert_policy")["operations"].split()
     )
 
-    assert alerts
+    assert alert_entries()["release_blocked"] == {
+        "event": "pyracast_release_blocked",
+        "description": "A release keeps the site in maintenance and the host cannot recover it "
+        "by itself, or has for more than 30 minutes.",
+        "label": "recovery",
+        "label_title": "State",
+    }
     assert (
-        'description = "A release keeps the site in maintenance and the host cannot recover it '
-        'by itself, or has for more than an hour." }'
-    ) in alerts[1]
-    assert 'each.key == "release_blocked" ? { recovery = "EXTRACT(jsonPayload.recovery)" }' in (
-        policy
-    )
-    assert 'each.key == "release_blocked" ? " State: $${log.extracted_label.recovery}."' in policy
+        'label_extractors = lookup(each.value, "label", null) == null ? null : '
+        '{ (each.value.label) = "EXTRACT(jsonPayload.${each.value.label})" }'
+    ) in policy
+    assert (
+        'lookup(each.value, "label", null) == null ? "" : '
+        '" ${each.value.label_title}: $${log.extracted_label.${each.value.label}}."'
+    ) in policy
 
 
 def test_the_runbook_says_what_to_do_in_each_state_the_host_reports() -> None:
@@ -540,12 +573,66 @@ def test_the_runbook_says_what_to_do_in_each_state_the_host_reports() -> None:
 
     assert section
     listed = re.findall(r"^- `([a-z_]+)`: \S", section[1], re.M)
-    assert sorted(listed) == sorted(
-        RELEASE_RECOVERY_STATES
-        | {"database_unchanged", "promoted", "unit_start_unfinished", "unit_start_failed"}
-    )
+    assert sorted(listed) == sorted(RELEASE_RECOVERY_STATES | JOURNAL_RECOVERY_STATES)
     assert "`database_unchanged`" in means
     assert "`promoted`" in means
     assert "`unit_start_unfinished`" in means
     for path in RECOVERY_TEXTS:
         assert "within a minute" not in path.read_text(encoding="utf-8"), path
+
+
+def test_the_delivery_alert_is_labelled_by_its_lasting_checks_and_repeats_every_four_hours(
+    written: Callable[[str, bool], dict[str, Any]],
+) -> None:
+    line = written("pyracast_delivery_unhealthy", True)
+
+    assert alert_labels() == {
+        "release_blocked": ("recovery", "State"),
+        "delivery": ("checks", "Checks"),
+    }
+    assert line["jsonPayload"]["checks"] == "overdue_collections"
+    assert alert_rates()["delivery"] == "14400s"
+    assert alert_descriptions()["delivery"] == (
+        "Delivery checks have failed for twenty minutes; the line names them in checks, with "
+        "their counts."
+    )
+
+
+def test_the_delivery_line_names_its_lasting_checks_and_both_queue_lists() -> None:
+    (unhealthy, check, _) = {row[0]: row[1:] for row in runbook_rows()}[
+        "`pyracast_delivery_unhealthy`"
+    ]
+
+    assert EVENTS["pyracast_delivery_unhealthy"].sample == {
+        "alarms": {"overdue_collections": 1},
+        "dispatch_phases": [],
+        "broker_unreachable": False,
+        "missing_queues": [],
+        "unconsumed_queues": [],
+        "checks": "overdue_collections",
+    }
+    assert {call.fields for call in writes()["pyracast_delivery_unhealthy"]} == {
+        frozenset(EVENTS["pyracast_delivery_unhealthy"].sample),
+        frozenset({"outcome", "exit_status", "checks"}),
+    }
+    for term in ("20 minutes", "`checks`", "`unconsumed_queues`"):
+        assert term in unhealthy
+    assert "pyracast check_delivery_health" in check
+
+
+def test_the_policy_texts_say_what_the_lines_say() -> None:
+    descriptions = alert_descriptions()
+
+    assert descriptions["runtime"] == (
+        "A service stays unhealthy and the watchdog does not heal it: the heal failed, three "
+        "heals within an hour were spent, or it is not restarted (heal and reason say which); "
+        "or pyracast.service is stopped outside a release."
+    )
+    assert descriptions["release_blocked"] == (
+        "A release keeps the site in maintenance and the host cannot recover it by itself, or "
+        "has for more than 30 minutes."
+    )
+    assert descriptions["backup"] == (
+        "A database backup failed, or none was verified within 90 minutes of the last one or of "
+        "a maintenance's end."
+    )

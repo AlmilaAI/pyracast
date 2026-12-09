@@ -149,6 +149,9 @@ LISTED_BECAUSE = {
     "provider_cooldowns": gettext_lazy("Provider delay until"),
     "weather_history_no_data": PRESENTATION["weather_history_no_data"].help,
     "weather_history_load_limit": gettext_lazy("Load limit reached"),
+    "overdue_method_jobs": gettext_lazy("The morning update is waiting past its time."),
+    "interrupted_method_jobs": gettext_lazy("The morning update was interrupted."),
+    "failed_method_jobs": gettext_lazy("The morning update failed."),
 }
 
 

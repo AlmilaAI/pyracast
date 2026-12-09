@@ -306,7 +306,7 @@ class Channel:
         )
 
 
-def test_the_broker_section_reports_each_queue_and_its_counts_never_decide_health(
+def test_the_broker_section_reports_each_queue_and_dead_letters_or_idle_queues_never_decide_health(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     system = make_system(approved=True)
@@ -348,8 +348,27 @@ def test_the_broker_section_reports_each_queue_and_its_counts_never_decide_healt
             "outages": {"messages": 4, "consumers": 1, "dead_letters": 1, **declared},
         },
     }
+    assert (report["missing_queues"], report["unconsumed_queues"]) == ([], [])
     assert all(passive for _, passive in channel.declared)
     assert broker.closed == 1
+
+
+def test_a_queue_holding_messages_without_a_consumer_turns_the_report_unhealthy(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system = make_system(approved=True)
+    recent_forecast(system)
+    dispatched()
+    counts = {queue: (0, 1) for queue in QUEUES} | {xq_name(queue): (0, 0) for queue in QUEUES}
+    channel = Channel(counts | {"method": (2, 0), "calibration": (0, 0), xq_name("epias"): (5, 0)})
+    broker = Broker(channel)
+
+    report, failed = printed(monkeypatch, broker=lambda: cast(RabbitmqBroker, broker))
+
+    assert failed is True
+    assert report["missing_queues"] == []
+    assert report["unconsumed_queues"] == ["method"]
+    assert report["alarms"] == {}
 
 
 @pytest.mark.parametrize("phase", ["method", "outage_detection"])
@@ -425,6 +444,7 @@ def fake_broker_report(
     rabbitmq.declare(*declared)
     rabbitmq.refusal = refusal
     rabbitmq.queues["default"].extend([b"waiting"] * 2)
+    rabbitmq.consumers["default"] = 1
     report, failed = printed(
         monkeypatch,
         broker=lambda: RabbitmqBroker(url="amqp://broker.invalid/", confirm_delivery=True),
@@ -451,9 +471,10 @@ def test_a_work_queue_the_broker_has_not_declared_fails_the_report_and_keeps_the
         "missing": True,
         "dead_letters_missing": True,
     }
+    assert (report["missing_queues"], report["unconsumed_queues"]) == (["notifications"], [])
     assert report["broker"]["queues"]["default"] == {
         "messages": 2,
-        "consumers": 0,
+        "consumers": 1,
         "dead_letters": 0,
         "missing": False,
         "dead_letters_missing": False,
