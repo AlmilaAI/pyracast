@@ -162,12 +162,20 @@ def monitoring() -> str:
     return MONITORING.read_text(encoding="utf-8")
 
 
-def operations_alerts() -> dict[str, str]:
+def alert_entries() -> dict[str, dict[str, str]]:
+    """Each operations_alerts entry's attributes by policy key; every entry is one line."""
     block = re.search(r"^  operations_alerts = \{\n(.*?)\n  \}$", monitoring(), re.S | re.M)
     assert block
-    return dict(
-        re.findall(r'^\s+(\w+)\s*=\s*\{\s*event\s*=\s*"(pyracast_[a-z_]+)"', block[1], re.M)
-    )
+    alerts: dict[str, dict[str, str]] = {}
+    for line in block[1].splitlines():
+        entry = re.fullmatch(r"\s+(\w+)\s*=\s*\{(.*)\}", line)
+        assert entry, line
+        alerts[entry[1]] = dict(re.findall(r'(\w+)\s*=\s*"([^"]*)"', entry[2]))
+    return alerts
+
+
+def operations_alerts() -> dict[str, str]:
+    return {key: alert["event"] for key, alert in alert_entries().items()}
 
 
 def log_policies() -> dict[str, list[str]]:
@@ -446,29 +454,22 @@ def test_a_test_alert_names_an_event_of_the_vocabulary(
 
 
 def alert_labels() -> dict[str, tuple[str, str]]:
-    """Each policy's extracted line field and its word in the mail, as the template renders them."""
-    block = re.search(r"^  operations_alerts = \{\n(.*?)\n  \}$", monitoring(), re.S | re.M)
-    assert block
+    """Each labelled policy's extracted line field and its word in the mail; a label needs both."""
     return {
-        key: (field, title)
-        for key, field, title in re.findall(
-            r'^\s+(\w+)\s*=\s*\{[^}]*\blabel\s*=\s*"(\w+)",\s*label_title\s*=\s*"(\w+)"',
-            block[1],
-            re.M,
-        )
+        key: (alert["label"], alert["label_title"])
+        for key, alert in alert_entries().items()
+        if "label" in alert or "label_title" in alert
     }
 
 
 def alert_descriptions() -> dict[str, str]:
-    block = re.search(r"^  operations_alerts = \{\n(.*?)\n  \}$", monitoring(), re.S | re.M)
-    assert block
-    return dict(re.findall(r'^\s+(\w+)\s*=\s*\{[^}]*description\s*=\s*"([^"]*)"', block[1], re.M))
+    return {key: alert["description"] for key, alert in alert_entries().items()}
 
 
 def alert_rates() -> dict[str, str]:
-    block = re.search(r"^  operations_alerts = \{\n(.*?)\n  \}$", monitoring(), re.S | re.M)
-    assert block
-    return dict(re.findall(r'^\s+(\w+)\s*=\s*\{[^}]*rate_limit\s*=\s*"(\d+s)"', block[1], re.M))
+    return {
+        key: alert["rate_limit"] for key, alert in alert_entries().items() if "rate_limit" in alert
+    }
 
 
 def test_steps_waiting_page_through_their_own_policy_at_most_every_four_hours(
@@ -541,17 +542,17 @@ def test_every_blocked_release_line_names_the_state_the_host_assessed() -> None:
 
 
 def test_the_release_blocked_alert_extracts_the_state_and_shows_it() -> None:
-    alerts = re.search(r"^  operations_alerts = \{\n(.*?)\n  \}$", monitoring(), re.S | re.M)
     policy = " ".join(
         resources(monitoring(), "google_monitoring_alert_policy")["operations"].split()
     )
 
-    assert alerts
-    assert (
-        'description = "A release keeps the site in maintenance and the host cannot recover it '
-        'by itself, or has for more than 30 minutes.", label = "recovery", '
-        'label_title = "State" }'
-    ) in alerts[1]
+    assert alert_entries()["release_blocked"] == {
+        "event": "pyracast_release_blocked",
+        "description": "A release keeps the site in maintenance and the host cannot recover it "
+        "by itself, or has for more than 30 minutes.",
+        "label": "recovery",
+        "label_title": "State",
+    }
     assert (
         'label_extractors = lookup(each.value, "label", null) == null ? null : '
         '{ (each.value.label) = "EXTRACT(jsonPayload.${each.value.label})" }'
