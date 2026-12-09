@@ -36,6 +36,7 @@ HOUR = timedelta(hours=1)
 DAY = timedelta(days=1)
 BENCHMARK_START = datetime(2026, 10, 5, tzinfo=UTC)
 UNSERIALIZED = frozenset({"id", "revision", "evaluated_at"})
+EARLIER_SATELLITE_MODEL = "dwd_sis_europe_africa_v4"
 
 type Hours = list[tuple[float, float]]
 

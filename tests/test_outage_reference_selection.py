@@ -57,6 +57,7 @@ from tests.support.domain import NOW
 from tests.support.historical_production_identity import record_identity
 from tests.support.metering import connect
 from tests.support.outage_scan import (
+    EARLIER_SATELLITE_MODEL,
     benchmark,
     decision_evidence,
     legacy_state,
@@ -71,7 +72,6 @@ from tests.support.trash_operations import sibling_plant
 DAY = timedelta(days=1)
 HOUR = timedelta(hours=1)
 FIRST = datetime(2026, 10, 5, tzinfo=UTC)
-EARLIER_SATELLITE_MODEL = "dwd_sis_europe_africa_v4"
 
 
 def test_scope_digest_uses_the_documented_canonical_object() -> None:
