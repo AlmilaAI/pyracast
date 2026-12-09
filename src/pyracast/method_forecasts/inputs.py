@@ -146,6 +146,22 @@ def _weather(
     return map(read_weather, rows.iterator(chunk_size=100))
 
 
+@dataclass(frozen=True)
+class MeterWindow:
+    start: datetime
+    end: datetime
+    cutoff: datetime
+
+
+def meter_window(site: WeatherSite, meter_known_by: datetime | None) -> MeterWindow:
+    zone = site.plant.timezone
+    start, _ = local_day_bounds(history_start(site.facts.history_from, site.capacity), zone)
+    slot_start, slot_end = local_day_bounds(slot_day(site.slot, zone), zone)
+    if meter_known_by is None:
+        return MeterWindow(start, slot_end, site.slot)
+    return MeterWindow(start, slot_start, meter_known_by)
+
+
 def prepare(
     site: WeatherSite,
     as_of: datetime,
@@ -159,13 +175,12 @@ def prepare(
 ) -> Prepared:
     plant, slot = site.plant, site.slot
     first = history_start(site.facts.history_from, site.capacity)
-    start, _ = local_day_bounds(first, plant.timezone)
-    meter_start, meter_end = local_day_bounds(slot_day(slot, plant.timezone), plant.timezone)
+    window = meter_window(site, meter_known_by)
     rows, dropped = select_plant_meter(
         site.facts.plant,
-        start,
-        meter_end if meter_known_by is None else meter_start,
-        slot if meter_known_by is None else meter_known_by,
+        window.start,
+        window.end,
+        window.cutoff,
         snapshot_ids=snapshot_ids,
         meter_policy=meter_policy,
     )
