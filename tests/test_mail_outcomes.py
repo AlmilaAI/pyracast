@@ -1,4 +1,3 @@
-import importlib
 from collections.abc import Iterator, Sequence
 from typing import Any, ClassVar
 
@@ -18,7 +17,6 @@ from pyracast.accounts.models import (
     WorkspaceInvitation,
     WorkspaceRole,
 )
-from pyracast.background.deadlines import MAIL_SOCKET_SECONDS
 from pyracast.mail import send as mail_send
 from pyracast.mail import smtp as mail_smtp
 from pyracast.mail.errors import (
@@ -222,30 +220,28 @@ def test_reminder_stores_the_relay_outcome(
 
 
 @pytest.mark.django_db(transaction=True)
-def test_a_relay_too_slow_to_reach_data_in_time_leaves_the_reminder_known_not_sent(
+def test_a_relay_that_takes_seven_seconds_per_recipient_still_sends_a_reminder_to_five(
     relay: Script, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     clock = [1000.0]
     for module in (mail_send, mail_smtp):
         monkeypatch.setattr(module, "monotonic", lambda: clock[0], raising=False)
 
-    def just_under_the_socket_timeout(verb: str) -> None:
+    def seven_seconds_per_recipient(verb: str) -> None:
         if verb == "RCPT":
-            clock[0] += MAIL_SOCKET_SECONDS - 1
+            clock[0] += 7
 
-    relay.before_reply = just_under_the_socket_timeout
-    delivery = ready([f"member{number}@example.com" for number in range(5)])
+    relay.before_reply = seven_seconds_per_recipient
+    recipients = [f"member{number}@example.com" for number in range(5)]
+    delivery = ready(recipients)
 
-    process_notification(delivery.pk, SLOT)
+    sent = process_notification(delivery.pk, SLOT)
 
     delivery.refresh_from_db()
-    assert (delivery.status, delivery.last_error) == ("retry", "mail_not_sent")
-    assert "DATA" not in relay.commands
-    assert relay.transactions == []
-    assert relay.commands[-2:] == ["RSET", "QUIT"]
-    assert 2 <= relay.commands.count("RCPT") < 5
-    deadlines = importlib.import_module("pyracast.background.deadlines")
-    assert clock[0] - 1000 <= deadlines.MAIL_TRANSPORT_EXCHANGE.total_seconds()
+    assert (delivery.status, delivery.last_error) == ("sent", "")
+    assert sent
+    (transaction,) = relay.transactions
+    assert sorted(transaction.recipients) == recipients
 
 
 @pytest.mark.django_db(transaction=True)
