@@ -387,6 +387,26 @@ def test_the_postgresql_image_adds_packages_uncached_at_a_quoted_minimum_version
         assert uncached_pinned_install(command), command
 
 
+SNAPSHOT_ONLY_APT_OPTIONS = (
+    "-o Dir::Etc::SourceList=/tmp/glibc.list -o Dir::Etc::SourceParts=/dev/null"
+)
+
+
+def test_the_broker_image_reads_packages_only_from_a_dated_security_snapshot() -> None:
+    dockerfile = (ROOT / "deploy/rabbitmq/Dockerfile").read_text(encoding="utf-8")
+    apt_options = re.findall(r"apt-get((?: -o \S+)*)", dockerfile)
+    sources = re.findall(r"\bdeb (?:\[[^]]*\] )?(\S+) (\S+) ", dockerfile)
+
+    assert apt_options
+    for options in apt_options:
+        assert SNAPSHOT_ONLY_APT_OPTIONS in options, options
+    assert sources
+    for url, suite in sources:
+        assert re.fullmatch(r"https://snapshot\.ubuntu\.com/ubuntu/\d{8}T\d{6}Z", url), url
+        assert suite == "resolute-security"
+    assert re.findall(r"\w+://\S+", dockerfile) == [url for url, _ in sources]
+
+
 def test_ci_clusters_run_the_production_postgresql_image() -> None:
     dockerfile = (ROOT / "deploy/postgres/Dockerfile").read_text(encoding="utf-8")
     production = re.search(r"^FROM (postgres:\S+)$", dockerfile, re.M)
