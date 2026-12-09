@@ -53,6 +53,8 @@ def test_an_application_session_socket_detects_a_gone_peer() -> None:
     connection.ensure_connection()
     descriptor = connection.connection.pgconn.socket
     with socket.socket(fileno=socket.dup(descriptor)) as session:
+        if session.family == socket.AF_UNIX:
+            pytest.skip("libpq ignores keepalives on a Unix socket; the hosted run uses TCP")
         options = {
             name: session.getsockopt(level, option)
             for name, level, option in (
