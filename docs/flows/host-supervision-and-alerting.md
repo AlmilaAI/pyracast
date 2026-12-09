@@ -21,9 +21,9 @@ A watchdog checks and repairs the production host; Cloud Monitoring turns host e
   `LASTING_DEFERRAL_SECONDS`, measured on the host's monotonic clock and longer than any mail actor may be
   busy, is reported `not_restarted` with reason `mail_transmitting` and left to a person, since a slow relay
   may still be answering it. A consumer still partly alive can begin a mail after the guard's read; that mail
-  is cut unless it ends within the 60 s stop grace, then stored as not known whether sent, never sent twice,
-  and alarmed unless its region is in the recycle bin or its row was erased. A sender whose database session
-  is lost mid-exchange is no longer seen.
+  is cut unless it ends within the 60 s stop grace and is never sent twice; unless its row was erased, it is
+  stored as not known whether sent and alarmed unless its region is in the recycle bin. A sender whose
+  database session is lost mid-exchange is no longer seen.
 - The watchdog never ends a maintenance and reports any marker older than 30 minutes. Of the timers only
   `deploy/release_recovery.py` ends one, that of an interrupted release with no recorded database or broker
   change or one promoted before it was interrupted, never an operator's
