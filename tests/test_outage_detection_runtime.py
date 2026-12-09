@@ -35,6 +35,7 @@ from tests.support.domain import NOW, System, plant_today
 from tests.support.method_issues import capacity_of
 from tests.support.outage_scan import (
     decision_evidence,
+    legacy_state,
     readings,
     reference_models_of,
     reference_series,
@@ -1239,7 +1240,7 @@ def test_a_decision_of_other_reference_series_waits_for_a_reference_and_keeps_it
         next_scan_at=NOW,
         processed_through=TARGET_DAY - DAY,
         checkpoint={
-            "detector": initial_checkpoint() | {"reference_source": source},
+            "detector": legacy_state(source),
             "meter_identity": None,
         },
     )

@@ -50,7 +50,6 @@ from pyracast.plants.models import (
     ProductionObservation,
 )
 from pyracast.plants.operations import revise_plant
-from pyracast.plants.outage_signals import initial_checkpoint
 from pyracast.plants.parameters import PlantParameters
 from pyracast.platform_admin import read_models
 from pyracast.platform_admin.read_models import plant_list_context
@@ -61,7 +60,7 @@ from tests.support.domain import NOW, System, declared_start
 from tests.support.metering import disconnect
 from tests.support.official_schedule import automatic_mapping, stored_snapshot
 from tests.support.official_schedule_jobs import TODAY, JobProvider, manual_mapping
-from tests.support.outage_scan import benchmark, reference_models_of
+from tests.support.outage_scan import benchmark, legacy_state, reference_models_of
 from tests.support.plant_operations import make_plant
 from tests.support.satellite import serve_satellite, steady
 from tests.support.trash_operations import sibling_plant
@@ -627,8 +626,7 @@ def test_a_plant_whose_reference_compared_other_series_shows_the_reference_step(
         configuration=configuration,
         next_scan_at=NOW,
         checkpoint={
-            "detector": initial_checkpoint()
-            | {"reference_source": OutageReferenceSource.SATELLITE},
+            "detector": legacy_state(OutageReferenceSource.SATELLITE),
             "meter_identity": None,
         },
     )

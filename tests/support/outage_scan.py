@@ -118,6 +118,14 @@ def reference_series(configuration: PlantConfiguration, source: str) -> dict[str
     }
 
 
+def legacy_state(source: str, **fields: object) -> dict[str, object]:
+    """A detector state as stored before reference series were named: it has no reference_model
+    key at all."""
+    state: dict[str, object] = {**initial_checkpoint(), **fields, "reference_source": source}
+    del state["reference_model"]
+    return state
+
+
 def decision_evidence(configuration: PlantConfiguration) -> dict[str, object]:
     return {"reference_models": reference_models_of(configuration)}
 
