@@ -34,3 +34,7 @@ the day after; the method itself is in [FORECAST_METHOD.md](../FORECAST_METHOD.m
   shows a plant's mornings read-only; its input export holds customer data, so keep it out of the repository.
   `day_ahead_accuracy` scores the issue each day had at its decision time against each meter and beside the
   First KGÜP, read-only; screens keep their own pick.
+- `replay_forecast_method` replays past target days on each counted issue's recorded inputs (other days are
+  labelled stand-ins, prepared from what is stored now), compares two method versions or record sets per slot
+  with the same scoring, and fails when a recorded issue does not reproduce; run it as a one-off container
+  (`compose run --rm --no-deps -T api`), never inside the serving `api`.

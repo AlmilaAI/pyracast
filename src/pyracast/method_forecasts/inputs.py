@@ -16,10 +16,12 @@ from pyracast.forecast_method.contract import (
 )
 from pyracast.hosted_weather.models import HostedRun
 from pyracast.hosted_weather.points import coordinate_decimal, rounded_point
+from pyracast.incidents.evidence import IncidentEvidence, select_incidents
 from pyracast.irradiance import local_day_bounds
 from pyracast.openmeteo.access import Mode
 from pyracast.openmeteo.series import Point
 from pyracast.plants.capacity import capacity_rows, history_start
+from pyracast.plants.incident_policy import limit_applies
 from pyracast.plants.measurements import MeterHourPolicy, select_plant_meter
 from pyracast.plants.models import MethodIssue, PlantCapacity, PlantMethodFacts
 
@@ -172,6 +174,7 @@ def prepare(
     target_days: tuple[date, ...] | None = None,
     meter_known_by: datetime | None = None,
     meter_policy: MeterHourPolicy = MeterHourPolicy.COMPLETE_PAIRS,
+    incident_revision_ids: list[int] | None = None,
 ) -> Prepared:
     plant, slot = site.plant, site.slot
     first = history_start(site.facts.history_from, site.capacity)
@@ -182,6 +185,7 @@ def prepare(
         window.end,
         window.cutoff,
         snapshot_ids=snapshot_ids,
+        incident_revision_ids=incident_revision_ids,
         meter_policy=meter_policy,
     )
     meter = tuple(MeterHour(row.starts_at, row.energy_mwh) for row in rows)
@@ -225,24 +229,84 @@ def prepare(
     return Prepared(inputs, manifest, runs, elevations, dropped)
 
 
-def prepare_recorded_issue(row: MethodIssue) -> Prepared:
+@dataclass(frozen=True)
+class RecordedCall:
+    site: WeatherSite
+    as_of: datetime
+    snapshot_ids: list[int]
+    weather_ids: list[int]
+    target_days: tuple[date, ...] | None
+    meter_known_by: datetime | None
+    meter_policy: MeterHourPolicy
+
+    @property
+    def window(self) -> MeterWindow:
+        return meter_window(self.site, self.meter_known_by)
+
+    def prepare(self, *, incident_revision_ids: list[int] | None = None) -> Prepared:
+        return prepare(
+            self.site,
+            self.as_of,
+            {},
+            snapshot_ids=self.snapshot_ids,
+            weather_ids=self.weather_ids,
+            target_days=self.target_days,
+            meter_known_by=self.meter_known_by,
+            meter_policy=self.meter_policy,
+            incident_revision_ids=incident_revision_ids,
+        )
+
+
+def _pinned_ids(value: object) -> list[int]:
+    # A missing pin would widen the read to everything held now, so it is damage, not "no pin".
+    if not isinstance(value, list) or any(
+        isinstance(item, bool) or not isinstance(item, int) for item in value
+    ):
+        raise TypeError("A recorded pin is not a list of identifiers.")
+    return value
+
+
+def _recorded_days(value: object) -> tuple[date, ...]:
+    if not isinstance(value, list) or not value:
+        raise ValueError("Recorded target days must be a nonempty list.")
+    return tuple(date.fromisoformat(day) for day in value)
+
+
+def recorded_call(row: MethodIssue, *, capacity: PlantCapacity | None = None) -> RecordedCall:
+    """A given capacity replaces the issue's own, with the dated facts and history it implies."""
     stored = row.inputs
-    facts = plant_facts_from_recorded_site(stored["site"], row.facts, row.capacity)
-    return prepare(
-        WeatherSite(facts, row.facts, row.capacity, row.reference_at, Mode(row.mode)),
+    held = row.capacity if capacity is None else capacity
+    facts = plant_facts_from_recorded_site(stored["site"], row.facts, held)
+    return RecordedCall(
+        WeatherSite(facts, row.facts, held, row.reference_at, Mode(row.mode)),
         datetime.fromisoformat(stored["as_of"]),
-        {},
-        snapshot_ids=stored["meter_snapshot_ids"],
-        weather_ids=stored["weather_ids"],
-        target_days=(
-            tuple(date.fromisoformat(day) for day in stored["target_days"])
-            if "target_days" in stored
-            else None
-        ),
-        meter_known_by=(
-            datetime.fromisoformat(stored["meter_known_by"]) if "meter_known_by" in stored else None
-        ),
-        meter_policy=MeterHourPolicy(stored.get("meter_policy", MeterHourPolicy.WHOLE_HOURS)),
+        _pinned_ids(stored["meter_snapshot_ids"]),
+        _pinned_ids(stored["weather_ids"]),
+        _recorded_days(stored["target_days"]) if "target_days" in stored else None,
+        datetime.fromisoformat(stored["meter_known_by"]) if "meter_known_by" in stored else None,
+        MeterHourPolicy(stored.get("meter_policy", MeterHourPolicy.WHOLE_HOURS)),
+    )
+
+
+def prepare_recorded_issue(
+    row: MethodIssue,
+    *,
+    capacity: PlantCapacity | None = None,
+    incident_revision_ids: list[int] | None = None,
+) -> Prepared:
+    return recorded_call(row, capacity=capacity).prepare(
+        incident_revision_ids=incident_revision_ids
+    )
+
+
+def outage_records_known_at(
+    site: WeatherSite, known_at: datetime, *, meter_known_by: datetime | None = None
+) -> tuple[IncidentEvidence, ...]:
+    window = meter_window(site, meter_known_by)
+    return tuple(
+        row
+        for row in select_incidents(site.facts.plant_id, window.start, window.end, known_at)
+        if limit_applies(row)
     )
 
 
