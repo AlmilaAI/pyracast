@@ -22,18 +22,31 @@ for image in backend web gateway postgres rabbitmq; do
     || refuse "Invalid $image image reference; expected an Artifact Registry digest."
 done
 [[ -f "$bundle/deploy/compose.yaml" && -f "$migration" ]] || refuse 'Missing release bundle or migration secret.'
+# The Release job names its run and try; admit lets a later try act only on its run's maintenance.
+admission=()
+if [[ ${RELEASE_AUTOMATIC:-} == 1 ]]; then admission+=(--automatic "$revision"); fi
+if [[ -n ${PYRACAST_RELEASE_RUN:-} ]]; then
+  admission+=(--run "$PYRACAST_RELEASE_RUN")
+  if [[ ${PYRACAST_RELEASE_TRY:-} != 1 ]]; then
+    [[ ${PYRACAST_RELEASE_TRY:-} =~ ^[1-9][0-9]*$ ]] || refuse 'Invalid release try; expected a positive whole number.'
+    admission+=(--retry)
+  fi
+fi
 exec 9>>/var/lib/pyracast/release.lock
 # systemd stop takes the same lock; releases must drain containers directly.
-flock --timeout 300 9 || { echo 'Timed out waiting for another release, backup or watchdog operation; nothing was changed.' >&2; exit 1; }
-python3 "$bundle/deploy/release_record.py" /etc/pyracast/host.json admit || exit $?
+flock --timeout 300 --conflict-exit-code 75 9 || {
+  status=$?
+  if (( status == 75 )); then
+    echo 'Timed out waiting for another release, backup or watchdog operation; nothing was changed.' >&2
+    exit 75
+  fi
+  echo 'The release lock could not be taken; nothing was changed.' >&2
+  exit 1
+}
+python3 "$bundle/deploy/release_record.py" /etc/pyracast/host.json admit "${admission[@]}" || exit $?
 # A marker that already exists belongs to a reset or an earlier failed release: never resume then.
 blocked_before=0
 if [[ -e /var/lib/pyracast/release-blocked ]]; then blocked_before=1; fi
-# Only an operator's dispatch or re-run may install over a held maintenance.
-if [[ ${RELEASE_AUTOMATIC:-} == 1 && $blocked_before == 1 ]]; then
-  echo "Release $revision was not installed: production is blocked by an earlier release or a reset session (/var/lib/pyracast/release-blocked). Nothing was changed. Recover it as the release log of that attempt says, then dispatch Release or re-run this run." >&2
-  exit 3
-fi
 mkdir -p /run/pyracast
 chmod 700 /run/pyracast
 session=$(mktemp -d /run/pyracast/release.XXXXXX)
@@ -129,10 +142,9 @@ prepare_retry() {
   (( stopped == 1 && noticed == 1 ))
   postgres_release ensure-stopped
 }
+# The host's recovery starts the unit if this start fails after the marker is gone.
 finish_maintenance() {
-  rm -f /var/lib/pyracast/release-blocked
-  sync -f /var/lib/pyracast
-  systemctl start pyracast.service
+  python3 "$release/deploy/release_recovery.py" /etc/pyracast/host.json --lock-fd 9 finish-maintenance
   python3 "$release/deploy/release_record.py" /etc/pyracast/host.json end \
     || echo 'WARNING: the pre-release archives and the session in /var/lib/pyracast/reset were not removed; see the line above.' >&2
 }
@@ -159,13 +171,24 @@ finish_promoted_upgrade() {
   finish_maintenance
   echo "Release $revision is healthy."
 }
+helper_marker() {
+  local text
+  text=$(cat /var/lib/pyracast/release-blocked 2>/dev/null) || return 1
+  [[ $text =~ ^[[:space:]]*[0-9a-f]{32}[[:space:]]*$ ]]
+}
 cleanup() {
   result=$?
   trap - EXIT
+  # Only the lock wait, before this trap, asks the Release job to try the same release again.
+  if (( result == 75 )); then result=1; fi
   if (( result != 0 )); then
     if (( promoted == 1 )); then
-      rm -f /var/lib/pyracast/release-blocked
-      echo "Release $revision is serving, but a step after promotion failed; nothing was stopped. Finish with: bash $release/deploy/install-units.sh install $release && systemctl start pyracast.service" >&2
+      # The marker stays: the host never acts under the helper's, and finishes under its own.
+      if helper_marker; then
+        echo "Release $revision is serving, but a step after promotion failed; the maintenance is an operator's, so finish it as 'A release that fails during maintenance' says ('current' moved)." >&2
+      else
+        echo "Release $revision is serving, but a step after promotion failed. The host finishes the units and the service at its next recovery run, 60 seconds after this release ends; pyracast_release_recovered in the operations log confirms it. See the line above." >&2
+      fi
     elif (( maintenance_started == 1 )); then
       if (( recorded == 0 )); then
         python3 "$release/deploy/release_record.py" /etc/pyracast/host.json discard >&2 \
@@ -236,13 +259,34 @@ trap cleanup EXIT
 # A rebuild of a live revision has new digests and so its own directory; the live one is never written.
 references=$(printf '%s\n' "$backend" "$web" "$gateway" "$postgres" "$rabbitmq" | sha256sum)
 release="/opt/pyracast/releases/$revision-${references:0:12}"
+already_live="Release $revision with these images is already live; its units, service and readiness are checked."
 if [[ $previous == "$release" ]]; then
   if (( blocked_before == 0 )); then
-    refuse "Release $revision with these images is already live; nothing was changed."
+    read_site_address
+    failed=
+    if ! bash "$release/deploy/install-units.sh" install "$release"; then
+      failed='the unit install'
+    elif ! { systemctl reset-failed pyracast.service && systemctl start pyracast.service; }; then
+      failed='the service start'
+    elif ! ready "$release"; then
+      failed='the readiness probe'
+    fi
+    if [[ -n $failed ]]; then
+      echo "Release $revision with these images is already live, but $failed failed; see the line above." >&2
+      exit 1
+    fi
+    echo "$already_live"
+    exit 0
   fi
   postgres_plan=$(postgres_release plan)
   if [[ $postgres_plan != resume-19 ]]; then
-    refuse "Release $revision with these images is already live; nothing was changed."
+    # The host's recovery, under this lock, finishes a promotion this release's session names.
+    if python3 "$release/deploy/release_recovery.py" /etc/pyracast/host.json --lock-fd 9 \
+      && [[ ! -e /var/lib/pyracast/release-blocked ]]; then
+      echo "$already_live"
+      exit 0
+    fi
+    refuse "Release $revision with these images is already live, but the site is still in maintenance and the host did not finish it; see 'A release that fails during maintenance' in the deployment guide."
   fi
   secrets="/run/pyracast/releases/${release##*/}"
   finish_promoted_upgrade
@@ -302,6 +346,9 @@ fi
 if [[ ! -L /opt/pyracast/current ]]; then
   begin_maintenance
   "${compose[@]}" up -d --no-recreate --wait --wait-timeout 180 postgres
+elif (( blocked_before == 1 )) && [[ $postgres_plan == same ]]; then
+  # A clean stop of pyracast.service stops PostgreSQL by hand; unless-stopped keeps it down after a reboot.
+  "${compose[@]}" up -d --no-recreate --wait --wait-timeout 180 postgres
 fi
 if [[ $postgres_plan == upgrade ]]; then postgres_release source; else postgres_release verify; fi
 python3 "$release/deploy/bootstrap_database.py" converge "$release" "$secrets"
@@ -356,7 +403,7 @@ python3 "$release/deploy/release_recovery.py" /etc/pyracast/host.json opening-br
 # that holds what the previous release served, kept on the data disk and counted by a throwaway
 # restore. A major upgrade instead keeps its old cluster and an independent off-host archive.
 record_recovery() {
-  python3 "$release/deploy/release_record.py" /etc/pyracast/host.json record "$release/prerelease-backup.json"
+  python3 "$release/deploy/release_record.py" /etc/pyracast/host.json record "$release/prerelease-backup.json" "${release##*/}"
   recorded=1
 }
 if [[ -n $previous && $postgres_plan != upgrade ]]; then record_recovery; fi

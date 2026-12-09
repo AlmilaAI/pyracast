@@ -608,7 +608,7 @@ held_files() {
   for file in /var/lib/pyracast/release-blocked "$session" /var/lib/pyracast/release-run /var/lib/pyracast/reset/*.dump; do
     if [[ -e $file ]]; then printf '%s %s\n' "$file" "$(sha256sum <"$file")"; else printf '%s absent\n' "$file"; fi
   done
-  readlink /opt/pyracast/current
+  readlink /opt/pyracast/current || echo "no current release"
 }
 run_entries() {
   if [[ -e /run/pyracast ]]; then stat -c %a /run/pyracast; ls -A /run/pyracast; else echo absent; fi

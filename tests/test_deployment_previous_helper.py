@@ -1292,6 +1292,8 @@ def test_a_second_try_continues_the_maintenance_its_first_try_claimed(
         "session replaced as text",
         "session target outside the releases",
         "session path is a directory",
+        "marker that cannot be read",
+        "marker that is not text",
     ],
 )
 def test_a_second_try_refuses_a_maintenance_its_first_try_did_not_leave(
@@ -1311,6 +1313,10 @@ def test_a_second_try_refuses_a_maintenance_its_first_try_did_not_leave(
         case "session path is a directory":
             gate.mark("installer")
             gate.host.session.mkdir(parents=True)
+        case "marker that cannot be read":
+            gate.host.marker.mkdir()
+        case "marker that is not text":
+            gate.host.marker.write_bytes(b"\xff\xfe")
     gate.claim(f"{RUN}\n")
 
     assert admitted(capsys, "--automatic", HELD_REVISION, "--run", RUN, "--retry") == (
@@ -1417,7 +1423,7 @@ def test_an_interrupted_restore_refuses_before_the_claim_is_read(
 @pytest.mark.parametrize(
     "options",
     [
-        ["--run", RUN + "0"],
+        ["--run", RUN + "x"],
         ["--run", RUN[:-1]],
         ["--run", "A" * 40 + "-77-1"],
         ["--automatic", HELD_REVISION + "0"],

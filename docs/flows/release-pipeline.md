@@ -15,10 +15,17 @@ A landing on `main` reaches production through `.github/workflows/release.yml` a
   push run touches a pipeline path (`PIPELINE_DIRECTORIES` and `PIPELINE_FILES` there), so a pipeline change
   runs `main` in full once. CI's first job, Release and Sonar main judge this one proof (`prove_landing`); a
   fact that cannot be read proves nothing.
-- While `/var/lib/pyracast/release-blocked` exists, the first attempt of a Release that CI started exits 3
-  under the release lock once `admit` passes (a claimed restore exits 2 first) and changes nothing; only an
-  operator's dispatch or re-run installs over a held maintenance. A held Release does not run again when the
-  host's recovery timer later ends the maintenance.
+- `admit` is the installer's one gate under the release lock. While `/var/lib/pyracast/release-blocked`
+  exists, the first attempt of a Release that CI started exits 3 there and changes nothing (a claimed restore
+  exits 2 first); only an operator's dispatch or re-run installs over a held maintenance, or an automatic
+  Release's own second try over the maintenance its admitted first try began. A held Release does not run
+  again when the host's recovery timer later ends the maintenance.
+- A unit that ends without a status, a lost stage or a lock timeout gives 75; the job then runs the same
+  release once more, which acts only while its run's claim (`/var/lib/pyracast/release-run`) stands: every
+  reset-helper command withdraws it first. Stop a release unit with `systemctl stop`, never SIGKILL: a
+  migration that outlives its killed client keeps its lock, and the second try ends 1 at `migrate --plan`.
+- A release under a marker that stood before it starts the existing PostgreSQL container before its checks,
+  because a clean shutdown leaves it stopped.
 - Each Release is named after the CI run, attempt and commit it judges (`run-name`); the landing tools read the
   commit from that name, because a `workflow_run` run's own head can be a newer `main` commit.
 - A change only to unshipped paths (`ALLOWLIST` in `deploy/release_scope.py`) does not release on its own. A
@@ -27,12 +34,15 @@ A landing on `main` reaches production through `.github/workflows/release.yml` a
   its own directory and staged secrets, so a failed one never changes what the live one reads.
 - A failure before `migrate` restarts the previous release; a later one leaves the site stopped for an
   operator ([DEPLOYMENT.md](../DEPLOYMENT.md#a-release-that-fails-during-maintenance)); one after promotion
-  keeps the new release serving and prints the command that finishes it.
+  keeps it serving and the marker in place: the host finishes units and service under the installer's
+  marker. Rerunning the live release ends 0 once its units, service and readiness check out.
 - When a release leaves its marker, the host's recovery timer restarts the release in `current` only while
   no session or upgrade checkpoint records a database change and no other broker image opened the broker
   data: once `migrate` may have run, nothing shows an older release can serve the schema, and RabbitMQ does
-  not guarantee downgrades. Every release, automatic or not, refuses first (exit 2) while an interrupted
-  `restore` holds the maintenance, which would put it on a partly restored database.
+  not guarantee downgrades. It also finishes a promotion whose session names the release in `current`,
+  under the installer's marker; after `reset` only an interruption before promotion is continued. Every
+  release, automatic or not, refuses first (exit 2) while an interrupted `restore` holds the maintenance,
+  which would put it on a partly restored database.
 - Lock, marker, no `migrate --fake` and forward-only major upgrades: DEPLOYMENT.md
   [Operations and recovery](../DEPLOYMENT.md#operations-and-recovery) and
   [Major-upgrade recovery](../DEPLOYMENT.md#major-upgrade-recovery).
@@ -41,6 +51,11 @@ A landing on `main` reaches production through `.github/workflows/release.yml` a
 
 - `migrate` holds a session advisory lock, so a second runner fails at once, and refuses pooled connections,
   which would lose that lock. Its bounded lock wait fails DDL instead of queueing it behind live traffic.
+- An atomic migration commits with its ledger row, so an interruption leaves a migration boundary and the
+  forward retry continues there. It must never end its own transaction (no `COMMIT` or `ROLLBACK` in
+  `RunSQL`) and writes only through the migration's connection, or its ledger row is no longer part of its
+  commit. A non-atomic migration must be written to repeat; a guard test names each one.
+- `check_secrets` treats a secret table whose creating migration is not recorded as not created yet.
 - It refuses a ledger that names a project migration no longer on disk, because Django would treat replaced
   history as migrated; recover with [DEPLOYMENT.md](../DEPLOYMENT.md#database-reset-and-restore).
 - Only the owner role runs DDL and writes the ledger. Neither role may create at database level, so an

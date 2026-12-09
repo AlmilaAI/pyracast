@@ -1200,6 +1200,7 @@ def test_the_cap_never_stops_a_promoted_release_that_serves(
 ) -> None:
     host, commands = recovery.host, recovery.commands
     promoted(recovery)
+    serving = set(commands.running)
     watch = PhaseWatch(recovery, monkeypatch)
     if failing == "migrate --check":
         watch.timeouts = True
@@ -1226,7 +1227,7 @@ def test_the_cap_never_stops_a_promoted_release_that_serves(
 
     assert stops(commands.calls) == []
     assert recovery.blocked() == [{"hours": 2.0, "recovery": "attempts_spent"}]
-    assert commands.running & APPLICATION == APPLICATION
+    assert commands.running == serving
     assert host.marker.exists()
 
 
@@ -1345,7 +1346,12 @@ def test_a_recovery_under_the_installers_lock_finishes_the_promotion_without_tak
 ) -> None:
     monkeypatch.setattr(reset_database, "load_host", lambda config: recovery.host)
     held: list[int] = []
-    monkeypatch.setattr(host_files, "holds_release_lock", lambda fd: held.append(fd) or True)
+
+    def holds(descriptor: int) -> bool:
+        held.append(descriptor)
+        return True
+
+    monkeypatch.setattr(host_files, "holds_release_lock", holds)
     promoted(recovery)
 
     assert recovery.main("--lock-fd", "9") == 0
@@ -1442,4 +1448,43 @@ def test_a_finished_maintenance_whose_outcome_cannot_be_recorded_still_succeeds(
     assert finish.run() == 0
 
     assert recovery.record()["phase"] == "starting"
+    assert "No space left on device" in capsys.readouterr().err
+
+
+def test_a_record_that_names_no_release_as_text_counts_no_attempt(recovery: Recovery) -> None:
+    recovery.write_record(marker=recovery.marker_hash(), attempts=3, phase="stopped", release=7)
+
+    assert recovery.run() == 0
+
+    assert recovery.events[0][2]["recovery"] == "database_unchanged"
+    assert recovery.record()["attempts"] == 1
+
+
+def test_finishing_the_maintenance_needs_the_installers_lock_descriptor(
+    recovery: Recovery, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(reset_database, "load_host", lambda config: recovery.host)
+
+    with pytest.raises(SystemExit) as refused:
+        recovery.main("finish-maintenance")
+
+    assert refused.value.code == 2
+    assert recovery.commands.calls == []
+    assert recovery.host.marker.exists()
+
+
+def test_a_maintenance_whose_unit_start_cannot_be_recorded_keeps_its_marker(
+    recovery: Recovery, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    finish = Finish(recovery, monkeypatch)
+
+    def refuse(path: Path, content: str) -> None:
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(backup, "write_atomically", refuse)
+
+    assert finish.run() == 1
+
+    assert recovery.host.marker.exists()
+    assert recovery.commands.calls == []
     assert "No space left on device" in capsys.readouterr().err

@@ -1367,7 +1367,7 @@ class Transfer:
 
     def started_stages(self) -> list[str]:
         return [
-            re.findall(r"start (?:--automatic )?'(/run/pyracast-release-[^']+)'", command)[0]
+            re.findall(r"start +(?:--automatic +)?'(/run/pyracast-release-[^']+)'", command)[0]
             for command in self.remote("release_unit.py' start")
         ]
 
@@ -1446,9 +1446,9 @@ def test_the_job_tries_the_same_release_once_more_only_when_asked_to(
     assert transfer.result.returncode == status
     assert transfer.started_stages() == stages
     assert transfer.cleaned_stages() == stages
-    options = "--automatic " if automatic == "true" else ""
+    options = "--automatic" if automatic == "true" else ""
     assert all(
-        f"release_unit.py' start {options}'/run/" in command
+        f"release_unit.py' start {options} '/run/" in command
         for command in transfer.remote("release_unit.py' start")
     )
     retried = "The release did not run to its end; trying the same release once more."

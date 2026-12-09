@@ -196,6 +196,16 @@ def test_run_tells_the_installer_its_run_and_try(
     assert environment["PATH"] == "/usr/bin"
 
 
+def test_run_refuses_a_directory_that_is_not_a_release_stage(tmp_path: Path, host: Host) -> None:
+    stage = tmp_path / f"pyracast-release-{SHA}-123-2"
+    stage.mkdir()
+
+    with pytest.raises(ValueError, match="Not a release stage"):
+        release_unit.run(stage, [SHA, *IMAGES])
+
+    assert host.commands == []
+
+
 @pytest.mark.parametrize("signal_status", [-9, -15])
 def test_run_records_a_killed_installer_as_a_release_to_try_again(
     host: Host, signal_status: int

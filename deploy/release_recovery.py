@@ -47,16 +47,18 @@ class RecoveryState(StrEnum):
     SUPPORT_CHANGED = "support_changed"
     ATTEMPTS_SPENT = "attempts_spent"
     DATABASE_UNCHANGED = "database_unchanged"
+    PROMOTED = "promoted"
     START_FAILED = "start_failed"
     RESTART_INPUTS_UNAVAILABLE = "restart_inputs_unavailable"
 
 
 @dataclasses.dataclass(frozen=True)
 class Progress:
-    """What the host attempted for one maintenance marker in one boot."""
+    """What the host attempted for one maintenance marker, boot and release in current."""
 
     marker: str
     boot_id: str
+    release: str | None = None
     attempts: int = 0
     unit_starts: int = 0
     phase: Phase = "done"
@@ -85,6 +87,7 @@ def read_progress(host: Host) -> Progress | None:
         progress = Progress(
             marker=data["marker"],
             boot_id=data["boot_id"],
+            release=data.get("release"),
             attempts=data["attempts"],
             unit_starts=data["unit_starts"],
             phase=data["phase"],
@@ -93,18 +96,26 @@ def read_progress(host: Host) -> Progress | None:
         return None
     texts = (progress.marker, progress.boot_id)
     counts = (progress.attempts, progress.unit_starts)
-    if not all(isinstance(text, str) for text in texts) or not all(
-        type(count) is int for count in counts
+    if (
+        not all(isinstance(text, str) for text in texts)
+        or not all(type(count) is int for count in counts)
+        or not isinstance(progress.release, str | None)
     ):
         return None
     return progress if progress.phase in ("starting", "stopped", "done") else None
 
 
 def progress_of(host: Host, marker: str, boot: str) -> Progress:
-    # A record of another marker or boot, or one that cannot be read, counts no attempt.
+    # A record of another marker, boot or release, or one that cannot be read, counts no attempt:
+    # a forward fix under the same marker never inherits the spent attempts of the release before.
+    release = host.release.resolve().name
     progress = read_progress(host)
-    if progress is None or (progress.marker, progress.boot_id) != (marker, boot):
-        return Progress(marker=marker, boot_id=boot)
+    if progress is None or (progress.marker, progress.boot_id, progress.release) != (
+        marker,
+        boot,
+        release,
+    ):
+        return Progress(marker=marker, boot_id=boot, release=release)
     return progress
 
 
@@ -183,7 +194,12 @@ def assess(host: Host, content: bytes) -> RecoveryState:
         return RecoveryState.UNREADABLE
     if block == marker:
         return RecoveryState.POSTGRES_UPGRADE
-    if session is not None:
+    # Only the attempt that recorded target moves current to it under the marker.
+    promoted = session is not None and (
+        session.target is not None
+        and host.release.resolve().name == session.target != session.release
+    )
+    if session is not None and not promoted:
         return RecoveryState.MIGRATION_MAY_HAVE_STARTED
     try:
         changed = broker_changed(host, broker, marker)
@@ -191,7 +207,7 @@ def assess(host: Host, content: bytes) -> RecoveryState:
         return RecoveryState.UNREADABLE
     if changed:
         return RecoveryState.SUPPORT_CHANGED
-    return RecoveryState.DATABASE_UNCHANGED
+    return RecoveryState.PROMOTED if promoted else RecoveryState.DATABASE_UNCHANGED
 
 
 def advice(host: Host) -> str:
@@ -271,6 +287,15 @@ def rerun(host: Host) -> str:
     return f"python3 {host.release}/deploy/release_recovery.py {host.config}"
 
 
+def install_units_of_current(host: Host) -> None:
+    reset_database.step(f"Installing the units of the release in {host.release}")
+    subprocess.run(
+        ["bash", str(host.release / "deploy/install-units.sh"), "install", str(host.release)],
+        check=True,
+        timeout=600,
+    )
+
+
 @dataclasses.dataclass(frozen=True)
 class Attempt:
     steps: tuple[Callable[[], object], ...]
@@ -279,6 +304,8 @@ class Attempt:
     revision: str | None
     recovered: RecoveryState
     outcome: str
+    # Steps that stop and start nothing; starting is recorded after them, before the start.
+    preparation: tuple[Callable[[], object], ...] = ()
 
 
 def run_attempt(host: Host, progress: Progress, attempt: Attempt) -> int:
@@ -295,6 +322,15 @@ def run_attempt(host: Host, progress: Progress, attempt: Attempt) -> int:
         alarm(host, RecoveryState.UNREADABLE)
         return 0
     try:
+        for step in attempt.preparation:
+            step()
+        if attempt.recorded_phase != "starting":
+            try:
+                progress = save_progress(host, dataclasses.replace(progress, phase="starting"))
+            except OSError as error:
+                print_safely(reset_database.outcome("Recording the start", error), error=True)
+                alarm(host, RecoveryState.UNREADABLE)
+                return 0
         for step in attempt.steps:
             step()
     except StartFailedError as error:
@@ -360,6 +396,66 @@ def serve_previous_release(host: Host, progress: Progress, revision: str | None)
     )
 
 
+def finish_promotion(host: Host, progress: Progress, revision: str) -> int:
+    """The caller holds the release lock; the release in current was promoted and may serve.
+
+    Nothing here stops it: a failure before its start records stopped, so a spent cap alarms.
+    """
+    return run_attempt(
+        host,
+        progress,
+        Attempt(
+            preparation=(
+                partial(install_units_of_current, host),
+                partial(reset_database.start_support_of_current, host),
+            ),
+            steps=(partial(reset_database.serve_current_release, host),),
+            recorded_phase="stopped",
+            failed_phase="stopped",
+            revision=revision,
+            recovered=RecoveryState.PROMOTED,
+            outcome=(
+                "Release recovery: the promoted release serves with its units installed; the "
+                "marker is removed."
+            ),
+        ),
+    )
+
+
+def finish_maintenance(host: Host) -> int:
+    """The installer's last step after a promotion; the caller holds the release lock.
+
+    The record goes first, so the host's recovery starts the unit if this start fails.
+    """
+    try:
+        progress = save_progress(
+            host,
+            Progress(
+                marker=digest(host.marker.read_bytes()),
+                boot_id=host_files.boot_clock()[0],
+                release=host.release.resolve().name,
+                phase="starting",
+            ),
+        )
+        host.marker.unlink()
+        reset_database.sync(host.marker.parent)
+    except (OSError, subprocess.SubprocessError) as error:
+        print_safely(reset_database.outcome("Ending the maintenance", error), error=True)
+        return 1
+    try:
+        subprocess.run(["systemctl", "reset-failed", UNIT], check=True, timeout=60)
+        subprocess.run(["systemctl", "start", UNIT], check=True, timeout=600)
+    except (OSError, subprocess.SubprocessError):
+        print_safely(
+            f"{UNIT} did not start; the host's recovery starts it at its next run. See "
+            f"journalctl -u {UNIT}.",
+            error=True,
+        )
+        return 1
+    record_phase(host, progress, "done")
+    return 0
+
+
 def finish_unfinished_stop(host: Host, progress: Progress) -> None:
     """The last attempt was killed, or returned, before its stop was confirmed."""
     try:
@@ -405,7 +501,7 @@ def recover_marker(host: Host, content: bytes, boot: str) -> int:
     state = assess(host, content)
     if state is RecoveryState.OPERATOR_MAINTENANCE:
         return 0
-    if state is not RecoveryState.DATABASE_UNCHANGED:
+    if state not in (RecoveryState.DATABASE_UNCHANGED, RecoveryState.PROMOTED):
         alarm(host, state)
         return 0
     progress = progress_of(host, digest(content), boot)
@@ -414,17 +510,21 @@ def recover_marker(host: Host, content: bytes, boot: str) -> int:
             finish_unfinished_stop(host, progress)
         alarm(host, RecoveryState.ATTEMPTS_SPENT)
         return 0
+    if state is RecoveryState.PROMOTED:
+        # The release that moved current, not an earlier one of this maintenance the marker names.
+        return finish_promotion(host, progress, host.release.resolve().name[:40])
     revision = installer_revision(content.decode(errors="replace").strip())
     return serve_previous_release(host, progress, revision)
 
 
-def recover(host: Host) -> int:
+def recover(host: Host, *, lock_held: bool = False) -> int:
     boot = host_files.boot_clock()[0]
     if not host.marker.exists() and unit_start_pending(host, boot) is None:
         return 0
     with ExitStack() as held:
         try:
-            held.enter_context(reset_database.release_lock(host))
+            if not lock_held:
+                held.enter_context(reset_database.release_lock(host))
         except RefusedError:
             # A release, the reset helper, a backup or the watchdog is at work.
             return 0
@@ -456,12 +556,23 @@ def main(arguments: list[str] | None = None) -> int:
         description="Serve the previous release again after an interrupted release, or alarm."
     )
     parser.add_argument("host_config", type=Path)
+    parser.add_argument(
+        "--lock-fd",
+        type=int,
+        metavar="N",
+        help="work under the release lock the caller holds through descriptor N",
+    )
     commands = parser.add_subparsers(dest="command")
     commands.add_parser(
         "opening-broker", help="record a broker image before it opens the broker data"
     ).add_argument("image")
     commands.add_parser("advice", help="print the recovery an operator may run")
+    commands.add_parser(
+        "finish-maintenance", help="end the maintenance of a promoted release (needs --lock-fd)"
+    )
     options = parser.parse_args(arguments)
+    if options.command == "finish-maintenance" and options.lock_fd is None:
+        parser.error("finish-maintenance runs only under the release lock; pass --lock-fd N")
     try:
         host = reset_database.load_host(options.host_config)
     except (OSError, ValueError, KeyError, TypeError) as error:
@@ -472,7 +583,18 @@ def main(arguments: list[str] | None = None) -> int:
     if options.command == "advice":
         print_safely(advice(host))
         return 0
-    return recover(host) if options.command is None else open_broker(host, options.image)
+    if options.lock_fd is not None and not host_files.holds_release_lock(options.lock_fd):
+        print_safely(
+            f"The release lock is not held through descriptor {options.lock_fd}; nothing was "
+            "changed.",
+            error=True,
+        )
+        return 2
+    if options.command == "finish-maintenance":
+        return finish_maintenance(host)
+    if options.command is None:
+        return recover(host, lock_held=options.lock_fd is not None)
+    return open_broker(host, options.image)
 
 
 if __name__ == "__main__":

@@ -1,6 +1,8 @@
 import dataclasses
 import json
+import os
 import re
+import subprocess
 import sys
 from pathlib import Path
 
@@ -18,6 +20,20 @@ HELPER_MARKER = re.compile(r"[0-9a-f]{32}")
 REVISION = re.compile(r"[0-9a-f]{40}")
 # install-release.sh names a release directory <commit>-<image digest prefix>.
 RELEASE_NAME = re.compile(r"[0-9a-f]{40}-[0-9a-f]{12}")
+# A Release job's run: <commit>-<run id>-<run attempt>.
+RUN = re.compile(r"[0-9a-f]{40}-[0-9]+-[0-9]+")
+WITHDRAWN = "withdrawn"
+RETRY_REFUSED = (
+    "This maintenance is not this release's: an operator acted on it after the first try. The "
+    "automatic retry changed nothing; release again by hand when the operator is done."
+)
+
+
+@dataclasses.dataclass(frozen=True)
+class Admission:
+    revision: str | None = None
+    run: str | None = None
+    retry: bool = False
 
 
 def valid_object(value: object) -> str | None:
@@ -59,17 +75,27 @@ def installer_revision(marker: str) -> str | None:
 
 
 def readable_session(host: Host) -> Session | None:
+    # current_session reads a session path that is not a file as no session.
+    if host.marker.exists() and os.path.lexists(host.session) and not host.session.is_file():
+        raise ValueError(f"{host.session} is not a file")
     session = held_session(host)
     if session is None:
         return None
     releases = host.release.resolve().parent
+
+    def release_directory(name: object) -> bool:
+        return (
+            isinstance(name, str)
+            and bool(RELEASE_NAME.fullmatch(name))
+            and (releases / name).is_dir()
+        )
+
     if not (
         isinstance(session.marker, str)
         and type(session.replaced) is bool
         and type(session.restoring) is bool
-        and isinstance(session.release, str)
-        and RELEASE_NAME.fullmatch(session.release)
-        and (releases / session.release).is_dir()
+        and release_directory(session.release)
+        and (session.target is None or release_directory(session.target))
     ):
         raise ValueError("the session does not name a database of a release directory")
     return session
@@ -131,22 +157,22 @@ def counted_record(host: Host, name: str, dumped: dict[str, int]) -> Record:
     return Record(object=name, sha256=reset_database.file_sha256(archive), counts=counts)
 
 
-def record_session(host: Host, record: Path) -> Session:
+def record_session(host: Host, record: Path, target: str) -> Session:
     """Before a release changes the database, the session names what the previous release served.
 
     A session that holds the marker keeps its object, and this run's dump goes. Without one the
     database is unchanged in this maintenance: this run's dump, kept on the host by backup.py and
     counted by a throwaway restore, holds it, so recovery needs neither the bucket nor a token.
+    Either way the session names the release directory target, whose migration comes next.
     """
     session = held_session(host)
     dumped = dumped_backup(record)
     if session is not None:
         if dumped is not None and dumped[0] != session.object:
             discard(host, dumped[0])
-        if session.replaced:
-            return session
-        recorded = dataclasses.replace(session, replaced=True)
-        reset_database.save_session(host, recorded)
+        recorded = dataclasses.replace(session, replaced=True, target=target)
+        if recorded != session:
+            reset_database.save_session(host, recorded)
         return recorded
     if dumped is None:
         raise ValueError(f"{record} names no valid pre-release object")
@@ -158,6 +184,7 @@ def record_session(host: Host, record: Path) -> Session:
             object=name,
             release=host.release.resolve().name,
             replaced=True,
+            target=target,
         )
         reset_database.save_session(host, recorded)
     except BaseException:
@@ -185,21 +212,91 @@ def admission_host(config: Path) -> Host:
     return Host(config=config, release=Path("/opt/pyracast/current"), bucket="", runtime_version="")
 
 
-def admit(host: Host) -> int:
+def restoring_session(host: Host) -> Session | None:
     # An unreadable session is left to discard, which refuses it before the maintenance begins.
     try:
         session = held_session(host)
     except (OSError, ValueError, TypeError):
-        return 0
-    if session is None or not session.restoring:
-        return 0
-    print(
-        "An interrupted restore holds this maintenance; a release now would start on a partly "
-        f"restored database. Run {host.command(f'restore --confirm {session.object}')} again "
-        "first. Nothing was changed.",
-        file=sys.stderr,
-    )
+        return None
+    return session if session is not None and session.restoring else None
+
+
+def claimed_run(host: Host) -> str | None:
+    try:
+        return host.release_run.read_text(encoding="utf-8").removesuffix("\n")
+    except FileNotFoundError:
+        return None
+
+
+def own_maintenance(host: Host) -> bool:
+    """The marker and session are as the run's admitted first try left them, or gone."""
+    try:
+        marker = host.marker.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return True
+    except (OSError, ValueError):
+        return False
+    if installer_revision(marker) is None and not HELPER_MARKER.fullmatch(marker.strip()):
+        return False
+    try:
+        readable_session(host)
+    except (OSError, ValueError, TypeError):
+        return False
+    return True
+
+
+def refused(text: str) -> int:
+    print(text, file=sys.stderr)
     return 2
+
+
+def admit(host: Host, admission: Admission) -> int:
+    """The installer's one gate under the release lock: 0 admitted, 2 refused, 3 held.
+
+    A first try that is admitted claims the maintenance for its run; only a retry of that run
+    passes a marker the hold would keep an automatic release from.
+    """
+    session = restoring_session(host)
+    if session is not None:
+        return refused(
+            "An interrupted restore holds this maintenance; a release now would start on a partly "
+            f"restored database. Run {host.command(f'restore --confirm {session.object}')} again "
+            "first. Nothing was changed."
+        )
+    if admission.retry:
+        unreadable = (
+            f"The release run claim {host.release_run} cannot be read as a run's; the automatic "
+            "retry changed nothing. Release again by hand."
+        )
+        try:
+            claimed = claimed_run(host)
+        except (OSError, ValueError):
+            return refused(unreadable)
+        if claimed == WITHDRAWN:
+            return refused(RETRY_REFUSED)
+        if claimed is not None and not RUN.fullmatch(claimed):
+            return refused(unreadable)
+        if claimed == admission.run:
+            return 0 if own_maintenance(host) else refused(RETRY_REFUSED)
+    if admission.revision is not None and host.marker.exists():
+        print(
+            f"Release {admission.revision} was not installed: production is blocked by an earlier "
+            f"release or a reset session ({host.marker}). Nothing was changed. Recover it as the "
+            "release log of that attempt says, then dispatch Release or re-run this run.",
+            file=sys.stderr,
+        )
+        return 3
+    if admission.run is not None:
+        try:
+            reset_database.write_synced(host.release_run, f"{admission.run}\n")
+        except (OSError, subprocess.CalledProcessError):
+            print(
+                f"The release run claim {host.release_run} could not be written; the release did "
+                "not start.",
+                file=sys.stderr,
+            )
+            return 1
+    return 0
 
 
 def recovery(host: Host) -> str:
@@ -222,12 +319,28 @@ def recovery(host: Host) -> str:
     )
 
 
-def _command(arguments: list[str]) -> tuple[str, str, str] | None:
+def _admission(options: list[str]) -> Admission | None:
+    revision = None
+    if options[:1] == ["--automatic"] and len(options) > 1 and REVISION.fullmatch(options[1]):
+        revision, options = options[1], options[2:]
+    match options:
+        case []:
+            return Admission(revision=revision)
+        case ["--run", run] if RUN.fullmatch(run):
+            return Admission(revision=revision, run=run)
+        case ["--run", run, "--retry"] if RUN.fullmatch(run):
+            return Admission(revision=revision, run=run, retry=True)
+    return None
+
+
+def _command(arguments: list[str]) -> tuple[str, str, list[str]] | None:
     match arguments:
-        case [config, "record", record]:
-            return config, "record", record
-        case [config, "end" | "discard" | "admit" as action]:
-            return config, action, ""
+        case [config, "record", record, target] if RELEASE_NAME.fullmatch(target):
+            return config, "record", [record, target]
+        case [config, "end" | "discard" as action]:
+            return config, action, []
+        case [config, "admit", *options]:
+            return config, "admit", options
     return None
 
 
@@ -235,9 +348,10 @@ def main(arguments: list[str] | None = None) -> int:
     command = _command(sys.argv[1:] if arguments is None else arguments)
     if command is None:
         return 2
-    config, action, record = command
+    config, action, values = command
     if action == "admit":
-        return admit(admission_host(Path(config)))
+        admission = _admission(values)
+        return 2 if admission is None else admit(admission_host(Path(config)), admission)
     try:
         host = reset_database.load_host(Path(config))
     except Exception as error:
@@ -248,7 +362,7 @@ def main(arguments: list[str] | None = None) -> int:
     if action == "discard":
         return discard_unnamed(host)
     try:
-        session = record_session(host, Path(record))
+        session = record_session(host, Path(values[0]), values[1])
     except Exception as error:
         print(
             f"The recovery point was not recorded in {host.session}: "

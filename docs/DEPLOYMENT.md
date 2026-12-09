@@ -82,7 +82,7 @@ In GitHub, create the environment `production` limited to `main`, protect `main`
 `terraform -chdir=infra/terraform output -json github_environment_variables` as environment variables, and
 `GCP_DEPLOY_ENABLED=true` as a **repository** variable (the authorization job runs outside the environment).
 Run **Actions → Release → Run workflow → main** once CI is green; later CI runs on `main` release by
-themselves. The installer runs in the transient unit `pyracast-release-<sha>-<run>-<attempt>.service`, so a
+themselves. The installer runs in the transient unit `pyracast-release-<sha>-<run>-<attempt>-<try>.service`, so a
 cancelled job does not stop it: follow it with `journalctl -u`. Verify mail first: the first sign-in mails a code. Run
 `pyracast bootstrap_admin --email ADDRESS`, sign in and add a passkey on the console's Passkeys page
 ([platform-admin-access](flows/platform-admin-access.md)). If it is lost,
@@ -164,7 +164,7 @@ initialize a new data directory.
 | `pyracast_delivery_unhealthy` | The delivery health check failed; `alarms`, `dispatch_phases`, `broker_unreachable` and `missing_queues` say where, `outcome: unreadable` that it printed no report | The console's operations page, `pyracast check_delivery_health` | Follow the advice the console shows beside each alarm |
 | `pyracast_steps_waiting_for_platform_admin` | Plants wait for a step only the platform administrator can take | The console's overview and plant list | Act on each plant through its link; an outage reference is set by command ([outage-management](flows/outage-management.md)) |
 | `pyracast_release_blocked` | The maintenance marker has stood for `hours`, rounded to a tenth (at 0, check that the marker exists); `recovery` names the state | `journalctl -u pyracast-release-recovery.service`, the release log or the reset tool's output | The state's line under "Host recovery states" |
-| `pyracast_release_recovered` | The host finished an interrupted release's maintenance; `recovery` is `database_unchanged` or `unit_start_unfinished` | `journalctl -u pyracast-release-recovery.service` | Redeploy `main` |
+| `pyracast_release_recovered` | The host finished an interrupted release's maintenance; `recovery` is `database_unchanged`, `promoted` or `unit_start_unfinished` | `journalctl -u pyracast-release-recovery.service` | Redeploy `main`, unless `promoted` |
 | `pyracast_certificate_expiring` | The origin certificate's renewal is failing | Gateway logs, port 80 reachability | Fix the ACME challenge; the gateway renews by itself |
 | `pyracast_origin_pull_unenforced` | Origin pulls are required, but port 443 did not refuse a handshake without the edge certificate; `observation` says what it saw | Gateway logs, `python3 /opt/pyracast/current/deploy/probe_origin_pull.py DOMAIN` | Redeploy; check `origin_pull_ca` |
 | `pyracast_backup_succeeded` | A dump was uploaded | None | None |
@@ -213,7 +213,7 @@ host with minutes of downtime.
 2. Copy both objects out of the bucket and check each SHA-256; the archive's provider keys decrypt only with
    the printed runtime secret version.
 3. `reset --confirm OBJECT` with the step 1 archive (it refuses any other and an interrupted `restore`), then
-   redeploy `main` (above), which migrates the empty database.
+   redeploy `main` (above), which migrates the empty database and retries once.
 4. If that release fails, follow "A release that fails during maintenance".
 5. Create the administrator. Approve the Solcast binding again, on the next UTC day if its key was used today
    (the request ledger is empty); once its history is imported ([solcast-archive](flows/solcast-archive.md)),
@@ -233,8 +233,8 @@ host with minutes of downtime.
 ### A release that fails during maintenance
 
 A release refused before maintenance, or that left the previous release serving, needs a fix and a new
-release; after promotion, run the command its log prints. Otherwise the site stays down, also after an
-automatic release held (exit 3): see "Host recovery states", then:
+release. Otherwise the site stays down, also after an automatic release held (exit 3): see "Host recovery
+states", then:
 
 1. **Quiesce.** Stop enqueueing pull requests; cancel every waiting or running Release run, also of entries
    still landing, and wait until each ends. Run `systemctl stop pyracast-release-recovery.timer` and wait
@@ -263,12 +263,13 @@ automatic release held (exit 3): see "Host recovery states", then:
    - A claim: while the marker stands and `docker ps` lists no long-running application container (a one-off
      `…-run-…` one does not serve), run its `restore` again under step 4. Otherwise it reached its start: do
      not replay it; run `rm -f /var/lib/pyracast/release-blocked`, then the first branch.
-   - `current` moved, and the newest run in `journalctl -u 'pyracast-release-[0-9a-f]*.service'` is of the
-     revision it names: finish that promotion with
+   - `current` moved: the host finishes it (`pyracast_release_recovered`: `promoted`). Under a uuid marker
+     or after `attempts_spent`, finish it with
      `bash /opt/pyracast/current/deploy/install-units.sh install /opt/pyracast/current && rm -f /var/lib/pyracast/release-blocked`,
-     then the first branch. Otherwise keep the marker: the default applies.
+     then the first branch.
    - An operator's marker that no release has run in: continue that procedure.
-   - Otherwise, the default, a forward release that applies its migrations: after a reboot first run
+   - Otherwise, the default, a forward release that applies its migrations (the job already retried it
+     once): after a reboot first run
      `python3 /opt/pyracast/current/deploy/runtime_secrets.py /etc/pyracast/host.json`; then run
      **Actions → Release → Run workflow → main** or re-run a held Release of `main`'s head.
    - When no branch applies or a condition cannot be met, change nothing more and leave the marker: production
@@ -290,6 +291,7 @@ automatic release held (exit 3): see "Host recovery states", then:
 #### Host recovery states
 
 - `database_unchanged`: the release in `current` serves again; redeploy `main`.
+- `promoted`: the interrupted release serves from `current`; release nothing again.
 - `unit_start_unfinished`: this run started the `pyracast.service` an earlier try left unstarted; redeploy
   `main`.
 - `unit_start_failed`: journal only, three tries per boot; the watchdog alerts `pyracast_runtime_unhealthy`.

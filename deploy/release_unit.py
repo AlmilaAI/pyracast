@@ -9,12 +9,18 @@ import time
 from collections.abc import Sequence
 from pathlib import Path
 
-STAGE = re.compile(r"/run/pyracast-release-[0-9a-f]{40}-[0-9]+-[0-9]+")
+# One stage per try of a run: a killed transient unit stays loaded, so its name is not reused.
+STAGE_NAME = re.compile(r"pyracast-release-(?P<run>[0-9a-f]{40}-[0-9]+-[0-9]+)-(?P<try>[0-9]+)")
+STAGE = re.compile(f"/run/{STAGE_NAME.pattern}")
 STATUS = "status"
 CURSOR = "journal.cursor"
 POLL_SECONDS = 5
 # ssh exits 255 when the connection fails; the workflow follows the unit again on that status.
 CONNECTION_LOST = 255
+# Nothing completed: the Release job runs the same release once more.
+RETRY_RELEASE = 75
+BOOT_WAIT_SECONDS = 900
+ENDED = frozenset({"inactive", "failed"})
 
 
 def stage_directory(value: str) -> Path:
@@ -28,6 +34,14 @@ def unit_name(stage: Path) -> str:
 
 
 def start(stage: Path, arguments: Sequence[str], *, automatic: bool = False) -> int:
+    # A release that arrives while the host boots waits until the boot script has finished.
+    try:
+        subprocess.run(
+            ["systemctl", "is-system-running", "--wait"], check=False, timeout=BOOT_WAIT_SECONDS
+        )
+    except subprocess.TimeoutExpired:
+        print("The host is still starting; the release did not start.", file=sys.stderr)
+        return RETRY_RELEASE
     subprocess.run(
         [
             "systemd-run",
@@ -50,6 +64,14 @@ def start(stage: Path, arguments: Sequence[str], *, automatic: bool = False) -> 
 
 def run(stage: Path, arguments: Sequence[str]) -> int:
     bundle = stage / "bundle"
+    name = STAGE_NAME.fullmatch(stage.name)
+    if name is None:
+        raise ValueError(f"Not a release stage: {str(stage)!r}")
+    environment = {
+        **os.environ,
+        "PYRACAST_RELEASE_TRY": name["try"],
+        "PYRACAST_RELEASE_RUN": name["run"],
+    }
     result = subprocess.run(
         [
             "bash",
@@ -59,8 +81,10 @@ def run(stage: Path, arguments: Sequence[str]) -> int:
             str(stage / "migration.json"),
         ],
         check=False,
+        env=environment,
     )
-    status = 128 - result.returncode if result.returncode < 0 else result.returncode
+    # The installer's bash ended by a signal: its cleanup may not have run, nothing reached its end.
+    status = RETRY_RELEASE if result.returncode < 0 else result.returncode
     descriptor, temporary = tempfile.mkstemp(dir=stage)
     with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
         stream.write(f"{status}\n")
@@ -82,7 +106,12 @@ def follow(stage: Path) -> int:
     unit = unit_name(stage)
     while True:
         # The unit writes its status before it ends, so an ended unit without one never wrote it.
-        active = subprocess.run(["systemctl", "is-active", "--quiet", unit], check=False)
+        state = subprocess.run(
+            ["systemctl", "show", "--property=ActiveState", "--value", unit],
+            check=False,
+            capture_output=True,
+            text=True,
+        )
         status = _status(stage)
         sys.stdout.flush()
         subprocess.run(
@@ -98,14 +127,22 @@ def follow(stage: Path) -> int:
         )
         if status is not None:
             return 1 if status == CONNECTION_LOST else status
-        if active.returncode != 0:
+        if state.returncode != 0:
+            print(
+                f"The state of the release unit {unit} could not be read; see the deployment "
+                "guide.",
+                file=sys.stderr,
+            )
+            return 1
+        # A unit that no longer exists reads inactive; deactivating still runs the cleanup.
+        if state.stdout.strip() in ENDED:
             print(
                 f"The release unit {unit} is not running and recorded no status: it did not "
                 "start, or it was killed or the host restarted. See 'A release that fails "
                 "during maintenance' in the deployment guide.",
                 file=sys.stderr,
             )
-            return 1
+            return RETRY_RELEASE
         time.sleep(POLL_SECONDS)
 
 

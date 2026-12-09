@@ -162,7 +162,17 @@ def test_check_secrets_reads_the_secrets_of_a_schema_still_being_created() -> No
     dropped("mfa_authenticator")
     unrecorded("mfa_authenticator")
 
-    assert check() == (0, "connections_provideraccount: 1 primary, 0 fallback, 0 unreadable\n")
+    with override_settings(**ROTATING):
+        assert check() == (0, "connections_provideraccount: 1 primary, 0 fallback, 0 unreadable\n")
+
+
+def test_check_secrets_reads_the_authenticators_before_the_provider_table_is_created() -> None:
+    stored(NEW_KEY)
+    dropped("connections_provideraccount")
+    unrecorded("connections_provideraccount")
+
+    with override_settings(**ROTATING):
+        assert check() == (0, "mfa_authenticator: 1 primary, 0 fallback, 0 unreadable\n")
 
 
 def test_check_secrets_refuses_a_secret_table_its_recorded_migration_created() -> None:
@@ -187,7 +197,8 @@ def test_check_secrets_without_a_migration_ledger_counts_a_missing_table_as_not_
     stored(NEW_KEY)
     dropped("mfa_authenticator", "django_migrations")
 
-    assert check() == (0, "connections_provideraccount: 1 primary, 0 fallback, 0 unreadable\n")
+    with override_settings(**ROTATING):
+        assert check() == (0, "connections_provideraccount: 1 primary, 0 fallback, 0 unreadable\n")
 
 
 def test_check_secrets_refuses_a_missing_table_whose_creating_migration_it_cannot_find(
