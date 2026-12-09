@@ -18,7 +18,7 @@ from pyracast.forecasts.models import CollectionJob
 from pyracast.metering.models import EpiasCollectionJob, EpiasConnection
 from pyracast.method_forecasts.models import MethodSlotJob, SlotStatus
 from pyracast.method_forecasts.runtime import deliver_method_issue
-from pyracast.method_forecasts.scheduler import _pending
+from pyracast.method_forecasts.scheduler import pending_method_job_ids
 from pyracast.notifications.jobs import process_notification
 from pyracast.notifications.models import NotificationDelivery, ReminderSchedule
 from pyracast.notifications.operations import configure_reminders
@@ -317,7 +317,7 @@ def test_reapproval_keeps_its_time_until_the_location_changes(
         None,
         (None, None),
     )
-    assert job.pk in _pending(moved_at)
+    assert job.pk in pending_method_job_ids(moved_at)
     deliver_method_issue(job.pk)
     job.refresh_from_db()
     assert (job.status, job.last_error) == (SlotStatus.STALE, "region_changed")

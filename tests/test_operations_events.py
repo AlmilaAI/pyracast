@@ -522,12 +522,16 @@ def test_the_release_blocked_alert_extracts_the_state_and_shows_it() -> None:
     assert alerts
     assert (
         'description = "A release keeps the site in maintenance and the host cannot recover it '
-        'by itself, or has for more than an hour." }'
+        'by itself, or has for more than an hour.", label = "recovery", label_title = "State" }'
     ) in alerts[1]
-    assert 'each.key == "release_blocked" ? { recovery = "EXTRACT(jsonPayload.recovery)" }' in (
-        policy
-    )
-    assert 'each.key == "release_blocked" ? " State: $${log.extracted_label.recovery}."' in policy
+    assert (
+        'label_extractors = lookup(each.value, "label", null) == null ? null : '
+        '{ (each.value.label) = "EXTRACT(jsonPayload.${each.value.label})" }'
+    ) in policy
+    assert (
+        'lookup(each.value, "label", null) == null ? "" : '
+        '" ${each.value.label_title}: $${log.extracted_label.${each.value.label}}."'
+    ) in policy
 
 
 def test_the_runbook_says_what_to_do_in_each_state_the_host_reports() -> None:

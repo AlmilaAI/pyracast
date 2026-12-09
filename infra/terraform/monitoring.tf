@@ -78,7 +78,8 @@ resource "google_monitoring_alert_policy" "readiness" {
 locals {
   # Every operations event a log-match policy alerts on, each with its own policy. A key names an
   # existing policy (backup, runtime, host, certificate, secrets and origin_pull existed first):
-  # renaming one replaces that policy. rate_limit overrides the hourly notification rate.
+  # renaming one replaces that policy. rate_limit overrides the hourly notification rate; label
+  # names the line field whose values are rate-limited apart, shown in the mail as label_title.
   operations_alerts = {
     backup            = { event = "pyracast_backup_failed", description = "A database backup failed or the last verified one is older than 90 minutes." }
     backup_setting    = { event = "pyracast_backup_setting_invalid", description = "daily_backups in the host configuration is neither true nor false; an hourly backup run ends failed." }
@@ -88,7 +89,7 @@ locals {
     delivery          = { event = "pyracast_delivery_unhealthy", description = "The delivery health check failed; the line names the failing checks with their counts." }
     steps_waiting     = { event = "pyracast_steps_waiting_for_platform_admin", description = "A customer waits for the platform administrator; the line gives the number of plants. Open Health in the console.", rate_limit = "14400s" }
     watchdog_step     = { event = "pyracast_watchdog_step_failed", description = "One watchdog check could not run; the line names the step." }
-    release_blocked   = { event = "pyracast_release_blocked", description = "A release keeps the site in maintenance and the host cannot recover it by itself, or has for more than an hour." }
+    release_blocked   = { event = "pyracast_release_blocked", description = "A release keeps the site in maintenance and the host cannot recover it by itself, or has for more than an hour.", label = "recovery", label_title = "State" }
     host              = { event = "pyracast_host_capacity", description = "The VM has less than 15 percent disk space or 10 percent available memory." }
     certificate       = { event = "pyracast_certificate_expiring", description = "The origin certificate has less than a quarter of its lifetime left, so its renewal is failing." }
     secrets           = { event = "pyracast_secrets_failed", description = "The runtime secret helper could not prepare a release's environment files; the line names the category." }
@@ -112,7 +113,7 @@ resource "google_monitoring_alert_policy" "operations" {
         "logName=\"projects/${var.project_id}/logs/pyracast-operations\"",
         "jsonPayload.event=\"${each.value.event}\"",
       ])
-      label_extractors = each.key == "release_blocked" ? { recovery = "EXTRACT(jsonPayload.recovery)" } : null
+      label_extractors = lookup(each.value, "label", null) == null ? null : { (each.value.label) = "EXTRACT(jsonPayload.${each.value.label})" }
     }
   }
 
@@ -125,7 +126,7 @@ resource "google_monitoring_alert_policy" "operations" {
 
   documentation {
     mime_type = "text/markdown"
-    content   = "${each.value.event}: ${each.value.description} What to check first and how to recover: the event's row under Alert events in DEPLOYMENT.md. A line with test set to true is a test alert.${each.key == "release_blocked" ? " State: $${log.extracted_label.recovery}." : ""}"
+    content   = "${each.value.event}: ${each.value.description} What to check first and how to recover: the event's row under Alert events in DEPLOYMENT.md. A line with test set to true is a test alert.${lookup(each.value, "label", null) == null ? "" : " ${each.value.label_title}: $${log.extracted_label.${each.value.label}}."}"
   }
 }
 

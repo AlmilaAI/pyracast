@@ -13,7 +13,7 @@ from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Literal, TypeGuard
+from typing import Any, Literal, TypedDict, TypeGuard
 
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -571,34 +571,66 @@ def check_runtime(run: Run, compose: list[str]) -> dict[str, object]:
     return recover(run, compose)
 
 
-def check_delivery(run: Run, compose: list[str]) -> None:
+class FailingDelivery(TypedDict):
+    alarms: dict[str, int]
+    dispatch_phases: list[str]
+    broker_unreachable: bool
+    missing_queues: list[str]
+
+
+@dataclass(frozen=True)
+class UnreadableDelivery:
+    exit_status: int
+
+
+def delivery_due() -> bool:
     if (
         DELIVERY_CHECKED.exists()
         and time.time() - DELIVERY_CHECKED.stat().st_mtime < DELIVERY_INTERVAL_SECONDS
     ):
-        return
+        return False
     DELIVERY_CHECKED.touch()
+    return True
+
+
+def read_delivery(run: Run, compose: list[str]) -> FailingDelivery | UnreadableDelivery | None:
+    """None when the report is healthy."""
     result = run.command(
         [*compose, "exec", "-T", "api", "pyracast", "check_delivery_health"], capture_output=True
     )
-    if result.returncode:
-        failing = failing_delivery(result.stdout)
-        if failing is None:
-            report(
-                "pyracast_delivery_unhealthy",
-                "ERROR",
-                outcome="unreadable",
-                exit_status=result.returncode,
-            )
-        else:
-            waiting = failing["alarms"].pop(STEPS_WAITING, 0)
-            if waiting:
-                report("pyracast_steps_waiting_for_platform_admin", "WARNING", plants=waiting)
-            if not waiting or any(failing.values()):
-                report("pyracast_delivery_unhealthy", "ERROR", **failing)
+    if not result.returncode:
+        return None
+    failing = failing_delivery(result.stdout)
+    return UnreadableDelivery(result.returncode) if failing is None else failing
 
 
-def failing_delivery(output: str) -> dict[str, Any] | None:
+def report_delivery(delivery: FailingDelivery | UnreadableDelivery) -> None:
+    if isinstance(delivery, UnreadableDelivery):
+        report(
+            "pyracast_delivery_unhealthy",
+            "ERROR",
+            outcome="unreadable",
+            exit_status=delivery.exit_status,
+        )
+        return
+    waiting = delivery["alarms"].get(STEPS_WAITING, 0)
+    alarms = {key: count for key, count in delivery["alarms"].items() if key != STEPS_WAITING}
+    if waiting:
+        report("pyracast_steps_waiting_for_platform_admin", "WARNING", plants=waiting)
+    named = {**delivery, "alarms": alarms}
+    if not waiting or any(named.values()):
+        report("pyracast_delivery_unhealthy", "ERROR", **named)
+
+
+def check_delivery(run: Run, compose: list[str]) -> None:
+    if not delivery_due():
+        return
+    delivery = read_delivery(run, compose)
+    if delivery is not None:
+        report_delivery(delivery)
+
+
+def failing_delivery(output: str) -> FailingDelivery | None:
     try:
         printed = json.loads(output)
     except ValueError:
