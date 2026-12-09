@@ -1,0 +1,587 @@
+import json
+from collections.abc import Callable
+from datetime import date, datetime, timedelta
+from decimal import Decimal
+
+import httpx
+import pytest
+from django.utils import timezone
+
+from pyracast.epias import AUTH_URL, TIMEZONE, EpiasClient, OfficialKgupDay
+from pyracast.irradiance import local_day_bounds
+from pyracast.metering.models import (
+    EpiasCollectionJob,
+    EpiasConnection,
+    EpiasSnapshot,
+    OfficialScheduleJob,
+    OfficialScheduleSnapshot,
+)
+from pyracast.metering.official_schedule_runtime import (
+    reserve_official_schedule_jobs,
+    run_official_schedule_job,
+)
+from pyracast.metering.official_schedule_scheduler import (
+    DAY,
+    enqueue_official_schedule_jobs,
+    queue_official_schedule_backfill,
+)
+from pyracast.metering.scheduler import enqueue_due_epias_jobs
+from pyracast.orchestration.delivery_health import Window, check, delivery_health, listed
+from pyracast.plants.capacity import Row, record_capacity
+from pyracast.plants.measurements import select_measurements
+from pyracast.plants.models import CapacityOrigin, Plant, ProductionObservation
+from pyracast.plants.production import production_total
+from tests.support.domain import NOW, System
+from tests.support.epias import PASSWORD, TICKET, USERNAME
+from tests.support.metering import (
+    NEXT_NIGHT,
+    connect,
+    connected,
+    day_data,
+    disconnect,
+    run_admitted_epias_job,
+)
+from tests.support.metering_settlement import link_settlement
+from tests.support.official_schedule import stored_snapshot
+from tests.support.official_schedule_jobs import MIDNIGHT, TODAY, JobProvider, manual_mapping
+from tests.support.official_schedule_jobs import setup as setup
+
+pytestmark = pytest.mark.django_db(transaction=True)
+NIGHT_2 = NEXT_NIGHT + timedelta(days=1)
+NIGHT_3 = NEXT_NIGHT + timedelta(days=2)
+FIRST_REQUEST = MIDNIGHT + timedelta(minutes=5)
+LAG = timedelta(minutes=5)
+Answer = Callable[[httpx.Request], httpx.Response]
+
+
+def hours_of(day: date, *, minute: int = 0) -> list[datetime]:
+    start = datetime.combine(day, datetime.min.time(), TIMEZONE)
+    return [start + timedelta(hours=hour, minutes=minute) for hour in range(24)]
+
+
+def meter_rows(
+    day: date,
+    *,
+    settlement: bool = False,
+    end_day: date | None = None,
+    minute: int = 0,
+    **changes: object,
+) -> list[dict[str, object]]:
+    stamps = [
+        stamp
+        for offset in range(((end_day or day) - day).days + 1)
+        for stamp in hours_of(day + timedelta(days=offset), minute=minute)
+    ]
+    return [
+        {
+            "date": stamp.isoformat(),
+            "hour": stamp.hour if settlement else f"{stamp.hour:02}:00",
+            "total": 1.5,
+            **changes,
+        }
+        for stamp in stamps
+    ]
+
+
+def energy_renamed(rows: list[dict[str, object]]) -> list[dict[str, object]]:
+    return [
+        {("toplam" if key == "total" else key): value for key, value in row.items()} for row in rows
+    ]
+
+
+def pages(rows: list[dict[str, object]], *, total_key: str = "total") -> Answer:
+    def answer(request: httpx.Request) -> httpx.Response:
+        number = json.loads(request.content)["page"]["number"]
+        return httpx.Response(
+            200,
+            json={
+                "items": rows[(number - 1) * 100 : number * 100],
+                "page": {"number": number, "size": 100, total_key: len(rows)},
+            },
+        )
+
+    return answer
+
+
+class Market:
+    def __init__(self, answer: Answer) -> None:
+        self.answer = answer
+        self.requests: list[str] = []
+
+    def client(self) -> EpiasClient:
+        def handle(request: httpx.Request) -> httpx.Response:
+            if str(request.url) == AUTH_URL:
+                return httpx.Response(201, text=TICKET)
+            self.requests.append(request.url.path.rsplit("/", 1)[-1])
+            return self.answer(request)
+
+        return EpiasClient(
+            httpx.Client(transport=httpx.MockTransport(handle)),
+            username=USERNAME,
+            password=PASSWORD,
+        )
+
+
+def use_market(monkeypatch: pytest.MonkeyPatch, answer: Answer) -> Market:
+    market = Market(answer)
+    monkeypatch.setattr("pyracast.metering.jobs.get_epias_client", market.client)
+    return market
+
+
+def changed_alarm(now: datetime) -> int:
+    return delivery_health(now, LAG).counts["market_response_changed"]
+
+
+def nightly_job(monkeypatch: pytest.MonkeyPatch) -> EpiasCollectionJob:
+    connected(monkeypatch)
+    monkeypatch.setattr("pyracast.background.clock.time.monotonic", lambda: 0.0)
+    identifiers = enqueue_due_epias_jobs(now=NEXT_NIGHT)
+    return EpiasCollectionJob.objects.get(
+        pk__in=identifiers, target_date=NEXT_NIGHT.date() - timedelta(days=1)
+    )
+
+
+def reread_after_yesterday(night: datetime, day: date) -> EpiasCollectionJob:
+    identifiers = enqueue_due_epias_jobs(now=night)
+    nights = EpiasCollectionJob.objects.filter(
+        pk__in=identifiers, source_kind="realtime_generation"
+    )
+    yesterday = nights.get(target_date=night.astimezone(TIMEZONE).date() - timedelta(days=1))
+    assert run_admitted_epias_job(yesterday.pk, fetch=day_data, now=night)
+    return nights.get(target_date=day)
+
+
+def changed_realtime(day: date) -> Answer:
+    return pages(energy_renamed(meter_rows(day)))
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        pytest.param(lambda day: changed_realtime(day), id="energy-key-renamed"),
+        pytest.param(lambda day: pages(meter_rows(day, total="1.5")), id="energy-as-text"),
+        pytest.param(
+            lambda day: pages(meter_rows(day), total_key="count"), id="page-count-renamed"
+        ),
+        pytest.param(lambda day: pages(meter_rows(day, minute=15)), id="quarter-hours"),
+    ],
+)
+def test_a_changed_realtime_answer_fails_the_job_at_once_and_alarms_for_its_region(
+    monkeypatch: pytest.MonkeyPatch, answer: Callable[[date], Answer]
+) -> None:
+    job = nightly_job(monkeypatch)
+    market = use_market(monkeypatch, answer(job.target_date))
+    assert not run_admitted_epias_job(job.pk, now=NEXT_NIGHT)
+    job.refresh_from_db()
+    assert (job.status, job.last_error) == ("failed", "epias_response_changed")
+    assert (job.last_call, job.last_call_status) == ("", "")
+    assert job.attempt_ended_at == NEXT_NIGHT
+    assert market.requests == ["realtime-generation"]
+    assert not EpiasSnapshot.objects.filter(job=job).exists()
+    report = delivery_health(NEXT_NIGHT, LAG)
+    assert report.counts["market_response_changed"] == 1
+    assert report.counts["failed_metering"] == 1
+    assert "market_response_changed" in report.alarms
+    regions = listed(check("market_response_changed"), Window(NEXT_NIGHT, LAG))
+    assert list(regions.values_list("pk", flat=True)) == [job.plant.region_id]
+
+
+def settlement_link(monkeypatch: pytest.MonkeyPatch) -> EpiasConnection:
+    linked = link_settlement(monkeypatch)
+    monkeypatch.setattr("pyracast.background.clock.time.monotonic", lambda: 0.0)
+    return linked
+
+
+def test_a_changed_settlement_answer_fails_the_month_instead_of_awaiting_publication(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    linked = settlement_link(monkeypatch)
+    job = EpiasCollectionJob.objects.get(
+        connection=linked, source_kind="settlement_injection", target_date=date(2026, 9, 1)
+    )
+    rows = energy_renamed(meter_rows(job.target_date, settlement=True, end_day=job.period_end_day))
+    market = use_market(monkeypatch, pages(rows))
+    assert not run_admitted_epias_job(job.pk, now=NOW)
+    job.refresh_from_db()
+    assert (job.status, job.last_error) == ("failed", "epias_response_changed")
+    assert job.attempt_ended_at == NOW
+    assert market.requests == ["injection-quantity"] * 8
+    assert not EpiasSnapshot.objects.filter(job=job).exists()
+    assert changed_alarm(NOW) == 1
+
+
+def test_a_changed_reread_keeps_the_stored_day_and_a_manual_entry_for_customers(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    collected = nightly_job(monkeypatch)
+    plant, day = collected.plant, collected.target_date
+    assert run_admitted_epias_job(collected.pk, fetch=day_data, now=NEXT_NIGHT)
+    configuration = plant.current_configuration
+    assert configuration is not None
+    start, end = local_day_bounds(day, configuration.timezone)
+    manual = ProductionObservation.objects.create(
+        plant=plant,
+        configuration=configuration,
+        starts_at=start + timedelta(hours=12),
+        ends_at=start + timedelta(hours=13),
+        energy_mwh=4,
+        quality="valid",
+        source="manual",
+        recorded_by=configuration.created_by,
+    )
+    reread = reread_after_yesterday(NIGHT_2, day)
+    use_market(monkeypatch, changed_realtime(day))
+    assert not run_admitted_epias_job(reread.pk, now=NIGHT_2)
+    reread.refresh_from_db()
+    assert (reread.status, reread.last_error) == ("failed", "epias_response_changed")
+    assert not EpiasSnapshot.objects.filter(job=reread).exists()
+    rows, _ = select_measurements(configuration, start, end, NIGHT_2)
+    assert [(row.energy_mwh, row.source) for row in rows] == [
+        *[(1.5, "realtime_generation")] * 12,
+        (4, "manual"),
+        *[(1.5, "realtime_generation")] * 11,
+    ]
+    assert rows[12].pk == manual.pk
+    assert production_total(plant, day, NIGHT_2) == 1.5 * 23 + 4
+
+
+def test_a_changed_settlement_answer_leaves_the_realtime_figure(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    linked = settlement_link(monkeypatch)
+    day = date(2026, 9, 15)
+    realtime = EpiasCollectionJob.objects.get(
+        connection=linked, source_kind="realtime_generation", target_date=day
+    )
+    assert run_admitted_epias_job(realtime.pk, fetch=day_data, now=NOW)
+    month = EpiasCollectionJob.objects.get(
+        connection=linked, source_kind="settlement_injection", target_date=date(2026, 9, 1)
+    )
+    rows = energy_renamed(
+        meter_rows(month.target_date, settlement=True, end_day=month.period_end_day)
+    )
+    use_market(monkeypatch, pages(rows))
+    assert not run_admitted_epias_job(month.pk, now=NOW)
+    month.refresh_from_db()
+    assert (month.status, month.last_error) == ("failed", "epias_response_changed")
+    configuration = linked.plant.current_configuration
+    assert configuration is not None
+    start, end = local_day_bounds(day, configuration.timezone)
+    rows_shown, _ = select_measurements(configuration, start, end, NOW)
+    assert [(row.energy_mwh, row.source) for row in rows_shown] == [
+        (1.5, "realtime_generation")
+    ] * 24
+
+
+def failed_reread(monkeypatch: pytest.MonkeyPatch) -> EpiasCollectionJob:
+    collected = nightly_job(monkeypatch)
+    assert run_admitted_epias_job(collected.pk, fetch=day_data, now=NEXT_NIGHT)
+    reread = reread_after_yesterday(NIGHT_2, collected.target_date)
+    use_market(monkeypatch, changed_realtime(collected.target_date))
+    assert not run_admitted_epias_job(reread.pk, now=NIGHT_2)
+    reread.refresh_from_db()
+    assert (reread.status, reread.last_error) == ("failed", "epias_response_changed")
+    assert changed_alarm(NIGHT_2) == 1
+    return reread
+
+
+def test_only_a_later_success_of_the_same_day_clears_the_alarm(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    failed = failed_reread(monkeypatch)
+    identifiers = enqueue_due_epias_jobs(now=NIGHT_3)
+    nights = EpiasCollectionJob.objects.filter(
+        pk__in=identifiers, source_kind="realtime_generation"
+    )
+    other_day = nights.get(target_date=failed.target_date + timedelta(days=2))
+    assert run_admitted_epias_job(other_day.pk, fetch=day_data, now=NIGHT_3)
+    assert changed_alarm(NIGHT_3) == 1
+    same_day = nights.get(target_date=failed.target_date)
+    assert run_admitted_epias_job(same_day.pk, fetch=day_data, now=NIGHT_3)
+    same_day.refresh_from_db()
+    assert same_day.attempt_ended_at == NIGHT_3
+    assert changed_alarm(NIGHT_3) == 0
+
+
+def test_a_superseding_reconnect_clears_the_alarm(monkeypatch: pytest.MonkeyPatch) -> None:
+    failed = failed_reread(monkeypatch)
+    administrator = EpiasConnection.objects.get().connected_by
+    assert administrator is not None
+    disconnect(failed.plant, administrator)
+    connect(failed.plant, administrator)
+    assert changed_alarm(NIGHT_2) == 0
+
+
+def test_an_attempt_that_ended_over_a_day_ago_is_not_counted(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    failed_reread(monkeypatch)
+    assert changed_alarm(NIGHT_2 + timedelta(days=1)) == 1
+    assert changed_alarm(NIGHT_2 + timedelta(days=1, seconds=1)) == 0
+
+
+@pytest.mark.parametrize("status", [404, 400])
+def test_a_refused_realtime_request_keeps_its_provider_failure_without_alarm(
+    monkeypatch: pytest.MonkeyPatch, status: int
+) -> None:
+    job = nightly_job(monkeypatch)
+    use_market(monkeypatch, lambda _: httpx.Response(status))
+    assert not run_admitted_epias_job(job.pk, now=NEXT_NIGHT)
+    job.refresh_from_db()
+    assert (job.status, job.last_error) == ("failed", "epias_provider_failure")
+    assert (job.last_call, job.last_call_status) == ("realtime_generation", str(status))
+    assert changed_alarm(NEXT_NIGHT) == 0
+
+
+def test_a_body_that_is_not_json_keeps_the_nightly_retry_without_alarm(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    job = nightly_job(monkeypatch)
+    use_market(monkeypatch, lambda _: httpx.Response(200, text="not json"))
+    assert not run_admitted_epias_job(job.pk, now=NEXT_NIGHT)
+    job.refresh_from_db()
+    assert (job.status, job.last_error) == ("pending", "epias_provider_failure")
+    retry = NEXT_NIGHT + timedelta(minutes=30)
+    assert retry <= job.available_at < retry + timedelta(seconds=31)
+    assert changed_alarm(NEXT_NIGHT) == 0
+
+
+def test_a_stored_provider_plant_without_an_identity_sends_no_request_and_no_alarm(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    job = nightly_job(monkeypatch)
+    EpiasCollectionJob.objects.filter(pk=job.pk).update(
+        provider_plant={**job.provider_plant, "id": 0}
+    )
+    market = use_market(monkeypatch, changed_realtime(job.target_date))
+    assert not run_admitted_epias_job(job.pk, now=NEXT_NIGHT)
+    job.refresh_from_db()
+    assert job.status == "superseded"
+    assert market.requests == []
+    assert changed_alarm(NEXT_NIGHT) == 0
+
+
+class PlanMarket(JobProvider):
+    def __init__(self, answer: Callable[[date], httpx.Response]) -> None:
+        super().__init__()
+        self.answer = answer
+
+    def first_kgup(
+        self,
+        organization_id: int,
+        uevcb_id: int,
+        target_date: date,
+        *,
+        deadline: float | None = None,
+    ) -> OfficialKgupDay:
+        self._record_call("plan", target_date)
+        self.requests.append(target_date)
+
+        def handle(request: httpx.Request) -> httpx.Response:
+            if str(request.url) == AUTH_URL:
+                return httpx.Response(201, text=TICKET)
+            return self.answer(target_date)
+
+        with httpx.Client(transport=httpx.MockTransport(handle)) as http:
+            return EpiasClient(http, username=USERNAME, password=PASSWORD).first_kgup(
+                organization_id, uevcb_id, target_date, deadline=deadline
+            )
+
+
+def plan_answer(day: date, **renames: str) -> httpx.Response:
+    rows = [
+        {
+            "date": stamp.isoformat(),
+            "time": f"{stamp.hour:02}:00",
+            "gunes": 2.5,
+            "toplam": 2.5,
+        }
+        for stamp in hours_of(day)
+    ]
+    rows = [{renames.get(key, key): value for key, value in row.items()} for row in rows]
+    return httpx.Response(
+        200, json={"items": rows, "page": {"number": 1, "size": 100, "total": len(rows)}}
+    )
+
+
+def changed_plan(day: date) -> httpx.Response:
+    return plan_answer(day, gunes="gunesEnerjisi", toplam="toplamUretim")
+
+
+def use_plan_market(
+    monkeypatch: pytest.MonkeyPatch, answer: Callable[[date], httpx.Response]
+) -> PlanMarket:
+    market = PlanMarket(answer)
+    monkeypatch.setattr("pyracast.metering.official_schedules.get_epias_client", lambda: market)
+    return market
+
+
+def daily_plan_job(
+    system: System, plant: Plant, monkeypatch: pytest.MonkeyPatch
+) -> OfficialScheduleJob:
+    mapping = manual_mapping(system, plant)
+    for offset in range(7):
+        stored_snapshot(mapping, mapping.starts_on + offset * DAY, NOW)
+    enqueue_official_schedule_jobs(MIDNIGHT + timedelta(seconds=22))
+    monkeypatch.setattr(timezone, "now", lambda: FIRST_REQUEST)
+    monkeypatch.setattr("pyracast.background.clock.time.monotonic", lambda: 0.0)
+    job = OfficialScheduleJob.objects.get(mapping=mapping, target_date=TODAY + DAY)
+    assert reserve_official_schedule_jobs(FIRST_REQUEST) == [job.pk]
+    return job
+
+
+def test_a_changed_plan_answer_is_recorded_counted_and_keeps_its_returns(
+    setup: tuple[System, Plant, JobProvider], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    system, plant, _ = setup
+    job = daily_plan_job(system, plant, monkeypatch)
+    use_plan_market(monkeypatch, changed_plan)
+    assert not run_official_schedule_job(job.pk, now=FIRST_REQUEST)
+    job.refresh_from_db()
+    assert (job.status, job.last_error, job.automatic_returns) == (
+        "pending",
+        "epias_response_changed",
+        1,
+    )
+    assert job.attempt_ended_at == FIRST_REQUEST
+    assert not OfficialScheduleSnapshot.objects.filter(target_date=job.target_date).exists()
+    assert changed_alarm(FIRST_REQUEST) == 1
+
+
+def week_old_plan(
+    system: System, plant: Plant, monkeypatch: pytest.MonkeyPatch
+) -> tuple[OfficialScheduleJob, date]:
+    mapping = manual_mapping(system, plant)
+    day = mapping.starts_on
+    assert queue_official_schedule_backfill(system.admin, plant.pk, day, day + DAY, now=NOW) == 2
+    monkeypatch.setattr("pyracast.background.clock.time.monotonic", lambda: 0.0)
+    return OfficialScheduleJob.objects.get(mapping=mapping, target_date=day), day + DAY
+
+
+def test_an_old_plan_day_failing_on_a_return_is_counted_until_its_own_success(
+    setup: tuple[System, Plant, JobProvider], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    system, plant, _ = setup
+    job, other_day = week_old_plan(system, plant, monkeypatch)
+    answers = {job.target_date: changed_plan, other_day: plan_answer}
+    use_plan_market(monkeypatch, lambda day: answers[day](day))
+    assert not run_official_schedule_job(job.pk, now=job.available_at)
+    job.refresh_from_db()
+    assert (job.status, job.last_error, job.automatic_returns) == (
+        "pending",
+        "epias_response_changed",
+        1,
+    )
+    returned_at = job.available_at
+    assert not run_official_schedule_job(job.pk, now=returned_at)
+    job.refresh_from_db()
+    assert job.attempt_ended_at == returned_at
+    assert changed_alarm(returned_at) == 1
+    other = OfficialScheduleJob.objects.get(mapping=job.mapping, target_date=other_day)
+    assert run_official_schedule_job(other.pk, now=returned_at)
+    assert changed_alarm(returned_at) == 1
+    answers[job.target_date] = plan_answer
+    assert run_official_schedule_job(job.pk, now=job.available_at)
+    assert changed_alarm(job.available_at) == 0
+
+
+def test_a_daily_plan_refused_at_0005_then_collected_raises_no_alarm(
+    setup: tuple[System, Plant, JobProvider], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    system, plant, _ = setup
+    job = daily_plan_job(system, plant, monkeypatch)
+    answers: list[Callable[[date], httpx.Response]] = [
+        lambda _: httpx.Response(400),
+        plan_answer,
+    ]
+    use_plan_market(monkeypatch, lambda day: answers[0](day))
+    assert not run_official_schedule_job(job.pk, now=FIRST_REQUEST)
+    job.refresh_from_db()
+    assert (job.status, job.last_error) == ("pending", "epias_provider_failure")
+    answers.pop(0)
+    monkeypatch.setattr(timezone, "now", lambda: job.available_at)
+    assert run_official_schedule_job(job.pk, now=job.available_at)
+    job.refresh_from_db()
+    assert job.status == "succeeded"
+    assert changed_alarm(job.available_at) == 0
+
+
+@pytest.mark.parametrize(
+    ("answer", "error"),
+    [
+        (lambda _: httpx.Response(200, json={"items": []}), "unpublished_data"),
+        (lambda _: httpx.Response(404), "epias_provider_failure"),
+    ],
+)
+def test_an_unpublished_or_refused_plan_keeps_its_outcome_without_alarm(
+    setup: tuple[System, Plant, JobProvider],
+    monkeypatch: pytest.MonkeyPatch,
+    answer: Callable[[date], httpx.Response],
+    error: str,
+) -> None:
+    system, plant, _ = setup
+    job, _ = week_old_plan(system, plant, monkeypatch)
+    use_plan_market(monkeypatch, answer)
+    assert not run_official_schedule_job(job.pk, now=job.available_at)
+    job.refresh_from_db()
+    assert job.last_error == error
+    assert job.status in ("pending", "failed")
+    assert changed_alarm(NOW) == 0
+
+
+def hour_of(value: float) -> Answer:
+    def answer(request: httpx.Request) -> httpx.Response:
+        day = datetime.fromisoformat(json.loads(request.content)["startDate"]).date()
+        rows = meter_rows(day)
+        rows[12]["total"] = value
+        return pages(rows)(request)
+
+    return answer
+
+
+def test_an_hour_above_ten_times_the_power_ceiling_refuses_the_whole_answer(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    job = nightly_job(monkeypatch)
+    use_market(monkeypatch, hour_of(46_000))
+    assert not run_admitted_epias_job(job.pk, now=NEXT_NIGHT)
+    job.refresh_from_db()
+    assert (job.status, job.last_error) == ("failed", "epias_response_changed")
+    assert not EpiasSnapshot.objects.filter(job=job).exists()
+    assert changed_alarm(NEXT_NIGHT) == 1
+    assert production_total(job.plant, job.target_date, NEXT_NIGHT) is None
+
+
+def test_a_plan_hour_above_ten_times_the_power_ceiling_is_refused(
+    setup: tuple[System, Plant, JobProvider], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    system, plant, provider = setup
+    job, _ = week_old_plan(system, plant, monkeypatch)
+    provider.result = Decimal(46_000)
+    assert not run_official_schedule_job(job.pk, now=job.available_at)
+    job.refresh_from_db()
+    assert job.last_error == "epias_response_changed"
+    assert not OfficialScheduleSnapshot.objects.exists()
+
+
+@pytest.mark.parametrize("value", [120, 46_000])
+def test_a_true_reading_and_a_day_before_the_first_capacity_row_are_stored(
+    monkeypatch: pytest.MonkeyPatch, value: int
+) -> None:
+    job = nightly_job(monkeypatch)
+    administrator = EpiasConnection.objects.get().connected_by
+    assert administrator is not None
+    if value > 120:
+        record_capacity(
+            job.plant,
+            [Row(1, job.target_date + timedelta(days=1), 100, 130)],
+            actor=administrator,
+            origin=CapacityOrigin.PLATFORM,
+            revision=2,
+            recorded_at=NOW,
+        )
+    use_market(monkeypatch, hour_of(value))
+    assert run_admitted_epias_job(job.pk, now=NEXT_NIGHT)
+    job.refresh_from_db()
+    assert job.status == "succeeded"
+    assert EpiasSnapshot.objects.get(job=job).readings[12]["total_mwh"] == str(value)
