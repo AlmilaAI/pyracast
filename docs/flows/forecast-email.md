@@ -7,9 +7,9 @@ Who gets a plant's daily forecast email, and when (`src/pyracast/notifications/`
 - A save is bound to the schedule revision and member set it was read at, so a stale form cannot bring back
   someone who left. A visible list is saved only if its To and Cc match the preview the administrator saw.
 - Placement follows `src/pyracast/notifications/addressing.py`: any Bcc choice, or a conflict, means Bcc.
-- A changed setting starts a new effective time; no earlier slot is created. Turning email off, or removing a
-  time, cancels that time's waiting emails at the save; one that may already have gone stays uncertain. Other
-  changes are rechecked at claim and transmission.
+- A changed setting starts a new effective time; no earlier slot is created. At the save, turning email off
+  cancels the plant's open emails and removing a time cancels that time's; one that may already have gone
+  stays uncertain. Other changes are rechecked at claim and transmission.
 - Only plain ASCII addresses are accepted, and only A to Z is lower-cased: no one knows which spellings a mail
   provider delivers to one mailbox, so each spelling is a separate recipient.
 - The console sets one platform-wide recipient limit ([platform-console](platform-console.md)). Lowering it
@@ -17,15 +17,18 @@ Who gets a plant's daily forecast email, and when (`src/pyracast/notifications/`
 
 ## Sending
 - Each slot gets one delivery, retried and sent at most once
-  ([ARCHITECTURE](../ARCHITECTURE.md#background-work)), and only within the slot's plant-local day
-  (`src/pyracast/notifications/send_window.py`): one still unsent at midnight is skipped. Permission,
-  settings and recipients are rechecked at claim and just before transmission.
+  ([ARCHITECTURE](../ARCHITECTURE.md#background-work)): an attempt that may have gone is never repeated, and
+  reaching an inbox is not promised. It is sent only within the slot's plant-local day
+  (`src/pyracast/notifications/send_window.py`): after midnight a waiting one is skipped and no attempt is
+  retried. Permission, settings and recipients are rechecked at claim and just before transmission.
 - An email first handled more than the dispatcher's heartbeat lag after its preparation deadline, for example
   after downtime, is late: it gets one fixed wait from that moment, never renewed, and says when it was due.
+  The history's late flag means sent after its time.
 - The email waits for the morning forecast, and after the check grid for a final check still in flight, until
   its preparation deadline ([forecast-issuance](forecast-issuance.md)). A late email waits only while the
-  morning's job can still publish in time and that forecast is not yet published. No wait reaches into the
-  last heartbeat lag of the slot's day, and no wait starts a weather request.
+  morning's job can still publish in time and that forecast is not yet published. No email waits for a
+  morning whose local day is over, no wait reaches into the last heartbeat lag of the slot's day, and no wait
+  starts a weather request.
 - Each composition selects as of its own moment: the issues labelled and issued by then, the morning that makes
   one current, its age and the outages known. Without the morning forecast it uses the newest issued one or
   says none is available.
