@@ -51,7 +51,7 @@ def liveness_check(service: str) -> list[str]:
     return compose_checks()[service][1:]
 
 
-def container(service: str, state: str) -> dict[str, object]:
+def container(service: str, state: str, check: list[str] | None = None) -> dict[str, object]:
     # The Engine marks every stopped container that has a health check unhealthy.
     status: dict[str, object] = {"Status": state}
     if state in ("healthy", "unhealthy", "starting"):
@@ -59,8 +59,10 @@ def container(service: str, state: str) -> dict[str, object]:
     elif state not in ("running", "created"):
         status = {"Status": state, "Health": {"Status": "unhealthy"}}
     configuration: dict[str, object] = {"Labels": {"com.docker.compose.service": service}}
-    if service in compose_checks():
-        configuration["Healthcheck"] = {"Test": compose_checks()[service]}
+    if check is None and service in compose_checks():
+        check = compose_checks()[service]
+    if check is not None:
+        configuration["Healthcheck"] = {"Test": check}
     return {"Config": configuration, "State": status}
 
 
@@ -97,6 +99,7 @@ class Host:
         self.on_lock: Callable[[], None] = lambda: None
         self.ping: int | BaseException = 1
         self.liveness: dict[str, int | BaseException] = {"worker": 1, "notifications": 1}
+        self.checks: dict[str, list[str]] = {}
         self.transmitting: tuple[int, str] | BaseException = (0, '{"transmitting": 0}')
         self.budget = root / "restart-budget.json"
         self.budgets: list[str | None] = []
@@ -135,7 +138,7 @@ class Host:
         if command[:2] == ["docker", "inspect"]:
             current = self.snapshots.pop(0) if len(self.snapshots) > 1 else self.snapshots[0]
             containers = [
-                container(service, state)
+                container(service, state, self.checks.get(service))
                 for service, state in current.items()
                 if state != "missing"
             ]
@@ -636,6 +639,99 @@ def test_one_run_restarts_the_worker_defers_mail_and_reports_postgres_once(watch
         "state": "ok",
         "deferred": {"notifications": "mail_transmitting"},
     }
+
+
+def test_the_mail_guard_runs_after_the_worker_probe_and_right_before_the_notifications_probe(
+    watched: Host,
+) -> None:
+    stuck = states(worker="unhealthy", notifications="unhealthy")
+    watched.snapshots = [stuck, stuck, HEALTHY]
+
+    assert watchdog.main() == 0
+    assert [label(command) for command in watched.locked] == [
+        "unit",
+        "list",
+        "inspect",
+        "probe",
+        "guard",
+        "probe",
+        "restart",
+        "up",
+        "list",
+        "inspect",
+    ]
+    assert [command[command.index("-T") + 1] for command in watched.probes()] == [
+        "worker",
+        "notifications",
+    ]
+    assert watched.heals() == heal_commands("worker", "notifications")
+
+
+def test_a_deferred_notifications_check_is_never_read_and_the_worker_is_still_healed(
+    watched: Host,
+) -> None:
+    stuck = states(worker="unhealthy", notifications="unhealthy")
+    watched.snapshots = [stuck, stuck, states(notifications="unhealthy")]
+    watched.checks["notifications"] = ["CMD-SHELL", "exit 1"]
+    watched.transmitting = (0, '{"transmitting": 1}')
+
+    assert watchdog.main() == 0
+    assert watched.heals() == heal_commands("worker")
+    assert watched.details("pyracast_runtime_restarted") == restarted(worker="unhealthy")
+    assert watched.heartbeat() == {
+        "state": "ok",
+        "deferred": {"notifications": "mail_transmitting"},
+    }
+
+
+def test_a_check_the_watchdog_cannot_run_again_fails_the_step_and_heals_nothing(
+    watched: Host,
+) -> None:
+    watched.snapshots = [states(worker="unhealthy")]
+    watched.checks["worker"] = ["CMD-SHELL", "exit 1"]
+
+    assert watchdog.main() == 1
+    assert watched.probes() == []
+    assert watched.heals() == []
+    assert not watched.budget.exists()
+    assert {"step": "runtime", "outcome": "error", "error_type": "ValueError"} in watched.details(
+        "pyracast_watchdog_step_failed"
+    )
+
+
+def test_a_worker_whose_check_takes_its_whole_limit_is_restarted(watched: Host) -> None:
+    watched.snapshots = [states(worker="unhealthy"), states(worker="unhealthy"), HEALTHY]
+    watched.liveness["worker"] = subprocess.TimeoutExpired("x", 15)
+
+    assert watchdog.main() == 0
+    assert watched.heals() == heal_commands("worker")
+    assert watched.details("pyracast_runtime_restarted") == restarted(worker="unhealthy")
+
+
+@pytest.mark.parametrize("stuck", ["worker", "notifications"])
+def test_a_probe_or_guard_cut_short_by_the_run_deadline_heals_nothing_and_fails_the_step(
+    watched: Host, monkeypatch: pytest.MonkeyPatch, stuck: str
+) -> None:
+    clock = [1000.0]
+    monkeypatch.setattr(
+        watchdog, "time", SimpleNamespace(monotonic=lambda: clock[0], time=time.time)
+    )
+
+    def late() -> None:
+        clock[0] += watchdog.DEADLINE_SECONDS - 10
+
+    watched.on_lock = late
+    watched.snapshots = [states(**{stuck: "unhealthy"})]
+    watched.liveness[stuck] = subprocess.TimeoutExpired("x", 10)
+    watched.transmitting = subprocess.TimeoutExpired("x", 10)
+
+    assert watchdog.main() == 1
+    assert watched.heals() == []
+    assert not watched.budget.exists()
+    assert not {"pyracast_runtime_restarted", "pyracast_runtime_unhealthy"} & set(watched.names())
+    assert {"step": "runtime", "outcome": "timeout"} in watched.details(
+        "pyracast_watchdog_step_failed"
+    )
 
 
 @pytest.mark.parametrize("gate", GATES)
