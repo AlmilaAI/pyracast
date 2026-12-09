@@ -5,7 +5,6 @@ from math import isfinite
 from zoneinfo import ZoneInfo
 
 from django.contrib.auth.models import User
-from django.core.management.base import CommandError
 from django.db import OperationalError, transaction
 from django.utils import timezone
 from django.utils.formats import date_format
@@ -13,7 +12,7 @@ from django.utils.translation import gettext
 from django.utils.translation import gettext_lazy as _
 from psycopg.errors import LockNotAvailable
 
-from pyracast.accounts.authorization import is_platform_admin, require_platform_admin
+from pyracast.accounts.authorization import require_platform_admin
 from pyracast.accounts.models import Tenant
 from pyracast.errors import ConflictError, DomainError, ErrorCode
 from pyracast.hosted_weather.models import HostedRun
@@ -29,20 +28,6 @@ ALTITUDE_REQUIRED = _("Enter the altitude in metres.")
 FORECAST_DETAILS_CHANGED = _(
     "This plant changed after you opened this page. Reload it to see the current details."
 )
-
-
-def operator(username: str) -> User:
-    user = User.objects.filter(username=username).first()
-    if user is None or not is_platform_admin(user):
-        raise CommandError("An active platform administrator is required.", returncode=2)
-    return user
-
-
-def active_plant(plant_id: int) -> Plant:
-    plant = Plant.objects.active().select_related("region").filter(pk=plant_id).first()
-    if plant is None:
-        raise CommandError(f"Active plant {plant_id} not found.", returncode=2)
-    return plant
 
 
 @dataclass(frozen=True)

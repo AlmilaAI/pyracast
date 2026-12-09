@@ -7,13 +7,13 @@ from django.utils import timezone
 
 from pyracast.db import read_snapshot
 from pyracast.epias import TIMEZONE as MARKET_ZONE
+from pyracast.operator_commands import active_plant, operator
 from pyracast.plants.models import Plant
 from pyracast.plants.production import plant_today, production_timezone
 
 from ...as_issued_reads import as_issued_report
 from ...as_issued_scores import report_text
 from ...assemble import canonical_json
-from ...operator import active_plant, operator
 
 MAX_SPAN_DAYS = 92
 

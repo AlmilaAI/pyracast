@@ -5,9 +5,9 @@ from django.core.management.base import BaseCommand, CommandError, CommandParser
 from django.utils import timezone
 
 from pyracast.db import read_snapshot
+from pyracast.operator_commands import active_plant, operator
 
 from ...assemble import canonical_json
-from ...operator import active_plant, operator
 from ...outage_shadow import evaluate_outage_shadow
 
 

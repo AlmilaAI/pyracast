@@ -20,7 +20,7 @@ from pyracast.errors import UNEXPECTED, ConflictError, DomainError, ErrorCode
 from pyracast.plants.availability import interval_is_covered, reference_intervals
 from pyracast.plants.capacity import capacity_rows, current_capacity, in_force, local_day
 from pyracast.plants.events import record_plant_event
-from pyracast.plants.forecasting import power_limit
+from pyracast.plants.forecasting import power_ceiling_mw
 from pyracast.plants.measurements import (
     Measurement,
     select_measurements,
@@ -279,12 +279,10 @@ def capacity_warnings(
         capacity = in_force(installed, local_day(row.starts_at, configuration.timezone))
         if capacity is None:
             continue
-        limit = power_limit(configuration, capacity.export_limit_mw)
-        ceiling = (
-            min(capacity.dc_capacity_mw, limit) if limit is not None else capacity.dc_capacity_mw
-        )
         hours = (row.ends_at - row.starts_at) / timedelta(hours=1)
-        if row.energy_mwh / hours > PLAUSIBLE_CAPACITY_FACTOR * ceiling:
+        if row.energy_mwh / hours > PLAUSIBLE_CAPACITY_FACTOR * power_ceiling_mw(
+            configuration, capacity
+        ):
             warnings.append(
                 {
                     "code": "energy_exceeds_capacity",

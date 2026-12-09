@@ -1,7 +1,7 @@
 import json
 import re
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
@@ -331,6 +331,60 @@ def _kgup_hour(
     return OfficialKgupHour(stamp.astimezone(UTC), solar)
 
 
+def _hours_between(start: datetime, stop: datetime) -> int:
+    return (stop.astimezone(UTC) - start.astimezone(UTC)) // timedelta(hours=1)
+
+
+def _kgup_day(
+    pages: Iterable[list[object]], organization_id: int, uevcb_id: int, target_date: date
+) -> OfficialKgupDay:
+    expected = _hours_between(*kgup_day_bounds(target_date))
+    hours: dict[datetime, OfficialKgupHour] = {}
+    seen = 0
+    for items in pages:
+        for item in items:
+            hour = _kgup_hour(_object(item), target_date, organization_id, uevcb_id)
+            if hour is not None:
+                if hour.interval_start in hours:
+                    raise EpiasError("duplicate_epias_timestamps")
+                hours[hour.interval_start] = hour
+        seen += len(items)
+    if seen and len(hours) != expected:
+        raise EpiasError("epias_official_schedule_partial")
+    return OfficialKgupDay(
+        organization_id,
+        uevcb_id,
+        target_date,
+        datetime.now(UTC),
+        tuple(hours[stamp] for stamp in sorted(hours)),
+    )
+
+
+def _meter_rows(
+    pages: Iterable[list[object]],
+    plant: EpiasPlant,
+    day: date,
+    end_day: date,
+    source_kind: SourceKind,
+) -> tuple[tuple[EpiasReading, ...], list[dict[str, object]]]:
+    archived = (
+        ("date", "hour", "total", "sun", "powerplantId")
+        if source_kind == "settlement_injection"
+        else ("date", "hour", "total", "sun", "powerPlantId")
+    )
+    readings: list[EpiasReading] = []
+    safe_rows: list[dict[str, object]] = []
+    for items in pages:
+        for item in items:
+            row = _object(item)
+            readings.append(_reading(row, day, plant, source_kind, end_day))
+            safe_rows.append({key: row[key] for key in archived if key in row})
+    ordered = tuple(sorted(readings, key=lambda reading: reading.timestamp))
+    if len({reading.timestamp for reading in ordered}) != len(ordered):
+        raise EpiasError("duplicate_epias_timestamps")
+    return ordered, safe_rows
+
+
 class EpiasClient:
     def __init__(
         self, client: httpx.Client, *, username: str, password: str, page_size: int = 100
@@ -557,7 +611,6 @@ class EpiasClient:
         deadline: float | None = None,
     ) -> OfficialKgupDay:
         start, end = kgup_day_bounds(target_date)
-        expected = (end.astimezone(UTC) - start.astimezone(UTC)) // timedelta(hours=1)
         body: dict[str, object] = {
             "startDate": start.isoformat(),
             "endDate": (end.astimezone(UTC) - timedelta(hours=1)).astimezone(TIMEZONE).isoformat(),
@@ -565,7 +618,12 @@ class EpiasClient:
             "organizationId": _schedule_id(organization_id),
             "uevcbId": _schedule_id(uevcb_id),
         }
-        hours: dict[datetime, OfficialKgupHour] = {}
+        pages = self._plan_pages(body, _hours_between(start, end), deadline)
+        return _kgup_day(pages, organization_id, uevcb_id, target_date)
+
+    def _plan_pages(
+        self, body: dict[str, object], expected: int, deadline: float | None
+    ) -> Iterator[list[object]]:
         seen = 0
         number = 1
         total: int | None = None
@@ -574,7 +632,7 @@ class EpiasClient:
             payload = self._data(FIRST_KGUP_ENDPOINT, body, deadline, call=EpiasCall.PLAN)
             items = payload.get("items")
             if number == 1 and payload.get("page") is None and items == []:
-                break
+                return
             page = _object(payload.get("page"))
             count = page.get("total")
             if number == 1 and count is None and items == []:
@@ -590,25 +648,11 @@ class EpiasClient:
             ):
                 raise EpiasError("invalid_epias_pagination")
             total = count
-            for item in items:
-                hour = _kgup_hour(_object(item), target_date, organization_id, uevcb_id)
-                if hour is not None:
-                    if hour.interval_start in hours:
-                        raise EpiasError("duplicate_epias_timestamps")
-                    hours[hour.interval_start] = hour
+            yield items
             seen += len(items)
             if seen == total:
-                break
+                return
             number += 1
-        if seen and len(hours) != expected:
-            raise EpiasError("epias_official_schedule_partial")
-        return OfficialKgupDay(
-            organization_id,
-            uevcb_id,
-            target_date,
-            datetime.now(UTC),
-            tuple(hours[stamp] for stamp in sorted(hours)),
-        )
 
     def list_plants(self, *, deadline: float | None = None) -> tuple[EpiasPlant, ...]:
         return self._list_plants("powerplant-list", EpiasCall.REALTIME_DIRECTORY, deadline)
@@ -671,22 +715,44 @@ class EpiasClient:
         stop = datetime.combine(end_day + timedelta(days=1), datetime.min.time(), TIMEZONE)
         settlement = source_kind == "settlement_injection"
         endpoint = "injection-quantity" if settlement else "realtime-generation"
-        expected_hours = int((stop.astimezone(UTC) - start.astimezone(UTC)).total_seconds() / 3600)
-        readings: list[EpiasReading] = []
-        safe_rows: list[dict[str, object]] = []
-        total: int | None = None
+        query: dict[str, object] = {
+            "startDate": start.isoformat(),
+            "endDate": (stop - timedelta(hours=1)).isoformat(),
+            "powerplantId" if settlement else "powerPlantId": plant.id,
+        }
+        pages = self._meter_pages(
+            endpoint, query, EpiasCall(source_kind), _hours_between(start, stop), deadline
+        )
+        readings, safe_rows = _meter_rows(pages, plant, day, end_day, source_kind)
+        return EpiasDay(
+            plant,
+            day,
+            readings,
+            datetime.now(UTC),
+            json.dumps({"items": safe_rows}, ensure_ascii=False, allow_nan=False),
+            endpoint=f"{BASE_URL}/{endpoint}",
+            source_kind=source_kind,
+            end_day=end_day if settlement else None,
+        )
+
+    def _meter_pages(
+        self,
+        endpoint: str,
+        query: dict[str, object],
+        call: EpiasCall,
+        expected_hours: int,
+        deadline: float | None,
+    ) -> Iterator[list[object]]:
+        settlement = call == EpiasCall.SETTLEMENT_INJECTION
+        seen = 0
         number = 1
+        total: int | None = None
         while True:
             payload = self._data(
                 endpoint,
-                {
-                    "startDate": start.isoformat(),
-                    "endDate": (stop - timedelta(hours=1)).isoformat(),
-                    "powerplantId" if settlement else "powerPlantId": plant.id,
-                    "page": {"number": number, "size": self._page_size},
-                },
+                {**query, "page": {"number": number, "size": self._page_size}},
                 deadline,
-                call=EpiasCall(source_kind),
+                call=call,
             )
             page = _object(payload.get("page"))
             if (
@@ -707,36 +773,10 @@ class EpiasClient:
             if current_total > expected_hours or (total is not None and current_total != total):
                 raise EpiasError("invalid_epias_pagination")
             total = current_total
-            expected_count = min(self._page_size, total - len(readings))
-            if not isinstance(items, list) or len(items) != expected_count:
+            if not isinstance(items, list) or len(items) != min(self._page_size, total - seen):
                 raise EpiasError("invalid_epias_pagination")
-            for item in items:
-                row = _object(item)
-                readings.append(_reading(row, day, plant, source_kind, end_day))
-                safe_rows.append(
-                    {
-                        key: row[key]
-                        for key in (
-                            ("date", "hour", "total", "sun", "powerplantId")
-                            if settlement
-                            else ("date", "hour", "total", "sun", "powerPlantId")
-                        )
-                        if key in row
-                    }
-                )
-            if len(readings) == total:
-                break
+            yield items
+            seen += len(items)
+            if seen == total:
+                return
             number += 1
-        ordered = tuple(sorted(readings, key=lambda reading: reading.timestamp))
-        if len({reading.timestamp for reading in ordered}) != len(ordered):
-            raise EpiasError("duplicate_epias_timestamps")
-        return EpiasDay(
-            plant,
-            day,
-            ordered,
-            datetime.now(UTC),
-            json.dumps({"items": safe_rows}, ensure_ascii=False, allow_nan=False),
-            endpoint=f"{BASE_URL}/{endpoint}",
-            source_kind=source_kind,
-            end_day=end_day if settlement else None,
-        )
