@@ -8,7 +8,7 @@ from functools import partial
 from threading import Barrier
 from types import SimpleNamespace
 from typing import Any, cast
-from uuid import uuid4
+from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -17,6 +17,7 @@ from django.contrib.auth.models import User
 from django.core import mail
 from django.core.mail import EmailMessage, EmailMultiAlternatives
 from django.db import close_old_connections, connections
+from django.db.models import F
 from django.test import Client, override_settings
 from django.utils import timezone
 
@@ -864,10 +865,11 @@ def test_a_refusal_committed_during_a_settings_save_leaves_nothing_to_retry(
 
 @pytest.mark.parametrize("stage", ["before-the-marker", "interrupted"])
 def test_a_refusal_committed_during_a_trash_leaves_nothing_to_send_after_a_restore(
-    monotonic: Monotonic, stage: str
+    monkeypatch: pytest.MonkeyPatch, monotonic: Monotonic, stage: str
 ) -> None:
     system, _ = configured()
     (delivery_id,) = enqueue_due(local("10:00"))
+    monkeypatch.setattr(timezone, "now", lambda: local("10:00") + LEASE_DURATION + 2 * SECOND)
     action, reply = refused_at(stage, delivery_id, monotonic)
     access = (Member(system.member), system.tenant.pk, system.region.pk)
     with recording(action=action, reply=reply) as sent:
@@ -885,10 +887,11 @@ def test_a_refusal_committed_during_a_trash_leaves_nothing_to_send_after_a_resto
 
 @pytest.mark.parametrize("refused", [False, True], ids=["accepted", "refused"])
 def test_a_trash_marks_an_interrupted_send_so_a_late_refusal_is_not_resent(
-    monotonic: Monotonic, refused: bool
+    monkeypatch: pytest.MonkeyPatch, monotonic: Monotonic, refused: bool
 ) -> None:
     system, _ = configured()
     (delivery_id,) = enqueue_due(local("10:00"))
+    monkeypatch.setattr(timezone, "now", lambda: local("10:00") + LEASE_DURATION + 2 * SECOND)
     access = (Member(system.member), system.tenant.pk, system.region.pk)
 
     def interrupted(_: EmailMessage) -> None:
@@ -911,6 +914,86 @@ def test_a_trash_marks_an_interrupted_send_so_a_late_refusal_is_not_resent(
     with recording() as resent:
         assert not any(cycle(local("10:00") + LEASE_DURATION + timedelta(minutes=5)))
     assert (len(sent), resent) == (0 if refused else 1, [])
+
+
+def interrupted_send(delivery_id: int) -> UUID:
+    token = uuid4()
+    NotificationDelivery.objects.filter(pk=delivery_id).update(
+        status="uncertain",
+        last_error="interrupted_send",
+        prepared_message={"kind": "unavailable"},
+        transmit_started_at=F("scheduled_for"),
+        attempts=1,
+        lease_token=token,
+        lease_expires_at=F("scheduled_for") + LEASE_DURATION,
+    )
+    return token
+
+
+def take_away(system: System, change: str, at: datetime, monkeypatch: pytest.MonkeyPatch) -> str:
+    if change == "trashed":
+        monkeypatch.setattr(timezone, "now", lambda: at)
+        trash_region(Member(system.member), system.tenant.pk, system.region.pk)
+        return "definition_trashed"
+    if change == "turned-off":
+        save_times(system, ["10:00"], at, enabled=False)
+    elif change == "time-removed":
+        save_times(system, ["11:00"], at)
+    else:
+        save_times(system, ["11:00"], at - timedelta(minutes=10))
+        save_times(system, ["11:00"], at, language="tr")
+    return "cancelled_by_settings_change"
+
+
+@pytest.mark.parametrize(
+    "change",
+    ["turned-off", "time-removed", "no-time-removed-after-an-earlier-removal", "trashed"],
+)
+@pytest.mark.parametrize(
+    ("day", "kept"), [(1, True), (0, False)], ids=["earlier-day", "same-day-control"]
+)
+def test_an_interrupted_send_of_an_earlier_day_keeps_its_reason_when_taken_away(
+    monkeypatch: pytest.MonkeyPatch, change: str, day: int, kept: bool
+) -> None:
+    system, _ = configured()
+    (delivery_id,) = enqueue_due(local("10:00"))
+    token = interrupted_send(delivery_id)
+
+    reason = take_away(system, change, local("10:30", day=day), monkeypatch)
+
+    delivery = stored(delivery_id)
+    assert (delivery.status, delivery.last_error, delivery.lease_token) == (
+        "uncertain",
+        "interrupted_send" if kept else reason,
+        token,
+    )
+
+
+@pytest.mark.parametrize("zone", ["Europe/Istanbul", "America/New_York"])
+@pytest.mark.parametrize(
+    ("before_midnight", "kept"),
+    [(timedelta(microseconds=1), False), (timedelta(), True)],
+    ids=["last-moment-of-its-day", "its-local-midnight"],
+)
+def test_a_save_reaches_an_interrupted_send_until_the_local_midnight_of_its_slot(
+    monkeypatch: pytest.MonkeyPatch, zone: str, before_midnight: timedelta, kept: bool
+) -> None:
+    system, _ = configured()
+    Region.objects.filter(pk=system.region.pk).update(timezone=zone)
+    slot = datetime.combine(TODAY, time(10), ZoneInfo(zone))
+    delivery_id = NotificationDelivery.objects.get(pk__in=enqueue_due(slot), scheduled_for=slot).pk
+    token = interrupted_send(delivery_id)
+    midnight = datetime.combine(TODAY + DAY, time(), ZoneInfo(zone))
+    monkeypatch.setattr(timezone, "now", lambda: midnight + timedelta(minutes=1))
+
+    save_times(system, ["11:00"], midnight - before_midnight)
+
+    delivery = stored(delivery_id)
+    assert (delivery.status, delivery.last_error, delivery.lease_token) == (
+        "uncertain",
+        "interrupted_send" if kept else "cancelled_by_settings_change",
+        token,
+    )
 
 
 def in_parallel[T](*actions: Callable[[], T]) -> list[T]:
