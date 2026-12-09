@@ -467,25 +467,39 @@ def test_a_migration_secret_that_cannot_be_read_or_is_malformed_is_refused_by_ca
 
 
 @pytest.mark.usefixtures("clock")
+@pytest.mark.parametrize(
+    ("failure", "wording"),
+    [
+        pytest.param(PermissionError(13, "Permission denied"), "Permission denied", id="numbered"),
+        pytest.param(OSError("custom", "detail"), "write failed", id="named"),
+        pytest.param(OSError(), "write failed", id="bare"),
+    ],
+)
 def test_files_that_cannot_be_written_are_a_write_failure(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
     host: Path,
     reports: list[tuple[str, str, dict[str, object]]],
+    failure: OSError,
+    wording: str,
 ) -> None:
     migration = tmp_path / "migration.json"
     migration.write_text(json.dumps({"PGUSER": "pyracast_owner", "PGPASSWORD": VALUE}))
 
     def refuse(_directory: Path, _files: object) -> None:
-        raise PermissionError(13, "Permission denied")
+        raise failure
 
     monkeypatch.setattr(runtime_secrets, "write_files", refuse)
 
     assert runtime_secrets.main([str(host), "--migration", str(migration)]) == 1
 
     assert_refused(
-        capsys, reports, "write", "migration", "the environment files of the release could not"
+        capsys,
+        reports,
+        "write",
+        "migration",
+        f"the environment files of the release could not be written ({wording}).",
     )
 
 

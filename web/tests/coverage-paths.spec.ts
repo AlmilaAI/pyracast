@@ -67,6 +67,7 @@ import {
     coverageOrigin,
     coverageReadinessPath,
     coverageRun,
+    serverOrigin,
     serverSnapshots,
     webServer,
 } from "./support/server";
@@ -319,6 +320,34 @@ test("the coverage server records into this run's directory and is ready without
     const [matcher] = proxyConfig.matcher;
     expect(new RegExp(`^${matcher}$`).test(coverageReadinessPath)).toBe(false);
     expect(new RegExp(`^${matcher}$`).test("/app/")).toBe(true);
+});
+
+test("the mocked suite's server moves to PLAYWRIGHT_WEB_PORT and stays on 3100 without it", () => {
+    expect(serverOrigin(false, {})).toBe("http://127.0.0.1:3100");
+    expect(serverOrigin(false, { PLAYWRIGHT_WEB_PORT: "" })).toBe(
+        "http://127.0.0.1:3100",
+    );
+    expect(webServer(undefined, {}).command).toBe("npm run dev -- --port 3100");
+    const moved = { PLAYWRIGHT_WEB_PORT: "3200" };
+    expect(serverOrigin(false, moved)).toBe("http://127.0.0.1:3200");
+    const dev = webServer(undefined, moved);
+    expect(dev.url).toBe("http://127.0.0.1:3200");
+    expect(dev.command).toBe("npm run dev -- --port 3200");
+    const production = webServer(undefined, { ...moved, CI: "true" });
+    expect(production.url).toBe("http://127.0.0.1:3200");
+    expect(production.command).toBe("npm start -- --port 3200");
+    for (const port of ["abc", "80", "65536", " 3200"]) {
+        expect(
+            () => serverOrigin(false, { PLAYWRIGHT_WEB_PORT: port }),
+            port,
+        ).toThrow(
+            "PLAYWRIGHT_WEB_PORT must be a port number from 1024 to 65535",
+        );
+    }
+    expect(serverOrigin(true, moved)).toBe(coverageOrigin);
+    expect(webServer("run-1", moved).url).toBe(
+        `${coverageOrigin}${coverageReadinessPath}`,
+    );
 });
 
 test("coverage mode refuses to start without the wrapper's run identifier", () => {

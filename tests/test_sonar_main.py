@@ -545,6 +545,55 @@ def test_the_analysed_checkout_holds_the_landed_tree_not_the_routing_patterns(
     assert _working_tree(analysed) == landed
 
 
+@pytest.mark.parametrize("absolute", [False, True], ids=["relative", "absolute"])
+def test_the_checkout_replay_refuses_a_path_outside_its_workspace(
+    tmp_path: Path, absolute: bool
+) -> None:
+    source = tmp_path / "source"
+    source.mkdir()
+    (source / "landed.txt").write_text("landed", encoding="utf-8")
+    git(source, "init", "--quiet")
+    git(source, "add", "--all")
+    git(source, "commit", "--quiet", "--message", "landing")
+    sha = git(source, "rev-parse", "HEAD")
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "sentinel.txt").write_text("kept", encoding="utf-8")
+    entries = set(tmp_path.iterdir())
+
+    with pytest.raises(ValueError, match="is not under"):
+        _check_out(
+            workspace,
+            source,
+            sha,
+            {"path": str(outside) if absolute else "../outside", "persist-credentials": False},
+        )
+
+    assert (outside / "sentinel.txt").read_text(encoding="utf-8") == "kept"
+    assert not (outside / ".git").exists()
+    assert set(tmp_path.iterdir()) == entries
+
+
+@pytest.mark.parametrize(
+    ("path", "pattern"),
+    [("../outside", "/scripts/sonar_main.py"), ("routing", "/../../outside.py")],
+    ids=["routing-path", "sparse-pattern"],
+)
+def test_placing_the_routed_files_refuses_a_path_outside_the_workspace(
+    tmp_path: Path, path: str, pattern: str
+) -> None:
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    routing_checkout = {"with": {"path": path, "sparse-checkout": f"{pattern}\n"}}
+
+    with pytest.raises(ValueError, match="is not under"):
+        _place_routed_files(workspace, routing_checkout)
+
+    assert [entry for entry in tmp_path.rglob("*") if not entry.is_relative_to(workspace)] == []
+
+
 def test_sonar_main_routes_from_only_the_sparse_checkout(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

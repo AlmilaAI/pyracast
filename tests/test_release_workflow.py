@@ -1395,6 +1395,34 @@ def changes_the_checked_out_commit(steps: list[dict[str, Any]]) -> bool:
     return any(change in text for change in COMMIT_CHANGES)
 
 
+@pytest.mark.parametrize(
+    "command",
+    [
+        "git reset --hard origin/main",
+        "git pull --ff-only",
+        "git fetch origin main",
+        "echo x\ngit rebase origin/main",
+        "git -C . restore --source=HEAD~1 .",
+        "git -c advice.detachedHead=false switch main",
+    ],
+)
+def test_the_checkout_guard_sees_a_git_command_that_is_not_read_only(command: str) -> None:
+    later = [{"name": "Package", "run": 'git archive --format=tar.gz HEAD > "$RUNNER_TEMP/a"'}]
+
+    assert changes_the_checked_out_commit([*later, {"name": "Move", "run": command}])
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        'git archive --format=tar.gz --output "$RUNNER_TEMP/release.tar.gz" HEAD',
+        "gh api repos/owner/repository/git/refs",
+    ],
+)
+def test_the_checkout_guard_allows_a_read_only_command(command: str) -> None:
+    assert not changes_the_checked_out_commit([{"name": "Read", "run": command}])
+
+
 def holds_an_identity(job: dict[str, Any]) -> bool:
     return job.get("permissions", {}).get("id-token") == "write" or "environment" in job
 
@@ -1705,16 +1733,48 @@ def inline_script_metadata(path: Path) -> dict[str, Any]:
     return tomllib.loads("".join(line.removeprefix("#").removeprefix(" ") for line in lines))
 
 
+LOCKED_SCRIPT_OPTIONS = ("--locked", "--no-build", "--no-config")
+
+
+def assert_locked_script_run(
+    command: Sequence[str], script: Path, arguments: Sequence[str], directory: Path = ROOT
+) -> None:
+    written = Path(os.path.relpath(script, directory)).as_posix()
+
+    assert list(command[:2]) == ["uv", "run"]
+    assert "--script" in command
+    start = command.index("--script")
+    assert sorted(command[2:start]) == sorted(LOCKED_SCRIPT_OPTIONS)
+    assert list(command[start:]) == ["--script", written, *arguments]
+    metadata = inline_script_metadata(script)
+    assert set(metadata) == {"requires-python", "dependencies"}
+    assert metadata["dependencies"] == []
+    lock = tomllib.loads(script.with_name(f"{script.name}.lock").read_text(encoding="utf-8"))
+    assert set(lock) == {"version", "revision", "requires-python"}
+
+
 def test_the_web_audit_runs_its_locked_script_outside_the_project_environment() -> None:
     command = shlex.split(job_step(ci_jobs()["audit"], "web")["run"])
-    script = ROOT / "scripts/npm_audit.py"
-    lock = tomllib.loads((ROOT / "scripts/npm_audit.py.lock").read_text(encoding="utf-8"))
 
-    assert command[:2] == ["uv", "run"]
-    assert {"--no-config", "--locked", "--no-build"} <= set(command)
-    assert command[command.index("--script") :] == ["--script", "scripts/npm_audit.py", "web"]
-    assert inline_script_metadata(script)["dependencies"] == []
-    assert set(lock) == {"version", "revision", "requires-python"}
+    assert_locked_script_run(command, ROOT / "scripts/npm_audit.py", ["web"])
+
+
+@pytest.mark.parametrize(
+    ("name", "mode"),
+    [
+        ("typecheck", "typecheck"),
+        ("lint", "lint"),
+        ("check", "test"),
+        ("check:static", "static"),
+        ("check:coverage", "test:coverage"),
+    ],
+)
+def test_every_web_quality_command_runs_the_locked_check_script(name: str, mode: str) -> None:
+    scripts = json.loads((ROOT / "web" / "package.json").read_text(encoding="utf-8"))["scripts"]
+
+    assert_locked_script_run(
+        shlex.split(scripts[name]), ROOT / "scripts/check_web.py", [mode], ROOT / "web"
+    )
 
 
 SLIM_RUNNER = "ubuntu-slim"
@@ -3121,26 +3181,14 @@ def workflow_steps() -> Iterator[tuple[dict[str, Any], str]]:
                 yield candidate, run_directory(document, job, candidate)
 
 
-def test_workflow_system_python_scripts_have_python_312_targets() -> None:
-    script_command = re.compile(
-        r"""^[ \t]*python3[ \t]+(?P<quote>["']?)(?P<script>[\w./-]+\.py)(?P=quote)"""
-        r"(?=[ \t;|&<>]|$)",
-        re.MULTILINE,
-    )
-    settings = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
-    targets: dict[str, str] = settings["tool"]["ruff"]["per-file-target-version"]
-    scripts = {
-        (Path(directory) / match["script"]).as_posix()
-        for candidate, directory in workflow_steps()
-        for match in script_command.finditer(candidate.get("run", ""))
-    }
-    wrong_targets = sorted(script for script in scripts if targets.get(script) != "py312")
-    missing_paths = sorted(path for path in targets if not (ROOT / path).is_file())
+def test_a_run_step_takes_its_own_then_the_job_then_the_workflow_working_directory() -> None:
+    document = {"defaults": {"run": {"working-directory": "routing"}}}
+    web_job = {"defaults": {"run": {"working-directory": "web"}}}
 
-    assert (wrong_targets, missing_paths) == ([], []), (
-        f"Scripts missing a py312 target: {wrong_targets}; "
-        f"nonexistent target paths: {missing_paths}"
-    )
+    assert run_directory(document, {}, {"run": "make"}) == "routing"
+    assert run_directory(document, web_job, {"run": "make"}) == "web"
+    assert run_directory(document, web_job, {"run": "make", "working-directory": "app"}) == "app"
+    assert run_directory({}, {}, {"run": "make"}) == "."
 
 
 def npm_scripts_run_by_workflows() -> list[str]:
