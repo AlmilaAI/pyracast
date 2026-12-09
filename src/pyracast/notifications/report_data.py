@@ -96,16 +96,19 @@ def _issued_day(day: date, issued: Issued | None, known_at: datetime) -> ReportD
 
 
 def report_context(
-    delivery: NotificationDelivery, days: Mapping[date, Issued], *, plant: Plant | None
+    delivery: NotificationDelivery,
+    days: Mapping[date, Issued],
+    *,
+    plant: Plant | None,
+    known_at: datetime,
 ) -> dict[str, object]:
     timezone = delivery.schedule.region.timezone
-    slot = delivery.scheduled_for
-    today = slot.astimezone(ZoneInfo(timezone)).date()
+    today = delivery.scheduled_for.astimezone(ZoneInfo(timezone)).date()
     tomorrow = today + timedelta(days=1)
     context = ReportContext(
         plant_id=plant.pk if plant is not None else None,
         plant_name=plant.name if plant is not None else delivery.schedule.region.name,
         timezone=timezone,
-        days=[_issued_day(day, days.get(day), slot) for day in (today, tomorrow)],
+        days=[_issued_day(day, days.get(day), known_at) for day in (today, tomorrow)],
     )
     return cast(dict[str, object], context)

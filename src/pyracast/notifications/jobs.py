@@ -33,6 +33,7 @@ from pyracast.mail.errors import (
     SendCancelledError,
 )
 from pyracast.mail.send import send
+from pyracast.notifications.cancellation import CANCELLING_REASONS
 from pyracast.notifications.eligibility import revision_can_notify
 from pyracast.notifications.mail import build_message, build_unavailable_message
 from pyracast.notifications.models import (
@@ -52,7 +53,8 @@ from pyracast.notifications.recipients import (
     record_roles,
     resolve,
 )
-from pyracast.notifications.scheduler import MAX_LATENESS, recipient_refusal
+from pyracast.notifications.scheduler import recipient_refusal
+from pyracast.notifications.send_window import delivery_closed
 from pyracast.regions.models import Region, active_region
 
 LEASE_DURATION = ACTORS["send_forecast_reminder"].lease
@@ -108,7 +110,7 @@ def _recover_interrupted(delivery: NotificationDelivery, now: datetime) -> None:
     else:
         delivery.status = (
             NotificationDeliveryStatus.RETRY
-            if not MAIL.exhausted(delivery.attempts) and now < delivery.scheduled_for + MAX_LATENESS
+            if not MAIL.exhausted(delivery.attempts) and not delivery_closed(delivery, now)
             else NotificationDeliveryStatus.FAILED
         )
         delivery.last_error = NotificationDeliveryError.INTERRUPTED_CONNECTION
@@ -156,7 +158,7 @@ def _stopped(delivery: NotificationDelivery, now: datetime, reason: str = "") ->
     if expired(delivery, now):
         _recover_interrupted(delivery, now)
         return True
-    if not reason and now - delivery.scheduled_for > MAX_LATENESS:
+    if not reason and delivery_closed(delivery, now):
         reason = NotificationDeliveryError.DELIVERY_DEADLINE_EXCEEDED
     if not reason:
         return False
@@ -277,7 +279,7 @@ def _claim(delivery_id: int, clock: Clock) -> ReminderClaim | None:
         if resolved is None:
             _skip(delivery, reason)
             return None
-        if now - delivery.scheduled_for > MAX_LATENESS:
+        if delivery_closed(delivery, now):
             _skip(delivery, NotificationDeliveryError.MISSED_SCHEDULE)
             return None
         readiness = _readiness(delivery, now)
@@ -326,10 +328,7 @@ def process_notification(delivery_id: int, now: datetime) -> bool:
 
     def retry_or_fail() -> tuple[NotificationDeliveryStatus, datetime]:
         retry_at = clock.now() + MAIL.delay(delivery.attempts)
-        if (
-            not MAIL.exhausted(delivery.attempts)
-            and retry_at < delivery.scheduled_for + MAX_LATENESS
-        ):
+        if not MAIL.exhausted(delivery.attempts) and not delivery_closed(delivery, retry_at):
             return NotificationDeliveryStatus.RETRY, retry_at
         return NotificationDeliveryStatus.FAILED, now
 
@@ -358,15 +357,15 @@ def process_notification(delivery_id: int, now: datetime) -> bool:
             (status, available_at), error_code = retry_or_fail(), MailFailure.NOT_SENT
     else:
         status, error_code = NotificationDeliveryStatus.SENT, ""
-    trashed = Q(last_error=NotificationDeliveryError.DEFINITION_TRASHED)
+    cancelled = Q(last_error__in=CANCELLING_REASONS)
     stored_status: Case | NotificationDeliveryStatus = status
     stored_error: Case | str = error_code
     if status in (NotificationDeliveryStatus.RETRY, NotificationDeliveryStatus.FAILED):
-        # Decided on the row version this update locks, so a trash committed meanwhile wins.
+        # Decided on the row version this update locks, so a cancellation committed meanwhile wins.
         stored_status = Case(
-            When(trashed, then=Value(NotificationDeliveryStatus.CANCELLED)), default=Value(status)
+            When(cancelled, then=Value(NotificationDeliveryStatus.CANCELLED)), default=Value(status)
         )
-        stored_error = Case(When(trashed, then=F("last_error")), default=Value(error_code))
+        stored_error = Case(When(cancelled, then=F("last_error")), default=Value(error_code))
     updated = NotificationDelivery.objects.filter(
         pk=delivery_id,
         lease_token=token,

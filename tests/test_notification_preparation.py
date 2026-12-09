@@ -13,7 +13,8 @@ from pyracast.mail.errors import NotSentError
 from pyracast.notifications.jobs import process_notification
 from pyracast.notifications.models import NotificationDelivery
 from pyracast.notifications.operations import configure_reminders
-from pyracast.notifications.scheduler import PREPARATION_GRACE, enqueue_due
+from pyracast.notifications.scheduler import enqueue_due
+from pyracast.notifications.send_window import PREPARATION_GRACE
 from pyracast.regions.models import Region
 from tests.support.domain import NOW, System
 from tests.support.method_email import MORNING, TOMORROW, enroll_reminder, issue

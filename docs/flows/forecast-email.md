@@ -15,8 +15,8 @@ Who gets a plant's daily forecast email, and when (`src/pyracast/notifications/`
 
 ## Sending
 - Each slot gets one delivery, retried and sent at most once
-  ([ARCHITECTURE](../ARCHITECTURE.md#background-work)); transmission never starts later than
-  `pyracast.notifications.scheduler.MAX_LATENESS` after the slot. Permission, settings and recipients are
+  ([ARCHITECTURE](../ARCHITECTURE.md#background-work)); transmission never starts later than the send
+  window of `src/pyracast/notifications/send_window.py` allows. Permission, settings and recipients are
   rechecked at claim and just before transmission.
 - The email waits for the morning forecast, and after the check grid for a final check still in flight, until
   its preparation deadline, then uses the newest issued one or says none is available

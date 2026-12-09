@@ -3,8 +3,12 @@ from datetime import datetime
 from django.db.models import Q, QuerySet
 
 from pyracast.background.lease import holding
+from pyracast.forecasts.timing import update_start
+from pyracast.plants.models import PlantMethodFacts
 from pyracast.plants.morning_work import available_slots, issuable_plant
+from pyracast.update_clock import morning_of
 
+from .assemble import morning_day_over
 from .models import MethodSlotJob, SlotStatus
 
 WAITING = (SlotStatus.PENDING, SlotStatus.RETRY)
@@ -12,6 +16,20 @@ WAITING = (SlotStatus.PENDING, SlotStatus.RETRY)
 
 def issuable() -> Q:
     return issuable_plant("plant__")
+
+
+def morning_to_open(facts: PlantMethodFacts, now: datetime) -> datetime | None:
+    """The morning whose job the dispatcher opens for these facts at `now`, if any; reads only."""
+    region = facts.plant.region
+    start = update_start(region)
+    reference = morning_of(now)
+    if (
+        start is None
+        or reference < max(facts.recorded_at, start)
+        or morning_day_over(reference, region.timezone, now)
+    ):
+        return None
+    return reference
 
 
 def claimable_slots(now: datetime) -> QuerySet[MethodSlotJob]:

@@ -27,7 +27,7 @@ from pyracast.forecasts.models import (
 )
 from pyracast.metering.models import EpiasCollectionJob
 from pyracast.notifications.models import NotificationDelivery, ReminderSchedule
-from pyracast.notifications.scheduler import PREPARATION_GRACE
+from pyracast.notifications.send_window import PREPARATION_GRACE
 from pyracast.orchestration.dispatcher import record_dispatch_phase
 from pyracast.orchestration.kinds import QUEUES
 from pyracast.plants.models import CalibrationRun, Plant, PlantConfiguration

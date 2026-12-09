@@ -15,9 +15,9 @@ _UNSENT = (
 )
 
 
-def update_slot(delivery: NotificationDelivery) -> datetime | None:
+def update_slot(delivery: NotificationDelivery, moment: datetime) -> datetime | None:
     start = update_start(delivery.schedule.region)
-    reference = morning_of(delivery.scheduled_for)
+    reference = morning_of(moment)
     return reference if start is not None and reference >= start else None
 
 
@@ -25,7 +25,7 @@ def method_waiting(delivery: NotificationDelivery, plant_id: int, now: datetime)
     deadline = delivery.preparation_deadline
     if now >= deadline:
         return False
-    slot = update_slot(delivery)
+    slot = update_slot(delivery, delivery.scheduled_for)
     if slot is None:
         return False
     job = MethodSlotJob.objects.filter(plant_id=plant_id, slot_at=slot).first()

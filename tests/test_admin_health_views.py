@@ -12,7 +12,7 @@ from pyracast.metering.models import EpiasCollectionJob, EpiasConnection
 from pyracast.metering.official_schedules import OfficialScheduleUnitInput
 from pyracast.method_forecasts.weather_history_progress import weather_history_progress
 from pyracast.notifications.models import NotificationDelivery, ReminderSchedule
-from pyracast.notifications.scheduler import PREPARATION_GRACE
+from pyracast.notifications.send_window import PREPARATION_GRACE
 from pyracast.openmeteo.series import Model
 from pyracast.orchestration.delivery_health import delivery_health
 from pyracast.orchestration.dispatcher import record_dispatch_phase

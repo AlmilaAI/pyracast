@@ -22,7 +22,7 @@ from pyracast.notifications.models import (
     ReminderSchedule,
 )
 from pyracast.notifications.operations import set_recipient_limit
-from pyracast.notifications.scheduler import PREPARATION_GRACE
+from pyracast.notifications.send_window import PREPARATION_GRACE
 from pyracast.plants.models import Plant, PlantSubmission
 from pyracast.plants.operations import revise_plant
 from pyracast.plants.parameters import PlantParameters

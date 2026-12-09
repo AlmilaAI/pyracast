@@ -8,7 +8,8 @@ from pyracast.notifications.models import NotificationDelivery, PreparedMessageK
 from pyracast.notifications.presentation import report_summary
 from pyracast.notifications.reminder_slot import method_waiting, update_slot
 from pyracast.notifications.report_data import report_context, report_plant
-from pyracast.plants.issued_forecasts import ISSUE_STALE_AFTER, issued_days
+from pyracast.notifications.send_window import next_check
+from pyracast.plants.issued_forecasts import issue_is_stale, issued_days
 from pyracast.plants.models import MethodIssue, Plant
 
 
@@ -41,11 +42,12 @@ def compose(
         if plant is not None
         else {}
     )
+    slot = delivery.scheduled_for
     selection = days.get(tomorrow)
     issue = selection.issue if selection is not None else None
     if issue is None:
         kind = PreparedMessageKind.UNAVAILABLE
-    elif issue.reference_at != update_slot(delivery) or now - issue.issued_at > ISSUE_STALE_AFTER:
+    elif issue.reference_at != update_slot(delivery, slot) or issue_is_stale(issue, now):
         kind = PreparedMessageKind.SAVED_COMPLETE
     else:
         kind = PreparedMessageKind.CURRENT
@@ -55,7 +57,7 @@ def compose(
         issue=issue,
         today_issue=today_issue,
         kind=kind,
-        context=report_context(delivery, days, plant=plant),
+        context=report_context(delivery, days, plant=plant, known_at=slot),
     )
 
 
@@ -66,7 +68,7 @@ def defer_for_morning_forecast(delivery: NotificationDelivery, now: datetime) ->
     plant = report_plant(delivery)
     if plant is None or not method_waiting(delivery, plant.pk, now):
         return False
-    delivery.available_at = min(now + timedelta(seconds=30), delivery.preparation_deadline)
+    delivery.available_at = next_check(delivery, now)
     delivery.save(update_fields=("available_at",))
     return True
 
