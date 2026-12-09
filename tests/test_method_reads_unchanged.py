@@ -363,8 +363,6 @@ def _forecast_email_import_violations(relative: Path, tree: ast.Module) -> set[s
     }
     issued_module = "plants.issued_forecasts"
     allowed_selectors = {f"{issued_module}.Issued", f"{issued_module}.issued_days"}
-    if relative.as_posix() == "preparation.py":
-        allowed_selectors.add(f"{issued_module}.ISSUE_STALE_AFTER")
     package = ("pyracast", "notifications", *relative.parts[:-1])
     violations = set()
     for node in ast.walk(tree):

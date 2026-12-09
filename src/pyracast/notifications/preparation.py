@@ -13,7 +13,6 @@ from pyracast.notifications.reminder_slot import (
 )
 from pyracast.notifications.report_data import report_context, report_plant
 from pyracast.notifications.send_window import next_check, overdue
-from pyracast.plants.issued_forecasts import issue_is_stale
 from pyracast.plants.models import MethodIssue, Plant
 from pyracast.update_clock import morning_of
 
@@ -39,7 +38,7 @@ class PreparedForecast:
 def compose(
     delivery: NotificationDelivery, now: datetime, *, plant: Plant | None = None
 ) -> PreparedForecast:
-    """Composes as of `now`: the issues, their reference morning, their age and the outages."""
+    """Composes as of `now`: the issues, their reference morning and the outages."""
     today, tomorrow = slot_days(delivery)
     plant = plant if plant is not None else report_plant(delivery)
     days = published_days(delivery, plant.pk, now) if plant is not None else {}
@@ -47,7 +46,7 @@ def compose(
     issue = selection.issue if selection is not None else None
     if issue is None:
         kind = PreparedMessageKind.UNAVAILABLE
-    elif issue.reference_at != update_slot(delivery, now) or issue_is_stale(issue, now):
+    elif issue.reference_at != update_slot(delivery, now):
         kind = PreparedMessageKind.SAVED_COMPLETE
     else:
         kind = PreparedMessageKind.CURRENT
