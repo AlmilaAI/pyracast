@@ -10,7 +10,9 @@ from collections.abc import Sequence
 from pathlib import Path
 
 # One stage per try of a run: a killed transient unit stays loaded, so its name is not reused.
-STAGE_NAME = re.compile(r"pyracast-release-(?P<run>[0-9a-f]{40}-[0-9]+-[0-9]+)-(?P<try>[0-9]+)")
+STAGE_NAME = re.compile(
+    r"pyracast-release-(?P<run>[0-9a-f]{40}-[0-9]+-[0-9]+)-(?P<try>[1-9][0-9]*)"
+)
 STAGE = re.compile(f"/run/{STAGE_NAME.pattern}")
 STATUS = "status"
 CURSOR = "journal.cursor"

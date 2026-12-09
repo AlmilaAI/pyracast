@@ -35,6 +35,10 @@ class Admission:
     run: str | None = None
     retry: bool = False
 
+    def __post_init__(self) -> None:
+        if self.retry and self.run is None:
+            raise ValueError("A retry names its run.")
+
 
 def valid_object(value: object) -> str | None:
     if not isinstance(value, str) or not OBJECT.fullmatch(value):

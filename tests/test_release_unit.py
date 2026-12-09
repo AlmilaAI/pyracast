@@ -84,6 +84,8 @@ def test_a_release_stage_names_its_commit_run_attempt_and_try(value: str) -> Non
         "/run/pyracast-release",
         f"/run/pyracast-release-{SHA}-123",
         f"/run/pyracast-release-{SHA}-123-2",
+        f"/run/pyracast-release-{SHA}-123-2-0",
+        f"/run/pyracast-release-{SHA}-123-2-01",
         f"/run/pyracast-release-{SHA.upper()}-1-1-1",
         f"/srv/pyracast-release-{SHA}-1-1-1",
         f"/run/pyracast-release-{SHA}-1-1-1/../x",

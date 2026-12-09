@@ -1441,3 +1441,8 @@ def test_admit_refuses_options_it_does_not_know_and_writes_nothing(
 
     assert status == 2
     assert gate.claimed() is None
+
+
+def test_a_retry_names_the_run_whose_claim_it_continues() -> None:
+    with pytest.raises(ValueError, match="names its run"):
+        release_record.Admission(revision=HELD_REVISION, retry=True)
