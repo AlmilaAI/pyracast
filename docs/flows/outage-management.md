@@ -20,8 +20,9 @@ Recorded outages and detected candidates (`src/pyracast/incidents/`, `src/pyraca
   release that renames a reference model therefore stops detection on every plant whose reference names the
   old one until a new benchmark is recorded. While a plant waits, the earlier series' detector state and
   pending candidates are kept, not continued. Recording a reference retires them when its series differs
-  from the checkpoint's and keeps them when the checkpoint already holds that series; a rescan retires them.
-  The shadow reads references as recorded.
+  from the checkpoint's. When the checkpoint already holds that series, a plant on its first meter keeps
+  them and one on a replacement meter restarts from that meter's first full day. A rescan retires them. The
+  shadow reads references as recorded.
 - A restart (a rescan, a changed reference source or reference model, or a capacity change) replays from the
   history limit and retires pending candidates; reviewed candidates and recorded outages stay.
 - The meter a scan and a reference belong to is the first revision of its meter period
