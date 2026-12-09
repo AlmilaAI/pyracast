@@ -20,13 +20,15 @@ from pyracast.plants.operations import (
     request_calibration,
 )
 from pyracast.plants.parameters import PlantParameters
-from tests.support.domain import NOW, System, make_system
+from tests.support.domain import NOW, System, labelled, make_system
 from tests.support.invariants import stored_again
 
 
-def make_plant(monkeypatch: pytest.MonkeyPatch, *, eic: str = "") -> tuple[System, Plant]:
+def make_plant(
+    monkeypatch: pytest.MonkeyPatch, *, eic: str = "", label: str = ""
+) -> tuple[System, Plant]:
     monkeypatch.setattr(timezone, "now", lambda: NOW)
-    system = make_system(approved=True)
+    system = make_system(approved=True, label=label)
     with monkeypatch.context() as clock:
         clock.setattr(timezone, "now", lambda: NOW - timedelta(days=100))
         plant = create_plant(
@@ -36,7 +38,7 @@ def make_plant(monkeypatch: pytest.MonkeyPatch, *, eic: str = "") -> tuple[Syste
             PlantParameters(
                 production_start=date(2025, 10, 23),
                 mounting_type="fixed",
-                name="Plant",
+                name=labelled("Plant", label),
                 eic=eic,
             ),
             Values(100, 130, date(2025, 10, 23)),

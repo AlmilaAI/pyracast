@@ -98,19 +98,36 @@ def seed_binding(
     return binding
 
 
-def make_system(*, approved: bool = False) -> System:
-    member = User.objects.create(username="member")
-    admin = User.objects.create(username="admin", is_staff=True, is_superuser=True)
-    tenant = Tenant.objects.create(name="Tenant")
+def labelled(text: str, label: str) -> str:
+    return f"{text} {label}" if label else text
+
+
+def username(name: str, label: str) -> str:
+    return f"{label}-{name}" if label else name
+
+
+def address(local_part: str, label: str) -> str:
+    return f"{local_part}@{label}.example.test" if label else f"{local_part}@example.test"
+
+
+def make_system(*, approved: bool = False, label: str = "") -> System:
+    member = User.objects.create(username=username("member", label))
+    admin = User.objects.create(username=username("admin", label), is_staff=True, is_superuser=True)
+    tenant = Tenant.objects.create(name=labelled("Tenant", label))
     Membership.objects.create(user=member, tenant=tenant, role=WorkspaceRole.ADMIN)
     region = submit_region(
         Member(member),
         tenant.pk,
-        name="Site",
+        name=labelled("Site", label),
         latitude=40,
         longitude=29,
     )
-    account = create_account(admin, provider="fixture", external_account_id="customer", api_key="")
+    account = create_account(
+        admin,
+        provider="fixture",
+        external_account_id=username("customer", label),
+        api_key="",
+    )
     binding = seed_binding(
         admin,
         region.pk,
