@@ -31,8 +31,8 @@ class Command(BaseCommand):
                 return
             broker = make_broker()
             try:
-                if options["liveness_dir"] is not None:
-                    watch_threads(broker, options["liveness_dir"])
+                if (liveness_dir := options.get("liveness_dir")) is not None:
+                    watch_threads(broker, liveness_dir)
                 register_actors(broker)
                 # The Dramatiq CLI emits this; without it the TimeLimit middleware never runs.
                 broker.emit_after("process_boot")
