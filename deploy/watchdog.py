@@ -442,9 +442,8 @@ def confirm_stage(
     return [service for service in stage if service not in left_running], deferred
 
 
-def heal_time(plan: HealPlan, services: Collection[str]) -> float:
-    stop = HEAL_STOP_SECONDS if any(service in plan.restart for service in services) else 0
-    return stop + INSPECTION_SECONDS
+def stop_time(plan: HealPlan, services: Collection[str]) -> float:
+    return HEAL_STOP_SECONDS if any(service in plan.restart for service in services) else 0
 
 
 def confirm_mark_and_stop(
@@ -463,7 +462,8 @@ def confirm_mark_and_stop(
         later = [service for waiting in stages[index + 1 :] for service in waiting]
         # A later stage leaves the start and inspection of the earlier ones their time.
         kept = INSPECTION_SECONDS if index else 0
-        if index and run.remaining() < kept + confirm_time(stage, states) + heal_time(plan, stage):
+        needed = confirm_time(stage, states) + stop_time(plan, stage) + INSPECTION_SECONDS
+        if index and run.remaining() < kept + needed:
             return deferred | dict.fromkeys([*stage, *later], OUT_OF_RUN_TIME)
         with run.keeping(kept):
             services, held = confirm_stage(run, compose, stage, containers)
@@ -472,7 +472,7 @@ def confirm_mark_and_stop(
                 continue
             # A stop the run cannot wait for would leave the Engine restarting after the lock is
             # released; such a heal waits for the next run.
-            if run.remaining() < heal_time(plan, services):
+            if run.remaining() < stop_time(plan, services) + INSPECTION_SECONDS:
                 return deferred | dict.fromkeys([*services, *later], OUT_OF_RUN_TIME)
             # Spent before the first action, so a heal that never finishes still counts.
             restart_budget.spend(services)

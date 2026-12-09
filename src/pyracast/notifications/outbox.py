@@ -172,6 +172,16 @@ def _compose(mail: OutboundMail, now: datetime) -> EmailMultiAlternatives | Outb
     return compose_account_mail(mail, code)
 
 
+def _ended(mail: OutboundMail, now: datetime) -> bool:
+    if expired(mail, now):
+        _recover(mail, now)
+        return True
+    if mail.expires_at <= now:
+        _finish(mail, OutboundMailStatus.SKIPPED, OutboundMailError.EXPIRED, now)
+        return True
+    return False
+
+
 def _authorize(
     mail_id: int, token: uuid.UUID, clock: Callable[[], datetime], message: EmailMultiAlternatives
 ) -> bool:
@@ -182,11 +192,7 @@ def _authorize(
         now = clock()
         if mail is None or not carries(mail, token, OutboundMailStatus.SENDING):
             return False
-        if expired(mail, now):
-            _recover(mail, now)
-            return False
-        if mail.expires_at <= now:
-            _finish(mail, OutboundMailStatus.SKIPPED, OutboundMailError.EXPIRED, now)
+        if _ended(mail, now):
             return False
         if mail.kind in ANONYMOUS_MAIL and not _anonymous_budget_left(now):
             _finish(mail, OutboundMailStatus.SKIPPED, OutboundMailError.BUDGET_EXHAUSTED, now)

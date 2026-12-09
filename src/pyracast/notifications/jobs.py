@@ -372,6 +372,16 @@ def process_notification(delivery_id: int, now: datetime) -> bool:
             (status, available_at), error_code = retry_or_fail(), MailFailure.NOT_SENT
     else:
         status, error_code = NotificationDeliveryStatus.SENT, ""
+    return _record_outcome(delivery_id, token, status, error_code, available_at)
+
+
+def _record_outcome(
+    delivery_id: int,
+    token: uuid.UUID,
+    status: NotificationDeliveryStatus,
+    error_code: str,
+    available_at: datetime,
+) -> bool:
     cancelled = Q(last_error__in=CANCELLING_REASONS)
     stored_status: Case | NotificationDeliveryStatus = status
     stored_error: Case | str = error_code
