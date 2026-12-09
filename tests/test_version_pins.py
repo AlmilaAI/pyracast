@@ -387,6 +387,31 @@ def test_the_postgresql_image_adds_packages_uncached_at_a_quoted_minimum_version
         assert uncached_pinned_install(command), command
 
 
+PRIVATE_SOURCE_LIST_APT_OPTIONS = (
+    "-o Dir::Etc::SourceList=/tmp/glibc.list -o Dir::Etc::SourceParts=/dev/null"
+)
+
+
+def test_the_broker_image_reads_the_security_host_then_a_dated_snapshot() -> None:
+    dockerfile = (ROOT / "deploy/rabbitmq/Dockerfile").read_text(encoding="utf-8")
+    apt_options = re.findall(r"apt-get((?: -o \S+)*)", dockerfile)
+    source_lines = re.findall(r'\bdeb (?:\[[^]]*\] )?(\S+ \S+ [^\s"]+)', dockerfile)
+    package_sources = re.findall(r"\w+://[^\s;]+", dockerfile)
+    index_updates = re.findall(r"apt update\b(?: --error-on=any)?", dockerfile)
+
+    assert apt_options
+    for options in apt_options:
+        assert PRIVATE_SOURCE_LIST_APT_OPTIONS in options, options
+    assert source_lines == ["$1 resolute-security main"]
+    assert len(package_sources) == 2, package_sources
+    security_host, snapshot = package_sources
+    assert security_host == "https://security.ubuntu.com/ubuntu"
+    assert re.fullmatch(r"https://snapshot\.ubuntu\.com/ubuntu/\d{8}T\d{6}Z", snapshot), snapshot
+    assert "archive.ubuntu.com" not in dockerfile
+    assert "http://" not in dockerfile
+    assert index_updates == ["apt update --error-on=any"]
+
+
 def test_ci_clusters_run_the_production_postgresql_image() -> None:
     dockerfile = (ROOT / "deploy/postgres/Dockerfile").read_text(encoding="utf-8")
     production = re.search(r"^FROM (postgres:\S+)$", dockerfile, re.M)
