@@ -37,8 +37,18 @@ PROVIDER_REQUEST = timedelta(seconds=HTTP_BODY_SECONDS + HTTP_READ_SECONDS)
 # The last moment after its start at which a job may send a provider request: the request and the
 # commit after it still end before the time limit.
 LAST_REQUEST_START = TIME_LIMIT - PROVIDER_REQUEST - timedelta(seconds=DATABASE_STATEMENT_SECONDS)
-# A mail actor past its transmit marker finishes its exchange, bounded per socket operation.
+# A mail actor ends its exchange and records the outcome within this after its transmit marker,
+# which is never later than its lease; the host waits this long past a lease before a stop.
 MAIL_EXCHANGE = timedelta(minutes=5)
+# One mail command and its answer, each bounded by the socket timeout.
+MAIL_ROUND_TRIP = timedelta(seconds=2 * MAIL_SOCKET_SECONDS)
+# What may follow DATA: the content and its answer, a reset after a refusal, and QUIT.
+MAIL_CONTENT_EXCHANGE = 3 * MAIL_ROUND_TRIP
+# The outcome is stored by one transaction of at most two statements.
+MAIL_OUTCOME_RECORDING = timedelta(seconds=2 * DATABASE_STATEMENT_SECONDS)
+# A transport ends one exchange within this of the start of its transmit authorization; one round
+# trip is left for the step under way when it runs out.
+MAIL_TRANSPORT_EXCHANGE = MAIL_EXCHANGE - MAIL_OUTCOME_RECORDING - MAIL_ROUND_TRIP
 
 
 @dataclass(frozen=True)

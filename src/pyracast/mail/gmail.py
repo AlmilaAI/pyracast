@@ -1,7 +1,9 @@
 import base64
-from collections.abc import Sequence
+import json
+from collections.abc import Iterator, Sequence
 from contextlib import suppress
 from email.utils import parseaddr
+from time import monotonic
 from typing import Any
 from urllib.parse import quote
 
@@ -19,9 +21,43 @@ from pyracast.mail.errors import (
     PermanentlyNotSentError,
 )
 from pyracast.mail.policy import wire_policy
+from pyracast.mail.send import exchange_deadline
 
 SEND_SCOPE = "https://www.googleapis.com/auth/gmail.send"
 TOKEN_URL = "https://oauth2.googleapis.com/token"  # noqa: S105
+# The request body is sent in parts, and the deadline is checked before each.
+UPLOAD_PART_BYTES = 16 * 1024
+
+
+class _ContentIncompleteError(Exception):
+    """The exchange's deadline passed before the whole request body was sent."""
+
+
+class _AnswerLateError(Exception):
+    """The exchange's deadline passed while the answer was read."""
+
+
+def _upload(body: bytes, deadline: float) -> Iterator[bytes]:
+    for start in range(0, len(body), UPLOAD_PART_BYTES):
+        if monotonic() >= deadline:
+            raise _ContentIncompleteError
+        yield body[start : start + UPLOAD_PART_BYTES]
+
+
+def _download(response: httpx.Response, deadline: float) -> bytes:
+    answer = bytearray()
+    for part in response.iter_bytes():
+        answer += part
+        if monotonic() >= deadline:
+            raise _AnswerLateError
+    return bytes(answer)
+
+
+def _parsed(answer: bytes) -> object:
+    try:
+        return json.loads(answer)
+    except ValueError:
+        return None
 
 
 class EmailBackend(BaseEmailBackend):
@@ -153,6 +189,7 @@ class EmailBackend(BaseEmailBackend):
         return count
 
     def _send(self, message: EmailMessage) -> None:
+        deadline = exchange_deadline()
         try:
             mime = message.message(policy=wire_policy(eight_bit=True))
             if parseaddr(str(mime["From"]))[1].casefold() != self.sender.casefold():
@@ -163,55 +200,68 @@ class EmailBackend(BaseEmailBackend):
             raw = base64.urlsafe_b64encode(mime.as_bytes()).decode("ascii")
         except ValueError, TypeError:
             raise PermanentlyNotSentError("Gmail message headers or content are invalid.") from None
+        status, answer = self._post(json.dumps({"raw": raw}).encode(), deadline)
+        self._judge(status, answer)
+
+    def _post(self, body: bytes, deadline: float) -> tuple[int, object]:
         assert self._client is not None  # noqa: S101 -- open() precedes every transmission.
         try:
-            response = self._client.post(
+            with self._client.stream(
+                "POST",
                 "https://gmail.googleapis.com/gmail/v1/users/"
                 f"{quote(self.sender, safe='')}/messages/send",
-                headers={"Authorization": f"Bearer {self._access_token}"},
-                json={"raw": raw},
-            )
-        except httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout:
-            raise NotSentError("The Gmail connection could not be established.") from None
-        except httpx.HTTPError:
+                headers={
+                    "Authorization": f"Bearer {self._access_token}",
+                    "Content-Type": "application/json",
+                    "Content-Length": str(len(body)),
+                },
+                content=_upload(body, deadline),
+            ) as response:
+                return response.status_code, _parsed(_download(response, deadline))
+        except (
+            _ContentIncompleteError,
+            httpx.ConnectError,
+            httpx.ConnectTimeout,
+            httpx.PoolTimeout,
+        ):
+            raise NotSentError("The Gmail request ended before its content was sent.") from None
+        except _AnswerLateError, httpx.HTTPError:
             raise DeliveryUncertainError("Gmail acceptance could not be confirmed.") from None
-        if response.status_code == 401:
+
+    @staticmethod
+    def _judge(status: int, answer: object) -> None:
+        if status == 401:
             raise NotSentError(
                 "Gmail rejected authentication.", code=MailFailure.CREDENTIALS_REJECTED
             )
-        if response.status_code == 429 or self._quota_rejection(response):
+        if status == 429 or (status == 403 and _quota_rejection(answer)):
             raise NotSentError(
                 "Gmail rejected the request due to quota.", code=MailFailure.RATE_LIMITED
             )
-        if response.status_code == 403:
+        if status == 403:
             raise PermanentlyNotSentError(
                 "Gmail does not permit this sender.", code=MailFailure.SENDER_FORBIDDEN
             )
-        if 400 <= response.status_code < 500 and response.status_code != 408:
+        if 400 <= status < 500 and status != 408:
             raise PermanentlyNotSentError("Gmail rejected the message.")
-        try:
-            accepted = response.json()
-        except ValueError:
-            accepted = None
         if (
-            response.status_code != 200
-            or not isinstance(accepted, dict)
-            or not isinstance(accepted.get("id"), str)
-            or not accepted["id"]
+            status != 200
+            or not isinstance(answer, dict)
+            or not isinstance(answer.get("id"), str)
+            or not answer["id"]
         ):
             raise DeliveryUncertainError("Gmail acceptance could not be confirmed.")
 
-    @staticmethod
-    def _quota_rejection(response: httpx.Response) -> bool:
-        if response.status_code != 403:
-            return False
-        try:
-            errors = response.json()["error"]["errors"]
-            reasons = {error["reason"] for error in errors}
-        except ValueError, KeyError, TypeError:
-            return False
-        return bool(reasons) and reasons <= {
-            "rateLimitExceeded",
-            "userRateLimitExceeded",
-            "dailyLimitExceeded",
-        }
+
+def _quota_rejection(answer: object) -> bool:
+    error = answer.get("error") if isinstance(answer, dict) else None
+    errors: Any = error.get("errors") if isinstance(error, dict) else None
+    try:
+        reasons = {item["reason"] for item in errors}
+    except KeyError, TypeError:
+        return False
+    return bool(reasons) and reasons <= {
+        "rateLimitExceeded",
+        "userRateLimitExceeded",
+        "dailyLimitExceeded",
+    }

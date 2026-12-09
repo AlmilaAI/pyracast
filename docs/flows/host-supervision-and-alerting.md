@@ -9,8 +9,10 @@ A watchdog checks and repairs the production host; Cloud Monitoring turns host e
 - It starts a stopped or missing container as it is and restarts an unhealthy application service; a paused
   container, or one the Engine is restarting, is reported and left alone. A `worker` or `notifications`
   container whose check finds a thread past its actor's bound is restarted only once that check fails again,
-  right before its own stop, and `notifications` only while no mail may still be in its exchange. A restart
-  begins only while the run has time to wait for its stop. It restarts RabbitMQ only when it does not answer
+  right before its own stop, and `notifications` only once no mail lease ended less than `MAIL_EXCHANGE` ago.
+  Every mail transport ends its exchange within `MAIL_TRANSPORT_EXCHANGE` of the transmit marker, and reports
+  the mail not sent while its content has not gone out, so the outcome is stored inside that window. A
+  restart begins only while the run has time to wait for its stop. It restarts RabbitMQ only when it does not answer
   `ping`, and never restarts a running PostgreSQL. After three heals of one service within an hour it reports
   `cap_reached` instead.
 - The watchdog never ends a maintenance and reports any marker older than an hour. Of the timers only

@@ -1,10 +1,12 @@
 import smtplib
 from collections.abc import Sequence
+from time import monotonic
 from typing import cast
 
 from django.core.mail import EmailMessage
 from django.core.mail.backends.smtp import EmailBackend as SMTPEmailBackend
 
+from pyracast.background.deadlines import MAIL_CONTENT_EXCHANGE, MAIL_ROUND_TRIP
 from pyracast.mail.errors import (
     DeliveryUncertainError,
     MailFailure,
@@ -12,6 +14,11 @@ from pyracast.mail.errors import (
     PermanentlyNotSentError,
 )
 from pyracast.mail.policy import wire_policy
+from pyracast.mail.send import exchange_deadline
+
+# A command before the content starts only while it and everything after DATA can still end by
+# the exchange's deadline; until DATA the mail is known not sent.
+COMMAND_BEFORE_CONTENT_SECONDS = (MAIL_ROUND_TRIP + MAIL_CONTENT_EXCHANGE).total_seconds()
 
 
 def _rejection(code: int) -> NotSentError:
@@ -49,7 +56,7 @@ class EmailBackend(SMTPEmailBackend):
                     if not message.recipients():
                         continue
                     try:
-                        self._transmit(message)
+                        self._transmit(message, exchange_deadline())
                     except NotSentError, DeliveryUncertainError:
                         if not self.fail_silently:
                             raise
@@ -62,7 +69,7 @@ class EmailBackend(SMTPEmailBackend):
                     self.close()
             return sent
 
-    def _transmit(self, message: EmailMessage) -> None:
+    def _transmit(self, message: EmailMessage, deadline: float) -> None:
         connection = cast(smtplib.SMTP, self.connection)
         try:
             sender = self.prep_address(message.from_email)
@@ -76,11 +83,13 @@ class EmailBackend(SMTPEmailBackend):
             options = [f"size={len(content)}"] if connection.has_extn("size") else []
             if eight_bit:
                 options.append("BODY=8BITMIME")
+            self._require_time(connection, deadline)
             code, _response = connection.mail(sender, options)
             if code != 250:
                 self._reset_transaction(connection, code)
                 raise _rejection(code)
-            self._address(connection, recipients)
+            self._address(connection, recipients, deadline)
+            self._require_time(connection, deadline)
         except smtplib.SMTPNotSupportedError:
             raise PermanentlyNotSentError("The mail transaction is unsupported.") from None
         except ValueError:
@@ -101,9 +110,10 @@ class EmailBackend(SMTPEmailBackend):
                 raise DeliveryUncertainError("The mail server returned an invalid final reply.")
             raise _rejection(code)
 
-    def _address(self, connection: smtplib.SMTP, recipients: list[str]) -> None:
+    def _address(self, connection: smtplib.SMTP, recipients: list[str], deadline: float) -> None:
         codes: list[int] = []
         for recipient in recipients:
+            self._require_time(connection, deadline)
             code, _response = connection.rcpt(recipient)
             if code not in {250, 251}:
                 codes.append(code)
@@ -114,12 +124,25 @@ class EmailBackend(SMTPEmailBackend):
             self._reset_transaction(connection, codes[-1])
             raise _rejection(550 if all(500 <= code < 600 for code in codes) else 450)
 
+    def _require_time(self, connection: smtplib.SMTP, deadline: float) -> None:
+        if deadline - monotonic() < COMMAND_BEFORE_CONTENT_SECONDS:
+            self._reset(connection)
+            raise NotSentError("The mail exchange ran out of time before the content was sent.")
+
     def _reset_transaction(self, connection: smtplib.SMTP, code: int) -> None:
-        if code != 421:
-            try:
-                if connection.rset()[0] == 250:
-                    return
-            except OSError:
-                pass
+        if code == 421:
+            self._drop(connection)
+        else:
+            self._reset(connection)
+
+    def _reset(self, connection: smtplib.SMTP) -> None:
+        try:
+            if connection.rset()[0] == 250:
+                return
+        except OSError:
+            pass
+        self._drop(connection)
+
+    def _drop(self, connection: smtplib.SMTP) -> None:
         connection.close()
         self.connection = None
