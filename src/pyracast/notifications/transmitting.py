@@ -62,21 +62,27 @@ class SenderLock:
         key, self._key = self._key, None
         if key is None:
             return
-        if connection.connection is not self._session or not connection.is_usable():
-            connection.close()
-            return
         try:
-            with connection.cursor() as cursor:
-                cursor.execute("SELECT pg_advisory_unlock_shared(%s, %s)", key)
-                released = cursor.fetchone() == (True,)
-        except Exception:
-            released = False
+            released = (
+                connection.connection is self._session and connection.is_usable() and _unlocked(key)
+            )
         except BaseException:
             connection.close()
             raise
         if not released:
-            logger.warning("mail_sender_lock_not_released")
             connection.close()
+
+
+def _unlocked(key: tuple[int, int]) -> bool:
+    try:
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT pg_advisory_unlock_shared(%s, %s)", key)
+            refusal = "" if cursor.fetchone() == (True,) else "not_held"
+    except Exception as error:
+        refusal = type(error).__name__
+    if refusal:
+        logger.warning("mail_sender_lock_not_released reason=%s", refusal)
+    return not refusal
 
 
 @contextmanager
