@@ -19,7 +19,8 @@ Solcast data, collected only for plants with a Solcast site, is a reference path
 - Only the latest due slot is scheduled, so an outage collapses to one job; a newer slot makes older waiting
   jobs stale. Restored or imported jobs never move the schedule's start, the job created at approval.
 - Jobs due in the morning window wait while the plant's morning forecast job still works, at most until the
-  first catch-up check, so the customer forecast gets the worker first.
+  first catch-up check, so the customer forecast gets the worker first. Each dispatcher cycle that holds a
+  job moves its due time to that cycle, so it counts as overdue only one lag after its release.
 - A stale nightly history job that saved nothing is revived within its window unless a planned refusal ended
   it (`src/pyracast/forecasts/scheduler.py`).
 
