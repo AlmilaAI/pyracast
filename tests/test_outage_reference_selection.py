@@ -43,7 +43,7 @@ from pyracast.method_forecasts.outage_runtime import (
     record_outage_reference,
     request_outage_rescan,
 )
-from pyracast.plants.models import PlantConfiguration
+from pyracast.plants.models import Plant, PlantConfiguration
 from pyracast.plants.outage_signals import (
     DetectionHour,
     OutageSignal,
@@ -661,7 +661,7 @@ def test_a_detector_state_of_other_series_is_never_applied_to_the_current_one(
     assert found.evidence["reference_model"] == (
         "dwd_sis_europe_africa_v4/tracking-geometry-transfer-v1"
     )
-    assert found.evidence["satellite_ghi_wm2"]
+    assert {value for _, value in found.evidence["satellite_ghi_wm2"]} == {600.0}
     recovered_at = stop_start + 2 * HOUR
     candidates = {
         (row.starts_at, row.ends_at, row.status)
@@ -930,17 +930,19 @@ def test_replaying_the_recorded_report_leaves_a_scan_of_its_series_untouched(
     )
 
 
-@pytest.mark.django_db(transaction=True)
-def test_recording_the_series_a_waiting_plant_already_holds_keeps_its_candidates(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    _, plant = make_plant(monkeypatch)
+def record_the_held_series_while_waiting(
+    monkeypatch: pytest.MonkeyPatch, plant: Plant, meter_identity: int | None
+) -> tuple[OutageDetectionScan, OutageCandidate]:
+    """Leave the plant waiting on a decision of other series while its scan holds the current
+    Solcast series and a pending stop, record a report of the current series, and return the
+    scan as it stood before and the stop."""
     configuration = plant.current_configuration
     assert configuration is not None
     solcast = OutageReferenceSource.SOLCAST
     current = reference_models_of(configuration)
     OutageReferenceDecision.objects.create(
         configuration=configuration,
+        meter_identity_id=meter_identity,
         source=solcast,
         evidence={
             "benchmark_id": "before",
@@ -955,35 +957,76 @@ def test_recording_the_series_a_waiting_plant_already_holds_keeps_its_candidates
         next_scan_at=NOW + DAY,
         processed_through=NOW.date() - DAY,
         data_status="reference_unverified",
-        checkpoint={"detector": detector, "meter_identity": None, "generation": "waiting"},
+        checkpoint={
+            "detector": detector,
+            "meter_identity": meter_identity,
+            "generation": "waiting",
+        },
     )
-    begin = FIRST + 7 * DAY
+    stop = short_stop(
+        configuration, FIRST + 7 * DAY, ends=True, model=current[solcast], source=solcast
+    )
     monkeypatch.setattr(timezone, "now", lambda: NOW - DAY)
     sync_signals(
         plant.pk,
         signals=(
-            short_stop(configuration, begin, ends=True, model=current[solcast], source=solcast),
+            replace(stop, evidence=stop.evidence | {"meter_identity_revision_id": meter_identity}),
         ),
         evaluated_at=NOW - DAY,
-        evidence_start=begin,
-        evidence_end=begin + 2 * HOUR,
+        evidence_start=stop.starts_at,
+        evidence_end=stop.observed_through,
     )
     monkeypatch.setattr(timezone, "now", lambda: NOW)
 
     record_outage_reference(
         plant.pk,
         configuration_id=configuration.pk,
-        meter_identity_id=None,
+        meter_identity_id=meter_identity,
         benchmark=replace(
             benchmark(solcast),
-            scope_sha256=scope_digest(plant.pk, configuration.pk, None),
+            scope_sha256=scope_digest(plant.pk, configuration.pk, meter_identity),
             reference_models=current,
         ),
         now=NOW,
     )
 
-    assert OutageCandidate.objects.get(plant=plant).retired_at is None
+    return scan, OutageCandidate.objects.get(plant=plant)
+
+
+@pytest.mark.django_db(transaction=True)
+def test_recording_the_series_a_waiting_plant_already_holds_keeps_its_candidates(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _, plant = make_plant(monkeypatch)
+
+    scan, pending = record_the_held_series_while_waiting(monkeypatch, plant, None)
+
+    assert pending.retired_at is None
+    detector = scan.checkpoint["detector"]
     scan.refresh_from_db()
     assert (scan.processed_through, scan.checkpoint["detector"]) == (NOW.date() - DAY, detector)
+    assert scan.checkpoint["generation"] != "waiting"
+    assert (scan.next_scan_at, scan.data_status) == (NOW, "pending")
+
+
+@pytest.mark.django_db(transaction=True)
+def test_recording_the_series_a_waiting_plant_holds_on_a_replacement_meter_restarts_the_scan(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system, plant = make_plant(monkeypatch)
+    connection = connect(plant, system.admin)
+    connection.revision += 1
+    connection.provider_plant_id += 1
+    connection.eic = "CORRECTED"
+    connected_at = datetime(2026, 10, 1, 9, tzinfo=UTC)
+    record_identity(monkeypatch, connection, connected_at)
+    meter = EpiasConnectionRevision.objects.get(connection=connection, revision=connection.revision)
+
+    scan, pending = record_the_held_series_while_waiting(monkeypatch, plant, meter.pk)
+
+    assert pending.retired_at == NOW
+    scan.refresh_from_db()
+    first_full_meter_day = connected_at.date() + DAY
+    assert scan.processed_through == first_full_meter_day - DAY
     assert scan.checkpoint["generation"] != "waiting"
     assert (scan.next_scan_at, scan.data_status) == (NOW, "pending")
