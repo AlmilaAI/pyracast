@@ -2,6 +2,7 @@ import { expect, test, type Page } from "./support/test";
 import { accessibilityViolations } from "./support/accessibility";
 import type { components } from "../src/lib/schema";
 import { errorBody } from "./support/errors";
+import { sizeDateControlsAsIos } from "./support/ios-date-control";
 import {
     methodComparison,
     methodDate,
@@ -238,6 +239,69 @@ async function setup(page: Page) {
     });
 }
 
+function misplacedControls(page: Page) {
+    return page
+        .locator(
+            "main button:visible, main input:visible, main select:visible, main textarea:visible",
+        )
+        .evaluateAll((rows) => {
+            const tolerance = 1;
+            const label = (row: Element) =>
+                row.getAttribute("aria-label") ??
+                (row instanceof HTMLInputElement ||
+                row instanceof HTMLSelectElement ||
+                row instanceof HTMLTextAreaElement
+                    ? row.labels?.[0]?.textContent?.trim()
+                    : row.textContent?.trim());
+            const extent = (low: number, high: number) =>
+                high - low > tolerance;
+            const boxes = rows
+                .filter((row) => !row.closest(".table-scroll, .tabs"))
+                .map((row) => ({ row, rect: row.getBoundingClientRect() }))
+                .filter(({ rect }) => rect.width > 0 && rect.height > 0);
+            const outsideViewport = boxes
+                .filter(
+                    ({ rect }) =>
+                        rect.left < -tolerance ||
+                        rect.right > innerWidth + tolerance,
+                )
+                .map(({ row }) => `outside the viewport: ${label(row)}`);
+            const outsideField = boxes
+                .filter(({ row, rect }) => {
+                    const field = row.closest(".field");
+                    if (!field) return false;
+                    const bounds = field.getBoundingClientRect();
+                    return (
+                        rect.left < bounds.left - tolerance ||
+                        rect.right > bounds.right + tolerance
+                    );
+                })
+                .map(({ row }) => `outside its field: ${label(row)}`);
+            const overlapping = boxes.flatMap((first, index) =>
+                boxes
+                    .slice(index + 1)
+                    .filter(
+                        ({ row, rect }) =>
+                            !first.row.contains(row) &&
+                            !row.contains(first.row) &&
+                            extent(
+                                Math.max(first.rect.left, rect.left),
+                                Math.min(first.rect.right, rect.right),
+                            ) &&
+                            extent(
+                                Math.max(first.rect.top, rect.top),
+                                Math.min(first.rect.bottom, rect.bottom),
+                            ),
+                    )
+                    .map(
+                        ({ row }) =>
+                            `overlap: ${label(first.row)} / ${label(row)}`,
+                    ),
+            );
+            return [...outsideViewport, ...outsideField, ...overlapping];
+        });
+}
+
 async function fits(page: Page, name: string, audit: boolean) {
     const openStates = await page.locator("details").evaluateAll((rows) =>
         rows.map((row) => {
@@ -250,31 +314,19 @@ async function fits(page: Page, name: string, audit: boolean) {
     try {
         await expect
             .poll(
-                () =>
-                    page.evaluate(
+                async () => {
+                    await sizeDateControlsAsIos(page);
+                    return page.evaluate(
                         () => document.documentElement.scrollWidth - innerWidth,
-                    ),
+                    );
+                },
                 { message: `${name}: document overflow` },
             )
             .toBeLessThanOrEqual(1);
-        const outside = await page
-            .locator(
-                "main button:visible, main input:visible, main select:visible, main textarea:visible",
-            )
-            .evaluateAll((rows) =>
-                rows
-                    .filter((row) => !row.closest(".table-scroll, .tabs"))
-                    .filter((row) => {
-                        const rect = row.getBoundingClientRect();
-                        return rect.left < -1 || rect.right > innerWidth + 1;
-                    })
-                    .map(
-                        (row) =>
-                            row.getAttribute("aria-label") ??
-                            row.textContent?.trim(),
-                    ),
-            );
-        expect(outside, `${name}: controls outside viewport`).toEqual([]);
+        expect(
+            await misplacedControls(page),
+            `${name}: controls out of place`,
+        ).toEqual([]);
         if (audit) {
             const result = await accessibilityViolations(page);
             expect(result, `${name}: accessibility`).toEqual([]);
@@ -386,6 +438,17 @@ for (const width of [320, 390, 768, 1440]) {
                     fullPage: true,
                 });
             }
+            await page
+                .getByLabel(tr ? "Tarih aralığı" : "Date range", {
+                    exact: true,
+                })
+                .selectOption("custom_range");
+            await expect(
+                page.getByLabel(tr ? "Bitiş tarihi" : "End date", {
+                    exact: true,
+                }),
+            ).toBeVisible();
+            await fits(page, "Comparison custom range", width === 390);
         });
     }
 }
@@ -416,6 +479,11 @@ for (const width of [320, 390, 768, 1440]) {
             .getByRole("button", { name: "Continue", exact: true })
             .click();
         await page.getByRole("radio", { name: "Fixed" }).check();
+        await page
+            .getByRole("checkbox", {
+                name: "Capacity or export limit changed after production started",
+            })
+            .check();
         await fits(page, "Plant declaration", audit);
         await page.getByRole("button", { name: "Cancel", exact: true }).click();
         await page
@@ -470,6 +538,12 @@ for (const width of [320, 390, 768, 1440]) {
             path: testInfo.outputPath("plant-settings.png"),
             fullPage: true,
         });
+        await page
+            .getByRole("button", { name: "Add a change", exact: true })
+            .click();
+        await expect(page.getByLabel("Applies from")).toBeVisible();
+        await fits(page, "Capacity change", audit);
+        await page.getByRole("button", { name: "Cancel", exact: true }).click();
         await page
             .getByRole("button", { name: "Forecast", exact: true })
             .click();
