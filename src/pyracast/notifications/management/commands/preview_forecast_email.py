@@ -22,7 +22,7 @@ from pyracast.notifications.preparation import compose
 from pyracast.notifications.recipients import recipient_key
 from pyracast.notifications.reminder_slot import method_waiting
 from pyracast.notifications.report_data import ReportDay
-from pyracast.notifications.scheduler import PREPARATION_GRACE
+from pyracast.notifications.send_window import PREPARATION_GRACE
 from pyracast.plants.models import Plant
 
 

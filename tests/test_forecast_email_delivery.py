@@ -62,8 +62,8 @@ def verify_administrator(system: System, address: str) -> None:
 @pytest.mark.parametrize("include", [False, True], ids=["typed", "members"])
 @pytest.mark.parametrize(
     ("stage", "frozen_new"),
-    [("pending", False), ("claimed", True), ("paused", False)],
-    ids=["pending", "connection-open", "paused"],
+    [("pending", False), ("claimed", True)],
+    ids=["pending", "connection-open"],
 )
 def test_email_replacement_removes_unmarked_candidate_before_worker_reads(
     include: bool, stage: str, frozen_new: bool
@@ -85,8 +85,7 @@ def test_email_replacement_removes_unmarked_candidate_before_worker_reads(
         observed.append(
             (delivery.transmit_started_at is None, delivery.status, delivery_envelope(delivery))
         )
-        if stage != "paused":
-            save_forecast_schedule(system, [OUTSIDE, NEW, OLD], include=include)
+        save_forecast_schedule(system, [OUTSIDE, NEW, OLD], include=include)
 
     expected: Headers = ([], [], [OUTSIDE, *([NEW] if frozen_new else [])])
     if stage == "claimed":
@@ -97,8 +96,6 @@ def test_email_replacement_removes_unmarked_candidate_before_worker_reads(
             finally:
                 OpeningBackend.action = None
     else:
-        if stage == "paused":
-            save_forecast_schedule(system, typed, include=include, enabled=False)
         confirm_and_restore()
 
     assert observed == [
@@ -108,16 +105,41 @@ def test_email_replacement_removes_unmarked_candidate_before_worker_reads(
             [row for row in frozen if row[1] != OLD],
         )
     ]
-    if stage == "paused":
-        expect_skip(delivery, NotificationDeliveryError.CANCELLED_BY_SETTINGS_CHANGE)
-        save_forecast_schedule(system, [OUTSIDE, NEW, OLD], include=include)
-    elif stage == "claimed":
+    if stage == "claimed":
         assert result
         (message,) = sent
         assert_wire(message, expected)
     else:
         transmit_forecast(delivery, expected)
     assert not delivery.recipient_rows.filter(key=OLD).exists()
+    transmit_forecast(queue_forecast_slot(schedule, 1), ([], [], [OUTSIDE, NEW, OLD]))
+
+
+@pytest.mark.parametrize("include", [False, True], ids=["typed", "members"])
+def test_email_replacement_after_a_pausing_save_leaves_the_cancelled_row_as_history(
+    include: bool,
+) -> None:
+    system = make_system(approved=True)
+    user = member(system, OLD)
+    typed = [OUTSIDE, *([] if include else [OLD])]
+    schedule = save_forecast_schedule(system, typed, include=include)
+    delivery = queue_forecast_slot(schedule, 0)
+    frozen = delivery_envelope(delivery)
+    confirm = pending_address_change(user, NEW)
+    save_forecast_schedule(system, typed, include=include, enabled=False)
+    cancelled = ("cancelled", NotificationDeliveryError.CANCELLED_BY_SETTINGS_CHANGE)
+    delivery.refresh_from_db()
+    assert (delivery.status, delivery.last_error) == cancelled
+
+    confirm()
+
+    assert delivery_envelope(delivery) == frozen
+    with replying(lambda _: None) as sent:
+        assert not process_notification(delivery.pk, delivery.available_at)
+    assert sent == []
+    delivery.refresh_from_db()
+    assert (delivery.status, delivery.last_error) == cancelled
+    save_forecast_schedule(system, [OUTSIDE, NEW, OLD], include=include)
     transmit_forecast(queue_forecast_slot(schedule, 1), ([], [], [OUTSIDE, NEW, OLD]))
 
 

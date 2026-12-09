@@ -55,6 +55,7 @@ MAILS: dict[str, dict[str, Any]] = {
         "stale": "Newer forecast data was not available.",
         "data_line": "Forecast data: 25 Nov 2026, 16:02 (UTC+3)",
         "attachment_line": "Hourly values are in the attached Excel file.",
+        "due_line": "This email was due at 10:00 (UTC+3).",
         "action_label": "Open forecast in Pyracast",
         "url": URL,
         "footer": "Footer",

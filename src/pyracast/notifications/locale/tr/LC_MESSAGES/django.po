@@ -218,6 +218,10 @@ msgstr "Santral geri dönüşüm kutusunda."
 msgid "The recorded outage is not included in this figure."
 msgstr "Kayıtlı kesinti bu rakama dahil değildir."
 
+#, python-format
+msgid "This email was due at %(time)s (%(offset)s)."
+msgstr "Bu e-postanın planlanan gönderim saati %(time)s (%(offset)s) idi."
+
 msgid "This plant allows at most %(limit)s delivery times a day."
 msgstr "Bu santral günde en fazla %(limit)s gönderim saatine izin verir."
 

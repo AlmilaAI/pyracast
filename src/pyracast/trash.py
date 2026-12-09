@@ -55,11 +55,11 @@ from pyracast.method_forecasts.models import (
     RetrospectiveUnit,
 )
 from pyracast.method_forecasts.weather_history_state import cancel_region_weather_loads
+from pyracast.notifications.cancellation import cancel_open_deliveries
 from pyracast.notifications.models import (
     DeliveryRecipient,
     NotificationDelivery,
     NotificationDeliveryError,
-    NotificationDeliveryStatus,
     ReminderMemberRole,
     ReminderRecipient,
     ReminderRecipientTie,
@@ -165,26 +165,10 @@ def trash_region(access: WorkspaceAccess, tenant_id: int, region_id: int) -> Reg
         )
         cancel_region_weather_loads(region_id, now)
         _cancel_calibrations([plant.pk for plant in plants], now)
-        deliveries = NotificationDelivery.objects.filter(schedule__region=region)
-        deliveries.filter(
-            status__in=(NotificationDeliveryStatus.PENDING, NotificationDeliveryStatus.RETRY)
-        ).update(
-            status=NotificationDeliveryStatus.CANCELLED,
-            last_error=NotificationDeliveryError.DEFINITION_TRASHED,
-            lease_token=None,
-            lease_expires_at=None,
-        )
-        sending = deliveries.filter(status=NotificationDeliveryStatus.SENDING)
-        sending.filter(transmit_started_at__isnull=True).update(
-            status=NotificationDeliveryStatus.CANCELLED,
-            last_error=NotificationDeliveryError.DEFINITION_TRASHED,
-            lease_token=None,
-            lease_expires_at=None,
-        )
-        # Transmission may have begun: the row keeps its lease so the late outcome still lands.
-        sending.update(
-            status=NotificationDeliveryStatus.UNCERTAIN,
-            last_error=NotificationDeliveryError.DEFINITION_TRASHED,
+        cancel_open_deliveries(
+            NotificationDelivery.objects.filter(schedule__region=region),
+            NotificationDeliveryError.DEFINITION_TRASHED,
+            now,
         )
         record_audit(
             actor=actor, region=region, action=AuditAction.REGION_TRASHED, revision=region.revision

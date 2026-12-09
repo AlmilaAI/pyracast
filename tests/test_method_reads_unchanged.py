@@ -194,11 +194,8 @@ def _unexpected_forecast_reads(relative: Path, source: str) -> set[str]:
         }
         | selectors,
         "notifications/models.py": {"MethodIssue"},
-        "notifications/preparation.py": {
-            "MethodIssue",
-            "issued_days",
-            "issued_forecasts",
-        },
+        "notifications/preparation.py": {"MethodIssue"},
+        "notifications/reminder_slot.py": {"issued_days", "issued_forecasts"},
         "notifications/report_data.py": {"issued_forecasts"},
         "platform_admin/read_models.py": {"issued_forecasts", "latest_current_issue_at"},
         "schema_objects.py": tables,
@@ -366,8 +363,6 @@ def _forecast_email_import_violations(relative: Path, tree: ast.Module) -> set[s
     }
     issued_module = "plants.issued_forecasts"
     allowed_selectors = {f"{issued_module}.Issued", f"{issued_module}.issued_days"}
-    if relative.as_posix() == "preparation.py":
-        allowed_selectors.add(f"{issued_module}.ISSUE_STALE_AFTER")
     package = ("pyracast", "notifications", *relative.parts[:-1])
     violations = set()
     for node in ast.walk(tree):

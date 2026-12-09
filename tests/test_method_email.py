@@ -1,4 +1,4 @@
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from typing import Any, cast
 
 import pytest
@@ -140,24 +140,34 @@ def test_email_shows_both_days_from_the_latest_update(
 
 
 @pytest.mark.parametrize(
-    ("age", "kind", "stale"),
+    ("reference", "composed", "kind"),
     [
-        (timedelta(days=1, minutes=15), "current", False),
-        (timedelta(days=1, minutes=15, seconds=1), "saved_complete", True),
+        (MORNING - timedelta(days=1), MORNING - timedelta(microseconds=1), "current"),
+        (MORNING, MORNING, "current"),
+        (MORNING - timedelta(days=1), MORNING, "saved_complete"),
+        (MORNING - timedelta(days=1), MORNING + timedelta(minutes=1), "saved_complete"),
     ],
-    ids=["at-age-limit", "after-age-limit"],
+    ids=[
+        "yesterdays-issue-just-before-the-morning",
+        "todays-issue-at-the-morning",
+        "yesterdays-issue-at-the-morning",
+        "yesterdays-issue-after-the-morning",
+    ],
 )
-def test_email_and_history_mark_the_update_issue_as_saved_only_after_the_age_limit(
+def test_email_and_history_mark_an_issue_current_only_in_its_own_morning(
     method_email: tuple[System, Plant, NotificationDelivery, PlantMethodFacts],
-    age: timedelta,
+    reference: datetime,
+    composed: datetime,
     kind: str,
-    stale: bool,
 ) -> None:
     _system, _, delivery, facts = method_email
-    update = MORNING
-    selected = issue(facts, TOMORROW, update, 75, delay=timedelta(minutes=2))
+    region = delivery.schedule.region
+    region.approved_at = MORNING - timedelta(days=2)
+    region.save(update_fields=("approved_at",))
+    selected = issue(facts, TOMORROW, reference, 75)
+    stale = kind == "saved_complete"
 
-    prepare_without_wait(delivery, selected.issued_at + age)
+    prepare_without_wait(delivery, composed)
     delivery.refresh_from_db()
     assert delivery.method_issue_id == selected.pk
     assert delivery.forecast_kind == kind
@@ -169,7 +179,7 @@ def test_email_and_history_mark_the_update_issue_as_saved_only_after_the_age_lim
     assert (
         any(value == sentence for row in attached_sheet(message).values for value in row) is stale
     )
-    history = reminder_schedule_payload(delivery.schedule, selected.issued_at + age)["deliveries"]
+    history = reminder_schedule_payload(delivery.schedule, composed)["deliveries"]
     assert isinstance(history, list)
     assert history[0]["stale"] is stale
 

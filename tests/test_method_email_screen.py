@@ -102,7 +102,7 @@ def test_workbook_matches_the_published_issue_before_the_next_update_completes(
 
 
 @pytest.mark.parametrize("own_issue", [True, False])
-def test_later_update_inside_grace_does_not_replace_the_send_slots_issue(
+def test_an_update_labelled_after_composition_does_not_replace_the_emails_issue(
     method_email: tuple[System, Plant, NotificationDelivery, PlantMethodFacts],
     own_issue: bool,
 ) -> None:
@@ -135,7 +135,7 @@ def test_later_update_inside_grace_does_not_replace_the_send_slots_issue(
     now = SLOT + timedelta(minutes=7)
     selection = chosen_days(plant, TOMORROW, TOMORROW, now=now, production=lambda _: None)[TOMORROW]
     assert selection.issue == newer
-    prepare_without_wait(delivery, now)
+    prepare_without_wait(delivery, SLOT + timedelta(minutes=4))
     assert delivery.prepared_message is not None
     row = delivery.prepared_message["report_context"]["days"][1]
     assert row.get("issue_id") == preferred.pk

@@ -58,7 +58,11 @@ def method_email(
 
 
 def enroll_reminder(
-    system: System, monkeypatch: pytest.MonkeyPatch, *, name: str = "Site"
+    system: System,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    name: str = "Site",
+    at: datetime | None = None,
 ) -> PlantMethodFacts:
     monkeypatch.setattr("django.utils.timezone.now", lambda: NOW)
     plant = create_plant(
@@ -68,7 +72,11 @@ def enroll_reminder(
         PlantParameters(production_start=plant_today(), mounting_type="fixed", name=name),
         Values(100, 130),
     )
-    return enroll(system, plant, monkeypatch)
+    return (
+        enroll(system, plant, monkeypatch)
+        if at is None
+        else enroll(system, plant, monkeypatch, at=at)
+    )
 
 
 def issue(

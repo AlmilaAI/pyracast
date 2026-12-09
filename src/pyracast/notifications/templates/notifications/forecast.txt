@@ -9,6 +9,7 @@
 {% if stale %}{{ stale }}
 {% endif %}{% if data_line %}{{ data_line }}
 {% endif %}{{ attachment_line }}
+{% endif %}{% if due_line %}{{ due_line }}
 {% endif %}
 {{ action_label }}:
 {{ url }}

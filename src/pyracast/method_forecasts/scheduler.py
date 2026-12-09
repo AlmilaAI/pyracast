@@ -19,7 +19,6 @@ from pyracast.background.failures import (
 from pyracast.background.lease import claimable, holding
 from pyracast.forecast_method.contract import Member
 from pyracast.forecasts.jobs.ready import slot_bound_jobs
-from pyracast.forecasts.timing import update_start
 from pyracast.plants.issued_forecasts import issue_at_current_location
 from pyracast.plants.models import (
     ForecastSeries,
@@ -39,11 +38,11 @@ from pyracast.update_clock import (
     window_checks,
 )
 
-from .assemble import morning_day_over, slot_day
+from .assemble import slot_day
 from .fetching import LATE, RunOutcome
 from .gate import gate_run
 from .models import MethodCheck, MethodSlotJob, SlotPhase, SlotStatus
-from .slots import WAITING, claimable_slots, issuable
+from .slots import WAITING, claimable_slots, issuable, morning_to_open
 
 logger = logging.getLogger(__name__)
 DEFERRED = Deferrals(BACK_OFF)
@@ -54,13 +53,8 @@ LATE_MORNINGS_MINIMUM = 3
 
 def _schedule(facts: PlantMethodFacts, now: datetime) -> None:
     plant = facts.plant
-    start = update_start(plant.region)
-    reference = morning_of(now)
-    if (
-        start is None
-        or reference < max(facts.recorded_at, start)
-        or morning_day_over(reference, plant.region.timezone, now)
-    ):
+    reference = morning_to_open(facts, now)
+    if reference is None:
         return
     MethodSlotJob.objects.filter(
         plant=plant, slot_at__lt=reference, slot_at__time=MORNING_UTC.replace(tzinfo=None)

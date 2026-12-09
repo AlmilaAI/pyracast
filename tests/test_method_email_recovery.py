@@ -69,15 +69,18 @@ def sent(morning: Morning, send: datetime) -> NotificationDelivery:
     delivery = reminder(send)
     assert delivery.status == "sent"
     assert delivery.method_issue is not None
-    assert all(run.fetched_at <= send for run in used_weather(delivery.method_issue))
+    assert delivery.prepared_at is not None
+    assert all(
+        run.fetched_at <= delivery.prepared_at for run in used_weather(delivery.method_issue)
+    )
     return delivery
 
 
 @pytest.mark.parametrize("language", ["en", "tr"])
-def test_reminders_around_a_recovered_morning_select_only_weather_read_by_their_slot(
+def test_reminders_around_a_recovered_morning_select_the_weather_read_by_their_composition(
     morning: Morning, language: str
 ) -> None:
-    saved = yesterdays_morning(morning, "12:55", "13:00", "13:15")
+    yesterdays_morning(morning, "12:55", "13:00", "13:15")
     ReminderSchedule.objects.filter(region=morning.system.region).update(language=language)
     early, on_time, later = LATE - 5 * MINUTE, LATE, LATE + 15 * MINUTE
     Provider(morning, answer_takes=SECOND)
@@ -88,15 +91,13 @@ def test_reminders_around_a_recovered_morning_select_only_weather_read_by_their_
     recovered = morning.rows().get(reference_at=REFERENCE, target_date=TOMORROW)
     assert recovered.slot_at > LATE
     assert_labelled_by_their_weather([recovered], LATE + SECOND)
-    for send in (early, on_time):
+    for send in (early, on_time, later):
         delivery = sent(morning, send)
-        assert (delivery.method_issue_id, delivery.forecast_kind) == (saved.pk, "saved_complete")
-    current = sent(morning, later)
-    assert (current.method_issue_id, current.forecast_kind) == (recovered.pk, "current")
-    assert current.prepared_message is not None
-    assert DATA_LINE[language] in current.prepared_message["body"]
+        assert (delivery.method_issue_id, delivery.forecast_kind) == (recovered.pk, "current")
+        assert delivery.prepared_message is not None
+        assert DATA_LINE[language] in delivery.prepared_message["body"]
     for send in (early, on_time):
-        assert compose(reminder(send), LATE.replace(hour=12)).issue == saved
+        assert compose(reminder(send), LATE.replace(hour=12)).issue == recovered
     assert len(mail.outbox) == 3
     assert_labels_never_decrease(morning)
 

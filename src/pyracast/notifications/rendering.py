@@ -35,6 +35,7 @@ class ForecastMail:
     footer: str
     plant_url: str
     edition: str | None = None
+    due_line: str = ""
 
 
 def text_heading(plant: str) -> str:
@@ -122,6 +123,7 @@ def render_no_forecast(plant: str, tomorrow: date, mail: ForecastMail) -> dict[s
         "kind": _("Generation forecast"),
         "plant": plant,
         "no_data": no_forecast_sentence(tomorrow),
+        "due_line": mail.due_line,
         "action_label": _("Open plant in Pyracast"),
         "url": mail.plant_url,
         "footer": mail.footer,
@@ -164,6 +166,7 @@ def render_forecast(
         "stale": _("Newer forecast data was not available.") if report.stale else "",
         "data_line": _data_line(shared_slot, report.timezone),
         "attachment_line": _("Hourly values are in the attached Excel file."),
+        "due_line": mail.due_line,
         "action_label": _("Open forecast in Pyracast"),
         "url": forecast_day_url(mail.plant_url, tomorrow.day),
         "footer": mail.footer,
