@@ -42,7 +42,7 @@ def update_slot(delivery: NotificationDelivery, moment: datetime) -> datetime | 
 def method_waiting(delivery: NotificationDelivery, plant_id: int, now: datetime) -> bool:
     """Reads rows only: a wait never starts a job or a weather request."""
     reference = update_slot(delivery, now) if may_wait(delivery, now) else None
-    if reference is None:
+    if reference is None or morning_day_over(reference, delivery.schedule.region.timezone, now):
         return False
     job = MethodSlotJob.objects.filter(plant_id=plant_id, slot_at=reference).first()
     if is_late(delivery):

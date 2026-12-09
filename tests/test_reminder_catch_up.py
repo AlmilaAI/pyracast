@@ -115,12 +115,17 @@ def stored(delivery_id: int) -> NotificationDelivery:
 
 
 def morning_job(
-    site: Site, status: SlotStatus, *, phase: SlotPhase = SlotPhase.WINDOW, due: datetime = MORNING
+    site: Site,
+    status: SlotStatus,
+    *,
+    phase: SlotPhase = SlotPhase.WINDOW,
+    due: datetime = MORNING,
+    morning: datetime = MORNING,
 ) -> MethodSlotJob:
     running = status == SlotStatus.RUNNING
     return MethodSlotJob.objects.create(
         plant=site.facts.plant,
-        slot_at=MORNING,
+        slot_at=morning,
         status=status,
         phase=phase,
         available_at=due,
@@ -664,6 +669,25 @@ def test_a_late_evening_reminder_stops_waiting_for_a_running_job_before_its_day_
     assert stored(delivery_id).preparation_deadline == local("00:05", day=1)
     assert process_notification(delivery_id, local("23:54:30"))
     assert_sent(delivery_id, issue_id=older.pk, kind="saved_complete", due="21:00", stale=True)
+
+
+@pytest.mark.parametrize(
+    ("claimed", "status", "due"),
+    [
+        pytest.param("06:00", SlotStatus.RUNNING, MORNING - DAY, id="on-time-running"),
+        pytest.param("07:00", SlotStatus.RUNNING, MORNING - DAY, id="late-running"),
+        pytest.param("07:00", SlotStatus.PENDING, local("23:00", day=-1), id="late-pending"),
+        pytest.param("07:00", SlotStatus.RETRY, local("23:00", day=-1), id="late-retry"),
+    ],
+)
+def test_a_reminder_before_the_morning_does_not_wait_for_yesterdays_unfinished_job(
+    site: Site, claimed: str, status: SlotStatus, due: datetime
+) -> None:
+    morning_job(site, status, phase=SlotPhase.CATCH_UP, due=due, morning=MORNING - DAY)
+    delivery_id = reminder(site.schedule, "06:00", local(claimed))
+    assert process_notification(delivery_id, local(claimed))
+    delivery = stored(delivery_id)
+    assert (delivery.status, delivery.attempts) == ("sent", 1)
 
 
 @pytest.mark.parametrize("change", ["turned-off", "time-removed"])
