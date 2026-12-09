@@ -159,13 +159,13 @@ initialize a new data directory.
 | `pyracast_watchdog_heartbeat` | One watchdog run ended; its absence alerts | `systemctl status pyracast-watchdog.timer`, `journalctl -u pyracast-watchdog.service` | Start the timer or a stopped VM |
 | `pyracast_watchdog_step_failed` | One watchdog check (`step`) timed out or raised | The run's other lines | Run that check by hand |
 | `pyracast_host_capacity` | A disk or memory is below its floor (`deploy/watchdog.py`) | `df -h / /var/lib/pyracast`, `free -m` | Free or grow the disk; find what holds memory |
-| `pyracast_runtime_unhealthy` | `heal` names why `services` stay unhealthy: `failed`, `cap_reached` (three heals an hour), `not_restarted` (`reason`; `mail_transmitting`: mail in flight too long); or `pyracast.service` is down outside a release or stop | `compose ps`, `compose logs --tail 100 SERVICE`, `systemctl status pyracast.service`; a stuck actor: `docker inspect --format '{{json .State.Health.Log}}' CONTAINER`; mail: `pyracast transmitting_mail` | Fix the cause; `systemctl restart pyracast` (every service); `mail_transmitting` aging with nothing accepted (relay log, Gmail Sent): `compose restart notifications` alone. A marked mail ends `uncertain` |
+| `pyracast_runtime_unhealthy` | `heal` names why `services` stay unhealthy: `failed`, `cap_reached` (three heals an hour), `not_restarted` (`reason`; `mail_transmitting`: mail in flight too long); or `pyracast.service` is down outside a release or stop | `compose ps`, `compose logs --tail 100 SERVICE`, `systemctl status pyracast.service`; stuck actor: `docker inspect --format '{{json .State.Health.Log}}' CONTAINER`; mail: `pyracast transmitting_mail` | Fix the cause; `systemctl restart pyracast` (every service). `mail_transmitting`: wait while the relay log shows progress; if stalled, or accepting an `uncertain` outcome, `flock -n /var/lib/pyracast/release.lock compose restart notifications` outside maintenance |
 | `pyracast_runtime_restarted` | `services` recovered from `states` after a heal; three such runs an hour alert, a test line never counts | `docker inspect --format '{{.State.ExitCode}} {{.State.OOMKilled}} {{.State.FinishedAt}}' CONTAINER`; memory: `free -m`; a preceding release | Fix what the exit names; revert a release that began it |
 | `pyracast_delivery_unhealthy` | The delivery health check failed; `alarms`, `dispatch_phases`, `broker_unreachable` and `missing_queues` say where, `outcome: unreadable` that it printed no report | The console's operations page, `pyracast check_delivery_health` | Follow the console's advice beside each alarm |
 | `pyracast_steps_waiting_for_platform_admin` | Plants wait for a step only the platform administrator can take | The console's overview and plant list | Act on each plant through its link; an outage reference is set by command ([outage-management](flows/outage-management.md)) |
 | `pyracast_release_blocked` | The maintenance marker has stood for `hours`, rounded to a tenth (at 0, check the marker exists); `recovery` names the state | `journalctl -u pyracast-release-recovery.service`, the release log or the reset tool's output | The state's line under "Host recovery states" |
 | `pyracast_release_recovered` | The host finished an interrupted release's maintenance; `recovery` is `database_unchanged`, `promoted` or `unit_start_unfinished` | `journalctl -u pyracast-release-recovery.service` | Redeploy `main`, unless `promoted` |
-| `pyracast_certificate_expiring` | The origin certificate's renewal is failing | Gateway logs, port 80 reachability | Fix the ACME challenge; the gateway renews itself |
+| `pyracast_certificate_expiring` | Origin certificate renewal is failing | Gateway logs, port 80 reachability | Fix the ACME challenge; the gateway renews itself |
 | `pyracast_origin_pull_unenforced` | Origin pulls are required, but port 443 did not refuse a handshake without the edge certificate; `observation` says what it saw | Gateway logs, `python3 /opt/pyracast/current/deploy/probe_origin_pull.py DOMAIN` | Redeploy; check `origin_pull_ca` |
 | `pyracast_backup_succeeded` | A dump was uploaded | None | None |
 | `pyracast_backup_skipped` | The release lock stayed held or the maintenance marker exists (`reason`) | Whether a release or the reset tool runs | None; the first hour after it ends backs up |
@@ -176,12 +176,12 @@ initialize a new data directory.
 | `pyracast_rehearsal_passed` | A restore rehearsal passed | None | None |
 | `pyracast_rehearsal_failed` | A rehearsal failed in `step`; `pyracast_rehearsal_unhealthy` follows | `journalctl -u pyracast-rehearsal.service` | Fix the step; `systemctl start pyracast-rehearsal.service` |
 | `pyracast_rehearsal_unhealthy` | The last rehearsal failed or none passed recently | `/var/lib/pyracast/last-rehearsal.json` | As for `pyracast_rehearsal_failed` |
-| `pyracast_secrets_failed` | The environment files of a release, a service start or the reset tool were not prepared | The release log, `journalctl -u pyracast.service` or the reset tool's output | Fix what `category` and `secret` name; rerun what failed |
+| `pyracast_secrets_failed` | Preparing environment files failed for a release, service start or the reset tool | The release log, `journalctl -u pyracast.service` or the reset tool's output | Fix what `category` and `secret` name; rerun what failed |
 
 ### Other alerts
 
 Every other alert's text says what to check. **Project access changed**: expected during a reviewed Terraform
-apply; otherwise read the Admin Activity audit entry, undo the change and revoke its maker's access.
+apply; otherwise read the Admin Activity audit entry, undo the change and revoke the permission used.
 
 ## Restore a backup
 

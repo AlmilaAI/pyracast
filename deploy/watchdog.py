@@ -54,9 +54,9 @@ PING_SECONDS = 20
 TRANSMITTING_MAIL_SECONDS = 30
 MAIL_TRANSMITTING = "mail_transmitting"
 # A sender lock this old belongs to a sender past any mail actor's busy bound (its longest run
-# plus the liveness slack), since the lock is taken after the claim, so the sender is stuck and
-# waiting cannot end the deferral: a person decides, because a restart stores a marked mail as
-# not known whether sent.
+# plus the liveness slack), since the lock is taken after the claim; a slow relay can still be
+# answering it, so a person decides, because a restart stores a marked mail as not known whether
+# sent.
 LASTING_DEFERRAL_SECONDS = 660
 LIVENESS_PROBE_SECONDS = 15
 # An activating unit is still starting or waiting to restart after a failure.

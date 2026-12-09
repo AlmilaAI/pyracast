@@ -17,11 +17,13 @@ A watchdog checks and repairs the production host; Cloud Monitoring turns host e
   (`src/pyracast/notifications/transmitting.py`). A sender holds a database session lock from its transmit
   marker until its outcome is stored, and PostgreSQL drops it when the sender dies, so a cancellation, reclaim
   or erasure of the row never hides a live sender; safety rests on that recorded state, never on a time
-  bound. A sender at work for `LASTING_DEFERRAL_SECONDS`, measured on the host's monotonic clock and longer
-  than any mail actor may be busy, is reported `not_restarted` with reason `mail_transmitting` and left to a
-  person. A consumer still partly alive can begin a mail after the guard's read; that mail is cut unless it
-  ends within the 60 s stop grace, then stored as not known whether sent and alarmed, never sent twice. A
-  sender whose database session is lost mid-exchange is no longer seen.
+  bound. A claim counts while its lease runs on the wall clock. A sender at work for
+  `LASTING_DEFERRAL_SECONDS`, measured on the host's monotonic clock and longer than any mail actor may be
+  busy, is reported `not_restarted` with reason `mail_transmitting` and left to a person, since a slow relay
+  may still be answering it. A consumer still partly alive can begin a mail after the guard's read; that mail
+  is cut unless it ends within the 60 s stop grace, then stored as not known whether sent, never sent twice,
+  and alarmed unless its region is in the recycle bin or its row was erased. A sender whose database session
+  is lost mid-exchange is no longer seen.
 - The watchdog never ends a maintenance and reports any marker older than an hour. Of the timers only
   `deploy/release_recovery.py` ends one, that of an interrupted release with no recorded database or broker
   change or one promoted before it was interrupted, never an operator's
