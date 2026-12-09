@@ -1,4 +1,5 @@
 import errno
+import logging
 import os
 import shutil
 import socket
@@ -303,6 +304,20 @@ def test_worker_drain_does_not_wait_for_inactive_notification(status: str) -> No
 
     delivery.refresh_from_db()
     assert delivery.status == status
+
+
+@pytest.mark.django_db
+def test_worker_drain_keeps_the_logging_of_a_process_that_set_django_up() -> None:
+    def bindings() -> list[tuple[logging.Handler, object]]:
+        return [
+            (handler, getattr(handler, "stream", None)) for handler in logging.getLogger().handlers
+        ]
+
+    before = bindings()
+
+    launcher.wait_for_jobs(timeout=0)
+
+    assert bindings() == before
 
 
 def test_foreign_workspace_worker_is_never_adopted(
