@@ -20,6 +20,7 @@ from openpyxl import load_workbook
 from rest_framework import serializers
 from rest_framework.parsers import JSONParser
 
+from pyracast.accounts.models import WorkspaceInvitation
 from pyracast.api.permissions import ROUTE_POLICIES, Access, Policy, resource_of
 from pyracast.plants.comparison_workbook import XLSX_MIME
 from tests.support.openapi import components, document
@@ -590,3 +591,16 @@ def test_a_member_of_another_workspace_cannot_tell_or_touch_its_objects(
             for slot in form.slots.keys() - {TENANT_SLOT}:
                 absent = absent_answers[form.name, actor][slot]
                 assert absent.answer != positive.answer or positive.changes, (where, slot)
+
+
+def test_a_member_of_another_workspace_alone_is_invited_as_a_new_address(
+    pair: WorkspacePair,
+) -> None:
+    email = pair.a.screens.viewer.email
+    response = pair.clients["administrator"].post(
+        f"/api/tenants/{pair.b.tenant_id}/invitations/",
+        {"email": email},
+        content_type="application/json",
+    )
+    assert response.status_code == 201, response.json()
+    assert WorkspaceInvitation.objects.filter(tenant_id=pair.b.tenant_id, email=email).exists()
