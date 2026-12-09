@@ -127,6 +127,14 @@ msgstr "Çalışma alanının adı %(name)s olarak değiştirildi."
 msgid "%(provider)s · %(identity)s · key revision %(revision)s"
 msgstr "%(provider)s · %(identity)s · anahtar revizyonu %(revision)s"
 
+#, python-format
+msgid ""
+"%(queues)s holds messages, but nothing consumes them. Check that its worker "
+"runs."
+msgstr ""
+"%(queues)s kuyruğunda bekleyen mesajlar var ama onları tüketen yok. "
+"İşçisinin çalıştığını denetleyin."
+
 msgid "%(ready)s of %(total)s records ready"
 msgstr "%(total)s kaydın %(ready)s tanesi hazır"
 
@@ -909,6 +917,9 @@ msgstr "Geciken veri toplama işleri"
 msgid "Delayed forecast emails"
 msgstr "Geciken tahmin e-postaları"
 
+msgid "Delayed morning updates"
+msgstr "Geciken sabah güncellemeleri"
+
 msgid "Delayed production collection"
 msgstr "Geciken üretim verisi toplama işleri"
 
@@ -1218,6 +1229,9 @@ msgstr "Başarısız kalibrasyonlar"
 msgid "Failed collections"
 msgstr "Başarısız veri toplama işleri"
 
+msgid "Failed morning updates"
+msgstr "Başarısız sabah güncellemeleri"
+
 msgid "Failed production collection"
 msgstr "Başarısız üretim verisi toplama işleri"
 
@@ -1450,6 +1464,9 @@ msgstr "Gönderim sırasında kesildi"
 
 msgid "Interrupted forecast emails"
 msgstr "Kesintiye uğrayan tahmin e-postaları"
+
+msgid "Interrupted morning updates"
+msgstr "Kesintiye uğrayan sabah güncellemeleri"
 
 msgid "Interrupted production collection"
 msgstr "Kesintiye uğrayan üretim verisi toplama işleri"
@@ -1789,6 +1806,9 @@ msgstr "Mesaj kuyruğu okunamadı; kuyruk sayıları gösterilmiyor."
 
 msgid "Message broker not answering"
 msgstr "Mesaj kuyruğu yanıt vermiyor"
+
+msgid "Message queues without a worker"
+msgstr "İşçisi olmayan mesaj kuyrukları"
 
 msgid "Meter point"
 msgstr "Ölçüm noktası"
@@ -3012,6 +3032,9 @@ msgstr ""
 msgid "Review the recorded error before requesting the calibration again."
 msgstr "Kalibrasyonu yeniden istemeden önce kaydedilen hatayı inceleyin."
 
+msgid "Review the recorded error of the plant's morning update."
+msgstr "Santralin sabah güncellemesindeki kayıtlı hatayı inceleyin."
+
 msgid ""
 "Review the recorded error, target period and reported-production connection."
 msgstr "Kayıtlı hatayı, ilgili dönemi ve EPİAŞ bağlantısını inceleyin."
@@ -3528,12 +3551,26 @@ msgstr "Piyasa birimi eşleşmesi incelenmeli."
 msgid "The member was not removed"
 msgstr "Üye çıkarılmadı"
 
+msgid "The morning update failed."
+msgstr "Sabah güncellemesi başarısız oldu."
+
 msgid ""
 "The morning update has not saved the next day's forecast 20 minutes after "
 "its time."
 msgstr ""
 "Sabah güncellemesi, saatinden 20 dakika sonra ertesi günün tahminini hâlâ "
 "kaydetmedi."
+
+msgid ""
+"The morning update has not started on time. Check the dispatcher and worker."
+msgstr ""
+"Sabah güncellemesi zamanında başlamadı. Dağıtıcıyı ve işçiyi denetleyin."
+
+msgid "The morning update is waiting past its time."
+msgstr "Sabah güncellemesi zamanı geçtiği hâlde bekliyor."
+
+msgid "The morning update was interrupted."
+msgstr "Sabah güncellemesi kesintiye uğradı."
 
 msgid ""
 "The new key replaces the current one for every plant that uses this account."

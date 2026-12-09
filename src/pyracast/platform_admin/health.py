@@ -79,6 +79,23 @@ PRESENTATION: Mapping[str, Presentation] = {
         PLANTS,
         "action",
     ),
+    "overdue_method_jobs": Presentation(
+        gettext_lazy("Delayed morning updates"),
+        gettext_lazy(
+            "The morning update has not started on time. Check the dispatcher and worker."
+        ),
+        PLANTS,
+        "action",
+    ),
+    "interrupted_method_jobs": Presentation(
+        gettext_lazy("Interrupted morning updates"), RECOVERS, PLANTS, "action"
+    ),
+    "failed_method_jobs": Presentation(
+        gettext_lazy("Failed morning updates"),
+        gettext_lazy("Review the recorded error of the plant's morning update."),
+        PLANTS,
+        "review",
+    ),
     "morning_weather_late": Presentation(
         gettext_lazy("Morning weather data late"),
         gettext_lazy("Some weather data was late on at least 3 mornings in the last 14 days."),
@@ -360,6 +377,19 @@ def summarize_health(report: HealthReport) -> HealthSummary:
                     "Check that its worker runs."
                 ),
                 missing,
+            ),
+        )
+    if unconsumed := report.unconsumed_queues:
+        checks.insert(
+            0,
+            queue_check(
+                "unconsumed_queues",
+                _("Message queues without a worker"),
+                _(
+                    "%(queues)s holds messages, but nothing consumes them. "
+                    "Check that its worker runs."
+                ),
+                unconsumed,
             ),
         )
     if report.broker_unreachable:

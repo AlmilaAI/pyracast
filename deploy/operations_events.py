@@ -59,6 +59,8 @@ EVENTS: Mapping[str, Event] = {
             "dispatch_phases": [],
             "broker_unreachable": False,
             "missing_queues": [],
+            "unconsumed_queues": [],
+            "checks": "overdue_collections",
         },
     ),
     "pyracast_steps_waiting_for_platform_admin": Event("WARNING", "match", {"plants": 1}),

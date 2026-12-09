@@ -76,6 +76,7 @@ line-length = 100
 "deploy/host.py" = "py312"
 "deploy/host_contract.py" = "py312"
 "deploy/image_rescan.py" = "py312"
+"deploy/lasting_failures.py" = "py312"
 "deploy/operations_events.py" = "py312"
 "deploy/operations_log.py" = "py312"
 "deploy/pin_release_images.py" = "py312"

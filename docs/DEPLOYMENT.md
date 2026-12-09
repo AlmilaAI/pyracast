@@ -161,7 +161,7 @@ initialize a new data directory.
 | `pyracast_host_capacity` | A disk or memory is below its floor (`deploy/watchdog.py`) | `df -h / /var/lib/pyracast`, `free -m` | Free or grow the disk; find the process holding memory |
 | `pyracast_runtime_unhealthy` | `heal` names why `services` stay unhealthy: `failed`, `cap_reached` (three heals an hour), `not_restarted` (`reason`; `mail_transmitting`: mail in flight too long); or `pyracast.service` is down outside a release or stop | `compose ps`, `compose logs --tail 100 SERVICE`, `systemctl status pyracast.service`; a stuck actor: `docker inspect --format '{{json .State.Health.Log}}' CONTAINER`; mail: `pyracast transmitting_mail` | Fix the cause, then `systemctl restart pyracast`; a marked mail then ends `uncertain` |
 | `pyracast_runtime_restarted` | `services` recovered from `states` after a heal; three such runs within an hour alert, a test line never counts | `docker inspect --format '{{.State.ExitCode}} {{.State.OOMKilled}} {{.State.FinishedAt}}' CONTAINER`; memory: `free -m`; a preceding release | Fix what the exit names; revert a release that began it |
-| `pyracast_delivery_unhealthy` | The delivery health check failed; `alarms`, `dispatch_phases`, `broker_unreachable` and `missing_queues` say where, `outcome: unreadable` that it printed no report | The console's operations page, `pyracast check_delivery_health` | Follow the advice the console shows beside each alarm |
+| `pyracast_delivery_unhealthy` | Checks failed for 20 minutes, named in `checks`; `alarms`, `dispatch_phases`, `broker_unreachable`, `missing_queues` and `unconsumed_queues` say where, `outcome: unreadable` that no report printed | The console's operations page, `pyracast check_delivery_health` | Follow the advice the console shows beside each alarm |
 | `pyracast_steps_waiting_for_platform_admin` | Plants wait for a step only the platform administrator can take | The console's overview and plant list | Act on each plant through its link; an outage reference is set by command ([outage-management](flows/outage-management.md)) |
 | `pyracast_release_blocked` | The maintenance marker has stood for `hours`, rounded to a tenth (at 0, check that the marker exists); `recovery` names the state | `journalctl -u pyracast-release-recovery.service`, the release log or the reset tool's output | The state's line under "Host recovery states" |
 | `pyracast_release_recovered` | The host finished an interrupted release's maintenance; `recovery` is `database_unchanged`, `promoted` or `unit_start_unfinished` | `journalctl -u pyracast-release-recovery.service` | Redeploy `main`, unless `promoted` |
@@ -169,7 +169,7 @@ initialize a new data directory.
 | `pyracast_origin_pull_unenforced` | Origin pulls are required, but port 443 did not refuse a handshake without the edge certificate; `observation` says what it saw | Gateway logs, `python3 /opt/pyracast/current/deploy/probe_origin_pull.py DOMAIN` | Redeploy; check `origin_pull_ca` |
 | `pyracast_backup_succeeded` | A dump was uploaded | None | None |
 | `pyracast_backup_skipped` | The release lock stayed held or the maintenance marker exists (`reason`) | Whether a release or the reset tool runs | None; the first hour after it ends backs up |
-| `pyracast_backup_failed` | A dump failed, or the last verified one is too old | `journalctl -u pyracast-backup.service`, the bucket | Fix the cause; `systemctl start pyracast-backup.service` |
+| `pyracast_backup_failed` | A dump failed, or none verified within 90 minutes of the last or a maintenance's end | `journalctl -u pyracast-backup.service`, the bucket | Fix the cause; `systemctl start pyracast-backup.service` |
 | `pyracast_backup_setting_invalid` | `daily_backups` in `/etc/pyracast/host.json` is not a boolean | The file and `backup_daily_tier` in Terraform | Rerun the startup script, which rewrites it |
 | `pyracast_backup_daily_copied` | The day's first backup was copied under `daily/` | None | None |
 | `pyracast_backup_daily_copy_failed` | The hourly dump succeeded, its daily copy did not | The bucket and its IAM | The next hourly backup retries within the same UTC day |
@@ -301,13 +301,13 @@ states", then:
 - `postgres_upgrade`: an upgrade of this maintenance: "Major-upgrade recovery".
 - `restart_inputs_unavailable`: before this try stopped anything, staging `current`'s restart inputs failed,
   or its last check refused; fix it, the host retries.
-- `start_failed`: the try failed to serve `current`; the host retries, three tries per marker, boot and
-  release. A `Next:` line holds only for its own try.
+- `start_failed`: journal only: the try failed to serve `current`; three tries per marker, boot and release,
+  then `attempts_spent`.
 - `attempts_spent`: no more tries this boot: the procedure.
 - `unreadable`: the recovery's evidence or record could not be read or written; repair it only from verified
   evidence: the procedure.
 - `unrecognized_marker`: the marker has none of step 2's formats: step 2.
-- `over_an_hour`: the watchdog's, for any marker older than an hour: the procedure.
+- `longer_than_a_release`: the watchdog's, for any marker older than 30 minutes: the procedure.
 
 ## Major-upgrade recovery
 

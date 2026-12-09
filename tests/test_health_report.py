@@ -444,6 +444,7 @@ def fake_broker_report(
     rabbitmq.declare(*declared)
     rabbitmq.refusal = refusal
     rabbitmq.queues["default"].extend([b"waiting"] * 2)
+    rabbitmq.consumers["default"] = 1
     report, failed = printed(
         monkeypatch,
         broker=lambda: RabbitmqBroker(url="amqp://broker.invalid/", confirm_delivery=True),
@@ -470,9 +471,10 @@ def test_a_work_queue_the_broker_has_not_declared_fails_the_report_and_keeps_the
         "missing": True,
         "dead_letters_missing": True,
     }
+    assert (report["missing_queues"], report["unconsumed_queues"]) == (["notifications"], [])
     assert report["broker"]["queues"]["default"] == {
         "messages": 2,
-        "consumers": 0,
+        "consumers": 1,
         "dead_letters": 0,
         "missing": False,
         "dead_letters_missing": False,

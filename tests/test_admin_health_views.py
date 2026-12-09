@@ -187,7 +187,7 @@ def test_weather_key_alarm_links_to_the_affected_plant(
 
 def method_job_of(plant: Plant, key: str) -> None:
     slot_at = NOW - timedelta(hours=2)
-    fields: dict[str, object] = {
+    fields: dict[str, dict[str, object]] = {
         "overdue_method_jobs": {"available_at": slot_at},
         "interrupted_method_jobs": {
             "available_at": slot_at,
@@ -196,8 +196,8 @@ def method_job_of(plant: Plant, key: str) -> None:
             "lease_expires_at": NOW - timedelta(minutes=1),
         },
         "failed_method_jobs": {"available_at": slot_at, "status": "failed", "finished_at": slot_at},
-    }[key]
-    MethodSlotJob.objects.create(plant=plant, slot_at=slot_at, **fields)
+    }
+    MethodSlotJob.objects.create(plant=plant, slot_at=slot_at, **fields[key])
 
 
 @pytest.mark.parametrize(

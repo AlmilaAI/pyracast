@@ -18,10 +18,14 @@ A watchdog checks and repairs the production host; Cloud Monitoring turns host e
   `not_restarted` with reason `mail_transmitting` and left to a person. A consumer still partly alive can
   claim and mark a mail between the last check and the stop; that mail is cut, stored as not known whether
   sent and alarmed, never sent twice.
-- The watchdog never ends a maintenance and reports any marker older than an hour. Of the timers only
+- The watchdog never ends a maintenance and reports any marker older than 30 minutes. Of the timers only
   `deploy/release_recovery.py` ends one, that of an interrupted release with no recorded database or broker
   change or one promoted before it was interrupted, never an operator's
-  ([DEPLOYMENT.md](../DEPLOYMENT.md#host-recovery-states)).
+  ([DEPLOYMENT.md](../DEPLOYMENT.md#host-recovery-states)). A failed recovery try is a journal line until
+  its three tries are spent, which alerts.
+- A delivery failure is sent once it has lasted 20 minutes, longer than any heal or catch-up leaves work
+  waiting (`deploy/lasting_failures.py`); the line names the lasting failures in `checks`, and a new set is
+  sent at once, the same set at most every four hours.
 - `/health/live/` skips the database (container check); `/health/ready/` runs one query (releases, uptime).
 - Each host event is declared once in `deploy/operations_events.py`, with its policy in
   `infra/terraform/monitoring.tf` or its reason to stay silent, and its row under
@@ -32,6 +36,7 @@ A watchdog checks and repairs the production host; Cloud Monitoring turns host e
 
 - An hourly timer, and every release before the database changes, dump the database to a private bucket; a
   weekly rehearsal restores the newest dump into a throwaway PostgreSQL and proves it usable. No WAL
-  archiving.
+  archiving. The backup's age counts from the later of the last backup and the end of the last maintenance
+  the watchdog saw, since hourly backups skip while a marker stands.
 - Uploads never overwrite and the host may only create and read objects, so a compromised host cannot delete
   backups. Restoring: [DEPLOYMENT.md](../DEPLOYMENT.md#restore-a-backup).

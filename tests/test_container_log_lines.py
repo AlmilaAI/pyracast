@@ -301,6 +301,7 @@ def test_the_watchdog_reads_the_health_report_from_the_check_stdout(broker: str)
         "dispatch_phases": list(DispatcherPhase.values),
         "broker_unreachable": broker == "unreachable",
         "missing_queues": [],
+        "unconsumed_queues": [],
     }
     assert result.stdout.count("\n") == 1
     unreadable = " ERROR pyracast.orchestration.delivery_health health_broker_unreadable "

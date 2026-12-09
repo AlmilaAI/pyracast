@@ -564,14 +564,14 @@ def test_morning_update_jobs_are_counted_like_collection_jobs_once_per_issuable_
     for phase in DispatcherPhase.values:
         record_dispatch_phase(phase, NOW)
     method_jobs(plant)
-    changes: dict[str, object] = {
+    changes: dict[str, dict[str, object]] = {
         "issuable": {},
         "pending": {"status": "pending"},
         "suspended": {"status": "suspended"},
         "outside_update_zones": {"timezone": "Europe/Berlin"},
         "trashed": {"deleted_at": NOW},
-    }[region]
-    Region.objects.filter(pk=system.region.pk).update(**changes)
+    }
+    Region.objects.filter(pk=system.region.pk).update(**changes[region])
 
     report = delivery_health(NOW, LAG)
 
@@ -587,29 +587,34 @@ def test_morning_update_jobs_are_counted_like_collection_jobs_once_per_issuable_
 
 @pytest.mark.django_db(transaction=True)
 @pytest.mark.parametrize(
-    ("key", "fields"),
+    ("key", "age", "fields"),
     [
-        ("overdue_method_jobs", {"available_at": NOW - LAG}),
-        ("overdue_method_jobs", {"status": "retry", "available_at": NOW + timedelta(minutes=1)}),
+        ("overdue_method_jobs", timedelta(hours=1), {"available_at": NOW - LAG}),
+        (
+            "overdue_method_jobs",
+            timedelta(hours=1),
+            {"status": "retry", "available_at": NOW + timedelta(minutes=1)},
+        ),
         (
             "interrupted_method_jobs",
+            timedelta(hours=1),
             {
                 "status": "running",
                 "lease_token": uuid.uuid4(),
                 "lease_expires_at": NOW + timedelta(seconds=1),
             },
         ),
-        ("failed_method_jobs", {"status": "failed", "slot_at": NOW - timedelta(days=1, seconds=1)}),
+        ("failed_method_jobs", timedelta(days=1, seconds=1), {"status": "failed"}),
     ],
 )
 def test_a_morning_update_on_time_running_or_failed_long_ago_raises_no_method_check(
-    monkeypatch: pytest.MonkeyPatch, key: str, fields: dict[str, object]
+    monkeypatch: pytest.MonkeyPatch, key: str, age: timedelta, fields: dict[str, object]
 ) -> None:
     system, plant = neutral_plant(monkeypatch)
     recent_forecast(system)
     for phase in DispatcherPhase.values:
         record_dispatch_phase(phase, NOW)
-    method_job(plant, **{"slot_at": NOW - timedelta(hours=1), **fields})
+    method_job(plant, NOW - age, **fields)
 
     report = delivery_health(NOW, LAG)
 
