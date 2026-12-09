@@ -21,10 +21,10 @@ Who gets a plant's daily forecast email, and when (`src/pyracast/notifications/`
   reaching an inbox is not promised. It is sent only within the slot's plant-local day
   (`src/pyracast/notifications/send_window.py`): after midnight a waiting one is skipped and no attempt is
   retried. Permission, settings and recipients are rechecked at claim and just before transmission.
-- A delivery a restored database held open, and a slot at or before the cutoff of a lifted restore hold, may
-  have gone out from the older database: each is recorded as skipped, "Delivery could not be confirmed after
-  recovery", and never sent; such a slot has recipients not known
-  ([backups](host-supervision-and-alerting.md#backups)).
+- A delivery a restored database held open short of transmission, and a slot at or before the cutoff of a
+  lifted restore hold, may have gone out from the older database: each is recorded as skipped, "Delivery
+  could not be confirmed after recovery", and never sent; such a slot has recipients not known. One already in
+  transmission ends uncertain, as any interrupted send ([backups](host-supervision-and-alerting.md#backups)).
 - An email first handled more than the dispatcher's heartbeat lag after its preparation deadline, for example
   after downtime, is late: it gets one fixed wait from that moment, never renewed, and says when it was due.
   A retry first handled on time becomes late the same way when it is claimed again that long after its

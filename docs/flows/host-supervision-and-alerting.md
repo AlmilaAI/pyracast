@@ -45,12 +45,13 @@ A watchdog checks and repairs the production host; Cloud Monitoring turns host e
   old host before restoring onto a replacement. The hold ends every session and support visit and records
   every open archive reminder as possibly sent. Sign-in codes, reset codes and invitations asked for during
   the hold go out; every other mail, phase and scheduled outside call waits.
-- The restored database forgets removals of members and recipients, revoked invitations and invitations made
-  after the dump. Repeat them as soon as the site serves, since sign-in works during the hold, and remove
-  anyone who joined through a revoked invitation. `lift_restore_hold --dry-run` lists what the lift ends, the
-  recovery id and the proposed cutoff, the restore time. The lift records every open archive mail and every
-  slot at or before the cutoff as possibly sent, never sending it again; trashed plants due within a week are
-  kept a week and warned again.
+- The restored database forgets every change to members, recipients and invitations since the dump. As soon
+  as the site serves, since sign-in works during the hold, bring them to who should have access now: revoke
+  every restored invitation that should be closed, remove anyone who should not be a member or recipient, and
+  invite only those who should have an open invitation and have none, never one revoked or replaced since the
+  dump. `lift_restore_hold --dry-run` lists what the lift ends, the recovery id and the proposed cutoff, the
+  restore time. The lift records every open archive mail and every slot at or before the cutoff as possibly
+  sent, never sending it again; trashed plants due within a week are kept a week and warned again.
 - From the lift every phase runs again and rebuilds the erased forecasts, collections and market data. The
   Solcast request ledger misses the requests since the dump, so the account can exceed its quota; a 402 then
   pauses it until after UTC midnight ([solcast-collection](solcast-collection.md)). Run no manual Solcast
