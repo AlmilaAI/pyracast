@@ -13,26 +13,20 @@ from pyracast.incidents.models import (
 )
 
 
-def _evidence_names(evidence: Mapping[str, object], expected: Mapping[str, object]) -> bool:
-    # A missing key never matches, as the JSON key lookup does not.
-    return all(key in evidence and evidence[key] == value for key, value in expected.items())
-
-
 @dataclass(frozen=True, slots=True)
 class ReferenceSeries:
     configuration_id: int
     reference_source: str
     reference_model: str
 
-    def named_by(self, evidence: Mapping[str, object]) -> bool:
-        return _evidence_names(
-            evidence,
-            {
-                "configuration_id": self.configuration_id,
-                "reference_source": self.reference_source,
-                "reference_model": self.reference_model,
-            },
-        )
+    @classmethod
+    def from_evidence(cls, evidence: Mapping[str, object]) -> ReferenceSeries | None:
+        configuration_id = evidence.get("configuration_id")
+        source = evidence.get("reference_source")
+        model = evidence.get("reference_model")
+        if isinstance(configuration_id, int) and isinstance(source, str) and isinstance(model, str):
+            return cls(configuration_id, source, model)
+        return None
 
 
 @dataclass(frozen=True, slots=True)
@@ -54,8 +48,10 @@ class CandidateScope:
         return {f"evidence__{key}": value for key, value in self._evidence().items()}
 
     def holds(self, evidence: Mapping[str, object]) -> bool:
-        # Exact meter, None included; a meterless scan also continues unpinned provider rows.
-        return _evidence_names(evidence, self._evidence())
+        # Missing keys never match (as in SQL); a meterless scan holds unpinned provider rows.
+        return all(
+            key in evidence and evidence[key] == value for key, value in self._evidence().items()
+        )
 
 
 def withdraw_unbacked_candidates(
@@ -76,7 +72,7 @@ def withdraw_unbacked_candidates(
         .only("status", "revision", "evidence")
         .order_by("pk")
     ):
-        if not any(series.named_by(row.evidence) for series in built):
+        if ReferenceSeries.from_evidence(row.evidence) not in built:
             row.retired_at = now
             retired.append(row)
         elif row.status == OutageCandidateStatus.ONGOING and not (
