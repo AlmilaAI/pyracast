@@ -26,7 +26,6 @@ from pyracast.metering.models import (
 )
 from pyracast.metering.scheduler import enqueue_due_epias_jobs
 from pyracast.method_forecasts.outage_runtime import _claim, _publish, evaluate_claim
-from pyracast.openmeteo.satellite import SATELLITE_MODEL
 from pyracast.plants.models import Plant, PlantEvent
 from pyracast.plants.operations import revise_plant
 from pyracast.plants.outage_signals import OutageSignal
@@ -44,7 +43,7 @@ from tests.support.meter_periods import (
 from tests.support.metering import day_data, run_admitted_epias_job, unconnected
 from tests.support.metering_settlement import month_data
 from tests.support.migrations import forward, migrate_schema
-from tests.support.outage_scan import decision_evidence
+from tests.support.outage_scan import decision_evidence, reference_series
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -135,8 +134,7 @@ def scope_of(plant: Plant, meter: object) -> dict[str, object]:
         "configuration_id": configuration.pk,
         "measurement_basis": configuration.measurement_basis,
         "meter_identity_revision_id": meter,
-        "reference_source": OutageReferenceSource.SATELLITE.value,
-        "reference_model": SATELLITE_MODEL,
+        **reference_series(configuration, OutageReferenceSource.SATELLITE),
     }
 
 

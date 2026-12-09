@@ -17,7 +17,11 @@ from dramatiq import Actor
 from pyracast.accounts.authorization import Platform, require_platform_admin
 from pyracast.background.deadlines import DISPATCH_RESERVATION, LEASE
 from pyracast.background.failures import log_failure, queue_full
-from pyracast.incidents.candidate_retirement import CandidateScope, retire_scan_results
+from pyracast.incidents.candidate_retirement import (
+    CandidateScope,
+    retire_scan_results,
+    withdraw_unbacked_candidates,
+)
 from pyracast.incidents.candidates import sync_signals
 from pyracast.incidents.detection_state import (
     DetectionDataStatus,
@@ -46,6 +50,7 @@ from pyracast.method_forecasts.outage_sources import (
     ReferenceHours,
     comparable_day,
     current_reference_models,
+    current_reference_series,
     measured_hours,
     reference_model,
     satellite_request,
@@ -346,13 +351,14 @@ def record_outage_reference(
     benchmark: ReferenceBenchmark,
     now: datetime,
 ) -> OutageReferenceDecision:
-    _, decision = _record_decision(
+    configuration, decision = _record_decision(
         plant_id,
         configuration_id=configuration_id,
         meter_identity_id=meter_identity_id,
         benchmark=benchmark,
         now=now,
     )
+    _reconcile_candidates(configuration, decision, timezone.now())
     return decision
 
 
@@ -430,6 +436,30 @@ def _record_decision(
     scan.data_status = DetectionDataStatus.PENDING
     scan.save()
     return configuration, decision
+
+
+def _evaluated_scope(
+    configuration: PlantConfiguration, decision: OutageReferenceDecision | None
+) -> CandidateScope | None:
+    if decision is None:
+        return None
+    return CandidateScope(
+        configuration.pk,
+        decision.meter_identity_id,
+        decision.source,
+        reference_model(configuration, decision.source),
+    )
+
+
+def _reconcile_candidates(
+    configuration: PlantConfiguration, decision: OutageReferenceDecision | None, now: datetime
+) -> None:
+    withdraw_unbacked_candidates(
+        configuration.plant_id,
+        built=current_reference_series(configuration.plant_id),
+        evaluated=_evaluated_scope(configuration, decision),
+        now=now,
+    )
 
 
 def _scope_matches(scan: OutageDetectionScan, configuration_id: int, identity: int | None) -> bool:
@@ -587,6 +617,7 @@ def _claim(scan_id: int, now: datetime | None = None) -> ScanClaim | None:
     checkpoint = cast(StoredCheckpoint, scan.checkpoint)
     identity = _checkpoint_meter(scan, configuration, meter)
     decision = _steering_decision(configuration, identity)
+    _reconcile_candidates(configuration, decision, now)
     if meter.identity is None and identity is not None:
         # The meter is away: scanning without it would start the history over.
         scan.next_scan_at = now + RECHECK

@@ -413,7 +413,7 @@ def test_switch_rescans_and_isolates_older_source_evidence(
             "recovered",
             {
                 "configuration_id": configuration.pk,
-                "reference_source": source,
+                **reference_series(configuration, source),
                 "comparison_intervals": [[start.isoformat(), stop.isoformat()]],
             },
             "fixture-v1",
