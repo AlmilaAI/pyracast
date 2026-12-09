@@ -21,6 +21,12 @@ from deploy import ci_images, release_authorization, release_scope, release_unit
 from scripts import ci_result
 from scripts.check_stages import run_command
 from tests.support.isolated_git import git
+from tests.support.locked_scripts import (
+    CHECK_WEB,
+    WEB,
+    assert_locked_script_run,
+    web_package_scripts,
+)
 from tests.support.workflows import (
     WORKFLOWS,
     ci_job_names,
@@ -1751,39 +1757,6 @@ def test_dependency_audits_use_only_their_own_required_setup() -> None:
     assert job_step(audit, "sync")["run"] == "uv sync --locked --no-build"
 
 
-# PEP 723 reference pattern for an inline script metadata block.
-INLINE_METADATA = re.compile(
-    r"(?m)^# /// (?P<type>[a-zA-Z0-9-]+)$\s(?P<content>(^#(| .*)$\s)+)^# ///$"
-)
-
-
-def inline_script_metadata(path: Path) -> dict[str, Any]:
-    (block,) = INLINE_METADATA.finditer(path.read_text(encoding="utf-8"))
-    assert block["type"] == "script"
-    lines = block["content"].splitlines(keepends=True)
-    return tomllib.loads("".join(line.removeprefix("#").removeprefix(" ") for line in lines))
-
-
-LOCKED_SCRIPT_OPTIONS = ("--locked", "--no-build", "--no-config")
-
-
-def assert_locked_script_run(
-    command: Sequence[str], script: Path, arguments: Sequence[str], directory: Path = ROOT
-) -> None:
-    written = Path(os.path.relpath(script, directory)).as_posix()
-
-    assert list(command[:2]) == ["uv", "run"]
-    assert "--script" in command
-    start = command.index("--script")
-    assert sorted(command[2:start]) == sorted(LOCKED_SCRIPT_OPTIONS)
-    assert list(command[start:]) == ["--script", written, *arguments]
-    metadata = inline_script_metadata(script)
-    assert set(metadata) == {"requires-python", "dependencies"}
-    assert metadata["dependencies"] == []
-    lock = tomllib.loads(script.with_name(f"{script.name}.lock").read_text(encoding="utf-8"))
-    assert set(lock) == {"version", "revision", "requires-python"}
-
-
 def test_the_web_audit_runs_its_locked_script_outside_the_project_environment() -> None:
     command = shlex.split(job_step(ci_jobs()["audit"], "web")["run"])
 
@@ -1801,11 +1774,7 @@ def test_the_web_audit_runs_its_locked_script_outside_the_project_environment() 
     ],
 )
 def test_every_web_quality_command_runs_the_locked_check_script(name: str, mode: str) -> None:
-    scripts = json.loads((ROOT / "web" / "package.json").read_text(encoding="utf-8"))["scripts"]
-
-    assert_locked_script_run(
-        shlex.split(scripts[name]), ROOT / "scripts/check_web.py", [mode], ROOT / "web"
-    )
+    assert_locked_script_run(shlex.split(web_package_scripts()[name]), CHECK_WEB, [mode], WEB)
 
 
 SLIM_RUNNER = "ubuntu-slim"
