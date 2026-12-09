@@ -19,8 +19,10 @@ from pyracast.irradiance import local_day_bounds
 from pyracast.metering.jobs import run_epias_job
 from pyracast.metering.models import EpiasCollectionJob, EpiasConnection, EpiasSnapshot
 from pyracast.plants.activation import activate_calibration
+from pyracast.plants.calibration_runs import pin_inputs
 from pyracast.plants.forecast_archive import prepare_forecast_issuances
 from pyracast.plants.measurement_policy import MEASUREMENT_POLICY
+from pyracast.plants.measurements import select_measurements
 from pyracast.plants.models import (
     CalibrationActivation,
     CalibrationRun,
@@ -356,19 +358,15 @@ def test_changed_production_identity_uses_baseline_and_preserves_archived_foreca
     assert CalibrationActivation.objects.get().calibration_id == run.pk
 
 
-def test_empty_settlement_correction_automatically_prepares_provisional_fallback(
+def test_an_empty_settlement_reread_keeps_the_settled_day_and_prepares_no_run(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _, plant, connection, run = fitted_production(monkeypatch, settled=True)
     configuration = plant.current_configuration
     assert configuration is not None
-    assert run.result["provisional_production"] is False
     old_manifest = deepcopy(run.dataset_manifest)
     old_digest = run.dataset_sha256
     last_day = FIRST_DAY + timedelta(days=7)
-    realtime = EpiasSnapshot.objects.get(
-        configuration=configuration, target_date=last_day, source_kind="realtime_generation"
-    )
     old_settlement = EpiasSnapshot.objects.get(
         configuration=configuration, target_date=last_day, source_kind="settlement_injection"
     )
@@ -396,23 +394,24 @@ def test_empty_settlement_correction_automatically_prepares_provisional_fallback
     assert job.status == "awaiting_publication"
     empty = EpiasSnapshot.objects.get(job=job)
     assert empty.readings == []
-    replacement = CalibrationRun.objects.get(status="pending")
-    assert replacement.pk != run.pk
-    assert replacement.input_sha256 != run.input_sha256
-    assert realtime.pk in replacement.production_snapshot_ids
-    assert old_settlement.pk not in replacement.production_snapshot_ids
-    assert empty.pk not in replacement.production_snapshot_ids
-    assert run_calibration(replacement.pk, NOW)
-    replacement.refresh_from_db()
-    assert replacement.status == "ready"
-    assert replacement.result["valid_days"] == 8
-    assert replacement.result["provisional_production"] is True
-    assert replacement.result["production_sources"] == [
-        "realtime_generation",
-        "settlement_injection",
-    ]
-    assert not CalibrationActivation.objects.exists()
-    assert CalibrationRun.objects.count() == 2
+    assert CalibrationRun.objects.count() == 1
+    assert not CalibrationRun.objects.filter(status="pending").exists()
     run.refresh_from_db()
     assert run.dataset_manifest == old_manifest
     assert run.dataset_sha256 == old_digest
+    start, _ = local_day_bounds(run.window_start, configuration.timezone)
+    _, end = local_day_bounds(run.window_end, configuration.timezone)
+    _, ids = select_measurements(
+        configuration, start, end, empty.available_at, settlement_of_current_period=True
+    )
+    assert old_settlement.pk in ids
+    assert empty.pk not in ids
+    assert run.observation_id_cutoff is not None
+    inputs = pin_inputs(
+        configuration,
+        run.window_start,
+        run.window_end,
+        empty.available_at,
+        run.observation_id_cutoff,
+    )
+    assert inputs.input_sha256 == run.input_sha256

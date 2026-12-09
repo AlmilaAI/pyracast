@@ -16,6 +16,7 @@ from pyracast.metering.models import EpiasCollectionJob, EpiasSnapshot
 from pyracast.metering.scheduler import enqueue_due_epias_jobs
 from pyracast.metering.settlement_directory import refresh_settlement_directory
 from pyracast.plants.models import CalibrationRun
+from pyracast.plants.production import native_production_days, production_total
 from tests.support.metering import (
     NEXT_NIGHT,
     connect,
@@ -181,6 +182,40 @@ def test_midnight_rollout_reuses_existing_three_am_production_slots(
     job.refresh_from_db()
     assert job.scheduled_for == NEXT_NIGHT
     assert job.status == ("succeeded" if complete else "pending")
+
+
+def test_an_empty_nightly_reread_keeps_the_collected_day_on_the_screens(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    collected = nightly_job(monkeypatch)
+    monkeypatch.setattr("pyracast.background.clock.time.monotonic", lambda: 0.0)
+    plant, day = collected.plant, collected.target_date
+    assert run_epias_job(collected.pk, fetch=day_data, now=NEXT_NIGHT)
+    assert production_total(plant, day, NEXT_NIGHT) == 36.0
+    night2 = NEXT_NIGHT + timedelta(days=1)
+    identifiers = enqueue_due_epias_jobs(now=night2)
+    nights = EpiasCollectionJob.objects.filter(
+        pk__in=identifiers, source_kind="realtime_generation"
+    )
+    yesterday = nights.get(target_date=day + timedelta(days=1))
+    reread = nights.get(target_date=day)
+    assert run_epias_job(yesterday.pk, fetch=day_data, now=night2)
+
+    def empty(provider: EpiasPlant, market_day: date) -> EpiasDay:
+        return replace(day_data(provider, market_day), readings=(), collected_at=night2)
+
+    assert not run_epias_job(reread.pk, fetch=empty, now=night2)
+    attempt = EpiasSnapshot.objects.get(job=reread)
+    assert attempt.readings == []
+    assert not attempt.complete
+    assert attempt.collected_at == attempt.available_at == night2
+    reread.refresh_from_db()
+    assert (reread.status, reread.last_error) == ("pending", "partial_data")
+    assert reread.available_at == night2 + timedelta(minutes=30)
+    assert production_total(plant, day, attempt.available_at) == 36.0
+    [shown] = native_production_days(plant, day, day, attempt.available_at).days
+    assert shown.complete
+    assert shown.provisional_production == "all"
 
 
 @pytest.mark.parametrize("empty", [True, False])

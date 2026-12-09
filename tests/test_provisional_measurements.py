@@ -11,6 +11,8 @@ from pyracast.plants.measurements import (
     latest_measurement_day,
     production_identity_current,
     select_measurements,
+    select_plant_meter,
+    select_provider_measurements,
     selection_fingerprint,
 )
 from pyracast.plants.models import CalibrationRun, PlantConfiguration, ProductionObservation
@@ -70,6 +72,57 @@ def test_latest_per_source_never_backfills_an_older_acquisition(
     assert old_settlement.pk not in ids
     assert latest.pk in ids
     assert len(rows) == 3
+
+
+ANSWERS_WITHOUT_A_READING = [
+    pytest.param([], id="no-rows"),
+    pytest.param(hourly_readings([None] * 24), id="no-totals"),
+    pytest.param(
+        [{**row, "reported": False} for row in hourly_readings(["20"] * 24)], id="unreported"
+    ),
+]
+
+
+@pytest.mark.parametrize("kind", ["realtime_generation", "settlement_injection"])
+@pytest.mark.parametrize("readings", ANSWERS_WITHOUT_A_READING)
+def test_an_answer_without_a_reading_never_hides_an_earlier_one(
+    source: tuple[PlantConfiguration, EpiasConnection],
+    kind: str,
+    readings: list[dict[str, object]],
+) -> None:
+    configuration, _ = source
+    earlier = acquisition(source, kind, values=["20"] * 24)
+    acquisition(source, kind, minute=1, readings=readings)
+    start, end = local_day_bounds(DAY, configuration.timezone)
+    for rows, ids in (
+        select_measurements(configuration, start, end, NOW),
+        select_provider_measurements(configuration, start, end, NOW),
+    ):
+        assert [(row.energy_mwh, row.source) for row in rows] == [(20, kind)] * 24
+        assert ids == [earlier.pk]
+    meter, dropped = select_plant_meter(configuration.plant, start, end, NOW)
+    assert [(row.energy_mwh, row.quality) for row in meter] == [(20, "valid")] * 24
+    assert dropped == 0
+    assert latest_measurement_day(configuration, end, NOW, 0) == DAY
+
+
+def test_an_empty_reread_keeps_a_partial_answer_until_an_answer_with_readings_replaces_it(
+    source: tuple[PlantConfiguration, EpiasConnection],
+) -> None:
+    configuration, _ = source
+    partial = acquisition(source, values=["5", None, "7"])
+    acquisition(source, minute=1, values=[])
+    start, end = local_day_bounds(DAY, configuration.timezone)
+    rows, ids = select_measurements(configuration, start, end, NOW)
+    assert [(row.starts_at, row.energy_mwh) for row in rows] == [
+        (start, 5),
+        (start + timedelta(hours=2), 7),
+    ]
+    assert ids == [partial.pk]
+    zeros = acquisition(source, minute=2, values=["0"] * 24)
+    rows, ids = select_measurements(configuration, start, end, NOW)
+    assert [row.energy_mwh for row in rows] == [0] * 24
+    assert ids == [zeros.pk]
 
 
 def test_equal_energy_settlement_replaces_provisional_fingerprint(
