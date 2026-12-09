@@ -101,7 +101,7 @@ def _locked_job(job_id: int) -> EpiasCollectionJob | None:
     return EpiasCollectionJob.objects.select_for_update().filter(pk=job_id).first()
 
 
-def job_matches_connection(job: EpiasCollectionJob, connection: EpiasConnection) -> bool:
+def job_collects_current_meter(job: EpiasCollectionJob, connection: EpiasConnection) -> bool:
     return (
         connection.enabled
         and connection.revision == job.connection_revision

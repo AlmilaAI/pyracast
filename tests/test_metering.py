@@ -35,7 +35,7 @@ from pyracast.metering.models import (
 from pyracast.metering.operations import (
     connect_epias,
 )
-from pyracast.metering.scheduler import enqueue_due_epias_jobs
+from pyracast.metering.scheduler import enqueue_connection, enqueue_due_epias_jobs
 from pyracast.metering.status import get_epias_status
 from pyracast.method_forecasts.background_admission import admit_production
 from pyracast.plants.events import record_plant_event
@@ -212,7 +212,7 @@ def test_daily_reconciliation_preserves_acquisitions_and_history(
     assert reconnected.revision == linked.revision + 1
     assert PlantEvent.objects.filter(plant=plant, action="epias_connected").count() == 2
     assert EpiasCollectionJob.objects.filter(status="superseded").exists()
-    assert EpiasCollectionJob.objects.filter(status="pending").count() == 90
+    assert EpiasCollectionJob.objects.filter(status="pending").count() == 88
 
 
 def test_scheduler_respects_slots_and_rejects_naive_time(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -227,6 +227,16 @@ def test_scheduler_respects_slots_and_rejects_naive_time(monkeypatch: pytest.Mon
     EpiasConnection.objects.filter(pk=linked.pk).update(updated_at=NOW)
     Region.objects.filter(pk=plant.region_id).update(deleted_at=NOW)
     assert enqueue_due_epias_jobs(now=NOW + timedelta(days=1)) == []
+
+
+def test_an_initial_batch_is_not_queued_before_its_slot(monkeypatch: pytest.MonkeyPatch) -> None:
+    _, _, linked = connected(monkeypatch)
+    EpiasConnection.objects.filter(pk=linked.pk).update(updated_at=NOW + timedelta(days=2))
+    linked.refresh_from_db()
+    stored = set(EpiasCollectionJob.objects.values_list("pk", flat=True))
+
+    assert enqueue_connection(linked, NOW + timedelta(days=1), initial=True) == []
+    assert set(EpiasCollectionJob.objects.values_list("pk", flat=True)) == stored
 
 
 def test_two_schedulers_create_only_seven_daily_jobs(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -501,7 +511,7 @@ def test_reconnection_same_clock_starts_new_jobs_and_hides_previous_mapping(
     disconnect(plant, system.admin)
     reconnected = connect(plant, system.admin)
     assert reconnected.revision == linked.revision + 1
-    assert EpiasCollectionJob.objects.filter(status="pending").count() == 90
+    assert EpiasCollectionJob.objects.filter(status="pending").count() == 89
     assert get_epias_status(plant.pk, access=Platform(system.admin)).archived_days == 1
     EpiasConnection.objects.filter(pk=linked.pk).update(provider_plant_id=100, eic="new-eic")
     assert get_epias_status(plant.pk, access=Platform(system.admin)).archived_days == 0

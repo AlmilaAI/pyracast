@@ -357,7 +357,7 @@ def test_plant_preparation_distinguishes_weather_history_states(
     page = weather.page(plant)
     assert 'id="weather-history"' in page
     if state != "not-needed":
-        link = weather.connect(plant)
+        link = weather.connect(plant, measured=state != "waiting")
         if state == "waiting":
             EpiasCollectionJob.objects.filter(connection=link).delete()
         elif state == "ready":

@@ -165,6 +165,21 @@ MAIL_CONTEXT_RULE = """CASE WHEN jsonb_typeof(context) = 'object' THEN NOT EXIST
         'from_email', 'to_email', 'deleted_email', 'provider', 'timestamp', 'ip', 'user_agent',
         'subject_id'))
     ELSE false END"""
+METER_PERIOD_RULE = """meter_period_start BETWEEN 1 AND revision AND (
+    meter_period_start = revision OR EXISTS (
+        SELECT 1 FROM metering_epiasconnectionrevision AS previous
+        WHERE previous.connection_id = metering_epiasconnectionrevision.connection_id
+          AND previous.revision = metering_epiasconnectionrevision.revision - 1
+          AND previous.eic = metering_epiasconnectionrevision.eic
+          AND previous.provider_plant_id = metering_epiasconnectionrevision.provider_plant_id
+          AND previous.meter_period_start = metering_epiasconnectionrevision.meter_period_start
+          AND previous.id < metering_epiasconnectionrevision.id
+          AND NOT EXISTS (
+              SELECT 1 FROM metering_epiasconnectionrevision AS other
+              WHERE other.eic = metering_epiasconnectionrevision.eic
+                AND other.connection_id <> metering_epiasconnectionrevision.connection_id
+                AND other.id > previous.id
+                AND other.id < metering_epiasconnectionrevision.id)))"""
 # Every row invariant the database enforces on the constrained tables; archive immutability is
 # a before/after property and is audited by `rewritten_archive_rows`.
 STORED_RULES: tuple[tuple[str, str], ...] = (
@@ -183,6 +198,7 @@ STORED_RULES: tuple[tuple[str, str], ...] = (
     ("forecasts_collectionjob", IMPORT_SHAPE_RULE),
     ("forecasts_collectionjob", NATIVE_SLOT_RULE),
     ("forecasts_referencecapacitynormalization", NORMALIZATION_FACTOR_RULE),
+    ("metering_epiasconnectionrevision", METER_PERIOD_RULE),
     ("connections_provideraccount", PROVIDER_ACCOUNT_RULE),
     ("connections_sitebinding", SITE_BINDING_RULE),
     ("connections_sitebinding", BINDING_REVISION_RULE),

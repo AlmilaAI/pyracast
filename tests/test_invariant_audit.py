@@ -23,7 +23,7 @@ from pyracast.forecasts.models import (
     HistoricalReferenceImport,
     ReferenceCapacityNormalization,
 )
-from pyracast.metering.models import EpiasCollectionJob
+from pyracast.metering.models import EpiasCollectionJob, EpiasConnectionRevision
 from pyracast.notifications.models import NotificationDelivery, ReminderSchedule
 from pyracast.plants.models import CalibrationRun, Plant, PlantConfiguration, ProductionObservation
 from pyracast.regions.models import AuditEvent
@@ -46,6 +46,7 @@ from tests.support.invariants import (
     LEASE_RULES,
     MAIL_CONTEXT_RULE,
     MAIL_INVITATION_RULE,
+    METER_PERIOD_RULE,
     NATIVE_SLOT_RULE,
     NORMALIZATION_FACTOR_RULE,
     OBSERVATION_LINEAGE_RULE,
@@ -160,6 +161,23 @@ def reference_import_job(monkeypatch: pytest.MonkeyPatch) -> Rows:
 def epias_job(monkeypatch: pytest.MonkeyPatch) -> Rows:
     connected(monkeypatch)
     return EpiasCollectionJob.objects.filter(pk=EpiasCollectionJob.objects.earliest("pk").pk)
+
+
+def meter_period_continued_over(**identity: object) -> Stage:
+    def stage(monkeypatch: pytest.MonkeyPatch) -> Write:
+        _, _, linked = connected(monkeypatch)
+        first = EpiasConnectionRevision.objects.get(connection=linked)
+        values = {
+            "connection": linked,
+            "revision": first.revision + 1,
+            "provider_plant_id": first.provider_plant_id,
+            "eic": first.eic,
+            "connected_at": first.connected_at,
+            "meter_period_start": first.meter_period_start,
+        }
+        return lambda: EpiasConnectionRevision.objects.create(**(values | identity))
+
+    return stage
 
 
 def calibration_run(monkeypatch: pytest.MonkeyPatch) -> Rows:
@@ -430,6 +448,12 @@ LINEAGE = row_trigger(
     "productionobservation_revision_guard",
     "A production revision supersedes the same plant and interval",
 )
+REVISIONS = "metering_epiasconnectionrevision"
+METER_PERIOD_GUARD = row_trigger(
+    REVISIONS,
+    "epiasconnectionrevision_meter_period_guard",
+    "A meter period continues only the same meter without a break",
+)
 BREACHES = [
     *lease_breaches(
         JOBS,
@@ -605,6 +629,19 @@ BREACHES = [
         ("forecasts_referencecapacitynormalization", NORMALIZATION_FACTOR_RULE),
         changing(normalization, factor=F("factor") * 2),
         FACTOR_GUARD,
+    ),
+    *(
+        breach(
+            name,
+            (REVISIONS, METER_PERIOD_RULE),
+            meter_period_continued_over(**identity),
+            METER_PERIOD_GUARD,
+        )
+        for name, identity in (
+            ("period-across-another-realtime-id", {"provider_plant_id": 8}),
+            ("period-across-another-plant-code", {"eic": "40X0000000000009"}),
+            ("period-across-a-revision-gap", {"revision": 3}),
+        )
     ),
     *(
         breach(

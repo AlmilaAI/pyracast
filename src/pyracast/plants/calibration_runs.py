@@ -66,7 +66,12 @@ def pin_inputs(
     start, _ = local_day_bounds(first, configuration.timezone)
     _, end = local_day_bounds(last, configuration.timezone)
     rows, snapshot_ids = select_measurements(
-        configuration, start, end, cutoff, observation_id_cutoff=watermark
+        configuration,
+        start,
+        end,
+        cutoff,
+        observation_id_cutoff=watermark,
+        settlement_of_current_period=True,
     )
     incidents, exclusions = pin_incidents(configuration.plant_id, start, end, cutoff)
     fingerprint, references = selection_fingerprint(configuration, rows, cutoff, exclusions)

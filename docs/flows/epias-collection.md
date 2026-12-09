@@ -21,6 +21,14 @@ Meter readings and first-version production plans (KGÜP) from EPİAŞ; `src/pyr
   is region-local. Settlement injection arrives the next month: an empty answer is unpublished, never zero.
 - A job pins connection revision, provider identity and configuration; any change supersedes it before it
   writes.
+- A meter period is the unbroken run of a connection's revisions that measure one meter
+  (`src/pyracast/metering/meter_periods.py`): collection, repair, outage scope and settlement evidence carry
+  across a same-meter reconnect, while each activation keeps its own fence. A revision gap, another EIC or
+  realtime ID, a replaced settlement ID or the EIC recorded by another connection in between starts a new
+  period. Only the writer checks the settlement ID; the database refuses the other breaks and keeps the
+  revisions of one EIC in append order.
+- A reconnect's initial batch skips each day and month an earlier activation of the meter period collected
+  whole under the current IDs and EIC, so a same-meter reconnect queues only what the meter missed.
 
 ## Production plans
 - A plan link is the plant, its EIC and its units' EICs, without the market's own numbers, which it renumbers;

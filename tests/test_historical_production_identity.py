@@ -77,22 +77,31 @@ def test_later_identity_restoration_cannot_validate_an_invalid_day_end(
     assert not production_identity_at(run, cutoff)
 
 
-def test_settlement_requires_its_own_identity_evidence_before_the_cutoff(
+def test_settlement_evidence_counts_only_in_the_meter_period_that_collected_it(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     run, connection, snapshot, cutoff = historical_source(monkeypatch, "settlement_injection")
     connection.provider_plant_id = 3
     connection.revision += 1
     record_identity(monkeypatch, connection, cutoff - timedelta(minutes=30))
-    assert production_identity_current(run)
+    assert not production_identity_current(run)
     assert not production_identity_at(run, cutoff)
     job = snapshot.job
     job.pk = None
     job.connection_revision = connection.revision
     job.save()
-    assert production_identity_at(run, cutoff)
-    EpiasCollectionJob.objects.filter(pk=job.pk).update(created_at=cutoff + timedelta(seconds=1))
+    collected = EpiasSnapshot.objects.get(pk=snapshot.pk)
+    collected.pk = None
+    collected.job = job
+    collected.save()
+    recollected = CalibrationRun(
+        plant=run.plant, configuration=run.configuration, production_snapshot_ids=[collected.pk]
+    )
     assert not production_identity_at(run, cutoff)
+    assert production_identity_current(recollected)
+    assert production_identity_at(recollected, cutoff)
+    EpiasCollectionJob.objects.filter(pk=job.pk).update(created_at=cutoff + timedelta(seconds=1))
+    assert not production_identity_at(recollected, cutoff)
 
 
 def test_conflicting_settlement_job_identity_is_not_silently_selected(

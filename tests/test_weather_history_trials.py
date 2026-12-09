@@ -89,9 +89,10 @@ def _plant(
     *,
     longitude: float = 35,
     first: date = FIRST_DAY,
+    measured: bool = True,
 ) -> Plant:
     plant = weather.plant(first=first, longitude=longitude)
-    weather.connect(plant)
+    weather.connect(plant, measured=measured)
     seed_held(plant, complete_horizon(first).difference(missing))
     return plant
 
@@ -195,10 +196,15 @@ def _short_claim(
 
 
 def _first_misses(
-    weather: WeatherScenario, monkeypatch: pytest.MonkeyPatch, count: int, pending: int
+    weather: WeatherScenario,
+    monkeypatch: pytest.MonkeyPatch,
+    count: int,
+    pending: int,
+    *,
+    measured: bool = True,
 ) -> tuple[Plant, WeatherHistoryLoad, list[WeatherKey]]:
     keys = _keys(count + pending)
-    plant = _plant(weather, keys)
+    plant = _plant(weather, keys, measured=measured)
     load = _load(weather, plant)
     assert _pinned(load, weather) == keys
     weather.answer = _deny
@@ -973,7 +979,7 @@ def test_contended_history_response_requires_a_current_lease(
 def test_response_is_discarded_if_the_purchase_loses_production_coverage(
     weather: WeatherScenario, monkeypatch: pytest.MonkeyPatch, answer: str
 ) -> None:
-    plant, load, (key,) = _first_misses(weather, monkeypatch, 1, 1)
+    plant, load, (key,) = _first_misses(weather, monkeypatch, 1, 1, measured=False)
     deadline = weather.clock.now + SECOND
     jobs = EpiasCollectionJob.objects.filter(plant=plant)
     assert jobs.update(status=EpiasJobStatus.PENDING, available_at=deadline, retry_until=deadline)

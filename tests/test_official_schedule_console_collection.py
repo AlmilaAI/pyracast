@@ -223,6 +223,7 @@ def test_coverage_excludes_days_on_a_replaced_connection_revision(
     EpiasConnectionRevision.objects.create(
         connection=meter,
         revision=meter.revision,
+        meter_period_start=meter.revision,
         provider_plant_id=meter.provider_plant_id,
         eic=meter.eic,
         connected_at=NOW,

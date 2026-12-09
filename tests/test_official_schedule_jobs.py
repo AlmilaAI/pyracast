@@ -1068,6 +1068,7 @@ def test_discovery_defers_to_manual_mapping_and_later_connection_revision(
         EpiasConnectionRevision.objects.create(
             connection=meter,
             revision=meter.revision,
+            meter_period_start=meter.revision,
             provider_plant_id=meter.provider_plant_id,
             eic=meter.eic,
             connected_at=NOW,

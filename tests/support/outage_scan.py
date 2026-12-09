@@ -99,7 +99,7 @@ def configuration_of(site: CapacitySite) -> PlantConfiguration:
 
 def new_scan(site: CapacitySite, *, now: datetime = MORNING) -> OutageDetectionScan:
     configuration = configuration_of(site)
-    identity = _meter_identity(configuration)[0]
+    identity = _meter_identity(configuration).identity
     decisions = OutageReferenceDecision.objects.filter(
         configuration=configuration, meter_identity_id=identity
     )
@@ -158,7 +158,9 @@ def outcome(site: CapacitySite) -> ScanOutcome:
 def history_limit(site: CapacitySite, *, now: datetime = MORNING) -> date:
     configuration = configuration_of(site)
     today = now.astimezone(ZoneInfo(configuration.timezone)).date()
-    return _historical_limit(configuration, today, _meter_identity(configuration)[1])
+    return _historical_limit(
+        configuration, today, _meter_identity(configuration).replacement_starts_at
+    )
 
 
 def fresh_scan(site: CapacitySite, *batch_ends: date, now: datetime = MORNING) -> ScanOutcome:
@@ -201,11 +203,11 @@ def restart(
         record_outage_reference(
             site.plant.pk,
             configuration_id=configuration.pk,
-            meter_identity_id=_meter_identity(configuration)[0],
+            meter_identity_id=_meter_identity(configuration).identity,
             benchmark=replace(
                 benchmark(OutageReferenceSource.SATELLITE),
                 scope_sha256=scope_digest(
-                    site.plant.pk, configuration.pk, _meter_identity(configuration)[0]
+                    site.plant.pk, configuration.pk, _meter_identity(configuration).identity
                 ),
             ),
             now=now,
