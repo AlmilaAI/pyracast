@@ -64,6 +64,9 @@ begin_maintenance() {
   fi
   sync -f /var/lib/pyracast/release-blocked && sync -f /var/lib/pyracast
 }
+read_site_address() {
+  site_address=$(sed -n 's/^SITE_ADDRESS=//p' "$release/deploy/release.env")
+}
 # With origin pulls required, only a request through the edge shows that the edge's certificate
 # is accepted: the site must answer it before this release can become current. In an upgrade the
 # previous release still answers through the new gateway, so the edge is tried before migrate.
@@ -134,7 +137,7 @@ finish_maintenance() {
     || echo 'WARNING: the pre-release archives and the session in /var/lib/pyracast/reset were not removed; see the line above.' >&2
 }
 finish_promoted_upgrade() {
-  site_address=$(sed -n 's/^SITE_ADDRESS=//p' "$release/deploy/release.env")
+  read_site_address
   compose=("${old[@]}")
   bash "$release/deploy/install-units.sh" verify "$release"
   python3 "$release/deploy/runtime_secrets.py" /etc/pyracast/host.json
@@ -251,7 +254,7 @@ cp -a "$bundle/deploy" "$release/"
 chown -R root:root "$release"
 chmod -R go-w "$release"
 python3 "$release/deploy/release_environment.py" /etc/pyracast/host.json "$release/deploy/release.env" "$secrets" "$backend" "$web" "$gateway" "$postgres" "$rabbitmq"
-site_address=$(sed -n 's/^SITE_ADDRESS=//p' "$release/deploy/release.env")
+read_site_address
 bash "$release/deploy/install-units.sh" verify "$release"
 python3 "$release/deploy/runtime_secrets.py" /etc/pyracast/host.json
 python3 "$release/deploy/runtime_secrets.py" /etc/pyracast/host.json --migration "$migration"
