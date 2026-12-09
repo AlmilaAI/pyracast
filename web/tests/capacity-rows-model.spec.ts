@@ -41,6 +41,7 @@ test("dated capacity determines the previous period, values and effects of delet
         firstDay: "2026-03-08",
         exportLimit: 93.01,
         panelCapacity: 121.08,
+        stations: null,
     });
     expect(capacityDeleteResult(rows, past)).toEqual({
         kind: "gap",
@@ -136,5 +137,5 @@ test("a station count is a whole number from 1 to 100 or not declared, and is on
             [row(3, "2026-12-11", 28), deleted, row(1, "2025-10-23", 28)],
             deleted,
         ),
-    ).toMatchObject({ mergedDay: "2026-12-11" });
+    ).toMatchObject({ stations: 28, mergedDay: "2026-12-11" });
 });

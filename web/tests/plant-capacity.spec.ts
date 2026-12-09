@@ -1514,6 +1514,35 @@ test("clearing the station count of a row sends it as not declared", async ({
     ]);
 });
 
+for (const { before, result } of [
+    {
+        before: 20,
+        result: "From 8 March 2026: export limit 100 MW · Panel capacity 130.48 MWp · 20 inverter stations.",
+    },
+    {
+        before: null,
+        result: "From 8 March 2026: export limit 100 MW · Panel capacity 130.48 MWp.",
+    },
+]) {
+    test(`deleting a row that changed only the station count shows the count that continues (${before ?? "none"})`, async ({
+        page,
+    }) => {
+        const earlier: Row = {
+            ...past,
+            export_limit_mw: 100,
+            dc_capacity_mw: 130.48,
+            inverter_station_count: before,
+        };
+        await mockCapacity(page, { rows: [counted, earlier] });
+        const form = await openCapacity(page);
+        await form.row(/Since 8 March 2026/).click();
+        await form.remove.click();
+        await expect(
+            form.capacity.getByRole("region", { name: "Delete this change?" }),
+        ).toContainText(result);
+    });
+}
+
 test("a station count must be a whole number from 1 to 100 before it is sent", async ({
     page,
 }) => {

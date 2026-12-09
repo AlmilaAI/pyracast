@@ -540,6 +540,7 @@
         "deleting": "Deleting…",
         "deleteQuestion": "Delete this change?",
         "deleteContinues": "From {date}: export limit {limit} MW · Panel capacity {panels} MWp.",
+        "deleteContinuesWithStations": "From {date}: export limit {limit} MW · Panel capacity {panels} MWp · {stations, plural, one {# inverter station} other {# inverter stations}}.",
         "deleteGap": "No capacity will be recorded for {start} – {end}.",
         "deleteMerged": "The change from {date} is removed too, as it has the same values.",
         "deleteChanged": "This change was edited meanwhile. Check the result and delete again.",

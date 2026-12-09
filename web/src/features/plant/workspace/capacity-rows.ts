@@ -86,6 +86,7 @@ export function capacityDeleteResult(
         firstDay: row.first_day,
         exportLimit: previous.export_limit_mw,
         panelCapacity: previous.dc_capacity_mw,
+        stations: previous.inverter_station_count,
         ...(merged && { mergedDay: next.first_day }),
     } as const;
 }

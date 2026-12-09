@@ -540,6 +540,7 @@
         "deleting": "Siliniyor…",
         "deleteQuestion": "Bu değişiklik silinsin mi?",
         "deleteContinues": "{date} tarihinden itibaren veriş sınırı {limit} MW · Panel gücü {panels} MWp geçerli olur.",
+        "deleteContinuesWithStations": "{date} tarihinden itibaren veriş sınırı {limit} MW · Panel gücü {panels} MWp · {stations} inverter istasyonu geçerli olur.",
         "deleteGap": "{start} – {end} için kurulu güç kaydı kalmaz.",
         "deleteMerged": "{date} tarihli değişiklik de aynı değerleri taşıdığı için silinir.",
         "deleteChanged": "Bu değişiklik bu arada düzenlendi. Sonucu kontrol edip yeniden silin.",

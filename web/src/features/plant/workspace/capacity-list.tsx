@@ -745,16 +745,26 @@ function DeleteResult({ base, row }: { base: Capacity; row: CapacityRow }) {
     const format = useFormat();
     const result = capacityDeleteResult(base.rows, row);
     const start = format.longDay(result.firstDay);
-    return result.kind === "gap" ? (
-        <p>{t("deleteGap", { start, end: format.longDay(result.lastDay) })}</p>
-    ) : (
+    if (result.kind === "gap")
+        return (
+            <p>
+                {t("deleteGap", { start, end: format.longDay(result.lastDay) })}
+            </p>
+        );
+    const figures = {
+        date: start,
+        limit: format.recorded(result.exportLimit),
+        panels: format.recorded(result.panelCapacity),
+    };
+    return (
         <>
             <p>
-                {t("deleteContinues", {
-                    date: start,
-                    limit: format.recorded(result.exportLimit),
-                    panels: format.recorded(result.panelCapacity),
-                })}
+                {result.stations === null
+                    ? t("deleteContinues", figures)
+                    : t("deleteContinuesWithStations", {
+                          ...figures,
+                          stations: result.stations,
+                      })}
             </p>
             {result.mergedDay && (
                 <p>
