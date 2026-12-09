@@ -56,11 +56,13 @@ from tests.support.outage_scan import (
     STOP_THEN_RECOVERY,
     Hours,
     configuration_of,
+    decision_evidence,
     fresh_scan,
     history_limit,
     listed,
     new_scan,
     outcome,
+    reference_series,
     restart,
     scan_days,
     scan_through,
@@ -474,7 +476,7 @@ def test_a_restart_starts_the_scan_like_a_fresh_one(capacity_site: CapacitySite,
     site = capacity_site
     scan = new_scan(site)
     detector = initial_checkpoint() | {
-        "reference_source": OutageReferenceSource.SOLCAST,
+        **reference_series(configuration_of(site), OutageReferenceSource.SOLCAST),
         "baseline": {
             "factor": 0.9,
             "windows": [{"day": "2025-11-01", "ends": at(date(2025, 11, 1), 15).isoformat()}],
@@ -496,7 +498,7 @@ def test_a_restart_starts_the_scan_like_a_fresh_one(capacity_site: CapacitySite,
     source = OutageReferenceDecision.objects.filter(configuration=scan.configuration).latest("pk")
     assert scan.processed_through == history_limit(site) - DAY
     assert scan.checkpoint == {
-        "detector": initial_checkpoint() | {"reference_source": source.source},
+        "detector": initial_checkpoint() | reference_series(scan.configuration, source.source),
         "meter_identity": None,
         "generation": scan.checkpoint["generation"],
         "requested_by_id": site.system.admin.pk if kind == "rescan" else None,
@@ -713,7 +715,7 @@ def test_a_rescan_leaves_an_earlier_meters_candidates_alone(
             connection=connection, revision=connection.revision
         ),
         source=OutageReferenceSource.SOLCAST,
-        evidence={},
+        evidence=decision_evidence(configuration_of(site)),
     )
     del days[earlier]
     days[later] = STOP_THEN_RECOVERY

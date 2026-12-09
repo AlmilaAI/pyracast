@@ -16,17 +16,28 @@ from pyracast.forecasts.models import (
 from pyracast.forecasts.sources import stored_intervals
 from pyracast.forecasts.trust import reference_problems
 from pyracast.irradiance import local_day_bounds
-from pyracast.openmeteo.satellite import HOUR, SatelliteRequest, SatelliteSeries
+from pyracast.openmeteo.satellite import (
+    ARCHIVE_START,
+    HOUR,
+    SATELLITE_MODEL,
+    SATELLITE_SOURCE,
+    SatelliteRequest,
+    SatelliteSeries,
+)
 from pyracast.plants.capacity import Row, covering, local_day
 from pyracast.plants.measurements import Measurement
-from pyracast.plants.models import MountingType, ObservationQuality, PlantConfiguration
+from pyracast.plants.models import ObservationQuality, PlantConfiguration
 from pyracast.plants.outage_signals import DetectionHour, ReferencePiece
-from pyracast.plants.transfer import reference_power_mw, transfer_model
+from pyracast.plants.transfer import (
+    irradiance_power_mw,
+    reference_power_mw,
+    satellite_transfer_model,
+    transfer_model,
+)
 
 SOLCAST_SOURCE = "solcast_estimated_actuals"
 HALF_HOUR = HOUR / 2
 MIN_ELEVATION_DEGREES = 15
-SATELLITE_START = datetime(2026, 2, 14, tzinfo=UTC)
 
 
 @dataclass(frozen=True, slots=True)
@@ -43,6 +54,20 @@ class PowerEvidence:
     snapshot_ids: tuple[int, ...] = ()
     # The hour's readings arrived but do not count: no collection job can change them.
     excluded: bool = False
+
+
+def reference_model(configuration: PlantConfiguration, source: str) -> str:
+    # Any change of how a series is built changes its name: decisions and detector state key on it.
+    if source == SATELLITE_SOURCE:
+        return f"{SATELLITE_MODEL}/{satellite_transfer_model(configuration)}"
+    return transfer_model(configuration, None)
+
+
+def current_reference_models(configuration: PlantConfiguration) -> dict[str, str]:
+    return {
+        source: reference_model(configuration, source)
+        for source in (SATELLITE_SOURCE, SOLCAST_SOURCE)
+    }
 
 
 def solcast_hours(
@@ -177,18 +202,30 @@ def satellite_request(
 ) -> SatelliteRequest | None:
     if not (-38 <= configuration.latitude <= 65 and -20 <= configuration.longitude < 60):
         return None
-    utc_hours = _full_hours(max(start, SATELLITE_START), end)
+    utc_hours = _full_hours(max(start, ARCHIVE_START), end)
     if not utc_hours:
         return None
-    tilt = "nan" if configuration.mounting_type == MountingType.TRACKING else "0"
     return SatelliteRequest(
-        configuration.latitude,
-        configuration.longitude,
-        tilt,
-        "0",
-        utc_hours[0],
-        utc_hours[-1] + HOUR,
+        configuration.latitude, configuration.longitude, utc_hours[0], utc_hours[-1] + HOUR
     )
+
+
+def _satellite_piece(
+    configuration: PlantConfiguration,
+    hour: datetime,
+    ghi_wm2: float,
+    transfer: str,
+    dc_capacity_mw: float,
+) -> ReferencePiece:
+    power = irradiance_power_mw(
+        configuration,
+        hour,
+        hour + HOUR,
+        ghi_wm2,
+        model_version=transfer,
+        dc_capacity_mw=dc_capacity_mw,
+    )
+    return ReferencePiece(1, power, None)
 
 
 def comparable_day(
@@ -202,19 +239,23 @@ def comparable_day(
 ) -> tuple[DetectionHour, ...]:
     start, end = local_day_bounds(day, configuration.timezone)
     observer = Observer(configuration.latitude, configuration.longitude)
-    solar = references.satellite.hours if references.satellite is not None else {}
+    radiation = references.satellite.ghi_wm2 if references.satellite is not None else {}
+    transfer = satellite_transfer_model(configuration)
     result = []
     for hour in _full_hours(start, end):
         if elevation(observer, hour + HALF_HOUR, with_refraction=False) < MIN_ELEVATION_DEGREES:
             continue
         power = measured.get(hour, PowerEvidence(None))
-        gti = None
+        ghi = None
         if source == SOLCAST_SOURCE:
             pieces = references.solcast.get(hour, ())
         else:
-            irradiance = solar.get(hour)
-            gti = irradiance.gti_wm2 if irradiance is not None else None
-            pieces = () if gti is None else (ReferencePiece(1, dc_capacity_mw * gti / 1000, None),)
+            ghi = radiation.get(hour)
+            pieces = (
+                ()
+                if ghi is None
+                else (_satellite_piece(configuration, hour, ghi, transfer, dc_capacity_mw),)
+            )
         result.append(
             DetectionHour(
                 hour,
@@ -224,7 +265,7 @@ def comparable_day(
                 power.sources,
                 power.observation_ids,
                 power.snapshot_ids,
-                gti,
+                ghi,
             )
         )
     return tuple(result)

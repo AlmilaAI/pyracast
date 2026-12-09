@@ -12,27 +12,25 @@ SATELLITE_SOURCE = "dwd_mtg_open_meteo"
 SATELLITE_MODEL = "dwd_sis_europe_africa_v4"
 HOUR = timedelta(hours=1)
 MAX_HOURS = 12 * 24
+ARCHIVE_START = datetime(2026, 2, 14, tzinfo=UTC)
+
+
+GHI_VARIABLE = "shortwave_radiation"
+MAX_IRRADIANCE_WM2 = 1600
 
 
 @dataclass(frozen=True, slots=True)
 class SatelliteRequest:
     latitude: float
     longitude: float
-    tilt: str
-    azimuth: str
     start: datetime
     end: datetime
 
 
 @dataclass(frozen=True, slots=True)
-class SatelliteHour:
-    ghi_wm2: float
-    gti_wm2: float
-
-
-@dataclass(frozen=True, slots=True)
 class SatelliteSeries:
-    hours: dict[datetime, SatelliteHour]
+    # Start of each UTC hour to its mean global horizontal irradiance in W/m2.
+    ghi_wm2: dict[datetime, float]
     latitude: float
     longitude: float
     fetched_at: datetime
@@ -49,7 +47,7 @@ def fetch_satellite(
         raise OpenMeteoError("paid_mode_required", retryable=False)
     if not (
         HOUR <= request.end - request.start <= MAX_HOURS * HOUR
-        and request.start >= datetime(2026, 2, 14, tzinfo=UTC)
+        and request.start >= ARCHIVE_START
         and all(
             bound.tzinfo == UTC and bound == bound.replace(minute=0, second=0, microsecond=0)
             for bound in (request.start, request.end)
@@ -59,13 +57,11 @@ def fetch_satellite(
     params = (
         ("latitude", str(request.latitude)),
         ("longitude", str(request.longitude)),
-        ("tilt", request.tilt),
-        ("azimuth", request.azimuth),
         ("start_hour", (request.start + HOUR).isoformat(timespec="minutes")[:-6]),
         ("end_hour", request.end.isoformat(timespec="minutes")[:-6]),
         ("timezone", "GMT"),
         ("models", SATELLITE_MODEL),
-        ("hourly", "shortwave_radiation,global_tilted_irradiance"),
+        ("hourly", GHI_VARIABLE),
     )
     with open_client(transport) as client:
         payload, record = get_json(client, access, Endpoint.SATELLITE, "/v1/archive", params, now)
@@ -96,28 +92,26 @@ def _decode(payload: object, request: SatelliteRequest, fetched_at: datetime) ->
     ):
         raise _bad_response()
     hourly, units = payload.get("hourly"), payload.get("hourly_units")
-    fields = ("shortwave_radiation", "global_tilted_irradiance")
     if (
         not isinstance(hourly, dict)
         or not isinstance(units, dict)
-        or any(units.get(field) != "W/m²" for field in fields)
+        or units.get(GHI_VARIABLE) != "W/m²"
     ):
         raise _bad_response()
-    stamps, ghi, gti = (hourly.get(name) for name in ("time", *fields))
+    stamps, values = hourly.get("time"), hourly.get(GHI_VARIABLE)
     count = (request.end - request.start) // HOUR
     if not (
         isinstance(stamps, list)
-        and isinstance(ghi, list)
-        and isinstance(gti, list)
-        and len(stamps) == len(ghi) == len(gti) == count
+        and isinstance(values, list)
+        and len(stamps) == len(values) == count
     ):
         raise _bad_response()
-    hours: dict[datetime, SatelliteHour] = {}
-    for index, (stamp, horizontal, tilted) in enumerate(zip(stamps, ghi, gti, strict=True)):
+    ghi_wm2: dict[datetime, float] = {}
+    for index, (stamp, value) in enumerate(zip(stamps, values, strict=True)):
         start = request.start + index * HOUR
         if stamp != (start + HOUR).isoformat(timespec="minutes")[:-6]:
             raise _bad_response()
-        h, t = _number(horizontal), _number(tilted)
-        if h is not None and t is not None and 0 <= h <= 1600 and 0 <= t <= 1600:
-            hours[start] = SatelliteHour(h, t)
-    return SatelliteSeries(hours, latitude, longitude, fetched_at)
+        ghi = _number(value)
+        if ghi is not None and 0 <= ghi <= MAX_IRRADIANCE_WM2:
+            ghi_wm2[start] = ghi
+    return SatelliteSeries(ghi_wm2, latitude, longitude, fetched_at)

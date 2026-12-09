@@ -80,6 +80,7 @@ from tests.support.morning import weather
 from tests.support.notifications import LOCAL_MAIL, attached_sheet, freeze, member_set
 from tests.support.ob4 import APPROVED_AT, MORNING, SiteFree, approve_without_site
 from tests.support.ob4 import site_free as site_free
+from tests.support.outage_scan import decision_evidence
 from tests.support.plant_operations import make_plant
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -529,7 +530,9 @@ def test_site_free_outage_scan_uses_its_approved_configuration_location(
     assert scan.data_status == DetectionDataStatus.REFERENCE_UNVERIFIED
     assert scan.evaluated_at == OUTAGE_TICK
     OutageReferenceDecision.objects.create(
-        configuration_id=scan.configuration_id, source=OutageReferenceSource.SATELLITE, evidence={}
+        configuration=scan.configuration,
+        source=OutageReferenceSource.SATELLITE,
+        evidence=decision_evidence(scan.configuration),
     )
     claim = outage_runtime._claim(scan.pk, scan.next_scan_at)
     assert claim is not None

@@ -1,8 +1,10 @@
 from datetime import datetime
 
 from pyracast.plants import tracking
-from pyracast.plants.models import CalibrationRun, PlantConfiguration
+from pyracast.plants.models import CalibrationRun, MountingType, PlantConfiguration
 from pyracast.plants.numerics import MODEL_VERSION
+
+HORIZONTAL_IRRADIANCE_MODEL = "horizontal-irradiance-v1"
 
 
 def tracking_modeled(configuration: PlantConfiguration) -> bool:
@@ -68,4 +70,32 @@ def reference_power_mw(
     loss_free = power_kw / binding.dc_capacity_kw / (1 - binding.losses_percent / 100)
     return power_mw * tracking.interval_gain(
         start, end, loss_free, configuration.latitude, configuration.longitude, model=model_version
+    )
+
+
+def satellite_transfer_model(configuration: PlantConfiguration) -> str:
+    """Satellite GHI is irradiance, not a reference site's power: the tracker gain needs no
+    reference site, and a plant without a declared plane stays on horizontal radiation."""
+    if configuration.mounting_type == MountingType.TRACKING:
+        return tracking.DEFAULT_MODEL
+    return HORIZONTAL_IRRADIANCE_MODEL
+
+
+def irradiance_power_mw(
+    configuration: PlantConfiguration,
+    start: datetime,
+    end: datetime,
+    ghi_wm2: float,
+    *,
+    model_version: str,
+    dc_capacity_mw: float,
+) -> float:
+    """Uncalibrated plant-basis power for one interval mean of global horizontal irradiance."""
+    if model_version != HORIZONTAL_IRRADIANCE_MODEL and model_version not in tracking.MODELS:
+        raise ValueError("Unknown transfer model")
+    power_mw = dc_capacity_mw * ghi_wm2 / 1000
+    if model_version == HORIZONTAL_IRRADIANCE_MODEL:
+        return power_mw
+    return power_mw * tracking.interval_gain_from_ghi(
+        start, end, ghi_wm2, configuration.latitude, configuration.longitude, model=model_version
     )

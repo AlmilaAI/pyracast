@@ -27,8 +27,9 @@ from pyracast.method_forecasts.outage_runtime import (
     record_outage_reference,
     request_outage_rescan,
 )
-from pyracast.plants.models import PlantConfiguration
+from pyracast.plants.models import Plant, PlantConfiguration, ProductionObservation
 from pyracast.plants.outage_signals import DetectionHour, ReferencePiece, initial_checkpoint
+from tests.support.domain import System
 from tests.support.plant_capacity import MORNING, CapacitySite
 
 HOUR = timedelta(hours=1)
@@ -66,7 +67,7 @@ def benchmark(
             )
         )
     return ReferenceBenchmark(
-        "fixture-v1", "a" * 64, "b" * 64, first, first, first + 21 * DAY, tuple(weeks)
+        "fixture-v1", "a" * 64, "b" * 64, first, first, first + 21 * DAY, tuple(weeks), {}
     )
 
 
@@ -90,6 +91,45 @@ def scan_days(monkeypatch: pytest.MonkeyPatch, days: dict[date, Hours]) -> None:
     monkeypatch.setattr(outage_runtime, "comparable_day", comparable_day)
 
 
+def reference_models_of(configuration: PlantConfiguration) -> dict[str, str]:
+    """The reference model of each source's series for a configuration, written out by hand."""
+    binding = configuration.binding
+    tracker = configuration.mounting_type == "tracking"
+    solcast_tracker = (
+        tracker
+        and binding is not None
+        and binding.dc_capacity_kw is not None
+        and binding.dc_capacity_kw > 0
+        and 0 <= binding.losses_percent < 100
+    )
+    plane = "tracking-geometry-transfer-v1" if tracker else "horizontal-irradiance-v1"
+    return {
+        OutageReferenceSource.SATELLITE: f"dwd_sis_europe_africa_v4/{plane}",
+        OutageReferenceSource.SOLCAST: (
+            "tracking-geometry-transfer-v1" if solcast_tracker else "reference-power-transfer-v1"
+        ),
+    }
+
+
+def reference_series(configuration: PlantConfiguration, source: str) -> dict[str, str]:
+    return {
+        "reference_source": source,
+        "reference_model": reference_models_of(configuration)[source],
+    }
+
+
+def legacy_state(source: str, **fields: object) -> dict[str, object]:
+    """A detector state as stored before reference series were named: it has no reference_model
+    key at all."""
+    state: dict[str, object] = {**initial_checkpoint(), **fields, "reference_source": source}
+    del state["reference_model"]
+    return state
+
+
+def decision_evidence(configuration: PlantConfiguration) -> dict[str, object]:
+    return {"reference_models": reference_models_of(configuration)}
+
+
 def configuration_of(site: CapacitySite) -> PlantConfiguration:
     site.plant.refresh_from_db()
     configuration = site.plant.current_configuration
@@ -107,7 +147,7 @@ def new_scan(site: CapacitySite, *, now: datetime = MORNING) -> OutageDetectionS
         configuration=configuration,
         meter_identity_id=identity,
         source=OutageReferenceSource.SOLCAST,
-        evidence={},
+        evidence=decision_evidence(configuration),
     )
     OutageDetectionScan.objects.filter(plant=site.plant).delete()
     return OutageDetectionScan.objects.create(
@@ -115,7 +155,7 @@ def new_scan(site: CapacitySite, *, now: datetime = MORNING) -> OutageDetectionS
         configuration=configuration,
         next_scan_at=now,
         checkpoint={
-            "detector": initial_checkpoint() | {"reference_source": decision.source},
+            "detector": initial_checkpoint() | reference_series(configuration, decision.source),
             "meter_identity": identity,
         },
     )
@@ -209,6 +249,29 @@ def restart(
                 scope_sha256=scope_digest(
                     site.plant.pk, configuration.pk, _meter_identity(configuration).identity
                 ),
+                reference_models=reference_models_of(configuration),
             ),
             now=now,
         )
+
+
+def readings(
+    system: System, plant: Plant, day: date, low_indices: set[int], *, healthy_mwh: float = 55.0
+) -> None:
+    utc_start = datetime.combine(day, datetime.min.time(), tzinfo=UTC)
+    configuration_id = plant.current_configuration_id
+    assert configuration_id is not None
+    ProductionObservation.objects.bulk_create(
+        [
+            ProductionObservation(
+                plant=plant,
+                configuration_id=configuration_id,
+                starts_at=utc_start + index * HOUR,
+                ends_at=utc_start + (index + 1) * HOUR,
+                energy_mwh=0 if index in low_indices else healthy_mwh,
+                recorded_by=system.member,
+                source="tenant-entered",
+            )
+            for index in range(5, 14)
+        ],
+    )

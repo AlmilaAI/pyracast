@@ -2,6 +2,7 @@ import json
 import sys
 from copy import deepcopy
 from datetime import UTC, datetime, timedelta, timezone
+from hashlib import sha256
 from io import StringIO
 from pathlib import Path
 from typing import Any
@@ -10,6 +11,7 @@ import pytest
 from django.core.exceptions import ValidationError
 from django.core.management import CommandError, call_command
 
+from pyracast.method_forecasts.assemble import canonical_json
 from pyracast.method_forecasts.management.commands.build_outage_reference_benchmark import (
     build_report,
 )
@@ -40,6 +42,8 @@ def hourly_input() -> dict[str, Any]:
                     row["eligible"] = True
                 hours.append(row)
         document[name] = {"scope": dict(scope), "hours": hours}
+    document["solcast"]["reference_model"] = "reference-power-transfer-v1"
+    document["satellite"]["reference_model"] = "dwd_sis_europe_africa_v4/horizontal-irradiance-v1"
     return document
 
 
@@ -76,6 +80,44 @@ def test_stdin_builds_a_deterministic_aggregate_accepted_by_the_recorder(
     for name in ("measured", "satellite", "solcast"):
         document[name]["hours"].reverse()
     assert json.loads(output.getvalue()) == build_report(document, NOW)
+
+
+def test_the_report_names_the_reference_series_it_compared_inside_its_digest() -> None:
+    report = build_report(hourly_input(), NOW)
+
+    assert report["reference_models"] == {
+        "solcast_estimated_actuals": "reference-power-transfer-v1",
+        "dwd_mtg_open_meteo": "dwd_sis_europe_africa_v4/horizontal-irradiance-v1",
+    }
+    digest = report.pop("evidence_sha256")
+    assert sha256(canonical_json(report).encode("utf-8")).hexdigest() == digest
+
+
+@pytest.mark.parametrize("source", ["solcast", "satellite"])
+@pytest.mark.parametrize("model", [None, "", 7, "m" * 101])
+def test_each_reference_series_must_name_its_reference_model(source: str, model: object) -> None:
+    document = hourly_input()
+    if model is None:
+        del document[source]["reference_model"]
+    else:
+        document[source]["reference_model"] = model
+
+    with pytest.raises(ValueError, match="names its reference model"):
+        build_report(document, NOW)
+
+
+@pytest.mark.parametrize("models", [["satellite"], {"dwd_mtg_open_meteo": 7}])
+def test_a_report_whose_reference_models_are_not_named_text_cannot_be_read(
+    tmp_path: Path, models: object
+) -> None:
+    report = {**build_report(hourly_input(), NOW), "reference_models": models}
+    del report["evidence_sha256"]
+    report["evidence_sha256"] = sha256(canonical_json(report).encode("utf-8")).hexdigest()
+    path = tmp_path / "report.json"
+    path.write_text(json.dumps(report), encoding="utf-8")
+
+    with pytest.raises(TypeError, match="map each source"):
+        _read_benchmark(path)
 
 
 def test_disjoint_reference_hours_cannot_count_as_paired_coverage() -> None:

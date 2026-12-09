@@ -44,6 +44,7 @@ from tests.support.meter_periods import (
 from tests.support.metering import day_data, run_admitted_epias_job, unconnected
 from tests.support.metering_settlement import month_data
 from tests.support.migrations import forward, migrate_schema
+from tests.support.outage_scan import decision_evidence
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -269,7 +270,7 @@ def held_with_earlier_facts(
         configuration=earlier,
         meter_identity_id=first.pk,
         source=OutageReferenceSource.SATELLITE,
-        evidence={},
+        evidence=decision_evidence(earlier),
     )
     stop = candidate(plant, system.admin, scope_of(plant, first.pk), review="pending")
     detach(monkeypatch, plant, system.admin, NOW - 7 * HOUR / 2)
@@ -489,7 +490,7 @@ def test_the_migration_joins_only_revisions_the_stored_evidence_proves_continuou
         configuration=decided.current_configuration,
         meter_identity_id=decided_revision.pk,
         source=OutageReferenceSource.SOLCAST,
-        evidence={},
+        evidence=decision_evidence(decided.current_configuration),
     )
 
     rejected = second_plant(system, monkeypatch, name="Rejected")

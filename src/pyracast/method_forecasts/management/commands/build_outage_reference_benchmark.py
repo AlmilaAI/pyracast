@@ -11,6 +11,7 @@ from django.core.exceptions import ValidationError
 from django.core.management import BaseCommand, CommandError
 from django.utils import timezone
 
+from pyracast.incidents.detection_state import OutageReferenceSource
 from pyracast.method_forecasts.assemble import canonical_json
 from pyracast.method_forecasts.outage_reference_benchmark import (
     ReferenceBenchmark,
@@ -18,6 +19,8 @@ from pyracast.method_forecasts.outage_reference_benchmark import (
     iso_week_start,
     scope_digest,
 )
+
+MAX_REFERENCE_MODEL_LENGTH = 100
 
 
 def _utc(value: str) -> datetime:
@@ -37,6 +40,16 @@ def _scope(series: dict[str, Any]) -> str:
     if any(type(pk) is not int or pk <= 0 for pk in ids):
         raise ValueError("Scope identifiers must be positive integers.")
     return scope_digest(**scope)
+
+
+def _reference_model(series: dict[str, Any]) -> str:
+    model = series.get("reference_model")
+    if type(model) is not str or not 0 < len(model) <= MAX_REFERENCE_MODEL_LENGTH:
+        raise ValueError(
+            "Each reference series names its reference model in at most "
+            f"{MAX_REFERENCE_MODEL_LENGTH} characters."
+        )
+    return model
 
 
 def _hours(
@@ -91,6 +104,10 @@ def build_report(document: dict[str, Any], now: datetime) -> dict[str, object]:
     fit, first, last = (
         _utc(document[key]) for key in ("fit_through", "holdout_start", "holdout_end")
     )
+    reference_models: dict[str, str] = {
+        OutageReferenceSource.SOLCAST: _reference_model(solcast),
+        OutageReferenceSource.SATELLITE: _reference_model(satellite),
+    }
     actuals = _hours(measured, first, last, measured=True)
     solcast_hours = _hours(solcast, first, last, measured=False)
     satellite_hours = _hours(satellite, first, last, measured=False)
@@ -108,9 +125,12 @@ def build_report(document: dict[str, Any], now: datetime) -> dict[str, object]:
         "holdout_start": first.isoformat(),
         "holdout_end": last.isoformat(),
         "weekly": [dict(asdict(week), starts_on=week.starts_on.isoformat()) for week in weeks],
+        "reference_models": reference_models,
     }
     digest = sha256(canonical_json(report).encode("utf-8")).hexdigest()
-    benchmark = ReferenceBenchmark(document["benchmark_id"], digest, scope, fit, first, last, weeks)
+    benchmark = ReferenceBenchmark(
+        document["benchmark_id"], digest, scope, fit, first, last, weeks, reference_models
+    )
     benchmark.selection(now)
     report["evidence_sha256"] = digest
     return report

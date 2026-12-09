@@ -36,7 +36,7 @@ import numpy as np
 import pandas as pd
 import pvlib
 
-from pyracast.plants.tracking import tracking_gain
+from pyracast.plants.tracking import plane_gain, tracking_gain
 
 assert h5py.version.hdf5_version == "2.2.0", h5py.version.hdf5_version
 times = pd.DatetimeIndex(["2026-06-21T12:00:00Z"])
@@ -60,6 +60,12 @@ def chain_gain(
 ) -> float:
     # GHI from p = 0.9964 g - 0.1484 g^2 (g = GHI / 1000), the documented model input.
     ghi = 1000 * (sqrt(0.9964**2 - 4 * 0.1484 * reference) - 0.9964) / (2 * -0.1484)
+    return plane_chain_gain(ghi, true_zenith, apparent_zenith, azimuth, day_of_year)
+
+
+def plane_chain_gain(
+    ghi: float, true_zenith: float, apparent_zenith: float, azimuth: float, day_of_year: int
+) -> float:
     parts = pvlib.irradiance.erbs(ghi, true_zenith, day_of_year)
     tracker = pvlib.tracking.singleaxis(
         apparent_zenith,
@@ -114,6 +120,17 @@ for version, (table, true_key, apparent_key) in versions.items():
         assert abs(expected - case["gain"]) <= 0.0001, (version, case, expected)
         assert abs(model - expected) <= 0.012, (version, case, model, expected)
         print(f"tracker gain {version} {inputs}: pvlib {expected:.4f}, model {model:.4f}")
+
+# The satellite outage reference turns recorded GHI into the tracker plane under v1.
+satellite = json.loads((fixtures / "satellite_tracker_reference.json").read_text("utf-8"))
+assert satellite["hours"], "The satellite tracker reference must contain hours."
+for row in satellite["hours"]:
+    inputs = (row["ghi_wm2"], row["zenith"], row["zenith"], row["azimuth"], row["day_of_year"])
+    expected = plane_chain_gain(*inputs)
+    model = plane_gain(*inputs)
+    assert abs(expected - row["gain"]) <= 0.0001, (row, expected)
+    assert abs(model - expected) <= 0.012, (row, model, expected)
+    print(f"satellite tracker gain {row['stamp']}: pvlib {expected:.4f}, model {model:.4f}")
 """
 
 

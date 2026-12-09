@@ -30,6 +30,7 @@ from pyracast.method_forecasts.outage_runtime import dispatch_outage_detection
 from pyracast.method_forecasts.outage_shadow_runtime import dispatch_outage_shadow
 from pyracast.orchestration.kinds import COLLECTION, OUTAGE_DETECTION, OUTAGE_SHADOW
 from tests.support.domain import NOW, make_system
+from tests.support.outage_scan import decision_evidence
 from tests.support.plant_operations import make_plant
 
 
@@ -130,10 +131,12 @@ def test_rabbitmq_delivers_both_outage_jobs_and_redelivery_is_safe(
     _, plant = make_plant(monkeypatch)
     monkeypatch.setattr(timezone, "now", lambda: NOW)
     assert plant.current_configuration_id is not None
+    configuration = plant.current_configuration
+    assert configuration is not None
     OutageReferenceDecision.objects.create(
-        configuration_id=plant.current_configuration_id,
+        configuration=configuration,
         source=OutageReferenceSource.SOLCAST,
-        evidence={},
+        evidence=decision_evidence(configuration),
     )
     scan = OutageDetectionScan.objects.create(
         plant=plant, configuration_id=plant.current_configuration_id, next_scan_at=NOW
