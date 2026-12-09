@@ -285,6 +285,7 @@ def test_quote_admits_only_published_midnight_runs(
         "zone",
         "old-jobs",
         "wrong-source",
+        "open-wrong-source",
         "configuration-zone",
         "unusable",
         "superseded",
@@ -305,13 +306,14 @@ def test_weather_history_needs_current_approved_tracking_and_production(
         "zone",
         "old-jobs",
         "wrong-source",
+        "open-wrong-source",
         "configuration-zone",
         "inconsistent-capacity",
     }:
-        link = weather.connect(plant)
+        link = weather.connect(plant, measured=evidence != "open-wrong-source")
         if evidence == "old-jobs":
             EpiasCollectionJob.objects.filter(connection=link).update(connection_revision=2)
-        elif evidence == "wrong-source":
+        elif evidence in {"wrong-source", "open-wrong-source"}:
             EpiasCollectionJob.objects.filter(connection=link).update(
                 provider_plant={"id": 1, "eic": "replaced"}
             )
