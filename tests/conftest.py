@@ -201,6 +201,7 @@ INVARIANT_AUDIT = frozenset(
         "test_provider_snapshot_restore",
         "test_region_editing",
         "test_reminder_boundary",
+        "test_reminder_catch_up",
         "test_reminder_recipient_shape",
         "test_revalidation_schedule",
         "test_secret_reencryption",

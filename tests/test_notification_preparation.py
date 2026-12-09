@@ -30,20 +30,6 @@ from tests.support.notifications import (
 pytestmark = pytest.mark.django_db(transaction=True)
 
 
-def test_restart_respects_fixed_issue_cutoff_and_hard_send_deadline(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    system, _ = configured()
-    facts = enroll_reminder(system, monkeypatch)
-    old = issue(facts, TOMORROW, SLOT - timedelta(hours=1), 50)
-    issue(facts, TOMORROW, SLOT, 75, delay=PREPARATION_GRACE + timedelta(seconds=1))
-    delivery_id = enqueue_due(SLOT + timedelta(minutes=90))[0]
-    assert process_notification(delivery_id, SLOT + timedelta(minutes=90))
-    delivery = NotificationDelivery.objects.get(pk=delivery_id)
-    assert delivery.method_issue_id == old.pk
-    assert delivery.preparation_deadline == SLOT + PREPARATION_GRACE
-
-
 def test_missing_due_job_waits_only_to_fixed_deadline_then_sends_honest_unavailable(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
