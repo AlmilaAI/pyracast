@@ -312,10 +312,14 @@ def test_a_second_delivery_of_a_settlement_batch_in_flight_reads_and_changes_not
 
     monkeypatch.setattr("pyracast.metering.settlement_directory.get_epias_client", HeldResolver)
 
-    reads, account, held_connection, held_jobs = delivered_again_while_first_reads(
+    reads, account, held_connection, held_jobs, _permit = delivered_again_while_first_reads(
         first_read,
         lambda: deliver_settlement_directory(linked.pk),
-        lambda: (first_read.count, *settlement_state(linked)),
+        lambda: (
+            first_read.count,
+            *settlement_state(linked),
+            MarketAccount.objects.values().get(pk=1),
+        ),
     )
 
     assert reads == 1

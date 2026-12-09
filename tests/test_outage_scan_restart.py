@@ -882,10 +882,14 @@ def test_a_second_delivery_of_a_scan_in_flight_reads_and_changes_nothing(
     first_read = FirstRead()
     monkeypatch.setattr(outage_runtime, "fetch_satellite", read_satellite(first_read.wait_if_first))
 
-    reads, *held = delivered_again_while_first_reads(
+    reads, *held, _scan = delivered_again_while_first_reads(
         first_read,
         lambda: deliver_outage_detection(scan.pk),
-        lambda: (first_read.count, *published(site)),
+        lambda: (
+            first_read.count,
+            *published(site),
+            OutageDetectionScan.objects.values().get(pk=scan.pk),
+        ),
     )
 
     assert reads == 1

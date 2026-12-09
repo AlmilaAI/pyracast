@@ -874,9 +874,11 @@ def test_a_second_delivery_of_a_lookup_in_flight_reads_and_changes_nothing(
             evidence(current_lookup(plant)),
             current_lookup(plant).lease_token,
             permit(),
+            lookups().values().get(pk=lookup.pk),
+            MarketAccount.objects.values().get(pk=1),
         )
 
-    calls, held, token, account = delivered_again_while_first_reads(
+    calls, held, token, account, *_rows = delivered_again_while_first_reads(
         first_read, lambda: cycle.deliver(message), state
     )
 
