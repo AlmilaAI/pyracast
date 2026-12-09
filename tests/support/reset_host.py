@@ -22,6 +22,8 @@ APPLICATION = {"api", "web", "dispatcher", "worker", "notifications"}
 CURRENT_BROKER = "registry.example/rabbitmq@sha256:" + "6" * 64
 CANDIDATE_BROKER = "registry.example/rabbitmq@sha256:" + "7" * 64
 POSTGRES_MOUNT = "/var/lib/postgresql"
+# What the restored database's hold command prints for the operator.
+HOLD_RECOVERY = "Recovery id: 5b0c4f7e-2f61-4c37-9a51-3d6c0e7b9a10"
 
 
 class FakeCommands:
@@ -100,7 +102,9 @@ class FakeCommands:
             applied = bool(self.live.get("django_migrations")) and not self.unservable
             return subprocess.CompletedProcess(command, 0 if applied else 1, "", "")
         stdout = ""
-        if command[1].endswith("runtime_secrets.py"):
+        if "hold_after_restore" in command:
+            stdout = HOLD_RECOVERY + "\n"
+        elif command[1].endswith("runtime_secrets.py"):
             (self.environment / "runtime.env").write_text("PGUSER=pyracast_app\n")
         elif command[0] == "gzip":
             self.compress(Path(command[-1]))

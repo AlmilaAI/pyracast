@@ -109,6 +109,9 @@ elif [[ ${1:-} == */postgres_cutover.py ]]; then
 elif [[ ${1:-} == */release_recovery.py && ${3:-} =~ ^(opening-broker|advice)$ ]]; then
   printf 'python3 %s\n' "$*" >>/calls
   exec /usr/local/bin/python3 "$@"
+elif [[ ${1:-} == */release_record.py && ${3:-} == serving ]]; then
+  printf 'python3 %s\n' "$*" >>/calls
+  exec /usr/local/bin/python3 "$@"
 elif [[ ${1:-} == */edge_gate.py ]]; then
   printf 'python3 %s\n' "$*" >>/calls
   test -f /var/lib/pyracast/release-blocked || exit 90
@@ -1374,6 +1377,16 @@ PY
             grep -Fxq "The database is unchanged in this maintenance. Recover with: $tool abort" /result
             [[ "$(grep -c 'reset_database.py' /result)" == 1 ]]
             no_prerelease_files
+            ;;
+        esac
+        # Only a dump no application served after catches up; the installer clears that before serving.
+        case "$MODE" in
+          migration|maintenance-migration) grep -Fq '"quiet_since_dump": true' "$session" ;;
+          health)
+            if grep -Fq '"quiet_since_dump": true' "$session"; then exit 1; fi
+            served=$(grep -n "^python3 $new_release/deploy/release_record.py /etc/pyracast/host.json serving$" /calls | cut -d: -f1)
+            started=$(grep -n "$new_release/deploy/compose.yaml up -d --wait --wait-timeout 180$" /calls | head -n 1 | cut -d: -f1)
+            [[ -n $served && -n $started && $served -lt $started ]]
             ;;
         esac
         if [[ $MODE == retry-* ]]; then

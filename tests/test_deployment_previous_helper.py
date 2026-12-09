@@ -23,6 +23,9 @@ DEPLOY = ROOT / "deploy"
 FIRST_UPGRADE = "7c7c272"
 # The helper of the release production serves when this one is installed: main at 4d94243c.
 PREVIOUS_RELEASE = "4d94243c"
+# The released helper that recovers the first release carrying the restore hold; the hosted Python
+# job fetches this one revision, so its control never skips.
+RELEASED_MAIN = "c6d7f69b8148880c71afe63e0102724ceca50ca6"
 FIRST_UPGRADE_STOP_ORDER = (
     ("660", ("dispatcher",)),
     ("660", ("worker", "notifications")),
@@ -192,15 +195,35 @@ def main_source(name: str, commit: str = FIRST_UPGRADE) -> str | None:
     return result.stdout if result.returncode == 0 else None
 
 
-def first_upgrade_helper(root: Path, commit: str = FIRST_UPGRADE) -> Path:
-    # Read from git, never vendored; a shallow checkout (CI) lacks that history.
+def helper_sources(commit: str) -> dict[str, str] | None:
+    # Read from git, never vendored.
     sources = {name: main_source(name, commit) for name in FIRST_UPGRADE_HELPER_FILES}
     if any(source is None for source in sources.values()):
-        pytest.skip(f"Needs the history of main at {commit}; CI checks out one commit.")
+        return None
+    return {name: str(source) for name, source in sources.items()}
+
+
+def written_helper(root: Path, sources: dict[str, str]) -> Path:
     (root / "deploy").mkdir(parents=True)
     for name, source in sources.items():
-        (root / "deploy" / name).write_text(str(source), encoding="utf-8")
+        (root / "deploy" / name).write_text(source, encoding="utf-8")
     return root
+
+
+def first_upgrade_helper(root: Path, commit: str = FIRST_UPGRADE) -> Path:
+    sources = helper_sources(commit)
+    if sources is None:
+        pytest.skip(f"Needs the history of main at {commit}; CI checks out one commit.")
+    return written_helper(root, sources)
+
+
+def released_helper(root: Path) -> Path:
+    sources = helper_sources(RELEASED_MAIN)
+    if sources is None:
+        pytest.fail(
+            f"Fetch the released helper: git fetch --no-tags --depth=1 origin {RELEASED_MAIN}"
+        )
+    return written_helper(root, sources)
 
 
 def helper_root(helper: str, tmp_path: Path) -> Path:
@@ -1446,3 +1469,72 @@ def test_admit_refuses_options_it_does_not_know_and_writes_nothing(
 def test_a_retry_names_the_run_whose_claim_it_continues() -> None:
     with pytest.raises(ValueError, match="names its run"):
         release_record.Admission(revision=HELD_REVISION, retry=True)
+
+
+HOLD_ADVICE = (
+    "An application served after that dump, so the restore holds mail and scheduled work until "
+    "a person lifts the hold ('Restore a backup' in the deployment guide)."
+)
+
+
+def advice_for(tmp_path: Path, session: dict[str, object] | None) -> tuple[Maintenance, str]:
+    maintenance = Maintenance(tmp_path / "host")
+    maintenance.host.marker.write_text("m", encoding="utf-8")
+    if session is not None:
+        maintenance.host.state.mkdir()
+        maintenance.host.session.write_text(json.dumps(session), encoding="utf-8")
+    return maintenance, release_record.recovery(maintenance.host)
+
+
+@pytest.mark.parametrize(
+    "session",
+    [
+        pytest.param(REPLACED, id="written before the evidence existed"),
+        pytest.param(REPLACED | {"quiet_since_dump": False}, id="served"),
+        pytest.param(REPLACED | {"restoring": True}, id="restoring claim without target"),
+        pytest.param(REPLACED | {"quiet_since_dump": "yes"}, id="malformed"),
+    ],
+)
+def test_the_advice_names_the_hold_once_an_application_may_have_served_after_the_dump(
+    tmp_path: Path, session: dict[str, object]
+) -> None:
+    maintenance, printed = advice_for(tmp_path, session)
+
+    assert printed.count("reset_database.py") == 1
+    assert maintenance.host.command(f"restore --confirm {ARCHIVE}") in printed
+    assert printed.endswith(HOLD_ADVICE)
+    assert "None" not in printed
+
+
+def test_the_advice_after_a_quiet_dump_keeps_its_text(tmp_path: Path) -> None:
+    maintenance, printed = advice_for(tmp_path, REPLACED | {"quiet_since_dump": True})
+
+    assert printed == (
+        f"The database changed in this maintenance: {maintenance.host.session} names {ARCHIVE}, "
+        "which holds the data the previous release served.\n"
+        "Release a forward fix, or recover with: "
+        f"{maintenance.host.command(f'restore --confirm {ARCHIVE}')}"
+    )
+
+
+def test_the_advice_for_an_unchanged_database_keeps_the_abort(tmp_path: Path) -> None:
+    maintenance, printed = advice_for(tmp_path, None)
+
+    assert printed == (
+        "The database is unchanged in this maintenance. Recover with: "
+        f"{maintenance.host.command('abort')}"
+    )
+
+
+def test_the_released_helper_restores_a_quiet_session_this_checkout_recorded(
+    tmp_path: Path,
+) -> None:
+    root = released_helper(tmp_path / "released")
+    maintenance = Maintenance(tmp_path / "host")
+    maintenance.release(migrates=True)
+
+    result = run_helper(root, maintenance.state, f"restore --confirm {maintenance.runs[0]}")
+
+    assert result.returncode == 0, result.stderr
+    assert (maintenance.state / "served").read_text(encoding="utf-8") == "current"
+    assert not maintenance.host.marker.exists()

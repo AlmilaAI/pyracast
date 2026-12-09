@@ -414,3 +414,91 @@ test("a member sees the pending approval status without email settings controls"
     ).toBeVisible();
     await expect(panel.locator("input, select, button")).toHaveCount(0);
 });
+
+const RESTORED = {
+    en: {
+        history: "Forecast email history",
+        reason: "Delivery could not be confirmed after recovery",
+        recipients: "Recipients not known",
+    },
+    tr: {
+        history: "Tahmin e-postası geçmişi",
+        reason: "Kurtarma sonrasında e-postanın ulaşıp ulaşmadığı doğrulanamadı",
+        recipients: "Alıcılar bilinmiyor",
+    },
+} as const;
+
+for (const role of ["admin", "viewer"] as const) {
+    for (const language of ["en", "tr"] as const) {
+        test(`history says a slot recorded after a recovery may have gone out to unknown recipients (${role}, ${language})`, async ({
+            page,
+        }) => {
+            await page.setViewportSize({ width: 390, height: 844 });
+            const account = await mockApi(page);
+            account.current = accountWith({ language_preference: language });
+            await page.route("**/api/session/", (route) =>
+                route.fulfill({
+                    json: { ...sessionIdentity(account.current), language },
+                }),
+            );
+            await page.route("**/api/tenants/", (route) =>
+                route.fulfill({
+                    json: paged([
+                        tenantRow({ id: 1, name: "Sunfield Energy", role }),
+                    ]),
+                }),
+            );
+            await plantList(page, null);
+            await reminders(page, "sending", role === "admin", [
+                {
+                    id: 1,
+                    scheduled_for: "2026-01-01T05:00:00Z",
+                    status: "skipped",
+                    last_error: "restored",
+                    recipient_count: null,
+                    recipients: null,
+                    recipient_roles: null,
+                    collected_at: null,
+                    source_age_seconds: null,
+                    stale: false,
+                    sent_at: null,
+                    late: null,
+                    forecast_status: null,
+                    forecast_complete: null,
+                },
+            ]);
+            await page.goto(
+                `/app/w/1/plants/${region.id}/settings/?view=reminders`,
+            );
+            const text = RESTORED[language];
+            await page
+                .getByText(text.history, { exact: true })
+                .filter({ visible: true })
+                .click();
+            const row = page
+                .getByRole("table", { name: text.history })
+                .getByRole("row")
+                .nth(1);
+
+            await expect(row).toContainText(text.reason);
+            await expect(row).toContainText(text.recipients);
+            await expect(row).not.toContainText(user.email);
+        });
+    }
+}
+
+test("a plant whose last forecast email was recorded after a recovery says it is not known whether it was sent", async ({
+    page,
+}) => {
+    await mockApi(page);
+    await plantList(page, {
+        state: "sending",
+        last_delivery: { ...LAST, status: "skipped", last_error: "restored" },
+    });
+    await page.goto("/app/");
+    const card = page.getByRole("button", { name: /East array/ });
+    await expect(card.locator("p")).toHaveText([
+        "5 MWp",
+        "Forecast email: Not known whether sent",
+    ]);
+});

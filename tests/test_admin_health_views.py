@@ -31,6 +31,7 @@ from tests.support.domain import make_system
 from tests.support.metering import connected
 from tests.support.method_issues import enroll, neutral_plant
 from tests.support.official_schedule import stored_snapshot, verified_schedule
+from tests.support.restore_hold import hold
 from tests.support.weather_loads import (
     ANNUAL_FLOOR,
     AS_OF,
@@ -739,3 +740,46 @@ def test_workspace_people_never_reach_the_console_lists_of_waiting_steps(
         response = client.get(url)
         assert response.status_code == 302, url
         assert response["Location"].startswith(reverse("admin:login")), url
+
+
+@pytest.mark.parametrize(
+    ("language", "label", "help_text"),
+    [
+        (
+            "en",
+            "Background work held after a restore",
+            "Nothing the restored database held open is sent and no scheduled work runs until "
+            "the operator lifts the hold on the server.",
+        ),
+        (
+            "tr",
+            "Geri yüklemeden sonra arka plan işleri bekletiliyor",
+            "Geri yüklenen veritaban\u0131nda bekleyen hiçbir şey gönderilmiyor; "
+            "operatör bekletmeyi sunucuda kald\u0131rana kadar zamanlanm\u0131ş işler "
+            "çal\u0131şm\u0131yor.",
+        ),
+    ],
+)
+def test_a_standing_restore_hold_is_the_first_health_item(
+    monkeypatch: pytest.MonkeyPatch, language: str, label: str, help_text: str
+) -> None:
+    system = make_system(approved=True)
+    recent_forecast(system)
+    for phase in DispatcherPhase.values:
+        record_dispatch_phase(phase, NOW)
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
+    hold()
+    client, _ = verified_admin()
+
+    overview = client.get("/admin/", headers={"Accept-Language": language})
+
+    first = overview.context["health_summary"].checks[0]
+    assert (first.key, first.label, first.help, first.category) == (
+        "restore_hold",
+        label,
+        help_text,
+        "action",
+    )
+    assert first.action_url.endswith("#dispatch-title")
+    page = overview.content.decode()
+    assert escape(label) in page

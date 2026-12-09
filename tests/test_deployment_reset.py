@@ -25,7 +25,7 @@ import pytest
 from django.contrib.auth.models import User
 from django.db import connection
 
-from deploy import backup, reset_database
+from deploy import backup, release_record, reset_database
 from deploy.reset_database import Host, RefusedError
 from pyracast.accounts.models import Tenant
 from pyracast.connections.models import ProviderAccount, SiteBinding
@@ -37,6 +37,7 @@ from tests.support.reset_host import (
     APPLICATION,
     BACKEND_IMAGE,
     EDGE,
+    HOLD_RECOVERY,
     REVISION,
     START_UNIT,
     SUPPORT,
@@ -1855,3 +1856,207 @@ def test_every_helper_command_withdraws_the_release_run_claim_before_its_first_c
     assert commands.claims[:changed] == [claim] * changed
     assert set(commands.claims[changed:]) == {CLAIM}
     assert release_run(host).read_text() == CLAIM
+
+
+HOLD = "run --rm --no-deps api pyracast hold_after_restore --archive "
+HELD = "Mail and scheduled work are held and every session has ended."
+RELEASE_TARGET = "c" * 40 + "-fedcba987654"
+
+
+def holds(commands: FakeCommands, name: str) -> list[int]:
+    return [
+        position for position, call in enumerate(commands.calls) if HOLD + name in " ".join(call)
+    ]
+
+
+def started(commands: FakeCommands) -> bool:
+    return any("up" in call and call[-1] == "180" for call in commands.calls)
+
+
+def fetched_hourly_backup(
+    host: Host, commands: FakeCommands, monkeypatch: pytest.MonkeyPatch
+) -> str:
+    fake_bucket(monkeypatch, {FOREIGN_OBJECT: json.dumps(commands.live).encode()})
+    host.marker.parent.mkdir(parents=True)
+    host.marker.touch()
+    commands.running = set(SUPPORT)
+    return FOREIGN_OBJECT
+
+
+def recorded_release(host: Host, commands: FakeCommands, tmp_path: Path) -> str:
+    """The installer's record of its pre-release dump, taken after it stopped every writer."""
+    host.state.mkdir(parents=True, exist_ok=True)
+    marker = json.dumps({"revision": REVISION, "started_at": "2026-12-08T10:00:00Z"})
+    reset_database.write_synced(host.marker, marker + "\n")
+    kept_archive(host, FOREIGN_OBJECT).write_text(json.dumps(commands.live))
+    record = tmp_path / "prerelease-backup.json"
+    record.write_text(json.dumps({"object": FOREIGN_OBJECT, "counts": commands.live}))
+    release_record.record_session(host, record, RELEASE_TARGET)
+    commands.running = set(SUPPORT)
+    return FOREIGN_OBJECT
+
+
+def served_release(host: Host, commands: FakeCommands, monkeypatch: pytest.MonkeyPatch) -> int:
+    """The installer's step right before it starts the new release's containers."""
+    monkeypatch.setattr(reset_database, "load_host", lambda _path: host)
+    served = release_record.main([str(host.config), "serving"])
+    commands.running = APPLICATION | EDGE | SUPPORT
+    fail_release(commands, host)
+    return served
+
+
+@pytest.mark.parametrize("evidence", ["fetched backup", "session without the field", "malformed"])
+def test_a_restore_without_evidence_of_a_quiet_dump_holds_before_it_starts_anything(
+    host: Host,
+    commands: FakeCommands,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    evidence: str,
+) -> None:
+    if evidence == "fetched backup":
+        name = fetched_hourly_backup(host, commands, monkeypatch)
+    elif evidence == "malformed":
+        name = installer_maintenance(host, commands, quiet_since_dump="yes")
+    else:
+        name = installer_maintenance(host, commands)
+
+    reset_database.restore(host, name)
+
+    held = holds(commands, name)
+    assert len(held) == 1
+    checked = max(commands.calls.index(call) for call in commands.calls if "--check" in call)
+    assert checked < held[0] < full_start(commands)
+    printed = capsys.readouterr().out
+    assert HOLD_RECOVERY in printed
+    assert HELD in printed
+    assert not host.marker.exists()
+
+
+def test_a_restore_whose_hold_fails_starts_nothing_and_holds_again_when_run_again(
+    host: Host, commands: FakeCommands
+) -> None:
+    name = installer_maintenance(host, commands)
+    commands.fail = "hold_after_restore"
+
+    with pytest.raises(subprocess.CalledProcessError):
+        reset_database.restore(host, name)
+
+    assert host.marker.exists()
+    assert not started(commands)
+    commands.fail = None
+    commands.calls.clear()
+    reset_database.restore(host, name)
+    assert len(holds(commands, name)) == 1
+    assert not host.marker.exists()
+
+
+def test_only_the_dump_the_installer_took_after_stopping_every_writer_catches_up(
+    host: Host, commands: FakeCommands, tmp_path: Path
+) -> None:
+    name = recorded_release(host, commands, tmp_path)
+
+    assert json.loads(host.session.read_text()).get("quiet_since_dump") is True
+    reset_database.restore(host, name)
+    assert holds(commands, name) == []
+    assert not host.marker.exists()
+
+
+def test_a_prepared_archive_restored_before_anything_served_catches_up(
+    host: Host, commands: FakeCommands, uploads: dict[str, bytes]
+) -> None:
+    name = prepared(host, uploads)
+
+    reset_database.restore(host, name)
+
+    assert holds(commands, name) == []
+
+
+@pytest.mark.parametrize("archive", ["prepared", "installer"])
+@pytest.mark.parametrize("failure", ["readiness", "systemctl start"])
+def test_a_restore_that_served_before_its_start_failed_holds_when_run_again(
+    host: Host, commands: FakeCommands, uploads: dict[str, bytes], archive: str, failure: str
+) -> None:
+    name = (
+        prepared(host, uploads) if archive == "prepared" else installer_maintenance(host, commands)
+    )
+    commands.running = set(SUPPORT)
+    if failure == "readiness":
+        commands.ready = False
+    else:
+        commands.fail = "systemctl start"
+
+    with pytest.raises(reset_database.StartFailedError):
+        reset_database.restore(host, name)
+
+    assert json.loads(host.session.read_text()).get("quiet_since_dump", False) is False
+    commands.ready, commands.fail = True, None
+    commands.calls.clear()
+    reset_database.restore(host, name)
+    assert len(holds(commands, name)) == 1
+
+
+def test_a_restore_after_an_abort_that_served_holds(
+    host: Host, commands: FakeCommands, uploads: dict[str, bytes]
+) -> None:
+    name = prepared(host, uploads)
+    commands.ready = False
+    with pytest.raises(reset_database.StartFailedError):
+        reset_database.abort(host)
+    commands.ready = True
+
+    reset_database.restore(host, name)
+
+    assert len(holds(commands, name)) == 1
+
+
+def test_a_restore_of_the_pre_reset_archive_after_a_release_served_holds(
+    host: Host,
+    commands: FakeCommands,
+    uploads: dict[str, bytes],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    name = prepared(host, uploads)
+    reset_database.reset(host, name)
+    record = tmp_path / "prerelease-backup.json"
+    record.write_text(json.dumps({"object": FOREIGN_OBJECT, "counts": commands.live}))
+    release_record.record_session(host, record, RELEASE_TARGET)
+    served = served_release(host, commands, monkeypatch)
+
+    reset_database.restore(host, name)
+
+    assert len(holds(commands, name)) == 1
+    assert served == 0
+
+
+def test_a_retry_that_inherits_an_older_installers_session_holds(
+    host: Host, commands: FakeCommands, tmp_path: Path
+) -> None:
+    name = installer_maintenance(host, commands)
+    record = tmp_path / "prerelease-backup.json"
+    record.write_text(json.dumps({"object": FOREIGN_OBJECT, "counts": commands.live}))
+    release_record.record_session(host, record, RELEASE_TARGET)
+
+    reset_database.restore(host, name)
+
+    assert len(holds(commands, name)) == 1
+
+
+def test_a_start_that_cannot_clear_the_quiet_dump_evidence_starts_nothing(
+    host: Host, commands: FakeCommands, uploads: dict[str, bytes], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    prepared(host, uploads)
+    write_text = Path.write_text
+
+    def refuse_session(path: Path, data: str, *args: Any, **kwargs: Any) -> int:
+        if path.name.startswith(host.session.name):
+            raise OSError(28, "No space left on device")
+        return write_text(path, data, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "write_text", refuse_session)
+
+    with pytest.raises(OSError, match="No space left"):
+        reset_database.abort(host)
+
+    assert not started(commands)
+    assert host.marker.exists()
