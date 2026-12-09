@@ -242,7 +242,7 @@ def unreadable_weather(now: datetime) -> QuerySet[MethodCheck]:
     )
 
 
-def _pending(now: datetime) -> list[int]:
+def pending_method_job_ids(now: datetime) -> list[int]:
     outside_update_zone = (
         Q(status__in=WAITING)
         & ~Q(plant__region__timezone__in=QUALIFIED_ZONES)
@@ -263,7 +263,7 @@ def dispatch_method_issues(actor: Actor[[int], None], now: datetime) -> PhaseOut
     try:
         published = publish_after(
             partial(_schedule_enrolled, now),
-            partial(_pending, now),
+            partial(pending_method_job_ids, now),
             actor,
             logger=logger,
             phase="method",

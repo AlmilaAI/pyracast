@@ -13,12 +13,12 @@ from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Literal, TypeGuard
+from typing import Any, Literal, TypedDict, TypeGuard
 
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from deploy import host, probe_origin_pull, restart_budget
+from deploy import backup, host, lasting_failures, probe_origin_pull, restart_budget
 from deploy.backup import compose_command
 from deploy.operations_log import report
 
@@ -58,6 +58,7 @@ STOPPED_UNIT_STATES = ("failed", "inactive")
 # The unit's TimeoutStartSec leaves 90 s after this deadline for the reports.
 DEADLINE_SECONDS = 210
 DELIVERY_INTERVAL_SECONDS = 300
+UNREADABLE = "unreadable"
 # Equals the delivery health check key; host scripts cannot import pyracast.
 STEPS_WAITING = "steps_waiting_for_platform_admin"
 DELIVERY_CHECKED = Path("/var/lib/pyracast/delivery-checked")
@@ -65,7 +66,8 @@ MEMINFO = Path("/proc/meminfo")
 # Traefik renews at one third of the lifetime; below a quarter its renewal has failed for days.
 CERTIFICATE_WARNING_FRACTION = 0.25
 ORIGIN_PULL_WAIT_SECONDS = 5.0
-RELEASE_BLOCKED_WARNING_SECONDS = 3600
+# A normal release holds its marker for a few minutes; one that reaches this has hit a fault bound.
+RELEASE_BLOCKED_WARNING_SECONDS = 30 * 60
 
 
 class Run:
@@ -203,10 +205,17 @@ def recorded(path: Path) -> dict[str, Any]:
 
 
 def check_backup_age() -> None:
-    if host.minimum_age(recorded(host.LAST_BACKUP).get("mark")) > host.BACKUP_MAX_AGE_SECONDS:
+    # Hourly backups skip while a marker stands, so the bound also counts from a maintenance's end.
+    backed_up = host.minimum_age(recorded(host.LAST_BACKUP).get("mark"))
+    unblocked = host.minimum_age(recorded(host.LAST_RELEASE_BLOCK).get("mark"))
+    if min(backed_up, unblocked) > host.BACKUP_MAX_AGE_SECONDS:
         report(
             "pyracast_backup_failed", "ERROR", reason="last_verified_backup_older_than_90_minutes"
         )
+
+
+def record_release_block() -> None:
+    backup.write_atomically(host.LAST_RELEASE_BLOCK, json.dumps({"mark": host.clock_mark()}))
 
 
 def check_release_blocked() -> None:
@@ -219,7 +228,7 @@ def check_release_blocked() -> None:
             "pyracast_release_blocked",
             "WARNING",
             hours=round(age / 3600, 1),
-            recovery="over_an_hour",
+            recovery="longer_than_a_release",
         )
 
 
@@ -571,34 +580,94 @@ def check_runtime(run: Run, compose: list[str]) -> dict[str, object]:
     return recover(run, compose)
 
 
-def check_delivery(run: Run, compose: list[str]) -> None:
+class FailingDelivery(TypedDict):
+    alarms: dict[str, int]
+    dispatch_phases: list[str]
+    broker_unreachable: bool
+    missing_queues: list[str]
+    unconsumed_queues: list[str]
+
+
+@dataclass(frozen=True)
+class UnreadableDelivery:
+    exit_status: int
+
+
+def delivery_due() -> bool:
     if (
         DELIVERY_CHECKED.exists()
         and time.time() - DELIVERY_CHECKED.stat().st_mtime < DELIVERY_INTERVAL_SECONDS
     ):
-        return
+        return False
     DELIVERY_CHECKED.touch()
+    return True
+
+
+def read_delivery(run: Run, compose: list[str]) -> FailingDelivery | UnreadableDelivery | None:
+    """None when the report is healthy."""
     result = run.command(
         [*compose, "exec", "-T", "api", "pyracast", "check_delivery_health"], capture_output=True
     )
-    if result.returncode:
-        failing = failing_delivery(result.stdout)
-        if failing is None:
+    if not result.returncode:
+        return None
+    failing = failing_delivery(result.stdout)
+    # A failed check whose report names no cause cannot be read for one.
+    if failing is None or not failure_names(failing):
+        return UnreadableDelivery(result.returncode)
+    return failing
+
+
+def failure_names(delivery: FailingDelivery | UnreadableDelivery) -> set[str]:
+    """Field and check names, never queue or phase names, so the alert's label set stays small."""
+    if isinstance(delivery, UnreadableDelivery):
+        return {UNREADABLE}
+    named = {
+        "dispatch_phases": delivery["dispatch_phases"],
+        "broker_unreachable": delivery["broker_unreachable"],
+        "missing_queues": delivery["missing_queues"],
+        "unconsumed_queues": delivery["unconsumed_queues"],
+    }
+    return {key for key, count in delivery["alarms"].items() if count} | {
+        name for name, failing in named.items() if failing
+    }
+
+
+def report_delivery(delivery: FailingDelivery | UnreadableDelivery, lasting: list[str]) -> None:
+    checks = ",".join(name for name in lasting if name != STEPS_WAITING)
+    if isinstance(delivery, UnreadableDelivery):
+        if checks:
             report(
                 "pyracast_delivery_unhealthy",
                 "ERROR",
                 outcome="unreadable",
-                exit_status=result.returncode,
+                exit_status=delivery.exit_status,
+                checks=checks,
             )
-        else:
-            waiting = failing["alarms"].pop(STEPS_WAITING, 0)
-            if waiting:
-                report("pyracast_steps_waiting_for_platform_admin", "WARNING", plants=waiting)
-            if not waiting or any(failing.values()):
-                report("pyracast_delivery_unhealthy", "ERROR", **failing)
+        return
+    if STEPS_WAITING in lasting:
+        plants = delivery["alarms"][STEPS_WAITING]
+        report("pyracast_steps_waiting_for_platform_admin", "WARNING", plants=plants)
+    if checks:
+        alarms = {key: count for key, count in delivery["alarms"].items() if key != STEPS_WAITING}
+        report(
+            "pyracast_delivery_unhealthy", "ERROR", **{**delivery, "alarms": alarms}, checks=checks
+        )
 
 
-def failing_delivery(output: str) -> dict[str, Any] | None:
+def check_delivery(run: Run, compose: list[str]) -> None:
+    if not delivery_due():
+        return
+    delivery = read_delivery(run, compose)
+    persistence = lasting_failures.observe(
+        set() if delivery is None else failure_names(delivery),
+        keep_others=isinstance(delivery, UnreadableDelivery),
+    )
+    if delivery is not None:
+        report_delivery(delivery, persistence.lasting)
+    lasting_failures.store(persistence)
+
+
+def failing_delivery(output: str) -> FailingDelivery | None:
     try:
         printed = json.loads(output)
     except ValueError:
@@ -608,17 +677,27 @@ def failing_delivery(output: str) -> dict[str, Any] | None:
     alarms = printed.get("alarms")
     phases = printed.get("unhealthy_dispatch_phases")
     broker = printed.get("broker")
-    if not (isinstance(alarms, dict) and isinstance(phases, list) and isinstance(broker, dict)):
-        return None
-    queues = broker.get("queues", {})
-    if not (isinstance(queues, dict) and all(isinstance(state, dict) for state in queues.values())):
+    missing = printed.get("missing_queues")
+    unconsumed = printed.get("unconsumed_queues")
+    if not (
+        isinstance(alarms, dict)
+        and isinstance(phases, list)
+        and isinstance(broker, dict)
+        and is_names(missing)
+        and is_names(unconsumed)
+    ):
         return None
     return {
         "alarms": alarms,
         "dispatch_phases": phases,
         "broker_unreachable": broker.get("reachable") is not True,
-        "missing_queues": [name for name, state in queues.items() if state.get("missing")],
+        "missing_queues": missing,
+        "unconsumed_queues": unconsumed,
     }
+
+
+def is_names(value: object) -> TypeGuard[list[str]]:
+    return isinstance(value, list) and all(isinstance(name, str) for name in value)
 
 
 def certificate_validity(
@@ -669,6 +748,8 @@ def supervise(run: Run, release: Path) -> dict[str, object]:
     run.step("capacity", check_capacity)
     if host.RELEASE_BLOCKED.exists():
         run.step("release_blocked", check_release_blocked)
+        run.step("release_block_mark", record_release_block)
+        run.step("delivery_failures", lasting_failures.forget)
         return {"state": "blocked"}
     run.step("backup_age", check_backup_age)
     run.step("rehearsal", check_rehearsal)
@@ -676,6 +757,7 @@ def supervise(run: Run, release: Path) -> dict[str, object]:
     if unit != "active":
         if unit in STOPPED_UNIT_STATES:
             run.step("unit", check_stopped_unit, run)
+        run.step("delivery_failures", lasting_failures.forget)
         return {"state": "unit_failed", "unit_state": str(unit or "unknown")}
     compose = compose_command(release)
     heartbeat = run.step("runtime", check_runtime, run, compose)

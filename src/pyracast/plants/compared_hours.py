@@ -63,7 +63,8 @@ def rounded_mean(values: Sequence[float]) -> float | None:
     with localcontext() as context:
         context.rounding = ROUND_HALF_UP
         mean = sum(Decimal(repr(value)) for value in values) / Decimal(len(values))
-        return float(mean.quantize(_HUNDREDTH))
+        rounded = mean.quantize(_HUNDREDTH)
+        return float(rounded) if rounded else 0.0
 
 
 def rounded_sum(values: Sequence[float]) -> float | None:

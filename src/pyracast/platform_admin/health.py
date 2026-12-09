@@ -79,6 +79,23 @@ PRESENTATION: Mapping[str, Presentation] = {
         PLANTS,
         "action",
     ),
+    "overdue_method_jobs": Presentation(
+        gettext_lazy("Delayed morning updates"),
+        gettext_lazy(
+            "The morning update has not started on time. Check the dispatcher and worker."
+        ),
+        PLANTS,
+        "action",
+    ),
+    "interrupted_method_jobs": Presentation(
+        gettext_lazy("Interrupted morning updates"), RECOVERS, PLANTS, "action"
+    ),
+    "failed_method_jobs": Presentation(
+        gettext_lazy("Failed morning updates"),
+        gettext_lazy("Review the recorded error of the plant's morning update."),
+        PLANTS,
+        "review",
+    ),
     "morning_weather_late": Presentation(
         gettext_lazy("Morning weather data late"),
         gettext_lazy("Some weather data was late on at least 3 mornings in the last 14 days."),
@@ -320,6 +337,18 @@ def presented(key: str, count: int) -> HealthCheck:
     )
 
 
+def queue_check(key: str, label: str, help_text: str, queues: list[str]) -> HealthCheck:
+    return HealthCheck(
+        key=key,
+        label=label,
+        count=len(queues),
+        help=help_text % {"queues": ", ".join(queues)},
+        action_url=f"{reverse('admin:workspace_operations')}#queues-title",
+        action_label=_("Review queues"),
+        category="action",
+    )
+
+
 def summarize_health(report: HealthReport) -> HealthSummary:
     checks = [presented(key, report.counts[key]) for key in PRESENTATION if report.counts[key] > 0]
     unhealthy_phases = [state for state in report.phases if not state.healthy]
@@ -340,18 +369,27 @@ def summarize_health(report: HealthReport) -> HealthSummary:
     if missing := report.missing_queues:
         checks.insert(
             0,
-            HealthCheck(
-                key="missing_queues",
-                label=_("Missing message queues"),
-                count=len(missing),
-                help=_(
+            queue_check(
+                "missing_queues",
+                _("Missing message queues"),
+                _(
                     "The broker has not declared %(queues)s, so nothing consumes its messages. "
                     "Check that its worker runs."
-                )
-                % {"queues": ", ".join(missing)},
-                action_url=f"{reverse('admin:workspace_operations')}#queues-title",
-                action_label=_("Review queues"),
-                category="action",
+                ),
+                missing,
+            ),
+        )
+    if unconsumed := report.unconsumed_queues:
+        checks.insert(
+            0,
+            queue_check(
+                "unconsumed_queues",
+                _("Message queues without a worker"),
+                _(
+                    "%(queues)s holds messages, but nothing consumes them. "
+                    "Check that its worker runs."
+                ),
+                unconsumed,
             ),
         )
     if report.broker_unreachable:

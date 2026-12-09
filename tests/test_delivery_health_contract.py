@@ -32,6 +32,9 @@ COUNTERS = (
     "provider_cooldowns",
     "blocked_provider_credentials",
     "weather_key_refused",
+    "overdue_method_jobs",
+    "interrupted_method_jobs",
+    "failed_method_jobs",
     "overdue_collections",
     "interrupted_collections",
     "failed_collections",
@@ -82,6 +85,10 @@ def assert_contract(report: dict[str, object], failed: bool) -> None:
     assert isinstance(phases, list)
     assert set(phases) <= set(DispatcherPhase.values)
     assert all(type(phase) is str for phase in phases)
+    for key in ("missing_queues", "unconsumed_queues"):
+        queues = report[key]
+        assert isinstance(queues, list), key
+        assert all(type(queue) is str for queue in queues), key
     for key in COUNTERS:
         value = report[key]
         assert type(value) is int, key

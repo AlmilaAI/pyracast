@@ -242,6 +242,15 @@ def alarm(host: Host, state: RecoveryState) -> None:
     )
 
 
+def retrying() -> None:
+    # The next run retries; once the tries are spent it alarms attempts_spent.
+    print_safely(
+        f"Release recovery: {RecoveryState.START_FAILED.value}. The host retries; see 'A release "
+        "that fails during maintenance' in the deployment guide.",
+        error=True,
+    )
+
+
 def recovered(revision: str | None, state: RecoveryState) -> None:
     operations_log.report(
         "pyracast_release_recovered", "WARNING", revision=revision, recovery=state.value
@@ -341,18 +350,18 @@ def run_attempt(host: Host, progress: Progress, attempt: Attempt) -> int:
         # Only a cleanup that wrote the marker back and saw nothing running has stopped.
         if error.marker == "held" and error.running == set():
             record_phase(host, progress, "stopped")
-        alarm(host, RecoveryState.START_FAILED)
+        retrying()
         return 1
     except RefusedError as error:
         print_safely(f"Release recovery refused: {error}", error=True)
         record_phase(host, progress, "stopped")
-        alarm(host, RecoveryState.START_FAILED)
+        retrying()
         return 1
     except Exception as error:
         print_safely(reset_database.outcome("Release recovery", error), error=True)
         if attempt.failed_phase is not None:
             record_phase(host, progress, attempt.failed_phase)
-        alarm(host, RecoveryState.START_FAILED)
+        retrying()
         return 1
     record_phase(host, progress, "done")
     recovered(attempt.revision, attempt.recovered)
