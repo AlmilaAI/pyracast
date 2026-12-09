@@ -15,7 +15,7 @@ from django.utils import timezone
 
 from pyracast.accounts.authorization import Member, Platform
 from pyracast.accounts.models import Membership, Tenant
-from pyracast.epias import EpiasDay, EpiasError, EpiasPlant, EpiasReading
+from pyracast.epias import TIMEZONE, EpiasDay, EpiasError, EpiasPlant, EpiasReading
 from pyracast.forecasts.models import CollectionJob, RequestAttempt
 from pyracast.metering.jobs import (
     LEASE_DURATION,
@@ -174,19 +174,12 @@ def test_daily_reconciliation_preserves_acquisitions_and_history(
     )
     assert acquisitions.count() == 2
     assert acquisitions[0].content_sha256 == acquisitions[1].content_sha256
+    market_midnight = datetime.combine(initial.target_date, datetime.min.time(), tzinfo=TIMEZONE)
     assert acquisitions[0].readings[0] == {
-        "provider_timestamp": datetime.combine(
-            initial.target_date, datetime.min.time(), tzinfo=timezone.get_current_timezone()
-        ).isoformat(),
+        "provider_timestamp": market_midnight.isoformat(),
         "hour": "00:00",
-        "period_start": datetime.combine(
-            initial.target_date, datetime.min.time(), tzinfo=timezone.get_current_timezone()
-        ).isoformat(),
-        "period_end": datetime.combine(
-            initial.target_date, datetime.min.time(), tzinfo=timezone.get_current_timezone()
-        )
-        .replace(hour=1)
-        .isoformat(),
+        "period_start": market_midnight.isoformat(),
+        "period_end": market_midnight.replace(hour=1).isoformat(),
         "total_mwh": "1.5",
         "sun_mwh": None,
     }

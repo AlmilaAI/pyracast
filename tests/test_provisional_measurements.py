@@ -9,8 +9,11 @@ from pyracast.metering.models import EpiasCollectionJob, EpiasConnection
 from pyracast.plants.measurements import (
     MEASUREMENT_POLICY,
     latest_measurement_day,
+    meter_hours_by_source,
     production_identity_current,
     select_measurements,
+    select_plant_meter,
+    select_provider_measurements,
     selection_fingerprint,
 )
 from pyracast.plants.models import CalibrationRun, PlantConfiguration, ProductionObservation
@@ -70,6 +73,62 @@ def test_latest_per_source_never_backfills_an_older_acquisition(
     assert old_settlement.pk not in ids
     assert latest.pk in ids
     assert len(rows) == 3
+
+
+ANSWERS_WITHOUT_A_READING = [
+    pytest.param([], id="no-rows"),
+    pytest.param(hourly_readings([None] * 24), id="no-totals"),
+    pytest.param(
+        [{**row, "reported": False} for row in hourly_readings(["20"] * 24)], id="unreported"
+    ),
+]
+
+
+@pytest.mark.parametrize("kind", ["realtime_generation", "settlement_injection"])
+@pytest.mark.parametrize("readings", ANSWERS_WITHOUT_A_READING)
+def test_an_answer_without_a_reading_never_hides_an_earlier_one(
+    source: tuple[PlantConfiguration, EpiasConnection],
+    kind: str,
+    readings: list[dict[str, object]],
+) -> None:
+    configuration, _ = source
+    earlier = acquisition(source, kind, values=["20"] * 24)
+    acquisition(source, kind, minute=1, readings=readings)
+    start, end = local_day_bounds(DAY, configuration.timezone)
+    hours = meter_hours_by_source(configuration.plant, start, end, NOW)
+    collected = {start + timedelta(hours=hour): 20.0 for hour in range(24)}
+    assert (hours.provisional, hours.settlement) == (
+        (collected, {}) if kind == "realtime_generation" else ({}, collected)
+    )
+    for rows, ids in (
+        select_measurements(configuration, start, end, NOW),
+        select_provider_measurements(configuration, start, end, NOW),
+    ):
+        assert [(row.energy_mwh, row.source) for row in rows] == [(20, kind)] * 24
+        assert ids == [earlier.pk]
+    meter, dropped = select_plant_meter(configuration.plant, start, end, NOW)
+    assert [(row.energy_mwh, row.quality) for row in meter] == [(20, "valid")] * 24
+    assert dropped == 0
+    assert latest_measurement_day(configuration, end, NOW, 0) == DAY
+
+
+def test_an_empty_reread_keeps_a_partial_answer_until_an_answer_with_readings_replaces_it(
+    source: tuple[PlantConfiguration, EpiasConnection],
+) -> None:
+    configuration, _ = source
+    partial = acquisition(source, values=["5", None, "7"])
+    acquisition(source, minute=1, values=[])
+    start, end = local_day_bounds(DAY, configuration.timezone)
+    rows, ids = select_measurements(configuration, start, end, NOW)
+    assert [(row.starts_at, row.energy_mwh) for row in rows] == [
+        (start, 5),
+        (start + timedelta(hours=2), 7),
+    ]
+    assert ids == [partial.pk]
+    zeros = acquisition(source, minute=2, values=["0"] * 24)
+    rows, ids = select_measurements(configuration, start, end, NOW)
+    assert [row.energy_mwh for row in rows] == [0] * 24
+    assert ids == [zeros.pk]
 
 
 def test_equal_energy_settlement_replaces_provisional_fingerprint(
@@ -305,8 +364,6 @@ def test_acquisitions_cannot_cross_configuration_boundaries(
 def test_the_provisional_and_settlement_meters_are_read_apart_and_missing_stays_missing(
     source: tuple[PlantConfiguration, EpiasConnection],
 ) -> None:
-    from pyracast.plants.measurements import meter_hours_by_source
-
     configuration, connection = source
     EpiasConnection.objects.filter(pk=connection.pk).update(revision=2)
     connection.refresh_from_db()
