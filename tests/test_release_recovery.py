@@ -86,7 +86,13 @@ class Recovery:
         return recorded
 
     def write_record(self, **fields: object) -> None:
-        values = {"boot_id": "boot-a", "attempts": 0, "unit_starts": 0, "phase": "done"}
+        values = {
+            "boot_id": "boot-a",
+            "release": self.host.release.name,
+            "attempts": 0,
+            "unit_starts": 0,
+            "phase": "done",
+        }
         self.record_path.write_text(json.dumps(values | fields))
 
     def session(self, **changes: object) -> None:
@@ -562,6 +568,7 @@ def test_three_failed_starts_in_one_boot_spend_the_attempts_and_then_only_alarm(
         assert recovery.record() == {
             "marker": sha256(marker),
             "boot_id": "boot-a",
+            "release": host.release.name,
             "attempts": attempt,
             "unit_starts": 0,
             "phase": "stopped",
@@ -815,6 +822,7 @@ def test_a_unit_that_does_not_start_is_tried_three_times_in_a_boot(
 
 
 def test_the_recovery_reads_a_session_that_a_newer_installer_wrote(recovery: Recovery) -> None:
+    (recovery.host.release.parent / OLDER_RELEASE).mkdir()
     recovery.session(target=OLDER_RELEASE, later={"field": 1})
 
     assert recovery.run() == 0
@@ -1007,3 +1015,431 @@ def test_a_broker_history_that_cannot_be_read_prints_no_helper_command(
 
     assert "cannot be read" in printed
     assert "reset_database.py" not in printed
+
+
+ANOTHER_RELEASE = "d" * 40 + "-0123456789ab"
+LOCK_REFUSED = "The release lock is not held through descriptor 9; nothing was changed."
+
+
+def promoted(recovery: Recovery, target: str | None = None) -> None:
+    """The release in current was promoted over OLDER_RELEASE before its maintenance ended."""
+    for name in (OLDER_RELEASE, ANOTHER_RELEASE):
+        (recovery.host.release.parent / name).mkdir(exist_ok=True)
+    recovery.session(release=OLDER_RELEASE, target=target or recovery.host.release.name)
+
+
+def units_installed(host: Host) -> list[str]:
+    return ["bash", str(host.release / "deploy/install-units.sh"), "install", str(host.release)]
+
+
+def finished(host: Host) -> list[list[str]]:
+    compose = reset_database.compose(host)
+    return [
+        units_installed(host),
+        secrets_call(host),
+        [*compose, "up", "--detach", "--wait", "--wait-timeout", "180", "postgres", "rabbitmq"],
+        [*compose, "run", "--rm", "--no-deps", "api", "pyracast", "migrate", "--check"],
+        [*compose, "up", "--detach", "--wait", "--wait-timeout", "180"],
+        ["curl", "https://example.com:8443/health/ready/"],
+        ["sync", "-f", str(host.marker.parent)],
+        *START_UNIT,
+    ]
+
+
+def stops(calls: list[list[str]]) -> list[list[str]]:
+    return [call for call in calls if "stop" in call]
+
+
+def test_a_promoted_release_whose_maintenance_was_interrupted_is_finished_once(
+    recovery: Recovery, capsys: pytest.CaptureFixture[str]
+) -> None:
+    host, commands = recovery.host, recovery.commands
+    promoted(recovery)
+
+    assert recovery.run() == 0
+
+    assert shown(commands.calls) == [*assessment(host), *finished(host)]
+    assert not host.marker.exists()
+    assert not host.session.exists()
+    assert recovery.events == [
+        (
+            "pyracast_release_recovered",
+            "WARNING",
+            {"revision": host.release.name[:40], "recovery": "promoted"},
+        )
+    ]
+    assert recovery.record()["phase"] == "done"
+    assert "Release recovery: the promoted release serves" in capsys.readouterr().err
+    recovery.clear()
+
+    assert recovery.run() == 0
+
+    assert commands.calls == []
+    assert recovery.events == []
+
+
+def test_the_promoted_event_names_the_release_that_moved_current_not_the_marker(
+    recovery: Recovery,
+) -> None:
+    recovery.host.marker.write_text(installer_marker("9" * 40))
+    promoted(recovery)
+
+    assert recovery.run() == 0
+
+    assert recovery.events[0][2] == {"revision": "a" * 40, "recovery": "promoted"}
+
+
+def broker_opened_by_two_images(recovery: Recovery) -> None:
+    promoted(recovery)
+    images = [CANDIDATE_BROKER, CURRENT_BROKER]
+    recovery.broker_record.write_text(
+        json.dumps({"marker": recovery.marker_hash(), "images": images})
+    )
+
+
+def promoted_on_another_broker(recovery: Recovery) -> None:
+    promoted(recovery)
+    recovery.commands.broker_container = CANDIDATE_BROKER
+
+
+def a_later_release_killed_in_its_migration(recovery: Recovery) -> None:
+    promoted(recovery, target=ANOTHER_RELEASE)
+
+
+def no_target(recovery: Recovery) -> None:
+    promoted(recovery)
+    recovery.session(release=OLDER_RELEASE)
+
+
+def target_outside_the_releases(recovery: Recovery) -> None:
+    promoted(recovery, target="5" * 40 + "-666666666666")
+
+
+def target_not_a_release_name(recovery: Recovery) -> None:
+    promoted(recovery, target="current")
+
+
+def session_path_is_a_directory(recovery: Recovery) -> None:
+    recovery.host.session.mkdir(parents=True)
+
+
+@pytest.mark.parametrize(
+    ("state", "arrange"),
+    [
+        ("support_changed", broker_opened_by_two_images),
+        ("support_changed", promoted_on_another_broker),
+        ("migration_may_have_started", a_later_release_killed_in_its_migration),
+        ("migration_may_have_started", no_target),
+        ("unreadable", target_outside_the_releases),
+        ("unreadable", target_not_a_release_name),
+        ("unreadable", session_path_is_a_directory),
+    ],
+)
+def test_a_promotion_is_finished_only_for_the_release_that_moved_current(
+    recovery: Recovery, state: str, arrange: Callable[[Recovery], None]
+) -> None:
+    arrange(recovery)
+    marker = recovery.host.marker.read_bytes()
+
+    assert recovery.run() == 0
+
+    assert changing(recovery.commands.calls) == []
+    assert recovery.host.marker.read_bytes() == marker
+    assert recovery.blocked() == [{"hours": 2.0, "recovery": state}]
+
+
+def test_a_failed_unit_install_after_promotion_stops_nothing_and_counts_an_attempt(
+    recovery: Recovery,
+) -> None:
+    host, commands = recovery.host, recovery.commands
+    promoted(recovery)
+    commands.fail = "install-units.sh"
+    marker = host.marker.read_bytes()
+
+    for attempt in (1, 2, 3):
+        recovery.clear()
+
+        assert recovery.run() == 1
+
+        assert shown(commands.calls) == [*assessment(host), units_installed(host)]
+        assert host.marker.read_bytes() == marker
+        assert recovery.blocked() == [{"hours": 2.0, "recovery": "start_failed"}]
+        assert (recovery.record()["attempts"], recovery.record()["phase"]) == (attempt, "stopped")
+    recovery.clear()
+
+    assert recovery.run() == 0
+
+    assert shown(commands.calls) == assessment(host)
+    assert recovery.blocked() == [{"hours": 2.0, "recovery": "attempts_spent"}]
+
+
+class PhaseWatch:
+    """Reads the attempt record whenever a command matching a fragment runs."""
+
+    def __init__(self, recovery: Recovery, monkeypatch: pytest.MonkeyPatch) -> None:
+        self.recovery = recovery
+        self.seen: list[tuple[str, int, str]] = []
+        self.timeouts = False
+        monkeypatch.setattr(subprocess, "run", self.run)
+
+    def run(self, command: list[str], **options: Any) -> subprocess.CompletedProcess[Any]:
+        joined = " ".join(command)
+        for fragment in ("install-units.sh", "runtime_secrets.py", "postgres rabbitmq", "--check"):
+            if fragment in joined:
+                record = self.recovery.record()
+                self.seen.append((fragment, record["attempts"], record["phase"]))
+        result = self.recovery.commands(command, **options)
+        if self.timeouts and "--check" in joined:
+            raise subprocess.TimeoutExpired(command, 300)
+        return result
+
+
+@pytest.mark.parametrize("failing", ["runtime_secrets.py", "postgres rabbitmq", "migrate --check"])
+def test_the_cap_never_stops_a_promoted_release_that_serves(
+    recovery: Recovery, monkeypatch: pytest.MonkeyPatch, failing: str
+) -> None:
+    host, commands = recovery.host, recovery.commands
+    promoted(recovery)
+    watch = PhaseWatch(recovery, monkeypatch)
+    if failing == "migrate --check":
+        watch.timeouts = True
+    else:
+        commands.fail = failing
+
+    for attempt in (1, 2, 3):
+        recovery.clear()
+        watch.seen.clear()
+
+        assert recovery.run() == 1
+
+        assert recovery.blocked() == [{"hours": 2.0, "recovery": "start_failed"}]
+        assert (recovery.record()["attempts"], recovery.record()["phase"]) == (attempt, "stopped")
+        before_the_start = [seen for seen in watch.seen if seen[0] != "--check"]
+        assert {phase for _, _, phase in before_the_start} == {"stopped"}
+        assert {count for _, count, _ in watch.seen} == {attempt}
+        assert [phase for fragment, _, phase in watch.seen if fragment == "--check"] == (
+            ["starting"] if failing == "migrate --check" else []
+        )
+    recovery.clear()
+
+    assert recovery.run() == 0
+
+    assert stops(commands.calls) == []
+    assert recovery.blocked() == [{"hours": 2.0, "recovery": "attempts_spent"}]
+    assert commands.running & APPLICATION == APPLICATION
+    assert host.marker.exists()
+
+
+def test_a_promotion_whose_start_cannot_be_recorded_starts_nothing(
+    recovery: Recovery, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    host, commands = recovery.host, recovery.commands
+    promoted(recovery)
+    write = backup.write_atomically
+
+    def refuse_starting(path: Path, content: str) -> None:
+        if path == recovery.record_path and '"starting"' in content:
+            raise OSError(28, "No space left on device")
+        write(path, content)
+
+    monkeypatch.setattr(backup, "write_atomically", refuse_starting)
+
+    assert recovery.run() == 0
+
+    assert recovery.blocked() == [{"hours": 2.0, "recovery": "unreadable"}]
+    assert (recovery.record()["attempts"], recovery.record()["phase"]) == (1, "stopped")
+    assert [call for call in commands.calls if "up" in call and call[-1] == "180"] == []
+    assert host.marker.exists()
+
+
+def test_a_promotion_whose_start_failed_with_containers_running_is_stopped_at_the_cap(
+    recovery: Recovery,
+) -> None:
+    host, commands = recovery.host, recovery.commands
+    promoted(recovery)
+    commands.ready = False
+    commands.stuck = {"api"}
+
+    for attempt in (1, 2, 3):
+        recovery.clear()
+
+        assert recovery.run() == 1
+
+        assert (recovery.record()["attempts"], recovery.record()["phase"]) == (attempt, "starting")
+    commands.stuck = set()
+    recovery.clear()
+
+    assert recovery.run() == 0
+
+    assert shown(commands.calls) == [*assessment(host), *stop_order(host)]
+    assert recovery.record()["phase"] == "stopped"
+    assert recovery.blocked() == [{"hours": 2.0, "recovery": "attempts_spent"}]
+
+
+def test_a_later_attempt_that_fails_before_its_start_ends_an_earlier_pending_stop(
+    recovery: Recovery,
+) -> None:
+    commands = recovery.commands
+    promoted(recovery)
+    commands.ready = False
+    commands.stuck = {"api"}
+
+    assert recovery.run() == 1
+
+    assert recovery.record()["phase"] == "starting"
+    commands.ready = True
+    commands.fail = "install-units.sh"
+    for _ in range(2):
+        recovery.clear()
+
+        assert recovery.run() == 1
+
+        assert recovery.record()["phase"] == "stopped"
+    recovery.clear()
+
+    assert recovery.run() == 0
+
+    assert stops(commands.calls) == []
+    assert recovery.blocked() == [{"hours": 2.0, "recovery": "attempts_spent"}]
+
+
+@pytest.mark.parametrize("named", [True, False])
+def test_a_spent_record_of_another_release_does_not_count_against_the_promotion(
+    recovery: Recovery, named: bool
+) -> None:
+    host, commands = recovery.host, recovery.commands
+    promoted(recovery)
+    recovery.write_record(
+        marker=recovery.marker_hash(), attempts=3, phase="starting", release=OLDER_RELEASE
+    )
+    if not named:
+        record = recovery.record()
+        del record["release"]
+        recovery.record_path.write_text(json.dumps(record))
+
+    assert recovery.run() == 0
+
+    assert shown(commands.calls) == [*assessment(host), *finished(host)]
+    assert recovery.events[0][2] == {"revision": host.release.name[:40], "recovery": "promoted"}
+    assert (recovery.record()["attempts"], recovery.record()["release"]) == (1, host.release.name)
+
+
+def test_a_recovery_with_a_lock_descriptor_that_does_not_hold_the_lock_does_nothing(
+    recovery: Recovery, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(reset_database, "load_host", lambda config: recovery.host)
+    monkeypatch.setattr(host_files, "holds_release_lock", lambda descriptor: False)
+    promoted(recovery)
+
+    assert recovery.main("--lock-fd", "9") == 2
+    assert recovery.main("--lock-fd", "9", "finish-maintenance") == 2
+
+    assert recovery.commands.calls == []
+    assert recovery.events == []
+    assert recovery.host.marker.exists()
+    assert capsys.readouterr().err == f"{LOCK_REFUSED}\n{LOCK_REFUSED}\n"
+
+
+def test_a_recovery_under_the_installers_lock_finishes_the_promotion_without_taking_it(
+    recovery: Recovery, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(reset_database, "load_host", lambda config: recovery.host)
+    held: list[int] = []
+    monkeypatch.setattr(host_files, "holds_release_lock", lambda fd: held.append(fd) or True)
+    promoted(recovery)
+
+    assert recovery.main("--lock-fd", "9") == 0
+
+    assert held == [9]
+    assert not any(recovery.commands.locked)
+    assert shown(recovery.commands.calls) == [*assessment(recovery.host), *finished(recovery.host)]
+
+
+class Finish:
+    """finish-maintenance as the installer runs it after the promotion, under its lock."""
+
+    def __init__(self, recovery: Recovery, monkeypatch: pytest.MonkeyPatch) -> None:
+        self.recovery = recovery
+        self.at_unlink: list[dict[str, Any]] = []
+        monkeypatch.setattr(reset_database, "load_host", lambda config: recovery.host)
+        monkeypatch.setattr(host_files, "holds_release_lock", lambda descriptor: True)
+        unlink = Path.unlink
+
+        def watched(path: Path, missing_ok: bool = False) -> None:
+            if path == recovery.host.marker:
+                self.at_unlink.append(recovery.record())
+            unlink(path, missing_ok=missing_ok)
+
+        monkeypatch.setattr(Path, "unlink", watched)
+
+    def run(self) -> int:
+        return self.recovery.main("--lock-fd", "9", "finish-maintenance")
+
+
+def test_finishing_the_maintenance_records_the_unit_start_before_the_marker_goes(
+    recovery: Recovery, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    host, commands = recovery.host, recovery.commands
+    finish = Finish(recovery, monkeypatch)
+    marker = recovery.marker_hash()
+
+    assert finish.run() == 0
+
+    assert finish.at_unlink == [
+        {
+            "marker": marker,
+            "boot_id": "boot-a",
+            "release": host.release.name,
+            "attempts": 0,
+            "unit_starts": 0,
+            "phase": "starting",
+        }
+    ]
+    assert commands.calls == [["sync", "-f", str(host.marker.parent)], *START_UNIT]
+    assert not host.marker.exists()
+    assert recovery.record()["phase"] == "done"
+    assert recovery.events == []
+
+
+def test_a_unit_start_that_fails_after_the_marker_went_is_left_to_the_host(
+    recovery: Recovery, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    finish = Finish(recovery, monkeypatch)
+    recovery.commands.fail = "systemctl start"
+
+    assert finish.run() == 1
+
+    assert not recovery.host.marker.exists()
+    assert recovery.record()["phase"] == "starting"
+    recovery.commands.fail = None
+    recovery.clear()
+
+    assert recovery.run() == 0
+
+    assert recovery.commands.calls == [IS_ACTIVE, *START_UNIT]
+    assert recovery.events == [
+        (
+            "pyracast_release_recovered",
+            "WARNING",
+            {"revision": None, "recovery": "unit_start_unfinished"},
+        )
+    ]
+
+
+def test_a_finished_maintenance_whose_outcome_cannot_be_recorded_still_succeeds(
+    recovery: Recovery, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    finish = Finish(recovery, monkeypatch)
+    write = backup.write_atomically
+
+    def refuse_done(path: Path, content: str) -> None:
+        if '"done"' in content:
+            raise OSError(28, "No space left on device")
+        write(path, content)
+
+    monkeypatch.setattr(backup, "write_atomically", refuse_done)
+
+    assert finish.run() == 0
+
+    assert recovery.record()["phase"] == "starting"
+    assert "No space left on device" in capsys.readouterr().err

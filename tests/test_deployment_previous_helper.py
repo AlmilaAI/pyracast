@@ -38,6 +38,9 @@ FIRST_UPGRADE_HELPER_FILES = (
 )
 ARCHIVE = "postgres/2026/11/18/20261118T090000Z-prereset-0123456789abcdef.dump"
 REPLACED = {"marker": "m", "object": ARCHIVE, "release": "r", "replaced": True}
+# The release directory the installer promotes in this maintenance.
+TARGET = "d" * 40 + "-0123456789ab"
+OTHER_TARGET = "e" * 40 + "-0123456789ab"
 # Table counts of a database whose ledger the previous release serves ("current"), one that names
 # migrations of a newer release ("newer") and a recreated, empty one.
 COUNTS = {
@@ -286,7 +289,7 @@ class Maintenance:
         self.record.write_text(json.dumps({"object": name, "counts": counts}), encoding="utf-8")
         self.runs.append(name)
         if migrates:
-            release_record.record_session(self.host, self.record)
+            release_record.record_session(self.host, self.record, TARGET)
             self.load("newer")
         return name
 
@@ -538,6 +541,7 @@ def test_the_record_names_this_runs_dump_when_no_session_holds_the_marker(
         "object": name,
         "release": "current",
         "replaced": True,
+        "target": TARGET,
     }
 
 
@@ -552,20 +556,64 @@ def test_the_record_keeps_a_prepared_reset_archive_and_marks_it_replaced(tmp_pat
         "object": ARCHIVE,
         "release": "previous",
         "replaced": True,
+        "target": TARGET,
     }
 
 
-def test_the_record_leaves_a_replaced_session_unchanged(tmp_path: Path) -> None:
+def test_the_record_leaves_a_replaced_session_of_the_same_target_unchanged(
+    tmp_path: Path,
+) -> None:
     maintenance = Maintenance(tmp_path / "host")
     maintenance.release(migrates=True)
     session = maintenance.host.session.read_bytes()
     marker = maintenance.host.marker.read_bytes()
 
-    kept = release_record.record_session(maintenance.host, tmp_path / "missing.json")
+    kept = release_record.record_session(maintenance.host, tmp_path / "missing.json", TARGET)
 
     assert kept.object == maintenance.runs[0]
     assert maintenance.host.session.read_bytes() == session
     assert maintenance.host.marker.read_bytes() == marker
+
+
+def test_each_attempt_records_its_target_and_keeps_the_recovery_point(tmp_path: Path) -> None:
+    maintenance = Maintenance(tmp_path / "host")
+    maintenance.release(migrates=True)
+    marker = maintenance.host.marker.read_bytes()
+
+    kept = release_record.record_session(maintenance.host, tmp_path / "missing.json", OTHER_TARGET)
+
+    assert json.loads(maintenance.host.session.read_text(encoding="utf-8")) == {
+        "marker": marker.decode().strip(),
+        "object": maintenance.runs[0],
+        "release": "current",
+        "replaced": True,
+        "target": OTHER_TARGET,
+    }
+    assert kept.target == OTHER_TARGET
+    assert maintenance.host.marker.read_bytes() == marker
+
+
+@pytest.mark.parametrize("prepared", [False, True])
+def test_the_recorded_session_has_the_shape_the_serving_helper_reads(
+    tmp_path: Path, prepared: bool
+) -> None:
+    maintenance = Maintenance(tmp_path / "host")
+    if prepared:
+        maintenance.prepare()
+
+    maintenance.release(migrates=True)
+
+    written = json.loads(maintenance.host.session.read_text(encoding="utf-8"))
+    assert set(written) == {"marker", "object", "release", "replaced", "target"}
+    assert [type(written[key]) for key in ("marker", "object", "release", "replaced")] == [
+        str,
+        str,
+        str,
+        bool,
+    ]
+    session = reset_database.current_session(maintenance.host)
+    assert session is not None
+    assert dataclasses.asdict(session) == written | {"restoring": False}
 
 
 @pytest.mark.parametrize(
@@ -581,7 +629,7 @@ def test_the_record_refuses_without_a_valid_pre_release_object_and_writes_nothin
         path.write_text(json.dumps(record), encoding="utf-8")
 
     with pytest.raises(ValueError, match="pre-release object"):
-        release_record.record_session(maintenance.host, path)
+        release_record.record_session(maintenance.host, path, TARGET)
 
     assert maintenance.host.marker.read_text(encoding="utf-8") == ""
     assert not maintenance.host.session.exists()
@@ -596,7 +644,7 @@ def test_the_record_refuses_an_unreadable_session_and_leaves_it(tmp_path: Path) 
     record.write_text(json.dumps({"object": ARCHIVE}), encoding="utf-8")
 
     with pytest.raises(ValueError, match="Expecting value"):
-        release_record.record_session(maintenance.host, record)
+        release_record.record_session(maintenance.host, record, TARGET)
 
     assert maintenance.host.session.read_text(encoding="utf-8") == "not json"
 
@@ -616,7 +664,10 @@ def test_both_helpers_read_the_session_the_installer_records(tmp_path: Path, hel
 
     read = json.loads(result.stdout)
     assert read.pop("restoring", False) is False
-    assert read == json.loads(maintenance.host.session.read_text(encoding="utf-8"))
+    written = json.loads(maintenance.host.session.read_text(encoding="utf-8"))
+    if helper != "current":
+        del written["target"]
+    assert read == written
 
 
 @pytest.mark.parametrize("helper", ["current", "main", "previous"])
@@ -670,7 +721,7 @@ def test_the_record_refuses_a_dump_no_release_could_serve_and_keeps_nothing(
         maintenance.record.write_text(json.dumps({"object": name, "counts": dumped}))
 
     with pytest.raises((ValueError, RuntimeError), match=message):
-        release_record.record_session(maintenance.host, maintenance.record)
+        release_record.record_session(maintenance.host, maintenance.record, TARGET)
 
     assert maintenance.host.marker.read_text(encoding="utf-8") == ""
     assert maintenance.kept() == []
@@ -690,7 +741,7 @@ def test_a_dump_the_throwaway_cannot_restore_is_not_kept(
     monkeypatch.setattr(reset_database, "throwaway_copy", broken)
 
     with pytest.raises(subprocess.CalledProcessError):
-        release_record.record_session(maintenance.host, maintenance.record)
+        release_record.record_session(maintenance.host, maintenance.record, TARGET)
 
     assert maintenance.kept() == []
 
@@ -858,7 +909,7 @@ def test_a_recovery_point_that_cannot_be_recorded_keeps_only_a_dump_the_session_
             monkeypatch.setattr(reset_database, "sync", written_then_failed)
 
     with pytest.raises((OSError, subprocess.CalledProcessError)):
-        release_record.record_session(maintenance.host, maintenance.record)
+        release_record.record_session(maintenance.host, maintenance.record, TARGET)
 
     if failure == "session unreadable":
         assert reset_database.archive_path(maintenance.host, name).name in maintenance.kept()
@@ -885,7 +936,7 @@ def test_the_record_command_prints_the_recovery_point_and_the_recovery_reads_it(
     name = maintenance.release(migrates=False)
     record = str(maintenance.record)
 
-    assert release_record.main(["/etc/pyracast/host.json", "record", record]) == 0
+    assert release_record.main(["/etc/pyracast/host.json", "record", record, TARGET]) == 0
     assert name in capsys.readouterr().out
     assert maintenance.host.command(f"restore --confirm {name}") in release_record.recovery(
         maintenance.host
@@ -905,7 +956,7 @@ def test_a_record_that_cannot_be_written_fails_with_its_reason(
 
     monkeypatch.setattr(reset_database, "sync", failing_sync)
 
-    assert release_record.main(["/etc/pyracast/host.json", "record", str(record)]) == 1
+    assert release_record.main(["/etc/pyracast/host.json", "record", str(record), TARGET]) == 1
     assert "disk failed" in capsys.readouterr().err
 
 
@@ -916,7 +967,7 @@ def test_the_record_commands_name_an_unreadable_host_configuration(
     config.write_text("{}", encoding="utf-8")
 
     assert release_record.main([str(config), "discard"]) == 1
-    assert release_record.main([str(config), "record", str(tmp_path / "record.json")]) == 1
+    assert release_record.main([str(config), "record", str(tmp_path / "record.json"), TARGET]) == 1
     error = capsys.readouterr().err
     assert str(config) in error
     assert "backup_bucket" in error
@@ -1029,3 +1080,358 @@ def test_an_unclaimed_marker_admits_a_release_whatever_else_the_configuration_ho
     assert release_record.main([str(config), "admit"]) == 0
 
     assert capsys.readouterr() == ("", "")
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    [["record", "prerelease-backup.json"], ["record", "prerelease-backup.json", "current"]],
+)
+def test_a_record_without_a_release_directory_name_is_a_usage_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, arguments: list[str]
+) -> None:
+    maintenance = cli_host(tmp_path, monkeypatch)
+
+    assert release_record.main(["/etc/pyracast/host.json", *arguments]) == 2
+
+    assert not maintenance.host.session.exists()
+
+
+RUN = "a" * 40 + "-77-1"
+OTHER_RUN = "b" * 40 + "-78-1"
+HELD_REVISION = "c" * 40
+SERVING = "1" * 40 + "-222222222222"
+PROMOTED = "3" * 40 + "-444444444444"
+PRERESET = "postgres/2026/12/09/20261209T090000Z-prereset-0123456789abcdef.dump"
+HELPER_IDENTITY = "0123456789abcdef0123456789abcdef"
+
+
+class Gate:
+    """The host as admit finds it: marker, session and run claim at their places."""
+
+    def __init__(self, root: Path) -> None:
+        releases = root / "opt" / "releases"
+        for name in (SERVING, PROMOTED):
+            (releases / name).mkdir(parents=True)
+        current = root / "opt" / "current"
+        current.symlink_to(releases / SERVING)
+        lib = root / "lib"
+        lib.mkdir()
+        self.host = reset_database.Host(
+            config=Path("/etc/pyracast/host.json"),
+            release=current,
+            bucket="",
+            runtime_version="",
+            marker=lib / "release-blocked",
+            state=lib / "reset",
+        )
+
+    def mark(self, kind: str) -> None:
+        texts = {
+            "installer": json.dumps({"revision": "f" * 40, "started_at": "2026-12-09T10:00:00Z"}),
+            "helper": HELPER_IDENTITY,
+            "empty": "",
+            "unrecognised": "operator note",
+        }
+        self.host.marker.write_text(texts[kind] + "\n", encoding="utf-8")
+
+    def hold(self, **changes: object) -> None:
+        values: dict[str, object] = {
+            "marker": self.host.marker.read_text(encoding="utf-8").strip(),
+            "object": PRERESET,
+            "release": SERVING,
+            "replaced": True,
+        }
+        self.host.state.mkdir(exist_ok=True)
+        self.host.session.write_text(json.dumps(values | changes), encoding="utf-8")
+
+    def claim(self, content: str | None) -> None:
+        if content is not None:
+            self.host.release_run.write_text(content, encoding="utf-8")
+
+    def claimed(self) -> bytes | None:
+        path = self.host.release_run
+        return path.read_bytes() if path.is_file() else None
+
+
+@pytest.fixture
+def gate(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Gate:
+    gate = Gate(tmp_path)
+    monkeypatch.setattr(release_record, "admission_host", lambda config: gate.host)
+    return gate
+
+
+def admitted(capsys: pytest.CaptureFixture[str], *options: str) -> tuple[int, str]:
+    status = release_record.main(["/etc/pyracast/host.json", "admit", *options])
+    out, err = capsys.readouterr()
+    assert out == ""
+    return status, err
+
+
+def hold_text(gate: Gate, revision: str = HELD_REVISION) -> str:
+    return (
+        f"Release {revision} was not installed: production is blocked by an earlier release or a "
+        f"reset session ({gate.host.marker}). Nothing was changed. Recover it as the release log "
+        "of that attempt says, then dispatch Release or re-run this run.\n"
+    )
+
+
+RETRY_REFUSED = (
+    "This maintenance is not this release's: an operator acted on it after the first try. The "
+    "automatic retry changed nothing; release again by hand when the operator is done.\n"
+)
+
+
+def claim_unreadable(gate: Gate) -> str:
+    return (
+        f"The release run claim {gate.host.release_run} cannot be read as a run's; the automatic "
+        "retry changed nothing. Release again by hand.\n"
+    )
+
+
+@pytest.mark.parametrize(
+    ("marker", "options", "run"),
+    [
+        (None, ["--run", RUN], RUN),
+        ("installer", ["--run", RUN], RUN),
+        ("helper", ["--run", RUN], RUN),
+        (None, ["--automatic", HELD_REVISION, "--run", OTHER_RUN], OTHER_RUN),
+    ],
+)
+def test_an_admitted_first_try_claims_the_maintenance_for_its_run(
+    gate: Gate,
+    capsys: pytest.CaptureFixture[str],
+    marker: str | None,
+    options: list[str],
+    run: str,
+) -> None:
+    if marker is not None:
+        gate.mark(marker)
+
+    assert admitted(capsys, *options) == (0, "")
+
+    assert gate.claimed() == f"{run}\n".encode()
+
+
+@pytest.mark.parametrize(
+    ("claim", "retry"),
+    [
+        (None, False),
+        ("withdrawn\n", False),
+        (f"{RUN}\n", False),
+        (None, True),
+        (f"{RUN}\n", True),
+    ],
+)
+def test_a_held_automatic_try_writes_no_claim(
+    gate: Gate, capsys: pytest.CaptureFixture[str], claim: str | None, retry: bool
+) -> None:
+    gate.mark("installer")
+    gate.claim(claim)
+    before = gate.claimed()
+    options = ["--automatic", HELD_REVISION, "--run", OTHER_RUN, *(["--retry"] if retry else [])]
+
+    assert admitted(capsys, *options) == (3, hold_text(gate))
+
+    assert gate.claimed() == before
+
+
+def test_an_automatic_release_without_a_run_is_held_under_a_marker(
+    gate: Gate, capsys: pytest.CaptureFixture[str]
+) -> None:
+    gate.mark("helper")
+
+    assert admitted(capsys, "--automatic", HELD_REVISION) == (3, hold_text(gate))
+
+    assert gate.claimed() is None
+
+
+@pytest.mark.parametrize(
+    "maintenance",
+    [
+        "no marker",
+        "installer marker",
+        "installer marker with a session",
+        "helper marker after reset",
+        "helper marker after prepare",
+    ],
+)
+@pytest.mark.parametrize("automatic", [False, True])
+@pytest.mark.parametrize("claim", [f"{RUN}\n", RUN])
+def test_a_second_try_continues_the_maintenance_its_first_try_claimed(
+    gate: Gate,
+    capsys: pytest.CaptureFixture[str],
+    maintenance: str,
+    automatic: bool,
+    claim: str,
+) -> None:
+    match maintenance:
+        case "installer marker":
+            gate.mark("installer")
+        case "installer marker with a session":
+            gate.mark("installer")
+            gate.hold(object="postgres/2026/12/09/20261209T100000Z-prerelease-0123.dump")
+        case "helper marker after reset":
+            gate.mark("helper")
+            gate.hold()
+        case "helper marker after prepare":
+            gate.mark("helper")
+            gate.hold(replaced=False)
+    gate.claim(claim)
+    options = [*(["--automatic", HELD_REVISION] if automatic else []), "--run", RUN, "--retry"]
+
+    assert admitted(capsys, *options) == (0, "")
+
+    assert gate.claimed() == claim.encode()
+
+
+@pytest.mark.parametrize(
+    "maintenance",
+    [
+        "empty marker",
+        "unrecognised marker",
+        "session replaced as text",
+        "session target outside the releases",
+        "session path is a directory",
+    ],
+)
+def test_a_second_try_refuses_a_maintenance_its_first_try_did_not_leave(
+    gate: Gate, capsys: pytest.CaptureFixture[str], maintenance: str
+) -> None:
+    match maintenance:
+        case "empty marker":
+            gate.mark("empty")
+        case "unrecognised marker":
+            gate.mark("unrecognised")
+        case "session replaced as text":
+            gate.mark("helper")
+            gate.hold(replaced="false")
+        case "session target outside the releases":
+            gate.mark("installer")
+            gate.hold(target="5" * 40 + "-666666666666")
+        case "session path is a directory":
+            gate.mark("installer")
+            gate.host.session.mkdir(parents=True)
+    gate.claim(f"{RUN}\n")
+
+    assert admitted(capsys, "--automatic", HELD_REVISION, "--run", RUN, "--retry") == (
+        2,
+        RETRY_REFUSED,
+    )
+
+    assert gate.claimed() == f"{RUN}\n".encode()
+
+
+@pytest.mark.parametrize("marker", [None, "installer", "helper", "empty"])
+def test_a_second_try_refuses_once_a_helper_command_withdrew_the_claim(
+    gate: Gate, capsys: pytest.CaptureFixture[str], marker: str | None
+) -> None:
+    if marker is not None:
+        gate.mark(marker)
+    gate.claim("withdrawn\n")
+
+    assert admitted(capsys, "--automatic", HELD_REVISION, "--run", RUN, "--retry") == (
+        2,
+        RETRY_REFUSED,
+    )
+
+    assert gate.claimed() == b"withdrawn\n"
+
+
+@pytest.mark.parametrize("claim", ["x\n", f"{RUN} more\n", f"{RUN} \n", f"{RUN}\n\n", ""])
+def test_a_second_try_refuses_a_claim_that_names_no_run(
+    gate: Gate, capsys: pytest.CaptureFixture[str], claim: str
+) -> None:
+    gate.mark("installer")
+    gate.claim(claim)
+
+    assert admitted(capsys, "--run", RUN, "--retry") == (2, claim_unreadable(gate))
+
+    assert gate.claimed() == claim.encode()
+
+
+def test_a_second_try_refuses_a_claim_it_cannot_read(
+    gate: Gate, capsys: pytest.CaptureFixture[str]
+) -> None:
+    gate.host.release_run.mkdir()
+
+    assert admitted(capsys, "--run", RUN, "--retry") == (2, claim_unreadable(gate))
+
+    assert gate.host.release_run.is_dir()
+
+
+@pytest.mark.parametrize("claim", [None, f"{OTHER_RUN}\n"])
+@pytest.mark.parametrize("marker", [None, "installer"])
+def test_a_second_try_whose_first_was_never_admitted_is_judged_as_a_first_try(
+    gate: Gate, capsys: pytest.CaptureFixture[str], claim: str | None, marker: str | None
+) -> None:
+    if marker is not None:
+        gate.mark(marker)
+    gate.claim(claim)
+
+    assert admitted(capsys, "--run", RUN, "--retry") == (0, "")
+
+    assert gate.claimed() == f"{RUN}\n".encode()
+
+
+def test_a_claim_that_cannot_be_written_stops_the_release(
+    gate: Gate, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def failing_sync(path: Path) -> None:
+        raise subprocess.CalledProcessError(1, ["sync", "-f", str(path)])
+
+    monkeypatch.setattr(reset_database, "sync", failing_sync)
+
+    assert admitted(capsys, "--run", RUN) == (
+        1,
+        f"The release run claim {gate.host.release_run} could not be written; the release did "
+        "not start.\n",
+    )
+
+
+@pytest.mark.parametrize(
+    ("claim", "options"),
+    [
+        ("withdrawn\n", ["--run", RUN, "--retry"]),
+        (f"{RUN}\n", ["--automatic", HELD_REVISION, "--run", RUN, "--retry"]),
+        (None, ["--automatic", HELD_REVISION, "--run", OTHER_RUN]),
+    ],
+)
+def test_an_interrupted_restore_refuses_before_the_claim_is_read(
+    gate: Gate, capsys: pytest.CaptureFixture[str], claim: str | None, options: list[str]
+) -> None:
+    gate.mark("helper")
+    gate.hold(restoring=True)
+    gate.claim(claim)
+    before = gate.claimed()
+    restore = gate.host.command(f"restore --confirm {PRERESET}")
+
+    assert admitted(capsys, *options) == (
+        2,
+        "An interrupted restore holds this maintenance; a release now would start on a partly "
+        f"restored database. Run {restore} again first. Nothing was changed.\n",
+    )
+
+    assert gate.claimed() == before
+
+
+@pytest.mark.parametrize(
+    "options",
+    [
+        ["--run", RUN + "0"],
+        ["--run", RUN[:-1]],
+        ["--run", "A" * 40 + "-77-1"],
+        ["--automatic", HELD_REVISION + "0"],
+        ["--automatic", HELD_REVISION[:-1]],
+        ["--retry"],
+        ["--run", RUN, "--automatic", HELD_REVISION],
+        ["--retry", "--run", RUN],
+        ["--run", RUN, "--retry", "--retry"],
+    ],
+)
+def test_admit_refuses_options_it_does_not_know_and_writes_nothing(
+    gate: Gate, capsys: pytest.CaptureFixture[str], options: list[str]
+) -> None:
+    status, _ = admitted(capsys, *options)
+
+    assert status == 2
+    assert gate.claimed() is None

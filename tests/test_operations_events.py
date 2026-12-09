@@ -474,10 +474,11 @@ def test_a_release_the_host_recovered_is_recorded_without_a_notification() -> No
 
     assert event.severity == "WARNING"
     assert event.alerts == operations_events.Silent(
-        "the host finished what an interrupted release or recovery left; an interrupted "
-        "release must be released again"
+        "the host finished what an interrupted release or recovery left; after "
+        "database_unchanged the interrupted release must be released again, after promoted it "
+        "serves"
     )
-    assert event.sample == {"revision": "a" * 40, "recovery": "database_unchanged"}
+    assert event.sample == {"revision": "a" * 40, "recovery": "promoted"}
     assert {call.fields for call in writes()["pyracast_release_recovered"]} == {
         frozenset({"revision", "recovery"})
     }
@@ -522,9 +523,10 @@ def test_the_runbook_says_what_to_do_in_each_state_the_host_reports() -> None:
     listed = re.findall(r"^- `([a-z_]+)`: \S", section[1], re.M)
     assert sorted(listed) == sorted(
         RELEASE_RECOVERY_STATES
-        | {"database_unchanged", "unit_start_unfinished", "unit_start_failed"}
+        | {"database_unchanged", "promoted", "unit_start_unfinished", "unit_start_failed"}
     )
     assert "`database_unchanged`" in means
+    assert "`promoted`" in means
     assert "`unit_start_unfinished`" in means
     for path in RECOVERY_TEXTS:
         assert "within a minute" not in path.read_text(encoding="utf-8"), path

@@ -1297,18 +1297,184 @@ def test_the_installer_runs_in_a_transient_unit_that_the_job_only_follows() -> N
     stage = '"/run/pyracast-release-$RELEASE_SHA-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"'
 
     assert "install-release.sh" not in release_text()
-    assert f"stage={stage}" in transfer
+    assert f"run_stage={stage}" in transfer
+    assert 'local stage="$run_stage-$1"' in transfer
     assert (
         "release_unit.py' start $start_options '$stage' '$RELEASE_SHA' '$BACKEND_IMAGE' "
         "'$WEB_IMAGE' '$GATEWAY_IMAGE' '$POSTGRES_IMAGE' '$RABBITMQ_IMAGE'\""
     ) in transfer
-    assert "release_unit.py' follow '$stage'" in transfer
+    assert (
+        "if [ -d '$stage' ]; then sudo python3 '$stage/bundle/deploy/release_unit.py' follow "
+        "'$stage'; else echo 'The release stage is gone.'; exit 75; fi"
+    ) in transfer
     assert re.search(r"while \(\( status == 255 && attempt < \d+ \)\)", transfer)
     assert release_unit.CONNECTION_LOST == 255
     assert "if sudo systemctl is-active --quiet '$unit'; then" in transfer
     assert 'unit="${stage#/run/}.service"' in transfer
     assert transfer.index("trap cleanup EXIT") < transfer.index("git archive")
     assert transfer.endswith('trap - EXIT\ncleanup\nexit "$status"\n')
+
+
+RELEASED_SHA = "c" * 40
+RUN_STAGE = f"/run/pyracast-release-{RELEASED_SHA}-77-1"
+FAKE_GCLOUD = """
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+state = Path(os.environ["FAKE_STATE"])
+arguments = sys.argv[1:]
+with (state / "calls.jsonl").open("a", encoding="utf-8") as log:
+    log.write(json.dumps(arguments) + "\\n")
+if arguments[:3] == ["secrets", "versions", "access"]:
+    Path(arguments[-1].removeprefix("--out-file=")).write_text("{}", encoding="utf-8")
+    raise SystemExit(0)
+command = next((a.removeprefix("--command=") for a in arguments if a.startswith("--command=")), "")
+if arguments[:2] == ["compute", "scp"]:
+    kind = "scp"
+elif "install -d" in command:
+    kind = "stage"
+elif "release_unit.py' start" in command:
+    kind = "start"
+elif "release_unit.py' follow" in command:
+    kind = "follow"
+else:
+    kind = "cleanup"
+script = json.loads((state / "script.json").read_text(encoding="utf-8"))
+answers = script.setdefault(kind, [])
+answer = answers.pop(0) if answers else 0
+(state / "script.json").write_text(json.dumps(script), encoding="utf-8")
+if answer == "gone":
+    raise SystemExit(subprocess.run(["bash", "-c", command], check=False).returncode)
+raise SystemExit(answer)
+"""
+
+
+class Transfer:
+    def __init__(self, result: subprocess.CompletedProcess[str], calls: list[list[str]]) -> None:
+        self.result = result
+        self.calls = calls
+
+    def remote(self, fragment: str) -> list[str]:
+        return [
+            argument.removeprefix("--command=")
+            for call in self.calls
+            for argument in call
+            if argument.startswith("--command=") and fragment in argument
+        ]
+
+    def started_stages(self) -> list[str]:
+        return [
+            re.findall(r"start (?:--automatic )?'(/run/pyracast-release-[^']+)'", command)[0]
+            for command in self.remote("release_unit.py' start")
+        ]
+
+    def cleaned_stages(self) -> list[str]:
+        return [
+            re.findall(r"rm -rf -- '(/run/pyracast-release-[^']+)'", command)[0]
+            for command in self.remote("systemctl is-active")
+        ]
+
+
+def run_transfer(tmp_path: Path, answers: dict[str, list[object]], automatic: str) -> Transfer:
+    fakes = tmp_path / "bin"
+    fakes.mkdir()
+    gcloud = fakes / "gcloud"
+    gcloud.write_text(f"#!{sys.executable}\n{FAKE_GCLOUD}", encoding="utf-8")
+    (fakes / "git").write_text(
+        '#!/bin/sh\nfor a in "$@"; do case $a in --output=*) : >"${a#--output=}";; esac; done\n',
+        encoding="utf-8",
+    )
+    (fakes / "sleep").write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+    for fake in fakes.iterdir():
+        fake.chmod(0o755)
+    state = tmp_path / "state"
+    state.mkdir()
+    (state / "script.json").write_text(json.dumps(answers), encoding="utf-8")
+    (tmp_path / "tmp").mkdir()
+    script = tmp_path / "transfer.sh"
+    script.write_text(step(release_jobs()["deploy"], TRANSFER)["run"], encoding="utf-8")
+    bash = shutil.which("bash")
+    assert bash is not None
+    images = {
+        f"{name}_IMAGE": f"us-docker.pkg.dev/project/repo/{name.lower()}@sha256:{'0' * 64}"
+        for name in ("BACKEND", "WEB", "GATEWAY", "POSTGRES", "RABBITMQ")
+    }
+    environment = {
+        "PATH": f"{fakes}{os.pathsep}{os.environ['PATH']}",
+        "TMPDIR": str(tmp_path / "tmp"),
+        "FAKE_STATE": str(state),
+        "RELEASE_SHA": RELEASED_SHA,
+        "GITHUB_RUN_ID": "77",
+        "GITHUB_RUN_ATTEMPT": "1",
+        "GCP_INSTANCE": "pyracast",
+        "GCP_PROJECT_ID": "project",
+        "GCP_ZONE": "zone",
+        "GCP_MIGRATION_SECRET": "migration",
+        "AUTOMATIC_RELEASE": automatic,
+        **images,
+    }
+    result = subprocess.run(  # noqa: S603 -- Resolved bash on the step's own script.
+        [bash, str(script)], env=environment, capture_output=True, text=True, check=False
+    )
+    lines = (state / "calls.jsonl").read_text(encoding="utf-8").splitlines()
+    assert list((tmp_path / "tmp").iterdir()) == []
+    return Transfer(result, [json.loads(line) for line in lines])
+
+
+@pytest.mark.skipif(os.name == "nt", reason="GitHub's step shell runs only on the POSIX runner")
+@pytest.mark.parametrize(
+    ("starts", "tries", "status"),
+    [
+        ([0], 1, 0),
+        ([75, 0], 2, 0),
+        ([75, 75], 2, 75),
+        ([75, 2], 2, 2),
+        ([3], 1, 3),
+        ([1], 1, 1),
+    ],
+)
+@pytest.mark.parametrize("automatic", ["true", "false"])
+def test_the_job_tries_the_same_release_once_more_only_when_asked_to(
+    tmp_path: Path, starts: list[int], tries: int, status: int, automatic: str
+) -> None:
+    transfer = run_transfer(tmp_path, {"start": list(starts)}, automatic)
+
+    stages = [f"{RUN_STAGE}-{number}" for number in range(1, tries + 1)]
+    assert transfer.result.returncode == status
+    assert transfer.started_stages() == stages
+    assert transfer.cleaned_stages() == stages
+    options = "--automatic " if automatic == "true" else ""
+    assert all(
+        f"release_unit.py' start {options}'/run/" in command
+        for command in transfer.remote("release_unit.py' start")
+    )
+    retried = "The release did not run to its end; trying the same release once more."
+    assert (retried in transfer.result.stdout) is (tries == 2)
+
+
+@pytest.mark.skipif(os.name == "nt", reason="GitHub's step shell runs only on the POSIX runner")
+def test_a_lost_stage_after_a_lost_connection_tries_the_release_once_more(
+    tmp_path: Path,
+) -> None:
+    transfer = run_transfer(tmp_path, {"start": [255, 0], "follow": [255, "gone"]}, "true")
+
+    assert transfer.result.returncode == 0
+    assert "The release stage is gone." in transfer.result.stdout
+    assert transfer.started_stages() == [f"{RUN_STAGE}-1", f"{RUN_STAGE}-2"]
+    assert transfer.cleaned_stages() == [f"{RUN_STAGE}-1", f"{RUN_STAGE}-2"]
+
+
+@pytest.mark.skipif(os.name == "nt", reason="GitHub's step shell runs only on the POSIX runner")
+@pytest.mark.parametrize("failed", ["stage", "scp"])
+def test_a_failed_transfer_starts_no_release_and_fails_the_job(tmp_path: Path, failed: str) -> None:
+    transfer = run_transfer(tmp_path, {failed: [1]}, "true")
+
+    assert transfer.result.returncode != 0
+    assert transfer.started_stages() == []
+    assert transfer.cleaned_stages() == [f"{RUN_STAGE}-1"]
 
 
 def test_only_the_first_attempt_of_an_automatic_release_installs_as_automatic() -> None:

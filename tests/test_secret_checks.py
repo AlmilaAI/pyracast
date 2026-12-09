@@ -6,6 +6,7 @@ from allauth.mfa.models import Authenticator
 from django.core.management import call_command
 from django.core.management.base import CommandError
 from django.db import connection
+from django.db.migrations.loader import MigrationLoader
 from django.test import override_settings
 
 from pyracast.accounts.management.commands import reencrypt_secrets
@@ -118,12 +119,92 @@ def test_check_secrets_reads_only_and_ignores_empty_and_other_authenticators() -
     assert rows() == before
 
 
-def test_check_secrets_on_a_database_without_the_tables_has_nothing_to_check(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setattr(connection.introspection, "table_names", lambda *args, **kwargs: [])
+CREATORS = {
+    "connections_provideraccount": ("connections", "0001_initial"),
+    "mfa_authenticator": ("mfa", "0001_initial"),
+}
+
+
+def dropped(*tables: str) -> None:
+    with connection.cursor() as cursor:
+        # Rows written in this test transaction leave deferred foreign key checks pending.
+        cursor.execute("SET CONSTRAINTS ALL IMMEDIATE")
+        for table in tables:
+            cursor.execute(f"DROP TABLE {connection.ops.quote_name(table)} CASCADE")
+
+
+def unrecorded(*tables: str) -> None:
+    with connection.cursor() as cursor:
+        cursor.executemany(
+            "DELETE FROM django_migrations WHERE app = %s AND name = %s",
+            [CREATORS[table] for table in tables],
+        )
+
+
+def test_check_secrets_on_a_database_without_the_tables_has_nothing_to_check() -> None:
+    dropped(*CREATORS)
+    unrecorded(*CREATORS)
 
     assert check() == (0, "No stored secrets: the tables do not exist yet.\n")
+
+
+def test_check_secrets_refuses_both_tables_missing_once_their_migrations_are_recorded() -> None:
+    dropped(*CREATORS)
+
+    status, output = check()
+
+    assert status == 1
+    assert "connections_provideraccount, mfa_authenticator does not exist" in output
+
+
+def test_check_secrets_reads_the_secrets_of_a_schema_still_being_created() -> None:
+    stored(NEW_KEY)
+    dropped("mfa_authenticator")
+    unrecorded("mfa_authenticator")
+
+    assert check() == (0, "connections_provideraccount: 1 primary, 0 fallback, 0 unreadable\n")
+
+
+def test_check_secrets_refuses_a_secret_table_its_recorded_migration_created() -> None:
+    stored(NEW_KEY)
+    dropped("mfa_authenticator")
+
+    assert check() == (1, "mfa_authenticator does not exist; the schema is incomplete.")
+
+
+def test_check_secrets_still_refuses_an_unreadable_secret_beside_a_table_not_created_yet() -> None:
+    system, _ = stored(OTHER_KEY)
+    dropped("mfa_authenticator")
+    unrecorded("mfa_authenticator")
+
+    status, output = check()
+
+    assert status == 1
+    assert f"Unreadable: connections_provideraccount {system.account.pk}" in output
+
+
+def test_check_secrets_without_a_migration_ledger_counts_a_missing_table_as_not_created() -> None:
+    stored(NEW_KEY)
+    dropped("mfa_authenticator", "django_migrations")
+
+    assert check() == (0, "connections_provideraccount: 1 primary, 0 fallback, 0 unreadable\n")
+
+
+def test_check_secrets_refuses_a_missing_table_whose_creating_migration_it_cannot_find(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    stored(NEW_KEY)
+    dropped("mfa_authenticator")
+    unrecorded("mfa_authenticator")
+    load_disk = MigrationLoader.load_disk
+
+    def without_the_creator(loader: MigrationLoader) -> None:
+        load_disk(loader)
+        del loader.disk_migrations[CREATORS["mfa_authenticator"]]
+
+    monkeypatch.setattr(MigrationLoader, "load_disk", without_the_creator)
+
+    assert check() == (1, "mfa_authenticator does not exist; the schema is incomplete.")
 
 
 @pytest.mark.parametrize("missing", ["connections_provideraccount", "mfa_authenticator"])
