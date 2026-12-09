@@ -38,6 +38,10 @@ def check_deadline(reference: datetime, check: datetime) -> datetime:
     return next(at for at in (*window_checks(reference), *catch_up, end) if at > check)
 
 
+def grid_passed(reference: datetime, moment: datetime) -> bool:
+    return moment >= check_deadline(reference, catch_up_checks(reference)[-1])
+
+
 def morning_clock(day: date, zone: str) -> str:
     return datetime.combine(day, MORNING_UTC).astimezone(ZoneInfo(zone)).strftime("%H:%M")
 

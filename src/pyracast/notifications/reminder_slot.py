@@ -6,7 +6,7 @@ from pyracast.irradiance import local_day_bounds
 from pyracast.local_time import local_slot
 from pyracast.method_forecasts.models import MethodSlotJob, SlotPhase, SlotStatus
 from pyracast.notifications.models import NotificationDelivery, NotificationDeliveryStatus
-from pyracast.update_clock import morning_of
+from pyracast.update_clock import grid_passed, morning_of
 
 _UNSENT = (
     NotificationDeliveryStatus.SKIPPED,
@@ -31,7 +31,7 @@ def method_waiting(delivery: NotificationDelivery, plant_id: int, now: datetime)
     job = MethodSlotJob.objects.filter(plant_id=plant_id, slot_at=slot).first()
     if job is None:
         return slot == delivery.scheduled_for
-    if job.phase != SlotPhase.WINDOW:
+    if job.phase != SlotPhase.WINDOW and not grid_passed(job.slot_at, now):
         return False
     return job.status in (SlotStatus.PENDING, SlotStatus.RUNNING) or (
         job.status == SlotStatus.RETRY and job.available_at < deadline

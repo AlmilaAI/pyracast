@@ -16,6 +16,7 @@ from django.utils import timezone
 
 from pyracast.accounts.authorization import Member
 from pyracast.errors import DomainError, ErrorCode
+from tests.support.late_morning import LATE
 from tests.support.method_issues import (
     HISTORY_FROM,
     enroll,
@@ -28,6 +29,8 @@ from tests.support.method_issues import (
 from tests.support.method_issues import (
     LIVE_SLOT as SLOT,
 )
+from tests.support.morning import CATCH_UP, DAY, Morning, morning_version
+from tests.support.morning import morning as morning
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -364,6 +367,31 @@ def test_arrivals_horizon_buckets_are_disjoint(monkeypatch: pytest.MonkeyPatch) 
         )
         == 5
     )
+
+
+def test_arrivals_reads_mornings_recovered_by_a_late_check(morning: Morning) -> None:
+    morning_version(morning)
+    morning.hold_previous()
+    morning.cycle(LATE)
+    morning.cycle(CATCH_UP[0] + DAY + timedelta(seconds=1))
+    morning.now = LATE + DAY
+    output = StringIO()
+    call_command(
+        "forecast_method_status",
+        "--username",
+        morning.system.admin.username,
+        "--plant-id",
+        str(morning.plant.pk),
+        "--arrivals",
+        "--days",
+        "2",
+        stdout=output,
+    )
+    result = json.loads(output.getvalue())
+    assert result["mornings"]["with_job"] == 2
+    tomorrow = result["members"]["icon_global"]["gate"]["horizons"]["tomorrow"]
+    assert (tomorrow["complete_at"]["08:55"], tomorrow["complete_at"]["06:25"]) == (1, 1)
+    assert tomorrow["of"] == 2
 
 
 def test_status_refuses_invalid_arguments_and_has_an_empty_initial_report(

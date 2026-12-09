@@ -571,11 +571,10 @@ def test_a_slot_failure_saves_the_reason_for_every_target_day(
 
             deliver_method_issue(job.pk, monotonic=monotonic)
             job.refresh_from_db()
-            assert job.attempts == expected_attempt
             if expected_attempt < 5:
-                assert job.status == "retry"
+                assert (job.status, job.attempts) == ("retry", expected_attempt)
                 assert not MethodIssue.objects.filter(plant=plant).exists()
-        assert job.status == "failed"
+        assert (job.status, job.phase, job.attempts) == ("retry", "catch_up", 0)
     else:
         if failure == "method_error":
             job.attempts = 4

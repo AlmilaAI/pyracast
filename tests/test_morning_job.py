@@ -19,11 +19,25 @@ from pyracast.method_forecasts.gate import gate_run
 from pyracast.method_forecasts.inputs import WeatherSite, prepare
 from pyracast.method_forecasts.models import MethodSlotJob
 from pyracast.method_forecasts.runtime import plant_facts
+from pyracast.method_forecasts.scheduler import regions_missing_tomorrow
 from pyracast.openmeteo.access import Mode
 from pyracast.orchestration.kinds import COLLECTION
 from pyracast.plants.models import MethodIssue, ProductionObservation
 from pyracast.regions.operations import correct_location
 from pyracast.solar import daylight_window
+from tests.support.late_morning import (
+    FINAL,
+    LATE,
+    LOCAL_MIDNIGHT,
+    SECOND,
+    Provider,
+    assert_labelled_by_their_weather,
+    assert_labels_never_decrease,
+    fail_access_once,
+    retry_after_a_minute,
+    stop,
+    unavailable,
+)
 from tests.support.method_issues import capacity_of, pending_slot
 from tests.support.morning import (
     AFTER,
@@ -43,6 +57,7 @@ from tests.support.morning import (
     forecast_payloads,
     hold_run,
     is_gate,
+    is_previous,
     morning_version,
     weather,
 )
@@ -262,6 +277,134 @@ def test_a_service_outage_has_a_forty_one_request_limit(morning: Morning) -> Non
     assert (morning.job().status, morning.job().attempts) == ("succeeded", 0)
 
 
+def test_an_outage_over_the_final_check_still_stops_at_forty_one_requests(
+    morning: Morning,
+) -> None:
+    morning_version(morning)
+    morning.hold_previous()
+    morning.transport(unavailable)
+    for check in (*WINDOW, *CATCH_UP[:-1]):
+        morning.cycle(check + TICK)
+    assert len(morning.received) == 37
+    for at in (LATE, LATE + 30 * SECOND):
+        morning.cycle(at)
+    assert len(morning.received) == 41
+    assert morning.checks().get(check_at=FINAL).started_at == LATE
+    for at in (LATE + 30 * MINUTE, LATE.replace(hour=14)):
+        morning.cycle(at)
+    assert len(morning.received) == 41
+    assert morning.job().status == "succeeded"
+    assert_labels_never_decrease(morning)
+
+
+def test_a_morning_first_opened_during_an_outage_requests_each_member_once(
+    morning: Morning,
+) -> None:
+    morning_version(morning)
+    morning.hold_previous()
+    morning.transport(unavailable)
+    for at in (LATE, LATE + 30 * SECOND, LATE.replace(hour=14)):
+        morning.cycle(at)
+    assert len(morning.received) == len(Member)
+    assert morning.checks().get().check_at == FINAL
+
+
+def interrupted_before_the_final_check(morning: Morning) -> Provider:
+    morning_version(morning)
+    morning.hold_previous()
+    provider = Provider(morning, late_icon)
+    for check in (*WINDOW, *CATCH_UP[:-2]):
+        morning.cycle(check + TICK)
+    provider.answer = stop
+    with pytest.raises(SystemExit):
+        morning.cycle(CATCH_UP[-2] + TICK)
+    provider.answer = weather
+    return provider
+
+
+@pytest.mark.parametrize("final_interrupted", [False, True])
+def test_an_interrupted_check_before_an_outage_leaves_the_final_check_paid_once(
+    morning: Morning, final_interrupted: bool
+) -> None:
+    provider = interrupted_before_the_final_check(morning)
+    before = len(provider.requests)
+    morning.cycle(LATE)
+    assert len(provider.requests) == before
+    if final_interrupted:
+        provider.answer = stop
+        with pytest.raises(SystemExit):
+            morning.cycle(LATE + 30 * SECOND)
+        provider.answer = weather
+        morning.cycle(LATE + 30 * SECOND + LEASE)
+    else:
+        morning.cycle(LATE + 30 * SECOND)
+    assert len(provider.requests) == before + 1
+    assert is_gate(provider.requests[-1], ICON)
+    for at in (LATE + 30 * MINUTE, LATE.replace(hour=14)):
+        morning.cycle(at)
+    assert len(provider.requests) == before + 1 <= 41
+    assert morning.checks().filter(check_at=FINAL).count() == 1
+    assert morning.job().status == "succeeded"
+
+
+def test_a_failure_retry_before_an_outage_pays_the_final_check_once(morning: Morning) -> None:
+    morning_version(morning)
+    morning.hold_previous()
+    provider = Provider(morning, late_icon)
+    for check in (*WINDOW, *CATCH_UP[:-2]):
+        morning.cycle(check + TICK)
+    fail_access_once(morning)
+    before = len(provider.requests)
+    morning.cycle(CATCH_UP[-2] + TICK)
+    assert len(provider.requests) == before
+    assert (morning.job().status, morning.job().check_retry) == ("retry", None)
+    provider.answer = weather
+    for at in (LATE, LATE + 30 * SECOND, LATE.replace(hour=14)):
+        morning.cycle(at)
+    assert len(provider.requests) == before + 1
+    final = morning.checks().get(check_at=FINAL)
+    assert final.started_at == LATE
+    assert set(morning.rows().filter(slot_at__gt=FINAL).values_list("target_date", flat=True)) == {
+        TOMORROW,
+        AFTER,
+    }
+
+
+@pytest.mark.parametrize(
+    ("claimed", "late"), [(FINAL + MINUTE, False), (LATE, True)], ids=["on-time", "late"]
+)
+def test_a_retry_whose_backoff_passes_the_final_check_still_pays_it_once(
+    morning: Morning, claimed: datetime, late: bool
+) -> None:
+    morning_version(morning)
+    morning.hold_previous()
+    provider = Provider(morning, late_icon)
+    for check in (*WINDOW, *CATCH_UP[:-2]):
+        morning.cycle(check + TICK)
+    fail_access_once(morning)
+    retry_after_a_minute(morning)
+    before = len(provider.requests)
+    morning.cycle(FINAL - 30 * SECOND)
+    assert morning.job().available_at == FINAL + 30 * SECOND
+    provider.answer = weather
+    provider.answer_takes = TICK
+    morning.cycle(claimed)
+    assert len(provider.requests) == before + 1
+    final = morning.checks().get(check_at=FINAL)
+    assert final.started_at == claimed
+    rows = morning.rows().filter(slot_at__gte=FINAL)
+    assert rows.exists()
+    if late:
+        assert_labelled_by_their_weather(rows, claimed)
+    else:
+        assert set(rows.values_list("slot_at", flat=True)) == {FINAL}
+    provider.answer_takes = timedelta(0)
+    for at in (claimed + 30 * SECOND, LATE.replace(hour=14)):
+        morning.cycle(at)
+    assert len(provider.requests) == before + 1
+    assert_labels_never_decrease(morning)
+
+
 @pytest.mark.parametrize(("delay", "resume"), [(600, WINDOW[2]), (3600, CATCH_UP[1])])
 def test_retry_after_skips_requests_without_moving_the_deadline(
     morning: Morning, delay: int, resume: datetime
@@ -386,13 +529,13 @@ def test_restart_skips_elapsed_requests_and_preserves_the_failed_attempt(
     morning.cycle(reclaimed)
     assert morning.received == []
     if check == WINDOW[1]:
-        assert morning.job().available_at == WINDOW[-1]
+        assert (morning.job().available_at, morning.job().attempts) == (WINDOW[-1], 1)
         morning.cycle(WINDOW[-1] + TICK)
         assert_rows(morning.rows(), check=3)
     else:
         assert list(morning.rows().values_list("issued_at", flat=True)) == [reclaimed] * 3
         assert morning.checks().get(check_at=check).late_days == [day.isoformat() for day in DAYS]
-    assert morning.job().attempts == 1
+    assert (morning.job().phase, morning.job().attempts) == ("catch_up", 0)
 
     from pyracast.notifications.jobs import process_notification
     from pyracast.notifications.models import NotificationDelivery
@@ -435,9 +578,67 @@ def test_old_scheduled_jobs_end_without_requests_or_issues(morning: Morning) -> 
     assert len(morning.received) == 4
 
 
-def test_a_late_dispatcher_cycle_does_not_create_a_morning_job(morning: Morning) -> None:
-    morning.cycle(REFERENCE.replace(hour=14, minute=0), deliver=False)
-    assert not MethodSlotJob.objects.exists()
+@pytest.mark.parametrize("first", [LATE, LOCAL_MIDNIGHT - MINUTE], ids=["morning", "evening"])
+def test_a_morning_missed_in_downtime_is_produced_once_by_its_final_check(
+    morning: Morning, first: datetime
+) -> None:
+    morning_version(morning)
+    morning.hold_previous()
+    Provider(morning, answer_takes=TICK)
+    morning.cycle(first)
+    job = morning.job()
+    check = morning.checks().get()
+    assert (check.check_at, check.started_at, job.phase, job.status) == (
+        FINAL,
+        first,
+        "window",
+        "succeeded",
+    )
+    assert len(morning.received) == len(Member)
+    assert all(
+        sum(is_gate(request, member) for request in morning.received) == 1 for member in Member
+    )
+    rows = morning.rows()
+    assert sorted(rows.values_list("target_date", flat=True)) == [TOMORROW, AFTER]
+    assert set(rows.values_list("status", flat=True)) == {"issued"}
+    assert_labelled_by_their_weather(rows, first + TICK)
+    tomorrow = rows.get(target_date=TOMORROW)
+    assert (tomorrow.origin, tomorrow.mode) == ("live", "paid")
+    assert tomorrow.issued_at < tomorrow.cutoff_at
+    assert morning.system.region.pk not in set(regions_missing_tomorrow(morning.now))
+    assert_labels_never_decrease(morning)
+    for later in (first + 30 * SECOND, LATE + 30 * MINUTE, LATE.replace(hour=14)):
+        if later > first:
+            morning.cycle(later)
+    morning.cycle(LOCAL_MIDNIGHT - SECOND)
+    assert len(morning.received) == len(Member)
+    assert morning.checks().count() == 1
+    assert morning.job().status == "succeeded"
+
+
+def test_no_morning_job_opens_after_the_reference_day_ends(morning: Morning) -> None:
+    morning.cycle(LOCAL_MIDNIGHT + SECOND, deliver=False)
+    assert not MethodSlotJob.objects.filter(slot_at=REFERENCE).exists()
+
+
+def test_a_window_missed_until_catch_up_pays_its_due_check_as_the_window_end(
+    morning: Morning,
+) -> None:
+    morning_version(morning)
+    morning.hold_previous()
+    morning.transport(late_icon)
+    claimed = CATCH_UP[0] + SECOND
+    morning.cycle(claimed)
+    check = morning.checks().get()
+    assert (check.check_at, check.started_at) == (CATCH_UP[0], claimed)
+    assert len(morning.received) == len(Member)
+    assert not any(is_previous(request) for request in morning.received)
+    assert list(morning.rows().values_list("target_date", "slot_at")) == [
+        (day, CATCH_UP[0]) for day in DAYS
+    ]
+    job = morning.job()
+    assert (job.phase, job.status, job.available_at) == ("catch_up", "retry", CATCH_UP[1])
+    assert_labels_never_decrease(morning)
 
 
 @pytest.mark.parametrize("after_ahead", [False, True])
@@ -705,13 +906,14 @@ def test_an_interrupted_catch_up_skips_elapsed_requests(morning: Morning, last: 
     morning.transport()
     morning.cycle(at + TICK + LEASE)
     assert not morning.received
-    assert not morning.checks().filter(check_at=at).exists()
     assert list(morning.rows().values_list("pk", flat=True)) == before
     job = morning.job()
     assert job.attempts == 1
     if last:
+        assert morning.checks().get(check_at=at).started_at == at + TICK + LEASE
         assert job.status == "succeeded"
     else:
+        assert not morning.checks().filter(check_at=at).exists()
         assert (job.status, job.available_at) == ("retry", CATCH_UP[1])
 
 

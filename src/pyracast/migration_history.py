@@ -67,6 +67,7 @@ HISTORY: tuple[tuple[str, str], ...] = (
     ("method_forecasts", "0004_morning_checks"),
     ("method_forecasts", "0005_outage_shadow_sample"),
     ("method_forecasts", "0006_retrospective_capacity"),
+    ("method_forecasts", "0007_started_check"),
     ("notifications", "0001_initial"),
     ("notifications", "0002_delivery_vocabulary_checks"),
     ("notifications", "0003_delivery_lease_check"),

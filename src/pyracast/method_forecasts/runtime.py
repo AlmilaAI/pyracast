@@ -35,23 +35,26 @@ from pyracast.provider_retry import next_retry_at
 from pyracast.regions.models import Region, RegionStatus
 from pyracast.update_clock import (
     catch_up_checks,
-    check_deadline,
     is_morning,
     qualified_zone,
     window_checks,
 )
 
 from . import issue
-from .assemble import horizons, slot_day
+from .assemble import horizons, morning_day_over, slot_day
 from .checking import (
     MorningCheck,
     Progress,
+    check_label,
     checked_days,
+    due_check,
+    late_claim_at,
     meter_day_complete,
+    next_catch_up,
     next_check,
 )
 from .fetching import COMPUTE_START_LIMIT, KEY_REFUSED, Fetches, RunCheck, RunOutcome, RunRecord
-from .inputs import WeatherSite, dated_facts, prepare, recorded_in_cell
+from .inputs import WeatherSite, dated_facts, prepare, recorded_in_cell, visible_weather_ids
 from .models import MethodCheck, MethodSlotJob, SlotPhase, SlotStatus
 from .slots import WAITING
 
@@ -121,11 +124,6 @@ class Lease:
     started_at: datetime
     check_at: datetime
     paid_check: bool
-    recovery: bool
-
-    @property
-    def label(self) -> datetime:
-        return self.check_at if self.job.phase == SlotPhase.CATCH_UP else self.job.slot_at
 
     def current(self) -> tuple[MethodSlotJob, datetime] | None:
         job = self.scope.lock()
@@ -137,7 +135,7 @@ class Lease:
         if region.revision != self.region_revision or start is None or start > job.slot_at:
             _end(job, SlotStatus.STALE, now, "region_changed")
             return None
-        if slot_day(job.slot_at, region.timezone) < slot_day(now, region.timezone):
+        if morning_day_over(job.slot_at, region.timezone, now):
             _end(job, SlotStatus.STALE, now, "superseded")
             return None
         return job, now
@@ -146,6 +144,8 @@ class Lease:
 class CheckAttemptRecord(TypedDict):
     check_at: str
     started_at: str
+    snapshot_at: str
+    weather_ids: list[int]
     runs: list[RunRecord]
     outcomes: dict[str, str]
 
@@ -154,6 +154,8 @@ class CheckAttemptRecord(TypedDict):
 class CheckAttempt:
     check_at: datetime
     started_at: datetime
+    snapshot_at: datetime
+    weather_ids: tuple[int, ...]
     runs: tuple[RunCheck, ...]
     outcomes: dict[str, str]
 
@@ -161,6 +163,8 @@ class CheckAttempt:
         return {
             "check_at": self.check_at.isoformat(),
             "started_at": self.started_at.isoformat(),
+            "snapshot_at": self.snapshot_at.isoformat(),
+            "weather_ids": list(self.weather_ids),
             "runs": [run.record() for run in self.runs],
             "outcomes": self.outcomes,
         }
@@ -170,9 +174,14 @@ class CheckAttempt:
         return cls(
             datetime.fromisoformat(record["check_at"]),
             datetime.fromisoformat(record["started_at"]),
+            datetime.fromisoformat(record["snapshot_at"]),
+            tuple(record["weather_ids"]),
             tuple(map(RunCheck.from_record, record["runs"])),
             record["outcomes"],
         )
+
+    def label(self, slot_at: datetime) -> datetime:
+        return check_label(slot_at, self.check_at, self.started_at, self.snapshot_at)
 
 
 def _end(job: MethodSlotJob, status: SlotStatus, now: datetime, error: str = "") -> None:
@@ -194,10 +203,9 @@ def _end(job: MethodSlotJob, status: SlotStatus, now: datetime, error: str = "")
     )
 
 
-def _reschedule(job: MethodSlotJob, at: datetime, phase: SlotPhase, *, error: str = "") -> None:
+def _wait_until(job: MethodSlotJob, at: datetime, *, error: str) -> None:
     job.status = SlotStatus.RETRY
     job.last_error = error
-    job.phase = phase
     job.available_at = at
     release(job)
     job.save(
@@ -214,34 +222,64 @@ def _reschedule(job: MethodSlotJob, at: datetime, phase: SlotPhase, *, error: st
     )
 
 
+def _retry_check(job: MethodSlotJob, at: datetime, error: str) -> None:
+    _wait_until(job, at, error=error)
+
+
+def _schedule_check(job: MethodSlotJob, at: datetime, phase: SlotPhase) -> None:
+    if phase != job.phase:
+        job.attempts = 0
+        job.check_retry = None
+    job.phase = phase
+    _wait_until(job, at, error="")
+
+
 def _select_check(job: MethodSlotJob, now: datetime) -> tuple[datetime, bool] | None:
     if job.check_retry is not None:
         return datetime.fromisoformat(job.check_retry["check_at"]), False
+    started = job.started_check_at
     phase = SlotPhase(job.phase)
-    checks = (
-        window_checks(job.slot_at) if phase == SlotPhase.WINDOW else catch_up_checks(job.slot_at)
-    )
-    past = max((at for at in checks if at <= now), default=None)
-    future = next_check(checks, now)
-    interrupted = job.status == SlotStatus.RUNNING
-    if past is not None and (
-        job.key_refused or job.last_error or METHOD_ISSUE.exhausted(job.attempts)
-    ):
-        return past, False
-    if (
-        past is not None
-        and past >= job.available_at
-        and not interrupted
-        and now < check_deadline(job.slot_at, past)
-    ):
-        return past, True
-    if future is not None:
-        _reschedule(job, future, phase)
-    elif phase == SlotPhase.WINDOW:
+    due = due_check(job.slot_at, phase, now)
+    fresh = job.status != SlotStatus.RUNNING
+    if due is not None:
+        if fresh and not job.key_refused and (started is None or due > started):
+            return due, True
+        if job.key_refused or (fresh and job.last_error and due == started):
+            return due, False
+    catch_up = catch_up_checks(job.slot_at)
+    checks = window_checks(job.slot_at) if phase == SlotPhase.WINDOW else catch_up
+    if (future := next_check(checks, now)) is not None:
+        _schedule_check(job, future, phase)
+        return None
+    if phase == SlotPhase.WINDOW and now < catch_up[0]:
         return checks[-1], False
+    if (following := next_catch_up(job.slot_at, now, started)) is not None:
+        _schedule_check(job, following, phase)
+        return None
+    return catch_up[-1], False
+
+
+def _exhaust(
+    job: MethodSlotJob,
+    site: WeatherSite,
+    configuration: PlantConfiguration | None,
+    unwritten: tuple[date, ...],
+    outcomes: dict[str, str],
+    now: datetime,
+    *,
+    status: MethodIssueStatus = MethodIssueStatus.ATTEMPTS_EXHAUSTED,
+    error: str = "attempts_exhausted",
+) -> None:
+    _record_missing(job, site, configuration, status, outcomes, job.slot_at, unwritten)
+    following = (
+        next_catch_up(job.slot_at, now, job.started_check_at)
+        if job.phase == SlotPhase.WINDOW and not job.key_refused
+        else None
+    )
+    if following is None:
+        _end(job, SlotStatus.FAILED, now, error)
     else:
-        _end(job, SlotStatus.SUCCEEDED, now)
-    return None
+        _schedule_check(job, following, SlotPhase.CATCH_UP)
 
 
 def _claim(scope: Scope) -> Lease | None:
@@ -269,7 +307,7 @@ def _claim(scope: Scope) -> Lease | None:
         if not is_morning(job.slot_at):
             _end(job, SlotStatus.STALE, now, "schedule_changed")
             return None
-        if slot_day(job.slot_at, region.timezone) < slot_day(now, region.timezone):
+        if morning_day_over(job.slot_at, region.timezone, now):
             _end(job, SlotStatus.STALE, now, "superseded")
             return None
         if start > job.slot_at:
@@ -288,18 +326,35 @@ def _claim(scope: Scope) -> Lease | None:
             .order_by("-revision")
             .first()
         )
-        if facts is None or (check := _select_check(job, now)) is None:
+        if facts is None:
             return None
         capacity = latest_capacity(job.plant_id, as_of=job.slot_at)
         if capacity is None:
             _end(job, SlotStatus.FAILED, now, MethodIssueStatus.FACTS_INCOMPLETE)
             return None
         facts.plant = job.plant
-        recovery = METHOD_ISSUE.exhausted(job.attempts)
+        if METHOD_ISSUE.exhausted(job.attempts):
+            site = _site(job, facts, capacity, Mode.PAID)
+            days = checked_days(site, configuration, late_claim_at(job.slot_at, now))
+            unwritten = Progress(_held_issues(job)).unwritten(days)
+            outcomes = {"access": KEY_REFUSED} if job.key_refused else {}
+            _exhaust(job, site, configuration, unwritten, outcomes, now)
+            return None
+        if (check := _select_check(job, now)) is None:
+            return None
+        check_at, paid_check = check
+        if job.started_check_at is None or check_at > job.started_check_at:
+            job.started_check_at = check_at
         token = take(job, SlotStatus.RUNNING, now, LEASE)
-        if recovery:
-            job.attempts -= 1
-        job.save(update_fields=("status", "attempts", "lease_token", "lease_expires_at"))
+        job.save(
+            update_fields=(
+                "status",
+                "attempts",
+                "lease_token",
+                "lease_expires_at",
+                "started_check_at",
+            )
+        )
         return Lease(
             scope,
             job,
@@ -309,8 +364,8 @@ def _claim(scope: Scope) -> Lease | None:
             token,
             region.revision,
             now,
-            *check,
-            recovery,
+            check_at,
+            paid_check,
         )
 
 
@@ -376,20 +431,27 @@ def _compute_start(elapsed: Callable[[], float]) -> float:
 def _compute(
     lease: Lease,
     check: MorningCheck,
+    attempt: CheckAttempt,
     days: tuple[date, ...],
     elapsed: Callable[[], float],
 ) -> list[MethodIssue]:
     if not days:
         return []
     _compute_start(elapsed)
-    prepared = prepare(check.site, check.as_of, check.outcomes, target_days=days)
+    prepared = prepare(
+        check.site,
+        check.as_of,
+        check.outcomes,
+        weather_ids=list(attempt.weather_ids),
+        target_days=days,
+    )
     started = _compute_start(elapsed)
     rows = issue.compute_rows(
         check.site,
         cast(PlantConfiguration, lease.configuration),
         prepared,
         lambda: elapsed() - started,
-        label=lease.label,
+        label=attempt.label(lease.job.slot_at),
     )
     if all(row.status == MethodIssueStatus.METHOD_ERROR for row in rows):
         raise ComputationError
@@ -437,22 +499,22 @@ def _finish(
     check: MorningCheck,
     rows: list[MethodIssue],
     meter_complete: bool,
-    started_at: datetime,
+    attempt: CheckAttempt,
 ) -> None:
     with transaction.atomic():
         current = lease.current()
         if current is None:
             return
         job, now = current
-        now = max(now, lease.started_at, started_at)
+        now = max(now, lease.started_at, attempt.started_at)
         if rows:
             MethodIssue.objects.bulk_create(rows)
         if not MethodCheck.objects.filter(job=job, check_at=lease.check_at).exists():
-            committed = _committed_issues(job, lease.check_at, lease.label)
+            committed = _committed_issues(job, lease.check_at, attempt.label(job.slot_at))
             MethodCheck.objects.create(
                 job=job,
                 check_at=lease.check_at,
-                started_at=started_at,
+                started_at=attempt.started_at,
                 finished_at=now,
                 runs=[run.record() for run in check.runs],
                 issued=check.issued(committed),
@@ -468,15 +530,36 @@ def _finish(
         )
         if following := check.following(now, gaps):
             phase, at = following
-            _reschedule(job, at, phase)
+            _schedule_check(job, at, phase)
         else:
             _end(job, SlotStatus.SUCCEEDED, now)
+
+
+def _record_missing(
+    job: MethodSlotJob,
+    site: WeatherSite,
+    configuration: PlantConfiguration | None,
+    status: MethodIssueStatus,
+    outcomes: dict[str, str],
+    label: datetime,
+    days: tuple[date, ...],
+) -> None:
+    if job.phase == SlotPhase.WINDOW and days:
+        MethodIssue.objects.bulk_create(
+            issue.failure_rows(site, configuration, status, outcomes, days=days, label=label)
+        )
+
+
+@dataclass(frozen=True)
+class Writable:
+    days: tuple[date, ...]
+    label: datetime
 
 
 def _fail(
     lease: Lease,
     site: WeatherSite,
-    progress: Progress,
+    writable: Writable,
     status: MethodIssueStatus,
     outcomes: dict[str, str],
     *,
@@ -489,48 +572,49 @@ def _fail(
         if current is None:
             return
         job, now = current
-        if retry and not METHOD_ISSUE.exhausted(job.attempts):
+        progress = Progress(_held_issues(job))
+        if not retry:
+            missing = tuple(
+                day for day in writable.days if not progress.committed(day, writable.label)
+            )
+            _record_missing(
+                job, site, lease.configuration, status, outcomes, writable.label, missing
+            )
+            job.attempts -= 1
+            _end(job, SlotStatus.FAILED, now, error)
+        elif METHOD_ISSUE.exhausted(job.attempts):
+            unwritten = progress.unwritten(writable.days)
+            _exhaust(
+                job, site, lease.configuration, unwritten, outcomes, now, status=status, error=error
+            )
+        else:
             if attempt is not None:
                 job.check_retry = attempt.record()
-            _reschedule(job, next_retry_at(now, job.attempts), SlotPhase(job.phase), error=error)
-            return
-        missing = tuple(
-            day for day in checked_days(site) if not progress.committed(day, lease.label)
-        )
-        if job.phase == SlotPhase.WINDOW and missing:
-            MethodIssue.objects.bulk_create(
-                issue.failure_rows(
-                    site,
-                    lease.configuration,
-                    status,
-                    outcomes,
-                    days=missing,
-                    label=lease.label,
-                )
-            )
-        if not retry and not lease.recovery:
-            job.attempts -= 1
-        _end(job, SlotStatus.FAILED, now, error)
+            _retry_check(job, next_retry_at(now, job.attempts), error)
+
+
+def _site(
+    job: MethodSlotJob, facts: PlantMethodFacts, capacity: PlantCapacity, mode: Mode
+) -> WeatherSite:
+    plant = plant_facts(job.plant.region, facts, capacity)
+    return WeatherSite(plant, facts, capacity, job.slot_at, mode)
 
 
 def _deliver(lease: Lease, elapsed: Callable[[], float]) -> None:
-    progress = Progress(_held_issues(lease.job))
-    plant = plant_facts(lease.job.plant.region, lease.facts, lease.capacity)
-    site = WeatherSite(plant, lease.facts, lease.capacity, lease.job.slot_at, Mode.PAID)
-    errors = {"access": KEY_REFUSED} if lease.job.key_refused else {}
-    if lease.recovery:
-        _fail(
-            lease,
-            site,
-            progress,
-            MethodIssueStatus.ATTEMPTS_EXHAUSTED,
-            errors,
-            error="attempts_exhausted",
-        )
-        return
-    refused = refusal(lease.configuration, lease.capacity, lease.facts, lease.job.plant.region)
+    job = lease.job
+    progress = Progress(_held_issues(job))
+    site = _site(job, lease.facts, lease.capacity, Mode.PAID)
+    days = checked_days(site, lease.configuration, late_claim_at(job.slot_at, lease.started_at))
+    replay = None if job.check_retry is None else CheckAttempt.from_record(job.check_retry)
+    label = (
+        check_label(job.slot_at, lease.check_at, lease.started_at, lease.started_at)
+        if replay is None
+        else replay.label(job.slot_at)
+    )
+    errors = {"access": KEY_REFUSED} if job.key_refused else {}
+    refused = refusal(lease.configuration, lease.capacity, lease.facts, job.plant.region)
     if refused is not None:
-        _fail(lease, site, progress, refused, errors, error=refused)
+        _fail(lease, site, Writable(days, label), refused, errors, error=refused)
         return
     try:
         access = configured_access()
@@ -538,14 +622,14 @@ def _deliver(lease: Lease, elapsed: Callable[[], float]) -> None:
         _fail(
             lease,
             site,
-            progress,
+            Writable(days, label),
             MethodIssueStatus.ATTEMPTS_EXHAUSTED,
             {"access": error.code},
             error=error.code,
             retry=True,
         )
         return
-    site = WeatherSite(plant, lease.facts, lease.capacity, lease.job.slot_at, access.mode)
+    site = _site(job, lease.facts, lease.capacity, access.mode)
     fetches = Fetches(
         access,
         site,
@@ -553,28 +637,28 @@ def _deliver(lease: Lease, elapsed: Callable[[], float]) -> None:
         elapsed,
         refuse_key=partial(_remember, lease),
         block_requests=partial(_remember, lease),
-        key_refused=lease.job.key_refused,
+        key_refused=job.key_refused,
         blocked=(
-            lease.job.requests_blocked_until is not None
-            and lease.started_at < lease.job.requests_blocked_until
+            job.requests_blocked_until is not None and lease.started_at < job.requests_blocked_until
         ),
         paid_check=lease.paid_check,
         outcomes=errors,
     )
-    attempt = None
+    attempt = replay
     try:
-        catch_up = lease.job.phase == SlotPhase.CATCH_UP
-        needed = progress.needed(site, lease.label, catch_up)
-        attempt = _observe(lease, fetches, needed)
+        catch_up = job.phase == SlotPhase.CATCH_UP
+        needed = progress.needed(site, label, catch_up, days)
+        attempt = attempt or _observe(lease, fetches, needed)
         check = MorningCheck(
             site,
             lease.check_at,
-            timezone.now(),
+            attempt.snapshot_at,
             progress,
             attempt.runs,
             attempt.outcomes,
             catch_up=catch_up,
             refused=fetches.key_refused,
+            days=days,
         )
         _check(lease, check, attempt, check.ready(needed), elapsed)
     except LeaseLostError:
@@ -591,7 +675,7 @@ def _deliver(lease: Lease, elapsed: Callable[[], float]) -> None:
         _fail(
             lease,
             site,
-            Progress(_held_issues(lease.job)),
+            Writable(days, label if attempt is None else attempt.label(job.slot_at)),
             status,
             fetches.outcomes if attempt is None else attempt.outcomes,
             error=code,
@@ -629,12 +713,14 @@ def _remember_misses(job: MethodSlotJob, runs: tuple[RunCheck, ...]) -> tuple[Ru
 
 
 def _observe(lease: Lease, fetches: Fetches, needed: dict[date, set[Member]]) -> CheckAttempt:
-    if lease.job.check_retry is not None:
-        return CheckAttempt.from_record(lease.job.check_retry)
     runs = fetches.run(needed)
     if not lease.paid_check:
         runs = _remember_misses(lease.job, runs)
-    return CheckAttempt(lease.check_at, lease.started_at, runs, fetches.outcomes)
+    weather_ids = visible_weather_ids(fetches.site)
+    snapshot_at = max(timezone.now(), lease.started_at)
+    return CheckAttempt(
+        lease.check_at, lease.started_at, snapshot_at, weather_ids, runs, fetches.outcomes
+    )
 
 
 def _check(
@@ -647,11 +733,11 @@ def _check(
     site = check.site
     today = slot_day(site.slot, site.plant.timezone)
     ahead = tuple(day for day in horizons(site.slot, site.plant.timezone) if day in ready)
-    earlier = _compute(lease, check, ahead, elapsed)
+    earlier = _compute(lease, check, attempt, ahead, elapsed)
     _store(lease, earlier, attempt)
-    rows = _compute(lease, check, (today,) if today in ready else (), elapsed)
+    rows = _compute(lease, check, attempt, (today,) if today in ready else (), elapsed)
     check.progress.add([*earlier, *rows])
-    _finish(lease, check, rows, meter_day_complete(site), attempt.started_at)
+    _finish(lease, check, rows, meter_day_complete(site), attempt)
 
 
 def deliver_method_issue(job_id: int, *, monotonic: Callable[[], float] = time.monotonic) -> None:

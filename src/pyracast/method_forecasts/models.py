@@ -50,6 +50,7 @@ class MethodSlotJob(models.Model):
     requests_blocked_until = models.DateTimeField(null=True)
     key_refused = models.BooleanField(default=False)
     check_retry = models.JSONField(null=True)
+    started_check_at = models.DateTimeField(null=True)
     lease_token = models.UUIDField(null=True)
     lease_expires_at = models.DateTimeField(null=True)
     available_at = models.DateTimeField()
@@ -68,9 +69,20 @@ class MethodSlotJob(models.Model):
             lease_check((SlotStatus.RUNNING,)),
             models.CheckConstraint(
                 condition=json_shape("check_retry", "object")
-                & Q(check_retry__has_keys=["check_at", "started_at", "runs", "outcomes"])
+                & Q(
+                    check_retry__has_keys=[
+                        "check_at",
+                        "started_at",
+                        "snapshot_at",
+                        "weather_ids",
+                        "runs",
+                        "outcomes",
+                    ]
+                )
                 & json_shape("check_retry__check_at", "string")
                 & json_shape("check_retry__started_at", "string")
+                & json_shape("check_retry__snapshot_at", "string")
+                & json_shape("check_retry__weather_ids", "array", '$[*] ? (@.type() != "number")')
                 & json_shape("check_retry__runs", "array", '$[*] ? (@.type() != "object")')
                 & json_shape("check_retry__outcomes", "object"),
                 name="methodslotjob_check_retry_chk",

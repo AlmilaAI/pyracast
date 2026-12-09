@@ -1,6 +1,6 @@
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
-from threading import Event
+from threading import Barrier, Event
 from uuid import uuid4
 
 import pytest
@@ -9,6 +9,8 @@ from django.db import IntegrityError, connection, connections, transaction
 from django.utils import timezone
 
 from pyracast.accounts.authorization import Member
+from pyracast.forecast_method.contract import Member as WeatherMember
+from tests.support.late_morning import LATE
 from tests.support.method_issues import (
     LIVE_SLOT as SLOT,
 )
@@ -20,6 +22,8 @@ from tests.support.method_issues import (
     recorded_access,
     weather_transport,
 )
+from tests.support.morning import Morning, morning_version
+from tests.support.morning import morning as morning
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -164,7 +168,7 @@ def test_a_delivery_without_eligible_work_claims_no_attempt(
     assert not MethodIssue.objects.exists()
 
 
-def test_an_interrupted_final_attempt_is_closed_without_a_sixth_attempt(
+def test_an_interrupted_final_window_attempt_hands_over_to_catch_up_without_a_sixth_attempt(
     monkeypatch: pytest.MonkeyPatch, settings: LazySettings
 ) -> None:
     from pyracast.method_forecasts.runtime import deliver_method_issue
@@ -184,6 +188,49 @@ def test_an_interrupted_final_attempt_is_closed_without_a_sixth_attempt(
     deliver_method_issue(job.pk)
     settled = type(job).objects.get(pk=job.pk)
 
-    assert (settled.status, settled.attempts, settled.lease_token) == ("failed", 5, None)
+    assert (
+        settled.status,
+        settled.phase,
+        settled.attempts,
+        settled.lease_token,
+        settled.check_retry,
+        settled.available_at,
+    ) == ("retry", "catch_up", 0, None, None, SLOT.replace(hour=6, minute=25))
     assert not recorded
-    assert list(MethodIssue.objects.values_list("status", flat=True)) == ["attempts_exhausted"] * 3
+    assert (
+        list(MethodIssue.objects.values_list("status", "slot_at"))
+        == [("attempts_exhausted", SLOT)] * 3
+    )
+
+
+def test_concurrent_and_repeated_claims_of_a_late_final_check_pay_once(
+    morning: Morning,
+) -> None:
+    from pyracast.method_forecasts.models import MethodCheck
+    from pyracast.method_forecasts.runtime import deliver_method_issue
+
+    morning_version(morning)
+    morning.hold_previous()
+    morning.cycle(LATE, deliver=False)
+    job = morning.job()
+    ready = Barrier(2)
+
+    def claim() -> None:
+        try:
+            ready.wait(timeout=10)
+            deliver_method_issue(job.pk)
+        finally:
+            connections.close_all()
+
+    with ThreadPoolExecutor(max_workers=2) as workers:
+        for result in [workers.submit(claim) for _ in range(2)]:
+            result.result(timeout=60)
+    deliver_method_issue(job.pk)
+    morning.cycle(LATE + timedelta(seconds=30))
+
+    assert len(morning.received) == len(WeatherMember)
+    assert MethodCheck.objects.filter(job=job).count() == 1
+    rows = morning.rows()
+    assert rows.count() == 2
+    assert rows.values("target_date", "slot_at", "version").distinct().count() == 2
+    assert morning.job().status == "succeeded"

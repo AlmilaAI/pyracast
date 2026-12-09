@@ -95,7 +95,11 @@ def _modules_matching(pattern: str) -> set[str]:
     ("marker", "pattern"),
     [
         ("migration", r"MigrationExecutor|from tests\.support\.migrations import"),
-        ("subprocess", r"subprocess\.(run|Popen|check_output|check_call)\("),
+        (
+            "subprocess",
+            r"subprocess\.(run|Popen|check_output|check_call)\("
+            r"|from tests\.support\.isolated_git import",
+        ),
     ],
 )
 def test_selection_markers_cover_every_module_that_needs_them(marker: str, pattern: str) -> None:

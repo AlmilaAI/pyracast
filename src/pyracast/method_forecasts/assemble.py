@@ -45,6 +45,10 @@ def slot_day(slot: datetime, zone: str) -> date:
     return slot.astimezone(ZoneInfo(zone)).date()
 
 
+def morning_day_over(slot_at: datetime, zone: str, now: datetime) -> bool:
+    return slot_day(slot_at, zone) < slot_day(now, zone)
+
+
 def horizons(slot: datetime, zone: str) -> tuple[date, date]:
     today = slot_day(slot, zone)
     return today + DAY, today + 2 * DAY

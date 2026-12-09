@@ -1,5 +1,6 @@
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from uuid import uuid4
+from zoneinfo import ZoneInfo
 
 import pytest
 
@@ -9,12 +10,17 @@ from pyracast.irradiance import local_day_bounds
 from pyracast.method_forecasts import issue, runtime
 from pyracast.method_forecasts.inputs import Prepared, WeatherSite, prepare
 from pyracast.method_forecasts.models import MethodSlotJob
+from pyracast.notifications.preparation import compose
 from pyracast.plants.forecast_archive import forecast_cutoff
+from pyracast.plants.issue_choice import chosen_days
+from tests.support.late_morning import LATE, LOCAL_MIDNIGHT, reminder, send_reminders_at
 from tests.support.method_issues import fake_version
 from tests.support.morning import (
     AFTER,
+    DAY,
     DAYS,
     GFS,
+    MINUTE,
     REFERENCE,
     TICK,
     TODAY,
@@ -22,11 +28,13 @@ from tests.support.morning import (
     WINDOW,
     Morning,
     is_gate,
+    morning_version,
     weather,
 )
 from tests.support.morning import morning as morning
 
 pytestmark = pytest.mark.django_db(transaction=True)
+ISTANBUL = ZoneInfo("Europe/Istanbul")
 
 
 @pytest.mark.parametrize("lose_lease", [False, True])
@@ -101,13 +109,14 @@ def test_a_failed_same_day_stage_keeps_ahead_rows_and_retries_held_inputs(
         as_of: datetime,
         errors: dict[str, str],
         *,
+        weather_ids: list[int] | None = None,
         target_days: tuple[date, ...] | None = None,
     ) -> Prepared:
         nonlocal failed
         if target_days == (TODAY,) and not failed and failure == "prepare":
             failed = True
             raise ValueError("Invalid input")
-        return prepare(site, as_of, errors, target_days=target_days)
+        return prepare(site, as_of, errors, weather_ids=weather_ids, target_days=target_days)
 
     def compute(version: str, inputs: MethodInput) -> MethodOutput:
         nonlocal failed
@@ -177,8 +186,9 @@ def test_a_reclaimed_final_check_preserves_ahead_rows(morning: Morning, attempts
     assert today.status == status
     if attempts:
         assert today.payloads is today.outage_scenarios is today.steps is None
-    assert job.attempts == attempts + 1
-    assert job.status == ("failed" if attempts else "succeeded")
+        assert (job.status, job.phase, job.attempts) == ("retry", "catch_up", 0)
+    else:
+        assert (job.status, job.attempts) == ("succeeded", 1)
     assert [received.target_days for received in calls] == ([] if attempts else [(TODAY,)])
 
 
@@ -194,6 +204,29 @@ def test_an_already_recorded_check_does_not_reissue_the_forecasts(morning: Morni
 
     assert list(morning.rows().values()) == original
     assert morning.checks().values().get() == check
-    assert (morning.job().status, morning.job().attempts) == ("succeeded", 0)
+    job = morning.job()
+    assert (job.status, job.attempts, job.available_at) == ("retry", 0, WINDOW[1])
     assert calls == []
     assert morning.received == []
+
+
+@pytest.mark.parametrize(
+    "recovered_at", [LATE, LOCAL_MIDNIGHT - MINUTE], ids=["morning", "evening"]
+)
+def test_a_late_check_keeps_yesterdays_day_ahead_forecast_for_today(
+    morning: Morning, recovered_at: datetime
+) -> None:
+    morning_version(morning)
+    morning.hold_previous()
+    send_reminders_at(morning, recovered_at.astimezone(ISTANBUL).strftime("%H:%M"))
+    morning.cycle(REFERENCE - DAY + TICK)
+    yesterday = morning.rows().get(reference_at=REFERENCE - DAY, target_date=TODAY)
+
+    morning.cycle(recovered_at)
+
+    recovered = morning.rows().filter(reference_at=REFERENCE)
+    assert sorted(recovered.values_list("target_date", flat=True)) == [TOMORROW, AFTER]
+    for now in (recovered_at, REFERENCE + DAY + timedelta(hours=1)):
+        chosen = chosen_days(morning.plant, TODAY, TODAY, now=now, production=lambda _: None)
+        assert chosen[TODAY].issue == yesterday
+    assert compose(reminder(recovered_at), recovered_at).today_issue == yesterday
