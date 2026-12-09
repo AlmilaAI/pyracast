@@ -18,6 +18,7 @@ from pyracast.forecast_method.contract import (
     MeterHour,
     MethodInput,
     MethodOutput,
+    PlantFacts,
     Site,
     TrackerParams,
     WeatherHour,
@@ -339,9 +340,51 @@ def test_forecast_returns_each_utc_hour_of_a_daylight_saving_transition_once(
 
 
 def test_only_open_blend_v2_is_registered() -> None:
+    from pyracast.forecast_method.candidates import CANDIDATES
     from pyracast.forecast_method.method import VERSIONS
 
     assert set(VERSIONS) == {VERSION}
+    assert dict(CANDIDATES) == {}
+
+
+def _empty_inputs() -> MethodInput:
+    site = PlantFacts(Site(39, 35, 1000), "Europe/Istanbul", ())
+    return MethodInput(site, datetime(2026, 11, 28, 5, 40, tzinfo=UTC), (), (), (), ())
+
+
+def test_a_candidate_version_is_replayable_and_never_issued(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from types import MappingProxyType
+
+    from pyracast.forecast_method import candidates, method
+
+    output = MethodOutput("candidate-v0", ())
+    monkeypatch.setattr(
+        candidates, "CANDIDATES", MappingProxyType({"candidate-v0": lambda _: output})
+    )
+    inputs = _empty_inputs()
+
+    with pytest.raises(ValueError, match="Unknown forecast version: candidate-v0"):
+        method.forecast("candidate-v0", inputs)
+    assert candidates.replay_forecast("candidate-v0", inputs) is output
+    assert set(candidates.replayable_versions()) == {VERSION, "candidate-v0"}
+    with pytest.raises(ValueError, match="Unknown forecast version: elsewhere"):
+        candidates.replay_forecast("elsewhere", inputs)
+
+
+def test_a_candidate_may_not_reuse_an_issued_version_name(monkeypatch: pytest.MonkeyPatch) -> None:
+    from types import MappingProxyType
+
+    from pyracast.forecast_method import candidates
+
+    output = MethodOutput(VERSION, ())
+    monkeypatch.setattr(candidates, "CANDIDATES", MappingProxyType({VERSION: lambda _: output}))
+
+    with pytest.raises(ValueError, match="both issued and a candidate"):
+        candidates.replayable_versions()
+    with pytest.raises(ValueError, match="both issued and a candidate"):
+        candidates.replay_forecast(VERSION, _empty_inputs())
 
 
 class _NaiveOffset(tzinfo):

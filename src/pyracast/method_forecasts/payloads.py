@@ -2,7 +2,7 @@ import json
 from collections import Counter
 from collections.abc import Mapping
 from dataclasses import asdict
-from datetime import datetime
+from datetime import date, datetime
 from typing import cast
 
 from django.core.serializers.json import DjangoJSONEncoder
@@ -14,13 +14,54 @@ from pyracast.plants.forecasting import configuration_payload
 from pyracast.plants.incident_forecasts import MethodDayPower, incident_scenario
 from pyracast.plants.models import PlantConfiguration
 from pyracast.plants.numerics import PowerInterval, forecast
-from pyracast.solar import daylight_window
+from pyracast.solar import Daylight, daylight_window
 
 from .gate import HOUR
 
 
 def _json(value: object) -> object:
     return json.loads(json.dumps(value, cls=DjangoJSONEncoder, allow_nan=False))
+
+
+def hourly_power(day: DayForecast) -> tuple[PowerInterval, ...]:
+    return tuple(PowerInterval(hour.start, hour.start + HOUR, hour.power_mw) for hour in day.hours)
+
+
+def power_payload(
+    steps: tuple[PowerInterval, ...],
+    day: date,
+    plant: PlantFacts,
+    capacity: Row,
+    resolution: int,
+) -> dict[str, object]:
+    start, end = local_day_bounds(day, plant.timezone)
+    payload = forecast(
+        steps,
+        start=start,
+        end=end,
+        resolution_minutes=resolution,
+        limit_mw=capacity.export_limit_mw,
+        daylight=_daylight(day, plant),
+    )
+    if payload["complete"] is not True:
+        raise ValueError("An issued day requires complete hourly power")
+    return payload
+
+
+def recorded_steps(steps: tuple[PowerInterval, ...], day: DayForecast) -> list[dict[str, object]]:
+    return [
+        {
+            **asdict(step),
+            "start": step.start.isoformat(),
+            "end": step.end.isoformat(),
+            "source": hour.source,
+        }
+        for step, hour in zip(steps, day.hours, strict=True)
+    ]
+
+
+def _daylight(day: date, plant: PlantFacts) -> Daylight:
+    return daylight_window(day, plant.timezone, plant.site.latitude, plant.site.longitude)
 
 
 def figures(
@@ -34,10 +75,8 @@ def figures(
     *,
     label: datetime,
 ) -> dict[str, object]:
-    start, end = local_day_bounds(day.day, plant.timezone)
-    daylight = daylight_window(day.day, plant.timezone, plant.site.latitude, plant.site.longitude)
-    steps = tuple(PowerInterval(hour.start, hour.start + HOUR, hour.power_mw) for hour in day.hours)
-    method_day = MethodDayPower(steps, daylight, capacity)
+    steps = hourly_power(day)
+    method_day = MethodDayPower(steps, _daylight(day.day, plant), capacity)
     common: Mapping[str, object] = {
         "model_version": version,
         "configuration": configuration_payload(configuration, capacity),
@@ -51,16 +90,7 @@ def figures(
     payloads = {}
     scenarios = {}
     for resolution in (30, 60):
-        payload = forecast(
-            steps,
-            start=start,
-            end=end,
-            resolution_minutes=resolution,
-            limit_mw=capacity.export_limit_mw,
-            daylight=daylight,
-        )
-        if payload["complete"] is not True:
-            raise ValueError("An issued day requires complete hourly power")
+        payload = power_payload(steps, day.day, plant, capacity, resolution)
         payload.update(common)
         payload["quality_flags"] = [
             flag
@@ -84,15 +114,7 @@ def figures(
         "payloads": payloads,
         "outage_scenarios": _json(scenarios),
         "stages": _json(asdict(day.stages)) if day.stages is not None else None,
-        "steps": [
-            {
-                **asdict(step),
-                "start": step.start.isoformat(),
-                "end": step.end.isoformat(),
-                "source": hour.source,
-            }
-            for step, hour in zip(steps, day.hours, strict=True)
-        ],
+        "steps": recorded_steps(steps, day),
     }
 
 

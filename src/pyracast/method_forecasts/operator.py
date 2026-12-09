@@ -1,5 +1,5 @@
 from dataclasses import dataclass
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 from math import isfinite
 from zoneinfo import ZoneInfo
@@ -15,11 +15,13 @@ from psycopg.errors import LockNotAvailable
 
 from pyracast.accounts.authorization import is_platform_admin, require_platform_admin
 from pyracast.accounts.models import Tenant
+from pyracast.epias import TIMEZONE as MARKET_ZONE
 from pyracast.errors import ConflictError, DomainError, ErrorCode
 from pyracast.hosted_weather.models import HostedRun
 from pyracast.hosted_weather.points import coordinate_decimal
 from pyracast.plants.models import MountingType, Plant, PlantMethodFacts
 from pyracast.plants.parameters import declaration
+from pyracast.plants.production import plant_today, production_timezone
 from pyracast.regions.models import Region, RegionStatus
 from pyracast.update_clock import qualified_zone
 
@@ -43,6 +45,29 @@ def active_plant(plant_id: int) -> Plant:
     if plant is None:
         raise CommandError(f"Active plant {plant_id} not found.", returncode=2)
     return plant
+
+
+def _refuse(message: str) -> CommandError:
+    return CommandError(message, returncode=2)
+
+
+def require_market_zone(plant: Plant) -> None:
+    if {plant.region.timezone, production_timezone(plant)} != {MARKET_ZONE.key}:
+        raise _refuse(
+            f"The day-ahead decision time is defined only for plants in {MARKET_ZONE.key}."
+        )
+
+
+def require_span(first: date, last: date, *, max_days: int) -> None:
+    if first > last:
+        raise _refuse("--from must not be after --to.")
+    if (last - first).days + 1 > max_days:
+        raise _refuse(f"The span must be between 1 and {max_days} days.")
+
+
+def require_past_days(last: date, plant: Plant, now: datetime) -> None:
+    if last >= plant_today(plant, now):
+        raise _refuse("Choose days before today.")
 
 
 @dataclass(frozen=True)

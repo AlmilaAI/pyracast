@@ -1,5 +1,6 @@
 from collections import defaultdict
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 
 from pyracast.epias import TIMEZONE as MARKET_ZONE
@@ -23,49 +24,82 @@ from .as_issued_scores import AsIssuedReport, CountedIssue, DayEvidence, span_re
 HOUR = timedelta(hours=1)
 
 
-def as_issued_report(plant: Plant, first: date, last: date, now: datetime) -> AsIssuedReport:
-    """Call inside `read_snapshot()`; meters, plans and outages are read as known at `now`."""
-    days = [first + timedelta(days=offset) for offset in range((last - first).days + 1)]
+@dataclass(frozen=True)
+class SpanTruth:
+    location: PlantConfiguration | Region
+    meters: MeterHoursBySource
+    plans: Mapping[date, Mapping[datetime, float]]
+    outages: Sequence[IncidentEvidence]
+
+
+def span_truth(plant: Plant, first: date, last: date, now: datetime) -> SpanTruth:
     start, _ = local_day_bounds(first, MARKET_ZONE.key)
     _, end = local_day_bounds(last, MARKET_ZONE.key)
     configuration = plant.current_configuration
-    location = configuration or plant.region
+    return SpanTruth(
+        location=configuration or plant.region,
+        meters=meter_hours_by_source(plant, start, end, now),
+        plans=_matching_plans(plant, configuration, start, end, now),
+        outages=select_incidents(plant.pk, start, end, now),
+    )
+
+
+def as_issued_report(plant: Plant, first: date, last: date, now: datetime) -> AsIssuedReport:
+    """Call inside `read_snapshot()`; meters, plans and outages are read as known at `now`."""
+    days = [first + timedelta(days=offset) for offset in range((last - first).days + 1)]
     issues = day_ahead_issues(plant.pk, {day: day_ahead_decision_cutoff(day) for day in days})
-    meters = meter_hours_by_source(plant, start, end, now)
-    plans = _matching_plans(plant, configuration, start, end, now)
-    outages = select_incidents(plant.pk, start, end, now)
+    truth = span_truth(plant, first, last, now)
     return span_report(
         plant_id=plant.pk,
         decision_rule=DAY_AHEAD_DECISION_RULE,
         plan_source="epias_first_kgup",
         read_at=now,
         evidence=[
-            _day_evidence(day, location, issues.get(day), meters, plans.get(day), outages)
+            day_evidence(
+                truth,
+                day,
+                counted_issue(issues.get(day)),
+                counted_figure(issues.get(day), context="day_ahead_accuracy"),
+            )
             for day in days
         ],
     )
 
 
-def _day_evidence(
+def counted_issue(issue: MethodIssue | None) -> CountedIssue | None:
+    return None if issue is None else CountedIssue(issue.pk, issue.slot_at, issue.issued_at)
+
+
+def counted_figure(issue: MethodIssue | None, *, context: str) -> dict[datetime, float]:
+    if issue is None:
+        return {}
+    return by_hour_start(issued_hourly_forecast(issue, context=context))
+
+
+def by_hour_start(figure: Mapping[tuple[datetime, datetime], float]) -> dict[datetime, float]:
+    return {start: value for (start, _), value in figure.items()}
+
+
+def day_evidence(
+    truth: SpanTruth,
     day: date,
-    location: PlantConfiguration | Region,
-    issue: MethodIssue | None,
-    meters: MeterHoursBySource,
-    plan: dict[datetime, float] | None,
-    outages: Sequence[IncidentEvidence],
+    issue: CountedIssue | None,
+    forecast: Mapping[datetime, float],
 ) -> DayEvidence:
-    hours = _scored_hours(day, location)
+    hours = _scored_hours(day, truth.location)
     return DayEvidence(
         day=day,
-        issue=None if issue is None else CountedIssue(issue.pk, issue.slot_at, issue.issued_at),
+        issue=issue,
         scored_hours=hours,
         outage_hours=frozenset(
-            hour for hour in hours if any(outage.overlaps(hour, hour + HOUR) for outage in outages)
+            hour
+            for hour in hours
+            if any(outage.overlaps(hour, hour + HOUR) for outage in truth.outages)
         ),
-        forecast={} if issue is None else _hourly_forecast(issue),
-        provisional=meters.provisional,
-        settlement=meters.settlement,
-        plan=plan,
+        forecast=forecast,
+        provisional=truth.meters.provisional,
+        settlement=truth.meters.settlement,
+        plan=truth.plans.get(day),
     )
 
 
@@ -80,13 +114,6 @@ def _scored_hours(day: date, location: PlantConfiguration | Region) -> tuple[dat
         for hour in hours
         if any(begin < hour + HOUR and finish > hour for begin, finish in windows)
     )
-
-
-def _hourly_forecast(issue: MethodIssue) -> dict[datetime, float]:
-    return {
-        start: value
-        for (start, _), value in issued_hourly_forecast(issue, context="day_ahead_accuracy").items()
-    }
 
 
 def _matching_plans(
