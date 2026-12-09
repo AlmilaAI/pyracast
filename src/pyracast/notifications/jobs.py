@@ -3,7 +3,6 @@ import logging
 import uuid
 from dataclasses import dataclass, replace
 from datetime import datetime
-from zoneinfo import ZoneInfo
 
 from django.core.mail import EmailMultiAlternatives
 from django.db import DatabaseError, transaction
@@ -25,6 +24,7 @@ from pyracast.background.lease import (
     take,
 )
 from pyracast.background.retry_policy import MAIL
+from pyracast.local_time import slot_clock
 from pyracast.mail.errors import (
     DeliveryUncertainError,
     MailFailure,
@@ -43,7 +43,13 @@ from pyracast.notifications.models import (
     PreparedMessageKind,
 )
 from pyracast.notifications.operations import recipient_limit
-from pyracast.notifications.preparation import defer_for_morning_forecast, prepare_delivery
+from pyracast.notifications.preparation import (
+    FROZEN_FIELDS,
+    defer_for_morning_forecast,
+    discard_freeze,
+    freeze_outdated,
+    prepare_delivery,
+)
 from pyracast.notifications.recipients import (
     Resolved,
     carries_exactly,
@@ -54,7 +60,12 @@ from pyracast.notifications.recipients import (
     resolve,
 )
 from pyracast.notifications.scheduler import recipient_refusal
-from pyracast.notifications.send_window import delivery_closed
+from pyracast.notifications.send_window import (
+    PREPARATION_GRACE,
+    delivery_closed,
+    is_late,
+    overdue,
+)
 from pyracast.regions.models import Region, active_region
 
 LEASE_DURATION = ACTORS["send_forecast_reminder"].lease
@@ -89,8 +100,10 @@ def _authorize(delivery: NotificationDelivery, limit: int) -> tuple[Resolved | N
         or not revision_can_notify(region.pk, delivery.region_revision)
     ):
         return None, NotificationDeliveryError.SCHEDULE_OR_AUTHORITY_CHANGED
-    clock = delivery.scheduled_for.astimezone(ZoneInfo(region.timezone)).strftime("%H:%M")
-    if not schedule.enabled or clock not in schedule.times:
+    if (
+        not schedule.enabled
+        or slot_clock(delivery.scheduled_for, region.timezone) not in schedule.times
+    ):
         return None, NotificationDeliveryError.CANCELLED_BY_SETTINGS_CHANGE
     resolved = resolve(schedule)
     if reason := list_refusal(resolved, limit):
@@ -230,17 +243,7 @@ def _freeze_unavailable(
     delivery.forecast_kind = PreparedMessageKind.UNAVAILABLE
     delivery.forecast_complete = None
     message, delivery.prepared_message = build_unavailable_message(delivery)
-    delivery.save(
-        update_fields=(
-            "snapshot",
-            "method_issue",
-            "today_issue",
-            "prepared_at",
-            "forecast_kind",
-            "forecast_complete",
-            "prepared_message",
-        )
-    )
+    delivery.save(update_fields=FROZEN_FIELDS)
     return message
 
 
@@ -258,6 +261,17 @@ def _prepared_message(
     except Exception as error:
         log_failure(logger, "notification_preparation_failed", error, delivery_id=delivery.pk)
         return _freeze_unavailable(delivery, now, frozen=frozen)
+
+
+def _catch_up(delivery: NotificationDelivery, now: datetime) -> None:
+    """On a waiting delivery, known not sent: an overdue one gets its one fixed wait, and an
+    outdated freeze is discarded so this attempt composes as of its own moment."""
+    changed: tuple[str, ...] = discard_freeze(delivery) if freeze_outdated(delivery, now) else ()
+    if overdue(delivery, now) and not is_late(delivery):
+        delivery.preparation_deadline = now + PREPARATION_GRACE
+        changed = (*changed, "preparation_deadline")
+    if changed:
+        delivery.save(update_fields=changed)
 
 
 def _claim(delivery_id: int, clock: Clock) -> ReminderClaim | None:
@@ -282,6 +296,7 @@ def _claim(delivery_id: int, clock: Clock) -> ReminderClaim | None:
         if delivery_closed(delivery, now):
             _skip(delivery, NotificationDeliveryError.MISSED_SCHEDULE)
             return None
+        _catch_up(delivery, now)
         readiness = _readiness(delivery, now)
         if readiness is Readiness.WAIT:
             return None

@@ -14,6 +14,7 @@
 {% endif %}{% endfor %}{% if stale %}<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:24px 0 0;border-collapse:collapse;"><tr><td class="mail-notice" style="padding:12px 16px;border-left:3px solid #b45309;background-color:#fdf6e7;font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:1.5;color:#172b36;"><strong>{{ stale }}</strong>{% if data_line %}<br>{{ data_line }}{% endif %}</td></tr></table>
 {% elif data_line %}<p class="mail-muted" style="margin:24px 0 0;font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:1.5;color:#526370;">{{ data_line }}</p>
 {% endif %}<p style="margin:16px 0 0;font-family:Arial,Helvetica,sans-serif;font-size:16px;line-height:1.5;color:#172b36;">{{ attachment_line }}</p>
+{% endif %}{% if due_line %}<p class="mail-muted" style="margin:16px 0 0;font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:1.5;color:#526370;">{{ due_line }}</p>
 {% endif %}{% include "mail/text_link.html" with action_url=url %}
 <p class="mail-muted mail-rule" style="margin:0;padding:16px 0 0;border-top:1px solid #dce3e8;font-family:Arial,Helvetica,sans-serif;font-size:13px;line-height:1.5;color:#526370;">{{ footer }}</p>
 {% endblock %}

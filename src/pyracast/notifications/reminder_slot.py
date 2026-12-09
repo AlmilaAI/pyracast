@@ -1,11 +1,16 @@
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from pyracast.forecasts.timing import update_start
 from pyracast.irradiance import local_day_bounds
 from pyracast.local_time import local_slot
+from pyracast.method_forecasts.assemble import morning_day_over
 from pyracast.method_forecasts.models import MethodSlotJob, SlotPhase, SlotStatus
+from pyracast.method_forecasts.slots import morning_to_open
 from pyracast.notifications.models import NotificationDelivery, NotificationDeliveryStatus
+from pyracast.notifications.send_window import is_late, may_wait, wait_cutoff
+from pyracast.plants.issued_forecasts import Issued, issued_days
+from pyracast.plants.models import PlantMethodFacts
 from pyracast.update_clock import grid_passed, morning_of
 
 _UNSENT = (
@@ -15,6 +20,19 @@ _UNSENT = (
 )
 
 
+def slot_days(delivery: NotificationDelivery) -> tuple[date, date]:
+    today = delivery.scheduled_for.astimezone(ZoneInfo(delivery.schedule.region.timezone)).date()
+    return today, today + timedelta(days=1)
+
+
+def published_days(
+    delivery: NotificationDelivery, plant_id: int, moment: datetime
+) -> dict[date, Issued]:
+    """What an email composed at `moment` selects: nothing issued or labelled after it."""
+    today, tomorrow = slot_days(delivery)
+    return issued_days(plant_id, today, tomorrow, known_by=moment, slot_until=moment)
+
+
 def update_slot(delivery: NotificationDelivery, moment: datetime) -> datetime | None:
     start = update_start(delivery.schedule.region)
     reference = morning_of(moment)
@@ -22,19 +40,57 @@ def update_slot(delivery: NotificationDelivery, moment: datetime) -> datetime | 
 
 
 def method_waiting(delivery: NotificationDelivery, plant_id: int, now: datetime) -> bool:
-    deadline = delivery.preparation_deadline
-    if now >= deadline:
+    """Reads rows only: a wait never starts a job or a weather request."""
+    reference = update_slot(delivery, now) if may_wait(delivery, now) else None
+    if reference is None:
         return False
-    slot = update_slot(delivery, delivery.scheduled_for)
-    if slot is None:
-        return False
-    job = MethodSlotJob.objects.filter(plant_id=plant_id, slot_at=slot).first()
+    job = MethodSlotJob.objects.filter(plant_id=plant_id, slot_at=reference).first()
+    if is_late(delivery):
+        return _late_row_waits(delivery, plant_id, reference, job, now)
+    return _on_time_row_waits(delivery, reference, job, now)
+
+
+def _on_time_row_waits(
+    delivery: NotificationDelivery, reference: datetime, job: MethodSlotJob | None, now: datetime
+) -> bool:
     if job is None:
-        return slot == delivery.scheduled_for
+        return reference == delivery.scheduled_for
     if job.phase != SlotPhase.WINDOW and not grid_passed(job.slot_at, now):
         return False
     return job.status in (SlotStatus.PENDING, SlotStatus.RUNNING) or (
-        job.status == SlotStatus.RETRY and job.available_at < deadline
+        job.status == SlotStatus.RETRY and job.available_at < delivery.preparation_deadline
+    )
+
+
+def _late_row_waits(
+    delivery: NotificationDelivery,
+    plant_id: int,
+    reference: datetime,
+    job: MethodSlotJob | None,
+    now: datetime,
+) -> bool:
+    published = published_days(delivery, plant_id, now).get(slot_days(delivery)[1])
+    if published is not None and published.issue.reference_at == reference:
+        return False
+    if job is None:
+        facts = (
+            PlantMethodFacts.objects.filter(plant_id=plant_id)
+            .select_related("plant__region")
+            .order_by("recorded_at", "pk")
+            .first()
+        )
+        return facts is not None and morning_to_open(facts, now) == reference
+    return job.status == SlotStatus.RUNNING or (
+        job.status in (SlotStatus.PENDING, SlotStatus.RETRY) and _due_in_time(job, delivery)
+    )
+
+
+def _due_in_time(job: MethodSlotJob, delivery: NotificationDelivery) -> bool:
+    due = job.available_at
+    return (
+        due < delivery.preparation_deadline
+        and due < wait_cutoff(delivery)
+        and not morning_day_over(job.slot_at, delivery.schedule.region.timezone, due)
     )
 
 

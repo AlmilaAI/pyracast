@@ -78,7 +78,7 @@ def test_saved_delivery_pins_vintage_recipient_and_never_fetches(
     requests, jobs = RequestAttempt.objects.count(), CollectionJob.objects.count()
     ids = enqueue_due(SLOT)
     assert enqueue_due(SLOT) == ids
-    future = issue(facts, TOMORROW, SLOT + timedelta(minutes=2), 80)
+    future = issue(facts, TOMORROW, SLOT + timedelta(minutes=3), 80)
     assert process_notification(ids[0], SLOT + timedelta(minutes=2))
     assert not process_notification(ids[0], SLOT + timedelta(minutes=3))
     delivery = NotificationDelivery.objects.get(pk=ids[0])

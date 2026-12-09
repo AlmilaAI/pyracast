@@ -4,6 +4,7 @@ from zoneinfo import ZoneInfo
 from django.utils.translation import gettext as _
 
 from pyracast.notifications.event_messages import plant_name
+from pyracast.notifications.formats import utc_offset
 from pyracast.notifications.links import plant_url
 from pyracast.notifications.models import NotificationDelivery
 from pyracast.notifications.reminder_slot import edition
@@ -12,6 +13,7 @@ from pyracast.notifications.rendering import (
     no_forecast_sentence,
     no_forecast_subject,
 )
+from pyracast.notifications.send_window import is_late
 
 
 def reminder_headers(language: str) -> dict[str, str]:
@@ -30,11 +32,22 @@ def reminder_footer(delivery: NotificationDelivery) -> str:
     ) % {"workspace": region.tenant.name, "plant": plant_name(region)}
 
 
+def due_line(delivery: NotificationDelivery) -> str:
+    if not is_late(delivery):
+        return ""
+    local = delivery.scheduled_for.astimezone(ZoneInfo(delivery.schedule.region.timezone))
+    return _("This email was due at %(time)s (%(offset)s).") % {
+        "time": local.strftime("%H:%M"),
+        "offset": utc_offset(local),
+    }
+
+
 def forecast_mail(delivery: NotificationDelivery) -> ForecastMail:
     return ForecastMail(
         footer=reminder_footer(delivery),
         plant_url=plant_url(delivery.schedule.region),
         edition=edition(delivery),
+        due_line=due_line(delivery),
     )
 
 
@@ -45,9 +58,11 @@ def unavailable_text(delivery: NotificationDelivery) -> tuple[str, str]:
     tomorrow = delivery.scheduled_for.astimezone(ZoneInfo(region.timezone)).date() + timedelta(
         days=1
     )
+    late = due_line(delivery)
     body = "\n".join(
         (
             no_forecast_sentence(tomorrow),
+            *((late,) if late else ()),
             "",
             f"{_('Open plant in Pyracast')}:",
             plant_url(region),

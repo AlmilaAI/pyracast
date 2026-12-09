@@ -37,6 +37,7 @@ from pyracast.notifications.operations import configure_reminders, recipient_lim
 from pyracast.notifications.preparation import compose
 from pyracast.notifications.scheduler import enqueue_due
 from pyracast.plants.models import MethodIssue, PlantConfiguration, PlantMethodFacts
+from pyracast.regions.models import Region
 from pyracast.trash import restore_region, trash_region
 from tests.support.concurrency import behind_held_statement, paused_in
 from tests.support.domain import System
@@ -98,7 +99,8 @@ class Site:
 @pytest.fixture
 def site(monkeypatch: pytest.MonkeyPatch) -> Site:
     system, schedule = configured()
-    return Site(system, schedule, enroll_reminder(system, monkeypatch))
+    Region.objects.filter(pk=system.region.pk).update(approved_at=MORNING - 2 * DAY)
+    return Site(system, schedule, enroll_reminder(system, monkeypatch, at=MORNING - 2 * DAY))
 
 
 def reminder(schedule: ReminderSchedule, clock: str, created: datetime | None = None) -> int:
@@ -647,7 +649,7 @@ def test_an_on_time_reminder_stops_waiting_before_its_day_ends(site: Site) -> No
     )
     assert not process_notification(delivery_id, local("23:54:29"))
     assert stored(delivery_id).available_at == local("23:54:59")
-    assert process_notification(delivery_id, local("23:54:30"))
+    assert process_notification(delivery_id, local("23:54:59"))
     assert_sent(delivery_id, issue_id=older.pk, kind="saved_complete", due=None, stale=True)
     assert stored(delivery_id).preparation_deadline == local("00:05", day=1)
 
@@ -1151,4 +1153,4 @@ def test_a_reminder_cancelled_at_a_save_is_in_the_history_by_role() -> None:
     assert rows["viewer"]["recipients"] is None
     client = Client()
     client.force_login(outsider())
-    assert client.get(path).status_code == 404
+    assert client.get(path).status_code == 403

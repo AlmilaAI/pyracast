@@ -1,16 +1,31 @@
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta
+from datetime import datetime
 from typing import cast
-from zoneinfo import ZoneInfo
 
 from pyracast.notifications.mail import message_payload, render_message
 from pyracast.notifications.models import NotificationDelivery, PreparedMessageKind
 from pyracast.notifications.presentation import report_summary
-from pyracast.notifications.reminder_slot import method_waiting, update_slot
+from pyracast.notifications.reminder_slot import (
+    method_waiting,
+    published_days,
+    slot_days,
+    update_slot,
+)
 from pyracast.notifications.report_data import report_context, report_plant
-from pyracast.notifications.send_window import next_check
-from pyracast.plants.issued_forecasts import issue_is_stale, issued_days
+from pyracast.notifications.send_window import next_check, overdue
+from pyracast.plants.issued_forecasts import issue_is_stale
 from pyracast.plants.models import MethodIssue, Plant
+from pyracast.update_clock import morning_of
+
+FROZEN_FIELDS = (
+    "snapshot",
+    "method_issue",
+    "today_issue",
+    "prepared_at",
+    "forecast_kind",
+    "forecast_complete",
+    "prepared_message",
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -21,33 +36,18 @@ class PreparedForecast:
     context: dict[str, object]
 
 
-def _days(delivery: NotificationDelivery) -> tuple[date, date]:
-    today = delivery.scheduled_for.astimezone(ZoneInfo(delivery.schedule.region.timezone)).date()
-    return today, today + timedelta(days=1)
-
-
 def compose(
     delivery: NotificationDelivery, now: datetime, *, plant: Plant | None = None
 ) -> PreparedForecast:
-    today, tomorrow = _days(delivery)
+    """Composes as of `now`: the issues, their reference morning, their age and the outages."""
+    today, tomorrow = slot_days(delivery)
     plant = plant if plant is not None else report_plant(delivery)
-    days = (
-        issued_days(
-            plant.pk,
-            today,
-            tomorrow,
-            known_by=min(now, delivery.preparation_deadline),
-            slot_until=delivery.scheduled_for,
-        )
-        if plant is not None
-        else {}
-    )
-    slot = delivery.scheduled_for
+    days = published_days(delivery, plant.pk, now) if plant is not None else {}
     selection = days.get(tomorrow)
     issue = selection.issue if selection is not None else None
     if issue is None:
         kind = PreparedMessageKind.UNAVAILABLE
-    elif issue.reference_at != update_slot(delivery, slot) or issue_is_stale(issue, now):
+    elif issue.reference_at != update_slot(delivery, now) or issue_is_stale(issue, now):
         kind = PreparedMessageKind.SAVED_COMPLETE
     else:
         kind = PreparedMessageKind.CURRENT
@@ -57,8 +57,23 @@ def compose(
         issue=issue,
         today_issue=today_issue,
         kind=kind,
-        context=report_context(delivery, days, plant=plant, known_at=slot),
+        context=report_context(delivery, days, plant=plant, known_at=now),
     )
+
+
+def freeze_outdated(delivery: NotificationDelivery, now: datetime) -> bool:
+    prepared_at = delivery.prepared_at
+    return prepared_at is not None and (
+        overdue(delivery, now) or morning_of(now) > morning_of(prepared_at)
+    )
+
+
+def discard_freeze(delivery: NotificationDelivery) -> tuple[str, ...]:
+    """Only for a delivery known not sent; returns the fields to save."""
+    delivery.snapshot = delivery.method_issue = delivery.today_issue = None
+    delivery.prepared_message = delivery.forecast_complete = delivery.prepared_at = None
+    delivery.forecast_kind = ""
+    return FROZEN_FIELDS
 
 
 def defer_for_morning_forecast(delivery: NotificationDelivery, now: datetime) -> bool:

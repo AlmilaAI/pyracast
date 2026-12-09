@@ -19,9 +19,12 @@ from pyracast.accounts.authorization import (
 )
 from pyracast.accounts.models import Language, WorkspaceRole
 from pyracast.errors import ConflictError, DomainError, ErrorCode
-from pyracast.local_time import CLOCK_PATTERN
+from pyracast.local_time import CLOCK_PATTERN, slot_clock
+from pyracast.notifications.cancellation import OPEN, cancel_open_deliveries
 from pyracast.notifications.models import (
     MAX_REMINDER_TIMES,
+    NotificationDelivery,
+    NotificationDeliveryError,
     NotificationSettings,
     RecipientRole,
     ReminderSchedule,
@@ -345,6 +348,21 @@ def record_schedule_update(actor: User, schedule: ReminderSchedule, resolved: Re
     )
 
 
+def _cancel_withdrawn(schedule: ReminderSchedule, settings: ReminderSettings) -> None:
+    """Cancels the open deliveries this save takes away: every one when email is turned off,
+    else those whose local clock is no longer a sending time."""
+    deliveries = NotificationDelivery.objects.filter(schedule=schedule)
+    if settings.enabled:
+        timezone = schedule.region.timezone
+        withdrawn = [
+            pk
+            for pk, slot in deliveries.filter(OPEN).values_list("pk", "scheduled_for")
+            if slot_clock(slot, timezone) not in settings.times
+        ]
+        deliveries = deliveries.filter(pk__in=withdrawn)
+    cancel_open_deliveries(deliveries, NotificationDeliveryError.CANCELLED_BY_SETTINGS_CHANGE)
+
+
 def configure_reminders(
     access: WorkspaceAccess,
     tenant_id: int,
@@ -427,6 +445,7 @@ def configure_reminders(
             schedule, explicit, planned, selected_roles=roles, stored_roles=stored_roles
         )
         chosen = store_member_choices(schedule, decided)
+        _cancel_withdrawn(schedule, submitted)
         schedule.enabled, schedule.times, schedule.language = (
             enabled,
             list(submitted.times),

@@ -120,7 +120,7 @@ def _create_slot(
             return existing
         current.region = region
         recipients, reason = slot_recipients(current, limit)
-        late = slot_closed(slot, now)
+        late = slot_closed(slot, region.timezone, now)
         if reason:
             logger.info("notification_slot_skipped schedule_id=%s reason=%s", current.pk, reason)
         delivery = NotificationDelivery.objects.create(
