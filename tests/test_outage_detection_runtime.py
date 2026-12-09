@@ -25,7 +25,6 @@ from pyracast.method_forecasts.outage_sources import solcast_hours
 from pyracast.openmeteo.access import Access
 from pyracast.openmeteo.satellite import (
     SATELLITE_MODEL,
-    SatelliteHour,
     SatelliteRequest,
     SatelliteSeries,
 )
@@ -34,13 +33,24 @@ from pyracast.plants.models import Plant, PlantConfiguration, ProductionObservat
 from pyracast.plants.outage_signals import DetectionCheckpoint, initial_checkpoint
 from tests.support.domain import NOW, System, plant_today
 from tests.support.method_issues import capacity_of
-from tests.support.outage_scan import decision_evidence, readings, reference_series
+from tests.support.outage_scan import (
+    decision_evidence,
+    readings,
+    reference_models_of,
+    reference_series,
+)
 from tests.support.plant_operations import make_plant, snapshot_for
 from tests.support.satellite import serve_satellite, steady
 
 HOUR = timedelta(hours=1)
 DAY = timedelta(days=1)
 TARGET_DAY = date(2026, 11, 8)
+
+
+def configuration_of_plant(plant: Plant) -> PlantConfiguration:
+    configuration = plant.current_configuration
+    assert configuration is not None
+    return configuration
 
 
 def approved_configuration_id(plant: Plant) -> int:
@@ -115,10 +125,7 @@ def test_worker_publishes_using_actual_satellite_and_meter_evidence_only(
         assert access.key == "fake-paid-key"
         requests.append(request)
         return SatelliteSeries(
-            {
-                request.start + i * HOUR: SatelliteHour(550, 600)
-                for i in range((request.end - request.start) // HOUR)
-            },
+            {request.start + i * HOUR: 600 for i in range((request.end - request.start) // HOUR)},
             40,
             29.005,
             future,
@@ -240,10 +247,7 @@ def test_two_nights_and_next_day_recovery_preserve_separate_observed_intervals(
 
     def response(request: SatelliteRequest, _access: Access, **_: object) -> SatelliteSeries:
         return SatelliteSeries(
-            {
-                request.start + i * HOUR: SatelliteHour(550, 600)
-                for i in range((request.end - request.start) // HOUR)
-            },
+            {request.start + i * HOUR: 600 for i in range((request.end - request.start) // HOUR)},
             40,
             29.005,
             NOW,
@@ -707,10 +711,7 @@ def test_rescan_reproduces_a_shorter_stop_from_corrected_readings(
 
     def response(request: SatelliteRequest, _access: Access, **_: object) -> SatelliteSeries:
         return SatelliteSeries(
-            {
-                request.start + i * HOUR: SatelliteHour(550, 600)
-                for i in range((request.end - request.start) // HOUR)
-            },
+            {request.start + i * HOUR: 600 for i in range((request.end - request.start) // HOUR)},
             40,
             29.005,
             NOW,
@@ -791,10 +792,7 @@ def test_worker_keeps_frozen_reference_and_does_not_infer_recovery_from_a_meter_
 
     def response(request: SatelliteRequest, _access: Access, **_: object) -> SatelliteSeries:
         return SatelliteSeries(
-            {
-                request.start + i * HOUR: SatelliteHour(550, 600)
-                for i in range((request.end - request.start) // HOUR)
-            },
+            {request.start + i * HOUR: 600 for i in range((request.end - request.start) // HOUR)},
             40,
             29.005,
             timezone.now(),
@@ -834,10 +832,9 @@ def test_worker_keeps_frozen_reference_and_does_not_infer_recovery_from_a_meter_
     scan.refresh_from_db()
     report.refresh_from_db()
     assert scan.processed_through == rewind - DAY
-    assert scan.checkpoint["detector"] == {
-        **initial_checkpoint(),
-        "reference_source": "dwd_mtg_open_meteo",
-    }
+    assert scan.checkpoint["detector"] == initial_checkpoint() | reference_series(
+        configuration, OutageReferenceSource.SATELLITE
+    )
     assert report.retired_at == later
 
 
@@ -937,7 +934,7 @@ def pending_short_stop(
     day: date,
     *,
     source: str = OutageReferenceSource.SATELLITE,
-    model: str = SATELLITE_MODEL,
+    model: str | None = None,
 ) -> OutageCandidate:
     from pyracast.incidents.candidates import sync_signals
     from pyracast.plants.outage_signals import OutageSignal
@@ -957,7 +954,7 @@ def pending_short_stop(
             "comparison_intervals": [[starts_at.isoformat(), ends_at.isoformat()]],
             "reference_factor": 0.75,
             "reference_source": source,
-            "reference_model": model,
+            "reference_model": model or reference_models_of(configuration_of_plant(plant))[source],
             "configuration_id": approved_configuration_id(plant),
             "meter_identity_revision_id": None,
             "measurement_basis": "net_export",
@@ -998,10 +995,7 @@ def test_prior_short_stop_recovers_when_independent_meter_returns(
 
     def response(request: SatelliteRequest, _access: Access, **_: object) -> SatelliteSeries:
         return SatelliteSeries(
-            {
-                request.start + i * HOUR: SatelliteHour(550, 600)
-                for i in range((request.end - request.start) // HOUR)
-            },
+            {request.start + i * HOUR: 600 for i in range((request.end - request.start) // HOUR)},
             40,
             29.005,
             NOW,
@@ -1117,10 +1111,7 @@ def test_worker_records_persistent_recovery_from_three_qualified_days(
 
     def response(request: SatelliteRequest, _access: Access, **_: object) -> SatelliteSeries:
         return SatelliteSeries(
-            {
-                request.start + i * HOUR: SatelliteHour(550, 600)
-                for i in range((request.end - request.start) // HOUR)
-            },
+            {request.start + i * HOUR: 600 for i in range((request.end - request.start) // HOUR)},
             40,
             29.005,
             NOW,
@@ -1154,10 +1145,7 @@ def test_worker_does_not_treat_zero_power_under_dense_cloud_as_a_stop(
 
     def clouded(request: SatelliteRequest, _access: Access, **_: object) -> SatelliteSeries:
         return SatelliteSeries(
-            {
-                request.start + i * HOUR: SatelliteHour(40, 50)
-                for i in range((request.end - request.start) // HOUR)
-            },
+            {request.start + i * HOUR: 50 for i in range((request.end - request.start) // HOUR)},
             40,
             29.005,
             NOW,

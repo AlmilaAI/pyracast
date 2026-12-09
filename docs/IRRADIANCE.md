@@ -1,8 +1,9 @@
 # Irradiance and the reference path
 
 Customers see only the forecast of [FORECAST_METHOD.md](FORECAST_METHOD.md), built on Open-Meteo weather. This
-page holds the provider data conventions and the Solcast reference path behind calibration and outage
-detection; its code is in `src/pyracast/irradiance/`, `src/pyracast/solar.py` and `src/pyracast/plants/`.
+page holds the provider data conventions, the Solcast reference path behind calibration and outage detection,
+and the satellite outage reference; its code is in `src/pyracast/irradiance/`, `src/pyracast/solar.py`
+and `src/pyracast/plants/`.
 
 ## Conventions
 - A missing value stays missing and zero is a value. A day or daylight total exists only when valid values
@@ -46,6 +47,11 @@ detection; its code is in `src/pyracast/irradiance/`, `src/pyracast/solar.py` an
   only by a refit.
 - The rooftop reference includes Solcast's snow soiling, and the gain only multiplies it, so a snow-covered
   reference near zero stays near zero.
+- The satellite outage reference requests only Open-Meteo satellite GHI, since the provider's tracking plane
+  turns about a horizontal axis rather than following a north-south tracker. A tracking plant applies
+  the same gain to that GHI at the hour's midpoint; a fixed plant uses GHI unchanged.
+- A reference model names how a series is built, and any change of how it is built changes the name: every
+  outage signal, detector state and recorded reference keeps the model of the series it compared.
 
 ## Calibration fit
 - The fit finds one positive factor against metered energy, with Solcast estimated actuals as the reference,

@@ -130,7 +130,7 @@ def test_meter_coverage_requires_contiguous_valid_values_and_keeps_measured_zero
     assert hours[START + 6 * HOUR].value_mwh == 0
 
 
-def test_satellite_request_respects_local_day_grid_geometry_and_archive_scope() -> None:
+def test_satellite_request_respects_local_day_grid_and_archive_scope() -> None:
     plant = PlantConfiguration(
         latitude=35.7,
         longitude=51.4,
@@ -142,12 +142,9 @@ def test_satellite_request_respects_local_day_grid_geometry_and_archive_scope() 
     assert request is not None
     assert request.start == datetime(2026, 4, 30, 21, tzinfo=UTC)
     assert request.end == datetime(2026, 5, 1, 20, tzinfo=UTC)
-    assert (request.tilt, request.azimuth) == ("0", "0")
 
     plant.mounting_type = "tracking"
-    request = satellite_request(plant, *local_day_bounds(day, plant.timezone))
-    assert request is not None
-    assert (request.tilt, request.azimuth) == ("nan", "0")
+    assert satellite_request(plant, *local_day_bounds(day, plant.timezone)) == request
     assert satellite_request(plant, *local_day_bounds(date(2025, 5, 1), plant.timezone)) is None
 
     plant.latitude = 70

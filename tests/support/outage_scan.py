@@ -67,7 +67,7 @@ def benchmark(
             )
         )
     return ReferenceBenchmark(
-        "fixture-v1", "a" * 64, "b" * 64, first, first, first + 21 * DAY, tuple(weeks)
+        "fixture-v1", "a" * 64, "b" * 64, first, first, first + 21 * DAY, tuple(weeks), {}
     )
 
 
@@ -147,7 +147,7 @@ def new_scan(site: CapacitySite, *, now: datetime = MORNING) -> OutageDetectionS
         configuration=configuration,
         next_scan_at=now,
         checkpoint={
-            "detector": initial_checkpoint() | {"reference_source": decision.source},
+            "detector": initial_checkpoint() | reference_series(configuration, decision.source),
             "meter_identity": identity,
         },
     )
@@ -241,6 +241,7 @@ def restart(
                 scope_sha256=scope_digest(
                     site.plant.pk, configuration.pk, _meter_identity(configuration).identity
                 ),
+                reference_models=reference_models_of(configuration),
             ),
             now=now,
         )

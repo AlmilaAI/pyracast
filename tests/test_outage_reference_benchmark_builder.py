@@ -106,6 +106,20 @@ def test_each_reference_series_must_name_its_reference_model(source: str, model:
         build_report(document, NOW)
 
 
+@pytest.mark.parametrize("models", [["satellite"], {"dwd_mtg_open_meteo": 7}])
+def test_a_report_whose_reference_models_are_not_named_text_cannot_be_read(
+    tmp_path: Path, models: object
+) -> None:
+    report = {**build_report(hourly_input(), NOW), "reference_models": models}
+    del report["evidence_sha256"]
+    report["evidence_sha256"] = sha256(canonical_json(report).encode("utf-8")).hexdigest()
+    path = tmp_path / "report.json"
+    path.write_text(json.dumps(report), encoding="utf-8")
+
+    with pytest.raises(TypeError, match="map each source"):
+        _read_benchmark(path)
+
+
 def test_disjoint_reference_hours_cannot_count_as_paired_coverage() -> None:
     document = hourly_input()
     document["holdout_end"] = (FIRST + timedelta(days=16)).isoformat()

@@ -1,3 +1,4 @@
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from hashlib import sha256
@@ -73,6 +74,8 @@ class ReferenceBenchmark:
     holdout_start: datetime
     holdout_end: datetime
     weeks: tuple[WeeklyErrors, ...]
+    # Source value to the reference model of the series the holdout compared.
+    reference_models: Mapping[str, str]
 
     def selection(self, now: datetime) -> tuple[OutageReferenceSource, dict[str, object]]:
         if (
@@ -131,6 +134,7 @@ class ReferenceBenchmark:
             "paired_hours": hours,
             "actual_mwh": actual,
             "normalization": "sum_absolute_error_over_sum_measured_energy",
+            "reference_models": dict(self.reference_models),
             "sources": {
                 OutageReferenceSource.SOLCAST: {
                     "mae_mwh": solcast / hours,

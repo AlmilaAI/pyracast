@@ -14,6 +14,7 @@ from pyracast.plants.numerics import MODEL_VERSION
 from pyracast.plants.tracking import MODEL_V1, MODEL_V2, interval_gain, tracking_gain
 from pyracast.plants.transfer import (
     calibration_matches_transfer,
+    irradiance_power_mw,
     reference_power_mw,
     tracking_modeled,
     transfer_model,
@@ -369,6 +370,20 @@ def test_an_unknown_recorded_transfer_model_is_refused(mounting: str) -> None:
             start + timedelta(minutes=30),
             473.8,
             model_version="tracking-geometry-transfer-v3",
+            dc_capacity_mw=130.0,
+        )
+
+
+@pytest.mark.parametrize("model", [MODEL_VERSION, "tracking-geometry-transfer-v3"])
+def test_satellite_irradiance_refuses_a_transfer_it_does_not_name(model: str) -> None:
+    start = datetime(2026, 6, 21, 5, 0, tzinfo=UTC)
+    with pytest.raises(ValueError, match="transfer model"):
+        irradiance_power_mw(
+            _configuration(),
+            start,
+            start + timedelta(hours=1),
+            473.8,
+            model_version=model,
             dc_capacity_mw=130.0,
         )
 

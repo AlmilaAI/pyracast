@@ -28,7 +28,17 @@ def _read_benchmark(path: Path) -> ReferenceBenchmark:
         holdout_start=datetime.fromisoformat(document["holdout_start"]),
         holdout_end=datetime.fromisoformat(document["holdout_end"]),
         weeks=tuple(_week(row) for row in document["weekly"]),
+        # A report built before series were named reaches the recorder's refusal, not a read error.
+        reference_models=_reference_models(document.get("reference_models", {})),
     )
+
+
+def _reference_models(value: object) -> dict[str, str]:
+    if not isinstance(value, dict) or not all(
+        isinstance(source, str) and isinstance(model, str) for source, model in value.items()
+    ):
+        raise TypeError("Reference models map each source to a model name.")
+    return value
 
 
 class WeeklyErrorInput(TypedDict):

@@ -1,5 +1,5 @@
 import logging
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta
 from math import fsum
@@ -45,6 +45,7 @@ from pyracast.method_forecasts.outage_sources import (
     PowerEvidence,
     ReferenceHours,
     comparable_day,
+    current_reference_models,
     measured_hours,
     reference_model,
     satellite_request,
@@ -298,14 +299,42 @@ def reference_evidence_exists(configuration: PlantConfiguration, now: datetime) 
     return coverage_suffices(len(valid), len(weeks), fsum(valid.values()))
 
 
-def _decision(configuration_id: int, identity: int | None) -> OutageReferenceDecision | None:
-    return (
+def _steering_decision(
+    configuration: PlantConfiguration, identity: int | None
+) -> OutageReferenceDecision | None:
+    """The newest decision of the configuration and meter, while the series it compared are the
+    current ones."""
+    decision = (
         OutageReferenceDecision.objects.filter(
-            configuration_id=configuration_id, meter_identity_id=identity
+            configuration_id=configuration.pk, meter_identity_id=identity
         )
         .order_by("-pk")
         .first()
     )
+    if decision is None or decision.evidence.get("reference_models") != current_reference_models(
+        configuration
+    ):
+        return None
+    return decision
+
+
+def _series_state(configuration: PlantConfiguration, source: str | None) -> DetectionCheckpoint:
+    model = None if source is None else reference_model(configuration, source)
+    return {**initial_checkpoint(), "reference_source": source, "reference_model": model}
+
+
+def _state_matches(state: DetectionCheckpoint, source: str, model: str) -> bool:
+    # A checkpoint stored before series were named has no model and never matches.
+    return state["reference_source"] == source and state.get("reference_model") == model
+
+
+def _named_models(models: Mapping[str, str]) -> str:
+    named = [
+        f"{source.name.lower()}={models[source]}"
+        for source in (OutageReferenceSource.SATELLITE, OutageReferenceSource.SOLCAST)
+        if source in models
+    ]
+    return ", ".join(named) or "none"
 
 
 @transaction.atomic
@@ -332,6 +361,13 @@ def record_outage_reference(
         raise ValidationError(
             "The outage benchmark report belongs to a different measurement scope."
         )
+    current_models = current_reference_models(configuration)
+    if benchmark.reference_models != current_models:
+        raise ValidationError(
+            "The outage benchmark compared other reference series than the plant's current "
+            f"ones: expected {_named_models(current_models)}; the report names "
+            f"{_named_models(benchmark.reference_models)}."
+        )
     if meter_starts_at is not None:
         zone = ZoneInfo(configuration.timezone)
         first_day = _first_full_meter_day(meter_starts_at, zone)
@@ -342,7 +378,7 @@ def record_outage_reference(
             )
         if benchmark.fit_through < first_hour:
             raise ValidationError("The fit ends before the replacement meter's first full day.")
-    current = _decision(configuration_id, identity)
+    current = _steering_decision(configuration, identity)
     if current is not None and current.source == source and current.evidence == evidence:
         scan = OutageDetectionScan.objects.select_for_update().filter(plant=plant).first()
         if scan is not None and not _scope_matches(scan, configuration_id, identity):
@@ -365,13 +401,10 @@ def record_outage_reference(
     state = (
         checkpoint.get("detector", initial_checkpoint()) if scope_matches else initial_checkpoint()
     )
-    if current is not None and current.source == source and state["reference_source"] == source:
+    series_kept = _state_matches(state, source, current_models[source])
+    if current is not None and current.source == source and series_kept:
         return decision
-    if (
-        not scope_matches
-        or state["reference_source"] != source
-        or (current is None and meter_starts_at is not None)
-    ):
+    if not scope_matches or not series_kept or (current is None and meter_starts_at is not None):
         _restart_scan(scan, configuration, identity, now, actor_id=None)
         return decision
     scan.checkpoint = {**scan.checkpoint, "generation": uuid4().hex}
@@ -459,7 +492,7 @@ def _restart_scan(
         meter_identity_id=identity,
         retired_at=timezone.now(),
     )
-    decision = _decision(configuration.pk, identity)
+    decision = _steering_decision(configuration, identity)
     scan.configuration = configuration
     scan.processed_through = first - DAY if first <= today else None
     scan.last_usable_at = None
@@ -468,10 +501,7 @@ def _restart_scan(
     scan.claimed_until = None
     scan.next_scan_at = now
     scan.checkpoint = StoredCheckpoint(
-        detector={
-            **initial_checkpoint(),
-            "reference_source": None if decision is None else decision.source,
-        },
+        detector=_series_state(configuration, None if decision is None else decision.source),
         meter_identity=identity,
         generation=uuid4().hex,
         requested_by_id=actor_id,
@@ -543,13 +573,15 @@ def _claim(scan_id: int, now: datetime | None = None) -> ScanClaim | None:
     same_scope = (
         configuration.pk == scan.configuration_id and checkpoint.get("meter_identity") == identity
     )
-    decision = _decision(configuration.pk, identity)
+    decision = _steering_decision(configuration, identity)
     source = None if decision is None else OutageReferenceSource(decision.source)
     previous = scan.processed_through if same_scope else None
     usable = scan.last_usable_at if same_scope else None
     state = checkpoint.get("detector", initial_checkpoint()) if same_scope else initial_checkpoint()
-    if source is not None and state["reference_source"] != source:
-        state = {**initial_checkpoint(), "reference_source": source}
+    if source is not None and not _state_matches(
+        state, source, reference_model(configuration, source)
+    ):
+        state = _series_state(configuration, source)
         previous = None
         usable = None
     capacity = current_capacity(plant.pk)

@@ -140,6 +140,9 @@ def test_privileged_benchmark_command_is_idempotent_and_checks_the_scope(
     )
     _, proof = fit.selection(NOW)
     del proof["evidence_sha256"]
+    configuration = plant.current_configuration
+    assert configuration is not None
+    proof["reference_models"] = reference_models_of(configuration)
     canonical = json.dumps(proof, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
     proof["evidence_sha256"] = sha256(canonical.encode("utf-8")).hexdigest()
     path = tmp_path / "benchmark.json"
@@ -203,9 +206,12 @@ def test_verified_meter_identity_limits_the_decision_and_respects_plant_purge(
     assert configuration_id is not None
     connection = connect(plant, system.admin)
     meter = EpiasConnectionRevision.objects.get(connection=connection, revision=connection.revision)
+    configuration = plant.current_configuration
+    assert configuration is not None
     fit = replace(
         benchmark(OutageReferenceSource.SATELLITE),
         scope_sha256=scope_digest(plant.pk, configuration_id, meter.pk),
+        reference_models=reference_models_of(configuration),
     )
     decision = record_outage_reference(
         plant.pk,
@@ -231,7 +237,10 @@ def test_verified_meter_identity_limits_the_decision_and_respects_plant_purge(
     first_hour, _ = local_day_bounds(first_complete_day, zone.key)
     holdout_monday = first_hour.date() + timedelta(days=14 - first_hour.weekday())
     holdout_start = datetime.combine(holdout_monday, datetime.min.time(), UTC)
-    replacement_fit = benchmark(OutageReferenceSource.SATELLITE, first=holdout_start)
+    replacement_fit = replace(
+        benchmark(OutageReferenceSource.SATELLITE, first=holdout_start),
+        reference_models=reference_models_of(configuration),
+    )
     approved_at = replacement_fit.holdout_end + HOUR
     record_identity(monkeypatch, connection, later)
     monkeypatch.setattr(timezone, "now", lambda: approved_at)
@@ -269,8 +278,6 @@ def test_verified_meter_identity_limits_the_decision_and_respects_plant_purge(
         )
     assert OutageReferenceDecision.objects.get() == decision
     if legacy_checkpoint:
-        configuration = plant.current_configuration
-        assert configuration is not None
         OutageDetectionScan.objects.filter(pk=scan.pk).update(
             processed_through=cutover_day - 2 * DAY,
             last_usable_at=later - 2 * DAY,
@@ -429,7 +436,9 @@ def test_switch_rescans_and_isolates_older_source_evidence(
             configuration_id=configuration.pk,
             meter_identity_id=None,
             benchmark=replace(
-                selected, scope_sha256=scope_digest(plant.pk, configuration.pk, None)
+                selected,
+                scope_sha256=scope_digest(plant.pk, configuration.pk, None),
+                reference_models=reference_models_of(configuration),
             ),
             now=now,
         )

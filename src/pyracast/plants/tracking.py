@@ -157,3 +157,15 @@ def interval_gain(
     model: str,
 ) -> float:
     return tracking_gain(reference_fraction, *_midpoint_sun(start, end, latitude, longitude, model))
+
+
+def interval_gain_from_ghi(
+    start: datetime,
+    end: datetime,
+    ghi_wm2: float,
+    latitude: float,
+    longitude: float,
+    *,
+    model: str,
+) -> float:
+    return plane_gain(ghi_wm2, *_midpoint_sun(start, end, latitude, longitude, model))

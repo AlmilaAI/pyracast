@@ -498,7 +498,7 @@ def test_a_restart_starts_the_scan_like_a_fresh_one(capacity_site: CapacitySite,
     source = OutageReferenceDecision.objects.filter(configuration=scan.configuration).latest("pk")
     assert scan.processed_through == history_limit(site) - DAY
     assert scan.checkpoint == {
-        "detector": initial_checkpoint() | {"reference_source": source.source},
+        "detector": initial_checkpoint() | reference_series(scan.configuration, source.source),
         "meter_identity": None,
         "generation": scan.checkpoint["generation"],
         "requested_by_id": site.system.admin.pk if kind == "rescan" else None,

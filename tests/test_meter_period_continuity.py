@@ -106,6 +106,7 @@ from tests.support.outage_scan import (
     history_limit,
     listed,
     new_scan,
+    reference_models_of,
     reference_series,
     restart,
     scan_days,
@@ -1070,6 +1071,7 @@ def meterless_reference(site: CapacitySite, now: datetime) -> None:
         benchmark=replace(
             benchmark(OutageReferenceSource.SOLCAST),
             scope_sha256=scope_digest(site.plant.pk, configuration.pk, None),
+            reference_models=reference_models_of(configuration),
         ),
         now=now,
     )

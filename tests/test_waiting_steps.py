@@ -61,7 +61,7 @@ from tests.support.domain import NOW, System, declared_start
 from tests.support.metering import disconnect
 from tests.support.official_schedule import automatic_mapping, stored_snapshot
 from tests.support.official_schedule_jobs import TODAY, JobProvider, manual_mapping
-from tests.support.outage_scan import benchmark
+from tests.support.outage_scan import benchmark, reference_models_of
 from tests.support.plant_operations import make_plant
 from tests.support.satellite import serve_satellite, steady
 from tests.support.trash_operations import sibling_plant
@@ -194,15 +194,17 @@ def outage_reference_missing(system: System, plant: Plant) -> Callable[[], None]
     unverified_scan(plant)
 
     def record() -> None:
-        configuration_id = plant.current_configuration_id
-        assert configuration_id is not None
+        plant.refresh_from_db()
+        configuration = plant.current_configuration
+        assert configuration is not None
         record_outage_reference(
             plant.pk,
-            configuration_id=configuration_id,
+            configuration_id=configuration.pk,
             meter_identity_id=None,
             benchmark=replace(
                 benchmark(OutageReferenceSource.SOLCAST),
-                scope_sha256=scope_digest(plant.pk, configuration_id, None),
+                scope_sha256=scope_digest(plant.pk, configuration.pk, None),
+                reference_models=reference_models_of(configuration),
             ),
             now=NOW,
         )

@@ -51,7 +51,7 @@ class DetectionHour:
     meter_sources: tuple[str, ...] = ()
     meter_observation_ids: tuple[int, ...] = ()
     meter_snapshot_ids: tuple[int, ...] = ()
-    satellite_gti_wm2: float | None = None
+    satellite_ghi_wm2: float | None = None
 
     def expected_mwh(self, factor: float, cap_mw: float) -> float:
         return sum(
@@ -73,7 +73,7 @@ class ObservationWindow(TypedDict):
     compared_hours: int
     comparison_intervals: list[list[str]]
     deficit_intervals: list[list[str]]
-    satellite_gti: list[list[str | float]]
+    satellite_ghi: list[list[str | float]]
     reference_snapshot_ids: list[int]
     meter_sources: list[str]
     meter_observation_ids: list[int]
@@ -92,6 +92,7 @@ class OpenDerating(TypedDict):
 
 class DetectionCheckpoint(TypedDict):
     reference_source: str | None
+    reference_model: str | None
     seed: list[ObservationWindow]
     baseline: FrozenReference | None
     onset: list[ObservationWindow]
@@ -103,6 +104,7 @@ class DetectionCheckpoint(TypedDict):
 def initial_checkpoint() -> DetectionCheckpoint:
     return DetectionCheckpoint(
         reference_source=None,
+        reference_model=None,
         seed=[],
         baseline=None,
         onset=[],
@@ -129,10 +131,10 @@ def _window(day: date, hours: Iterable[tuple[DetectionHour, float, float]]) -> O
             for row, actual, expected in rows
             if actual < 0.85 * expected
         ),
-        satellite_gti=[
-            [row.starts_at.isoformat(), row.satellite_gti_wm2]
+        satellite_ghi=[
+            [row.starts_at.isoformat(), row.satellite_ghi_wm2]
             for row, _, _ in rows
-            if row.satellite_gti_wm2 is not None
+            if row.satellite_ghi_wm2 is not None
         ],
         reference_snapshot_ids=sorted(
             {
@@ -174,7 +176,7 @@ def _summarize(windows: list[ObservationWindow]) -> dict[str, object]:
         "comparison_intervals": _compress(
             (begin, end) for row in windows for begin, end in row["comparison_intervals"]
         ),
-        "satellite_gti_wm2": [sample for row in windows for sample in row["satellite_gti"]],
+        "satellite_ghi_wm2": [sample for row in windows for sample in row["satellite_ghi"]],
         "reference_snapshot_ids": sorted(
             {pk for row in windows for pk in row["reference_snapshot_ids"]}
         ),
