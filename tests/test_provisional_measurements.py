@@ -1,11 +1,11 @@
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Any
 
 import pytest
 from django.db import IntegrityError, transaction
 
 from pyracast.irradiance import local_day_bounds
-from pyracast.metering.models import EpiasConnection
+from pyracast.metering.models import EpiasCollectionJob, EpiasConnection
 from pyracast.plants.measurements import (
     MEASUREMENT_POLICY,
     latest_measurement_day,
@@ -300,3 +300,63 @@ def test_acquisitions_cannot_cross_configuration_boundaries(
         assert select_measurements(
             configuration, start, end, NOW, production_snapshot_ids=[snapshot.pk]
         ) == ([], [])
+
+
+def test_the_provisional_and_settlement_meters_are_read_apart_and_missing_stays_missing(
+    source: tuple[PlantConfiguration, EpiasConnection],
+) -> None:
+    from pyracast.plants.measurements import meter_hours_by_source
+
+    configuration, connection = source
+    EpiasConnection.objects.filter(pk=connection.pk).update(revision=2)
+    connection.refresh_from_db()
+    current = (configuration, connection)
+    acquisition(current, values=["26"] * 24)
+    acquisition(current, "settlement_injection", values=["25"] * 24)
+    acquisition(current, minute=1, values=["27"] * 12 + [None] + ["27"] * 11)
+    newer = PlantConfiguration.objects.create(
+        production_start=plant_today(),
+        mounting_type="fixed",
+        region_id=configuration.plant.region_id,
+        plant=configuration.plant,
+        binding=configuration.binding,
+        region_revision=configuration.region_revision,
+        latitude=configuration.latitude,
+        longitude=configuration.longitude,
+        timezone=configuration.timezone,
+        revision=configuration.revision + 1,
+        measurement_basis="net_export",
+        created_by=configuration.created_by,
+    )
+    acquisition((newer, connection), minute=2, values=[None] * 13 + ["30"] + [None] * 10)
+    start, end = local_day_bounds(DAY, configuration.timezone)
+    ProductionObservation.objects.create(
+        plant=configuration.plant,
+        configuration=configuration,
+        starts_at=start + timedelta(hours=10),
+        ends_at=start + timedelta(hours=11),
+        energy_mwh=99,
+        source="meter",
+        recorded_by=configuration.created_by,
+    )
+    next_day = DAY + timedelta(days=1)
+    acquisition(current, day=next_day, values=["24"] * 24)
+    earlier_period = acquisition(current, "settlement_injection", day=next_day, values=["23"] * 24)
+    EpiasCollectionJob.objects.filter(pk=earlier_period.job_id).update(connection_revision=1)
+    _, next_end = local_day_bounds(next_day, configuration.timezone)
+
+    hours = meter_hours_by_source(configuration.plant, start, next_end, NOW)
+
+    def hour(index: int) -> datetime:
+        return start + timedelta(hours=index)
+
+    assert hours.provisional == {
+        **{hour(index): 27.0 for index in range(24) if index != 12},
+        hour(13): 30.0,
+        **{hour(index): 24.0 for index in range(24, 48)},
+    }
+    assert hours.settlement == {hour(index): 25.0 for index in range(24)}
+    rows, _ = select_measurements(configuration, start, end, NOW)
+    assert [(row.starts_at, row.energy_mwh) for row in rows] == [
+        (hour(index), 99.0 if index == 10 else 25.0) for index in range(24)
+    ]
