@@ -13,6 +13,13 @@ BROKER_HEARTBEAT_SECONDS = 30
 DATABASE_CONNECT_SECONDS = 5
 DATABASE_LOCK_SECONDS = 5
 DATABASE_STATEMENT_SECONDS = 60
+# A live peer's kernel answers a keepalive probe at once; only a gone peer misses them all.
+DATABASE_KEEPALIVE_IDLE_SECONDS = 15
+DATABASE_KEEPALIVE_INTERVAL_SECONDS = 5
+DATABASE_KEEPALIVE_COUNT = 3
+DATABASE_DEAD_PEER_SECONDS = (
+    DATABASE_KEEPALIVE_IDLE_SECONDS + DATABASE_KEEPALIVE_INTERVAL_SECONDS * DATABASE_KEEPALIVE_COUNT
+)
 # Longer than any pause between two statements of one request or job transaction.
 DATABASE_IDLE_IN_TRANSACTION_SECONDS = 120
 
@@ -67,10 +74,13 @@ ACTORS: dict[str, ActorBound] = {
 DRAIN = max(bound.longest_run for bound in ACTORS.values())
 # deploy/compose.yaml and the release scripts stop the background services within this.
 STOP_GRACE = DRAIN + timedelta(minutes=1)
+# A worker thread busy past its actor's longest run plus this has hung: one more blocking call,
+# at most a statement, has had time to end.
+WORKER_LIVENESS_SLACK = timedelta(seconds=60)
 DISPATCH_POLL_SECONDS = 30.0
 HEARTBEAT_LAG = timedelta(minutes=5)
-# deploy/compose.yaml checks the dispatcher heartbeat at this interval and marks the container
-# unhealthy after this many failed checks in a row.
+# deploy/compose.yaml checks the dispatcher's heartbeat and the workers' busy records at this
+# interval and marks a container unhealthy after this many failed checks in a row.
 BACKGROUND_HEALTH_INTERVAL = timedelta(seconds=60)
 BACKGROUND_HEALTH_RETRIES = 3
 # The dispatcher renews its heartbeat only after the broker answered on a live or fresh

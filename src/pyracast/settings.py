@@ -7,7 +7,11 @@ from django.utils.csp import CSP
 
 from pyracast.background.deadlines import (
     DATABASE_CONNECT_SECONDS,
+    DATABASE_DEAD_PEER_SECONDS,
     DATABASE_IDLE_IN_TRANSACTION_SECONDS,
+    DATABASE_KEEPALIVE_COUNT,
+    DATABASE_KEEPALIVE_IDLE_SECONDS,
+    DATABASE_KEEPALIVE_INTERVAL_SECONDS,
     DATABASE_LOCK_SECONDS,
     DATABASE_STATEMENT_SECONDS,
     MAIL_SOCKET_SECONDS,
@@ -99,6 +103,12 @@ DATABASES = {
         "CONN_HEALTH_CHECKS": True,
         "OPTIONS": {
             "connect_timeout": DATABASE_CONNECT_SECONDS,
+            # A call to a gone peer fails instead of waiting for ever; ignored on a Unix socket.
+            "keepalives": 1,
+            "keepalives_idle": DATABASE_KEEPALIVE_IDLE_SECONDS,
+            "keepalives_interval": DATABASE_KEEPALIVE_INTERVAL_SECONDS,
+            "keepalives_count": DATABASE_KEEPALIVE_COUNT,
+            "tcp_user_timeout": DATABASE_DEAD_PEER_SECONDS * 1000,
             "options": (
                 f"-c lock_timeout={DATABASE_LOCK_SECONDS}s"
                 f" -c statement_timeout={DATABASE_STATEMENT_SECONDS}s"

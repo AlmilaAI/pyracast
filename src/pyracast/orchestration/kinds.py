@@ -4,7 +4,7 @@ from functools import partial
 
 from dramatiq import Actor, Broker
 
-from pyracast.background.actor import fresh_connections, job_actor
+from pyracast.background.actor import job_actor
 from pyracast.forecasts.revalidation import deliver_revalidation
 from pyracast.forecasts.runtime import deliver
 from pyracast.metering.lookup import run_eic_lookup
@@ -51,7 +51,7 @@ def deliver_lookup(lookup_id: int) -> None:
     run_eic_lookup(lookup_id)
 
 
-EIC_LOOKUP = JobKind("look_up_eic", METERING.queue, fresh_connections(deliver_lookup))
+EIC_LOOKUP = JobKind("look_up_eic", METERING.queue, deliver_lookup)
 SETTLEMENT_DIRECTORY = JobKind(
     "refresh_settlement_directory", METERING.queue, deliver_settlement_directory
 )
@@ -62,15 +62,11 @@ OFFICIAL_SCHEDULE_DISCOVERY = JobKind(
 REVALIDATION = JobKind("revalidate_provider_account", "default", deliver_revalidation)
 METHOD_ISSUE = JobKind("issue_method_forecast", "method", deliver_method_issue)
 RETROSPECTIVE_UNIT = JobKind(
-    "compute_retrospective_unit", "retrospective", fresh_connections(deliver_retrospective_unit)
+    "compute_retrospective_unit", "retrospective", deliver_retrospective_unit
 )
-WEATHER_HISTORY = JobKind(
-    "load_weather_history", "retrospective", fresh_connections(deliver_weather_history)
-)
-OUTAGE_DETECTION = JobKind("detect_outages", "outages", fresh_connections(deliver_outage_detection))
-OUTAGE_SHADOW = JobKind(
-    "evaluate_outage_shadow", "outages", fresh_connections(deliver_outage_shadow)
-)
+WEATHER_HISTORY = JobKind("load_weather_history", "retrospective", deliver_weather_history)
+OUTAGE_DETECTION = JobKind("detect_outages", "outages", deliver_outage_detection)
+OUTAGE_SHADOW = JobKind("evaluate_outage_shadow", "outages", deliver_outage_shadow)
 MARKET_KINDS = (
     METERING,
     EIC_LOOKUP,

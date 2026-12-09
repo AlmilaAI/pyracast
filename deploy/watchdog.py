@@ -9,16 +9,16 @@ import subprocess
 import sys
 import time
 import uuid
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal, Self
 
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from deploy import host, probe_origin_pull
+from deploy import host, probe_origin_pull, restart_budget
 from deploy.backup import compose_command
 from deploy.operations_log import report
 
@@ -34,6 +34,17 @@ APPLICATION_SERVICES = (
 )
 SERVICES = (*SUPPORT_SERVICES, *APPLICATION_SERVICES)
 HEALTHY = ("running", "healthy")
+SETTLED = (*HEALTHY, "starting")
+STOPPED = ("missing", "exited", "created")
+# The services that consume the mail queue; deploy/compose.yaml runs each with one thread.
+MAIL_SERVICES = ("notifications",)
+# Probed in this order, so a probe that takes its whole limit never delays a mail consumer's stop.
+THREAD_SERVICES = ("worker", *MAIL_SERVICES)
+# Each worker runs one thread: once its check fails again, nothing healthy runs in the process.
+HEAL_STOP_SECONDS = 60
+PING_SECONDS = 20
+TRANSMITTING_MAIL_SECONDS = 30
+LIVENESS_PROBE_SECONDS = 15
 # An activating unit is still starting or waiting to restart after a failure.
 STOPPED_UNIT_STATES = ("failed", "inactive")
 # The unit's TimeoutStartSec leaves 90 s after this deadline for the reports.
@@ -57,11 +68,25 @@ class Run:
     def remaining(self) -> float:
         return self.expires - time.monotonic()
 
-    def command(self, command: list[str], **options: Any) -> subprocess.CompletedProcess[str]:
+    def command(
+        self, command: list[str], *, limit: float | None = None, **options: Any
+    ) -> subprocess.CompletedProcess[str]:
         remaining = self.remaining()
         if remaining <= 0:
             raise subprocess.TimeoutExpired(command, 0)
-        return subprocess.run(command, text=True, timeout=remaining, **options)
+        timeout = remaining if limit is None else min(limit, remaining)
+        return subprocess.run(command, text=True, timeout=timeout, **options)
+
+    def probe(self, command: list[str], limit: float) -> subprocess.CompletedProcess[str] | None:
+        """None when the probe took its whole limit, which answers it; a probe that the run's
+        deadline cut short answered nothing and raises."""
+        cut_short = self.remaining() < limit
+        try:
+            return self.command(command, limit=limit, capture_output=True)
+        except subprocess.TimeoutExpired:
+            if cut_short:
+                raise
+            return None
 
     def step(self, name: str, check: Callable[..., Any], *arguments: Any) -> Any:
         try:
@@ -81,21 +106,42 @@ class Run:
         return None
 
 
-def inspect_services(run: Run, compose: list[str]) -> dict[str, str]:
+def inspect_containers(run: Run, compose: list[str]) -> dict[str, dict[str, Any]]:
     listed = run.command([*compose, "ps", "--all", "--quiet"], capture_output=True, check=True)
     identifiers = listed.stdout.split()
-    states = dict.fromkeys(SERVICES, "missing")
     if not identifiers:
-        return states
+        return {}
     inspected = run.command(["docker", "inspect", *identifiers], capture_output=True, check=True)
-    for container in json.loads(inspected.stdout):
-        service = container["Config"]["Labels"].get("com.docker.compose.service")
-        if service in states:
-            state = container["State"]
-            # The Engine marks a stopped container with a health check unhealthy.
-            health = state.get("Health", {}).get("Status")
-            states[service] = health if state["Status"] == "running" and health else state["Status"]
-    return states
+    return {
+        service: container
+        for container in json.loads(inspected.stdout)
+        if (service := container["Config"]["Labels"].get("com.docker.compose.service")) in SERVICES
+    }
+
+
+def service_state(container: dict[str, Any]) -> str:
+    state = container["State"]
+    # The Engine marks a stopped container with a health check unhealthy.
+    health = state.get("Health", {}).get("Status")
+    return str(health if state["Status"] == "running" and health else state["Status"])
+
+
+def states_of(containers: dict[str, dict[str, Any]]) -> dict[str, str]:
+    return {
+        service: service_state(containers[service]) if service in containers else "missing"
+        for service in SERVICES
+    }
+
+
+def inspect_services(run: Run, compose: list[str]) -> dict[str, str]:
+    return states_of(inspect_containers(run, compose))
+
+
+def container_check(container: dict[str, Any]) -> list[str]:
+    test: list[str] = container["Config"]["Healthcheck"]["Test"]
+    if test[0] != "CMD":
+        raise ValueError("a container check the watchdog can run again starts with CMD")
+    return test[1:]
 
 
 def unit_state(run: Run) -> str:
@@ -188,21 +234,79 @@ def check_rehearsal() -> None:
 
 
 @dataclass(frozen=True)
+class Refusal:
+    heal: str
+    reason: str | None = None
+
+
+CAP_REACHED = Refusal("cap_reached")
+LEFT_TO_DOCKER = Refusal("not_restarted", "left_to_docker")
+BROKER_ANSWERS = Refusal("not_restarted", "broker_answers")
+MAIL_STATE_UNREADABLE = Refusal("not_restarted", "mail_state_unreadable")
+POSTGRES_NEVER_RESTARTED = Refusal("not_restarted", "postgres_never_restarted")
+type HealAction = Literal["restart", "start"]
+
+
+@dataclass(frozen=True)
 class HealPlan:
     restart: tuple[str, ...]
     start: tuple[str, ...]
+    refused: dict[Refusal, dict[str, str]]
+
+    @property
+    def idle(self) -> bool:
+        return not (self.start or self.refused)
+
+    @property
+    def support(self) -> bool:
+        return any(service in SUPPORT_SERVICES for service in self.start)
+
+    def without(self, services: Collection[str]) -> Self:
+        return replace(
+            self,
+            restart=tuple(service for service in self.restart if service not in services),
+            start=tuple(service for service in self.start if service not in services),
+        )
 
 
-def heal_plan(states: dict[str, str]) -> HealPlan:
-    failed = tuple(
-        service
-        for service, state in states.items()
-        if state not in (*HEALTHY, "starting")
-        and (service in APPLICATION_SERVICES or state == "missing")
-    )
+def heal_action(service: str, state: str, *, broker_answers: bool) -> HealAction | Refusal | None:
+    if state in SETTLED:
+        return None
+    if service in APPLICATION_SERVICES:
+        return "start" if state == "missing" else "restart"
+    if state in STOPPED:
+        return "start"
+    if state != "unhealthy":
+        return LEFT_TO_DOCKER
+    if service == "rabbitmq":
+        return BROKER_ANSWERS if broker_answers else "restart"
+    # A running PostgreSQL is never restarted; check_runtime reports it, also while held.
+    return None
+
+
+def heal_plan(
+    states: dict[str, str], *, broker_answers: bool, spent: Mapping[str, int]
+) -> HealPlan:
+    actions: dict[str, HealAction] = {}
+    refused: dict[Refusal, dict[str, str]] = {}
+    for service, state in states.items():
+        action = heal_action(service, state, broker_answers=broker_answers)
+        if isinstance(action, str) and spent.get(service, 0) >= restart_budget.RESTART_CAP:
+            action = CAP_REACHED
+        if isinstance(action, Refusal):
+            refused.setdefault(action, {})[service] = state
+        elif action is not None:
+            actions[service] = action
+    # A run that brings a support service back acts on nothing else; the next run judges the
+    # application services again.
+    if any(service in SUPPORT_SERVICES for service in actions):
+        actions = {
+            service: action for service, action in actions.items() if service in SUPPORT_SERVICES
+        }
     return HealPlan(
-        restart=tuple(service for service in failed if states[service] != "missing"),
-        start=failed,
+        restart=tuple(service for service, action in actions.items() if action == "restart"),
+        start=tuple(actions),
+        refused=refused,
     )
 
 
@@ -219,52 +323,151 @@ def heal_gate(run: Run) -> Iterator[tuple[str, str | None] | None]:
             yield None
 
 
+def rabbitmq_answers_ping(run: Run, compose: list[str]) -> bool:
+    # The CLI ends itself after its own timeout; the probe's limit only catches a hung exec.
+    ping = ["rabbitmq-diagnostics", "-q", "ping", "--timeout", "15"]
+    answer = run.probe([*compose, "exec", "-T", "rabbitmq", *ping], PING_SECONDS)
+    return answer is not None and answer.returncode == 0
+
+
+def mail_in_flight(run: Run, compose: list[str]) -> int | None:
+    answer = run.probe(
+        [*compose, "exec", "-T", "api", "pyracast", "transmitting_mail"], TRANSMITTING_MAIL_SECONDS
+    )
+    if answer is None or answer.returncode:
+        return None
+    try:
+        printed = json.loads(answer.stdout)
+    except ValueError:
+        return None
+    count = printed.get("transmitting") if isinstance(printed, dict) else None
+    if isinstance(count, int) and not isinstance(count, bool) and count >= 0:
+        return count
+    return None
+
+
+def thread_past_bound(run: Run, compose: list[str], service: str, check: list[str]) -> bool:
+    answer = run.probe([*compose, "exec", "-T", service, *check], LIVENESS_PROBE_SECONDS)
+    return answer is None or answer.returncode != 0
+
+
+def confirm_stuck_threads(
+    run: Run, compose: list[str], plan: HealPlan, containers: dict[str, dict[str, Any]]
+) -> tuple[HealPlan, dict[str, str]]:
+    # Docker keeps a container unhealthy until its next passing check, so a thread that has
+    # finished meanwhile may already run a healthy message; a mail consumer also waits for every
+    # mail whose sender may still be in its exchange.
+    states = states_of(containers)
+    stuck = [
+        service
+        for service in THREAD_SERVICES
+        if service in plan.restart and states[service] == "unhealthy"
+    ]
+    left_running: set[str] = set()
+    deferred: dict[str, str] = {}
+    mail_consumers = [service for service in stuck if service in MAIL_SERVICES]
+    if mail_consumers:
+        in_flight = mail_in_flight(run, compose)
+        if in_flight is None:
+            report_refusals({MAIL_STATE_UNREADABLE: {s: states[s] for s in mail_consumers}})
+        elif in_flight:
+            deferred |= dict.fromkeys(mail_consumers, "mail_transmitting")
+        if in_flight != 0:
+            left_running |= set(mail_consumers)
+    for service in stuck:
+        check = container_check(containers[service])
+        if service not in left_running and not thread_past_bound(run, compose, service, check):
+            left_running.add(service)
+    return plan.without(left_running), deferred
+
+
 def apply_heals(run: Run, compose: list[str], plan: HealPlan) -> None:
     if plan.restart:
-        run.command([*compose, "restart", "--timeout", "60", *plan.restart], capture_output=True)
+        run.command(
+            [*compose, "restart", "--timeout", str(HEAL_STOP_SECONDS), *plan.restart],
+            capture_output=True,
+        )
     wait = max(1, int(run.remaining()) - 10)
-    # Without --no-deps, up also starts stopped dependencies such as PostgreSQL.
+    # Without --no-deps, up also starts stopped dependencies such as PostgreSQL; a support
+    # container is started as it is.
+    kept = ("--no-recreate",) if plan.support else ()
     run.command(
-        [*compose, "up", "-d", "--no-deps", "--wait", "--wait-timeout", str(wait), *plan.start],
+        [
+            *compose,
+            "up",
+            "-d",
+            "--no-deps",
+            *kept,
+            "--wait",
+            "--wait-timeout",
+            str(wait),
+            *plan.start,
+        ],
         capture_output=True,
     )
 
 
-def report_heals(plan: HealPlan, after: dict[str, str]) -> None:
+def report_refusals(refused: Mapping[Refusal, dict[str, str]]) -> None:
+    for refusal, services in refused.items():
+        if refusal.reason is None:
+            report("pyracast_runtime_unhealthy", "ERROR", services=services, heal=refusal.heal)
+        else:
+            report(
+                "pyracast_runtime_unhealthy",
+                "ERROR",
+                services=services,
+                heal=refusal.heal,
+                reason=refusal.reason,
+            )
+
+
+def report_heals(plan: HealPlan, before: dict[str, str], after: dict[str, str]) -> None:
     recovered = [service for service in plan.start if after[service] in HEALTHY]
     unrecovered = {service: after[service] for service in plan.start if service not in recovered}
     if recovered:
-        report("pyracast_runtime_restarted", "WARNING", services=recovered)
+        report(
+            "pyracast_runtime_restarted",
+            "WARNING",
+            services=recovered,
+            states={service: before[service] for service in recovered},
+        )
     if unrecovered:
-        report("pyracast_runtime_unhealthy", "ERROR", services=unrecovered)
+        report("pyracast_runtime_unhealthy", "ERROR", services=unrecovered, heal="failed")
 
 
-def recover(run: Run, compose: list[str]) -> dict[str, str]:
+def heal(run: Run, compose: list[str]) -> dict[str, str]:
+    containers = inspect_containers(run, compose)
+    states = states_of(containers)
+    broker_answers = states["rabbitmq"] == "unhealthy" and rabbitmq_answers_ping(run, compose)
+    plan = heal_plan(states, broker_answers=broker_answers, spent=restart_budget.spent())
+    report_refusals(plan.refused)
+    plan, deferred = confirm_stuck_threads(run, compose, plan, containers)
+    if plan.start:
+        # Spent before the first action, so a heal that never finishes still counts.
+        restart_budget.spend(plan.start)
+        apply_heals(run, compose, plan)
+        report_heals(plan, states, inspect_services(run, compose))
+    return deferred
+
+
+def recover(run: Run, compose: list[str]) -> dict[str, object]:
     with heal_gate(run) as closed:
         if closed is not None:
             state, unit = closed
             if unit is None:
                 return {"state": state}
             return {"state": state, "unit_state": unit}
-        plan = heal_plan(inspect_services(run, compose))
-        if not plan.start:
-            return {"state": "ok"}
-        apply_heals(run, compose, plan)
-        after = inspect_services(run, compose)
-    report_heals(plan, after)
+        deferred = heal(run, compose)
+    if deferred:
+        return {"state": "ok", "deferred": deferred}
     return {"state": "ok"}
 
 
-def check_runtime(run: Run, compose: list[str]) -> dict[str, str]:
+def check_runtime(run: Run, compose: list[str]) -> dict[str, object]:
     states = inspect_services(run, compose)
-    unhealthy_support = {
-        service: state
-        for service, state in states.items()
-        if service in SUPPORT_SERVICES and state not in (*HEALTHY, "starting", "missing")
-    }
-    if unhealthy_support:
-        report("pyracast_runtime_unhealthy", "ERROR", services=unhealthy_support)
-    if not heal_plan(states).start:
+    if states["postgres"] == "unhealthy":
+        report_refusals({POSTGRES_NEVER_RESTARTED: {"postgres": "unhealthy"}})
+    if heal_plan(states, broker_answers=False, spent={}).idle:
         return {"state": "ok"}
     return recover(run, compose)
 
@@ -363,7 +566,7 @@ def check_origin_pull(release: Path) -> None:
         report("pyracast_origin_pull_unenforced", "ERROR", observation=observation)
 
 
-def supervise(run: Run, release: Path) -> dict[str, str]:
+def supervise(run: Run, release: Path) -> dict[str, object]:
     run.step("capacity", check_capacity)
     if host.RELEASE_BLOCKED.exists():
         run.step("release_blocked", check_release_blocked)

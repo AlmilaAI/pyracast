@@ -10,7 +10,6 @@ from django.db.models import Exists, OuterRef, Q, QuerySet
 from django.utils import timezone
 from dramatiq import Actor
 
-from pyracast.background.actor import fresh_connections
 from pyracast.background.claims import claim_unless_contended
 from pyracast.background.clock import Clock
 from pyracast.background.deadlines import ACTORS, LAST_REQUEST_START
@@ -331,7 +330,6 @@ def run_official_schedule_job(job_id: int, *, now: datetime | None = None) -> bo
     return _finish(lease, clock.now(), error, collected=collected)
 
 
-@fresh_connections
 def deliver_official_schedule(job_id: int) -> None:
     run_official_schedule_job(job_id)
 

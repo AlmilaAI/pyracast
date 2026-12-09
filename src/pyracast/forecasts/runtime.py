@@ -7,7 +7,6 @@ from django.db import close_old_connections
 from django.db.models import Q
 from dramatiq import Actor
 
-from pyracast.background.actor import fresh_connections
 from pyracast.background.failures import PhaseOutcome, log_failure, queue_full
 from pyracast.calculation import calculate
 from pyracast.forecasts.jobs.collect import collect
@@ -20,7 +19,6 @@ from pyracast.providers import adapter_for
 logger = logging.getLogger(__name__)
 
 
-@fresh_connections
 def deliver(job_id: int, *, hooks: PublicationHooks[Any]) -> None:
     job = (
         CollectionJob.objects.select_related("binding__provider_account").filter(pk=job_id).first()

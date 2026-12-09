@@ -5,7 +5,6 @@ from uuid import UUID, uuid4
 from django.db import close_old_connections, transaction
 from django.utils import timezone
 
-from pyracast.background.actor import fresh_connections
 from pyracast.background.claims import claim_unless_contended
 from pyracast.background.clock import Clock
 from pyracast.background.deadlines import ACTORS, LAST_REQUEST_START
@@ -153,6 +152,5 @@ def refresh_settlement_directory(
     return finished and error is None
 
 
-@fresh_connections
 def deliver_settlement_directory(work_id: int) -> None:
     refresh_settlement_directory(work_id, require_reservation=True)

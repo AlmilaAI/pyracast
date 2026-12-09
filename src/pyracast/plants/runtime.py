@@ -4,7 +4,6 @@ from functools import partial
 
 from dramatiq import Actor
 
-from pyracast.background.actor import fresh_connections
 from pyracast.background.failures import ItemsFailedError, publish_after
 from pyracast.plants.automation import prepare_due_calibrations
 from pyracast.plants.preparation import prepare_requested_calibrations
@@ -13,7 +12,6 @@ from pyracast.plants.training import pending_calibration_ids, run_calibration
 logger = logging.getLogger(__name__)
 
 
-@fresh_connections
 def deliver_calibration(run_id: int) -> None:
     run_calibration(run_id)
 

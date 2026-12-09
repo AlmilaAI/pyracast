@@ -3,10 +3,14 @@
 A watchdog checks and repairs the production host; Cloud Monitoring turns host event lines into operator email
 (`deploy/watchdog.py`, `infra/terraform/monitoring.tf`).
 
-- Watchdog steps are independent; each run ends with a heartbeat whose absence alerts. It recovers only with
-  the release lock free, no release-blocked marker and `pyracast.service` active
-  ([DEPLOYMENT.md](../DEPLOYMENT.md#operations-and-recovery)), and restarts only failed application services,
-  never a stopped or unhealthy PostgreSQL or RabbitMQ.
+- Watchdog steps are independent; each run ends with a heartbeat whose absence alerts. It heals only with the
+  release lock free, no release-blocked marker and `pyracast.service` active
+  ([DEPLOYMENT.md](../DEPLOYMENT.md#operations-and-recovery)), and never on a delivery-health result.
+- It restarts a failed application service. A `worker` or `notifications` container whose check finds a
+  thread past its actor's bound is restarted only once that check fails again, and `notifications` only while
+  no mail may still be in its exchange. It starts a stopped PostgreSQL or RabbitMQ, restarts RabbitMQ only
+  when it does not answer `ping`, and never restarts a running PostgreSQL. After three heals of one service
+  within an hour it reports `cap_reached` instead.
 - The watchdog never ends a maintenance and reports any marker older than an hour. Of the timers only
   `deploy/release_recovery.py` ends one, that of an interrupted release with no recorded database or broker
   change or one promoted before it was interrupted, never an operator's
