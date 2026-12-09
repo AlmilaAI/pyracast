@@ -248,9 +248,8 @@ states", then:
      hexadecimal characters an operator's; anything else: find its writer first.
    - `cat /var/lib/pyracast/reset/session.json` belongs to this maintenance if its `marker` is the marker's
      text: `"restoring": true` is a claim by `restore` (also once the marker is gone), `object` its archive,
-     `release` the release that served before.
-   - `readlink -f /opt/pyracast/current`: `current` moved if it no longer ends in that `release`, or exists
-     after a first installation without a session.
+     `release` the previous release, `target` the next.
+   - `readlink -f /opt/pyracast/current`: `current` moved if it no longer ends in that `release`.
    - The upgrade checkpoint is this maintenance's if the second field of
      `/var/lib/pyracast/postgres/.pyracast-pg19-writes` is the first field
      `sha256sum /var/lib/pyracast/release-blocked` prints.
@@ -263,13 +262,13 @@ states", then:
    - A claim: while the marker stands and `docker ps` lists no long-running application container (a one-off
      `…-run-…` one does not serve), run its `restore` again under step 4. Otherwise it reached its start: do
      not replay it; run `rm -f /var/lib/pyracast/release-blocked`, then the first branch.
-   - `current` moved: the host finishes it (`pyracast_release_recovered`: `promoted`). Under a uuid marker
-     or after `attempts_spent`, finish it with
+   - `current` moved to the session's `target`: the host finishes it (`pyracast_release_recovered`:
+     `promoted`). Under a uuid marker or after `attempts_spent`, run
      `bash /opt/pyracast/current/deploy/install-units.sh install /opt/pyracast/current && rm -f /var/lib/pyracast/release-blocked`,
-     then the first branch.
+     then the first branch. Otherwise keep the marker: the default applies.
    - An operator's marker that no release has run in: continue that procedure.
-   - Otherwise, the default, a forward release that applies its migrations (the job already retried it
-     once): after a reboot first run
+   - Otherwise, the default, a forward release that applies its migrations (the job retried it once):
+     after a reboot first run
      `python3 /opt/pyracast/current/deploy/runtime_secrets.py /etc/pyracast/host.json`; then run
      **Actions → Release → Run workflow → main** or re-run a held Release of `main`'s head.
    - When no branch applies or a condition cannot be met, change nothing more and leave the marker: production
