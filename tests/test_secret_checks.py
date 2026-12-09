@@ -1,12 +1,15 @@
 from io import StringIO
-from typing import Any
+from typing import Any, ClassVar, NoReturn
 
 import pytest
 from allauth.mfa.models import Authenticator
 from django.core.management import call_command
 from django.core.management.base import CommandError
 from django.db import connection
+from django.db.migrations import CreateModel, Migration
 from django.db.migrations.loader import MigrationLoader
+from django.db.migrations.operations.base import Operation
+from django.db.migrations.recorder import MigrationRecorder
 from django.test import override_settings
 
 from pyracast.accounts.management.commands import reencrypt_secrets
@@ -216,6 +219,45 @@ def test_check_secrets_refuses_a_missing_table_whose_creating_migration_it_canno
     monkeypatch.setattr(MigrationLoader, "load_disk", without_the_creator)
 
     assert check() == (1, "mfa_authenticator does not exist; the schema is incomplete.")
+
+
+def test_check_secrets_refuses_a_missing_table_once_any_of_its_creating_migrations_is_recorded(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    stored(NEW_KEY)
+    dropped("mfa_authenticator")
+    load_disk = MigrationLoader.load_disk
+
+    class Squash(Migration):
+        operations: ClassVar[list[Operation]] = [CreateModel("Authenticator", fields=[])]
+
+    def with_an_unapplied_squash_first(loader: MigrationLoader) -> None:
+        load_disk(loader)
+        squash = Squash("0001_squashed_0003", "mfa")
+        loader.disk_migrations = {("mfa", squash.name): squash, **loader.disk_migrations}
+
+    monkeypatch.setattr(MigrationLoader, "load_disk", with_an_unapplied_squash_first)
+
+    assert check() == (1, "mfa_authenticator does not exist; the schema is incomplete.")
+
+
+def test_check_secrets_reads_no_migration_history_while_every_secret_table_exists(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    stored(NEW_KEY)
+
+    def unread(*args: object) -> NoReturn:
+        raise AssertionError("The migration history was read.")
+
+    monkeypatch.setattr(MigrationLoader, "load_disk", unread)
+    monkeypatch.setattr(MigrationRecorder, "applied_migrations", unread)
+
+    with override_settings(**ROTATING):
+        assert check() == (
+            0,
+            "connections_provideraccount: 1 primary, 0 fallback, 0 unreadable\n"
+            "mfa_authenticator: 1 primary, 0 fallback, 0 unreadable\n",
+        )
 
 
 @pytest.mark.parametrize("missing", ["connections_provideraccount", "mfa_authenticator"])

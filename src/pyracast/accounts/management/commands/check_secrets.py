@@ -24,39 +24,41 @@ SECRET_MODELS: dict[str, type[models.Model]] = {
 }
 
 
-def creating_migration(
+def creating_migrations(
     migrations: Mapping[tuple[str, str], Migration], model: type[models.Model]
-) -> tuple[str, str] | None:
+) -> set[tuple[str, str]]:
     meta = model._meta
-    for key, migration in migrations.items():
-        if key[0] == meta.app_label and any(
+    return {
+        key
+        for key, migration in migrations.items()
+        if key[0] == meta.app_label
+        and any(
             isinstance(operation, CreateModel) and operation.name_lower == meta.model_name
             for operation in migration.operations
-        ):
-            return key
-    return None
+        )
+    }
 
 
 def not_created_yet(missing: set[str]) -> set[str]:
+    if not missing:
+        return set()
     # An atomic migration commits with its ledger row, so an unrecorded creator never ran.
     applied = MigrationRecorder(connection).applied_migrations()
     loader = MigrationLoader(None, load=False)
     loader.load_disk()
-    migrations = loader.disk_migrations
-    creators = {table: creating_migration(migrations, SECRET_MODELS[table]) for table in missing}
-    return {
-        table
-        for table, creator in creators.items()
-        if creator is not None and creator not in applied
+    creators = {
+        table: creating_migrations(loader.disk_migrations, SECRET_MODELS[table])
+        for table in missing
     }
+    return {table for table, keys in creators.items() if keys and keys.isdisjoint(applied)}
 
 
 class Command(BaseCommand):
     help = (
         "Prove that every stored provider and MFA secret decrypts with the configured keys. "
-        "A secret table whose creating migration is not applied yet holds no secret. Exit 1: a "
-        "secret is unreadable or malformed, or a secret table its applied migration created is "
-        "missing; exit 2: --require-primary and a secret still needs a fallback key."
+        "A secret table none of whose creating migrations is applied yet holds no secret. Exit "
+        "1: a secret is unreadable or malformed, or a secret table its applied migration created "
+        "is missing; exit 2: --require-primary and a secret still needs a fallback key."
     )
 
     def add_arguments(self, parser: CommandParser) -> None:
