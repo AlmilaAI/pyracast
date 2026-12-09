@@ -1978,15 +1978,6 @@ test("matching console text at nonzero script offsets reports hits for its repos
     });
 });
 
-test("local lint uses the same stages as the combined quality gate", () => {
-    const { scripts } = JSON.parse(readFileSync("package.json", "utf8")) as {
-        scripts: Record<string, string>;
-    };
-    expect(scripts.lint).toBe(
-        "uv run --locked python ../scripts/check_web.py lint",
-    );
-});
-
 test("the real console inventory matches the linted files", async () => {
     const { default: lint } = (await import(
         pathToFileURL(path.resolve("eslint/console-scripts.config.mjs")).href

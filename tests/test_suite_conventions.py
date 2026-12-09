@@ -248,7 +248,7 @@ def test_local_lint_checks_both_eslint_scopes_after_a_web_lint_failure(
     web = root / "web"
     scripts = json.loads((web / "package.json").read_text(encoding="utf-8"))["scripts"]
     lint = shlex.split(scripts["lint"])
-    assert lint[:4] == ["uv", "run", "--locked", "python"]
+    script_run = lint[lint.index("--script") + 1 :]
     commands: list[tuple[list[str], Path]] = []
 
     def record(argv: list[str], *, cwd: Path, **kwargs: object) -> subprocess.CompletedProcess[str]:
@@ -260,10 +260,10 @@ def test_local_lint_checks_both_eslint_scopes_after_a_web_lint_failure(
     monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
     monkeypatch.chdir(web)
     monkeypatch.syspath_prepend(str(root / "scripts"))
-    monkeypatch.setattr(sys, "argv", lint[4:])
+    monkeypatch.setattr(sys, "argv", script_run)
 
     with pytest.raises(SystemExit) as result:
-        runpy.run_path(lint[4], run_name="__main__")
+        runpy.run_path(script_run[0], run_name="__main__")
 
     assert result.value.code == 6
     assert commands == [

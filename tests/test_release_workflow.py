@@ -1387,12 +1387,43 @@ CACHE_MODE_IGNORE = (
 )
 
 
-COMMIT_CHANGES = ("actions/checkout@", "git checkout", "git switch", "refs/heads/")
+CHECKOUT_CHANGES = ("actions/checkout@", "refs/heads/")
+READ_ONLY_GIT_COMMANDS = frozenset(
+    {
+        "archive",
+        "cat-file",
+        "diff",
+        "log",
+        "ls-files",
+        "ls-tree",
+        "merge-base",
+        "rev-list",
+        "rev-parse",
+        "show",
+    }
+)
+GIT_COMMAND = re.compile(
+    r"(?<![\w.-])git(?:\s+(?:-C\s+\S+|-c\s+\S+|--[\w-]+(?:=\S+)?))*\s+(?P<command>[\w-]+)"
+)
+
+
+def strings_in(value: object) -> Iterator[str]:
+    if isinstance(value, str):
+        yield value
+    elif isinstance(value, dict):
+        for item in value.values():
+            yield from strings_in(item)
+    elif isinstance(value, list):
+        for item in value:
+            yield from strings_in(item)
 
 
 def changes_the_checked_out_commit(steps: list[dict[str, Any]]) -> bool:
-    text = str(steps)
-    return any(change in text for change in COMMIT_CHANGES)
+    return any(
+        any(change in text for change in CHECKOUT_CHANGES)
+        or any(command not in READ_ONLY_GIT_COMMANDS for command in GIT_COMMAND.findall(text))
+        for text in strings_in(steps)
+    )
 
 
 @pytest.mark.parametrize(

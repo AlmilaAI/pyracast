@@ -92,5 +92,6 @@ def commands(job: dict[str, Any]) -> str:
 def run_directory(
     document: Mapping[Any, Any], job: Mapping[str, Any], step: Mapping[str, Any]
 ) -> str:
-    default = job.get("defaults", {}).get("run", {}).get("working-directory", ".")
-    return str(step.get("working-directory", default))
+    workflow_default = document.get("defaults", {}).get("run", {}).get("working-directory", ".")
+    job_default = job.get("defaults", {}).get("run", {}).get("working-directory", workflow_default)
+    return str(step.get("working-directory", job_default))

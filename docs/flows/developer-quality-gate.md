@@ -11,6 +11,10 @@ land.
   pytest arguments after `--` select parts.
 - CI's Python test parts run one xdist worker per vCPU of the hosted runner, and their number is sized to the
   organization's concurrent-job cap on GitHub Actions: if runs start to wait for runners, lower it.
+- The web package's check commands run `scripts/check_web.py` as a locked script outside the project
+  environment; after a change to its header, relock with `uv lock --no-config --script scripts/check_web.py`.
+  `PLAYWRIGHT_WEB_PORT=<port> npm --prefix web test` moves the mocked suite's web server off port 3100, so two
+  checkouts can run it at once.
 - Property tests run the reproducible `gate` profile; pin a counterexample found with `explore` by `@example`.
 - After an API change run `npm --prefix web run api:generate` and commit both generated files. Generation
   fails on any schema warning, so a new view declares its serializer or `@extend_schema`. The allauth routes

@@ -14,7 +14,7 @@ from deploy import release_authorization
 from deploy.release_authorization import UnprovenError
 from scripts import sonar_coverage, sonar_main
 from tests.support.isolated_git import git
-from tests.support.workflows import WORKFLOWS, ci_jobs, step, workflow
+from tests.support.workflows import WORKFLOWS, ci_jobs, run_directory, step, workflow
 
 MAIN = "a" * 40
 BASE = "b" * 40
@@ -475,18 +475,29 @@ def _routed_files(routing_checkout: Mapping[str, Any]) -> list[str]:
     ]
 
 
+def _under_workspace(workspace: Path, relative: str) -> Path:
+    resolved = (workspace / relative).resolve()
+    if not resolved.is_relative_to(workspace.resolve()):
+        raise ValueError(f"Repository path '{resolved}' is not under '{workspace.resolve()}'")
+    return resolved
+
+
 def _place_routed_files(workspace: Path, routing_checkout: Mapping[str, Any]) -> Path:
-    routing = workspace / str(routing_checkout["with"]["path"])
-    for path in _routed_files(routing_checkout):
-        destination = routing / path
+    routing_path = str(routing_checkout["with"]["path"])
+    routing = _under_workspace(workspace, routing_path)
+    copies = [
+        (_under_workspace(CHECKOUT, path), _under_workspace(workspace, f"{routing_path}/{path}"))
+        for path in _routed_files(routing_checkout)
+    ]
+    for source, destination in copies:
         destination.parent.mkdir(parents=True, exist_ok=True)
-        copyfile(WORKFLOWS.parents[1] / path, destination)
+        copyfile(source, destination)
     return routing
 
 
 def _check_out(workspace: Path, source: Path, sha: str, options: dict[str, Any]) -> Path:
     # The git sequence of the pinned checkout action, as its source and the hosted log show it.
-    root = workspace / str(options.get("path", "."))
+    root = _under_workspace(workspace, str(options.get("path", ".")))
     if (root / ".git").is_dir():
         git(root, "clean", "-ffdx")
         git(root, "reset", "--hard", "HEAD")
@@ -598,13 +609,13 @@ def test_sonar_main_routes_from_only_the_sparse_checkout(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     routing_checkout, route, *_ = workflow("sonar-main.yml")["jobs"]["sonar"]["steps"]
-    _place_routed_files(tmp_path, routing_checkout)
+    routing = _place_routed_files(tmp_path, routing_checkout)
 
     monkeypatch.delenv("SONAR_ENABLED", raising=False)
     _, *arguments = route["run"].split()
     result = subprocess.run(  # noqa: S603
         [sys.executable, "-E", "-S", *arguments],
-        cwd=tmp_path / route["working-directory"],
+        cwd=routing,
         capture_output=True,
         text=True,
         timeout=10,
@@ -653,7 +664,7 @@ def test_proven_main_analysis_runs_outside_release_ci_with_read_only_permissions
         ),
     }
     assert route["id"] == "landing"
-    assert route["working-directory"] == routing_checkout["with"]["path"]
+    assert run_directory(document, job, route) == routing_checkout["with"]["path"]
     assert route["run"] == "python3 -m scripts.sonar_main"
     assert route["env"] == confirm["env"] == {"GH_TOKEN": "${{ github.token }}"}
     assert checkout["with"] == {
@@ -665,9 +676,10 @@ def test_proven_main_analysis_runs_outside_release_ci_with_read_only_permissions
         candidate.get("if") == PROVEN_ONLY
         for candidate in [checkout, validate, *report_steps, confirm]
     )
-    assert all(
-        "working-directory" not in candidate for candidate in [validate, *report_steps, confirm]
-    )
+    run_steps = [
+        candidate for candidate in [validate, *report_steps, confirm] if "run" in candidate
+    ]
+    assert {run_directory(document, job, candidate) for candidate in run_steps} == {"."}
     assert scan["with"].keys() == {"args"}
     assert report_steps[-1]["run"] == "python3 -m scripts.sonar_coverage --stage"
     assert confirm["run"] == "python3 -m scripts.sonar_main --confirm-tip"
