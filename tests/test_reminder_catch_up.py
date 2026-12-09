@@ -644,7 +644,16 @@ def test_a_late_reminder_does_not_wait_when_its_figure_is_already_published(
     assert_sent(delivery_id, issue_id=catch_up.pk, kind="current", due="09:00", stale=False)
 
 
-def test_an_on_time_reminder_stops_waiting_before_its_day_ends(site: Site) -> None:
+@pytest.mark.parametrize(
+    ("last_wait", "sent_at"),
+    [
+        pytest.param("23:54:29", "23:54:59", id="last-wait-before-the-cutoff"),
+        pytest.param("23:54:00", "23:54:30", id="sent-at-the-cutoff"),
+    ],
+)
+def test_an_on_time_reminder_stops_waiting_before_its_day_ends(
+    site: Site, last_wait: str, sent_at: str
+) -> None:
     older = yesterdays(site)
     morning_job(site, SlotStatus.RUNNING, phase=SlotPhase.CATCH_UP)
     delivery_id = reminder(site.schedule, "23:50")
@@ -653,9 +662,9 @@ def test_an_on_time_reminder_stops_waiting_before_its_day_ends(site: Site) -> No
         local("23:50:30"),
         0,
     )
-    assert not process_notification(delivery_id, local("23:54:29"))
-    assert stored(delivery_id).available_at == local("23:54:59")
-    assert process_notification(delivery_id, local("23:54:59"))
+    assert not process_notification(delivery_id, local(last_wait))
+    assert stored(delivery_id).available_at == local(sent_at)
+    assert process_notification(delivery_id, local(sent_at))
     assert_sent(delivery_id, issue_id=older.pk, kind="saved_complete", due=None, stale=True)
     assert stored(delivery_id).preparation_deadline == local("00:05", day=1)
 
@@ -925,6 +934,18 @@ def test_parallel_schedulers_at_recovery_create_one_row_per_slot() -> None:
     first, second = in_parallel(enqueue, enqueue)
     assert first == second
     assert NotificationDelivery.objects.get().status == "pending"
+
+
+def test_two_claims_and_a_dispatcher_cycle_at_recovery_send_one_email() -> None:
+    configured()
+    (delivery_id,) = enqueue_due(local("10:00"))
+    recovery = local("13:00")
+    claim = partial(process_notification, delivery_id, recovery)
+    with smtp_wire() as script:
+        in_parallel(claim, claim, partial(cycle, recovery))
+    assert stored(delivery_id).status == "sent"
+    (transaction,) = script.transactions
+    assert plain_text(transaction.data).count(due_line("10:00")) == 1
 
 
 def test_a_crash_after_the_marker_is_never_resent(monkeypatch: pytest.MonkeyPatch) -> None:
