@@ -1,4 +1,3 @@
-import importlib
 import inspect
 import math
 import re
@@ -16,7 +15,7 @@ import yaml
 from django.conf import LazySettings, settings
 from dramatiq.brokers.stub import StubBroker
 
-from deploy import watchdog
+from deploy import lasting_failures, watchdog
 from pyracast import outbound
 from pyracast.background import broker as broker_module
 from pyracast.background import deadlines
@@ -373,7 +372,7 @@ def watchdog_period() -> timedelta:
 
 
 def test_a_delivery_failure_lasts_longer_than_the_symptoms_of_a_heal_or_a_broker_outage() -> None:
-    lasting = timedelta(seconds=importlib.import_module("deploy.lasting_failures").LASTING_SECONDS)
+    lasting = timedelta(seconds=lasting_failures.LASTING_SECONDS)
     # A stuck thread's rows wait from its lease's end until the heal, after the longest run of any
     # actor, the slack and the health retries; then a watchdog run, a dispatcher poll and a rerun.
     heal = (
