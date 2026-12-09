@@ -202,11 +202,17 @@ def test_an_empty_nightly_reread_keeps_the_collected_day_on_the_screens(
     assert run_epias_job(yesterday.pk, fetch=day_data, now=night2)
 
     def empty(provider: EpiasPlant, market_day: date) -> EpiasDay:
-        return replace(day_data(provider, market_day), readings=(), collected_at=night2)
+        return replace(
+            day_data(provider, market_day),
+            readings=(),
+            collected_at=night2,
+            raw_payload='{"items": []}',
+        )
 
     assert not run_epias_job(reread.pk, fetch=empty, now=night2)
     attempt = EpiasSnapshot.objects.get(job=reread)
     assert attempt.readings == []
+    assert attempt.raw_payload == {"items": []}
     assert not attempt.complete
     assert attempt.collected_at == attempt.available_at == night2
     reread.refresh_from_db()

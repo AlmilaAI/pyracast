@@ -1370,6 +1370,8 @@ def test_calibration_after_a_replacement_trains_and_issues_on_the_new_meter_peri
     assert training.run_calibration(run.pk, NOW)
     run.refresh_from_db()
     assert run.status == "ready"
+    assert run.result["provisional_production"] is True
+    assert run.result["production_sources"] == [REALTIME, "settlement_injection"]
     assert prepare_calibration(plant.pk) is None
     assert CalibrationRun.objects.filter(plant=plant).count() == 1
 

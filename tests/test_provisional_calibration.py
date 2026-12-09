@@ -396,7 +396,9 @@ def test_an_empty_settlement_reread_keeps_the_settled_day_and_prepares_no_run(
     assert empty.readings == []
     assert CalibrationRun.objects.count() == 1
     assert not CalibrationRun.objects.filter(status="pending").exists()
+    assert not CalibrationActivation.objects.filter(plant=plant).exists()
     run.refresh_from_db()
+    assert run.result["provisional_production"] is False
     assert run.dataset_manifest == old_manifest
     assert run.dataset_sha256 == old_digest
     start, _ = local_day_bounds(run.window_start, configuration.timezone)
