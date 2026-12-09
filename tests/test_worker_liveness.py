@@ -1,4 +1,6 @@
 import importlib
+import runpy
+import sys
 import threading
 import time
 from collections.abc import Callable, Iterator
@@ -165,6 +167,28 @@ def test_files_that_are_not_finished_records_are_ignored(
     (tmp_path / name).write_text('{"actor": "collect_forecast", "deadline": 0}')
 
     assert check(tmp_path, START, monkeypatch) == 0
+
+
+@pytest.mark.parametrize(
+    ("deadline", "status", "printed"), [(0.0, 1, ["collect_forecast"]), (1e12, 0, [])]
+)
+def test_the_container_check_runs_the_module_and_exits_with_its_verdict(
+    deadline: float,
+    status: int,
+    printed: list[str],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    liveness().mark_busy(tmp_path, 1, "collect_forecast", deadline)
+    monkeypatch.setattr(sys, "argv", ["liveness", str(tmp_path)])
+    monkeypatch.delitem(sys.modules, "pyracast.background.liveness")
+
+    with pytest.raises(SystemExit) as exited:
+        runpy.run_module("pyracast.background.liveness", run_name="__main__")
+
+    assert exited.value.code == status
+    assert capsys.readouterr().out.split() == printed
 
 
 def test_a_record_removed_while_it_is_read_is_skipped(

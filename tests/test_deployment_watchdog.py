@@ -942,8 +942,12 @@ def test_heals_of_an_earlier_boot_count_nothing(watched: Host) -> None:
     assert watched.marks() == {"worker": [200]}
 
 
-def test_an_unreadable_budget_counts_nothing_and_is_replaced(watched: Host) -> None:
-    watched.budget.write_text("not json")
+@pytest.mark.parametrize(
+    "record",
+    ["not json", '["boot-a"]', '{"boot_id": "boot-a", "heals": [3600, 3601, 3602]}'],
+)
+def test_an_unreadable_budget_counts_nothing_and_is_replaced(watched: Host, record: str) -> None:
+    watched.budget.write_text(record)
     stuck_after_every_heal(watched)
 
     assert watchdog.main() == 0
