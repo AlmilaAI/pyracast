@@ -4,8 +4,9 @@ import pytest
 from django.urls import reverse
 from django.utils.translation import override
 
+from pyracast.background.broker import QueueState
 from pyracast.forecasts.models import DispatcherPhase
-from pyracast.orchestration.delivery_health import CHECKS, HealthReport, PhaseState
+from pyracast.orchestration.delivery_health import CHECKS, BrokerState, HealthReport, PhaseState
 from pyracast.platform_admin.health import HealthCategory, summarize_health
 from tests.support.delivery_health import NOW
 
@@ -19,6 +20,9 @@ COUNTERS = [
     ("blocked_provider_credentials", "action", "plants"),
     ("weather_key_refused", "action", "plants"),
     ("regions_without_recent_forecasts", "action", "plants"),
+    ("overdue_method_jobs", "action", "plants"),
+    ("interrupted_method_jobs", "action", "plants"),
+    ("failed_method_jobs", "review", "plants"),
     ("provider_cooldowns", "delay", "plants"),
     ("overdue_collections", "action", "collections"),
     ("interrupted_collections", "action", "collections"),
@@ -166,3 +170,47 @@ def test_summary_orders_action_then_delay_then_review_in_presentation_order() ->
         "weather_unreadable",
         "weather_grid_cell_changed",
     ]
+
+
+@pytest.mark.parametrize(
+    ("language", "label", "help_text"),
+    [
+        (
+            "en",
+            "Message queues without a worker",
+            "method, outages holds messages, but nothing consumes them. "
+            "Check that its worker runs.",
+        ),
+        (
+            "tr",
+            "\u0130\u015f\u00e7isi olmayan mesaj kuyruklar\u0131",
+            "method, outages kuyru\u011funda bekleyen mesajlar var ama onlar\u0131 t\u00fcketen "
+            "yok. \u0130\u015f\u00e7isinin \u00e7al\u0131\u015ft\u0131\u011f\u0131n\u0131 "
+            "denetleyin.",
+        ),
+    ],
+)
+def test_queues_holding_messages_without_a_consumer_are_named_with_their_review(
+    language: str, label: str, help_text: str
+) -> None:
+    report = replace(
+        healthy_report(),
+        broker=BrokerState(
+            True,
+            (
+                QueueState("default", 4, 1, 0),
+                QueueState("method", 2, 0, 0),
+                QueueState("calibration", 0, 0, 3),
+                QueueState("outages", 1, 0, 0),
+            ),
+        ),
+    )
+    with override(language):
+        summary = summarize_health(report)
+
+    assert report.healthy is False
+    ((check,),) = [summary.checks]
+    assert (check.key, check.count, check.category) == ("unconsumed_queues", 2, "action")
+    assert (check.label, check.help) == (label, help_text)
+    assert check.action_url == f"{reverse('admin:workspace_operations')}#queues-title"
+    assert summary.tone == "attention"

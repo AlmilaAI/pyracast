@@ -1006,7 +1006,7 @@ PY
       for _ in 1 2; do
         run_recovery
         [[ "$recovery_result" == 1 ]]
-        grep -Fq '"recovery": "start_failed"' /recovery-run
+        grep -Fq 'Release recovery: start_failed. The host retries;' /recovery-run
       done
       run_recovery
       [[ "$recovery_result" == 137 && -f /var/lib/pyracast/release-blocked ]]

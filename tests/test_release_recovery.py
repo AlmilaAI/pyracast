@@ -37,6 +37,12 @@ CHECKPOINT = ".pyracast-pg19-writes"
 IS_ACTIVE = ["systemctl", "is-active", "--quiet", "pyracast.service"]
 
 
+RETRYING = (
+    "Release recovery: start_failed. The host retries; see 'A release that fails during "
+    "maintenance' in the deployment guide."
+)
+
+
 def installer_marker(revision: str = REVISION, hours: float = 2) -> str:
     began = datetime.now(UTC) - timedelta(hours=hours)
     record = {"revision": revision, "started_at": began.strftime("%Y-%m-%dT%H:%M:%SZ")}
@@ -550,8 +556,8 @@ def test_every_command_of_a_recovery_runs_under_the_release_lock(recovery: Recov
     assert recovery.commands.calls[-1] == ["systemctl", "start", "pyracast.service"]
 
 
-def test_three_failed_starts_in_one_boot_spend_the_attempts_and_then_only_alarm(
-    recovery: Recovery,
+def test_failed_starts_are_journal_lines_until_the_spent_attempts_alarm(
+    recovery: Recovery, capsys: pytest.CaptureFixture[str]
 ) -> None:
     host, commands = recovery.host, recovery.commands
     commands.ready = False
@@ -559,12 +565,14 @@ def test_three_failed_starts_in_one_boot_spend_the_attempts_and_then_only_alarm(
 
     for attempt in (1, 2, 3):
         recovery.clear()
+        capsys.readouterr()
 
         assert recovery.run() == 1
 
         assert host.marker.read_bytes() == marker
         assert commands.running & APPLICATION == set()
-        assert recovery.blocked() == [{"hours": 2.0, "recovery": "start_failed"}]
+        assert recovery.blocked() == []
+        assert RETRYING in capsys.readouterr().err
         assert recovery.record() == {
             "marker": sha256(marker),
             "boot_id": "boot-a",
@@ -646,7 +654,7 @@ def test_a_cleanup_whose_stop_failed_is_stopped_again_until_nothing_runs(
 
     assert recovery.run() == 1
 
-    assert recovery.blocked() == [{"hours": 2.0, "recovery": "start_failed"}]
+    assert recovery.blocked() == []
     assert recovery.record()["attempts"] == 3
     assert recovery.record()["phase"] == "starting"
     assert {"api", "web"} <= commands.running
@@ -688,8 +696,8 @@ def test_an_attempt_that_cannot_be_recorded_stops_nothing_and_alarms(recovery: R
     ("fault", "phase"),
     [("unservable", "stopped"), ("switch-runtime", "starting"), ("stop -t 660", "starting")],
 )
-def test_a_previous_release_that_does_not_start_keeps_the_marker_and_alarms(
-    recovery: Recovery, fault: str, phase: str
+def test_a_previous_release_that_does_not_start_keeps_the_marker_for_the_next_try(
+    recovery: Recovery, fault: str, phase: str, capsys: pytest.CaptureFixture[str]
 ) -> None:
     if fault == "unservable":
         recovery.commands.unservable = True
@@ -700,7 +708,8 @@ def test_a_previous_release_that_does_not_start_keeps_the_marker_and_alarms(
     assert recovery.run() == 1
 
     assert recovery.host.marker.read_bytes() == marker
-    assert recovery.blocked() == [{"hours": 2.0, "recovery": "start_failed"}]
+    assert recovery.blocked() == []
+    assert RETRYING in capsys.readouterr().err
     assert (recovery.record()["attempts"], recovery.record()["phase"]) == (1, phase)
 
 
@@ -727,12 +736,14 @@ def test_an_outcome_that_cannot_be_recorded_is_still_reported(
 
     assert (recovery.record()["attempts"], recovery.record()["phase"]) == (1, "starting")
     reported = (
-        ("pyracast_release_recovered", {"revision": REVISION, "recovery": "database_unchanged"})
+        [("pyracast_release_recovered", {"revision": REVISION, "recovery": "database_unchanged"})]
         if ready
-        else ("pyracast_release_blocked", {"hours": 2.0, "recovery": "start_failed"})
+        else []
     )
-    assert [(event, details) for event, _, details in recovery.events] == [reported]
-    assert "No space left on device" in capsys.readouterr().err
+    assert [(event, details) for event, _, details in recovery.events] == reported
+    errors = capsys.readouterr().err
+    assert "No space left on device" in errors
+    assert (RETRYING in errors) is not ready
 
 
 def unit_start_pending(recovery: Recovery) -> None:
@@ -1163,7 +1174,7 @@ def test_a_failed_unit_install_after_promotion_stops_nothing_and_counts_an_attem
 
         assert shown(commands.calls) == [*assessment(host), units_installed(host)]
         assert host.marker.read_bytes() == marker
-        assert recovery.blocked() == [{"hours": 2.0, "recovery": "start_failed"}]
+        assert recovery.blocked() == []
         assert (recovery.record()["attempts"], recovery.record()["phase"]) == (attempt, "stopped")
     recovery.clear()
 
@@ -1213,7 +1224,7 @@ def test_the_cap_never_stops_a_promoted_release_that_serves(
 
         assert recovery.run() == 1
 
-        assert recovery.blocked() == [{"hours": 2.0, "recovery": "start_failed"}]
+        assert recovery.blocked() == []
         assert (recovery.record()["attempts"], recovery.record()["phase"]) == (attempt, "stopped")
         before_the_start = [seen for seen in watch.seen if seen[0] != "--check"]
         assert {phase for _, _, phase in before_the_start} == {"stopped"}

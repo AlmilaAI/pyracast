@@ -1,3 +1,4 @@
+import importlib
 import inspect
 import math
 import re
@@ -362,3 +363,35 @@ def test_the_development_launcher_waits_for_the_stop_grace() -> None:
 
     assert stop == deadlines.STOP_GRACE.total_seconds()
     assert jobs == deadlines.DRAIN.total_seconds()
+
+
+def watchdog_period() -> timedelta:
+    timer = (DEPLOY / "systemd" / "pyracast-watchdog.timer").read_text(encoding="utf-8")
+    match = re.search(r"^OnUnitInactiveSec=(\d+)$", timer, re.M)
+    assert match
+    return timedelta(seconds=int(match[1]))
+
+
+def test_a_delivery_failure_lasts_longer_than_the_symptoms_of_a_heal_or_a_broker_outage() -> None:
+    lasting = timedelta(seconds=importlib.import_module("deploy.lasting_failures").LASTING_SECONDS)
+    # A stuck thread's rows wait from its lease's end until the heal, after the longest run of any
+    # actor, the slack and the health retries; then a watchdog run, a dispatcher poll and a rerun.
+    heal = (
+        deadlines.DRAIN
+        + deadlines.WORKER_LIVENESS_SLACK
+        + (deadlines.BACKGROUND_HEALTH_RETRIES + 1) * deadlines.BACKGROUND_HEALTH_INTERVAL
+        - deadlines.LEASE
+    )
+    after_heal = (
+        watchdog_period()
+        + timedelta(seconds=watchdog.DEADLINE_SECONDS + deadlines.DISPATCH_POLL_SECONDS)
+        + deadlines.TIME_LIMIT
+    )
+    broker_outage = (
+        deadlines.BROKER_OUTAGE_RESTART
+        + deadlines.BACKGROUND_HEALTH_INTERVAL
+        + deadlines.TIME_LIMIT
+    )
+
+    assert lasting > heal + after_heal
+    assert lasting > broker_outage

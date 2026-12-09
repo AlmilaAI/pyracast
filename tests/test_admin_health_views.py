@@ -1,4 +1,5 @@
 from datetime import timedelta
+from html import escape
 from uuid import uuid4
 
 import httpx
@@ -10,6 +11,7 @@ from pyracast.forecasts.models import DispatcherPhase
 from pyracast.hosted_weather.models import HostedRunRecheck
 from pyracast.metering.models import EpiasCollectionJob, EpiasConnection
 from pyracast.metering.official_schedules import OfficialScheduleUnitInput
+from pyracast.method_forecasts.models import MethodSlotJob
 from pyracast.method_forecasts.weather_history_progress import weather_history_progress
 from pyracast.notifications.models import NotificationDelivery, ReminderSchedule
 from pyracast.notifications.send_window import PREPARATION_GRACE
@@ -181,6 +183,96 @@ def test_weather_key_alarm_links_to_the_affected_plant(
     filtered = client.get(url, headers={"Accept-Language": language})
     assert [row.id for row in filtered.context["plants"]] == [system.region.pk]
     assert reason in filtered.content.decode()
+
+
+def method_job_of(plant: Plant, key: str) -> None:
+    slot_at = NOW - timedelta(hours=2)
+    fields: dict[str, object] = {
+        "overdue_method_jobs": {"available_at": slot_at},
+        "interrupted_method_jobs": {
+            "available_at": slot_at,
+            "status": "running",
+            "lease_token": uuid4(),
+            "lease_expires_at": NOW - timedelta(minutes=1),
+        },
+        "failed_method_jobs": {"available_at": slot_at, "status": "failed", "finished_at": slot_at},
+    }[key]
+    MethodSlotJob.objects.create(plant=plant, slot_at=slot_at, **fields)
+
+
+@pytest.mark.parametrize(
+    ("key", "language", "label", "help_text", "reason"),
+    [
+        (
+            "overdue_method_jobs",
+            "en",
+            "Delayed morning updates",
+            "The morning update has not started on time. Check the dispatcher and worker.",
+            "The morning update is waiting past its time.",
+        ),
+        (
+            "overdue_method_jobs",
+            "tr",
+            "Geciken sabah g\u00fcncellemeleri",
+            "Sabah g\u00fcncellemesi zaman\u0131nda ba\u015flamad\u0131. "
+            "Da\u011f\u0131t\u0131c\u0131y\u0131 ve i\u015f\u00e7iyi denetleyin.",
+            "Sabah g\u00fcncellemesi zaman\u0131 ge\u00e7ti\u011fi h\u00e2lde bekliyor.",
+        ),
+        (
+            "interrupted_method_jobs",
+            "en",
+            "Interrupted morning updates",
+            "Check the dispatcher and worker; the dispatcher recovers expired leases.",
+            "The morning update was interrupted.",
+        ),
+        (
+            "interrupted_method_jobs",
+            "tr",
+            "Kesintiye u\u011frayan sabah g\u00fcncellemeleri",
+            "Zamanlay\u0131c\u0131 ve i\u015fleyici servislerini kontrol edin; kesintiye "
+            "u\u011frayan i\u015fler otomatik kurtar\u0131l\u0131r.",
+            "Sabah g\u00fcncellemesi kesintiye u\u011frad\u0131.",
+        ),
+        (
+            "failed_method_jobs",
+            "en",
+            "Failed morning updates",
+            "Review the recorded error of the plant's morning update.",
+            "The morning update failed.",
+        ),
+        (
+            "failed_method_jobs",
+            "tr",
+            "Ba\u015far\u0131s\u0131z sabah g\u00fcncellemeleri",
+            "Santralin sabah g\u00fcncellemesindeki kay\u0131tl\u0131 hatay\u0131 inceleyin.",
+            "Sabah g\u00fcncellemesi ba\u015far\u0131s\u0131z oldu.",
+        ),
+    ],
+)
+def test_a_morning_update_check_links_to_its_plant_and_says_why_it_is_listed(
+    monkeypatch: pytest.MonkeyPatch,
+    key: str,
+    language: str,
+    label: str,
+    help_text: str,
+    reason: str,
+) -> None:
+    system, plant = neutral_plant(monkeypatch)
+    recent_forecast(system)
+    method_job_of(plant, key)
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
+    client, _ = verified_admin()
+    url = f"/admin/plants/?issue={key}"
+
+    overview = client.get("/admin/", headers={"Accept-Language": language})
+    assert overview.context["health"].counts[key] == 1
+    page = overview.content.decode()
+    assert escape(label) in page
+    assert escape(help_text) in page
+    assert url in page
+    filtered = client.get(url, headers={"Accept-Language": language})
+    assert [row.id for row in filtered.context["plants"]] == [system.region.pk]
+    assert escape(reason) in filtered.content.decode()
 
 
 def test_metering_periods_publication_waits_and_email_content_are_distinct(
@@ -641,6 +733,7 @@ def test_workspace_people_never_reach_the_console_lists_of_waiting_steps(
     for url in (
         reverse("admin:index"),
         f"{reverse('admin:workspace_plants')}?issue=steps_waiting_for_platform_admin",
+        f"{reverse('admin:workspace_plants')}?issue=overdue_method_jobs",
         reverse("admin:workspace_plant", args=(system.region.pk,)),
     ):
         response = client.get(url)

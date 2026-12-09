@@ -17,10 +17,11 @@ from pyracast.forecasts.models import (
 )
 from pyracast.forecasts.validation import validate_binding
 from pyracast.metering.models import EpiasCollectionJob
+from pyracast.method_forecasts.models import MethodSlotJob
 from pyracast.notifications.models import NotificationDelivery, ReminderSchedule
 from pyracast.orchestration.delivery_health import delivery_health
 from pyracast.orchestration.dispatcher import record_dispatch_phase
-from pyracast.plants.models import MethodIssueOrigin
+from pyracast.plants.models import MethodIssueOrigin, Plant
 from pyracast.regions.models import Region
 from tests.support.command_output import process_streams
 from tests.support.delivery_health import NOW, answering_broker, recent_forecast, weather_issue
@@ -516,3 +517,101 @@ def test_dispatch_phase_stores_duration_and_published_count() -> None:
     assert rows["collection"].succeeded_at == NOW
     assert (rows["retention"].duration_ms, rows["retention"].published) == (8, None)
     assert rows["retention"].succeeded_at is None
+
+
+METHOD_CHECKS = ("overdue_method_jobs", "interrupted_method_jobs", "failed_method_jobs")
+LAG = timedelta(minutes=5)
+
+
+def method_job(plant: Plant, slot_at: datetime, **fields: object) -> MethodSlotJob:
+    return MethodSlotJob.objects.create(
+        plant=plant, slot_at=slot_at, **{"available_at": slot_at, **fields}
+    )
+
+
+def method_jobs(plant: Plant) -> None:
+    """Two counted rows of each method check and one at each check's edge, all in one region."""
+    cutoff = NOW - LAG
+    slots = iter(NOW - timedelta(hours=hours) for hours in range(1, 20))
+    method_job(plant, next(slots), available_at=cutoff - timedelta(seconds=1))
+    method_job(plant, next(slots), status="retry", available_at=cutoff - timedelta(hours=1))
+    method_job(plant, next(slots), available_at=cutoff)
+    method_job(plant, next(slots), status="retry", available_at=NOW + timedelta(minutes=10))
+    for lease in (NOW, NOW - timedelta(minutes=1), NOW + timedelta(seconds=1)):
+        method_job(
+            plant,
+            next(slots),
+            status="running",
+            available_at=cutoff - timedelta(hours=1),
+            lease_token=uuid.uuid4(),
+            lease_expires_at=lease,
+        )
+    for slot_at in (NOW - timedelta(hours=23), NOW - timedelta(hours=2, minutes=30)):
+        method_job(plant, slot_at, status="failed", finished_at=slot_at)
+    old = NOW - timedelta(days=1, seconds=1)
+    method_job(plant, old, status="failed", finished_at=NOW)
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize(
+    "region", ["issuable", "pending", "suspended", "outside_update_zones", "trashed"]
+)
+def test_morning_update_jobs_are_counted_like_collection_jobs_once_per_issuable_region(
+    monkeypatch: pytest.MonkeyPatch, region: str
+) -> None:
+    system, plant = neutral_plant(monkeypatch)
+    recent_forecast(system)
+    for phase in DispatcherPhase.values:
+        record_dispatch_phase(phase, NOW)
+    method_jobs(plant)
+    changes: dict[str, object] = {
+        "issuable": {},
+        "pending": {"status": "pending"},
+        "suspended": {"status": "suspended"},
+        "outside_update_zones": {"timezone": "Europe/Berlin"},
+        "trashed": {"deleted_at": NOW},
+    }[region]
+    Region.objects.filter(pk=system.region.pk).update(**changes)
+
+    report = delivery_health(NOW, LAG)
+
+    counted = int(region == "issuable")
+    assert {key: report.counts[key] for key in METHOD_CHECKS} == dict.fromkeys(
+        METHOD_CHECKS, counted
+    )
+    assert {key: report.alarms.get(key, 0) for key in METHOD_CHECKS} == dict.fromkeys(
+        METHOD_CHECKS, counted
+    )
+    assert report.healthy is not counted
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize(
+    ("key", "fields"),
+    [
+        ("overdue_method_jobs", {"available_at": NOW - LAG}),
+        ("overdue_method_jobs", {"status": "retry", "available_at": NOW + timedelta(minutes=1)}),
+        (
+            "interrupted_method_jobs",
+            {
+                "status": "running",
+                "lease_token": uuid.uuid4(),
+                "lease_expires_at": NOW + timedelta(seconds=1),
+            },
+        ),
+        ("failed_method_jobs", {"status": "failed", "slot_at": NOW - timedelta(days=1, seconds=1)}),
+    ],
+)
+def test_a_morning_update_on_time_running_or_failed_long_ago_raises_no_method_check(
+    monkeypatch: pytest.MonkeyPatch, key: str, fields: dict[str, object]
+) -> None:
+    system, plant = neutral_plant(monkeypatch)
+    recent_forecast(system)
+    for phase in DispatcherPhase.values:
+        record_dispatch_phase(phase, NOW)
+    method_job(plant, **{"slot_at": NOW - timedelta(hours=1), **fields})
+
+    report = delivery_health(NOW, LAG)
+
+    assert report.counts[key] == 0
+    assert report.healthy is True
