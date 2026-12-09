@@ -1,12 +1,15 @@
 import json
+import logging
 from calendar import monthrange
 from dataclasses import replace
 from datetime import date, datetime, timedelta
 from decimal import Decimal
+from typing import Any
 
 import httpx
 import pytest
 from django.db import connection
+from django.utils import timezone
 
 from pyracast.background.clock import Clock
 from pyracast.epias import (
@@ -17,8 +20,10 @@ from pyracast.epias import (
     EpiasError,
     EpiasPlant,
 )
+from pyracast.metering import settlement_directory
 from pyracast.metering.jobs import pending_epias_ids, run_epias_job
 from pyracast.metering.market_admission import reserve
+from pyracast.metering.market_priority import SETTLEMENT as SETTLEMENT_DIRECTORY
 from pyracast.metering.models import (
     EpiasCollectionJob,
     EpiasConnection,
@@ -32,9 +37,17 @@ from pyracast.metering.scheduler import (
     production_range,
     settlement_candidate,
 )
-from pyracast.metering.settlement_directory import refresh_settlement_directory
+from pyracast.metering.settlement_directory import (
+    deliver_settlement_directory,
+    refresh_settlement_directory,
+)
 from pyracast.plants.models import Plant, ProductionObservation
 from pyracast.regions.models import Region
+from tests.support.concurrency import (
+    FirstRead,
+    behind_open_transaction,
+    delivered_again_while_first_reads,
+)
 from tests.support.domain import NOW
 from tests.support.epias import PASSWORD, TICKET, USERNAME
 from tests.support.metering import NEXT_NIGHT, connected, run_admitted_epias_job
@@ -244,6 +257,89 @@ def test_existing_connections_resolve_eic_outside_locks_with_daily_bound_and_rev
     assert (linked.settlement_checked_at is None) == (
         outcome in {"revision_changed", "permit_expired"}
     )
+
+
+def reserved_settlement_batch(monkeypatch: pytest.MonkeyPatch) -> tuple[EpiasConnection, datetime]:
+    _, _, linked = connected(monkeypatch)
+    EpiasConnection.objects.filter(pk=linked.pk).update(settlement_checked_at=None)
+    now = NEXT_NIGHT + timedelta(hours=1)
+    monkeypatch.setattr(timezone, "now", lambda: now)
+    identifiers = enqueue_due_epias_jobs(now=now)
+    EpiasCollectionJob.objects.filter(pk__in=identifiers).update(status="succeeded")
+    assert reserve(now, SETTLEMENT_DIRECTORY) == (SETTLEMENT_DIRECTORY, linked.pk)
+    return linked, now
+
+
+def settlement_state(linked: EpiasConnection) -> tuple[Any, ...]:
+    account = MarketAccount.objects.get(pk=1)
+    return (
+        (account.kind, account.work_id, account.lease_token, account.reserved_until),
+        EpiasConnection.objects.values().get(pk=linked.pk),
+        list(
+            EpiasCollectionJob.objects.filter(source_kind="settlement_injection")
+            .order_by("pk")
+            .values()
+        ),
+    )
+
+
+def test_a_second_delivery_of_a_settlement_batch_in_flight_reads_and_changes_nothing(
+    monkeypatch: pytest.MonkeyPatch, pyracast_logs: pytest.LogCaptureFixture
+) -> None:
+    linked, now = reserved_settlement_batch(monkeypatch)
+    first_read = FirstRead()
+
+    class HeldResolver(SettlementClient):
+        def list_settlement_plants(
+            self, *, deadline: float | None = None
+        ) -> tuple[EpiasPlant, ...]:
+            first_read.wait_if_first()
+            return super().list_settlement_plants(deadline=deadline)
+
+    monkeypatch.setattr("pyracast.metering.settlement_directory.get_epias_client", HeldResolver)
+
+    reads, account, held_connection, held_jobs = delivered_again_while_first_reads(
+        first_read,
+        lambda: deliver_settlement_directory(linked.pk),
+        lambda: (first_read.count, *settlement_state(linked)),
+    )
+
+    assert reads == 1
+    assert account[:2] == (SETTLEMENT_DIRECTORY, linked.pk)
+    assert account[2] is not None
+    assert (held_connection["settlement_checked_at"], held_jobs) == (None, [])
+    assert first_read.count == 1
+    linked.refresh_from_db()
+    assert (linked.settlement_checked_at, linked.settlement_plant_id) == (now, 7001)
+    periods = list(
+        EpiasCollectionJob.objects.filter(source_kind="settlement_injection").values_list(
+            "target_date", "period_end_day"
+        )
+    )
+    assert len(periods) == len(set(periods)) == 12
+    assert settlement_state(linked)[0] == ("", None, None, None)
+    assert not [
+        record
+        for record in pyracast_logs.records
+        if record.levelno >= logging.ERROR or "epias_settlement_" in record.getMessage()
+    ]
+
+
+def test_two_simultaneous_claims_of_a_reserved_settlement_batch_admit_one(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    linked, now = reserved_settlement_batch(monkeypatch)
+
+    def claim() -> Any:
+        return settlement_directory._claim(linked.pk, Clock(now), require_reservation=True)
+
+    winner, loser = behind_open_transaction(claim, claim, expect_waiter="returns")
+
+    assert winner is not None
+    assert loser is None
+    token, batch = winner
+    assert [requested.pk for requested in batch] == [linked.pk]
+    assert settlement_state(linked)[0][:3] == (SETTLEMENT_DIRECTORY, linked.pk, token)
 
 
 @pytest.mark.parametrize("changed", ["eic", "source_id", "source_kind"])

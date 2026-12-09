@@ -34,7 +34,7 @@ from tests.support.change_request_boundaries import (
     make_request_case,
     production_request,
 )
-from tests.support.domain import NOW, address, labelled, plant_today
+from tests.support.domain import NOW, System, address, labelled, plant_today
 
 DISTRIBUTION = "support-parity-forecast-operations-overnight-distribution"
 ADDRESS = address(DISTRIBUTION, "")
@@ -46,6 +46,7 @@ LOCATION_NOTE = "Keep the coordinates on the approved connection record"
 
 @dataclass(frozen=True)
 class WorkspaceScreens:
+    system: System
     tenant: Tenant
     admin: User
     viewer: User
@@ -258,6 +259,7 @@ def workspace_screens(monkeypatch: pytest.MonkeyPatch, *, label: str = "") -> Wo
     trash.deleted_at = NOW - timedelta(days=1)
     trash.save(update_fields=["deleted_at"])
     return WorkspaceScreens(
+        system,
         system.tenant,
         system.member,
         case.proposer,

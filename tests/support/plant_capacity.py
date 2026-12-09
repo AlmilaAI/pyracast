@@ -107,9 +107,9 @@ class CapacitySite:
 
 
 def make_capacity_site(
-    monkeypatch: pytest.MonkeyPatch, periods: list[dict[str, Any]]
+    monkeypatch: pytest.MonkeyPatch, periods: list[dict[str, Any]], *, label: str = ""
 ) -> CapacitySite:
-    system, plant = neutral_plant(monkeypatch)
+    system, plant = neutral_plant(monkeypatch, label=label)
     plant.refresh_from_db()
     facts = record_facts(system, plant, periods)
     monkeypatch.setattr(timezone, "now", lambda: MORNING)
