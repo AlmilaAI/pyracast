@@ -92,7 +92,8 @@ def test_the_system_python_derivation_follows_every_call_form_and_import(
         "scripts/c.py": "try:\n    from scripts import e\nexcept ImportError:\n    import e\n",
         "scripts/e.py": "",
         "scripts/unused.py": "",
-        "infra/terraform/templates/startup.sh.tftpl": "python3 /opt/x/deploy/a.py\n",
+        "deploy/f.py": "",
+        "infra/terraform/templates/startup.sh.tftpl": "python3 /opt/x/deploy/f.py\n",
     }
     for name, text in files.items():
         (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
@@ -103,6 +104,7 @@ def test_the_system_python_derivation_follows_every_call_form_and_import(
         "deploy/a.py",
         "deploy/b.py",
         "deploy/d.py",
+        "deploy/f.py",
         "scripts/c.py",
         "scripts/e.py",
     }
