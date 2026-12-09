@@ -46,6 +46,9 @@ def observe(failing: Collection[str], *, keep_others: bool) -> Persistence:
 
 
 def store(persistence: Persistence) -> None:
+    if not persistence.first_seen:
+        forget()
+        return
     record = {"boot_id": persistence.boot_id, "first_seen": persistence.first_seen}
     backup.write_atomically(host.DELIVERY_FAILURES, json.dumps(record))
 

@@ -1708,6 +1708,25 @@ def test_a_failure_record_that_cannot_be_stored_still_sends_the_lasting_line(
     ]
 
 
+def test_a_healthy_report_leaves_no_failure_record_and_needs_no_disk_space(
+    watched: Host, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    delivery_check(watched, UPTIME, delivery_report(alarms={"overdue_collections": 1}))
+    assert watched.delivery_failures.exists()
+    write = backup.write_atomically
+
+    def disk_full(path: Path, content: str) -> None:
+        if path == watched.delivery_failures:
+            raise OSError(28, "No space left on device")
+        write(path, content)
+
+    monkeypatch.setattr(backup, "write_atomically", disk_full)
+
+    assert delivery_check(watched, UPTIME + 300, "{}", code=0) == 0
+    assert not watched.delivery_failures.exists()
+    assert "pyracast_watchdog_step_failed" not in watched.names()
+
+
 def test_a_failure_record_that_cannot_be_forgotten_still_ends_in_a_heartbeat(
     watched: Host, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
