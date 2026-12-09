@@ -71,12 +71,12 @@ DISPATCH_POLL_SECONDS = 30.0
 HEARTBEAT_LAG = timedelta(minutes=5)
 # deploy/compose.yaml checks the dispatcher heartbeat at this interval and marks the container
 # unhealthy after this many failed checks in a row.
-DISPATCHER_HEALTH_INTERVAL = timedelta(seconds=60)
-DISPATCHER_HEALTH_RETRIES = 3
+BACKGROUND_HEALTH_INTERVAL = timedelta(seconds=60)
+BACKGROUND_HEALTH_RETRIES = 3
 # The dispatcher renews its heartbeat only after the broker answered on a live or fresh
 # connection, so its container is unhealthy, for the watchdog to restart, at most this long after
 # the broker stops answering.
-BROKER_OUTAGE_RESTART = HEARTBEAT_LAG + DISPATCHER_HEALTH_RETRIES * DISPATCHER_HEALTH_INTERVAL
+BROKER_OUTAGE_RESTART = HEARTBEAT_LAG + BACKGROUND_HEALTH_RETRIES * BACKGROUND_HEALTH_INTERVAL
 PUBLISH_BATCH = 100
 QUEUE_DEPTH_LIMIT = 10 * PUBLISH_BATCH
 

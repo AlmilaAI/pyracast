@@ -222,12 +222,12 @@ def test_a_dispatcher_without_a_broker_is_restarted_within_the_outage_bound() ->
     # The EPIAS settlement directory loads within one phase with up to two provider requests.
     longest_phase_step = 2 * deadlines.PROVIDER_REQUEST
 
-    assert duration(health["interval"]) == deadlines.DISPATCHER_HEALTH_INTERVAL
-    assert health["retries"] == deadlines.DISPATCHER_HEALTH_RETRIES
+    assert duration(health["interval"]) == deadlines.BACKGROUND_HEALTH_INTERVAL
+    assert health["retries"] == deadlines.BACKGROUND_HEALTH_RETRIES
     assert (
         deadlines.BROKER_OUTAGE_RESTART
         == deadlines.HEARTBEAT_LAG
-        + deadlines.DISPATCHER_HEALTH_RETRIES * deadlines.DISPATCHER_HEALTH_INTERVAL
+        + deadlines.BACKGROUND_HEALTH_RETRIES * deadlines.BACKGROUND_HEALTH_INTERVAL
     )
     assert broker_starting < deadlines.HEARTBEAT_LAG < deadlines.BROKER_OUTAGE_RESTART
     assert longest_phase_step > timedelta(seconds=2 * deadlines.BROKER_HEARTBEAT_SECONDS)
