@@ -1,9 +1,8 @@
 import json
-import os
 import subprocess
 import sys
 from pathlib import Path
-from shutil import copyfile, which
+from shutil import copyfile
 from tempfile import mkdtemp
 from typing import Any
 from zipfile import ZipFile
@@ -13,9 +12,9 @@ import pytest
 from deploy import release_authorization
 from deploy.release_authorization import UnprovenError
 from scripts import sonar_coverage, sonar_main
+from tests.support.isolated_git import git
 from tests.support.workflows import WORKFLOWS, ci_jobs, step, workflow
 
-GIT = which("git")
 MAIN = "a" * 40
 BASE = "b" * 40
 HEAD = "d" * 40
@@ -475,48 +474,31 @@ def _routed_files(routing_checkout: dict[str, Any]) -> list[str]:
     ]
 
 
-def _git(root: Path, *arguments: str, check: bool = True) -> str:
-    assert GIT is not None
-    identity = ("-c", "user.name=Test", "-c", "user.email=test@example.invalid")
-    # GIT_DIR and similar variables exported to hooks would redirect these commands into the
-    # repository that runs the tests.
-    environment = {name: value for name, value in os.environ.items() if not name.startswith("GIT_")}
-    result = subprocess.run(  # noqa: S603 -- Resolved git executable on a test repository.
-        [GIT, "-C", str(root), *identity, "-c", "commit.gpgsign=false", *arguments],
-        check=check,
-        capture_output=True,
-        text=True,
-        env=environment,
-        timeout=60,
-    )
-    return result.stdout.strip()
-
-
 def _check_out(workspace: Path, source: Path, sha: str, options: dict[str, Any]) -> Path:
     # The git sequence of the pinned checkout action, as its source and the hosted log show it.
     root = workspace / str(options.get("path", "."))
     if (root / ".git").is_dir():
-        _git(root, "clean", "-ffdx")
-        _git(root, "reset", "--hard", "HEAD")
+        git(root, "clean", "-ffdx")
+        git(root, "reset", "--hard", "HEAD")
     else:
         root.mkdir(parents=True, exist_ok=True)
         removed = Path(mkdtemp(dir=workspace.parent))
         for entry in root.iterdir():
             entry.rename(removed / entry.name)
-        _git(root, "init", "--quiet")
-        _git(root, "remote", "add", "origin", str(source))
-    _git(root, "fetch", "--quiet", "origin", sha)
+        git(root, "init", "--quiet")
+        git(root, "remote", "add", "origin", str(source))
+    git(root, "fetch", "--quiet", "origin", sha)
     if "sparse-checkout" in options:
         assert options["sparse-checkout-cone-mode"] is False
-        _git(root, "config", "core.sparseCheckout", "true")
-        patterns = root / _git(root, "rev-parse", "--git-path", "info/sparse-checkout")
+        git(root, "config", "core.sparseCheckout", "true")
+        patterns = root / git(root, "rev-parse", "--git-path", "info/sparse-checkout")
         patterns.parent.mkdir(exist_ok=True)
         with patterns.open("a", encoding="utf-8", newline="") as stream:
             stream.write("\n" + "\n".join(options["sparse-checkout"].splitlines()) + "\n")
     else:
-        _git(root, "sparse-checkout", "disable")
-        _git(root, "config", "--local", "--unset-all", "extensions.worktreeConfig", check=False)
-    _git(root, "checkout", "--quiet", "--force", sha)
+        git(root, "sparse-checkout", "disable")
+        git(root, "config", "--local", "--unset-all", "extensions.worktreeConfig", check=False)
+    git(root, "checkout", "--quiet", "--force", sha)
     return root
 
 
@@ -538,10 +520,10 @@ def test_the_analysed_checkout_holds_the_landed_tree_not_the_routing_patterns(
     for path in landed:
         (source / path).parent.mkdir(parents=True, exist_ok=True)
         (source / path).write_text(path, encoding="utf-8")
-    _git(source, "init", "--quiet")
-    _git(source, "add", "--all")
-    _git(source, "commit", "--quiet", "--message", "landing")
-    sha = _git(source, "rev-parse", "HEAD")
+    git(source, "init", "--quiet")
+    git(source, "add", "--all")
+    git(source, "commit", "--quiet", "--message", "landing")
+    sha = git(source, "rev-parse", "HEAD")
     workspace = tmp_path / "workspace"
     workspace.mkdir()
 

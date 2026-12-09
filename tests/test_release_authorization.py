@@ -1,8 +1,6 @@
 import json
-import os
 import runpy
 import shutil
-import subprocess
 import sys
 from collections.abc import Callable
 from pathlib import Path
@@ -22,6 +20,7 @@ from deploy.release_authorization import (
     merge_proof,
     released_since,
 )
+from tests.support.isolated_git import git as isolated_git
 
 MAIN = "a" * 40
 OLDER = "b" * 40
@@ -38,7 +37,6 @@ BEFORE_RUN = "2026-11-21T04:00:00Z"
 AFTER_START = "2026-11-21T05:10:00Z"
 SECOND_LATER = "2026-11-21T05:10:01Z"
 RERUN_STARTED = "2026-11-21T05:20:00Z"
-GIT = shutil.which("git")
 IMAGE_JOB = "Deployment checks"
 FIRST_ATTEMPT_STARTED = "2026-11-21T04:10:00Z"
 UNBOUND_IMAGES = "Deployment checks job of that attempt"
@@ -1201,20 +1199,9 @@ def test_main_fails_a_refused_run_and_says_why(
 
 
 def git(root: Path, *arguments: str, date: str = BEFORE_RUN) -> str:
-    assert GIT is not None
-    identity = ("-c", "user.name=Test", "-c", "user.email=test@example.invalid")
-    # GIT_DIR and similar variables exported to hooks would redirect these commands into the
-    # repository that runs the tests.
-    environment = {name: value for name, value in os.environ.items() if not name.startswith("GIT_")}
-    environment["GIT_AUTHOR_DATE"] = environment["GIT_COMMITTER_DATE"] = date
-    result = subprocess.run(  # noqa: S603 -- Resolved git executable on a test repository.
-        [GIT, "-C", str(root), *identity, "-c", "commit.gpgsign=false", *arguments],
-        check=True,
-        capture_output=True,
-        text=True,
-        env=environment,
+    return isolated_git(
+        root, *arguments, environment={"GIT_AUTHOR_DATE": date, "GIT_COMMITTER_DATE": date}
     )
-    return result.stdout.strip()
 
 
 def commit_staged(root: Path, date: str = BEFORE_RUN) -> str:

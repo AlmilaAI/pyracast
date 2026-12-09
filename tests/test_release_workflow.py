@@ -20,6 +20,7 @@ import yaml
 from deploy import ci_images, release_authorization, release_scope, release_unit
 from scripts import ci_result
 from scripts.check_stages import run_command
+from tests.support.isolated_git import git
 from tests.support.workflows import (
     WORKFLOWS,
     ci_job_names,
@@ -1426,28 +1427,6 @@ def test_a_code_running_release_job_checks_out_main_then_proves_the_authorized_c
     assert move == {"name": MOVE_TO_AUTHORIZED_COMMIT, "run": "\n".join(MOVE_LINES) + "\n"}
     assert not changes_the_checked_out_commit(later)
     assert jobs[identifier]["env"]["RELEASE_SHA"] == "${{ needs.authorize.outputs.sha }}"
-
-
-def git(repository: Path, *arguments: str) -> str:
-    executable = shutil.which("git")
-    assert executable is not None
-    environment = {name: value for name, value in os.environ.items() if not name.startswith("GIT_")}
-    return subprocess.run(  # noqa: S603 -- Resolved git on a temporary repository.
-        [
-            executable,
-            "-C",
-            str(repository),
-            "-c",
-            "user.name=t",
-            "-c",
-            "user.email=t@t",
-            *arguments,
-        ],
-        check=True,
-        capture_output=True,
-        text=True,
-        env=environment,
-    ).stdout.strip()
 
 
 def current_branch(repository: Path) -> str:
