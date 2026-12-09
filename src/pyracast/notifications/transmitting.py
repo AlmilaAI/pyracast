@@ -1,46 +1,116 @@
+import logging
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import datetime
+from time import monotonic
 
-from django.db.models import Count, DateTimeField, ExpressionWrapper, F, Min, Model, Q, QuerySet
-from django.db.models.functions import Coalesce
+from django.core.exceptions import ImproperlyConfigured
+from django.db import connection
+from django.db.models import Model, QuerySet
+from django.db.transaction import TransactionManagementError
+from django.utils import timezone
 
 from pyracast.accounts.models import OutboundMail, OutboundMailStatus
-from pyracast.notifications import jobs, outbox
+from pyracast.background.lease import holding
 from pyracast.notifications.models import NotificationDelivery, NotificationDeliveryStatus
+
+# Two-key shared advisory lock ("PYMS", the monotonic second the sender took it), taken first in
+# the transaction that commits a transmit marker and held until the outcome is committed.
+# PostgreSQL drops it with the session, so a dead sender never counts.
+MAIL_SENDER_LOCK_SPACE = 0x50594D53
+_SENDERS_AT_WORK = """
+SELECT count(DISTINCT pid), min(objid::bigint)
+FROM pg_locks
+WHERE locktype = 'advisory'
+    AND database = (SELECT oid FROM pg_database WHERE datname = current_database())
+    AND classid = %s::oid
+    AND objsubid = 2
+    AND granted
+"""
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True, slots=True)
 class TransmittingMail:
     count: int
-    # The oldest transmit marker, or the claim of a mail not yet marked.
-    since: datetime | None
+    oldest_seconds: int
 
 
-def transmitting_mail(now: datetime) -> TransmittingMail:
-    """Mail a restart could cut, by its state alone: marked as being transmitted, or on a live
-    lease whose sender may still mark it. A sender checks its lease under the row lock before it
-    marks, so an unmarked mail past its lease can no longer begin; an uncertain mail is already
-    stored as not known whether sent."""
-    found = [
-        _in_flight(
-            NotificationDelivery.objects.all(),
-            NotificationDeliveryStatus.SENDING,
-            jobs.LEASE_DURATION,
-            now,
-        ),
-        _in_flight(
-            OutboundMail.objects.all(), OutboundMailStatus.SENDING, outbox.LEASE_DURATION, now
-        ),
-    ]
-    begun = [since for _, since in found if since is not None]
-    return TransmittingMail(sum(count for count, _ in found), min(begun, default=None))
+class SenderLock:
+    def __init__(self) -> None:
+        self._key: tuple[int, int] | None = None
+        self._session: object = None
+
+    def take(self) -> None:
+        if connection.settings_dict["OPTIONS"].get("pool") not in (None, False):
+            raise ImproperlyConfigured(
+                "The mail sender lock requires a direct PostgreSQL connection."
+            )
+        if not connection.in_atomic_block:
+            raise TransactionManagementError(
+                "The mail sender lock is taken in the transaction that commits the transmit marker."
+            )
+        key = (MAIL_SENDER_LOCK_SPACE, int(monotonic()))
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT pg_advisory_lock_shared(%s, %s)", key)
+        self._key, self._session = key, connection.connection
+
+    def release(self) -> None:
+        """Never raises an `Exception` over the sender's outcome: a lock it cannot release goes
+        with the connection it closes."""
+        key, self._key = self._key, None
+        if key is None:
+            return
+        if connection.connection is not self._session or not connection.is_usable():
+            connection.close()
+            return
+        try:
+            with connection.cursor() as cursor:
+                cursor.execute("SELECT pg_advisory_unlock_shared(%s, %s)", key)
+                released = cursor.fetchone() == (True,)
+        except Exception:
+            released = False
+        except BaseException:
+            connection.close()
+            raise
+        if not released:
+            logger.warning("mail_sender_lock_not_released")
+            connection.close()
 
 
-def _in_flight[Row: Model](
-    rows: QuerySet[Row], sending: str, lease: timedelta, now: datetime
-) -> tuple[int, datetime | None]:
-    claimed = ExpressionWrapper(F("lease_expires_at") - lease, output_field=DateTimeField())
-    found = rows.filter(
-        Q(transmit_started_at__isnull=False) | Q(lease_expires_at__gt=now), status=sending
-    ).aggregate(count=Count("pk"), since=Min(Coalesce("transmit_started_at", claimed)))
-    return found["count"], found["since"]
+@contextmanager
+def sender_at_work() -> Iterator[SenderLock]:
+    """Wraps a sender's transmission and its outcome write; once its `take` has run, the sender
+    counts as at work until the block ends."""
+    lock = SenderLock()
+    try:
+        yield lock
+    finally:
+        lock.release()
+
+
+def transmitting_mail() -> TransmittingMail:
+    """At least the mails a restart could cut: claims that may still begin, then senders at work.
+    A sender takes its lock before its marker commit ends its claim's "may begin", so the rows are
+    read first and the locks after them, outside any transaction: each handoff is seen at least
+    once, a sender in the middle of one possibly twice. The "may begin" clause compares a lease
+    written by the sender's clock with this wall clock; the age is the monotonic clock's alone."""
+    now = timezone.now()
+    may_begin = _may_begin(
+        NotificationDelivery.objects.all(), NotificationDeliveryStatus.SENDING, now
+    ) + _may_begin(OutboundMail.objects.all(), OutboundMailStatus.SENDING, now)
+    at_work, oldest_second = _senders_at_work()
+    oldest = 0 if oldest_second is None else max(0, int(monotonic()) - oldest_second)
+    return TransmittingMail(may_begin + at_work, oldest)
+
+
+def _may_begin[Row: Model](rows: QuerySet[Row], sending: str, now: datetime) -> int:
+    return rows.filter(holding(sending, now), transmit_started_at__isnull=True).count()
+
+
+def _senders_at_work() -> tuple[int, int | None]:
+    with connection.cursor() as cursor:
+        cursor.execute(_SENDERS_AT_WORK, [MAIL_SENDER_LOCK_SPACE])
+        senders, oldest_second = cursor.fetchone()
+    return senders, oldest_second

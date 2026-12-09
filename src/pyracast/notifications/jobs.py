@@ -66,6 +66,7 @@ from pyracast.notifications.send_window import (
     is_late,
     overdue,
 )
+from pyracast.notifications.transmitting import sender_at_work
 from pyracast.regions.models import Region, active_region
 
 LEASE_DURATION = ACTORS["send_forecast_reminder"].lease
@@ -336,43 +337,50 @@ def process_notification(delivery_id: int, now: datetime) -> bool:
     error_code: str
     transmitting = False
 
-    def before_send() -> bool:
-        nonlocal transmitting
-        transmitting = _mark_transmit(delivery_id, token, clock.now(), message)
-        return transmitting
-
     def retry_or_fail() -> tuple[NotificationDeliveryStatus, datetime]:
         retry_at = clock.now() + MAIL.delay(delivery.attempts)
         if not MAIL.exhausted(delivery.attempts) and not delivery_closed(delivery, retry_at):
             return NotificationDeliveryStatus.RETRY, retry_at
         return NotificationDeliveryStatus.FAILED, now
 
-    try:
-        send(message, before_send=before_send)
-    except SendCancelledError:
-        return False
-    except PermanentlyNotSentError as error:
-        status, error_code = NotificationDeliveryStatus.FAILED, error.code
-    except NotSentError as error:
-        (status, available_at), error_code = retry_or_fail(), error.code
-    except DeliveryUncertainError:
-        status, error_code = NotificationDeliveryStatus.UNCERTAIN, MailFailure.OUTCOME_UNCERTAIN
-        logger.warning("notification_delivery_uncertain delivery_id=%s", delivery_id)
-    except Exception as error:
-        log_failure(
-            logger,
-            "notification_send_failed",
-            error,
-            delivery_id=delivery_id,
-            transmitting=transmitting,
-        )
-        if transmitting:
+    with sender_at_work() as at_work:
+
+        def before_send() -> bool:
+            nonlocal transmitting
+            with transaction.atomic():
+                at_work.take()
+                transmitting = _mark_transmit(delivery_id, token, clock.now(), message)
+            return transmitting
+
+        try:
+            send(message, before_send=before_send)
+        except SendCancelledError:
+            return False
+        except PermanentlyNotSentError as error:
+            status, error_code = NotificationDeliveryStatus.FAILED, error.code
+        except NotSentError as error:
+            (status, available_at), error_code = retry_or_fail(), error.code
+        except DeliveryUncertainError:
             status, error_code = NotificationDeliveryStatus.UNCERTAIN, MailFailure.OUTCOME_UNCERTAIN
+            logger.warning("notification_delivery_uncertain delivery_id=%s", delivery_id)
+        except Exception as error:
+            log_failure(
+                logger,
+                "notification_send_failed",
+                error,
+                delivery_id=delivery_id,
+                transmitting=transmitting,
+            )
+            if transmitting:
+                status, error_code = (
+                    NotificationDeliveryStatus.UNCERTAIN,
+                    MailFailure.OUTCOME_UNCERTAIN,
+                )
+            else:
+                (status, available_at), error_code = retry_or_fail(), MailFailure.NOT_SENT
         else:
-            (status, available_at), error_code = retry_or_fail(), MailFailure.NOT_SENT
-    else:
-        status, error_code = NotificationDeliveryStatus.SENT, ""
-    return _record_outcome(delivery_id, token, status, error_code, available_at)
+            status, error_code = NotificationDeliveryStatus.SENT, ""
+        return _record_outcome(delivery_id, token, status, error_code, available_at)
 
 
 def _record_outcome(

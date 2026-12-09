@@ -13,10 +13,13 @@ from typing import Any, NamedTuple
 import pytest
 from allauth.account.models import EmailAddress
 from django.contrib.auth.models import User
+from django.core.exceptions import ImproperlyConfigured
 from django.core.mail import EmailMultiAlternatives
 from django.core.management import call_command
 from django.db import DatabaseError, OperationalError, connection, connections, transaction
+from django.db.transaction import TransactionManagementError
 from django.utils import timezone
+from dramatiq.middleware.time_limit import TimeLimitExceeded
 
 from deploy import watchdog
 from pyracast import trash
@@ -29,6 +32,7 @@ from pyracast.notifications.jobs import process_notification
 from pyracast.notifications.models import NotificationDelivery, NotificationDeliveryError
 from pyracast.notifications.operations import configure_reminders
 from pyracast.notifications.outbox import send_outbound_mail
+from pyracast.notifications.transmitting import SenderLock, sender_at_work
 from tests.smtp_server import Script
 from tests.support.notifications import SLOT, member_set, ready, smtp_wire
 
@@ -608,3 +612,52 @@ def test_no_mail_in_flight_prints_zero() -> None:
     outbound_mail(lease("sent", None, MARKED))
 
     assert printed_at(NOW) == {"transmitting": 0, "oldest_seconds": 0}
+
+
+def test_a_sender_lock_already_gone_at_release_closes_the_connection_and_raises_nothing(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    with sender_at_work() as at_work:
+        with transaction.atomic():
+            at_work.take()
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT pg_advisory_unlock_all()")
+
+    assert connection.connection is None
+    assert "mail_sender_lock_not_released" in caplog.text
+    assert sender_locks() == 0
+
+
+def test_a_time_limit_during_the_release_closes_the_connection_and_propagates() -> None:
+    def interrupt(execute: Callable[..., Any], sql: str, *args: Any) -> Any:
+        if "pg_advisory_unlock_shared" in sql:
+            raise TimeLimitExceeded
+        return execute(sql, *args)
+
+    with (
+        pytest.raises(TimeLimitExceeded),
+        connection.execute_wrapper(interrupt),
+        sender_at_work() as at_work,
+        transaction.atomic(),
+    ):
+        at_work.take()
+
+    assert connection.connection is None
+    assert sender_locks() == 0
+
+
+def test_the_sender_lock_refuses_a_pooled_connection(monkeypatch: pytest.MonkeyPatch) -> None:
+    with transaction.atomic():
+        monkeypatch.setitem(connection.settings_dict, "OPTIONS", {"pool": True})
+        with pytest.raises(ImproperlyConfigured, match="direct PostgreSQL"):
+            SenderLock().take()
+        monkeypatch.undo()
+
+    assert sender_locks() == 0
+
+
+def test_the_sender_lock_is_taken_only_inside_the_transaction_of_the_marker() -> None:
+    with pytest.raises(TransactionManagementError):
+        SenderLock().take()
+
+    assert sender_locks() == 0

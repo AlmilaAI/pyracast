@@ -9,15 +9,19 @@ A watchdog checks and repairs the production host; Cloud Monitoring turns host e
 - It starts a stopped or missing container as it is and restarts an unhealthy application service; a paused
   container, or one the Engine is restarting, is reported and left alone. A `worker` or `notifications`
   container whose check finds a thread past its actor's bound is restarted only once that check fails again,
-  right before its own stop. A restart begins only while the run has time to wait for its stop. It restarts
-  RabbitMQ only when it does not answer `ping`, and never restarts a running PostgreSQL. After three heals of
-  one service within an hour it reports `cap_reached` instead.
-- `notifications` is restarted only while no mail is `sending` with its transmit marker or on a live lease,
-  whatever its age (`src/pyracast/notifications/transmitting.py`); safety rests on that state, never on a time
-  bound. Mail in flight for `LASTING_DEFERRAL_SECONDS`, longer than any mail actor may be busy, is reported
-  `not_restarted` with reason `mail_transmitting` and left to a person. A consumer still partly alive can
-  claim and mark a mail between the last check and the stop; that mail is cut, stored as not known whether
-  sent and alarmed, never sent twice.
+  right before its own stop. A restart begins only while the run has time to wait for its stop and still start
+  and inspect what it acted on; a service it only had to start is started even when another one's restart
+  hangs. It restarts RabbitMQ only when it does not answer `ping`, and never restarts a running PostgreSQL.
+  After three heals of one service within an hour it reports `cap_reached` instead.
+- `notifications` is restarted only while no sender is at work and no claimed mail may still begin
+  (`src/pyracast/notifications/transmitting.py`). A sender holds a database session lock from its transmit
+  marker until its outcome is stored, and PostgreSQL drops it when the sender dies, so a cancellation, reclaim
+  or erasure of the row never hides a live sender; safety rests on that recorded state, never on a time
+  bound. A sender at work for `LASTING_DEFERRAL_SECONDS`, measured on the host's monotonic clock and longer
+  than any mail actor may be busy, is reported `not_restarted` with reason `mail_transmitting` and left to a
+  person. A consumer still partly alive can begin a mail after the guard's read; that mail is cut unless it
+  ends within the 60 s stop grace, then stored as not known whether sent and alarmed, never sent twice. A
+  sender whose database session is lost mid-exchange is no longer seen.
 - The watchdog never ends a maintenance and reports any marker older than an hour. Of the timers only
   `deploy/release_recovery.py` ends one, that of an interrupted release with no recorded database or broker
   change or one promoted before it was interrupted, never an operator's

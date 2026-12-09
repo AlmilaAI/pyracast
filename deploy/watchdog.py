@@ -44,13 +44,19 @@ THREAD_SERVICES = ("worker", *MAIL_SERVICES)
 HEAL_STOP_SECONDS = 60
 # Kept after a heal's actions for the inspection that judges them.
 INSPECTION_SECONDS = 10
+# For the compose call that issues the start of stopped containers; its wait for health takes
+# whatever the run has beyond this and the inspection.
+START_SECONDS = 10
+# Kept after any stage's actions for the start of everything acted on and the inspection.
+FINISH_SECONDS = START_SECONDS + INSPECTION_SECONDS
 OUT_OF_RUN_TIME = "out_of_run_time"
 PING_SECONDS = 20
 TRANSMITTING_MAIL_SECONDS = 30
 MAIL_TRANSMITTING = "mail_transmitting"
-# A mail in flight this long has outlasted any mail actor's busy bound (its longest run plus the
-# liveness slack), so its sender is stuck or gone and waiting cannot end the deferral: a person
-# decides, because a restart stores a marked mail as not known whether sent.
+# A sender lock this old belongs to a sender past any mail actor's busy bound (its longest run
+# plus the liveness slack), since the lock is taken after the claim, so the sender is stuck and
+# waiting cannot end the deferral: a person decides, because a restart stores a marked mail as
+# not known whether sent.
 LASTING_DEFERRAL_SECONDS = 660
 LIVENESS_PROBE_SECONDS = 15
 # An activating unit is still starting or waiting to restart after a failure.
@@ -453,57 +459,66 @@ def confirm_mark_and_stop(
     containers: dict[str, dict[str, Any]],
     acted: list[str],
 ) -> dict[str, str]:
-    """Adds each service to acted once its stage has acted, so a later stage that fails still
-    leaves the earlier ones to be started and judged."""
+    """Adds a service a stage only starts to acted right after its mark, and a restarted one once
+    its restart returns, so every spent mark is followed by a start, also when a later action
+    hangs or fails."""
     deferred: dict[str, str] = {}
     stages = plan.stages
     states = states_of(containers)
     for index, stage in enumerate(stages):
         later = [service for waiting in stages[index + 1 :] for service in waiting]
-        # A later stage leaves the start and inspection of the earlier ones their time.
-        kept = INSPECTION_SECONDS if index else 0
-        needed = confirm_time(stage, states) + stop_time(plan, stage) + INSPECTION_SECONDS
-        if index and run.remaining() < kept + needed:
-            return deferred | dict.fromkeys([*stage, *later], OUT_OF_RUN_TIME)
-        with run.keeping(kept):
+        with run.keeping(FINISH_SECONDS):
+            if index and run.remaining() < confirm_time(stage, states) + stop_time(plan, stage):
+                return deferred | dict.fromkeys([*stage, *later], OUT_OF_RUN_TIME)
             services, held = confirm_stage(run, compose, stage, containers)
             deferred |= held
             if not services:
                 continue
             # A stop the run cannot wait for would leave the Engine restarting after the lock is
             # released; such a heal waits for the next run.
-            if run.remaining() < stop_time(plan, services) + INSPECTION_SECONDS:
+            if run.remaining() < stop_time(plan, services):
                 return deferred | dict.fromkeys([*services, *later], OUT_OF_RUN_TIME)
             # Spent before the first action, so a heal that never finishes still counts.
             restart_budget.spend(services)
             stopped = [service for service in services if service in plan.restart]
+            acted.extend(service for service in services if service not in stopped)
             if stopped:
                 run.command(
                     [*compose, "restart", "--timeout", str(HEAL_STOP_SECONDS), *stopped],
                     capture_output=True,
                 )
-        acted.extend(services)
+                acted.extend(stopped)
     return deferred
 
 
 def start_services(run: Run, compose: list[str], services: list[str]) -> None:
-    wait = max(1, int(run.remaining()) - INSPECTION_SECONDS)
-    # Without --no-deps, up also starts stopped dependencies such as PostgreSQL; --no-recreate
-    # starts a stopped container as it is and leaves a running one alone.
-    run.command(
-        [
-            *compose,
-            "up",
-            "-d",
-            "--no-deps",
-            "--no-recreate",
-            "--wait",
-            "--wait-timeout",
-            str(wait),
-            *services,
-        ],
-        capture_output=True,
-    )
+    """Ends before the inspection's time, and compose's own wait ends START_SECONDS before the
+    command, so a service that never turns healthy ends in a clean exit."""
+    with run.keeping(INSPECTION_SECONDS):
+        wait = max(1, int(run.remaining()) - START_SECONDS)
+        # Without --no-deps, up also starts stopped dependencies such as PostgreSQL;
+        # --no-recreate starts a stopped container as it is and leaves a running one alone.
+        run.command(
+            [
+                *compose,
+                "up",
+                "-d",
+                "--no-deps",
+                "--no-recreate",
+                "--wait",
+                "--wait-timeout",
+                str(wait),
+                *services,
+            ],
+            capture_output=True,
+        )
+
+
+def start_and_judge(run: Run, compose: list[str], acted: list[str], before: dict[str, str]) -> None:
+    try:
+        start_services(run, compose, acted)
+    finally:
+        report_heals(acted, before, inspect_services(run, compose))
 
 
 def report_refusals(refused: Mapping[Refusal, dict[str, str]]) -> None:
@@ -545,8 +560,7 @@ def heal(run: Run, compose: list[str]) -> dict[str, str]:
         return confirm_mark_and_stop(run, compose, plan, containers, acted)
     finally:
         if acted:
-            start_services(run, compose, acted)
-            report_heals(acted, states, inspect_services(run, compose))
+            start_and_judge(run, compose, acted, states)
 
 
 def recover(run: Run, compose: list[str]) -> dict[str, object]:
