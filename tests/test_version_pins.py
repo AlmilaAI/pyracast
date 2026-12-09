@@ -405,9 +405,10 @@ def test_the_broker_image_reads_the_security_host_then_a_dated_snapshot() -> Non
     assert source_lines == ["$1 resolute-security main"]
     assert len(package_sources) == 2, package_sources
     security_host, snapshot = package_sources
-    assert security_host == "http://security.ubuntu.com/ubuntu"
+    assert security_host == "https://security.ubuntu.com/ubuntu"
     assert re.fullmatch(r"https://snapshot\.ubuntu\.com/ubuntu/\d{8}T\d{6}Z", snapshot), snapshot
     assert "archive.ubuntu.com" not in dockerfile
+    assert "http://" not in dockerfile
     assert index_updates == ["apt update --error-on=any"]
 
 
