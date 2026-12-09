@@ -4,14 +4,14 @@ once the archive is back and before any process starts, then the operator's prev
 import re
 from collections import Counter
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager, suppress
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime
 from io import StringIO
 from typing import Any
 
 import pytest
-from django.core.management import CommandError, call_command
+from django.core.management import call_command
 from dramatiq import Message, Worker
 from dramatiq.brokers.stub import StubBroker
 
@@ -114,8 +114,7 @@ def dispatch(monkeypatch: pytest.MonkeyPatch, ticks: Ticks | None = None) -> Cou
         monkeypatch.setattr(
             "pyracast.orchestration.management.commands.dispatch.shutdown_control", control
         )
-    with suppress(CommandError):
-        call_command("dispatch", *arguments)
+    call_command("dispatch", *arguments)
     counted = published(broker)
     drain(broker)
     return counted

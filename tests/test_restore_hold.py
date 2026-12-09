@@ -34,6 +34,7 @@ from pyracast.notifications.models import (
     NotificationDelivery,
     ReminderSchedule,
 )
+from pyracast.notifications.operations import configure_reminders
 from pyracast.notifications.scheduler import enqueue_due
 from pyracast.notifications.transmitting import transmitting_mail
 from pyracast.orchestration.delivery_health import delivery_health
@@ -45,7 +46,7 @@ from tests.support.api import verified_admin
 from tests.support.auth_lifecycle import PASSWORD, Clock, submit
 from tests.support.delivery_health import answering_broker
 from tests.support.domain import System
-from tests.support.notifications import LOCAL_MAIL, configured
+from tests.support.notifications import LOCAL_MAIL, configured, member_set
 from tests.support.restore_hold import (
     MAIL,
     REMINDERS,
@@ -464,6 +465,51 @@ def test_a_later_hold_keeps_the_cutoff_of_an_earlier_one(
 
     assert outcome(slot(archive.plant, local("10:00"))) == ("skipped", "restored")
     assert slot(archive.plant, local("11:00")).status == "sent"
+
+
+def test_a_preview_lists_the_slots_an_earlier_lifts_greater_cutoff_still_suppresses(
+    now: Now,
+) -> None:
+    archive = restored_archive(now)
+    now.at = local("10:50")
+    lift(archive.plant.operator, archive.recovery, local("10:40"))
+    now.at = local("10:55")
+    hold()
+    now.at = local("11:20")
+
+    previewed = preview(archive.plant.operator, local("09:30"))
+
+    assert f"Effective cutoff, from an earlier lift: {local('10:40').isoformat()}" in previewed
+    assert f"  {archive.plant.system.region.pk} {local('10:00').isoformat()}" in previewed
+
+
+def test_a_reminder_settings_save_during_the_hold_never_calls_an_archive_slot_unsent(
+    now: Now,
+) -> None:
+    archive = restored_archive(now)
+    system = archive.plant.system
+    now.at = local("10:45")
+
+    configure_reminders(
+        Member(system.member),
+        system.tenant.pk,
+        system.region.pk,
+        expected_member_set=member_set(system.tenant.pk),
+        language="en",
+        enabled=True,
+        recipients=[MEMBER],
+        times=[time for time in ARCHIVE_TIMES if time != "09:00"],
+        now=now.at,
+    )
+
+    client = Client()
+    client.force_login(system.member)
+    (site,) = client.get(f"/api/tenants/{system.tenant.pk}/sites/").json()["results"]
+    assert site["reminder"]["last_delivery"] == {
+        "scheduled_for": local("09:00").isoformat().replace("+00:00", "Z"),
+        "status": "skipped",
+        "last_error": "restored",
+    }
 
 
 def test_a_plant_suspended_and_reinstated_around_the_lift_never_sends_a_suppressed_slot(

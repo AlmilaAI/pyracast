@@ -5,6 +5,7 @@ from types import SimpleNamespace
 from zoneinfo import ZoneInfo
 
 import pytest
+from allauth.account.models import EmailAddress
 from django.contrib.auth.models import User
 from django.core.management import CommandError, call_command
 from django.db import IntegrityError, transaction
@@ -14,18 +15,27 @@ from dramatiq.brokers.stub import StubBroker
 from pyracast.accounts.authorization import Member
 from pyracast.accounts.invitations import invite_workspace_member
 from pyracast.accounts.mail_intents import enqueue_mail
-from pyracast.accounts.models import OutboundMail, OutboundMailKind
+from pyracast.accounts.models import Membership, OutboundMail, OutboundMailKind, WorkspaceRole
 from pyracast.background.deadlines import DISPATCH_POLL_SECONDS
+from pyracast.connections.operations import create_account
+from pyracast.erasure import erase_account
 from pyracast.forecasts.models import DispatcherStatus, RestoreHold
 from pyracast.notifications import runtime
-from pyracast.notifications.models import NotificationDelivery, ReminderSchedule
+from pyracast.notifications.models import (
+    NotificationDelivery,
+    PreparedMessageKind,
+    ReminderSchedule,
+)
+from pyracast.notifications.operations import configure_reminders
 from pyracast.notifications.scheduler import enqueue_due
 from pyracast.orchestration import dispatcher, restore_hold
+from pyracast.orchestration.delivery_health import delivery_health
 from pyracast.regions.models import Region
+from pyracast.regions.operations import submit_region
 from pyracast.trash import RETENTION, trash_region
 from tests.support.concurrency import behind_open_transaction
-from tests.support.domain import NOW, System
-from tests.support.notifications import LOCAL_MAIL, configured
+from tests.support.domain import NOW, System, seed_binding
+from tests.support.notifications import LOCAL_MAIL, configured, member_set
 from tests.support.restore_hold import Ticks, dispatch, hold, lift, preview, run
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -196,6 +206,66 @@ def test_the_preview_names_what_the_lift_ends_and_writes_nothing(clock: Clock) -
     assert "Dispatcher phases that resume: " in previewed
 
 
+def test_the_preview_names_only_provider_accounts_an_approved_plant_collects_with(
+    clock: Clock,
+) -> None:
+    system = archive(clock)
+    operator()
+    create_account(system.admin, provider="fixture", external_account_id="unbound")
+    unapproved = create_account(system.admin, provider="fixture", external_account_id="pending")
+    pending = submit_region(
+        Member(system.member), system.tenant.pk, name="Pending", latitude=41, longitude=30
+    )
+    seed_binding(
+        system.admin,
+        pending.pk,
+        provider_account_id=unapproved.pk,
+        site_id="pending",
+        capacity_kw=1,
+    )
+    hold()
+
+    previewed = preview("operator")
+
+    accounts = previewed.split("Provider accounts in use")[1].splitlines()[1:]
+    assert accounts == [f"  {system.account.pk} {system.account.provider}"]
+
+
+@pytest.mark.parametrize(
+    "prepared",
+    [
+        {"forecast_kind": PreparedMessageKind.CURRENT, "forecast_complete": False},
+        {"forecast_kind": PreparedMessageKind.UNAVAILABLE},
+    ],
+    ids=["partial", "unavailable"],
+)
+def test_a_restored_delivery_with_a_prepared_forecast_raises_no_alarm(
+    clock: Clock, prepared: dict[str, object]
+) -> None:
+    archive(clock)
+    operator()
+    NotificationDelivery.objects.update(
+        status="retry", prepared_at=NOW, prepared_message={"format": "plain"}, **prepared
+    )
+    recovery = hold()
+    clock.at = LIFTED_AT
+    lift("operator", recovery, RESTORED_AT)
+
+    report = delivery_health(LIFTED_AT)
+
+    assert NotificationDelivery.objects.get().last_error == "restored"
+    assert (report.counts["partial_forecasts"], report.counts["unavailable_forecasts"]) == (0, 0)
+
+
+def test_a_restore_holds_an_archive_whose_object_name_is_long(clock: Clock) -> None:
+    archive(clock)
+    name = "postgres/" + "copied/" * 40 + "hourly.dump"
+
+    hold(name)
+
+    assert RestoreHold.objects.get().archive == name
+
+
 def test_a_failure_inside_the_lift_leaves_the_hold_standing_and_every_row_as_it_was(
     clock: Clock, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -251,51 +321,86 @@ def test_an_operator_demoted_before_the_lift_takes_its_lock_is_refused(clock: Cl
     assert state() == before
 
 
-def test_a_mail_row_erased_while_the_lift_waits_stays_erased(clock: Clock) -> None:
-    archive(clock)
+def test_an_account_erased_while_the_lift_waits_keeps_its_mail_erased(clock: Clock) -> None:
+    system = archive(clock)
     operator()
+    viewer = User.objects.create(username="viewer", email="viewer@example.com")
+    EmailAddress.objects.create(user=viewer, email=viewer.email, verified=True, primary=True)
+    Membership.objects.create(user=viewer, tenant=system.tenant, role=WorkspaceRole.VIEWER)
+    enqueue_mail(
+        OutboundMailKind.PASSWORD_CHANGED,
+        viewer.email,
+        language="en",
+        expires_at=NOW + timedelta(days=1),
+        now=NOW,
+    )
+    erased = OutboundMail.objects.get(recipient=viewer.email).pk
     recovery = hold()
     clock.at = LIFTED_AT
-    erased = OutboundMail.objects.get(kind=OutboundMailKind.PASSWORD_CHANGED).pk
 
-    def erase() -> None:
-        OutboundMail.objects.select_for_update().filter(pk=erased).delete()
-
-    behind_open_transaction(erase, lambda: lift("operator", recovery, RESTORED_AT))
+    behind_open_transaction(
+        lambda: erase_account(viewer.pk, execute=True),
+        lambda: lift("operator", recovery, RESTORED_AT),
+    )
 
     assert not OutboundMail.objects.filter(pk=erased).exists()
     assert RestoreHold.objects.get().lifted_at == LIFTED_AT
 
 
-@pytest.mark.parametrize("writer", ["schedule save", "plant trash"])
-def test_a_writer_racing_the_lift_commits_with_it(clock: Clock, writer: str) -> None:
+def save_reminders(system: System) -> None:
+    configure_reminders(
+        Member(system.member),
+        system.tenant.pk,
+        system.region.pk,
+        expected_member_set=member_set(system.tenant.pk),
+        language="en",
+        enabled=True,
+        recipients=["default@example.com"],
+        times=["23:00"],
+        now=LIFTED_AT,
+    )
+
+
+def trash_plant(system: System) -> None:
+    trash_region(Member(system.member), system.tenant.pk, system.region.pk)
+
+
+@pytest.mark.parametrize("writer", [save_reminders, trash_plant], ids=["schedule save", "trash"])
+def test_a_writer_racing_the_lift_commits_with_it(
+    clock: Clock, writer: Callable[[System], None]
+) -> None:
     system = archive(clock)
     operator()
     recovery = hold()
     clock.at = LIFTED_AT
 
-    def cancel() -> None:
-        NotificationDelivery.objects.select_for_update().filter(status="pending").update(
-            status="cancelled", last_error="cancelled_by_settings_change"
-        )
-
-    def trash() -> None:
-        trash_region(Member(system.member), system.tenant.pk, system.region.pk)
-
-    other: Callable[[], None] = cancel if writer == "schedule save" else trash
-    behind_open_transaction(other, lambda: lift("operator", recovery, RESTORED_AT))
+    behind_open_transaction(lambda: writer(system), lambda: lift("operator", recovery, RESTORED_AT))
 
     assert RestoreHold.objects.get().lifted_at == LIFTED_AT
+    # The hold recorded the archive's slot; neither writer calls it unsent.
     delivery = NotificationDelivery.objects.get()
-    if writer == "schedule save":
-        assert (delivery.status, delivery.last_error) == (
-            "cancelled",
-            "cancelled_by_settings_change",
-        )
-    else:
-        assert Region.objects.get(pk=system.region.pk).deleted_at == LIFTED_AT
-        # The trash committed first and cancelled the slot; the lift found nothing left open.
-        assert (delivery.status, delivery.last_error) == ("cancelled", "definition_trashed")
+    assert (delivery.status, delivery.last_error) == ("skipped", "restored")
+
+
+def test_a_held_dispatch_fails_on_a_mail_publication_failure_and_its_loop_retries(
+    clock: Clock, monkeypatch: pytest.MonkeyPatch, pyracast_logs: pytest.LogCaptureFixture
+) -> None:
+    archive(clock)
+    hold()
+    attempts: list[object] = []
+
+    def failing(*arguments: object) -> None:
+        attempts.append(arguments)
+        raise RuntimeError("broker refused")
+
+    monkeypatch.setattr(dispatcher, "publish_outbound_mail", failing)
+    monkeypatch.setattr(dispatcher, "make_broker", StubBroker)
+    with pytest.raises(CommandError, match="Mail publication failed"):
+        call_command("dispatch")
+    assert dispatch(monkeypatch, Ticks(2)) == {}
+
+    assert len(attempts) == 4
+    assert pyracast_logs.text.count("mail_publication_failed") == 4
 
 
 def test_each_constraint_of_the_hold_refuses_a_direct_insert(clock: Clock) -> None:

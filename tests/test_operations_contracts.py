@@ -1155,6 +1155,15 @@ def test_an_ordinary_release_records_the_maintenance_recovery_point_before_migra
     )
 
 
+def test_a_failed_release_that_resumes_the_previous_one_clears_the_quiet_dump_first() -> None:
+    resume = function_body(installer(), "resume_previous")
+    serving = 'python3 "$release/deploy/release_record.py" /etc/pyracast/host.json serving \\\n'
+    start = '"${old[@]}" up -d --wait --wait-timeout 180'
+
+    assert resume.index(serving) < resume.index(start)
+    assert resume[resume.index(serving) + len(serving) :].lstrip().startswith("&&")
+
+
 def test_postgres_major_upgrade_checks_the_restored_cluster_before_accepting_writes() -> None:
     script = installer()
     start = script.index("--kind prerelease")
