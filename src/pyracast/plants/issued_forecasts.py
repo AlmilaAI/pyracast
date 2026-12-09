@@ -37,6 +37,15 @@ if TYPE_CHECKING:
 
 
 ISSUE_STALE_AFTER = timedelta(days=1, minutes=15)
+_COMPARISON_FIGURE_FIELDS = (
+    "plant_id",
+    "target_date",
+    "origin",
+    "slot_at",
+    "issued_at",
+    "payloads",
+    "outage_scenarios",
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -67,7 +76,7 @@ def _eligible_issues(plant_id: int, known_by: datetime) -> QuerySet[MethodIssue]
         status=MethodIssueStatus.ISSUED,
         mode="paid",
         issued_at__lte=known_by,
-    ).select_related("configuration")
+    )
 
 
 def _with_capacity(issues: QuerySet[MethodIssue]) -> QuerySet[MethodIssue]:
@@ -110,10 +119,14 @@ def issued_days(
     known_by: datetime,
     slot_until: datetime | None = None,
 ) -> dict[date, Issued]:
-    issues = _eligible_issues(plant_id, known_by).filter(
-        issue_at_current_location(),
-        version=ForecastSeries.OPEN_BLEND_V2,
-        target_date__range=(first, last),
+    issues = (
+        _eligible_issues(plant_id, known_by)
+        .select_related("configuration")
+        .filter(
+            issue_at_current_location(),
+            version=ForecastSeries.OPEN_BLEND_V2,
+            target_date__range=(first, last),
+        )
     )
     if slot_until is not None:
         issues = issues.filter(slot_at__lte=slot_until)
@@ -127,6 +140,7 @@ def issue_options(
     hourly = KeyTransform("60", "payloads")
     issues = (
         _eligible_issues(plant_id, known_by)
+        .select_related("configuration")
         .filter(
             (Q(target_date__gte=today) & issue_at_current_location())
             | Q(target_date__lt=today, issued_at__lt=F("cutoff_at")),
@@ -201,17 +215,7 @@ def issues_by_id(plant_id: int, ids: Collection[int]) -> dict[int, MethodIssue]:
 
 def comparison_issues_by_id(plant_id: int, ids: Collection[int]) -> dict[int, MethodIssue]:
     return (
-        MethodIssue.objects.filter(plant_id=plant_id)
-        .only(
-            "plant_id",
-            "target_date",
-            "origin",
-            "slot_at",
-            "issued_at",
-            "payloads",
-            "outage_scenarios",
-        )
-        .in_bulk(ids)
+        MethodIssue.objects.filter(plant_id=plant_id).only(*_COMPARISON_FIGURE_FIELDS).in_bulk(ids)
     )
 
 

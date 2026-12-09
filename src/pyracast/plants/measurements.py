@@ -482,6 +482,32 @@ def _provider_selection(
     settlement_of_current_period: bool = False,
 ) -> dict[int, tuple[list[Measurement], list[int]]]:
     kinds = _source_kinds(policy)
+    snapshots = _latest_meter_snapshots(
+        configurations,
+        start,
+        end,
+        cutoff,
+        production_snapshot_ids=production_snapshot_ids,
+        policy=policy,
+        settlement_of_current_period=settlement_of_current_period,
+    )
+    return {
+        pk: _provider_rows(rows, _readings_by_kind(pk, rows, start, end, cutoff), kinds)
+        for pk, rows in snapshots.items()
+    }
+
+
+def _latest_meter_snapshots(
+    configurations: Sequence[PlantConfiguration],
+    start: datetime,
+    end: datetime,
+    cutoff: datetime,
+    *,
+    production_snapshot_ids: list[int] | None = None,
+    policy: str = MEASUREMENT_POLICY,
+    settlement_of_current_period: bool = False,
+) -> dict[int, list[EpiasSnapshot]]:
+    kinds = _source_kinds(policy)
     if production_snapshot_ids is None:
         snapshots = _current_production(
             configurations,
@@ -516,34 +542,43 @@ def _provider_selection(
         .defer("raw_payload")
     ):
         grouped[snapshot.configuration_id].append(snapshot)
-    return {pk: _provider_rows(pk, rows, kinds, start, end, cutoff) for pk, rows in grouped.items()}
+    return grouped
 
 
-def _provider_rows(
+def _readings_by_kind(
     configuration_id: int,
     snapshots: list[EpiasSnapshot],
-    kinds: list[str],
     start: datetime,
     end: datetime,
     cutoff: datetime,
-) -> tuple[list[Measurement], list[int]]:
-    selected = sorted(snapshots, key=lambda item: kinds.index(item.source_kind))
-    provider_rows: dict[datetime, Measurement] = {}
-    for snapshot in selected:
+) -> dict[str, dict[datetime, Measurement]]:
+    readings: defaultdict[str, dict[datetime, Measurement]] = defaultdict(dict)
+    for snapshot in snapshots:
         if (
             snapshot.job.source_kind != snapshot.source_kind
             or snapshot.job.configuration_id != configuration_id
             or snapshot.normalization_policy != "hour-start-istanbul-v1"
         ):
             continue
+        hours = readings[snapshot.source_kind]
         for row in _provider_measurements(snapshot, start, end, cutoff):
-            if row.starts_at in provider_rows:
-                continue
-            provider_rows[row.starts_at] = row
+            hours.setdefault(row.starts_at, row)
+    return dict(readings)
+
+
+def _provider_rows(
+    snapshots: list[EpiasSnapshot],
+    readings: dict[str, dict[datetime, Measurement]],
+    kinds: list[str],
+) -> tuple[list[Measurement], list[int]]:
+    provider_rows: dict[datetime, Measurement] = {}
+    for kind in kinds:
+        for starts_at, row in readings.get(kind, {}).items():
+            provider_rows.setdefault(starts_at, row)
     used = {row.snapshot.pk for row in provider_rows.values() if row.snapshot is not None}
     return sorted(provider_rows.values(), key=lambda r: r.starts_at), [
         snapshot.pk
-        for snapshot in sorted(selected, key=lambda s: (s.target_date, s.pk))
+        for snapshot in sorted(snapshots, key=lambda s: (s.target_date, s.pk))
         if snapshot.pk in used
     ]
 
