@@ -86,6 +86,10 @@ MORE_PLACES = {
     "Stray pair": (38, 34.5),
     "Matched holder": (36.8, 29),
     "Matched pair": (41, 31.5),
+    "Unusable revision": (39.8, 30),
+    "Other identity": (38.2, 28.5),
+    "No code": (37.8, 34),
+    "Joined": (40.8, 27.5),
 }
 
 

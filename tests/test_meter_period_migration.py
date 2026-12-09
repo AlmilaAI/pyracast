@@ -92,11 +92,24 @@ def without_settlement_jobs(plant: Plant) -> list[date]:
 
 
 def reconnected_twice(
-    monkeypatch: pytest.MonkeyPatch, plant: Plant, admin: User, at: datetime, code: str
+    monkeypatch: pytest.MonkeyPatch,
+    plant: Plant,
+    admin: User,
+    at: datetime,
+    code: str,
+    *,
+    skipped: dict[str, object] | None = None,
 ) -> EpiasConnectionRevision:
-    """Two revisions of one meter whose settlement jobs both name the connection's id 17."""
+    """Two revisions of one meter whose settlement jobs both name the connection's id 17, with
+    the details of a connection event 0005 skipped recorded between them when given."""
     attach(monkeypatch, plant, admin, at, Meter(code=code, settlement=17))
     detach(monkeypatch, plant, admin, at + HOUR / 4)
+    if skipped is not None:
+        with monkeypatch.context() as clock:
+            clock.setattr(timezone, "now", lambda: at + 3 * HOUR / 8)
+            PlantEvent.objects.create(
+                plant=plant, actor=admin, action="epias_connected", details=skipped
+            )
     attach(monkeypatch, plant, admin, at + HOUR / 2, Meter(code=code, settlement=17))
     return EpiasConnectionRevision.objects.get(connection__plant=plant, revision=2)
 
@@ -316,6 +329,46 @@ def test_another_plants_connection_event_without_its_revision_keeps_the_code_apa
     assert line(stray_pair, 2, "kept apart: connection event without a revision") in printed
     assert line(matched_pair, 2, "joined revision 1") in printed
     assert "EPIAS meter periods: 1 joined, 1 kept apart." in printed
+
+
+def test_a_skipped_connection_event_between_two_revisions_keeps_them_apart(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    system, _ = unconnected(monkeypatch)
+    codes = {
+        "Unusable revision": "40X0000000000012",
+        "Other identity": "40X0000000000013",
+        "No code": "40X0000000000014",
+        "Joined": "40X0000000000015",
+    }
+    skipped: dict[str, dict[str, object]] = {
+        "Unusable revision": {"provider_plant_id": 7, "eic": "40X0000000000012", "revision": 0},
+        "Other identity": {"provider_plant_id": 7, "eic": "40X0000000000016", "revision": 1},
+        "No code": {"provider_plant_id": 7, "eic": "", "revision": 1},
+    }
+    plants: dict[str, Plant] = {}
+    for hours, (name, code) in enumerate(codes.items(), start=6):
+        plants[name] = second_plant(system, monkeypatch, name=name)
+        reconnected_twice(
+            monkeypatch,
+            plants[name],
+            system.admin,
+            NOW - hours * HOUR,
+            code,
+            skipped=skipped.get(name),
+        )
+
+    try:
+        printed = record_periods(capsys)
+        starts = {name: stored_starts(plant) for name, plant in plants.items()}
+    finally:
+        forward()
+
+    assert starts == {name: [(1, 1), (2, 2)] for name in skipped} | {"Joined": [(1, 1), (2, 1)]}
+    for name in skipped:
+        assert line(plants[name], 2, "kept apart: connection event without a revision") in printed
+    assert line(plants["Joined"], 2, "joined revision 1") in printed
+    assert "EPIAS meter periods: 1 joined, 3 kept apart." in printed
 
 
 def test_the_migration_joins_only_revisions_the_stored_evidence_proves_continuous(
