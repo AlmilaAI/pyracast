@@ -2138,7 +2138,16 @@ def test_production_builds_are_independent_and_only_suites_need_chromium() -> No
 SUMMARY_JOBS = ("static", "deployment", "web_production", "browser_scenarios")
 STEP_PREREQUISITE = re.compile(r"\bsteps\.([\w-]+)\.outcome == 'success'")
 MATRIX_SUMMARY_STEPS = {
-    "python_part": ("checkout", "uv", "sync", "database", "rabbitmq", "tests", "evidence"),
+    "python_part": (
+        "checkout",
+        "uv",
+        "sync",
+        "released_helper",
+        "database",
+        "rabbitmq",
+        "tests",
+        "evidence",
+    ),
     "web_part": (
         "checkout",
         "node_release",

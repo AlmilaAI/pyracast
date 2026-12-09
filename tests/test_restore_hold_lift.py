@@ -113,6 +113,7 @@ def test_each_refusal_exits_two_and_changes_nothing(clock: Clock) -> None:
         "--suppress-through",
         RESTORED_AT.isoformat(),
     )
+    assert "No restore hold stands" in str(refused("--username", "operator", "--dry-run"))
     recovery = hold()
     clock.at = LIFTED_AT
     before = state()
@@ -140,6 +141,7 @@ def test_each_refusal_exits_two_and_changes_nothing(clock: Clock) -> None:
         (RESTORED_AT + timedelta(seconds=1)).isoformat(),
     )
     refused("--username", "operator", "--recovery", "not-an-id", "--suppress-through", cutoff)
+    refused("--username", "operator", "--dry-run", "--suppress-through", "not-a-time")
 
     assert state() == before
 
@@ -189,6 +191,23 @@ def test_the_preview_names_what_the_lift_ends_and_writes_nothing(clock: Clock) -
         tenant=system.tenant, name="Old", latitude=38.5, longitude=27.5, timezone="Europe/Istanbul"
     )
     Region.objects.filter(pk=deleted.pk).update(deleted_at=LIFTED_AT - RETENTION)
+    recent = Region.objects.create(
+        tenant=system.tenant,
+        name="Recent",
+        latitude=38.6,
+        longitude=27.6,
+        timezone="Europe/Istanbul",
+    )
+    Region.objects.filter(pk=recent.pk).update(deleted_at=RESTORED_AT)
+    archived = list(OutboundMail.objects.all())
+    enqueue_mail(
+        OutboundMailKind.PASSWORD_CHANGED,
+        system.member.email,
+        language="en",
+        expires_at=RESTORED_AT + timedelta(days=1),
+        now=RESTORED_AT,
+    )
+    written = OutboundMail.objects.latest("pk")
     clock.at = LIFTED_AT
     before = state()
 
@@ -200,9 +219,12 @@ def test_the_preview_names_what_the_lift_ends_and_writes_nothing(clock: Clock) -
     assert list(NotificationDelivery.objects.values_list("status", "last_error")) == [
         ("skipped", "restored")
     ]
-    for mail in OutboundMail.objects.all():
+    for mail in archived:
         assert f"  {mail.pk} {mail.kind} {mail.created_at.isoformat()}" in previewed
+    during = previewed.split("Mail written during the hold")[1]
+    assert f"  {written.pk} {written.kind}\n" in during
     assert f"  {deleted.pk} {LIFTED_AT.isoformat()} -> " in previewed
+    assert f"  {recent.pk} " not in previewed.split("Trashed plants")[1].split("Mail written")[0]
     assert f"  {system.account.pk} {system.account.provider}" in previewed
     assert "Dispatcher phases that resume: " in previewed
 

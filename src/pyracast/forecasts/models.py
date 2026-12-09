@@ -165,9 +165,6 @@ class RestoreHold(models.Model):
             ),
         )
 
-    def __str__(self) -> str:
-        return str(self.recovery)
-
 
 class HistoricalReferenceImport(models.Model):
     binding = models.ForeignKey(SiteBinding, on_delete=models.PROTECT)

@@ -567,6 +567,8 @@ from pathlib import Path
 session = json.loads(Path(sys.argv[1]).read_text())
 marker = Path(sys.argv[2]).read_text().strip()
 assert marker, 'The marker holds no identity'
+# Written only while true; each mode that decides it checks it below.
+assert session.pop('quiet_since_dump', True) is True, session
 expected = {
     'marker': marker, 'object': sys.argv[3], 'release': sys.argv[4], 'replaced': True,
     'target': sys.argv[5],

@@ -158,6 +158,7 @@ KEPT = {
     "connections.ProviderAccount.authorized_by": HISTORY,
     "forecasts.HistoricalReferenceImport.imported_by": HISTORY,
     "forecasts.ReferenceCapacityNormalization.authorized_by": HISTORY,
+    "forecasts.RestoreHold.lifted_by": HISTORY,
     "method_forecasts.RetrospectiveRequest.actor": HISTORY,
     "plants.Plant.automatic_calibration_enabled_by": HISTORY,
     "plants.PlantSubmission.submitted_by": HISTORY,

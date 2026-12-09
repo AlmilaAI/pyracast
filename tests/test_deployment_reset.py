@@ -2072,6 +2072,29 @@ def test_serving_without_a_session_writes_nothing(
     assert not host.session.exists()
 
 
+def test_serving_that_cannot_clear_the_quiet_dump_evidence_exits_one_and_says_why(
+    host: Host,
+    commands: FakeCommands,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    installer_maintenance(host, commands, quiet_since_dump=True)
+    monkeypatch.setattr(reset_database, "load_host", lambda _path: host)
+    write_text = Path.write_text
+
+    def refuse_session(path: Path, data: str, *args: Any, **kwargs: Any) -> int:
+        if path.name.startswith(host.session.name):
+            raise OSError(28, "No space left on device")
+        return write_text(path, data, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "write_text", refuse_session)
+
+    assert release_record.main([str(host.config), "serving"]) == 1
+
+    assert "could not record that the release serves" in capsys.readouterr().err
+    assert json.loads(host.session.read_text())["quiet_since_dump"] is True
+
+
 def test_serving_clears_a_malformed_quiet_dump_field_and_the_reader_refuses_it(
     host: Host, commands: FakeCommands, monkeypatch: pytest.MonkeyPatch
 ) -> None:
