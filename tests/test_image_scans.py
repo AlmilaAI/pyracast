@@ -348,16 +348,6 @@ def test_the_tracked_exceptions_are_exactly_the_reviewed_entries() -> None:
         "Debian 2.41-12+deb13u6 (DSA-6693-1, 2026-12-08); ends when a cc-debian13:nonroot digest "
         "carries it."
     )
-    broker_reason = (
-        "Not reachable as deployed: this image does contain setuid and setgid programs (passwd, "
-        "su, mount and others), but the flaw needs code running as a local user inside the broker "
-        "container, which publishes no port, receives no gateway route and shares its network "
-        "only with the application's containers; it runs as 999:999 with a read-only root, every "
-        "capability dropped and no-new-privileges, under which a setuid program keeps the "
-        "caller's user and runs without AT_SECURE. Rechecked 2026-12-09. Fixed in Ubuntu "
-        "2.43-2ubuntu2.8 (USN-9730-1, 2026-12-08); the next release's build installs it and "
-        "removes this entry."
-    )
 
     assert tracked == [
         {
@@ -374,16 +364,6 @@ def test_the_tracked_exceptions_are_exactly_the_reviewed_entries() -> None:
             "reason": f"{flaw} the Node.js server, as 1000:1000 {fix_status}",
             "expires": "2026-12-23",
         },
-        *(
-            {
-                "service": "rabbitmq",
-                "vulnerability": "CVE-2026-136270",
-                "package": package,
-                "reason": broker_reason,
-                "expires": "2026-12-12",
-            }
-            for package in ("libc-bin", "libc-gconv-modules-extra", "libc6")
-        ),
     ]
 
 
