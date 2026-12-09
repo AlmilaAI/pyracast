@@ -952,17 +952,18 @@ def test_a_running_unhealthy_postgres_is_reported_and_never_restarted(
     ]
 
 
+@pytest.mark.parametrize("state", ["restarting", "dead"])
 @pytest.mark.parametrize("service", ["postgres", "rabbitmq"])
-def test_a_support_service_docker_is_restarting_is_left_to_docker(
-    watched: Host, service: str
+def test_a_support_service_docker_is_restarting_or_has_given_up_is_left_to_docker(
+    watched: Host, service: str, state: str
 ) -> None:
-    watched.snapshots = [states(**{service: "restarting"})]
+    watched.snapshots = [states(**{service: state})]
 
     assert watchdog.main() == 0
     assert watched.heals() == []
     assert watched.compose("exec", "-T", "rabbitmq", *PING) == []
     assert watched.details("pyracast_runtime_unhealthy") == [
-        refused({service: "restarting"}, "left_to_docker")
+        refused({service: state}, "left_to_docker")
     ]
 
 
