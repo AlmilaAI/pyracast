@@ -191,9 +191,10 @@ def authorize(access: WorkspaceAccess, tenant_id: int, *, role: str | None = Non
     return _with_role(authority, role)
 
 
-def authorize_change(
+def authorize_under_lock(
     access: WorkspaceAccess, tenant_id: int, *, role: str | None = None
 ) -> Authority:
+    """The judgment and locks of `authorize_change`, without recording a visit's change."""
     match access:
         case Member(user):
             membership = active_membership(user.pk, tenant_id)
@@ -202,16 +203,27 @@ def authorize_change(
                 Tenant.objects.select_for_update().get(pk=tenant_id)
                 membership = active_membership(user.pk, tenant_id)
             authority = _member_authority(user, tenant_id, membership)
-        case Support(visit, act):
-            authority = _with_role(_changing_visit_authority(visit, tenant_id), role)
-            support.record_change(visit, act)
-            return authority
+        case Support(visit):
+            authority = _changing_visit_authority(visit, tenant_id)
         case Platform(user):
             authority = _platform_authority(user, tenant_id)
             Tenant.objects.select_for_update().get(pk=tenant_id)
         case _ as unexpected:
             assert_never(unexpected)
     return _with_role(authority, role)
+
+
+def record_support_change(access: WorkspaceAccess) -> None:
+    if isinstance(access, Support):
+        support.record_change(access.visit, access.act)
+
+
+def authorize_change(
+    access: WorkspaceAccess, tenant_id: int, *, role: str | None = None
+) -> Authority:
+    authority = authorize_under_lock(access, tenant_id, role=role)
+    record_support_change(access)
+    return authority
 
 
 def is_platform_admin(user: User | AnonymousUser) -> bool:
