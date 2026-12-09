@@ -179,6 +179,16 @@ def worked_days(inputs: MethodInput) -> set[date]:
     return {run.day for run in (*inputs.history, *inputs.runs)} | set(inputs.target_days)
 
 
+def held_weather_on(day: date) -> date:
+    start = datetime.combine(day, datetime.min.time(), UTC)
+    held_run(start, fetched_at=start + timedelta(days=4), fixed=True)
+    return day
+
+
+def history_days(calls: list[MethodInput]) -> set[date]:
+    return {run.day for inputs in calls for run in inputs.history}
+
+
 def test_a_dated_station_count_changes_no_input_of_an_issued_or_a_later_morning(
     capacity_site: CapacitySite, monkeypatch: pytest.MonkeyPatch, settings: LazySettings
 ) -> None:
@@ -186,10 +196,16 @@ def test_a_dated_station_count_changes_no_input_of_an_issued_or_a_later_morning(
     recorded_access(monkeypatch, settings)
     calls = fake_version(monkeypatch)
     weather_transport(monkeypatch)
+    counted_day = TODAY - timedelta(days=30)
+    held = {
+        held_weather_on(counted_day - timedelta(days=10)),
+        held_weather_on(counted_day + timedelta(days=10)),
+    }
     assert all(row.status == "issued" for row in deliver(site, MORNING))
+    assert held <= history_days(calls)
     issued = calls[-1].plant.facts_by_date
     inputs_before = exported_inputs(site, MORNING)
-    counted = SECOND | {"first_day": (TODAY - timedelta(days=30)).isoformat()}
+    counted = SECOND | {"first_day": counted_day.isoformat()}
     response = site.save("add", **(counted | {"inverter_station_count": 28}))
     assert response.status_code == 200, response.content
     assert exported_inputs(site, MORNING) == inputs_before
@@ -199,7 +215,7 @@ def test_a_dated_station_count_changes_no_input_of_an_issued_or_a_later_morning(
     later_issues = deliver(site, next_slot)
     assert all(row.status == "issued" for row in later_issues)
     assert {row.capacity_id for row in later_issues} == {current_capacity(site.plant.pk).pk}
-    assert calls
+    assert held <= history_days(calls)
     for inputs in calls:
         later = inputs.plant.facts_by_date
         first, last = issued[0].first_day, max(worked_days(inputs))
