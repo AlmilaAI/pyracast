@@ -10,7 +10,7 @@ from typing import Any, cast
 
 import pytest
 
-from deploy import operations_events, operations_log
+from deploy import host, operations_events, operations_log
 from tests.support.log_filters import filter_of, filter_terms, matches, resources
 
 EVENTS = operations_events.EVENTS
@@ -348,6 +348,32 @@ def test_runtime_lines_name_the_heal_and_the_state_each_service_was_healed_from(
         assert term in unhealthy
     assert ".State.Health.Log" in check
     assert "`states`" in restarted
+
+
+def test_mail_in_flight_waits_while_it_progresses_and_restarts_alone_where_a_heal_may() -> None:
+    ((_, _, _, recover),) = [
+        row for row in runbook_rows() if row[0] == "`pyracast_runtime_unhealthy`"
+    ]
+    _, named, mail = recover.partition("`mail_transmitting`: ")
+    wait, _, restart = mail.partition(";")
+
+    assert named
+    assert "wait" in wait
+    assert "progress" in wait
+    assert "stalled" in restart
+    assert "`uncertain`" in restart
+    assert f"[ ! -e {host.RELEASE_BLOCKED} ]" in restart
+    assert "systemctl is-active pyracast" in restart
+    assert restart.endswith(f"flock -n {host.RELEASE_LOCK} compose restart notifications`")
+
+
+def test_an_unexpected_project_access_change_revokes_only_the_permission_used() -> None:
+    other = re.search(
+        r"^### Other alerts\n(.*?)(?=^#)", RUNBOOK.read_text(encoding="utf-8"), re.S | re.M
+    )
+
+    assert other
+    assert "undo the change and revoke the permission used." in " ".join(other[1].split())
 
 
 def test_no_event_field_identifies_a_customer_an_address_or_a_key() -> None:
