@@ -6137,6 +6137,13 @@
                         "type": "number",
                         "format": "double",
                         "minimum": 0
+                    },
+                    "inverter_station_count": {
+                        "type": "integer",
+                        "maximum": 100,
+                        "minimum": 1,
+                        "nullable": true,
+                        "description": "Omitted or null: not declared."
                     }
                 },
                 "required": ["operation", "revision"]
@@ -6174,6 +6181,10 @@
                         "type": "number",
                         "format": "double"
                     },
+                    "inverter_station_count": {
+                        "type": "integer",
+                        "nullable": true
+                    },
                     "state": {
                         "$ref": "#/components/schemas/CapacityRowOutputStateEnum"
                     }
@@ -6183,6 +6194,7 @@
                     "entry",
                     "export_limit_mw",
                     "first_day",
+                    "inverter_station_count",
                     "state"
                 ]
             },

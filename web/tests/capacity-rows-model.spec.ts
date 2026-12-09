@@ -11,6 +11,7 @@ test("dated capacity determines the previous period, values and effects of delet
         first_day: "2025-10-23",
         export_limit_mw: 93.01,
         dc_capacity_mw: 121.08,
+        inverter_station_count: null,
         state: "past",
     };
     const current: Row = {
@@ -18,6 +19,7 @@ test("dated capacity determines the previous period, values and effects of delet
         first_day: "2026-03-08",
         export_limit_mw: 100,
         dc_capacity_mw: 130.48,
+        inverter_station_count: null,
         state: "current",
     };
     const planned: Row = {
@@ -61,6 +63,7 @@ test("a delete keeps its result only while the row and both neighbours stay as s
         first_day,
         export_limit_mw,
         dc_capacity_mw: 121.08,
+        inverter_station_count: null,
         state: "past" as const,
     });
     const shown = [

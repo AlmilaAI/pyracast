@@ -24,6 +24,7 @@ const past: Row = {
     first_day: "2025-10-23",
     export_limit_mw: 93.01,
     dc_capacity_mw: 121.08,
+    inverter_station_count: null,
     state: "past",
 };
 const current: Row = {
@@ -31,6 +32,7 @@ const current: Row = {
     first_day: "2026-03-08",
     export_limit_mw: 100,
     dc_capacity_mw: 130.48,
+    inverter_station_count: null,
     state: "current",
 };
 const planned: Row = {
@@ -38,6 +40,7 @@ const planned: Row = {
     first_day: "2027-01-01",
     export_limit_mw: 110,
     dc_capacity_mw: 139,
+    inverter_station_count: null,
     state: "planned",
 };
 const added: Row = {
@@ -45,6 +48,7 @@ const added: Row = {
     first_day: "2025-11-01",
     export_limit_mw: 95,
     dc_capacity_mw: 121.08,
+    inverter_station_count: null,
     state: "past",
 };
 const settings = "/app/w/1/plants/11/settings/";
@@ -429,6 +433,7 @@ test("a delete opened after the list refreshed sends the revision the correction
         first_day: "2025-10-10",
         export_limit_mw: 90,
         dc_capacity_mw: 115,
+        inverter_station_count: null,
         state: "past",
     };
     const changed = [{ ...current, dc_capacity_mw: 140 }, past, older];

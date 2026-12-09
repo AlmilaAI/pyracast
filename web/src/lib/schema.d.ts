@@ -948,6 +948,8 @@ export interface components {
             dc_capacity_mw?: number;
             /** Format: double */
             export_limit_mw?: number;
+            /** @description Omitted or null: not declared. */
+            inverter_station_count?: number | null;
         };
         CapacityOutput: {
             revision: number;
@@ -961,6 +963,7 @@ export interface components {
             export_limit_mw: number;
             /** Format: double */
             dc_capacity_mw: number;
+            inverter_station_count: number | null;
             state: components["schemas"]["CapacityRowOutputStateEnum"];
         };
         /**

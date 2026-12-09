@@ -25,8 +25,13 @@ HISTORY = date(2025, 11, 1)
 PLANNED = date(2027, 1, 1)
 
 
-def period(day: date, export: float, panels: float) -> dict[str, Any]:
-    return {"first_day": day.isoformat(), "export_limit_mw": export, "dc_capacity_mw": panels}
+def period(day: date, export: float, panels: float, stations: int | None = None) -> dict[str, Any]:
+    return {
+        "first_day": day.isoformat(),
+        "export_limit_mw": export,
+        "dc_capacity_mw": panels,
+        "inverter_station_count": stations,
+    }
 
 
 FIRST = period(EARLIEST, 93.01, 121.08)
@@ -56,7 +61,15 @@ def record_facts(
         if day not in entries:
             highest += 1
             entries[day] = highest
-        rows.append(Row(entries[day], day, values["export_limit_mw"], values["dc_capacity_mw"]))
+        rows.append(
+            Row(
+                entries[day],
+                day,
+                values["export_limit_mw"],
+                values["dc_capacity_mw"],
+                values["inverter_station_count"],
+            )
+        )
     record_capacity(
         plant,
         rows,

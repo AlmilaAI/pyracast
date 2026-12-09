@@ -24,6 +24,7 @@ from pyracast.plants.models import (
 from pyracast.regions.models import Region
 
 POSITIVE_CAPACITY = _("Enter a value above 0.")
+STATION_COUNT_RANGE = _("Enter a whole number from 1 to 100.")
 EARLIER_DAY = _("Choose today or an earlier day.")
 BEFORE_PRODUCTION = _("Choose the production start date or a later day.")
 DUPLICATE_DAY = _("There is already a change on this day.")
@@ -51,14 +52,15 @@ class Row:
     first_day: date
     export_limit_mw: float
     dc_capacity_mw: float
+    inverter_station_count: int | None = None
 
     @property
     def limits(self) -> tuple[float, float]:
         return self.export_limit_mw, self.dc_capacity_mw
 
     @property
-    def values(self) -> tuple[float, float]:
-        return self.limits
+    def values(self) -> tuple[float, float, int | None]:
+        return *self.limits, self.inverter_station_count
 
 
 @dataclass(frozen=True)
@@ -83,6 +85,7 @@ class RowDetails(TypedDict):
     first_day: str
     export_limit_mw: float
     dc_capacity_mw: float
+    inverter_station_count: int | None
 
 
 class CapacityRowJSON(RowDetails):
@@ -275,6 +278,7 @@ def capacity_rows_subquery(capacity_id: OuterRef) -> ArraySubquery:
                 first_day=F("first_day"),
                 export_limit_mw=F("export_limit_mw"),
                 dc_capacity_mw=F("dc_capacity_mw"),
+                inverter_station_count=F("inverter_station_count"),
             )
         )
     )
@@ -288,6 +292,7 @@ def decode_capacity_rows(rows: Sequence[CapacityRowJSON]) -> tuple[Row, ...]:
             date.fromisoformat(row["first_day"]),
             row["export_limit_mw"],
             row["dc_capacity_mw"],
+            row["inverter_station_count"],
         )
         for row in rows
     )
@@ -312,7 +317,13 @@ def plant_capacity(plant: Plant) -> tuple[int, tuple[Row, ...]]:
 
 def capacity_rows(capacity: PlantCapacity) -> tuple[Row, ...]:
     return tuple(
-        Row(row.entry, row.first_day, row.export_limit_mw, row.dc_capacity_mw)
+        Row(
+            row.entry,
+            row.first_day,
+            row.export_limit_mw,
+            row.dc_capacity_mw,
+            row.inverter_station_count,
+        )
         for row in capacity.rows.all()
     )
 
@@ -336,6 +347,7 @@ def details(row: Row) -> RowDetails:
         "first_day": row.first_day.isoformat(),
         "export_limit_mw": row.export_limit_mw,
         "dc_capacity_mw": row.dc_capacity_mw,
+        "inverter_station_count": row.inverter_station_count,
     }
 
 
@@ -368,6 +380,7 @@ def record_capacity(
             first_day=row.first_day,
             export_limit_mw=row.export_limit_mw,
             dc_capacity_mw=row.dc_capacity_mw,
+            inverter_station_count=row.inverter_station_count,
         )
         for row in rows
     )

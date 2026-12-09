@@ -144,6 +144,7 @@ def test_site_declaration_records_capacity_from_the_plant_local_day(
                 "first_day": "2026-12-10",
                 "dc_capacity_mw": 50,
                 "export_limit_mw": 40,
+                "inverter_station_count": None,
                 "state": "current",
             }
         ],

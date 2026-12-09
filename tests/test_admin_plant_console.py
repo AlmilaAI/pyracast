@@ -259,6 +259,48 @@ def test_preapproval_edit_can_move_production_and_first_capacity_earlier_togethe
     assert row.first_day == date(2026, 3, 8)
 
 
+def test_preapproval_edit_keeps_the_station_count_of_the_first_capacity_row(
+    site_free: SiteFree,
+) -> None:
+    row = PlantCapacityRow.objects.get(capacity__plant=site_free.plant)
+    member = Client()
+    member.force_login(site_free.member)
+    counted = member.post(
+        f"/api/tenants/{site_free.tenant.pk}/regions/{site_free.region.pk}"
+        f"/plants/{site_free.plant.pk}/capacity/",
+        {
+            "operation": "correct",
+            "revision": 1,
+            "entry": row.entry,
+            "first_day": row.first_day.isoformat(),
+            "dc_capacity_mw": row.dc_capacity_mw,
+            "export_limit_mw": row.export_limit_mw,
+            "inverter_station_count": 28,
+        },
+        content_type="application/json",
+    )
+    assert counted.status_code == 200, counted.content
+    path = f"/admin/plants/{site_free.region.pk}/details/"
+    saved = site_free.client.post(
+        path,
+        details(
+            site_free.client,
+            site_free.region,
+            latitude=str(site_free.region.latitude),
+            longitude=str(site_free.region.longitude),
+            mounting_type="tracking",
+            production_start="2026-03-01",
+            capacities_from="2026-03-08",
+        ),
+    )
+
+    assert saved.status_code == 302, saved.content
+    corrected = PlantCapacityRow.objects.filter(capacity__plant=site_free.plant).latest(
+        "capacity__revision"
+    )
+    assert (corrected.first_day, corrected.inverter_station_count) == (date(2026, 3, 8), 28)
+
+
 def test_console_add_asks_for_production_start_and_the_mounting_without_defaults(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

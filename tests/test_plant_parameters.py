@@ -431,7 +431,13 @@ NUMERIC_FIELDS = ("inverter_capacity_mw",)
 
 def _declared_hash(**values: Any) -> str:
     plant = Plant(pk=1, name="P")
-    row = {"entry": 1, "first_day": "2026-01-10", "export_limit_mw": 40.0, "dc_capacity_mw": 52.0}
+    row = {
+        "entry": 1,
+        "first_day": "2026-01-10",
+        "export_limit_mw": 40.0,
+        "dc_capacity_mw": 52.0,
+        "inverter_station_count": None,
+    }
     vars(plant)["capacity_version"] = {"revision": 1, "rows": [row]}
     return fingerprint_of([(plant, PlantSubmission(**values))])
 
