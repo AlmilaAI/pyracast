@@ -263,6 +263,7 @@ def test_collection_keeps_its_first_cause_when_publishing_fails(
 ) -> None:
     monkeypatch.setattr(runtime, "enqueue_due", MagicMock(side_effect=scheduling))
     monkeypatch.setattr(runtime, "pending_job_ids", MagicMock(return_value=[11, 19]))
+    monkeypatch.setattr(runtime, "defer_held_back_jobs", MagicMock())
     monkeypatch.setattr(runtime, "close_old_connections", MagicMock())
     actor = MagicMock()
     actor.send.side_effect = [None, ConnectionError("private-broker-url")]
