@@ -753,6 +753,80 @@ def test_one_run_restarts_the_worker_defers_mail_and_reports_postgres_once(watch
     }
 
 
+def run_clock(monkeypatch: pytest.MonkeyPatch) -> list[float]:
+    clock = [1000.0]
+    monkeypatch.setattr(
+        watchdog, "time", SimpleNamespace(monotonic=lambda: clock[0], time=time.time)
+    )
+    return clock
+
+
+@pytest.mark.parametrize(("left", "admitted"), [(124, False), (126, True)])
+def test_a_later_stage_begins_only_with_time_for_its_probes_its_heal_and_the_inspection(
+    watched: Host, monkeypatch: pytest.MonkeyPatch, left: float, admitted: bool
+) -> None:
+    clock = run_clock(monkeypatch)
+
+    def slow_worker_stop(command: list[str], **options: Any) -> subprocess.CompletedProcess[str]:
+        if command[-2:] == ["60", "worker"]:
+            clock[0] = 1000.0 + watchdog.DEADLINE_SECONDS - left
+        return watched.run(command, **options)
+
+    monkeypatch.setattr(subprocess, "run", slow_worker_stop)
+    stuck = states(worker="unhealthy", notifications="unhealthy")
+    watched.snapshots = [stuck, stuck, HEALTHY]
+
+    assert watchdog.main() == 0
+    healed = ("worker", "notifications") if admitted else ("worker",)
+    assert watched.details("pyracast_runtime_restarted") == restarted(
+        **dict.fromkeys(healed, "unhealthy")
+    )
+    if admitted:
+        assert watched.heals() == [
+            ["restart", "--timeout", "60", "worker"],
+            ["restart", "--timeout", "60", "notifications"],
+            start_command("worker", "notifications"),
+        ]
+        assert watched.heartbeat() == {"state": "ok"}
+    else:
+        assert watched.guards() == []
+        assert [command[command.index("-T") + 1] for command in watched.probes()] == ["worker"]
+        assert watched.heals() == heal_commands("worker")
+        assert watched.marks() == {"worker": [UPTIME]}
+        assert watched.heartbeat() == {
+            "state": "ok",
+            "deferred": {"notifications": "out_of_run_time"},
+        }
+
+
+def test_a_stage_that_hangs_still_starts_and_reports_what_earlier_stages_healed(
+    watched: Host, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    clock = run_clock(monkeypatch)
+
+    def hung_mail_stop(command: list[str], **options: Any) -> subprocess.CompletedProcess[str]:
+        answer = watched.run(command, **options)
+        if command[-2:] == ["60", "notifications"]:
+            clock[0] += options["timeout"]
+            raise subprocess.TimeoutExpired(command, options["timeout"])
+        return answer
+
+    monkeypatch.setattr(subprocess, "run", hung_mail_stop)
+    stuck = states(api="exited", worker="unhealthy", notifications="unhealthy")
+    watched.snapshots = [stuck, stuck, states(notifications="unhealthy")]
+
+    assert watchdog.main() == 1
+    assert watched.heals()[-1] == start_command("api", "worker")
+    assert watched.details("pyracast_runtime_restarted") == restarted(
+        api="exited", worker="unhealthy"
+    )
+    assert {"step": "runtime", "outcome": "timeout"} in watched.details(
+        "pyracast_watchdog_step_failed"
+    )
+    assert watched.marks() == {"api": [UPTIME], "worker": [UPTIME], "notifications": [UPTIME]}
+    assert watched.heartbeat() == {"state": "runtime_failed"}
+
+
 def test_a_confirmed_worker_is_marked_and_stopped_before_the_mail_guard_begins(
     watched: Host,
 ) -> None:
