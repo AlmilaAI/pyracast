@@ -98,7 +98,7 @@ test("a delete keeps its result only while the row and both neighbours stay as s
 });
 
 test("a station count is a whole number from 1 to 100 or not declared, and is one of a row's values", async () => {
-    const { stationCount, sameCapacity, capacityDeleteResult } =
+    const { stationCount, sameCapacity, capacityDeleteResult, sameDeletion } =
         await import("../src/features/plant/workspace/capacity-rows");
     expect(stationCount("")).toBeNull();
     expect(stationCount(" ")).toBeNull();
@@ -138,4 +138,12 @@ test("a station count is a whole number from 1 to 100 or not declared, and is on
             deleted,
         ),
     ).toMatchObject({ stations: 28, mergedDay: "2026-12-11" });
+    const target = row(2, "2026-03-08", 28);
+    const shown = [target, row(1, "2025-10-23", 20)];
+    const polled = (count: number | null) => [
+        target,
+        row(1, "2025-10-23", count),
+    ];
+    expect(sameDeletion(shown, target, polled(20), target)).toBe(true);
+    expect(sameDeletion(shown, target, polled(null), target)).toBe(false);
 });
