@@ -95,15 +95,21 @@ def _report(mail: OutboundMail) -> None:
         )
 
 
+def invitation_delivery(status: str, error: str) -> InvitationDeliveryStatus | None:
+    """What an invitation shows of its mail's final status and error; None leaves it as it is."""
+    if status in (OutboundMailStatus.SENT, *UNDELIVERED):
+        return InvitationDeliveryStatus(status)
+    return None
+
+
 def _finish(mail: OutboundMail, status: OutboundMailStatus, error: str, now: datetime) -> None:
     mail.status, mail.last_error, mail.finished_at, mail.sealed_code = status, error, now, ""
     if status != OutboundMailStatus.UNCERTAIN:
         release(mail)
     mail.save()
-    if mail.invitation_id is not None and status in (OutboundMailStatus.SENT, *UNDELIVERED):
-        WorkspaceInvitation.objects.filter(pk=mail.invitation_id).update(
-            delivery_status=InvitationDeliveryStatus(status)
-        )
+    delivery = invitation_delivery(status, error)
+    if mail.invitation_id is not None and delivery is not None:
+        WorkspaceInvitation.objects.filter(pk=mail.invitation_id).update(delivery_status=delivery)
     _report(mail)
 
 

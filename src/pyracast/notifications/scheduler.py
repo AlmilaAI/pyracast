@@ -64,7 +64,8 @@ def slot_recipients(schedule: ReminderSchedule, limit: int) -> tuple[list[str], 
     return recipients, recipient_refusal(recipients, limit)
 
 
-def _enqueue_schedule(schedule: ReminderSchedule, now: datetime) -> list[int]:
+def due_slots(schedule: ReminderSchedule, now: datetime) -> list[tuple[str, datetime]]:
+    """The schedule's slots of local yesterday and today up to now, as (clock, instant)."""
     region = schedule.region
     revision = region.approved_revision
     approved_at = region.approved_at
@@ -72,13 +73,20 @@ def _enqueue_schedule(schedule: ReminderSchedule, now: datetime) -> list[int]:
         return []
     zone = ZoneInfo(region.timezone)
     today = now.astimezone(zone).date()
-    slots = [
+    return [
         (clock, slot)
         for day in (today - timedelta(days=1), today)
         for clock in schedule.times
         if (slot := local_slot(day, clock, zone)) is not None
         and max(schedule.effective_from, approved_at) <= slot <= now
     ]
+
+
+def _enqueue_schedule(schedule: ReminderSchedule, now: datetime) -> list[int]:
+    slots = due_slots(schedule, now)
+    revision = schedule.region.approved_revision
+    if not slots or revision is None:
+        return []
     existing = dict(
         NotificationDelivery.objects.filter(
             schedule=schedule, scheduled_for__in=[slot for _, slot in slots]

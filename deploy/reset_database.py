@@ -1065,6 +1065,19 @@ def reset(host: Host, name: str) -> None:
     print(f"  {host.command(f'restore --confirm {name}')}")
 
 
+def claim_restore(host: Host, session: Session | None, name: str) -> Session:
+    withdraw_release_run(host)
+    claim = Session(
+        marker=marker_identity(host),
+        object=name,
+        release=host.release.resolve().name,
+        replaced=True,
+        restoring=True,
+    )
+    save_session(host, claim)
+    return claim
+
+
 def restore(host: Host, name: str) -> None:
     require_object_name(name)
     with release_lock(host):
@@ -1087,13 +1100,7 @@ def restore(host: Host, name: str) -> None:
                 "prepare printed, or the pre-release dump of a release that failed without a reset."
             )
         # The claim precedes every change: neither the host nor a release takes this maintenance.
-        withdraw_release_run(host)
-        release = host.release.resolve().name
-        identity = marker_identity(host)
-        save_session(
-            host,
-            Session(marker=identity, object=name, release=release, replaced=True, restoring=True),
-        )
+        claim_restore(host, session, name)
         start_support(host)
         require_roles(host)
         purge_queues(host)

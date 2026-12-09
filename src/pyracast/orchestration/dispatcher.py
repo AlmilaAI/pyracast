@@ -258,6 +258,12 @@ def _run_phase(name: str, operation: Callable[[], PhaseOutcome]) -> list[str]:
     return failures
 
 
+def dispatch_cycle(actors: Mapping[str, Actor[[int], None]], now: datetime) -> list[str]:
+    """Runs every phase once; the names of the failed phases."""
+    cycle = phases(actors, now)
+    return [failure for name, operation in cycle for failure in _run_phase(name, operation)]
+
+
 def _wait_publishing_mail(
     shutdown: ShutdownRequest, interval: float, publish: Callable[[], object]
 ) -> bool:
@@ -282,10 +288,7 @@ def run(shutdown: ShutdownRequest, *, loop: bool, interval: float, heartbeat: Pa
             # within BROKER_OUTAGE_RESTART and the watchdog restarts it.
             if heartbeat is not None and broker_answers(actors[COLLECTION.actor], logger):
                 heartbeat.touch()
-            cycle = phases(actors, timezone.now())
-            failures = [
-                failure for name, operation in cycle for failure in _run_phase(name, operation)
-            ]
+            failures = dispatch_cycle(actors, timezone.now())
             if failures and not loop:
                 raise CommandError("Failed dispatch phase(s): " + ", ".join(failures))
             if not loop or _wait_publishing_mail(
