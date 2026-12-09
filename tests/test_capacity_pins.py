@@ -25,7 +25,7 @@ from pyracast.method_forecasts.retrospective import (
 )
 from pyracast.method_forecasts.retrospective_runtime import deliver_retrospective_unit
 from pyracast.method_forecasts.runtime import deliver_method_issue
-from pyracast.plants.capacity import covering
+from pyracast.plants.capacity import covering, current_capacity
 from pyracast.plants.models import MethodIssue
 from tests.support import series_reads
 from tests.support.api import verified_admin
@@ -196,11 +196,15 @@ def test_a_dated_station_count_changes_no_input_of_an_issued_or_a_later_morning(
     next_slot = MORNING + timedelta(days=1)
     monkeypatch.setattr(timezone, "now", lambda: next_slot)
     calls.clear()
-    assert all(row.status == "issued" for row in deliver(site, next_slot))
+    later_issues = deliver(site, next_slot)
+    assert all(row.status == "issued" for row in later_issues)
+    assert {row.capacity_id for row in later_issues} == {current_capacity(site.plant.pk).pk}
     assert calls
     for inputs in calls:
         later = inputs.plant.facts_by_date
-        for day in worked_days(inputs):
+        first, last = issued[0].first_day, max(worked_days(inputs))
+        for offset in range((last - first).days + 1):
+            day = first + timedelta(days=offset)
             assert limits_on(later, day) == limits_on(issued, day)
 
 
