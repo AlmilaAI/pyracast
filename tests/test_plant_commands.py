@@ -241,14 +241,14 @@ def test_operator_workflow_and_permissions(tmp_path: Path, monkeypatch: pytest.M
         name="Revised",
         inverter_capacity_mw=2.0,
         mounting_type="fixed",
-        eic="48W0000000001234",
+        eic="40W0000000000014",
         stdout=out,
     )
     plant.refresh_from_db()
     assert plant.current_configuration is not None
     assert plant.current_configuration.inverter_capacity_mw == 2
     assert plant.current_configuration.mounting_type == "fixed"
-    assert plant.current_configuration.eic == "48W0000000001234"
+    assert plant.current_configuration.eic == "40W0000000000014"
     config_id = plant.current_configuration_id
     assert config_id is not None
     csv_path = tmp_path / "meter.csv"
@@ -457,3 +457,26 @@ def test_production_import_names_the_row_whose_date_or_time_is_not_valid(
             file=path,
         )
     assert not ProductionObservation.objects.exists()
+
+
+def test_the_host_command_refuses_a_mistyped_plant_code(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
+    system = make_system(approved=True)
+
+    with pytest.raises(CommandError) as refusal:
+        call_command(
+            "configure_plant",
+            production_start=date(2025, 10, 23),
+            mounting_type="tracking",
+            username=system.member.username,
+            region_id=system.region.pk,
+            name="Plant",
+            dc_capacity_mw=1.0,
+            export_limit_mw=1.0,
+            eic="40W0000000000015",
+        )
+
+    assert str(refusal.value) == (
+        "Plant configuration failed: This code looks mistyped. Check each character."
+    )
+    assert not Plant.objects.exists()

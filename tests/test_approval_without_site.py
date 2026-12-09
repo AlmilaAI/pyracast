@@ -22,7 +22,6 @@ from pyracast.method_forecasts.scheduler import _pending
 from pyracast.notifications.jobs import process_notification
 from pyracast.notifications.models import NotificationDelivery, ReminderSchedule
 from pyracast.notifications.operations import configure_reminders
-from pyracast.notifications.preparation import prepare_delivery
 from pyracast.notifications.scheduler import _create_slot, enqueue_due
 from pyracast.plants.approval import (
     ReviewSnapshot,
@@ -40,7 +39,7 @@ from tests.support.domain import declared_start
 from tests.support.metering import PROVIDER_PLANT, FixtureClient, verify_queued_meter
 from tests.support.method_email import issue
 from tests.support.method_issues import HISTORY_FROM, enrol_capacity
-from tests.support.notifications import LOCAL_MAIL, member_set
+from tests.support.notifications import LOCAL_MAIL, member_set, prepare_without_wait
 from tests.support.ob4 import (
     APPROVED_AT,
     MORNING,
@@ -299,7 +298,7 @@ def test_reapproval_keeps_its_time_until_the_location_changes(
     reminder = MORNING.replace(hour=6, minute=0)
     (delivery_id,) = enqueue_due(reminder)
     delivery = NotificationDelivery.objects.get(pk=delivery_id)
-    assert prepare_delivery(delivery, reminder + timedelta(minutes=15))
+    prepare_without_wait(delivery, reminder + timedelta(minutes=15))
 
     moved_at = MORNING.replace(hour=8, minute=0)
     monkeypatch.setattr(timezone, "now", lambda: moved_at)

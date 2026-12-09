@@ -10,9 +10,11 @@ from django.utils import timezone
 from django.utils.formats import date_format
 from django.utils.translation import gettext, gettext_lazy
 
+from pyracast.accounts.acting import ActingRole
 from pyracast.accounts.authorization import ActedBy, Platform, WorkspaceAccess, authorize_change
 from pyracast.accounts.models import WorkspaceRole
 from pyracast.connections.currency import binding_is_current, connection_is_authorized
+from pyracast.eic import AcceptedEic, EicRefusal, RefusedEic, check_eic
 from pyracast.errors import (
     NO_NEW_FORECAST_DATA,
     TECHNICAL_DETAILS_CHANGED,
@@ -49,7 +51,12 @@ from pyracast.plants.models import (
     PlantSubmission,
     ProductionObservation,
 )
-from pyracast.plants.parameters import PlantParameters, declaration, declared_parameters
+from pyracast.plants.parameters import (
+    EIC_REFUSALS,
+    PlantParameters,
+    declaration,
+    declared_parameters,
+)
 from pyracast.regions.audit import record_audit
 from pyracast.regions.models import AuditAction, Region, RegionStatus, approved_at_current_revision
 
@@ -213,6 +220,8 @@ def create_plant(
     region_id: int,
     parameters: PlantParameters,
     capacity: Values,
+    *,
+    eic_confirmed_as_registered: bool = False,
 ) -> Plant:
     with transaction.atomic():
         actor = authorize_change(access, tenant_id, role=WorkspaceRole.ADMIN).user
@@ -221,7 +230,13 @@ def create_plant(
             raise DomainError(ErrorCode.LOCATION_ALREADY_HAS_PLANT)
         plant = Plant.objects.create(region=region, name=parameters.name)
         save_locked_plant_parameters(
-            ActedBy.of(access), plant, region, parameters, expected_revision=None, earliest_day=None
+            ActedBy.of(access),
+            plant,
+            region,
+            parameters,
+            expected_revision=None,
+            earliest_day=None,
+            eic_confirmed_as_registered=eic_confirmed_as_registered,
         )
         declare_capacity(
             actor,
@@ -293,9 +308,14 @@ def save_locked_plant_parameters(
     expected_revision: int | None,
     *,
     earliest_day: date | None,
+    eic_confirmed_as_registered: bool = False,
 ) -> bool:
+    """`eic_confirmed_as_registered` is the platform administrator's word that a new code whose
+    last character does not match is exactly as registered; it waives nothing else."""
     from pyracast.metering.models import EicLookup, EpiasConnection
 
+    if eic_confirmed_as_registered and by.role is not ActingRole.PLATFORM:
+        raise ValueError("Only the platform administrator confirms a plant code as registered.")
     if block := plant_edit_block(region):
         raise DomainError(ErrorCode.PLANT_EDIT_BLOCKED, EDIT_BLOCK_MESSAGES[block])
     actor = by.person
@@ -311,6 +331,10 @@ def save_locked_plant_parameters(
         return False
     if current != parameters and expected_revision not in (None, plant.parameters_revision):
         raise StaleParametersError(plant)
+    previous_eic = current.eic if current is not None else ""
+    confirmed = _require_acceptable_new_eic(
+        previous_eic, parameters.eic, confirmed_as_registered=eic_confirmed_as_registered
+    )
     if parameters.production_start > local_day(timezone.now(), region.timezone):
         raise DomainError(ErrorCode.INVALID_REQUEST, EARLIER_DAY, field="production_start")
     if earliest_day is not None and parameters.production_start > earliest_day:
@@ -320,7 +344,6 @@ def save_locked_plant_parameters(
             % {"date": date_format(earliest_day, "j F Y")},
             field="production_start",
         )
-    previous_eic = current.eic if current is not None else ""
     previous_revision = plant.parameters_revision
     changed = current != parameters
     manages_lookup = changed and (current is not None or bool(parameters.eic))
@@ -337,7 +360,7 @@ def save_locked_plant_parameters(
             _activate_configuration(actor, plant, region, parameters)
             activated = True
         else:
-            _submit(actor, plant, parameters)
+            _submit(actor, plant, parameters, eic_confirmed_as_registered=confirmed)
     if current is not None and changed:
         plant.parameters_revision += 1
         plant.save(update_fields=("parameters_revision",))
@@ -359,7 +382,23 @@ def save_locked_plant_parameters(
     return True
 
 
-def _submit(actor: User, plant: Plant, parameters: PlantParameters) -> None:
+def _require_acceptable_new_eic(previous: str, eic: str, *, confirmed_as_registered: bool) -> bool:
+    """True only when the platform administrator's confirmation let a mistyped-looking new code
+    through. A blank or unchanged code is never checked, so a stored code never blocks a save."""
+    if not eic or eic == previous:
+        return False
+    match check_eic(eic):
+        case AcceptedEic():
+            return False
+        case RefusedEic(reason=EicRefusal.MISTYPED) if confirmed_as_registered:
+            return True
+        case refused:
+            raise DomainError(ErrorCode.INVALID_REQUEST, EIC_REFUSALS[refused.reason], field="eic")
+
+
+def _submit(
+    actor: User, plant: Plant, parameters: PlantParameters, *, eic_confirmed_as_registered: bool
+) -> None:
     """Records the declaration for the plant's review; approval activates it."""
     plant.submission, _ = PlantSubmission.objects.update_or_create(
         plant=plant,
@@ -369,7 +408,12 @@ def _submit(actor: User, plant: Plant, parameters: PlantParameters) -> None:
             "base_configuration_id": plant.current_configuration_id,
         },
     )
-    record_plant_event(plant_id=plant.pk, actor=actor, action=PlantEventAction.SUBMISSION_SAVED)
+    record_plant_event(
+        plant_id=plant.pk,
+        actor=actor,
+        action=PlantEventAction.SUBMISSION_SAVED,
+        details={"eic_confirmed_as_registered": eic_confirmed_as_registered},
+    )
 
 
 def activate_submitted_plants(actor: User, region: Region) -> None:

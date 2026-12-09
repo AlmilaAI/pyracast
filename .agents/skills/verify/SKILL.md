@@ -10,7 +10,9 @@ generated types and the web static checks, and without `web/node_modules` it say
 arguments after `--` go to pytest unchanged; pass `--no-cov` with a narrowed run, because the
 coverage floor applies to the whole suite (`check.py --tests-only -- --no-cov tests/test_api.py`).
 `PYTEST_XDIST_AUTO_NUM_WORKERS` overrides the worker cap of six. Every stage prints
-its duration. `tests/settings.py` fixes every settings-derived `PYRACAST_*` value; a local
+its duration. Each test is bound to 360 s (`timeout` in `pyproject.toml`): the worker ends and
+the test is reported as `[worker ended]`; pass `-o timeout=0` after `--` to lift the bound while
+debugging. `tests/settings.py` fixes every settings-derived `PYRACAST_*` value; a local
 `.env` still supplies `PG*`,
 `PYRACAST_RABBITMQ_URL` and the live-test gates. Build packaging changes with `uv build --no-sources`; CI also
 imports the resulting wheel outside the checkout. Settings belong in
@@ -28,10 +30,12 @@ Choose evidence at the changed boundary:
   and restart/redelivery cases; mocks cannot prove database behavior.
 - Provider adapters: captured or documented fixtures, timeouts and quota accounting;
   identify separately whether authorized live requests were tested.
-- Calculations: read `docs/IRRADIANCE.md`; check units, missing intervals, timezone
-  boundaries and numerical invariants using independent reference values.
+- Calculations: read `docs/IRRADIANCE.md` and `docs/FORECAST_METHOD.md`; check units,
+  missing intervals, timezone boundaries and numerical invariants using independent
+  reference values.
 - CI/configuration: validate syntax, execute corresponding local commands and
   inspect an actual workflow run when available. Windows results do not prove Ubuntu.
 
-Review the diff and relevant callers. Report concrete defects and missing evidence
+Review the diff and relevant callers. Check that documents naming the changed code still
+hold; fix or delete in the same change. Report concrete defects and missing evidence
 without mandatory review labels or extra process. Keep the handoff short and in Turkish.

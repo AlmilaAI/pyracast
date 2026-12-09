@@ -180,7 +180,7 @@ CHANGES: dict[str, dict[str, Any]] = {
     "measurement_basis": {"measurement_basis": "ac_generation"},
     "mounting_type": {"mounting_type": "tracking"},
     "production_start": {"production_start": date(2025, 10, 24)},
-    "eic": {"eic": "48W0000000001234"},
+    "eic": {"eic": "40W0000000000014"},
 }
 
 

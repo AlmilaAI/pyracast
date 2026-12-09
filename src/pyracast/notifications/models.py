@@ -296,8 +296,10 @@ class NotificationDelivery(models.Model):
                 | (~models.Q(forecast_kind="") & models.Q(prepared_at__isnull=False)),
                 name="%(class)s_prepared_at_chk",
             ),
+            # A sending row is unprepared only while it is preparing, never past its marker.
             models.CheckConstraint(
                 condition=~models.Q(status=NotificationDeliveryStatus.SENDING)
+                | models.Q(transmit_started_at__isnull=True)
                 | models.Q(prepared_message__isnull=False),
                 name="%(class)s_prepared_message_chk",
             ),

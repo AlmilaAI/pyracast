@@ -1,8 +1,16 @@
 "use client";
 import { useTranslations } from "next-intl";
-import { useId, useState } from "react";
+import { useId, useLayoutEffect, useRef, useState } from "react";
+import { contactEmail } from "@/lib/public-metadata";
 import type { components } from "@/lib/schema";
 import { Field, useFieldError } from "@/ui/form";
+import {
+    checkEic,
+    normalizeEic,
+    outsideMarket,
+    upperCaseAscii,
+    type EicRefusal,
+} from "./eic";
 
 export type Configuration = components["schemas"]["PlantParametersOutput"];
 type Mounting = Configuration["mounting_type"];
@@ -68,21 +76,69 @@ export function MountingField({ initial }: { initial?: Mounting }) {
     );
 }
 
+const refusalTexts = {
+    characters: "eicCharacters",
+    length: "eicLength",
+    shape: "eicMistyped",
+    mistyped: "eicMistyped",
+} as const satisfies Record<EicRefusal, string>;
+
 export function EicField({ initial = "" }: { initial?: string }) {
     const t = useTranslations("PlantConfiguration");
-    const [value, setValue] = useState(initial);
+    const [field, setField] = useState({ value: initial, checked: false });
+    const ref = useRef<HTMLInputElement>(null);
+    const entered = normalizeEic(field.value);
+    const result =
+        entered === "" || entered === normalizeEic(initial)
+            ? null
+            : checkEic(field.value);
+    const refusal =
+        result?.kind === "refused"
+            ? t(refusalTexts[result.reason], { contact: contactEmail })
+            : "";
+    const outside = result?.kind === "accepted" && outsideMarket(result.code);
+    // Kept in a layout effect: ActionForm reads checkValidity() in its own, which runs after this one.
+    useLayoutEffect(() => {
+        ref.current?.setCustomValidity(refusal);
+    }, [refusal]);
     return (
         <Field
+            ref={ref}
             label={t("eic")}
             name="eic"
-            value={value}
+            value={field.value}
             autoCapitalize="characters"
+            autoCorrect="off"
             spellCheck={false}
+            autoComplete="off"
+            hint={outside ? t("eicOutsideMarket") : t("eicHint")}
+            warningHint={outside}
+            feedback={
+                field.checked && refusal
+                    ? { message: refusal, status: "invalid" }
+                    : undefined
+            }
             onChange={(event) =>
-                setValue(
-                    event.currentTarget.value.replace(/[a-z]/g, (letter) =>
-                        letter.toUpperCase(),
-                    ),
+                setField({
+                    ...field,
+                    value: upperCaseAscii(event.currentTarget.value),
+                })
+            }
+            onBlur={(event) => {
+                const next = event.relatedTarget;
+                // A send reports the code itself (onInvalid); showing it here first would move the button from under the pointer.
+                const sending =
+                    next instanceof HTMLButtonElement &&
+                    next.type === "submit" &&
+                    next.form === event.currentTarget.form;
+                setField({
+                    value: entered,
+                    checked: field.checked || (entered !== "" && !sending),
+                });
+            }}
+            onInvalid={() =>
+                setField((current) =>
+                    current.checked ? current : { ...current, checked: true },
                 )
             }
         />

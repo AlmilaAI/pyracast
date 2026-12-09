@@ -11,7 +11,8 @@ fakes and query budgets live in `tests/support/`; a test module never imports an
 included in strict mypy. Shared pytest and coverage settings live in `pyproject.toml`.
 
 Keep numerical tests independent of Django, HTTP and queues. Use independently
-computed references and invariants from `docs/IRRADIANCE.md`, including incomplete
+computed references and invariants from `docs/IRRADIANCE.md` and
+`docs/FORECAST_METHOD.md`, including incomplete
 days, interval energy conservation and daylight-saving transitions. Never derive
 expected values by calling the implementation under test.
 

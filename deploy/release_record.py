@@ -139,6 +139,29 @@ def end(host: Host) -> int:
     return 0
 
 
+def admission_host(config: Path) -> Host:
+    # admit reads the marker and the session at their fixed paths and no setting of the
+    # configuration: a missing unrelated setting must not turn a restore's 2 or the hold's 3 into 1.
+    return Host(config=config, release=Path("/opt/pyracast/current"), bucket="", runtime_version="")
+
+
+def admit(host: Host) -> int:
+    # An unreadable session is left to discard, which refuses it before the maintenance begins.
+    try:
+        session = held_session(host)
+    except (OSError, ValueError, TypeError):
+        return 0
+    if session is None or not session.restoring:
+        return 0
+    print(
+        "An interrupted restore holds this maintenance; a release now would start on a partly "
+        f"restored database. Run {host.command(f'restore --confirm {session.object}')} again "
+        "first. Nothing was changed.",
+        file=sys.stderr,
+    )
+    return 2
+
+
 def recovery(host: Host) -> str:
     try:
         session = held_session(host)
@@ -163,7 +186,7 @@ def _command(arguments: list[str]) -> tuple[str, str, str] | None:
     match arguments:
         case [config, "record", record]:
             return config, "record", record
-        case [config, "recovery" | "end" | "discard" as action]:
+        case [config, "end" | "discard" | "admit" as action]:
             return config, action, ""
     return None
 
@@ -173,14 +196,13 @@ def main(arguments: list[str] | None = None) -> int:
     if command is None:
         return 2
     config, action, record = command
+    if action == "admit":
+        return admit(admission_host(Path(config)))
     try:
         host = reset_database.load_host(Path(config))
     except Exception as error:
         print(f"Cannot read the host configuration {config}: {error!r}", file=sys.stderr)
         return 1
-    if action == "recovery":
-        print(recovery(host))
-        return 0
     if action == "end":
         return end(host)
     if action == "discard":

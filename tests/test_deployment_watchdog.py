@@ -329,8 +329,8 @@ def test_blocked_release_reports_heartbeat_and_capacity_without_touching_contain
     ("age", "events"),
     [
         (3600 - 60, []),
-        (3600 + 180, [{"hours": 1.1}]),
-        (5 * DAY, [{"hours": 120.0}]),
+        (3600 + 180, [{"hours": 1.1, "recovery": "over_an_hour"}]),
+        (5 * DAY, [{"hours": 120.0, "recovery": "over_an_hour"}]),
     ],
 )
 def test_a_release_blocked_for_longer_than_an_hour_is_reported_with_its_age(
@@ -349,8 +349,8 @@ def test_a_release_blocked_for_longer_than_an_hour_is_reported_with_its_age(
     ("began", "events"),
     [
         (30 * 60, []),
-        (90 * 60, [{"hours": 1.5}]),
-        (DAY, [{"hours": 24.0}]),
+        (90 * 60, [{"hours": 1.5, "recovery": "over_an_hour"}]),
+        (DAY, [{"hours": 24.0, "recovery": "over_an_hour"}]),
     ],
 )
 def test_a_block_counts_from_the_attempt_that_began_it_while_later_attempts_follow(
@@ -391,19 +391,27 @@ def test_a_marker_without_a_recorded_start_counts_from_its_file_time(
     os.utime(watched.blocked, (stamp, stamp))
 
     assert watchdog.main() == 0
-    assert watched.details("pyracast_release_blocked") == [{"hours": 2.0}]
+    assert watched.details("pyracast_release_blocked") == [
+        {"hours": 2.0, "recovery": "over_an_hour"}
+    ]
 
 
+@pytest.mark.parametrize("ended_before", ["stat", "read"])
 def test_a_block_that_ends_while_it_is_checked_is_not_reported(
-    watched: Host, monkeypatch: pytest.MonkeyPatch
+    watched: Host, monkeypatch: pytest.MonkeyPatch, ended_before: str
 ) -> None:
     def ended() -> os.stat_result:
         raise FileNotFoundError(watched.blocked)
 
+    # Had it not ended, its file time would report a two-hour block.
+    watched.blocked.touch()
+    stamp = time.time() - 2 * 3600
+    os.utime(watched.blocked, (stamp, stamp))
+    status = ended if ended_before == "stat" else watched.blocked.stat
     monkeypatch.setattr(
         host,
         "RELEASE_BLOCKED",
-        SimpleNamespace(exists=lambda: True, read_text=ended, stat=ended),
+        SimpleNamespace(exists=lambda: True, read_text=ended, stat=status),
     )
 
     assert watchdog.main() == 0

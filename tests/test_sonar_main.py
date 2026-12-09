@@ -10,28 +10,23 @@ from zipfile import ZipFile
 
 import pytest
 
-from deploy.release_authorization import TESTED_TREE_JOB, UnprovenError
+from deploy import release_authorization
+from deploy.release_authorization import UnprovenError
 from scripts import sonar_coverage, sonar_main
 from tests.support.workflows import WORKFLOWS, ci_jobs, step, workflow
 
 GIT = which("git")
 MAIN = "a" * 40
 BASE = "b" * 40
-TREE = "c" * 40
 HEAD = "d" * 40
 REPOSITORY = "owner/repository"
-COMMIT = {
-    "parents": [BASE],
-    "tree": TREE,
-    "paths": ["src/example.py"],
-    "parent_committed_at": "2026-12-07T08:00:00Z",
-}
+CHECKOUT = Path(__file__).resolve().parents[1]
 SOURCE_SHA = "${{ github.event.workflow_run.head_sha }}"
 PROVEN_ONLY = "steps.landing.outputs.analyse == 'true'"
 TIP_REF = f"repos/{REPOSITORY}/git/ref/heads/main"
 ATTEMPT = f"repos/{REPOSITORY}/actions/runs/9/attempts"
 PROVEN = {
-    "Proof from PR run": "success",
+    "Proof from merge queue run": "success",
     "Python coverage": "skipped",
     "Web coverage": "skipped",
     "Scientific libraries": "skipped",
@@ -104,7 +99,7 @@ def test_the_unproven_attempt_is_analysed_by_ci(
     sonar_main.main()
 
     assert not output.exists()
-    assert "did not skip coverage using pull request proof" in capsys.readouterr().out
+    assert "did not skip coverage using a merge queue proof" in capsys.readouterr().out
 
 
 @pytest.mark.parametrize("sonar", ["skipped", "success", "failure"])
@@ -232,7 +227,6 @@ def facts() -> dict[str, Any]:
         }
         for name in (
             "Browser scenarios",
-            "Check each tree once",
             "CI result",
             "Dependency audit",
             "Deployment checks",
@@ -244,30 +238,22 @@ def facts() -> dict[str, Any]:
             "Web production build",
         )
     ]
-    jobs.append(
+    jobs.extend(
         {
-            "name": TESTED_TREE_JOB,
-            "conclusion": "success",
-            "started_at": "2026-12-07T09:10:00Z",
-            "completed_at": "2026-12-07T09:11:00Z",
+            "name": name,
+            "conclusion": "skipped",
+            "started_at": "2026-12-07T09:01:00Z",
+            "completed_at": "2026-12-07T09:01:00Z",
         }
+        for name in ("Check each tree once", "Proof from merge queue run")
     )
     return {
         "sha": MAIN,
         "repository": REPOSITORY,
         "workflow_id": 4,
         "sonar_enabled": True,
-        "pull_requests": [
-            {
-                "number": 7,
-                "merge_commit_sha": MAIN,
-                "merged_at": "2026-12-07T09:15:00Z",
-                "base_ref": "main",
-                "base_repository": REPOSITORY,
-                "head_repository": REPOSITORY,
-                "head_sha": HEAD,
-            }
-        ],
+        "landings": [{"id": 11, "created_at": "2026-12-07T09:15:00Z"}],
+        "main_runs": [{"id": 5, "head_sha": BASE, "created_at": "2026-12-07T08:00:00Z"}],
         "runs": [
             {
                 "run": {
@@ -277,8 +263,9 @@ def facts() -> dict[str, Any]:
                     "path": ".github/workflows/ci.yml",
                     "repository": REPOSITORY,
                     "head_repository": REPOSITORY,
-                    "head_sha": HEAD,
-                    "event": "pull_request",
+                    "head_branch": f"gh-readonly-queue/main/pr-7-{BASE}",
+                    "head_sha": MAIN,
+                    "event": "merge_group",
                     "status": "completed",
                     "conclusion": "success",
                     "created_at": "2026-12-07T09:00:00Z",
@@ -290,13 +277,12 @@ def facts() -> dict[str, Any]:
                         "id": identifier,
                         "name": name,
                         "expired": False,
-                        "head_sha": HEAD,
+                        "head_sha": MAIN,
                         "created_at": created,
                     }
                     for identifier, name, created in (
                         (22, "coverage", "2026-12-07T09:05:02Z"),
                         (23, "web-coverage", "2026-12-07T09:06:32Z"),
-                        (24, f"pr-tested-7-{BASE}-{TREE}-2", "2026-12-07T09:10:22Z"),
                     )
                 ],
             }
@@ -305,14 +291,40 @@ def facts() -> dict[str, Any]:
 
 
 @pytest.fixture
-def command_output(facts: dict[str, Any], tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+def landed(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    paths = ["src/example.py"]
+    monkeypatch.setattr(
+        release_authorization,
+        "landed_paths",
+        lambda root, base, sha: paths if (root, base, sha) == (CHECKOUT, BASE, MAIN) else None,
+    )
+    return paths
+
+
+@pytest.fixture
+def command_output(
+    facts: dict[str, Any],
+    landed: list[str],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> Path:
     (tmp_path / "merge-proof.json").write_text(json.dumps(facts), encoding="utf-8")
     output = tmp_path / "output"
     monkeypatch.setenv("MAIN_SHA", MAIN)
     monkeypatch.setenv("RUNNER_TEMP", str(tmp_path))
     monkeypatch.setenv("GITHUB_OUTPUT", str(output))
-    monkeypatch.setattr(sonar_coverage, "commit_facts", lambda root, sha: COMMIT)
+    monkeypatch.chdir(CHECKOUT)
     return output
+
+
+def test_reports_come_from_the_merge_queue_run_that_proved_the_landing(
+    facts: dict[str, Any], landed: list[str]
+) -> None:
+    assert sonar_coverage.select_reports(facts, CHECKOUT, MAIN) == {
+        "run": 10,
+        "python": 22,
+        "web": 23,
+    }
 
 
 def test_both_reports_can_be_retained_from_jobs_in_an_earlier_attempt(command_output: Path) -> None:
@@ -335,44 +347,60 @@ def test_lookup_failure_fails_the_step_without_exporting_reports(command_output:
     assert not command_output.exists()
 
 
-def test_reports_cannot_be_used_for_a_different_main_tree(facts: dict[str, Any]) -> None:
-    with pytest.raises(UnprovenError, match="tested tree"):
-        sonar_coverage.select_reports(facts, COMMIT | {"tree": "e" * 40}, MAIN)
+def test_reports_cannot_be_used_for_a_landing_that_gained_a_pipeline_change(
+    facts: dict[str, Any], landed: list[str]
+) -> None:
+    landed.append("deploy/x.sh")
+
+    with pytest.raises(UnprovenError, match=r"pipeline change from .* \(deploy/x\.sh\)"):
+        sonar_coverage.select_reports(facts, CHECKOUT, MAIN)
 
 
-def test_reports_from_a_fork_cannot_be_used(facts: dict[str, Any]) -> None:
-    facts["pull_requests"][0]["head_repository"] = "fork/repository"
-    with pytest.raises(UnprovenError, match="not a branch of this repository"):
-        sonar_coverage.select_reports(facts, COMMIT, MAIN)
+def test_reports_from_another_repositorys_run_cannot_be_used(
+    facts: dict[str, Any], landed: list[str]
+) -> None:
+    facts["runs"][0]["run"]["head_repository"] = "fork/repository"
+
+    with pytest.raises(UnprovenError, match="No merge queue run of this repository tested"):
+        sonar_coverage.select_reports(facts, CHECKOUT, MAIN)
 
 
 @pytest.mark.parametrize(
     "changes",
     [
         {"expired": True},
-        {"head_sha": MAIN},
+        {"head_sha": BASE},
         {"created_at": "2026-12-07T09:08:00Z"},
         {"id": True},
         {"id": 0},
     ],
 )
 def test_the_web_report_must_belong_to_its_successful_job(
-    facts: dict[str, Any], changes: dict[str, Any]
+    facts: dict[str, Any], landed: list[str], changes: dict[str, Any]
 ) -> None:
     facts["runs"][0]["artifacts"][1].update(changes)
     with pytest.raises(
         ValueError, match="Expected one live web-coverage artifact from Web coverage"
     ):
-        sonar_coverage.select_reports(facts, COMMIT, MAIN)
+        sonar_coverage.select_reports(facts, CHECKOUT, MAIN)
 
 
-def test_ambiguous_python_coverage_is_refused(facts: dict[str, Any]) -> None:
+def test_a_coverage_report_from_an_earlier_red_attempt_is_not_selected(
+    facts: dict[str, Any], landed: list[str]
+) -> None:
+    artifacts = facts["runs"][0]["artifacts"]
+    artifacts.append(artifacts[0] | {"id": 21, "created_at": "2026-12-07T09:04:58Z"})
+
+    assert sonar_coverage.select_reports(facts, CHECKOUT, MAIN)["python"] == 22
+
+
+def test_ambiguous_python_coverage_is_refused(facts: dict[str, Any], landed: list[str]) -> None:
     artifacts = facts["runs"][0]["artifacts"]
     artifacts.append(artifacts[0] | {"id": 25})
     with pytest.raises(
         ValueError, match="Expected one live coverage artifact from Python coverage"
     ):
-        sonar_coverage.select_reports(facts, COMMIT, MAIN)
+        sonar_coverage.select_reports(facts, CHECKOUT, MAIN)
 
 
 @pytest.fixture
@@ -557,7 +585,6 @@ def test_proven_main_analysis_runs_outside_release_ci_with_read_only_permissions
     assert document["permissions"] == {
         "actions": "read",
         "contents": "read",
-        "pull-requests": "read",
     }
     assert "concurrency" not in document
     job = document["jobs"]["sonar"]
@@ -642,7 +669,7 @@ def test_main_and_ci_scan_with_the_same_configuration_and_producer_names() -> No
             "sonar",
         )
     } == {
-        "merge_proof": "Proof from PR run",
+        "merge_proof": "Proof from merge queue run",
         "python_coverage": "Python coverage",
         "web_coverage": "Web coverage",
         "scientific": "Scientific libraries",

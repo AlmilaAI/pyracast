@@ -58,36 +58,36 @@ def push_needs(proof: str = "success", proven: object = "true", **results: str) 
 
 
 def test_every_passing_job_passes_the_aggregate() -> None:
-    assert ci_result.failures(needs(), "pull_request") == []
+    assert ci_result.failures(needs(), "pull_request", sonar_enabled=False) == []
 
 
 @pytest.mark.parametrize("result", ["failure", "cancelled", "skipped"])
 def test_a_job_that_did_not_pass_fails_the_aggregate(result: str) -> None:
-    assert ci_result.failures(needs(python_part=result, deployment="success"), "push") == [
-        "python_part"
-    ]
+    assert ci_result.failures(
+        needs(python_part=result, deployment="success"), "push", sonar_enabled=False
+    ) == ["python_part"]
 
 
 def test_sonar_may_be_skipped_because_its_needs_are_judged_on_their_own() -> None:
-    assert ci_result.failures(needs(sonar="skipped"), "push") == []
-    assert ci_result.failures(needs(sonar="skipped", python_part="failure"), "push") == [
-        "python_part"
-    ]
+    assert ci_result.failures(needs(sonar="skipped"), "push", sonar_enabled=False) == []
+    assert ci_result.failures(
+        needs(sonar="skipped", python_part="failure"), "push", sonar_enabled=False
+    ) == ["python_part"]
 
 
 @pytest.mark.parametrize("result", ["failure", "cancelled"])
 def test_a_sonar_run_that_did_not_pass_fails_the_aggregate(result: str) -> None:
-    assert ci_result.failures(needs(sonar=result), "push") == ["sonar"]
+    assert ci_result.failures(needs(sonar=result), "push", sonar_enabled=False) == ["sonar"]
 
 
 def test_every_failing_job_is_named_in_order() -> None:
     assert ci_result.failures(
-        needs(python_part="failure", deployment="cancelled"), "pull_request"
+        needs(python_part="failure", deployment="cancelled"), "pull_request", sonar_enabled=False
     ) == ["deployment", "python_part"]
 
 
 def test_a_push_proven_by_its_first_job_may_skip_the_suites_it_proved() -> None:
-    assert ci_result.failures(push_needs(), "push") == []
+    assert ci_result.failures(push_needs(), "push", sonar_enabled=False) == []
 
 
 @pytest.mark.parametrize(
@@ -116,20 +116,26 @@ def test_a_push_proven_by_its_first_job_may_skip_the_suites_it_proved() -> None:
 def test_skipped_suites_fail_without_a_proof_of_this_push(
     value: dict[str, Any], event: str
 ) -> None:
-    assert set(SUITES) <= set(ci_result.failures(value, event))
+    assert set(SUITES) <= set(ci_result.failures(value, event, sonar_enabled=False))
 
 
 def test_a_proven_push_still_needs_every_job_bound_to_its_commit() -> None:
     for name in ("deployment", "web_production", "audit"):
-        assert ci_result.failures(push_needs(**{name: "skipped"}), "push") == [name]
+        assert ci_result.failures(push_needs(**{name: "skipped"}), "push", sonar_enabled=False) == [
+            name
+        ]
 
 
 def test_a_push_whose_first_job_did_not_pass_fails_even_when_every_suite_ran() -> None:
     ran = {name: "success" for name in SUITES}
 
-    assert ci_result.failures(push_needs(proof="failure", **ran), "push") == ["merge_proof"]
-    assert ci_result.failures(push_needs(proof="skipped", **ran), "push") == ["merge_proof"]
-    assert ci_result.failures(push_needs(proven="false", **ran), "push") == []
+    assert ci_result.failures(push_needs(proof="failure", **ran), "push", sonar_enabled=False) == [
+        "merge_proof"
+    ]
+    assert ci_result.failures(push_needs(proof="skipped", **ran), "push", sonar_enabled=False) == [
+        "merge_proof"
+    ]
+    assert ci_result.failures(push_needs(proven="false", **ran), "push", sonar_enabled=False) == []
 
 
 @pytest.mark.parametrize(
@@ -138,7 +144,12 @@ def test_a_push_whose_first_job_did_not_pass_fails_even_when_every_suite_ran() -
 def test_a_run_that_is_not_a_push_skips_the_first_job(event: str, tree: str) -> None:
     ran = {name: "success" for name in SUITES}
 
-    assert ci_result.failures(push_needs(proof="skipped", same_tree=tree, **ran), event) == []
+    assert (
+        ci_result.failures(
+            push_needs(proof="skipped", same_tree=tree, **ran), event, sonar_enabled=False
+        )
+        == []
+    )
 
 
 @pytest.mark.parametrize(("sonar", "ran", "skipped"), [("success", 12, 1), ("skipped", 11, 2)])
@@ -260,7 +271,7 @@ def test_main_names_the_suites_a_proven_push_skipped(capsys: pytest.CaptureFixtu
     assert ci_result.main({"NEEDS": json.dumps(push_needs()), "GITHUB_EVENT_NAME": "push"}) == 0
     assert capsys.readouterr().out.splitlines()[-1] == (
         "All required CI checks passed. Jobs run: 4. "
-        "Jobs verified by the pull request: 7. Other jobs skipped: 2."
+        "Jobs verified by the merge queue run: 7. Other jobs skipped: 2."
     )
 
 
@@ -342,6 +353,8 @@ def test_the_aggregate_requires_the_exact_job_list(
         ("python_part", "push", "true", 0),
         ("same_tree", "pull_request", "false", 1),
         ("same_tree", "push", "false", 0),
+        ("same_tree", "merge_group", "false", 0),
+        ("python_part", "merge_group", "true", 1),
     ],
 )
 def test_only_the_event_and_proof_allow_a_required_job_to_skip(
@@ -352,3 +365,99 @@ def test_only_the_event_and_proof_allow_a_required_job_to_skip(
     jobs[job]["result"] = "skipped"
 
     assert ci_result.main({"NEEDS": json.dumps(jobs), "GITHUB_EVENT_NAME": event}) == expected
+
+
+def merge_group_needs(**results: str) -> dict[str, dict[str, object]]:
+    return needs(**({"merge_proof": "skipped", "same_tree": "skipped"} | results))
+
+
+def proven_merge_group_needs(skipped: str) -> dict[str, dict[str, object]]:
+    jobs = merge_group_needs(**{skipped: "skipped"})
+    jobs["merge_proof"] = {"result": "success", "outputs": {"proven": "true"}}
+    return jobs
+
+
+def not_run(name: str) -> str:
+    return f"| `{name}` | {ci_result.JOB_NAMES[name]} | Not run |"
+
+
+ALWAYS_RUN_ON_A_MERGE_GROUP = ("deployment", "web_production", "audit", *SUITES)
+
+
+@pytest.mark.parametrize(
+    ("jobs", "event", "sonar_enabled", "rows"),
+    [
+        pytest.param(merge_group_needs(sonar="skipped"), "merge_group", None, [], id="sonar unset"),
+        pytest.param(
+            merge_group_needs(sonar="skipped"), "merge_group", "false", [], id="sonar off"
+        ),
+        pytest.param(merge_group_needs(), "merge_group", "true", [], id="sonar passed"),
+        pytest.param(
+            merge_group_needs(sonar="skipped"),
+            "merge_group",
+            "true",
+            [not_run("sonar")],
+            id="sonar skipped while on",
+        ),
+        pytest.param(
+            needs(merge_proof="skipped", sonar="skipped"),
+            "pull_request",
+            "true",
+            [],
+            id="sonar skipped on a pull request",
+        ),
+        pytest.param(
+            push_needs(proven="false", sonar="skipped", **dict.fromkeys(SUITES, "success")),
+            "push",
+            "true",
+            [],
+            id="sonar skipped on a push",
+        ),
+        *(
+            pytest.param(
+                merge_group_needs(**{name: "skipped"}),
+                "merge_group",
+                "false",
+                [not_run(name)],
+                id=f"{name} skipped",
+            )
+            for name in ALWAYS_RUN_ON_A_MERGE_GROUP
+        ),
+        *(
+            pytest.param(
+                proven_merge_group_needs(name),
+                "merge_group",
+                "false",
+                [not_run(name)],
+                id=f"{name} skipped with a proof",
+            )
+            for name in SUITES
+        ),
+        pytest.param(
+            merge_group_needs(python_part="cancelled", sonar="cancelled"),
+            "merge_group",
+            "true",
+            [
+                "| `python_part` | Python tests | Cancelled |",
+                "| `sonar` | Sonar quality gate | Cancelled |",
+            ],
+            id="a cancelled run",
+        ),
+    ],
+)
+def test_a_merge_queue_run_may_skip_only_the_first_job_the_tree_check_and_sonar_while_off(
+    jobs: dict[str, dict[str, object]],
+    event: str,
+    sonar_enabled: str | None,
+    rows: list[str],
+    verdict_environment: dict[str, str],
+) -> None:
+    environ = {**verdict_environment, "NEEDS": json.dumps(jobs), "GITHUB_EVENT_NAME": event}
+    if sonar_enabled is not None:
+        environ["SONAR_ENABLED"] = sonar_enabled
+
+    status = ci_result.main(environ)
+
+    summary = Path(verdict_environment["GITHUB_STEP_SUMMARY"])
+    written = result_rows(summary.read_text(encoding="utf-8")) if summary.exists() else []
+    assert (status, written) == (1 if rows else 0, rows)

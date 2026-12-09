@@ -81,8 +81,6 @@ def test_every_uploaded_artifact_has_a_consumer_or_is_a_report() -> None:
                 ), name
         elif name.startswith("release-images-"):
             assert (source, identifier) == ("ci.yml", "deployment")
-        elif name.startswith("pr-tested-"):
-            assert (source, identifier) == ("ci.yml", "pr_tested")
         elif name.startswith("ci-tree-"):
             assert (source, identifier) == ("ci.yml", "same_tree")
             assert "listArtifactsForRepo" in str(ci_jobs()[identifier]["steps"])
@@ -116,10 +114,12 @@ def test_every_ci_download_reads_the_artifact_ids_its_producers_uploaded() -> No
                 assert set(options) == {
                     "pattern",
                     "path",
+                    "merge-multiple",
                     "github-token",
                     "run-id",
                     "digest-mismatch",
                 }
+                assert options["merge-multiple"] is True
                 assert options["github-token"] == "${{ github.token }}"
                 assert options["run-id"] == "${{ github.run_id }}"
                 assert options["digest-mismatch"] == "error"
@@ -180,7 +180,12 @@ def test_sonar_project_identity_comes_from_the_repository_variables() -> None:
         "SONAR_PROJECT_KEY": "${{ vars.SONAR_PROJECT_KEY }}",
         "SONAR_ORGANIZATION": "${{ vars.SONAR_ORGANIZATION }}",
     }
-    assert "with" not in scan
+    assert scan["with"] == {
+        "args": "${{ github.event_name == 'merge_group' && "
+        "format('-Dsonar.pullrequest.key={0} -Dsonar.pullrequest.branch={1} "
+        "-Dsonar.pullrequest.base=main', steps.queued.outputs.pull_request, "
+        "steps.queued.outputs.branch) || '' }}"
+    }
 
 
 def test_no_consumer_derives_an_artifact_from_the_run_attempt() -> None:
@@ -189,7 +194,10 @@ def test_no_consumer_derives_an_artifact_from_the_run_attempt() -> None:
             assert "github.run_attempt" not in str(job), identifier
 
 
-def test_only_the_closing_jobs_read_numbered_evidence_uploaded_by_successful_parts() -> None:
+PART_TESTS = {"python": "tests", "web": "build_and_test"}
+
+
+def test_only_the_closing_jobs_read_numbered_evidence_uploaded_by_finished_parts() -> None:
     jobs = ci_jobs()
     patterns = {}
     for name, job in jobs.items():
@@ -197,7 +205,7 @@ def test_only_the_closing_jobs_read_numbered_evidence_uploaded_by_successful_par
             if pattern := download["with"].get("pattern"):
                 assert name not in patterns
                 patterns[name] = pattern
-                assert not download["with"].get("merge-multiple")
+                assert download["with"]["merge-multiple"] is True
                 assert download["with"]["digest-mismatch"] == "error"
     assert patterns == {"python_coverage": "python-part-*", "web_coverage": "web-part-*"}
 
@@ -208,8 +216,17 @@ def test_only_the_closing_jobs_read_numbered_evidence_uploaded_by_successful_par
             for candidate in job["steps"]
             if uses(candidate, UPLOAD) and candidate["with"]["name"].startswith(f"{suite}-part-")
         ]
-        assert evidence.get("if", "success()") in {"success()", "${{ success() }}"}
+        tests = PART_TESTS[suite]
+        assert evidence["if"] == (
+            f"${{{{ !cancelled() && (steps.{tests}.outcome == 'success' || "
+            f"steps.{tests}.outcome == 'failure') }}}}"
+        )
         assert evidence["with"]["name"] == f"{suite}-part-${{{{ matrix.part }}}}"
+        assert all(
+            f"{suite}-part-*/" in line
+            for line in evidence["with"]["path"].splitlines()
+            if line.strip()
+        )
         assert evidence["with"]["if-no-files-found"] == "error"
         assert evidence["with"]["overwrite"] is True
         assert evidence["with"]["retention-days"] == 1
@@ -244,7 +261,25 @@ def test_the_release_downloads_and_verifies_the_images_its_authorization_selecte
             "CI_RUN_ID": "${{ needs.authorize.outputs.ci_run_id }}",
             "CI_RUN_ATTEMPT": "${{ needs.authorize.outputs.ci_run_attempt }}",
         }
-        assert "github.run_attempt" not in str(jobs[identifier])
+        attempt_readers = [
+            candidate.get("env")
+            for candidate in jobs[identifier]["steps"]
+            if "github.run_attempt" in str(candidate)
+        ]
+        assert "github.run_attempt" not in str(
+            {key: value for key, value in jobs[identifier].items() if key != "steps"}
+        )
+        assert attempt_readers == (
+            [
+                {
+                    "AUTOMATIC_RELEASE": (
+                        "${{ github.event_name == 'workflow_run' && github.run_attempt == 1 }}"
+                    )
+                }
+            ]
+            if identifier == "deploy"
+            else []
+        )
 
 
 def test_the_release_judges_the_ci_attempt_that_triggered_it() -> None:
@@ -258,9 +293,13 @@ def test_the_release_judges_the_ci_attempt_that_triggered_it() -> None:
         "github.rest.actions.getWorkflowRunAttempt({ ...repository, "
         "run_id: Number(source.id), attempt_number: Number(source.run_attempt), })"
     ) in script
+    assert "jobs = await attemptJobs(github, repository, run);" in script
+    run_facts = " ".join(
+        (WORKFLOWS.parent / "scripts/run_facts.cjs").read_text(encoding="utf-8").split()
+    )
     assert (
         "github.paginate(github.rest.actions.listJobsForWorkflowRunAttempt, { ...repository, "
         "run_id: run.id, attempt_number: run.run_attempt, per_page: 100, })"
-    ) in script
+    ) in run_facts
     assert "getWorkflowRun(" not in script
     assert "listJobsForWorkflowRun," not in script

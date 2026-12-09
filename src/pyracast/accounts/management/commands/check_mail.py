@@ -35,7 +35,7 @@ def sample_message(recipient: str) -> EmailMultiAlternatives:
     return message
 
 
-# Operators and the release script read these exit codes; docs/DEPLOYMENT.md lists them.
+# Operators and the release script read these exit codes.
 EXIT_CODES = {
     MailFailure.CONFIGURATION_INVALID: 2,
     MailFailure.CREDENTIALS_REJECTED: 3,

@@ -177,6 +177,10 @@ class Session:
     object: str
     release: str
     replaced: bool
+    restoring: bool = False
+
+
+SESSION_FIELDS = frozenset(field.name for field in dataclasses.fields(Session))
 
 
 @dataclasses.dataclass(frozen=True)
@@ -189,6 +193,10 @@ class Host:
     lock: Path = RELEASE_LOCK
     state: Path = Path("/var/lib/pyracast/reset")
     environment: Path = Path("/run/pyracast")
+
+    @property
+    def release_run(self) -> Path:
+        return self.marker.with_name("release-run")
 
     @property
     def session(self) -> Path:
@@ -418,12 +426,31 @@ def current_session(host: Host) -> Session | None:
     # session whose identity the marker no longer holds belongs to a maintenance that has ended.
     if not host.session.is_file() or not host.marker.is_file():
         return None
-    session = Session(**json.loads(host.session.read_text()))
+    # A newer installer may write fields this release does not declare; they are ignored.
+    data = json.loads(host.session.read_text())
+    if not isinstance(data, dict):
+        raise TypeError("the session is not a JSON object")
+    session = Session(**{key: value for key, value in data.items() if key in SESSION_FIELDS})
+    if not isinstance(session.marker, str):
+        raise TypeError("the session names no marker identity")
     return session if host.marker.read_text().strip() == session.marker else None
 
 
+def session_record(session: Session) -> dict[str, object]:
+    # Helpers released before this field refuse it, so it is written only when true.
+    record = dataclasses.asdict(session)
+    if not session.restoring:
+        del record["restoring"]
+    return record
+
+
 def save_session(host: Host, session: Session) -> None:
-    write_synced(host.session, json.dumps(dataclasses.asdict(session), indent=2, sort_keys=True))
+    write_synced(host.session, json.dumps(session_record(session), indent=2, sort_keys=True))
+
+
+def withdraw_release_run(host: Host) -> None:
+    # A release's automatic retry refuses once a helper command has taken the maintenance over.
+    write_synced(host.release_run, "withdrawn\n")
 
 
 def marker_identity(host: Host) -> str:
@@ -949,6 +976,7 @@ def prepare(host: Host) -> None:
         if not site_ready(host, attempts=0):
             raise RefusedError("The site does not answer /health/ready/ with ok.")
         host.state.mkdir(mode=0o700, parents=True, exist_ok=True)
+        withdraw_release_run(host)
         step(f"Blocking automatic starts with {host.marker}")
         identity = uuid.uuid4().hex
         write_synced(host.marker, identity)
@@ -969,27 +997,41 @@ def prepare(host: Host) -> None:
     print_prepared(host, record, solcast)
 
 
+def require_unchanged_database(host: Host) -> None:
+    if not host.marker.exists():
+        raise RefusedError(f"{host.marker} does not exist; abort runs only during maintenance.")
+    session = current_session(host)
+    if session is not None and session.replaced:
+        raise RefusedError(
+            "the database changed in this maintenance; starting the previous release now "
+            "would serve it without the data it served. Run "
+            f"{host.command(f'restore --confirm {session.object}')}"
+        )
+
+
+def start_support_of_current(host: Host) -> None:
+    write_runtime_secrets(host)
+    start_support(host)
+
+
+def serve_current_release(host: Host) -> None:
+    """The caller holds the release lock."""
+    if not release_serves(host):
+        raise RefusedError(
+            f"The release in {host.release} cannot serve database pyracast: migrate --check "
+            "reports unapplied migrations. Bring the data back with restore --confirm OBJECT "
+            "(see 'A release that fails during maintenance' in the deployment guide)."
+        )
+    start_release(host)
+    end_session(host)
+
+
 def abort(host: Host) -> None:
     with release_lock(host):
-        if not host.marker.exists():
-            raise RefusedError(f"{host.marker} does not exist; abort runs only during maintenance.")
-        session = current_session(host)
-        if session is not None and session.replaced:
-            raise RefusedError(
-                "the database changed in this maintenance; starting the previous release now "
-                "would serve it without the data it served. Run "
-                f"{host.command(f'restore --confirm {session.object}')}"
-            )
-        write_runtime_secrets(host)
-        start_support(host)
-        if not release_serves(host):
-            raise RefusedError(
-                f"The release in {host.release} cannot serve database pyracast: migrate --check "
-                "reports unapplied migrations. Bring the data back with restore --confirm OBJECT "
-                "(see 'A release that fails during maintenance' in the deployment guide)."
-            )
-        start_release(host)
-        end_session(host)
+        require_unchanged_database(host)
+        withdraw_release_run(host)
+        start_support_of_current(host)
+        serve_current_release(host)
     print("The previous release serves again and the marker is removed. Nothing else to do.")
 
 
@@ -998,12 +1040,13 @@ def reset(host: Host, name: str) -> None:
     with release_lock(host):
         require_maintenance(host)
         session = current_session(host)
-        if session is None or session.object != name:
+        if session is None or session.object != name or PRERESET not in name or session.restoring:
             raise RefusedError(
-                f"{name} is not the archive that prepare verified in this maintenance. "
-                "Run prepare first and confirm the object it printed."
+                f"{name} is not the pre-reset archive that prepare verified in this maintenance, "
+                "or a restore holds it. Run prepare first and confirm the object it printed."
             )
         verified_record(host, name)
+        withdraw_release_run(host)
         write_runtime_secrets(host)
         start_support(host)
         require_roles(host)
@@ -1039,12 +1082,17 @@ def restore(host: Host, name: str) -> None:
                 f"{name} holds no applied migration, so no release can serve it. Name the archive "
                 "prepare printed, or the pre-release dump of a release that failed without a reset."
             )
+        # The claim precedes every change: neither the host nor a release takes this maintenance.
+        withdraw_release_run(host)
+        release = host.release.resolve().name
+        identity = marker_identity(host)
+        save_session(
+            host,
+            Session(marker=identity, object=name, release=release, replaced=True, restoring=True),
+        )
         start_support(host)
         require_roles(host)
         purge_queues(host)
-        release = host.release.resolve().name
-        identity = marker_identity(host)
-        save_session(host, Session(marker=identity, object=name, release=release, replaced=True))
         recreate_database(host)
         restore_live(host, archive)
         provision(host)
@@ -1087,10 +1135,9 @@ def stop_outcome(problem: BaseException | None) -> str:
     return "interrupted" if isinstance(problem, KeyboardInterrupt) else "failed"
 
 
-def print_failed_start(host: Host, options: argparse.Namespace, error: StartFailedError) -> None:
-    rerun = "abort" if options.command == "abort" else f"restore --confirm {options.confirm}"
+def print_failed_start(host: Host, what: str, rerun: str, error: StartFailedError) -> None:
     shown = shlex.quote(error.identity.strip())
-    lines = [outcome(options.command, error.failure)]
+    lines = [outcome(what, error.failure)]
     lines += [outcome(what, problem) for what, problem in error.problems]
     lines += [
         f"{name} arrived after the start failed; every cleanup step was still attempted."
@@ -1116,7 +1163,7 @@ def print_failed_start(host: Host, options: argparse.Namespace, error: StartFail
         lines.append("No application container runs: the site is down.")
     if error.marker != "held":
         steps.append(f"write the identity back with printf %s {shown} > {host.marker} && sync")
-    steps.append(f"run {host.command(rerun)} again")
+    steps.append(f"run {rerun} again")
     lines.append("Next: " + "; then ".join(steps) + ".")
     print_safely("\n".join(lines), error=True)
 
@@ -1178,8 +1225,9 @@ def command_line(arguments: list[str] | None) -> int:
         print(f"Refused: {error} No data was changed.", file=sys.stderr)
         return 2
     except StartFailedError as error:
+        rerun = "abort" if options.command == "abort" else f"restore --confirm {options.confirm}"
         try:
-            print_failed_start(host, options, error)
+            print_failed_start(host, options.command, host.command(rerun), error)
         finally:
             restore_signals(error.handlers, error.signals)
         return 130 if error.interrupted else 1

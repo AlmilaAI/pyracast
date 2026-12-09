@@ -25,6 +25,7 @@ OPTIONAL_INTEGER = Kind("an integer or null", lambda value: value is None or _in
 TEXT = Kind("text", _text)
 OPTIONAL_TEXT = Kind("text or null", lambda value: value is None or _text(value))
 INTEGERS = Kind("a list of integers", _integers)
+BOOLEAN = Kind("a boolean", lambda value: isinstance(value, bool))
 
 
 def texts(allowed: Collection[str]) -> Kind:

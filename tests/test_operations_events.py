@@ -448,3 +448,83 @@ def test_steps_waiting_page_through_their_own_policy_at_most_every_four_hours(
     assert operations_alerts()["delivery"] == "pyracast_delivery_unhealthy"
     assert alert_rates() == {"steps_waiting": "14400s"}
     assert 'period = lookup(each.value, "rate_limit", "3600s")' in policy
+
+
+RELEASE_RECOVERY_STATES = {
+    "unrecognized_marker",
+    "unreadable",
+    "postgres_upgrade",
+    "migration_may_have_started",
+    "support_changed",
+    "attempts_spent",
+    "start_failed",
+    "restart_inputs_unavailable",
+    "over_an_hour",
+}
+RECOVERY_TEXTS = (
+    RUNBOOK,
+    ROOT / "docs/flows/release-pipeline.md",
+    ROOT / "docs/flows/host-supervision-and-alerting.md",
+    DEPLOY / "release_recovery.py",
+)
+
+
+def test_a_release_the_host_recovered_is_recorded_without_a_notification() -> None:
+    event = EVENTS["pyracast_release_recovered"]
+
+    assert event.severity == "WARNING"
+    assert event.alerts == operations_events.Silent(
+        "the host finished what an interrupted release or recovery left; an interrupted "
+        "release must be released again"
+    )
+    assert event.sample == {"revision": "a" * 40, "recovery": "database_unchanged"}
+    assert {call.fields for call in writes()["pyracast_release_recovered"]} == {
+        frozenset({"revision", "recovery"})
+    }
+
+
+def test_every_blocked_release_line_names_the_state_the_host_assessed() -> None:
+    assert EVENTS["pyracast_release_blocked"].sample == {
+        "hours": 2.0,
+        "recovery": "migration_may_have_started",
+    }
+    assert {call.fields for call in writes()["pyracast_release_blocked"]} == {
+        frozenset({"hours", "recovery"})
+    }
+
+
+def test_the_release_blocked_alert_extracts_the_state_and_shows_it() -> None:
+    alerts = re.search(r"^  operations_alerts = \{\n(.*?)\n  \}$", monitoring(), re.S | re.M)
+    policy = " ".join(
+        resources(monitoring(), "google_monitoring_alert_policy")["operations"].split()
+    )
+
+    assert alerts
+    assert (
+        'description = "A release keeps the site in maintenance and the host cannot recover it '
+        'by itself, or has for more than an hour." }'
+    ) in alerts[1]
+    assert 'each.key == "release_blocked" ? { recovery = "EXTRACT(jsonPayload.recovery)" }' in (
+        policy
+    )
+    assert 'each.key == "release_blocked" ? " State: $${log.extracted_label.recovery}."' in policy
+
+
+def test_the_runbook_says_what_to_do_in_each_state_the_host_reports() -> None:
+    section = re.search(
+        r"^#### Host recovery states\n(.*?)(?=^#)", RUNBOOK.read_text(encoding="utf-8"), re.S | re.M
+    )
+    ((_, means, _, _),) = [
+        row for row in runbook_rows() if row[0] == "`pyracast_release_recovered`"
+    ]
+
+    assert section
+    listed = re.findall(r"^- `([a-z_]+)`: \S", section[1], re.M)
+    assert sorted(listed) == sorted(
+        RELEASE_RECOVERY_STATES
+        | {"database_unchanged", "unit_start_unfinished", "unit_start_failed"}
+    )
+    assert "`database_unchanged`" in means
+    assert "`unit_start_unfinished`" in means
+    for path in RECOVERY_TEXTS:
+        assert "within a minute" not in path.read_text(encoding="utf-8"), path

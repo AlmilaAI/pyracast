@@ -5,7 +5,7 @@
 | `open_blend_parity.json` | Synthetic plant, four members' hourly weather and runs, meter readings, and six cases with their expected days. |
 | `open_blend_chain.npz` | `starts`, `daylight`, `mid_elevation`, and 1560 × 6 float64 matrices in MW for `<member>_power` and `<member>_clear`. |
 | `open_blend_parity.manifest.json` | SHA-256 and byte counts for both data files, hashes of the generating code, library versions, and the time written. |
-| `chain_golden.json` | Reference solar positions, daylight flags and plant chain matrices at synthetic sites; `IRRADIANCE.md`, "Forecast method chain", describes them. |
+| `chain_golden.json` | Reference solar positions, daylight flags and plant chain matrices at synthetic sites; `FORECAST_METHOD.md`, "Weather-to-power chain", describes them. |
 | `chain_golden.manifest.json` | SHA-256 and byte count of `chain_golden.json` and hashes of the generating code. |
 
 The tests check each data file's SHA-256 hash and byte count against its manifest and enforce the size limits.

@@ -1,8 +1,10 @@
 import importlib
+import json
 import os
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager
+from datetime import datetime
 from pathlib import Path
 from typing import IO
 
@@ -79,6 +81,22 @@ def minimum_age(mark: object) -> float:
         if isinstance(then, int | float) and not isinstance(then, bool) and 0 <= then <= uptime:
             return uptime - then
     return uptime
+
+
+def release_blocked_since(marker: Path) -> float | None:
+    # The installer records the start in the marker it creates; a marker of the reset helper,
+    # or of an installer before that record, counts from its file time, which no attempt renews.
+    try:
+        modified = marker.stat().st_mtime
+    except FileNotFoundError:
+        return None
+    try:
+        began = datetime.fromisoformat(json.loads(marker.read_text())["started_at"])
+    except FileNotFoundError:
+        return None
+    except (ValueError, TypeError, KeyError):
+        return modified
+    return began.timestamp() if began.tzinfo is not None else modified
 
 
 def wait_for_lock(stream: IO[str], wait_seconds: float) -> bool:

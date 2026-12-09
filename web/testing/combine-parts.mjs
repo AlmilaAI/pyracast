@@ -14,9 +14,20 @@ function pathsOverlap(first, second) {
     );
 }
 
-async function combine(artifacts) {
+function partCount(options) {
+    const values = options.filter((option) => option.startsWith("--parts="));
+    const count = Number(values[0]?.slice("--parts=".length));
+    if (values.length !== options.length || values.length !== 1)
+        throw new Error("Supply the part count as --parts=COUNT");
+    if (!Number.isSafeInteger(count) || count < 2)
+        throw new Error("The part count must be an integer of at least 2");
+    return count;
+}
+
+async function combine(artifacts, ...options) {
     if (!artifacts)
         throw new Error("Supply the directory of downloaded web parts");
+    const count = partCount(options);
     const webRoot = path.resolve(import.meta.dirname, "..");
     if (
         realpathSync(".") === realpathSync(webRoot) &&
@@ -29,16 +40,22 @@ async function combine(artifacts) {
     const root = path.resolve(artifacts);
     const output = path.resolve("coverage");
     const resolvedOutput = existsSync(output) ? realpathSync(output) : output;
+    // No part uploaded evidence when the download root is absent.
+    const resolvedRoot = existsSync(root) ? realpathSync(root) : root;
     if (
         pathsOverlap(root, output) ||
-        pathsOverlap(realpathSync(root), resolvedOutput)
+        pathsOverlap(resolvedRoot, resolvedOutput)
     )
         throw new Error(
             `The artifact directory overlaps the coverage output directory: ${root} and ${output}`,
         );
     rmSync(output, { recursive: true, force: true });
     mkdirSync(output);
-    const env = { ...process.env, COVERAGE_PARTS: root };
+    const env = {
+        ...process.env,
+        COVERAGE_PARTS: root,
+        COVERAGE_PART_COUNT: String(count),
+    };
     delete env.PLAYWRIGHT_COVERAGE;
     delete env.NODE_V8_COVERAGE;
     const reporter = fileURLToPath(
@@ -61,7 +78,7 @@ async function combine(artifacts) {
 }
 
 try {
-    await combine(process.argv[2]);
+    await combine(...process.argv.slice(2));
 } catch (error) {
     console.error(error);
     process.exitCode = 1;

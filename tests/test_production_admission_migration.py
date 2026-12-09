@@ -49,7 +49,7 @@ def stored_tables() -> dict[str, tuple[tuple[str, ...], list[str]]]:
 def test_refused_production_admission_preserves_every_table(
     monkeypatch: pytest.MonkeyPatch, case: str, refusal: str
 ) -> None:
-    system, plant = make_plant(monkeypatch, eic="40W000000000841Z")
+    system, plant = make_plant(monkeypatch, eic="40W000000000841Y")
     sibling = sibling_plant(system)
     schema = migrate_schema(("metering", "0011_official_schedule_job_refused_call"))
     meters = historical_rows(schema, EpiasConnection)
@@ -58,14 +58,14 @@ def test_refused_production_admission_preserves_every_table(
         connected_by_id=system.admin.pk,
         enabled=case == "duplicate",
         provider_plant_id=0 if case == "zero_id" else 1,
-        eic="invalid" if case == "invalid_code" else "40W000000000841Z",
+        eic="invalid" if case == "invalid_code" else "40W000000000841Y",
     )
     if case == "duplicate":
         meters.create(
             plant_id=sibling.pk,
             connected_by_id=system.admin.pk,
             provider_plant_id=2,
-            eic="40W000000000841Z",
+            eic="40W000000000841Y",
         )
     if case == "declaration":
         assert sibling.current_configuration_id is not None

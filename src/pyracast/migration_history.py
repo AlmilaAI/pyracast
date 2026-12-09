@@ -86,6 +86,8 @@ HISTORY: tuple[tuple[str, str], ...] = (
     ("notifications", "0017_drop_reminder_departure_mark"),
     ("notifications", "0018_delivery_today_issue"),
     ("notifications", "0019_mailbox_only_bcc"),
+    ("notifications", "0020_prepared_message_before_marker_not_valid"),
+    ("notifications", "0021_validate_prepared_message_before_marker"),
     ("plants", "0001_initial"),
     ("plants", "0002_plant_event_action_and_calibration_error_checks"),
     ("plants", "0003_lease_check_and_observation_trigger"),

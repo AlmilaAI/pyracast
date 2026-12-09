@@ -2525,6 +2525,7 @@ export interface components {
             mounting_type: components["schemas"]["MountingTypeEnum"];
             /** Format: date */
             production_start: string;
+            /** @description 16 characters once spaces and invisible characters are removed; letters are upper-cased. */
             eic?: string;
             /** Format: double */
             dc_capacity_mw: number;
@@ -2576,6 +2577,7 @@ export interface components {
             mounting_type: components["schemas"]["MountingTypeEnum"];
             /** Format: date */
             production_start: string;
+            /** @description 16 characters once spaces and invisible characters are removed; letters are upper-cased. */
             eic?: string;
             /** @description The parameters_revision the change was made from. */
             expected_revision: number;
@@ -3163,6 +3165,7 @@ export interface components {
             mounting_type: components["schemas"]["MountingTypeEnum"];
             /** Format: date */
             production_start: string;
+            /** @description 16 characters once spaces and invisible characters are removed; letters are upper-cased. */
             eic?: string;
             /** Format: double */
             dc_capacity_mw: number;

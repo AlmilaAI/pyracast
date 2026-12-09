@@ -1,6 +1,7 @@
 import ast
 import contextlib
 import dataclasses
+import functools
 import gzip
 import json
 import re
@@ -494,7 +495,6 @@ def test_once_the_database_changed_the_helper_refuses_every_other_recovery(
         "not json",
         json.dumps([ARCHIVE]),
         json.dumps({key: REPLACED[key] for key in ("marker", "object", "replaced")}),
-        json.dumps(REPLACED | {"x": 1}),
         json.dumps(REPLACED | {"object": "postgres/x.dump; touch /x"}),
     ],
 )
@@ -614,9 +614,9 @@ def test_both_helpers_read_the_session_the_installer_records(tmp_path: Path, hel
         check=True,
     )
 
-    assert json.loads(result.stdout) == json.loads(
-        maintenance.host.session.read_text(encoding="utf-8")
-    )
+    read = json.loads(result.stdout)
+    assert read.pop("restoring", False) is False
+    assert read == json.loads(maintenance.host.session.read_text(encoding="utf-8"))
 
 
 @pytest.mark.parametrize("helper", ["current", "main", "previous"])
@@ -874,6 +874,7 @@ def test_a_recovery_point_that_cannot_be_recorded_keeps_only_a_dump_the_session_
 def cli_host(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Maintenance:
     maintenance = Maintenance(tmp_path / "host")
     monkeypatch.setattr(reset_database, "load_host", lambda config: maintenance.host)
+    monkeypatch.setattr(release_record, "admission_host", lambda config: maintenance.host)
     return maintenance
 
 
@@ -886,8 +887,9 @@ def test_the_record_command_prints_the_recovery_point_and_the_recovery_reads_it(
 
     assert release_record.main(["/etc/pyracast/host.json", "record", record]) == 0
     assert name in capsys.readouterr().out
-    assert release_record.main(["/etc/pyracast/host.json", "recovery"]) == 0
-    assert maintenance.host.command(f"restore --confirm {name}") in capsys.readouterr().out
+    assert maintenance.host.command(f"restore --confirm {name}") in release_record.recovery(
+        maintenance.host
+    )
     assert release_record.main(["/etc/pyracast/host.json"]) == 2
 
 
@@ -907,14 +909,123 @@ def test_a_record_that_cannot_be_written_fails_with_its_reason(
     assert "disk failed" in capsys.readouterr().err
 
 
-def test_the_recovery_command_names_an_unreadable_host_configuration(
+def test_the_record_commands_name_an_unreadable_host_configuration(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     config = tmp_path / "host.json"
     config.write_text("{}", encoding="utf-8")
 
-    assert release_record.main([str(config), "recovery"]) == 1
+    assert release_record.main([str(config), "discard"]) == 1
     assert release_record.main([str(config), "record", str(tmp_path / "record.json")]) == 1
     error = capsys.readouterr().err
     assert str(config) in error
     assert "backup_bucket" in error
+
+
+def interrupted_restore(maintenance: Maintenance) -> None:
+    maintenance.release(migrates=True)
+    session = json.loads(maintenance.host.session.read_text(encoding="utf-8"))
+    maintenance.host.session.write_text(json.dumps(session | {"restoring": True}))
+
+
+def test_a_release_refuses_a_maintenance_an_interrupted_restore_holds(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    maintenance = cli_host(tmp_path, monkeypatch)
+    interrupted_restore(maintenance)
+    session = maintenance.host.session.read_bytes()
+    restore = maintenance.host.command(f"restore --confirm {maintenance.runs[0]}")
+
+    assert release_record.main(["/etc/pyracast/host.json", "admit"]) == 2
+
+    assert capsys.readouterr().err == (
+        "An interrupted restore holds this maintenance; a release now would start on a partly "
+        f"restored database. Run {restore} again first. Nothing was changed.\n"
+    )
+    assert maintenance.host.session.read_bytes() == session
+
+
+@pytest.mark.parametrize(
+    "scenario", ["no maintenance", "release failed in migrate", "prepared", "unreadable session"]
+)
+def test_a_release_is_admitted_unless_a_restore_holds_the_maintenance(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    scenario: str,
+) -> None:
+    maintenance = cli_host(tmp_path, monkeypatch)
+    match scenario:
+        case "release failed in migrate":
+            maintenance.release(migrates=True)
+        case "prepared":
+            maintenance.prepare()
+        case "unreadable session":
+            maintenance.host.marker.write_text("m", encoding="utf-8")
+            maintenance.host.state.mkdir()
+            maintenance.host.session.write_text("not json", encoding="utf-8")
+
+    assert release_record.main(["/etc/pyracast/host.json", "admit"]) == 0
+
+    assert capsys.readouterr() == ("", "")
+
+
+# Host configurations that lack or break a setting admit's question does not need.
+UNRELATED_CONFIGURATIONS = {
+    "no runtime secret version": '{"backup_bucket": "pyracast-backups"}',
+    "no backup bucket": '{"runtime_secret_version": "1"}',
+    "invalid backup bucket": '{"backup_bucket": "Not a bucket", "runtime_secret_version": "1"}',
+    "unreadable": "not json",
+}
+
+
+def configured_at_host_paths(
+    maintenance: Maintenance, configuration: str, monkeypatch: pytest.MonkeyPatch
+) -> Path:
+    """The real host configuration file, with the host's fixed paths moved into the test's state."""
+    config = maintenance.state.parent / "host.json"
+    config.write_text(UNRELATED_CONFIGURATIONS[configuration], encoding="utf-8")
+    located = functools.partial(
+        reset_database.Host, marker=maintenance.host.marker, state=maintenance.host.state
+    )
+    monkeypatch.setattr(reset_database, "Host", located)
+    monkeypatch.setattr(release_record, "Host", located)
+    return config
+
+
+@pytest.mark.parametrize("configuration", UNRELATED_CONFIGURATIONS)
+def test_a_claimed_restore_refuses_a_release_whatever_else_the_configuration_holds(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    configuration: str,
+) -> None:
+    maintenance = Maintenance(tmp_path / "host")
+    interrupted_restore(maintenance)
+    config = configured_at_host_paths(maintenance, configuration, monkeypatch)
+    restore = dataclasses.replace(maintenance.host, config=config).command(
+        f"restore --confirm {maintenance.runs[0]}"
+    )
+
+    assert release_record.main([str(config), "admit"]) == 2
+
+    assert capsys.readouterr().err == (
+        "An interrupted restore holds this maintenance; a release now would start on a partly "
+        f"restored database. Run {restore} again first. Nothing was changed.\n"
+    )
+
+
+@pytest.mark.parametrize("configuration", UNRELATED_CONFIGURATIONS)
+def test_an_unclaimed_marker_admits_a_release_whatever_else_the_configuration_holds(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    configuration: str,
+) -> None:
+    maintenance = Maintenance(tmp_path / "host")
+    maintenance.release(migrates=True)
+    config = configured_at_host_paths(maintenance, configuration, monkeypatch)
+
+    assert release_record.main([str(config), "admit"]) == 0
+
+    assert capsys.readouterr() == ("", "")

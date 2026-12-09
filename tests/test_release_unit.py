@@ -119,6 +119,25 @@ def test_start_runs_the_installer_in_a_transient_unit_and_follows_it(host: Host)
     ]
 
 
+@pytest.mark.parametrize("automatic", [True, False])
+def test_only_an_automatic_start_tells_the_installer_it_is_automatic(
+    host: Host, monkeypatch: pytest.MonkeyPatch, automatic: bool
+) -> None:
+    host.exit_status = "0\n"
+    monkeypatch.setattr(release_unit, "stage_directory", lambda value: Path(value))
+    options = ["--automatic"] if automatic else []
+
+    assert release_unit.main(["start", *options, str(host.stage), SHA, *IMAGES]) == 0
+
+    started = host.commands[0]
+    options_before_command = started[: started.index("--")]
+    assert started[0] == "systemd-run"
+    assert [option for option in started if option.startswith("--setenv")] == (
+        ["--setenv=RELEASE_AUTOMATIC=1"] if automatic else []
+    )
+    assert ("--setenv=RELEASE_AUTOMATIC=1" in options_before_command) is automatic
+
+
 def test_run_executes_the_bundled_installer_and_records_its_status(host: Host) -> None:
     host.installer_status = 45
 
@@ -185,7 +204,7 @@ def test_main_dispatches_each_subcommand(
     calls: list[tuple[str, Path, list[str]]] = []
 
     def recorder(name: str, status: int) -> Any:
-        def record(stage: Path, values: list[str] | None = None) -> int:
+        def record(stage: Path, values: list[str] | None = None, **_options: object) -> int:
             calls.append((name, stage, values or []))
             return status
 

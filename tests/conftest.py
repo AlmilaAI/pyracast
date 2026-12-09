@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 from django.conf import settings as django_settings
 from django.core.cache import caches
+from django.db import connections
 from django.db.backends.base.base import NO_DB_ALIAS, BaseDatabaseWrapper
 from django.db.backends.signals import connection_created
 from django.utils.log import configure_logging
@@ -47,6 +48,7 @@ TOOLING = frozenset(
         "test_deployment_watchdog",
         "test_dev_dependencies",
         "test_dev_launcher",
+        "test_documentation",
         "test_same_tree",
         "test_edge_gate",
         "test_er_diagram",
@@ -57,6 +59,7 @@ TOOLING = frozenset(
         "test_host_secrets",
         "test_image_scans",
         "test_infrastructure_settings",
+        "test_merge_queue",
         "test_npm_audit",
         "test_openmeteo_access",
         "test_openmeteo_script",
@@ -71,6 +74,7 @@ TOOLING = frozenset(
         "test_release_authorization",
         "test_release_environment",
         "test_release_images",
+        "test_release_recovery",
         "test_release_scope",
         "test_release_unit",
         "test_release_workflow",
@@ -112,6 +116,7 @@ SUBPROCESS = frozenset(
         "test_pytest_shard",
         "test_release_authorization",
         "test_release_images",
+        "test_release_recovery",
         "test_release_scope",
         "test_release_workflow",
         "test_shutdown_process",
@@ -119,48 +124,20 @@ SUBPROCESS = frozenset(
         "test_sonar_configuration",
         "test_sonar_main",
         "test_test_settings",
+        "test_translations",
     }
 )
-MIGRATION = frozenset(
-    {
-        "test_approval_migrations",
-        "test_calibration_preparation_migration",
-        "test_calibration_wait_migration",
-        "test_capacity_migration",
-        "test_collection_outcome_migration",
-        "test_collection_times_migration",
-        "test_declaration_migration",
-        "test_delivery_metadata_migration",
-        "test_epias_revision_migration",
-        "test_hosted_weather_version_migration",
-        "test_invariant_migrations",
-        "test_invitation_lifecycle_migration",
-        "test_invitation_link_migration",
-        "test_invitation_role_migration",
-        "test_ledger_invitation_and_recipient_migrations",
-        "test_location_request_migration",
-        "test_method_issue_origin_migration",
-        "test_meter_period_migration",
-        "test_method_issue_stages_migration",
-        "test_official_schedule_refusal_migration",
-        "test_official_schedule_returns_migration",
-        "test_plan_link_migration",
-        "test_plant_parameters_migration",
-        "test_platform_membership_migration",
-        "test_production_admission_migration",
-        "test_provider_key_fingerprint_migration",
-        "test_purge_warning_migration",
-        "test_recipient_role_migration",
-        "test_reminder_departure_mark_migration",
-        "test_reminder_recipient_migration",
-        "test_schema_naming_migrations",
-        "test_submission_change_time_migration",
-        "test_support_read_resource_migration",
-        "test_vocabulary_migrations",
-        "test_weather_removal_migration",
-        "test_workspace_name_migration",
-    }
-)
+
+
+def migration_modules(tests: Path) -> frozenset[str]:
+    return frozenset(
+        path.stem
+        for path in tests.glob("test_*.py")
+        if path.stem.endswith(("_migration", "_migrations"))
+    )
+
+
+MIGRATION = migration_modules(Path(__file__).resolve().parent)
 # Modules that drive every writer of the tables with stored invariants. After each passing test
 # of these modules the rows are checked with raw queries written independently of the CHECK and
 # trigger definitions.
@@ -267,6 +244,16 @@ def pytest_runtest_call(item: pytest.Item) -> Iterator[None]:
         from tests.support.invariants import stored_violations
 
         assert stored_violations() == {}
+
+
+@pytest.hookimpl(wrapper=True)
+def pytest_runtest_teardown() -> Iterator[None]:
+    # pytest-django leaves a non-transactional test's connection open; the next test on the
+    # worker would then reach the database through close_old_connections without access.
+    try:
+        yield
+    finally:
+        connections.close_all()
 
 
 @pytest.fixture(autouse=True)

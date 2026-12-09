@@ -20,6 +20,7 @@ from rest_framework import serializers
 
 from pyracast.accounts.authorization import Platform, require_platform_admin
 from pyracast.accounts.models import Tenant
+from pyracast.eic import EicRefusal, RefusedEic, check_eic, normalize_eic
 from pyracast.errors import ConflictError, DomainError, ErrorCode
 from pyracast.method_forecasts.capacity_save import revise_pending_declaration
 from pyracast.method_forecasts.operator import ALTITUDE_REQUIRED, FORECAST_DETAILS_CHANGED
@@ -144,7 +145,19 @@ class SiteForm(forms.Form):
     eic = forms.CharField(
         label=gettext_lazy("EIC code (optional)"),
         required=False,
-        widget=forms.TextInput(attrs={"autocapitalize": "characters", "spellcheck": "false"}),
+        widget=forms.TextInput(
+            attrs={
+                "autocapitalize": "characters",
+                "autocorrect": "off",
+                "spellcheck": "false",
+                "autocomplete": "off",
+            }
+        ),
+    )
+    eic_confirmed_as_registered = forms.BooleanField(
+        label=gettext_lazy("This code is exactly as registered with EPİAŞ"),
+        required=False,
+        initial=False,
     )
     site: SiteInput
 
@@ -153,6 +166,14 @@ class SiteForm(forms.Form):
         today = local_day(timezone.now(), ISTANBUL_ZONE).isoformat()
         for name in ("production_start", "capacities_from"):
             self.fields[name].widget.attrs["max"] = today
+
+    @property
+    def offers_eic_confirmation(self) -> bool:
+        if not self.is_bound:
+            return False
+        entered = normalize_eic(self.data.get(self.add_prefix("eic"), ""))
+        stored = normalize_eic(str(self.initial.get("eic") or ""))
+        return entered != stored and check_eic(entered) == RefusedEic(EicRefusal.MISTYPED)
 
     def clean(self) -> dict[str, Any]:
         data = super().clean() or {}
@@ -275,7 +296,13 @@ def save_plant_details(
             canonical_coordinate(location["longitude"]),
         ) != (region.latitude, region.longitude)
         declaration_changed = revise_pending_declaration(
-            actor, plant, region, site.parameters(), capacity, row
+            actor,
+            plant,
+            region,
+            site.parameters(),
+            capacity,
+            row,
+            eic_confirmed_as_registered=form.cleaned_data["eic_confirmed_as_registered"],
         )
         if location_changed:
             correct_location(
@@ -305,6 +332,7 @@ def new_plant(request: HttpRequest, tenant_id: int, *, site: PlatformAdminSite) 
                     form.site.parameters(),
                     form.site.capacity_values(),
                     **form.site.location(),
+                    eic_confirmed_as_registered=form.cleaned_data["eic_confirmed_as_registered"],
                 )
         except Tenant.DoesNotExist as missing:
             raise Http404 from missing

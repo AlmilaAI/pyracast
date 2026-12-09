@@ -1,6 +1,10 @@
 "use client";
 
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
+
+function overflows(element: HTMLElement) {
+    return element.clientWidth > 0 && element.scrollWidth > element.clientWidth;
+}
 
 export function ScrollRegion({
     label,
@@ -10,16 +14,15 @@ export function ScrollRegion({
     children: ReactNode;
 }) {
     const container = useRef<HTMLDivElement>(null);
+    // Markup rendered before any script runs keeps an overflowing table reachable by keyboard.
     const [overflowing, setOverflowing] = useState(true);
 
-    useEffect(() => {
+    useLayoutEffect(() => {
         const element = container.current;
         if (!element) return;
+        setOverflowing(overflows(element));
         const observer = new ResizeObserver(() => {
-            setOverflowing(
-                element.clientWidth > 0 &&
-                    element.scrollWidth > element.clientWidth,
-            );
+            setOverflowing(overflows(element));
         });
         observer.observe(element);
         const table = element.querySelector(":scope > table");

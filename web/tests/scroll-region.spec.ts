@@ -100,6 +100,38 @@ test("scroll regions follow table content width and closed details reopening", a
     await expect(scroll).not.toHaveAttribute("aria-label");
 });
 
+test("a fitting hourly table is never announced as a scroll region, not even on its first frame", async ({
+    page,
+}) => {
+    await page.addInitScript(() => {
+        const seen = new Set<string>();
+        new MutationObserver(() => {
+            for (const wrapper of document.querySelectorAll(
+                "details.interval-details > .table-scroll",
+            ))
+                seen.add(wrapper.getAttribute("role") ?? "none");
+            document.documentElement.dataset.scrollRoles = [...seen].join();
+        }).observe(document, {
+            subtree: true,
+            childList: true,
+            attributes: true,
+            attributeFilter: ["role"],
+        });
+    });
+    const details = await openForecast(page, 390);
+    const scroll = details.locator(".table-scroll");
+    await expect(scroll).toBeVisible();
+    expect(
+        await scroll.evaluate(
+            (element) => element.scrollWidth <= element.clientWidth,
+        ),
+    ).toBe(true);
+    await expect(page.locator("html")).toHaveAttribute(
+        "data-scroll-roles",
+        "none",
+    );
+});
+
 test("simplified forecast intervals fit mobile without an extra scroll tab stop", async ({
     page,
 }) => {

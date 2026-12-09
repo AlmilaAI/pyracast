@@ -5,6 +5,9 @@ on:
     branches: [main]
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
+  merge_group:
+    types: [checks_requested]
+    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -16,20 +19,19 @@ concurrency:
 
 jobs:
   merge_proof:
-    name: Proof from PR run
+    name: Proof from merge queue run
     if: github.event_name == 'push'
     runs-on: ubuntu-slim
     timeout-minutes: 5
     permissions:
       contents: read
       actions: read
-      pull-requests: read
     outputs:
       proven: ${{ steps.decision.outputs.proven }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 2
+          fetch-depth: 0
           persist-credentials: false
           sparse-checkout-cone-mode: false
           # The output of: python3 deploy/release_scope.py sparse-patterns
@@ -53,7 +55,7 @@ jobs:
             !/.gitignore
             !/web/.gitignore
             !/web/.prettierignore
-      - name: Collect the pull request run that tested the tree of this commit
+      - name: Collect the merge queue run that tested this commit
         continue-on-error: true
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         env:
@@ -63,7 +65,7 @@ jobs:
             const collect = require('./.github/scripts/merge_proof_facts.cjs');
             const proof = await collect({ github, context });
             require('fs').writeFileSync(`${process.env.RUNNER_TEMP}/merge-proof.json`, JSON.stringify(proof));
-      - name: Decide whether that run passed every job on this tree
+      - name: Decide whether that run passed every job on this commit
         id: decision
         run: python3 deploy/release_authorization.py prove "$RUNNER_TEMP/merge-proof.json"
 
@@ -85,17 +87,15 @@ jobs:
           fetch-depth: 1
           sparse-checkout: /scripts/same_tree.py
           sparse-checkout-cone-mode: false
-      - &read-tested-tree
-        name: Read the tree this pull request run tested
+      - name: Read the tree this pull request run tested
         id: tested
         env:
           PULL_REQUEST_HEAD: ${{ github.event.pull_request.head.sha }}
         run: |
           mapfile -t parents < <(git cat-file commit HEAD | sed -n '/^$/q; s/^parent //p')
           if [[ ${#parents[@]} -eq 2 && "${parents[1]}" == "$PULL_REQUEST_HEAD" ]]; then
-            git rev-parse 'HEAD^{tree}' > "$RUNNER_TEMP/pr-tested.txt"
-            echo "base=${parents[0]}" >> "$GITHUB_OUTPUT"
-            echo "tree=$(cat "$RUNNER_TEMP/pr-tested.txt")" >> "$GITHUB_OUTPUT"
+            git rev-parse 'HEAD^{tree}' > "$RUNNER_TEMP/tested-tree.txt"
+            echo "tree=$(cat "$RUNNER_TEMP/tested-tree.txt")" >> "$GITHUB_OUTPUT"
           else
             echo '::warning::HEAD is not the merge of this pull request; no tested tree is recorded.'
           fi
@@ -114,7 +114,7 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ci-tree-${{ steps.tested.outputs.tree }}
-          path: ${{ runner.temp }}/pr-tested.txt
+          path: ${{ runner.temp }}/tested-tree.txt
           if-no-files-found: error
           overwrite: true
           retention-days: 1
@@ -620,7 +620,7 @@ jobs:
     needs: merge_proof
     if: &unproven ${{ !cancelled() && !github.event.pull_request.draft && needs.merge_proof.outputs.proven != 'true' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    timeout-minutes: 15
     env: &test-database
       PGHOST: 127.0.0.1
       PGPORT: 55432
@@ -722,11 +722,12 @@ jobs:
     needs: merge_proof
     if: *unproven
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    timeout-minutes: 38
     strategy:
       fail-fast: false
       matrix:
-        part: [1, 2, 3, 4]
+        # The last part number is the part count the coverage closer expects.
+        part: [1, 2, 3, 4, 5, &python-part-count 6]
     env: *test-database
     steps:
       - *checkout
@@ -753,20 +754,23 @@ jobs:
           exit 1
       - name: Run the Python tests
         id: tests
+        timeout-minutes: 33
         env:
-          PYTEST_XDIST_AUTO_NUM_WORKERS: '2'
+          PYTEST_XDIST_AUTO_NUM_WORKERS: '4'
         run: >-
           uv run --locked --no-sync --no-build python scripts/check.py --tests-only --shard ${{ matrix.part }}/${{ strategy.job-total }}
-          --shard-output "$RUNNER_TEMP/python-part"
+          --shard-output "$RUNNER_TEMP/python-part-${{ matrix.part }}" -- --session-timeout=1560
       - name: Upload the part's verified execution and coverage data
         id: evidence
+        if: ${{ !cancelled() && (steps.tests.outcome == 'success' || steps.tests.outcome == 'failure') }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: python-part-${{ matrix.part }}
+          # The wildcard keeps each part's directory, so a closer reads one layout for any count.
           path: |
-            ${{ runner.temp }}/python-part/manifest.json
-            ${{ runner.temp }}/python-part/results.json
-            ${{ runner.temp }}/python-part/coverage.dat
+            ${{ runner.temp }}/python-part-*/manifest.json
+            ${{ runner.temp }}/python-part-*/results.json
+            ${{ runner.temp }}/python-part-*/coverage.dat
           if-no-files-found: error
           overwrite: true
           retention-days: 1
@@ -794,7 +798,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [1, 2]
+        # The last part number is the part count the coverage closer expects.
+        part: [1, &web-part-count 2]
     env:
       NEXT_TELEMETRY_DISABLED: '1'
     steps:
@@ -828,10 +833,11 @@ jobs:
           retention-days: 3
       - name: Upload the part's verified execution and coverage data
         id: evidence
+        if: ${{ !cancelled() && (steps.build_and_test.outcome == 'success' || steps.build_and_test.outcome == 'failure') }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: web-part-${{ matrix.part }}
-          path: web/coverage/part.json
+          path: web/coverage/web-part-*/part.json
           if-no-files-found: error
           overwrite: true
           retention-days: 1
@@ -856,7 +862,7 @@ jobs:
     needs: merge_proof
     if: *unproven
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    timeout-minutes: 15
     env: *test-database
     steps:
       - *checkout
@@ -952,7 +958,7 @@ jobs:
   python_coverage:
     name: Python coverage
     needs: python_part
-    if: ${{ !cancelled() && needs.python_part.result == 'success' }}
+    if: ${{ !cancelled() && (needs.python_part.result == 'success' || needs.python_part.result == 'failure') }}
     runs-on: ubuntu-slim
     timeout-minutes: 10
     permissions: &read-artifacts
@@ -960,6 +966,7 @@ jobs:
       actions: read
     outputs:
       coverage: ${{ steps.coverage.outputs.artifact-id }}
+      failed-tests: ${{ steps.combine.outputs.failed-tests }}
     env: *test-database
     steps:
       - *checkout
@@ -969,13 +976,16 @@ jobs:
         with:
           pattern: python-part-*
           path: ${{ runner.temp }}/python-parts
+          merge-multiple: true
           github-token: ${{ github.token }}
           run-id: ${{ github.run_id }}
           digest-mismatch: error
       - id: combine
-        run: uv run --locked --no-sync --no-build python scripts/check.py --combine-shards "$RUNNER_TEMP/python-parts"
+        env:
+          PYTHON_PART_COUNT: *python-part-count
+        run: uv run --locked --no-sync --no-build python scripts/check.py --combine-shards "$RUNNER_TEMP/python-parts" --parts "$PYTHON_PART_COUNT"
       - id: coverage
-        if: &after-combine ${{ !cancelled() && steps.combine.outcome == 'success' }}
+        if: ${{ !cancelled() && (steps.combine.outcome == 'success' || (steps.combine.outcome == 'failure' && hashFiles('coverage.xml') != '')) }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: coverage
@@ -984,7 +994,7 @@ jobs:
           if-no-files-found: error
           retention-days: 7
       - id: test-results
-        if: *after-combine
+        if: ${{ !cancelled() && (steps.combine.outcome == 'success' || (steps.combine.outcome == 'failure' && hashFiles('test-results.json') != '')) }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: test-results
@@ -993,7 +1003,7 @@ jobs:
           overwrite: true
           retention-days: 7
       - id: test-durations
-        if: *after-combine
+        if: ${{ !cancelled() && (steps.combine.outcome == 'success' || (steps.combine.outcome == 'failure' && hashFiles('test-durations.json') != '')) }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: test-durations
@@ -1005,12 +1015,13 @@ jobs:
   web_coverage:
     name: Web coverage
     needs: web_part
-    if: ${{ !cancelled() && needs.web_part.result == 'success' }}
+    if: ${{ !cancelled() && (needs.web_part.result == 'success' || needs.web_part.result == 'failure') }}
     runs-on: ubuntu-slim
     timeout-minutes: 10
     permissions: *read-artifacts
     outputs:
       web-coverage: ${{ steps.web-coverage.outputs.artifact-id }}
+      failed-tests: ${{ steps.combine.outputs.failed-tests }}
     steps:
       - *checkout
       - *node-release
@@ -1021,14 +1032,17 @@ jobs:
         with:
           pattern: web-part-*
           path: ${{ runner.temp }}/web-parts
+          merge-multiple: true
           github-token: ${{ github.token }}
           run-id: ${{ github.run_id }}
           digest-mismatch: error
       - id: combine
-        run: npm run test:coverage-combine -- "$RUNNER_TEMP/web-parts"
+        env:
+          WEB_PART_COUNT: *web-part-count
+        run: npm run test:coverage-combine -- "$RUNNER_TEMP/web-parts" --parts="$WEB_PART_COUNT"
         working-directory: web
       - id: web-coverage
-        if: *after-combine
+        if: ${{ !cancelled() && (steps.combine.outcome == 'success' || (steps.combine.outcome == 'failure' && hashFiles('web/coverage/lcov.info') != '')) }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: web-coverage
@@ -1040,11 +1054,14 @@ jobs:
   sonar:
     name: Sonar quality gate
     needs: [python_coverage, web_coverage]
+    # A red pull request run still analyses coverage that both closers reported.
     if: >-
       vars.SONAR_ENABLED == 'true' &&
       !cancelled() &&
-      needs.python_coverage.result == 'success' &&
-      needs.web_coverage.result == 'success' &&
+      ((needs.python_coverage.result == 'success' && needs.web_coverage.result == 'success') ||
+      (github.event_name == 'pull_request' &&
+      (needs.python_coverage.result == 'success' || needs.python_coverage.outputs.coverage != '') &&
+      (needs.web_coverage.result == 'success' || needs.web_coverage.outputs.web-coverage != ''))) &&
       github.actor != 'dependabot[bot]' &&
       (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ubuntu-latest
@@ -1077,22 +1094,43 @@ jobs:
           github-token: ${{ github.token }}
           run-id: ${{ github.run_id }}
           digest-mismatch: error
+      - name: Label coverage measured while tests failed
+        shell: python
+        env:
+          PYTHON_FAILED_TESTS: ${{ needs.python_coverage.outputs.failed-tests }}
+          WEB_FAILED_TESTS: ${{ needs.web_coverage.outputs.failed-tests }}
+        run: |
+          import os
+
+          failed = int(os.environ["PYTHON_FAILED_TESTS"]) + int(os.environ["WEB_FAILED_TESTS"])
+          if failed:
+              with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
+                  summary.write(f"Sonar used coverage measured while {failed} tests failed.\n")
+      - name: Name the queued pull request
+        id: queued
+        if: github.event_name == 'merge_group'
+        run: python3 -m scripts.merge_queue
       - name: Validate Sonar configuration
         env:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
           SONAR_PROJECT_KEY: ${{ vars.SONAR_PROJECT_KEY }}
           SONAR_ORGANIZATION: ${{ vars.SONAR_ORGANIZATION }}
         run: python3 scripts/sonar_configuration.py
+      # SonarQube Cloud reads a merge group as main, and its Free plan analyses no other branch,
+      # so the queue commit is analysed as its pull request into main.
       - uses: SonarSource/sonarqube-scan-action@70bad232163b09d998ea0707ee80c0ec80798c16 # v8.5.1
         env:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
           SONAR_PROJECT_KEY: ${{ vars.SONAR_PROJECT_KEY }}
           SONAR_ORGANIZATION: ${{ vars.SONAR_ORGANIZATION }}
+        with:
+          args: ${{ github.event_name == 'merge_group' && format('-Dsonar.pullrequest.key={0} -Dsonar.pullrequest.branch={1} -Dsonar.pullrequest.base=main', steps.queued.outputs.pull_request, steps.queued.outputs.branch) || '' }}
 
   ci_result:
     name: CI result
     needs: [merge_proof, same_tree, deployment, web_production, audit, static, python_part, web_part, browser_scenarios, scientific, python_coverage, web_coverage, sonar]
-    if: *not-cancelled
+    # A skipped required check reports success, so a cancelled run must still report a failure.
+    if: ${{ always() }}
     runs-on: ubuntu-slim
     timeout-minutes: 5
     steps:
@@ -1101,28 +1139,8 @@ jobs:
         env:
           NEEDS: ${{ toJSON(needs) }}
           PULL_REQUEST_DRAFT: ${{ github.event.pull_request.draft }}
+          SONAR_ENABLED: ${{ vars.SONAR_ENABLED }}
         run: python3 scripts/ci_result.py
-
-  # Outside CI result, and no repository code runs here: the push of the squash merge compares this
-  # record of the tested base and tree with its own commit. Without it that push runs every job.
-  pr_tested:
-    name: Record the tested tree
-    needs: ci_result
-    if: ${{ !cancelled() && github.event_name == 'pull_request' && !github.event.pull_request.draft && needs.ci_result.result == 'success' }}
-    runs-on: ubuntu-slim
-    timeout-minutes: 5
-    continue-on-error: true
-    steps:
-      - *checkout
-      - *read-tested-tree
-      - name: Record the tested tree for the push of its squash merge
-        if: steps.tested.outputs.tree != ''
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: pr-tested-${{ github.event.pull_request.number }}-${{ steps.tested.outputs.base }}-${{ steps.tested.outputs.tree }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/pr-tested.txt
-          if-no-files-found: error
-          retention-days: 7
 
   stop_after_same_tree:
     name: Stop on tree check
