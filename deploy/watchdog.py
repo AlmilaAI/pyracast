@@ -90,7 +90,9 @@ def inspect_services(run: Run, compose: list[str]) -> dict[str, str]:
         service = container["Config"]["Labels"].get("com.docker.compose.service")
         if service in states:
             state = container["State"]
-            states[service] = state.get("Health", {}).get("Status", state["Status"])
+            # The Engine marks a stopped container with a health check unhealthy.
+            health = state.get("Health", {}).get("Status")
+            states[service] = health if state["Status"] == "running" and health else state["Status"]
     return states
 
 
@@ -214,15 +216,13 @@ def recover(run: Run, compose: list[str]) -> dict[str, str]:
             [*compose, "up", "-d", "--no-deps", "--wait", "--wait-timeout", str(wait), *failed],
             capture_output=True,
         )
-        unrecovered = {
-            service: state
-            for service, state in inspect_services(run, compose).items()
-            if state not in HEALTHY
-        }
+        after = inspect_services(run, compose)
+    recovered = [service for service in failed if after[service] in HEALTHY]
+    unrecovered = {service: after[service] for service in failed if service not in recovered}
+    if recovered:
+        report("pyracast_runtime_restarted", "WARNING", services=recovered)
     if unrecovered:
         report("pyracast_runtime_unhealthy", "ERROR", services=unrecovered)
-    else:
-        report("pyracast_runtime_restarted", "WARNING", services=failed)
     return {"state": "ok"}
 
 
