@@ -1,4 +1,5 @@
 import itertools
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
@@ -86,3 +87,11 @@ def step_index(job: dict[str, Any], fragment: str) -> int:
 
 def commands(job: dict[str, Any]) -> str:
     return "\n".join(str(candidate.get("run", "")) for candidate in job["steps"])
+
+
+def run_directory(
+    document: Mapping[Any, Any], job: Mapping[str, Any], step: Mapping[str, Any]
+) -> str:
+    workflow_default = document.get("defaults", {}).get("run", {}).get("working-directory", ".")
+    job_default = job.get("defaults", {}).get("run", {}).get("working-directory", workflow_default)
+    return str(step.get("working-directory", job_default))

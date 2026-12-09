@@ -7,6 +7,7 @@ from unittest.mock import MagicMock
 import pytest
 from django.core.management import CommandError, call_command
 from django.db import OperationalError
+from django.db.models import Q
 
 from pyracast.background.failures import ItemsFailedError, PhaseOutcome
 from pyracast.forecasts import runtime, scheduler
@@ -262,6 +263,7 @@ def test_collection_keeps_its_first_cause_when_publishing_fails(
 ) -> None:
     monkeypatch.setattr(runtime, "enqueue_due", MagicMock(side_effect=scheduling))
     monkeypatch.setattr(runtime, "pending_job_ids", MagicMock(return_value=[11, 19]))
+    monkeypatch.setattr(runtime, "defer_held_back_jobs", MagicMock())
     monkeypatch.setattr(runtime, "close_old_connections", MagicMock())
     actor = MagicMock()
     actor.send.side_effect = [None, ConnectionError("private-broker-url")]
@@ -270,6 +272,60 @@ def test_collection_keeps_its_first_cause_when_publishing_fails(
     ) == PhaseOutcome(published=1, error=error)
     assert "collection_publish_failed published=1 error_type=ConnectionError" in pyracast_logs.text
     assert "private-broker-url" not in pyracast_logs.text
+
+
+@pytest.mark.parametrize(
+    ("scheduling", "error"),
+    [
+        (None, "OperationalError"),
+        (CollectionSchedulingError([4, 8]), "collection_regions_failed:2"),
+    ],
+)
+def test_a_failed_collection_hold_is_recorded_and_publication_goes_on(
+    monkeypatch: pytest.MonkeyPatch,
+    pyracast_logs: pytest.LogCaptureFixture,
+    scheduling: Exception | None,
+    error: str,
+) -> None:
+    hold = Q(pk=-1)
+    monkeypatch.setattr(runtime, "enqueue_due", MagicMock(side_effect=scheduling))
+    defer = MagicMock(side_effect=OperationalError("private lock detail"))
+    monkeypatch.setattr(runtime, "defer_held_back_jobs", defer)
+    pending = MagicMock(return_value=[11, 19])
+    monkeypatch.setattr(runtime, "pending_job_ids", pending)
+    reset = MagicMock()
+    monkeypatch.setattr(runtime, "close_old_connections", reset)
+    actor = MagicMock()
+
+    assert runtime.dispatch_collections(actor, NOW, held_back=lambda _: hold) == PhaseOutcome(
+        published=2, error=error
+    )
+
+    assert [call.args for call in actor.send.call_args_list] == [(11,), (19,)]
+    assert reset.call_count == (1 if scheduling is None else 2)
+    assert "collection_hold_failed error_type=OperationalError" in pyracast_logs.text
+    assert "private lock detail" not in pyracast_logs.text
+    defer.assert_called_once_with(NOW, hold)
+    assert pending.call_args.kwargs["held_back"] is hold
+
+
+def test_a_full_collection_queue_still_records_the_hold(monkeypatch: pytest.MonkeyPatch) -> None:
+    hold = Q(pk=-1)
+    monkeypatch.setattr(runtime, "enqueue_due", MagicMock())
+    monkeypatch.setattr(runtime, "queue_full", MagicMock(return_value=True))
+    defer = MagicMock(return_value=2)
+    monkeypatch.setattr(runtime, "defer_held_back_jobs", defer)
+    pending = MagicMock()
+    monkeypatch.setattr(runtime, "pending_job_ids", pending)
+    actor = MagicMock()
+
+    assert runtime.dispatch_collections(actor, NOW, held_back=lambda _: hold) == PhaseOutcome(
+        published=0
+    )
+
+    defer.assert_called_once_with(NOW, hold)
+    pending.assert_not_called()
+    actor.send.assert_not_called()
 
 
 def test_mail_is_published_between_dispatch_cycles_and_a_failure_does_not_end_the_wait(

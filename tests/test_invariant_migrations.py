@@ -9,6 +9,7 @@ from typing import Any
 import pytest
 from django.apps.registry import Apps
 from django.db import connection, models, transaction
+from django.db.migrations.recorder import MigrationRecorder
 from django.db.models import F
 from django.utils import timezone
 from psycopg import sql
@@ -19,6 +20,7 @@ from pyracast.forecasts.models import (
     HistoricalReferenceImport,
     ReferenceCapacityNormalization,
 )
+from pyracast.metering.models import EpiasConnectionRevision
 from pyracast.notifications.models import NotificationDelivery, ReminderSchedule
 from pyracast.plants.models import CalibrationRun, Plant, ProductionObservation
 from tests.support.capacity_normalization import normalize, scaled_binding
@@ -28,6 +30,7 @@ from tests.support.invariants import (
     CALIBRATION_RUN_RULE,
     IMPORT_SHAPE_RULE,
     LEASE_RULES,
+    METER_PERIOD_RULE,
     NORMALIZATION_FACTOR_RULE,
     OBSERVATION_LINEAGE_RULE,
     PLANT_AUTOMATION_RULE,
@@ -38,6 +41,7 @@ from tests.support.invariants import (
     stored_violations,
     violations,
 )
+from tests.support.metering import connected
 from tests.support.migrations import (
     checks,
     clear_migration_rows,
@@ -96,12 +100,12 @@ LEASE_MIGRATIONS = {
     "notifications_notificationdelivery": ("notifications", "0003_delivery_lease_check"),
 }
 PLANT_TABLES = ("plants_calibrationrun", "plants_plant")
-# The audit as the columns before the naming migrations spell it, on the tables that exist then.
-PREVIOUS_RULES = tuple(
-    (table, rule.replace("scheduled_for", "scheduled_slot"))
-    for table, rule in STORED_RULES
-    if table != "notifications_outboundmail"
-)
+REVISIONS = "metering_epiasconnectionrevision"
+BEFORE_METER_PERIODS = ("metering", "0014_plan_link_continuity")
+METER_PERIODS = ("metering", "0015_meter_periods")
+METER_PERIOD_GUARD = "epiasconnectionrevision_meter_period_guard"
+# A stored rule over a column a later migration adds holds from that migration on.
+RULE_MIGRATIONS = {(REVISIONS, METER_PERIOD_RULE): METER_PERIODS}
 NEW_TRIGGERS = {
     "forecastsnapshot_publication_guard",
     "historicalreferenceimport_immutable",
@@ -144,14 +148,30 @@ def _all_new() -> tuple[set[str], set[str]]:
     )
 
 
-def audit() -> dict[str, int]:
-    """The stored audit under the collection slot column of the migrated state."""
+def _held_rules() -> tuple[tuple[str, str], ...]:
+    """The stored rules the migrated state holds, under its collection slot column."""
+    applied = MigrationRecorder(connection).applied_migrations()
+    held = tuple(
+        entry
+        for entry in STORED_RULES
+        if entry not in RULE_MIGRATIONS or RULE_MIGRATIONS[entry] in applied
+    )
     with connection.cursor() as cursor:
         description = connection.introspection.get_table_description(
             cursor, "forecasts_collectionjob"
         )
-    named = "scheduled_for" in {column.name for column in description}
-    return stored_violations(STORED_RULES if named else PREVIOUS_RULES)
+    if "scheduled_for" in {column.name for column in description}:
+        return held
+    # The audit as the columns before the naming migrations spell it, on the tables that exist then.
+    return tuple(
+        (table, rule.replace("scheduled_for", "scheduled_slot"))
+        for table, rule in held
+        if table != "notifications_outboundmail"
+    )
+
+
+def audit() -> dict[str, int]:
+    return stored_violations(_held_rules())
 
 
 def stored_row(rows: models.QuerySet[Any]) -> dict[str, Any]:
@@ -740,3 +760,29 @@ def test_the_factor_count_is_the_exact_quotient_and_never_fails_at_the_float_lim
     assert "referencecapacitynormalization_target_over_source_chk" in checks(
         "forecasts_referencecapacitynormalization"
     )
+
+
+@pytest.mark.usefixtures("leaf")
+def test_the_meter_period_rule_is_audited_from_the_migration_that_adds_its_column(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _, _, linked = connected(monkeypatch)
+    first = EpiasConnectionRevision.objects.get(connection=linked)
+    migrate(BEFORE_METER_PERIODS)
+    assert audit() == {}
+
+    migrate(METER_PERIODS)
+
+    with transaction.atomic():
+        with connection.cursor() as cursor:
+            cursor.execute(f"ALTER TABLE {REVISIONS} DISABLE TRIGGER {METER_PERIOD_GUARD}")
+        EpiasConnectionRevision.objects.create(
+            connection=linked,
+            revision=first.revision + 1,
+            provider_plant_id=first.provider_plant_id + 1,
+            eic=first.eic,
+            connected_at=first.connected_at,
+            meter_period_start=first.meter_period_start,
+        )
+        assert set(audit()) == {f"{REVISIONS}: {METER_PERIOD_RULE}"}
+        transaction.set_rollback(True)

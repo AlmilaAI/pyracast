@@ -70,6 +70,7 @@ def test_dispatch_schedules_before_sending_and_repeats_pending(
     pending = MagicMock(return_value=[3, 5])
     monkeypatch.setattr(runtime, "enqueue_due", scheduled)
     monkeypatch.setattr(runtime, "pending_job_ids", pending)
+    monkeypatch.setattr(runtime, "defer_held_back_jobs", MagicMock())
     broker = StubBroker()
     actor = COLLECTION.make_actor(broker)
     hold = MagicMock(return_value=Q(pk=0))

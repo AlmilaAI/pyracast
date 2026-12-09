@@ -12,7 +12,7 @@ from pyracast.background.failures import PhaseOutcome, log_failure, queue_full
 from pyracast.calculation import calculate
 from pyracast.forecasts.jobs.collect import collect
 from pyracast.forecasts.jobs.publish import PublicationHooks
-from pyracast.forecasts.jobs.ready import pending_job_ids
+from pyracast.forecasts.jobs.ready import defer_held_back_jobs, pending_job_ids
 from pyracast.forecasts.models import CollectionJob
 from pyracast.forecasts.scheduler import CollectionSchedulingError, enqueue_due
 from pyracast.providers import adapter_for
@@ -43,9 +43,16 @@ def dispatch_collections(
         log_failure(logger, "collection_scheduling_failed", exc)
         error = type(exc).__name__
         close_old_connections()
+    held = held_back(now)
+    try:
+        defer_held_back_jobs(now, held)
+    except Exception as exc:
+        log_failure(logger, "collection_hold_failed", exc)
+        error = error or type(exc).__name__
+        close_old_connections()
     published = 0
     try:
-        ready = [] if queue_full(actor, logger) else pending_job_ids(now, held_back=held_back(now))
+        ready = [] if queue_full(actor, logger) else pending_job_ids(now, held_back=held)
         for job_id in ready:
             actor.send(job_id)
             published += 1

@@ -259,7 +259,7 @@ def host_secrets(path: Path) -> Files:
 
 
 def write_failure(error: OSError) -> str:
-    return UNNUMBERED_WRITE_FAILURE if error.errno is None else os.strerror(error.errno)
+    return os.strerror(error.errno) if isinstance(error.errno, int) else UNNUMBERED_WRITE_FAILURE
 
 
 def stage(directory: Path, files: Files, secret: SecretName) -> None:

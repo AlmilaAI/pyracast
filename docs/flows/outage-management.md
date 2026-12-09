@@ -13,6 +13,16 @@ Recorded outages and detected candidates (`src/pyracast/incidents/`, `src/pyraca
   the area set in `src/pyracast/method_forecasts/outage_sources.py`.
 - A restart (a rescan, a changed reference source or capacity change) replays from the history limit and
   retires pending candidates; reviewed candidates and recorded outages stay.
+- The meter a scan and a reference belong to is the first revision of its meter period
+  ([epias-collection.md](epias-collection.md)), so a same-meter reconnect keeps the cursor, candidates and
+  reference, while a replacement meter's history starts at its first full day. A scan claimed before a
+  reconnect or disconnect is not published after it.
+- While the meter is disconnected, a scan of it waits, and a rescan or capacity correction in the gap keeps
+  it; the scan runs without a meter only when it already did, after a configuration change, or once a
+  reference is recorded for no meter. Re-recording an identical reference moves the scan to its scope.
+- A scan reads the time once under the plant lock and does not pass a day an open collection job of the meter
+  period may still fill; an hour whose readings do not count, or that a manual reading covers, is not waited
+  for.
 - Operator steps: the console cannot record a reference. On the host, pipe the plant's scoped hourly series
   into `pyracast build_outage_reference_benchmark`, then pass its report to `pyracast select_outage_reference`
   (see its `--help`). After correcting older data, `pyracast rescan_outages` scans one plant again.

@@ -39,6 +39,15 @@ def slot_bound_jobs() -> Q:
     )
 
 
+def defer_held_back_jobs(now: datetime, held_back: Q) -> int:
+    # A held job is due from the last cycle that held it, so overdue checks time it from release.
+    # The guards stay outside the subquery so Read Committed re-checks them on a claimed row.
+    held = CollectionJob.objects.filter(held_back, status__in=WAITING, available_at__lt=now)
+    return CollectionJob.objects.filter(
+        pk__in=held.values("pk"), status__in=WAITING, available_at__lt=now
+    ).update(available_at=now)
+
+
 def pending_job_ids(now: datetime, limit: int = 100, *, held_back: Q | None = None) -> list[int]:
     ready = ready_jobs(now)
     if held_back is not None:

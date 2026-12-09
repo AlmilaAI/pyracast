@@ -672,6 +672,11 @@ def test_outage_publication_requires_the_meter_and_configuration_used_by_the_sca
     if change == "same_meter":
         assert pending.count() == 1
         assert scan.processed_through == result.processed_through
+    elif change == "disconnect":
+        assert not pending.exists()
+        assert _claim(scan.pk, MORNING) is None
+        scan.refresh_from_db()
+        assert scan.checkpoint["meter_identity"] == claim.measured_identity
     else:
         assert not pending.exists()
         next_claim = _claim(scan.pk, MORNING)

@@ -143,6 +143,7 @@ def test_a_queue_ten_batches_deep_receives_no_more_collections(
         actor.send(identifier)
     monkeypatch.setattr(runtime, "enqueue_due", MagicMock())
     monkeypatch.setattr(runtime, "pending_job_ids", MagicMock(return_value=[3, 5]))
+    monkeypatch.setattr(runtime, "defer_held_back_jobs", MagicMock())
 
     outcome = runtime.dispatch_collections(actor, NOW, held_back=awaiting_method_issue)
 
@@ -208,6 +209,7 @@ def collection_round(
     actor = COLLECTION.make_actor(broker)
     monkeypatch.setattr(runtime, "enqueue_due", MagicMock())
     monkeypatch.setattr(runtime, "pending_job_ids", MagicMock(return_value=[3, 5]))
+    monkeypatch.setattr(runtime, "defer_held_back_jobs", MagicMock())
     return partial(runtime.dispatch_collections, actor, NOW, held_back=awaiting_method_issue)
 
 

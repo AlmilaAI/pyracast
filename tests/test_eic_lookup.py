@@ -1397,6 +1397,7 @@ def legacy_connection(
     EpiasConnectionRevision.objects.create(
         connection=link,
         revision=link.revision,
+        meter_period_start=link.revision,
         provider_plant_id=link.provider_plant_id,
         eic=link.eic,
         connected_at=link.updated_at,

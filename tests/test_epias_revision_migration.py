@@ -188,7 +188,7 @@ def test_the_revision_table_replays_every_connection_event_once(
         plant_id=reconnected,
         connection_id=first.pk,
         configuration_id=configuration_id,
-        connection_revision=3,
+        connection_revision=2,
         provider_plant=identity,
         target_date=DAY,
         scheduled_for=NOW,

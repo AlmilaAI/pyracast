@@ -1,11 +1,7 @@
 import ast
-import json
 import re
-import runpy
-import shlex
 import shutil
 import subprocess
-import sys
 import tomllib
 from pathlib import Path
 
@@ -14,6 +10,7 @@ import yaml
 from django.conf import settings
 
 from pyracast import settings as project_settings
+from tests.support.locked_scripts import run_web_check_script
 
 TESTS = Path(__file__).resolve().parent
 LOCMEM = "django.core.mail.backends.locmem.EmailBackend"
@@ -246,9 +243,6 @@ def test_local_lint_checks_both_eslint_scopes_after_a_web_lint_failure(
 ) -> None:
     root = TESTS.parent
     web = root / "web"
-    scripts = json.loads((web / "package.json").read_text(encoding="utf-8"))["scripts"]
-    lint = shlex.split(scripts["lint"])
-    assert lint[:4] == ["uv", "run", "--locked", "python"]
     commands: list[tuple[list[str], Path]] = []
 
     def record(argv: list[str], *, cwd: Path, **kwargs: object) -> subprocess.CompletedProcess[str]:
@@ -258,12 +252,9 @@ def test_local_lint_checks_both_eslint_scopes_after_a_web_lint_failure(
     monkeypatch.setattr(subprocess, "run", record)
     monkeypatch.setattr(shutil, "which", lambda name: "npm" if name == "npm" else None)
     monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
-    monkeypatch.chdir(web)
-    monkeypatch.syspath_prepend(str(root / "scripts"))
-    monkeypatch.setattr(sys, "argv", lint[4:])
 
     with pytest.raises(SystemExit) as result:
-        runpy.run_path(lint[4], run_name="__main__")
+        run_web_check_script(monkeypatch, "lint")
 
     assert result.value.code == 6
     assert commands == [

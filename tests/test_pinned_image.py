@@ -88,6 +88,29 @@ def test_a_platform_flag_before_the_image_is_read(tmp_path: Path) -> None:
         ),
         (f"FROM python:3.15.2@{DIGEST} AS a\nFROM python:3.15.3@{DIGEST} AS b\n", None, "has 2"),
         ("FROM scratch\n", None, "has 0 external FROM lines"),
+        (
+            f"FROM python:3.15.2@{DIGEST} AS base\nFROM python:3.15.3@{DIGEST} AS BASE\n",
+            "base",
+            "names stage base twice",
+        ),
+        (
+            f"FROM python:3.15.2@{DIGEST} AS base\nFROM python:3.15.3@{DIGEST} AS BASE\n",
+            None,
+            "names stage base twice",
+        ),
+        (
+            f"FROM python:3.15.1@{DIGEST} AS build\nRUN <<EOF\n"
+            f"FROM python:3.15.1@{DIGEST} AS base\nEOF\nFROM python:3.15.2@{DIGEST} AS base\n",
+            "base",
+            "names stage base twice",
+        ),
+        (f"FROM python:3.15.2-\u015f@{DIGEST} AS base\n", "base", "not pinned by digest"),
+        (
+            f"FROM python:3.15.2@{DIGEST}\nRUN <<EOF\nFROM python:3.15.1@{DIGEST}\nEOF\n",
+            None,
+            "has 2",
+        ),
+        (f"FROM \\\n    python:3.15.2@{DIGEST} AS base\n", None, "not pinned by digest"),
     ],
 )
 def test_an_unreadable_pin_is_refused(
