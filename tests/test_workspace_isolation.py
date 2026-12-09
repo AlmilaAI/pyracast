@@ -1,19 +1,24 @@
 import json
 import re
 from collections.abc import Iterator, Mapping
+from contextlib import contextmanager
 from dataclasses import dataclass
 from io import BytesIO
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlencode
 
 import pytest
+from django.conf import settings
 from django.core.cache import caches
+from django.http import QueryDict
+from django.test import Client
 from django.urls import get_resolver
 from django.urls.resolvers import RoutePattern
 from openpyxl import load_workbook
-from rest_framework import serializers
+from rest_framework.parsers import JSONParser
+from rest_framework.request import Request
 
-from pyracast.api.permissions import ROUTE_POLICIES, Access, Policy
+from pyracast.api.permissions import ROUTE_POLICIES, Access, Policy, resource_of
 from pyracast.plants.comparison_workbook import XLSX_MIME
 from tests.support.openapi import components, document
 from tests.support.route_requests import concrete, walk_routes
@@ -33,7 +38,7 @@ from tests.support.workspace_isolation import (
     database_fingerprint,
     row_changes,
     rows_as_json,
-    support_read_sites,
+    session_rows,
 )
 
 if TYPE_CHECKING:
@@ -54,18 +59,15 @@ FOREIGN_WORKSPACE: Mapping[Actor, Outcome] = {
 class Sent:
     answer: Answer
     changes: RowChanges
+    reads: frozenset[str]
 
 
 def _workbook(response: _MonkeyPatchedWSGIResponse) -> object:
     sheets = load_workbook(BytesIO(response.content), read_only=True)
-    cells = [
-        [str(cell) for row in sheet.iter_rows(values_only=True) for cell in row if cell is not None]
-        for sheet in sheets.worksheets
-    ]
     return {
         "type": response["Content-Type"],
         "file": response["Content-Disposition"],
-        "cells": cells,
+        "sheets": [list(sheet.iter_rows(values_only=True)) for sheet in sheets.worksheets],
     }
 
 
@@ -78,7 +80,7 @@ def _answer(response: _MonkeyPatchedWSGIResponse) -> Answer:
 
 
 def _names_an_id(key: str) -> bool:
-    return key in ("id", "ids") or key.endswith(("_id", "_ids"))
+    return key in ("id", "ids", "memberships", "role_members") or key.endswith(("_id", "_ids"))
 
 
 def _id_values(node: object, key: str = "") -> Iterator[int]:
@@ -103,34 +105,198 @@ def _assert_no_row_of_a(pair: WorkspacePair, changes: RowChanges, where: object)
         assert [value for value in _id_values(row) if value in pair.a_ids] == [], (where, row)
 
 
-def _send(
-    pair: WorkspacePair, actor: Actor, route: str, method: str, form: Form, values: Values
-) -> Sent:
-    call = form.build(pair, values)
-    path = concrete(
-        route,
-        {
-            name.removeprefix("path:"): value
-            for name, value in values.items()
-            if name.startswith("path:")
-        },
+def _session_key(client: Client) -> str | None:
+    cookie = client.cookies.get(settings.SESSION_COOKIE_NAME)
+    return None if cookie is None else cookie.value
+
+
+def _carried(call: Call, slot: str, value: int) -> bool:
+    place, _, name = slot.partition(":")
+    if place == "path":
+        return True
+    if place == "query":
+        return call.query.get(name) == str(value)
+    return value in _at(call.body, name.removeprefix("/").split("/"))
+
+
+def _at(node: object, parts: list[str]) -> Iterator[object]:
+    if not parts:
+        yield node
+    elif parts[0] == "*" and isinstance(node, list):
+        for item in node:
+            yield from _at(item, parts[1:])
+    elif isinstance(node, dict) and parts[0] in node:
+        yield from _at(node[parts[0]], parts[1:])
+
+
+class InputReads:
+    """Every request input a view reads through DRF, by slot pointer, while recording."""
+
+    def __init__(self) -> None:
+        self._pointers: set[str] | None = None
+
+    def read(self, pointer: str) -> None:
+        if self._pointers is not None:
+            self._pointers.add(pointer)
+
+    @contextmanager
+    def recording(self) -> Iterator[set[str]]:
+        pointers: set[str] = set()
+        self._pointers = pointers
+        try:
+            yield pointers
+        finally:
+            self._pointers = None
+
+
+class _ReadBody(dict[str, Any]):
+    def __init__(self, data: Mapping[str, Any], at: str, inputs: InputReads) -> None:
+        super().__init__(data)
+        self._at, self._inputs = at, inputs
+
+    def _read(self, key: str, value: object) -> Any:
+        pointer = f"{self._at}/{key}"
+        self._inputs.read(pointer)
+        return _read_from(value, pointer, self._inputs)
+
+    def __getitem__(self, key: str) -> Any:
+        return self._read(key, super().__getitem__(key))
+
+    def get(self, key: str, default: object = None) -> Any:
+        return self._read(key, super().get(key, default))
+
+    def __contains__(self, key: object) -> bool:
+        self._inputs.read(f"{self._at}/{key}")
+        return super().__contains__(key)
+
+
+class _ReadItems(list[Any]):
+    def __init__(self, items: list[Any], at: str, inputs: InputReads) -> None:
+        super().__init__(items)
+        self._at, self._inputs = f"{at}/*", inputs
+
+    def __iter__(self) -> Iterator[Any]:
+        self._inputs.read(self._at)
+        return (_read_from(item, self._at, self._inputs) for item in super().__iter__())
+
+
+def _read_from(value: object, at: str, inputs: InputReads) -> Any:
+    if isinstance(value, dict):
+        return _ReadBody(value, at, inputs)
+    if isinstance(value, list):
+        return _ReadItems(value, at, inputs)
+    return value
+
+
+class _ReadQuery(QueryDict):
+    inputs = InputReads()
+
+    def __getitem__(self, key: str) -> Any:
+        self.inputs.read(f"query:{key}")
+        return super().__getitem__(key)
+
+    def get(self, key: str, default: Any = None) -> Any:
+        self.inputs.read(f"query:{key}")
+        return super().get(key, default)
+
+    def getlist(self, key: str, default: Any = None) -> Any:
+        self.inputs.read(f"query:{key}")
+        return super().getlist(key, default)
+
+    def __contains__(self, key: object) -> bool:
+        self.inputs.read(f"query:{key}")
+        return super().__contains__(key)
+
+
+@pytest.fixture
+def inputs(monkeypatch: pytest.MonkeyPatch) -> InputReads:
+    recorder = InputReads()
+    parse = JSONParser.parse
+
+    def parsed(parser: JSONParser, *args: Any, **kwargs: Any) -> Any:
+        return _read_from(parse(parser, *args, **kwargs), "body:", recorder)
+
+    monkeypatch.setattr(JSONParser, "parse", parsed)
+    monkeypatch.setattr(_ReadQuery, "inputs", recorder)
+    monkeypatch.setattr(
+        Request,
+        "query_params",
+        property(lambda request: _ReadQuery(request._request.GET.urlencode())),
     )
-    if call.query:
-        path += "?" + urlencode(call.query)
-    caches["throttle"].clear()
-    before = database_fingerprint()
-    response = pair.clients[actor].generic(
-        method,
-        path,
-        b"" if call.body is None else json.dumps(call.body).encode(),
-        content_type=call.content_type,
-        headers=pair.headers(actor),
-    )
-    changes = row_changes(before, database_fingerprint()).without(SUPPORT_READS)
-    assert support_read_sites() <= pair.b.region_ids(), (route, method, actor)
-    answer = _answer(response)
-    _assert_nothing_of_a(pair, answer[1], (route, method, form.name, actor))
-    return Sent(answer, changes)
+    return recorder
+
+
+# DRF's content negotiation looks for its format override in every request's query.
+FRAMEWORK_READS = frozenset({"query:format"})
+
+
+def _undeclared(reads: frozenset[str], declared: set[str]) -> set[str]:
+    return {
+        pointer
+        for pointer in reads - FRAMEWORK_READS
+        if pointer not in declared and not any(d.startswith(pointer + "/") for d in declared)
+    }
+
+
+@dataclass(frozen=True)
+class Exchange:
+    pair: WorkspacePair
+    route: str
+    method: str
+    inputs: InputReads
+
+    def send(self, actor: Actor, form: Form, values: Values) -> Sent:
+        call = form.build(self.pair, values)
+        missing = [slot for slot, value in values.items() if not _carried(call, slot, value)]
+        assert missing == [], (self.route, self.method, form.name, missing)
+        client = self.pair.clients[actor]
+        caches["throttle"].clear()
+        sessions = {_session_key(client)}
+        before = database_fingerprint()
+        with self.inputs.recording() as reads:
+            response = client.generic(
+                self.method,
+                self._path(call, values),
+                b"" if call.body is None else json.dumps(call.body).encode(),
+                content_type=call.content_type,
+                headers=self.pair.headers(actor),
+            )
+        sessions.add(_session_key(client))
+        own = session_rows({key for key in sessions if key is not None})
+        answer = _answer(response)
+        changes = self._without_the_visits_read(
+            actor, answer[0], values, row_changes(before, database_fingerprint()).without(own)
+        )
+        _assert_nothing_of_a(self.pair, answer[1], (self.route, self.method, form.name, actor))
+        return Sent(answer, changes, frozenset(reads))
+
+    def _path(self, call: Call, values: Values) -> str:
+        path = concrete(
+            self.route,
+            {
+                name.removeprefix("path:"): value
+                for name, value in values.items()
+                if name.startswith("path:")
+            },
+        )
+        return f"{path}?{urlencode(call.query)}" if call.query else path
+
+    def _without_the_visits_read(
+        self, actor: Actor, status: int, values: Values, changes: RowChanges
+    ) -> RowChanges:
+        """A visit's successful read records what it read, once; nothing else touches reads."""
+        reads = changes.of(SUPPORT_READS)
+        if not reads or not (actor == "visit" and self.method == "GET" and 200 <= status < 300):
+            return changes
+        assert not reads.changed | reads.removed, (self.route, rows_as_json(reads.changed))
+        expected = {
+            "visit_id": self.pair.visit.pk,
+            "resource": resource_of(self.route),
+            "site_id": values.get("path:region_id"),
+        }
+        for row in rows_as_json(reads.added):
+            assert {name: row[name] for name in expected} == expected, (self.route, row)
+        return changes.without(reads.added)
 
 
 def _refusal(policy: Policy, actor: Actor) -> Outcome | None:
@@ -141,12 +307,14 @@ def _refusal(policy: Policy, actor: Actor) -> Outcome | None:
     return None
 
 
-def _assert_outcome(pair: WorkspacePair, answer: Answer, outcome: Outcome, where: object) -> None:
-    status, body = answer
+def _assert_outcome(pair: WorkspacePair, sent: Sent, outcome: Outcome, where: object) -> None:
+    status, body = sent.answer
     code = body.get("code") if isinstance(body, dict) and status >= 400 else None
     assert (status, code) == (outcome.status, outcome.code), (where, body)
     if outcome.shows is not None and outcome.of is not None:
         assert outcome.shows(body) == outcome.of(pair.b), (where, body)
+    if outcome.changes is not None:
+        assert sent.changes.changed == outcome.changes(pair.b), (where, sent.changes)
 
 
 def _values(
@@ -170,34 +338,6 @@ def _variants(form: Form) -> list[tuple[str, frozenset[str]]]:
 
 def _control(policy: Policy) -> Actor:
     return "viewer" if policy.access == Access.PERSONAL else "administrator"
-
-
-def _at(node: object, parts: list[str]) -> Iterator[object]:
-    if not parts:
-        yield node
-    elif parts[0] == "*" and isinstance(node, list):
-        for item in node:
-            yield from _at(item, parts[1:])
-    elif isinstance(node, dict) and parts[0] in node:
-        yield from _at(node[parts[0]], parts[1:])
-
-
-def _carried(call: Call, slot: str, value: int) -> bool:
-    place, _, name = slot.partition(":")
-    if place == "path":
-        return True
-    if place == "query":
-        return call.query.get(name) == str(value)
-    return value in _at(call.body, name.removeprefix("/").split("/"))
-
-
-def _sent_with_slots(
-    pair: WorkspacePair, actor: Actor, route: str, method: str, form: Form, values: Values
-) -> Sent:
-    call = form.build(pair, values)
-    missing = [slot for slot, value in values.items() if not _carried(call, slot, value)]
-    assert missing == [], (route, method, form.name, missing)
-    return _send(pair, actor, route, method, form, values)
 
 
 SCHEMA_KEYWORDS = frozenset(
@@ -257,8 +397,9 @@ def operation_inputs(route: str, method: str) -> dict[str, Mapping[str, Any]]:
     if operation is None:
         return {}
     inputs = {
-        f"{parameter['in']}:{parameter['name']}": parameter["schema"]
+        f"{parameter['in']}:{parameter['name']}{pointer}": leaf
         for parameter in operation.get("parameters", ())
+        for pointer, leaf in _leaves(parameter["schema"], "")
     }
     for content in operation.get("requestBody", {}).get("content", {}).values():
         inputs.update((f"body:{pointer}", leaf) for pointer, leaf in _leaves(content["schema"], ""))
@@ -285,6 +426,7 @@ def test_every_workspace_route_and_input_has_an_isolation_case() -> None:
     for (route, method), case in CASES.items():
         if _operation(route, method) is None:
             assert views[route].__dict__["cls"].schema is None, (route, method)
+            assert not RoutePattern(route).regex.groupindex, (route, method)
         inputs = operation_inputs(route, method)
         slots = {slot for form in case.forms for slot in form.slots}
         noted = {pointer for (r, m, pointer) in NOT_REFERENCES if (r, m) == (route, method)}
@@ -305,46 +447,9 @@ def pair(monkeypatch: pytest.MonkeyPatch) -> WorkspacePair:
     return build_pair(monkeypatch)
 
 
-def _inputs_read(monkeypatch: pytest.MonkeyPatch) -> list[serializers.BaseSerializer[Any]]:
-    """Every serializer a view builds from request input, as it builds it."""
-    constructed: list[serializers.BaseSerializer[Any]] = []
-    original = serializers.BaseSerializer.__init__
-
-    def record(self: serializers.BaseSerializer[Any], *args: Any, **kwargs: Any) -> None:
-        if "data" in kwargs:
-            constructed.append(self)
-        original(self, *args, **kwargs)
-
-    monkeypatch.setattr(serializers.BaseSerializer, "__init__", record)
-    return constructed
-
-
-def _field_pointers(field: serializers.Field[Any, Any, Any, Any], at: str) -> Iterator[str]:
-    if isinstance(field, serializers.ListSerializer | serializers.ListField):
-        assert field.child is not None
-        yield from _field_pointers(field.child, at + "/*")
-    elif isinstance(field, serializers.Serializer):
-        for name, child in field.fields.items():
-            if not child.read_only:
-                yield from _field_pointers(child, f"{at}/{name}")
-    else:
-        yield at
-
-
-def _read_inputs(constructed: list[serializers.BaseSerializer[Any]], method: str) -> set[str]:
-    place = "query:" if method == "GET" else "body:"
-    pointers = {
-        pointer for serializer in constructed for pointer in _field_pointers(serializer, "")
-    }
-    if place == "query:":
-        return {place + pointer.removeprefix("/") for pointer in pointers}
-    return {place + pointer for pointer in pointers}
-
-
-def _another_workspace_is_absent(
-    pair: WorkspacePair, route: str, method: str, form: Form, actor: Actor
-) -> dict[str, Sent]:
+def _another_workspace_is_absent(exchange: Exchange, form: Form, actor: Actor) -> dict[str, Sent]:
     """Every variant answers as if A's references named nothing; returns the absent answers."""
+    pair, route, method = exchange.pair, exchange.route, exchange.method
     policy = ROUTE_POLICIES[route][method]
     absent_answers: dict[str, Sent] = {}
     for variant, foreign in _variants(form):
@@ -354,12 +459,10 @@ def _another_workspace_is_absent(
             if TENANT_SLOT in foreign
             else _refusal(policy, actor) or form.refused(foreign)[actor]
         )
-        of_a = _sent_with_slots(pair, actor, route, method, form, _values(pair, form, foreign))
-        absent = _sent_with_slots(
-            pair, actor, route, method, form, _values(pair, form, foreign, absent=True)
-        )
+        of_a = exchange.send(actor, form, _values(pair, form, foreign))
+        absent = exchange.send(actor, form, _values(pair, form, foreign, absent=True))
         assert of_a.answer == absent.answer, where
-        _assert_outcome(pair, absent.answer, outcome, where)
+        _assert_outcome(pair, absent, outcome, where)
         for sent in (of_a, absent):
             assert not sent.changes, (
                 where,
@@ -373,31 +476,30 @@ def _another_workspace_is_absent(
     ("route", "method"), list(CASES), ids=[f"{method} {route}" for route, method in CASES]
 )
 def test_a_member_of_another_workspace_cannot_tell_or_touch_its_objects(
-    route: str, method: str, pair: WorkspacePair, monkeypatch: pytest.MonkeyPatch
+    route: str, method: str, pair: WorkspacePair, inputs: InputReads
 ) -> None:
     case = CASES[route, method]
     policy = ROUTE_POLICIES[route][method]
     control = _control(policy)
+    exchange = Exchange(pair, route, method, inputs)
     absent_answers = {
-        (form.name, actor): _another_workspace_is_absent(pair, route, method, form, actor)
+        (form.name, actor): _another_workspace_is_absent(exchange, form, actor)
         for form in case.forms
         for actor in ACTORS
     }
-    constructed = _inputs_read(monkeypatch)
     declared = set(operation_inputs(route, method))
     reads = method == "GET" or not any(form.slots for form in case.forms)
     for form in case.forms:
         for actor in ACTORS if reads else (control,):
             where = (route, method, form.name, actor, "positive")
-            constructed.clear()
-            positive = _sent_with_slots(pair, actor, route, method, form, _values(pair, form))
-            _assert_outcome(
-                pair, positive.answer, _refusal(policy, actor) or form.positive[actor], where
-            )
+            positive = exchange.send(actor, form, _values(pair, form))
+            _assert_outcome(pair, positive, _refusal(policy, actor) or form.positive[actor], where)
             _assert_no_row_of_a(pair, positive.changes, where)
+            if method == "GET":
+                assert not positive.changes, (where, rows_as_json(positive.changes.added))
             if actor != control:
                 continue
-            assert _read_inputs(constructed, method) <= declared, where
+            assert _undeclared(positive.reads, declared) == set(), where
             for slot in form.slots.keys() - {TENANT_SLOT}:
                 absent = absent_answers[form.name, actor][slot]
                 assert absent.answer != positive.answer or positive.changes, (where, slot)

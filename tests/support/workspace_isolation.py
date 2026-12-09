@@ -1,6 +1,6 @@
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, time, timedelta
 from typing import Any, Literal
 from uuid import uuid4
 
@@ -38,6 +38,9 @@ type Actor = Literal["administrator", "viewer", "visit"]
 ACTORS: tuple[Actor, ...] = ("administrator", "viewer", "visit")
 # A's own capacity list runs on past B's: B's plant has no such revision or entry.
 A_ONLY_ROW = Row(3, date(2026, 12, 31), 76, 100)
+# A site of A's at a point where B has none.
+A_ONLY_POINT = (38.9, 31.9)
+METERED_DAY = -2
 
 
 @dataclass(frozen=True)
@@ -49,6 +52,7 @@ class WorkspaceObjects:
     location_change: RegionLocationChangeRequest
     issue: MethodIssue
     observation: ProductionObservation
+    hourly_meter_mwh: float
 
     @property
     def tenant_id(self) -> int:
@@ -146,9 +150,22 @@ def _administrator_address(screens: WorkspaceScreens, canary: str) -> None:
     )
 
 
+def _site_only_a_holds(screens: WorkspaceScreens, canary: str) -> None:
+    latitude, longitude = A_ONLY_POINT
+    submit_region(
+        Member(screens.admin),
+        screens.tenant.pk,
+        name=labelled("Site of the other workspace", canary),
+        latitude=latitude,
+        longitude=longitude,
+    )
+
+
 def workspace_objects(monkeypatch: pytest.MonkeyPatch, *, canary: str = "") -> WorkspaceObjects:
     screens = workspace_screens(monkeypatch, label=canary)
     _administrator_address(screens, canary)
+    if canary:
+        _site_only_a_holds(screens, canary)
     system, plant = screens.system, screens.plant
     WorkspaceInvitation.objects.filter(pk=screens.invitation.pk).update(
         created_at=NOW - 2 * RESEND.window
@@ -163,8 +180,13 @@ def workspace_objects(monkeypatch: pytest.MonkeyPatch, *, canary: str = "") -> W
     if canary:
         enrol_capacity(plant, system.admin, NOW - timedelta(days=9), (*ROWS, A_ONLY_ROW))
     plant.refresh_from_db()
-    issue = SeriesReads(system, plant, facts, Client()).issue(1)
     observation = ProductionObservation.objects.get(plant=plant)
+    series = SeriesReads(system, plant, facts, Client())
+    issue = series.issue(1)
+    # Each workspace meters its own amount, so a report can only show the figures of one.
+    hourly_meter_mwh = 3.0 if canary else 2.0
+    series.meter(METERED_DAY, hourly_meter_mwh)
+    series.retrospective(METERED_DAY, time(8, 50))
     return WorkspaceObjects(
         screens,
         canary,
@@ -173,6 +195,7 @@ def workspace_objects(monkeypatch: pytest.MonkeyPatch, *, canary: str = "") -> W
         _pending_location_change(screens, canary),
         issue,
         observation,
+        hourly_meter_mwh,
     )
 
 
@@ -222,17 +245,23 @@ def build_pair(monkeypatch: pytest.MonkeyPatch) -> WorkspacePair:
     before = set(database_fingerprint())
     start = _next_id_above_every_sequence()
     a = workspace_objects(monkeypatch, canary=f"canary-a-{uuid4().hex}")
+    for member in (a.screens.admin, a.screens.viewer):
+        assert client_for(member).get("/api/session/").status_code == 200
     stop = _next_id_above_every_sequence()
     a_rows = frozenset(set(database_fingerprint()) - before)
     return WorkspacePair(a, b, clients, visit, range(start, stop), a_rows)
 
 
 SUPPORT_READS = SupportRead._meta.db_table
-# Tables a request may write without changing what any workspace holds; each with its reason.
-BOOKKEEPING: Mapping[str, str] = {
-    "django_session": "The caller's own session, saved on each request.",
-    "usersessions_usersession": "The caller's own signed-in device, recorded on its first request.",
+# A request may change only its caller's own rows here: the session it saves and its device.
+SESSION_TABLES: Mapping[str, str] = {
+    "django_session": "session_key",
+    "usersessions_usersession": "session_key",
 }
+
+
+def session_rows(session_keys: set[str]) -> frozenset[tuple[str, str]]:
+    return frozenset((table, key) for table in SESSION_TABLES for key in session_keys)
 
 
 def _tables() -> list[tuple[str, list[str]]]:
@@ -250,7 +279,10 @@ def _tables() -> list[tuple[str, list[str]]]:
             ORDER BY c.relname
             """
         )
-        return [(name, list(keys)) for name, keys in cursor.fetchall()]
+        return [
+            (name, [SESSION_TABLES[name]] if name in SESSION_TABLES else list(keys))
+            for name, keys in cursor.fetchall()
+        ]
 
 
 def _key(columns: list[str]) -> sql.Composable:
@@ -263,7 +295,7 @@ def _key(columns: list[str]) -> sql.Composable:
 
 def database_fingerprint() -> dict[tuple[str, str], str]:
     """Every row of the application schema, keyed by table and primary key."""
-    tables = [(name, keys) for name, keys in _tables() if name not in BOOKKEEPING]
+    tables = _tables()
     statement = sql.SQL(" UNION ALL ").join(
         sql.SQL("SELECT {}, {}, md5(t::text) FROM {} t").format(
             sql.Literal(name), _key(keys), sql.Identifier(name)
@@ -284,9 +316,12 @@ class RowChanges:
     def __bool__(self) -> bool:
         return bool(self.added or self.changed or self.removed)
 
-    def without(self, table: str) -> RowChanges:
+    def without(self, rows: frozenset[tuple[str, str]]) -> RowChanges:
+        return RowChanges(self.added - rows, self.changed - rows, self.removed - rows)
+
+    def of(self, table: str) -> RowChanges:
         def kept(keys: frozenset[tuple[str, str]]) -> frozenset[tuple[str, str]]:
-            return frozenset(key for key in keys if key[0] != table)
+            return frozenset(key for key in keys if key[0] == table)
 
         return RowChanges(kept(self.added), kept(self.changed), kept(self.removed))
 
@@ -316,14 +351,6 @@ def rows_as_json(keys: frozenset[tuple[str, str]]) -> list[dict[str, Any]]:
     return rows
 
 
-def support_read_sites() -> set[int]:
-    return {
-        site_id
-        for site_id in SupportRead.objects.values_list("site_id", flat=True)
-        if site_id is not None
-    }
-
-
 type Values = Mapping[str, int]
 type Source = Callable[[WorkspaceObjects], int]
 
@@ -342,6 +369,8 @@ class Outcome:
     # A projection of the body and the value it must take, read from workspace B.
     shows: Callable[[Any], object] | None = None
     of: Callable[[WorkspaceObjects], object] | None = None
+    # The exact rows of B a write changes.
+    changes: Callable[[WorkspaceObjects], frozenset[tuple[str, str]]] | None = None
 
 
 type Outcomes = Mapping[Actor, Outcome]
@@ -394,19 +423,38 @@ def empty_body(_pair: WorkspacePair, _values: Values) -> Call:
     return Call(body={})
 
 
-def ids(rows: Any) -> set[int]:
-    return {row["id"] for row in rows}
+def listing(of: Callable[[WorkspaceObjects], set[int]], key: str = "results") -> Outcome:
+    """Exactly B's rows, each once, and the count a page reports."""
+
+    def shown(body: Any) -> object:
+        rows = sorted(row["id"] for row in body[key])
+        return body.get("count", len(rows)), rows
+
+    def expected(objects: WorkspaceObjects) -> object:
+        rows = sorted(of(objects))
+        return len(rows), rows
+
+    return Outcome(200, shows=shown, of=expected)
 
 
-def listed(key: str = "results") -> Callable[[Any], object]:
-    return lambda body: ids(body[key])
+def _metered_hours(body: Any) -> set[float]:
+    return {hour["measured_energy_mwh"] for day in body["days"] for hour in day["hours"]} - {None}
+
+
+def _metered_cells(workbook: Any) -> set[float]:
+    _daily, hourly = workbook["sheets"]
+    return {row[2] for row in hourly[1:]} - {None}
+
+
+def metered(shows: Callable[[Any], set[float]]) -> Outcome:
+    return Outcome(200, shows=shows, of=lambda objects: {objects.hourly_meter_mwh})
 
 
 NOT_FOUND = Outcome(404, "not_found")
 OK = Outcome(200)
 CREATED = Outcome(201)
 NO_CONTENT = Outcome(204)
-EMPTY_PAGE = Outcome(200, shows=lambda body: body["results"], of=lambda _objects: [])
+EMPTY_PAGE = listing(lambda _objects: set())
 
 
 def _review_fingerprint(objects: WorkspaceObjects) -> str:
@@ -457,6 +505,28 @@ def viewer_membership(objects: WorkspaceObjects) -> int:
     return objects.viewer_membership.pk
 
 
+def _memberships_shown(body: Any) -> set[int]:
+    addresses = body["addresses"]
+    return {
+        membership
+        for row in (*addresses["members"], *addresses["added"])
+        for membership in row["memberships"]
+    }
+
+
+# Only administrators see addresses and the memberships behind them.
+MEMBERSHIPS_SHOWN: Outcomes = {
+    **every(
+        Outcome(
+            200,
+            shows=_memberships_shown,
+            of=lambda objects: {objects.administrator_membership.pk, objects.viewer_membership.pk},
+        )
+    ),
+    "viewer": Outcome(200, shows=lambda body: body["addresses"], of=lambda _objects: None),
+}
+
+
 def _entry(email: str, memberships: list[int]) -> dict[str, Any]:
     return {"address": email, "role": "cc", "memberships": memberships}
 
@@ -480,7 +550,7 @@ def _schedule(pair: WorkspacePair) -> dict[str, Any]:
     }
 
 
-# Each list slot is the second entry, after a valid one of B's.
+# Each list slot is the second membership of the second entry, after valid ones of B's.
 def _address_roles(pair: WorkspacePair, values: Values) -> Call:
     schedule = _schedule(pair)
     viewer = pair.b.screens.viewer.email
@@ -490,7 +560,7 @@ def _address_roles(pair: WorkspacePair, values: Values) -> Call:
             "recipients": [*schedule["recipients"], viewer],
             "address_roles": [
                 _entry(address(DISTRIBUTION, ""), []),
-                _entry(viewer, [values[ADDRESS_MEMBERSHIP]]),
+                _entry(viewer, [pair.b.viewer_membership.pk, values[ADDRESS_MEMBERSHIP]]),
             ],
         }
     )
@@ -503,7 +573,7 @@ def _member_roles(pair: WorkspacePair, values: Values) -> Call:
         | {
             "member_roles": [
                 _entry(b.screens.admin.email, [b.administrator_membership.pk]),
-                _entry(b.screens.viewer.email, [values[MEMBER_MEMBERSHIP]]),
+                _entry(b.screens.viewer.email, [b.viewer_membership.pk, values[MEMBER_MEMBERSHIP]]),
             ]
         }
     )
@@ -541,12 +611,14 @@ def reminder_forms(*, saved: bool) -> IsolationCase:
             form(
                 {**region_slots(region), ADDRESS_MEMBERSHIP: viewer_membership},
                 built(_address_roles),
+                MEMBERSHIPS_SHOWN,
                 unknown=changed,
                 name="address",
             ),
             form(
                 {**region_slots(region), MEMBER_MEMBERSHIP: viewer_membership},
                 built(_member_roles),
+                MEMBERSHIPS_SHOWN,
                 unknown=changed,
                 name="member",
             ),
@@ -629,11 +701,13 @@ def unscoped(
     return IsolationCase((form({}, build, outcomes, outcomes),), reason)
 
 
-def _incident_request(pair: WorkspacePair, values: Values, action: str, **fields: Any) -> Any:
+def _incident_request(
+    pair: WorkspacePair, values: Values, action: str, key: str, **fields: Any
+) -> Any:
     incident = PlantIncident.objects.get(pk=pair.b.incident.pk)
     return {
         "action": action,
-        "idempotency_key": str(uuid4()),
+        "idempotency_key": key,
         "reason": "Checked on site",
         "incident_id": values["body:/incident_id"],
         "expected_revision": incident.revision,
@@ -698,7 +772,7 @@ REVISION_CHANGED_FOR_PROPOSALS: Outcomes = {
     "visit": REVISION_CHANGED,
 }
 PROPOSED: Outcomes = {**ADMIN_EDITS_DIRECTLY, "viewer": CREATED, "visit": CREATED}
-PERIOD = {"start_date": "2026-11-07", "end_date": "2026-11-08"}
+PERIOD = {"start_date": local_day(METERED_DAY).isoformat(), "end_date": local_day(-1).isoformat()}
 
 
 def _candidate_revision(objects: WorkspaceObjects) -> int:
@@ -736,7 +810,7 @@ CASES: Mapping[tuple[str, str], IsolationCase] = {
     ),
     ("api/tenants/", "GET"): unscoped(
         "Lists the caller's own workspaces.",
-        every(Outcome(200, shows=listed(), of=lambda objects: {objects.tenant_id})),
+        every(listing(lambda objects: {objects.tenant_id})),
         no_input,
     ),
     ("api/invitations/accept/", "POST"): unscoped(
@@ -751,11 +825,7 @@ CASES: Mapping[tuple[str, str], IsolationCase] = {
     ),
     (CHANGE_REQUESTS, "GET"): read(
         {**TENANT_SLOTS, "query:plant_id": plant},
-        {
-            "administrator": Outcome(200, shows=listed(), of=lambda objects: {objects.proposal.pk}),
-            "viewer": Outcome(200, shows=listed(), of=lambda objects: {objects.proposal.pk}),
-            "visit": Outcome(200, shows=listed(), of=lambda objects: {objects.proposal.pk}),
-        },
+        listing(lambda objects: {objects.proposal.pk}),
         build=query(
             lambda _pair, values: {"scope": "pending", "plant_id": str(values["query:plant_id"])}
         ),
@@ -776,17 +846,20 @@ CASES: Mapping[tuple[str, str], IsolationCase] = {
     (CHANGE_REQUESTS + "seen/", "POST"): write(
         TENANT_SLOTS,
         empty_body,
-        Outcome(200, shows=lambda body: body["marked"], of=lambda _objects: 1),
+        Outcome(
+            200,
+            shows=lambda body: body["marked"],
+            of=lambda _objects: 1,
+            changes=lambda objects: frozenset(
+                {(ChangeRequest._meta.db_table, str(objects.screens.decided.pk))}
+            ),
+        ),
         OK,
     ),
     (CHANGE_REQUESTS + "<int:request_id>/withdraw/", "POST"): write(REQUEST_SLOTS, empty_body),
     (INVITATIONS, "GET"): read(
         TENANT_SLOTS,
-        Outcome(
-            200,
-            shows=listed("invitations"),
-            of=lambda objects: {objects.screens.invitation.pk},
-        ),
+        listing(lambda objects: {objects.screens.invitation.pk}, "invitations"),
     ),
     (INVITATIONS, "POST"): write(
         TENANT_SLOTS,
@@ -801,11 +874,7 @@ CASES: Mapping[tuple[str, str], IsolationCase] = {
     ),
     (TENANT + "members/", "GET"): read(
         TENANT_SLOTS,
-        Outcome(
-            200,
-            shows=listed("members"),
-            of=lambda objects: {objects.screens.admin.pk, objects.screens.viewer.pk},
-        ),
+        listing(lambda objects: {objects.screens.admin.pk, objects.screens.viewer.pk}, "members"),
     ),
     (TENANT + "members/<int:user_id>/", "DELETE"): write(
         {**TENANT_SLOTS, "path:user_id": lambda objects: objects.screens.viewer.pk},
@@ -815,32 +884,44 @@ CASES: Mapping[tuple[str, str], IsolationCase] = {
     ),
     (TENANT + "sites/", "GET"): read(
         TENANT_SLOTS,
-        Outcome(
-            200,
-            shows=listed(),
-            of=lambda objects: objects.region_ids() - {objects.screens.trash.pk},
-        ),
+        listing(lambda objects: objects.region_ids() - {objects.screens.trash.pk}),
     ),
     (TENANT + "sites/", "POST"): write(
         TENANT_SLOTS,
         body(lambda _pair, _values: NEW_PLANT | {"latitude": 38.5, "longitude": 31.0}),
         CREATED,
     ),
-    (TENANT + "sites/location-check/", "POST"): write(
-        TENANT_SLOTS,
-        body(lambda _pair, _values: {"latitude": 38.7, "longitude": 31.2}),
-        NO_CONTENT,
+    (TENANT + "sites/location-check/", "POST"): IsolationCase(
+        (
+            form(
+                TENANT_SLOTS,
+                body(lambda _pair, _values: {"latitude": 38.7, "longitude": 31.2}),
+                NO_CONTENT,
+                name="unused point",
+            ),
+            form(
+                TENANT_SLOTS,
+                body(
+                    lambda _pair, _values: {
+                        "latitude": A_ONLY_POINT[0],
+                        "longitude": A_ONLY_POINT[1],
+                    }
+                ),
+                NO_CONTENT,
+                name="point of another workspace",
+            ),
+        )
     ),
     (TENANT + "trash/regions/", "GET"): read(
         TENANT_SLOTS,
-        Outcome(200, shows=listed(), of=lambda objects: {objects.screens.trash.pk}),
+        listing(lambda objects: {objects.screens.trash.pk}),
     ),
     (REGION, "DELETE"): write(
         region_slots(lambda objects: objects.rejected.pk), no_input, NO_CONTENT
     ),
     (REGION + "location-change-requests/", "GET"): read(
         region_slots(region),
-        Outcome(200, shows=listed(), of=lambda objects: {objects.screens.location.pk}),
+        listing(lambda objects: {objects.screens.location.pk}),
     ),
     (REGION + "location-change-requests/", "POST"): write(
         region_slots(region),
@@ -863,14 +944,14 @@ CASES: Mapping[tuple[str, str], IsolationCase] = {
     ),
     (REGION + "plants/", "GET"): read(
         region_slots(region),
-        Outcome(200, shows=listed(), of=lambda objects: {objects.plant.pk}),
+        listing(lambda objects: {objects.plant.pk}),
     ),
     (REGION + "plants/", "POST"): write(
         region_slots(lambda objects: objects.rejected.pk),
         body(lambda _pair, _values: NEW_PLANT),
         CREATED,
     ),
-    (REGION + "reminders/", "GET"): read(region_slots(region)),
+    (REGION + "reminders/", "GET"): read(region_slots(region), MEMBERSHIPS_SHOWN),
     (REGION + "reminders/", "PUT"): reminder_forms(saved=True),
     (REGION + "reminders/preview/", "POST"): reminder_forms(saved=False),
     (REGION + "restore/", "POST"): write(
@@ -938,7 +1019,9 @@ CASES: Mapping[tuple[str, str], IsolationCase] = {
                 {**PLANT_SLOTS, "body:/incident_id": lambda objects: objects.screens.outage.pk},
                 body(
                     lambda pair, values: (
-                        _incident_request(pair, values, "update")
+                        _incident_request(
+                            pair, values, "update", str(pair.a.proposal.idempotency_key)
+                        )
                         | {
                             "expected_revision": PlantIncident.objects.get(
                                 pk=pair.b.screens.outage.pk
@@ -959,7 +1042,11 @@ CASES: Mapping[tuple[str, str], IsolationCase] = {
                 {**PLANT_SLOTS, "body:/incident_id": lambda objects: objects.incident.pk},
                 body(
                     lambda pair, values: _incident_request(
-                        pair, values, "resolve", ends_at=(NOW - timedelta(hours=1)).isoformat()
+                        pair,
+                        values,
+                        "resolve",
+                        str(uuid4()),
+                        ends_at=(NOW - timedelta(hours=1)).isoformat(),
                     )
                 ),
                 PROPOSED,
@@ -1005,7 +1092,7 @@ CASES: Mapping[tuple[str, str], IsolationCase] = {
     ),
     (PLANT + "outage-candidates/", "GET"): read(
         PLANT_SLOTS,
-        Outcome(200, shows=listed(), of=lambda objects: {objects.screens.candidate.pk}),
+        listing(lambda objects: {objects.screens.candidate.pk}),
     ),
     (CANDIDATE + "confirm/", "POST"): write(
         CANDIDATE_SLOTS,
@@ -1036,11 +1123,7 @@ CASES: Mapping[tuple[str, str], IsolationCase] = {
     ),
     (PLANT + "outages/", "GET"): read(
         PLANT_SLOTS,
-        Outcome(
-            200,
-            shows=listed(),
-            of=lambda objects: {objects.screens.outage.pk, objects.incident.pk},
-        ),
+        listing(lambda objects: {objects.screens.outage.pk, objects.incident.pk}),
     ),
     (PLANT + "outages/", "POST"): write(
         PLANT_SLOTS,
@@ -1076,9 +1159,11 @@ CASES: Mapping[tuple[str, str], IsolationCase] = {
             }
         ),
     ),
-    (PLANT + "performance/", "GET"): read(PLANT_SLOTS, build=query(lambda _pair, _values: PERIOD)),
+    (PLANT + "performance/", "GET"): read(
+        PLANT_SLOTS, metered(_metered_hours), build=query(lambda _pair, _values: PERIOD)
+    ),
     (PLANT + "performance/export/", "GET"): read(
-        PLANT_SLOTS, build=query(lambda _pair, _values: PERIOD)
+        PLANT_SLOTS, metered(_metered_cells), build=query(lambda _pair, _values: PERIOD)
     ),
     (PLANT + "production-plan/", "POST"): write(
         PLANT_SLOTS,
@@ -1134,9 +1219,15 @@ PAGE = "A page of the caller's own listing."
 VERSION = "The version the caller last read of what the path names; a stale one is refused."
 TEXT = "Free text the caller writes."
 TIME = "A day, a time or a resolution."
-KEY = "Replay is matched only within the plant the path names; the positive reuses A's key."
+KEY = (
+    "Replay is matched within the proposer's membership or the path's plant; a positive reuses A's."
+)
 MARKET_CODE = "A public market code; nothing holds it once across workspaces."
 ADDRESS = "An e-mail address; members are matched within the path's workspace only."
+INVITEE = (
+    "An e-mail address; members are matched within the path's workspace, while an address's"
+    " recent-invitation budget is shared by every workspace: tests/test_invitation_limits.py."
+)
 AMOUNT = "An amount or a currency code."
 FILE = "The name and digest of the caller's own file."
 CAPABILITY = "The token is a capability for its bearer: tests/test_invitation_{}.py."
@@ -1193,7 +1284,7 @@ NOT_REFERENCES: Mapping[tuple[str, str, str], str] = {
     ("api/invitations/preview/", "POST", "body:/token"): CAPABILITY.format("preview"),
     (CHANGE_REQUESTS + "<int:request_id>/approve/", "POST", "body:/review_fingerprint"): VERSION,
     (CHANGE_REQUESTS + "<int:request_id>/reject/", "POST", "body:/reason"): TEXT,
-    (INVITATIONS, "POST", "body:/email"): ADDRESS,
+    (INVITATIONS, "POST", "body:/email"): INVITEE,
     **_noted(TENANT + "sites/", "POST", _body({p: _plant_value(p) for p in PLANT_VALUES})),
     **_noted(REGION + "plants/", "POST", _body({p: _plant_value(p) for p in PLANT_VALUES})),
     **_noted(
