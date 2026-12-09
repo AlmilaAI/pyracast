@@ -120,7 +120,7 @@ def _create_slot(
             return existing
         current.region = region
         recipients, reason = slot_recipients(current, limit)
-        late = slot_closed(slot, region.timezone, now)
+        closed = slot_closed(slot, region.timezone, now)
         if reason:
             logger.info("notification_slot_skipped schedule_id=%s reason=%s", current.pk, reason)
         delivery = NotificationDelivery.objects.create(
@@ -131,9 +131,9 @@ def _create_slot(
             preparation_deadline=slot + PREPARATION_GRACE,
             available_at=now,
             status=NotificationDeliveryStatus.SKIPPED
-            if reason or late
+            if reason or closed
             else NotificationDeliveryStatus.PENDING,
-            last_error=reason or (NotificationDeliveryError.MISSED_SCHEDULE if late else ""),
+            last_error=reason or (NotificationDeliveryError.MISSED_SCHEDULE if closed else ""),
         )
         if not reason:
             freeze_recipients(delivery, recipients)
