@@ -82,6 +82,15 @@ class Run:
             raise subprocess.TimeoutExpired(command, 0)
         return min(limit, remaining)
 
+    @contextmanager
+    def keeping(self, seconds: float) -> Iterator[None]:
+        """Commands inside end this long before the run's deadline, even if one hangs."""
+        self.expires -= seconds
+        try:
+            yield
+        finally:
+            self.expires += seconds
+
     def command(self, command: list[str], **options: Any) -> subprocess.CompletedProcess[str]:
         return subprocess.run(command, text=True, timeout=self.timeout(command), **options)
 
@@ -404,6 +413,20 @@ def hold_mail_consumers(
     return set(consumers), dict.fromkeys(consumers, MAIL_TRANSMITTING)
 
 
+def stuck_threads(stage: tuple[str, ...], states: dict[str, str]) -> list[str]:
+    return [
+        service
+        for service in stage
+        if service in THREAD_SERVICES and states[service] == "unhealthy"
+    ]
+
+
+def confirm_time(stage: tuple[str, ...], states: dict[str, str]) -> float:
+    stuck = stuck_threads(stage, states)
+    guard = TRANSMITTING_MAIL_SECONDS if any(service in MAIL_SERVICES for service in stuck) else 0
+    return guard + LIVENESS_PROBE_SECONDS * len(stuck)
+
+
 def confirm_stage(
     run: Run, compose: list[str], stage: tuple[str, ...], containers: dict[str, dict[str, Any]]
 ) -> tuple[list[str], dict[str, str]]:
@@ -411,11 +434,7 @@ def confirm_stage(
     # finished meanwhile may already run a healthy message; a mail consumer also waits while any
     # mail is in flight.
     states = states_of(containers)
-    stuck = [
-        service
-        for service in stage
-        if service in THREAD_SERVICES and states[service] == "unhealthy"
-    ]
+    stuck = stuck_threads(stage, states)
     consumers = {service: states[service] for service in stuck if service in MAIL_SERVICES}
     held, deferred = hold_mail_consumers(run, compose, consumers) if consumers else (set(), {})
     unheld = [service for service in stuck if service not in held]
@@ -429,31 +448,42 @@ def heal_time(plan: HealPlan, services: Collection[str]) -> float:
 
 
 def confirm_mark_and_stop(
-    run: Run, compose: list[str], plan: HealPlan, containers: dict[str, dict[str, Any]]
-) -> tuple[list[str], dict[str, str]]:
-    acted: list[str] = []
+    run: Run,
+    compose: list[str],
+    plan: HealPlan,
+    containers: dict[str, dict[str, Any]],
+    acted: list[str],
+) -> dict[str, str]:
+    """Adds each service to acted once its stage has acted, so a later stage that fails still
+    leaves the earlier ones to be started and judged."""
     deferred: dict[str, str] = {}
     stages = plan.stages
+    states = states_of(containers)
     for index, stage in enumerate(stages):
-        services, held = confirm_stage(run, compose, stage, containers)
-        deferred |= held
-        if not services:
-            continue
-        # A stop the run cannot wait for would leave the Engine restarting after the lock is
-        # released; such a heal waits for the next run.
-        if run.remaining() < heal_time(plan, services):
-            later = [service for waiting in stages[index + 1 :] for service in waiting]
-            return acted, deferred | dict.fromkeys([*services, *later], OUT_OF_RUN_TIME)
-        # Spent before the first action, so a heal that never finishes still counts.
-        restart_budget.spend(services)
-        stopped = [service for service in services if service in plan.restart]
-        if stopped:
-            run.command(
-                [*compose, "restart", "--timeout", str(HEAL_STOP_SECONDS), *stopped],
-                capture_output=True,
-            )
+        later = [service for waiting in stages[index + 1 :] for service in waiting]
+        # A later stage leaves the start and inspection of the earlier ones their time.
+        kept = INSPECTION_SECONDS if index else 0
+        if index and run.remaining() < kept + confirm_time(stage, states) + heal_time(plan, stage):
+            return deferred | dict.fromkeys([*stage, *later], OUT_OF_RUN_TIME)
+        with run.keeping(kept):
+            services, held = confirm_stage(run, compose, stage, containers)
+            deferred |= held
+            if not services:
+                continue
+            # A stop the run cannot wait for would leave the Engine restarting after the lock is
+            # released; such a heal waits for the next run.
+            if run.remaining() < heal_time(plan, services):
+                return deferred | dict.fromkeys([*services, *later], OUT_OF_RUN_TIME)
+            # Spent before the first action, so a heal that never finishes still counts.
+            restart_budget.spend(services)
+            stopped = [service for service in services if service in plan.restart]
+            if stopped:
+                run.command(
+                    [*compose, "restart", "--timeout", str(HEAL_STOP_SECONDS), *stopped],
+                    capture_output=True,
+                )
         acted.extend(services)
-    return acted, deferred
+    return deferred
 
 
 def start_services(run: Run, compose: list[str], services: list[str]) -> None:
@@ -510,11 +540,13 @@ def heal(run: Run, compose: list[str]) -> dict[str, str]:
     broker_answers = states["rabbitmq"] == "unhealthy" and rabbitmq_answers_ping(run, compose)
     plan = heal_plan(states, broker_answers=broker_answers, spent=restart_budget.spent())
     report_refusals(plan.refused)
-    acted, deferred = confirm_mark_and_stop(run, compose, plan, containers)
-    if acted:
-        start_services(run, compose, acted)
-        report_heals(acted, states, inspect_services(run, compose))
-    return deferred
+    acted: list[str] = []
+    try:
+        return confirm_mark_and_stop(run, compose, plan, containers, acted)
+    finally:
+        if acted:
+            start_services(run, compose, acted)
+            report_heals(acted, states, inspect_services(run, compose))
 
 
 def recover(run: Run, compose: list[str]) -> dict[str, object]:
@@ -646,10 +678,12 @@ def supervise(run: Run, release: Path) -> dict[str, object]:
             run.step("unit", check_stopped_unit, run)
         return {"state": "unit_failed", "unit_state": str(unit or "unknown")}
     compose = compose_command(release)
-    heartbeat = run.step("runtime", check_runtime, run, compose) or {"state": "ok"}
+    heartbeat = run.step("runtime", check_runtime, run, compose)
     run.step("delivery", check_delivery, run, compose)
     run.step("certificate", check_certificate, release)
     run.step("origin_pull", check_origin_pull, release)
+    if heartbeat is None:
+        return {"state": "runtime_failed"}
     return dict(heartbeat)
 
 
