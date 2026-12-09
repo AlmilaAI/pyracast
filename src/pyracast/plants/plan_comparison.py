@@ -1,23 +1,21 @@
 from collections import defaultdict
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import UTC, date, datetime, time, timedelta
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from typing import TYPE_CHECKING, Literal, NamedTuple, TypedDict, get_args
 
 from pyracast.epias import TIMEZONE as _MARKET_ZONE
-from pyracast.forecasts.faults import CALCULATION_FAULTS, log_fault
 from pyracast.irradiance import local_day_bounds
 from pyracast.plants.compared_hours import (
     compared_hours,
     energy_difference,
-    hourly_forecast_values,
     known_energy_difference,
     rounded_mean,
     rounded_mwh,
     rounded_sum,
 )
-from pyracast.plants.comparison_figure import comparison_figure
+from pyracast.plants.comparison_figure import issued_hourly_forecast
 from pyracast.plants.issued_forecasts import (
     comparison_issues_by_id,
     official_plan_issue_ids,
@@ -36,7 +34,12 @@ from pyracast.plants.plan_financial_scenario import (
     plan_financial_scenario,
     scenario_hour_cost,
 )
-from pyracast.plants.plan_source import OfficialPlanHour, OfficialPlanHours, OfficialPlanRead
+from pyracast.plants.plan_source import (
+    OfficialPlanHour,
+    OfficialPlanHours,
+    OfficialPlanRead,
+    day_ahead_decision_cutoff,
+)
 
 if TYPE_CHECKING:
     from pyracast.plants.production import NativeProduction, NativeProductionDay
@@ -220,21 +223,6 @@ class _HourlyErrors(NamedTuple):
     forecast: list[float]
 
 
-def _forecast_by_interval(issue: MethodIssue | None) -> dict[tuple[datetime, datetime], float]:
-    if issue is None:
-        return {}
-    try:
-        figure = comparison_figure(issue, context="plan_comparison")
-        return {
-            interval: value
-            for interval, value in hourly_forecast_values(figure.intervals).items()
-            if value is not None and value >= 0
-        }
-    except CALCULATION_FAULTS as error:
-        log_fault("plant", issue.plant_id, issue.target_date, "plan_comparison", error)
-        return {}
-
-
 def _hours(
     rows: Sequence[_PlanAmount],
     production: NativeProductionDay,
@@ -414,10 +402,7 @@ def _official_plans(
         rows[hour.interval_start.astimezone(_MARKET_ZONE).date()].append(hour)
     if not rows:
         return ()
-    cutoffs = {
-        day: datetime.combine(day - timedelta(days=1), time(12), _MARKET_ZONE).astimezone(UTC)
-        for day in rows
-    }
+    cutoffs = {day: day_ahead_decision_cutoff(day) for day in rows}
     configuration = plant.current_configuration
     plant_basis = configuration.measurement_basis if configuration is not None else None
     live, historical = official_plan_issue_ids(
@@ -441,10 +426,7 @@ def _official_plans(
                 source="epias_first_kgup",
                 source_version="first",
                 basis=hours[0].measurement_basis,
-                basis_matches=plant_basis is not None
-                and production.timezone == _MARKET_ZONE.key
-                and hours[0].measurement_basis == plant_basis
-                and hours[0].same_plant_code,
+                basis_matches=hours[0].matches_plant(plant_basis, production.timezone),
                 cutoff=cutoffs[day],
                 retrieved_at=hours[0].retrieved_at,
                 live_issue_id=live_id,
@@ -525,7 +507,7 @@ def plan_comparison(
         hours = _hours(
             plan.amounts,
             day,
-            _forecast_by_interval(issue),
+            issued_hourly_forecast(issue, context="plan_comparison") if issue is not None else {},
             include_actual=plan.basis_matches or source == "epias_first_kgup",
             daylight_only=mode == "automatic",
         )
