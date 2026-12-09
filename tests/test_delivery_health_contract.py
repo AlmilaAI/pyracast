@@ -32,6 +32,7 @@ COUNTERS = (
     "provider_cooldowns",
     "blocked_provider_credentials",
     "weather_key_refused",
+    "market_response_changed",
     "overdue_method_jobs",
     "interrupted_method_jobs",
     "failed_method_jobs",

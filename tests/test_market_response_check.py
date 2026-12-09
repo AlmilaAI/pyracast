@@ -1,6 +1,6 @@
 import json
 from calendar import monthrange
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal
@@ -14,7 +14,7 @@ from django.core.management import CommandError, call_command
 from django.db.models import F
 
 from pyracast.epias import AUTH_URL, TIMEZONE, EpiasClient
-from pyracast.metering import market_checks
+from pyracast.metering import market_checks, official_schedules
 from pyracast.metering.models import (
     EpiasCollectionJob,
     EpiasConnection,
@@ -30,6 +30,7 @@ from pyracast.plants.models import Plant
 from tests.support.domain import NOW, System
 from tests.support.epias import PASSWORD, TICKET, USERNAME
 from tests.support.official_schedule import automatic_mapping
+from tests.support.official_schedule_jobs import manual_mapping
 from tests.support.plant_operations import make_plant
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -72,7 +73,7 @@ def day_hours(day: date) -> list[datetime]:
     return [start + timedelta(hours=hour) for hour in range(24)]
 
 
-def page_of(rows: list[dict[str, object]], request: httpx.Request) -> httpx.Response:
+def page_of(rows: Sequence[object], request: httpx.Request) -> httpx.Response:
     page = json.loads(request.content)["page"]
     number, size = page["number"], page["size"]
     return httpx.Response(
@@ -504,6 +505,42 @@ def test_an_automatic_link_reads_the_plan_with_renumbered_units(site: Site) -> N
     assert result.outcomes()["plan"] == "matches"
 
 
+def test_a_manual_link_reads_its_plan_by_organization_and_the_catalogue_by_plant(
+    site: Site, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    verifier = EpiasClient(
+        httpx.Client(transport=httpx.MockTransport(site.market.handle)),
+        username=USERNAME,
+        password=PASSWORD,
+    )
+    monkeypatch.setattr(official_schedules, "get_epias_client", lambda: verifier)
+    manual_mapping(site.system, site.plant)
+    result = check_responses(site, "--plan-day", TODAY.isoformat())
+    outcomes = result.outcomes()
+    assert (outcomes["units_by_org"], outcomes["plan"]) == ("matches", "not compared")
+    assert [
+        outcomes[f"{call} (shape only)"]
+        for call in ("plant_list", "units_by_plant", "organization_list", "unit_check")
+    ] == ["matches"] * 4
+    assert result.returncode == 1
+
+
+def test_each_json_type_of_a_known_key_is_counted(site: Site) -> None:
+    def mixed(request: httpx.Request) -> httpx.Response:
+        rows = site.market.meter_rows(request, settlement=False)
+        odd_values: tuple[object, ...] = (None, True, [], {})
+        for row, value in zip(rows, odd_values, strict=False):
+            row["sun"] = value
+        return page_of([*rows[:4], "row", *rows[5:]], request)
+
+    site.market.overrides["realtime-generation"] = mixed
+    result = check_responses(site, "--realtime-day", REALTIME_DAY.isoformat())
+    segments = result.lines()["realtime_generation"].split(" | ")
+    assert segments[0].startswith("changed ")
+    assert "sun: null 1, boolean 1, number 19, array 1, object 1" in segments
+    assert segments[-1] == "unknown keys in 1 rows"
+
+
 def test_a_rate_limit_on_a_later_page_pauses_the_account_and_stops_the_check(site: Site) -> None:
     stored(site)
 
@@ -759,4 +796,11 @@ def test_corrections_refuse_before_any_request(site: Site) -> None:
     assert corrections(site, site.system.member.username).returncode == 2
     EpiasConnection.objects.update(settlement_plant_id=None)
     assert corrections(site).returncode == 2
+    EpiasConnection.objects.update(settlement_plant_id=SETTLEMENT_ID)
+    stored_settlement_history(site)
+    MarketAccount.objects.update_or_create(
+        pk=1, defaults={"provider_pause_until": NOW + timedelta(minutes=10)}
+    )
+    result = corrections(site)
+    assert (result.returncode, result.message) == (2, "market account busy")
     assert site.market.requests == []

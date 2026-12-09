@@ -166,6 +166,7 @@ class EpiasJobError(models.TextChoices):
     CREDENTIALS_REJECTED = "epias_credentials_rejected", gettext_lazy("EPIAS credentials rejected")
     UNPUBLISHED_DATA = "unpublished_data", gettext_lazy("Unpublished data")
     PARTIAL_DATA = "partial_data", gettext_lazy("Partial data")
+    RESPONSE_CHANGED = "epias_response_changed", gettext_lazy("Market response changed")
 
 
 class OfficialScheduleCall(models.TextChoices):
@@ -240,6 +241,7 @@ class EpiasCollectionJob(models.Model):
     last_error = models.CharField(max_length=40, choices=EpiasJobError, blank=True, default="")
     last_call = models.CharField(max_length=20, choices=MarketCall, blank=True, default="")
     last_call_status = models.CharField(max_length=12, blank=True, default="")
+    attempt_ended_at = models.DateTimeField(null=True)
     created_at = models.DateTimeField(auto_now_add=True)
 
     @classmethod
@@ -344,6 +346,7 @@ class OfficialScheduleJob(models.Model):
     last_call_status = models.CharField(max_length=12, blank=True, default="", db_default="")
     attempts = models.PositiveSmallIntegerField(default=0)
     automatic_returns = models.PositiveSmallIntegerField(default=0)
+    attempt_ended_at = models.DateTimeField(null=True)
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:

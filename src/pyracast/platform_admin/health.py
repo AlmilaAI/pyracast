@@ -153,6 +153,15 @@ PRESENTATION: Mapping[str, Presentation] = {
         CONNECTIONS,
         "action",
     ),
+    "market_response_changed": Presentation(
+        gettext_lazy("Market response changed"),
+        gettext_lazy(
+            "EPİAŞ answered in a form or with values the collection cannot use, so nothing was "
+            "stored. Run the market response check on the host and update the collection."
+        ),
+        METERING,
+        "action",
+    ),
     "weather_key_refused": Presentation(
         gettext_lazy("Weather data key refused"),
         gettext_lazy(

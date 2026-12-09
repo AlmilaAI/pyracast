@@ -1018,6 +1018,15 @@ msgstr ""
 msgid "EPİAŞ access unavailable"
 msgstr "EPİAŞ erişimi yok"
 
+msgid ""
+"EPİAŞ answered in a form or with values the collection cannot use, so "
+"nothing was stored. Run the market response check on the host and update the"
+" collection."
+msgstr ""
+"EPİAŞ toplamanın kullanamadığı bir biçimde ya da değerlerle yanıt verdi; "
+"hiçbir değer kaydedilmedi. Sunucuda piyasa yanıtı denetimini çalıştırın ve "
+"toplamayı güncelleyin."
+
 msgid "EPİAŞ connection"
 msgstr "EPİAŞ bağlantısı"
 
@@ -1765,6 +1774,9 @@ msgstr "Piyasa isteği işleniyor"
 
 msgid "Market request waiting for a worker"
 msgstr "Piyasa isteği işlenmeyi bekliyor"
+
+msgid "Market response changed"
+msgstr "Piyasa yanıtı değişti"
 
 msgid "Market unit"
 msgstr "Piyasa birimi"
@@ -3520,6 +3532,9 @@ msgid ""
 "The last validation failed. Validate the connection again before approval."
 msgstr ""
 "Son doğrulama başarısız oldu. Onaydan önce bağlantıyı yeniden doğrulayın."
+
+msgid "The latest market answer did not match what the collection reads."
+msgstr "Son piyasa yanıtı toplamanın okuduğu biçimle uyuşmadı."
 
 msgid ""
 "The mail server's acceptance is unknown. Confirm with the mail provider "

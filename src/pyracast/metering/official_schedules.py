@@ -20,6 +20,7 @@ from pyracast.eic import is_eic
 from pyracast.epias import (
     SCHEDULE_ORG_BATCH,
     TIMEZONE,
+    EpiasCall,
     EpiasClient,
     EpiasError,
     EpiasScheduleUnit,
@@ -53,6 +54,7 @@ from pyracast.metering.plan_identity import (
     plan_identity,
     vetoed,
 )
+from pyracast.metering.plausibility import refuse_implausible_energy
 from pyracast.plants.events import record_plant_event
 from pyracast.plants.models import MeasurementBasis, Plant, PlantEventAction, active_plant
 from pyracast.plants.plan_source import OfficialPlanHour
@@ -99,7 +101,7 @@ def _covering(target_date: date) -> Q:
     )
 
 
-def _units(mapping: OfficialScheduleMapping) -> tuple[OfficialScheduleUnitInput, ...]:
+def mapping_units(mapping: OfficialScheduleMapping) -> tuple[OfficialScheduleUnitInput, ...]:
     return tuple(
         OfficialScheduleUnitInput(organization, identifier, eic)
         for organization, identifier, eic in mapping.units.order_by(
@@ -235,7 +237,7 @@ def configure_official_schedule(
             exact is not None
             and exact.measurement_basis == measurement_basis
             and exact.plant_eic == plant_code
-            and _units(exact) == ordered
+            and mapping_units(exact) == ordered
         ):
             return exact
         overlapping = matching.filter(Q(ends_before__isnull=True) | Q(ends_before__gt=starts_on))
@@ -625,7 +627,7 @@ def read_official_schedule(
     provider: EpiasClient,
     deadline: float | None,
 ) -> ScheduleRead:
-    units = _units(mapping)
+    units = mapping_units(mapping)
     _validate_units(units)
     pms_id = None
     dated_units = units
@@ -650,6 +652,16 @@ def read_official_schedule(
         for unit in dated_units
     )
     return ScheduleRead(mapping, target_date, units, dated_units, days, pms_id)
+
+
+def current_schedule_mapping(plant_id: int, target_date: date) -> OfficialScheduleMapping | None:
+    mapping = (
+        preferred_schedule_mappings(_mappings(), target_date)
+        .filter(plant_id=plant_id)
+        .select_related("plant")
+        .first()
+    )
+    return mapping if mapping is not None and _mapping_source_current(mapping) else None
 
 
 def collect_official_schedule(
@@ -698,7 +710,7 @@ def _publish_schedule(
     )
     if (
         current is None
-        or _units(current) != read.units
+        or mapping_units(current) != read.units
         or not _mapping_source_current(current)
         or (publication is not None and not publication.lock_current_job())
     ):
@@ -718,7 +730,9 @@ def _publish_schedule(
             raise EpiasError("epias_official_schedule_partial")
     totals = plan_hour_totals(days)
     if any(total >= Decimal("1e9") for total in totals):
-        raise EpiasError("invalid_epias_energy")
+        raise EpiasError("invalid_epias_energy", call=EpiasCall.PLAN, received=True)
+    if (configuration := current.plant.current_configuration) is not None:
+        refuse_implausible_energy(configuration, zip(stamps, totals, strict=True), EpiasCall.PLAN)
     unit_series = [
         {
             "organization_id": unit.organization_id,

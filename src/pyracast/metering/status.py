@@ -2,20 +2,35 @@ from dataclasses import dataclass
 from datetime import date, datetime
 from zoneinfo import ZoneInfo
 
-from django.db.models import Count, DateField, ExpressionWrapper, Max, Min, Q, QuerySet, Value
-from django.db.models.functions import TruncDate
+from django.db.models import (
+    Count,
+    DateField,
+    Exists,
+    ExpressionWrapper,
+    Max,
+    Min,
+    OuterRef,
+    Q,
+    QuerySet,
+    Value,
+)
+from django.db.models.functions import Coalesce, TruncDate
 
 from pyracast.accounts.authorization import Platform, WorkspaceAccess, authorize, platform_actor
 from pyracast.epias import TIMEZONE
+from pyracast.metering.market_priority import eligible_meter_jobs
 from pyracast.metering.models import (
     EpiasCollectionJob,
     EpiasConnection,
     EpiasHealth,
+    EpiasJobError,
     EpiasJobStatus,
     EpiasSnapshot,
     EpiasSourceKind,
     EpiasState,
+    OfficialScheduleJob,
 )
+from pyracast.metering.official_schedule_scheduler import eligible_collection_mappings
 from pyracast.plants.models import Plant
 from pyracast.plants.operations import configuration_is_current
 from pyracast.provider_readings import decode_provider_reading
@@ -208,3 +223,34 @@ def connection_reading_days(connection: EpiasConnection, now: datetime) -> set[d
                 if day >= configuration.production_start:
                     days.add(day)
     return days
+
+
+def regions_with_changed_market_responses(since: datetime) -> QuerySet[EpiasCollectionJob, int]:
+    """A meter period counts until a later attempt collects it; a plan day until it is stored."""
+    period_end = Coalesce("period_end_day", "target_date")
+    later_success = EpiasCollectionJob.objects.annotate(period_end=period_end).filter(
+        status=EpiasJobStatus.SUCCEEDED,
+        connection_id=OuterRef("connection_id"),
+        source_kind=OuterRef("source_kind"),
+        target_date=OuterRef("target_date"),
+        period_end=OuterRef("period_end"),
+        attempt_ended_at__gt=OuterRef("attempt_ended_at"),
+    )
+    meters = (
+        eligible_meter_jobs()
+        .annotate(period_end=period_end)
+        .filter(
+            status=EpiasJobStatus.FAILED,
+            last_error=EpiasJobError.RESPONSE_CHANGED,
+            attempt_ended_at__gte=since,
+        )
+        .exclude(Exists(later_success))
+        .values_list("plant__region_id", flat=True)
+    )
+    plans = OfficialScheduleJob.objects.filter(
+        status__in=(EpiasJobStatus.PENDING, EpiasJobStatus.FAILED),
+        last_error=EpiasJobError.RESPONSE_CHANGED,
+        attempt_ended_at__gte=since,
+        mapping__in=eligible_collection_mappings(),
+    ).values_list("mapping__plant__region_id", flat=True)
+    return meters.union(plans)

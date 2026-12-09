@@ -146,6 +146,9 @@ LISTED_BECAUSE = {
     ),
     "blocked_provider_credentials": gettext_lazy("The provider rejected the current key."),
     "weather_key_refused": gettext_lazy("The weather data key was refused at the latest update."),
+    "market_response_changed": gettext_lazy(
+        "The latest market answer did not match what the collection reads."
+    ),
     "provider_cooldowns": gettext_lazy("Provider delay until"),
     "weather_history_no_data": PRESENTATION["weather_history_no_data"].help,
     "weather_history_load_limit": gettext_lazy("Load limit reached"),

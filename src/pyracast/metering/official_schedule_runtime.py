@@ -16,7 +16,13 @@ from pyracast.background.deadlines import ACTORS, LAST_REQUEST_START
 from pyracast.background.failures import BACK_OFF, log_failure, publish_after
 from pyracast.background.lease import held, owns, release, take
 from pyracast.background.retry_policy import PROVIDER_JOB
-from pyracast.epias import CREDENTIALS_MISSING, EpiasCall, EpiasCredentialsError, EpiasError
+from pyracast.epias import (
+    CREDENTIALS_MISSING,
+    EpiasCall,
+    EpiasCredentialsError,
+    EpiasError,
+    response_changed,
+)
 from pyracast.metering.market_admission import (
     finish_permit,
     grant,
@@ -215,6 +221,7 @@ def _finish(lease: JobLease, now: datetime, error: Exception | None, *, collecte
     job = _lease_row(lease, now)
     if job is None:
         return False
+    job.attempt_ended_at = now
     job.last_call, job.last_call_status = refused_call(error)
     job.provider_pause_until, rate_limited = provider_cooldown(now, error)
     job.attempts -= int(rate_limited)
@@ -250,7 +257,10 @@ def _finish(lease: JobLease, now: datetime, error: Exception | None, *, collecte
         retryable = True
     else:
         reason = EpiasJobError.PROVIDER_FAILURE
-        if error is None:
+        if error is not None and response_changed(error):
+            reason = EpiasJobError.RESPONSE_CHANGED
+            retryable = False
+        elif error is None:
             reason = EpiasJobError.UNPUBLISHED_DATA
         elif isinstance(error, EpiasError) and str(error) == "epias_official_schedule_partial":
             reason = EpiasJobError.PARTIAL_DATA

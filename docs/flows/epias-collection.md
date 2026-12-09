@@ -29,9 +29,26 @@ Meter readings and first-version production plans (KGÜP) from EPİAŞ; `src/pyr
   revisions of one EIC in append order.
 - A reconnect's initial batch skips each day and month an earlier activation of the meter period collected
   whole under the current IDs and EIC, so a same-meter reconnect queues only what the meter missed.
+- A decoded answer the reader cannot use is a changed market response: an energy key missing from every row,
+  a broken type, interval or page rule, or an hour above ten times the plant's power ceiling
+  (`src/pyracast/metering/plausibility.py`). Nothing of it is stored; the job records it and ends failed, and
+  delivery health raises `market_response_changed` until the same period succeeds. Refusals, empty answers and
+  a body that is not JSON keep their outcomes. A settlement plant once resolved is never looked up again, so
+  a directory answer cannot erase it.
 
 ## Production plans
 - A plan link is the plant, its EIC and its units' EICs, without the market's own numbers, which it renumbers;
   a reconnect keeps the link only while that identity holds. A manual mapping wins on its dates.
 - A saved hour sums the verified units' solar plan; a partial or non-solar reply is refused, an empty one
   ignored.
+- A changed market response, judged as for meter readings on the plant's hourly total, stores nothing; the job
+  records it, keeps its automatic returns and stays counted in `market_response_changed` until that day is
+  stored.
+
+## Checks
+- `check_market_responses` and `check_settlement_corrections` are read-only host commands for a platform
+  administrator. They read through the collection path with the console permit, one call per permit, and wait
+  while collection work is due. They print counts and fixed outcomes, never a value, identifier or name.
+- `check_market_responses` compares the given realtime day, plan day and settlement month with what is
+  stored; `check_settlement_corrections` measures how stored settlement reads changed and re-reads the three
+  months the nightly collection no longer revisits.
