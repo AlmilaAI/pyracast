@@ -185,7 +185,7 @@ def prepare_calibration(plant_id: int, now: datetime | None = None) -> Calibrati
             window_start__lte=days[0],
             window_end__gte=days[-1],
         ).select_related("binding")
-        # A run whose pins the current reader rejects is never trained, so it prepares nothing.
+        # An earlier run counts only while its pins pass the current production identity.
         usable = current_production_identities(list(previous))
         if any(run.pk in usable and not exclusions_changed(run, moment) for run in previous):
             return None
