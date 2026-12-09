@@ -65,6 +65,7 @@ from pyracast.plants.forecast_archive import prepare_forecast_issuances
 from pyracast.plants.measurements import production_identity_at, production_identity_current
 from pyracast.plants.models import (
     CalibrationRun,
+    CalibrationStatus,
     Plant,
     PlantConfiguration,
     PlantEvent,
@@ -1384,6 +1385,7 @@ def test_a_run_on_the_earlier_meter_period_does_not_hold_back_its_recollected_re
     earlier = prepare_calibration(plant.pk)
     assert earlier is not None
     assert training.run_calibration(earlier.pk, NOW)
+    assert CalibrationRun.objects.get(pk=earlier.pk).status == CalibrationStatus.READY
     replace_meter(monkeypatch, connection)
     recollected = [settlement(connection, configuration, day, minute=1) for day in TRAINING_DAYS]
 
