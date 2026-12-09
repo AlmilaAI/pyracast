@@ -1,7 +1,7 @@
 from datetime import UTC, date, datetime, timedelta
 from typing import TYPE_CHECKING, Literal
 
-from pyracast.method_forecasts.as_issued_scores import VARIANTS, DayScore, VariantScore
+from pyracast.method_forecasts.as_issued_scores import VARIANTS, DayScore, Series, VariantScore
 
 if TYPE_CHECKING:
     from pyracast.method_forecasts.replay_scores import DayReplay
@@ -15,11 +15,12 @@ SCREENED = "settlement_without_outages"
 def variant(forecast: float | None, meter: float | None, plan: float | None) -> VariantScore:
     error = None if forecast is None or meter is None else forecast - meter
     plan_error = None if plan is None or meter is None else plan - meter
-    missing = tuple(
-        name
-        for name, value in (("forecast", forecast), ("meter", meter), ("plan", plan))
-        if value is None
+    series: tuple[tuple[Series, float | None], ...] = (
+        ("forecast", forecast),
+        ("meter", meter),
+        ("plan", plan),
     )
+    missing = tuple(name for name, value in series if value is None)
     return VariantScore(
         10,
         forecast,
@@ -29,7 +30,7 @@ def variant(forecast: float | None, meter: float | None, plan: float | None) -> 
         None if error is None else abs(error),
         plan_error,
         None if plan_error is None else abs(plan_error),
-        missing,  # type: ignore[arg-type]
+        missing,
     )
 
 
