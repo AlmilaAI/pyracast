@@ -166,6 +166,10 @@ def _calibration_claimable_at() -> Greatest:
     )
 
 
+# A slot settled after a restore may have gone out from the older database; it raises no alarm.
+RESTORED = Q(last_error=NotificationDeliveryError.RESTORED)
+
+
 def _recent(window: Window, **lookups: object) -> Q:
     return Q(scheduled_for__gte=window.recent, **lookups)
 
@@ -324,12 +328,12 @@ CHECKS: tuple[Check, ...] = (
     Check(
         "unavailable_forecasts",
         "deliveries",
-        lambda window: _recent(window, forecast_kind=PreparedMessageKind.UNAVAILABLE),
+        lambda window: _recent(window, forecast_kind=PreparedMessageKind.UNAVAILABLE) & ~RESTORED,
     ),
     Check(
         "partial_forecasts",
         "deliveries",
-        lambda window: _recent(window, forecast_complete=False),
+        lambda window: _recent(window, forecast_complete=False) & ~RESTORED,
     ),
     Check(
         "mail_authentication_failures",

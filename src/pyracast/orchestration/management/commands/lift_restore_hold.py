@@ -61,8 +61,8 @@ class Command(BaseCommand):
         if recovery is not None and cutoff is not None:
             lifted = lift(user, recovery_id(recovery), cutoff, now)
             self.stdout.write(
-                f"The hold is lifted: {lifted.deliveries} deliveries and {lifted.mail} mails were "
-                f"recorded as possibly sent, {len(lifted.postponed)} trashed plants are kept for "
+                f"The hold is lifted: {lifted.mail} mails were recorded as possibly sent, "
+                f"{len(lifted.postponed)} trashed plants are kept for "
                 "a new warning, and scheduled work resumes at the next dispatcher cycle."
             )
             return

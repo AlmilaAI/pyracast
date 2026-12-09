@@ -197,7 +197,7 @@ apply; otherwise read the Admin Activity audit entry, undo the change and take t
    host's recovery only while its marker stands. If interrupted: "A release that fails during maintenance".
 4. Unless the helper knows that nothing served since the archive was dumped, the restore holds mail and
    scheduled work, ending every session ([what waits](flows/host-supervision-and-alerting.md#backups)).
-   Repeat member and recipient removals and invitations since the dump. Run
+   At once, repeat removals, revocations and invitations since the dump. Run
    `pyracast lift_restore_hold --username ADMIN --dry-run` in `api` (prefix: step 5 below), then again with the
    `--recovery` and `--suppress-through` it proposes.
 

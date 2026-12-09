@@ -197,8 +197,9 @@ def test_the_preview_names_what_the_lift_ends_and_writes_nothing(clock: Clock) -
     assert state() == before
     assert f"Recovery id: {recovery}" in previewed
     assert f"Proposed cutoff: {RESTORED_AT.isoformat()}" in previewed
-    delivery = NotificationDelivery.objects.get()
-    assert f"  {system.region.pk} {delivery.scheduled_for.isoformat()} 1" in previewed
+    assert list(NotificationDelivery.objects.values_list("status", "last_error")) == [
+        ("skipped", "restored")
+    ]
     for mail in OutboundMail.objects.all():
         assert f"  {mail.pk} {mail.kind} {mail.created_at.isoformat()}" in previewed
     assert f"  {deleted.pk} {LIFTED_AT.isoformat()} -> " in previewed

@@ -1296,6 +1296,9 @@ PY
         resumed=$(grep -n 'current/deploy/compose.yaml up -d --wait --wait-timeout 180$' /calls | cut -d: -f1)
         [[ "$stopped" -lt "$rendered" ]]
         [[ "$rendered" -lt "$resumed" ]]
+        # A dump the session calls quiet stops being so before the previous release serves again.
+        cleared=$(grep -n "^python3 $new_release/deploy/release_record.py /etc/pyracast/host.json serving$" /calls | tail -n 1 | cut -d: -f1)
+        [[ -n "$cleared" && "$cleared" -lt "$rendered" ]]
         [[ "$(grep -n '^curl ' /calls | tail -n 1 | cut -d: -f1)" -gt "$resumed" ]]
         # The release before the broker image serves again from its own files, with the public broker,
         # also after this release's broker started.

@@ -436,7 +436,7 @@ erDiagram
     }
     forecasts_restorehold {
         bigint id PK
-        varchar_255 archive
+        text archive
         uuid recovery UK
         timestamp_with_time_zone held_since
         timestamp_with_time_zone restored_at

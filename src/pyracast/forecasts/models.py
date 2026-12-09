@@ -128,7 +128,7 @@ class RestoreHold(models.Model):
     """Written by a database restore before any process starts; while it stands, the dispatcher
     runs no phase and publishes only mail a person asked for. A platform administrator lifts it."""
 
-    archive = models.CharField(max_length=255)
+    archive = models.TextField()
     recovery = models.UUIDField(unique=True)
     held_since = models.DateTimeField()
     restored_at = models.DateTimeField()

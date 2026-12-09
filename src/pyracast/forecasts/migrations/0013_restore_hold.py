@@ -22,7 +22,7 @@ class Migration(migrations.Migration):
                         auto_created=True, primary_key=True, serialize=False, verbose_name="ID"
                     ),
                 ),
-                ("archive", models.CharField(max_length=255)),
+                ("archive", models.TextField()),
                 ("recovery", models.UUIDField(unique=True)),
                 ("held_since", models.DateTimeField()),
                 ("restored_at", models.DateTimeField()),
