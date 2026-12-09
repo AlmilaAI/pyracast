@@ -630,6 +630,7 @@ def test_a_stuck_notifications_worker_is_checked_for_mail_then_again_then_restar
     [
         (1, ""),
         (0, "not json"),
+        (0, "[1]"),
         (0, '{"transmitting": "1", "oldest_seconds": 60}'),
         (0, '{"transmitting": 1}'),
         (0, '{"transmitting": 1, "oldest_seconds": -1}'),
