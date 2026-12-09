@@ -1,0 +1,978 @@
+import json
+import tracemalloc
+from collections.abc import Callable, Iterator
+from dataclasses import replace
+from datetime import UTC, date, datetime, timedelta
+from decimal import Decimal
+from io import StringIO
+from typing import TYPE_CHECKING, Any, cast
+
+import httpx
+import pytest
+from django.conf import LazySettings
+from django.core.management import call_command
+from django.core.management.base import CommandError
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
+
+from pyracast.forecast_method.contract import Member
+from pyracast.hosted_weather.models import HostedRun
+from pyracast.incidents.models import IncidentRevision
+from pyracast.metering.models import EpiasConnection, EpiasSnapshot
+from pyracast.method_forecasts.models import MethodSlotJob
+from pyracast.plants.capacity import Row
+from pyracast.plants.models import (
+    MethodIssue,
+    Plant,
+    PlantCapacity,
+    PlantConfiguration,
+    ProductionObservation,
+)
+from pyracast.regions.models import Region
+from tests.support.forecast_replay import (
+    AFTER_SLOT,
+    CANDIDATE,
+    DAY,
+    FIRST,
+    HOUR,
+    MISSED,
+    READ_AT,
+    SECOND,
+    ReplayPlant,
+    call_for,
+    day_of,
+    fixed_history,
+    history_hours,
+    issued_late,
+    local_hour,
+    replay_plant,
+    rewrite,
+    without,
+)
+from tests.support.method_issues import FACTS, HISTORY_FROM, LIVE_SLOT, VERSION
+from tests.support.morning import hold_run
+
+if TYPE_CHECKING:
+    from pyracast.forecast_method.contract import DayForecast
+    from pyracast.method_forecasts.as_issued_scores import DayEvidence
+
+pytestmark = pytest.mark.django_db(transaction=True)
+
+VARIANTS = (
+    "settlement_all_hours",
+    "settlement_without_outages",
+    "provisional_all_hours",
+    "provisional_without_outages",
+)
+RECORDS_AT = READ_AT - timedelta(hours=2)
+LATE_RECORD = datetime(2026, 12, 1, 12, tzinfo=UTC)
+HISTORY_DAYS = (date(2026, 11, 25), date(2026, 11, 26), date(2026, 11, 27))
+
+
+@pytest.fixture
+def replay(monkeypatch: pytest.MonkeyPatch, settings: LazySettings) -> ReplayPlant:
+    return replay_plant(monkeypatch, settings)
+
+
+def recorded_morning(replay: ReplayPlant, **candidate: Any) -> None:
+    replay.register(**candidate)
+    for day in HISTORY_DAYS:
+        replay.meters(day, kind="realtime_generation", value="20")
+    replay.morning()
+    for day in (FIRST, SECOND):
+        replay.meters(day)
+        replay.meters(day, kind="realtime_generation", value="20")
+    replay.at(READ_AT)
+
+
+def accuracy(replay: ReplayPlant, first: date, last: date) -> dict[str, Any]:
+    out = StringIO()
+    call_command("day_ahead_accuracy", *replay.arguments(first, last), "--json", stdout=out)
+    return dict(json.loads(out.getvalue()))
+
+
+def mismatched(replay: ReplayPlant, first: date, last: date, *options: str) -> dict[str, Any]:
+    text, error = replay.replay(first, last, *options, "--json")
+    assert error is not None
+    assert error.returncode == 1
+    assert str(error) == "Recorded issues did not replay to equal inputs and output."
+    return dict(json.loads(text))
+
+
+def unpaired(day: dict[str, Any]) -> bool:
+    return all(day["pairs"][key] is None for key in VARIANTS)
+
+
+def test_a_recorded_issue_replays_to_equal_inputs_and_output_scored_as_issued(
+    replay: ReplayPlant,
+) -> None:
+    recorded_morning(replay)
+
+    document = replay.replay_json(FIRST, SECOND, "--candidate", CANDIDATE)
+    as_issued = accuracy(replay, FIRST, SECOND)
+
+    assert document["replay_check"] == {"recorded": 2, "equal": 2, "mismatches": []}
+    for day, scored in zip(document["days"], as_issued["days"], strict=True):
+        issue = replay.issue_on(date.fromisoformat(day["day"]))
+        assert day["a"]["score"] == scored
+        assert set(day["a"]["score"]["variants"]) == set(VARIANTS)
+        assert day["inputs"]["kind"] == "recorded"
+        assert day["inputs"]["reason"] is None
+        assert day["inputs"]["issue_id"] == issue.pk == scored["issue"]["id"]
+        assert day["inputs"]["slot_at"] == LIVE_SLOT.isoformat()
+        assert day["inputs"]["outages"] == "receipt_time"
+        assert day["inputs"]["target_runs"] == issue.inputs["target_runs"]
+        assert day["a"]["status"] == day["b"]["status"] == "issued"
+        assert day["a"]["capacity_revision"] == issue.capacity.revision
+        assert not unpaired(day)
+    assert document["arms"] == {
+        "a": {"version": VERSION, "records_known_at": None},
+        "b": {"version": CANDIDATE, "records_known_at": None},
+    }
+
+
+def test_a_recorded_issue_of_the_earlier_manifest_shape_replays_equal(
+    replay: ReplayPlant,
+) -> None:
+    recorded_morning(replay)
+    for day in (FIRST, SECOND):
+        issue = replay.issue_on(day)
+        rewrite(issue, inputs=without(issue.inputs, "meter_policy", "target_days"))
+
+    document = replay.replay_json(FIRST, SECOND, "--candidate", CANDIDATE)
+
+    assert document["replay_check"] == {"recorded": 2, "equal": 2, "mismatches": []}
+
+
+def test_a_changed_issued_version_is_a_loud_output_mismatch_and_the_day_is_unpaired(
+    replay: ReplayPlant,
+) -> None:
+    from tests.support.forecast_replay import hourly_method
+
+    recorded_morning(replay)
+    replay.issue_with(hourly_method(VERSION, replay.issued_calls, share=0.9))
+    issue = replay.issue_on(FIRST)
+
+    text, error = replay.replay(FIRST, FIRST, "--candidate", CANDIDATE)
+    document = mismatched(replay, FIRST, FIRST, "--candidate", CANDIDATE)
+
+    assert error is not None
+    assert error.returncode == 1
+    lines = text.splitlines()
+    assert lines[0] == f"Method replay · plant {replay.plant.pk}"
+    assert lines[1].startswith("MISMATCH: 1 of 1")
+    assert str(issue.pk) in lines[2]
+    assert "output" in lines[2]
+    assert "Replay check: 1 recorded, 0 equal" in text
+    assert document["replay_check"] == {
+        "recorded": 1,
+        "equal": 0,
+        "mismatches": [
+            {
+                "issue_id": issue.pk,
+                "day": FIRST.isoformat(),
+                "inputs_equal": True,
+                "output_equal": False,
+                "error": None,
+            }
+        ],
+    }
+    (day,) = document["days"]
+    assert unpaired(day)
+    assert day["a"]["score"] == accuracy(replay, FIRST, FIRST)["days"][0]
+
+
+def test_a_changed_meter_policy_is_an_input_mismatch(replay: ReplayPlant) -> None:
+    replay.register()
+    pair_start = datetime(2026, 11, 27, 10, tzinfo=UTC)
+    replay.at(LIVE_SLOT - timedelta(hours=2))
+    for offset, energy in ((0, 0.0), (30, 1.25)):
+        ProductionObservation.objects.create(
+            plant=replay.plant,
+            configuration=replay.configuration,
+            starts_at=pair_start + timedelta(minutes=offset),
+            ends_at=pair_start + timedelta(minutes=offset + 30),
+            energy_mwh=energy,
+            quality="valid",
+            source="Meter file",
+            recorded_by_id=replay.configuration.created_by_id,
+        )
+    replay.morning()
+    issue = replay.issue_on(FIRST)
+    assert issue.inputs["meter_policy"] == "whole_utc_hours_and_complete_pairs_v2"
+    rewrite(issue, inputs=without(issue.inputs, "meter_policy"))
+    replay.at(READ_AT)
+
+    document = mismatched(replay, FIRST, FIRST, "--candidate", CANDIDATE)
+
+    (mismatch,) = document["replay_check"]["mismatches"]
+    assert mismatch["inputs_equal"] is False
+    assert mismatch["output_equal"] is True
+    assert unpaired(document["days"][0])
+
+
+def test_a_payload_only_difference_is_an_output_mismatch(replay: ReplayPlant) -> None:
+    from pyracast.plants.numerics import forecast as released
+
+    replay.register()
+
+    def lifted(*args: Any, **options: Any) -> dict[str, object]:
+        payload = released(*args, **options)
+        if options["resolution_minutes"] == 60:
+            noon = cast(list[dict[str, Any]], payload["intervals"])[12]
+            noon["energy_mwh"] = (noon["energy_mwh"] or 0) + 1
+        return payload
+
+    with replay.monkeypatch.context() as patch:
+        patch.setattr("pyracast.method_forecasts.payloads.forecast", lifted)
+        replay.morning()
+    replay.at(READ_AT)
+
+    document = mismatched(replay, FIRST, FIRST, "--candidate", CANDIDATE)
+
+    (mismatch,) = document["replay_check"]["mismatches"]
+    assert (mismatch["inputs_equal"], mismatch["output_equal"]) == (True, False)
+
+
+def test_a_damaged_stored_figure_is_an_output_mismatch_scored_as_missing(
+    replay: ReplayPlant,
+) -> None:
+    recorded_morning(replay)
+    issue = replay.issue_on(FIRST)
+    payloads = issue.payloads
+    assert payloads is not None
+    intervals = payloads["60"]["intervals"]
+    intervals.append(dict(intervals[12]))
+    rewrite(issue, payloads=payloads)
+
+    document = mismatched(replay, FIRST, FIRST, "--candidate", CANDIDATE)
+
+    (mismatch,) = document["replay_check"]["mismatches"]
+    assert (mismatch["inputs_equal"], mismatch["output_equal"]) == (True, False)
+    (day,) = document["days"]
+    assert all("forecast" in day["a"]["score"]["variants"][key]["missing"] for key in VARIANTS)
+    assert day["a"]["score"] == accuracy(replay, FIRST, FIRST)["days"][0]
+    assert unpaired(day)
+
+
+@pytest.mark.parametrize(
+    ("damage", "fault"),
+    [
+        (lambda inputs: without(inputs, "site"), "KeyError"),
+        (lambda inputs: inputs | {"target_days": []}, "ValueError"),
+        (lambda inputs: inputs | {"weather_ids": None}, "TypeError"),
+        (lambda inputs: inputs | {"meter_snapshot_ids": [True]}, "TypeError"),
+    ],
+    ids=["no-site", "no-target-days", "unpinned-weather", "not-an-id"],
+)
+def test_a_damaged_manifest_is_reported_without_its_content_and_the_span_continues(
+    replay: ReplayPlant,
+    damage: Callable[[dict[str, Any]], dict[str, Any]],
+    fault: str,
+) -> None:
+    recorded_morning(replay)
+    damaged = replay.issue_on(FIRST)
+    rewrite(damaged, inputs=damage(damaged.inputs))
+
+    text, _ = replay.replay(FIRST, SECOND, "--candidate", CANDIDATE)
+    document = mismatched(replay, FIRST, SECOND, "--candidate", CANDIDATE)
+
+    assert document["replay_check"]["recorded"] == 2
+    assert document["replay_check"]["equal"] == 1
+    assert document["replay_check"]["mismatches"] == [
+        {
+            "issue_id": damaged.pk,
+            "day": FIRST.isoformat(),
+            "inputs_equal": None,
+            "output_equal": None,
+            "error": fault,
+        }
+    ]
+    assert [day["day"] for day in document["days"]] == [FIRST.isoformat(), SECOND.isoformat()]
+    assert not unpaired(document["days"][1])
+    assert text.splitlines()[1] == "MISMATCH: 1 of 2 recorded issues differ"
+    assert "sha256" not in text.splitlines()[2]
+
+
+def test_a_mismatch_reaches_stderr_with_exit_status_one_after_the_full_report(
+    replay: ReplayPlant, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from pyracast.method_forecasts.management.commands.replay_forecast_method import Command
+    from tests.support.forecast_replay import hourly_method
+
+    recorded_morning(replay)
+    replay.issue_with(hourly_method(VERSION, replay.issued_calls, share=0.9))
+    argv = [
+        "manage.py",
+        "replay_forecast_method",
+        *replay.arguments(FIRST, SECOND, "--candidate", CANDIDATE),
+        "--json",
+    ]
+
+    with pytest.raises(SystemExit) as exited:
+        Command().run_from_argv(argv)
+
+    assert exited.value.code == 1
+    captured = capsys.readouterr()
+    assert len(json.loads(captured.out)["days"]) == 2
+    assert captured.err.strip() == (
+        "CommandError: Recorded issues did not replay to equal inputs and output."
+    )
+
+
+def test_a_recorded_slot_reads_the_vintages_it_had_and_a_missed_slot_is_a_stand_in(
+    replay: ReplayPlant,
+) -> None:
+    recorded_morning(replay)
+    issue = replay.issue_on(FIRST)
+    (morning_call,) = call_for(replay.issued_calls, (FIRST, SECOND))
+    assert history_hours(morning_call, HISTORY_DAYS[1])
+    realtime = set(
+        EpiasSnapshot.objects.filter(source_kind="realtime_generation").values_list("pk", flat=True)
+    )
+    assert set(issue.inputs["meter_snapshot_ids"]) <= realtime
+    replay.at(AFTER_SLOT)
+    for day in HISTORY_DAYS:
+        replay.meters(day, value="30", collected_at=AFTER_SLOT)
+    chosen = HostedRun.objects.get(pk=issue.inputs["target_runs"]["icon_global"]["id"])
+    assert chosen.run_time is not None
+    hold_run(Member.ICON_GLOBAL, chosen.run_time, AFTER_SLOT, version=chosen.version + 1)
+    revision = replay.capacity((Row(1, HISTORY_FROM, 70, 99), Row(2, SECOND, 76, 120)), AFTER_SLOT)
+    start = local_hour(HISTORY_DAYS[1], 10)
+    replay.outage(start, start + 2 * HOUR, recorded_at=AFTER_SLOT)
+    EpiasConnection.objects.filter(pk=replay.connection.pk).update(enabled=False)
+    issued_late(replay.issue_on(SECOND))
+    replay.at(READ_AT)
+    calls_before = len(replay.issued_calls)
+
+    document = replay.replay_json(FIRST, SECOND, "--candidate", CANDIDATE)
+
+    assert document["replay_check"] == {"recorded": 1, "equal": 1, "mismatches": []}
+    recorded, missed = document["days"]
+    assert recorded["inputs"]["kind"] == "recorded"
+    assert recorded["a"]["capacity_revision"] == issue.capacity.revision != revision
+    assert replay.issued_calls[calls_before] == morning_call
+    assert missed["inputs"]["kind"] == "stand_in"
+    assert missed["inputs"]["reason"] == "missed"
+    assert missed["inputs"]["issue_id"] is None
+    assert missed["a"]["capacity_revision"] == revision
+    for key in VARIANTS:
+        assert (
+            document["summary"]["recorded"][key]["paired_days"]
+            + (document["summary"]["recorded"][key]["unpaired_days"])
+            == 1
+        )
+        assert (
+            document["summary"]["stand_in"][key]["paired_days"]
+            + (document["summary"]["stand_in"][key]["unpaired_days"])
+            == 1
+        )
+
+
+def test_days_before_the_first_morning_are_listed_stand_ins_never_pooled_with_recorded_days(
+    replay: ReplayPlant,
+) -> None:
+    replay.register()
+    fixed_only, named = date(2026, 4, 3), date(2026, 4, 5)
+    replay.named_runs(named, (Member.ICON_GLOBAL, Member.GFS), datetime(2026, 11, 1, tzinfo=UTC))
+    fixed_history(fixed_only - DAY, 2)
+    MethodSlotJob.objects.create(plant=replay.plant, slot_at=LIVE_SLOT, available_at=LIVE_SLOT)
+    replay.at(READ_AT)
+
+    document = replay.replay_json(fixed_only, named, "--candidate", CANDIDATE)
+    text, _ = replay.replay(fixed_only, named, "--candidate", CANDIDATE)
+
+    assert [day["inputs"]["kind"] for day in document["days"]] == ["stand_in"] * 3
+    assert [day["inputs"]["reason"] for day in document["days"]] == ["before_first_morning"] * 3
+    named_day, fixed_day = day_of(document, named), day_of(document, fixed_only)
+    assert set(named_day["inputs"]["target_runs"]) == {"icon_global", "gfs_global"}
+    assert named_day["a"]["status"] == named_day["b"]["status"] == "issued"
+    assert named_day["a"]["score"]["variants"]["settlement_all_hours"]["forecast_mwh"] == 420
+    assert fixed_day["inputs"]["target_runs"] == {}
+    assert fixed_day["a"]["status"] == fixed_day["b"]["status"] == "too_few_members"
+    assert fixed_day["a"]["score"] is None
+    assert fixed_day["b"]["score"] is None
+    assert unpaired(fixed_day)
+    row = next(
+        line
+        for line in text.splitlines()
+        if line.startswith(fixed_only.isoformat()) and " to " not in line
+    )
+    assert row.split()[1] == "PRE"
+    assert row.endswith("A too_few_members · B too_few_members")
+    assert "Days: REC 0 · PRE 3 · MIS 0" in text
+    assert document["summary"].keys() == {"recorded", "stand_in"}
+    for key in VARIANTS:
+        assert document["summary"]["recorded"][key]["paired_days"] == 0
+        assert document["summary"]["recorded"][key]["unpaired_days"] == 0
+        assert document["summary"]["stand_in"][key]["unpaired_days"] == 3
+
+
+def test_every_day_of_a_plant_without_a_morning_is_a_stand_in(replay: ReplayPlant) -> None:
+    replay.register()
+    replay.at(READ_AT)
+
+    document = replay.replay_json(FIRST, MISSED, "--candidate", CANDIDATE)
+
+    assert {day["inputs"]["kind"] for day in document["days"]} == {"stand_in"}
+    assert {day["inputs"]["reason"] for day in document["days"]} == {"before_first_morning"}
+    assert document["replay_check"] == {"recorded": 0, "equal": 0, "mismatches": []}
+
+
+def test_two_versions_pair_per_slot_on_the_same_hours_and_truth(replay: ReplayPlant) -> None:
+    from pyracast.method_forecasts.as_issued_scores import VARIANTS as SCORED
+    from pyracast.method_forecasts.as_issued_scores import DayScore, score_day
+
+    recorded_morning(replay, status_on={SECOND: "too_few_members"})
+    assert set(MethodIssue.objects.values_list("version", flat=True)) == {VERSION}
+    replay.at(AFTER_SLOT)
+    replay.named_runs(MISSED, (Member.ICON_GLOBAL, Member.GFS), AFTER_SLOT)
+    replay.at(READ_AT)
+    evidence: list[DayEvidence] = []
+
+    def spy(day: DayEvidence) -> DayScore:
+        evidence.append(day)
+        return score_day(day)
+
+    replay.monkeypatch.setattr("pyracast.method_forecasts.replay_reads.score_day", spy)
+
+    document = replay.replay_json(FIRST, MISSED, "--candidate", CANDIDATE)
+
+    for day in (FIRST, MISSED):
+        a, b = [item for item in evidence if item.day == day]
+        for variant in SCORED:
+            assert a.hours(variant) == b.hours(variant)
+            assert a.meter(variant) == b.meter(variant)
+        assert (a.plan, a.outage_hours) == (b.plan, b.outage_hours)
+    paired, refused, missed = document["days"]
+    a = paired["a"]["score"]["variants"]
+    b = paired["b"]["score"]["variants"]
+    for key in VARIANTS:
+        assert a[key]["forecast_mwh"] == 420
+        assert b[key]["forecast_mwh"] == 210
+        metered = Decimal(repr(a[key]["meter_mwh"]))
+        error_a, error_b = Decimal(420) - metered, Decimal(210) - metered
+        assert paired["pairs"][key] == {
+            "absolute_error_change_mwh": float(abs(error_b) - abs(error_a)),
+            "error_change_mwh": float(error_b - error_a),
+        }
+        group = document["summary"]["recorded"][key]
+        assert (group["paired_days"], group["unpaired_days"]) == (1, 1)
+        assert group["a"]["scored"]["forecast"]["daily_mae_mwh"] == float(abs(error_a))
+        assert group["a"]["scored"]["forecast"]["daily_bias_mwh"] == float(error_a)
+        assert group["b"]["scored"]["forecast"]["daily_mae_mwh"] == float(abs(error_b))
+        assert group["b"]["scored"]["forecast"]["daily_bias_mwh"] == float(error_b)
+        assert group["absolute_error_change_sum_mwh"] == float(abs(error_b) - abs(error_a))
+        assert (group["b_closer"], group["a_closer"], group["equal"]) == (
+            int(abs(error_b) < abs(error_a)),
+            int(abs(error_b) > abs(error_a)),
+            0,
+        )
+        stand_in = document["summary"]["stand_in"][key]
+        assert (stand_in["paired_days"], stand_in["unpaired_days"]) == (0, 1)
+    assert refused["b"]["status"] == "too_few_members"
+    assert refused["b"]["score"] is None
+    assert unpaired(refused)
+    assert missed["a"]["status"] == missed["b"]["status"] == "issued"
+    assert missed["a"]["score"]["variants"]["settlement_all_hours"]["meter_mwh"] is None
+    assert unpaired(missed)
+
+
+def without_night_hour(days: tuple[DayForecast, ...]) -> tuple[DayForecast, ...]:
+    *first, last = days
+    return (*first, replace(last, hours=last.hours[1:]))
+
+
+def reversed_days(days: tuple[DayForecast, ...]) -> tuple[DayForecast, ...]:
+    return days[::-1]
+
+
+def extra_day(days: tuple[DayForecast, ...]) -> tuple[DayForecast, ...]:
+    return (*days, replace(days[-1], day=days[-1].day + DAY))
+
+
+@pytest.mark.parametrize(
+    "reshape",
+    [without_night_hour, reversed_days, extra_day],
+    ids=["sibling-misses-a-night-hour", "days-reordered", "extra-day"],
+)
+def test_a_candidate_output_the_morning_would_refuse_is_a_method_error(
+    replay: ReplayPlant, reshape: Callable[[tuple[DayForecast, ...]], tuple[DayForecast, ...]]
+) -> None:
+    recorded_morning(replay, reshape=reshape)
+
+    document = replay.replay_json(FIRST, FIRST, "--candidate", CANDIDATE)
+
+    (day,) = document["days"]
+    assert day["b"]["status"] == "method_error"
+    assert day["b"]["score"] is None
+    assert day["a"]["score"] is not None
+    assert unpaired(day)
+
+
+def masked_history(day: date) -> tuple[datetime, datetime]:
+    start = local_hour(day, 10)
+    return start, start + 2 * HOUR
+
+
+def counts() -> tuple[int, ...]:
+    return tuple(
+        model.objects.count()
+        for model in (MethodIssue, IncidentRevision, PlantCapacity, HostedRun, EpiasSnapshot)
+    )
+
+
+def test_a_later_outage_record_changes_only_arm_b_and_nothing_is_written(
+    replay: ReplayPlant,
+) -> None:
+    recorded_morning(replay)
+    replay.at(AFTER_SLOT)
+    replay.named_runs(MISSED, (Member.ICON_GLOBAL, Member.GFS), AFTER_SLOT)
+    start, end = masked_history(HISTORY_DAYS[1])
+    replay.outage(start, end, recorded_at=LATE_RECORD)
+    revision = replay.capacity(FACTS, LATE_RECORD)
+    replay.at(READ_AT)
+    before = counts()
+    calls = len(replay.issued_calls)
+    (morning_call,) = call_for(replay.issued_calls, (FIRST, SECOND))
+
+    document = replay.replay_json(FIRST, MISSED, "--records-known-at", RECORDS_AT.isoformat())
+    text, _ = replay.replay(FIRST, MISSED, "--records-known-at", RECORDS_AT.isoformat())
+
+    assert counts() == before
+    replayed = replay.issued_calls[calls:]
+    recorded_a, recorded_b = replayed[0], replayed[1]
+    assert recorded_a == morning_call
+    masked = {start, start + HOUR}
+    assert masked <= history_hours(recorded_a, HISTORY_DAYS[1])
+    assert not masked & history_hours(recorded_b, HISTORY_DAYS[1])
+    first = day_of(document, FIRST)
+    assert first["b"]["capacity_revision"] == revision
+    assert first["b"]["outages_known_at"] == RECORDS_AT.isoformat()
+    assert not unpaired(first)
+    stand_in_a, stand_in_b = replayed[-2], replayed[-1]
+    assert stand_in_a.target_days == stand_in_b.target_days == (MISSED,)
+    assert masked <= history_hours(stand_in_a, HISTORY_DAYS[1])
+    assert not masked & history_hours(stand_in_b, HISTORY_DAYS[1])
+    assert document["arms"]["b"] == {"version": VERSION, "records_known_at": RECORDS_AT.isoformat()}
+    assert f" records known at {RECORDS_AT.isoformat()}" in text.splitlines()
+
+
+def test_records_the_recorded_pins_cannot_support_are_reported_unavailable(
+    replay: ReplayPlant,
+) -> None:
+    replay.register()
+    for day in HISTORY_DAYS:
+        replay.meters(day, kind="realtime_generation", value="20")
+    start = local_hour(HISTORY_DAYS[1], 0)
+    known = replay.outage(start, start + 24 * HOUR, recorded_at=LIVE_SLOT - HOUR)
+    replay.morning()
+    replay.at(AFTER_SLOT)
+    replay.named_runs(MISSED, (Member.ICON_GLOBAL, Member.GFS), AFTER_SLOT)
+    replay.cancel(known, LATE_RECORD)
+    replay.at(READ_AT)
+    calls = len(replay.issued_calls)
+
+    document = replay.replay_json(FIRST, MISSED, "--records-known-at", RECORDS_AT.isoformat())
+
+    first = day_of(document, FIRST)
+    assert first["b"]["status"] == "records_unavailable"
+    assert first["b"]["score"] is None
+    assert unpaired(first)
+    assert day_of(document, SECOND)["b"]["status"] == "records_unavailable"
+    stand_in_a, stand_in_b = replay.issued_calls[-2], replay.issued_calls[-1]
+    assert len(replay.issued_calls) - calls == 4
+    assert history_hours(stand_in_a, HISTORY_DAYS[1]) == set()
+    assert history_hours(stand_in_b, HISTORY_DAYS[1])
+
+
+def test_a_later_capacity_revision_gives_arm_b_its_dated_facts(replay: ReplayPlant) -> None:
+    recorded_morning(replay)
+    revised = (Row(1, HISTORY_FROM, 70, 99), Row(2, SECOND, 76, 120))
+    revision = replay.capacity(revised, AFTER_SLOT)
+    replay.at(READ_AT)
+    calls = len(replay.issued_calls)
+    issue = replay.issue_on(FIRST)
+
+    document = replay.replay_json(FIRST, FIRST, "--records-known-at", RECORDS_AT.isoformat())
+
+    a, b = replay.issued_calls[calls:]
+    assert [fact.dc_mw for fact in a.plant.facts_by_date] == [92, 100]
+    assert [fact.dc_mw for fact in b.plant.facts_by_date] == [99, 120]
+    (day,) = document["days"]
+    assert day["a"]["capacity_revision"] == issue.capacity.revision
+    assert day["b"]["capacity_revision"] == revision
+
+
+def test_a_records_time_before_the_first_capacity_revision_is_never_given_another(
+    replay: ReplayPlant,
+) -> None:
+    recorded_morning(replay)
+    replay.at(AFTER_SLOT)
+    replay.named_runs(MISSED, (Member.ICON_GLOBAL, Member.GFS), AFTER_SLOT)
+    replay.at(READ_AT)
+    earliest = PlantCapacity.objects.filter(plant=replay.plant).order_by("recorded_at").first()
+    assert earliest is not None
+    before = (earliest.recorded_at - DAY).isoformat()
+
+    document = replay.replay_json(FIRST, MISSED, "--records-known-at", before)
+
+    for day in document["days"]:
+        assert day["b"]["status"] == "records_unavailable"
+        assert day["b"]["capacity_revision"] is None
+        assert unpaired(day)
+
+
+def test_a_records_time_whose_capacity_moves_the_history_start_is_unavailable_on_recorded_days(
+    replay: ReplayPlant,
+) -> None:
+    recorded_morning(replay)
+    replay.capacity((Row(1, HISTORY_FROM + 30 * DAY, 70, 92), Row(2, SECOND, 76, 100)), AFTER_SLOT)
+    replay.at(READ_AT)
+
+    document = replay.replay_json(FIRST, FIRST, "--records-known-at", RECORDS_AT.isoformat())
+
+    (day,) = document["days"]
+    assert day["b"]["status"] == "records_unavailable"
+    assert unpaired(day)
+
+
+def test_a_records_time_before_any_outage_record_passes_no_outage_on_a_stand_in_day(
+    replay: ReplayPlant,
+) -> None:
+    replay.register()
+    for day in HISTORY_DAYS:
+        replay.meters(day, kind="realtime_generation", value="20")
+    start, end = masked_history(HISTORY_DAYS[1])
+    records_at = LIVE_SLOT - 2 * HOUR
+    replay.outage(start, end, recorded_at=LIVE_SLOT - HOUR)
+    replay.named_runs(MISSED, (Member.ICON_GLOBAL, Member.GFS), AFTER_SLOT)
+    replay.at(READ_AT)
+
+    replay.replay_json(MISSED, MISSED, "--records-known-at", records_at.isoformat())
+
+    stand_in_a, stand_in_b = replay.issued_calls[-2:]
+    assert not {start, start + HOUR} & history_hours(stand_in_a, HISTORY_DAYS[1])
+    assert {start, start + HOUR} <= history_hours(stand_in_b, HISTORY_DAYS[1])
+
+
+def test_outage_records_pinned_in_the_manifest_are_arm_as_records(replay: ReplayPlant) -> None:
+    recorded_morning(replay)
+    start = local_hour(HISTORY_DAYS[1], 0)
+    later = replay.outage(start, start + 24 * HOUR, recorded_at=AFTER_SLOT)
+    pinned = IncidentRevision.objects.get(incident=later, revision=later.revision)
+    issue = replay.issue_on(FIRST)
+    rewrite(issue, inputs=issue.inputs | {"incident_revision_ids": [pinned.pk]})
+    replay.cancel(later, LATE_RECORD)
+    replay.at(READ_AT)
+
+    document = replay.replay_json(FIRST, FIRST, "--records-known-at", RECORDS_AT.isoformat())
+
+    (day,) = document["days"]
+    assert day["inputs"]["outages"] == "pinned"
+    assert day["b"]["status"] == "records_unavailable"
+    assert document["replay_check"]["equal"] == 1
+
+
+def test_adjacent_outage_records_still_held_at_the_records_time_keep_arm_b_available(
+    replay: ReplayPlant,
+) -> None:
+    replay.register()
+    for day in HISTORY_DAYS:
+        replay.meters(day, kind="realtime_generation", value="20")
+    start = local_hour(HISTORY_DAYS[1], 10)
+    replay.outage(start, start + HOUR, recorded_at=LIVE_SLOT - HOUR)
+    replay.outage(start + HOUR, start + 2 * HOUR, recorded_at=LIVE_SLOT - HOUR)
+    replay.morning()
+    replay.meters(FIRST)
+    replay.at(READ_AT)
+
+    document = replay.replay_json(FIRST, FIRST, "--records-known-at", RECORDS_AT.isoformat())
+
+    (day,) = document["days"]
+    assert day["b"]["status"] == "issued"
+    assert day["pairs"]["settlement_all_hours"] == {
+        "absolute_error_change_mwh": 0.0,
+        "error_change_mwh": 0.0,
+    }
+
+
+@pytest.mark.parametrize("records", [False, True], ids=["candidate", "records-time"])
+def test_a_preparation_that_fails_is_that_arms_method_error_and_the_span_continues(
+    replay: ReplayPlant, records: bool
+) -> None:
+    from pyracast.method_forecasts import inputs
+
+    recorded_morning(replay)
+    released = inputs.prepare
+
+    def refused(*args: Any, **options: Any) -> Any:
+        if options.get("incident_revision_ids") is not None:
+            raise ValueError("The outage records cannot be applied.")
+        return released(*args, **options)
+
+    replay.monkeypatch.setattr(inputs, "prepare", refused)
+    replay.monkeypatch.setattr("pyracast.method_forecasts.replay_reads.prepare", refused)
+    options = (
+        ("--records-known-at", RECORDS_AT.isoformat()) if records else ("--candidate", CANDIDATE)
+    )
+
+    document = replay.replay_json(FIRST, MISSED, *options)
+
+    recorded, missed = day_of(document, FIRST), day_of(document, MISSED)
+    assert recorded["a"]["status"] == "issued"
+    assert recorded["b"]["status"] == ("method_error" if records else "issued")
+    assert recorded["b"]["error"] == ("ValueError" if records else None)
+    assert missed["a"]["status"] == missed["b"]["status"] == "method_error"
+    assert missed["a"]["error"] == "ValueError"
+    assert missed["inputs"]["target_runs"] == {}
+    assert unpaired(missed)
+    assert document["replay_check"]["equal"] == 2
+
+
+def fixed_mounting(replay: ReplayPlant) -> datetime:
+    PlantConfiguration.objects.filter(pk=replay.configuration.pk).update(mounting_type="fixed")
+    return READ_AT
+
+
+def before_the_facts(replay: ReplayPlant) -> datetime:
+    return replay.facts.recorded_at - DAY
+
+
+@pytest.mark.parametrize(
+    ("refuse", "status"),
+    [(fixed_mounting, "unsupported_mounting"), (before_the_facts, "facts_incomplete")],
+    ids=["fixed-mounting", "no-facts-yet"],
+)
+def test_a_stand_in_the_past_day_estimate_would_refuse_carries_its_refusal(
+    replay: ReplayPlant, refuse: Callable[[ReplayPlant], datetime], status: str
+) -> None:
+    replay.register()
+    now = refuse(replay)
+    replay.at(now)
+    day = now.date() - 2 * DAY
+
+    document = replay.replay_json(day, day, "--candidate", CANDIDATE)
+
+    (replayed,) = document["days"]
+    assert replayed["a"]["status"] == replayed["b"]["status"] == status
+    assert replayed["a"]["score"] is None
+    assert unpaired(replayed)
+
+
+def statements_of(replay: ReplayPlant, last: date) -> list[str]:
+    options = ("--candidate", CANDIDATE, "--records-known-at", RECORDS_AT.isoformat())
+    with CaptureQueriesContext(connection) as captured:
+        replay.replay_json(SPAN_START, last, *options)
+    return [query["sql"] for query in captured.captured_queries]
+
+
+SPAN_START = date(2026, 11, 10)
+# Measured on the stand-in fixture below with both arms preparing; a constant per replayed day.
+STATEMENTS_PER_DAY = 11
+
+
+@pytest.fixture
+def no_provider(replay: ReplayPlant) -> Iterator[list[httpx.Request]]:
+    from tests.support.method_issues import weather_transport
+
+    sent = weather_transport(replay.monkeypatch)
+
+    def refuse() -> None:
+        raise AssertionError("The replay must not read the access configuration.")
+
+    replay.monkeypatch.setattr("pyracast.openmeteo.access.configured_access", refuse)
+    replay.monkeypatch.setattr(
+        "pyracast.method_forecasts.retrospective_runtime.configured_access", refuse
+    )
+    yield sent
+    assert sent == []
+
+
+def test_the_replay_reads_one_snapshot_writes_nothing_and_grows_by_a_constant_per_day(
+    replay: ReplayPlant, no_provider: list[httpx.Request]
+) -> None:
+    replay.register()
+    fixed_history(SPAN_START - 60 * DAY, 60)
+    replay.at(READ_AT)
+
+    one = statements_of(replay, SPAN_START)
+    two = statements_of(replay, SPAN_START + DAY)
+    four = statements_of(replay, SPAN_START + 3 * DAY)
+
+    for statements in (one, two, four):
+        snapshot = "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"
+        assert sum(snapshot in statement for statement in statements) == 1
+        assert not [
+            statement
+            for statement in statements
+            if statement.lstrip().upper().startswith(("INSERT", "UPDATE", "DELETE"))
+        ]
+    per_day = len(two) - len(one)
+    assert len(four) - len(two) == 2 * per_day
+    assert per_day <= STATEMENTS_PER_DAY
+
+
+def test_the_replay_keeps_no_days_inputs_beyond_that_day(
+    replay: ReplayPlant, settings: LazySettings
+) -> None:
+    from pyracast.method_forecasts.inputs import prepare
+    from pyracast.method_forecasts.retrospective import latest_facts
+    from pyracast.method_forecasts.retrospective_runtime import past_weather_site
+    from pyracast.openmeteo.access import Mode
+    from pyracast.plants.capacity import latest_capacity
+    from tests.support.forecast_replay import hourly_method
+
+    replay.issue_with(hourly_method(VERSION, None))
+    replay.candidate_with(hourly_method(CANDIDATE, None, share=0.5))
+    fixed_history(SPAN_START - 60 * DAY, 60)
+    replay.at(READ_AT)
+    settings.DEBUG = False
+
+    def peak(last: date) -> int:
+        tracemalloc.start()
+        try:
+            replay.replay_json(SPAN_START, last, "--candidate", CANDIDATE)
+            return tracemalloc.get_traced_memory()[1]
+        finally:
+            tracemalloc.stop()
+
+    peak(SPAN_START)
+    one_day, four_days = peak(SPAN_START), peak(SPAN_START + 3 * DAY)
+    plant = Plant.objects.select_related("region").get(pk=replay.plant.pk)
+    facts = latest_facts(plant, READ_AT)
+    capacity = latest_capacity(plant.pk, as_of=READ_AT)
+    assert facts is not None
+    assert capacity is not None
+    slot = datetime(2026, 11, 9, 5, 40, tzinfo=UTC)
+    site = past_weather_site(plant, facts, capacity, slot, Mode.PAID)
+    tracemalloc.start()
+    try:
+        held = tracemalloc.get_traced_memory()[0]
+        prepared = prepare(site, READ_AT, {}, target_days=(SPAN_START,), meter_known_by=READ_AT)
+        one_preparation = tracemalloc.get_traced_memory()[0] - held
+    finally:
+        tracemalloc.stop()
+    assert prepared.inputs.history
+    assert four_days - one_day < one_preparation
+
+
+def refusal(replay: ReplayPlant, first: date, last: date, *options: str) -> str:
+    text, error = replay.replay(first, last, *options)
+    assert error is not None
+    assert error.returncode == 2
+    assert text == ""
+    return str(error)
+
+
+def test_the_command_refuses_what_it_cannot_replay(replay: ReplayPlant) -> None:
+    replay.register()
+    replay.at(READ_AT)
+    yesterday, today = date(2026, 12, 1), date(2026, 12, 2)
+    pick = ("--candidate", CANDIDATE)
+    member = replay.arguments(yesterday, yesterday, *pick)
+    member[1] = replay.system.member.username
+
+    with pytest.raises(CommandError) as refused:
+        call_command("replay_forecast_method", *member)
+    assert refused.value.returncode == 2
+    assert str(refused.value) == "An active platform administrator is required."
+    assert refusal(replay, yesterday, yesterday - DAY, *pick) == "--from must not be after --to."
+    assert refusal(replay, yesterday - 31 * DAY, yesterday, *pick) == (
+        "The span must be between 1 and 31 days."
+    )
+    assert refusal(replay, yesterday, today, *pick) == "Choose days before today."
+    two_arms = "Give --candidate or --records-known-at: the replay compares two arms."
+    assert refusal(replay, yesterday, yesterday) == two_arms
+    assert refusal(replay, yesterday, yesterday, "--candidate", VERSION) == two_arms
+    assert refusal(replay, yesterday, yesterday, "--records-known-at", "2026-12-01T08:00:00") == (
+        "--records-known-at must carry a UTC offset."
+    )
+    assert refusal(
+        replay, yesterday, yesterday, "--records-known-at", (READ_AT + HOUR).isoformat()
+    ) == ("--records-known-at must not be after the read time.")
+    _, unknown = replay.replay(yesterday, yesterday, "--candidate", "unknown-version")
+    assert "invalid choice: 'unknown-version'" in str(unknown)
+    zone = "The day-ahead decision time is defined only for plants in Europe/Istanbul."
+    current = PlantConfiguration.objects.filter(pk=replay.configuration.pk)
+    current.update(timezone="Europe/Berlin")
+    assert refusal(replay, yesterday, yesterday, *pick) == zone
+    current.update(timezone="Europe/Istanbul")
+    Region.objects.filter(pk=replay.system.region.pk).update(timezone="Europe/Berlin")
+    assert refusal(replay, yesterday, yesterday, *pick) == zone
+    Region.objects.filter(pk=replay.system.region.pk).update(
+        timezone="Europe/Istanbul", deleted_at=READ_AT
+    )
+    assert refusal(replay, yesterday, yesterday, *pick) == (
+        f"Active plant {replay.plant.pk} not found."
+    )
+
+
+def test_the_report_names_no_customer(replay: ReplayPlant) -> None:
+    recorded_morning(replay)
+    Plant.objects.filter(pk=replay.plant.pk).update(name="Kestrel Ridge Solar")
+    replay.system.tenant.name = "Harbour Light Energy"
+    replay.system.tenant.save(update_fields=("name",))
+    Region.objects.filter(pk=replay.system.region.pk).update(name="Amber Valley")
+
+    text, _ = replay.replay(FIRST, MISSED, "--candidate", CANDIDATE)
+    document = replay.replay_json(FIRST, MISSED, "--candidate", CANDIDATE)
+
+    def keys(value: object) -> Iterator[str]:
+        if isinstance(value, dict):
+            for key, item in value.items():
+                yield key
+                yield from keys(item)
+        elif isinstance(value, list):
+            for item in value:
+                yield from keys(item)
+
+    for output in (text, json.dumps(document)):
+        for name in ("Kestrel Ridge Solar", "Harbour Light Energy", "Amber Valley"):
+            assert name not in output
+        assert "latitude" not in output
+        assert "longitude" not in output
+    assert not {"name", "latitude", "longitude", "site"} & set(keys(document))
+
+
+def test_the_released_method_reproduces_its_stored_rows_through_postgresql(
+    replay: ReplayPlant,
+) -> None:
+    from pyracast.forecast_method.contract import Site
+    from pyracast.method_forecasts import issue
+    from pyracast.method_forecasts.inputs import Prepared, WeatherSite
+    from pyracast.method_forecasts.replay_reads import output_reproduced, run_arm
+    from pyracast.openmeteo.access import Mode
+    from pyracast.plants.comparison_figure import issued_hourly_forecast
+    from tests.support.method_issues import capacity_of
+    from tests.support.open_blend import fixed_weather_inputs
+
+    targets = (date(2026, 11, 30), date(2026, 12, 1))
+    inputs = fixed_weather_inputs(targets, 395, Site(39, 35, 1000), "Europe/Istanbul")
+    site = WeatherSite(
+        inputs.plant, replay.facts, capacity_of(replay.plant), inputs.slot_at, Mode.PAID
+    )
+    days = [day.isoformat() for day in targets]
+    prepared = Prepared(
+        inputs,
+        {"as_of": inputs.slot_at.isoformat()},
+        {day: {} for day in days},
+        {day: {} for day in days},
+        0,
+    )
+    replay.at(inputs.slot_at)
+    MethodIssue.objects.bulk_create(
+        issue.compute_rows(site, replay.configuration, prepared, lambda: 0.0)
+    )
+
+    replayed = run_arm(VERSION, prepared, site)
+
+    stored = list(
+        MethodIssue.objects.filter(plant=replay.plant, status="issued").order_by("target_date")
+    )
+    assert [row.target_date for row in stored] == list(targets)
+    assert replayed.error is None
+    for row in stored:
+        figure = issued_hourly_forecast(row, context="replay_forecast_method")
+        assert figure
+        assert output_reproduced(row.steps, figure, replayed.days[row.target_date])
