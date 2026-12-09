@@ -10,13 +10,15 @@ from urllib.parse import urlencode
 import pytest
 from django.conf import settings
 from django.core.cache import caches
+from django.core.handlers.wsgi import WSGIRequest
 from django.http import QueryDict
 from django.test import Client
 from django.urls import get_resolver
 from django.urls.resolvers import RoutePattern
+from django.utils.functional import cached_property
 from openpyxl import load_workbook
+from rest_framework import serializers
 from rest_framework.parsers import JSONParser
-from rest_framework.request import Request
 
 from pyracast.api.permissions import ROUTE_POLICIES, Access, Policy, resource_of
 from pyracast.plants.comparison_workbook import XLSX_MIME
@@ -26,6 +28,7 @@ from tests.support.workspace_isolation import (
     ACTORS,
     CASES,
     NOT_REFERENCES,
+    SUPPORT_CHANGES,
     SUPPORT_READS,
     Actor,
     Call,
@@ -130,32 +133,60 @@ def _at(node: object, parts: list[str]) -> Iterator[object]:
 
 
 class InputReads:
-    """Every request input a view reads through DRF, by slot pointer, while recording."""
+    """Every request input a view reads, by slot pointer, while recording: the keys it looks up
+    and the fields of each serializer it builds from them."""
 
     def __init__(self) -> None:
         self._pointers: set[str] | None = None
+        self._built: list[serializers.BaseSerializer[Any]] = []
 
     def read(self, pointer: str) -> None:
         if self._pointers is not None:
             self._pointers.add(pointer)
 
+    def built(self, serializer: serializers.BaseSerializer[Any]) -> None:
+        if self._pointers is not None:
+            self._built.append(serializer)
+
     @contextmanager
     def recording(self) -> Iterator[set[str]]:
         pointers: set[str] = set()
-        self._pointers = pointers
+        self._pointers, self._built = pointers, []
         try:
             yield pointers
         finally:
             self._pointers = None
+            pointers.update(pointer for built in self._built for pointer in _fields_read(built))
 
 
-class _ReadBody(dict[str, Any]):
+def _fields_read(serializer: serializers.BaseSerializer[Any]) -> Iterator[str]:
+    if isinstance(serializer.initial_data, QueryDict):
+        return (f"query:{pointer.removeprefix('/')}" for pointer in _field_pointers(serializer, ""))
+    return (f"body:{pointer}" for pointer in _field_pointers(serializer, ""))
+
+
+def _field_pointers(field: serializers.Field[Any, Any, Any, Any], at: str) -> Iterator[str]:
+    if isinstance(field, serializers.ListSerializer | serializers.ListField):
+        assert field.child is not None
+        yield from _field_pointers(field.child, f"{at}/*")
+    elif isinstance(field, serializers.Serializer):
+        for name, child in field.fields.items():
+            if not child.read_only:
+                yield from _field_pointers(child, f"{at}/{name}")
+    else:
+        yield at
+
+
+class _ReadMapping(dict[str, Any]):
     def __init__(self, data: Mapping[str, Any], at: str, inputs: InputReads) -> None:
         super().__init__(data)
         self._at, self._inputs = at, inputs
 
+    def _pointer(self, key: object) -> str:
+        return f"{self._at}/{key}"
+
     def _read(self, key: str, value: object) -> Any:
-        pointer = f"{self._at}/{key}"
+        pointer = self._pointer(key)
         self._inputs.read(pointer)
         return _read_from(value, pointer, self._inputs)
 
@@ -166,8 +197,26 @@ class _ReadBody(dict[str, Any]):
         return self._read(key, super().get(key, default))
 
     def __contains__(self, key: object) -> bool:
-        self._inputs.read(f"{self._at}/{key}")
+        self._inputs.read(self._pointer(key))
         return super().__contains__(key)
+
+    # Overriding iteration makes dict() and ** read each key through __getitem__.
+    def __iter__(self) -> Iterator[str]:
+        return super().__iter__()
+
+    def values(self) -> Any:
+        return [value for _key, value in self.items()]
+
+    def items(self) -> Any:
+        return [(key, self._read(key, value)) for key, value in super().items()]
+
+    def copy(self) -> Any:
+        return type(self)(dict(self.items()), self._at, self._inputs)
+
+
+class _ReadQueryValues(_ReadMapping):
+    def _pointer(self, key: object) -> str:
+        return f"{self._at}{key}"
 
 
 class _ReadItems(list[Any]):
@@ -179,10 +228,17 @@ class _ReadItems(list[Any]):
         self._inputs.read(self._at)
         return (_read_from(item, self._at, self._inputs) for item in super().__iter__())
 
+    def __getitem__(self, index: Any) -> Any:
+        self._inputs.read(self._at)
+        item = super().__getitem__(index)
+        if isinstance(index, slice):
+            return _ReadItems(item, self._at.removesuffix("/*"), self._inputs)
+        return _read_from(item, self._at, self._inputs)
+
 
 def _read_from(value: object, at: str, inputs: InputReads) -> Any:
     if isinstance(value, dict):
-        return _ReadBody(value, at, inputs)
+        return _ReadMapping(value, at, inputs)
     if isinstance(value, list):
         return _ReadItems(value, at, inputs)
     return value
@@ -207,22 +263,34 @@ class _ReadQuery(QueryDict):
         self.inputs.read(f"query:{key}")
         return super().__contains__(key)
 
+    def dict(self) -> Any:
+        return _ReadQueryValues(super().dict(), "query:", self.inputs)
+
+
+def _query_read_through(request: WSGIRequest) -> QueryDict:
+    return _ReadQuery(request.META.get("QUERY_STRING", ""), encoding=request.encoding)
+
 
 @pytest.fixture
 def inputs(monkeypatch: pytest.MonkeyPatch) -> InputReads:
     recorder = InputReads()
     parse = JSONParser.parse
+    construct = serializers.BaseSerializer.__init__
 
     def parsed(parser: JSONParser, *args: Any, **kwargs: Any) -> Any:
         return _read_from(parse(parser, *args, **kwargs), "body:", recorder)
 
+    def constructed(serializer: serializers.BaseSerializer[Any], *args: Any, **kwargs: Any) -> None:
+        construct(serializer, *args, **kwargs)
+        if "data" in kwargs:
+            recorder.built(serializer)
+
+    query = cached_property(_query_read_through)
+    query.__set_name__(WSGIRequest, "GET")
     monkeypatch.setattr(JSONParser, "parse", parsed)
+    monkeypatch.setattr(serializers.BaseSerializer, "__init__", constructed)
     monkeypatch.setattr(_ReadQuery, "inputs", recorder)
-    monkeypatch.setattr(
-        Request,
-        "query_params",
-        property(lambda request: _ReadQuery(request._request.GET.urlencode())),
-    )
+    monkeypatch.setattr(WSGIRequest, "GET", query)
     return recorder
 
 
@@ -251,7 +319,7 @@ class Exchange:
         assert missing == [], (self.route, self.method, form.name, missing)
         client = self.pair.clients[actor]
         caches["throttle"].clear()
-        sessions = {_session_key(client)}
+        session = _session_key(client)
         before = database_fingerprint()
         with self.inputs.recording() as reads:
             response = client.generic(
@@ -261,13 +329,15 @@ class Exchange:
                 content_type=call.content_type,
                 headers=self.pair.headers(actor),
             )
-        sessions.add(_session_key(client))
-        own = session_rows({key for key in sessions if key is not None})
         answer = _answer(response)
-        changes = self._without_the_visits_read(
-            actor, answer[0], values, row_changes(before, database_fingerprint()).without(own)
+        where = (self.route, self.method, form.name, actor)
+        changes = _without_the_callers_session(
+            row_changes(before, database_fingerprint()), session, _session_key(client)
         )
-        _assert_nothing_of_a(self.pair, answer[1], (self.route, self.method, form.name, actor))
+        support_changes = changes.of(SUPPORT_CHANGES)
+        assert not support_changes, (where, rows_as_json(support_changes.added))
+        changes = self._without_the_visits_read(actor, answer[0], values, changes, where)
+        _assert_nothing_of_a(self.pair, answer[1], where)
         return Sent(answer, changes, frozenset(reads))
 
     def _path(self, call: Call, values: Values) -> str:
@@ -282,21 +352,36 @@ class Exchange:
         return f"{path}?{urlencode(call.query)}" if call.query else path
 
     def _without_the_visits_read(
-        self, actor: Actor, status: int, values: Values, changes: RowChanges
+        self, actor: Actor, status: int, values: Values, changes: RowChanges, where: object
     ) -> RowChanges:
-        """A visit's successful read records what it read, once; nothing else touches reads."""
+        """Only a visit's successful read records a support read: what it read, once."""
         reads = changes.of(SUPPORT_READS)
-        if not reads or not (actor == "visit" and self.method == "GET" and 200 <= status < 300):
+        if not reads:
             return changes
-        assert not reads.changed | reads.removed, (self.route, rows_as_json(reads.changed))
+        succeeded = 200 <= status < 300
+        assert (actor, self.method, succeeded) == ("visit", "GET", True), (
+            where,
+            rows_as_json(reads.added),
+        )
+        assert not reads.changed | reads.removed, (where, reads)
+        assert len(reads.added) == 1, (where, rows_as_json(reads.added))
         expected = {
             "visit_id": self.pair.visit.pk,
             "resource": resource_of(self.route),
             "site_id": values.get("path:region_id"),
         }
-        for row in rows_as_json(reads.added):
-            assert {name: row[name] for name in expected} == expected, (self.route, row)
+        (row,) = rows_as_json(reads.added)
+        assert {name: row[name] for name in expected} == expected, (where, row)
         return changes.without(reads.added)
+
+
+def _without_the_callers_session(
+    changes: RowChanges, before: str | None, after: str | None
+) -> RowChanges:
+    """A request may save its caller's session and device; it removes them only by a new key."""
+    own = session_rows({key for key in (before, after) if key is not None})
+    replaced = session_rows({before} - {after} if before is not None else set())
+    return RowChanges(changes.added - own, changes.changed - own, changes.removed - replaced)
 
 
 def _refusal(policy: Policy, actor: Actor) -> Outcome | None:
@@ -315,6 +400,8 @@ def _assert_outcome(pair: WorkspacePair, sent: Sent, outcome: Outcome, where: ob
         assert outcome.shows(body) == outcome.of(pair.b), (where, body)
     if outcome.changes is not None:
         assert sent.changes.changed == outcome.changes(pair.b), (where, sent.changes)
+    if outcome.stored is not None and outcome.stored_as is not None:
+        assert outcome.stored(pair.b) == outcome.stored_as(pair.b), where
 
 
 def _values(

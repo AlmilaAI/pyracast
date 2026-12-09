@@ -1,4 +1,4 @@
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import date, datetime, time, timedelta
 from typing import Any, Literal
@@ -12,12 +12,19 @@ from psycopg import sql
 
 from pyracast.accounts.authorization import Member
 from pyracast.accounts.invitations import RESEND
-from pyracast.accounts.models import Membership, SupportRead, SupportVisit, WorkspaceInvitation
+from pyracast.accounts.models import (
+    Membership,
+    SupportChange,
+    SupportRead,
+    SupportVisit,
+    WorkspaceInvitation,
+)
 from pyracast.api.permissions import PLANT, REGION, TENANT
 from pyracast.change_requests.models import ChangeRequest
 from pyracast.change_requests.queries import request_detail
 from pyracast.incidents.models import OutageCandidateEvidence, PlantIncident
 from pyracast.incidents.operations import create_incident
+from pyracast.notifications.models import ReminderMemberRole, ReminderRecipient
 from pyracast.plants.approval import decide_review
 from pyracast.plants.capacity import Row, capacity_rows
 from pyracast.plants.models import MethodIssue, Plant, ProductionObservation
@@ -253,6 +260,7 @@ def build_pair(monkeypatch: pytest.MonkeyPatch) -> WorkspacePair:
 
 
 SUPPORT_READS = SupportRead._meta.db_table
+SUPPORT_CHANGES = SupportChange._meta.db_table
 # A request may change only its caller's own rows here: the session it saves and its device.
 SESSION_TABLES: Mapping[str, str] = {
     "django_session": "session_key",
@@ -371,6 +379,9 @@ class Outcome:
     of: Callable[[WorkspaceObjects], object] | None = None
     # The exact rows of B a write changes.
     changes: Callable[[WorkspaceObjects], frozenset[tuple[str, str]]] | None = None
+    # A read of B's rows after the request and the value it must take.
+    stored: Callable[[WorkspaceObjects], object] | None = None
+    stored_as: Callable[[WorkspaceObjects], object] | None = None
 
 
 type Outcomes = Mapping[Actor, Outcome]
@@ -423,12 +434,14 @@ def empty_body(_pair: WorkspacePair, _values: Values) -> Call:
     return Call(body={})
 
 
-def listing(of: Callable[[WorkspaceObjects], set[int]], key: str = "results") -> Outcome:
-    """Exactly B's rows, each once, and the count a page reports."""
+def listing(of: Callable[[WorkspaceObjects], set[int]], key: str | None = None) -> Outcome:
+    """Exactly B's rows, each once, and the count a page reports; `key` names an unpaged list."""
 
     def shown(body: Any) -> object:
-        rows = sorted(row["id"] for row in body[key])
-        return body.get("count", len(rows)), rows
+        if key is not None:
+            rows = sorted(row["id"] for row in body[key])
+            return len(rows), rows
+        return body["count"], sorted(row["id"] for row in body["results"])
 
     def expected(objects: WorkspaceObjects) -> object:
         rows = sorted(of(objects))
@@ -437,17 +450,48 @@ def listing(of: Callable[[WorkspaceObjects], set[int]], key: str = "results") ->
     return Outcome(200, shows=shown, of=expected)
 
 
-def _metered_hours(body: Any) -> set[float]:
-    return {hour["measured_energy_mwh"] for day in body["days"] for hour in day["hours"]} - {None}
+type MeasuredDays = dict[str, tuple[object, set[object]]]
 
 
-def _metered_cells(workbook: Any) -> set[float]:
-    _daily, hourly = workbook["sheets"]
-    return {row[2] for row in hourly[1:]} - {None}
+def _by_day(
+    totals: Iterable[tuple[str, object]], hours: Iterable[tuple[str, object]]
+) -> MeasuredDays:
+    days: MeasuredDays = {day: (total, set()) for day, total in totals}
+    for day, measured in hours:
+        days.setdefault(day, ("no daily row", set()))[1].add(measured)
+    return days
 
 
-def metered(shows: Callable[[Any], set[float]]) -> Outcome:
-    return Outcome(200, shows=shows, of=lambda objects: {objects.hourly_meter_mwh})
+def _measured_in_report(body: Any) -> MeasuredDays:
+    return _by_day(
+        ((day["date"], day["measured_energy_mwh"]) for day in body["days"]),
+        (
+            (day["date"], hour["measured_energy_mwh"])
+            for day in body["days"]
+            for hour in day["hours"]
+        ),
+    )
+
+
+def _measured_in_workbook(workbook: Any) -> MeasuredDays:
+    daily, hourly = workbook["sheets"]
+    return _by_day(
+        ((row[0].date().isoformat(), row[1]) for row in daily[1:]),
+        ((row[0].date().isoformat(), row[2]) for row in hourly[1:]),
+    )
+
+
+def _metered_days(objects: WorkspaceObjects) -> MeasuredDays:
+    hourly = objects.hourly_meter_mwh
+    # The meter records every hour of the metered day and nothing on the next.
+    return {
+        local_day(METERED_DAY).isoformat(): (24 * hourly, {hourly}),
+        local_day(METERED_DAY + 1).isoformat(): (None, set()),
+    }
+
+
+def metered(shows: Callable[[Any], MeasuredDays]) -> Outcome:
+    return Outcome(200, shows=shows, of=_metered_days)
 
 
 NOT_FOUND = Outcome(404, "not_found")
@@ -505,30 +549,75 @@ def viewer_membership(objects: WorkspaceObjects) -> int:
     return objects.viewer_membership.pk
 
 
-def _memberships_shown(body: Any) -> set[int]:
+def _memberships_shown(body: Any) -> set[tuple[str, tuple[int, ...]]]:
     addresses = body["addresses"]
     return {
-        membership
+        (row["address"], tuple(row["memberships"]))
         for row in (*addresses["members"], *addresses["added"])
-        for membership in row["memberships"]
     }
 
 
-# Only administrators see addresses and the memberships behind them.
-MEMBERSHIPS_SHOWN: Outcomes = {
-    **every(
-        Outcome(
-            200,
-            shows=_memberships_shown,
-            of=lambda objects: {objects.administrator_membership.pk, objects.viewer_membership.pk},
+def _memberships_of_addresses(objects: WorkspaceObjects) -> set[tuple[str, tuple[int, ...]]]:
+    return {
+        (objects.screens.admin.email, (objects.administrator_membership.pk,)),
+        (objects.screens.viewer.email, (objects.viewer_membership.pk,)),
+        (address(DISTRIBUTION, ""), ()),
+    }
+
+
+def _memberships_shown_to_administrators(
+    stored: Callable[[WorkspaceObjects], object] | None = None,
+    stored_as: Callable[[WorkspaceObjects], object] | None = None,
+) -> Outcomes:
+    """Each address shows its own members' memberships; viewers see no address."""
+    shown = Outcome(
+        200,
+        shows=_memberships_shown,
+        of=_memberships_of_addresses,
+        stored=stored,
+        stored_as=stored_as,
+    )
+    return {
+        **every(shown),
+        "viewer": Outcome(200, shows=lambda body: body["addresses"], of=lambda _objects: None),
+    }
+
+
+MEMBERSHIPS_SHOWN = _memberships_shown_to_administrators()
+type AddressChoices = dict[str, tuple[str, list[int], list[int]]]
+
+
+def _address_choices(objects: WorkspaceObjects) -> AddressChoices:
+    rows = ReminderRecipient.objects.filter(schedule__region_id=objects.region_id)
+    return {
+        row.address: (
+            row.role,
+            row.role_members,
+            sorted(tie.membership_id for tie in row.ties.all()),
         )
-    ),
-    "viewer": Outcome(200, shows=lambda body: body["addresses"], of=lambda _objects: None),
-}
+        for row in rows.prefetch_related("ties")
+    }
 
 
-def _entry(email: str, memberships: list[int]) -> dict[str, Any]:
-    return {"address": email, "role": "cc", "memberships": memberships}
+def _addresses_chosen(objects: WorkspaceObjects) -> AddressChoices:
+    viewer = objects.viewer_membership.pk
+    return {
+        address(DISTRIBUTION, ""): ("cc", [], []),
+        objects.screens.viewer.email: ("cc", [viewer], [viewer]),
+    }
+
+
+def _member_choices(objects: WorkspaceObjects) -> dict[int, str]:
+    rows = ReminderMemberRole.objects.filter(schedule__region_id=objects.region_id)
+    return dict(rows.values_list("membership_id", "role"))
+
+
+def _members_chosen(objects: WorkspaceObjects) -> dict[int, str]:
+    return {objects.administrator_membership.pk: "bcc", objects.viewer_membership.pk: "cc"}
+
+
+def _entry(email: str, memberships: list[int], role: str = "cc") -> dict[str, Any]:
+    return {"address": email, "role": role, "memberships": memberships}
 
 
 def _schedule(pair: WorkspacePair) -> dict[str, Any]:
@@ -572,7 +661,7 @@ def _member_roles(pair: WorkspacePair, values: Values) -> Call:
         body=_schedule(pair)
         | {
             "member_roles": [
-                _entry(b.screens.admin.email, [b.administrator_membership.pk]),
+                _entry(b.screens.admin.email, [b.administrator_membership.pk], "bcc"),
                 _entry(b.screens.viewer.email, [b.viewer_membership.pk, values[MEMBER_MEMBERSHIP]]),
             ]
         }
@@ -605,20 +694,28 @@ def reminder_forms(*, saved: bool) -> IsolationCase:
     ) -> Callable[[WorkspacePair, Values], Call]:
         return _disclosed(build) if saved else build
 
+    def shown(
+        stored: Callable[[WorkspaceObjects], object],
+        stored_as: Callable[[WorkspaceObjects], object],
+    ) -> Outcomes:
+        if saved:
+            return _memberships_shown_to_administrators(stored, stored_as)
+        return MEMBERSHIPS_SHOWN
+
     changed = Outcome(409, "reminder_schedule_changed")
     return IsolationCase(
         (
             form(
                 {**region_slots(region), ADDRESS_MEMBERSHIP: viewer_membership},
                 built(_address_roles),
-                MEMBERSHIPS_SHOWN,
+                shown(_address_choices, _addresses_chosen),
                 unknown=changed,
                 name="address",
             ),
             form(
                 {**region_slots(region), MEMBER_MEMBERSHIP: viewer_membership},
                 built(_member_roles),
-                MEMBERSHIPS_SHOWN,
+                shown(_member_choices, _members_chosen),
                 unknown=changed,
                 name="member",
             ),
@@ -772,7 +869,10 @@ REVISION_CHANGED_FOR_PROPOSALS: Outcomes = {
     "visit": REVISION_CHANGED,
 }
 PROPOSED: Outcomes = {**ADMIN_EDITS_DIRECTLY, "viewer": CREATED, "visit": CREATED}
-PERIOD = {"start_date": local_day(METERED_DAY).isoformat(), "end_date": local_day(-1).isoformat()}
+PERIOD = {
+    "start_date": local_day(METERED_DAY).isoformat(),
+    "end_date": local_day(METERED_DAY + 1).isoformat(),
+}
 
 
 def _candidate_revision(objects: WorkspaceObjects) -> int:
@@ -853,6 +953,10 @@ CASES: Mapping[tuple[str, str], IsolationCase] = {
             changes=lambda objects: frozenset(
                 {(ChangeRequest._meta.db_table, str(objects.screens.decided.pk))}
             ),
+            stored=lambda objects: ChangeRequest.objects.filter(
+                pk=objects.screens.decided.pk, outcome_seen_at__isnull=False
+            ).exists(),
+            stored_as=lambda _objects: True,
         ),
         OK,
     ),
@@ -1160,10 +1264,10 @@ CASES: Mapping[tuple[str, str], IsolationCase] = {
         ),
     ),
     (PLANT + "performance/", "GET"): read(
-        PLANT_SLOTS, metered(_metered_hours), build=query(lambda _pair, _values: PERIOD)
+        PLANT_SLOTS, metered(_measured_in_report), build=query(lambda _pair, _values: PERIOD)
     ),
     (PLANT + "performance/export/", "GET"): read(
-        PLANT_SLOTS, metered(_metered_cells), build=query(lambda _pair, _values: PERIOD)
+        PLANT_SLOTS, metered(_measured_in_workbook), build=query(lambda _pair, _values: PERIOD)
     ),
     (PLANT + "production-plan/", "POST"): write(
         PLANT_SLOTS,
