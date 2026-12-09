@@ -534,7 +534,7 @@ def test_a_refused_sender_lock_release_closes_the_connection_and_keeps_the_outco
         assert send.send()
 
     assert connection.connection is None
-    assert "mail_sender_lock_not_released" in caplog.text
+    assert "mail_sender_lock_not_released reason=DatabaseError" in caplog.text
     assert sender_locks() == 0
     assert send.status() == "sent"
     assert len(relay.transactions) == 1
@@ -586,6 +586,33 @@ def test_the_oldest_sender_at_work_is_aged_by_the_monotonic_clock_alone(
     assert sender.outcome.result(timeout=20)
 
 
+def test_senders_at_work_and_claims_that_may_still_begin_add_up_and_the_oldest_sender_sets_the_age(
+    relay: Script, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    began = 5000.0
+    clock = [began]
+    monkeypatch.setattr(transmitting, "monotonic", lambda: clock[0])
+    delivery = ready([REMINDER_ADDRESS])
+    outbound_mail(lease("sending", timezone.now() + timedelta(minutes=4), None))
+    sender = HeldSender(lambda: process_notification(delivery.pk, SLOT))
+    relay.before_reply = sender.hold_at("RCPT")
+
+    with sender.running():
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT pg_advisory_lock_shared(%s, %s)", [SENDER_LOCK_SPACE, int(began) + 100]
+            )
+        try:
+            clock[0] = began + 300
+            assert printed() == {"transmitting": 3, "oldest_seconds": 300}
+        finally:
+            with connection.cursor() as cursor:
+                cursor.execute("SELECT pg_advisory_unlock_all()")
+
+    assert sender.outcome.result(timeout=20)
+    assert printed() == {"transmitting": 1, "oldest_seconds": 0}
+
+
 @pytest.mark.parametrize("table", sorted(TABLES))
 def test_a_claim_that_may_still_begin_counts_without_an_age(table: str) -> None:
     TABLES[table](lease("sending", NOW + timedelta(minutes=4), None))
@@ -624,7 +651,7 @@ def test_a_sender_lock_already_gone_at_release_closes_the_connection_and_raises_
             cursor.execute("SELECT pg_advisory_unlock_all()")
 
     assert connection.connection is None
-    assert "mail_sender_lock_not_released" in caplog.text
+    assert "mail_sender_lock_not_released reason=not_held" in caplog.text
     assert sender_locks() == 0
 
 
@@ -642,6 +669,25 @@ def test_a_time_limit_during_the_release_closes_the_connection_and_propagates() 
     ):
         at_work.take()
 
+    assert connection.connection is None
+    assert sender_locks() == 0
+
+
+def test_a_time_limit_while_the_release_checks_its_connection_closes_it_and_propagates(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def interrupted(_wrapper: object) -> bool:
+        raise TimeLimitExceeded
+
+    monkeypatch.setattr(type(connections["default"]), "is_usable", interrupted)
+    with (
+        pytest.raises(TimeLimitExceeded),
+        sender_at_work() as at_work,
+        transaction.atomic(),
+    ):
+        at_work.take()
+
+    monkeypatch.undo()
     assert connection.connection is None
     assert sender_locks() == 0
 
