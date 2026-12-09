@@ -303,6 +303,8 @@ def outage_records_known_at(
     site: WeatherSite, known_at: datetime, *, meter_known_by: datetime | None = None
 ) -> tuple[IncidentEvidence, ...]:
     window = meter_window(site, meter_known_by)
+    if window.end <= window.start:
+        return ()
     return tuple(
         row
         for row in select_incidents(site.facts.plant_id, window.start, window.end, known_at)

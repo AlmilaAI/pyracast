@@ -262,14 +262,29 @@ def _recorded_inputs(
     )
 
 
+def _b_not_run(span: _Span, a: _Arm) -> _Arm:
+    """Arm B on a day whose shared step stopped arm A, at the records time when one is given."""
+    known_at = span.arms.records_known_at
+    if known_at is None:
+        return replace(a, figure=None)
+    return replace(
+        a,
+        figure=None,
+        capacity=span.records_capacity,
+        capacity_known_at=known_at,
+        outages_known_at=known_at,
+    )
+
+
 def _damaged_day(
     span: _Span, day: date, counted: MethodIssue, row: MethodIssue, fault: str
 ) -> tuple[DayReplay, Mismatch]:
     issue = counted_issue(counted)
     stored = issued_hourly_forecast(counted, context=_CONTEXT)
     slot = row.reference_at
-    a = _arm_day(span, day, issue, _Arm(_METHOD_ERROR, fault, row.capacity, slot, slot, stored))
-    b = _arm_day(span, day, issue, _Arm(_METHOD_ERROR, fault, row.capacity, slot, slot))
+    failed = _Arm(_METHOD_ERROR, fault, row.capacity, slot, slot, stored)
+    a = _arm_day(span, day, issue, failed)
+    b = _arm_day(span, day, issue, _b_not_run(span, failed))
     replay = DayReplay(day, _recorded_inputs(row, None, None, day), a, b, unpaired())
     return replay, Mismatch(row.pk, day, None, None, fault)
 
@@ -336,12 +351,12 @@ def _stand_in_arm(
 
 
 def _stand_in_b(
-    span: _Span, site: WeatherSite, day: date, slot: datetime, prepared: Prepared | None
+    span: _Span, site: WeatherSite, day: date, slot: datetime, a: _Arm, prepared: Prepared | None
 ) -> _Arm:
     known_at = span.arms.records_known_at
     if known_at is None:
         if prepared is None:
-            return _Arm(_METHOD_ERROR, None, site.capacity, span.now, slot)
+            return _b_not_run(span, a)
         output = run_arm(span.arms.candidate, prepared, site)
         return _from_output(output, day, site.capacity, span.now, slot)
     capacity = span.records_capacity
@@ -377,15 +392,17 @@ def _stand_in_day(span: _Span, day: date) -> DayReplay:
     slot = day_ahead_slot(day).slot_at
     refused = _stand_in_refusal(span, slot)
     if refused is not None:
-        a = _arm_day(span, day, None, _Arm(refused, None, span.capacity, span.now, slot))
-        return DayReplay(day, _stand_in_inputs(span, slot, {}), a, a, unpaired())
+        refusal = _Arm(refused, None, span.capacity, span.now, slot)
+        a = _arm_day(span, day, None, refusal)
+        b = _arm_day(span, day, None, _b_not_run(span, refusal))
+        return DayReplay(day, _stand_in_inputs(span, slot, {}), a, b, unpaired())
     facts, capacity = cast(PlantMethodFacts, span.facts), cast(PlantCapacity, span.capacity)
     site = past_weather_site(span.plant, facts, capacity, slot, Mode.PAID)
     arm, prepared = _stand_in_arm(
         span, site, day, ISSUED_VERSION, capacity_known_at=span.now, outages_known_at=slot
     )
     a = _arm_day(span, day, None, arm)
-    b = _arm_day(span, day, None, _stand_in_b(span, site, day, slot, prepared))
+    b = _arm_day(span, day, None, _stand_in_b(span, site, day, slot, arm, prepared))
     runs = {} if prepared is None else prepared.target_runs[day.isoformat()]
     return DayReplay(day, _stand_in_inputs(span, slot, runs), a, b, _paired(a, b))
 

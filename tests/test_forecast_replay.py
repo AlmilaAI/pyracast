@@ -419,6 +419,27 @@ def test_every_day_of_a_plant_without_a_morning_is_a_stand_in(replay: ReplayPlan
     assert document["replay_check"] == {"recorded": 0, "equal": 0, "mismatches": []}
 
 
+@pytest.mark.parametrize("records", [False, True], ids=["candidate", "records-time"])
+def test_a_stand_in_day_with_no_meter_history_before_its_slot_is_listed_with_its_status(
+    replay: ReplayPlant, records: bool
+) -> None:
+    replay.register()
+    replay.capacity((Row(1, MISSED - DAY, 70, 92),), AFTER_SLOT - HOUR)
+    if records:
+        replay.capacity((Row(1, HISTORY_FROM, 70, 92),), AFTER_SLOT + HOUR)
+    replay.at(READ_AT)
+    options = ("--records-known-at", AFTER_SLOT.isoformat()) if records else ()
+
+    document = replay.replay_json(MISSED - DAY, MISSED, "--candidate", CANDIDATE, *options)
+
+    for day in document["days"]:
+        arm = day["b"] if records else day["a"]
+        assert (arm["status"], arm["error"]) == ("too_few_members", None)
+        assert unpaired(day)
+    calls = replay.candidate_calls if records else replay.issued_calls
+    assert [call.meter for call in calls] == [(), ()]
+
+
 def test_two_versions_pair_per_slot_on_the_same_hours_and_truth(replay: ReplayPlant) -> None:
     from pyracast.method_forecasts.as_issued_scores import VARIANTS as SCORED
     from pyracast.method_forecasts.as_issued_scores import DayScore, score_day
@@ -724,10 +745,33 @@ def test_a_preparation_that_fails_is_that_arms_method_error_and_the_span_continu
     assert recorded["b"]["status"] == ("method_error" if records else "issued")
     assert recorded["b"]["error"] == ("ValueError" if records else None)
     assert missed["a"]["status"] == missed["b"]["status"] == "method_error"
-    assert missed["a"]["error"] == "ValueError"
+    assert missed["a"]["error"] == missed["b"]["error"] == "ValueError"
     assert missed["inputs"]["target_runs"] == {}
     assert unpaired(missed)
     assert document["replay_check"]["equal"] == 2
+
+
+def test_an_arm_b_that_cannot_run_names_the_records_it_would_have_read(
+    replay: ReplayPlant,
+) -> None:
+    recorded_morning(replay)
+    records = replay.capacity((Row(1, HISTORY_FROM, 70, 99),), RECORDS_AT - HOUR)
+    current = replay.capacity((Row(1, HISTORY_FROM, 70, 95),), RECORDS_AT + HOUR)
+    damaged = replay.issue_on(FIRST)
+    rewrite(damaged, inputs=without(damaged.inputs, "site"))
+    fixed_mounting(replay)
+
+    document = mismatched(replay, FIRST, MISSED, "--records-known-at", RECORDS_AT.isoformat())
+
+    known_at = RECORDS_AT.isoformat()
+    first, missed = day_of(document, FIRST), day_of(document, MISSED)
+    assert (first["b"]["status"], first["b"]["error"]) == ("method_error", "KeyError")
+    assert missed["a"]["status"] == missed["b"]["status"] == "unsupported_mounting"
+    assert missed["a"]["capacity_revision"] == current
+    for day in (first, missed):
+        assert day["b"]["capacity_revision"] == records
+        assert day["b"]["capacity_known_at"] == day["b"]["outages_known_at"] == known_at
+        assert unpaired(day)
 
 
 def fixed_mounting(replay: ReplayPlant) -> datetime:
