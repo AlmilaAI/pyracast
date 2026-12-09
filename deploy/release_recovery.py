@@ -7,8 +7,10 @@ import re
 import subprocess
 import sys
 import time
+from collections.abc import Callable
 from contextlib import ExitStack
 from enum import StrEnum
+from functools import partial
 from pathlib import Path
 from typing import Any, Literal
 
@@ -269,34 +271,32 @@ def rerun(host: Host) -> str:
     return f"python3 {host.release}/deploy/release_recovery.py {host.config}"
 
 
-def serve_previous_release(host: Host, progress: Progress, revision: str | None) -> int:
-    """The caller holds the release lock and assessed the database unchanged."""
-    try:
-        reset_database.require_unchanged_database(host)
-    except RefusedError as error:
-        print_safely(f"Release recovery refused: {error}", error=True)
-        alarm(host, RecoveryState.RESTART_INPUTS_UNAVAILABLE)
-        return 1
-    try:
-        stage_restart_inputs(host)
-    except Exception as error:
-        print_safely(reset_database.outcome("Staging the restart inputs", error), error=True)
-        alarm(host, RecoveryState.RESTART_INPUTS_UNAVAILABLE)
-        return 1
+@dataclasses.dataclass(frozen=True)
+class Attempt:
+    steps: tuple[Callable[[], object], ...]
+    recorded_phase: Phase
+    failed_phase: Phase | None
+    revision: str | None
+    recovered: RecoveryState
+    outcome: str
+
+
+def run_attempt(host: Host, progress: Progress, attempt: Attempt) -> int:
+    """The caller holds the release lock."""
     try:
         progress = save_progress(
             host,
-            dataclasses.replace(progress, attempts=progress.attempts + 1, phase="starting"),
+            dataclasses.replace(
+                progress, attempts=progress.attempts + 1, phase=attempt.recorded_phase
+            ),
         )
     except OSError as error:
         print_safely(reset_database.outcome("Recording the attempt", error), error=True)
         alarm(host, RecoveryState.UNREADABLE)
         return 0
     try:
-        reset_database.stop_application(host)
-        reset_database.start_support(host)
-        switch_runtime_of_current(host)
-        reset_database.serve_current_release(host)
+        for step in attempt.steps:
+            step()
     except StartFailedError as error:
         try:
             reset_database.print_failed_start(host, "Release recovery", rerun(host), error)
@@ -314,16 +314,50 @@ def serve_previous_release(host: Host, progress: Progress, revision: str | None)
         return 1
     except Exception as error:
         print_safely(reset_database.outcome("Release recovery", error), error=True)
+        if attempt.failed_phase is not None:
+            record_phase(host, progress, attempt.failed_phase)
         alarm(host, RecoveryState.START_FAILED)
         return 1
     record_phase(host, progress, "done")
-    recovered(revision, RecoveryState.DATABASE_UNCHANGED)
-    print_safely(
-        "Release recovery: the previous release serves again on its unchanged database; "
-        "the marker is removed.",
-        error=True,
-    )
+    recovered(attempt.revision, attempt.recovered)
+    print_safely(attempt.outcome, error=True)
     return 0
+
+
+def serve_previous_release(host: Host, progress: Progress, revision: str | None) -> int:
+    """The caller holds the release lock and assessed the database unchanged."""
+    try:
+        reset_database.require_unchanged_database(host)
+    except RefusedError as error:
+        print_safely(f"Release recovery refused: {error}", error=True)
+        alarm(host, RecoveryState.RESTART_INPUTS_UNAVAILABLE)
+        return 1
+    try:
+        stage_restart_inputs(host)
+    except Exception as error:
+        print_safely(reset_database.outcome("Staging the restart inputs", error), error=True)
+        alarm(host, RecoveryState.RESTART_INPUTS_UNAVAILABLE)
+        return 1
+    return run_attempt(
+        host,
+        progress,
+        Attempt(
+            steps=(
+                partial(reset_database.stop_application, host),
+                partial(reset_database.start_support, host),
+                partial(switch_runtime_of_current, host),
+                partial(reset_database.serve_current_release, host),
+            ),
+            recorded_phase="starting",
+            failed_phase=None,
+            revision=revision,
+            recovered=RecoveryState.DATABASE_UNCHANGED,
+            outcome=(
+                "Release recovery: the previous release serves again on its unchanged database; "
+                "the marker is removed."
+            ),
+        ),
+    )
 
 
 def finish_unfinished_stop(host: Host, progress: Progress) -> None:
