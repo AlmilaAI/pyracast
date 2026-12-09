@@ -64,7 +64,9 @@ def fresh(read: SeriesReads) -> Plant:
 
 
 def configuration_of(read: SeriesReads) -> PlantConfiguration:
-    return PlantConfiguration.objects.get(pk=read.plant.current_configuration_id)
+    configuration_id = read.plant.current_configuration_id
+    assert configuration_id is not None
+    return PlantConfiguration.objects.get(pk=configuration_id)
 
 
 def meter_connection(read: SeriesReads) -> tuple[PlantConfiguration, EpiasConnection]:
@@ -406,13 +408,10 @@ def test_the_command_refuses_what_it_cannot_score(series_reads: SeriesReads) -> 
     )
     assert str(refusal(*span_arguments(read, yesterday, TODAY))) == "Choose days before today."
     zone_refusal = "The day-ahead decision time is defined only for plants in Europe/Istanbul."
-    PlantConfiguration.objects.filter(pk=read.plant.current_configuration_id).update(
-        timezone="Europe/Berlin"
-    )
+    current = PlantConfiguration.objects.filter(pk=configuration_of(read).pk)
+    current.update(timezone="Europe/Berlin")
     assert str(refusal(*span_arguments(read, yesterday, yesterday))) == zone_refusal
-    PlantConfiguration.objects.filter(pk=read.plant.current_configuration_id).update(
-        timezone=MARKET.key
-    )
+    current.update(timezone=MARKET.key)
     Region.objects.filter(pk=read.system.region.pk).update(timezone="Europe/Berlin")
     assert str(refusal(*span_arguments(read, yesterday, yesterday))) == zone_refusal
     Region.objects.filter(pk=read.system.region.pk).update(timezone=MARKET.key, deleted_at=NOW)

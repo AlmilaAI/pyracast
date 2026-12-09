@@ -2,6 +2,8 @@ from collections import defaultdict
 from collections.abc import Collection, Mapping
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
+from functools import reduce
+from operator import or_
 from typing import TYPE_CHECKING, TypedDict, cast
 
 from django.contrib.postgres.expressions import ArraySubquery
@@ -217,6 +219,22 @@ def comparison_issues_by_id(plant_id: int, ids: Collection[int]) -> dict[int, Me
     return (
         MethodIssue.objects.filter(plant_id=plant_id).only(*_COMPARISON_FIGURE_FIELDS).in_bulk(ids)
     )
+
+
+def day_ahead_issues(plant_id: int, cutoffs: Mapping[date, datetime]) -> dict[date, MethodIssue]:
+    if not cutoffs:
+        return {}
+    made_by_cutoff = reduce(
+        or_, (Q(target_date=day, issued_at__lte=cutoff) for day, cutoff in cutoffs.items())
+    )
+    issues = (
+        _eligible_issues(plant_id, max(cutoffs.values()))
+        .filter(made_by_cutoff, version=ForecastSeries.OPEN_BLEND_V2)
+        .only(*_COMPARISON_FIGURE_FIELDS)
+        .order_by("target_date", "-slot_at", "-issued_at", "-pk")
+        .distinct("target_date")
+    )
+    return {issue.target_date: issue for issue in issues}
 
 
 def _plan_candidates(known_by: datetime) -> QuerySet[MethodIssue]:

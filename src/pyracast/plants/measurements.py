@@ -1,7 +1,7 @@
 import hashlib
 import json
 from collections import defaultdict
-from collections.abc import Collection, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, timedelta
 from enum import StrEnum
@@ -26,6 +26,7 @@ from pyracast.metering.models import (
     EpiasConnection,
     EpiasConnectionRevision,
     EpiasSnapshot,
+    EpiasSourceKind,
 )
 from pyracast.plants.forecast_sources import compose_snapshots
 from pyracast.plants.incident_policy import ExcludedPeriods, limit_applies
@@ -617,6 +618,36 @@ def _provider_measurements(
             )
         )
     return rows
+
+
+@dataclass(frozen=True, slots=True)
+class MeterHoursBySource:
+    provisional: Mapping[datetime, float]
+    settlement: Mapping[datetime, float]
+
+
+def meter_hours_by_source(
+    plant: Plant, start: datetime, end: datetime, known_by: datetime
+) -> MeterHoursBySource:
+    """Hourly MWh of each meter by UTC hour start, without entered values or outage marks;
+    settlement only from the current meter period, as calibration reads it."""
+    configurations = meter_configurations_at(plant, known_by)
+    snapshots = _latest_meter_snapshots(
+        configurations, start, end, known_by, settlement_of_current_period=True
+    )
+    provisional: dict[datetime, float] = {}
+    settlement: dict[datetime, float] = {}
+    for configuration in configurations:
+        readings = _readings_by_kind(
+            configuration.pk, snapshots[configuration.pk], start, end, known_by
+        )
+        provisional |= _energies(readings.get(EpiasSourceKind.REALTIME_GENERATION, {}))
+        settlement |= _energies(readings.get(EpiasSourceKind.SETTLEMENT_INJECTION, {}))
+    return MeterHoursBySource(provisional, settlement)
+
+
+def _energies(rows: Mapping[datetime, Measurement]) -> dict[datetime, float]:
+    return {starts_at.astimezone(UTC): row.energy_mwh for starts_at, row in rows.items()}
 
 
 def selection_fingerprint(

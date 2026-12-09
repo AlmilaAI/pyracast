@@ -9,6 +9,7 @@ from pyracast.plants.models import MeasurementBasis, Plant
 
 # The latest moment a day-ahead forecast counts for the plant's plan: half an hour before the gate.
 DAY_AHEAD_DECISION_TIME = time(12)
+DAY_AHEAD_DECISION_RULE = f"{DAY_AHEAD_DECISION_TIME:%H:%M} {MARKET_ZONE.key} on the day before"
 
 
 def day_ahead_decision_cutoff(target_date: date) -> datetime:
