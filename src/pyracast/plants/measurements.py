@@ -26,6 +26,7 @@ from pyracast.metering.models import (
     EpiasConnection,
     EpiasConnectionRevision,
     EpiasSnapshot,
+    carries_reading,
 )
 from pyracast.plants.forecast_sources import compose_snapshots
 from pyracast.plants.incident_policy import ExcludedPeriods, limit_applies
@@ -506,8 +507,11 @@ def _provider_selection(
 def _effective_snapshots(
     snapshots: QuerySet[EpiasSnapshot], start: datetime, end: datetime
 ) -> QuerySet[EpiasSnapshot]:
+    """Per configuration, market day and kind, the newest answer at or before the cutoff that
+    carries a reading counts; an answer without one never hides an earlier answer."""
     return (
         snapshots.filter(
+            carries_reading(),
             target_date__gte=start.astimezone(TIMEZONE).date(),
             target_date__lte=(end - timedelta(microseconds=1)).astimezone(TIMEZONE).date(),
         )
