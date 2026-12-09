@@ -32,3 +32,5 @@ the day after; the method itself is in [FORECAST_METHOD.md](../FORECAST_METHOD.m
   a provider wait is never shortened.
 - Issues are immutable and pin the facts, capacity and weather digests they used. `forecast_method_status`
   shows a plant's mornings read-only; its input export holds customer data, so keep it out of the repository.
+  `day_ahead_accuracy` scores the issue each day had at its decision time against each meter and beside the
+  First KGÜP, read-only; screens keep their own pick.

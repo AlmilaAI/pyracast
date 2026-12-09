@@ -31,11 +31,14 @@ from pyracast.mail.errors import CREDENTIAL_FAILURES
 from pyracast.metering import jobs as metering_jobs
 from pyracast.metering.models import EpiasCollectionJob, EpiasJobStatus
 from pyracast.method_forecasts.grid_cells import grid_cell_changes
+from pyracast.method_forecasts.models import MethodSlotJob, SlotStatus
 from pyracast.method_forecasts.scheduler import (
     late_morning_counts,
     regions_missing_tomorrow,
     unreadable_weather,
 )
+from pyracast.method_forecasts.slots import WAITING as METHOD_WAITING
+from pyracast.method_forecasts.slots import due_slot_jobs, issuable
 from pyracast.method_forecasts.status import regions_with_weather_key_refusal
 from pyracast.method_forecasts.weather_history_progress import (
     limited_history_regions,
@@ -165,6 +168,31 @@ def _recent(window: Window, **lookups: object) -> Q:
     return Q(scheduled_for__gte=window.recent, **lookups)
 
 
+def _method_job_regions(jobs: QuerySet[MethodSlotJob]) -> Q:
+    return Q(pk__in=jobs.values("plant__region_id"))
+
+
+def _overdue_method_jobs(window: Window) -> Q:
+    return _method_job_regions(
+        due_slot_jobs(window.now).filter(status__in=METHOD_WAITING, available_at__lt=window.cutoff)
+    )
+
+
+def _interrupted_method_jobs(window: Window) -> Q:
+    return _method_job_regions(
+        due_slot_jobs(window.now).filter(claimable(SlotStatus.RUNNING, window.now))
+    )
+
+
+def _failed_method_jobs(window: Window) -> Q:
+    # A morning update belongs to its slot, so it counts for one day from it.
+    return _method_job_regions(
+        MethodSlotJob.objects.filter(
+            issuable(), status=SlotStatus.FAILED, slot_at__gte=window.recent
+        )
+    )
+
+
 CHECKS: tuple[Check, ...] = (
     Check(
         "invalid_reminder_recipients",
@@ -176,6 +204,9 @@ CHECKS: tuple[Check, ...] = (
         "plants",
         lambda window: Q(pk__in=regions_missing_tomorrow(window.now)),
     ),
+    Check("overdue_method_jobs", "plants", _overdue_method_jobs),
+    Check("interrupted_method_jobs", "plants", _interrupted_method_jobs),
+    Check("failed_method_jobs", "plants", _failed_method_jobs),
     Check(
         "morning_weather_late",
         "plants",
@@ -521,8 +552,6 @@ class BrokerState:
 
 
 def read_broker() -> BrokerState:
-    """The queue counts are a diagnostic; a broker that does not answer or a work queue the broker
-    has not declared fails the report."""
     try:
         return BrokerState(True, queue_states(QUEUES))
     except Exception as error:
@@ -555,11 +584,23 @@ class HealthReport:
         return [] if self.broker is None else [s.queue for s in self.broker.queues if s.missing]
 
     @property
+    def unconsumed_queues(self) -> list[str]:
+        # A consumer cancelled inside a healthy process leaves its queue filling unseen.
+        if self.broker is None:
+            return []
+        return [
+            state.queue
+            for state in self.broker.queues
+            if not state.missing and state.messages and state.consumers == 0
+        ]
+
+    @property
     def healthy(self) -> bool:
         return (
             not self.unhealthy_phases
             and not self.broker_unreachable
             and not self.missing_queues
+            and not self.unconsumed_queues
             and not self.alarms
         )
 
@@ -576,6 +617,8 @@ class HealthReport:
             "healthy": self.healthy,
             "checked_at": self.checked_at.isoformat(),
             "unhealthy_dispatch_phases": self.unhealthy_phases,
+            "missing_queues": self.missing_queues,
+            "unconsumed_queues": self.unconsumed_queues,
             "alarms": self.alarms,
             **self.counts,
             "provider_requests_max_binding_today": max(

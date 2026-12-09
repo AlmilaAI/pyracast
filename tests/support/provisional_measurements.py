@@ -31,12 +31,13 @@ def acquisition(
     source: tuple[PlantConfiguration, EpiasConnection],
     kind: str = "realtime_generation",
     *,
+    day: date = DAY,
     minute: int = 0,
     values: list[str | None] | None = None,
     **stored: Any,
 ) -> EpiasSnapshot:
     configuration, connection = source
-    _, end = local_day_bounds(DAY, "Europe/Istanbul")
+    _, end = local_day_bounds(day, "Europe/Istanbul")
     stamp = end + timedelta(hours=2, minutes=minute)
     identity = {
         "id": 77 if kind == "settlement_injection" else 2,
@@ -50,7 +51,7 @@ def acquisition(
         connection_revision=connection.revision,
         provider_plant=identity,
         source_kind=kind,
-        target_date=DAY,
+        target_date=day,
         scheduled_for=stamp,
         available_at=stamp,
         status="succeeded",
@@ -61,12 +62,12 @@ def acquisition(
             "attempt": 1,
             "connection": connection,
             "configuration": configuration,
-            "target_date": DAY,
+            "target_date": day,
             "source_kind": kind,
             "provider_plant": identity,
             "collected_at": stamp,
             "available_at": stamp,
-            "readings": hourly_readings(values if values is not None else ["26"] * 24),
+            "readings": hourly_readings(values if values is not None else ["26"] * 24, day),
             "raw_payload": {},
             "content_sha256": "a" * 64,
         }
@@ -74,8 +75,8 @@ def acquisition(
     )
 
 
-def hourly_readings(values: list[str | None]) -> list[dict[str, object]]:
-    start, _ = local_day_bounds(DAY, "Europe/Istanbul")
+def hourly_readings(values: list[str | None], day: date = DAY) -> list[dict[str, object]]:
+    start, _ = local_day_bounds(day, "Europe/Istanbul")
     return [
         {
             "period_start": (start + timedelta(hours=hour)).isoformat(),

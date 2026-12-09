@@ -5,6 +5,8 @@ import pytest
 
 from pyracast.forecasts.jobs.ready import pending_job_ids
 from pyracast.forecasts.models import CollectionJob
+from pyracast.method_forecasts.models import MethodSlotJob
+from pyracast.method_forecasts.scheduler import pending_method_job_ids
 from pyracast.notifications.jobs import pending_notification_ids
 from pyracast.notifications.models import NotificationDelivery, ReminderSchedule
 from pyracast.notifications.send_window import PREPARATION_GRACE
@@ -12,6 +14,7 @@ from pyracast.orchestration.delivery_health import CHECKS, Window, check, delive
 from pyracast.platform_admin.health import PRESENTATION
 from tests.support.delivery_health import NOW
 from tests.support.domain import make_system
+from tests.support.method_issues import neutral_plant
 from tests.support.notifications import freeze
 
 LAG = timedelta(minutes=5)
@@ -72,3 +75,32 @@ def test_overdue_and_interrupted_jobs_are_jobs_their_owners_publish() -> None:
         rows = set(listed(check(key), window).values_list("pk", flat=True))
         assert len(rows) == report.counts[key] == 1, key
         assert rows <= set(ready), key
+
+
+@pytest.mark.django_db(transaction=True)
+def test_listed_morning_updates_are_jobs_the_dispatcher_publishes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _, plant = neutral_plant(monkeypatch)
+    late = NOW - LAG - timedelta(seconds=1)
+    MethodSlotJob.objects.create(plant=plant, slot_at=late, available_at=late)
+    MethodSlotJob.objects.create(
+        plant=plant,
+        slot_at=late - timedelta(hours=1),
+        available_at=late,
+        status="running",
+        lease_token=uuid.uuid4(),
+        lease_expires_at=NOW,
+    )
+    published = set(
+        MethodSlotJob.objects.filter(pk__in=pending_method_job_ids(NOW)).values_list(
+            "plant__region_id", flat=True
+        )
+    )
+    window = Window(NOW, LAG)
+    report = delivery_health(NOW, LAG)
+
+    for key in ("overdue_method_jobs", "interrupted_method_jobs"):
+        regions = set(listed(check(key), window).values_list("pk", flat=True))
+        assert len(regions) == report.counts[key] == 1, key
+        assert regions <= published, key

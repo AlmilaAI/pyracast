@@ -23,7 +23,7 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
 
-from deploy import host, probe_origin_pull, watchdog
+from deploy import backup, host, probe_origin_pull, watchdog
 from pyracast.background import deadlines
 
 HEALTHY = dict.fromkeys(watchdog.SERVICES, "running")
@@ -95,6 +95,8 @@ class Host:
         self.last_rehearsal = root / "last-rehearsal.json"
         self.rehearsed("passed", age=DAY)
         self.delivery_checked = root / "delivery-checked"
+        self.delivery_failures = root / "delivery-failures.json"
+        self.last_release_block = root / "last-release-block.json"
         self.meminfo = root / "meminfo"
         self.meminfo.write_text("MemTotal: 100 kB\nMemAvailable: 50 kB\n")
         self.free = {"/": 50, "/var/lib/pyracast": 50}
@@ -238,6 +240,36 @@ def answered(
     return subprocess.CompletedProcess(command, code, output, "")
 
 
+# How long a delivery failure lasts before the watchdog sends it.
+LASTING = 20 * 60
+QUIET_REPORT: dict[str, object] = {
+    "alarms": {},
+    "unhealthy_dispatch_phases": [],
+    "broker": {"reachable": True, "queues": {}},
+    "missing_queues": [],
+    "unconsumed_queues": [],
+}
+
+
+def delivery_report(**fields: object) -> str:
+    return json.dumps({**QUIET_REPORT, **fields})
+
+
+def delivery_check(watched: Host, uptime: float, output: str, code: int = 1) -> int:
+    """One watchdog run whose delivery check is due, at this uptime of boot-a."""
+    watched.next_run(uptime=uptime)
+    watched.delivery_checked.unlink(missing_ok=True)
+    watched.delivery = code
+    watched.delivery_output = output
+    return watchdog.main()
+
+
+def lasting_delivery_check(watched: Host, output: str, code: int = 1) -> int:
+    """The run that sees a failure for the twentieth minute; the first sight is discarded."""
+    delivery_check(watched, UPTIME, output, code)
+    return delivery_check(watched, UPTIME + LASTING, output, code)
+
+
 @pytest.fixture
 def watched(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Host:
     fake = Host(tmp_path)
@@ -249,6 +281,8 @@ def watched(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Host:
     monkeypatch.setattr(host, "UPTIME", fake.uptime)
     monkeypatch.setattr(host, "release_lock", fake.release_lock)
     monkeypatch.setattr(host, "RESTART_BUDGET", fake.budget, raising=False)
+    monkeypatch.setattr(host, "DELIVERY_FAILURES", fake.delivery_failures, raising=False)
+    monkeypatch.setattr(host, "LAST_RELEASE_BLOCK", fake.last_release_block, raising=False)
     monkeypatch.setattr(watchdog, "DELIVERY_CHECKED", fake.delivery_checked)
     monkeypatch.setattr(watchdog, "MEMINFO", fake.meminfo)
     monkeypatch.setattr(watchdog, "report", fake.report)
@@ -1059,23 +1093,17 @@ def test_a_ping_cut_short_by_the_run_deadline_heals_nothing_and_fails_the_step(
 
 
 def test_a_delivery_report_never_restarts_anything(watched: Host) -> None:
-    watched.delivery = 1
-    watched.delivery_output = json.dumps(
-        {
-            "alarms": {"overdue_collections": 3, "overdue_notifications": 2},
-            "unhealthy_dispatch_phases": [],
-            "broker": {"reachable": False},
-        }
+    output = delivery_report(
+        alarms={"overdue_collections": 3, "overdue_notifications": 2},
+        broker={"reachable": False},
     )
 
-    for _ in range(2):
-        watched.delivery_checked.unlink(missing_ok=True)
-        assert watchdog.main() == 0
-        assert watched.details("pyracast_delivery_unhealthy")
+    for uptime in (UPTIME, UPTIME + LASTING):
+        assert delivery_check(watched, uptime, output) == 0
         assert watched.heals() == []
         assert watched.compose("exec", "-T", "rabbitmq", *PING) == []
         assert not watched.budget.exists()
-        watched.next_run()
+    assert watched.details("pyracast_delivery_unhealthy")
 
 
 @pytest.mark.parametrize(("service", "state"), [("postgres", "exited"), ("rabbitmq", "created")])
@@ -1323,12 +1351,12 @@ def test_blocked_release_reports_heartbeat_and_capacity_without_touching_contain
 @pytest.mark.parametrize(
     ("age", "events"),
     [
-        (3600 - 60, []),
-        (3600 + 180, [{"hours": 1.1, "recovery": "over_an_hour"}]),
-        (5 * DAY, [{"hours": 120.0, "recovery": "over_an_hour"}]),
+        (29 * 60, []),
+        (31 * 60, [{"hours": 0.5, "recovery": "longer_than_a_release"}]),
+        (5 * DAY, [{"hours": 120.0, "recovery": "longer_than_a_release"}]),
     ],
 )
-def test_a_release_blocked_for_longer_than_an_hour_is_reported_with_its_age(
+def test_a_release_blocked_for_longer_than_a_release_is_reported_with_its_age(
     watched: Host, age: float, events: list[dict[str, object]]
 ) -> None:
     watched.blocked.touch()
@@ -1343,9 +1371,9 @@ def test_a_release_blocked_for_longer_than_an_hour_is_reported_with_its_age(
 @pytest.mark.parametrize(
     ("began", "events"),
     [
-        (30 * 60, []),
-        (90 * 60, [{"hours": 1.5, "recovery": "over_an_hour"}]),
-        (DAY, [{"hours": 24.0, "recovery": "over_an_hour"}]),
+        (29 * 60, []),
+        (31 * 60, [{"hours": 0.5, "recovery": "longer_than_a_release"}]),
+        (DAY, [{"hours": 24.0, "recovery": "longer_than_a_release"}]),
     ],
 )
 def test_a_block_counts_from_the_attempt_that_began_it_while_later_attempts_follow(
@@ -1356,8 +1384,8 @@ def test_a_block_counts_from_the_attempt_that_began_it_while_later_attempts_foll
         json.dumps({"revision": "a" * 40, "started_at": start.strftime("%Y-%m-%dT%H:%M:%SZ")})
         + "\n"
     )
-    # Attempts every half hour; the latest one ten minutes ago.
-    latest = time.time() - 10 * 60
+    # Attempts every few minutes; the latest one a minute ago.
+    latest = time.time() - 60
     os.utime(watched.blocked, (latest, latest))
 
     assert watchdog.main() == 0
@@ -1387,7 +1415,7 @@ def test_a_marker_without_a_recorded_start_counts_from_its_file_time(
 
     assert watchdog.main() == 0
     assert watched.details("pyracast_release_blocked") == [
-        {"hours": 2.0, "recovery": "over_an_hour"}
+        {"hours": 2.0, "recovery": "longer_than_a_release"}
     ]
 
 
@@ -1465,7 +1493,6 @@ def test_delivery_check_runs_at_most_every_five_minutes(
 
     watchdog.main()
     assert bool(watched.compose("pyracast", "check_delivery_health")) is runs
-    assert bool(watched.details("pyracast_delivery_unhealthy")) is runs
     assert (watched.delivery_checked.stat().st_mtime > stamp + 1) is runs
 
 
@@ -1477,45 +1504,48 @@ def test_first_delivery_check_runs_and_records_its_time(watched: Host) -> None:
 
 
 def test_an_unhealthy_delivery_report_names_its_failing_checks_and_counts(watched: Host) -> None:
-    watched.delivery = 1
-    watched.delivery_output = json.dumps(
-        {
-            "healthy": False,
-            "alarms": {"overdue_collections": 2, "failed_calibrations": 1},
-            "overdue_collections": 2,
-            "paused_notifications": 4,
-            "unhealthy_dispatch_phases": ["collection"],
-            "broker": {
-                "reachable": True,
-                "queues": {
-                    "collections": {"missing": True, "messages": 0},
-                    "notifications": {"missing": False, "messages": 3},
-                },
+    output = delivery_report(
+        healthy=False,
+        alarms={"overdue_collections": 2, "failed_calibrations": 1},
+        overdue_collections=2,
+        paused_notifications=4,
+        unhealthy_dispatch_phases=["collection"],
+        broker={
+            "reachable": True,
+            "queues": {
+                "collections": {"missing": True, "messages": 0},
+                "notifications": {"missing": False, "messages": 3},
             },
-        }
+        },
+        missing_queues=["collections"],
     )
 
-    assert watchdog.main() == 0
+    assert lasting_delivery_check(watched, output) == 0
     assert watched.details("pyracast_delivery_unhealthy") == [
         {
             "alarms": {"overdue_collections": 2, "failed_calibrations": 1},
             "dispatch_phases": ["collection"],
             "broker_unreachable": False,
             "missing_queues": ["collections"],
+            "unconsumed_queues": [],
+            "checks": "dispatch_phases,failed_calibrations,missing_queues,overdue_collections",
         }
     ]
     assert "pyracast_runtime_unhealthy" not in watched.names()
 
 
 def test_an_unreachable_broker_is_named_by_the_delivery_alert(watched: Host) -> None:
-    watched.delivery = 1
-    watched.delivery_output = json.dumps(
-        {"alarms": {}, "unhealthy_dispatch_phases": [], "broker": {"reachable": False}}
-    )
+    lasting_delivery_check(watched, delivery_report(broker={"reachable": False}))
 
-    watchdog.main()
     assert watched.details("pyracast_delivery_unhealthy") == [
-        {"alarms": {}, "dispatch_phases": [], "broker_unreachable": True, "missing_queues": []}
+        {
+            "alarms": {},
+            "dispatch_phases": [],
+            "broker_unreachable": True,
+            "missing_queues": [],
+            "unconsumed_queues": [],
+            "checks": "broker_unreachable",
+        }
     ]
 
 
@@ -1525,23 +1555,245 @@ def test_an_unreachable_broker_is_named_by_the_delivery_alert(watched: Host) -> 
         "",
         "not json",
         "[]",
-        '{"unhealthy_dispatch_phases": [], "broker": {"reachable": true}}',
-        '{"alarms": [], "unhealthy_dispatch_phases": [], "broker": {"reachable": true}}',
-        '{"alarms": {}, "unhealthy_dispatch_phases": "collection", "broker": {}}',
-        '{"alarms": {}, "unhealthy_dispatch_phases": [], "broker": "down"}',
-        '{"alarms": {}, "unhealthy_dispatch_phases": [], "broker": {"queues": []}}',
-        '{"alarms": {}, "unhealthy_dispatch_phases": [], "broker": {"queues": null}}',
-        '{"alarms": {}, "unhealthy_dispatch_phases": [], "broker": {"queues": {"default": "x"}}}',
+        delivery_report(alarms=None),
+        delivery_report(alarms=[]),
+        delivery_report(unhealthy_dispatch_phases="collection"),
+        delivery_report(broker="down"),
+        delivery_report(missing_queues=None),
+        delivery_report(missing_queues="outages"),
+        delivery_report(unconsumed_queues=None),
+        delivery_report(unconsumed_queues=[1]),
     ],
 )
 def test_a_delivery_check_without_a_readable_report_says_so(watched: Host, output: str) -> None:
-    watched.delivery = 1
-    watched.delivery_output = output
-
-    assert watchdog.main() == 0
+    assert lasting_delivery_check(watched, output) == 0
     assert watched.details("pyracast_delivery_unhealthy") == [
-        {"outcome": "unreadable", "exit_status": 1}
+        {"outcome": "unreadable", "exit_status": 1, "checks": "unreadable"}
     ]
+
+
+def test_a_delivery_failure_is_sent_only_once_it_has_lasted_twenty_minutes(watched: Host) -> None:
+    output = delivery_report(alarms={"failed_collections": 1})
+
+    for uptime in range(UPTIME, UPTIME + LASTING, 300):
+        delivery_check(watched, uptime, output)
+        assert "pyracast_delivery_unhealthy" not in watched.names(), uptime
+        assert watched.heartbeat() == {"state": "ok"}
+
+    delivery_check(watched, UPTIME + LASTING, output)
+    assert watched.details("pyracast_delivery_unhealthy") == [
+        {
+            "alarms": {"failed_collections": 1},
+            "dispatch_phases": [],
+            "broker_unreachable": False,
+            "missing_queues": [],
+            "unconsumed_queues": [],
+            "checks": "failed_collections",
+        }
+    ]
+    delivery_check(watched, UPTIME + LASTING + 300, output)
+    assert len(watched.details("pyracast_delivery_unhealthy")) == 1
+
+
+def blocked_run(watched: Host, uptime: float) -> None:
+    watched.next_run(uptime=uptime)
+    watched.blocked.touch()
+    watchdog.main()
+    watched.blocked.unlink()
+
+
+def stopped_unit_run(watched: Host, uptime: float) -> None:
+    watched.next_run(uptime=uptime)
+    watched.unit = "inactive"
+    watchdog.main()
+    watched.unit = "active"
+
+
+def healthy_run(watched: Host, uptime: float) -> None:
+    delivery_check(watched, uptime, "{}", code=0)
+
+
+@pytest.mark.parametrize("between", [healthy_run, blocked_run, stopped_unit_run])
+def test_a_healthy_report_a_maintenance_or_a_stopped_unit_starts_the_count_again(
+    watched: Host, between: Callable[[Host, float], None]
+) -> None:
+    output = delivery_report(alarms={"overdue_collections": 1})
+    delivery_check(watched, UPTIME, output)
+    between(watched, UPTIME + 300)
+
+    for uptime in (UPTIME + 600, UPTIME + LASTING + 300):
+        delivery_check(watched, uptime, output)
+        assert "pyracast_delivery_unhealthy" not in watched.names(), uptime
+    delivery_check(watched, UPTIME + LASTING + 600, output)
+    assert len(watched.details("pyracast_delivery_unhealthy")) == 1
+
+
+def test_a_failure_seen_in_an_earlier_boot_starts_its_count_again(watched: Host) -> None:
+    output = delivery_report(alarms={"overdue_collections": 1})
+    delivery_check(watched, UPTIME, output)
+
+    watched.next_run(boot="boot-b")
+    delivery_check(watched, 2 * LASTING, output)
+    assert "pyracast_delivery_unhealthy" not in watched.names()
+    delivery_check(watched, 3 * LASTING, output)
+    assert len(watched.details("pyracast_delivery_unhealthy")) == 1
+
+
+@pytest.mark.parametrize("record", ["not json", '["boot-a"]', '{"boot_id": "boot-a"}'])
+def test_an_unreadable_failure_record_counts_from_the_run_that_finds_it(
+    watched: Host, record: str
+) -> None:
+    output = delivery_report(alarms={"overdue_collections": 1})
+    watched.delivery_failures.write_text(record)
+
+    delivery_check(watched, UPTIME, output)
+    assert "pyracast_delivery_unhealthy" not in watched.names()
+    delivery_check(watched, UPTIME + LASTING, output)
+    assert len(watched.details("pyracast_delivery_unhealthy")) == 1
+
+
+@pytest.mark.parametrize("then", ["unreadable", "readable"])
+def test_an_unreadable_report_keeps_the_count_of_a_failure_it_cannot_see(
+    watched: Host, then: str
+) -> None:
+    failing = delivery_report(alarms={"failed_collections": 1})
+    delivery_check(watched, UPTIME, failing)
+    for uptime in range(UPTIME + 300, UPTIME + LASTING + 1, 300):
+        delivery_check(watched, uptime, "not json")
+        assert "pyracast_delivery_unhealthy" not in watched.names(), uptime
+
+    delivery_check(watched, UPTIME + LASTING + 300, "not json" if then == "unreadable" else failing)
+    ((line,),) = [watched.details("pyracast_delivery_unhealthy")]
+    if then == "unreadable":
+        assert line == {"outcome": "unreadable", "exit_status": 1, "checks": "unreadable"}
+    else:
+        assert line["checks"] == "failed_collections"
+
+
+def test_checks_name_only_the_failures_that_have_lasted(watched: Host) -> None:
+    first = delivery_report(alarms={"failed_collections": 1})
+    both = delivery_report(alarms={"failed_collections": 1, "tomorrow_missing": 2})
+    lasting_delivery_check(watched, first)
+    assert [line["checks"] for line in watched.details("pyracast_delivery_unhealthy")] == [
+        "failed_collections"
+    ]
+
+    for uptime in range(UPTIME + LASTING + 300, UPTIME + 2 * LASTING + 300, 300):
+        delivery_check(watched, uptime, both)
+        assert [line["checks"] for line in watched.details("pyracast_delivery_unhealthy")] == [
+            "failed_collections"
+        ], uptime
+        assert watched.details("pyracast_delivery_unhealthy")[0]["alarms"] == {
+            "failed_collections": 1,
+            "tomorrow_missing": 2,
+        }
+    delivery_check(watched, UPTIME + 2 * LASTING + 300, both)
+    assert [line["checks"] for line in watched.details("pyracast_delivery_unhealthy")] == [
+        "failed_collections,tomorrow_missing"
+    ]
+
+
+def test_checks_name_fields_never_queues_or_phases(watched: Host) -> None:
+    lasting_delivery_check(
+        watched,
+        delivery_report(
+            alarms={"overdue_method_jobs": 1},
+            unhealthy_dispatch_phases=["method", "collection"],
+            broker={"reachable": False},
+            missing_queues=["outages"],
+            unconsumed_queues=["method"],
+        ),
+    )
+
+    ((line,),) = [watched.details("pyracast_delivery_unhealthy")]
+    assert line["checks"] == (
+        "broker_unreachable,dispatch_phases,missing_queues,overdue_method_jobs,unconsumed_queues"
+    )
+
+
+def test_the_delivery_line_carries_the_reports_queue_lists_not_the_brokers(
+    watched: Host,
+) -> None:
+    lasting_delivery_check(
+        watched,
+        delivery_report(
+            broker={
+                "reachable": True,
+                "queues": {
+                    "notifications": {"missing": False, "messages": 4, "consumers": 1},
+                    "outages": {"missing": True},
+                },
+            },
+            unconsumed_queues=["notifications"],
+        ),
+    )
+
+    ((line,),) = [watched.details("pyracast_delivery_unhealthy")]
+    assert (line["missing_queues"], line["unconsumed_queues"], line["checks"]) == (
+        [],
+        ["notifications"],
+        "unconsumed_queues",
+    )
+
+
+def test_a_failure_record_that_cannot_be_stored_still_sends_the_lasting_line(
+    watched: Host, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    output = delivery_report(alarms={"overdue_collections": 1})
+    delivery_check(watched, UPTIME, output)
+    assert "pyracast_delivery_unhealthy" not in watched.names()
+    write = backup.write_atomically
+
+    def disk_full(path: Path, content: str) -> None:
+        if path == watched.delivery_failures:
+            raise OSError(28, "No space left on device")
+        write(path, content)
+
+    monkeypatch.setattr(backup, "write_atomically", disk_full)
+
+    assert delivery_check(watched, UPTIME + LASTING, output) == 1
+    assert watched.names()[-3:] == [
+        "pyracast_delivery_unhealthy",
+        "pyracast_watchdog_step_failed",
+        "pyracast_watchdog_heartbeat",
+    ]
+    assert watched.details("pyracast_watchdog_step_failed") == [
+        {"step": "delivery", "outcome": "error", "error_type": "OSError"}
+    ]
+
+
+def test_a_healthy_report_leaves_no_failure_record_and_needs_no_disk_space(
+    watched: Host, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    delivery_check(watched, UPTIME, delivery_report(alarms={"overdue_collections": 1}))
+    assert watched.delivery_failures.exists()
+    write = backup.write_atomically
+
+    def disk_full(path: Path, content: str) -> None:
+        if path == watched.delivery_failures:
+            raise OSError(28, "No space left on device")
+        write(path, content)
+
+    monkeypatch.setattr(backup, "write_atomically", disk_full)
+
+    assert delivery_check(watched, UPTIME + 300, "{}", code=0) == 0
+    assert not watched.delivery_failures.exists()
+    assert "pyracast_watchdog_step_failed" not in watched.names()
+
+
+def test_a_failure_record_that_cannot_be_forgotten_still_ends_in_a_heartbeat(
+    watched: Host, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    undeletable = tmp_path / "undeletable"
+    undeletable.mkdir()
+    monkeypatch.setattr(host, "DELIVERY_FAILURES", undeletable, raising=False)
+    watched.unit = "inactive"
+
+    assert watchdog.main() == 1
+    assert watched.details("pyracast_watchdog_step_failed") == [
+        {"step": "delivery_failures", "outcome": "error", "error_type": "IsADirectoryError"}
+    ]
+    assert watched.heartbeat() == {"state": "unit_failed", "unit_state": "inactive"}
 
 
 def step_wall_clock(monkeypatch: pytest.MonkeyPatch, seconds: float) -> None:
@@ -1585,6 +1837,74 @@ def test_a_backup_not_recorded_in_this_boot_is_stale_once_the_boot_outlasts_the_
 
     watchdog.main()
     assert ("pyracast_backup_failed" in watched.names()) is stale
+
+
+BACKUP_BOUND = 90 * 60
+
+
+def test_the_end_of_a_maintenance_starts_the_backup_clock_again(watched: Host) -> None:
+    watched.backed_up(age=3 * 3600)
+    blocked_run(watched, UPTIME)
+    assert "pyracast_backup_failed" not in watched.names()
+
+    for uptime in (UPTIME + 60, UPTIME + BACKUP_BOUND - 60):
+        watched.next_run(uptime=uptime)
+        watchdog.main()
+        assert "pyracast_backup_failed" not in watched.names(), uptime
+    watched.next_run(uptime=UPTIME + BACKUP_BOUND + 60)
+    watchdog.main()
+    assert watched.details("pyracast_backup_failed") == [
+        {"reason": "last_verified_backup_older_than_90_minutes"}
+    ]
+
+
+@pytest.mark.parametrize(
+    "record",
+    [
+        json.dumps({"mark": {"boot_id": "boot-z", "uptime_seconds": UPTIME}}),
+        json.dumps({"mark": {"boot_id": "boot-a", "uptime_seconds": UPTIME + 1}}),
+        json.dumps({"mark": "boot-a"}),
+        "not json",
+    ],
+)
+def test_a_maintenance_mark_of_another_boot_or_unreadable_restarts_nothing(
+    watched: Host, record: str
+) -> None:
+    watched.backed_up(age=3 * 3600)
+    watched.last_release_block.write_text(record)
+
+    watchdog.main()
+    assert watched.details("pyracast_backup_failed") == [
+        {"reason": "last_verified_backup_older_than_90_minutes"}
+    ]
+
+
+def test_a_maintenance_mark_that_cannot_be_written_never_hides_the_blocked_alarm(
+    watched: Host, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    write = backup.write_atomically
+
+    def disk_full(path: Path, content: str) -> None:
+        if path == watched.last_release_block:
+            raise OSError(28, "No space left on device")
+        write(path, content)
+
+    monkeypatch.setattr(backup, "write_atomically", disk_full)
+    watched.blocked.touch()
+    stamp = time.time() - 2 * 3600
+    os.utime(watched.blocked, (stamp, stamp))
+
+    assert watchdog.main() == 1
+    assert watched.names() == [
+        "pyracast_release_blocked",
+        "pyracast_watchdog_step_failed",
+        "pyracast_watchdog_heartbeat",
+    ]
+    assert watched.details("pyracast_watchdog_step_failed") == [
+        {"step": "release_block_mark", "outcome": "error", "error_type": "OSError"}
+    ]
+    assert watched.heartbeat() == {"state": "blocked"}
+    assert not watched.last_release_block.exists()
 
 
 def rehearsal_events(watched: Host) -> list[tuple[str, dict[str, object]]]:
@@ -2008,24 +2328,14 @@ def test_origin_pull_enforcement_is_checked_between_releases(
 WAITING = "pyracast_steps_waiting_for_platform_admin"
 
 
-def waiting_report(alarms: dict[str, int], **fields: object) -> str:
-    return json.dumps(
-        {
-            "alarms": alarms,
-            "unhealthy_dispatch_phases": [],
-            "broker": {"reachable": True, "queues": {}},
-            **fields,
-        }
-    )
-
-
-def test_steps_waiting_alone_write_their_own_warning_and_no_delivery_failure(
+def test_steps_waiting_alone_write_their_own_warning_once_they_have_lasted_and_no_failure(
     watched: Host,
 ) -> None:
-    watched.delivery = 1
-    watched.delivery_output = waiting_report({"steps_waiting_for_platform_admin": 2})
+    output = delivery_report(alarms={"steps_waiting_for_platform_admin": 2})
 
-    assert watchdog.main() == 0
+    delivery_check(watched, UPTIME, output)
+    assert WAITING not in watched.names()
+    assert lasting_delivery_check(watched, output) == 0
     assert [event for event in watched.events if event[0] == WAITING] == [
         (WAITING, "WARNING", {"plants": 2})
     ]
@@ -2035,53 +2345,45 @@ def test_steps_waiting_alone_write_their_own_warning_and_no_delivery_failure(
 def test_steps_waiting_beside_a_delivery_failure_write_both_events_each_check(
     watched: Host,
 ) -> None:
-    watched.delivery = 1
-    watched.delivery_output = waiting_report(
-        {"steps_waiting_for_platform_admin": 2, "overdue_collections": 1}
+    output = delivery_report(
+        alarms={"steps_waiting_for_platform_admin": 2, "overdue_collections": 1}
     )
 
-    watchdog.main()
-    os.utime(watched.delivery_checked, (0, 0))
-    watchdog.main()
+    lasting_delivery_check(watched, output)
+    events = list(watched.events)
+    delivery_check(watched, UPTIME + LASTING + 300, output)
+    events += watched.events
 
-    assert watched.details(WAITING) == [{"plants": 2}, {"plants": 2}]
-    assert (
-        watched.details("pyracast_delivery_unhealthy")
-        == [
-            {
-                "alarms": {"overdue_collections": 1},
-                "dispatch_phases": [],
-                "broker_unreachable": False,
-                "missing_queues": [],
-            }
-        ]
-        * 2
-    )
+    assert [details for event, _, details in events if event == WAITING] == [{"plants": 2}] * 2
+    assert [details for event, _, details in events if event == "pyracast_delivery_unhealthy"] == [
+        {
+            "alarms": {"overdue_collections": 1},
+            "dispatch_phases": [],
+            "broker_unreachable": False,
+            "missing_queues": [],
+            "unconsumed_queues": [],
+            "checks": "overdue_collections",
+        }
+    ] * 2
 
 
-def test_a_failed_check_that_names_no_cause_still_reports_a_delivery_failure(
+def test_a_failed_check_that_names_no_cause_is_sent_as_an_unreadable_report(
     watched: Host,
 ) -> None:
-    watched.delivery = 1
-    watched.delivery_output = waiting_report({})
-
-    watchdog.main()
+    lasting_delivery_check(watched, delivery_report())
 
     assert WAITING not in watched.names()
     assert watched.details("pyracast_delivery_unhealthy") == [
-        {"alarms": {}, "dispatch_phases": [], "broker_unreachable": False, "missing_queues": []}
+        {"outcome": "unreadable", "exit_status": 1, "checks": "unreadable"}
     ]
 
 
 def test_an_unreadable_report_with_waiting_steps_reports_only_the_delivery_failure(
     watched: Host,
 ) -> None:
-    watched.delivery = 1
-    watched.delivery_output = '{"alarms": {"steps_waiting_for_platform_admin": 2}}'
-
-    watchdog.main()
+    lasting_delivery_check(watched, '{"alarms": {"steps_waiting_for_platform_admin": 2}}')
 
     assert WAITING not in watched.names()
     assert watched.details("pyracast_delivery_unhealthy") == [
-        {"outcome": "unreadable", "exit_status": 1}
+        {"outcome": "unreadable", "exit_status": 1, "checks": "unreadable"}
     ]

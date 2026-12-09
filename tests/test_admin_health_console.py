@@ -225,6 +225,7 @@ def test_a_queue_the_broker_has_not_declared_is_named_while_the_other_queues_sho
     declared = [queue for queue in QUEUES if queue != "outages"]
     rabbitmq.declare(*declared, *(xq_name(queue) for queue in declared))
     rabbitmq.queues["default"].append(b"waiting")
+    rabbitmq.consumers["default"] = 1
     monkeypatch.setattr(
         "pyracast.background.broker.make_broker",
         lambda: RabbitmqBroker(url="amqp://broker.invalid/", confirm_delivery=True),
