@@ -9,7 +9,7 @@ RUN upgrade_glibc_from() { \
         && $apt update --error-on=any \
         && $apt install --only-upgrade --no-install-recommends -y libc6 libc-bin libc-gconv-modules-extra; \
     } \
-    && { upgrade_glibc_from http://security.ubuntu.com/ubuntu 3 \
+    && { upgrade_glibc_from https://security.ubuntu.com/ubuntu 3 \
         || upgrade_glibc_from https://snapshot.ubuntu.com/ubuntu/20261209T000000Z 8; } \
     && rm -rf /var/lib/apt/lists/* /tmp/glibc.list
 USER 999:999
