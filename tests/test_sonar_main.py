@@ -1,6 +1,7 @@
 import json
 import subprocess
 import sys
+from collections.abc import Mapping
 from pathlib import Path
 from shutil import copyfile
 from tempfile import mkdtemp
@@ -467,11 +468,20 @@ def test_staging_refuses_an_invalid_or_ambiguous_download(
     assert not checkout.exists()
 
 
-def _routed_files(routing_checkout: dict[str, Any]) -> list[str]:
+def _routed_files(routing_checkout: Mapping[str, Any]) -> list[str]:
     return [
         pattern.removeprefix("/")
         for pattern in routing_checkout["with"]["sparse-checkout"].splitlines()
     ]
+
+
+def _place_routed_files(workspace: Path, routing_checkout: Mapping[str, Any]) -> Path:
+    routing = workspace / str(routing_checkout["with"]["path"])
+    for path in _routed_files(routing_checkout):
+        destination = routing / path
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        copyfile(WORKFLOWS.parents[1] / path, destination)
+    return routing
 
 
 def _check_out(workspace: Path, source: Path, sha: str, options: dict[str, Any]) -> Path:
@@ -539,10 +549,7 @@ def test_sonar_main_routes_from_only_the_sparse_checkout(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     routing_checkout, route, *_ = workflow("sonar-main.yml")["jobs"]["sonar"]["steps"]
-    for path in _routed_files(routing_checkout):
-        destination = tmp_path / routing_checkout["with"]["path"] / path
-        destination.parent.mkdir(parents=True, exist_ok=True)
-        copyfile(WORKFLOWS.parents[1] / path, destination)
+    _place_routed_files(tmp_path, routing_checkout)
 
     monkeypatch.delenv("SONAR_ENABLED", raising=False)
     _, *arguments = route["run"].split()

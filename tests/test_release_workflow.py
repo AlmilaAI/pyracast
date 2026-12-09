@@ -28,6 +28,7 @@ from tests.support.workflows import (
     commands,
     job_names,
     release_jobs,
+    run_directory,
     step,
     step_index,
     workflow,
@@ -3112,12 +3113,12 @@ def named_in(text: str, bases: Sequence[Path], files: frozenset[str]) -> set[str
     return named
 
 
-def workflow_steps() -> Iterator[tuple[dict[str, Any], str | None]]:
+def workflow_steps() -> Iterator[tuple[dict[str, Any], str]]:
     for path in workflow_files():
-        for job in workflow(path.name)["jobs"].values():
-            default = job.get("defaults", {}).get("run", {}).get("working-directory")
+        document = workflow(path.name)
+        for job in document["jobs"].values():
             for candidate in job["steps"]:
-                yield candidate, candidate.get("working-directory", default)
+                yield candidate, run_directory(document, job, candidate)
 
 
 def test_workflow_system_python_scripts_have_python_312_targets() -> None:
@@ -3129,7 +3130,7 @@ def test_workflow_system_python_scripts_have_python_312_targets() -> None:
     settings = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
     targets: dict[str, str] = settings["tool"]["ruff"]["per-file-target-version"]
     scripts = {
-        (Path(directory or ".") / match["script"]).as_posix()
+        (Path(directory) / match["script"]).as_posix()
         for candidate, directory in workflow_steps()
         for match in script_command.finditer(candidate.get("run", ""))
     }
@@ -3165,7 +3166,7 @@ def files_named_by_workflow_steps(files: frozenset[str]) -> set[str]:
     named: set[str] = set()
     for candidate, directory in workflow_steps():
         text = f"{candidate.get('run', '')}\n{candidate.get('with', {})}"
-        bases = (ROOT,) if directory is None else (ROOT, ROOT / directory)
+        bases = (ROOT,) if directory == "." else (ROOT, ROOT / directory)
         named |= named_in(text, bases, files)
     for script in npm_scripts_run_by_workflows():
         named |= named_in(script, (ROOT / "web",), files)
