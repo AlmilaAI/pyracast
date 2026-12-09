@@ -278,6 +278,46 @@ def held_with_earlier_facts(
     return decision, stop, scan
 
 
+def held_before(monkeypatch: pytest.MonkeyPatch, plant: Plant, admin: User, code: str) -> None:
+    """The plant connected the code and let it go before another plant took it."""
+    attach(monkeypatch, plant, admin, NOW - 12 * HOUR, Meter(code=code, settlement=17))
+    detach(monkeypatch, plant, admin, NOW - 23 * HOUR / 2)
+
+
+def test_another_plants_connection_event_without_its_revision_keeps_the_code_apart(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    system, _ = unconnected(monkeypatch)
+    admin = system.admin
+    stray_code, matched_code = "40X0000000000010", "40X0000000000011"
+    stray_holder = second_plant(system, monkeypatch, name="Stray holder")
+    held_before(monkeypatch, stray_holder, admin, stray_code)
+    PlantEvent.objects.create(
+        plant=stray_holder,
+        actor=admin,
+        action="epias_connected",
+        details={"provider_plant_id": 0, "eic": stray_code, "revision": 1},
+    )
+    stray_pair = second_plant(system, monkeypatch, name="Stray pair")
+    reconnected_twice(monkeypatch, stray_pair, admin, NOW - 10 * HOUR, stray_code)
+
+    matched_holder = second_plant(system, monkeypatch, name="Matched holder")
+    held_before(monkeypatch, matched_holder, admin, matched_code)
+    matched_pair = second_plant(system, monkeypatch, name="Matched pair")
+    reconnected_twice(monkeypatch, matched_pair, admin, NOW - 9 * HOUR, matched_code)
+
+    try:
+        printed = record_periods(capsys)
+        assert stored_starts(stray_pair) == [(1, 1), (2, 2)]
+        assert stored_starts(matched_pair) == [(1, 1), (2, 1)]
+    finally:
+        forward()
+
+    assert line(stray_pair, 2, "kept apart: connection event without a revision") in printed
+    assert line(matched_pair, 2, "joined revision 1") in printed
+    assert "EPIAS meter periods: 1 joined, 1 kept apart." in printed
+
+
 def test_the_migration_joins_only_revisions_the_stored_evidence_proves_continuous(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:

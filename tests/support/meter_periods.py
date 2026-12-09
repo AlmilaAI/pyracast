@@ -82,6 +82,10 @@ MORE_PLACES = {
     "Rejected": (36.5, 33),
     "Legacy": (39, 27),
     "Held": (37, 28),
+    "Stray holder": (40, 33.5),
+    "Stray pair": (38, 34.5),
+    "Matched holder": (36.8, 29),
+    "Matched pair": (41, 31.5),
 }
 
 
