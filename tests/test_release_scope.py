@@ -1,5 +1,4 @@
 import functools
-import os
 import posixpath
 import re
 import shlex
@@ -13,28 +12,12 @@ import pytest
 import yaml
 
 from deploy import release_scope
+from tests.support.isolated_git import git
 from tests.support.workflows import WORKFLOWS, workflow_files
 
 ROOT = Path(__file__).resolve().parents[1]
-GIT = shutil.which("git")
 RUN = "workflow_run"
 GLOB_CHARACTERS = "*?["
-
-
-def _git(root: Path, *arguments: str) -> str:
-    assert GIT is not None
-    identity = ("-c", "user.name=Test", "-c", "user.email=test@example.invalid")
-    # GIT_DIR and similar variables exported to hooks would redirect these commands into the
-    # repository that runs the tests.
-    environment = {name: value for name, value in os.environ.items() if not name.startswith("GIT_")}
-    result = subprocess.run(  # noqa: S603 -- Resolved git executable on a test repository.
-        [GIT, "-C", str(root), *identity, "-c", "commit.gpgsign=false", *arguments],
-        check=True,
-        capture_output=True,
-        text=True,
-        env=environment,
-    )
-    return result.stdout.strip()
 
 
 def _commit(root: Path, *paths: str) -> str:
@@ -43,14 +26,14 @@ def _commit(root: Path, *paths: str) -> str:
         file.parent.mkdir(parents=True, exist_ok=True)
         with file.open("a", encoding="utf-8") as stream:
             stream.write("change\n")
-    _git(root, "add", "--all")
-    _git(root, "commit", "--quiet", "--message", "change")
-    return _git(root, "rev-parse", "HEAD")
+    git(root, "add", "--all")
+    git(root, "commit", "--quiet", "--message", "change")
+    return git(root, "rev-parse", "HEAD")
 
 
 @pytest.fixture
 def repository(tmp_path: Path) -> Path:
-    _git(tmp_path, "init", "--quiet")
+    git(tmp_path, "init", "--quiet")
     return tmp_path
 
 
@@ -93,9 +76,9 @@ def test_missing_unknown_or_non_ancestor_baseline_releases(
     repository: Path, baseline: str, reason: str
 ) -> None:
     _commit(repository, "src/app.py")
-    _git(repository, "checkout", "--quiet", "-b", "side")
+    git(repository, "checkout", "--quiet", "-b", "side")
     side = _commit(repository, "docs/side.md")
-    _git(repository, "checkout", "--quiet", "-")
+    git(repository, "checkout", "--quiet", "-")
     head = _commit(repository, "docs/a.md")
     deployed = {"missing": "", "short": side[:12], "unknown": "f" * 40, "diverged": side}[baseline]
 
@@ -134,12 +117,12 @@ def test_git_failure_releases(
     elif failure == "no-git-executable":
         monkeypatch.setattr(shutil, "which", lambda _name: None)
     else:
-        git = release_scope._git
+        real_git = release_scope._git
 
         def failing_diff(root: Path, *arguments: str) -> subprocess.CompletedProcess[bytes]:
             if arguments[0] == "diff":
                 return subprocess.CompletedProcess(list(arguments), 1, b"docs/a.md\0", b"")
-            return git(root, *arguments)
+            return real_git(root, *arguments)
 
         monkeypatch.setattr(release_scope, "_git", failing_diff)
 
@@ -252,10 +235,10 @@ def test_renames_count_both_paths(repository: Path) -> None:
     deployed = _commit(repository, "src/a.py", "src/b.py")
     (repository / "docs").mkdir()
     (repository / "lib").mkdir()
-    _git(repository, "mv", "src/a.py", "docs/a.py")
-    _git(repository, "mv", "src/b.py", "lib/b.py")
-    _git(repository, "commit", "--quiet", "--message", "move")
-    head = _git(repository, "rev-parse", "HEAD")
+    git(repository, "mv", "src/a.py", "docs/a.py")
+    git(repository, "mv", "src/b.py", "lib/b.py")
+    git(repository, "commit", "--quiet", "--message", "move")
+    head = git(repository, "rev-parse", "HEAD")
 
     decision = release_scope.decide(RUN, deployed, head, repository)
 
@@ -269,7 +252,7 @@ def test_an_ambient_git_environment_does_not_redirect_the_comparison(
     repository: Path, tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     decoy = tmp_path_factory.mktemp("decoy")
-    _git(decoy, "init", "--quiet")
+    git(decoy, "init", "--quiet")
     deployed = _commit(repository, "src/app.py")
     monkeypatch.setenv("GIT_DIR", str(decoy / ".git"))
     head = _commit(repository, "docs/a.md")
@@ -277,7 +260,7 @@ def test_an_ambient_git_environment_does_not_redirect_the_comparison(
     decision = release_scope.decide(RUN, deployed, head, repository)
 
     assert decision.release is False
-    assert _git(decoy, "rev-list", "--all") == ""
+    assert git(decoy, "rev-list", "--all") == ""
 
 
 IgnoreRules = list[tuple[bool, re.Pattern[str]]]
@@ -334,7 +317,7 @@ def _unshipped_samples() -> list[str]:
         entry.removesuffix("**") + "probe" if entry.endswith("/**") else entry
         for entry in release_scope.ALLOWLIST
     ]
-    tracked = _git(ROOT, "ls-files", "-z").split("\0")
+    tracked = git(ROOT, "ls-files", "-z").split("\0")
     return probes + [path for path in tracked if path and release_scope.unshipped(path)]
 
 
@@ -370,7 +353,7 @@ def test_no_allowlisted_path_is_shipped() -> None:
     for root in _bundle_roots():
         assert not any(character in root for character in GLOB_CHARACTERS), root
         assert [path for path in _unshipped_samples() if _under(path, root)] == [], root
-    assert _unmodelled_ignore_files(_git(ROOT, "ls-files", "-z").split("\0"), contexts) == []
+    assert _unmodelled_ignore_files(git(ROOT, "ls-files", "-z").split("\0"), contexts) == []
 
 
 def _unmodelled_ignore_files(tracked: list[str], contexts: list[str]) -> list[str]:
@@ -383,7 +366,7 @@ def _unmodelled_ignore_files(tracked: list[str], contexts: list[str]) -> list[st
 
 @pytest.mark.parametrize("added", ["Dockerfile.dockerignore", "web/Dockerfile.dockerignore"])
 def test_the_shipped_path_check_sees_a_dockerfile_specific_ignore_file(added: str) -> None:
-    tracked = [*_git(ROOT, "ls-files", "-z").split("\0"), added]
+    tracked = [*git(ROOT, "ls-files", "-z").split("\0"), added]
 
     assert _unmodelled_ignore_files(tracked, _image_contexts()) == [added]
 
@@ -714,19 +697,19 @@ def _working_tree(root: Path) -> set[str]:
 
 
 def _reduced_clone(source: Path, destination: Path) -> None:
-    head = _git(source, "rev-parse", "HEAD")
-    _git(source, "clone", "--quiet", "--shared", "--no-checkout", str(source), str(destination))
+    head = git(source, "rev-parse", "HEAD")
+    git(source, "clone", "--quiet", "--shared", "--no-checkout", str(source), str(destination))
     # What the checkout action does for sparse-checkout-cone-mode false.
-    _git(destination, "config", "core.sparseCheckout", "true")
-    sparse_file = destination / _git(destination, "rev-parse", "--git-path", "info/sparse-checkout")
+    git(destination, "config", "core.sparseCheckout", "true")
+    sparse_file = destination / git(destination, "rev-parse", "--git-path", "info/sparse-checkout")
     sparse_file.parent.mkdir(parents=True, exist_ok=True)
     with sparse_file.open("a", encoding="utf-8", newline="") as stream:
         stream.write("\n" + "\n".join(_derived_patterns()) + "\n")
-    _git(destination, "checkout", "--quiet", "--detach", head)
+    git(destination, "checkout", "--quiet", "--detach", head)
 
 
 def _shipped_tracked_files(root: Path) -> set[str]:
-    tracked = _git(root, "ls-tree", "-r", "--name-only", "-z", "HEAD").split("\0")
+    tracked = git(root, "ls-tree", "-r", "--name-only", "-z", "HEAD").split("\0")
     return {path for path in tracked if path and not release_scope.unshipped(path)}
 
 
@@ -754,7 +737,7 @@ def test_the_reduced_checkout_keeps_the_look_alikes_of_the_unshipped_paths(
 
 
 def test_no_infrastructure_file_names_an_allowlisted_path() -> None:
-    tracked = _git(ROOT, "ls-files", "-z").split("\0")
+    tracked = git(ROOT, "ls-files", "-z").split("\0")
     inputs = {
         path: (ROOT / path).read_text(encoding="utf-8", errors="replace")
         for path in tracked
