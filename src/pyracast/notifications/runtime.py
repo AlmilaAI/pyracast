@@ -5,7 +5,6 @@ from functools import partial
 
 from dramatiq import Actor
 
-from pyracast.background.actor import fresh_connections
 from pyracast.background.failures import ItemsFailedError, publish_after, queue_full
 from pyracast.notifications.jobs import pending_notification_ids, process_notification
 from pyracast.notifications.outbox import end_expired_mail, publish_due_mail, send_outbound_mail
@@ -14,12 +13,10 @@ from pyracast.notifications.scheduler import enqueue_due
 logger = logging.getLogger(__name__)
 
 
-@fresh_connections
 def deliver_notification(delivery_id: int) -> None:
     process_notification(delivery_id, datetime.now(UTC))
 
 
-@fresh_connections
 def deliver_outbound_mail(mail_id: int) -> None:
     send_outbound_mail(mail_id, datetime.now(UTC))
 

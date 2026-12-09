@@ -32,4 +32,4 @@ def job_actor(
         queue_name=queue,
         max_retries=0,
         time_limit=time_limit_ms(name),
-    )(deliver)
+    )(fresh_connections(deliver))

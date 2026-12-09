@@ -11,7 +11,6 @@ from django.utils import timezone
 from dramatiq import Actor
 
 from pyracast import providers
-from pyracast.background.actor import fresh_connections
 from pyracast.background.claims import left_unclaimed
 from pyracast.background.clock import Clock
 from pyracast.background.deadlines import ACTORS, LAST_REQUEST_START
@@ -233,7 +232,6 @@ def queue_revalidation(binding_id: int, now: datetime) -> None:
             ).update(revalidation_due_at=now)
 
 
-@fresh_connections
 def deliver_revalidation(account_id: int, lease: str | None = None) -> None:
     # A message without the lease of its dispatch runs nothing; the lease ends and is sent again.
     outcome = (

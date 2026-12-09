@@ -17,6 +17,8 @@ from pyracast.accounts.models import (
     WorkspaceInvitation,
     WorkspaceRole,
 )
+from pyracast.mail import send as mail_send
+from pyracast.mail import smtp as mail_smtp
 from pyracast.mail.errors import (
     DeliveryUncertainError,
     MailFailure,
@@ -215,6 +217,31 @@ def test_reminder_stores_the_relay_outcome(
 
     delivery.refresh_from_db()
     assert (delivery.status, delivery.last_error) == (status, code)
+
+
+@pytest.mark.django_db(transaction=True)
+def test_a_relay_that_takes_seven_seconds_per_recipient_still_sends_a_reminder_to_five(
+    relay: Script, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    clock = [1000.0]
+    for module in (mail_send, mail_smtp):
+        monkeypatch.setattr(module, "monotonic", lambda: clock[0], raising=False)
+
+    def seven_seconds_per_recipient(verb: str) -> None:
+        if verb == "RCPT":
+            clock[0] += 7
+
+    relay.before_reply = seven_seconds_per_recipient
+    recipients = [f"member{number}@example.com" for number in range(5)]
+    delivery = ready(recipients)
+
+    sent = process_notification(delivery.pk, SLOT)
+
+    delivery.refresh_from_db()
+    assert (delivery.status, delivery.last_error) == ("sent", "")
+    assert sent
+    (transaction,) = relay.transactions
+    assert sorted(transaction.recipients) == recipients
 
 
 @pytest.mark.django_db(transaction=True)

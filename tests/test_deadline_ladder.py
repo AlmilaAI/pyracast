@@ -15,6 +15,7 @@ import yaml
 from django.conf import LazySettings, settings
 from dramatiq.brokers.stub import StubBroker
 
+from deploy import watchdog
 from pyracast import outbound
 from pyracast.background import broker as broker_module
 from pyracast.background import deadlines
@@ -91,10 +92,15 @@ def test_an_interrupted_actor_stops_before_its_lease_can_be_claimed_again() -> N
             ), name
 
 
-def test_a_mail_exchange_outlasts_each_of_its_socket_operations() -> None:
-    for name in MAIL_ACTORS:
-        assert deadlines.ACTORS[name].time_limit is None, name
+def test_mail_in_flight_is_told_to_a_person_once_no_sender_inside_its_contract_holds_it() -> None:
+    lasting = timedelta(seconds=watchdog.LASTING_DEFERRAL_SECONDS)
+
     assert timedelta(0) < timedelta(seconds=deadlines.MAIL_SOCKET_SECONDS) < deadlines.MAIL_EXCHANGE
+    for name in MAIL_ACTORS:
+        bound = deadlines.ACTORS[name]
+        assert bound.time_limit is None, name
+        assert bound.longest_run == bound.lease + deadlines.MAIL_EXCHANGE, name
+        assert lasting == bound.longest_run + deadlines.WORKER_LIVENESS_SLACK, name
 
 
 def test_a_provider_request_ends_within_its_body_deadline_and_one_read() -> None:
@@ -222,18 +228,48 @@ def test_a_dispatcher_without_a_broker_is_restarted_within_the_outage_bound() ->
     # The EPIAS settlement directory loads within one phase with up to two provider requests.
     longest_phase_step = 2 * deadlines.PROVIDER_REQUEST
 
-    assert duration(health["interval"]) == deadlines.DISPATCHER_HEALTH_INTERVAL
-    assert health["retries"] == deadlines.DISPATCHER_HEALTH_RETRIES
+    assert duration(health["interval"]) == deadlines.BACKGROUND_HEALTH_INTERVAL
+    assert health["retries"] == deadlines.BACKGROUND_HEALTH_RETRIES
     assert (
         deadlines.BROKER_OUTAGE_RESTART
         == deadlines.HEARTBEAT_LAG
-        + deadlines.DISPATCHER_HEALTH_RETRIES * deadlines.DISPATCHER_HEALTH_INTERVAL
+        + deadlines.BACKGROUND_HEALTH_RETRIES * deadlines.BACKGROUND_HEALTH_INTERVAL
     )
     assert broker_starting < deadlines.HEARTBEAT_LAG < deadlines.BROKER_OUTAGE_RESTART
     assert longest_phase_step > timedelta(seconds=2 * deadlines.BROKER_HEARTBEAT_SECONDS)
     assert (
         timedelta(seconds=deadlines.DISPATCH_POLL_SECONDS) + longest_phase_step
         < deadlines.HEARTBEAT_LAG
+    )
+
+
+@pytest.mark.parametrize("service", ["worker", "notifications"])
+def test_a_worker_is_checked_on_the_background_cadence_against_its_own_busy_records(
+    service: str,
+) -> None:
+    definition = compose_services()[service]
+    command = definition["command"]
+    directory = command[command.index("--liveness-dir") + 1]
+    health = definition["healthcheck"]
+    tmpfs = definition["tmpfs"][0].split(":", 1)[0]
+
+    assert health["test"] == [
+        "CMD",
+        "python",
+        "-m",
+        "pyracast.background.liveness",
+        directory,
+    ]
+    assert Path(directory).parent == Path(tmpfs)
+    assert duration(health["interval"]) == deadlines.BACKGROUND_HEALTH_INTERVAL
+    assert health["retries"] == deadlines.BACKGROUND_HEALTH_RETRIES
+    assert duration(health["timeout"]) < deadlines.BACKGROUND_HEALTH_INTERVAL
+    assert duration(health["start_period"]) == deadlines.BACKGROUND_HEALTH_INTERVAL
+
+
+def test_a_worker_past_its_contract_still_has_one_blocking_call_before_it_reads_stuck() -> None:
+    assert (
+        timedelta(seconds=deadlines.DATABASE_STATEMENT_SECONDS) <= deadlines.WORKER_LIVENESS_SLACK
     )
 
 
@@ -256,6 +292,27 @@ def test_database_sessions_carry_the_ladder_timeouts() -> None:
         < deadlines.DATABASE_STATEMENT_SECONDS
         < deadlines.DATABASE_IDLE_IN_TRANSACTION_SECONDS
     )
+
+
+def test_a_database_call_to_a_gone_peer_ends_inside_the_statement_bound() -> None:
+    session = cast("dict[str, object]", settings.DATABASES["default"]["OPTIONS"])
+    dead_peer = deadlines.DATABASE_DEAD_PEER_SECONDS
+
+    assert session["keepalives"] == 1
+    assert session["keepalives_idle"] == deadlines.DATABASE_KEEPALIVE_IDLE_SECONDS
+    assert session["keepalives_interval"] == deadlines.DATABASE_KEEPALIVE_INTERVAL_SECONDS
+    assert session["keepalives_count"] == deadlines.DATABASE_KEEPALIVE_COUNT
+    assert session["tcp_user_timeout"] == dead_peer * 1000
+    assert (
+        dead_peer
+        == deadlines.DATABASE_KEEPALIVE_IDLE_SECONDS
+        + deadlines.DATABASE_KEEPALIVE_INTERVAL_SECONDS * deadlines.DATABASE_KEEPALIVE_COUNT
+    )
+    assert (
+        dead_peer + deadlines.DATABASE_KEEPALIVE_INTERVAL_SECONDS
+        <= deadlines.DATABASE_STATEMENT_SECONDS
+    )
+    assert settings.DATABASES["auth_cache"]["OPTIONS"] == session
 
 
 def test_the_broker_connection_carries_the_ladder_bounds(

@@ -31,6 +31,7 @@ TOOLING = frozenset(
         "test_ci_images",
         "test_ci_result",
         "test_container_log_lines",
+        "test_database_dead_peer",
         "test_deadline_ladder",
         "test_deployment_backup",
         "test_deployment_backup_lock",
@@ -98,6 +99,7 @@ SUBPROCESS = frozenset(
         "test_ci_images",
         "test_company_registration",
         "test_container_log_lines",
+        "test_database_dead_peer",
         "test_deployment_helpers",
         "test_deployment_previous_helper",
         "test_deployment_reset",
@@ -124,6 +126,7 @@ SUBPROCESS = frozenset(
         "test_solcast_capture",
         "test_sonar_configuration",
         "test_sonar_main",
+        "test_stuck_worker_restart",
         "test_test_settings",
         "test_translations",
     }

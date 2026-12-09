@@ -323,6 +323,25 @@ def test_the_restart_row_says_the_rate_pages_test_lines_never_count_and_what_to_
     assert "release" in check
 
 
+def test_runtime_lines_name_the_heal_and_the_state_each_service_was_healed_from() -> None:
+    rows = {row[0]: row for row in runbook_rows()}
+    (_, unhealthy, check, _) = rows["`pyracast_runtime_unhealthy`"]
+    (_, restarted, _, _) = rows["`pyracast_runtime_restarted`"]
+
+    assert EVENTS["pyracast_runtime_unhealthy"].sample == {
+        "services": {"worker": "unhealthy"},
+        "heal": "cap_reached",
+    }
+    assert EVENTS["pyracast_runtime_restarted"].sample == {
+        "services": ["worker"],
+        "states": {"worker": "unhealthy"},
+    }
+    for term in ("`heal`", "`cap_reached`", "`not_restarted`", "`reason`", "`failed`"):
+        assert term in unhealthy
+    assert ".State.Health.Log" in check
+    assert "`states`" in restarted
+
+
 def test_no_event_field_identifies_a_customer_an_address_or_a_key() -> None:
     fields = {field for calls in writes().values() for call in calls for field in call.fields}
     fields |= {field for event in EVENTS.values() for field in event.sample}

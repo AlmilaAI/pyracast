@@ -757,6 +757,7 @@ jobs:
         timeout-minutes: 33
         env:
           PYTEST_XDIST_AUTO_NUM_WORKERS: '4'
+          PYRACAST_DEAD_PEER_TEST: '1'
         run: >-
           uv run --locked --no-sync --no-build python scripts/check.py --tests-only --shard ${{ matrix.part }}/${{ strategy.job-total }}
           --shard-output "$RUNNER_TEMP/python-part-${{ matrix.part }}" -- --session-timeout=1560

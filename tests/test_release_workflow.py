@@ -1,4 +1,5 @@
 import ast
+import ipaddress
 import json
 import os
 import re
@@ -316,7 +317,9 @@ def test_python_parts_use_one_tests_only_command_with_live_dependencies() -> Non
         '--shard-output "$RUNNER_TEMP/python-part-${{ matrix.part }}" -- --session-timeout=1560'
     ]
     (tests,) = steps_running(python, "scripts/check.py")
-    assert tests["env"] == {"PYTEST_XDIST_AUTO_NUM_WORKERS": "4"}
+    assert tests["env"] == {"PYTEST_XDIST_AUTO_NUM_WORKERS": "4", "PYRACAST_DEAD_PEER_TEST": "1"}
+    # The keepalive pin reads a TCP session; libpq ignores keepalives on a Unix socket.
+    assert ipaddress.ip_address(python["env"]["PGHOST"]).is_loopback
     assert "matrix.part" not in tests.get("if", "")
     assert step_index(python, "start_postgres --ephemeral --non-durable") < python["steps"].index(
         tests

@@ -1,6 +1,11 @@
+import socket
+import sys
+
 import psycopg
 import pytest
 from django.db import connection, connections, transaction
+
+from pyracast.background import deadlines
 
 
 @pytest.mark.django_db(transaction=True, databases=["default", "auth_cache"])
@@ -40,3 +45,31 @@ def test_postgresql_cancels_a_blocked_operation_and_the_session_can_continue() -
         with pytest.raises(psycopg.errors.QueryCanceled):
             contender.execute("SELECT pg_sleep(1)")
         assert contender.execute("SELECT 1").fetchone() == (1,)
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="reads Linux TCP socket options")
+@pytest.mark.django_db(transaction=True)
+def test_an_application_session_socket_detects_a_gone_peer() -> None:
+    connection.ensure_connection()
+    descriptor = connection.connection.pgconn.socket
+    with socket.socket(fileno=socket.dup(descriptor)) as session:
+        if session.family == socket.AF_UNIX:
+            pytest.skip("libpq ignores keepalives on a Unix socket; the hosted run uses TCP")
+        options = {
+            name: session.getsockopt(level, option)
+            for name, level, option in (
+                ("keepalive", socket.SOL_SOCKET, socket.SO_KEEPALIVE),
+                ("idle", socket.IPPROTO_TCP, socket.TCP_KEEPIDLE),
+                ("interval", socket.IPPROTO_TCP, socket.TCP_KEEPINTVL),
+                ("count", socket.IPPROTO_TCP, socket.TCP_KEEPCNT),
+                ("user_timeout", socket.IPPROTO_TCP, socket.TCP_USER_TIMEOUT),
+            )
+        }
+
+    assert options == {
+        "keepalive": 1,
+        "idle": deadlines.DATABASE_KEEPALIVE_IDLE_SECONDS,
+        "interval": deadlines.DATABASE_KEEPALIVE_INTERVAL_SECONDS,
+        "count": deadlines.DATABASE_KEEPALIVE_COUNT,
+        "user_timeout": deadlines.DATABASE_DEAD_PEER_SECONDS * 1000,
+    }

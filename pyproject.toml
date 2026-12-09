@@ -93,6 +93,7 @@ line-length = 100
 "deploy/release_state.py" = "py312"
 "deploy/release_unit.py" = "py312"
 "deploy/reset_database.py" = "py312"
+"deploy/restart_budget.py" = "py312"
 "deploy/runtime_secrets.py" = "py312"
 "deploy/watchdog.py" = "py312"
 "scripts/ci_result.py" = "py312"

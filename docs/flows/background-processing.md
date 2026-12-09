@@ -22,3 +22,10 @@ order: [ARCHITECTURE.md](../ARCHITECTURE.md#tenancy-and-authorization).
   actor stops before its lease can be claimed again and a service drains before it is killed. Derive bounds in
   `src/pyracast/background/deadlines.py`; tests check the order.
 - The health lag must exceed one dispatcher cycle plus the poll interval, or every phase reads as stale.
+- Every job actor starts and ends with fresh database connections. Client keepalives and `tcp_user_timeout`
+  end a call to a database peer that is gone after about `DATABASE_DEAD_PEER_SECONDS`; the pin allows one more
+  probe interval, a connect and 10 s, inside the statement bound. A statement the server has received is
+  bounded by `statement_timeout`; a live server that accepts no sent data for `tcp_user_timeout` is dropped
+  as gone.
+- A worker thread busy past its actor's `longest_run` plus `WORKER_LIVENESS_SLACK` fails the `worker` and
+  `notifications` container check (`src/pyracast/background/liveness.py`).

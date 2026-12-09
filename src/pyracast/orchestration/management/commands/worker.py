@@ -6,6 +6,7 @@ from dramatiq import Worker
 
 from pyracast.background.broker import make_broker
 from pyracast.background.deadlines import DRAIN
+from pyracast.background.liveness_middleware import watch_threads
 from pyracast.orchestration.kinds import QUEUES, WORKER_QUEUES, register_actors
 from pyracast.shutdown import shutdown_control
 
@@ -19,6 +20,7 @@ class Command(BaseCommand):
         parser.add_argument("--threads", type=int, default=4)
         parser.add_argument("--queues", nargs="+", choices=QUEUES, default=WORKER_QUEUES)
         parser.add_argument("--stop-file", type=Path)
+        parser.add_argument("--liveness-dir", type=Path)
 
     def handle(self, *args: Any, **options: Any) -> None:
         threads = options["threads"]
@@ -29,6 +31,8 @@ class Command(BaseCommand):
                 return
             broker = make_broker()
             try:
+                if (liveness_dir := options.get("liveness_dir")) is not None:
+                    watch_threads(broker, liveness_dir)
                 register_actors(broker)
                 # The Dramatiq CLI emits this; without it the TimeLimit middleware never runs.
                 broker.emit_after("process_boot")

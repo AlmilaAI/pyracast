@@ -14,6 +14,7 @@ RELEASE_LOCK = Path("/var/lib/pyracast/release.lock")
 REHEARSAL_LOCK = Path("/var/lib/pyracast/rehearsal.lock")
 LAST_BACKUP = Path("/var/lib/pyracast/last-backup.json")
 LAST_REHEARSAL = Path("/var/lib/pyracast/last-rehearsal.json")
+RESTART_BUDGET = Path("/var/lib/pyracast/restart-budget.json")
 # The recovery helper's archives and session, on the data disk beside PostgreSQL.
 RECOVERY_STATE = Path("/var/lib/pyracast/reset")
 PRERELEASE_RECORD = "prerelease-backup.json"
