@@ -90,6 +90,12 @@ MORE_PLACES = {
     "Other identity": (38.2, 28.5),
     "No code": (37.8, 34),
     "Joined": (40.8, 27.5),
+    "Two ids": (36.6, 30.5),
+    "Text id": (37.2, 32.5),
+    "Replaced id": (40.2, 28.8),
+    "Out of order": (38.8, 31.2),
+    "Rowless": (39.3, 34.2),
+    "Listed evidence": (41.2, 33),
 }
 
 

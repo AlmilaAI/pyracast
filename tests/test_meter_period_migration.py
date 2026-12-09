@@ -91,6 +91,18 @@ def without_settlement_jobs(plant: Plant) -> list[date]:
     return months
 
 
+def naming_in_a_settlement_job(revision: EpiasConnectionRevision, settlement_id: object) -> None:
+    """One settlement job of the revision names the id instead."""
+    job = EpiasCollectionJob.objects.filter(
+        connection_id=revision.connection_id,
+        connection_revision=revision.revision,
+        source_kind=SETTLEMENT,
+    ).earliest("pk")
+    EpiasCollectionJob.objects.filter(pk=job.pk).update(
+        provider_plant=job.provider_plant | {"id": settlement_id}
+    )
+
+
 def reconnected_twice(
     monkeypatch: pytest.MonkeyPatch,
     plant: Plant,
@@ -128,7 +140,7 @@ def scope_of(plant: Plant, meter: object) -> dict[str, object]:
 
 
 def candidate(
-    plant: Plant, admin: User, evidence: dict[str, object], *, review: str = "rejected"
+    plant: Plant, admin: User, evidence: object, *, review: str = "rejected"
 ) -> OutageCandidate:
     observed_from, observed_through = NOW - 2 * HOUR, NOW - HOUR
     reviewed = {"reviewed_at": NOW, "reviewed_by": admin} if review != "pending" else {}
@@ -369,6 +381,56 @@ def test_a_skipped_connection_event_between_two_revisions_keeps_them_apart(
         assert line(plants[name], 2, "kept apart: connection event without a revision") in printed
     assert line(plants["Joined"], 2, "joined revision 1") in printed
     assert "EPIAS meter periods: 1 joined, 3 kept apart." in printed
+
+
+def test_the_migration_keeps_apart_what_the_stored_rows_cannot_prove(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    system, _ = unconnected(monkeypatch)
+    admin = system.admin
+    outcomes = {
+        "Two ids": "kept apart: settlement evidence not one id",
+        "Text id": "kept apart: settlement evidence not one id",
+        "Replaced id": "kept apart: not the connection's settlement id",
+        "Out of order": "kept apart: stored out of order",
+        "Rowless": "kept apart: connection event without a revision",
+        "Listed evidence": "joined revision 1",
+    }
+    plants: dict[str, Plant] = {}
+    latest: dict[str, EpiasConnectionRevision] = {}
+    for hours, name in enumerate(outcomes, start=6):
+        plants[name] = second_plant(system, monkeypatch, name=name)
+        at, code = NOW - hours * HOUR, f"40X00000000000{hours + 11}"
+        latest[name] = reconnected_twice(monkeypatch, plants[name], admin, at, code)
+        if name == "Rowless":
+            detach(monkeypatch, plants[name], admin, at + 5 * HOUR / 8)
+            attach(
+                monkeypatch, plants[name], admin, at + 3 * HOUR / 4, Meter(code=code, settlement=17)
+            )
+    naming_in_a_settlement_job(latest["Two ids"], 29)
+    naming_in_a_settlement_job(latest["Text id"], "17")
+    EpiasConnection.objects.filter(plant=plants["Replaced id"]).update(settlement_plant_id=29)
+    first = EpiasConnectionRevision.objects.get(
+        connection_id=latest["Out of order"].connection_id, revision=1
+    )
+    first.delete()
+    first.save(force_insert=True)
+    EpiasConnectionRevision.objects.filter(connection__plant=plants["Rowless"], revision=3).delete()
+    candidate(plants["Listed evidence"], admin, [latest["Listed evidence"].pk])
+
+    try:
+        printed = record_periods(capsys)
+        starts = {name: stored_starts(plant) for name, plant in plants.items()}
+    finally:
+        forward()
+
+    assert first.pk > latest["Out of order"].pk
+    assert starts == {name: [(1, 1), (2, 2)] for name in outcomes} | {
+        "Listed evidence": [(1, 1), (2, 1)]
+    }
+    for name, outcome in outcomes.items():
+        assert line(plants[name], 2, outcome) in printed
+    assert "EPIAS meter periods: 1 joined, 5 kept apart." in printed
 
 
 def test_the_migration_joins_only_revisions_the_stored_evidence_proves_continuous(
