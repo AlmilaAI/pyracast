@@ -273,7 +273,7 @@ def test_unrecovered_runtime_is_reported_and_every_other_check_still_runs(
     watched.free["/"] = 5
 
     assert watchdog.main() == 0
-    assert watched.compose("restart", "--timeout", "60", "worker")
+    assert watched.heals() == [start_command("worker")]
     assert watched.details("pyracast_runtime_unhealthy") == [
         {"services": {"worker": "exited"}, "heal": "failed"}
     ]
