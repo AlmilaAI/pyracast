@@ -263,6 +263,7 @@ def test_provider_archive_keeps_the_clipped_figures_at_each_resolution() -> None
             "first_day": row["first_day"],
             "dc_capacity_mw": 1,
             "export_limit_mw": 0.5,
+            "inverter_station_count": row["inverter_station_count"],
         },
         content_type="application/json",
     )

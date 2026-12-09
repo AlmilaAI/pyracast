@@ -6143,7 +6143,7 @@
                         "maximum": 100,
                         "minimum": 1,
                         "nullable": true,
-                        "description": "Omitted or null: not declared."
+                        "description": "Null: not declared. Optional on add; required on correct, where null clears it."
                     }
                 },
                 "required": ["operation", "revision"]

@@ -269,6 +269,7 @@ test("adding capacity prefills as of the chosen day and keeps a typed value and 
             first_day: "2025-11-01",
             export_limit_mw: 95,
             dc_capacity_mw: 121.08,
+            inverter_station_count: null,
         },
     ]);
     await expect.poll(reads).toBeGreaterThan(beforeSave);
@@ -569,6 +570,7 @@ test("a delete conflict on a changed row clears an unanswered save and saves the
         first_day: "2026-03-08",
         export_limit_mw: 98,
         dc_capacity_mw: 136,
+        inverter_station_count: null,
     });
 });
 
@@ -631,6 +633,7 @@ test("a delete conflict compares the server's row with the polled delete target 
             first_day: "2026-03-08",
             export_limit_mw: 100,
             dc_capacity_mw: 131,
+            inverter_station_count: null,
         },
     ]);
 });
@@ -710,6 +713,7 @@ test("a moved correction refused for a nearby change keeps the typed day and val
             first_day: "2027-02-01",
             export_limit_mw: 105,
             dc_capacity_mw: 130.48,
+            inverter_station_count: null,
         },
     ]);
 });
@@ -817,6 +821,7 @@ test("a correction refused because the row itself changed takes every value from
         first_day: "2026-03-08",
         export_limit_mw: 96,
         dc_capacity_mw: 140,
+        inverter_station_count: null,
     });
 });
 
@@ -878,6 +883,7 @@ for (const scenario of [
             first_day: "2025-10-23",
             export_limit_mw: 95,
             dc_capacity_mw: 121.08,
+            inverter_station_count: null,
         });
     });
 }
@@ -917,6 +923,7 @@ test("an open Add uses polled capacity values and keeps the typed limit and focu
             first_day: "2026-12-10",
             export_limit_mw: 96,
             dc_capacity_mw: 140,
+            inverter_station_count: null,
         },
     ]);
 });
@@ -959,6 +966,7 @@ test("an unanswered capacity change can be sent again with the same body and rev
             first_day: "2025-11-01",
             export_limit_mw: 95,
             dc_capacity_mw: 121.08,
+            inverter_station_count: null,
         },
         {
             operation: "add",
@@ -966,6 +974,7 @@ test("an unanswered capacity change can be sent again with the same body and rev
             first_day: "2025-11-01",
             export_limit_mw: 95,
             dc_capacity_mw: 121.08,
+            inverter_station_count: null,
         },
     ]);
 });
@@ -1474,6 +1483,33 @@ test("correcting the export limit of a row sends its station count back unchange
             export_limit_mw: 96,
             dc_capacity_mw: 130.48,
             inverter_station_count: 28,
+        },
+    ]);
+});
+
+test("clearing the station count of a row sends it as not declared", async ({
+    page,
+}) => {
+    await mockCapacity(page, { rows: [counted, past] });
+    const writes: Operation[] = [];
+    await page.route("**/plants/21/capacity/", (route) => {
+        writes.push(route.request().postDataJSON());
+        return route.fulfill({ json: snapshot([current, past], 4) });
+    });
+    const form = await openCapacity(page);
+    await form.row(/Since 8 March 2026/).click();
+    await form.stations.fill("");
+    await form.save.click();
+    await expect(savedReceipt(form)).toBeVisible();
+    expect(writes).toEqual([
+        {
+            operation: "correct",
+            revision: 3,
+            entry: 2,
+            first_day: "2026-03-08",
+            export_limit_mw: 100,
+            dc_capacity_mw: 130.48,
+            inverter_station_count: null,
         },
     ]);
 });

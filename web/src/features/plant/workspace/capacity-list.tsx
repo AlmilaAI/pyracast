@@ -391,7 +391,7 @@ function CapacityEditor({
             first_day: formText(data, "first_day"),
             export_limit_mw: decimalValue(formText(data, "export_limit_mw")),
             dc_capacity_mw: decimalValue(formText(data, "dc_capacity_mw")),
-            ...(count != null && { inverter_station_count: count }),
+            inverter_station_count: count ?? null,
         };
     }
     const repeats = (data: FormData) =>

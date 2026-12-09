@@ -948,7 +948,7 @@ export interface components {
             dc_capacity_mw?: number;
             /** Format: double */
             export_limit_mw?: number;
-            /** @description Omitted or null: not declared. */
+            /** @description Null: not declared. Optional on add; required on correct, where null clears it. */
             inverter_station_count?: number | null;
         };
         CapacityOutput: {

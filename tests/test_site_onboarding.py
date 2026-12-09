@@ -113,6 +113,7 @@ def test_combined_site_api_saves_technical_submission_before_provider_approval()
             "first_day": site["plant"]["capacity"]["rows"][0]["first_day"],
             "dc_capacity_mw": 130,
             "export_limit_mw": 100,
+            "inverter_station_count": None,
         },
         content_type="application/json",
     )

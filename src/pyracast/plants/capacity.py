@@ -16,6 +16,7 @@ from django.utils.translation import gettext_lazy as _
 from pyracast.accounts.authorization import Platform, WorkspaceAccess
 from pyracast.errors import ConflictError, DomainError, ErrorCode
 from pyracast.plants.models import (
+    MOST_INVERTER_STATIONS,
     CapacityOrigin,
     Plant,
     PlantCapacity,
@@ -127,6 +128,10 @@ def first_difference(before: Sequence[Row], after: Sequence[Row]) -> date | None
     return None
 
 
+def station_count_is_valid(count: int | None) -> bool:
+    return count is None or (type(count) is int and 1 <= count <= MOST_INVERTER_STATIONS)
+
+
 def check_rows(
     rows: Sequence[Row],
     today: date,
@@ -136,8 +141,8 @@ def check_rows(
     day_field: str = "first_day",
 ) -> None:
     """Field errors in one fixed order: a row in force today, no row before the production start,
-    positive values, distinct days, then differing neighbours, which exist only once every day is
-    distinct."""
+    positive values and a station count in range, distinct days, then differing neighbours, which
+    exist only once every day is distinct."""
     ordered = sorted(rows, key=lambda entry: entry.first_day)
     if not ordered or ordered[0].first_day > today:
         raise DomainError(ErrorCode.INVALID_REQUEST, EARLIER_DAY, field=day_field)
@@ -148,6 +153,10 @@ def check_rows(
             value = getattr(row, field)
             if isinstance(value, bool) or not isfinite(value) or value <= 0:
                 raise DomainError(ErrorCode.INVALID_REQUEST, POSITIVE_CAPACITY, field=field)
+        if not station_count_is_valid(row.inverter_station_count):
+            raise DomainError(
+                ErrorCode.INVALID_REQUEST, STATION_COUNT_RANGE, field="inverter_station_count"
+            )
     for previous, row in pairwise(ordered):
         if previous.first_day == row.first_day:
             conflicting_entry = row.entry if previous.entry == changed_entry else previous.entry

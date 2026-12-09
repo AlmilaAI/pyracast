@@ -171,17 +171,18 @@ class CapacityOperationInput(InputSerializer):
         error_messages=dict.fromkeys(
             ("invalid", "min_value", "max_value", "max_string_length"), STATION_COUNT_RANGE
         ),
-        help_text="Omitted or null: not declared.",
+        help_text="Null: not declared. Optional on add; required on correct, where null clears it.",
     )
 
     def validate(self, attrs: dict[str, Any]) -> dict[str, Any]:
         operation = attrs["operation"]
+        row = {"first_day", "dc_capacity_mw", "export_limit_mw"}
         required = {
-            "add": {"first_day", "dc_capacity_mw", "export_limit_mw"},
-            "correct": {"entry", "first_day", "dc_capacity_mw", "export_limit_mw"},
+            "add": row,
+            "correct": row | {"entry", "inverter_station_count"},
             "delete": {"entry"},
         }[operation]
-        optional = set() if operation == "delete" else {"inverter_station_count"}
+        optional = {"inverter_station_count"} if operation == "add" else set()
         values = attrs.keys() - {"operation", "revision"}
         if values - required - optional:
             raise serializers.ValidationError({"non_field_errors": [UNEXPECTED]})
