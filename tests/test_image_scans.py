@@ -334,12 +334,37 @@ def test_two_exceptions_for_one_finding_are_refused(pair: list[ScanException]) -
         load_exceptions(json.dumps(pair))
 
 
-def test_no_exception_is_tracked() -> None:
+def test_the_tracked_exceptions_are_exactly_the_reviewed_entries() -> None:
     tracked = load_exceptions(
         (ROOT / "deploy" / "image-scan-exceptions.json").read_text(encoding="utf-8")
     )
+    flaw = (
+        "Not reachable: the flaw lets a local user who sets the environment of a setuid or setgid "
+        "program gain its privileges, and this image has no setuid, setgid or file-capability "
+        "program, no shell and runs only"
+    )
+    fix_status = (
+        "with no-new-privileges and every capability dropped. Rechecked 2026-12-09. Fixed in "
+        "Debian 2.41-12+deb13u6 (DSA-6693-1, 2026-12-08); ends when a cc-debian13:nonroot digest "
+        "carries it."
+    )
 
-    assert tracked == []
+    assert tracked == [
+        {
+            "service": "backend",
+            "vulnerability": "CVE-2026-136270",
+            "package": "libc6",
+            "reason": f"{flaw} its Python processes, as 65532:65532 {fix_status}",
+            "expires": "2026-12-23",
+        },
+        {
+            "service": "web",
+            "vulnerability": "CVE-2026-136270",
+            "package": "libc6",
+            "reason": f"{flaw} the Node.js server, as 1000:1000 {fix_status}",
+            "expires": "2026-12-23",
+        },
+    ]
 
 
 DOCKER_STUB = """#!/usr/bin/env bash
