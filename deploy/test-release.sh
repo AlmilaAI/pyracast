@@ -648,7 +648,7 @@ forward_after_reboot() {
   absent "$new_release/deploy/compose.yaml up"
   cmp /rows-after /database.rows
 }
-for MODE in killed-recovery-cleanup resume-after-broker-failed mixed-handoff interrupted-restore pg19-success pg19-stage-fails pg19-write-fails pg19-retry pg19-resume-promoted pg19-resume-same pg19-resume-sync-fails pg19-foreign-marker preflight deploy-check plan secrets units-invalid metadata check-secrets image public-broker live-artifact redeploy-preflight drain backup support-postgres support-rabbit resume-failed resume-unready stop-failed switch maintenance-backup migration legacy-migration health tls response success prune first-success redeploy final-start first-backup killed-backup killed lock-wait lock-timeout maintenance-success maintenance-migration maintenance-replaced maintenance-prepared maintenance-record-invalid record-invalid retry-migration retry-held retry-backup recovered cancelled origin-pull origin-pull-edge origin-pull-challenge first-origin-pull first-origin-pull-edge lock-error stray-tempfail killed-before-swap killed-migration-locked reboot-preflight-fails second-try-after-reset second-try-after-restore second-try-operator-marker second-try-after-prepare held-then-rebooted killed-promoted killed-promoted-retry-first killed-promoted-recovery-fails killed-promoted-after-reset units-fail-after-promotion units-fail-after-promotion-uuid finished-unacknowledged finished-unacknowledged-unready; do
+for MODE in killed-recovery-cleanup resume-after-broker-failed mixed-handoff interrupted-restore pg19-success pg19-stage-fails pg19-write-fails pg19-retry pg19-resume-promoted pg19-resume-same pg19-resume-sync-fails pg19-foreign-marker preflight deploy-check plan secrets units-invalid metadata check-secrets image public-broker live-artifact redeploy-preflight drain backup support-postgres support-rabbit resume-failed resume-unready stop-failed switch maintenance-backup migration legacy-migration health tls response success prune first-success redeploy final-start first-backup killed-backup killed lock-wait lock-timeout maintenance-success maintenance-migration maintenance-replaced maintenance-prepared maintenance-record-invalid record-invalid retry-migration retry-held retry-backup recovered cancelled origin-pull origin-pull-edge origin-pull-challenge first-origin-pull first-origin-pull-edge lock-error stray-tempfail killed-before-swap killed-migration-locked reboot-preflight-fails second-try-after-reset second-try-after-restore second-try-operator-marker second-try-after-prepare held-then-rebooted killed-promoted killed-promoted-retry-first killed-promoted-recovery-fails killed-promoted-after-reset units-fail-after-promotion units-fail-after-promotion-uuid finished-unacknowledged finished-unacknowledged-unready invalid-try; do
   export MODE RUN=1
   cp /host.json /etc/pyracast/host.json
   if [[ $MODE == *origin-pull* ]]; then
@@ -677,6 +677,9 @@ PY
   case $MODE in
     killed|killed-before-swap|killed-migration-locked|reboot-preflight-fails|second-try-*|killed-promoted*|units-fail-after-promotion*|stray-tempfail)
       export PYRACAST_RELEASE_RUN=$release_run PYRACAST_RELEASE_TRY=1
+      ;;
+    invalid-try)
+      export PYRACAST_RELEASE_RUN=$release_run PYRACAST_RELEASE_TRY=0
       ;;
   esac
   if [[ $MODE == second-try-operator-marker ]]; then PYRACAST_RELEASE_TRY=2; fi
@@ -816,6 +819,16 @@ PY
         grep -Fxq 'restore archive' /var/lib/pyracast/reset/restore-archive.dump
         grep -Fq '"restoring": true' "$session"
         [[ "$(readlink /opt/pyracast/current)" == "$old_release" ]]
+        run_entries | cmp - /run-before
+      done
+      continue
+      ;;
+    invalid-try)
+      for PYRACAST_RELEASE_TRY in 0 01 1x ''; do
+        next_run 1
+        [[ "$result" == 2 && ! -s /calls ]]
+        grep -Fxq 'Invalid release try; expected a positive whole number.' /result
+        held_files | cmp - /held-before
         run_entries | cmp - /run-before
       done
       continue
@@ -1038,6 +1051,7 @@ PY
       ;;
     pg19-success|pg19-retry)
       if [[ $MODE == pg19-retry ]]; then [[ -e /pg18-restarted ]]; fi
+      absent 'up -d --no-recreate --wait --wait-timeout 180 postgres'
       [[ "$result" == 0 && "$(readlink /opt/pyracast/current)" == "$new_release" ]]
       [[ -e /pg19-accepted && ! -e /var/lib/pyracast/release-blocked && ! -e "$session" ]]
       no_prerelease_files
@@ -1045,6 +1059,7 @@ PY
       ;;
     pg19-resume-promoted|pg19-resume-same)
       [[ "$result" == 0 && "$(readlink /opt/pyracast/current)" == "$new_release" ]]
+      absent 'up -d --no-recreate --wait --wait-timeout 180 postgres'
       [[ -e /pg19-restarted && ! -e /var/lib/pyracast/release-blocked && ! -e "$session" ]]
       absent 'postgres_cutover.py move-aside'
       absent 'postgres_cutover.py accept'
