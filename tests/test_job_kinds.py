@@ -1,11 +1,15 @@
 from collections.abc import Callable, Mapping
 from datetime import timedelta
+from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
+from django.db import OperationalError, connection
 from dramatiq import Actor
 from dramatiq.brokers.stub import StubBroker
 
+from pyracast.background import actor as actor_module
+from pyracast.background.actor import job_actor
 from pyracast.background.deadlines import ACTORS, DRAIN, LEASE, STOP_GRACE, TIME_LIMIT, ActorBound
 from pyracast.background.failures import ItemsFailedError, PhaseOutcome
 from pyracast.forecasts.models import DispatcherPhase
@@ -179,3 +183,31 @@ def test_an_unexpected_market_scheduler_failure_allows_busy_phases_to_finish(
         dispatcher.dispatch_epias(actors, now=NOW)
     expiry.assert_called_once_with(NOW)
     assert (failed.value.count, failed.value.published) == (1, 1)
+
+
+def test_every_job_starts_without_a_stale_connection_and_leaves_none(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[str] = []
+    monkeypatch.setattr(
+        actor_module, "close_old_connections", lambda: calls.append("close_old_connections")
+    )
+    monkeypatch.setattr(
+        actor_module, "connections", SimpleNamespace(close_all=lambda: calls.append("close_all"))
+    )
+    actor = job_actor(StubBroker(), "collect_forecast", "default", lambda _job: calls.append("job"))
+
+    actor.fn(7)
+
+    assert calls == ["close_old_connections", "job", "close_all"]
+
+
+@pytest.mark.django_db(transaction=True)
+def test_a_method_job_after_a_database_error_starts_on_a_usable_connection() -> None:
+    with pytest.raises(OperationalError), connection.cursor() as cursor:
+        cursor.execute("SELECT pg_terminate_backend(pg_backend_pid())")
+    assert connection.errors_occurred
+    assert connection.connection is not None
+    assert connection.connection.closed
+
+    register_actors(StubBroker())["issue_method_forecast"].fn(-1)

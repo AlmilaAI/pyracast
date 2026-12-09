@@ -1,4 +1,6 @@
 import datetime
+import functools
+import importlib
 import json
 import os
 import shutil
@@ -12,22 +14,41 @@ from contextlib import contextmanager
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, NamedTuple, cast
+from unittest.mock import ANY
 
 import pytest
+import yaml
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
 
 from deploy import host, probe_origin_pull, watchdog
+from pyracast.background import deadlines
 
 HEALTHY = dict.fromkeys(watchdog.SERVICES, "running")
+PING = ["rabbitmq-diagnostics", "-q", "ping", "--timeout", "15"]
+
 DAY = 86400
 UPTIME = 30 * DAY
 
 
 def states(**changes: str) -> dict[str, str]:
     return {**HEALTHY, **changes}
+
+
+@functools.cache
+def compose_checks() -> dict[str, list[str]]:
+    services = yaml.safe_load((Path(watchdog.__file__).parent / "compose.yaml").read_text())
+    return {
+        service: definition["healthcheck"]["test"]
+        for service, definition in services["services"].items()
+        if "healthcheck" in definition
+    }
+
+
+def liveness_check(service: str) -> list[str]:
+    return compose_checks()[service][1:]
 
 
 def container(service: str, state: str) -> dict[str, object]:
@@ -37,7 +58,10 @@ def container(service: str, state: str) -> dict[str, object]:
         status = {"Status": "running", "Health": {"Status": state}}
     elif state not in ("running", "created"):
         status = {"Status": state, "Health": {"Status": "unhealthy"}}
-    return {"Config": {"Labels": {"com.docker.compose.service": service}}, "State": status}
+    configuration: dict[str, object] = {"Labels": {"com.docker.compose.service": service}}
+    if service in compose_checks():
+        configuration["Healthcheck"] = {"Test": compose_checks()[service]}
+    return {"Config": configuration, "State": status}
 
 
 class Usage(NamedTuple):
@@ -71,6 +95,11 @@ class Host:
         self.lock_free = True
         self.held = False
         self.on_lock: Callable[[], None] = lambda: None
+        self.ping: int | BaseException = 1
+        self.liveness: dict[str, int | BaseException] = {"worker": 1, "notifications": 1}
+        self.transmitting: tuple[int, str] | BaseException = (0, '{"transmitting": 0}')
+        self.budget = root / "restart-budget.json"
+        self.budgets: list[str | None] = []
         self.commands: list[list[str]] = []
         self.locked: list[list[str]] = []
         self.timeouts: list[float] = []
@@ -91,6 +120,13 @@ class Host:
         if self.held:
             self.locked.append(command)
         self.timeouts.append(options["timeout"])
+        self.budgets.append(self.budget.read_text() if self.budget.exists() else None)
+        if "rabbitmq-diagnostics" in command:
+            return answered(command, self.ping)
+        if "pyracast.background.liveness" in command:
+            return answered(command, self.liveness[command[command.index("-T") + 1]])
+        if "transmitting_mail" in command:
+            return answered(command, self.transmitting)
         if command[0] == "systemctl":
             code = 0 if self.unit == "active" else 3
             return subprocess.CompletedProcess(command, code, f"{self.unit}\n", "")
@@ -149,6 +185,43 @@ class Host:
             if part in ("restart", "up")
         ]
 
+    def heals(self) -> list[list[str]]:
+        return [command for command in self.starts() if command[0] in ("restart", "up")]
+
+    def probes(self) -> list[list[str]]:
+        return [command for command in self.commands if "pyracast.background.liveness" in command]
+
+    def guards(self) -> list[list[str]]:
+        return [command for command in self.commands if "transmitting_mail" in command]
+
+    def timeout_of(self, command: list[str]) -> float:
+        return self.timeouts[self.commands.index(command)]
+
+    def marks(self) -> dict[str, list[float]]:
+        if not self.budget.exists():
+            return {}
+        return cast("dict[str, list[float]]", json.loads(self.budget.read_text())["heals"])
+
+    def next_run(self, *, uptime: float | None = None, boot: str | None = None) -> None:
+        if uptime is not None:
+            self.uptime.write_text(f"{uptime:.2f} 0.00\n")
+        if boot is not None:
+            self.boot_id.write_text(f"{boot}\n")
+        self.events.clear()
+        self.commands.clear()
+        self.locked.clear()
+        self.timeouts.clear()
+        self.budgets.clear()
+
+
+def answered(
+    command: list[str], answer: int | tuple[int, str] | BaseException
+) -> subprocess.CompletedProcess[str]:
+    if isinstance(answer, BaseException):
+        raise answer
+    code, output = answer if isinstance(answer, tuple) else (answer, "")
+    return subprocess.CompletedProcess(command, code, output, "")
+
 
 @pytest.fixture
 def watched(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Host:
@@ -160,6 +233,7 @@ def watched(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Host:
     monkeypatch.setattr(host, "BOOT_ID", fake.boot_id)
     monkeypatch.setattr(host, "UPTIME", fake.uptime)
     monkeypatch.setattr(host, "release_lock", fake.release_lock)
+    monkeypatch.setattr(host, "RESTART_BUDGET", fake.budget, raising=False)
     monkeypatch.setattr(watchdog, "DELIVERY_CHECKED", fake.delivery_checked)
     monkeypatch.setattr(watchdog, "MEMINFO", fake.meminfo)
     monkeypatch.setattr(watchdog, "report", fake.report)
@@ -197,7 +271,9 @@ def test_unrecovered_runtime_is_reported_and_every_other_check_still_runs(
 
     assert watchdog.main() == 0
     assert watched.compose("restart", "--timeout", "60", "worker")
-    assert watched.details("pyracast_runtime_unhealthy") == [{"services": {"worker": "exited"}}]
+    assert watched.details("pyracast_runtime_unhealthy") == [
+        {"services": {"worker": "exited"}, "heal": "failed"}
+    ]
     assert "pyracast_host_capacity" in watched.names()
     assert watched.compose("pyracast", "check_delivery_health")
     assert watched.heartbeat() == {"state": "ok"}
@@ -226,7 +302,9 @@ def test_application_services_restart_under_the_release_lock_only(watched: Host)
     watched.snapshots = [states(worker="exited"), states(worker="exited"), HEALTHY]
 
     assert watchdog.main() == 0
-    assert watched.details("pyracast_runtime_restarted") == [{"services": ["worker"]}]
+    assert watched.details("pyracast_runtime_restarted") == [
+        {"services": ["worker"], "states": {"worker": "exited"}}
+    ]
     locked = [command[-1] for command in watched.locked]
     assert locked[:3] == ["pyracast.service", "--quiet", "container"]
     assert watched.compose("restart", "--timeout", "60", "worker")[0] in watched.locked
@@ -276,42 +354,17 @@ def test_recovery_checks_the_marker_unit_and_containers_again_inside_the_lock(
     assert watched.heartbeat() == heartbeat
 
 
-def test_unhealthy_support_service_is_reported_and_left_to_docker(watched: Host) -> None:
-    watched.snapshots = [states(postgres="unhealthy")]
-
-    assert watchdog.main() == 0
-    assert not any("restart" in command or "up" in command for command in watched.commands)
-    assert watched.details("pyracast_runtime_unhealthy") == [
-        {"services": {"postgres": "unhealthy"}}
-    ]
-
-
-@pytest.mark.parametrize(
-    ("failure", "restarted", "started"),
-    [
-        (states(postgres="exited", worker="exited"), ["worker"], ["worker"]),
-        (states(rabbitmq="exited", api="unhealthy"), ["api"], ["api"]),
-        (states(rabbitmq="missing", worker="exited"), ["worker"], ["rabbitmq", "worker"]),
-    ],
-)
-def test_recovery_starts_only_the_failed_services_and_never_a_stopped_support_service(
-    watched: Host, failure: dict[str, str], restarted: list[str], started: list[str]
-) -> None:
-    watched.snapshots = [failure, failure, HEALTHY]
-
-    assert watchdog.main() == 0
-    restart, start = watched.starts()
-    assert restart == ["restart", "--timeout", "60", *restarted]
-    assert start[:5] == ["up", "-d", "--no-deps", "--wait", "--wait-timeout"]
-    assert start[6:] == started
-
-
 def test_missing_containers_are_created_again(watched: Host) -> None:
     watched.snapshots = [states(rabbitmq="missing"), states(rabbitmq="missing"), HEALTHY]
 
     assert watchdog.main() == 0
     assert not any("restart" in command for command in watched.commands)
-    assert watched.details("pyracast_runtime_restarted") == [{"services": ["rabbitmq"]}]
+    assert watched.heals() == [
+        ["up", "-d", "--no-deps", "--no-recreate", "--wait", "--wait-timeout", ANY, "rabbitmq"]
+    ]
+    assert watched.details("pyracast_runtime_restarted") == [
+        {"services": ["rabbitmq"], "states": {"rabbitmq": "missing"}}
+    ]
 
 
 def test_a_stopped_application_container_with_a_health_check_is_reported_as_stopped(
@@ -321,7 +374,9 @@ def test_a_stopped_application_container_with_a_health_check_is_reported_as_stop
 
     assert watchdog.main() == 0
     assert watched.compose("restart", "--timeout", "60", "api")
-    assert watched.details("pyracast_runtime_unhealthy") == [{"services": {"api": "exited"}}]
+    assert watched.details("pyracast_runtime_unhealthy") == [
+        {"services": {"api": "exited"}, "heal": "failed"}
+    ]
 
 
 def test_a_restarting_container_is_restarted_and_reported_as_restarting_while_it_stays_so(
@@ -332,7 +387,7 @@ def test_a_restarting_container_is_restarted_and_reported_as_restarting_while_it
     assert watchdog.main() == 0
     assert watched.compose("restart", "--timeout", "60", "dispatcher")
     assert watched.details("pyracast_runtime_unhealthy") == [
-        {"services": {"dispatcher": "restarting"}}
+        {"services": {"dispatcher": "restarting"}, "heal": "failed"}
     ]
 
 
@@ -340,7 +395,9 @@ def test_a_stopped_postgres_with_a_health_check_is_reported_as_exited(watched: H
     watched.snapshots = [states(postgres="exited")]
 
     assert watchdog.main() == 0
-    assert watched.details("pyracast_runtime_unhealthy") == [{"services": {"postgres": "exited"}}]
+    assert watched.details("pyracast_runtime_unhealthy") == [
+        {"services": {"postgres": "exited"}, "heal": "failed"}
+    ]
 
 
 def test_a_container_never_started_reads_created_and_a_stopped_one_its_engine_status() -> None:
@@ -368,13 +425,19 @@ def test_a_container_never_started_reads_created_and_a_stopped_one_its_engine_st
             states(worker="exited", postgres="unhealthy"),
             states(postgres="unhealthy"),
             ["worker"],
-            [{"services": {"postgres": "unhealthy"}}],
+            [
+                {
+                    "services": {"postgres": "unhealthy"},
+                    "heal": "not_restarted",
+                    "reason": "postgres_never_restarted",
+                }
+            ],
         ),
         (
             states(worker="exited", api="exited"),
             states(api="exited"),
             ["worker"],
-            [{"services": {"api": "exited"}}],
+            [{"services": {"api": "exited"}, "heal": "failed"}],
         ),
         (states(api="exited"), states(api="healthy", dispatcher="starting"), ["api"], []),
     ],
@@ -389,8 +452,506 @@ def test_a_heal_is_judged_only_by_the_services_it_acted_on(
     watched.snapshots = [before, before, after]
 
     assert watchdog.main() == 0
-    assert watched.details("pyracast_runtime_restarted") == [{"services": restarted}]
+    assert watched.details("pyracast_runtime_restarted") == [
+        {"services": restarted, "states": {service: before[service] for service in restarted}}
+    ]
     assert watched.details("pyracast_runtime_unhealthy") == unhealthy
+
+
+GATES = ["lock_busy", "blocked", "unit"]
+NOT_RESTARTED = "not_restarted"
+
+
+def close_gate(watched: Host, gate: str) -> None:
+    if gate == "lock_busy":
+        watched.lock_free = False
+    elif gate == "blocked":
+        watched.on_lock = watched.blocked.touch
+    else:
+        watched.on_lock = lambda: setattr(watched, "unit", "deactivating")
+
+
+def label(command: list[str]) -> str:
+    if command[0] == "systemctl":
+        return "unit"
+    if command[-1] == "--quiet":
+        return "list"
+    if command[:2] == ["docker", "inspect"]:
+        return "inspect"
+    if "transmitting_mail" in command:
+        return "guard"
+    if "pyracast.background.liveness" in command:
+        return "probe"
+    if "rabbitmq-diagnostics" in command:
+        return "ping"
+    return next(part for part in command if part in ("restart", "up"))
+
+
+def refused(services: dict[str, str], reason: str) -> dict[str, object]:
+    return {"services": services, "heal": NOT_RESTARTED, "reason": reason}
+
+
+def restarted(**before: str) -> list[dict[str, object]]:
+    return [{"services": list(before), "states": before}]
+
+
+def heal_commands(*services: str) -> list[list[str]]:
+    return [
+        ["restart", "--timeout", "60", *services],
+        ["up", "-d", "--no-deps", "--wait", "--wait-timeout", ANY, *services],
+    ]
+
+
+def support_start(*services: str) -> list[str]:
+    return ["up", "-d", "--no-deps", "--no-recreate", "--wait", "--wait-timeout", ANY, *services]
+
+
+def test_a_stuck_worker_is_restarted_once_under_the_gate_after_its_check_fails_again(
+    watched: Host,
+) -> None:
+    watched.snapshots = [states(worker="unhealthy"), states(worker="unhealthy"), HEALTHY]
+
+    assert watchdog.main() == 0
+    (probe,) = watched.compose("exec", "-T", "worker", *liveness_check("worker"))
+    (restart,) = watched.compose("restart", "--timeout", "60", "worker")
+    assert watched.timeout_of(probe) == 15
+    assert watched.heals() == heal_commands("worker")
+    assert all(command in watched.locked for command in (probe, restart))
+    assert all(command in watched.locked for command in watched.commands if "up" in command)
+    spent = json.loads(watched.budgets[watched.commands.index(restart)] or "{}")
+    assert spent["heals"] == {"worker": [UPTIME]}
+    assert watched.details("pyracast_runtime_restarted") == restarted(worker="unhealthy")
+
+    watched.next_run()
+    watched.snapshots = [HEALTHY]
+    assert watchdog.main() == 0
+    assert watched.heals() == []
+    assert watched.probes() == []
+    assert not {"pyracast_runtime_restarted", "pyracast_runtime_unhealthy"} & set(watched.names())
+
+
+def test_a_worker_whose_check_passes_again_is_left_running_without_a_line_or_a_mark(
+    watched: Host,
+) -> None:
+    watched.snapshots = [states(worker="unhealthy")]
+    watched.liveness["worker"] = 0
+
+    assert watchdog.main() == 0
+    assert len(watched.probes()) == 1
+    assert watched.heals() == []
+    assert not {"pyracast_runtime_restarted", "pyracast_runtime_unhealthy"} & set(watched.names())
+    assert not watched.budget.exists()
+    assert watched.heartbeat() == {"state": "ok"}
+
+
+def test_a_notifications_restart_waits_while_a_mail_may_be_transmitting(watched: Host) -> None:
+    watched.snapshots = [states(notifications="unhealthy")]
+    watched.transmitting = (0, '{"transmitting": 1}')
+
+    assert watchdog.main() == 0
+    assert len(watched.guards()) == 1
+    assert watched.probes() == []
+    assert watched.heals() == []
+    assert not {"pyracast_runtime_restarted", "pyracast_runtime_unhealthy"} & set(watched.names())
+    assert watched.heartbeat() == {
+        "state": "ok",
+        "deferred": {"notifications": "mail_transmitting"},
+    }
+    assert not watched.budget.exists()
+
+
+def test_a_stuck_notifications_worker_is_checked_for_mail_then_again_then_restarted(
+    watched: Host,
+) -> None:
+    watched.snapshots = [
+        states(notifications="unhealthy"),
+        states(notifications="unhealthy"),
+        HEALTHY,
+    ]
+
+    assert watchdog.main() == 0
+    (guard,) = watched.guards()
+    assert watched.timeout_of(guard) == 30
+    assert [label(command) for command in watched.locked] == [
+        "unit",
+        "list",
+        "inspect",
+        "guard",
+        "probe",
+        "restart",
+        "up",
+        "list",
+        "inspect",
+    ]
+    assert watched.heals() == heal_commands("notifications")
+    assert watched.details("pyracast_runtime_restarted") == restarted(notifications="unhealthy")
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [(1, ""), (0, "not json"), (0, '{"transmitting": "1"}'), subprocess.TimeoutExpired("x", 30)],
+)
+def test_unreadable_mail_state_leaves_notifications_running_and_still_heals_the_worker(
+    watched: Host, answer: tuple[int, str] | BaseException
+) -> None:
+    stuck = states(worker="unhealthy", notifications="unhealthy")
+    watched.snapshots = [stuck, stuck, states(notifications="unhealthy")]
+    watched.transmitting = answer
+
+    assert watchdog.main() == 0
+    (guard,) = watched.guards()
+    assert watched.timeout_of(guard) == 30
+    assert watched.heals() == heal_commands("worker")
+    assert watched.details("pyracast_runtime_restarted") == restarted(worker="unhealthy")
+    assert watched.details("pyracast_runtime_unhealthy") == [
+        refused({"notifications": "unhealthy"}, "mail_state_unreadable")
+    ]
+
+
+@pytest.mark.parametrize("state", ["exited", "restarting"])
+def test_a_stopped_notifications_container_is_restarted_without_guard_or_probe(
+    watched: Host, state: str
+) -> None:
+    watched.snapshots = [states(notifications=state), states(notifications=state), HEALTHY]
+
+    assert watchdog.main() == 0
+    assert watched.guards() == []
+    assert watched.probes() == []
+    assert watched.heals() == heal_commands("notifications")
+    assert watched.details("pyracast_runtime_restarted") == restarted(notifications=state)
+
+
+def test_one_run_restarts_the_worker_defers_mail_and_reports_postgres_once(watched: Host) -> None:
+    stuck = states(worker="unhealthy", notifications="unhealthy", postgres="unhealthy")
+    watched.snapshots = [stuck, stuck, states(notifications="unhealthy", postgres="unhealthy")]
+    watched.transmitting = (0, '{"transmitting": 2}')
+
+    assert watchdog.main() == 0
+    assert watched.heals() == heal_commands("worker")
+    assert watched.details("pyracast_runtime_restarted") == restarted(worker="unhealthy")
+    assert watched.details("pyracast_runtime_unhealthy") == [
+        refused({"postgres": "unhealthy"}, "postgres_never_restarted")
+    ]
+    assert watched.heartbeat() == {
+        "state": "ok",
+        "deferred": {"notifications": "mail_transmitting"},
+    }
+
+
+@pytest.mark.parametrize("gate", GATES)
+@pytest.mark.parametrize("stuck", ["notifications", "worker", "rabbitmq", "postgres_exited"])
+def test_nothing_is_probed_or_healed_while_the_host_is_held(
+    watched: Host, gate: str, stuck: str
+) -> None:
+    failure = (
+        states(postgres="exited") if stuck == "postgres_exited" else states(**{stuck: "unhealthy"})
+    )
+    watched.snapshots = [failure]
+    close_gate(watched, gate)
+
+    watchdog.main()
+    assert watched.guards() == []
+    assert watched.probes() == []
+    assert watched.heals() == []
+    assert not {"pyracast_runtime_restarted", "pyracast_runtime_unhealthy"} & set(watched.names())
+    assert not watched.budget.exists()
+
+
+@pytest.mark.parametrize("answer", [1, subprocess.TimeoutExpired("x", 20)])
+def test_rabbitmq_is_restarted_when_unhealthy_and_its_runtime_does_not_answer(
+    watched: Host, answer: int | BaseException
+) -> None:
+    watched.snapshots = [states(rabbitmq="unhealthy"), states(rabbitmq="unhealthy"), HEALTHY]
+    watched.ping = answer
+
+    assert watchdog.main() == 0
+    (ping,) = watched.compose("exec", "-T", "rabbitmq", *PING)
+    assert watched.timeout_of(ping) == 20
+    assert ping in watched.locked
+    assert watched.heals() == [
+        ["restart", "--timeout", "60", "rabbitmq"],
+        support_start("rabbitmq"),
+    ]
+    assert watched.details("pyracast_runtime_restarted") == restarted(rabbitmq="unhealthy")
+
+
+def test_rabbitmq_that_answers_ping_is_reported_and_not_restarted(watched: Host) -> None:
+    watched.snapshots = [states(rabbitmq="unhealthy")]
+    watched.ping = 0
+
+    assert watchdog.main() == 0
+    assert watched.heals() == []
+    assert watched.details("pyracast_runtime_unhealthy") == [
+        refused({"rabbitmq": "unhealthy"}, "broker_answers")
+    ]
+    assert not watched.budget.exists()
+
+
+def test_a_ping_cut_short_by_the_run_deadline_heals_nothing_and_fails_the_step(
+    watched: Host, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    clock = [1000.0]
+    monkeypatch.setattr(
+        watchdog, "time", SimpleNamespace(monotonic=lambda: clock[0], time=time.time)
+    )
+
+    def late() -> None:
+        clock[0] += watchdog.DEADLINE_SECONDS - 15
+
+    watched.on_lock = late
+    watched.snapshots = [states(rabbitmq="unhealthy")]
+    watched.ping = subprocess.TimeoutExpired("x", 15)
+
+    assert watchdog.main() == 1
+    (ping,) = watched.compose("exec", "-T", "rabbitmq", *PING)
+    assert watched.timeout_of(ping) == 15
+    assert watched.heals() == []
+    assert not watched.budget.exists()
+    assert not {"pyracast_runtime_restarted", "pyracast_runtime_unhealthy"} & set(watched.names())
+    assert {"step": "runtime", "outcome": "timeout"} in watched.details(
+        "pyracast_watchdog_step_failed"
+    )
+
+
+def test_a_delivery_report_never_restarts_anything(watched: Host) -> None:
+    watched.delivery = 1
+    watched.delivery_output = json.dumps(
+        {
+            "alarms": {"overdue_collections": 3, "overdue_notifications": 2},
+            "unhealthy_dispatch_phases": [],
+            "broker": {"reachable": False},
+        }
+    )
+
+    for _ in range(2):
+        watched.delivery_checked.unlink(missing_ok=True)
+        assert watchdog.main() == 0
+        assert watched.details("pyracast_delivery_unhealthy")
+        assert watched.heals() == []
+        assert watched.compose("exec", "-T", "rabbitmq", *PING) == []
+        assert not watched.budget.exists()
+        watched.next_run()
+
+
+@pytest.mark.parametrize(("service", "state"), [("postgres", "exited"), ("rabbitmq", "created")])
+def test_a_stopped_support_service_is_started_and_never_restarted(
+    watched: Host, service: str, state: str
+) -> None:
+    watched.snapshots = [states(**{service: state}), states(**{service: state}), HEALTHY]
+
+    assert watchdog.main() == 0
+    assert watched.heals() == [support_start(service)]
+    assert watched.details("pyracast_runtime_restarted") == restarted(**{service: state})
+
+
+@pytest.mark.parametrize("worker", ["unhealthy", "exited"])
+def test_a_run_that_starts_a_support_service_leaves_the_worker_to_the_next_run(
+    watched: Host, worker: str
+) -> None:
+    failure = states(postgres="exited", worker=worker)
+    watched.snapshots = [failure, failure, states(worker=worker)]
+
+    assert watchdog.main() == 0
+    assert watched.probes() == []
+    assert watched.heals() == [support_start("postgres")]
+    assert watched.details("pyracast_runtime_restarted") == restarted(postgres="exited")
+    assert "pyracast_runtime_unhealthy" not in watched.names()
+
+    watched.next_run()
+    watched.snapshots = [states(worker=worker), states(worker=worker), HEALTHY]
+    assert watchdog.main() == 0
+    assert watched.heals() == heal_commands("worker")
+    assert watched.details("pyracast_runtime_restarted") == restarted(worker=worker)
+
+
+def test_a_missing_broker_is_created_before_the_worker_is_restarted(watched: Host) -> None:
+    failure = states(rabbitmq="missing", worker="exited")
+    watched.snapshots = [failure, failure, states(worker="exited")]
+
+    assert watchdog.main() == 0
+    assert watched.heals() == [support_start("rabbitmq")]
+
+    watched.next_run()
+    watched.snapshots = [states(worker="exited"), states(worker="exited"), HEALTHY]
+    assert watchdog.main() == 0
+    assert watched.heals() == heal_commands("worker")
+
+
+@pytest.mark.parametrize("lock_free", [True, False])
+def test_a_running_unhealthy_postgres_is_reported_and_never_restarted(
+    watched: Host, lock_free: bool
+) -> None:
+    watched.snapshots = [states(postgres="unhealthy")]
+    watched.lock_free = lock_free
+
+    assert watchdog.main() == 0
+    assert watched.heals() == []
+    assert watched.details("pyracast_runtime_unhealthy") == [
+        refused({"postgres": "unhealthy"}, "postgres_never_restarted")
+    ]
+
+
+@pytest.mark.parametrize("service", ["postgres", "rabbitmq"])
+def test_a_support_service_docker_is_restarting_is_left_to_docker(
+    watched: Host, service: str
+) -> None:
+    watched.snapshots = [states(**{service: "restarting"})]
+
+    assert watchdog.main() == 0
+    assert watched.heals() == []
+    assert watched.compose("exec", "-T", "rabbitmq", *PING) == []
+    assert watched.details("pyracast_runtime_unhealthy") == [
+        refused({service: "restarting"}, "left_to_docker")
+    ]
+
+
+def stuck_after_every_heal(watched: Host) -> None:
+    watched.snapshots = [states(worker="unhealthy"), states(worker="unhealthy"), HEALTHY]
+
+
+def test_three_heals_of_one_service_within_an_hour_reach_the_cap_until_the_first_leaves_it(
+    watched: Host,
+) -> None:
+    for run in range(3):
+        watched.next_run(uptime=UPTIME + 60 * run)
+        stuck_after_every_heal(watched)
+        assert watchdog.main() == 0
+        assert watched.heals() == heal_commands("worker")
+
+    watched.next_run(uptime=UPTIME + 600)
+    watched.snapshots = [states(worker="unhealthy")]
+    assert watchdog.main() == 0
+    assert watched.heals() == []
+    assert watched.probes() == []
+    assert watched.details("pyracast_runtime_unhealthy") == [
+        {"services": {"worker": "unhealthy"}, "heal": "cap_reached"}
+    ]
+
+    watched.next_run(uptime=UPTIME + 3601)
+    stuck_after_every_heal(watched)
+    assert watchdog.main() == 0
+    assert watched.heals() == heal_commands("worker")
+    assert watched.marks() == {"worker": [UPTIME + 60, UPTIME + 120, UPTIME + 3601]}
+
+
+def test_heals_of_an_earlier_boot_count_nothing(watched: Host) -> None:
+    watched.budget.write_text(
+        json.dumps({"boot_id": "boot-a", "heals": {"worker": [UPTIME - 30, UPTIME - 20, UPTIME]}})
+    )
+    watched.next_run(boot="boot-b", uptime=200)
+    stuck_after_every_heal(watched)
+
+    assert watchdog.main() == 0
+    assert watched.heals() == heal_commands("worker")
+    assert watched.marks() == {"worker": [200]}
+
+
+def test_an_unreadable_budget_counts_nothing_and_is_replaced(watched: Host) -> None:
+    watched.budget.write_text("not json")
+    stuck_after_every_heal(watched)
+
+    assert watchdog.main() == 0
+    assert watched.heals() == heal_commands("worker")
+    assert watched.marks() == {"worker": [UPTIME]}
+
+
+def test_a_heal_cut_off_by_the_run_still_spends_its_mark(
+    watched: Host, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def hung(command: list[str], **options: Any) -> subprocess.CompletedProcess[str]:
+        result = watched.run(command, **options)
+        if "restart" in command:
+            raise subprocess.TimeoutExpired(command, options["timeout"])
+        return result
+
+    monkeypatch.setattr(subprocess, "run", hung)
+    for run in range(3):
+        watched.next_run(uptime=UPTIME + 60 * run)
+        watched.snapshots = [states(worker="exited")]
+        assert watchdog.main() == 1
+        assert watched.details("pyracast_watchdog_step_failed") == [
+            {"step": "runtime", "outcome": "timeout"}
+        ]
+
+    watched.next_run(uptime=UPTIME + 600)
+    watched.snapshots = [states(worker="exited")]
+    assert watchdog.main() == 0
+    assert watched.heals() == []
+    assert watched.details("pyracast_runtime_unhealthy") == [
+        {"services": {"worker": "exited"}, "heal": "cap_reached"}
+    ]
+
+
+def test_a_budget_that_cannot_be_written_stops_the_heal_before_any_action(
+    watched: Host, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(host, "RESTART_BUDGET", tmp_path / "absent" / "restart-budget.json")
+    watched.snapshots = [states(worker="exited")]
+
+    assert watchdog.main() == 1
+    assert watched.heals() == []
+    assert watched.details("pyracast_watchdog_step_failed") == [
+        {"step": "runtime", "outcome": "error", "error_type": "FileNotFoundError"}
+    ]
+
+
+def test_each_service_has_its_own_budget(watched: Host) -> None:
+    watched.budget.write_text(
+        json.dumps({"boot_id": "boot-a", "heals": {"worker": [UPTIME - 30, UPTIME - 20, UPTIME]}})
+    )
+    failure = states(worker="unhealthy", api="exited")
+    watched.snapshots = [failure, failure, states(worker="unhealthy")]
+
+    assert watchdog.main() == 0
+    assert watched.heals() == heal_commands("api")
+    assert watched.details("pyracast_runtime_restarted") == restarted(api="exited")
+    assert watched.details("pyracast_runtime_unhealthy") == [
+        {"services": {"worker": "unhealthy"}, "heal": "cap_reached"}
+    ]
+    assert watched.marks() == {"worker": [UPTIME - 30, UPTIME - 20, UPTIME], "api": [UPTIME]}
+
+
+MORNING_REPORTS = [
+    ("05:30", 0, {}, [], True),
+    ("05:41", 1, {"overdue_collections": 4}, [], True),
+    ("05:52", 1, {"morning_weather_late": 1}, ["method"], True),
+    ("06:30", 1, {"overdue_notifications": 2}, [], True),
+    ("07:10", 1, {"overdue_collections": 1}, ["collection"], False),
+    ("09:30", 0, {}, [], True),
+]
+
+
+def test_no_heal_fires_on_a_normal_or_slow_morning(watched: Host, tmp_path: Path) -> None:
+    liveness = importlib.import_module("pyracast.background.liveness")
+    middleware = importlib.import_module("pyracast.background.liveness_middleware")
+    directory = tmp_path / "worker-liveness"
+    directory.mkdir()
+    actor = "collect_forecast"
+    liveness.mark_busy(directory, 1, actor, middleware.liveness_bound(actor).total_seconds())
+    at_its_bound = deadlines.ACTORS[actor].longest_run.total_seconds()
+    worker = "unhealthy" if liveness.stuck_actors(directory, at_its_bound) else "healthy"
+
+    for _time, code, alarms, phases, reachable in MORNING_REPORTS:
+        watched.next_run()
+        watched.delivery_checked.unlink(missing_ok=True)
+        watched.snapshots = [states(worker=worker)]
+        watched.delivery = code
+        watched.delivery_output = json.dumps(
+            {
+                "alarms": alarms,
+                "unhealthy_dispatch_phases": phases,
+                "broker": {"reachable": reachable},
+            }
+        )
+        assert watchdog.main() == 0
+        assert watched.heals() == []
+        assert watched.probes() == []
+        assert watched.guards() == []
+        assert not {"pyracast_runtime_restarted", "pyracast_runtime_unhealthy"} & set(
+            watched.names()
+        )
+    assert worker == "healthy"
+    assert not watched.budget.exists()
 
 
 def test_blocked_release_reports_heartbeat_and_capacity_without_touching_containers(

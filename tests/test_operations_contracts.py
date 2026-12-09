@@ -46,6 +46,7 @@ from pyracast.accounts.authentication import login_identity
 from pyracast.accounts.models import Membership, Tenant
 from pyracast.forecasts.historical_upload import MAX_UPLOAD_BYTES
 from pyracast.mail import gmail
+from pyracast.orchestration import kinds
 from pyracast.orchestration.kinds import register_actors
 from pyracast.orchestration.management.commands.check_delivery_health import (
     Command as DeliveryHealthCommand,
@@ -192,6 +193,32 @@ def test_every_actor_queue_is_consumed_by_exactly_one_compose_worker() -> None:
     assert set(consumed) == queues
     assert set(consumed.values()) == {1}
     assert set(choices or ()) == queues
+
+
+def test_a_stuck_worker_is_stopped_at_once_because_each_runs_one_thread() -> None:
+    services = compose_services()
+    consuming_mail = []
+    for name in ("worker", "notifications"):
+        command = services[name]["command"]
+        assert command[command.index("--threads") + 1] == "1"
+    for name, service in services.items():
+        command = service.get("command", [])
+        if command[:2] == ["pyracast", "worker"]:
+            selected = command[command.index("--queues") + 1 :]
+            queues = itertools.takewhile(lambda item: not item.startswith("--"), selected)
+            if kinds.MAIL_QUEUE in queues:
+                consuming_mail.append(name)
+
+    assert consuming_mail == ["notifications"]
+    assert tuple(consuming_mail) == watchdog.MAIL_SERVICES
+
+
+def test_the_worker_command_takes_a_liveness_directory(tmp_path: Path) -> None:
+    parser = WorkerCommand().create_parser("pyracast", "worker")
+
+    options = parser.parse_args(["--liveness-dir", str(tmp_path)])
+    assert options.liveness_dir == tmp_path
+    assert parser.parse_args([]).liveness_dir is None
 
 
 def test_watchdog_supervises_every_long_running_compose_service() -> None:

@@ -237,6 +237,36 @@ def test_a_dispatcher_without_a_broker_is_restarted_within_the_outage_bound() ->
     )
 
 
+@pytest.mark.parametrize("service", ["worker", "notifications"])
+def test_a_worker_is_checked_on_the_background_cadence_against_its_own_busy_records(
+    service: str,
+) -> None:
+    definition = compose_services()[service]
+    command = definition["command"]
+    directory = command[command.index("--liveness-dir") + 1]
+    health = definition["healthcheck"]
+    tmpfs = definition["tmpfs"][0].split(":", 1)[0]
+
+    assert health["test"] == [
+        "CMD",
+        "python",
+        "-m",
+        "pyracast.background.liveness",
+        directory,
+    ]
+    assert Path(directory).parent == Path(tmpfs)
+    assert duration(health["interval"]) == deadlines.BACKGROUND_HEALTH_INTERVAL
+    assert health["retries"] == deadlines.BACKGROUND_HEALTH_RETRIES
+    assert duration(health["timeout"]) < deadlines.BACKGROUND_HEALTH_INTERVAL
+    assert duration(health["start_period"]) == deadlines.BACKGROUND_HEALTH_INTERVAL
+
+
+def test_a_worker_past_its_contract_still_has_one_blocking_call_before_it_reads_stuck() -> None:
+    assert (
+        timedelta(seconds=deadlines.DATABASE_STATEMENT_SECONDS) <= deadlines.WORKER_LIVENESS_SLACK
+    )
+
+
 def test_database_sessions_carry_the_ladder_timeouts() -> None:
     database = settings.DATABASES["default"]
     session = cast("dict[str, object]", database["OPTIONS"])
@@ -256,6 +286,27 @@ def test_database_sessions_carry_the_ladder_timeouts() -> None:
         < deadlines.DATABASE_STATEMENT_SECONDS
         < deadlines.DATABASE_IDLE_IN_TRANSACTION_SECONDS
     )
+
+
+def test_a_database_call_to_a_gone_peer_ends_inside_the_statement_bound() -> None:
+    session = cast("dict[str, object]", settings.DATABASES["default"]["OPTIONS"])
+    dead_peer = deadlines.DATABASE_DEAD_PEER_SECONDS
+
+    assert session["keepalives"] == 1
+    assert session["keepalives_idle"] == deadlines.DATABASE_KEEPALIVE_IDLE_SECONDS
+    assert session["keepalives_interval"] == deadlines.DATABASE_KEEPALIVE_INTERVAL_SECONDS
+    assert session["keepalives_count"] == deadlines.DATABASE_KEEPALIVE_COUNT
+    assert session["tcp_user_timeout"] == dead_peer * 1000
+    assert (
+        dead_peer
+        == deadlines.DATABASE_KEEPALIVE_IDLE_SECONDS
+        + deadlines.DATABASE_KEEPALIVE_INTERVAL_SECONDS * deadlines.DATABASE_KEEPALIVE_COUNT
+    )
+    assert (
+        dead_peer + deadlines.DATABASE_KEEPALIVE_INTERVAL_SECONDS
+        <= deadlines.DATABASE_STATEMENT_SECONDS
+    )
+    assert settings.DATABASES["auth_cache"]["OPTIONS"] == session
 
 
 def test_the_broker_connection_carries_the_ladder_bounds(

@@ -65,7 +65,7 @@ def test_notification_runtime_closes_connections_on_failure(
     failed = MagicMock(side_effect=RuntimeError("database unavailable"))
     monkeypatch.setattr(runtime, "process_notification", failed)
     with pytest.raises(RuntimeError, match="database unavailable"):
-        runtime.deliver_notification(1)
+        REMINDER.make_actor(StubBroker()).fn(1)
     closed.assert_called_once()
 
 
