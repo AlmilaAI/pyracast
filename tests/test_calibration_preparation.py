@@ -4,6 +4,7 @@ from threading import Barrier
 from typing import Any, cast
 
 import pytest
+from django.core.exceptions import ValidationError
 from django.db import close_old_connections, connection
 from django.utils import timezone
 
@@ -31,7 +32,7 @@ from pyracast.regions.models import Region
 from tests.support.calibration_preparation import add_days
 from tests.support.domain import NOW
 from tests.support.invariants import stored_again
-from tests.support.plant_operations import make_plant, ready_run
+from tests.support.plant_operations import add_capacity_row, make_plant, ready_run, request_run
 from tests.support.plant_training import actual_snapshot_for
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -516,3 +517,49 @@ def test_automatic_pool_keeps_sixty_days_ending_on_the_latest_recorded_day(
     assert run.reference_snapshot_ids is not None
     assert len(run.reference_snapshot_ids) == 8
     assert "2026-09-08" not in run.reference_snapshot_ids
+
+
+TODAYS_ROW = {"first_day": NOW.date().isoformat(), "export_limit_mw": 100, "dc_capacity_mw": 130}
+
+
+@pytest.mark.parametrize(
+    ("change", "window"),
+    [
+        ({"inverter_station_count": 28}, (date(2026, 11, 1), date(2026, 11, 7))),
+        ({"dc_capacity_mw": 131}, None),
+    ],
+    ids=["station-count", "panel-capacity"],
+)
+def test_a_station_count_from_today_keeps_the_automatic_calibration_window(
+    monkeypatch: pytest.MonkeyPatch,
+    change: dict[str, object],
+    window: tuple[date, date] | None,
+) -> None:
+    system, plant = make_plant(monkeypatch)
+    add_days(system, plant, 1, 7)
+    held = CalibrationRun.objects.get()
+    assert (held.window_start, held.window_end) == (date(2026, 11, 1), date(2026, 11, 7))
+    response = add_capacity_row(system, plant, **(TODAYS_ROW | change))
+    assert response.status_code == 200, response.content
+    held.refresh_from_db()
+    assert held.status == "superseded"
+    run = prepare_calibration(plant.pk)
+    assert (None if run is None else (run.window_start, run.window_end)) == window
+
+
+@pytest.mark.parametrize(
+    ("change", "accepted"),
+    [({"inverter_station_count": 28}, True), ({"dc_capacity_mw": 131}, False)],
+    ids=["station-count", "panel-capacity"],
+)
+def test_a_station_count_from_today_keeps_the_requested_calibration_period(
+    monkeypatch: pytest.MonkeyPatch, change: dict[str, object], accepted: bool
+) -> None:
+    system, plant = make_plant(monkeypatch)
+    response = add_capacity_row(system, plant, **(TODAYS_ROW | change))
+    assert response.status_code == 200, response.content
+    if accepted:
+        assert request_run(system, plant).window_start == date(2026, 11, 2)
+        return
+    with pytest.raises(ValidationError, match=r"Choose a period that starts on 2026-11-09"):
+        request_run(system, plant)

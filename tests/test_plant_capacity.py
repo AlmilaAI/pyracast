@@ -8,14 +8,21 @@ from django.db import IntegrityError, transaction
 from django.test import Client
 
 from pyracast.accounts.authorization import Member, Platform
-from pyracast.accounts.models import Membership, WorkspaceRole
+from pyracast.accounts.models import Membership, Tenant, WorkspaceRole
 from pyracast.accounts.operations import reassign_workspace_admin
 from pyracast.errors import DomainError
 from pyracast.forecasts.models import CollectionJob
 from pyracast.incidents.detection_state import OutageDetectionScan
 from pyracast.metering.models import EpiasCollectionJob
 from pyracast.method_forecasts.capacity_save import save_capacity
-from pyracast.plants.capacity import Correct, Row, covering, first_difference
+from pyracast.plants.capacity import (
+    Correct,
+    Row,
+    capacity_rows,
+    covering,
+    current_capacity,
+    first_difference,
+)
 from pyracast.plants.models import PlantConfiguration, PlantEvent
 from pyracast.regions.models import RegionStatus
 from pyracast.trash import trash_region
@@ -121,6 +128,67 @@ def test_capacity_writes_require_the_workspace_administrator(capacity_site: Capa
     )
     assert response.status_code == 403, response.content
     assert response.json()["code"] == "workspace_admin_required"
+
+
+STATION_COUNT_ERROR = "Enter a whole number from 1 to 100."
+
+
+def test_the_workspace_administrator_records_the_station_count_of_a_capacity_row(
+    capacity_site: CapacitySite,
+) -> None:
+    site = capacity_site
+    response = site.save("correct", entry=2, **(SECOND | {"inverter_station_count": 28}))
+    assert response.status_code == 200, response.content
+    shown = response.json()["capacity"]
+    assert shown["revision"] == 2
+    assert [(row["entry"], row["inverter_station_count"]) for row in shown["rows"]] == [
+        (2, 28),
+        (1, None),
+    ]
+    assert [
+        row.inverter_station_count for row in capacity_rows(current_capacity(site.plant.pk))
+    ] == [
+        None,
+        28,
+    ]
+    event = PlantEvent.objects.get(plant=site.plant, action="capacity_changed")
+    assert [row.get("inverter_station_count") for row in event.details["after"]] == [None, 28]
+    _, viewer = add_viewer(site)
+    assert viewer.get(site.plants_url).json()["results"][0]["capacity"] == shown
+
+
+@pytest.mark.parametrize("count", [0, -1, 2.5, 101, "text", True])
+def test_a_station_count_is_a_whole_number_from_1_to_100(
+    capacity_site: CapacitySite, count: object
+) -> None:
+    response = capacity_site.save(
+        "correct", entry=2, **(SECOND | {"inverter_station_count": count})
+    )
+    assert response.status_code == 400, response.content
+    assert response.json()["fields"] == {"inverter_station_count": STATION_COUNT_ERROR}
+    assert not PlantEvent.objects.filter(plant=capacity_site.plant, action="capacity_changed")
+
+
+def test_only_the_workspace_administrator_of_the_plant_sets_its_station_count(
+    capacity_site: CapacitySite,
+) -> None:
+    site = capacity_site
+    body = {"operation": "correct", "revision": 1, "entry": 2, **SECOND}
+    body["inverter_station_count"] = 28
+    _, viewer = add_viewer(site)
+    response = viewer.post(f"{site.plant_url}capacity/", body, content_type="application/json")
+    assert response.status_code == 403, response.content
+    assert response.json()["code"] == "workspace_admin_required"
+    other = Tenant.objects.create(name="Other")
+    outsider = User.objects.create_user("capacity-outsider", email="outsider@example.com")
+    Membership.objects.create(user=outsider, tenant=other, role=WorkspaceRole.ADMIN)
+    client = Client()
+    client.force_login(outsider)
+    foreign = (
+        f"/api/tenants/{other.pk}/regions/{site.system.region.pk}/plants/{site.plant.pk}/capacity/"
+    )
+    assert client.post(foreign, body, content_type="application/json").status_code == 404
+    assert not PlantEvent.objects.filter(plant=site.plant, action="capacity_changed")
 
 
 def test_suspended_plants_refuse_capacity_edits(capacity_site: CapacitySite) -> None:

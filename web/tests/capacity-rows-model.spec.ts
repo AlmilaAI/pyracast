@@ -92,3 +92,46 @@ test("a delete keeps its result only while the row and both neighbours stay as s
     ).toBe(false);
     expect(same([target, shown[2]!, shown[3]!])).toBe(false);
 });
+
+test("a station count is a whole number from 1 to 100 or not declared, and is one of a row's values", async () => {
+    const { stationCount, sameCapacity, capacityDeleteResult } =
+        await import("../src/features/plant/workspace/capacity-rows");
+    expect(stationCount("")).toBeNull();
+    expect(stationCount(" ")).toBeNull();
+    expect(stationCount("1")).toBe(1);
+    expect(stationCount(" 28 ")).toBe(28);
+    expect(stationCount("100")).toBe(100);
+    for (const text of ["0", "101", "2.5", "2,5", "-1", "1e1", "text"])
+        expect(stationCount(text)).toBeUndefined();
+    const row = (
+        entry: number,
+        first_day: string,
+        inverter_station_count: number | null,
+    ): Row => ({
+        entry,
+        first_day,
+        export_limit_mw: 100,
+        dc_capacity_mw: 130.48,
+        inverter_station_count,
+        state: "past",
+    });
+    expect(
+        sameCapacity(row(2, "2026-03-08", null), row(2, "2026-03-08", 28)),
+    ).toBe(false);
+    expect(
+        sameCapacity(row(2, "2026-03-08", 28), row(2, "2026-03-08", 28)),
+    ).toBe(true);
+    const deleted = row(2, "2026-03-08", 20);
+    expect(
+        capacityDeleteResult(
+            [row(3, "2026-12-11", 28), deleted, row(1, "2025-10-23", null)],
+            deleted,
+        ),
+    ).not.toHaveProperty("mergedDay");
+    expect(
+        capacityDeleteResult(
+            [row(3, "2026-12-11", 28), deleted, row(1, "2025-10-23", 28)],
+            deleted,
+        ),
+    ).toMatchObject({ mergedDay: "2026-12-11" });
+});

@@ -8,7 +8,7 @@ from django.core.management import call_command
 from django.urls import reverse
 from django.utils import timezone
 
-from pyracast.forecast_method.contract import MethodInput
+from pyracast.forecast_method.contract import DatedFacts, MethodInput
 from pyracast.forecasts.models import CollectionJob, CollectionJobStatus
 from pyracast.metering.models import EpiasCollectionJob
 from pyracast.method_forecasts.models import (
@@ -25,6 +25,7 @@ from pyracast.method_forecasts.retrospective import (
 )
 from pyracast.method_forecasts.retrospective_runtime import deliver_retrospective_unit
 from pyracast.method_forecasts.runtime import deliver_method_issue
+from pyracast.plants.capacity import covering
 from pyracast.plants.models import MethodIssue
 from tests.support import series_reads
 from tests.support.api import verified_admin
@@ -129,6 +130,22 @@ def issued_answers(site: CapacitySite, closest: MethodIssue, automatic: MethodIs
     return answers
 
 
+def exported_inputs(site: CapacitySite, slot: datetime) -> str:
+    report = StringIO()
+    call_command(
+        "forecast_method_status",
+        "--username",
+        site.system.admin.username,
+        "--plant-id",
+        str(site.plant.pk),
+        "--export-inputs",
+        slot.isoformat(),
+        stdout=report,
+    )
+    assert json.loads(report.getvalue())["digests_equal"] is True
+    return report.getvalue()
+
+
 def test_capacity_correction_preserves_issued_figures_and_recorded_input_digests(
     capacity_site: CapacitySite, monkeypatch: pytest.MonkeyPatch, settings: LazySettings
 ) -> None:
@@ -146,27 +163,45 @@ def test_capacity_correction_preserves_issued_figures_and_recorded_input_digests
     issued = deliver(site, MORNING)
     assert len(issued) == 3
     before = issued_answers(site, closest, automatic)
-
-    def replay() -> str:
-        report = StringIO()
-        call_command(
-            "forecast_method_status",
-            "--username",
-            site.system.admin.username,
-            "--plant-id",
-            str(site.plant.pk),
-            "--export-inputs",
-            MORNING.isoformat(),
-            stdout=report,
-        )
-        assert json.loads(report.getvalue())["digests_equal"] is True
-        return report.getvalue()
-
-    inputs_before = replay()
+    inputs_before = exported_inputs(site, MORNING)
     response = site.save("correct", entry=2, **(SECOND | {"dc_capacity_mw": 131}))
     assert response.status_code == 200, response.content
     assert issued_answers(site, closest, automatic) == before
-    assert replay() == inputs_before
+    assert exported_inputs(site, MORNING) == inputs_before
+
+
+def limits_on(facts: tuple[DatedFacts, ...], day: date) -> tuple[float, float]:
+    fact = covering(facts, day)
+    return fact.dc_mw, fact.export_limit_mw
+
+
+def worked_days(inputs: MethodInput) -> set[date]:
+    return {run.day for run in (*inputs.history, *inputs.runs)} | set(inputs.target_days)
+
+
+def test_a_dated_station_count_changes_no_input_of_an_issued_or_a_later_morning(
+    capacity_site: CapacitySite, monkeypatch: pytest.MonkeyPatch, settings: LazySettings
+) -> None:
+    site = capacity_site
+    recorded_access(monkeypatch, settings)
+    calls = fake_version(monkeypatch)
+    weather_transport(monkeypatch)
+    assert all(row.status == "issued" for row in deliver(site, MORNING))
+    issued = calls[-1].plant.facts_by_date
+    inputs_before = exported_inputs(site, MORNING)
+    counted = SECOND | {"first_day": (TODAY - timedelta(days=30)).isoformat()}
+    response = site.save("add", **(counted | {"inverter_station_count": 28}))
+    assert response.status_code == 200, response.content
+    assert exported_inputs(site, MORNING) == inputs_before
+    next_slot = MORNING + timedelta(days=1)
+    monkeypatch.setattr(timezone, "now", lambda: next_slot)
+    calls.clear()
+    assert all(row.status == "issued" for row in deliver(site, next_slot))
+    assert calls
+    for inputs in calls:
+        later = inputs.plant.facts_by_date
+        for day in worked_days(inputs):
+            assert limits_on(later, day) == limits_on(issued, day)
 
 
 def test_earlier_capacity_unlocks_already_held_history(
