@@ -1,3 +1,4 @@
+import dataclasses
 import hashlib
 import importlib
 import json
@@ -11,17 +12,27 @@ from typing import Any
 
 import pytest
 
-from deploy import backup, operations_log, postgres_upgrade, reset_database
+from deploy import backup, operations_log, postgres_upgrade, release_record, reset_database
 from deploy import host as host_files
 from deploy.reset_database import Host
 from tests.support.reset_host import (
     APPLICATION,
+    BROKER_CASES,
     CANDIDATE_BROKER,
     CURRENT_BROKER,
     EDGE,
+    RELEASE_FORWARD,
+    SERVICE_LABELS,
     START_UNIT,
     SUPPORT,
+    BrokerContainer,
     FakeCommands,
+    arrange_broker,
+    broker_one_off,
+    broker_step,
+    missing_service_step,
+    moved_step,
+    record_broker_openings,
     secrets_call,
 )
 from tests.support.reset_host import commands_fixture as commands_fixture
@@ -157,7 +168,7 @@ def assessment(host: Host, broker: str = CURRENT_BROKER) -> list[list[str]]:
     return [
         [*compose, "config", "--format", "json", "--no-env-resolution"],
         [*compose, "ps", "--all", "--quiet", "rabbitmq"],
-        ["docker", "inspect", "--format", "{{.Image}}", "rabbitmq-container"],
+        ["docker", "inspect", "rabbitmq-container"],
         ["docker", "image", "inspect", "--format", "{{.Id}}", broker],
     ]
 
@@ -325,17 +336,23 @@ def upgrade_accepted(recovery: Recovery) -> None:
 
 
 def broker_on_another_image(recovery: Recovery) -> None:
-    recovery.commands.broker_container = CANDIDATE_BROKER
+    recovery.commands.broker_containers = [BrokerContainer(CANDIDATE_BROKER)]
 
 
 def broker_missing(recovery: Recovery) -> None:
-    recovery.commands.broker_container = None
+    recovery.commands.broker_containers = []
 
 
 def broker_opened_by_the_candidate(recovery: Recovery) -> None:
     images = [CANDIDATE_BROKER, CURRENT_BROKER]
     recovery.broker_record.write_text(
         json.dumps({"marker": recovery.marker_hash(), "images": images})
+    )
+
+
+def broker_opened_under_current_by_the_candidate(recovery: Recovery) -> None:
+    record_broker_openings(
+        recovery.host, CANDIDATE_BROKER, CURRENT_BROKER, release=recovery.host.release.name
     )
 
 
@@ -422,6 +439,7 @@ def marker_with_a_start_that_is_not_text(recovery: Recovery) -> None:
         ("support_changed", 2.0, broker_on_another_image),
         ("support_changed", 2.0, broker_missing),
         ("support_changed", 2.0, broker_opened_by_the_candidate),
+        ("support_changed", 2.0, broker_opened_under_current_by_the_candidate),
         ("unreadable", 2.0, broker_record_corrupt),
         ("unreadable", 2.0, broker_record_of_a_malformed_marker),
         ("unreadable", 2.0, broker_record_without_a_list),
@@ -902,7 +920,9 @@ def test_a_last_check_that_refuses_the_restart_alarms_and_changes_nothing(
 
     assert recovery.run() == 1
 
-    assert shown(commands.calls) == assessment(host)
+    # The refusal of a changed database reads the broker evidence again to name the next step.
+    reread = assessment(host) if change == "database_changed" else []
+    assert shown(commands.calls) == [*assessment(host), *reread]
     assert not recovery.record_path.exists()
     assert commands.running & {"api", "web"} == {"api", "web"}
     assert [details["recovery"] for details in recovery.blocked()] == ["restart_inputs_unavailable"]
@@ -911,7 +931,12 @@ def test_a_last_check_that_refuses_the_restart_alarms_and_changes_nothing(
     assert refused[0].startswith("Release recovery refused: ")
 
 
-def test_the_installer_records_each_broker_image_that_opens_the_broker_data(
+def broker_record(recovery: Recovery) -> dict[str, Any]:
+    record: dict[str, Any] = json.loads(recovery.broker_record.read_text())
+    return record
+
+
+def test_the_installer_records_each_broker_image_under_the_release_in_current(
     recovery: Recovery, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(reset_database, "load_host", lambda _config: recovery.host)
@@ -919,11 +944,96 @@ def test_the_installer_records_each_broker_image_that_opens_the_broker_data(
     for image in (CANDIDATE_BROKER, CURRENT_BROKER, CANDIDATE_BROKER):
         assert recovery.main("opening-broker", image) == 0
 
-    assert json.loads(recovery.broker_record.read_text()) == {
+    assert broker_record(recovery) == {
         "marker": recovery.marker_hash(),
+        "release": recovery.host.release.name,
         "images": [CANDIDATE_BROKER, CURRENT_BROKER],
     }
     assert recovery.commands.calls == []
+
+
+def test_an_opening_after_current_moved_starts_the_record_of_that_release(
+    recovery: Recovery, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(reset_database, "load_host", lambda _config: recovery.host)
+    for image in (CANDIDATE_BROKER, CURRENT_BROKER):
+        assert recovery.main("opening-broker", image) == 0
+    moved = recovery.host.release.parent / ANOTHER_RELEASE
+    moved.mkdir()
+    monkeypatch.setattr(
+        reset_database,
+        "load_host",
+        lambda _config: dataclasses.replace(recovery.host, release=moved),
+    )
+
+    assert recovery.main("opening-broker", CANDIDATE_BROKER) == 0
+
+    assert broker_record(recovery) == {
+        "marker": recovery.marker_hash(),
+        "release": ANOTHER_RELEASE,
+        "images": [CANDIDATE_BROKER],
+    }
+
+
+def test_a_first_installation_records_its_broker_for_every_release_and_the_next_one_opens(
+    recovery: Recovery, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fresh = dataclasses.replace(recovery.host, release=recovery.host.release.parent / "current")
+    monkeypatch.setattr(reset_database, "load_host", lambda _config: fresh)
+
+    assert recovery.main("opening-broker", CANDIDATE_BROKER) == 0
+
+    assert broker_record(recovery) == {
+        "marker": recovery.marker_hash(),
+        "images": [CANDIDATE_BROKER],
+    }
+    recovery.host.marker.write_text("next-maintenance\n")
+    monkeypatch.setattr(reset_database, "load_host", lambda _config: recovery.host)
+
+    assert recovery.main("opening-broker", CURRENT_BROKER) == 0
+
+    assert broker_record(recovery) == {
+        "marker": recovery.marker_hash(),
+        "release": recovery.host.release.name,
+        "images": [CURRENT_BROKER],
+    }
+
+
+def test_an_opening_without_a_release_in_current_keeps_every_image_of_its_maintenance(
+    recovery: Recovery, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    record_broker_openings(recovery.host, CURRENT_BROKER, release=recovery.host.release.name)
+    fresh = dataclasses.replace(recovery.host, release=recovery.host.release.parent / "current")
+    monkeypatch.setattr(reset_database, "load_host", lambda _config: fresh)
+
+    assert recovery.main("opening-broker", CANDIDATE_BROKER) == 0
+
+    assert broker_record(recovery) == {
+        "marker": recovery.marker_hash(),
+        "images": [CURRENT_BROKER, CANDIDATE_BROKER],
+    }
+
+
+@pytest.mark.parametrize(
+    ("image", "images"),
+    [
+        (CURRENT_BROKER, [CANDIDATE_BROKER, CURRENT_BROKER]),
+        (CANDIDATE_BROKER, [CANDIDATE_BROKER]),
+    ],
+)
+def test_an_opening_carries_the_unkeyed_record_of_its_maintenance_into_a_keyed_one(
+    recovery: Recovery, monkeypatch: pytest.MonkeyPatch, image: str, images: list[str]
+) -> None:
+    monkeypatch.setattr(reset_database, "load_host", lambda _config: recovery.host)
+    record_broker_openings(recovery.host, CANDIDATE_BROKER)
+
+    assert recovery.main("opening-broker", image) == 0
+
+    assert broker_record(recovery) == {
+        "marker": recovery.marker_hash(),
+        "release": recovery.host.release.name,
+        "images": images,
+    }
 
 
 def test_a_new_block_starts_a_new_broker_record(
@@ -934,8 +1044,9 @@ def test_a_new_block_starts_a_new_broker_record(
 
     assert recovery.main("opening-broker", CURRENT_BROKER) == 0
 
-    assert json.loads(recovery.broker_record.read_text()) == {
+    assert broker_record(recovery) == {
         "marker": recovery.marker_hash(),
+        "release": recovery.host.release.name,
         "images": [CURRENT_BROKER],
     }
 
@@ -967,9 +1078,7 @@ def printed_recovery(
 
 
 @pytest.mark.parametrize("session", [False, True])
-@pytest.mark.parametrize(
-    "arrange", [broker_on_another_image, broker_missing, broker_opened_by_the_candidate]
-)
+@pytest.mark.parametrize("arrange", [broker_on_another_image, broker_opened_by_the_candidate])
 def test_once_another_broker_opened_its_data_the_printed_recovery_is_a_release(
     recovery: Recovery,
     monkeypatch: pytest.MonkeyPatch,
@@ -1028,6 +1137,161 @@ def test_a_broker_history_that_cannot_be_read_prints_no_helper_command(
     assert "reset_database.py" not in printed
 
 
+def only_a_one_off_broker(recovery: Recovery) -> None:
+    recovery.commands.broker_containers = [broker_one_off(CURRENT_BROKER)]
+
+
+def broker_without_the_one_off_label(recovery: Recovery) -> None:
+    labels = {"com.docker.compose.service": "rabbitmq"}
+    recovery.commands.broker_containers = [BrokerContainer(CURRENT_BROKER, labels)]
+
+
+def broker_with_a_lowercase_one_off_label(recovery: Recovery) -> None:
+    labels = SERVICE_LABELS | {"com.docker.compose.oneoff": "false"}
+    recovery.commands.broker_containers = [BrokerContainer(CURRENT_BROKER, labels)]
+
+
+def broker_of_another_service(recovery: Recovery) -> None:
+    labels = SERVICE_LABELS | {"com.docker.compose.service": "rabbitmq-old"}
+    recovery.commands.broker_containers = [BrokerContainer(CURRENT_BROKER, labels)]
+
+
+@pytest.mark.parametrize(
+    "arrange",
+    [
+        only_a_one_off_broker,
+        broker_without_the_one_off_label,
+        broker_with_a_lowercase_one_off_label,
+        broker_of_another_service,
+        broker_missing,
+    ],
+)
+def test_without_a_labelled_broker_service_container_the_host_alarms_and_names_no_command(
+    recovery: Recovery,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    arrange: Callable[[Recovery], None],
+) -> None:
+    arrange(recovery)
+    marker = recovery.host.marker.read_bytes()
+
+    assert recovery.run() == 0
+
+    assert changing(recovery.commands.calls) == []
+    assert recovery.host.marker.read_bytes() == marker
+    assert recovery.blocked() == [{"hours": 2.0, "recovery": "support_changed"}]
+    recovery.clear()
+    capsys.readouterr()
+    assert printed_recovery(recovery, monkeypatch, capsys) == (
+        missing_service_step(recovery.host) + "\n"
+    )
+
+
+def test_a_one_off_on_another_image_beside_the_service_container_keeps_the_previous_broker_off(
+    recovery: Recovery, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    recovery.commands.broker_containers = [
+        BrokerContainer(CURRENT_BROKER),
+        broker_one_off(CANDIDATE_BROKER),
+    ]
+
+    assert recovery.run() == 0
+
+    assert changing(recovery.commands.calls) == []
+    assert recovery.blocked() == [{"hours": 2.0, "recovery": "support_changed"}]
+    capsys.readouterr()
+    assert printed_recovery(recovery, monkeypatch, capsys) == RELEASE_FORWARD + "\n"
+
+
+def test_a_one_off_on_currents_image_beside_the_service_container_leaves_the_broker_unchanged(
+    recovery: Recovery,
+) -> None:
+    recovery.commands.broker_containers = [
+        BrokerContainer(CURRENT_BROKER),
+        broker_one_off(CURRENT_BROKER),
+    ]
+
+    assert recovery.run() == 0
+
+    assert recovery.events == [
+        (
+            "pyracast_release_recovered",
+            "WARNING",
+            {"revision": REVISION, "recovery": "database_unchanged"},
+        )
+    ]
+    assert not recovery.host.marker.exists()
+
+
+@pytest.mark.parametrize("claimed", [True, False])
+@pytest.mark.parametrize("case", BROKER_CASES)
+def test_the_printed_recovery_names_only_the_step_the_broker_evidence_allows(
+    recovery: Recovery,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    case: str,
+    claimed: bool,
+) -> None:
+    recovery.session(restoring=claimed)
+    arrange_broker(case, recovery.host, recovery.commands)
+
+    printed = printed_recovery(recovery, monkeypatch, capsys)
+
+    assert printed == broker_step(case, recovery.host, claimed=claimed) + "\n"
+
+
+@pytest.mark.parametrize(
+    "hung", ["ps --all --quiet rabbitmq", "docker inspect", "docker image inspect"]
+)
+def test_a_docker_that_does_not_answer_is_unreadable_broker_evidence_within_thirty_seconds(
+    recovery: Recovery,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    hung: str,
+) -> None:
+    recovery.session()
+    recovery.commands.hung = hung
+
+    printed = printed_recovery(recovery, monkeypatch, capsys)
+
+    assert printed.startswith("Which broker images opened the broker data in this maintenance")
+    assert "timed out after 30 seconds" in printed
+    assert "reset_database.py" not in printed
+
+
+@pytest.mark.parametrize("quiet", [True, False])
+def test_under_a_claim_with_the_broker_unchanged_the_printed_recovery_is_only_its_restore(
+    recovery: Recovery,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    quiet: bool,
+) -> None:
+    recovery.session(restoring=True, quiet_since_dump=quiet)
+
+    printed = printed_recovery(recovery, monkeypatch, capsys)
+
+    restore = recovery.host.command(f"restore --confirm {ARCHIVE}")
+    claimed = (
+        f"An interrupted restore of {ARCHIVE} holds this maintenance, so no release is accepted. "
+        f"Recover with: {restore}"
+    )
+    assert printed == (claimed if quiet else f"{claimed}\n{release_record.HOLD_ADVICE}") + "\n"
+
+
+def test_a_restoring_session_that_does_not_say_replaced_is_still_recovered_by_its_restore(
+    recovery: Recovery, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    recovery.session(restoring=True, replaced=False, quiet_since_dump=True)
+
+    printed = printed_recovery(recovery, monkeypatch, capsys)
+
+    restore = recovery.host.command(f"restore --confirm {ARCHIVE}")
+    assert printed == (
+        f"An interrupted restore of {ARCHIVE} holds this maintenance, so no release is accepted. "
+        f"Recover with: {restore}\n"
+    )
+
+
 ANOTHER_RELEASE = "d" * 40 + "-0123456789ab"
 LOCK_REFUSED = "The release lock is not held through descriptor 9; nothing was changed."
 
@@ -1037,6 +1301,20 @@ def promoted(recovery: Recovery, target: str | None = None) -> None:
     for name in (OLDER_RELEASE, ANOTHER_RELEASE):
         (recovery.host.release.parent / name).mkdir(exist_ok=True)
     recovery.session(release=OLDER_RELEASE, target=target or recovery.host.release.name)
+
+
+@pytest.mark.parametrize("target", [None, ANOTHER_RELEASE])
+def test_once_current_moved_the_printed_recovery_names_no_helper_command(
+    recovery: Recovery,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    target: str | None,
+) -> None:
+    promoted(recovery, target)
+
+    printed = printed_recovery(recovery, monkeypatch, capsys)
+
+    assert printed == moved_step(recovery.host, OLDER_RELEASE, ARCHIVE) + "\n"
 
 
 def units_installed(host: Host) -> list[str]:
@@ -1110,7 +1388,7 @@ def broker_opened_by_two_images(recovery: Recovery) -> None:
 
 def promoted_on_another_broker(recovery: Recovery) -> None:
     promoted(recovery)
-    recovery.commands.broker_container = CANDIDATE_BROKER
+    recovery.commands.broker_containers = [BrokerContainer(CANDIDATE_BROKER)]
 
 
 def a_later_release_killed_in_its_migration(recovery: Recovery) -> None:
@@ -1157,6 +1435,59 @@ def test_a_promotion_is_finished_only_for_the_release_that_moved_current(
     assert changing(recovery.commands.calls) == []
     assert recovery.host.marker.read_bytes() == marker
     assert recovery.blocked() == [{"hours": 2.0, "recovery": state}]
+
+
+def promoted_after_current_opened_another_image(recovery: Recovery) -> None:
+    promoted(recovery)
+    record_broker_openings(recovery.host, CANDIDATE_BROKER, release=recovery.host.release.name)
+
+
+def test_a_promotion_after_an_earlier_try_opened_the_broker_data_with_another_image_is_finished(
+    recovery: Recovery,
+) -> None:
+    host = recovery.host
+    promoted(recovery)
+    record_broker_openings(host, CANDIDATE_BROKER, CURRENT_BROKER, release=OLDER_RELEASE)
+
+    assert recovery.run() == 0
+
+    assert recovery.events == [
+        (
+            "pyracast_release_recovered",
+            "WARNING",
+            {"revision": host.release.name[:40], "recovery": "promoted"},
+        )
+    ]
+    assert shown(recovery.commands.calls) == [*assessment(host), *finished(host)]
+    assert not host.marker.exists()
+
+
+def test_an_image_that_opened_the_broker_data_since_current_moved_blocks_the_promotion(
+    recovery: Recovery,
+) -> None:
+    promoted_after_current_opened_another_image(recovery)
+    marker = recovery.host.marker.read_bytes()
+
+    assert recovery.run() == 0
+
+    assert changing(recovery.commands.calls) == []
+    assert recovery.host.marker.read_bytes() == marker
+    assert recovery.blocked() == [{"hours": 2.0, "recovery": "support_changed"}]
+
+
+@pytest.mark.parametrize("release", [7, "", "../x"])
+def test_a_broker_record_that_names_no_release_directory_is_unreadable_evidence(
+    recovery: Recovery, release: object
+) -> None:
+    promoted(recovery)
+    record_broker_openings(recovery.host, CURRENT_BROKER, release=release)
+    marker = recovery.host.marker.read_bytes()
+
+    assert recovery.run() == 0
+
+    assert changing(recovery.commands.calls) == []
+    assert recovery.host.marker.read_bytes() == marker
+    assert recovery.blocked() == [{"hours": 2.0, "recovery": "unreadable"}]
 
 
 def test_a_failed_unit_install_after_promotion_stops_nothing_and_counts_an_attempt(

@@ -1,6 +1,5 @@
 import argparse
 import hashlib
-import json
 import shutil
 import subprocess
 import sys
@@ -55,18 +54,8 @@ def image_major(image: str) -> int:
     return int(version.split()[-1].split(".")[0])
 
 
-def deployment_configuration(release: Path) -> dict[str, Any]:
-    configuration: dict[str, Any] = json.loads(
-        reset_database.capture(
-            [*backup.compose_command(release), "config", "--format", "json", "--no-env-resolution"],
-            timeout=30,
-        )
-    )
-    return configuration
-
-
 def deployment_postgres(release: Path) -> tuple[Path, str]:
-    return postgres_data(deployment_configuration(release))
+    return postgres_data(reset_database.deployment_configuration(release))
 
 
 def postgres_data(configuration: dict[str, Any]) -> tuple[Path, str]:

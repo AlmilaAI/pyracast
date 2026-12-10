@@ -1,5 +1,6 @@
 import base64
 import contextlib
+import dataclasses
 import gzip
 import hashlib
 import io
@@ -36,15 +37,19 @@ from tests.support.domain import plant_today
 from tests.support.reset_host import (
     APPLICATION,
     BACKEND_IMAGE,
+    BROKER_CASES,
     EDGE,
     HOLD_RECOVERY,
     REVISION,
     START_UNIT,
     SUPPORT,
     FakeCommands,
+    arrange_broker,
+    broker_step,
     fail_release,
     finish_release,
     full_start,
+    moved_step,
     prepared,
     secrets_call,
 )
@@ -54,6 +59,7 @@ from tests.support.reset_host import uploads_fixture as uploads_fixture
 
 ROOT = Path(__file__).resolve().parents[1]
 FOREIGN_OBJECT = "postgres/2026/11/16/20261116T220000Z-prerelease-0123456789abcdef.dump"
+OTHER_OBJECT = "postgres/2026/11/17/20261117T220000Z-prerelease-0123456789abcdef.dump"
 DEFERRED = (signal.SIGINT, signal.SIGTERM)
 
 
@@ -461,7 +467,7 @@ def test_abort_refuses_once_the_database_was_replaced(
     changed = f"the database changed in this maintenance.* restore --confirm {name}"
     with pytest.raises(RefusedError, match=changed):
         reset_database.abort(host)
-    assert commands.calls[calls:] == []
+    assert only_reads(commands.calls[calls:])
     assert host.marker.exists()
 
 
@@ -1699,7 +1705,6 @@ def test_script_entry_point_prints_usage(monkeypatch: pytest.MonkeyPatch) -> Non
     assert finished.value.code == 0
 
 
-CLAIM = "withdrawn\n"
 SESSION_FIELDS = {"marker", "object", "release", "replaced", "restoring"}
 
 
@@ -1733,6 +1738,7 @@ def test_a_restore_claims_its_maintenance_before_it_changes_the_database_or_the_
     host: Host, commands: FakeCommands, uploads: dict[str, bytes], interrupted: str
 ) -> None:
     name = prepared(host, uploads)
+    claim_run(host, f"{RUN}\n")
     commands.fail = interrupted
 
     with pytest.raises(subprocess.CalledProcessError):
@@ -1742,7 +1748,7 @@ def test_a_restore_claims_its_maintenance_before_it_changes_the_database_or_the_
     assert session["object"] == name
     assert session["replaced"] is True
     assert session.get("restoring") is True
-    assert release_run(host).read_text() == CLAIM
+    assert release_run(host).read_text() == f"withdrawn {RUN}\n"
     assert host.marker.exists()
 
 
@@ -1813,35 +1819,38 @@ def test_reset_runs_again_on_prepares_archive_after_a_release_replaced_the_datab
     assert json.loads(host.session.read_text())["replaced"] is True
 
 
-def first_change(calls: list[list[str]]) -> int:
-    reads = ("curl", "--services", "runtime_secrets.py")
-    return next(
-        position
-        for position, call in enumerate(calls)
-        if not any(read in " ".join(call) for read in reads)
-    )
+RUN = "a" * 40 + "-77-1"
+OTHER_RUN = "b" * 40 + "-78-1"
+OLDER_RELEASE = "c" * 40 + "-fedcba987654"
+LATER_RELEASE = "d" * 40 + "-0123456789ab"
+# What each command reads to match the maintenance before it withdraws the claim.
+MATCH_READS = {
+    "prepare": ("curl",),
+    "abort": (),
+    "reset": ("--services",),
+    "restore": ("--services",),
+}
+CONFIRMED = {"reset", "restore"}
+BROKER_READS = (
+    " config --format json --no-env-resolution",
+    " ps --all --quiet rabbitmq",
+    "inspect",
+)
 
 
-@pytest.mark.parametrize("claim", ["run-1\n", None])
-@pytest.mark.parametrize("command", ["prepare", "reset", "restore", "abort"])
-def test_every_helper_command_withdraws_the_release_run_claim_before_its_first_change(
-    host: Host,
-    commands: FakeCommands,
-    uploads: dict[str, bytes],
-    command: str,
-    claim: str | None,
-) -> None:
-    name = None if command == "prepare" else prepared(host, uploads)
-    if claim is None:
+def claim_run(host: Host, content: str | None) -> None:
+    release_run(host).parent.mkdir(parents=True, exist_ok=True)
+    if content is None:
         release_run(host).unlink(missing_ok=True)
     else:
-        release_run(host).parent.mkdir(parents=True, exist_ok=True)
-        release_run(host).write_text(claim)
-    commands.calls.clear()
-    commands.claims.clear()
-    if command == "reset" or command == "restore":
-        commands.running = set(SUPPORT)
+        release_run(host).write_text(content)
 
+
+def claimed(host: Host) -> bytes | None:
+    return release_run(host).read_bytes() if release_run(host).is_file() else None
+
+
+def run_command(host: Host, command: str, name: str | None) -> None:
     match command:
         case "prepare":
             reset_database.prepare(host)
@@ -1852,10 +1861,384 @@ def test_every_helper_command_withdraws_the_release_run_claim_before_its_first_c
         case _:
             reset_database.abort(host)
 
-    changed = first_change(commands.calls)
-    assert commands.claims[:changed] == [claim] * changed
-    assert set(commands.claims[changed:]) == {CLAIM}
-    assert release_run(host).read_text() == CLAIM
+
+def matched_reads(command: str, calls: list[list[str]]) -> int:
+    reads = MATCH_READS[command]
+    return next(
+        (
+            position
+            for position, call in enumerate(calls)
+            if not any(read in " ".join(call) for read in reads)
+        ),
+        len(calls),
+    )
+
+
+def helper_command_on(
+    host: Host, commands: FakeCommands, uploads: dict[str, bytes], command: str
+) -> str | None:
+    name = None if command == "prepare" else prepared(host, uploads)
+    commands.calls.clear()
+    commands.claims.clear()
+    if command in {"reset", "restore"}:
+        commands.running = set(SUPPORT)
+    return name
+
+
+@pytest.mark.parametrize(
+    ("claim", "after"),
+    [
+        (f"{RUN}\n", f"withdrawn {RUN}\n"),
+        (None, None),
+        (f"withdrawn {OTHER_RUN}\n", f"withdrawn {OTHER_RUN}\n"),
+        ("withdrawn\n", "withdrawn\n"),
+        ("x\n", "x\n"),
+    ],
+)
+@pytest.mark.parametrize("command", ["prepare", "reset", "restore", "abort"])
+def test_a_helper_command_withdraws_the_claim_of_the_run_it_takes_over_right_after_its_match(
+    host: Host,
+    commands: FakeCommands,
+    uploads: dict[str, bytes],
+    command: str,
+    claim: str | None,
+    after: str | None,
+) -> None:
+    name = helper_command_on(host, commands, uploads, command)
+    claim_run(host, claim)
+
+    run_command(host, command, name)
+
+    matched = matched_reads(command, commands.calls)
+    assert commands.claims == [claim] * matched + [after] * (len(commands.calls) - matched)
+    assert claimed(host) == (None if after is None else after.encode())
+
+
+@pytest.mark.parametrize("command", ["reset", "restore", "abort"])
+def test_a_second_helper_command_keeps_the_first_withdrawal(
+    host: Host, commands: FakeCommands, uploads: dict[str, bytes], command: str
+) -> None:
+    claim_run(host, f"{RUN}\n")
+    name = helper_command_on(host, commands, uploads, command)
+
+    run_command(host, command, name)
+
+    assert set(commands.claims) == {f"withdrawn {RUN}\n"}
+    assert claimed(host) == f"withdrawn {RUN}\n".encode()
+
+
+@pytest.mark.parametrize("command", ["prepare", "reset", "restore", "abort"])
+def test_a_helper_command_that_cannot_read_the_claim_refuses_before_it_acts(
+    host: Host,
+    commands: FakeCommands,
+    uploads: dict[str, bytes],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    command: str,
+) -> None:
+    name = helper_command_on(host, commands, uploads, command)
+    release_run(host).unlink(missing_ok=True)
+    release_run(host).mkdir(parents=True)
+    before = left_by_a_helper(host)
+    monkeypatch.setattr(reset_database, "load_host", lambda _path: host)
+    capsys.readouterr()
+
+    status = reset_database.main(
+        [str(host.config), command, *(["--confirm", str(name)] if command in CONFIRMED else [])]
+    )
+
+    assert status == 2
+    error = (
+        f"The release run claim {release_run(host)} cannot be read ([Errno 21] Is a directory: "
+        f"'{release_run(host)}'); run the same command again once it reads."
+    )
+    assert capsys.readouterr().err == f"Refused: {error} No data was changed.\n"
+    assert matched_reads(command, commands.calls) == len(commands.calls)
+    assert left_by_a_helper(host) == before
+
+
+def left_by_a_helper(host: Host) -> tuple[bytes | None, bytes | None, bool]:
+    def content(path: Path) -> bytes | None:
+        return path.read_bytes() if path.is_file() else None
+
+    return content(host.marker), content(host.session), host.state.is_dir()
+
+
+@pytest.mark.parametrize("command", ["prepare", "reset", "restore", "abort"])
+def test_a_helper_command_syncs_a_withdrawal_an_earlier_one_left_unsynced_before_it_acts(
+    host: Host, commands: FakeCommands, uploads: dict[str, bytes], command: str
+) -> None:
+    name = helper_command_on(host, commands, uploads, command)
+    claim_run(host, f"{RUN}\n")
+    commands.fail = f"sync -f {release_run(host)}"
+    with pytest.raises(subprocess.CalledProcessError):
+        run_command(host, command, name)
+    assert claimed(host) == f"withdrawn {RUN}\n".encode()
+    commands.fail = None
+    commands.calls.clear()
+
+    run_command(host, command, name)
+
+    matched = matched_reads(command, commands.calls)
+    assert commands.calls[matched] == ["sync", "-f", str(release_run(host))]
+
+
+def restore_refused_at_a_changed_archive(
+    host: Host, commands: FakeCommands, uploads: dict[str, bytes], monkeypatch: pytest.MonkeyPatch
+) -> tuple[str, str]:
+    name = prepared(host, uploads)
+    kept_archive(host, name).write_bytes(b"tampered")
+    return "restore", name
+
+
+def restore_refused_at_an_archive_without_migrations(
+    host: Host, commands: FakeCommands, uploads: dict[str, bytes], monkeypatch: pytest.MonkeyPatch
+) -> tuple[str, str]:
+    fake_bucket(monkeypatch, {FOREIGN_OBJECT: json.dumps({}).encode()})
+    host.marker.parent.mkdir(parents=True)
+    fail_release(commands, host)
+    return "restore", FOREIGN_OBJECT
+
+
+def restore_whose_download_fails(
+    host: Host, commands: FakeCommands, uploads: dict[str, bytes], monkeypatch: pytest.MonkeyPatch
+) -> tuple[str, str]:
+    fake_bucket(monkeypatch, {})
+    host.marker.parent.mkdir(parents=True)
+    fail_release(commands, host)
+    return "restore", FOREIGN_OBJECT
+
+
+def reset_refused_at_a_changed_archive(
+    host: Host, commands: FakeCommands, uploads: dict[str, bytes], monkeypatch: pytest.MonkeyPatch
+) -> tuple[str, str]:
+    name = prepared(host, uploads)
+    kept_archive(host, name).write_bytes(b"tampered")
+    return "reset", name
+
+
+@pytest.mark.parametrize(
+    ("arrange", "status"),
+    [
+        (restore_refused_at_a_changed_archive, 2),
+        (restore_refused_at_an_archive_without_migrations, 2),
+        (restore_whose_download_fails, 1),
+        (reset_refused_at_a_changed_archive, 2),
+    ],
+)
+def test_reset_and_restore_withdraw_before_a_refusal_that_follows_their_match(
+    host: Host,
+    commands: FakeCommands,
+    uploads: dict[str, bytes],
+    monkeypatch: pytest.MonkeyPatch,
+    arrange: Callable[..., tuple[str, str]],
+    status: int,
+) -> None:
+    command, name = arrange(host, commands, uploads, monkeypatch)
+    commands.running = set(SUPPORT)
+    claim_run(host, f"{RUN}\n")
+    monkeypatch.setattr(reset_database, "load_host", lambda _path: host)
+    destroyed = len(commands.destructive_calls())
+
+    assert reset_database.main([str(host.config), command, "--confirm", name]) == status
+
+    assert claimed(host) == f"withdrawn {RUN}\n".encode()
+    assert len(commands.destructive_calls()) == destroyed
+
+
+@pytest.mark.parametrize("refusal", ["no marker", "another object"])
+@pytest.mark.parametrize("command", ["reset", "restore"])
+def test_a_refusal_before_the_match_leaves_the_claim(
+    host: Host,
+    commands: FakeCommands,
+    uploads: dict[str, bytes],
+    monkeypatch: pytest.MonkeyPatch,
+    command: str,
+    refusal: str,
+) -> None:
+    name = prepared(host, uploads)
+    commands.running = set(SUPPORT)
+    if refusal == "no marker":
+        host.marker.unlink()
+    else:
+        reset_database.reset(host, name)
+        name = FOREIGN_OBJECT
+    claim_run(host, f"{RUN}\n")
+    monkeypatch.setattr(reset_database, "load_host", lambda _path: host)
+
+    assert reset_database.main([str(host.config), command, "--confirm", name]) == 2
+
+    assert claimed(host) == f"{RUN}\n".encode()
+
+
+def promoted_over(host: Host, commands: FakeCommands, served_by: str, **session: object) -> str:
+    """The installer promoted the release in current over served_by before its maintenance ended."""
+    (host.release.parent / served_by).mkdir(exist_ok=True)
+    (host.release.parent / LATER_RELEASE).mkdir(exist_ok=True)
+    return installer_maintenance(host, commands, release=served_by, **session)
+
+
+def refusal(
+    host: Host,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    *arguments: str,
+) -> str:
+    monkeypatch.setattr(reset_database, "load_host", lambda _path: host)
+    capsys.readouterr()
+    assert reset_database.main([str(host.config), *arguments]) == 2
+    out, err = capsys.readouterr()
+    assert out == ""
+    return err
+
+
+def only_reads(calls: list[list[str]]) -> bool:
+    reads = ("--services", *BROKER_READS)
+    return all(any(read in " ".join(call) for read in reads) for call in calls)
+
+
+@pytest.mark.parametrize("target", [None, LATER_RELEASE])
+def test_restore_refuses_once_current_no_longer_names_the_release_that_served_its_archive(
+    host: Host,
+    commands: FakeCommands,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    target: str | None,
+) -> None:
+    name = promoted_over(host, commands, OLDER_RELEASE, target=target or host.release.name)
+    claim_run(host, f"{RUN}\n")
+    commands.calls.clear()
+
+    error = refusal(host, monkeypatch, capsys, "restore", "--confirm", name)
+
+    assert error == (
+        f"Refused: a restore now would start the release in {host.release} on data it did not "
+        f"serve. {moved_step(host, OLDER_RELEASE, name)} No data was changed.\n"
+    )
+    assert claimed(host) == f"{RUN}\n".encode()
+    assert commands.destructive_calls() == []
+    assert only_reads(commands.calls)
+
+
+@pytest.mark.parametrize("command", ["prepare", "abort"])
+def test_once_current_moved_the_helpers_refusals_name_no_helper_command(
+    host: Host,
+    commands: FakeCommands,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    command: str,
+) -> None:
+    name = promoted_over(host, commands, OLDER_RELEASE, target=host.release.name)
+
+    error = refusal(host, monkeypatch, capsys, command)
+
+    lead = (
+        f"{host.marker} exists: the site is in maintenance."
+        if command == "prepare"
+        else "the database changed in this maintenance; starting the previous release now would "
+        "serve it without the data it served."
+    )
+    assert error == (
+        f"Refused: {lead} {moved_step(host, OLDER_RELEASE, name)} No data was changed.\n"
+    )
+
+
+def test_a_reset_repeated_after_a_promotion_erases_nothing(
+    host: Host,
+    commands: FakeCommands,
+    uploads: dict[str, bytes],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    name = prepared(host, uploads)
+    reset_database.reset(host, name)
+    later = host.release.parent / LATER_RELEASE
+    shutil.copytree(host.release, later)
+    promoted = dataclasses.replace(host, release=later)
+    commands.live = {"accounts_tenant": 5, "django_migrations": 90}
+    commands.queues = {"default": 4}
+    commands.running = set(SUPPORT)
+    claim_run(host, f"{RUN}\n")
+    commands.calls.clear()
+
+    error = refusal(promoted, monkeypatch, capsys, "reset", "--confirm", name)
+
+    assert error == (
+        f"Refused: a reset now would erase what the release in {later} has served since. "
+        f"{moved_step(promoted, host.release.name, name)} No data was changed.\n"
+    )
+    assert commands.destructive_calls() == []
+    assert commands.live == {"accounts_tenant": 5, "django_migrations": 90}
+    assert commands.queues == {"default": 4}
+    assert claimed(host) == f"{RUN}\n".encode()
+
+
+def claimed_restore(host: Host, commands: FakeCommands) -> str:
+    return installer_maintenance(host, commands, restoring=True)
+
+
+@pytest.mark.parametrize("case", [*BROKER_CASES, "service container unchanged"])
+@pytest.mark.parametrize("command", ["prepare", "restore"])
+def test_under_a_claim_every_refusal_names_the_step_the_broker_evidence_allows(
+    host: Host,
+    commands: FakeCommands,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    command: str,
+    case: str,
+) -> None:
+    name = claimed_restore(host, commands)
+    if case in BROKER_CASES:
+        arrange_broker(case, host, commands)
+    claim_run(host, f"{RUN}\n")
+    kept = {path: path.read_bytes() for path in (host.marker, host.session, release_run(host))}
+    commands.calls.clear()
+    arguments = ["restore", "--confirm", OTHER_OBJECT] if command == "restore" else ["prepare"]
+
+    error = refusal(host, monkeypatch, capsys, *arguments)
+
+    restore = host.command(f"restore --confirm {name}")
+    if command == "prepare":
+        lead = f"{host.marker} exists: the site is in maintenance."
+        helper = (
+            f"After an interrupted prepare run {restore}; after a failed release follow 'A "
+            "release that fails during maintenance' in the deployment guide."
+        )
+    else:
+        lead = (
+            f"the database changed in this maintenance; only {name} holds the data the previous "
+            "release served."
+        )
+        helper = f"Run {restore}"
+    step = broker_step(case, host, claimed=True) if case in BROKER_CASES else helper
+    assert error == f"Refused: {lead} {step} No data was changed.\n"
+    assert {path: path.read_bytes() for path in kept} == kept
+    assert only_reads(commands.calls)
+
+
+@pytest.mark.parametrize("case", BROKER_CASES)
+def test_abort_after_a_database_change_names_the_step_the_broker_evidence_allows(
+    host: Host,
+    commands: FakeCommands,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    case: str,
+) -> None:
+    installer_maintenance(host, commands)
+    arrange_broker(case, host, commands)
+    claim_run(host, f"{RUN}\n")
+    kept = {path: path.read_bytes() for path in (host.marker, host.session, release_run(host))}
+    commands.calls.clear()
+
+    error = refusal(host, monkeypatch, capsys, "abort")
+
+    assert error == (
+        "Refused: the database changed in this maintenance; starting the previous release now "
+        f"would serve it without the data it served. {broker_step(case, host, claimed=False)} "
+        "No data was changed.\n"
+    )
+    assert {path: path.read_bytes() for path in kept} == kept
+    assert only_reads(commands.calls)
 
 
 HOLD = "run --rm --no-deps api pyracast hold_after_restore --archive "

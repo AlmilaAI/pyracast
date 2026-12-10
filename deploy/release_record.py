@@ -10,7 +10,15 @@ if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from deploy import reset_database
-from deploy.reset_database import Host, Record, Session
+from deploy.reset_database import (
+    RELEASE_NAME,
+    RUN,
+    BrokerEvidence,
+    HelperStep,
+    Host,
+    Record,
+    Session,
+)
 
 # The installer prints the name into a shell command: no whitespace, quotes, NUL or dot segments.
 OBJECT = re.compile(r"postgres(?:/[A-Za-z0-9_.-]+)+\.dump")
@@ -18,11 +26,6 @@ PRERELEASE = "-prerelease-"
 # The reset helper's marker is uuid4().hex; the installer's is {"revision", "started_at"}.
 HELPER_MARKER = re.compile(r"[0-9a-f]{32}")
 REVISION = re.compile(r"[0-9a-f]{40}")
-# install-release.sh names a release directory <commit>-<image digest prefix>.
-RELEASE_NAME = re.compile(r"[0-9a-f]{40}-[0-9a-f]{12}")
-# A Release job's run: <commit>-<run id>-<run attempt>.
-RUN = re.compile(r"[0-9a-f]{40}-[0-9]+-[0-9]+")
-WITHDRAWN = "withdrawn"
 RETRY_REFUSED = (
     "This maintenance is not this release's: an operator acted on it after the first try. The "
     "automatic retry changed nothing; release again by hand when the operator is done."
@@ -187,7 +190,7 @@ def record_session(host: Host, record: Path, target: str) -> Session:
         recorded = Session(
             marker=reset_database.marker_identity(host),
             object=name,
-            release=host.release.resolve().name,
+            release=host.release_name,
             replaced=True,
             target=target,
             # The installer stopped every writer before this dump, and serving clears it.
@@ -228,13 +231,6 @@ def restoring_session(host: Host) -> Session | None:
     return session if session is not None and session.restoring else None
 
 
-def claimed_run(host: Host) -> str | None:
-    try:
-        return host.release_run.read_text(encoding="utf-8").removesuffix("\n")
-    except FileNotFoundError:
-        return None
-
-
 def own_maintenance(host: Host) -> bool:
     """The marker and session are as the run's admitted first try left them, or gone."""
     try:
@@ -257,6 +253,24 @@ def refused(text: str) -> int:
     return 2
 
 
+def retry_verdict(host: Host, run: str) -> int | None:
+    """0 admitted, 2 refused, None when the retry is judged as a first try."""
+    unreadable = (
+        f"The release run claim {host.release_run} cannot be read as a run's; the automatic "
+        "retry changed nothing. Release again by hand."
+    )
+    try:
+        claim = reset_database.read_release_run(host)
+    except (OSError, ValueError):
+        return refused(unreadable)
+    # Another run's claim leaves this a first try; a withdrawal naming no run cannot tell whose.
+    if claim is None or claim.run not in (run, None):
+        return None
+    if not claim.withdrawn and own_maintenance(host):
+        return 0
+    return refused(RETRY_REFUSED)
+
+
 def admit(host: Host, admission: Admission) -> int:
     """The installer's one gate under the release lock: 0 admitted, 2 refused, 3 held.
 
@@ -265,26 +279,17 @@ def admit(host: Host, admission: Admission) -> int:
     """
     session = restoring_session(host)
     if session is not None:
+        recovery = reset_database.next_step_text(
+            host, session, lambda command: f"Run {command} again first."
+        )
         return refused(
             "An interrupted restore holds this maintenance; a release now would start on a partly "
-            f"restored database. Run {host.command(f'restore --confirm {session.object}')} again "
-            "first. Nothing was changed."
+            f"restored database. {recovery} Nothing was changed."
         )
-    if admission.retry:
-        unreadable = (
-            f"The release run claim {host.release_run} cannot be read as a run's; the automatic "
-            "retry changed nothing. Release again by hand."
-        )
-        try:
-            claimed = claimed_run(host)
-        except (OSError, ValueError):
-            return refused(unreadable)
-        if claimed == WITHDRAWN:
-            return refused(RETRY_REFUSED)
-        if claimed is not None and not RUN.fullmatch(claimed):
-            return refused(unreadable)
-        if claimed == admission.run:
-            return 0 if own_maintenance(host) else refused(RETRY_REFUSED)
+    if admission.retry and admission.run is not None:
+        verdict = retry_verdict(host, admission.run)
+        if verdict is not None:
+            return verdict
     if admission.revision is not None and host.marker.exists():
         print(
             f"Release {admission.revision} was not installed: production is blocked by an earlier "
@@ -295,7 +300,7 @@ def admit(host: Host, admission: Admission) -> int:
         return 3
     if admission.run is not None:
         try:
-            reset_database.write_synced(host.release_run, f"{admission.run}\n")
+            reset_database.claim_release_run(host, admission.run)
         except (OSError, subprocess.CalledProcessError):
             print(
                 f"The release run claim {host.release_run} could not be written; the release did "
@@ -306,7 +311,7 @@ def admit(host: Host, admission: Admission) -> int:
     return 0
 
 
-def recovery(host: Host) -> str:
+def recovery(host: Host, broker: BrokerEvidence) -> str:
     try:
         session = held_session(host)
     except (OSError, ValueError, TypeError) as error:
@@ -314,19 +319,30 @@ def recovery(host: Host) -> str:
             f"The maintenance session {host.session} cannot be read ({error}); the recovery "
             "helper accepts no command while the marker exists and that file cannot be read."
         )
-    if session is None or not session.replaced:
-        return (
-            f"The database is unchanged in this maintenance. Recover with: {host.command('abort')}"
-        )
-    advice = (
-        f"The database changed in this maintenance: {host.session} names {session.object}, "
-        "which holds the data the previous release served.\n"
-        "Release a forward fix, or recover with: "
-        f"{host.command(f'restore --confirm {session.object}')}"
-    )
+    step = reset_database.next_step(host, session, broker)
+    if not isinstance(step, HelperStep):
+        return step.text
+    command = host.command(step.arguments)
+    if session is None or not (session.replaced or session.restoring):
+        return f"The database is unchanged in this maintenance. Recover with: {command}"
+    advice = restore_advice(host, session, command)
     if session.quiet_since_dump is True:
         return advice
     return f"{advice}\n{HOLD_ADVICE}"
+
+
+def restore_advice(host: Host, session: Session, command: str) -> str:
+    # admit refuses every release while a restore is interrupted, so only its restore is named.
+    if session.restoring:
+        return (
+            f"An interrupted restore of {session.object} holds this maintenance, so no release is "
+            f"accepted. Recover with: {command}"
+        )
+    return (
+        f"The database changed in this maintenance: {host.session} names {session.object}, "
+        f"which holds the data the previous release served.\nRelease a forward fix, or recover "
+        f"with: {command}"
+    )
 
 
 HOLD_ADVICE = (

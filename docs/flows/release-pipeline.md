@@ -21,8 +21,8 @@ A landing on `main` reaches production through `.github/workflows/release.yml` a
   Release's own second try over the maintenance its admitted first try began. A held Release does not run
   again when the host's recovery timer later ends the maintenance.
 - A unit that ends without a status, a lost stage or a lock timeout gives 75; the job then runs the same
-  release once more, which acts only while its run's claim (`/var/lib/pyracast/release-run`) stands: every
-  reset-helper command withdraws it before its first change. Stop a release unit with `systemctl stop`,
+  release once more, which refuses while `/var/lib/pyracast/release-run` records that a reset-helper
+  command withdrew that run's claim before its first change. Stop a release unit with `systemctl stop`,
   never SIGKILL: a migration that outlives its killed client keeps its lock, and the second try ends 1 at
   `migrate --plan`.
 - A release under a marker that stood before it starts the existing PostgreSQL container before its checks,

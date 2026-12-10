@@ -15,6 +15,13 @@ import pytest
 import yaml
 
 from deploy import release_record, reset_database
+from deploy.reset_database import BrokerEvidence, BrokerVerdict
+from tests.support.reset_host import (
+    BROKER_CASES,
+    FakeCommands,
+    arrange_broker,
+    broker_step,
+)
 
 ROOT = Path(__file__).resolve().parents[1]
 DEPLOY = ROOT / "deploy"
@@ -40,10 +47,14 @@ FIRST_UPGRADE_HELPER_FILES = (
     "release_record.py",
 )
 ARCHIVE = "postgres/2026/11/18/20261118T090000Z-prereset-0123456789abcdef.dump"
-REPLACED = {"marker": "m", "object": ARCHIVE, "release": "r", "replaced": True}
+# The maintenance's current, /opt/pyracast/current, names the release directory "current" here.
+REPLACED = {"marker": "m", "object": ARCHIVE, "release": "current", "replaced": True}
 # The release directory the installer promotes in this maintenance.
 TARGET = "d" * 40 + "-0123456789ab"
 OTHER_TARGET = "e" * 40 + "-0123456789ab"
+# The release a prepared archive was dumped from, other than the one current names.
+PREPARED_UNDER = "f" * 40 + "-0123456789ab"
+UNCHANGED = BrokerEvidence(BrokerVerdict.UNCHANGED)
 # Table counts of a database whose ledger the previous release serves ("current"), one that names
 # migrations of a newer release ("newer") and a recreated, empty one.
 COUNTS = {
@@ -106,6 +117,19 @@ helper.restore_live = lambda host, archive: load(archived(archive))
 helper.table_counts = lambda host: helper.parse_counts(counts[ledger()])
 helper.release_serves = lambda host: ledger() == "current"
 helper.start_release = start_release
+
+def capture(command, **options):
+    # Current's broker image opened the broker data, and its service container runs it.
+    if "config" in command:
+        return json.dumps({"services": {"rabbitmq": {"image": "broker"}}})
+    if command[:2] == ["docker", "inspect"]:
+        labels = {"com.docker.compose.service": "rabbitmq", "com.docker.compose.oneoff": "False"}
+        return json.dumps([{"Image": "id:broker", "Config": {"Labels": labels}}])
+    if "ps" in command:
+        return "broker\\n"
+    return "id:broker\\n"
+
+helper.capture = capture
 sys.exit(helper.command_line(arguments))
 """
 # Reads the session as a helper's own guards read it.
@@ -261,7 +285,7 @@ class Maintenance:
     def ledger(self) -> str:
         return str(json.loads((self.state / "database.json").read_text(encoding="utf-8")))
 
-    def prepare(self) -> None:
+    def prepare(self, release: str = "current") -> None:
         identity = "prepared-identity"
         reset_database.write_synced(self.host.marker, identity)
         self.host.state.mkdir(exist_ok=True)
@@ -283,7 +307,7 @@ class Maintenance:
         session = reset_database.Session(
             marker=identity,
             object=ARCHIVE,
-            release="previous",
+            release=release,
             replaced=False,
             quiet_since_dump=True,
         )
@@ -383,6 +407,16 @@ def counted_copy(_host: reset_database.Host, archive: Path) -> Iterator[Callable
 def unsynced(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(reset_database, "sync", lambda path: None)
     monkeypatch.setattr(reset_database, "throwaway_copy", counted_copy)
+
+
+@pytest.fixture(autouse=True)
+def broker(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> FakeCommands:
+    """The broker reads a next-step text makes: current's image opened the data and serves it."""
+    commands = FakeCommands(tmp_path)
+    monkeypatch.setattr(
+        reset_database, "capture", lambda command, **_options: commands(command).stdout
+    )
+    return commands
 
 
 def test_the_stop_path_keeps_the_notice_only_for_a_helper_that_runs_beside_it() -> None:
@@ -486,7 +520,7 @@ def test_the_printed_recovery_serves_what_the_previous_release_served(
     root = helper_root(helper, tmp_path)
     maintenance, kept = maintenance_after(tmp_path / "host", scenario)
     arguments = "abort" if kept is None else f"restore --confirm {kept}"
-    printed = release_record.recovery(maintenance.host)
+    printed = release_record.recovery(maintenance.host, UNCHANGED)
 
     result = run_helper(root, maintenance.state, arguments)
 
@@ -537,7 +571,7 @@ def test_an_unreadable_session_is_named_and_no_recovery_is_printed(
     maintenance.host.state.mkdir()
     maintenance.host.session.write_text(content, encoding="utf-8")
 
-    printed = release_record.recovery(maintenance.host)
+    printed = release_record.recovery(maintenance.host, UNCHANGED)
 
     assert str(maintenance.host.session) in printed
     assert "reset_database.py" not in printed
@@ -575,14 +609,14 @@ def test_the_record_names_this_runs_dump_when_no_session_holds_the_marker(
 
 def test_the_record_keeps_a_prepared_reset_archive_and_marks_it_replaced(tmp_path: Path) -> None:
     maintenance = Maintenance(tmp_path / "host")
-    maintenance.prepare()
+    maintenance.prepare(release=PREPARED_UNDER)
 
     maintenance.release(migrates=True)
 
     assert json.loads(maintenance.host.session.read_text(encoding="utf-8")) == {
         "marker": "prepared-identity",
         "object": ARCHIVE,
-        "release": "previous",
+        "release": PREPARED_UNDER,
         "replaced": True,
         "target": TARGET,
         "quiet_since_dump": True,
@@ -965,7 +999,7 @@ def test_the_record_command_prints_the_recovery_point_and_the_recovery_reads_it(
     assert release_record.main(["/etc/pyracast/host.json", "record", record, TARGET]) == 0
     assert name in capsys.readouterr().out
     assert maintenance.host.command(f"restore --confirm {name}") in release_record.recovery(
-        maintenance.host
+        maintenance.host, UNCHANGED
     )
     assert release_record.main(["/etc/pyracast/host.json"]) == 2
 
@@ -1369,6 +1403,54 @@ def test_a_second_try_refuses_once_a_helper_command_withdrew_the_claim(
     assert gate.claimed() == b"withdrawn\n"
 
 
+@pytest.mark.parametrize("marker", [None, "installer", "helper", "empty"])
+def test_a_second_try_refuses_once_a_helper_command_withdrew_its_own_runs_claim(
+    gate: Gate, capsys: pytest.CaptureFixture[str], marker: str | None
+) -> None:
+    if marker is not None:
+        gate.mark(marker)
+    gate.claim(f"withdrawn {RUN}\n")
+
+    assert admitted(capsys, "--automatic", HELD_REVISION, "--run", RUN, "--retry") == (
+        2,
+        RETRY_REFUSED,
+    )
+
+    assert gate.claimed() == f"withdrawn {RUN}\n".encode()
+
+
+@pytest.mark.parametrize(
+    ("marker", "automatic", "admits"),
+    [
+        (None, True, True),
+        ("installer", True, False),
+        ("helper", True, False),
+        ("helper", False, True),
+    ],
+)
+def test_a_second_try_after_another_runs_withdrawal_is_judged_as_a_first_try(
+    gate: Gate,
+    capsys: pytest.CaptureFixture[str],
+    marker: str | None,
+    automatic: bool,
+    admits: bool,
+) -> None:
+    if marker is not None:
+        gate.mark(marker)
+    gate.claim(f"withdrawn {OTHER_RUN}\n")
+    before = gate.claimed()
+    options = [*(["--automatic", HELD_REVISION] if automatic else []), "--run", RUN, "--retry"]
+
+    status = admitted(capsys, *options)
+
+    if admits:
+        assert status == (0, "")
+        assert gate.claimed() == f"{RUN}\n".encode()
+    else:
+        assert status == (3, hold_text(gate))
+        assert gate.claimed() == before
+
+
 @pytest.mark.parametrize("claim", ["x\n", f"{RUN} more\n", f"{RUN} \n", f"{RUN}\n\n", ""])
 def test_a_second_try_refuses_a_claim_that_names_no_run(
     gate: Gate, capsys: pytest.CaptureFixture[str], claim: str
@@ -1428,11 +1510,16 @@ def test_a_claim_that_cannot_be_written_stops_the_release(
         (None, ["--automatic", HELD_REVISION, "--run", OTHER_RUN]),
     ],
 )
+@pytest.mark.parametrize("replaced", [True, False])
 def test_an_interrupted_restore_refuses_before_the_claim_is_read(
-    gate: Gate, capsys: pytest.CaptureFixture[str], claim: str | None, options: list[str]
+    gate: Gate,
+    capsys: pytest.CaptureFixture[str],
+    claim: str | None,
+    options: list[str],
+    replaced: bool,
 ) -> None:
     gate.mark("helper")
-    gate.hold(restoring=True)
+    gate.hold(restoring=True, replaced=replaced)
     gate.claim(claim)
     before = gate.claimed()
     restore = gate.host.command(f"restore --confirm {PRERESET}")
@@ -1444,6 +1531,35 @@ def test_an_interrupted_restore_refuses_before_the_claim_is_read(
     )
 
     assert gate.claimed() == before
+
+
+@pytest.mark.parametrize("case", [*BROKER_CASES, "service container unchanged"])
+def test_a_claimed_restore_refuses_a_release_with_the_step_the_broker_evidence_allows(
+    gate: Gate, broker: FakeCommands, capsys: pytest.CaptureFixture[str], case: str
+) -> None:
+    gate.mark("helper")
+    gate.hold(restoring=True)
+    if case in BROKER_CASES:
+        arrange_broker(case, gate.host, broker)
+    gate.claim(f"{RUN}\n")
+    kept = {path: path.read_bytes() for path in (gate.host.marker, gate.host.session)}
+    restore = gate.host.command(f"restore --confirm {PRERESET}")
+    step = (
+        broker_step(case, gate.host, claimed=True)
+        if case in BROKER_CASES
+        else f"Run {restore} again first."
+    )
+
+    assert admitted(capsys, "--run", RUN) == (
+        2,
+        "An interrupted restore holds this maintenance; a release now would start on a partly "
+        f"restored database. {step} Nothing was changed.\n",
+    )
+
+    assert gate.claimed() == f"{RUN}\n".encode()
+    assert {path: path.read_bytes() for path in kept} == kept
+    reads = (" config --format json --no-env-resolution", " ps --all --quiet rabbitmq", "inspect")
+    assert all(any(read in " ".join(call) for read in reads) for call in broker.calls)
 
 
 @pytest.mark.parametrize(
@@ -1486,7 +1602,7 @@ def advice_for(tmp_path: Path, session: dict[str, object] | None) -> tuple[Maint
     if session is not None:
         maintenance.host.state.mkdir()
         maintenance.host.session.write_text(json.dumps(session), encoding="utf-8")
-    return maintenance, release_record.recovery(maintenance.host)
+    return maintenance, release_record.recovery(maintenance.host, UNCHANGED)
 
 
 @pytest.mark.parametrize(
@@ -1541,3 +1657,21 @@ def test_the_released_helper_restores_a_quiet_session_this_checkout_recorded(
     assert result.returncode == 0, result.stderr
     assert (maintenance.state / "served").read_text(encoding="utf-8") == "current"
     assert not maintenance.host.marker.exists()
+
+
+def test_the_released_helpers_bare_withdrawal_still_refuses_the_retry(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root = released_helper(tmp_path / "released")
+    maintenance = cli_host(tmp_path, monkeypatch)
+    maintenance.release(migrates=False)
+    assert release_record.main(["/etc/pyracast/host.json", "admit", "--run", RUN]) == 0
+    assert maintenance.host.release_run.read_bytes() == f"{RUN}\n".encode()
+
+    result = run_helper(root, maintenance.state, "abort")
+
+    assert result.returncode == 0, result.stderr
+    assert maintenance.host.release_run.read_bytes() == b"withdrawn\n"
+    capsys.readouterr()
+    assert release_record.main(["/etc/pyracast/host.json", "admit", "--run", RUN, "--retry"]) == 2
+    assert capsys.readouterr().err == RETRY_REFUSED
