@@ -4,7 +4,12 @@ from datetime import UTC, date, datetime, time, timedelta
 import pytest
 
 from pyracast.accounts.authorization import Platform
-from pyracast.incidents.detection_state import DetectionDataStatus, OutageDetectionScan
+from pyracast.incidents.detection_state import (
+    DetectionDataStatus,
+    OutageDetectionScan,
+    OutageReferenceDecision,
+    OutageReferenceSource,
+)
 from pyracast.incidents.models import OutageCandidate, PlantIncident
 from pyracast.method_forecasts.outage_runtime import (
     _claim,
@@ -16,12 +21,14 @@ from tests.support.metering import connect, disconnect
 from tests.support.outage_scan import (
     STOP_THEN_RECOVERY,
     candidates_page,
+    configuration_of,
+    decision_evidence,
     earlier_configuration,
     edit_outage,
-    finish_outage,
     history_limit,
     listed_ids,
     new_scan,
+    record_outage,
     restart,
     scan_days,
     scan_through,
@@ -169,9 +176,14 @@ def test_a_record_wholly_before_the_first_scanned_day_owes_nothing(
     site, scan, stop = december_scan(monkeypatch)
     ids = listed_ids(site)
     assert ids == [stop.pk]
-    record = stations_record(site, date(2026, 10, 10), [3, 7])
-
-    finish_outage(site, record, ends_at=site_midnight(site, date(2026, 10, 20)))
+    record_outage(
+        site.system,
+        site.plant,
+        site_midnight(site, date(2026, 10, 10)),
+        site_midnight(site, date(2026, 10, 20)),
+        "stations_out",
+        stations=[3, 7],
+    )
 
     unrestarted(site, scan, ids)
 
@@ -234,6 +246,13 @@ def test_only_a_seeding_transaction_writes_the_first_scanned_day(
 
     changed = SCANNED - 2 * DAY
     earlier_configuration(site, monkeypatch, at(changed, 6))
+    current = configuration_of(site)
+    OutageReferenceDecision.objects.create(
+        configuration=current,
+        meter_identity_id=None,
+        source=OutageReferenceSource.SOLCAST,
+        evidence=decision_evidence(current),
+    )
     due(scan)
     after_change = _claim(scan.pk, MORNING)
     assert after_change is not None

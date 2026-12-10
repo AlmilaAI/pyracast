@@ -6717,12 +6717,13 @@
                     "reference_unverified",
                     "missing_reference",
                     "missing_production",
+                    "recorded_outage",
                     "missing_weather",
                     "insufficient_support",
                     "unsupported_configuration"
                 ],
                 "type": "string",
-                "description": "* `pending` - Pending\n* `available` - Evidence available\n* `reference_unverified` - Outage reference unverified\n* `missing_reference` - Selected outage reference unavailable\n* `missing_production` - Measured production unavailable\n* `missing_weather` - Snow and frost conditions unavailable\n* `insufficient_support` - Insufficient comparable intervals\n* `unsupported_configuration` - Technical details unavailable"
+                "description": "* `pending` - Pending\n* `available` - Evidence available\n* `reference_unverified` - Outage reference unverified\n* `missing_reference` - Selected outage reference unavailable\n* `missing_production` - Measured production unavailable\n* `recorded_outage` - Recorded outage\n* `missing_weather` - Snow and frost conditions unavailable\n* `insufficient_support` - Insufficient comparable intervals\n* `unsupported_configuration` - Technical details unavailable"
             },
             "DispatcherPhaseEnum": {
                 "enum": [

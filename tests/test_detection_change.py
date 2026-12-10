@@ -6,6 +6,7 @@ from pyracast.incidents.capacity_in_service import (
     DetectionInputs,
     PartialOutage,
     first_detection_change,
+    merged_spans,
 )
 from pyracast.irradiance import local_day_bounds
 from pyracast.plants.capacity import Row
@@ -136,3 +137,37 @@ def test_the_first_day_whose_detection_inputs_change(
     before: DetectionInputs, after: DetectionInputs, since: date | None, first_changed: date | None
 ) -> None:
     assert first_detection_change(ROWS, before, after, ZONE, since=since) == first_changed
+
+
+@pytest.mark.parametrize(
+    ("spans", "merged"),
+    [
+        pytest.param(
+            (stop(D, D + DAY), stop(D + DAY, D + 2 * DAY)),
+            (stop(D, D + 2 * DAY),),
+            id="touching",
+        ),
+        pytest.param(
+            (stop(D + 3 * DAY, D + 4 * DAY), stop(D, None)), (stop(D, None),), id="open-absorbs"
+        ),
+        pytest.param(
+            (stop(D, D + DAY), stop(D + 2 * DAY, None)),
+            (stop(D, D + DAY), stop(D + 2 * DAY, None)),
+            id="apart",
+        ),
+    ],
+)
+def test_hidden_spans_merge_where_they_touch(
+    spans: tuple[tuple[datetime, datetime | None], ...],
+    merged: tuple[tuple[datetime, datetime | None], ...],
+) -> None:
+    assert merged_spans(spans) == merged
+
+
+def test_a_stop_that_starts_where_another_ends_changes_no_hidden_hour() -> None:
+    before = inputs(hidden=(stop(D - 10 * DAY, D - 5 * DAY),))
+    after = inputs(
+        hidden=merged_spans((stop(D - 10 * DAY, D - 7 * DAY), stop(D - 7 * DAY, D - 5 * DAY)))
+    )
+
+    assert first_detection_change(ROWS, before, after, ZONE, since=None) is None

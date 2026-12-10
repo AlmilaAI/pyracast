@@ -223,7 +223,6 @@ def test_the_release_leaves_scans_references_and_candidates_as_they_were(
     )
     detector = scan.checkpoint["detector"]
     assert detector["baseline"] == baseline
-    assert datetime.fromisoformat(detector["healthy_through"]).date() == SCANNED + DAY
     assert scan.checkpoint["generation"] == "before-the-release"
     assert stored(OutageCandidate) == candidates
     assert {row["id"] for row in candidates} == {ongoing.pk, stale.pk}

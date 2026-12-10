@@ -48,7 +48,7 @@ from pyracast.method_forecasts.outage_runtime import (
 from pyracast.method_forecasts.outage_sources import PowerEvidence
 from pyracast.openmeteo.client import OpenMeteoError
 from pyracast.openmeteo.satellite import SatelliteRequest, SatelliteSeries
-from pyracast.plants.models import PlantEvent
+from pyracast.plants.models import PlantConfiguration, PlantEvent
 from pyracast.plants.outage_signals import initial_checkpoint
 from pyracast.update_clock import update_windows
 from tests.support.concurrency import (
@@ -1149,12 +1149,12 @@ def test_a_partial_write_over_scanned_days_restarts_the_scan_like_a_fresh_one(
     claim = _claim(scan.pk, MORNING)
 
     assert claim is not None
-    scan.refresh_from_db()
-    assert scan.processed_through == history_limit(site) - DAY
-    assert scan.checkpoint["generation"] not in (None, generation)
-    assert scan.restart_owed_from is None
-    assert (scan.restart_owed_configuration_id, scan.restart_owed_meter_id) == (None, None)
-    assert scan.scanned_from == history_limit(site)
+    paid = OutageDetectionScan.objects.get(pk=scan.pk)
+    assert paid.processed_through == history_limit(site) - DAY
+    assert paid.checkpoint["generation"] not in (None, generation)
+    assert paid.restart_owed_from is None
+    assert (paid.restart_owed_configuration_id, paid.restart_owed_meter_id) == (None, None)
+    assert paid.scanned_from == history_limit(site)
     stop.refresh_from_db()
     assert stop.retired_at is not None
     reviewed.refresh_from_db()
@@ -1167,9 +1167,9 @@ def test_a_partial_write_over_scanned_days_restarts_the_scan_like_a_fresh_one(
 
     _publish(claim, evaluate_claim(claim, MORNING), MORNING)
     scan_through(scan, TODAY - DAY)
-    scan.refresh_from_db()
-    assert scan.restart_owed_from is None
-    assert scan.data_status != "pending"
+    replayed = OutageDetectionScan.objects.get(pk=scan.pk)
+    assert replayed.restart_owed_from is None
+    assert replayed.data_status != "pending"
     restarted = pending_cards(site)
     linked = site.client.post(
         candidate_path(site, card_9, "link"),
@@ -1196,9 +1196,11 @@ def derating_site(
     *,
     label: str = "",
 ) -> CapacitySite:
-    """130 MWp under GHI 600 W/m² from YESTERDAY - 60, producing `share` of 78 MWh an hour."""
+    """Fixed 130 MWp under GHI 600 W/m² from YESTERDAY - 60, producing `share` of 78 MWh an
+    hour: on horizontal radiation its expected energy has no season to drift with."""
     first = YESTERDAY - 60 * DAY
     site = make_capacity_site(monkeypatch, [period(first, 100, 130, 28)], label=label)
+    PlantConfiguration.objects.filter(pk=configuration_of(site).pk).update(mounting_type="fixed")
     for offset in range(63):
         day = first + offset * DAY
         readings(site.system, site.plant, day, set(), healthy_mwh=78 * share(day))

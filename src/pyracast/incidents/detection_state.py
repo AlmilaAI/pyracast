@@ -31,6 +31,7 @@ class DetectionDataStatus(models.TextChoices):
     REFERENCE_UNVERIFIED = "reference_unverified", "Outage reference unverified"
     MISSING_REFERENCE = "missing_reference", "Selected outage reference unavailable"
     MISSING_PRODUCTION = "missing_production", "Measured production unavailable"
+    RECORDED_OUTAGE = "recorded_outage", "Recorded outage"
     MISSING_WEATHER = "missing_weather", "Snow and frost conditions unavailable"
     INSUFFICIENT_SUPPORT = "insufficient_support", "Insufficient comparable intervals"
     UNSUPPORTED_CONFIGURATION = "unsupported_configuration", "Technical details unavailable"
@@ -48,9 +49,32 @@ class OutageDetectionScan(models.Model):
         max_length=30, choices=DetectionDataStatus, default=DetectionDataStatus.PENDING
     )
     checkpoint = models.JSONField(default=dict)
+    # The first day the current checkpoint read; null reads as unbounded below.
+    scanned_from = models.DateField(null=True)
+    # Set by an outage write that changed what the scan read; only a restart clears it.
+    restart_owed_from = models.DateField(null=True)
+    restart_owed_configuration = models.ForeignKey(
+        "plants.PlantConfiguration", null=True, on_delete=models.CASCADE, related_name="+"
+    )
+    restart_owed_meter = models.ForeignKey(
+        EpiasConnectionRevision, null=True, on_delete=models.CASCADE, related_name="+"
+    )
 
     class Meta:
-        constraints = (choices_check("data_status", DetectionDataStatus),)
+        constraints = (
+            choices_check("data_status", DetectionDataStatus),
+            models.CheckConstraint(
+                condition=models.Q(
+                    restart_owed_from__isnull=True,
+                    restart_owed_configuration__isnull=True,
+                    restart_owed_meter__isnull=True,
+                )
+                | models.Q(
+                    restart_owed_from__isnull=False, restart_owed_configuration__isnull=False
+                ),
+                name="%(class)s_restart_owed_chk",
+            ),
+        )
 
 
 def has_scanned(scan: OutageDetectionScan | None, configuration_id: int, day: date) -> bool:

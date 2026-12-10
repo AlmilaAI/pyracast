@@ -4,7 +4,8 @@ from datetime import datetime
 
 from django.db.models import OuterRef, Subquery
 
-from pyracast.incidents.candidates import scan_scope_candidates
+from pyracast.incidents.candidates import owed_restart_candidates, scan_scope_candidates
+from pyracast.incidents.detection_state import OutageDetectionScan
 from pyracast.incidents.models import (
     OutageCandidate,
     OutageCandidateEvidence,
@@ -113,3 +114,15 @@ def retire_scan_results(
     OutageCandidate.objects.bulk_update(
         reviewed, ("tracked_from", "tracked_through", "tracked_support")
     )
+
+
+def pay_owed_restart(scan: OutageDetectionScan, retired_at: datetime) -> None:
+    """Retire exactly the cards the debt hid and clear it; the caller resets the checkpoint
+    and saves the scan, whose stored row still holds the debt here."""
+    rows = list(owed_restart_candidates(scan.plant_id).select_for_update().order_by("pk"))
+    for row in rows:
+        row.retired_at = retired_at
+    OutageCandidate.objects.bulk_update(rows, ("retired_at",))
+    scan.restart_owed_from = None
+    scan.restart_owed_configuration = None
+    scan.restart_owed_meter = None

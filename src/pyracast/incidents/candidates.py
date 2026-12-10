@@ -5,7 +5,7 @@ from itertools import chain
 from typing import TYPE_CHECKING, Any, Literal, cast
 
 from django.db import transaction
-from django.db.models import CharField, OuterRef, Q, QuerySet, Value
+from django.db.models import CharField, F, Q, QuerySet, Value
 from django.db.models.functions import Cast, Coalesce
 from django.utils import timezone
 
@@ -14,6 +14,7 @@ from pyracast.accounts.models import WorkspaceRole
 from pyracast.errors import ConflictError, DomainError, ErrorCode
 from pyracast.incidents.detection_state import DetectionDataStatus, current_scan
 from pyracast.incidents.models import (
+    PARTIAL_EFFECTS,
     OutageCandidate,
     OutageCandidateEvidence,
     OutagePriority,
@@ -99,12 +100,29 @@ def _overlaps(first: Iterable[Interval], second: tuple[Interval, ...]) -> bool:
     return any(start < upper and end > lower for start, end in first for lower, upper in second)
 
 
+def _under_partial_record(row: OutageCandidate, packet: tuple[Interval, ...]) -> bool:
+    """A signal where the card's partial record is in force was judged against the capacity
+    that record leaves, so it is a further loss, not the card's event."""
+    incident = row.incident
+    return (
+        incident is not None
+        and incident.cancelled_at is None
+        and incident.effect in PARTIAL_EFFECTS
+        and any(
+            end > incident.starts_at and (incident.ends_at is None or start < incident.ends_at)
+            for start, end in packet
+        )
+    )
+
+
 def _same_event(
     plant_id: int, signal: OutageSignal, packet: tuple[Interval, ...]
 ) -> OutageCandidate | None:
-    rows = OutageCandidate.objects.filter(
-        plant_id=plant_id, kind=signal.kind, retired_at__isnull=True
-    ).order_by("pk")
+    rows = (
+        OutageCandidate.objects.filter(plant_id=plant_id, kind=signal.kind, retired_at__isnull=True)
+        .select_related("incident")
+        .order_by("pk")
+    )
     scope = _scope(signal.evidence)
     reference = _reference_scope(signal.evidence)
     same_start = Q(tracked_from=signal.starts_at) | Q(starts_at=signal.starts_at)
@@ -116,7 +134,7 @@ def _same_event(
         rows.filter(same_start),
         (row for row in overlaps if _overlaps(_intervals(row.tracked_support), packet)),
     ):
-        if _scope(row.evidence) != scope:
+        if _scope(row.evidence) != scope or _under_partial_record(row, packet):
             continue
         if _reference_scope(row.evidence) == reference:
             return row
@@ -247,11 +265,11 @@ def sync_signals(
 
 
 def with_evidence_meter(
-    versions: QuerySet[OutageCandidateEvidence], meter_identity: int | OuterRef | None
+    versions: QuerySet[OutageCandidateEvidence], meter_identity: int | F | None
 ) -> QuerySet[OutageCandidateEvidence]:
     expected = (
         Coalesce(Cast(meter_identity, CharField()), Value(""))
-        if isinstance(meter_identity, OuterRef)
+        if isinstance(meter_identity, F)
         else ""
         if meter_identity is None
         else str(meter_identity)
@@ -277,17 +295,42 @@ def with_evidence_meter(
 
 
 def scan_scope_candidates(
-    plant_id: int, *, configuration_id: int, meter_identity_id: int | None
+    plant_id: int, *, configuration_id: int | F, meter_identity_id: int | F | None
 ) -> QuerySet[OutageCandidate]:
-    """The unretired candidates a scan of this configuration and meter found."""
+    """The unretired candidates a scan of this configuration and meter found; the scope may
+    be read from the plant's scan row by an expression over the candidate's evidence."""
     in_scope = with_evidence_meter(
-        OutageCandidateEvidence.objects.filter(
+        OutageCandidateEvidence.objects.alias(
+            evidence_configuration=KeyTextTransform("configuration_id", "candidate__evidence")
+        ).filter(
             candidate__plant_id=plant_id,
-            candidate__evidence__configuration_id=configuration_id,
+            evidence_configuration=Cast(
+                configuration_id if isinstance(configuration_id, F) else Value(configuration_id),
+                CharField(),
+            ),
         ),
         meter_identity_id,
     ).values("candidate_id")
     return OutageCandidate.objects.filter(pk__in=in_scope, retired_at__isnull=True)
+
+
+_OWED = "candidate__plant__outagedetectionscan__restart_owed_"
+
+
+def owed_restart_candidates(plant_id: int) -> QuerySet[OutageCandidate]:
+    """The pending cards the restart the plant's scan owes will replace, read in the same
+    statement as the debt: hidden from the write's commit until the restart retires them."""
+    return scan_scope_candidates(
+        plant_id,
+        configuration_id=F(f"{_OWED}configuration_id"),
+        meter_identity_id=F(f"{_OWED}meter_id"),
+    ).filter(review_status=OutageReviewStatus.PENDING)
+
+
+def available_candidates(plant: Plant) -> QuerySet[OutageCandidate]:
+    return OutageCandidate.objects.filter(plant=plant, retired_at__isnull=True).exclude(
+        pk__in=owed_restart_candidates(plant.pk).values("pk")
+    )
 
 
 def pending_intervals_as_of(
@@ -367,9 +410,7 @@ def review_candidate(
 ) -> OutageCandidate:
     actor = authorize_change(access, tenant_id, role=WorkspaceRole.ADMIN).user
     plant = lock_incident_plant(tenant_id, region_id, plant_id)
-    row = OutageCandidate.objects.select_for_update().get(
-        pk=candidate_id, plant=plant, retired_at__isnull=True
-    )
+    row = available_candidates(plant).select_for_update().get(pk=candidate_id)
     if (
         row.revision != expected_revision
         or row.review_status != OutageReviewStatus.PENDING

@@ -1029,9 +1029,9 @@ def test_data_status_distinguishes_low_sun_and_partial_meter_evidence() -> None:
     begin = datetime(2026, 11, 8, 8, tzinfo=UTC)
     known = DetectionHour(begin, begin + HOUR, (ReferencePiece(1, 9, 1),), 2)
     missing = DetectionHour(begin + HOUR, begin + 2 * HOUR, (ReferencePiece(1, 9, 1),), None)
-    assert _source_status(()) == "insufficient_support"
-    assert _source_status((known, missing)) == "missing_production"
-    assert _source_status((known,)) == "insufficient_support"
+    assert _source_status((), lambda _hour: False) == "insufficient_support"
+    assert _source_status((known, missing), lambda _hour: False) == "missing_production"
+    assert _source_status((known,), lambda _hour: False) == "insufficient_support"
 
 
 def test_persistent_recovery_evidence_includes_the_recovery_witness() -> None:

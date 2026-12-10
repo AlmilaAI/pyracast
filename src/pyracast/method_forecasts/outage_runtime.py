@@ -1,6 +1,6 @@
 import logging
-from collections.abc import Iterable, Mapping
-from dataclasses import dataclass, replace
+from collections.abc import Callable, Iterable, Mapping
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta
 from math import fsum
 from typing import NotRequired, TypedDict, cast
@@ -20,11 +20,16 @@ from pyracast.background.failures import log_failure, queue_full
 from pyracast.forecast_method.contract import DatedFacts
 from pyracast.incidents.candidate_retirement import (
     CandidateScope,
+    pay_owed_restart,
     retire_scan_results,
     withdraw_unbacked_candidates,
 )
 from pyracast.incidents.candidates import sync_signals
-from pyracast.incidents.capacity_in_service import capacity_in_service
+from pyracast.incidents.capacity_in_service import (
+    DetectionInputs,
+    capacity_in_service,
+    detection_inputs,
+)
 from pyracast.incidents.detection_state import (
     DetectionDataStatus,
     OutageDetectionScan,
@@ -33,6 +38,7 @@ from pyracast.incidents.detection_state import (
     current_outage_meter_revisions,
     has_scanned,
 )
+from pyracast.incidents.evidence import current_incident_revision_ids, pinned_incidents
 from pyracast.incidents.models import OutageCandidate, OutageCandidateKind, OutageReviewStatus
 from pyracast.irradiance import local_day_bounds
 from pyracast.metering.meter_periods import meter_period_jobs
@@ -76,6 +82,7 @@ from pyracast.plants.capacity import (
 )
 from pyracast.plants.events import record_plant_event
 from pyracast.plants.forecasting import power_limit
+from pyracast.plants.incident_policy import hides_detection_hours
 from pyracast.plants.measurements import select_measurements
 from pyracast.plants.models import Plant, PlantConfiguration, PlantEventAction, active_plant
 from pyracast.plants.outage_signals import (
@@ -134,6 +141,10 @@ class ScanClaim:
     # One instant under the plant lock: the measurement cutoff and the days still being collected.
     measured_at: datetime | None = None
     collecting: frozenset[date] = frozenset()
+    # The outage records the claim read under the plant lock over this window, its days.
+    incident_window: tuple[datetime, datetime] | None = None
+    incident_revision_ids: tuple[int, ...] = ()
+    detection_inputs: DetectionInputs = field(default_factory=lambda: DetectionInputs((), ()))
 
 
 @dataclass(frozen=True, slots=True)
@@ -539,16 +550,20 @@ def _restart_scan(
 ) -> None:
     """Leave the scan as a fresh one would start: nothing it found or learned before is kept."""
     first, today = _history_start(configuration, now, identity)
+    retired_at = timezone.now()
+    # Every restart pays an owed one: the cards it hid go with it, whichever scope is seeded.
+    pay_owed_restart(scan, retired_at)
     # Read after the plant lock: a publication committed while the caller waited precedes it.
     retire_scan_results(
         scan.plant_id,
         configuration_id=configuration.pk,
         meter_identity_id=identity,
-        retired_at=timezone.now(),
+        retired_at=retired_at,
     )
     decision = _steering_decision(configuration, identity)
     scan.configuration = configuration
     scan.processed_through = first - DAY if first <= today else None
+    scan.scanned_from = first if first <= today else None
     scan.last_usable_at = None
     scan.evaluated_at = None
     scan.data_status = DetectionDataStatus.PENDING
@@ -614,6 +629,9 @@ def _claim(scan_id: int, now: datetime | None = None) -> ScanClaim | None:
     meter = _meter_identity(configuration)
     checkpoint = cast(StoredCheckpoint, scan.checkpoint)
     identity = _checkpoint_meter(scan, configuration, meter)
+    if scan.restart_owed_from is not None:
+        _restart_scan(scan, configuration, identity, now, actor_id=None)
+        checkpoint = cast(StoredCheckpoint, scan.checkpoint)
     decision = _steering_decision(configuration, identity)
     _reconcile_candidates(configuration, decision, now)
     if meter.identity is None and identity is not None:
@@ -645,12 +663,22 @@ def _claim(scan_id: int, now: datetime | None = None) -> ScanClaim | None:
     scan.claimed_until = lease_end
     scan.save(update_fields=("claimed_until",))
     link = EpiasConnection.objects.filter(plant=plant).first()
+    window = (
+        (
+            local_day_bounds(first, configuration.timezone)[0],
+            local_day_bounds(last, configuration.timezone)[1],
+        )
+        if first <= last
+        else None
+    )
+    revision_ids = _incident_revision_ids(plant.pk, window)
+    inputs = detection_inputs(pinned_incidents(plant.pk, list(revision_ids)))
     return ScanClaim(
         scan_id=scan.pk,
         configuration=configuration,
         capacity_id=capacity.pk,
         capacity_rows=rows,
-        capacity_in_service=capacity_in_service(rows, (), configuration.timezone),
+        capacity_in_service=capacity_in_service(rows, inputs.partial, configuration.timezone),
         lease_end=lease_end,
         generation=checkpoint.get("generation"),
         requested_by_id=checkpoint.get("requested_by_id"),
@@ -667,7 +695,17 @@ def _claim(scan_id: int, now: datetime | None = None) -> ScanClaim | None:
         collecting=(
             _collecting(link, configuration, first, last) if identity is not None else frozenset()
         ),
+        incident_window=window,
+        incident_revision_ids=revision_ids,
+        detection_inputs=inputs,
     )
+
+
+def _incident_revision_ids(
+    plant_id: int, window: tuple[datetime, datetime] | None
+) -> tuple[int, ...]:
+    """Under the plant lock, with no time cutoff: every committed outage write is read."""
+    return () if window is None else current_incident_revision_ids(plant_id, *window)
 
 
 def _satellite(claim: ScanClaim, start: datetime, end: datetime) -> SatelliteSeries | None:
@@ -689,16 +727,32 @@ def _satellite(claim: ScanClaim, start: datetime, end: datetime) -> SatelliteSer
         return None
 
 
-def _source_status(hours: tuple[DetectionHour, ...]) -> DetectionDataStatus:
+def _source_status(
+    hours: tuple[DetectionHour, ...], recorded_outage: Callable[[DetectionHour], bool]
+) -> DetectionDataStatus:
     if not hours:
         return DetectionDataStatus.INSUFFICIENT_SUPPORT
-    if not any(hour.valid_actual is not None for hour in hours):
-        return DetectionDataStatus.MISSING_PRODUCTION
+    unread = [hour for hour in hours if hour.valid_actual is None]
+    missing = (
+        DetectionDataStatus.RECORDED_OUTAGE
+        if all(map(recorded_outage, unread))
+        else DetectionDataStatus.MISSING_PRODUCTION
+    )
+    if len(unread) == len(hours):
+        return missing
     if not all(hour.reference for hour in hours):
         return DetectionDataStatus.MISSING_REFERENCE
-    if not all(hour.valid_actual is not None for hour in hours):
-        return DetectionDataStatus.MISSING_PRODUCTION
+    if unread:
+        return missing
     return DetectionDataStatus.INSUFFICIENT_SUPPORT
+
+
+def _hidden_hour(inputs: DetectionInputs) -> Callable[[DetectionHour], bool]:
+    """Whether one span of a full or unknown-effect record covers the whole hour."""
+    return lambda hour: any(
+        start <= hour.starts_at and (end is None or hour.ends_at <= end)
+        for start, end in inputs.hidden
+    )
 
 
 def _day_iterator(start: date, end: date) -> Iterable[date]:
@@ -795,11 +849,21 @@ def evaluate_claim(claim: ScanClaim, now: datetime) -> ScanResult:
     awaiting_recovery = _open_short_stops(
         claim, CandidateScope(configuration.pk, claim.measured_identity, source, model)
     )
+    hidden = _hidden_hour(claim.detection_inputs)
     if claim.start_day <= claim.end_day:
         zone = configuration.timezone
         start = local_day_bounds(claim.start_day, zone)[0]
         end = local_day_bounds(claim.end_day, zone)[1]
-        measured = measured_hours(select_measurements(configuration, start, end, now)[0])
+        measured = measured_hours(
+            select_measurements(
+                configuration,
+                start,
+                end,
+                now,
+                incident_revision_ids=list(claim.incident_revision_ids),
+                marks_outage=hides_detection_hours,
+            )[0]
+        )
         if any(row.value_mwh is not None for row in measured.values()):
             try:
                 references = _collect(claim, source, start, end, now)
@@ -827,6 +891,7 @@ def evaluate_claim(claim: ScanClaim, now: datetime) -> ScanResult:
             if day in claim.collecting and any(
                 hour.actual_mwh is None
                 and not measured.get(hour.starts_at, PowerEvidence(None)).excluded
+                and not hidden(hour)
                 for hour in hours
             ):
                 # A job of the meter period may still add this day's readings.
@@ -852,6 +917,8 @@ def evaluate_claim(claim: ScanClaim, now: datetime) -> ScanResult:
                 cap_mw=day_cap,
                 as_of=now,
                 reference_source=source,
+                in_service_share=in_service.dc_mw
+                / covering(claim.capacity_rows, day).dc_capacity_mw,
             )
             good = [hour for hour in hours if hour.reference and hour.valid_actual is not None]
             if stops:
@@ -883,10 +950,11 @@ def evaluate_claim(claim: ScanClaim, now: datetime) -> ScanResult:
                 bounds = (good[0].starts_at if bounds is None else bounds[0], usable)
                 status = DetectionDataStatus.AVAILABLE
             else:
-                status = _source_status(hours)
+                status = _source_status(hours, hidden)
                 if claim.today - day <= RECENT_RETRY_DAYS and status in (
                     DetectionDataStatus.MISSING_PRODUCTION,
                     DetectionDataStatus.MISSING_REFERENCE,
+                    DetectionDataStatus.RECORDED_OUTAGE,
                 ):
                     break
             processed = day
@@ -939,6 +1007,9 @@ def _publish(claim: ScanClaim, result: ScanResult, now: datetime) -> None:
         or plant.current_configuration_id != configuration.pk
         or _meter_identity(configuration).identity != claim.measured_identity
         or _activation(plant) != claim.measured_activation
+        # Read under the plant lock every outage write takes: a write it waited for is seen.
+        or scan.restart_owed_from is not None
+        or _incident_revision_ids(plant.pk, claim.incident_window) != claim.incident_revision_ids
     ):
         scan.claimed_until = None
         scan.next_scan_at = now
@@ -959,6 +1030,8 @@ def _publish(claim: ScanClaim, result: ScanResult, now: datetime) -> None:
         )
     behind = result.processed_through == claim.end_day and claim.end_day < claim.today - DAY
     scan.configuration = configuration
+    if claim.previous is None and result.processed_through is not None:
+        scan.scanned_from = claim.start_day
     scan.processed_through = result.processed_through
     scan.last_usable_at = result.last_usable_at
     scan.evaluated_at = now

@@ -14,6 +14,7 @@ from pyracast.incidents.candidates import (
     LinkCandidate,
     RejectCandidate,
     StaleCandidateError,
+    available_candidates,
     review_candidate,
 )
 from pyracast.incidents.detection_state import DetectionDataStatus, current_scan
@@ -112,7 +113,7 @@ class OutageCandidatesView(ScopedView[OutageCandidate]):
     def get(self, _request: Request, **_kwargs: Any) -> Response:
         plant = self.plant()
         rows = (
-            OutageCandidate.objects.filter(plant=plant, retired_at__isnull=True)
+            available_candidates(plant)
             .alias(
                 pending_first=Case(
                     When(review_status=OutageReviewStatus.PENDING, then=Value(0)), default=Value(1)

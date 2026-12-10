@@ -14,7 +14,8 @@ from pyracast.forecast_method.contract import DatedFacts
 from pyracast.incidents.evidence import IncidentEvidence
 from pyracast.incidents.models import PARTIAL_EFFECTS
 from pyracast.irradiance import local_day_bounds
-from pyracast.plants.capacity import Row, covering, local_day
+from pyracast.plants.capacity import Row, covering, first_difference, local_day
+from pyracast.plants.incident_policy import hides_detection_hours
 
 if TYPE_CHECKING:
     from django_stubs_ext import StrOrPromise
@@ -101,6 +102,76 @@ def capacity_in_service(
     return tuple(
         next(run) for _, run in groupby(facts, key=lambda fact: (fact.dc_mw, fact.export_limit_mw))
     )
+
+
+type Span = tuple[datetime, datetime | None]
+
+
+@dataclass(frozen=True)
+class DetectionInputs:
+    """What the outage records change in a scan, with the capacity rows: the partial outages
+    scale the panels in service and the hidden spans keep their readings out."""
+
+    partial: tuple[PartialOutage, ...]
+    hidden: tuple[Span, ...]
+
+
+def merged_spans(spans: Iterable[Span]) -> tuple[Span, ...]:
+    """An open end (None) runs on without limit."""
+    merged: list[Span] = []
+    for start, end in sorted(spans, key=lambda span: span[0]):
+        if merged and (merged[-1][1] is None or start <= merged[-1][1]):
+            last = merged[-1][1]
+            merged[-1] = (merged[-1][0], None if last is None or end is None else max(last, end))
+        else:
+            merged.append((start, end))
+    return tuple(merged)
+
+
+def detection_inputs(evidence: Iterable[IncidentEvidence]) -> DetectionInputs:
+    rows = tuple(evidence)
+    return DetectionInputs(
+        partial_outages(rows),
+        merged_spans((row.starts_at, row.ends_at) for row in rows if hides_detection_hours(row)),
+    )
+
+
+def _covered(spans: Iterable[Span], moment: datetime) -> bool:
+    return any(start <= moment and (end is None or moment < end) for start, end in spans)
+
+
+def _first_hidden_difference(
+    before: tuple[Span, ...], after: tuple[Span, ...], floor: datetime | None
+) -> datetime | None:
+    """The earliest instant at or after `floor` that exactly one of the two hides."""
+    edges = {edge for start, end in (*before, *after) for edge in (start, end) if edge is not None}
+    if floor is not None:
+        edges = {edge for edge in edges if edge > floor} | {floor}
+    return next(
+        (moment for moment in sorted(edges) if _covered(before, moment) != _covered(after, moment)),
+        None,
+    )
+
+
+def first_detection_change(
+    rows: Sequence[Row],
+    before: DetectionInputs,
+    after: DetectionInputs,
+    zone: str,
+    *,
+    since: date | None,
+) -> date | None:
+    """The first local day from `since` whose capacity in service or hidden hours differ."""
+    capacity = first_difference(
+        capacity_in_service(rows, before.partial, zone),
+        capacity_in_service(rows, after.partial, zone),
+        key=lambda fact: (fact.dc_mw, fact.export_limit_mw),
+        since=since,
+    )
+    floor = None if since is None else local_day_bounds(since, zone)[0]
+    moment = _first_hidden_difference(before.hidden, after.hidden, floor)
+    hidden = None if moment is None else local_day(moment, zone)
+    return min((day for day in (capacity, hidden) if day is not None), default=None)
 
 
 def _day(day: date) -> str:

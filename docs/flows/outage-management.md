@@ -10,7 +10,9 @@ Recorded outages and detected candidates (`src/pyracast/incidents/`, `src/pyraca
   panel total; a day with every station out is refused. Capacity changes keep stations records within one
   count and panel totals under the row's panels. Training per effect:
   [FORECAST_METHOD.md](../FORECAST_METHOD.md#conventions); the second figure:
-  [forecast-and-comparison.md](forecast-and-comparison.md). Detection still leaves out every outage's hours.
+  [forecast-and-comparison.md](forecast-and-comparison.md). Detection compares a partial outage's hours
+  against expected energy scaled to the capacity in service, leaves out the hours of full and unknown-effect
+  outages, and names a recorded outage as the reason when those keep recent hours from being checked.
 - Every write adds an immutable revision; a read as of a past time sees the revision known then.
 - Detection only proposes candidates; an administrator confirms one, links it to an outage or rejects it.
   It finds stops and lasting derating and skips hours near the export ceiling, so a small loss or one only
@@ -35,8 +37,19 @@ Recorded outages and detected candidates (`src/pyracast/incidents/`, `src/pyraca
   recording, a pending candidate whose reference series the product no longer builds for its configuration
   is retired. A pending candidate still observed, whose configuration, meter, source or series the scan no
   longer evaluates, reads "evidence out of date" and stays reviewable. Reviewed candidates never change.
-- A restart (a rescan, a changed reference source or reference model, or a capacity change) replays from the
-  history limit and also retires the restarted scope's pending candidates; recorded outages stay.
+- A restart (a rescan, a changed reference source or reference model, a capacity change, or, at the next
+  scan, a write that involves a partial outage and changes what detection reads on days already scanned)
+  replays from the history limit and retires the restarted scope's pending candidates. It keeps recorded
+  outages, reviewed candidates, recorded references and the candidates of other configurations or meters.
+  Until an owed restart runs, the possible outages it will replace are not listed and a review of one is
+  answered as not found.
+- Under a partial outage the plant in its recorded state reads about 1, so lasting derating raises a further
+  loss above 15 % of the capacity in service, as on a plant without one, once the baseline froze on days
+  healthy for the recorded state; a loss present through the seed days is absorbed into the baseline, so
+  record an outage from its own first day. Stops are found as on a healthy plant, with near zero scaled to
+  the panels in service. A candidate confirmed as or linked to a partial outage does not cover a further
+  loss on the days that outage is in force, which gets a candidate of its own, and a scan in flight does not
+  publish across an outage write.
 - The meter a scan and a reference belong to is the first revision of its meter period
   ([epias-collection.md](epias-collection.md)), so a same-meter reconnect keeps the cursor, candidates and
   reference, while a replacement meter's history starts at its first full day. A scan claimed before a

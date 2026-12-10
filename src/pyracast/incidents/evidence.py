@@ -157,8 +157,6 @@ def select_incidents(
 
 def current_incident_revision_ids(plant_id: int, start: datetime, end: datetime) -> tuple[int, ...]:
     """The newest revision of each live outage overlapping [start, end), whenever recorded."""
-    if any(x.utcoffset() is None for x in (start, end)) or end <= start:
-        raise ValueError("An aware, nonempty interval is required.")
     return tuple(
         sorted(
             revision.pk

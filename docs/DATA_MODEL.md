@@ -986,6 +986,10 @@ erDiagram
         jsonb checkpoint
         bigint configuration_id FK "references plants_plantconfiguration.id"
         bigint plant_id FK, UK "references plants_plant.id"
+        date scanned_from "nullable"
+        date restart_owed_from "nullable"
+        bigint restart_owed_configuration_id FK "nullable; references plants_plantconfiguration.id"
+        bigint restart_owed_meter_id FK "nullable; references metering_epiasconnectionrevision.id"
     }
     incidents_outagereferencedecision {
         bigint id PK
@@ -1023,6 +1027,8 @@ erDiagram
     incidents_outagecandidate ||--o{ incidents_outagecandidateevidence : "candidate_id"
     plants_plantconfiguration ||--o{ incidents_outagedetectionscan : "configuration_id"
     plants_plant ||--o| incidents_outagedetectionscan : "plant_id"
+    plants_plantconfiguration |o--o{ incidents_outagedetectionscan : "restart_owed_configuration_id"
+    metering_epiasconnectionrevision |o--o{ incidents_outagedetectionscan : "restart_owed_meter_id"
     plants_plantconfiguration ||--o{ incidents_outagereferencedecision : "configuration_id"
     metering_epiasconnectionrevision |o--o{ incidents_outagereferencedecision : "meter_identity_id"
     auth_user ||--o{ incidents_plantincident : "created_by_id"
@@ -1061,7 +1067,8 @@ erDiagram
 #### `incidents_outagedetectionscan`
 
 - `outagedetectionscan_configuration_plant_fk`: `FOREIGN KEY (configuration_id, plant_id) REFERENCES plants_plantconfiguration (id, plant_id) DEFERRABLE INITIALLY DEFERRED`
-- `outagedetectionscan_data_status_chk`: `CHECK ("data_status" IN ('pending', 'available', 'reference_unverified', 'missing_reference', 'missing_production', 'missing_weather', 'insufficient_support', 'unsupported_configuration'))`
+- `outagedetectionscan_data_status_chk`: `CHECK ("data_status" IN ('pending', 'available', 'reference_unverified', 'missing_reference', 'missing_production', 'recorded_outage', 'missing_weather', 'insufficient_support', 'unsupported_configuration'))`
+- `outagedetectionscan_restart_owed_chk`: `CHECK ((("restart_owed_configuration_id" IS NULL AND "restart_owed_from" IS NULL AND "restart_owed_meter_id" IS NULL) OR ("restart_owed_configuration_id" IS NOT NULL AND "restart_owed_from" IS NOT NULL)))`
 
 #### `incidents_outagereferencedecision`
 

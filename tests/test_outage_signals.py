@@ -404,12 +404,12 @@ def test_a_window_at_exactly_eighty_five_percent_neither_counts_as_low_nor_clear
     assert state["active"] is not None
 
 
-# The smallest positive float: its share of any irradiance rounds to 0 MWh.
+# The smallest positive float: less than half of it rounds to 0 MW.
 VANISHING_MW = 5e-324
 
 
 @pytest.mark.parametrize(
-    ("power_mw", "dc_mw"), [(VANISHING_MW * 0.6, VANISHING_MW), (float("nan"), 100.0)]
+    ("power_mw", "dc_mw"), [(VANISHING_MW * 0.4, VANISHING_MW), (float("nan"), 100.0)]
 )
 def test_an_hour_without_positive_finite_expected_energy_is_not_compared(
     power_mw: float, dc_mw: float

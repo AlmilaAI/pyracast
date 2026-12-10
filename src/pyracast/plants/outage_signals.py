@@ -367,7 +367,7 @@ def daily_comparison(
         ):
             continue
         expected = hour.expected_mwh(factor, cap_mw)
-        if expected < 0.20 * dc_mw:
+        if not (isfinite(expected) and expected > 0) or expected < 0.20 * dc_mw:
             continue
         actual = hour.valid_actual
         if actual is not None and actual >= 0.98 * cap_mw:

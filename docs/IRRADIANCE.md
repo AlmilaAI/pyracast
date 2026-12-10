@@ -50,7 +50,8 @@ and `src/pyracast/plants/`.
 - The satellite outage reference requests only Open-Meteo satellite GHI, since the provider's tracking plane
   keeps a fixed azimuth and tilts with the sun's height, turning about an east-west axis rather than the
   plant tracker's north-south one. A tracking plant applies the same gain to that GHI at the hour's midpoint;
-  a fixed plant uses GHI unchanged.
+  a fixed plant uses GHI unchanged. Both outage references are computed for the day's capacity in service,
+  the panels a recorded partial outage leaves ([outages](flows/outage-management.md)).
 - A reference model names how a series is built, and any change of how it is built changes the name: every
   outage signal, detector state and recorded reference keeps the model of the series it compared.
 
