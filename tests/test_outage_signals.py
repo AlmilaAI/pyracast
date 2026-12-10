@@ -443,6 +443,40 @@ def test_a_threshold_day_without_deficit_hours_does_not_count_toward_onset(
     assert signal.starts_at == START + 15 * DAY
 
 
+def test_threshold_days_without_deficit_hours_do_not_replace_open_derating_windows() -> None:
+    state = _seeded()
+    for offset in range(14, 21):
+        state = _advance(state, offset, 0.8 * 0.83)
+    active_before = state["active"]
+    assert active_before is not None
+    for offset in range(21, 28):
+        day = (START + offset * DAY).date()
+        at = datetime.combine(day, START.timetz())
+        threshold = daily_comparison(
+            day,
+            tuple(
+                DetectionHour(
+                    at + index * HOUR,
+                    at + (index + 1) * HOUR,
+                    (ReferencePiece(1, 27.5, None),),
+                    18.7,
+                )
+                for index in range(3)
+            ),
+            factor=0.8,
+            dc_mw=100,
+            cap_mw=65,
+        )
+        assert threshold is not None
+        assert threshold["deficit_intervals"] == []
+        state, found = advance_derating(state, day, threshold)
+        assert found is None
+    assert state["active"] == active_before
+    signal = open_derating(state, START + 22 * DAY)
+    assert signal is not None
+    assert signal.observed_through == START + 20 * DAY + 4 * HOUR
+
+
 # The smallest positive float: less than half of it rounds to 0 MW.
 VANISHING_MW = 5e-324
 
