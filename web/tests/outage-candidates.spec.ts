@@ -1087,3 +1087,57 @@ test("a failed candidate read can be retried and a healthy empty result leaves t
     ).toBeEnabled();
     await expect(page.getByText("No outages recorded.")).toBeVisible();
 });
+
+const recordedOutage = {
+    en: "Automatic outage detection cannot check recent hours covered by a recorded outage.",
+    tr: "Otomatik kesinti tespiti, kayıtlı bir kesintinin kapsadığı son saatleri kontrol edemiyor.",
+} as const;
+
+for (const language of ["en", "tr"] as const) {
+    const copy = vanished[language];
+    for (const width of [360, 1280]) {
+        test(`a recorded outage that keeps recent hours from being checked is named in ${language} at ${width} px`, async ({
+            page,
+        }) => {
+            await page.setViewportSize({ width, height: 800 });
+            await signIn(page, { language });
+            await page.clock.setFixedTime(now);
+            await serveOutages(page, []);
+            await serveCandidates(page, () =>
+                candidatePage([recovered], "recorded_outage"),
+            );
+            await openPlant(page, copy.tab);
+            const panel = page.getByRole("region", { name: copy.panel });
+            await expect(
+                panel.getByText(recordedOutage[language]),
+            ).toBeVisible();
+            await expect(
+                panel.getByRole("button", { name: copy.review, exact: true }),
+            ).toBeVisible();
+            expect(
+                await accessibilityViolations(page, ".outage-candidates"),
+            ).toEqual([]);
+        });
+
+        test(`while past days are checked no review is offered in ${language} at ${width} px`, async ({
+            page,
+        }) => {
+            await page.setViewportSize({ width, height: 800 });
+            await signIn(page, { language });
+            await page.clock.setFixedTime(now);
+            await serveOutages(page, []);
+            await serveCandidates(page, () =>
+                candidatePage([recovered], "pending"),
+            );
+            await openPlant(page, copy.tab);
+            const panel = page.getByRole("region", { name: copy.panel });
+            await expect(panel.getByText(copy.checking)).toBeVisible();
+            await expect(
+                panel.getByRole("button", { name: copy.review, exact: true }),
+            ).toHaveCount(0);
+            expect(
+                await accessibilityViolations(page, ".outage-candidates"),
+            ).toEqual([]);
+        });
+    }
+}

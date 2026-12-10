@@ -1,17 +1,24 @@
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, time, timedelta
-from typing import Any
+from typing import Any, cast
 from zoneinfo import ZoneInfo
 
 import pytest
+from django.contrib.auth.models import User
+from django.test import Client
+from django.utils import timezone
 
-from pyracast.accounts.authorization import Platform
+from pyracast.accounts.authorization import Member, Platform
+from pyracast.accounts.models import Membership
 from pyracast.incidents.detection_state import (
     OutageDetectionScan,
     OutageReferenceDecision,
     OutageReferenceSource,
 )
-from pyracast.incidents.models import OutageCandidate, OutageCandidateEvidence
+from pyracast.incidents.models import OutageCandidate, OutageCandidateEvidence, PlantIncident
+from pyracast.incidents.operations import create_incident, finish_incident, save_incident
+from pyracast.irradiance import local_day_bounds
 from pyracast.method_forecasts import outage_runtime
 from pyracast.method_forecasts.outage_reference_benchmark import (
     ReferenceBenchmark,
@@ -27,6 +34,7 @@ from pyracast.method_forecasts.outage_runtime import (
     record_outage_reference,
     request_outage_rescan,
 )
+from pyracast.openmeteo.satellite import SatelliteRequest, SatelliteSeries
 from pyracast.plants.models import Plant, PlantConfiguration, ProductionObservation
 from pyracast.plants.outage_signals import DetectionHour, ReferencePiece, initial_checkpoint
 from tests.support.domain import System
@@ -256,6 +264,87 @@ def restart(
         )
 
 
+def serve_ghi(
+    monkeypatch: pytest.MonkeyPatch,
+    settings: Any,
+    ghi: Callable[[datetime], float] = lambda _hour: 600.0,
+) -> list[SatelliteRequest]:
+    """Serve the satellite archive with each UTC hour's GHI in W/m² and record every request."""
+    settings.PYRACAST_OPENMETEO_API_KEY = "fake-paid-key"
+    requests: list[SatelliteRequest] = []
+
+    def fetch(request: SatelliteRequest, *_: object, **__: object) -> SatelliteSeries:
+        requests.append(request)
+        hours = (
+            request.start + index * HOUR for index in range((request.end - request.start) // HOUR)
+        )
+        return SatelliteSeries({hour: ghi(hour) for hour in hours}, 40, 29.005, request.end)
+
+    monkeypatch.setattr(outage_runtime, "fetch_satellite", fetch)
+    return requests
+
+
+def record_outage(
+    system: System,
+    plant: Plant,
+    starts_at: datetime,
+    ends_at: datetime | None,
+    effect: str,
+    *,
+    stations: Sequence[int] = (),
+    panels_mw: float | None = None,
+) -> PlantIncident:
+    return create_incident(
+        Member(system.member),
+        system.tenant.pk,
+        system.region.pk,
+        plant.pk,
+        kind="inverter",
+        title="Recorded outage",
+        notes="",
+        starts_at=starts_at,
+        ends_at=ends_at,
+        effect=effect,
+        stations_out=list(stations),
+        available_dc_mw=panels_mw,
+    )
+
+
+def local_midnight(plant: Plant, day: date) -> datetime:
+    configuration = plant.current_configuration
+    assert configuration is not None
+    return local_day_bounds(day, configuration.timezone)[0]
+
+
+def hourly_readings(
+    system: System,
+    plant: Plant,
+    day: date,
+    energy_mwh: Mapping[int, float],
+    *,
+    quality: str = "valid",
+) -> None:
+    """Entered readings of the UTC hours of `day` named in `energy_mwh`."""
+    utc_start = datetime.combine(day, time(0), UTC)
+    configuration_id = plant.current_configuration_id
+    assert configuration_id is not None
+    ProductionObservation.objects.bulk_create(
+        [
+            ProductionObservation(
+                plant=plant,
+                configuration_id=configuration_id,
+                starts_at=utc_start + hour * HOUR,
+                ends_at=utc_start + (hour + 1) * HOUR,
+                energy_mwh=energy,
+                quality=quality,
+                recorded_by=system.member,
+                source="tenant-entered",
+            )
+            for hour, energy in energy_mwh.items()
+        ],
+    )
+
+
 def readings(
     system: System, plant: Plant, day: date, low_indices: set[int], *, healthy_mwh: float = 55.0
 ) -> None:
@@ -276,3 +365,165 @@ def readings(
             for index in range(5, 14)
         ],
     )
+
+
+def site_midnight(site: CapacitySite, day: date) -> datetime:
+    return local_midnight(site.plant, day)
+
+
+def earlier_configuration(
+    site: CapacitySite, monkeypatch: pytest.MonkeyPatch, changed_at: datetime
+) -> int:
+    """Replace the plant's configuration at `changed_at` and answer the one it replaced."""
+    earlier = configuration_of(site)
+    monkeypatch.setattr(timezone, "now", lambda: changed_at)
+    response = site.client.put(
+        site.plant_url,
+        {
+            "name": site.plant.name,
+            "mounting_type": earlier.mounting_type,
+            "production_start": (earlier.production_start - timedelta(days=1)).isoformat(),
+            "expected_revision": site.plant.parameters_revision,
+        },
+        content_type="application/json",
+    )
+    monkeypatch.setattr(timezone, "now", lambda: MORNING)
+    assert response.status_code == 200, response.content
+    assert configuration_of(site).pk != earlier.pk
+    return earlier.pk
+
+
+def _shifted(support: list[list[str]], by: timedelta) -> list[list[str]]:
+    return [
+        [
+            (datetime.fromisoformat(start) + by).isoformat(),
+            (datetime.fromisoformat(end) + by).isoformat(),
+        ]
+        for start, end in support
+    ]
+
+
+def stale_card_of(
+    template: OutageCandidate, configuration_id: int, by: timedelta
+) -> OutageCandidate:
+    """A pending card an earlier configuration's scan left, out of date, `by` from the template."""
+    row = OutageCandidate.objects.get(pk=template.pk)
+    support = OutageCandidateEvidence.objects.filter(candidate=row).latest("revision").support
+    row.pk = None
+    row.evidence = {**row.evidence, "configuration_id": configuration_id}
+    row.status = "stale"
+    row.ends_at = None
+    for name in (
+        "starts_at",
+        "observed_through",
+        "tracked_from",
+        "tracked_through",
+        "evidence_start",
+        "evidence_end",
+    ):
+        setattr(row, name, getattr(row, name) + by)
+    row.tracked_support = _shifted(row.tracked_support, by)
+    row.save()
+    OutageCandidateEvidence.objects.create(
+        candidate=row, revision=row.revision, support=_shifted(support, by)
+    )
+    return row
+
+
+def stations_record(site: CapacitySite, first: date, stations: list[int]) -> PlantIncident:
+    return record_outage(
+        site.system,
+        site.plant,
+        site_midnight(site, first),
+        None,
+        "stations_out",
+        stations=stations,
+    )
+
+
+def viewer_client(site: CapacitySite) -> Client:
+    viewer = User.objects.create(username="viewer")
+    Membership.objects.create(tenant=site.system.tenant, user=viewer)
+    client = Client()
+    client.force_login(viewer)
+    return client
+
+
+def candidates_page(client: Client, site: CapacitySite) -> dict[str, Any]:
+    response = client.get(f"{site.plant_url}outage-candidates/")
+    assert response.status_code == 200, response.content
+    return cast(dict[str, Any], response.json())
+
+
+def listed_ids(site: CapacitySite) -> list[int]:
+    return [row["id"] for row in candidates_page(site.client, site)["results"]]
+
+
+def edit_outage(site: CapacitySite, record: PlantIncident, **values: Any) -> PlantIncident:
+    record.refresh_from_db()
+    fields = {
+        "kind": record.kind,
+        "title": record.title,
+        "notes": record.notes,
+        "starts_at": record.starts_at,
+        "ends_at": record.ends_at,
+        "effect": record.effect,
+        "stations_out": list(record.stations_out),
+        "available_dc_mw": record.available_dc_mw,
+    }
+    return save_incident(
+        Member(site.system.member),
+        site.system.tenant.pk,
+        site.system.region.pk,
+        site.plant.pk,
+        incident_id=record.pk,
+        expected_revision=record.revision,
+        **(fields | values),
+    )
+
+
+def finish_outage(site: CapacitySite, record: PlantIncident, **how: Any) -> PlantIncident:
+    record.refresh_from_db()
+    return finish_incident(
+        Member(site.system.member),
+        site.system.tenant.pk,
+        site.system.region.pk,
+        site.plant.pk,
+        incident_id=record.pk,
+        expected_revision=record.revision,
+        **how,
+    )
+
+
+def scan_again(scan: OutageDetectionScan, last: date, *, now: datetime = MORNING) -> None:
+    """One claim whatever the cursor says, then on to `last`: a claim pays an owed restart."""
+    OutageDetectionScan.objects.filter(pk=scan.pk).update(next_scan_at=now)
+    claim = _claim(scan.pk, now)
+    assert claim is not None
+    _publish(claim, evaluate_claim(claim, now), now)
+    scan_through(scan, last, now=now)
+
+
+def outage_body(site: CapacitySite, effect: str, day: date) -> dict[str, Any]:
+    """A whole local day for a partial effect, 09:00 to 10:00 UTC for a full or unknown one."""
+    whole_days = effect in ("stations_out", "reduced_capacity")
+    first_hour = datetime.combine(day, time(9), UTC)
+    return {
+        "kind": "inverter",
+        "title": "Recorded outage",
+        "notes": "",
+        "starts_at": (site_midnight(site, day) if whole_days else first_hour).isoformat(),
+        "ends_at": (
+            site_midnight(site, day + timedelta(days=1)) if whole_days else first_hour + HOUR
+        ).isoformat(),
+        "effect": effect,
+        "stations_out": [3, 7] if effect == "stations_out" else [],
+        "available_dc_mw": 100 if effect == "reduced_capacity" else None,
+    }
+
+
+def write_outage(site: CapacitySite, effect: str, day: date) -> None:
+    response = site.client.post(
+        f"{site.plant_url}outages/", outage_body(site, effect, day), content_type="application/json"
+    )
+    assert response.status_code == 201, response.content
