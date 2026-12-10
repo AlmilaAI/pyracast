@@ -133,7 +133,7 @@ class Run:
 
 def supervised_service(container: dict[str, Any]) -> str | None:
     labels = container["Config"]["Labels"]
-    # `ps --all` lists `compose run` containers, which carry their service's label and health check.
+    # `ps --all` also lists `compose run` containers, which carry their service's label.
     if labels.get("com.docker.compose.oneoff") == "True":
         return None
     service = labels.get("com.docker.compose.service")
