@@ -12,7 +12,7 @@ from django.test import Client
 from django.utils import timezone
 
 from pyracast.forecast_method import method
-from pyracast.forecast_method.contract import DatedFacts, MethodInput, MethodOutput
+from pyracast.forecast_method.contract import DatedFacts, MeterHour, MethodInput, MethodOutput
 from pyracast.incidents.capacity_in_service import (
     PartialOutage,
     capacity_in_service,
@@ -136,11 +136,15 @@ def morning_inputs(
     weather_transport(monkeypatch)
     issues = deliver(site, slot)
     assert {row.status for row in issues} == {"issued"}
+    assert_one_plant_and_meter(calls)
+    return issues, calls[0]
+
+
+def assert_one_plant_and_meter(calls: list[MethodInput]) -> None:
     first, *others = calls
     assert all((call.plant, call.meter) == (first.plant, first.meter) for call in others), (
         "every phase reads the same facts and meter"
     )
-    return issues, first
 
 
 IRRADIANCE = (
@@ -150,6 +154,7 @@ IRRADIANCE = (
     "direct_radiation",
 )
 TRAINING_DAYS = 70
+METERED_MWH = 70.0
 
 
 def bright_runs(request: httpx.Request) -> httpx.Response:
@@ -173,7 +178,7 @@ def weather_history() -> None:
 def trained(site: CapacitySite, monkeypatch: pytest.MonkeyPatch) -> set[datetime]:
     """A meter history long enough for the released method to fit its levels."""
     monkeypatch.setattr(timezone, "now", lambda: MORNING - 3 * DAY)
-    return meter_days(site, TODAY - TRAINING_DAYS * DAY, TODAY - DAY, energy_mwh=70.0)
+    return meter_days(site, TODAY - TRAINING_DAYS * DAY, TODAY - DAY, energy_mwh=METERED_MWH)
 
 
 def released_morning(
@@ -192,6 +197,7 @@ def released_morning(
     monkeypatch.setattr(issue, "forecast", released)
     issues = deliver(site, slot)
     assert {row.status for row in issues} == {"issued"}
+    assert_one_plant_and_meter(calls)
     return issues, calls
 
 
@@ -224,7 +230,9 @@ def test_two_and_one_stations_of_28_scale_the_panels_in_training_and_forecast(
     )
     for inputs in calls:
         assert inputs.plant.facts_by_date == facts
-        assert metered - {hour.start for hour in inputs.meter} == set()
+        assert inputs.meter == tuple(MeterHour(hour, METERED_MWH) for hour in sorted(metered)), (
+            "a partial outage keeps every meter hour as read"
+        )
     hand_built = [
         replace(inputs, plant=replace(inputs.plant, facts_by_date=facts)) for inputs in calls
     ]
