@@ -187,7 +187,7 @@ def record_session(host: Host, record: Path, target: str) -> Session:
         recorded = Session(
             marker=reset_database.marker_identity(host),
             object=name,
-            release=host.release.resolve().name,
+            release=host.release_name,
             replaced=True,
             target=target,
             # The installer stopped every writer before this dump, and serving clears it.

@@ -200,6 +200,11 @@ class Host:
     environment: Path = Path("/run/pyracast")
 
     @property
+    def release_name(self) -> str:
+        # Resolved at each read: current can move between two reads.
+        return self.release.resolve().name
+
+    @property
     def release_run(self) -> Path:
         return self.marker.with_name("release-run")
 
@@ -948,7 +953,7 @@ def print_prepared(host: Host, record: Record, solcast: SolcastExport) -> None:
     print(f"  Solcast SHA-256: {solcast.sha256}")
     print(f"  Solcast snapshots: {solcast.rows}")
     # install-release.sh names a release directory <commit>-<image digest prefix>.
-    print(f"  Release commit: {host.release.resolve().name.partition('-')[0]}")
+    print(f"  Release commit: {host.release_name.partition('-')[0]}")
     for key, value in sorted(release_values(host).items()):
         if key.endswith("_IMAGE"):
             print(f"  {key}={value}")
@@ -1002,13 +1007,12 @@ def prepare(host: Host) -> None:
         solcast = export_solcast(host, name)
         record = Record(object=name, sha256=digest, counts=live, solcast=solcast)
         save_record(host, record)
-        release = host.release.resolve().name
         save_session(
             host,
             Session(
                 marker=identity,
                 object=name,
-                release=release,
+                release=host.release_name,
                 replaced=False,
                 quiet_since_dump=True,
             ),
@@ -1088,7 +1092,7 @@ def claim_restore(host: Host, session: Session | None, name: str) -> Session:
     claim = Session(
         marker=marker_identity(host),
         object=name,
-        release=host.release.resolve().name,
+        release=host.release_name,
         replaced=True,
         restoring=True,
         quiet_since_dump=quiet,

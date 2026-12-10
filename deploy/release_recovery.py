@@ -108,7 +108,7 @@ def read_progress(host: Host) -> Progress | None:
 def progress_of(host: Host, marker: str, boot: str) -> Progress:
     # A record of another marker, boot or release, or one that cannot be read, counts no attempt:
     # a forward fix under the same marker never inherits the spent attempts of the release before.
-    release = host.release.resolve().name
+    release = host.release_name
     progress = read_progress(host)
     if progress is None or (progress.marker, progress.boot_id, progress.release) != (
         marker,
@@ -197,7 +197,7 @@ def assess(host: Host, content: bytes) -> RecoveryState:
     # Only the attempt that recorded target moves current to it under the marker.
     promoted = session is not None and (
         session.target is not None
-        and host.release.resolve().name == session.target != session.release
+        and host.release_name == session.target != session.release
     )
     if session is not None and not promoted:
         return RecoveryState.MIGRATION_MAY_HAVE_STARTED
@@ -270,7 +270,7 @@ def stage_restart_inputs(host: Host) -> None:
 
 def switch_runtime_of_current(host: Host) -> None:
     reset_database.step("Setting the runtime role's password to the configured runtime secret")
-    secrets = host.environment / "releases" / host.release.resolve().name
+    secrets = host.environment / "releases" / host.release_name
     subprocess.run(
         [
             "python3",
@@ -442,7 +442,7 @@ def finish_maintenance(host: Host) -> int:
             Progress(
                 marker=digest(host.marker.read_bytes()),
                 boot_id=host_files.boot_clock()[0],
-                release=host.release.resolve().name,
+                release=host.release_name,
                 phase="starting",
             ),
         )
@@ -521,7 +521,7 @@ def recover_marker(host: Host, content: bytes, boot: str) -> int:
         return 0
     if state is RecoveryState.PROMOTED:
         # The release that moved current, not an earlier one of this maintenance the marker names.
-        return finish_promotion(host, progress, host.release.resolve().name[:40])
+        return finish_promotion(host, progress, host.release_name[:40])
     revision = installer_revision(content.decode(errors="replace").strip())
     return serve_previous_release(host, progress, revision)
 
