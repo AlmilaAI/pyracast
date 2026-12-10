@@ -61,8 +61,8 @@ def dc_in_service_on(day: date, row: Row, outages: Sequence[PartialOutage], zone
     in_service = row.dc_capacity_mw
     if out := stations_out_on(day, outages, zone):
         count = row.inverter_station_count
-        if count is None:
-            raise ValueError(f"Stations are out on {day} under a row without a station count.")
+        if count is None or max(out) > count:
+            raise ValueError(f"Stations out on {day} are not in the row's station count.")
         in_service = in_service * (count - len(out)) / count
     ceilings = [
         outage.panels_mw

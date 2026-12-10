@@ -10,7 +10,7 @@ type ExcludedPeriods = tuple[tuple[datetime, datetime], ...]
 
 def excludes_meter_hours(row: IncidentEvidence) -> bool:
     # A stop says nothing about the healthy plant; a partial outage stays and scales the panels.
-    return row.stops_plant
+    return row.stops_plant and row.cancelled_at is None
 
 
 def impact_unknown(row: IncidentEvidence) -> bool:

@@ -128,6 +128,11 @@ def test_validation_and_overlap() -> None:
     for invalid in (
         {"kind": "bad"},
         {"title": " "},
+        {"effect": "partly"},
+        {"stations_out": [2, 1]},
+        {"stations_out": [True]},
+        {"effect": "reduced_capacity", "available_dc_mw": float("nan")},
+        {"effect": "reduced_capacity", "available_dc_mw": True},
         {"available_dc_mw": float("nan")},
         {"available_dc_mw": True},
         {"starts_at": timezone.now() + timedelta(days=1)},
