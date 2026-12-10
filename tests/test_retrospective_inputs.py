@@ -201,3 +201,42 @@ def test_live_and_past_day_training_keep_meter_under_an_outage_of_unknown_capaci
         (live.inputs.meter, live.manifest["meter_sha256"]),
         (past.inputs.meter, past.manifest["meter_sha256"]),
     ) == ((expected, digest), (expected, digest))
+
+
+def test_a_past_day_estimate_pins_an_outage_on_its_target_day_and_none_after_it(
+    weather_site: WeatherSite, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    plant = weather_site.facts.plant
+    configuration = plant.current_configuration
+    assert configuration is not None
+    member = configuration.created_by
+    target_start, target_end = local_day_bounds(TARGET, weather_site.plant.timezone)
+    hour = timedelta(hours=1)
+    known_by = target_end + hour
+    unpinned = prepare(weather_site, known_by, {}, target_days=(TARGET,), meter_known_by=known_by)
+    monkeypatch.setattr(timezone, "now", lambda: known_by)
+
+    def outage(starts_at: datetime) -> int:
+        incident = save_incident(
+            Member(member),
+            plant.region.tenant_id,
+            plant.region_id,
+            plant.pk,
+            kind="grid",
+            title="Grid outage",
+            notes="",
+            starts_at=starts_at,
+            ends_at=starts_at + hour,
+            available_dc_mw=0,
+            available_inverter_mw=0,
+            available_export_mw=0,
+        )
+        return incident.revisions.get().pk
+
+    on_target_day = outage(target_start + 10 * hour)
+    outage(target_end)
+
+    past = prepare(weather_site, known_by, {}, target_days=(TARGET,), meter_known_by=known_by)
+    assert past.manifest["incident_revision_ids"] == [on_target_day]
+    assert past.inputs.meter == unpinned.inputs.meter
+    assert past.manifest["meter_sha256"] == unpinned.manifest["meter_sha256"]

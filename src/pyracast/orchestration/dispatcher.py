@@ -31,6 +31,7 @@ from pyracast.method_forecasts.background_admission import BackgroundKind
 from pyracast.method_forecasts.outage_runtime import dispatch_outage_detection
 from pyracast.method_forecasts.outage_shadow_runtime import dispatch_outage_shadow
 from pyracast.method_forecasts.scheduler import awaiting_method_issue, dispatch_method_issues
+from pyracast.notifications.outbox import requested_mail
 from pyracast.notifications.runtime import dispatch_notifications, publish_outbound_mail
 from pyracast.orchestration.background import dispatch_background
 from pyracast.orchestration.kinds import (
@@ -50,6 +51,7 @@ from pyracast.orchestration.kinds import (
 )
 from pyracast.orchestration.onboarding import reconcile_production
 from pyracast.orchestration.reconcile import reconcile
+from pyracast.orchestration.restore_hold import standing_hold
 from pyracast.plants.runtime import dispatch_calibrations
 from pyracast.purge_warning import warn_before_purge
 from pyracast.retention import RETENTION
@@ -258,9 +260,17 @@ def _run_phase(name: str, operation: Callable[[], PhaseOutcome]) -> list[str]:
     return failures
 
 
+def dispatch_cycle(actors: Mapping[str, Actor[[int], None]], now: datetime) -> list[str]:
+    """Runs every phase once; the names of the failed phases."""
+    cycle = phases(actors, now)
+    return [failure for name, operation in cycle for failure in _run_phase(name, operation)]
+
+
 def _wait_publishing_mail(
-    shutdown: ShutdownRequest, interval: float, publish: Callable[[], object]
+    shutdown: ShutdownRequest, interval: float, publish: Callable[[], object] | None
 ) -> bool:
+    if publish is None:
+        return shutdown.wait(interval)
     deadline = time.monotonic() + interval
     while (remaining := deadline - time.monotonic()) > 0:
         if shutdown.wait(min(MAIL_TICK_SECONDS, remaining)):
@@ -273,6 +283,39 @@ def _wait_publishing_mail(
     return False
 
 
+def _cycle(actors: Mapping[str, Actor[[int], None]], *, loop: bool) -> Callable[[], object] | None:
+    """One cycle; what the ticks until the next one publish, or None when they may publish
+    nothing. While a restore hold stands no phase runs, and only mail a person asked for goes
+    out; a hold that cannot be read runs and publishes nothing."""
+    mail = actors[OUTBOUND_MAIL.actor]
+    try:
+        close_old_connections()
+        hold = standing_hold()
+    except Exception as error:
+        log_failure(logger, "restore_hold_unreadable", error)
+        if not loop:
+            raise CommandError("The restore hold cannot be read.") from error
+        return None
+    if hold is None:
+        failures = dispatch_cycle(actors, timezone.now())
+        if failures and not loop:
+            raise CommandError("Failed dispatch phase(s): " + ", ".join(failures))
+        return partial(publish_outbound_mail, mail)
+    logger.info(
+        "dispatch_held_after_restore recovery=%s restored_at=%s",
+        hold.recovery,
+        hold.restored_at.isoformat(),
+    )
+    publish = partial(publish_outbound_mail, mail, requested_mail(hold.archive_last_mail_id))
+    try:
+        publish()
+    except Exception as error:
+        log_failure(logger, "mail_publication_failed", error)
+        if not loop:
+            raise CommandError("Mail publication failed while a restore hold stands.") from error
+    return publish
+
+
 def run(shutdown: ShutdownRequest, *, loop: bool, interval: float, heartbeat: Path | None) -> None:
     broker = make_broker()
     try:
@@ -282,15 +325,8 @@ def run(shutdown: ShutdownRequest, *, loop: bool, interval: float, heartbeat: Pa
             # within BROKER_OUTAGE_RESTART and the watchdog restarts it.
             if heartbeat is not None and broker_answers(actors[COLLECTION.actor], logger):
                 heartbeat.touch()
-            cycle = phases(actors, timezone.now())
-            failures = [
-                failure for name, operation in cycle for failure in _run_phase(name, operation)
-            ]
-            if failures and not loop:
-                raise CommandError("Failed dispatch phase(s): " + ", ".join(failures))
-            if not loop or _wait_publishing_mail(
-                shutdown, interval, partial(publish_outbound_mail, actors[OUTBOUND_MAIL.actor])
-            ):
+            publish = _cycle(actors, loop=loop)
+            if not loop or _wait_publishing_mail(shutdown, interval, publish):
                 break
     except KeyboardInterrupt:
         pass

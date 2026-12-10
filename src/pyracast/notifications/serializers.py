@@ -168,7 +168,7 @@ class ReminderDeliveryOutput(serializers.Serializer[ReminderDelivery]):
     source_age_seconds = serializers.FloatField(allow_null=True)
     stale = serializers.BooleanField(allow_null=True)
     sent_at = serializers.DateTimeField(allow_null=True)
-    recipient_count = serializers.IntegerField()
+    recipient_count = serializers.IntegerField(allow_null=True)
     recipients = serializers.ListField(child=serializers.EmailField(), allow_null=True)
     recipient_roles = AddressRoleOutput(many=True, allow_null=True)
 

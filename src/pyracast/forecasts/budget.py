@@ -43,15 +43,18 @@ def validations_in_flight(now: datetime) -> QuerySet[RequestAttempt]:
     )
 
 
-def approved_bindings(account: ProviderAccount) -> QuerySet[SiteBinding]:
-    """The account's plants that collect now or once they are revalidated with its key."""
+def collecting_bindings() -> QuerySet[SiteBinding]:
+    """The bindings of plants that collect now or once they are revalidated with their key."""
     return SiteBinding.objects.filter(
         active_region("region__"),
-        provider_account=account,
         region__status=RegionStatus.APPROVED,
         region__approved_binding=F("pk"),
         region__revision=F("region_revision"),
     )
+
+
+def approved_bindings(account: ProviderAccount) -> QuerySet[SiteBinding]:
+    return collecting_bindings().filter(provider_account=account)
 
 
 def slot_day(slot: datetime) -> date:

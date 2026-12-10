@@ -3,6 +3,7 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 from functools import partial
 
+from django.db.models import Q
 from dramatiq import Actor
 
 from pyracast.background.failures import ItemsFailedError, publish_after, queue_full
@@ -21,12 +22,13 @@ def deliver_outbound_mail(mail_id: int) -> None:
     send_outbound_mail(mail_id, datetime.now(UTC))
 
 
-def publish_outbound_mail(actor: Actor[[int], None]) -> int:
+def publish_outbound_mail(actor: Actor[[int], None], eligible: Q | None = None) -> int:
+    """Ends expired mail and publishes due mail; `eligible`, when given, limits both."""
     now = datetime.now(UTC)
-    end_expired_mail(now)
+    end_expired_mail(now, eligible=eligible)
     if queue_full(actor, logger):
         return 0
-    return publish_due_mail(actor.send, now)
+    return publish_due_mail(actor.send, now, eligible=eligible)
 
 
 def dispatch_notifications(

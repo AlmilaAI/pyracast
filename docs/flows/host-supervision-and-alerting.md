@@ -46,3 +46,15 @@ A watchdog checks and repairs the production host; Cloud Monitoring turns host e
   the watchdog saw, since hourly backups skip while a marker stands.
 - Uploads never overwrite and the host may only create and read objects, so a compromised host cannot delete
   backups. Restoring: [DEPLOYMENT.md](../DEPLOYMENT.md#restore-a-backup).
+- A restore holds mail and scheduled work unless its helper knows nothing served after the dump (a `prepare`
+  dump, or a release's dump before its new code served). Stop the old host before restoring onto a
+  replacement. The hold ends every session and support visit, records open archive reminders as possibly sent
+  and settles the archive's claimed mail, so none holds off a `notifications` restart. No phase runs; only
+  sign-in codes, reset codes and invitations asked for meanwhile go out.
+- The restored database forgets changes since the dump to members, recipients and invitations, and sign-in
+  works during the hold: at once revoke restored invitations that should be closed, remove who should not be
+  a member or recipient, and invite who should have an open invitation and has none.
+  `lift_restore_hold --dry-run` lists what the lift ends. The lift records open archive mail and every slot
+  at or before its cutoff as possibly sent; trashed plants due within a week are kept a week and warned again.
+- After the lift the phases rebuild erased forecasts, collections and market data; the Solcast quota can
+  run out that day ([solcast-collection](solcast-collection.md#requests-and-retries)).

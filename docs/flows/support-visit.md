@@ -4,7 +4,9 @@ A platform administrator opens one workspace from the console for a fixed time a
 `src/pyracast/accounts/support.py`, `src/pyracast/api/permissions.py`.
 
 - Opening needs a reason and a fresh confirmation; an account holds one open visit, and it ends on Leave, at
-  its deadline, on sign-out or when the account loses platform rights or its second factor.
+  its deadline, on sign-out or when the account loses platform rights or its second factor. A database
+  restore that holds work ends every open visit and session
+  ([backups](host-supervision-and-alerting.md#backups)).
 - Access is decided by method: reads pass, other methods only while editing is on, and routes a member uses
   for themself never. A new workspace route therefore needs only its ordinary policy.
 - Editing needs an enrolled passkey and a passkey confirmation inside the confirmation window.

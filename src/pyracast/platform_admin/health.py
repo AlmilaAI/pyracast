@@ -417,6 +417,22 @@ def summarize_health(report: HealthReport) -> HealthSummary:
                 category="action",
             ),
         )
+    if report.restore_hold is not None:
+        checks.insert(
+            0,
+            HealthCheck(
+                key="restore_hold",
+                label=_("Background work held after a restore"),
+                count=1,
+                help=_(
+                    "Nothing the restored database held open is sent and no scheduled work runs "
+                    "until the operator lifts the hold on the server."
+                ),
+                action_url=f"{reverse('admin:workspace_operations')}#dispatch-title",
+                action_label=_("Review dispatcher"),
+                category="action",
+            ),
+        )
     checks.sort(key=lambda item: ("action", "delay", "review").index(item.category))
     categories = {item.category for item in checks}
     if "action" in categories:

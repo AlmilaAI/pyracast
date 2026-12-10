@@ -4,11 +4,11 @@ from datetime import UTC, datetime, timedelta, timezone
 import pytest
 
 from pyracast.incidents.evidence import IncidentEvidence
-from pyracast.plants.incident_policy import excluded_periods, limit_applies
+from pyracast.plants.incident_policy import excluded_periods, excludes_meter_hours, impact_unknown
 
 
 @pytest.mark.parametrize(
-    ("dc_mw", "inverter_mw", "export_mw", "applies"),
+    ("dc_mw", "inverter_mw", "export_mw", "excludes"),
     [
         (None, None, None, False),
         (0, None, None, True),
@@ -30,8 +30,8 @@ from pyracast.plants.incident_policy import excluded_periods, limit_applies
         "export",
     ],
 )
-def test_an_outage_limit_applies_when_any_remaining_capacity_is_stated(
-    dc_mw: float | None, inverter_mw: float | None, export_mw: float | None, applies: bool
+def test_an_outage_with_any_stated_capacity_excludes_its_meter_hours_and_one_without_is_unknown(
+    dc_mw: float | None, inverter_mw: float | None, export_mw: float | None, excludes: bool
 ) -> None:
     start = datetime(2026, 11, 4, tzinfo=UTC)
     record = IncidentEvidence(
@@ -52,7 +52,8 @@ def test_an_outage_limit_applies_when_any_remaining_capacity_is_stated(
         cancelled_at=None,
     )
 
-    assert limit_applies(record) is applies
+    assert excludes_meter_hours(record) is excludes
+    assert impact_unknown(record) is not excludes
 
 
 def test_exclusions_clip_merge_and_normalize_active_periods() -> None:

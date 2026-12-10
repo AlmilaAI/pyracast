@@ -19,7 +19,7 @@ from django.db import IntegrityError, connection, connections, transaction
 from django.test import Client
 from django.utils import timezone
 
-from pyracast.accounts import security, support
+from pyracast.accounts import operations, security, support
 from pyracast.accounts.audit import refusal_throttle
 from pyracast.accounts.authorization import Member
 from pyracast.accounts.invitations import compose_invitation
@@ -31,7 +31,9 @@ from pyracast.accounts.models import (
     SupportVisit,
     Tenant,
     WorkspaceInvitation,
+    WorkspaceRole,
 )
+from pyracast.accounts.processes import lock_account
 from pyracast.accounts.sessions import activity_refresh_due
 from pyracast.change_requests.models import ChangeRequest
 from pyracast.change_requests.operations import submit_production
@@ -683,3 +685,78 @@ def test_a_visit_sends_exactly_what_the_administrators_same_act_sends(
         [(invitation_mail, screens.invitation.email)],
         *[[]] * (len(acts) - 2),
     ]
+
+
+def _another_workspace_viewer() -> User:
+    other = Tenant.objects.create(name="Another workspace")
+    viewer = User.objects.create_user(username="another-workspace-viewer")
+    Membership.objects.create(tenant=other, user=viewer, role=WorkspaceRole.VIEWER)
+    return viewer
+
+
+def _support_changed_at(admin: Client, tenant: Tenant) -> object:
+    rows = admin.get("/api/tenants/").json()["results"]
+    return next(row["support_changed_at"] for row in rows if row["id"] == tenant.pk)
+
+
+def test_removing_someone_who_is_not_a_member_in_a_visit_records_no_change(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    screens = workspace_screens(monkeypatch)
+    outsider = _another_workspace_viewer()
+    client, visit = operator_in_visit(screens.tenant)
+    editing_on(client, visit)
+    headers = support_headers(client, visit)
+    members = screens.base + "members/"
+    absent = User.objects.latest("pk").pk + 1
+
+    for user_id in (absent, outsider.pk):
+        assert outcome(client.delete(f"{members}{user_id}/", headers=headers)) == (204, None)
+
+    assert Membership.objects.filter(user=outsider).exists()
+    assert not changes().objects.filter(visit=visit).exists()
+    assert _support_changed_at(client_for(screens.admin), screens.tenant) is None
+    removal = client.delete(f"{members}{screens.viewer.pk}/", headers=headers)
+    assert outcome(removal) == (204, None)
+    assert not Membership.objects.filter(user=screens.viewer, tenant=screens.tenant).exists()
+    assert list(changes().objects.filter(visit=visit).values_list("method", "resource")) == [
+        ("DELETE", "members")
+    ]
+
+
+def test_a_visit_that_loses_a_removal_to_the_administrator_records_no_change(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    screens = workspace_screens(monkeypatch)
+    client, visit = operator_in_visit(screens.tenant)
+    editing_on(client, visit)
+    headers = support_headers(client, visit)
+    admin = client_for(screens.admin)
+    member = screens.base + f"members/{screens.viewer.pk}/"
+    found, removed = Event(), Event()
+
+    def lock_once_the_other_removal_committed(user_id: int) -> None:
+        if not found.is_set():
+            found.set()
+            assert removed.wait(timeout=10)
+        lock_account(user_id)
+
+    def remove_in_the_visit() -> Any:
+        try:
+            return client.delete(member, headers=headers)
+        finally:
+            connections.close_all()
+
+    monkeypatch.setattr(operations, "lock_account", lock_once_the_other_removal_committed)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        visit_removal = pool.submit(remove_in_the_visit)
+        try:
+            assert found.wait(timeout=10), visit_removal.exception(timeout=0)
+            assert outcome(admin.delete(member)) == (204, None)
+        finally:
+            removed.set()
+        assert outcome(visit_removal.result(timeout=20)) == (204, None)
+
+    assert not Membership.objects.filter(user=screens.viewer, tenant=screens.tenant).exists()
+    assert not changes().objects.filter(visit=visit).exists()
+    assert _support_changed_at(admin, screens.tenant) is None

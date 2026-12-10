@@ -25,6 +25,7 @@ from pyracast.notifications.recipients import (
     Workspace,
     candidates,
     delivery_addresses,
+    delivery_recipient_count,
     delivery_roles,
     disclosure_digest,
     effective,
@@ -99,7 +100,7 @@ class ReminderDelivery:
     source_age_seconds: float | None
     stale: bool | None
     sent_at: datetime | None
-    recipient_count: int
+    recipient_count: int | None
     recipients: list[str] | None
     recipient_roles: list[AddressRole] | None
 
@@ -199,6 +200,7 @@ def _delivery(
         else None
     )
     age = _source_age(delivery, collected_at, now)
+    count = delivery_recipient_count(delivery)
     addresses = delivery_addresses(delivery)
     roles = delivery_roles(delivery) if administrator else None
     return ReminderDelivery(
@@ -217,8 +219,8 @@ def _delivery(
         if delivery.snapshot_id is None and delivery.forecast_kind
         else None,
         sent_at=delivery.sent_at,
-        recipient_count=len(addresses),
-        recipients=addresses if administrator else None,
+        recipient_count=count,
+        recipients=addresses if administrator and count is not None else None,
         recipient_roles=None
         if roles is None
         else [AddressRole(address, role) for address, role in roles],

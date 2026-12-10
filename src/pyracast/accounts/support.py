@@ -77,10 +77,9 @@ def named_visit(request: HttpRequest, tenant_id: int | None = None) -> SupportVi
     return visit if tenant_id is None or visit.tenant_id == tenant_id else None
 
 
-def close(
-    visit: SupportVisit, closing: SupportClosing, *, request: HttpRequest | None = None
+def _close_at(
+    visit: SupportVisit, closing: SupportClosing, now: datetime, request: HttpRequest | None
 ) -> None:
-    now = timezone.now()
     if closing == SupportClosing.EXPIRED or now >= visit.ends_at:
         now, closing = visit.ends_at, SupportClosing.EXPIRED
     changed = SupportVisit.objects.filter(pk=visit.pk, closed_at__isnull=True).update(
@@ -95,6 +94,23 @@ def close(
             target_id=visit.pk,
             reason=closing,
         )
+
+
+def close(
+    visit: SupportVisit, closing: SupportClosing, *, request: HttpRequest | None = None
+) -> None:
+    _close_at(visit, closing, timezone.now(), request)
+
+
+def end_open_visits(now: datetime) -> int:
+    """Ends every open visit as a sign-out at `now`, or as expired at its end once that passed:
+    access an archive brought back must be proven again."""
+    visits = list(
+        SupportVisit.objects.select_for_update().filter(closed_at__isnull=True).order_by("pk")
+    )
+    for visit in visits:
+        _close_at(visit, SupportClosing.SIGNED_OUT, now, None)
+    return len(visits)
 
 
 def close_if_expired(visit: SupportVisit, *, request: HttpRequest) -> None:

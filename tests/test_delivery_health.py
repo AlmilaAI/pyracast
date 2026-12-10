@@ -5,9 +5,11 @@ from types import SimpleNamespace
 
 import httpx
 import pytest
+from django.contrib.auth.models import User
 from django.core.management import CommandError, call_command
 from django.db import IntegrityError, connection, transaction
 from django.test.utils import CaptureQueriesContext
+from django.utils import timezone
 
 from pyracast.forecasts.models import (
     CollectionJob,
@@ -24,13 +26,20 @@ from pyracast.orchestration.dispatcher import record_dispatch_phase
 from pyracast.plants.models import MethodIssueOrigin, Plant
 from pyracast.regions.models import Region
 from tests.support.command_output import process_streams
-from tests.support.delivery_health import NOW, answering_broker, recent_forecast, weather_issue
+from tests.support.delivery_health import (
+    NOW,
+    answering_broker,
+    dispatched,
+    recent_forecast,
+    weather_issue,
+)
 from tests.support.domain import FakeAdapter, System, make_system
 from tests.support.invariants import stored_again
 from tests.support.metering import connected
 from tests.support.method_issues import enroll, neutral_plant
 from tests.support.notifications import store
 from tests.support.providers import replace_key
+from tests.support.restore_hold import hold, lift
 from tests.support.retrospective import held_issue
 from tests.support.weather_loads import (
     AS_OF,
@@ -74,7 +83,7 @@ def test_health_report_keeps_a_bounded_query_budget(delivery_count: int) -> None
         report = delivery_health(NOW, timedelta(minutes=5))
     assert report.healthy is True
     assert report.counts["saved_forecast_notifications"] == delivery_count
-    assert len(queries) <= 11
+    assert len(queries) <= 12
 
 
 @pytest.mark.django_db(transaction=True)
@@ -620,3 +629,45 @@ def test_a_morning_update_on_time_running_or_failed_long_ago_raises_no_method_ch
 
     assert report.counts[key] == 0
     assert report.healthy is True
+
+
+@pytest.mark.django_db(transaction=True)
+def test_a_standing_restore_hold_fails_the_health_command_until_a_person_lifts_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
+    answering_broker(monkeypatch)
+    system = make_system(approved=True)
+    recent_forecast(system)
+    dispatched()
+    schedule = ReminderSchedule.objects.create(
+        region=system.region, enabled=True, effective_from=NOW - timedelta(days=1)
+    )
+    NotificationDelivery.objects.create(
+        schedule=schedule,
+        region_revision=system.binding.region_revision,
+        scheduled_for=NOW,
+        preparation_deadline=NOW,
+        available_at=NOW,
+    )
+    User.objects.create(username="operator", is_staff=True, is_superuser=True)
+    recovery = hold()
+
+    with process_streams() as (output, _), pytest.raises(CommandError, match="needs attention"):
+        call_command("check_delivery_health")
+    held = json.loads(output.getvalue())
+    assert held["alarms"]["restore_hold"] == 1
+    assert held["restore_hold"] == {
+        "recovery": recovery,
+        "held_since": NOW.isoformat(),
+        "restored_at": NOW.isoformat(),
+    }
+
+    lift("operator", recovery, NOW)
+    dispatched()
+    with process_streams() as (output, _):
+        call_command("check_delivery_health")
+    lifted = json.loads(output.getvalue())
+    assert (lifted["restore_hold"], lifted["alarms"]) == (None, {})
+    assert lifted["missed_notifications"] == 0
+    assert NotificationDelivery.objects.get().last_error == "restored"

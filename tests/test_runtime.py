@@ -26,6 +26,12 @@ from tests.support.kinds import stub_actors
 
 
 @pytest.fixture(autouse=True)
+def no_restore_hold(monkeypatch: pytest.MonkeyPatch) -> None:
+    """These dispatcher runs stub the database, which holds no restore hold."""
+    monkeypatch.setattr("pyracast.orchestration.dispatcher.standing_hold", lambda: None)
+
+
+@pytest.fixture(autouse=True)
 def isolated_dispatch_monitoring(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("pyracast.orchestration.dispatcher.record_dispatch_phase", MagicMock())
     monkeypatch.setattr("pyracast.orchestration.dispatcher.dispatch_background", lambda _: 0)

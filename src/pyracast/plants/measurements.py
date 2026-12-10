@@ -1,7 +1,7 @@
 import hashlib
 import json
 from collections import defaultdict
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, timedelta
 from enum import StrEnum
@@ -30,7 +30,7 @@ from pyracast.metering.models import (
     carries_reading,
 )
 from pyracast.plants.forecast_sources import compose_snapshots
-from pyracast.plants.incident_policy import ExcludedPeriods, limit_applies
+from pyracast.plants.incident_policy import ExcludedPeriods, excludes_meter_hours
 from pyracast.plants.measurement_policy import (
     MEASUREMENT_POLICY as MEASUREMENT_POLICY,
 )
@@ -252,7 +252,7 @@ def _select_sources(
     production_snapshot_ids: list[int] | None = None,
     incident_revision_ids: list[int] | None = None,
     policy: str = MEASUREMENT_POLICY,
-    applied_limits_only: bool = False,
+    marks_outage: Callable[[IncidentEvidence], bool] | None = None,
     settlement_of_current_period: bool = False,
 ) -> dict[int, MeasurementSelection]:
     manual: dict[int, list[ProductionObservation]] = {row.pk: [] for row in configurations}
@@ -281,8 +281,8 @@ def _select_sources(
         if incident_revision_ids is None
         else pinned_incidents(plant_id, incident_revision_ids)
     )
-    if applied_limits_only:
-        incidents = tuple(row for row in incidents if limit_applies(row))
+    if marks_outage is not None:
+        incidents = tuple(row for row in incidents if marks_outage(row))
     return {
         row.pk: _combine(start, end, manual[row.pk], providers[row.pk], incidents)
         for row in configurations
@@ -380,7 +380,7 @@ def select_configuration_meter(
         cutoff,
         production_snapshot_ids=snapshot_ids,
         incident_revision_ids=incident_revision_ids,
-        applied_limits_only=True,
+        marks_outage=excludes_meter_hours,
     )
     hours: dict[datetime, Measurement] = {}
     dropped = 0

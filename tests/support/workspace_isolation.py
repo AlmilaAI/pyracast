@@ -1,0 +1,1494 @@
+from collections.abc import Callable, Iterable, Mapping
+from dataclasses import dataclass, field
+from datetime import date, datetime, time, timedelta
+from typing import Any, Literal
+from uuid import uuid4
+
+import pytest
+from allauth.account.models import EmailAddress
+from django.db import connection
+from django.test import Client
+from psycopg import sql
+
+from pyracast.accounts.authorization import Member
+from pyracast.accounts.invitations import RESEND
+from pyracast.accounts.models import (
+    Membership,
+    SupportChange,
+    SupportRead,
+    SupportVisit,
+    WorkspaceInvitation,
+)
+from pyracast.api.permissions import PLANT, REGION, TENANT
+from pyracast.change_requests.models import ChangeRequest
+from pyracast.change_requests.queries import request_detail
+from pyracast.incidents.models import OutageCandidateEvidence, PlantIncident
+from pyracast.incidents.operations import create_incident
+from pyracast.notifications.models import ReminderMemberRole, ReminderRecipient
+from pyracast.plants.approval import decide_review
+from pyracast.plants.capacity import Row, capacity_rows
+from pyracast.plants.models import MethodIssue, Plant, ProductionObservation
+from pyracast.regions.models import Region, RegionLocationChangeRequest
+from pyracast.regions.operations import submit_region
+from tests.support.domain import NOW, address, labelled
+from tests.support.method_issues import capacity_of, enrol_capacity, enroll
+from tests.support.series_reads import ROWS, SeriesReads, local_day
+from tests.support.support_visits import editing_on, operator_in_visit, support_headers
+from tests.support.workspace_screens import (
+    DISTRIBUTION,
+    WorkspaceScreens,
+    client_for,
+    workspace_screens,
+)
+
+type Actor = Literal["administrator", "viewer", "visit"]
+ACTORS: tuple[Actor, ...] = ("administrator", "viewer", "visit")
+# A's own capacity list runs on past B's: B's plant has no such revision or entry.
+A_ONLY_ROW = Row(3, date(2026, 12, 31), 76, 100)
+# A site of A's at a point where B has none.
+A_ONLY_POINT = (38.9, 31.9)
+METERED_DAY = -2
+
+
+@dataclass(frozen=True)
+class WorkspaceObjects:
+    screens: WorkspaceScreens
+    canary: str
+    rejected: Region
+    incident: PlantIncident
+    location_change: RegionLocationChangeRequest
+    issue: MethodIssue
+    observation: ProductionObservation
+    hourly_meter_mwh: float
+
+    @property
+    def tenant_id(self) -> int:
+        return self.screens.tenant.pk
+
+    @property
+    def plant(self) -> Plant:
+        return self.screens.plant
+
+    @property
+    def region_id(self) -> int:
+        return self.screens.plant.region_id
+
+    @property
+    def configuration_id(self) -> int:
+        configuration_id = Plant.objects.get(pk=self.plant.pk).current_configuration_id
+        assert configuration_id is not None
+        return configuration_id
+
+    @property
+    def capacity_revision(self) -> int:
+        return capacity_of(self.plant).revision
+
+    @property
+    def last_capacity_entry(self) -> int:
+        return capacity_rows(capacity_of(self.plant))[-1].entry
+
+    @property
+    def proposal(self) -> ChangeRequest:
+        return self.screens.proposal
+
+    @property
+    def administrator_membership(self) -> Membership:
+        return Membership.objects.get(tenant_id=self.tenant_id, user=self.screens.admin)
+
+    @property
+    def viewer_membership(self) -> Membership:
+        return Membership.objects.get(tenant_id=self.tenant_id, user=self.screens.viewer)
+
+    def region_ids(self) -> set[int]:
+        return set(Region.objects.filter(tenant_id=self.tenant_id).values_list("pk", flat=True))
+
+
+def _pending_location_change(screens: WorkspaceScreens, canary: str) -> RegionLocationChangeRequest:
+    region = Region.objects.get(pk=screens.second.region_id)
+    return RegionLocationChangeRequest.objects.create(
+        region=region,
+        requested_by=screens.admin,
+        base_revision=region.revision,
+        latitude=39.2,
+        longitude=32.2,
+        timezone="Europe/Istanbul",
+        reason=labelled("Move to the measured point", canary),
+    )
+
+
+def _rejected_region(screens: WorkspaceScreens, canary: str) -> Region:
+    region = submit_region(
+        Member(screens.admin),
+        screens.tenant.pk,
+        name=labelled("Rejected site", canary),
+        latitude=39.5,
+        longitude=31.5,
+    )
+    decide_review(
+        screens.system.admin, region.pk, "reject", reason=labelled("Add the details", canary)
+    )
+    return Region.objects.get(pk=region.pk)
+
+
+def _active_incident(screens: WorkspaceScreens, canary: str) -> PlantIncident:
+    return create_incident(
+        Member(screens.admin),
+        screens.tenant.pk,
+        screens.plant.region_id,
+        screens.plant.pk,
+        idempotency_key=uuid4(),
+        kind="inverter",
+        title=labelled("Inverter still isolated", canary),
+        notes=labelled("Waiting for the spare part", canary),
+        starts_at=NOW - timedelta(hours=2),
+        ends_at=None,
+        available_dc_mw=50.0,
+        available_inverter_mw=None,
+        available_export_mw=None,
+    )
+
+
+def _administrator_address(screens: WorkspaceScreens, canary: str) -> None:
+    administrator = screens.admin
+    administrator.email = address("administrator", canary)
+    administrator.save(update_fields=["email"])
+    EmailAddress.objects.create(
+        user=administrator, email=administrator.email, verified=True, primary=True
+    )
+
+
+def _site_only_a_holds(screens: WorkspaceScreens, canary: str) -> None:
+    latitude, longitude = A_ONLY_POINT
+    submit_region(
+        Member(screens.admin),
+        screens.tenant.pk,
+        name=labelled("Site of the other workspace", canary),
+        latitude=latitude,
+        longitude=longitude,
+    )
+
+
+def workspace_objects(monkeypatch: pytest.MonkeyPatch, *, canary: str = "") -> WorkspaceObjects:
+    screens = workspace_screens(monkeypatch, label=canary)
+    _administrator_address(screens, canary)
+    if canary:
+        _site_only_a_holds(screens, canary)
+    system, plant = screens.system, screens.plant
+    WorkspaceInvitation.objects.filter(pk=screens.invitation.pk).update(
+        created_at=NOW - 2 * RESEND.window
+    )
+    OutageCandidateEvidence.objects.create(
+        candidate=screens.candidate,
+        revision=1,
+        # The stop began an hour before the recorded outage: a new outage may cover that hour.
+        support=[[(NOW - timedelta(hours=5)).isoformat(), (NOW - timedelta(hours=3)).isoformat()]],
+    )
+    facts = enroll(system, plant, monkeypatch, at=NOW - timedelta(days=10), rows=ROWS)
+    if canary:
+        enrol_capacity(plant, system.admin, NOW - timedelta(days=9), (*ROWS, A_ONLY_ROW))
+    plant.refresh_from_db()
+    observation = ProductionObservation.objects.get(plant=plant)
+    series = SeriesReads(system, plant, facts, Client())
+    issue = series.issue(1)
+    # Each workspace meters its own amount, so a report can only show the figures of one.
+    hourly_meter_mwh = 3.0 if canary else 2.0
+    series.meter(METERED_DAY, hourly_meter_mwh)
+    series.retrospective(METERED_DAY, time(8, 50))
+    return WorkspaceObjects(
+        screens,
+        canary,
+        _rejected_region(screens, canary),
+        _active_incident(screens, canary),
+        _pending_location_change(screens, canary),
+        issue,
+        observation,
+        hourly_meter_mwh,
+    )
+
+
+@dataclass(frozen=True)
+class WorkspacePair:
+    a: WorkspaceObjects
+    b: WorkspaceObjects
+    clients: Mapping[Actor, Client]
+    visit: SupportVisit
+    a_ids: range
+    a_rows: frozenset[tuple[str, str]]
+
+    @property
+    def absent(self) -> int:
+        # Above every id and plant-local number, and above every id a positive write takes.
+        return self.a_ids.stop + 1_000_000
+
+    def headers(self, actor: Actor) -> dict[str, str]:
+        return support_headers(self.clients["visit"], self.visit) if actor == "visit" else {}
+
+
+def _next_id_above_every_sequence() -> int:
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT coalesce(max(last_value), 0) + 1 FROM pg_sequences WHERE schemaname = 'public'"
+        )
+        row = cursor.fetchone()
+        assert row is not None
+        start = int(row[0])
+        cursor.execute(
+            "SELECT setval(format('%%I.%%I', schemaname, sequencename)::regclass, %s, false)"
+            " FROM pg_sequences WHERE schemaname = 'public'",
+            [start],
+        )
+    return start
+
+
+def build_pair(monkeypatch: pytest.MonkeyPatch) -> WorkspacePair:
+    b = workspace_objects(monkeypatch)
+    operator, visit = operator_in_visit(b.screens.tenant)
+    editing_on(operator, visit)
+    clients: dict[Actor, Client] = {
+        "administrator": client_for(b.screens.admin),
+        "viewer": client_for(b.screens.viewer),
+        "visit": operator,
+    }
+    before = set(database_fingerprint())
+    start = _next_id_above_every_sequence()
+    a = workspace_objects(monkeypatch, canary=f"canary-a-{uuid4().hex}")
+    for member in (a.screens.admin, a.screens.viewer):
+        assert client_for(member).get("/api/session/").status_code == 200
+    stop = _next_id_above_every_sequence()
+    a_rows = frozenset(set(database_fingerprint()) - before)
+    return WorkspacePair(a, b, clients, visit, range(start, stop), a_rows)
+
+
+SUPPORT_READS = SupportRead._meta.db_table
+SUPPORT_CHANGES = SupportChange._meta.db_table
+# A request may change only its caller's own rows here: the session it saves and its device.
+SESSION_TABLES: Mapping[str, str] = {
+    "django_session": "session_key",
+    "usersessions_usersession": "session_key",
+}
+
+
+def session_rows(session_keys: set[str]) -> frozenset[tuple[str, str]]:
+    return frozenset((table, key) for table in SESSION_TABLES for key in session_keys)
+
+
+def _tables() -> list[tuple[str, list[str]]]:
+    with connection.cursor() as cursor:
+        cursor.execute(
+            """
+            SELECT c.relname, array_remove(array_agg(a.attname ORDER BY k.ord), NULL)
+            FROM pg_class c
+            JOIN pg_namespace n ON n.oid = c.relnamespace
+            LEFT JOIN pg_index i ON i.indrelid = c.oid AND i.indisprimary
+            LEFT JOIN LATERAL unnest(i.indkey) WITH ORDINALITY AS k(attnum, ord) ON true
+            LEFT JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum = k.attnum
+            WHERE n.nspname = 'public' AND c.relkind = 'r'
+            GROUP BY c.relname
+            ORDER BY c.relname
+            """
+        )
+        return [
+            (name, [SESSION_TABLES[name]] if name in SESSION_TABLES else list(keys))
+            for name, keys in cursor.fetchall()
+        ]
+
+
+def _key(columns: list[str]) -> sql.Composable:
+    if not columns:
+        return sql.SQL("md5(t::text)")
+    return sql.SQL("({})::text").format(
+        sql.SQL(", ").join(sql.Identifier("t", column) for column in columns)
+    )
+
+
+def database_fingerprint() -> dict[tuple[str, str], str]:
+    """Every row of the application schema, keyed by table and primary key."""
+    tables = _tables()
+    statement = sql.SQL(" UNION ALL ").join(
+        sql.SQL("SELECT {}, {}, md5(t::text) FROM {} t").format(
+            sql.Literal(name), _key(keys), sql.Identifier(name)
+        )
+        for name, keys in tables
+    )
+    with connection.cursor() as cursor:
+        cursor.execute(statement)
+        return {(table, key): digest for table, key, digest in cursor.fetchall()}
+
+
+@dataclass(frozen=True)
+class RowChanges:
+    added: frozenset[tuple[str, str]]
+    changed: frozenset[tuple[str, str]]
+    removed: frozenset[tuple[str, str]]
+
+    def __bool__(self) -> bool:
+        return bool(self.added or self.changed or self.removed)
+
+    def without(self, rows: frozenset[tuple[str, str]]) -> RowChanges:
+        return RowChanges(self.added - rows, self.changed - rows, self.removed - rows)
+
+    def of(self, table: str) -> RowChanges:
+        def kept(keys: frozenset[tuple[str, str]]) -> frozenset[tuple[str, str]]:
+            return frozenset(key for key in keys if key[0] == table)
+
+        return RowChanges(kept(self.added), kept(self.changed), kept(self.removed))
+
+
+def row_changes(
+    before: dict[tuple[str, str], str], after: dict[tuple[str, str], str]
+) -> RowChanges:
+    return RowChanges(
+        frozenset(after.keys() - before.keys()),
+        frozenset(key for key in before.keys() & after.keys() if before[key] != after[key]),
+        frozenset(before.keys() - after.keys()),
+    )
+
+
+def rows_as_json(keys: frozenset[tuple[str, str]]) -> list[dict[str, Any]]:
+    tables = dict(_tables())
+    rows: list[dict[str, Any]] = []
+    with connection.cursor() as cursor:
+        for table in sorted({table for table, _ in keys}):
+            cursor.execute(
+                sql.SQL("SELECT row_to_json(t) FROM {} t WHERE {} = ANY(%s)").format(
+                    sql.Identifier(table), _key(tables[table])
+                ),
+                [[key for name, key in keys if name == table]],
+            )
+            rows.extend({"table": table, **row} for (row,) in cursor.fetchall())
+    return rows
+
+
+type Values = Mapping[str, int]
+type Source = Callable[[WorkspaceObjects], int]
+
+
+@dataclass(frozen=True)
+class Call:
+    query: Mapping[str, str] = field(default_factory=dict)
+    body: Any = None
+    content_type: str = "application/json"
+
+
+@dataclass(frozen=True)
+class Outcome:
+    status: int
+    code: str | None = None
+    # A projection of the body and the value it must take, read from workspace B.
+    shows: Callable[[Any], object] | None = None
+    of: Callable[[WorkspaceObjects], object] | None = None
+    # The exact rows of B a write changes.
+    changes: Callable[[WorkspaceObjects], frozenset[tuple[str, str]]] | None = None
+    # A read of B's rows after the request and the value it must take.
+    stored: Callable[[WorkspaceObjects], object] | None = None
+    stored_as: Callable[[WorkspaceObjects], object] | None = None
+
+
+type Outcomes = Mapping[Actor, Outcome]
+
+
+def every(outcome: Outcome) -> Outcomes:
+    return dict.fromkeys(ACTORS, outcome)
+
+
+@dataclass(frozen=True)
+class Form:
+    slots: Mapping[str, Source]
+    build: Callable[[WorkspacePair, Values], Call]
+    positive: Outcomes
+    # When a path names something the workspace does not hold, and when only an input does.
+    absent: Outcomes
+    unknown: Mapping[str, Outcomes]
+    name: str = "request"
+
+    def refused(self, foreign: frozenset[str]) -> Outcomes:
+        if any(slot.startswith("path:") for slot in foreign):
+            return self.absent
+        (outcomes,) = {tuple(self.unknown[slot].items()) for slot in foreign}
+        return dict(outcomes)
+
+
+@dataclass(frozen=True)
+class IsolationCase:
+    forms: tuple[Form, ...]
+    reason: str = ""
+
+
+def tenant(objects: WorkspaceObjects) -> int:
+    return objects.tenant_id
+
+
+def region(objects: WorkspaceObjects) -> int:
+    return objects.region_id
+
+
+def plant(objects: WorkspaceObjects) -> int:
+    return objects.plant.pk
+
+
+def no_input(_pair: WorkspacePair, _values: Values) -> Call:
+    return Call()
+
+
+def empty_body(_pair: WorkspacePair, _values: Values) -> Call:
+    return Call(body={})
+
+
+def listing(of: Callable[[WorkspaceObjects], set[int]], key: str | None = None) -> Outcome:
+    """Exactly B's rows, each once, and the count a page reports; `key` names an unpaged list."""
+
+    def shown(body: Any) -> object:
+        if key is not None:
+            rows = sorted(row["id"] for row in body[key])
+            return len(rows), rows
+        return body["count"], sorted(row["id"] for row in body["results"])
+
+    def expected(objects: WorkspaceObjects) -> object:
+        rows = sorted(of(objects))
+        return len(rows), rows
+
+    return Outcome(200, shows=shown, of=expected)
+
+
+type MeasuredDays = dict[str, tuple[object, set[object]]]
+
+
+def _by_day(
+    totals: Iterable[tuple[str, object]], hours: Iterable[tuple[str, object]]
+) -> MeasuredDays:
+    days: MeasuredDays = {day: (total, set()) for day, total in totals}
+    for day, measured in hours:
+        days.setdefault(day, ("no daily row", set()))[1].add(measured)
+    return days
+
+
+def _measured_in_report(body: Any) -> MeasuredDays:
+    return _by_day(
+        ((day["date"], day["measured_energy_mwh"]) for day in body["days"]),
+        (
+            (day["date"], hour["measured_energy_mwh"])
+            for day in body["days"]
+            for hour in day["hours"]
+        ),
+    )
+
+
+def _measured_in_workbook(workbook: Any) -> MeasuredDays:
+    daily, hourly = workbook["sheets"]
+    return _by_day(
+        ((row[0].date().isoformat(), row[1]) for row in daily[1:]),
+        ((row[0].date().isoformat(), row[2]) for row in hourly[1:]),
+    )
+
+
+def _metered_days(objects: WorkspaceObjects) -> MeasuredDays:
+    hourly = objects.hourly_meter_mwh
+    # The meter records every hour of the metered day and nothing on the next.
+    return {
+        local_day(METERED_DAY).isoformat(): (24 * hourly, {hourly}),
+        local_day(METERED_DAY + 1).isoformat(): (None, set()),
+    }
+
+
+def metered(shows: Callable[[Any], MeasuredDays]) -> Outcome:
+    return Outcome(200, shows=shows, of=_metered_days)
+
+
+NOT_FOUND = Outcome(404, "not_found")
+OK = Outcome(200)
+CREATED = Outcome(201)
+NO_CONTENT = Outcome(204)
+EMPTY_PAGE = listing(lambda _objects: set())
+
+
+def _review_fingerprint(objects: WorkspaceObjects) -> str:
+    detail = request_detail(Member(objects.screens.admin), objects.tenant_id, objects.proposal.pk)
+    return str(detail["review_fingerprint"])
+
+
+def _hour(start: datetime) -> dict[str, str]:
+    return {"starts_at": start.isoformat(), "ends_at": (start + timedelta(hours=1)).isoformat()}
+
+
+def _observation_hour(objects: WorkspaceObjects) -> dict[str, str]:
+    return {
+        "starts_at": objects.observation.starts_at.isoformat(),
+        "ends_at": objects.observation.ends_at.isoformat(),
+    }
+
+
+def _production_changes(pair: WorkspacePair, values: Values) -> list[dict[str, Any]]:
+    return [
+        _hour(NOW - timedelta(hours=10))
+        | {"expected_revision_id": None, "action": "set", "energy": 4},
+        _observation_hour(pair.b)
+        | {
+            "expected_revision_id": values["body:/changes/*/expected_revision_id"],
+            "action": "set",
+            "energy": 5,
+        },
+    ]
+
+
+def _outage_values(title: str, start: datetime, end: datetime | None) -> dict[str, Any]:
+    return {
+        "kind": "inverter",
+        "title": title,
+        "notes": "",
+        "starts_at": start.isoformat(),
+        "ends_at": None if end is None else end.isoformat(),
+        "available_dc_mw": 40,
+    }
+
+
+ADDRESS_MEMBERSHIP = "body:/address_roles/*/memberships/*"
+MEMBER_MEMBERSHIP = "body:/member_roles/*/memberships/*"
+
+
+def viewer_membership(objects: WorkspaceObjects) -> int:
+    return objects.viewer_membership.pk
+
+
+def _memberships_shown(body: Any) -> set[tuple[str, tuple[int, ...]]]:
+    addresses = body["addresses"]
+    return {
+        (row["address"], tuple(row["memberships"]))
+        for row in (*addresses["members"], *addresses["added"])
+    }
+
+
+def _memberships_of_addresses(objects: WorkspaceObjects) -> set[tuple[str, tuple[int, ...]]]:
+    return {
+        (objects.screens.admin.email, (objects.administrator_membership.pk,)),
+        (objects.screens.viewer.email, (objects.viewer_membership.pk,)),
+        (address(DISTRIBUTION, ""), ()),
+    }
+
+
+def _memberships_shown_to_administrators(
+    stored: Callable[[WorkspaceObjects], object] | None = None,
+    stored_as: Callable[[WorkspaceObjects], object] | None = None,
+) -> Outcomes:
+    """Each address shows its own members' memberships; viewers see no address."""
+    shown = Outcome(
+        200,
+        shows=_memberships_shown,
+        of=_memberships_of_addresses,
+        stored=stored,
+        stored_as=stored_as,
+    )
+    return {
+        **every(shown),
+        "viewer": Outcome(200, shows=lambda body: body["addresses"], of=lambda _objects: None),
+    }
+
+
+MEMBERSHIPS_SHOWN = _memberships_shown_to_administrators()
+type AddressChoices = dict[str, tuple[str, list[int], list[int]]]
+
+
+def _address_choices(objects: WorkspaceObjects) -> AddressChoices:
+    rows = ReminderRecipient.objects.filter(schedule__region_id=objects.region_id)
+    return {
+        row.address: (
+            row.role,
+            row.role_members,
+            sorted(tie.membership_id for tie in row.ties.all()),
+        )
+        for row in rows.prefetch_related("ties")
+    }
+
+
+def _addresses_chosen(objects: WorkspaceObjects) -> AddressChoices:
+    viewer = objects.viewer_membership.pk
+    return {
+        address(DISTRIBUTION, ""): ("cc", [], []),
+        objects.screens.viewer.email: ("cc", [viewer], [viewer]),
+    }
+
+
+def _member_choices(objects: WorkspaceObjects) -> dict[int, str]:
+    rows = ReminderMemberRole.objects.filter(schedule__region_id=objects.region_id)
+    return dict(rows.values_list("membership_id", "role"))
+
+
+def _members_chosen(objects: WorkspaceObjects) -> dict[int, str]:
+    return {objects.administrator_membership.pk: "bcc", objects.viewer_membership.pk: "cc"}
+
+
+def _entry(email: str, memberships: list[int], role: str = "cc") -> dict[str, Any]:
+    return {"address": email, "role": role, "memberships": memberships}
+
+
+def _schedule(pair: WorkspacePair) -> dict[str, Any]:
+    b = pair.b
+    schedule = (
+        pair.clients["administrator"]
+        .get(f"/api/tenants/{b.tenant_id}/regions/{b.region_id}/reminders/")
+        .json()
+    )
+    return {
+        "enabled": schedule["enabled"],
+        "include_workspace_members": schedule["include_workspace_members"],
+        "language": schedule["language"],
+        "hide_recipients": schedule["hide_recipients"],
+        "recipients": schedule["addresses"]["recipients"],
+        "times": schedule["times"],
+        "expected_revision": schedule["revision"],
+        "expected_member_set": schedule["member_set"],
+    }
+
+
+# Each list slot is the second membership of the second entry, after valid ones of B's.
+def _address_roles(pair: WorkspacePair, values: Values) -> Call:
+    schedule = _schedule(pair)
+    viewer = pair.b.screens.viewer.email
+    return Call(
+        body=schedule
+        | {
+            "recipients": [*schedule["recipients"], viewer],
+            "address_roles": [
+                _entry(address(DISTRIBUTION, ""), []),
+                _entry(viewer, [pair.b.viewer_membership.pk, values[ADDRESS_MEMBERSHIP]]),
+            ],
+        }
+    )
+
+
+def _member_roles(pair: WorkspacePair, values: Values) -> Call:
+    b = pair.b
+    return Call(
+        body=_schedule(pair)
+        | {
+            "member_roles": [
+                _entry(b.screens.admin.email, [b.administrator_membership.pk], "bcc"),
+                _entry(b.screens.viewer.email, [b.viewer_membership.pk, values[MEMBER_MEMBERSHIP]]),
+            ]
+        }
+    )
+
+
+def _disclosed(
+    build: Callable[[WorkspacePair, Values], Call],
+) -> Callable[[WorkspacePair, Values], Call]:
+    """A saved change carries the disclosure its preview showed the administrator."""
+
+    def disclosed(pair: WorkspacePair, values: Values) -> Call:
+        call = build(pair, values)
+        b = pair.b
+        preview = pair.clients["administrator"].post(
+            f"/api/tenants/{b.tenant_id}/regions/{b.region_id}/reminders/preview/",
+            call.body,
+            content_type="application/json",
+        )
+        if preview.status_code != 200:
+            return call
+        return Call(body=call.body | {"disclosure": preview.json()["disclosure"]})
+
+    return disclosed
+
+
+def reminder_forms(*, saved: bool) -> IsolationCase:
+    def built(
+        build: Callable[[WorkspacePair, Values], Call],
+    ) -> Callable[[WorkspacePair, Values], Call]:
+        return _disclosed(build) if saved else build
+
+    def shown(
+        stored: Callable[[WorkspaceObjects], object],
+        stored_as: Callable[[WorkspaceObjects], object],
+    ) -> Outcomes:
+        if saved:
+            return _memberships_shown_to_administrators(stored, stored_as)
+        return MEMBERSHIPS_SHOWN
+
+    changed = Outcome(409, "reminder_schedule_changed")
+    return IsolationCase(
+        (
+            form(
+                {**region_slots(region), ADDRESS_MEMBERSHIP: viewer_membership},
+                built(_address_roles),
+                shown(_address_choices, _addresses_chosen),
+                unknown=changed,
+                name="address",
+            ),
+            form(
+                {**region_slots(region), MEMBER_MEMBERSHIP: viewer_membership},
+                built(_member_roles),
+                shown(_member_choices, _members_chosen),
+                unknown=changed,
+                name="member",
+            ),
+        )
+    )
+
+
+TENANT_SLOTS: Mapping[str, Source] = {"path:tenant_id": tenant}
+PLANT_SLOTS: Mapping[str, Source] = {
+    "path:tenant_id": tenant,
+    "path:region_id": region,
+    "path:plant_id": plant,
+}
+
+
+def region_slots(source: Source) -> Mapping[str, Source]:
+    return {"path:tenant_id": tenant, "path:region_id": source}
+
+
+def body(build: Callable[[WorkspacePair, Values], Any]) -> Callable[[WorkspacePair, Values], Call]:
+    return lambda pair, values: Call(body=build(pair, values))
+
+
+def query(
+    build: Callable[[WorkspacePair, Values], Mapping[str, str]],
+) -> Callable[[WorkspacePair, Values], Call]:
+    return lambda pair, values: Call(query=build(pair, values))
+
+
+def _outcomes(outcome: Outcome | Outcomes) -> Outcomes:
+    return every(outcome) if isinstance(outcome, Outcome) else outcome
+
+
+def form(
+    slots: Mapping[str, Source],
+    build: Callable[[WorkspacePair, Values], Call],
+    positive: Outcome | Outcomes = OK,
+    absent: Outcome | Outcomes = NOT_FOUND,
+    unknown: Outcome | Outcomes | None = None,
+    name: str = "request",
+    by_input: Mapping[str, Outcome | Outcomes] | None = None,
+) -> Form:
+    default = _outcomes(absent if unknown is None else unknown)
+    inputs = {} if by_input is None else by_input
+    return Form(
+        slots,
+        build,
+        _outcomes(positive),
+        _outcomes(absent),
+        {slot: _outcomes(inputs[slot]) if slot in inputs else default for slot in slots},
+        name,
+    )
+
+
+def read(
+    slots: Mapping[str, Source],
+    positive: Outcome | Outcomes = OK,
+    absent: Outcome | Outcomes = NOT_FOUND,
+    build: Callable[[WorkspacePair, Values], Call] = no_input,
+    unknown: Outcome | Outcomes | None = None,
+    by_input: Mapping[str, Outcome | Outcomes] | None = None,
+) -> IsolationCase:
+    return IsolationCase((form(slots, build, positive, absent, unknown, by_input=by_input),))
+
+
+def write(
+    slots: Mapping[str, Source],
+    build: Callable[[WorkspacePair, Values], Call],
+    positive: Outcome | Outcomes = OK,
+    absent: Outcome | Outcomes = NOT_FOUND,
+    unknown: Outcome | Outcomes | None = None,
+    by_input: Mapping[str, Outcome | Outcomes] | None = None,
+) -> IsolationCase:
+    return IsolationCase((form(slots, build, positive, absent, unknown, by_input=by_input),))
+
+
+def unscoped(
+    reason: str, outcomes: Outcomes, build: Callable[[WorkspacePair, Values], Call]
+) -> IsolationCase:
+    return IsolationCase((form({}, build, outcomes, outcomes),), reason)
+
+
+def _incident_request(
+    pair: WorkspacePair, values: Values, action: str, key: str, **fields: Any
+) -> Any:
+    incident = PlantIncident.objects.get(pk=pair.b.incident.pk)
+    return {
+        "action": action,
+        "idempotency_key": key,
+        "reason": "Checked on site",
+        "incident_id": values["body:/incident_id"],
+        "expected_revision": incident.revision,
+        **fields,
+    }
+
+
+def _plant_parameters(objects: WorkspaceObjects, name: str) -> dict[str, Any]:
+    configuration = Plant.objects.get(pk=objects.plant.pk).current_configuration
+    assert configuration is not None
+    return {
+        "name": name,
+        "mounting_type": configuration.mounting_type,
+        "production_start": configuration.production_start.isoformat(),
+    }
+
+
+NEW_PLANT = {
+    "name": "New plant",
+    "dc_capacity_mw": 10,
+    "export_limit_mw": 10,
+    "production_start": "2026-10-01",
+    "mounting_type": "fixed",
+}
+CHANGE_REQUESTS = TENANT + "change-requests/"
+INVITATIONS = TENANT + "invitations/"
+CANDIDATE = PLANT + "outage-candidates/<int:candidate_id>/"
+OUTAGE = PLANT + "outages/<int:incident_id>/"
+REQUEST_SLOTS: Mapping[str, Source] = {
+    **TENANT_SLOTS,
+    "path:request_id": lambda objects: objects.proposal.pk,
+}
+DECIDED_SLOTS: Mapping[str, Source] = {
+    **TENANT_SLOTS,
+    "path:request_id": lambda objects: objects.screens.decided.pk,
+}
+INVITATION_SLOTS: Mapping[str, Source] = {
+    **TENANT_SLOTS,
+    "path:invitation_id": lambda objects: objects.screens.invitation.pk,
+}
+CANDIDATE_SLOTS: Mapping[str, Source] = {
+    **PLANT_SLOTS,
+    "path:candidate_id": lambda objects: objects.screens.candidate.pk,
+}
+INCIDENT_SLOTS: Mapping[str, Source] = {
+    **PLANT_SLOTS,
+    "path:incident_id": lambda objects: objects.incident.pk,
+}
+INVITATION_UNAVAILABLE = Outcome(400, "invitation_unavailable")
+INVALID = Outcome(400, "invalid_request")
+NO_VISIT = Outcome(403, "support_ended")
+REVISION_CHANGED = Outcome(409, "production_revision_changed")
+# A workspace administrator changes records directly; only other members propose a change.
+ADMIN_EDITS_DIRECTLY: Outcomes = {
+    "administrator": Outcome(403, "admin_edits_directly"),
+    "viewer": NOT_FOUND,
+    "visit": NOT_FOUND,
+}
+REVISION_CHANGED_FOR_PROPOSALS: Outcomes = {
+    **ADMIN_EDITS_DIRECTLY,
+    "viewer": REVISION_CHANGED,
+    "visit": REVISION_CHANGED,
+}
+PROPOSED: Outcomes = {**ADMIN_EDITS_DIRECTLY, "viewer": CREATED, "visit": CREATED}
+PERIOD = {
+    "start_date": local_day(METERED_DAY).isoformat(),
+    "end_date": local_day(METERED_DAY + 1).isoformat(),
+}
+# B's last capacity row as the positive correction leaves it.
+CORRECTED_ROW = Row(ROWS[-1].entry, ROWS[-1].first_day, 76, 95, 12)
+
+
+def _candidate_revision(objects: WorkspaceObjects) -> int:
+    return int(
+        objects.screens.candidate.__class__.objects.values_list("revision", flat=True).get(
+            pk=objects.screens.candidate.pk
+        )
+    )
+
+
+def _incident_revision(objects: WorkspaceObjects) -> int:
+    return PlantIncident.objects.values_list("revision", flat=True).get(pk=objects.incident.pk)
+
+
+CASES: Mapping[tuple[str, str], IsolationCase] = {
+    ("api/csp-reports/", "POST"): unscoped(
+        "A browser's report about this page; it names no account or workspace.",
+        every(NO_CONTENT),
+        lambda _pair, _values: Call(
+            body={"csp-report": {"effective-directive": "img-src"}},
+            content_type="application/csp-report",
+        ),
+    ),
+    ("api/session/", "GET"): unscoped("The caller's own session.", every(OK), no_input),
+    ("api/session/language/", "POST"): unscoped(
+        "The caller's own language.", every(OK), body(lambda _pair, _values: {"language": "en"})
+    ),
+    ("api/session/support/end/", "POST"): unscoped(
+        "Ends the caller's own visit, bound to its session.", every(NO_CONTENT), empty_body
+    ),
+    ("api/session/support/editing/", "POST"): unscoped(
+        "Switches the caller's own visit, bound to its session.",
+        {"administrator": NO_VISIT, "viewer": NO_VISIT, "visit": OK},
+        body(lambda _pair, _values: {"editing": True}),
+    ),
+    ("api/tenants/", "GET"): unscoped(
+        "Lists the caller's own workspaces.",
+        every(listing(lambda objects: {objects.tenant_id})),
+        no_input,
+    ),
+    ("api/invitations/accept/", "POST"): unscoped(
+        "The token is a capability for its bearer: tests/test_invitation_acceptance.py.",
+        every(INVITATION_UNAVAILABLE),
+        body(lambda _pair, _values: {"token": "unknown-invitation"}),
+    ),
+    ("api/invitations/preview/", "POST"): unscoped(
+        "The token is a capability for its bearer: tests/test_invitation_preview.py.",
+        every(INVITATION_UNAVAILABLE),
+        body(lambda _pair, _values: {"token": "unknown-invitation"}),
+    ),
+    (CHANGE_REQUESTS, "GET"): read(
+        {**TENANT_SLOTS, "query:plant_id": plant},
+        listing(lambda objects: {objects.proposal.pk}),
+        build=query(
+            lambda _pair, values: {"scope": "pending", "plant_id": str(values["query:plant_id"])}
+        ),
+        unknown=EMPTY_PAGE,
+    ),
+    (CHANGE_REQUESTS + "<int:request_id>/", "GET"): read(
+        REQUEST_SLOTS,
+        Outcome(200, shows=lambda body: body["id"], of=lambda objects: objects.proposal.pk),
+    ),
+    (CHANGE_REQUESTS + "<int:request_id>/approve/", "POST"): write(
+        REQUEST_SLOTS,
+        body(lambda pair, _values: {"review_fingerprint": _review_fingerprint(pair.b)}),
+    ),
+    (CHANGE_REQUESTS + "<int:request_id>/reject/", "POST"): write(
+        REQUEST_SLOTS, body(lambda _pair, _values: {"reason": "Checked against the meter"})
+    ),
+    (CHANGE_REQUESTS + "<int:request_id>/seen/", "POST"): write(DECIDED_SLOTS, empty_body),
+    (CHANGE_REQUESTS + "seen/", "POST"): write(
+        TENANT_SLOTS,
+        empty_body,
+        Outcome(
+            200,
+            shows=lambda body: body["marked"],
+            of=lambda _objects: 1,
+            changes=lambda objects: frozenset(
+                {(ChangeRequest._meta.db_table, str(objects.screens.decided.pk))}
+            ),
+            stored=lambda objects: ChangeRequest.objects.filter(
+                pk=objects.screens.decided.pk, outcome_seen_at__isnull=False
+            ).exists(),
+            stored_as=lambda _objects: True,
+        ),
+        OK,
+    ),
+    (CHANGE_REQUESTS + "<int:request_id>/withdraw/", "POST"): write(REQUEST_SLOTS, empty_body),
+    (INVITATIONS, "GET"): read(
+        TENANT_SLOTS,
+        listing(lambda objects: {objects.screens.invitation.pk}, "invitations"),
+    ),
+    (INVITATIONS, "POST"): write(
+        TENANT_SLOTS,
+        body(lambda _pair, _values: {"email": "new-maintainer@example.test"}),
+        CREATED,
+    ),
+    (INVITATIONS + "<int:invitation_id>/", "DELETE"): write(
+        INVITATION_SLOTS, no_input, NO_CONTENT, INVITATION_UNAVAILABLE
+    ),
+    (INVITATIONS + "<int:invitation_id>/resend/", "POST"): write(
+        INVITATION_SLOTS, no_input, CREATED, INVITATION_UNAVAILABLE
+    ),
+    (TENANT + "members/", "GET"): read(
+        TENANT_SLOTS,
+        listing(lambda objects: {objects.screens.admin.pk, objects.screens.viewer.pk}, "members"),
+    ),
+    (TENANT + "members/<int:user_id>/", "DELETE"): write(
+        {**TENANT_SLOTS, "path:user_id": lambda objects: objects.screens.viewer.pk},
+        no_input,
+        NO_CONTENT,
+        NO_CONTENT,
+    ),
+    (TENANT + "sites/", "GET"): read(
+        TENANT_SLOTS,
+        listing(lambda objects: objects.region_ids() - {objects.screens.trash.pk}),
+    ),
+    (TENANT + "sites/", "POST"): write(
+        TENANT_SLOTS,
+        body(lambda _pair, _values: NEW_PLANT | {"latitude": 38.5, "longitude": 31.0}),
+        CREATED,
+    ),
+    (TENANT + "sites/location-check/", "POST"): IsolationCase(
+        (
+            form(
+                TENANT_SLOTS,
+                body(lambda _pair, _values: {"latitude": 38.7, "longitude": 31.2}),
+                NO_CONTENT,
+                name="unused point",
+            ),
+            form(
+                TENANT_SLOTS,
+                body(
+                    lambda _pair, _values: {
+                        "latitude": A_ONLY_POINT[0],
+                        "longitude": A_ONLY_POINT[1],
+                    }
+                ),
+                NO_CONTENT,
+                name="point of another workspace",
+            ),
+        )
+    ),
+    (TENANT + "trash/regions/", "GET"): read(
+        TENANT_SLOTS,
+        listing(lambda objects: {objects.screens.trash.pk}),
+    ),
+    (REGION, "DELETE"): write(
+        region_slots(lambda objects: objects.rejected.pk), no_input, NO_CONTENT
+    ),
+    (REGION + "location-change-requests/", "GET"): read(
+        region_slots(region),
+        listing(lambda objects: {objects.screens.location.pk}),
+    ),
+    (REGION + "location-change-requests/", "POST"): write(
+        region_slots(region),
+        body(
+            lambda pair, _values: {
+                "expected_revision": Region.objects.get(pk=pair.b.region_id).revision,
+                "latitude": 39.3,
+                "longitude": 32.6,
+                "reason": "Measured on site",
+            }
+        ),
+        CREATED,
+    ),
+    (REGION + "location-change-requests/<int:request_id>/withdraw/", "POST"): write(
+        {
+            **region_slots(lambda objects: objects.screens.second.region_id),
+            "path:request_id": lambda objects: objects.location_change.pk,
+        },
+        empty_body,
+    ),
+    (REGION + "plants/", "GET"): read(
+        region_slots(region),
+        listing(lambda objects: {objects.plant.pk}),
+    ),
+    (REGION + "plants/", "POST"): write(
+        region_slots(lambda objects: objects.rejected.pk),
+        body(lambda _pair, _values: NEW_PLANT),
+        CREATED,
+    ),
+    (REGION + "reminders/", "GET"): read(region_slots(region), MEMBERSHIPS_SHOWN),
+    (REGION + "reminders/", "PUT"): reminder_forms(saved=True),
+    (REGION + "reminders/preview/", "POST"): reminder_forms(saved=False),
+    (REGION + "restore/", "POST"): write(
+        region_slots(lambda objects: objects.screens.trash.pk), empty_body
+    ),
+    (REGION + "resubmit/", "POST"): write(
+        region_slots(lambda objects: objects.rejected.pk),
+        body(
+            lambda pair, _values: {
+                "expected_revision": Region.objects.get(pk=pair.b.rejected.pk).revision
+            }
+        ),
+    ),
+    (PLANT, "PUT"): write(
+        PLANT_SLOTS,
+        body(
+            lambda pair, _values: (
+                _plant_parameters(pair.b, "Renamed plant")
+                | {"expected_revision": Plant.objects.get(pk=pair.b.plant.pk).parameters_revision}
+            )
+        ),
+    ),
+    (PLANT + "capacity/", "POST"): IsolationCase(
+        (
+            form(
+                {
+                    **PLANT_SLOTS,
+                    "body:/revision": lambda objects: objects.capacity_revision,
+                    "body:/entry": lambda objects: objects.last_capacity_entry,
+                },
+                body(
+                    lambda _pair, values: {
+                        "operation": "correct",
+                        "revision": values["body:/revision"],
+                        "entry": values["body:/entry"],
+                        "first_day": CORRECTED_ROW.first_day.isoformat(),
+                        "dc_capacity_mw": CORRECTED_ROW.dc_capacity_mw,
+                        "export_limit_mw": CORRECTED_ROW.export_limit_mw,
+                        "inverter_station_count": CORRECTED_ROW.inverter_station_count,
+                    }
+                ),
+                Outcome(
+                    200,
+                    stored=lambda objects: capacity_rows(capacity_of(objects.plant)),
+                    stored_as=lambda _objects: (*ROWS[:-1], CORRECTED_ROW),
+                ),
+                unknown=INVALID,
+                name="correct",
+            ),
+            form(
+                {
+                    **PLANT_SLOTS,
+                    "body:/revision": lambda objects: objects.capacity_revision,
+                    "body:/entry": lambda objects: objects.last_capacity_entry,
+                },
+                body(
+                    lambda _pair, values: {
+                        "operation": "delete",
+                        "revision": values["body:/revision"],
+                        "entry": values["body:/entry"],
+                    }
+                ),
+                unknown=INVALID,
+                name="delete",
+            ),
+        )
+    ),
+    (PLANT + "change-requests/incidents/", "POST"): IsolationCase(
+        (
+            form(
+                {**PLANT_SLOTS, "body:/incident_id": lambda objects: objects.screens.outage.pk},
+                body(
+                    lambda pair, values: (
+                        _incident_request(
+                            pair, values, "update", str(pair.a.proposal.idempotency_key)
+                        )
+                        | {
+                            "expected_revision": PlantIncident.objects.get(
+                                pk=pair.b.screens.outage.pk
+                            ).revision,
+                            "values": _outage_values(
+                                "Inverter isolated longer",
+                                NOW - timedelta(hours=4),
+                                NOW - timedelta(hours=3),
+                            ),
+                        }
+                    )
+                ),
+                PROPOSED,
+                ADMIN_EDITS_DIRECTLY,
+                name="edit",
+            ),
+            form(
+                {**PLANT_SLOTS, "body:/incident_id": lambda objects: objects.incident.pk},
+                body(
+                    lambda pair, values: _incident_request(
+                        pair,
+                        values,
+                        "resolve",
+                        str(uuid4()),
+                        ends_at=(NOW - timedelta(hours=1)).isoformat(),
+                    )
+                ),
+                PROPOSED,
+                ADMIN_EDITS_DIRECTLY,
+                name="finish",
+            ),
+        )
+    ),
+    (PLANT + "change-requests/production/", "POST"): write(
+        {
+            **PLANT_SLOTS,
+            "body:/configuration_id": lambda objects: objects.configuration_id,
+            "body:/changes/*/expected_revision_id": lambda objects: objects.observation.pk,
+        },
+        body(
+            lambda pair, values: {
+                "configuration_id": values["body:/configuration_id"],
+                "unit": "MWh",
+                "changes": _production_changes(pair, values),
+                "idempotency_key": str(pair.a.proposal.idempotency_key),
+                "reason": "Corrected meter reading",
+            }
+        ),
+        PROPOSED,
+        ADMIN_EDITS_DIRECTLY,
+        by_input={"body:/changes/*/expected_revision_id": REVISION_CHANGED_FOR_PROPOSALS},
+    ),
+    (PLANT + "days/", "GET"): read(PLANT_SLOTS),
+    (PLANT + "forecast/", "GET"): read(
+        {**PLANT_SLOTS, "query:forecast_id": lambda objects: objects.issue.pk},
+        Outcome(
+            200,
+            shows=lambda body: body["selection"]["forecast_id"],
+            of=lambda objects: objects.issue.pk,
+        ),
+        build=query(
+            lambda pair, values: {
+                "date": local_day(1).isoformat(),
+                "forecast_id": str(values["query:forecast_id"]),
+            }
+        ),
+        unknown=INVALID,
+    ),
+    (PLANT + "outage-candidates/", "GET"): read(
+        PLANT_SLOTS,
+        listing(lambda objects: {objects.screens.candidate.pk}),
+    ),
+    (CANDIDATE + "confirm/", "POST"): write(
+        CANDIDATE_SLOTS,
+        body(
+            lambda pair, _values: (
+                _outage_values("Confirmed stop", NOW - timedelta(hours=5), NOW - timedelta(hours=4))
+                | {"expected_revision": _candidate_revision(pair.b)}
+            )
+        ),
+    ),
+    (CANDIDATE + "link/", "POST"): write(
+        {**CANDIDATE_SLOTS, "body:/incident_id": lambda objects: objects.screens.outage.pk},
+        body(
+            lambda pair, values: {
+                "expected_revision": _candidate_revision(pair.b),
+                "incident_id": values["body:/incident_id"],
+            }
+        ),
+    ),
+    (CANDIDATE + "reject/", "POST"): write(
+        CANDIDATE_SLOTS,
+        body(
+            lambda pair, _values: {
+                "expected_revision": _candidate_revision(pair.b),
+                "reason": "Planned maintenance",
+            }
+        ),
+    ),
+    (PLANT + "outages/", "GET"): read(
+        PLANT_SLOTS,
+        listing(lambda objects: {objects.screens.outage.pk, objects.incident.pk}),
+    ),
+    (PLANT + "outages/", "POST"): write(
+        PLANT_SLOTS,
+        body(
+            lambda pair, _values: (
+                _outage_values(
+                    "Recorded stop", NOW - timedelta(days=30), NOW - timedelta(days=30, hours=-1)
+                )
+                | {"idempotency_key": str(pair.a.incident.idempotency_key)}
+            )
+        ),
+        CREATED,
+    ),
+    (OUTAGE, "PUT"): write(
+        INCIDENT_SLOTS,
+        body(
+            lambda pair, _values: (
+                _outage_values("Inverter still isolated", NOW - timedelta(hours=2), None)
+                | {"expected_revision": _incident_revision(pair.b)}
+            )
+        ),
+    ),
+    (OUTAGE + "cancel/", "POST"): write(
+        INCIDENT_SLOTS,
+        body(lambda pair, _values: {"expected_revision": _incident_revision(pair.b)}),
+    ),
+    (OUTAGE + "resolve/", "POST"): write(
+        INCIDENT_SLOTS,
+        body(
+            lambda pair, _values: {
+                "expected_revision": _incident_revision(pair.b),
+                "ends_at": (NOW - timedelta(hours=1)).isoformat(),
+            }
+        ),
+    ),
+    (PLANT + "performance/", "GET"): read(
+        PLANT_SLOTS, metered(_measured_in_report), build=query(lambda _pair, _values: PERIOD)
+    ),
+    (PLANT + "performance/export/", "GET"): read(
+        PLANT_SLOTS, metered(_measured_in_workbook), build=query(lambda _pair, _values: PERIOD)
+    ),
+    (PLANT + "production-plan/", "POST"): write(
+        PLANT_SLOTS,
+        body(
+            lambda _pair, _values: {
+                "plans": [
+                    {
+                        "target_date": "2026-11-08",
+                        "decision_at": "2026-11-07T10:00:00+00:00",
+                        "measurement_basis": "net_export",
+                        "source_version": "Company plan",
+                        "hours": [{"starts_at": "2026-11-08T09:00:00+00:00", "energy_mwh": 1}],
+                    }
+                ]
+            }
+        ),
+    ),
+    (PLANT + "production-source/", "GET"): read(PLANT_SLOTS),
+    (PLANT + "production/", "GET"): read(PLANT_SLOTS, build=query(lambda _pair, _values: PERIOD)),
+    (PLANT + "production/changes/", "POST"): write(
+        {
+            **PLANT_SLOTS,
+            "body:/configuration_id": lambda objects: objects.configuration_id,
+            "body:/changes/*/expected_revision_id": lambda objects: objects.observation.pk,
+        },
+        body(
+            lambda pair, values: {
+                "configuration_id": values["body:/configuration_id"],
+                "unit": "MWh",
+                "changes": _production_changes(pair, values),
+            }
+        ),
+        by_input={
+            "body:/configuration_id": NOT_FOUND,
+            "body:/changes/*/expected_revision_id": REVISION_CHANGED,
+        },
+    ),
+    (PLANT + "production/preview/", "POST"): write(
+        {**PLANT_SLOTS, "body:/configuration_id": lambda objects: objects.configuration_id},
+        body(
+            lambda _pair, values: {
+                "configuration_id": values["body:/configuration_id"],
+                "unit": "MWh",
+                "observations": [
+                    _hour(NOW - timedelta(hours=10)) | {"energy": 4, "source": "meter"}
+                ],
+            }
+        ),
+    ),
+}
+
+PAGE = "A page of the caller's own listing."
+VERSION = "The version the caller last read of what the path names; a stale one is refused."
+TEXT = "Free text the caller writes."
+TIME = "A day, a time or a resolution."
+KEY = (
+    "Replay is matched within the proposer's membership or the path's plant; a positive reuses A's."
+)
+MARKET_CODE = "A public market code; nothing holds it once across workspaces."
+ADDRESS = "An e-mail address; members are matched within the path's workspace only."
+INVITEE = (
+    "An e-mail address; members are matched within the path's workspace, while an address's"
+    " recent-invitation budget is shared by every workspace: tests/test_invitation_limits.py."
+)
+AMOUNT = "An amount, a count or a currency code."
+FILE = "The name and digest of the caller's own file."
+CAPABILITY = "The token is a capability for its bearer: tests/test_invitation_{}.py."
+INCIDENT_VALUES = ("/title", "/notes", "/starts_at", "/ends_at")
+PLANT_VALUES = ("/name", "/production_start", "/eic", "/capacities_from")
+REMINDER_INPUTS = {
+    "/recipients/*": ADDRESS,
+    "/times/*": TIME,
+    "/expected_revision": VERSION,
+    "/expected_member_set": VERSION,
+    "/address_roles/*/address": ADDRESS,
+    "/member_roles/*/address": ADDRESS,
+    "/disclosure": VERSION,
+}
+
+
+def _plant_value(pointer: str) -> str:
+    return {"/name": TEXT, "/eic": MARKET_CODE}.get(pointer, TIME)
+
+
+def _incident_value(pointer: str) -> str:
+    return TEXT if pointer in ("/title", "/notes") else TIME
+
+
+def _noted(route: str, method: str, inputs: Mapping[str, str]) -> dict[tuple[str, str, str], str]:
+    return {(route, method, pointer): reason for pointer, reason in inputs.items()}
+
+
+def _body(inputs: Mapping[str, str]) -> dict[str, str]:
+    return {f"body:{pointer}": reason for pointer, reason in inputs.items()}
+
+
+def _query(inputs: Mapping[str, str]) -> dict[str, str]:
+    return {f"query:{name}": reason for name, reason in inputs.items()}
+
+
+PAGED = (
+    "api/tenants/",
+    CHANGE_REQUESTS,
+    TENANT + "sites/",
+    TENANT + "trash/regions/",
+    REGION + "location-change-requests/",
+    REGION + "plants/",
+    PLANT + "outage-candidates/",
+    PLANT + "outages/",
+)
+REPORTS = (PLANT + "performance/", PLANT + "performance/export/")
+INCIDENT_FORM = _body({pointer: _incident_value(pointer) for pointer in INCIDENT_VALUES})
+
+# Inputs that name no record of any workspace, each with the reason it cannot reach another one.
+NOT_REFERENCES: Mapping[tuple[str, str, str], str] = {
+    **{(route, "GET", "query:page"): PAGE for route in PAGED},
+    ("api/invitations/accept/", "POST", "body:/token"): CAPABILITY.format("acceptance"),
+    ("api/invitations/preview/", "POST", "body:/token"): CAPABILITY.format("preview"),
+    (CHANGE_REQUESTS + "<int:request_id>/approve/", "POST", "body:/review_fingerprint"): VERSION,
+    (CHANGE_REQUESTS + "<int:request_id>/reject/", "POST", "body:/reason"): TEXT,
+    (INVITATIONS, "POST", "body:/email"): INVITEE,
+    **_noted(TENANT + "sites/", "POST", _body({p: _plant_value(p) for p in PLANT_VALUES})),
+    **_noted(REGION + "plants/", "POST", _body({p: _plant_value(p) for p in PLANT_VALUES})),
+    **_noted(
+        REGION + "location-change-requests/",
+        "POST",
+        _body({"/expected_revision": VERSION, "/reason": TEXT}),
+    ),
+    **_noted(REGION + "reminders/", "PUT", _body(REMINDER_INPUTS)),
+    **_noted(REGION + "reminders/preview/", "POST", _body(REMINDER_INPUTS)),
+    (REGION + "resubmit/", "POST", "body:/expected_revision"): VERSION,
+    **_noted(
+        PLANT,
+        "PUT",
+        _body(
+            {"/name": TEXT, "/production_start": TIME, "/eic": MARKET_CODE}
+            | {"/expected_revision": VERSION}
+        ),
+    ),
+    **_noted(
+        PLANT + "capacity/",
+        "POST",
+        _body({"/first_day": TIME, "/inverter_station_count": AMOUNT}),
+    ),
+    **_noted(
+        PLANT + "change-requests/incidents/",
+        "POST",
+        _body(
+            {"/idempotency_key": KEY, "/reason": TEXT, "/expected_revision": VERSION}
+            | {"/ends_at": TIME}
+            | {f"/values{pointer}": _incident_value(pointer) for pointer in INCIDENT_VALUES}
+        ),
+    ),
+    **_noted(
+        PLANT + "change-requests/production/",
+        "POST",
+        _body(
+            {"/changes/*/starts_at": TIME, "/changes/*/ends_at": TIME}
+            | {"/changes/*/source": TEXT, "/idempotency_key": KEY, "/reason": TEXT}
+        ),
+    ),
+    **_noted(PLANT + "forecast/", "GET", _query({"date": TIME, "resolution_minutes": TIME})),
+    **_noted(
+        CANDIDATE + "confirm/", "POST", INCIDENT_FORM | _body({"/expected_revision": VERSION})
+    ),
+    (CANDIDATE + "link/", "POST", "body:/expected_revision"): VERSION,
+    **_noted(
+        CANDIDATE + "reject/", "POST", _body({"/expected_revision": VERSION, "/reason": TEXT})
+    ),
+    **_noted(PLANT + "outages/", "POST", INCIDENT_FORM | _body({"/idempotency_key": KEY})),
+    **_noted(OUTAGE, "PUT", INCIDENT_FORM | _body({"/expected_revision": VERSION})),
+    (OUTAGE + "cancel/", "POST", "body:/expected_revision"): VERSION,
+    **_noted(OUTAGE + "resolve/", "POST", _body({"/expected_revision": VERSION, "/ends_at": TIME})),
+    **{
+        (route, "GET", pointer): TIME
+        for route in REPORTS
+        for pointer in ("query:start_date", "query:end_date", "query:forecast_time")
+    },
+    **_noted(
+        PLANT + "production-plan/",
+        "POST",
+        _body(
+            {
+                "/plans/*/target_date": TIME,
+                "/plans/*/decision_at": TIME,
+                "/plans/*/source_version": TEXT,
+                "/plans/*/hours/*/starts_at": TIME,
+                "/plans/*/hours/*/energy_mwh": AMOUNT,
+                "/plans/*/hours/*/shortfall_cost_per_mwh": AMOUNT,
+                "/plans/*/hours/*/surplus_cost_per_mwh": AMOUNT,
+                "/plans/*/hours/*/currency": AMOUNT,
+            }
+        ),
+    ),
+    **_noted(
+        PLANT + "production/",
+        "GET",
+        _query({"start_date": TIME, "end_date": TIME, "resolution_minutes": TIME}),
+    ),
+    **_noted(
+        PLANT + "production/changes/",
+        "POST",
+        _body(
+            {"/changes/*/starts_at": TIME, "/changes/*/ends_at": TIME}
+            | {"/changes/*/source": TEXT, "/file_name": FILE, "/file_sha256": FILE}
+        ),
+    ),
+    **_noted(
+        PLANT + "production/preview/",
+        "POST",
+        _body(
+            {"/observations/*/starts_at": TIME, "/observations/*/ends_at": TIME}
+            | {"/observations/*/source": TEXT}
+        ),
+    ),
+}

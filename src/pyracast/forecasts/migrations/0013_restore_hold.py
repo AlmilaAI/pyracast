@@ -1,0 +1,77 @@
+from typing import ClassVar
+
+import django.db.models.deletion
+from django.conf import settings
+from django.db import migrations, models
+from django.db.migrations.operations.base import Operation
+
+
+class Migration(migrations.Migration):
+    dependencies: ClassVar = [
+        ("forecasts", "0012_preparation_and_background"),
+        migrations.swappable_dependency(settings.AUTH_USER_MODEL),
+    ]
+
+    operations: ClassVar[list[Operation]] = [
+        migrations.CreateModel(
+            name="RestoreHold",
+            fields=[
+                (
+                    "id",
+                    models.BigAutoField(
+                        auto_created=True, primary_key=True, serialize=False, verbose_name="ID"
+                    ),
+                ),
+                ("archive", models.TextField()),
+                ("recovery", models.UUIDField(unique=True)),
+                ("held_since", models.DateTimeField()),
+                ("restored_at", models.DateTimeField()),
+                ("archive_last_mail_id", models.PositiveBigIntegerField()),
+                ("lifted_at", models.DateTimeField(null=True)),
+                ("suppress_through", models.DateTimeField(null=True)),
+                (
+                    "lifted_by",
+                    models.ForeignKey(
+                        null=True,
+                        on_delete=django.db.models.deletion.PROTECT,
+                        to=settings.AUTH_USER_MODEL,
+                    ),
+                ),
+            ],
+            options={
+                "constraints": [
+                    models.UniqueConstraint(
+                        condition=models.Q(lifted_at__isnull=True),
+                        fields=("lifted_at",),
+                        name="restorehold_one_standing_uniq",
+                        nulls_distinct=False,
+                    ),
+                    models.CheckConstraint(
+                        condition=models.Q(
+                            lifted_at__isnull=True,
+                            lifted_by__isnull=True,
+                            suppress_through__isnull=True,
+                        )
+                        | models.Q(
+                            lifted_at__isnull=False,
+                            lifted_by__isnull=False,
+                            suppress_through__isnull=False,
+                        ),
+                        name="restorehold_lift_chk",
+                    ),
+                    models.CheckConstraint(
+                        condition=models.Q(held_since__lte=models.F("restored_at"))
+                        & (
+                            models.Q(suppress_through__isnull=True)
+                            | models.Q(suppress_through__lte=models.F("restored_at"))
+                        ),
+                        name="restorehold_times_chk",
+                    ),
+                    models.CheckConstraint(
+                        condition=~models.Q(archive__regex=r"^\s*$"),
+                        name="restorehold_archive_chk",
+                    ),
+                ],
+            },
+        ),
+    ]

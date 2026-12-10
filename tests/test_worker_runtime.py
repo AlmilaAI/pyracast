@@ -249,7 +249,7 @@ def mail_tick(broker: RabbitmqBroker, monkeypatch: pytest.MonkeyPatch) -> Callab
     actor = OUTBOUND_MAIL.make_actor(broker)
     monkeypatch.setattr("pyracast.notifications.runtime.end_expired_mail", MagicMock())
 
-    def publish_due_mail(send: Callable[[int], object], _now: object) -> int:
+    def publish_due_mail(send: Callable[[int], object], _now: object, **_eligible: object) -> int:
         for identifier in (3, 5):
             send(identifier)
         return 2

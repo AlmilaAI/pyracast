@@ -30,6 +30,8 @@ def run_phase() -> None:
     with (
         patch.object(dispatcher, "make_broker", StubBroker),
         patch.object(dispatcher, "phases", lambda _actors, _now: (("probe", probe),)),
+        # The server holds no schema, so no restore hold can stand on it.
+        patch.object(dispatcher, "standing_hold", lambda: None),
     ):
         dispatcher.run(ShutdownRequest(), loop=False, interval=0, heartbeat=None)
 

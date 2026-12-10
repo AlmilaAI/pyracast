@@ -3,6 +3,7 @@ from datetime import datetime, timedelta
 
 import pytest
 from django.core.management import CommandError, call_command
+from django.utils import timezone
 
 from pyracast.forecasts.models import CollectionJob, DispatcherPhase, DispatcherStatus
 from pyracast.metering.models import EpiasJobError, EpiasJobStatus, OfficialScheduleJob
@@ -10,11 +11,12 @@ from pyracast.notifications.models import ReminderSchedule
 from pyracast.orchestration.delivery_health import CHECKS, delivery_health
 from pyracast.plants.models import Plant
 from tests.support.command_output import process_streams
-from tests.support.delivery_health import NOW, answering_broker, recent_forecast
+from tests.support.delivery_health import NOW, answering_broker, dispatched, recent_forecast
 from tests.support.domain import System, make_system
 from tests.support.notifications import store
 from tests.support.official_schedule_jobs import TODAY, JobProvider, manual_mapping
 from tests.support.official_schedule_jobs import setup as setup
+from tests.support.restore_hold import hold
 
 # Operators and scripts read these keys of the printed report: keys may be added, but none of
 # these is removed, renamed or retyped.
@@ -95,9 +97,11 @@ def assert_contract(report: dict[str, object], failed: bool) -> None:
         assert type(value) is int, key
         assert value >= 0, key
     # The host watchdog names these in its alert; the counts of the other checks stay here.
-    assert report["alarms"] == {
-        item.key: report[item.key] for item in CHECKS if item.alarm and report[item.key]
-    }
+    held = {"restore_hold": 1} if report["restore_hold"] is not None else {}
+    assert (
+        report["alarms"]
+        == {item.key: report[item.key] for item in CHECKS if item.alarm and report[item.key]} | held
+    )
 
 
 @pytest.mark.django_db(transaction=True)
@@ -174,3 +178,25 @@ def test_a_final_plan_job_does_not_change_delivery_health(
     assert after.healthy
     assert after == before
     assert set(COUNTERS) <= after.counts.keys()
+
+
+@pytest.mark.django_db(transaction=True)
+def test_the_printed_report_names_a_standing_restore_hold_beside_every_other_key(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system = make_system(approved=True)
+    recent_forecast(system)
+    dispatched()
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
+    recovery = hold()
+
+    report, failed = printed_report(monkeypatch)
+
+    assert failed is True
+    assert_contract(report, failed)
+    assert report["alarms"] == {"restore_hold": 1}
+    assert report["restore_hold"] == {
+        "recovery": recovery,
+        "held_since": NOW.isoformat(),
+        "restored_at": NOW.isoformat(),
+    }
