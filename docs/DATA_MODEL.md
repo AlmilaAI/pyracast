@@ -1049,7 +1049,7 @@ erDiagram
 
 - `plantincident_declared_configuration_plant_fk`: `FOREIGN KEY (declared_configuration_id, plant_id) REFERENCES plants_plantconfiguration (id, plant_id) DEFERRABLE INITIALLY DEFERRED`
 - `plantincident_effect_chk`: `CHECK ("effect" IN ('plant_stopped', 'stations_out', 'reduced_capacity', 'unknown'))`
-- `plantincident_effect_shape_chk`: `CHECK ((("effect" = 'stations_out' AND NOT ("stations_out" = '{}'::smallint[]) AND "available_dc_mw" IS NULL) OR ("stations_out" = '{}'::smallint[] AND "available_dc_mw" > 0.0 AND "available_dc_mw" < 'Infinity'::float8 AND "effect" = 'reduced_capacity') OR ("stations_out" = '{}'::smallint[] AND "available_dc_mw" IS NULL AND "effect" IN ('plant_stopped', 'unknown'))))`
+- `plantincident_effect_shape_chk`: `CHECK ((("effect" = 'stations_out' AND NOT ("stations_out" = '{}'::smallint[]) AND "available_dc_mw" IS NULL) OR ("stations_out" = '{}'::smallint[] AND "available_dc_mw" > 0.0 AND "available_dc_mw" IS NOT NULL AND "available_dc_mw" < 'Infinity'::float8 AND "effect" = 'reduced_capacity') OR ("stations_out" = '{}'::smallint[] AND "available_dc_mw" IS NULL AND "effect" IN ('plant_stopped', 'unknown'))))`
 - `plantincident_ends_at_chk`: `CHECK (("ends_at" IS NULL OR "ends_at" > ("starts_at")))`
 - `plantincident_id_plant_uniq`: `UNIQUE ("id", "plant_id")`
 - `plantincident_idempotency_key_uniq`: `UNIQUE ("plant_id", "created_by_id", "idempotency_key")`
@@ -1984,7 +1984,7 @@ erDiagram
 
 - `incidentchange_action_chk`: `CHECK ("action" IN ('create', 'update', 'resolve', 'cancel'))`
 - `incidentchange_effect_chk`: `CHECK ("effect" IN ('', 'plant_stopped', 'stations_out', 'reduced_capacity', 'unknown'))`
-- `incidentchange_effect_shape_chk`: `CHECK ((("action" IN ('resolve', 'cancel') AND "available_dc_mw" IS NULL AND "effect" = '' AND "stations_out" = '{}'::smallint[]) OR ("action" IN ('create', 'update') AND (("effect" = 'stations_out' AND NOT ("stations_out" = '{}'::smallint[]) AND "available_dc_mw" IS NULL) OR ("stations_out" = '{}'::smallint[] AND "available_dc_mw" > 0.0 AND "available_dc_mw" < 'Infinity'::float8 AND "effect" = 'reduced_capacity') OR ("stations_out" = '{}'::smallint[] AND "available_dc_mw" IS NULL AND "effect" IN ('plant_stopped', 'unknown'))))))`
+- `incidentchange_effect_shape_chk`: `CHECK ((("action" IN ('resolve', 'cancel') AND "available_dc_mw" IS NULL AND "effect" = '' AND "stations_out" = '{}'::smallint[]) OR ("action" IN ('create', 'update') AND (("effect" = 'stations_out' AND NOT ("stations_out" = '{}'::smallint[]) AND "available_dc_mw" IS NULL) OR ("stations_out" = '{}'::smallint[] AND "available_dc_mw" > 0.0 AND "available_dc_mw" IS NOT NULL AND "available_dc_mw" < 'Infinity'::float8 AND "effect" = 'reduced_capacity') OR ("stations_out" = '{}'::smallint[] AND "available_dc_mw" IS NULL AND "effect" IN ('plant_stopped', 'unknown'))))))`
 - `incidentchange_ends_at_chk`: `CHECK (("starts_at" IS NULL OR "ends_at" IS NULL OR "ends_at" > ("starts_at")))`
 - `incidentchange_kind_chk`: `CHECK ("kind" IN ('', 'inverter', 'panels', 'grid', 'other', 'multiple'))`
 - `incidentchange_resolution_chk`: `CHECK ((NOT ("action" = 'resolve') OR "ends_at" IS NOT NULL))`

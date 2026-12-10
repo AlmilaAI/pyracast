@@ -37,6 +37,7 @@ def effect_shape() -> Q:
         | Q(
             no_stations,
             effect=OutageEffect.REDUCED_CAPACITY,
+            available_dc_mw__isnull=False,
             available_dc_mw__gt=0,
             available_dc_mw__lt=float("inf"),
         )

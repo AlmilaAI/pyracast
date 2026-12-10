@@ -88,6 +88,7 @@ class Migration(migrations.Migration):
                     | models.Q(
                         models.Q(stations_out=[]),
                         effect="reduced_capacity",
+                        available_dc_mw__isnull=False,
                         available_dc_mw__gt=0,
                         available_dc_mw__lt=float("inf"),
                     )
