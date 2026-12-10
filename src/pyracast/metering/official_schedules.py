@@ -56,7 +56,13 @@ from pyracast.metering.plan_identity import (
 )
 from pyracast.metering.plausibility import refuse_implausible_energy
 from pyracast.plants.events import record_plant_event
-from pyracast.plants.models import MeasurementBasis, Plant, PlantEventAction, active_plant
+from pyracast.plants.models import (
+    MeasurementBasis,
+    Plant,
+    PlantConfiguration,
+    PlantEventAction,
+    active_plant,
+)
 from pyracast.plants.plan_source import OfficialPlanHour
 from pyracast.regions.models import Region, approved_at_current_revision
 
@@ -693,6 +699,34 @@ def plan_hour_totals(days: Sequence[OfficialKgupDay]) -> tuple[Decimal, ...]:
     )
 
 
+def validated_plan_hours(
+    read: ScheduleRead, configuration: PlantConfiguration | None
+) -> dict[datetime, Decimal]:
+    """The plant's planned MWh per hour of a read every unit answered in full; empty when
+    nothing is published yet."""
+    target_date, days = read.target_date, read.days
+    if not any(day.hours for day in days):
+        return {}
+    start, stop = (bound.astimezone(UTC) for bound in kgup_day_bounds(target_date))
+    stamps = tuple(start + index * HOUR for index in range((stop - start) // HOUR))
+    for unit, day in zip(read.dated_units, days, strict=True):
+        if (day.organization_id, day.uevcb_id, day.target_date) != (
+            unit.organization_id,
+            unit.uevcb_id,
+            target_date,
+        ):
+            raise EpiasError("epias_schedule_identity_mismatch")
+        if tuple(hour.interval_start for hour in day.hours) != stamps:
+            raise EpiasError("epias_official_schedule_partial")
+    totals = plan_hour_totals(days)
+    if any(total >= Decimal("1e9") for total in totals):
+        raise EpiasError("invalid_epias_energy", call=EpiasCall.PLAN, received=True)
+    hours = dict(zip(stamps, totals, strict=True))
+    if configuration is not None:
+        refuse_implausible_energy(configuration, hours.items(), EpiasCall.PLAN)
+    return hours
+
+
 @transaction.atomic
 def _publish_schedule(
     read: ScheduleRead, publication: SchedulePublication | None
@@ -715,24 +749,9 @@ def _publish_schedule(
         or (publication is not None and not publication.lock_current_job())
     ):
         raise EpiasError("epias_schedule_mapping_unavailable", retryable=False)
-    if not any(day.hours for day in days):
+    hours = validated_plan_hours(read, current.plant.current_configuration)
+    if not hours:
         return None
-    start, stop = (bound.astimezone(UTC) for bound in kgup_day_bounds(target_date))
-    stamps = tuple(start + index * HOUR for index in range((stop - start) // HOUR))
-    for unit, day in zip(read.dated_units, days, strict=True):
-        if (day.organization_id, day.uevcb_id, day.target_date) != (
-            unit.organization_id,
-            unit.uevcb_id,
-            target_date,
-        ):
-            raise EpiasError("epias_schedule_identity_mismatch")
-        if tuple(hour.interval_start for hour in day.hours) != stamps:
-            raise EpiasError("epias_official_schedule_partial")
-    totals = plan_hour_totals(days)
-    if any(total >= Decimal("1e9") for total in totals):
-        raise EpiasError("invalid_epias_energy", call=EpiasCall.PLAN, received=True)
-    if (configuration := current.plant.current_configuration) is not None:
-        refuse_implausible_energy(configuration, zip(stamps, totals, strict=True), EpiasCall.PLAN)
     unit_series = [
         {
             "organization_id": unit.organization_id,
@@ -773,7 +792,7 @@ def _publish_schedule(
     )
     OfficialScheduleHour.objects.bulk_create(
         OfficialScheduleHour(snapshot=snapshot, interval_start=stamp, planned_mwh=total)
-        for stamp, total in zip(stamps, totals, strict=True)
+        for stamp, total in hours.items()
     )
     return snapshot
 
