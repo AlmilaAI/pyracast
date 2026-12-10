@@ -25,8 +25,12 @@ from pyracast.metering.official_schedule_runtime import (
 )
 from pyracast.metering.official_schedule_scheduler import (
     DAY,
+    RECHECK_WAIT,
+    RETURN_PAUSES,
     enqueue_official_schedule_jobs,
     queue_official_schedule_backfill,
+    request_official_schedule_recheck,
+    retry_missed_official_schedules,
 )
 from pyracast.metering.official_schedules import (
     OfficialScheduleUnitInput,
@@ -530,6 +534,100 @@ def test_an_old_plan_day_failing_on_a_return_is_counted_until_its_own_success(
     answers[job.target_date] = plan_answer
     assert run_official_schedule_job(job.pk, now=job.available_at)
     assert changed_alarm(job.available_at) == 0
+
+
+def failed_after_its_returns(
+    system: System, plant: Plant, monkeypatch: pytest.MonkeyPatch
+) -> tuple[OfficialScheduleJob, datetime]:
+    job, _ = week_old_plan(system, plant, monkeypatch)
+    use_plan_market(monkeypatch, changed_plan)
+    for _ in range(len(RETURN_PAUSES) + 1):
+        ended = job.available_at
+        assert not run_official_schedule_job(job.pk, now=ended)
+        job.refresh_from_db()
+    assert (job.status, job.last_error) == ("failed", "epias_response_changed")
+    return job, ended
+
+
+def changed_once(
+    system: System, plant: Plant, monkeypatch: pytest.MonkeyPatch
+) -> tuple[OfficialScheduleJob, datetime]:
+    job, _ = week_old_plan(system, plant, monkeypatch)
+    use_plan_market(monkeypatch, changed_plan)
+    ended = job.available_at
+    assert not run_official_schedule_job(job.pk, now=ended)
+    return job, ended
+
+
+def failed_recheck(
+    system: System, plant: Plant, monkeypatch: pytest.MonkeyPatch
+) -> tuple[OfficialScheduleJob, datetime]:
+    mapping = manual_mapping(system, plant)
+    stored_snapshot(mapping, mapping.starts_on, NOW - DAY)
+    assert request_official_schedule_recheck(system.admin, plant.pk, mapping.starts_on, now=NOW)
+    monkeypatch.setattr("pyracast.background.clock.time.monotonic", lambda: 0.0)
+    use_plan_market(monkeypatch, changed_plan)
+    job = OfficialScheduleJob.objects.get(mapping=mapping, target_date=mapping.starts_on)
+    assert not run_official_schedule_job(job.pk, now=NOW)
+    job.refresh_from_db()
+    assert (job.status, job.last_error) == ("failed", "epias_response_changed")
+    return job, NOW
+
+
+def automatic_return(system: System, job: OfficialScheduleJob, at: datetime) -> bool:
+    return OfficialScheduleJob.objects.filter(
+        pk=job.pk, status="pending", automatic_returns=1
+    ).exists()
+
+
+def retry_missed(system: System, job: OfficialScheduleJob, at: datetime) -> bool:
+    return retry_missed_official_schedules(system.admin, job.mapping.plant_id, now=at) == 1
+
+
+def backfill(system: System, job: OfficialScheduleJob, at: datetime) -> bool:
+    day = job.target_date
+    return (
+        queue_official_schedule_backfill(system.admin, job.mapping.plant_id, day, day, now=at) == 1
+    )
+
+
+def recheck(system: System, job: OfficialScheduleJob, at: datetime) -> bool:
+    return request_official_schedule_recheck(
+        system.admin, job.mapping.plant_id, job.target_date, now=at
+    )
+
+
+@pytest.mark.parametrize(
+    ("failed", "queue_again"),
+    [
+        pytest.param(changed_once, automatic_return, id="automatic-return"),
+        pytest.param(failed_after_its_returns, retry_missed, id="retry-missed"),
+        pytest.param(failed_after_its_returns, backfill, id="backfill"),
+        pytest.param(failed_recheck, recheck, id="saved-day-recheck"),
+    ],
+)
+def test_a_changed_plan_day_queued_again_stays_counted_until_an_attempt_collects_it(
+    setup: tuple[System, Plant, JobProvider],
+    monkeypatch: pytest.MonkeyPatch,
+    failed: Callable[[System, Plant, pytest.MonkeyPatch], tuple[OfficialScheduleJob, datetime]],
+    queue_again: Callable[[System, OfficialScheduleJob, datetime], bool],
+) -> None:
+    system, plant, _ = setup
+    job, ended = failed(system, plant, monkeypatch)
+    queued_at = ended + RECHECK_WAIT
+    assert queue_again(system, job, queued_at)
+    due = max(queued_at, OfficialScheduleJob.objects.get(pk=job.pk).available_at)
+    assert changed_alarm(due) == 1
+    counted_while_running: list[int] = []
+
+    def collected(day: date) -> httpx.Response:
+        counted_while_running.append(changed_alarm(due))
+        return plan_answer(day)
+
+    use_plan_market(monkeypatch, collected)
+    assert run_official_schedule_job(job.pk, now=due)
+    assert counted_while_running == [1]
+    assert changed_alarm(due) == 0
 
 
 def test_a_daily_plan_refused_at_0005_then_collected_raises_no_alarm(
