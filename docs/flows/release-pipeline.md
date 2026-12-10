@@ -37,13 +37,13 @@ A landing on `main` reaches production through `.github/workflows/release.yml` a
   operator ([DEPLOYMENT.md](../DEPLOYMENT.md#a-release-that-fails-during-maintenance)); one after promotion
   keeps it serving and the marker in place: the host finishes units and service under the installer's
   marker. Rerunning the live release ends 0 once its units, service and readiness check out.
-- When a release leaves its marker, the host's recovery timer restarts the release in `current` only while
-  no session or upgrade checkpoint records a database change and no other broker image opened the broker
-  data: once `migrate` may have run, nothing shows an older release can serve the schema, and RabbitMQ does
-  not guarantee downgrades. It also finishes a promotion whose session names the release in `current`,
-  under the installer's marker; after `reset` only an interruption before promotion is continued. Every
-  release refuses first (exit 2) while an interrupted `restore` holds the maintenance,
-  which would put it on a partly restored database.
+- Under a release's marker, the recovery timer restarts `current` only while no session or upgrade checkpoint
+  records a database change and readable broker evidence shows `current`'s service container, no other-image
+  container, and no record for this marker naming `current` (or no release) of another image possibly
+  opening broker data: once `migrate` may have run, nothing shows an older release can serve the schema, and
+  RabbitMQ does not guarantee downgrades. It also finishes a promotion whose session names `current` under
+  that marker; after `reset` only pre-promotion interruptions continue. Every release exits 2 first while an
+  interrupted `restore` holds maintenance, avoiding a partly restored database.
 - Lock, marker, no `migrate --fake` and forward-only major upgrades: DEPLOYMENT.md
   [Operations and recovery](../DEPLOYMENT.md#operations-and-recovery) and
   [Major-upgrade recovery](../DEPLOYMENT.md#major-upgrade-recovery).
