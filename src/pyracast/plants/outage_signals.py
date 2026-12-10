@@ -13,6 +13,8 @@ SEED_DAYS = 14
 SEED_SPAN = timedelta(days=45)
 REANCHOR_SPAN = timedelta(days=21)
 REANCHOR_GAIN = 1.15
+DEFICIT_RATIO = 0.85
+HEALTHY_RATIO = 0.93
 ONSET_DAYS = 7
 ONSET_SPAN = timedelta(days=14)
 RECOVERY_DAYS = 3
@@ -114,6 +116,20 @@ def initial_checkpoint() -> DetectionCheckpoint:
     )
 
 
+def _is_deficit(actual: float, expected: float) -> bool:
+    return actual < DEFICIT_RATIO * expected
+
+
+def _is_low_window(window: ObservationWindow) -> bool:
+    return bool(window["deficit_intervals"]) and _is_deficit(
+        window["actual_mwh"], window["expected_mwh"]
+    )
+
+
+def _low_windows(windows: Iterable[ObservationWindow]) -> list[ObservationWindow]:
+    return [row for row in windows if _is_low_window(row)]
+
+
 def _window(day: date, hours: Iterable[tuple[DetectionHour, float, float]]) -> ObservationWindow:
     rows = list(hours)
     return ObservationWindow(
@@ -129,7 +145,7 @@ def _window(day: date, hours: Iterable[tuple[DetectionHour, float, float]]) -> O
         deficit_intervals=_compress(
             (row.starts_at.isoformat(), row.ends_at.isoformat())
             for row, actual, expected in rows
-            if actual < 0.85 * expected
+            if _is_deficit(actual, expected)
         ),
         satellite_ghi=[
             [row.starts_at.isoformat(), row.satellite_ghi_wm2]
@@ -444,11 +460,11 @@ def advance_derating(
     if baseline is None:
         return _establish_reference(state, day, window), None
     ratio = _ratio(window)
-    low = ratio < 0.85
-    healthy = ratio >= 0.93
+    low = _is_low_window(window)
+    healthy = ratio >= HEALTHY_RATIO
     active = state["active"]
     if active is None:
-        onset = [] if healthy else _within(state["onset"], day, ONSET_SPAN)
+        onset = [] if healthy else _low_windows(_within(state["onset"], day, ONSET_SPAN))
         if low:
             onset.append(window)
         if len(onset) == ONSET_DAYS:
@@ -465,7 +481,7 @@ def advance_derating(
             ), None
         return {**updated, "seed": []}, None
     if low and active["windows"][-1]["day"] < window["day"]:
-        active = {**active, "windows": [*active["windows"], window][-ONSET_DAYS:]}
+        active = {**active, "windows": [*_low_windows(active["windows"]), window][-ONSET_DAYS:]}
     recovery = [*_within(state["recovery"], day, RECOVERY_SPAN), window] if healthy else []
     if len(recovery) == RECOVERY_DAYS:
         signal = _persistent_signal(
