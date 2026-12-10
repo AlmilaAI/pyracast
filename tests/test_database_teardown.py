@@ -1,0 +1,216 @@
+from collections.abc import Callable
+from typing import Any
+
+import pytest
+from django.apps import apps
+from django.contrib.auth import get_permission_codename
+from django.contrib.auth.models import Permission
+from django.contrib.contenttypes.models import ContentType
+from django.core.management import call_command, get_commands, load_command_class
+from django.core.management.color import no_style
+from django.db import connection
+from django.db.models.signals import post_migrate
+from psycopg import sql
+
+from pyracast.accounts.authorization import Member
+from pyracast.accounts.models import Tenant
+from pyracast.plants.models import Plant
+from pyracast.regions.operations import submit_region
+from tests.support.workspaces import administered_workspace
+
+pytestmark = pytest.mark.django_db(transaction=True)
+
+REFERENCE_TABLES = {ContentType._meta.db_table, Permission._meta.db_table}
+
+type ContentTypeRow = tuple[int, str, str]
+type PermissionRow = tuple[int, int, str, str]
+
+
+def teardown_flush() -> None:
+    call_command(
+        "flush",
+        verbosity=0,
+        interactive=False,
+        database="default",
+        reset_sequences=False,
+        allow_cascade=False,
+        inhibit_post_migrate=False,
+    )
+
+
+def reference_rows() -> tuple[set[ContentTypeRow], set[PermissionRow]]:
+    return (
+        set(ContentType.objects.values_list("id", "app_label", "model")),
+        set(Permission.objects.values_list("id", "content_type_id", "codename", "name")),
+    )
+
+
+def reference_natural_keys() -> tuple[set[tuple[str, str]], set[tuple[str, str, str]]]:
+    return (
+        set(ContentType.objects.values_list("app_label", "model")),
+        set(
+            Permission.objects.values_list(
+                "content_type__app_label", "content_type__model", "codename"
+            )
+        ),
+    )
+
+
+def installed_natural_keys() -> tuple[set[tuple[str, str]], set[tuple[str, str, str]]]:
+    content_types: set[tuple[str, str]] = set()
+    permissions: set[tuple[str, str, str]] = set()
+    for model in apps.get_models():
+        options = model._meta
+        assert options.model_name is not None
+        natural_key = (options.app_label, options.model_name)
+        content_types.add(natural_key)
+        codenames = [
+            get_permission_codename(action, options) for action in options.default_permissions
+        ]
+        codenames += [codename for codename, _ in options.permissions]
+        permissions |= {(*natural_key, codename) for codename in codenames}
+    return content_types, permissions
+
+
+def row_count(table: str) -> int:
+    with connection.cursor() as cursor:
+        cursor.execute(sql.SQL("SELECT count(*) FROM {}").format(sql.Identifier(table)))
+        (count,) = cursor.fetchone()
+    return int(count)
+
+
+def tables_with_rows() -> set[str]:
+    tables = connection.introspection.django_table_names(only_existing=True, include_views=False)
+    return {table for table in tables if row_count(table)}
+
+
+def tables_with_row_triggers() -> set[str]:
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT DISTINCT tgrelid::regclass::text FROM pg_trigger WHERE NOT tgisinternal"
+        )
+        return {table for (table,) in cursor.fetchall()}
+
+
+def store_workspace_rows() -> None:
+    tenant, administrator = administered_workspace()
+    region = submit_region(Member(administrator), tenant.pk, name="Site", latitude=40, longitude=29)
+    Plant.objects.create(region=region, name="Site")
+    administrator.user_permissions.add(Permission.objects.get(codename="view_tenant"))
+
+
+def delete_one_permission() -> None:
+    Permission.objects.filter(pk__in=Permission.objects.order_by("pk").values("pk")[:1]).delete()
+
+
+def rename_one_content_type() -> None:
+    ContentType.objects.filter(app_label="accounts", model="tenant").update(model="renamed")
+
+
+def empty_reference_tables() -> None:
+    connection.ops.execute_sql_flush(
+        connection.ops.sql_flush(no_style(), sorted(REFERENCE_TABLES), allow_cascade=True)
+    )
+
+
+def delete_view_tenant_permission(**kwargs: Any) -> None:
+    Permission.objects.filter(codename="view_tenant").delete()
+
+
+def test_a_teardown_flush_keeps_the_content_types_and_permissions_as_they_are() -> None:
+    teardown_flush()
+    store_workspace_rows()
+    before = reference_rows()
+
+    for _ in range(2):
+        teardown_flush()
+        assert reference_rows() == before
+        assert (
+            ContentType.objects.get_for_model(Tenant).pk
+            == ContentType.objects.get(app_label="accounts", model="tenant").pk
+        )
+
+
+def test_a_teardown_flush_empties_every_other_table() -> None:
+    teardown_flush()
+    store_workspace_rows()
+    filled = tables_with_rows()
+    assert Tenant._meta.db_table in filled
+    assert "auth_user_user_permissions" in filled
+    assert filled & tables_with_row_triggers() - REFERENCE_TABLES
+
+    teardown_flush()
+
+    assert tables_with_rows() == REFERENCE_TABLES
+
+
+@pytest.mark.parametrize(
+    "change",
+    [delete_one_permission, rename_one_content_type, empty_reference_tables],
+    ids=["a permission deleted", "a content type renamed", "both tables emptied"],
+)
+def test_changed_reference_rows_are_rebuilt_as_django_creates_them(
+    change: Callable[[], None],
+) -> None:
+    teardown_flush()
+    change()
+
+    for _ in range(2):
+        teardown_flush()
+        assert reference_natural_keys() == installed_natural_keys()
+
+
+def test_any_other_post_migrate_receiver_runs_at_every_teardown_flush() -> None:
+    contenttypes = apps.get_app_config("contenttypes")
+    calls: list[str] = []
+
+    def record(**kwargs: Any) -> None:
+        calls.append(kwargs["using"])
+
+    teardown_flush()
+    post_migrate.connect(record, sender=contenttypes, weak=False)
+    try:
+        teardown_flush()
+        teardown_flush()
+    finally:
+        post_migrate.disconnect(record, sender=contenttypes)
+
+    assert calls == ["default", "default"]
+
+
+def test_rows_a_removed_receiver_changed_are_rebuilt_at_the_next_teardown_flush() -> None:
+    teardown_flush()
+    post_migrate.connect(delete_view_tenant_permission, weak=False)
+    try:
+        teardown_flush()
+    finally:
+        post_migrate.disconnect(delete_view_tenant_permission)
+
+    teardown_flush()
+
+    assert reference_natural_keys() == installed_natural_keys()
+
+
+def test_a_flush_that_inhibits_post_migrate_leaves_the_reference_tables_empty() -> None:
+    teardown_flush()
+
+    call_command(
+        "flush",
+        verbosity=0,
+        interactive=False,
+        database="default",
+        reset_sequences=False,
+        allow_cascade=False,
+        inhibit_post_migrate=True,
+    )
+
+    assert tables_with_rows() == set()
+
+
+def test_transactional_teardown_flushes_through_the_database_teardown_command() -> None:
+    app = get_commands()["flush"]
+
+    assert app == "tests.database_teardown"
+    assert type(load_command_class(app, "flush")).__module__ == (
+        "tests.database_teardown.management.commands.flush"
+    )
