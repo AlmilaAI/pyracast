@@ -842,6 +842,8 @@ SCENARIO_KEYS: Allowlist = {
             "kind",
             "starts_at",
             "ends_at",
+            "effect",
+            "stations_out",
             "available_dc_mw",
             "available_inverter_mw",
             "available_export_mw",

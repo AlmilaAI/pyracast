@@ -221,7 +221,7 @@ def test_one_sheet_shows_the_daily_totals_and_under_them_a_block_per_day(
     )
 
 
-def test_a_calculated_outage_adds_the_figure_without_it_and_says_so() -> None:
+def test_a_calculated_full_outage_adds_the_figure_without_it_and_says_so() -> None:
     affected = _day(
         TOMORROW,
         outage_total=4.25,
@@ -233,24 +233,24 @@ def test_a_calculated_outage_adds_the_figure_without_it_and_says_so() -> None:
     assert [sheet.cell(9, column).value for column in (1, 3, 4)] == [
         "Date",
         "Forecast (MWh)",
-        "Without outage (MWh)",
+        "Without full outage (MWh)",
     ]
     assert [sheet.cell(10, column).value for column in (3, 4)] == [12.5, 12.5]
     assert [sheet.cell(11, column).value for column in (3, 4)] == [4.25, 12.5]
-    assert sheet["A12"].value == "The Forecast column includes the recorded outage."
+    assert sheet["A12"].value == "The Forecast column includes the recorded full outage."
     assert [sheet.cell(row, 1).value for row in (13, 14)] == [None, "Hourly values"]
     assert sheet["A19"].value == datetime(2026, 10, 27)
     assert [sheet.cell(20, column).value for column in range(1, 5)] == [
         "From",
         "To",
         "Forecast (MWh)",
-        "Without outage (MWh)",
+        "Without full outage (MWh)",
     ]
     assert [sheet.cell(row, 3).value for row in (21, 22)] == [1.0, None]
     assert [sheet.cell(row, 4).value for row in (21, 22)] == [2.0, 3.0]
     assert sheet.auto_filter.ref is None
     assert _widths(sheet) == [9, 9, 12, 12]
-    assert sheet.row_dimensions[20].height == 55
+    assert sheet.row_dimensions[20].height == 70
 
 
 @pytest.mark.parametrize("language", ["en", "tr"])

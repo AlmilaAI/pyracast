@@ -282,7 +282,7 @@ def test_comparison_returns_daylight_errors_for_the_scored_forecast(
     read = series_reads
     power_mw = 40 if outage else 5
     if outage:
-        read.outage(export_mw=35)
+        read.outage()
     read.issue(-1, power_mw=power_mw, frozen=outage)
     read.meter(-1, 4, by_hour={12: 0.0})
     forecast = read.forecast(-1)
@@ -583,7 +583,7 @@ def test_a_day_without_production_does_not_count_in_comparison(series_reads: Ser
 def test_comparison_scores_the_forecast_without_the_outage(series_reads: SeriesReads) -> None:
     read = series_reads
     _meter_day(read, -1, 20)
-    read.outage(export_mw=1)
+    read.outage()
     read.issue(-1, issued_at=_slot(-2, 9), frozen=True)
     [compared] = read.compare(-1, -1)
     automatic = read.forecast(-1)

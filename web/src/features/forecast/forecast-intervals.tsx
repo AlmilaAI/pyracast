@@ -47,12 +47,14 @@ function IntervalValue({
 export function ForecastIntervals({
     rows,
     scenarioLabel,
+    fullOutage = false,
     valueLabel,
     label,
     formatTime,
 }: {
     rows: ForecastInterval[];
     scenarioLabel?: string;
+    fullOutage?: boolean;
     valueLabel?: string;
     label: string;
     formatTime: (value: string) => string;
@@ -75,7 +77,11 @@ export function ForecastIntervals({
                             <th scope="col">{t("time_interval")}</th>
                             <th scope="col">
                                 {scenarioLabel
-                                    ? t("normal_capacity")
+                                    ? t(
+                                          fullOutage
+                                              ? "without_full_outage"
+                                              : "normal_capacity",
+                                      )
                                     : (valueLabel ?? t("forecast"))}{" "}
                                 <span className="interval-unit">(MWh)</span>
                             </th>

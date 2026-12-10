@@ -56,9 +56,9 @@ def _edit(system: System, plant: Plant, outage: PlantIncident, **changes: object
         "notes": outage.notes,
         "starts_at": outage.starts_at,
         "ends_at": outage.ends_at,
+        "effect": outage.effect,
+        "stations_out": outage.stations_out,
         "available_dc_mw": outage.available_dc_mw,
-        "available_inverter_mw": outage.available_inverter_mw,
-        "available_export_mw": outage.available_export_mw,
     }
     access, tenant_id, region_id, plant_id = _scope(system, plant)
     return save_incident(
@@ -452,7 +452,7 @@ def test_pinned_outage_replay_keeps_the_original_meter_interval_labels(
         pytest.param({"title": "Updated title"}, id="title"),
         pytest.param({"notes": "Updated notes"}, id="notes"),
         pytest.param({"kind": "grid"}, id="kind"),
-        pytest.param({"available_dc_mw": 70}, id="capacity"),
+        pytest.param({"effect": "unknown"}, id="effect"),
     ],
 )
 def test_editing_outage_details_keeps_the_open_run_and_the_factor_in_use(

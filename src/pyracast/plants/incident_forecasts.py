@@ -19,9 +19,8 @@ from pyracast.plants.numerics import PowerInterval, forecast
 from pyracast.plants.operating_limits import OperatingLimit, affected_power
 from pyracast.solar import Daylight, TimeWindows
 
-SCENARIO_POLICY = "reported-operating-limits-v2"
+SCENARIO_POLICY = "reported-operating-limits-v3"
 EVIDENCE_CHANGED_FLAG = "calibration_evidence_changed"
-CAPACITY_FIELDS = ("inverter_capacity_mw", "measurement_basis")
 
 
 @dataclass(frozen=True)
@@ -49,41 +48,8 @@ def with_calibration_evidence(result: dict[str, object], changed: bool) -> dict[
     return {**result, "quality_flags": updated}
 
 
-def declared_capacity_holds(
-    incidents: Iterable[IncidentEvidence], configuration: PlantConfiguration
-) -> dict[int, bool]:
-    """Per revision id: whether the reported capacities still apply to `configuration`, that is
-    the outage was declared under a configuration with the same capacities and meter basis."""
-    rows = tuple(incidents)
-    declared = PlantConfiguration.objects.filter(plant_id=configuration.plant_id).in_bulk(
-        {row.declared_configuration_id for row in rows} - {configuration.pk}
-    )
-    declared[configuration.pk] = configuration
-    return {
-        row.revision_id: row.declared_configuration_id in declared
-        and all(
-            getattr(declared[row.declared_configuration_id], field) == getattr(configuration, field)
-            for field in CAPACITY_FIELDS
-        )
-        for row in rows
-    }
-
-
-def operating_limits(
-    incidents: Iterable[IncidentEvidence],
-    holds: Mapping[int, bool],
-    capacity: Row,
-) -> tuple[OperatingLimit, ...]:
-    return tuple(
-        OperatingLimit(
-            row.starts_at,
-            row.ends_at,
-            _scaled_dc(row, capacity) if holds[row.revision_id] else None,
-            row.available_inverter_mw if holds[row.revision_id] else None,
-            row.available_export_mw if holds[row.revision_id] else None,
-        )
-        for row in incidents
-    )
+def operating_limits(incidents: Iterable[IncidentEvidence]) -> tuple[OperatingLimit, ...]:
+    return tuple(OperatingLimit(row.starts_at, row.ends_at, row.stops_plant) for row in incidents)
 
 
 def _limited_forecast(
@@ -103,12 +69,10 @@ def _limited_forecast(
         affected_power(
             intervals,
             limits,
-            dc_capacity_mw=capacity.dc_capacity_mw,
             normal_limit_mw=capacity.export_limit_mw
             if method
             else power_limit(configuration, capacity.export_limit_mw),
             factor=1.0 if method else normal["factor"],
-            net_export=method or configuration.measurement_basis == "net_export",
         ),
         start=bounds[0],
         end=bounds[1],
@@ -127,19 +91,17 @@ def _limited_forecast(
     return result
 
 
-def _scaled_dc(incident: IncidentEvidence, capacity: Row) -> float | None:
-    available = incident.available_dc_mw
-    return (
-        None if available is None else available * capacity.dc_capacity_mw / incident.declared_dc_mw
-    )
-
-
 def scenario_records(
     plant_id: int, start: datetime, end: datetime, known_at: datetime
 ) -> tuple[IncidentEvidence, ...]:
-    """The records known at `known_at` that make a scenario for [start, end): none unless the
-    day is over or one of them is ongoing then."""
-    incidents = select_incidents(plant_id, start, end, known_at)
+    """The stops and records of unknown effect known at `known_at` that make a scenario for
+    [start, end): none unless the day is over or one of them is ongoing then. A partial outage
+    makes none: the issued forecast already carries it."""
+    incidents = tuple(
+        row
+        for row in select_incidents(plant_id, start, end, known_at)
+        if row.stops_plant or row.effect_unknown
+    )
     needed = known_at >= end or any(
         row.starts_at <= known_at and (row.ends_at is None or row.ends_at > known_at)
         for row in incidents
@@ -186,7 +148,6 @@ def incident_scenario(
         capacity = in_force(rows, target_date)
         if capacity is None:
             return ScenarioResult(None, evidence_changed)
-        holds = declared_capacity_holds(incidents, configuration)
         daylight, energy_windows = forecast_daylight(
             configuration, target_date, snapshot_rows(snapshot)
         )
@@ -198,31 +159,25 @@ def incident_scenario(
             configuration,
             capacity,
             intervals,
-            operating_limits(incidents, holds, capacity),
+            operating_limits(incidents),
             (start, end),
             resolution_minutes,
             daylight,
             energy_windows=energy_windows,
         )
-        changed = not all(holds.values())
     else:
         result = _limited_forecast(
             normal,
             configuration,
             method_day.capacity,
             method_day.steps,
-            operating_limits(
-                incidents,
-                dict.fromkeys((row.revision_id for row in incidents), True),
-                method_day.capacity,
-            ),
+            operating_limits(incidents),
             (start, end),
             resolution_minutes,
             method_day.daylight,
             method=True,
         )
-        changed = False
-    unknown = changed or any(impact_unknown(row) for row in incidents)
+    unknown = any(impact_unknown(row) for row in incidents)
     provenance = normal.get("provenance")
     result["provenance"] = {
         **(provenance if isinstance(provenance, dict) else {}),
@@ -236,14 +191,6 @@ def incident_scenario(
             + result["quality_flags"]
             + ["conditional_on_reported_availability"]
             + (["unknown_outage_impact"] if unknown else [])
-            + (["outage_configuration_changed"] if changed else [])
-            + (
-                ["export_constraint_not_applied_to_ac_generation"]
-                if method_day is None
-                and configuration.measurement_basis == "ac_generation"
-                and any(row.available_export_mw is not None for row in incidents)
-                else []
-            )
         )
     )
     scenario: dict[str, object] = {

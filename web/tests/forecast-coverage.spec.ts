@@ -164,7 +164,7 @@ test("outage comparison CSV writes both scenarios per interval without provenanc
     const csv = await readFile(await download.path(), "utf8");
     const [header, row] = csv.replace(/^\uFEFF/, "").split("\r\n");
     expect(header).toBe(
-        '"Plant","Start","End","Without outage (MWh)","With outage (MWh)","Average power without outage (MW)","Average power with outage (MW)"',
+        '"Plant","Start","End","Without full outage (MWh)","With full outage (MWh)","Average power without full outage (MW)","Average power with full outage (MW)"',
     );
     expect(row).toContain(
         '"East array","2026-11-11T07:00:00+03:00","2026-11-11T07:30:00+03:00",0.5,0.5,1,1',

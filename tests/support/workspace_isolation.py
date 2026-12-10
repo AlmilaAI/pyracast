@@ -142,9 +142,9 @@ def _active_incident(screens: WorkspaceScreens, canary: str) -> PlantIncident:
         notes=labelled("Waiting for the spare part", canary),
         starts_at=NOW - timedelta(hours=2),
         ends_at=None,
-        available_dc_mw=50.0,
-        available_inverter_mw=None,
-        available_export_mw=None,
+        effect="unknown",
+        stations_out=[],
+        available_dc_mw=None,
     )
 
 
@@ -537,7 +537,7 @@ def _outage_values(title: str, start: datetime, end: datetime | None) -> dict[st
         "notes": "",
         "starts_at": start.isoformat(),
         "ends_at": None if end is None else end.isoformat(),
-        "available_dc_mw": 40,
+        "effect": "unknown",
     }
 
 

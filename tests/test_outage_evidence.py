@@ -62,7 +62,7 @@ def test_outage_keeps_zero_power_after_rename_and_eic_edit(
     monkeypatch.setattr(timezone, "now", lambda: start + timedelta(hours=2))
     scope = (Member(system.member), system.tenant.pk, system.region.pk, plant.pk)
     declared = plant.current_configuration_id
-    incident(system, plant, start + timedelta(hours=1), None, available_dc_mw=0)
+    incident(system, plant, start + timedelta(hours=1), None)
     edited = revise_plant(
         *scope,
         PlantParameters(
@@ -78,51 +78,26 @@ def test_outage_keeps_zero_power_after_rename_and_eic_edit(
     assert scenario["result"]["intervals"][9]["mean_power_mw"] == 0
     assert scenario["result"]["intervals"][0]["mean_power_mw"] > 0
     assert "unknown_outage_impact" not in scenario["result"]["quality_flags"]
-    assert "outage_configuration_changed" not in scenario["result"]["quality_flags"]
-    assert scenario["result"]["provenance"]["scenario_policy"] == "reported-operating-limits-v2"
+    assert scenario["result"]["provenance"]["scenario_policy"] == "reported-operating-limits-v3"
 
 
-@pytest.mark.parametrize("capacity_changed", [False, True])
-def test_unknown_or_changed_configuration_never_invents_affected_power(
-    monkeypatch: pytest.MonkeyPatch, capacity_changed: bool
+def test_an_unknown_effect_never_invents_affected_power(
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     system, plant = make_plant(monkeypatch)
-    incident(
-        system,
-        plant,
-        NOW - timedelta(hours=1),
-        None,
-        available_dc_mw=0 if capacity_changed else None,
-    )
-    if capacity_changed:
-        revise_plant(
-            Member(system.member),
-            system.tenant.pk,
-            system.region.pk,
-            plant.pk,
-            PlantParameters(
-                production_start=declared_start(plant),
-                mounting_type="fixed",
-                name="Rebuilt",
-                inverter_capacity_mw=100,
-            ),
-        )
+    incident(system, plant, NOW - timedelta(hours=1), None, effect="unknown")
 
     scenario = _prepared_outage(system, date(2026, 11, 10))
 
     assert scenario["status"] == "unknown_impact"
     assert scenario["result"]["energy_mwh"] is None
     assert {row["mean_power_mw"] for row in scenario["result"]["intervals"]} == {None}
-    assert (
-        "outage_configuration_changed" in scenario["result"]["quality_flags"]
-    ) is capacity_changed
 
 
-def test_export_constraint_does_not_reduce_ac_generation(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def test_a_stop_stays_zero_after_the_plant_is_rebuilt(monkeypatch: pytest.MonkeyPatch) -> None:
     system, plant = make_plant(monkeypatch)
-    revised = revise_plant(
+    incident(system, plant, NOW - timedelta(hours=1), None)
+    revise_plant(
         Member(system.member),
         system.tenant.pk,
         system.region.pk,
@@ -130,34 +105,25 @@ def test_export_constraint_does_not_reduce_ac_generation(
         PlantParameters(
             production_start=declared_start(plant),
             mounting_type="fixed",
-            name=plant.name,
-            inverter_capacity_mw=90,
-            measurement_basis="ac_generation",
+            name="Rebuilt",
+            inverter_capacity_mw=100,
         ),
-    )
-    incident(
-        system,
-        revised,
-        NOW - timedelta(hours=1),
-        None,
-        available_dc_mw=None,
-        available_export_mw=0,
     )
 
     scenario = _prepared_outage(system, date(2026, 11, 10))
 
     assert scenario["status"] == "estimated"
-    assert scenario["result"]["energy_mwh"] > 0
-    assert "export_constraint_not_applied_to_ac_generation" in scenario["result"]["quality_flags"]
+    assert scenario["result"]["energy_mwh"] == 0
+    assert {row["mean_power_mw"] for row in scenario["result"]["intervals"]} == {0}
 
 
-def test_reopening_a_resolved_outage_declares_and_validates_the_current_configuration(
+def test_reopening_a_resolved_panel_record_declares_and_validates_the_current_capacity(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     system, plant = make_plant(monkeypatch)
     scope = (Member(system.member), system.tenant.pk, system.region.pk, plant.pk)
-    start = NOW - timedelta(hours=3)
-    outage = incident(system, plant, start, start + timedelta(hours=1), available_dc_mw=100)
+    start, end = local_day_bounds(date(2026, 11, 8), system.region.timezone)
+    outage = incident(system, plant, start, end, effect="reduced_capacity", available_dc_mw=100)
     resolved_under = outage.declared_configuration_id
     rebuilt = revise_plant(
         *scope,
@@ -182,10 +148,11 @@ def test_reopening_a_resolved_outage_declares_and_validates_the_current_configur
         "title": "Inverter outage",
         "starts_at": start.isoformat(),
         "ends_at": None,
+        "effect": "reduced_capacity",
         "expected_revision": 1,
     }
     rejected = client.put(
-        detail, payload | {"available_dc_mw": 100}, content_type="application/json"
+        detail, payload | {"available_dc_mw": 80}, content_type="application/json"
     )
     assert rejected.status_code == 400, rejected.content
     assert rejected.json()["code"] == "incident_capacity_exceeded"
@@ -216,9 +183,9 @@ def test_outage_of_another_plant_or_tenant_answers_404_and_changes_nothing(
             notes="",
             starts_at=start,
             ends_at=None,
+            effect="unknown",
+            stations_out=[],
             available_dc_mw=None,
-            available_inverter_mw=None,
-            available_export_mw=None,
         )
         for target in (neighbour_plant, foreign_plant)
     )
@@ -235,6 +202,7 @@ def test_outage_of_another_plant_or_tenant_answers_404_and_changes_nothing(
                     "kind": "other",
                     "title": "Taken over",
                     "starts_at": start.isoformat(),
+                    "effect": "unknown",
                     "expected_revision": 1,
                 },
                 content_type="application/json",
@@ -262,6 +230,7 @@ def test_outage_write_behind_a_held_lock_answers_busy_and_records_nothing(
         "kind": "inverter",
         "title": "Inverter",
         "starts_at": (NOW - timedelta(hours=1)).isoformat(),
+        "effect": "unknown",
     }
     pk = system.region.pk if model is Region else plant.pk
     with row_locked_elsewhere(model, pk), short_lock_timeout():

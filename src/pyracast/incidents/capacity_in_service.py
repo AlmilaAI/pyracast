@@ -1,0 +1,241 @@
+from collections.abc import Iterable, Sequence
+from dataclasses import dataclass
+from datetime import date, datetime, timedelta
+from decimal import Decimal
+from itertools import groupby
+from math import isfinite
+from typing import TYPE_CHECKING
+
+from django.utils.formats import date_format, localize
+from django.utils.translation import gettext, gettext_lazy
+
+from pyracast.errors import DomainError, ErrorCode
+from pyracast.forecast_method.contract import DatedFacts
+from pyracast.incidents.evidence import IncidentEvidence
+from pyracast.incidents.models import PARTIAL_EFFECTS
+from pyracast.irradiance import local_day_bounds
+from pyracast.plants.capacity import Row, covering, local_day
+
+if TYPE_CHECKING:
+    from django_stubs_ext import StrOrPromise
+
+DAY = timedelta(days=1)
+WHOLE_DAYS = gettext_lazy("Choose whole days for stations out or less panel capacity.")
+
+
+@dataclass(frozen=True)
+class PartialOutage:
+    starts_at: datetime
+    ends_at: datetime | None
+    stations: frozenset[int]
+    panels_mw: float | None
+
+
+class CapacityInServiceError(ValueError):
+    def __init__(self, day: date) -> None:
+        super().__init__(f"No finite positive panel capacity stays in service on {day}.")
+        self.day = day
+
+
+def partial_outages(evidence: Iterable[IncidentEvidence]) -> tuple[PartialOutage, ...]:
+    return tuple(
+        PartialOutage(row.starts_at, row.ends_at, frozenset(row.stations_out), row.available_dc_mw)
+        for row in evidence
+        if row.cancelled_at is None and row.effect in PARTIAL_EFFECTS
+    )
+
+
+def covers(outage: PartialOutage, day: date, zone: str) -> bool:
+    start, end = local_day_bounds(day, zone)
+    return outage.starts_at <= start and (outage.ends_at is None or end <= outage.ends_at)
+
+
+def stations_out_on(day: date, outages: Iterable[PartialOutage], zone: str) -> frozenset[int]:
+    """A station named by two records counts once."""
+    return frozenset().union(*(row.stations for row in outages if covers(row, day, zone)))
+
+
+def dc_in_service_on(day: date, row: Row, outages: Sequence[PartialOutage], zone: str) -> float:
+    """Distinct stations out reduce the row's panels by equal shares; a stated panel total is an
+    absolute ceiling in MWp and the lowest one in force wins."""
+    in_service = row.dc_capacity_mw
+    if out := stations_out_on(day, outages, zone):
+        count = row.inverter_station_count
+        if count is None:
+            raise ValueError(f"Stations are out on {day} under a row without a station count.")
+        in_service = in_service * (count - len(out)) / count
+    ceilings = [
+        outage.panels_mw
+        for outage in outages
+        if outage.panels_mw is not None and covers(outage, day, zone)
+    ]
+    return min([in_service, *ceilings])
+
+
+def _boundary_days(moment: datetime, zone: str) -> tuple[date, date]:
+    day = local_day(moment, zone)
+    return day, day + DAY
+
+
+def change_days(rows: Sequence[Row], outages: Iterable[PartialOutage], zone: str) -> list[date]:
+    days = {row.first_day for row in rows}
+    for outage in outages:
+        days.update(_boundary_days(outage.starts_at, zone))
+        if outage.ends_at is not None:
+            days.update(_boundary_days(outage.ends_at, zone))
+    return sorted(day for day in days if day >= rows[0].first_day)
+
+
+def capacity_in_service(
+    rows: Sequence[Row], outages: Sequence[PartialOutage], zone: str
+) -> tuple[DatedFacts, ...]:
+    """One fact per change of the panels in service or the export limit; without partial
+    outages these are the plant's dated limits."""
+    facts = []
+    for day in change_days(rows, outages, zone):
+        row = covering(rows, day)
+        dc_mw = dc_in_service_on(day, row, outages, zone)
+        if not isfinite(dc_mw) or dc_mw <= 0:
+            raise CapacityInServiceError(day)
+        facts.append(DatedFacts(day, dc_mw, row.export_limit_mw))
+    return tuple(
+        next(run) for _, run in groupby(facts, key=lambda fact: (fact.dc_mw, fact.export_limit_mw))
+    )
+
+
+def _day(day: date) -> str:
+    return date_format(day, "j F Y")
+
+
+def _refuse(message: StrOrPromise, field: str) -> DomainError:
+    return DomainError(ErrorCode.INVALID_REQUEST, message, field=field)
+
+
+def _is_midnight(moment: datetime, zone: str) -> bool:
+    return local_day_bounds(local_day(moment, zone), zone)[0] == moment
+
+
+def _rows_during(rows: Sequence[Row], outage: PartialOutage, zone: str) -> list[Row]:
+    first = local_day(outage.starts_at, zone)
+    back = None if outage.ends_at is None else local_day(outage.ends_at, zone)
+    return [covering(rows, first)] + [
+        row for row in rows if first < row.first_day and (back is None or row.first_day < back)
+    ]
+
+
+def _check_station_numbers(rows: Sequence[Row], outage: PartialOutage, zone: str) -> None:
+    during = _rows_during(rows, outage, zone)
+    first = local_day(outage.starts_at, zone)
+    for index, row in enumerate(during):
+        if row.inverter_station_count is None:
+            raise _refuse(
+                gettext(
+                    "No number of inverter stations is entered for %(date)s. "
+                    "Enter it under Capacity first."
+                )
+                % {"date": _day(row.first_day if index else first)},
+                "stations_out",
+            )
+    for row in during[1:]:
+        if row.inverter_station_count != during[0].inverter_station_count:
+            raise _refuse(
+                gettext(
+                    "The number of inverter stations changes on %(date)s. Record the days "
+                    "before it and the days from it as separate outages."
+                )
+                % {"date": _day(row.first_day)},
+                "ends_at",
+            )
+    count = during[0].inverter_station_count
+    if count is not None and (number := max(outage.stations)) > count:
+        raise _refuse(
+            gettext("Station %(number)s is not in the station count on %(date)s.")
+            % {"number": number, "date": _day(first)},
+            "stations_out",
+        )
+
+
+def check_partial_outage(rows: Sequence[Row], outage: PartialOutage, zone: str) -> None:
+    """The record's own rules: whole local days from the first capacity row, a panel total below
+    the panels of its first day, and stations named within one station count."""
+    if not _is_midnight(outage.starts_at, zone):
+        raise _refuse(WHOLE_DAYS, "starts_at")
+    if outage.ends_at is not None and not _is_midnight(outage.ends_at, zone):
+        raise _refuse(WHOLE_DAYS, "ends_at")
+    first = local_day(outage.starts_at, zone)
+    if first < rows[0].first_day:
+        raise _refuse(
+            gettext("Choose %(date)s or a later day.") % {"date": _day(rows[0].first_day)},
+            "starts_at",
+        )
+    if outage.panels_mw is not None:
+        capacity = covering(rows, first).dc_capacity_mw
+        if not isfinite(outage.panels_mw) or not 0 < outage.panels_mw < capacity:
+            raise DomainError(
+                ErrorCode.INCIDENT_CAPACITY_EXCEEDED,
+                gettext("Enter less than the panel capacity of %(value)s MWp.")
+                % {"value": localize(Decimal(str(capacity)).normalize())},
+                field="available_dc_mw",
+            )
+    if outage.stations:
+        _check_station_numbers(rows, outage, zone)
+
+
+def check_capacity_in_service(
+    rows: Sequence[Row], outages: Sequence[PartialOutage], zone: str, *, field: str
+) -> None:
+    """Every day some station and some panel capacity stay in service."""
+    for day in change_days(rows, outages, zone):
+        count = covering(rows, day).inverter_station_count
+        if count is not None and len(stations_out_on(day, outages, zone)) >= count:
+            raise _refuse(
+                gettext("Every station would be out on %(date)s. Report a full outage instead.")
+                % {"date": _day(day)},
+                field,
+            )
+    try:
+        capacity_in_service(rows, outages, zone)
+    except CapacityInServiceError as error:
+        raise _refuse(
+            gettext("No panel capacity would stay in service on %(date)s.")
+            % {"date": _day(error.day)},
+            field,
+        ) from error
+
+
+def check_partial_outages(
+    rows: Sequence[Row], written: PartialOutage, others: Sequence[PartialOutage], zone: str
+) -> None:
+    check_partial_outage(rows, written, zone)
+    field = "stations_out" if written.stations else "available_dc_mw"
+    check_capacity_in_service(rows, (*others, written), zone, field=field)
+
+
+def check_capacity_change(
+    before: Sequence[Row], after: Sequence[Row], outages: Sequence[PartialOutage], zone: str
+) -> None:
+    """A capacity save keeps the station count of every day a stations record covers, keeps
+    every partial record on or after the first row and leaves capacity in service."""
+    for outage in outages:
+        first = local_day(outage.starts_at, zone)
+        if first < after[0].first_day:
+            raise _refuse(
+                gettext("Outage records cover %(date)s. Choose that day or an earlier day.")
+                % {"date": _day(first)},
+                "first_day",
+            )
+        if not outage.stations:
+            continue
+        days = {first} | {row.first_day for row in (*before, *after) if row.first_day > first}
+        for day in sorted(day for day in days if covers(outage, day, zone)):
+            old, new = covering(before, day), covering(after, day)
+            if old.inverter_station_count != new.inverter_station_count:
+                raise _refuse(
+                    gettext(
+                        "Outage records name stations on %(date)s. End them before you "
+                        "change the station count."
+                    )
+                    % {"date": _day(day)},
+                    "inverter_station_count",
+                )
+    check_capacity_in_service(after, outages, zone, field="dc_capacity_mw")

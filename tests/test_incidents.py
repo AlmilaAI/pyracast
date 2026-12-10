@@ -42,13 +42,17 @@ def test_incident_api_revision_and_historical_evidence() -> None:
         "kind": "inverter",
         "title": "Inverter",
         "starts_at": start.isoformat(),
-        "available_dc_mw": 0,
+        "effect": "plant_stopped",
     }
     response = client.post(url, payload, content_type="application/json")
     assert response.status_code == 201, response.content
     incident = response.json()
     assert incident["status"] == "active"
-    assert incident["available_dc_mw"] == 0
+    assert (incident["effect"], incident["stations_out"], incident["available_dc_mw"]) == (
+        "plant_stopped",
+        [],
+        None,
+    )
     first = IncidentRevision.objects.get(incident_id=incident["id"])
     cutoff = first.created_at
     response = client.post(
@@ -109,9 +113,9 @@ def test_validation_and_overlap() -> None:
         notes="",
         starts_at=start,
         ends_at=start + timedelta(hours=1),
+        effect="unknown",
+        stations_out=[],
         available_dc_mw=None,
-        available_inverter_mw=None,
-        available_export_mw=None,
     )
     save_incident(*scope, **data)
     with pytest.raises(ValidationError, match="covers part of this time"):
@@ -159,9 +163,9 @@ def test_concurrent_overlaps_are_serialized() -> None:
                 notes="",
                 starts_at=start,
                 ends_at=None,
+                effect="unknown",
+                stations_out=[],
                 available_dc_mw=None,
-                available_inverter_mw=None,
-                available_export_mw=None,
             )
             return "created"
         except ValidationError:
@@ -186,7 +190,12 @@ def test_incident_updates_and_validation() -> None:
     client.force_login(system.member)
     url = f"/api/tenants/{system.tenant.pk}/regions/{system.region.pk}/plants/{plant.pk}/outages/"
     start = timezone.now() - timedelta(hours=3)
-    payload = {"kind": "panels", "title": "Panels", "starts_at": start.isoformat()}
+    payload = {
+        "kind": "panels",
+        "title": "Panels",
+        "starts_at": start.isoformat(),
+        "effect": "unknown",
+    }
     created = client.post(url, payload, content_type="application/json").json()
     detail = f"{url}{created['id']}/"
     updated = client.put(
@@ -236,6 +245,12 @@ def test_incident_updates_and_validation() -> None:
         {"title": ""},
         {"available_dc_mw": 11},
         {"available_dc_mw": -1},
+        {"effect": "partly"},
+        {"effect": None},
+        {"effect": "stations_out"},
+        {"effect": "reduced_capacity"},
+        {"stations_out": [0]},
+        {"stations_out": [3]},
     ):
         response = client.post(url, payload | invalid, content_type="application/json")
         assert response.status_code == 400, response.content
@@ -263,7 +278,7 @@ def test_active_incident_reconfirmation_uses_current_configuration() -> None:
         "kind": "inverter",
         "title": "Inverter",
         "starts_at": start.isoformat(),
-        "available_inverter_mw": 8,
+        "effect": "plant_stopped",
     }
     initial = client.post(url, payload, content_type="application/json").json()
     first_revision = IncidentRevision.objects.get(incident_id=initial["id"])
@@ -274,14 +289,9 @@ def test_active_incident_reconfirmation_uses_current_configuration() -> None:
         ),
     )
     detail = f"{url}{initial['id']}/"
-    rejected = client.put(
-        detail, payload | {"expected_revision": 1}, content_type="application/json"
-    )
-    assert rejected.status_code == 400
-    assert client.get(url).json()["results"][0]["revision"] == 1
     accepted = client.put(
         detail,
-        payload | {"expected_revision": 1, "available_inverter_mw": 4},
+        payload | {"expected_revision": 1, "notes": "Rechecked"},
         content_type="application/json",
     )
     assert accepted.status_code == 200
@@ -307,7 +317,7 @@ def test_active_incident_reconfirmation_uses_current_configuration() -> None:
         payload
         | {
             "expected_revision": 3,
-            "available_inverter_mw": 3,
+            "notes": "Corrected",
             "ends_at": (start + timedelta(hours=1)).isoformat(),
         },
         content_type="application/json",
@@ -341,9 +351,9 @@ def test_incident_history_survives_restore_and_is_purged_with_plant() -> None:
         notes="",
         starts_at=start,
         ends_at=None,
-        available_dc_mw=5,
-        available_inverter_mw=None,
-        available_export_mw=None,
+        effect="unknown",
+        stations_out=[],
+        available_dc_mw=None,
     )
     incident = save_incident(*parent, plant.pk, **values)
     save_incident(*parent, plant.pk, incident_id=incident.pk, expected_revision=1, **values)
@@ -384,9 +394,9 @@ def test_active_incident_update_requires_current_configuration() -> None:
         notes="",
         starts_at=timezone.now() - timedelta(hours=1),
         ends_at=None,
+        effect="unknown",
+        stations_out=[],
         available_dc_mw=None,
-        available_inverter_mw=None,
-        available_export_mw=None,
     )
     incident = save_incident(*parent, **values)
     Plant.objects.filter(pk=plant.pk).update(current_configuration=None)

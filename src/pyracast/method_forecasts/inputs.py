@@ -1,12 +1,11 @@
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime
 from typing import Literal, TypedDict, cast
 
 from django.db.models import QuerySet
 
 from pyracast.forecast_method.contract import (
-    DatedFacts,
     Member,
     MeterHour,
     MethodInput,
@@ -16,11 +15,12 @@ from pyracast.forecast_method.contract import (
 )
 from pyracast.hosted_weather.models import HostedRun
 from pyracast.hosted_weather.points import coordinate_decimal, rounded_point
-from pyracast.incidents.evidence import IncidentEvidence, select_incidents
+from pyracast.incidents.capacity_in_service import capacity_in_service, partial_outages
+from pyracast.incidents.evidence import IncidentEvidence, pinned_incidents, select_incidents
 from pyracast.irradiance import local_day_bounds
 from pyracast.openmeteo.access import Mode
 from pyracast.openmeteo.series import Point
-from pyracast.plants.capacity import capacity_rows, history_start, limit_changes
+from pyracast.plants.capacity import capacity_rows, history_start
 from pyracast.plants.incident_policy import excludes_meter_hours
 from pyracast.plants.measurements import MeterHourPolicy, select_plant_meter
 from pyracast.plants.models import MethodIssue, PlantCapacity, PlantMethodFacts
@@ -63,13 +63,6 @@ class Prepared:
     dropped_meter: int
 
 
-def dated_facts(capacity: PlantCapacity) -> tuple[DatedFacts, ...]:
-    return tuple(
-        DatedFacts(row.first_day, row.dc_capacity_mw, row.export_limit_mw)
-        for row in limit_changes(capacity_rows(capacity))
-    )
-
-
 def recorded_in_cell(facts: PlantMethodFacts, latitude: float, longitude: float) -> bool:
     return rounded_point(facts.latitude, facts.longitude) == rounded_point(latitude, longitude)
 
@@ -80,13 +73,10 @@ class RecordedSite(TypedDict):
     timezone: str
 
 
-def plant_facts_from_recorded_site(
-    site: RecordedSite, facts: PlantMethodFacts, capacity: PlantCapacity
-) -> PlantFacts:
+def plant_facts_from_recorded_site(site: RecordedSite, facts: PlantMethodFacts) -> PlantFacts:
+    """Without dated facts: `prepare` derives them from the capacity and the outages it reads."""
     return PlantFacts(
-        Site(site["latitude"], site["longitude"], facts.altitude_m),
-        site["timezone"],
-        dated_facts(capacity),
+        Site(site["latitude"], site["longitude"], facts.altitude_m), site["timezone"], ()
     )
 
 
@@ -169,15 +159,21 @@ def meter_window(site: WeatherSite, meter_known_by: datetime | None) -> MeterWin
     return MeterWindow(start, slot_start, meter_known_by)
 
 
-def _outage_revisions_read(
+def _outages_read(
     site: WeatherSite, window: MeterWindow, target_days: tuple[date, ...]
-) -> list[int]:
+) -> tuple[IncidentEvidence, ...]:
     """The knowledge time is the meter's cutoff, so records and the hours they describe agree."""
     _, target_end = local_day_bounds(max(target_days), site.plant.timezone)
-    records = select_incidents(
+    return select_incidents(
         site.facts.plant_id, window.start, max(window.end, target_end), window.cutoff
     )
-    return sorted(row.revision_id for row in records)
+
+
+def _plant_in_service(site: WeatherSite, outages: Iterable[IncidentEvidence]) -> PlantFacts:
+    facts = capacity_in_service(
+        capacity_rows(site.capacity), partial_outages(outages), site.plant.timezone
+    )
+    return replace(site.plant, facts_by_date=facts)
 
 
 def prepare(
@@ -192,15 +188,17 @@ def prepare(
     meter_policy: MeterHourPolicy = MeterHourPolicy.COMPLETE_PAIRS,
     incident_revision_ids: list[int] | None = None,
 ) -> Prepared:
-    plant, slot = site.plant, site.slot
+    slot = site.slot
     first = history_start(site.facts.history_from, site.capacity)
     window = meter_window(site, meter_known_by)
-    days = horizons(slot, plant.timezone) if target_days is None else target_days
-    revision_ids = (
-        _outage_revisions_read(site, window, days)
+    days = horizons(slot, site.plant.timezone) if target_days is None else target_days
+    outages = (
+        _outages_read(site, window, days)
         if incident_revision_ids is None
-        else sorted(incident_revision_ids)
+        else pinned_incidents(site.facts.plant_id, incident_revision_ids)
     )
+    revision_ids = sorted(row.revision_id for row in outages)
+    plant = _plant_in_service(site, outages)
     rows, dropped = select_plant_meter(
         site.facts.plant,
         window.start,
@@ -310,7 +308,7 @@ def recorded_call(row: MethodIssue, *, capacity: PlantCapacity | None = None) ->
     """A given capacity replaces the issue's own, with the dated facts and history it implies."""
     stored = row.inputs
     held = row.capacity if capacity is None else capacity
-    facts = plant_facts_from_recorded_site(stored["site"], row.facts, held)
+    facts = plant_facts_from_recorded_site(stored["site"], row.facts)
     return RecordedCall(
         WeatherSite(facts, row.facts, held, row.reference_at, Mode(row.mode)),
         datetime.fromisoformat(stored["as_of"]),

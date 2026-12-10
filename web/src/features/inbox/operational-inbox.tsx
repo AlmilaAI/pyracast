@@ -7,6 +7,7 @@ import { ApiError, DisplayError, UnconfirmedError } from "@/lib/api/errors";
 import { cadence, useApiQuery, useRefresh } from "@/lib/api/query";
 import { serverTrim, useAttempt } from "@/lib/idempotency";
 import { MISSING } from "@/lib/format/number";
+import { isPartial, type Effect } from "@/lib/outages";
 import { useFormat } from "@/lib/format/use-format";
 import { qualityOf } from "@/lib/production";
 import type { components } from "@/lib/schema";
@@ -786,18 +787,20 @@ function IncidentProposal({
         "kind",
         "starts_at",
         "ends_at",
+        "effect",
+        "stations_out",
         "available_dc_mw",
-        "available_inverter_mw",
-        "available_export_mw",
         "notes",
     ] as const;
     const show = (
         name: (typeof fields)[number],
-        value: string | number | null | undefined,
+        value: string | number | readonly number[] | null | undefined,
     ) => {
         if (value === null || value === undefined)
-            return name === "ends_at" ? t("ongoing") : t("unknown");
+            return name === "ends_at" ? t("ongoing") : MISSING;
         if (typeof value === "number") return format.recorded(value);
+        if (typeof value !== "string") return value.join(", ") || MISSING;
+        if (name === "effect") return label("OutageEffect", value as Effect);
         if (name === "starts_at" || name === "ends_at")
             return format.zonedTime(value, timezone);
         if (name === "kind")
@@ -810,7 +813,11 @@ function IncidentProposal({
             {pending &&
                 (incident.action === "create" ||
                     incident.action === "update") &&
-                !proposed?.ends_at && <Notice>{t("openImpact")}</Notice>}
+                (isPartial(proposed?.effect) ? (
+                    <Notice>{t("partialImpact")}</Notice>
+                ) : (
+                    !proposed?.ends_at && <Notice>{t("openImpact")}</Notice>
+                ))}
             {incident.action === "cancel" ? (
                 <p>{t("cancel")}</p>
             ) : (

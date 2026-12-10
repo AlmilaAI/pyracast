@@ -196,7 +196,7 @@ class ReplayPlant:
         end: datetime,
         *,
         recorded_at: datetime,
-        export_mw: float | None = 10,
+        effect: str = "plant_stopped",
     ) -> PlantIncident:
         self.at(recorded_at)
         return save_incident(
@@ -209,9 +209,9 @@ class ReplayPlant:
             notes="",
             starts_at=start,
             ends_at=end,
+            effect=effect,
+            stations_out=[],
             available_dc_mw=None,
-            available_inverter_mw=None,
-            available_export_mw=export_mw,
         )
 
     def cancel(self, incident: PlantIncident, at: datetime) -> None:

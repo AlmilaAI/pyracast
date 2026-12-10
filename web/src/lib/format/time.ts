@@ -198,6 +198,17 @@ export function fromPlantInput(value: string, timeZone: string): string | null {
     return first === undefined ? null : new Date(first).toISOString();
 }
 
+// The instant a plant day starts: its first wall-clock minute, which a zone that skips midnight moves forward.
+export function fromPlantDay(day: string, timeZone: string): string | null {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) return null;
+    for (let minute = 0; minute < 24 * 60; minute += 15) {
+        const clock = `${pad(Math.floor(minute / 60))}:${pad(minute % 60)}`;
+        const start = fromPlantInput(`${day}T${clock}`, timeZone);
+        if (start) return start;
+    }
+    return null;
+}
+
 export function deviceZone(): string {
     return Intl.DateTimeFormat().resolvedOptions().timeZone;
 }

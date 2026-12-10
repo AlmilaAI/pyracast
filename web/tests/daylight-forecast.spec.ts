@@ -228,8 +228,12 @@ for (const name of ["outage_scenario"]) {
             },
         };
         await openForecast(page, forecastResult(), scenario);
-        await expect(stat(page, /^Without outage/)).toContainText("30.00 MWh");
-        await expect(stat(page, /^With outage/)).toContainText("15.00 MWh");
+        await expect(stat(page, /^Without full outage/)).toContainText(
+            "30.00 MWh",
+        );
+        await expect(stat(page, /^With full outage/)).toContainText(
+            "15.00 MWh",
+        );
     });
 }
 
@@ -250,7 +254,7 @@ for (const member of [false, true]) {
         await expect(page.getByRole("status")).toHaveText(
             member
                 ? "Outage impact is unknown."
-                : "Outage impact is unknown. Enter the capacity still in service in the outage record.",
+                : "Outage impact is unknown. Enter the stations out or the panel capacity still in service in the outage record; the next forecast includes it.",
         );
     });
 }
@@ -259,7 +263,7 @@ const rounded = {
     en: {
         totals: [/^237\.77\u00a0MWh$/, /^120\.46\u00a0MWh$/],
         tooltip:
-            /· Without outage: 3\.14\u00a0MW · With outage: 1\.23\u00a0MW$/,
+            /· Without full outage: 3\.14\u00a0MW · With full outage: 1\.23\u00a0MW$/,
         described: [
             /Average power: 3\.14\u00a0MW\.$/,
             /Average power: 1\.23\u00a0MW\.$/,
@@ -268,7 +272,7 @@ const rounded = {
     tr: {
         totals: [/^237,77\u00a0MWh$/, /^120,46\u00a0MWh$/],
         tooltip:
-            /· Kesinti olmadan: 3,14\u00a0MW · Kesinti dahil: 1,23\u00a0MW$/,
+            /· Tam kesinti olmadan: 3,14\u00a0MW · Tam kesinti dahil: 1,23\u00a0MW$/,
         described: [
             /Ortalama güç: 3,14\u00a0MW\.$/,
             /Ortalama güç: 1,23\u00a0MW\.$/,

@@ -7,12 +7,14 @@ export function ForecastChart({
     rows,
     outlined,
     scenario,
+    fullOutage,
     scenarioLabel,
     time,
 }: {
     rows: Interval[];
     outlined?: boolean;
     scenario: boolean;
+    fullOutage: boolean;
     scenarioLabel: string;
     time: (value: string) => string;
 }) {
@@ -37,7 +39,11 @@ export function ForecastChart({
                 <div className="chart-legend">
                     <span>
                         <i className="normal" aria-hidden="true" />
-                        {t("normal_capacity")}
+                        {t(
+                            fullOutage
+                                ? "without_full_outage"
+                                : "normal_capacity",
+                        )}
                     </span>
                     <span>
                         <i className="affected" aria-hidden="true" />
@@ -60,15 +66,23 @@ export function ForecastChart({
                         }}
                         title={
                             scenario
-                                ? t("scenario_tooltip", {
-                                      time: time(row.start),
-                                      normal: rounded(row.mean_power_mw, unit),
-                                      affected: rounded(
-                                          row.affected_mean_power_mw,
+                                ? t(
+                                      fullOutage
+                                          ? "full_outage_tooltip"
+                                          : "scenario_tooltip",
+                                      {
+                                          time: time(row.start),
+                                          normal: rounded(
+                                              row.mean_power_mw,
+                                              unit,
+                                          ),
+                                          affected: rounded(
+                                              row.affected_mean_power_mw,
+                                              unit,
+                                          ),
                                           unit,
-                                      ),
-                                      unit,
-                                  })
+                                      },
+                                  )
                                 : t("interval_tooltip", {
                                       time: time(row.start),
                                       value: rounded(row.mean_power_mw, unit),

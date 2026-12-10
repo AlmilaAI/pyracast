@@ -34,7 +34,7 @@ from pyracast.plants.measurements import select_measurements
 from pyracast.plants.models import Plant, PlantConfiguration, ProductionObservation
 from pyracast.plants.outage_signals import DetectionCheckpoint, initial_checkpoint
 from tests.support.domain import NOW, System, plant_today
-from tests.support.method_issues import capacity_of
+from tests.support.method_issues import capacity_of, count_stations
 from tests.support.outage_scan import (
     decision_evidence,
     legacy_state,
@@ -166,11 +166,14 @@ def test_worker_publishes_using_actual_satellite_and_meter_evidence_only(
 
 
 @pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("effect", ["plant_stopped", "stations_out"])
 def test_a_scan_over_a_recorded_outage_excludes_its_hours_and_finds_nothing(
     monkeypatch: pytest.MonkeyPatch,
     settings: LazySettings,
+    effect: str,
 ) -> None:
     system, plant = make_plant(monkeypatch)
+    count_stations(plant, system.admin, NOW - HOUR)
     readings(system, plant, TARGET_DAY, {8, 9})
     settings.PYRACAST_OPENMETEO_API_KEY = "fake-paid-key"
     future = NOW + HOUR
@@ -185,9 +188,9 @@ def test_a_scan_over_a_recorded_outage_excludes_its_hours_and_finds_nothing(
         notes="",
         starts_at=start,
         ends_at=end,
-        available_dc_mw=0,
-        available_inverter_mw=0,
-        available_export_mw=0,
+        effect=effect,
+        stations_out=[3, 7] if effect == "stations_out" else [],
+        available_dc_mw=None,
     )
     requests: list[SatelliteRequest] = []
 

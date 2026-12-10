@@ -31,7 +31,9 @@ Who gets a plant's daily forecast email, and when (`src/pyracast/notifications/`
   morning whose local day is over, no wait reaches into the last heartbeat lag of the slot's day, and no wait
   starts a weather request.
 - Each composition selects as of its own moment: the issues labelled and issued by then, the morning that makes
-  one current and the outages known. Only an issue of that moment's morning is current.
+  one current and the full outages and outages of unknown effect known; a partial outage is in the issue's
+  figures. Only an issue of that moment's morning is current. An unknown effect is only said to be left out;
+  how to enter it stays on the Forecast screen, as the email may reach addresses outside the workspace.
   Without the morning forecast it uses the newest issued one or says none is available.
 - Prepared content is frozen for retries. A retry that is overdue, or in a later morning than its freeze,
   discards it and composes again.

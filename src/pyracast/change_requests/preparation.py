@@ -1,7 +1,7 @@
 import hashlib
 import json
 from datetime import datetime, timedelta
-from typing import Any, cast
+from typing import Any
 
 from django.contrib.auth.models import User
 from django.core.exceptions import ValidationError
@@ -20,14 +20,11 @@ from pyracast.change_requests.models import (
 )
 from pyracast.errors import UNEXPECTED
 from pyracast.incidents.models import PlantIncident
-from pyracast.incidents.operations import (
-    capacity_at_start,
-    prepare_incident,
-    prepare_incident_finish,
-)
+from pyracast.incidents.operations import prepare_incident, prepare_incident_finish
+from pyracast.plants.capacity import capacity_rows, current_capacity
 from pyracast.plants.capacity import details as capacity_details
 from pyracast.plants.measurements import select_measurements, select_provider_measurements
-from pyracast.plants.models import Plant, PlantConfiguration
+from pyracast.plants.models import Plant, PlantCapacity
 from pyracast.plants.parameters import without_negative_zero
 from pyracast.plants.production import slot_value
 from pyracast.plants.production_changes import (
@@ -44,9 +41,9 @@ INCIDENT_FIELDS = (
     "notes",
     "starts_at",
     "ends_at",
+    "effect",
+    "stations_out",
     "available_dc_mw",
-    "available_inverter_mw",
-    "available_export_mw",
 )
 
 
@@ -250,6 +247,17 @@ def production_context(request: ChangeRequest) -> list[dict[str, Any]]:
     return result
 
 
+def _capacity_context(capacity: PlantCapacity) -> dict[str, Any]:
+    """Any capacity save between review and approval changes it, so the approval is stale."""
+    return {
+        "revision": capacity.revision,
+        "rows": [
+            {key: without_negative_zero(value) for key, value in capacity_details(row).items()}
+            for row in capacity_rows(capacity)
+        ],
+    }
+
+
 def review_context(
     request: ChangeRequest, plant: Plant, *, production_items: list[dict[str, Any]]
 ) -> dict[str, Any]:
@@ -285,15 +293,7 @@ def review_context(
         change = request.incident_change
         relevant = Q(pk=change.incident_id)
         if change.action in INCIDENT_EDITS:
-            # An edit has a start (database check) and its plant a configuration (submission).
-            capacity = capacity_at_start(
-                cast(PlantConfiguration, plant.current_configuration),
-                cast(datetime, change.starts_at),
-            )
-            context["capacity"] = {
-                key: without_negative_zero(value)
-                for key, value in capacity_details(capacity).items()
-            }
+            context["capacity"] = _capacity_context(current_capacity(plant.pk))
             overlap = Q(cancelled_at__isnull=True) & (
                 Q(ends_at__isnull=True) | Q(ends_at__gt=change.starts_at)
             )

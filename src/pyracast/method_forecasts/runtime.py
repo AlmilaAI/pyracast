@@ -54,7 +54,7 @@ from .checking import (
     next_check,
 )
 from .fetching import COMPUTE_START_LIMIT, KEY_REFUSED, Fetches, RunCheck, RunOutcome, RunRecord
-from .inputs import WeatherSite, dated_facts, prepare, recorded_in_cell, visible_weather_ids
+from .inputs import WeatherSite, prepare, recorded_in_cell, visible_weather_ids
 from .models import MethodCheck, MethodSlotJob, SlotPhase, SlotStatus
 from .slots import WAITING
 
@@ -73,11 +73,10 @@ def lock_plant_for_forecast(
     return plant
 
 
-def plant_facts(region: Region, facts: PlantMethodFacts, capacity: PlantCapacity) -> PlantFacts:
+def plant_facts(region: Region, facts: PlantMethodFacts) -> PlantFacts:
+    """Without dated facts: `prepare` derives them from the capacity and the outages it reads."""
     return PlantFacts(
-        Site(region.latitude, region.longitude, facts.altitude_m),
-        region.timezone,
-        dated_facts(capacity),
+        Site(region.latitude, region.longitude, facts.altitude_m), region.timezone, ()
     )
 
 
@@ -596,7 +595,7 @@ def _fail(
 def _site(
     job: MethodSlotJob, facts: PlantMethodFacts, capacity: PlantCapacity, mode: Mode
 ) -> WeatherSite:
-    plant = plant_facts(job.plant.region, facts, capacity)
+    plant = plant_facts(job.plant.region, facts)
     return WeatherSite(plant, facts, capacity, job.slot_at, mode)
 
 

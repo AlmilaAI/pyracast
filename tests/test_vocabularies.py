@@ -311,7 +311,14 @@ def _cancelled_incident_change(monkeypatch: pytest.MonkeyPatch) -> IncidentChang
     request = incident_request(case)
     target = incident(case.system, case.plant, NOW - timedelta(hours=2), None)
     IncidentChange.objects.filter(request=request).update(
-        action="cancel", incident=target, expected_revision=1, kind="", title=""
+        action="cancel",
+        incident=target,
+        expected_revision=1,
+        kind="",
+        title="",
+        effect="",
+        stations_out=[],
+        available_dc_mw=None,
     )
     return IncidentChange.objects.get(request=request)
 

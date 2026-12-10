@@ -7132,19 +7132,19 @@
                         "format": "date-time",
                         "nullable": true
                     },
+                    "effect": {
+                        "$ref": "#/components/schemas/OutageEffectEnum"
+                    },
+                    "stations_out": {
+                        "type": "array",
+                        "items": {
+                            "type": "integer",
+                            "maximum": 100,
+                            "minimum": 1
+                        },
+                        "maxItems": 100
+                    },
                     "available_dc_mw": {
-                        "type": "number",
-                        "format": "double",
-                        "minimum": 0,
-                        "nullable": true
-                    },
-                    "available_inverter_mw": {
-                        "type": "number",
-                        "format": "double",
-                        "minimum": 0,
-                        "nullable": true
-                    },
-                    "available_export_mw": {
                         "type": "number",
                         "format": "double",
                         "minimum": 0,
@@ -7157,7 +7157,14 @@
                         "type": "integer"
                     }
                 },
-                "required": ["id", "kind", "revision", "starts_at", "title"]
+                "required": [
+                    "effect",
+                    "id",
+                    "kind",
+                    "revision",
+                    "starts_at",
+                    "title"
+                ]
             },
             "IncidentChangeActionEnum": {
                 "enum": ["create", "update", "resolve", "cancel"],
@@ -7253,19 +7260,19 @@
                         "format": "date-time",
                         "nullable": true
                     },
+                    "effect": {
+                        "$ref": "#/components/schemas/OutageEffectEnum"
+                    },
+                    "stations_out": {
+                        "type": "array",
+                        "items": {
+                            "type": "integer",
+                            "maximum": 100,
+                            "minimum": 1
+                        },
+                        "maxItems": 100
+                    },
                     "available_dc_mw": {
-                        "type": "number",
-                        "format": "double",
-                        "minimum": 0,
-                        "nullable": true
-                    },
-                    "available_inverter_mw": {
-                        "type": "number",
-                        "format": "double",
-                        "minimum": 0,
-                        "nullable": true
-                    },
-                    "available_export_mw": {
                         "type": "number",
                         "format": "double",
                         "minimum": 0,
@@ -7276,7 +7283,7 @@
                         "format": "uuid"
                     }
                 },
-                "required": ["kind", "starts_at", "title"]
+                "required": ["effect", "kind", "starts_at", "title"]
             },
             "IncidentInput": {
                 "type": "object",
@@ -7302,26 +7309,26 @@
                         "format": "date-time",
                         "nullable": true
                     },
+                    "effect": {
+                        "$ref": "#/components/schemas/OutageEffectEnum"
+                    },
+                    "stations_out": {
+                        "type": "array",
+                        "items": {
+                            "type": "integer",
+                            "maximum": 100,
+                            "minimum": 1
+                        },
+                        "maxItems": 100
+                    },
                     "available_dc_mw": {
-                        "type": "number",
-                        "format": "double",
-                        "minimum": 0,
-                        "nullable": true
-                    },
-                    "available_inverter_mw": {
-                        "type": "number",
-                        "format": "double",
-                        "minimum": 0,
-                        "nullable": true
-                    },
-                    "available_export_mw": {
                         "type": "number",
                         "format": "double",
                         "minimum": 0,
                         "nullable": true
                     }
                 },
-                "required": ["kind", "starts_at", "title"]
+                "required": ["effect", "kind", "starts_at", "title"]
             },
             "IncidentKindEnum": {
                 "enum": ["inverter", "panels", "grid", "other", "multiple"],
@@ -7366,19 +7373,24 @@
                         "readOnly": true,
                         "nullable": true
                     },
+                    "effect": {
+                        "allOf": [
+                            {
+                                "$ref": "#/components/schemas/OutageEffectEnum"
+                            }
+                        ],
+                        "readOnly": true
+                    },
+                    "stations_out": {
+                        "type": "array",
+                        "items": {
+                            "type": "integer",
+                            "maximum": 32767,
+                            "minimum": 0
+                        },
+                        "readOnly": true
+                    },
                     "available_dc_mw": {
-                        "type": "number",
-                        "format": "double",
-                        "readOnly": true,
-                        "nullable": true
-                    },
-                    "available_inverter_mw": {
-                        "type": "number",
-                        "format": "double",
-                        "readOnly": true,
-                        "nullable": true
-                    },
-                    "available_export_mw": {
                         "type": "number",
                         "format": "double",
                         "readOnly": true,
@@ -7413,10 +7425,9 @@
                 },
                 "required": [
                     "available_dc_mw",
-                    "available_export_mw",
-                    "available_inverter_mw",
                     "created_at",
                     "declared_configuration_id",
+                    "effect",
                     "ends_at",
                     "id",
                     "kind",
@@ -7424,6 +7435,7 @@
                     "pending_request_id",
                     "revision",
                     "starts_at",
+                    "stations_out",
                     "status",
                     "title",
                     "updated_at"
@@ -7467,19 +7479,24 @@
                         "readOnly": true,
                         "nullable": true
                     },
+                    "effect": {
+                        "allOf": [
+                            {
+                                "$ref": "#/components/schemas/OutageEffectEnum"
+                            }
+                        ],
+                        "readOnly": true
+                    },
+                    "stations_out": {
+                        "type": "array",
+                        "items": {
+                            "type": "integer",
+                            "maximum": 32767,
+                            "minimum": 0
+                        },
+                        "readOnly": true
+                    },
                     "available_dc_mw": {
-                        "type": "number",
-                        "format": "double",
-                        "readOnly": true,
-                        "nullable": true
-                    },
-                    "available_inverter_mw": {
-                        "type": "number",
-                        "format": "double",
-                        "readOnly": true,
-                        "nullable": true
-                    },
-                    "available_export_mw": {
                         "type": "number",
                         "format": "double",
                         "readOnly": true,
@@ -7509,16 +7526,16 @@
                 },
                 "required": [
                     "available_dc_mw",
-                    "available_export_mw",
-                    "available_inverter_mw",
                     "created_at",
                     "declared_configuration_id",
+                    "effect",
                     "ends_at",
                     "id",
                     "kind",
                     "notes",
                     "revision",
                     "starts_at",
+                    "stations_out",
                     "status",
                     "title",
                     "updated_at"
@@ -7625,19 +7642,19 @@
                         "format": "date-time",
                         "nullable": true
                     },
+                    "effect": {
+                        "$ref": "#/components/schemas/OutageEffectEnum"
+                    },
+                    "stations_out": {
+                        "type": "array",
+                        "items": {
+                            "type": "integer",
+                            "maximum": 100,
+                            "minimum": 1
+                        },
+                        "maxItems": 100
+                    },
                     "available_dc_mw": {
-                        "type": "number",
-                        "format": "double",
-                        "minimum": 0,
-                        "nullable": true
-                    },
-                    "available_inverter_mw": {
-                        "type": "number",
-                        "format": "double",
-                        "minimum": 0,
-                        "nullable": true
-                    },
-                    "available_export_mw": {
                         "type": "number",
                         "format": "double",
                         "minimum": 0,
@@ -7648,7 +7665,13 @@
                         "minimum": 1
                     }
                 },
-                "required": ["expected_revision", "kind", "starts_at", "title"]
+                "required": [
+                    "effect",
+                    "expected_revision",
+                    "kind",
+                    "starts_at",
+                    "title"
+                ]
             },
             "InvitationAcceptanceOutput": {
                 "type": "object",
@@ -8404,19 +8427,19 @@
                         "format": "date-time",
                         "nullable": true
                     },
+                    "effect": {
+                        "$ref": "#/components/schemas/OutageEffectEnum"
+                    },
+                    "stations_out": {
+                        "type": "array",
+                        "items": {
+                            "type": "integer",
+                            "maximum": 100,
+                            "minimum": 1
+                        },
+                        "maxItems": 100
+                    },
                     "available_dc_mw": {
-                        "type": "number",
-                        "format": "double",
-                        "minimum": 0,
-                        "nullable": true
-                    },
-                    "available_inverter_mw": {
-                        "type": "number",
-                        "format": "double",
-                        "minimum": 0,
-                        "nullable": true
-                    },
-                    "available_export_mw": {
                         "type": "number",
                         "format": "double",
                         "minimum": 0,
@@ -8427,7 +8450,13 @@
                         "minimum": 1
                     }
                 },
-                "required": ["expected_revision", "kind", "starts_at", "title"]
+                "required": [
+                    "effect",
+                    "expected_revision",
+                    "kind",
+                    "starts_at",
+                    "title"
+                ]
             },
             "OutageCandidateConflict": {
                 "type": "object",
@@ -8534,6 +8563,16 @@
                 "enum": ["ongoing", "recovered", "stale"],
                 "type": "string",
                 "description": "* `ongoing` - Ongoing\n* `recovered` - Recovered\n* `stale` - Stale"
+            },
+            "OutageEffectEnum": {
+                "enum": [
+                    "plant_stopped",
+                    "stations_out",
+                    "reduced_capacity",
+                    "unknown"
+                ],
+                "type": "string",
+                "description": "* `plant_stopped` - Plant stopped\n* `stations_out` - Inverter stations out\n* `reduced_capacity` - Less panel capacity in service\n* `unknown` - Effect unknown"
             },
             "OutagePriorityEnum": {
                 "enum": ["yellow", "red"],

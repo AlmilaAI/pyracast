@@ -12,15 +12,19 @@ from django.utils.translation import gettext_lazy as _
 from pyracast.accounts.authorization import WorkspaceAccess, authorize_change
 from pyracast.accounts.models import WorkspaceRole
 from pyracast.errors import UNEXPECTED, ConflictError, DomainError, ErrorCode
+from pyracast.incidents.capacity_in_service import PartialOutage, check_partial_outages
 from pyracast.incidents.models import (
     CREATE_KEY_FIELDS,
+    PARTIAL_EFFECTS,
+    WHOLE_PLANT_EFFECTS,
     IncidentKind,
     IncidentRevision,
+    OutageEffect,
     PlantIncident,
 )
-from pyracast.plants.capacity import Row, capacity_rows, current_capacity, in_force, local_day
+from pyracast.plants.capacity import capacity_rows, current_capacity
 from pyracast.plants.incident_policy import incident_period
-from pyracast.plants.models import Plant, PlantConfiguration
+from pyracast.plants.models import Plant
 from pyracast.plants.preparation import incidents_changed
 from pyracast.regions.models import Region
 
@@ -38,11 +42,10 @@ def _snapshot(row: PlantIncident) -> dict[str, object]:
         "notes": row.notes,
         "starts_at": row.starts_at.isoformat(),
         "ends_at": row.ends_at.isoformat() if row.ends_at else None,
+        "effect": row.effect,
+        "stations_out": list(row.stations_out),
         "available_dc_mw": row.available_dc_mw,
-        "available_inverter_mw": row.available_inverter_mw,
-        "available_export_mw": row.available_export_mw,
         "declared_configuration_id": row.declared_configuration_id,
-        "declared_dc_mw": row.declared_dc_mw,
         "cancelled_at": row.cancelled_at.isoformat() if row.cancelled_at else None,
     }
 
@@ -51,7 +54,7 @@ def lock_incident_plant(
     tenant_id: int, region_id: int, plant_id: int, *, lock: bool = True
 ) -> Plant:
     regions = Region.objects.active()
-    plants = Plant.objects.select_related("current_configuration")
+    plants = Plant.objects.select_related("current_configuration", "region")
     if lock:
         regions = regions.select_for_update()
         plants = plants.select_for_update(of=("self",))
@@ -59,9 +62,33 @@ def lock_incident_plant(
     return plants.get(pk=plant_id, region_id=region_id)
 
 
-def capacity_at_start(configuration: PlantConfiguration, start: datetime) -> Row:
-    rows = capacity_rows(current_capacity(configuration.plant_id))
-    return in_force(rows, local_day(start, configuration.timezone)) or rows[0]
+def partial_outage(row: PlantIncident) -> PartialOutage:
+    return PartialOutage(
+        row.starts_at, row.ends_at, frozenset(row.stations_out), row.available_dc_mw
+    )
+
+
+def live_partial_outages(
+    plant_id: int, *, excluding: int | None = None
+) -> tuple[PartialOutage, ...]:
+    rows = PlantIncident.objects.filter(
+        plant_id=plant_id, cancelled_at__isnull=True, effect__in=PARTIAL_EFFECTS
+    )
+    if excluding is not None:
+        rows = rows.exclude(pk=excluding)
+    return tuple(partial_outage(row) for row in rows.order_by("pk"))
+
+
+def _check_partial(plant: Plant, row: PlantIncident) -> None:
+    """Under the plant lock every capacity save and outage write meets the same records."""
+    if row.effect not in PARTIAL_EFFECTS:
+        return
+    check_partial_outages(
+        capacity_rows(current_capacity(plant.pk)),
+        partial_outage(row),
+        live_partial_outages(plant.pk, excluding=row.pk),
+        plant.region.timezone,
+    )
 
 
 INCIDENT_VALUES = frozenset(
@@ -71,19 +98,21 @@ INCIDENT_VALUES = frozenset(
         "notes",
         "starts_at",
         "ends_at",
+        "effect",
+        "stations_out",
         "available_dc_mw",
-        "available_inverter_mw",
-        "available_export_mw",
     }
 )
+CAPACITY_REQUIRED = _("Enter the panel capacity still in service, or choose Effect unknown.")
+STATIONS_REQUIRED = _("Choose the stations that are out.")
 
 
-def _validate(values: dict[str, Any], configuration: PlantConfiguration, now: datetime) -> Row:
+def _validate(values: dict[str, Any], now: datetime) -> None:
     if values.keys() != INCIDENT_VALUES:
         raise DomainError(ErrorCode.INVALID_REQUEST, UNEXPECTED)
     _validate_period(values["starts_at"], values["ends_at"], now)
     _validate_text(values)
-    return _validate_capacity(values, configuration)
+    _validate_effect(values)
 
 
 def _validate_period(start: datetime, end: datetime | None, now: datetime) -> None:
@@ -111,30 +140,29 @@ def _validate_text(values: dict[str, Any]) -> None:
         )
 
 
-def _validate_capacity(values: dict[str, Any], configuration: PlantConfiguration) -> Row:
-    capacity = capacity_at_start(configuration, values["starts_at"])
-    for field, baseline in (
-        ("available_dc_mw", capacity.dc_capacity_mw),
-        ("available_inverter_mw", configuration.inverter_capacity_mw),
-        ("available_export_mw", capacity.export_limit_mw),
+def _validate_effect(values: dict[str, Any]) -> None:
+    effect, stations, panels = values["effect"], values["stations_out"], values["available_dc_mw"]
+    if effect not in OutageEffect.values:
+        raise DomainError(ErrorCode.INVALID_REQUEST, UNEXPECTED, field="effect")
+    if (
+        not isinstance(stations, list)
+        or any(isinstance(number, bool) or not isinstance(number, int) for number in stations)
+        or any(number < 1 for number in stations)
+        or stations != sorted(set(stations))
     ):
-        value = values[field]
-        if value is None:
-            continue
-        if (
-            isinstance(value, bool)
-            or not isinstance(value, (int, float))
-            or not isfinite(value)
-            or value < 0
-        ):
-            raise DomainError(
-                ErrorCode.INVALID_REQUEST,
-                _("Enter zero or a positive number."),
-                field=field,
-            )
-        if baseline is not None and value > baseline:
-            raise DomainError(ErrorCode.INCIDENT_CAPACITY_EXCEEDED, field=field)
-    return capacity
+        raise DomainError(ErrorCode.INVALID_REQUEST, UNEXPECTED, field="stations_out")
+    if (effect == OutageEffect.STATIONS_OUT) != bool(stations):
+        if effect == OutageEffect.STATIONS_OUT:
+            raise DomainError(ErrorCode.INVALID_REQUEST, STATIONS_REQUIRED, field="stations_out")
+        raise DomainError(ErrorCode.INVALID_REQUEST, UNEXPECTED, field="stations_out")
+    if (effect == OutageEffect.REDUCED_CAPACITY) != (panels is not None):
+        if effect == OutageEffect.REDUCED_CAPACITY:
+            raise DomainError(ErrorCode.INVALID_REQUEST, CAPACITY_REQUIRED, field="available_dc_mw")
+        raise DomainError(ErrorCode.INVALID_REQUEST, UNEXPECTED, field="available_dc_mw")
+    if panels is not None and (
+        isinstance(panels, bool) or not isinstance(panels, (int, float)) or not isfinite(panels)
+    ):
+        raise DomainError(ErrorCode.INVALID_REQUEST, UNEXPECTED, field="available_dc_mw")
 
 
 def _validate_end(start: datetime, end: datetime, now: datetime) -> None:
@@ -184,7 +212,9 @@ def _replay(
 def _overlapping(
     plant: Plant, row: PlantIncident, values: dict[str, Any]
 ) -> QuerySet[PlantIncident]:
-    others = PlantIncident.objects.filter(plant=plant, cancelled_at__isnull=True).exclude(pk=row.pk)
+    others = PlantIncident.objects.filter(
+        plant=plant, cancelled_at__isnull=True, effect__in=WHOLE_PLANT_EFFECTS
+    ).exclude(pk=row.pk)
     if values["ends_at"] is not None:
         others = others.filter(starts_at__lt=values["ends_at"])
     return others.filter(Q(ends_at__isnull=True) | Q(ends_at__gt=values["starts_at"]))
@@ -228,12 +258,12 @@ def prepare_incident(
         row.declared_configuration = configuration
         row.revision += 1
         row.updated_by = actor
-    capacity = _validate(values, configuration, timezone.now())
-    row.declared_dc_mw = capacity.dc_capacity_mw
-    if _overlapping(plant, row, values).exists():
-        raise DomainError(ErrorCode.INCIDENT_OVERLAP, field="starts_at")
+    _validate(values, timezone.now())
     for name, value in values.items():
         setattr(row, name, value)
+    if row.effect in WHOLE_PLANT_EFFECTS and _overlapping(plant, row, values).exists():
+        raise DomainError(ErrorCode.INCIDENT_OVERLAP, field="starts_at")
+    _check_partial(plant, row)
     return row
 
 
@@ -308,6 +338,7 @@ def prepare_incident_finish(
     else:
         _validate_end(row.starts_at, ends_at, now)
         row.ends_at = ends_at
+        _check_partial(plant, row)
     row.revision += 1
     row.updated_by = actor
     return row

@@ -54,7 +54,7 @@ def outage(key: object = None, **fields: Any) -> dict[str, Any]:
         "kind": "inverter",
         "title": "Inverter offline",
         "starts_at": (timezone.now() - timedelta(hours=2)).replace(microsecond=0).isoformat(),
-        "available_dc_mw": 0,
+        "effect": "plant_stopped",
         **fields,
     }
     return body if key is None else {**body, "idempotency_key": str(key)}

@@ -9,6 +9,7 @@ import { outagesExport } from "@/lib/exports";
 import { useLeaveGuard } from "@/lib/leave-guard";
 import { sectionUnavailable } from "@/lib/on-demand";
 import { CsvDownload } from "@/ui/csv-download";
+import { routes } from "@/lib/routes";
 import { useExportPlant } from "@/ui/export-plant";
 import { UnconfirmedNotice, type Submitted } from "@/ui/form";
 import { Resource } from "@/ui/resource";
@@ -25,7 +26,6 @@ import {
     submitOutageChange,
     type Hold,
     type Live,
-    type Outage,
     type OutageChange,
     type OutageEvent,
     type OutageRow,
@@ -194,17 +194,14 @@ export function Outages({
         lost &&
         ((change: OutageChange) =>
             lost.payload === attemptPayload(change, direct, configured));
-    const ceilings = (outage?: Outage): Ceilings | undefined =>
-        configuration
-            ? {
-                  rows: capacity.rows,
-                  ...((!outage?.ends_at ||
-                      outage.declared_configuration_id ===
-                          configuration.id) && {
-                      inverter_capacity_mw: configuration.inverter_capacity_mw,
-                  }),
-              }
-            : undefined;
+    const ceilings: Ceilings | undefined = configuration
+        ? {
+              rows: capacity.rows,
+              capacityHref: direct
+                  ? routes.plant(scope.tenant_id, scope.region_id, "settings")
+                  : null,
+          }
+        : undefined;
     const holdText = (hold: Hold) =>
         hold === "held"
             ? t("editorHeld")
@@ -298,9 +295,7 @@ export function Outages({
                     }
                     stale={editing.stale}
                     timezone={timezone}
-                    ceilings={ceilings(
-                        editing.kind === "create" ? undefined : editing.outage,
-                    )}
+                    ceilings={ceilings}
                     direct={direct}
                     controls={derived}
                     hold={hold}
@@ -319,7 +314,7 @@ export function Outages({
                 propose={propose}
                 locked={!!workflow || !!lost}
                 outages={resource.data?.results}
-                ceilings={ceilings()}
+                ceilings={ceilings}
                 reviewId={reviewId}
                 onReview={setReviewId}
                 onChanged={onChanged}

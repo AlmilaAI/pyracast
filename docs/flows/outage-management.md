@@ -2,8 +2,20 @@
 
 Recorded outages and detected candidates (`src/pyracast/incidents/`, `src/pyracast/plants/outage_signals.py`).
 
-- Periods are half-open per plant and may touch but not overlap; an open outage has no end. An empty
-  available capacity means unknown, never zero, and applies no limit.
+- Every outage states one effect: a full outage, inverter stations out (their numbers in the station count
+  of the capacity row in force), less panel capacity in service (the MWp still in service, an absolute total
+  counting every fault of those days), or effect unknown. Periods are half-open and an open outage has no
+  end. Full outages and outages of unknown effect may touch but not overlap each other; the two partial
+  effects cover whole plant days, from a plant midnight to one, and may overlap anything.
+- Each day the capacity in service is the capacity row's panel capacity scaled by the stations still in
+  service, a station named in two records counting once, and capped by the lowest panel total; a day with
+  every station out is refused, as a full outage. The station count cannot change inside a stations record:
+  a capacity save that would change it is refused, and a stations record cannot span two counts.
+- The method trains on the capacity in service from each record's first day and keeps those meter hours,
+  and from the next issue the forecast carries it; a partial record adds no second figure. A full outage
+  drops its meter hours and gives a second figure of zero; an unknown effect keeps its hours and gives a
+  second figure without a value.
+- Detection still leaves out the hours of every recorded outage, partial ones included.
 - Every write adds an immutable revision; a read as of a past time sees the revision known then.
 - Detection only proposes candidates; an administrator confirms one, links it to an outage or rejects it.
   It finds stops and lasting derating and skips hours near the export ceiling, so a small loss or one only

@@ -334,11 +334,9 @@ def test_outage_fragments_keep_whole_native_boundary_scope() -> None:
     windows = daylight_energy_windows(daylight, ((start, end),))
     pieces = affected_power(
         native,
-        (OperatingLimit(start + timedelta(minutes=10), None, 50, None, None),),
-        dc_capacity_mw=100,
+        (OperatingLimit(start + timedelta(minutes=10), None, stopped=True),),
         normal_limit_mw=100,
         factor=1,
-        net_export=True,
     )
     result = forecast(
         pieces,
@@ -351,7 +349,7 @@ def test_outage_fragments_keep_whole_native_boundary_scope() -> None:
     )
     summary = cast(dict[str, Any], result["daylight"])
     assert summary["complete"] is True
-    assert summary["energy_mwh"] == pytest.approx(100 / 6 + 50 * 5 / 6)
+    assert summary["energy_mwh"] == pytest.approx(100 / 6)
     assert summary["energy_mwh"] == pytest.approx(result["energy_mwh"])
 
 
@@ -363,11 +361,9 @@ def test_unknown_outage_before_sunrise_within_native_boundary_keeps_total_missin
     windows = daylight_energy_windows(daylight, ((start, end),))
     pieces = affected_power(
         (PowerInterval(start, end, 100),),
-        (OperatingLimit(start, start + timedelta(minutes=10), None, None, None),),
-        dc_capacity_mw=100,
+        (OperatingLimit(start, start + timedelta(minutes=10), stopped=False),),
         normal_limit_mw=100,
         factor=1,
-        net_export=True,
     )
     result = forecast(
         pieces,

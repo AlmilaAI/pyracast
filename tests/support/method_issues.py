@@ -1,5 +1,6 @@
 import socket
 from collections.abc import Callable, Iterator
+from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from typing import TYPE_CHECKING
 
@@ -77,6 +78,13 @@ def enrol_capacity(
         origin=CapacityOrigin.SYSTEM,
         recorded_at=at,
         revision=1 if revision is None else revision.revision + 1,
+    )
+
+
+def count_stations(plant: Plant, actor: User, at: datetime, count: int = 28) -> PlantCapacity:
+    rows = capacity_rows(capacity_of(plant))
+    return enrol_capacity(
+        plant, actor, at, tuple(replace(row, inverter_station_count=count) for row in rows)
     )
 
 

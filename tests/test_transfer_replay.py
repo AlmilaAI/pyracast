@@ -62,4 +62,5 @@ def test_outage_scenario_replays_the_transfer_model_of_its_saved_forecast(
     normal = result.payloads["60"]
     scenario = result.outage_scenarios["60"]["result"]
     assert normal["model_version"] == scenario["model_version"] == MODEL_VERSION
-    assert scenario["partial_energy_mwh"] == pytest.approx(0.5 * normal["partial_energy_mwh"])
+    assert normal["partial_energy_mwh"] > 0
+    assert scenario["partial_energy_mwh"] == 0

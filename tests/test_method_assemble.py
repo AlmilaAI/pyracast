@@ -247,7 +247,7 @@ def test_prepare_reads_every_held_version_at_the_cutoff_and_replays_recorded_row
     system, plant = neutral_plant(monkeypatch)
     facts = enroll(system, plant, monkeypatch)
     site = WeatherSite(
-        plant_facts(system.region, facts, capacity_of(facts.plant)),
+        plant_facts(system.region, facts),
         facts,
         capacity_of(facts.plant),
         SLOT,

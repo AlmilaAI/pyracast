@@ -146,20 +146,45 @@ export function outagesExport(
                 (row) => row.starts_at,
                 (row) => row.ends_at,
             ),
+            [
+                "effect",
+                (row) => ({
+                    kind: "label",
+                    group: "OutageEffect",
+                    value: row.effect,
+                }),
+            ],
+            ["stations_out", (row) => row.stations_out.join(" ") || null],
             ["panels_in_service_mw", (row) => row.available_dc_mw],
-            ["inverter_in_service_mw", (row) => row.available_inverter_mw],
-            ["export_in_service_mw", (row) => row.available_export_mw],
             ["notes", (row) => row.notes],
         ],
         outages,
     );
 }
 
-function forecastValues(scenario: boolean): Column<ForecastRow>[] {
+type ScenarioStatus = Schemas["OutageScenarioStatusEnum"];
+
+// An estimated scenario holds only declared full outages, so its columns name the full outage.
+function forecastValues(
+    scenario: ScenarioStatus | null,
+): Column<ForecastRow>[] {
     if (!scenario)
         return [
             ["forecast_mwh", (row) => row.energy_mwh ?? null],
             ["power_mw", (row) => row.mean_power_mw ?? null],
+        ];
+    if (scenario === "estimated")
+        return [
+            ["without_full_outage_mwh", (row) => row.energy_mwh ?? null],
+            ["with_full_outage_mwh", (row) => row.affected_energy_mwh ?? null],
+            [
+                "power_without_full_outage_mw",
+                (row) => row.mean_power_mw ?? null,
+            ],
+            [
+                "power_with_full_outage_mw",
+                (row) => row.affected_mean_power_mw ?? null,
+            ],
         ];
     return [
         ["without_outage_mwh", (row) => row.energy_mwh ?? null],
@@ -185,7 +210,7 @@ export function forecastExport(
         scenario,
         file,
         fetchedAt,
-    }: { scenario: boolean; file: string; fetchedAt?: string },
+    }: { scenario: ScenarioStatus | null; file: string; fetchedAt?: string },
 ): CsvExport {
     return table<ForecastRow>(
         plantFilename(

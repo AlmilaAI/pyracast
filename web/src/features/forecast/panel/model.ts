@@ -6,6 +6,11 @@ import type { ForecastInterval as Interval } from "../forecast-intervals";
 type Schemas = components["schemas"];
 
 export type OutageScenario = Schemas["OutageScenarioOutput"];
+export type ScenarioStatus = OutageScenario["status"];
+
+// An estimated scenario holds only declared full outages, so its pair of figures names the full outage.
+export const namesFullOutage = (status: ScenarioStatus | null | undefined) =>
+    status === "estimated";
 export type ForecastResult = Schemas["PlantForecastResultOutput"];
 export type RetrospectiveValue = Schemas["RetrospectiveOutput"];
 
@@ -34,10 +39,6 @@ export function dayFigure(
         partial,
         energy: partial ? undefined : summary?.energy_mwh,
     };
-}
-
-export function hasFlag(result: ForecastResult, flag: string) {
-    return result.quality_flags?.includes(flag) ?? false;
 }
 
 export function shownForecastTime(

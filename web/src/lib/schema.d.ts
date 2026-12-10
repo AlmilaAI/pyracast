@@ -1550,12 +1550,10 @@ export interface components {
             starts_at: string;
             /** Format: date-time */
             ends_at?: string | null;
+            effect: components["schemas"]["OutageEffectEnum"];
+            stations_out?: number[];
             /** Format: double */
             available_dc_mw?: number | null;
-            /** Format: double */
-            available_inverter_mw?: number | null;
-            /** Format: double */
-            available_export_mw?: number | null;
             id: number;
             revision: number;
         };
@@ -1591,12 +1589,10 @@ export interface components {
             starts_at: string;
             /** Format: date-time */
             ends_at?: string | null;
+            effect: components["schemas"]["OutageEffectEnum"];
+            stations_out?: number[];
             /** Format: double */
             available_dc_mw?: number | null;
-            /** Format: double */
-            available_inverter_mw?: number | null;
-            /** Format: double */
-            available_export_mw?: number | null;
             /** Format: uuid */
             idempotency_key?: string;
         };
@@ -1609,12 +1605,10 @@ export interface components {
             starts_at: string;
             /** Format: date-time */
             ends_at?: string | null;
+            effect: components["schemas"]["OutageEffectEnum"];
+            stations_out?: number[];
             /** Format: double */
             available_dc_mw?: number | null;
-            /** Format: double */
-            available_inverter_mw?: number | null;
-            /** Format: double */
-            available_export_mw?: number | null;
         };
         /**
          * @description * `inverter` - Inverter
@@ -1635,12 +1629,10 @@ export interface components {
             readonly starts_at: string;
             /** Format: date-time */
             readonly ends_at: string | null;
+            readonly effect: components["schemas"]["OutageEffectEnum"];
+            readonly stations_out: number[];
             /** Format: double */
             readonly available_dc_mw: number | null;
-            /** Format: double */
-            readonly available_inverter_mw: number | null;
-            /** Format: double */
-            readonly available_export_mw: number | null;
             declared_configuration_id: number;
             readonly status: components["schemas"]["IncidentStatusEnum"];
             /** Format: date-time */
@@ -1659,12 +1651,10 @@ export interface components {
             readonly starts_at: string;
             /** Format: date-time */
             readonly ends_at: string | null;
+            readonly effect: components["schemas"]["OutageEffectEnum"];
+            readonly stations_out: number[];
             /** Format: double */
             readonly available_dc_mw: number | null;
-            /** Format: double */
-            readonly available_inverter_mw: number | null;
-            /** Format: double */
-            readonly available_export_mw: number | null;
             declared_configuration_id: number;
             readonly status: components["schemas"]["IncidentStatusEnum"];
             /** Format: date-time */
@@ -1710,12 +1700,10 @@ export interface components {
             starts_at: string;
             /** Format: date-time */
             ends_at?: string | null;
+            effect: components["schemas"]["OutageEffectEnum"];
+            stations_out?: number[];
             /** Format: double */
             available_dc_mw?: number | null;
-            /** Format: double */
-            available_inverter_mw?: number | null;
-            /** Format: double */
-            available_export_mw?: number | null;
             expected_revision: number;
         };
         InvitationAcceptanceOutput: {
@@ -2036,12 +2024,10 @@ export interface components {
             starts_at: string;
             /** Format: date-time */
             ends_at?: string | null;
+            effect: components["schemas"]["OutageEffectEnum"];
+            stations_out?: number[];
             /** Format: double */
             available_dc_mw?: number | null;
-            /** Format: double */
-            available_inverter_mw?: number | null;
-            /** Format: double */
-            available_export_mw?: number | null;
             expected_revision: number;
         };
         OutageCandidateConflict: {
@@ -2086,6 +2072,15 @@ export interface components {
          * @enum {string}
          */
         OutageCandidateStatusEnum: "ongoing" | "recovered" | "stale";
+        /**
+         * @description * `plant_stopped` - Plant stopped
+         *     * `stations_out` - Inverter stations out
+         *     * `reduced_capacity` - Less panel capacity in service
+         *     * `unknown` - Effect unknown
+         * @enum {string}
+         */
+        OutageEffectEnum:
+            "plant_stopped" | "stations_out" | "reduced_capacity" | "unknown";
         /**
          * @description * `yellow` - Yellow
          *     * `red` - Red

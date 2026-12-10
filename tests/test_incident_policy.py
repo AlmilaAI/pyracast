@@ -4,34 +4,22 @@ from datetime import UTC, datetime, timedelta, timezone
 import pytest
 
 from pyracast.incidents.evidence import IncidentEvidence
+from pyracast.incidents.models import OutageEffect
 from pyracast.plants.incident_policy import excluded_periods, excludes_meter_hours, impact_unknown
 
 
 @pytest.mark.parametrize(
-    ("dc_mw", "inverter_mw", "export_mw", "excludes"),
+    ("effect", "stations", "panels_mw", "excludes", "unknown"),
     [
-        (None, None, None, False),
-        (0, None, None, True),
-        (65, None, None, True),
-        (130, None, None, True),
-        (None, 0, None, True),
-        (None, 85, None, True),
-        (None, None, 0, True),
-        (None, None, 50, True),
+        ("plant_stopped", (), None, True, False),
+        ("unknown", (), None, False, True),
+        ("stations_out", (10, 12), None, False, False),
+        ("reduced_capacity", (), 120, False, False),
     ],
-    ids=[
-        "unknown",
-        "zero-dc",
-        "partial-dc",
-        "full-dc",
-        "zero-inverter",
-        "inverter",
-        "zero-export",
-        "export",
-    ],
+    ids=["stop", "unknown", "stations", "panels"],
 )
-def test_an_outage_with_any_stated_capacity_excludes_its_meter_hours_and_one_without_is_unknown(
-    dc_mw: float | None, inverter_mw: float | None, export_mw: float | None, excludes: bool
+def test_only_a_stop_excludes_its_meter_hours_and_only_an_unknown_effect_is_unknown(
+    effect: str, stations: tuple[int, ...], panels_mw: float | None, excludes: bool, unknown: bool
 ) -> None:
     start = datetime(2026, 11, 4, tzinfo=UTC)
     record = IncidentEvidence(
@@ -44,16 +32,15 @@ def test_an_outage_with_any_stated_capacity_excludes_its_meter_hours_and_one_wit
         notes="",
         starts_at=start,
         ends_at=None,
-        available_dc_mw=dc_mw,
-        available_inverter_mw=inverter_mw,
-        available_export_mw=export_mw,
+        effect=OutageEffect(effect),
+        stations_out=stations,
+        available_dc_mw=panels_mw,
         declared_configuration_id=1,
-        declared_dc_mw=130,
         cancelled_at=None,
     )
 
     assert excludes_meter_hours(record) is excludes
-    assert impact_unknown(record) is not excludes
+    assert impact_unknown(record) is unknown
 
 
 def test_exclusions_clip_merge_and_normalize_active_periods() -> None:
@@ -71,11 +58,10 @@ def test_exclusions_clip_merge_and_normalize_active_periods() -> None:
         notes="",
         starts_at=start - hour,
         ends_at=start + 2 * hour,
+        effect=OutageEffect.PLANT_STOPPED,
+        stations_out=(),
         available_dc_mw=None,
-        available_inverter_mw=None,
-        available_export_mw=0,
         declared_configuration_id=1,
-        declared_dc_mw=130,
         cancelled_at=None,
     )
     overlapping = replace(first, starts_at=start + hour, ends_at=start + 3 * hour)

@@ -402,9 +402,9 @@ def test_character_limits_are_written_with_the_language_grouping(
             notes="x" * 2001,
             starts_at=timezone.now() - timedelta(hours=2),
             ends_at=None,
+            effect="unknown",
+            stations_out=[],
             available_dc_mw=None,
-            available_inverter_mw=None,
-            available_export_mw=None,
         )
 
     assert refusal_text(long_reason, accept) == [reason]

@@ -224,13 +224,13 @@ def test_the_plan_stands_beside_the_forecast_over_the_same_hours_only_when_it_ma
         read.system.region.pk,
         read.plant.pk,
         kind="grid",
-        title="Export restriction",
+        title="Grid stopped",
         notes="",
         starts_at=start + 12 * HOUR,
         ends_at=start + 14 * HOUR,
+        effect="plant_stopped",
+        stations_out=[],
         available_dc_mw=None,
-        available_inverter_mw=None,
-        available_export_mw=10,
     )
     daylight = daylight_hours(read, -1)
     assert 0 < len(daylight) < 24

@@ -23,9 +23,9 @@ function outage(id: number, fields: Partial<OutageRow> = {}): OutageRow {
         notes: "",
         starts_at: "2026-11-09T08:00:00Z",
         ends_at: null,
+        effect: "unknown",
+        stations_out: [],
         available_dc_mw: null,
-        available_inverter_mw: null,
-        available_export_mw: null,
         status: "active",
         declared_configuration_id: 31,
         created_at: "2026-11-09T08:10:00Z",
@@ -114,9 +114,9 @@ const valuesOf = (row: Outage): Values => ({
     notes: row.notes,
     starts_at: row.starts_at,
     ends_at: row.ends_at,
+    effect: row.effect,
+    stations_out: row.stations_out,
     available_dc_mw: row.available_dc_mw,
-    available_inverter_mw: row.available_inverter_mw,
-    available_export_mw: row.available_export_mw,
 });
 
 function sentChange({ screen }: Step): OutageChange {
@@ -967,9 +967,9 @@ test("a direct creation whose answer was lost keeps its key while the values sen
             notes: "",
             starts_at: "2026-11-09T08:00:00Z",
             ends_at: null,
-            available_dc_mw: 0,
-            available_inverter_mw: 0,
-            available_export_mw: 0,
+            effect: "plant_stopped",
+            stations_out: [],
+            available_dc_mw: null,
         },
         reason: "",
     });
@@ -1006,9 +1006,9 @@ test("a direct edit refused as stale ends as saved only when an unanswered try o
         notes: "Feeder 2",
         starts_at: "2026-11-09T08:00:00.000Z",
         ends_at: null,
-        available_dc_mw: 2.5,
-        available_inverter_mw: null,
-        available_export_mw: 0,
+        effect: "stations_out",
+        stations_out: [3, 7],
+        available_dc_mw: null,
     };
     const written = outage(4, {
         ...sent,
@@ -1095,6 +1095,11 @@ test("a direct edit refused as stale ends as saved only when an unanswered try o
         ),
     ).toEqual({ status: "saved" });
 
+    const unordered = edit({ stations_out: [7, 3] });
+    expect(
+        ending(refuse(lostOnce(opened, unordered), unordered, written)),
+    ).toEqual({ status: "saved" });
+
     expect(
         ending(refuse(lostOnce(opened), edit(), { ...written, revision: 4 })),
     ).toEqual({ status: "idle" });
@@ -1128,9 +1133,9 @@ test("a direct edit refused as stale ends as saved only when an unanswered try o
         { notes: "" },
         { starts_at: "2026-11-09T08:00:01Z" },
         { ends_at: "2026-11-09T10:30:00Z" },
-        { available_dc_mw: 2 },
-        { available_inverter_mw: 0 },
-        { available_export_mw: null },
+        { effect: "reduced_capacity", stations_out: [], available_dc_mw: 2 },
+        { stations_out: [3] },
+        { stations_out: [3, 8] },
         { id: 5 },
     ];
     for (const other of others)

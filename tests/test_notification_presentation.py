@@ -308,27 +308,25 @@ def test_a_second_clock_of_the_day_names_its_edition_in_subject_and_file(
             "included",
             "en",
             "1.00",
-            "Includes the recorded outage. Without it: 2.50\u00a0MWh.",
+            "Includes the recorded full outage. Without it: 2.50\u00a0MWh.",
         ),
         (
             "included",
             "tr",
             "1,00",
-            "Kay\u0131tl\u0131 kesinti dahil. Kesinti olmasayd\u0131: 2,50\u00a0MWh.",
+            "Kay\u0131tl\u0131 tam kesinti dahil. Tam kesinti olmasayd\u0131: 2,50\u00a0MWh.",
         ),
         (
             "unknown",
             "en",
             "2.50",
-            "The recorded outage is not included in this figure. Enter the capacity still in "
-            "service in the outage record to include it.",
+            "The recorded outage is not included in this figure.</p>",
         ),
         (
             "unknown",
             "tr",
             "2,50",
-            "Kay\u0131tl\u0131 kesinti bu rakama dahil değildir. Dahil edilmesi için "
-            "kesinti kayd\u0131na devrede kalan gücü girin.",
+            "Kay\u0131tl\u0131 kesinti bu rakama dahil değildir.</p>",
         ),
         ("excluded", "en", "2.50", "The recorded outage is not included in this figure.</p>"),
         ("excluded", "tr", "2,50", "Kay\u0131tl\u0131 kesinti bu rakama dahil değildir.</p>"),

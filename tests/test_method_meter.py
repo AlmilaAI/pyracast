@@ -11,18 +11,22 @@ from pyracast.incidents.operations import save_incident
 from pyracast.irradiance import local_day_bounds
 from pyracast.metering.models import EpiasConnection
 from pyracast.method_forecasts.assemble import meter_digest
+from pyracast.method_forecasts.capacity_save import save_capacity
 from pyracast.method_forecasts.checking import meter_day_complete
 from pyracast.method_forecasts.inputs import (
     WeatherSite,
-    dated_facts,
     prepare,
     prepare_recorded_issue,
     recorded_inputs_match,
 )
 from pyracast.openmeteo.access import Mode
-from pyracast.plants.capacity import Row
+from pyracast.plants.capacity import Correct, Row, capacity_rows
 from pyracast.plants.measurements import select_plant_meter
-from pyracast.plants.models import MethodIssueOrigin, PlantConfiguration, ProductionObservation
+from pyracast.plants.models import (
+    MethodIssueOrigin,
+    PlantConfiguration,
+    ProductionObservation,
+)
 from pyracast.plants.operations import revise_plant
 from pyracast.plants.parameters import PlantParameters
 from pyracast.plants.production import production_history
@@ -68,7 +72,7 @@ def method_meter(
     assert configuration is not None
     facts = enroll(system, plant, monkeypatch)
     capacity = capacity_of(plant)
-    site = PlantFacts(Site(39, 35, 1000), configuration.timezone, dated_facts(capacity))
+    site = PlantFacts(Site(39, 35, 1000), configuration.timezone, ())
     return system, configuration, WeatherSite(site, facts, capacity, SLOT, Mode.PAID)
 
 
@@ -182,21 +186,37 @@ def test_half_hours_from_separate_configurations_cannot_form_a_pair(
 
 
 @pytest.mark.parametrize(
-    ("figures", "dropped"),
-    [((None, None, None), 0), ((0, 0, 0), 2), ((5, None, None), 0)],
-    ids=["unknown-effect-kept", "stop-withheld", "panels-kept"],
+    ("effect", "dropped", "dc_mw"),
+    [
+        ("unknown", 0, 92),
+        ("plant_stopped", 2, 92),
+        ("reduced_capacity", 0, 46),
+        ("stations_out", 0, 92 * 27 / 28),
+    ],
+    ids=[
+        "unknown-effect-kept",
+        "stop-withheld",
+        "panels-kept-and-scaled",
+        "stations-kept-and-scaled",
+    ],
 )
 def test_only_a_stop_withholds_its_method_hours(
     monkeypatch: pytest.MonkeyPatch,
     method_meter: tuple[System, PlantConfiguration, WeatherSite],
-    figures: tuple[float | None, float | None, float | None],
+    effect: str,
     dropped: int,
+    dc_mw: float,
 ) -> None:
-    system, configuration, _ = method_meter
+    system, configuration, site = method_meter
     monkeypatch.setattr(timezone, "now", lambda: SLOT - HOUR)
     interval(configuration, PAIR_START, 0)
     interval(configuration, PAIR_START + HALF, 1.25)
-    panels, inverter, export = figures
+    scope = (Member(system.member), system.tenant.pk, system.region.pk, configuration.plant_id)
+    for row in capacity_rows(capacity_of(configuration.plant)):
+        capacity = capacity_of(configuration.plant)
+        save_capacity(*scope, capacity.revision, Correct(replace(row, inverter_station_count=28)))
+    whole_day = effect in ("reduced_capacity", "stations_out")
+    day_start, day_end = local_day_bounds(PAIR_START.date(), configuration.timezone)
     save_incident(
         Member(system.member),
         system.tenant.pk,
@@ -205,11 +225,11 @@ def test_only_a_stop_withholds_its_method_hours(
         kind="grid",
         title="Grid outage",
         notes="",
-        starts_at=PAIR_START + HALF,
-        ends_at=PAIR_START + HOUR,
-        available_dc_mw=panels,
-        available_inverter_mw=inverter,
-        available_export_mw=export,
+        starts_at=day_start if whole_day else PAIR_START + HALF,
+        ends_at=day_end if whole_day else PAIR_START + HOUR,
+        effect=effect,
+        stations_out=[5] if effect == "stations_out" else [],
+        available_dc_mw=46 if effect == "reduced_capacity" else None,
     )
 
     rows, discarded = select_plant_meter(configuration.plant, PAIR_START, PAIR_START + HOUR, SLOT)
@@ -217,6 +237,11 @@ def test_only_a_stop_withholds_its_method_hours(
     assert [(row.starts_at, row.energy_mwh) for row in rows] == (
         [] if dropped else [(PAIR_START, 1.25)]
     )
+    facts = prepare(replace(site, capacity=capacity_of(configuration.plant)), SLOT, {})
+    in_force = [
+        fact for fact in facts.inputs.plant.facts_by_date if fact.first_day <= PAIR_START.date()
+    ]
+    assert in_force[-1].dc_mw == pytest.approx(dc_mw)
 
 
 @pytest.mark.parametrize(
@@ -344,9 +369,7 @@ def test_start_date_readiness_uses_the_configuration_visible_at_the_slot(
     assert recorded_inputs_match(issue, replay)
     assert meter_day_complete(historical)
 
-    live = replace(
-        site, capacity=capacity, plant=replace(site.plant, facts_by_date=dated_facts(capacity))
-    )
+    live = replace(site, capacity=capacity)
     assert prepare(live, SLOT, {}).inputs.meter == ()
     assert not meter_day_complete(live)
 
@@ -454,9 +477,9 @@ def test_meter_selection_uses_the_production_and_outages_known_at_the_slot(
             notes="",
             starts_at=hour(index),
             ends_at=hour(index + 1),
+            effect="plant_stopped",
+            stations_out=[],
             available_dc_mw=None,
-            available_inverter_mw=None,
-            available_export_mw=0,
         )
     observation(12, 70)
 
@@ -495,11 +518,11 @@ def meter_day(
         pytest.param(
             (
                 (
-                    (1, 2, None, None),
-                    (3, 4, None, 0),
-                    (4, 5, 0, None),
-                    (5, 6, 65, None),
-                    (6, 7, None, 50),
+                    (1, 2, "unknown"),
+                    (3, 4, "plant_stopped"),
+                    (4, 5, "plant_stopped"),
+                    (5, 6, "plant_stopped"),
+                    (6, 7, "plant_stopped"),
                 ),
                 (0, 1, 2, 7),
                 (1, 3, 4, 5, 6),
@@ -507,11 +530,11 @@ def meter_day(
             id="closed-outages",
         ),
         pytest.param(
-            (((1, None, None, None),), tuple(range(8)), tuple(range(1, 8))), id="open-unknown"
+            (((1, None, "unknown"),), tuple(range(8)), tuple(range(1, 8))), id="open-unknown"
         ),
-        pytest.param((((1, None, None, 0),), (0,), tuple(range(1, 8))), id="open-stop"),
+        pytest.param((((1, None, "plant_stopped"),), (0,), tuple(range(1, 8))), id="open-stop"),
         pytest.param(
-            (((1, 1.5, None, None), (1.5, 2, None, 0)), (0, 2, 3, 4, 5, 6, 7), (1,)),
+            (((1, 1.5, "unknown"), (1.5, 2, "plant_stopped")), (0, 2, 3, 4, 5, 6, 7), (1,)),
             id="touching-in-one-hour",
         ),
     ],
@@ -524,7 +547,7 @@ def outage_meter(
     records, training_hours, outage_hours = request.param
     system, configuration, start, end = meter_day
     monkeypatch.setattr(timezone, "now", lambda: SLOT - timedelta(hours=1))
-    for first, last, dc_mw, export_mw in records:
+    for first, last, effect in records:
         save_incident(
             Member(system.member),
             system.tenant.pk,
@@ -535,9 +558,9 @@ def outage_meter(
             notes="",
             starts_at=start + timedelta(hours=first),
             ends_at=None if last is None else start + timedelta(hours=last),
-            available_dc_mw=dc_mw,
-            available_inverter_mw=None,
-            available_export_mw=export_mw,
+            effect=effect,
+            stations_out=[],
+            available_dc_mw=None,
         )
     return configuration, start, end, training_hours, outage_hours
 
@@ -600,9 +623,9 @@ def test_editing_a_stop_to_unknown_before_the_slot_restores_its_training_hour(
         notes="",
         starts_at=outage_start,
         ends_at=outage_end,
+        effect="plant_stopped",
+        stations_out=[],
         available_dc_mw=None,
-        available_inverter_mw=None,
-        available_export_mw=0,
     )
     monkeypatch.setattr(timezone, "now", lambda: SLOT - timedelta(hours=1))
     save_incident(
@@ -617,9 +640,9 @@ def test_editing_a_stop_to_unknown_before_the_slot_restores_its_training_hour(
         notes="",
         starts_at=outage_start,
         ends_at=outage_end,
+        effect="unknown",
+        stations_out=[],
         available_dc_mw=None,
-        available_inverter_mw=None,
-        available_export_mw=None,
     )
 
     rows, dropped = select_plant_meter(plant, start, end, SLOT)

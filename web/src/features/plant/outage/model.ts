@@ -350,16 +350,25 @@ const VALUE_FIELDS = [
     "title",
     "starts_at",
     "ends_at",
+    "effect",
+    "stations_out",
     "available_dc_mw",
-    "available_inverter_mw",
-    "available_export_mw",
     "notes",
 ] as const satisfies readonly (keyof OutageInput)[];
 
-const comparable = (field: string, value: unknown) =>
-    field.endsWith("_at") && typeof value === "string"
-        ? Date.parse(value)
-        : value;
+// Instants compare by time and stations by the canonical list the server validates: ascending, joined by a comma.
+export function sameValue(field: string, left: unknown, right: unknown) {
+    const comparable = (value: unknown) =>
+        field.endsWith("_at") && typeof value === "string"
+            ? Date.parse(value)
+            : Array.isArray(value)
+              ? [...new Set(value.map(Number))].sort((a, b) => a - b).join(",")
+              : value;
+    return comparable(left) === comparable(right);
+}
+
+const blankValue = (field: (typeof VALUE_FIELDS)[number]) =>
+    field === "notes" ? "" : field === "stations_out" ? [] : null;
 
 function lostAnswerApplied({ change, current, direct }: SendFailed): boolean {
     if (
@@ -372,12 +381,12 @@ function lostAnswerApplied({ change, current, direct }: SendFailed): boolean {
     return (
         current.revision === outage.revision + 1 &&
         current.status !== "cancelled" &&
-        VALUE_FIELDS.every(
-            (field) =>
-                comparable(
-                    field,
-                    values[field] ?? (field === "notes" ? "" : null),
-                ) === comparable(field, current[field]),
+        VALUE_FIELDS.every((field) =>
+            sameValue(
+                field,
+                values[field] ?? blankValue(field),
+                current[field],
+            ),
         )
     );
 }
@@ -464,18 +473,7 @@ const OUTAGE_FIELDS = [
 export type OutageField = (typeof OUTAGE_FIELDS)[number];
 
 export function changedFields(before: Outage, after: Outage): OutageField[] {
-    return OUTAGE_FIELDS.filter((field) => before[field] !== after[field]);
-}
-
-export function capacityImpact(
-    outage?: Outage,
-): "total" | "reduced" | "unknown" {
-    if (!outage) return "total";
-    const values = [
-        outage.available_dc_mw,
-        outage.available_inverter_mw,
-        outage.available_export_mw,
-    ];
-    if (values.every((value) => value === null)) return "unknown";
-    return values.every((value) => value === 0) ? "total" : "reduced";
+    return OUTAGE_FIELDS.filter(
+        (field) => !sameValue(field, before[field], after[field]),
+    );
 }
