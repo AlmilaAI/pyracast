@@ -214,35 +214,35 @@ def _finish_failure(
         pause, rate_limited = provider_cooldown(now, cause)
         if rate_limited:
             job.attempts -= 1
-            _schedule_retry(job, now, (pause or now) - now)
+            _schedule_retry(job, pause or now)
         elif waiting:
             job.attempts -= 1
-            _schedule_retry(job, now, BACK_OFF)
+            _schedule_retry(job, now + BACK_OFF)
         elif not retryable:
             job.status = EpiasJobStatus.FAILED
-        elif job.retry_until is not None:
-            retry_at = next_retry_at(
-                now,
-                job.attempts,
-                retry_after,
-                minimum_seconds=int(NIGHT_RETRY_DELAY.total_seconds()),
-            )
-            _schedule_retry(job, now, retry_at - now)
         else:
-            job.status = (
-                EpiasJobStatus.FAILED
-                if PROVIDER_JOB.exhausted(job.attempts)
-                else EpiasJobStatus.PENDING
-            )
-            job.available_at = next_retry_at(now, job.attempts, retry_after)
+            _schedule_retry(job, _failure_retry_at(job, now, retry_after))
         if not _current(job):
             job.status = EpiasJobStatus.SUPERSEDED
         release(job)
         job.save()
 
 
-def _schedule_retry(job: EpiasCollectionJob, now: datetime, delay: timedelta) -> None:
-    job.available_at = now + delay
+def _failure_retry_at(job: EpiasCollectionJob, now: datetime, retry_after: int | None) -> datetime:
+    minimum = NIGHT_RETRY_DELAY if job.retry_until is not None else timedelta()
+    return next_retry_at(
+        now, job.attempts, retry_after, minimum_seconds=int(minimum.total_seconds())
+    )
+
+
+def _partial_data_retry_at(job: EpiasCollectionJob, now: datetime) -> datetime:
+    if job.retry_until is not None:
+        return now + NIGHT_RETRY_DELAY
+    return now + timedelta(minutes=30 * 2 ** (job.attempts - 1))
+
+
+def _schedule_retry(job: EpiasCollectionJob, at: datetime) -> None:
+    job.available_at = at
     job.status = EpiasJobStatus.PENDING
     if (job.retry_until is not None and job.available_at >= job.retry_until) or (
         not _nightly_retry(job) and PROVIDER_JOB.exhausted(job.attempts)
@@ -369,15 +369,7 @@ def _publish(lease: EpiasLease, data: EpiasDay, now: datetime) -> bool:
                 )
             else:
                 job.last_error = EpiasJobError.PARTIAL_DATA
-                if job.retry_until is not None:
-                    _schedule_retry(job, now, NIGHT_RETRY_DELAY)
-                else:
-                    job.status = (
-                        EpiasJobStatus.FAILED
-                        if PROVIDER_JOB.exhausted(job.attempts)
-                        else EpiasJobStatus.PENDING
-                    )
-                    job.available_at = now + timedelta(minutes=30 * 2 ** (job.attempts - 1))
+                _schedule_retry(job, _partial_data_retry_at(job, now))
         release(job)
         job.save()
         if job.status != EpiasJobStatus.SUPERSEDED:
