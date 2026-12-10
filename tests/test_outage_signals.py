@@ -1,7 +1,7 @@
 import json
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
-from typing import cast
+from typing import Literal, cast
 
 import pytest
 
@@ -402,6 +402,45 @@ def test_a_window_at_exactly_eighty_five_percent_neither_counts_as_low_nor_clear
     assert len(state["onset"]) == 6
     state = _advance(state, 21, 0.8 * 0.83)
     assert state["active"] is not None
+
+
+@pytest.mark.parametrize("arrival", ["advanced", "stored"])
+def test_a_threshold_day_without_deficit_hours_does_not_count_toward_onset(
+    arrival: Literal["advanced", "stored"],
+) -> None:
+    state = _seeded()
+    day = (START + 14 * DAY).date()
+    at = datetime.combine(day, START.timetz())
+    # 27.5 MW * 0.8 factor = 22.0 MWh expected per hour; 18.7 MWh is 22.0 * 0.85.
+    threshold = daily_comparison(
+        day,
+        tuple(
+            DetectionHour(
+                at + index * HOUR, at + (index + 1) * HOUR, (ReferencePiece(1, 27.5, None),), 18.7
+            )
+            for index in range(3)
+        ),
+        factor=0.8,
+        dc_mw=100,
+        cap_mw=65,
+    )
+    assert threshold is not None
+    assert threshold["deficit_intervals"] == []
+    if arrival == "advanced":
+        state, found = advance_derating(state, day, threshold)
+        assert found is None
+    else:
+        state = cast(
+            DetectionCheckpoint,
+            json.loads(json.dumps({**state, "onset": [threshold]})),
+        )
+    for offset in range(15, 21):
+        state = _advance(state, offset, 0.8 * 0.83)
+    assert open_derating(state, START + 21 * DAY) is None
+    state = _advance(state, 21, 0.8 * 0.83)
+    signal = open_derating(state, START + 22 * DAY)
+    assert signal is not None
+    assert signal.starts_at == START + 15 * DAY
 
 
 # The smallest positive float: less than half of it rounds to 0 MW.
