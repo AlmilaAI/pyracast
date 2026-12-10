@@ -16,6 +16,7 @@ from pyracast.incidents.detection_state import (
     OutageReferenceSource,
 )
 from pyracast.incidents.models import OutageCandidate, OutageCandidateEvidence
+from pyracast.incidents.operations import save_incident
 from pyracast.irradiance import local_day_bounds
 from pyracast.method_forecasts.outage_runtime import (
     deliver_outage_detection,
@@ -29,6 +30,7 @@ from pyracast.openmeteo.satellite import (
     SatelliteSeries,
 )
 from pyracast.plants.capacity import capacity_rows
+from pyracast.plants.measurements import select_measurements
 from pyracast.plants.models import Plant, PlantConfiguration, ProductionObservation
 from pyracast.plants.outage_signals import DetectionCheckpoint, initial_checkpoint
 from tests.support.domain import NOW, System, plant_today
@@ -161,6 +163,60 @@ def test_worker_publishes_using_actual_satellite_and_meter_evidence_only(
     assert scan.last_usable_at is not None
     assert scan.evaluated_at == future
     assert scan.claimed_until is None
+
+
+@pytest.mark.django_db(transaction=True)
+def test_a_scan_over_a_recorded_outage_excludes_its_hours_and_finds_nothing(
+    monkeypatch: pytest.MonkeyPatch,
+    settings: LazySettings,
+) -> None:
+    system, plant = make_plant(monkeypatch)
+    readings(system, plant, TARGET_DAY, {8, 9})
+    settings.PYRACAST_OPENMETEO_API_KEY = "fake-paid-key"
+    future = NOW + HOUR
+    start, end = local_day_bounds(TARGET_DAY, system.region.timezone)
+    save_incident(
+        Member(system.member),
+        system.tenant.pk,
+        system.region.pk,
+        plant.pk,
+        kind="inverter",
+        title="Inverter stations out",
+        notes="",
+        starts_at=start,
+        ends_at=end,
+        available_dc_mw=0,
+        available_inverter_mw=0,
+        available_export_mw=0,
+    )
+    requests: list[SatelliteRequest] = []
+
+    def response(request: SatelliteRequest, access: Access, **_: object) -> SatelliteSeries:
+        requests.append(request)
+        return SatelliteSeries(
+            {request.start + i * HOUR: 600 for i in range((request.end - request.start) // HOUR)},
+            40,
+            29.005,
+            future,
+        )
+
+    monkeypatch.setattr("pyracast.method_forecasts.outage_runtime.fetch_satellite", response)
+    monkeypatch.setattr(timezone, "now", lambda: future)
+    scan = verified_scan(plant)
+
+    deliver_outage_detection(scan.pk)
+    deliver_outage_detection(scan.pk)
+
+    measured = select_measurements(configuration_of_plant(plant), start, end, future)[0]
+    assert measured
+    assert {row.quality for row in measured} == {"outage"}
+    assert not OutageCandidate.objects.filter(plant=plant).exists()
+    assert requests == []
+    scan.refresh_from_db()
+    assert (scan.processed_through, scan.data_status) == (
+        TARGET_DAY - DAY,
+        DetectionDataStatus.MISSING_PRODUCTION,
+    )
 
 
 @pytest.mark.django_db(transaction=True)

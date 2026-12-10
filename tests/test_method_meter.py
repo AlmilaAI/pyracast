@@ -181,17 +181,22 @@ def test_half_hours_from_separate_configurations_cannot_form_a_pair(
     assert select_plant_meter(plant, PAIR_START, PAIR_START + HOUR, SLOT) == ([], 2)
 
 
-@pytest.mark.parametrize(("export", "dropped"), [(None, 0), (0, 2)], ids=["unknown", "applied"])
-def test_applied_outage_on_one_native_half_withholds_the_method_hour(
+@pytest.mark.parametrize(
+    ("figures", "dropped"),
+    [((None, None, None), 0), ((0, 0, 0), 2), ((5, None, None), 0)],
+    ids=["unknown-effect-kept", "stop-withheld", "panels-kept"],
+)
+def test_only_a_stop_withholds_its_method_hours(
     monkeypatch: pytest.MonkeyPatch,
     method_meter: tuple[System, PlantConfiguration, WeatherSite],
-    export: float | None,
+    figures: tuple[float | None, float | None, float | None],
     dropped: int,
 ) -> None:
     system, configuration, _ = method_meter
     monkeypatch.setattr(timezone, "now", lambda: SLOT - HOUR)
     interval(configuration, PAIR_START, 0)
     interval(configuration, PAIR_START + HALF, 1.25)
+    panels, inverter, export = figures
     save_incident(
         Member(system.member),
         system.tenant.pk,
@@ -202,15 +207,15 @@ def test_applied_outage_on_one_native_half_withholds_the_method_hour(
         notes="",
         starts_at=PAIR_START + HALF,
         ends_at=PAIR_START + HOUR,
-        available_dc_mw=None,
-        available_inverter_mw=None,
+        available_dc_mw=panels,
+        available_inverter_mw=inverter,
         available_export_mw=export,
     )
 
     rows, discarded = select_plant_meter(configuration.plant, PAIR_START, PAIR_START + HOUR, SLOT)
     assert discarded == dropped
     assert [(row.starts_at, row.energy_mwh) for row in rows] == (
-        [] if export == 0 else [(PAIR_START, 1.25)]
+        [] if dropped else [(PAIR_START, 1.25)]
     )
 
 

@@ -1,11 +1,9 @@
 import hashlib
 import json
 from datetime import UTC, date, datetime, timedelta
-from io import StringIO
 
 import pytest
 from django.conf import LazySettings
-from django.core.management import call_command
 from django.urls import reverse
 from django.utils import timezone
 
@@ -25,7 +23,6 @@ from pyracast.method_forecasts.retrospective import (
     start_retrospective,
 )
 from pyracast.method_forecasts.retrospective_runtime import deliver_retrospective_unit
-from pyracast.method_forecasts.runtime import deliver_method_issue
 from pyracast.plants.capacity import covering, current_capacity
 from pyracast.plants.models import MethodIssue
 from tests.support import series_reads
@@ -33,7 +30,6 @@ from tests.support.api import verified_admin
 from tests.support.method_issues import (
     capacity_of,
     fake_version,
-    pending_slot,
     recorded_access,
     weather_transport,
 )
@@ -46,6 +42,8 @@ from tests.support.plant_capacity import (
     STEP,
     TODAY,
     CapacitySite,
+    deliver,
+    exported_inputs,
     make_capacity_site,
     period,
     record_facts,
@@ -57,13 +55,6 @@ from tests.support.retrospective import held_run
 from tests.support.series_reads import SeriesReads
 
 pytestmark = pytest.mark.django_db(transaction=True)
-
-
-def deliver(site: CapacitySite, slot: datetime) -> list[MethodIssue]:
-    deliver_method_issue(pending_slot(site.plant, slot).pk)
-    return list(
-        MethodIssue.objects.filter(plant=site.plant, reference_at=slot).order_by("target_date")
-    )
 
 
 def test_each_issued_day_uses_the_capacity_list_held_at_the_slot(
@@ -129,22 +120,6 @@ def issued_answers(site: CapacitySite, closest: MethodIssue, automatic: MethodIs
     assert next(row for row in json.loads(answers[2])["production"] if row["date"] == day)["rows"]
     assert saved["rows"]
     return answers
-
-
-def exported_inputs(site: CapacitySite, slot: datetime) -> str:
-    report = StringIO()
-    call_command(
-        "forecast_method_status",
-        "--username",
-        site.system.admin.username,
-        "--plant-id",
-        str(site.plant.pk),
-        "--export-inputs",
-        slot.isoformat(),
-        stdout=report,
-    )
-    assert json.loads(report.getvalue())["digests_equal"] is True
-    return report.getvalue()
 
 
 def test_capacity_correction_preserves_issued_figures_and_recorded_input_digests(

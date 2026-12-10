@@ -19,12 +19,12 @@ pytestmark = pytest.mark.django_db(transaction=True)
     ("dc_mw", "export_mw", "recorded_before", "status", "expected"),
     [
         (None, 50, True, "estimated", 50),
-        (65, None, True, "estimated", 35),
+        (65, None, True, None, None),
         (None, None, True, "unknown_impact", None),
         (None, 50, False, None, None),
     ],
 )
-def test_outage_scenario_uses_the_method_steps_and_slot_vintage(
+def test_outage_scenario_uses_the_method_steps_and_slot_vintage_and_skips_partial_records(
     monkeypatch: pytest.MonkeyPatch,
     dc_mw: float | None,
     export_mw: float | None,
