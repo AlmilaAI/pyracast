@@ -140,8 +140,11 @@ def test_reference_main_checks_every_section_of_the_golden_fixture(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     golden = json.loads(forecast_method_reference.GOLDEN.read_text("utf-8"))
-    fake_pvlib = ModuleType("pvlib")
-    setattr(fake_pvlib, "__version__", "0.0-test")
+
+    class FakePvlib(ModuleType):
+        __version__ = "0.0-test"
+
+    fake_pvlib = FakePvlib("pvlib")
     seen: dict[str, int] = {"position": 0, "daylight": 0, "chain": 0}
 
     def check_position(pvlib: ModuleType, case: dict[str, object]) -> None:
