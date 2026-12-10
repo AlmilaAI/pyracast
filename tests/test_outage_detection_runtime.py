@@ -198,6 +198,9 @@ def test_a_stop_under_an_open_partial_record_is_still_raised(
     deliver_outage_detection(scan.pk)
     deliver_outage_detection(scan.pk)
 
+    measured = select_measurements(configuration_of_plant(plant), start, end, future)[0]
+    assert measured
+    assert {row.quality for row in measured} == {"outage"}
     [stop] = OutageCandidate.objects.filter(plant=plant)
     assert stop.kind == "short_stop"
     assert (stop.starts_at, stop.ends_at) == (at(TARGET_DAY, 8), at(TARGET_DAY, 10))
@@ -1633,10 +1636,6 @@ def test_a_further_loss_above_fifteen_percent_of_the_capacity_in_service_is_rais
     else:
         assert detector["healthy_through"] > seeded_through
         assert datetime.fromisoformat(detector["healthy_through"]).date() == lowered + 9 * DAY
-
-
-WHOLE_DAY_STOP = "whole_day_stop"
-WHOLE_DAY_UNKNOWN = "whole_day_unknown"
 
 
 def view_candidates(system: System, plant: Plant, user: User) -> dict[str, Any]:

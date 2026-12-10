@@ -29,6 +29,7 @@ from tests.support.plant_capacity import MORNING, TODAY, CapacitySite, make_capa
 pytestmark = pytest.mark.django_db(transaction=True)
 
 PREVIOUS = ("incidents", "0009_outage_effect")
+RELEASE = ("incidents", "0010_detection_restart_debt")
 DAY = timedelta(days=1)
 HOUR = timedelta(hours=1)
 FIRST = date(2026, 11, 1)
@@ -47,9 +48,8 @@ def at(day: date, hour: int) -> datetime:
 
 def release_migration() -> Any:
     loader = MigrationLoader(connection)
-    [leaf] = loader.graph.leaf_nodes("incidents")
-    assert leaf != PREVIOUS, "No migration follows the outage effect migration."
-    return loader.graph.nodes[leaf]
+    assert RELEASE in loader.graph.nodes, "No migration adds the detection restart debt."
+    return loader.graph.nodes[RELEASE]
 
 
 def window(day: date) -> dict[str, Any]:
