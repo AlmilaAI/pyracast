@@ -207,15 +207,17 @@ def test_the_migration_converts_exact_figures_and_reports_the_counts_of_the_prod
     for changes, check in (
         ({"stations_out": [3]}, "plantincident_effect_shape_chk"),
         ({"available_dc_mw": 5}, "plantincident_effect_shape_chk"),
+        ({"effect": "reduced_capacity"}, "plantincident_effect_shape_chk"),
         ({"effect": "partly"}, "plantincident_effect_chk"),
     ):
         with pytest.raises(IntegrityError, match=check), transaction.atomic():
             PlantIncident.objects.filter(pk=unknown.pk).update(**changes)
-    with (
-        pytest.raises(IntegrityError, match="incidentchange_effect_shape_chk"),
-        transaction.atomic(),
-    ):
-        IncidentChange.objects.filter(pk=resolution.pk).update(effect="unknown")
+    for change, effect in ((resolution, "unknown"), (pending, "reduced_capacity")):
+        with (
+            pytest.raises(IntegrityError, match="incidentchange_effect_shape_chk"),
+            transaction.atomic(),
+        ):
+            IncidentChange.objects.filter(pk=change.pk).update(effect=effect)
 
 
 @pytest.mark.usefixtures("leaf")
