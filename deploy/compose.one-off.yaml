@@ -1,5 +1,8 @@
-# A one-off `api` container serves no HTTP, so the service's health check could only fail in it.
+# A one-off `api` container serves no HTTP, so the service's health check could only fail in it; a
+# release looks for running one-offs by the label.
 services:
   api:
     healthcheck:
       disable: true
+    labels:
+      pyracast.one-off: "true"

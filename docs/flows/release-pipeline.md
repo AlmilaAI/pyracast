@@ -27,8 +27,8 @@ A landing on `main` reaches production through `.github/workflows/release.yml` a
   `migrate --plan`.
 - A release under a marker that stood before it starts the existing PostgreSQL container before its checks,
   because a clean shutdown leaves it stopped.
-- Each Release is named after the CI run, attempt and commit it judges (`run-name`); the landing tools read the
-  commit from that name, because a `workflow_run` run's own head can be a newer `main` commit.
+- Each Release is named after the CI run, attempt and commit it judges (`run-name`); landing tools read the
+  commit there; a `workflow_run` head can be newer.
 - A change only to unshipped paths (`ALLOWLIST` in `deploy/release_scope.py`) does not release on its own. A
   dispatch of Release always releases; a dispatch of CI alone does not.
 - Checks that refuse a release run before maintenance, leaving the live release untouched; each release has
@@ -42,7 +42,7 @@ A landing on `main` reaches production through `.github/workflows/release.yml` a
   data: once `migrate` may have run, nothing shows an older release can serve the schema, and RabbitMQ does
   not guarantee downgrades. It also finishes a promotion whose session names the release in `current`,
   under the installer's marker; after `reset` only an interruption before promotion is continued. Every
-  release, automatic or not, refuses first (exit 2) while an interrupted `restore` holds the maintenance,
+  release refuses first (exit 2) while an interrupted `restore` holds the maintenance,
   which would put it on a partly restored database.
 - Lock, marker, no `migrate --fake` and forward-only major upgrades: DEPLOYMENT.md
   [Operations and recovery](../DEPLOYMENT.md#operations-and-recovery) and
@@ -51,7 +51,9 @@ A landing on `main` reaches production through `.github/workflows/release.yml` a
 ## Migrations
 
 - `migrate` holds a session advisory lock, so a second runner fails at once, and refuses pooled connections,
-  which would lose that lock. Its bounded lock wait fails DDL instead of queueing it behind live traffic.
+  which would lose that lock. Its bounded lock wait fails DDL instead of queueing it behind live traffic; no
+  `deploy/one-off.sh` container holds a transaction then: the installer takes `/var/lib/pyracast/one-off.lock`
+  from them for its whole run.
 - An atomic migration commits with its ledger row, so an interruption leaves a migration boundary and the
   forward retry continues there. It must never end its own transaction (no `COMMIT` or `ROLLBACK` in
   `RunSQL`) and writes only through the migration's connection, or its ledger row is no longer part of its

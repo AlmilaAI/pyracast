@@ -43,6 +43,6 @@ the day after; the method itself is in [FORECAST_METHOD.md](../FORECAST_METHOD.m
   each meter and beside the First KGÜP, read-only; screens keep their own pick.
 - `replay_forecast_method` replays past target days on each counted issue's recorded inputs (other days are
   labelled stand-ins, prepared from what is stored now), compares two method versions or record sets per slot
-  with the same scoring, and fails when a recorded issue does not reproduce; run it as a one-off container
-  (`compose -f deploy/compose.one-off.yaml run --rm --no-deps -T api`), never inside the serving `api`; the
-  watchdog ignores it.
+  with the same scoring, and fails when a recorded issue does not reproduce; run it with
+  `bash deploy/one-off.sh pyracast replay_forecast_method` and its options, in a one-off container that the
+  watchdog ignores and a release waits for, never inside the serving `api`.

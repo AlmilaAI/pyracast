@@ -47,6 +47,12 @@ exec 9>>/var/lib/pyracast/release.lock
 # systemd stop takes the same lock; releases must drain containers directly.
 take_lock 9 'another release, backup or watchdog operation' 'release lock'
 python3 "$bundle/deploy/release_record.py" /etc/pyracast/host.json admit "${admission[@]}" || exit $?
+# Each one-off of deploy/one-off.sh holds this lock shared while it runs: holding it to the end keeps
+# a one-off's open transaction away from the drain and the migration.
+exec 8>>/var/lib/pyracast/one-off.lock
+take_lock 8 'a one-off container to end' 'one-off lock'
+one_offs=$(docker ps --filter label=pyracast.one-off --format '{{.Names}}')
+[[ -z $one_offs ]] || refuse "A one-off container runs without the command that started it: ${one_offs//$'\n'/, }. Let it end or stop it, then release again; nothing was changed."
 # A marker that already exists belongs to a reset or an earlier failed release: never resume then.
 blocked_before=0
 if [[ -e /var/lib/pyracast/release-blocked ]]; then blocked_before=1; fi
