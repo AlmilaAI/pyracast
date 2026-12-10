@@ -22,8 +22,9 @@ Meter readings and first-version production plans (KGÜP) from EPİAŞ; `src/pyr
 - The nightly window ends at 09:00 region-local. Its jobs retry every half hour, and a claim whose worker died
   is taken again half an hour later. A time that would reach 09:00 is brought forward to one lease before it
   (08:55), or to the end of a provider pause or of the lost claim's lease when later, so the job gets one more
-  attempt; a lease that ends within a dispatcher cycle of 09:00 can leave none. A job still open at 09:00
-  fails; an answer whose request started before then is still stored.
+  attempt; a lease that ends within a dispatcher cycle of 09:00 can leave none. The dispatcher publishes one
+  market job per cycle, so about ten jobs can start in the last five minutes before 09:00, in the order they
+  fall due. A job still open at 09:00 fails; an answer whose request started before then is still stored.
 - A job pins connection revision, provider identity and configuration; any change supersedes it before it
   writes.
 - A meter period is the unbroken run of a connection's revisions that measure one meter
