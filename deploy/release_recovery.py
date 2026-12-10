@@ -3,7 +3,6 @@ import argparse
 import dataclasses
 import hashlib
 import json
-import re
 import subprocess
 import sys
 import time
@@ -12,7 +11,7 @@ from contextlib import ExitStack
 from enum import StrEnum
 from functools import partial
 from pathlib import Path
-from typing import Any, Literal
+from typing import Literal
 
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -27,10 +26,15 @@ from deploy import (
 )
 from deploy import host as host_files
 from deploy.release_record import HELPER_MARKER, installer_revision, valid_session
-from deploy.reset_database import Host, RefusedError, StartFailedError, print_safely
+from deploy.reset_database import (
+    UNREADABLE_EVIDENCE,
+    BrokerRecord,
+    Host,
+    RefusedError,
+    StartFailedError,
+    print_safely,
+)
 
-MARKER_DIGEST = re.compile(r"[0-9a-f]{64}")
-UNREADABLE_EVIDENCE = (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError)
 ATTEMPTS_PER_BOOT = 3
 UNIT = "pyracast.service"
 
@@ -66,10 +70,6 @@ class Progress:
 
 def progress_path(host: Host) -> Path:
     return host.marker.with_name("release-recovery.json")
-
-
-def broker_path(host: Host) -> Path:
-    return host.marker.with_name("broker-opened.json")
 
 
 def digest(content: bytes) -> str:
@@ -131,46 +131,6 @@ def unit_start_pending(host: Host, boot: str) -> Progress | None:
     return progress
 
 
-def broker_record(host: Host) -> tuple[str, list[str]] | None:
-    path = broker_path(host)
-    if not path.exists():
-        return None
-    data = json.loads(path.read_text())
-    marker, images = data["marker"], data["images"]
-    if not isinstance(marker, str) or not MARKER_DIGEST.fullmatch(marker):
-        raise ValueError("the broker record names no marker digest")
-    if not isinstance(images, list):
-        raise ValueError("the broker record lists no images")
-    if not all(isinstance(image, str) for image in images):
-        raise ValueError("the broker record lists an image that is not a reference")
-    return marker, images
-
-
-def broker_image(configuration: dict[str, Any]) -> str:
-    broker = configuration["services"]["rabbitmq"]["image"]
-    if not isinstance(broker, str):
-        raise TypeError("the rabbitmq service names no image reference")
-    return broker
-
-
-def broker_changed(host: Host, image: str, marker: str) -> bool:
-    # RabbitMQ does not guarantee downgrades: an image other than current's that opened the
-    # broker data in this maintenance, or another broker container, keeps the previous release off.
-    record = broker_record(host)
-    if record is not None and record[0] == marker and any(item != image for item in record[1]):
-        return True
-    compose = reset_database.compose(host)
-    containers = reset_database.capture([*compose, "ps", "--all", "--quiet", "rabbitmq"]).split()
-    if not containers:
-        return True
-    running = {
-        reset_database.capture(["docker", "inspect", "--format", "{{.Image}}", container]).strip()
-        for container in containers
-    }
-    expected = reset_database.capture(["docker", "image", "inspect", "--format", "{{.Id}}", image])
-    return running != {expected.strip()}
-
-
 def assess(host: Host, content: bytes) -> RecoveryState:
     """The caller holds the release lock and found the marker with this content."""
     text = content.decode(errors="replace").strip()
@@ -186,23 +146,24 @@ def assess(host: Host, content: bytes) -> RecoveryState:
         return RecoveryState.OPERATOR_MAINTENANCE
     marker = digest(content)
     try:
-        configuration = postgres_cutover.deployment_configuration(host.release)
+        configuration = reset_database.deployment_configuration(host.release)
         root, _ = postgres_cutover.postgres_data(configuration)
         _, block = postgres_cutover.read_checkpoint(root)
-        broker = broker_image(configuration)
+        broker = reset_database.broker_image(configuration)
     except UNREADABLE_EVIDENCE:
         return RecoveryState.UNREADABLE
     if block == marker:
         return RecoveryState.POSTGRES_UPGRADE
     # Only the attempt that recorded target moves current to it under the marker.
     promoted = session is not None and (
-        session.target is not None
-        and host.release_name == session.target != session.release
+        session.target is not None and host.release_name == session.target != session.release
     )
     if session is not None and not promoted:
         return RecoveryState.MIGRATION_MAY_HAVE_STARTED
     try:
-        changed = broker_changed(host, broker, marker)
+        changed = reset_database.recorded_other_image(
+            host, broker, marker
+        ) or reset_database.broker_container_differs(host, broker)
     except UNREADABLE_EVIDENCE:
         return RecoveryState.UNREADABLE
     if changed:
@@ -213,14 +174,16 @@ def assess(host: Host, content: bytes) -> RecoveryState:
 def advice(host: Host) -> str:
     """The recovery an operator may run for the maintenance a failed installer leaves."""
     try:
-        configuration = postgres_cutover.deployment_configuration(host.release)
+        broker = reset_database.broker_image(reset_database.deployment_configuration(host.release))
         marker = digest(host.marker.read_bytes())
-        changed = broker_changed(host, broker_image(configuration), marker)
+        changed = reset_database.recorded_other_image(
+            host, broker, marker
+        ) or reset_database.broker_container_differs(host, broker)
     except UNREADABLE_EVIDENCE as error:
         return (
             f"Which broker images opened the broker data in this maintenance cannot be read "
-            f"({error}); run neither abort nor restore until {broker_path(host)} and the "
-            "rabbitmq container are checked."
+            f"({error}); run neither abort nor restore until {reset_database.broker_path(host)} "
+            "and the rabbitmq container are checked."
         )
     if changed:
         return (
@@ -547,13 +510,14 @@ def recover(host: Host, *, lock_held: bool = False) -> int:
 
 def open_broker(host: Host, image: str) -> int:
     """The installer names each broker image before it starts it on the broker data."""
-    path = broker_path(host)
+    path = reset_database.broker_path(host)
     try:
         marker = digest(host.marker.read_bytes())
-        record = broker_record(host)
-        images = record[1] if record is not None and record[0] == marker else []
+        record = reset_database.broker_record(host)
+        images = record.images if record is not None and record.marker == marker else ()
         if image not in images:
-            write_record(path, {"marker": marker, "images": [*images, image]})
+            opened = BrokerRecord(marker=marker, images=(*images, image))
+            write_record(path, {"marker": opened.marker, "images": list(opened.images)})
     except (OSError, ValueError, KeyError, TypeError) as error:
         print_safely(f"The broker image {image} was not recorded in {path}: {error}", error=True)
         return 1

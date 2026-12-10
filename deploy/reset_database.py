@@ -22,7 +22,7 @@ from contextlib import contextmanager, suppress
 from functools import partial
 from pathlib import Path
 from types import FrameType
-from typing import Literal
+from typing import Any, Literal
 from urllib.parse import quote
 
 if __package__ in (None, ""):
@@ -46,6 +46,10 @@ PRERESET = "-prereset-"
 # A Release job's run: <commit>-<run id>-<run attempt>.
 RUN = re.compile(r"[0-9a-f]{40}-[0-9]+-[0-9]+")
 WITHDRAWN = "withdrawn"
+# install-release.sh names a release directory <commit>-<image digest prefix>.
+RELEASE_NAME = re.compile(r"[0-9a-f]{40}-[0-9a-f]{12}")
+MARKER_DIGEST = re.compile(r"[0-9a-f]{64}")
+UNREADABLE_EVIDENCE = (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError)
 BUCKET_PATTERN = re.compile(r"[a-z0-9][a-z0-9._-]{1,220}[a-z0-9]")
 COUNT_SQL = (
     "SELECT c.relname || ' ' || (xpath('/row/n/text()', query_to_xml("
@@ -479,6 +483,73 @@ def claim_release_run(host: Host, run: str) -> None:
 def withdraw_release_run(host: Host) -> None:
     # A release's automatic retry refuses once a helper command has taken the maintenance over.
     write_synced(host.release_run, f"{WITHDRAWN}\n")
+
+
+@dataclasses.dataclass(frozen=True)
+class BrokerRecord:
+    """The broker images the installer started on the broker data under one marker."""
+
+    marker: str
+    images: tuple[str, ...]
+
+
+def deployment_configuration(release: Path) -> dict[str, Any]:
+    configuration: dict[str, Any] = json.loads(
+        capture(
+            [*compose_command(release), "config", "--format", "json", "--no-env-resolution"],
+            timeout=30,
+        )
+    )
+    return configuration
+
+
+def broker_image(configuration: dict[str, Any]) -> str:
+    broker = configuration["services"]["rabbitmq"]["image"]
+    if not isinstance(broker, str):
+        raise TypeError("the rabbitmq service names no image reference")
+    return broker
+
+
+def broker_path(host: Host) -> Path:
+    return host.marker.with_name("broker-opened.json")
+
+
+def broker_record(host: Host) -> BrokerRecord | None:
+    path = broker_path(host)
+    if not path.exists():
+        return None
+    data = json.loads(path.read_text())
+    marker, images = data["marker"], data["images"]
+    if not isinstance(marker, str) or not MARKER_DIGEST.fullmatch(marker):
+        raise ValueError("the broker record names no marker digest")
+    if not isinstance(images, list):
+        raise ValueError("the broker record lists no images")
+    if not all(isinstance(image, str) for image in images):
+        raise ValueError("the broker record lists an image that is not a reference")
+    return BrokerRecord(marker=marker, images=tuple(images))
+
+
+# RabbitMQ does not guarantee downgrades: an image other than current's that opened the broker
+# data in this maintenance, or another broker container, keeps the previous release off.
+def recorded_other_image(host: Host, image: str, marker: str) -> bool:
+    record = broker_record(host)
+    return (
+        record is not None
+        and record.marker == marker
+        and any(item != image for item in record.images)
+    )
+
+
+def broker_container_differs(host: Host, image: str) -> bool:
+    containers = capture([*compose(host), "ps", "--all", "--quiet", "rabbitmq"]).split()
+    if not containers:
+        return True
+    running = {
+        capture(["docker", "inspect", "--format", "{{.Image}}", container]).strip()
+        for container in containers
+    }
+    expected = capture(["docker", "image", "inspect", "--format", "{{.Id}}", image])
+    return running != {expected.strip()}
 
 
 def marker_identity(host: Host) -> str:

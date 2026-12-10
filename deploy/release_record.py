@@ -10,7 +10,7 @@ if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from deploy import reset_database
-from deploy.reset_database import RUN, WITHDRAWN, Host, Record, Session
+from deploy.reset_database import RELEASE_NAME, RUN, WITHDRAWN, Host, Record, Session
 
 # The installer prints the name into a shell command: no whitespace, quotes, NUL or dot segments.
 OBJECT = re.compile(r"postgres(?:/[A-Za-z0-9_.-]+)+\.dump")
@@ -18,8 +18,6 @@ PRERELEASE = "-prerelease-"
 # The reset helper's marker is uuid4().hex; the installer's is {"revision", "started_at"}.
 HELPER_MARKER = re.compile(r"[0-9a-f]{32}")
 REVISION = re.compile(r"[0-9a-f]{40}")
-# install-release.sh names a release directory <commit>-<image digest prefix>.
-RELEASE_NAME = re.compile(r"[0-9a-f]{40}-[0-9a-f]{12}")
 RETRY_REFUSED = (
     "This maintenance is not this release's: an operator acted on it after the first try. The "
     "automatic retry changed nothing; release again by hand when the operator is done."
