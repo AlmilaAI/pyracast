@@ -1,7 +1,4 @@
 import json
-import os
-import sys
-from contextlib import ExitStack
 from dataclasses import dataclass
 from importlib import import_module
 from pathlib import Path
@@ -421,19 +418,15 @@ def _check_chain(pvlib: ModuleType, case: dict[str, Any]) -> dict[str, int]:
 
 
 def main() -> None:
-    with ExitStack() as libraries:
-        if sys.platform == "win32":
-            dll_directory = os.add_dll_directory(str(Path(os.environ["HDF5_DIR"]) / "bin"))
-            libraries.enter_context(dll_directory)
-        pvlib = import_module("pvlib")
-        golden = json.loads(GOLDEN.read_text("utf-8"))
-        for case in golden["solar_position"]:
-            _check_position(pvlib, case)
-        for case in golden["daylight"]:
-            _check_daylight(pvlib, case)
-        for case in golden["chain"]:
-            stops = _check_chain(pvlib, case)
-            print(f"{case['name']}: daylight sub-steps at the 30 degree stop {stops}")
+    pvlib = import_module("pvlib")
+    golden = json.loads(GOLDEN.read_text("utf-8"))
+    for case in golden["solar_position"]:
+        _check_position(pvlib, case)
+    for case in golden["daylight"]:
+        _check_daylight(pvlib, case)
+    for case in golden["chain"]:
+        stops = _check_chain(pvlib, case)
+        print(f"{case['name']}: daylight sub-steps at the 30 degree stop {stops}")
     print(
         f"Forecast chain matches the fixture and pvlib {pvlib.__version__} "
         f"for fixed and single-axis arrays"
