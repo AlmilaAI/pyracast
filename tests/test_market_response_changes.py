@@ -13,6 +13,7 @@ from pyracast.metering.models import (
     EpiasCollectionJob,
     EpiasConnection,
     EpiasSnapshot,
+    OfficialScheduleHour,
     OfficialScheduleJob,
     OfficialScheduleSnapshot,
 )
@@ -573,6 +574,19 @@ def test_a_plan_hour_above_ten_times_the_power_ceiling_is_refused(
     job.refresh_from_db()
     assert job.last_error == "epias_response_changed"
     assert not OfficialScheduleSnapshot.objects.exists()
+
+
+def test_a_plan_of_a_plant_without_a_current_configuration_is_stored_without_the_bound(
+    setup: tuple[System, Plant, JobProvider], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    system, plant, provider = setup
+    job, _ = week_old_plan(system, plant, monkeypatch)
+    Plant.objects.filter(pk=plant.pk).update(current_configuration=None)
+    provider.result = Decimal(46_000)
+    assert run_official_schedule_job(job.pk, now=job.available_at)
+    assert set(OfficialScheduleHour.objects.values_list("planned_mwh", flat=True)) == {
+        Decimal(46_000)
+    }
 
 
 @pytest.mark.parametrize("value", [120, 46_000])

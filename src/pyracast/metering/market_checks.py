@@ -270,29 +270,25 @@ def attempt_lines(
     hours: tuple[int, int] | None = None,
     suffix: str = "",
 ) -> list[Line]:
+    """One line per call: the call that failed, else the primary call, carries the result; a
+    failed sign-in has a line of its own and leaves the primary call not exercised."""
     error = attempt.error
-    if error is None:
-        lines = [
-            Line(f"{call}{suffix}", outcome, shape, hours)
-            if call == primary
-            else Line(f"{call}{suffix}", "matches", shape)
-            for call, shape in attempt.shapes.items()
-        ]
-        if primary not in attempt.shapes:
-            lines.append(Line(f"{primary}{suffix}", outcome, None, hours))
-        return lines
     failing = error.call if isinstance(error, EpiasError) and error.call else primary
-    lines = [
-        Line(f"{call}{suffix}", outcome_of(error) if call == failing else "matches", shape)
-        for call, shape in attempt.shapes.items()
-    ]
-    if failing == EpiasCall.SIGN_IN:
+    lines: list[Line] = []
+    if error is None:
+        subject, result = primary, outcome
+    elif failing == EpiasCall.SIGN_IN:
         lines.append(Line(EpiasCall.SIGN_IN, outcome_of(error)))
-        if primary not in attempt.shapes:
-            lines.append(Line(f"{primary}{suffix}", SIGN_IN_FAILED))
-    elif failing not in attempt.shapes:
-        lines.append(Line(f"{failing}{suffix}", outcome_of(error)))
-    return lines
+        subject, result, hours = primary, SIGN_IN_FAILED, None
+    else:
+        subject, result, hours = failing, outcome_of(error), None
+    shapes = {**attempt.shapes, subject: attempt.shapes.get(subject)}
+    return lines + [
+        Line(f"{call}{suffix}", result, shape, hours)
+        if call == subject
+        else Line(f"{call}{suffix}", "matches", shape)
+        for call, shape in shapes.items()
+    ]
 
 
 def compare(stored: Hours, fresh: Hours, rows: int) -> tuple[str, tuple[int, int]]:

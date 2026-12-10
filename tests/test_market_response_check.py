@@ -10,6 +10,7 @@ from uuid import uuid4
 
 import httpx
 import pytest
+from django.conf import LazySettings
 from django.contrib.auth.models import User
 from django.core.management import CommandError, call_command
 from django.db.models import F
@@ -64,6 +65,7 @@ SENTINELS = (
     TICKET,
 )
 Answer = Callable[[httpx.Request], httpx.Response]
+PRODUCTION_CLIENT = market_checks.observed_epias_client
 
 
 def month_days(first: date) -> list[date]:
@@ -508,9 +510,7 @@ def test_an_automatic_link_reads_the_plan_with_renumbered_units(site: Site) -> N
     assert result.outcomes()["plan"] == "matches"
 
 
-def test_a_manual_link_reads_its_plan_by_organization_and_the_catalogue_by_plant(
-    site: Site, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def link_by_hand(site: Site, monkeypatch: pytest.MonkeyPatch) -> None:
     verifier = EpiasClient(
         httpx.Client(transport=httpx.MockTransport(site.market.handle)),
         username=USERNAME,
@@ -518,6 +518,12 @@ def test_a_manual_link_reads_its_plan_by_organization_and_the_catalogue_by_plant
     )
     monkeypatch.setattr(official_schedules, "get_epias_client", lambda: verifier)
     manual_mapping(site.system, site.plant)
+
+
+def test_a_manual_link_reads_its_plan_by_organization_and_the_catalogue_by_plant(
+    site: Site, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    link_by_hand(site, monkeypatch)
     result = check_responses(site, "--plan-day", TODAY.isoformat())
     outcomes = result.outcomes()
     assert (outcomes["units_by_org"], outcomes["plan"]) == ("matches", "not compared")
@@ -526,6 +532,79 @@ def test_a_manual_link_reads_its_plan_by_organization_and_the_catalogue_by_plant
         for call in ("plant_list", "units_by_plant", "organization_list", "unit_check")
     ] == ["matches"] * 4
     assert result.returncode == 1
+
+
+def test_a_refused_catalogue_plant_lookup_skips_its_unit_lookup(
+    site: Site, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    link_by_hand(site, monkeypatch)
+    site.market.overrides["power-plant-list-by-organization-id"] = lambda _: httpx.Response(404)
+    outcomes = check_responses(site, "--plan-day", TODAY.isoformat()).outcomes()
+    assert outcomes["plant_list (shape only)"] == "refused 404"
+    assert "units_by_plant (shape only)" not in outcomes
+    assert outcomes["unit_check (shape only)"] == "matches"
+
+
+def test_a_connection_without_an_eic_skips_the_catalogue_plant_lookup(
+    site: Site, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    link_by_hand(site, monkeypatch)
+    EpiasConnection.objects.update(eic="")
+    outcomes = check_responses(site, "--plan-day", TODAY.isoformat()).outcomes()
+    assert not {"plant_list (shape only)", "units_by_plant (shape only)"} & outcomes.keys()
+    assert outcomes["organization_list (shape only)"] == "matches"
+
+
+def test_an_answer_without_its_item_list_is_a_changed_answer_with_no_rows(site: Site) -> None:
+    site.market.overrides["realtime-generation"] = lambda _: httpx.Response(
+        200, json={"content": []}
+    )
+    result = check_responses(site, "--realtime-day", REALTIME_DAY.isoformat())
+    assert result.lines()["realtime_generation"] == "changed invalid_epias_schema | rows 0"
+    assert result.returncode == 1
+
+
+def test_a_transport_failure_is_named_as_a_refusal(site: Site) -> None:
+    stored(site)
+
+    def timed_out(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectTimeout(UNEXPECTED, request=request)
+
+    site.market.overrides["realtime-generation"] = timed_out
+    result = check_responses(site, "--realtime-day", REALTIME_DAY.isoformat())
+    assert result.outcomes()["realtime_generation"] == "refused timeout"
+    assert all(sentinel not in result.text() for sentinel in SENTINELS)
+
+
+def test_an_account_taken_between_the_wait_and_the_permit_stops_the_check(
+    site: Site, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    stored(site)
+    monkeypatch.setattr(market_admission, "may_claim", lambda *_: False)
+    result = check_responses(site, *ALL_PERIODS)
+    assert (result.returncode, result.message) == (2, "market account busy")
+    assert (result.output, site.market.requests) == ("", [])
+
+
+def test_a_plant_without_a_current_configuration_is_read_without_the_power_bound(
+    site: Site,
+) -> None:
+    Plant.objects.filter(pk=site.plant.pk).update(current_configuration=None)
+    site.market.value = 46_000
+    result = check_responses(site, "--realtime-day", REALTIME_DAY.isoformat())
+    assert result.outcomes()["realtime_generation"] == "not compared"
+
+
+@pytest.mark.parametrize("command", ["check_market_responses", "check_settlement_corrections"])
+def test_a_check_without_market_credentials_is_refused_before_any_request(
+    site: Site, monkeypatch: pytest.MonkeyPatch, settings: LazySettings, command: str
+) -> None:
+    monkeypatch.setattr(market_checks, "observed_epias_client", PRODUCTION_CLIENT)
+    settings.PYRACAST_EPIAS_USERNAME = ""
+    result = run_command(
+        command, "--username", site.system.admin.username, "--plant-id", str(site.plant.pk)
+    )
+    assert (result.returncode, result.message) == (2, "Market credentials are not configured.")
 
 
 def test_each_json_type_of_a_known_key_is_counted(site: Site) -> None:
