@@ -128,12 +128,7 @@ def test_capture_rejects_directory_symlink_escaping_cwd_before_consuming_quota(
     outside = tmp_path / "outside"
     outside.mkdir()
     link = workspace / "linked-output"
-    try:
-        link.symlink_to(outside, target_is_directory=True)
-    except OSError as error:
-        if getattr(error, "winerror", None) == 1314:
-            pytest.skip("Windows directory symlink creation requires Developer Mode or privilege")
-        raise
+    link.symlink_to(outside, target_is_directory=True)
     monkeypatch.chdir(workspace)
 
     def reject_request(request: httpx.Request) -> httpx.Response:

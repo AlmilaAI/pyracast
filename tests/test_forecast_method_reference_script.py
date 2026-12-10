@@ -1,13 +1,14 @@
 import hashlib
+import io
 import json
 import platform
 import shutil
 import subprocess
+import tarfile
 import urllib.request
 from collections.abc import Sequence
 from pathlib import Path
 from types import ModuleType
-from zipfile import ZipFile
 
 import numpy as np
 import pytest
@@ -28,12 +29,13 @@ def test_scientific_check_runs_both_validations_after_successful_sync(
     smoke: int,
     reference: int,
 ) -> None:
-    archive = tmp_path / "hdf5.zip"
-    inner = tmp_path / "inner.zip"
-    with ZipFile(inner, "w") as source:
-        source.writestr("HDF5-2.2.0-win64/bin/library", b"")
-    with ZipFile(archive, "w") as source:
-        source.write(inner, "hdf5/HDF5-2.2.0-win64.zip")
+    archive = tmp_path / "hdf5.tar.gz"
+    inner = tmp_path / "HDF5-2.2.0-Linux.tar.gz"
+    with tarfile.open(inner, "w:gz") as source:
+        entry = tarfile.TarInfo("HDF5-2.2.0-Linux/HDF_Group/HDF5/2.2.0/lib/library")
+        source.addfile(entry, io.BytesIO(b""))
+    with tarfile.open(archive, "w:gz") as source:
+        source.add(inner, arcname="hdf5/HDF5-2.2.0-Linux.tar.gz")
 
     def retrieve(url: str, destination: Path) -> None:
         destination.write_bytes(archive.read_bytes())
@@ -50,9 +52,9 @@ def test_scientific_check_runs_both_validations_after_successful_sync(
             result.check_returncode()
         return result
 
-    monkeypatch.setattr(platform, "system", lambda: "Windows")
+    monkeypatch.setattr(platform, "system", lambda: "Linux")
     monkeypatch.setattr(
-        check_scientific, "WINDOWS_SHA256", hashlib.sha256(archive.read_bytes()).hexdigest()
+        check_scientific, "LINUX_SHA256", hashlib.sha256(archive.read_bytes()).hexdigest()
     )
     monkeypatch.setattr(shutil, "which", lambda name: "uv")
     monkeypatch.setattr(urllib.request, "urlretrieve", retrieve)
@@ -125,3 +127,49 @@ def test_the_golden_check_refuses_a_reference_field_the_fixture_does_not_hold(
 
     with pytest.raises(AssertionError, match="golden fields changed"):
         forecast_method_reference._check_chain(ModuleType("pvlib"), case)
+
+
+def test_scientific_check_refuses_non_linux_platforms(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(platform, "system", lambda: "Darwin")
+
+    with pytest.raises(RuntimeError, match="Scientific check requires Linux"):
+        check_scientific.main()
+
+
+def test_reference_main_checks_every_section_of_the_golden_fixture(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    golden = json.loads(forecast_method_reference.GOLDEN.read_text("utf-8"))
+
+    class FakePvlib(ModuleType):
+        __version__ = "0.0-test"
+
+    fake_pvlib = FakePvlib("pvlib")
+    seen: dict[str, int] = {"position": 0, "daylight": 0, "chain": 0}
+
+    def check_position(pvlib: ModuleType, case: dict[str, object]) -> None:
+        assert pvlib is fake_pvlib
+        seen["position"] += 1
+
+    def check_daylight(pvlib: ModuleType, case: dict[str, object]) -> None:
+        assert pvlib is fake_pvlib
+        seen["daylight"] += 1
+
+    def check_chain(pvlib: ModuleType, case: dict[str, object]) -> dict[str, int]:
+        assert pvlib is fake_pvlib
+        seen["chain"] += 1
+        return {"backtracking": 0, "without backtracking": 1}
+
+    monkeypatch.setattr(forecast_method_reference, "import_module", lambda name: fake_pvlib)
+    monkeypatch.setattr(forecast_method_reference, "_check_position", check_position)
+    monkeypatch.setattr(forecast_method_reference, "_check_daylight", check_daylight)
+    monkeypatch.setattr(forecast_method_reference, "_check_chain", check_chain)
+
+    forecast_method_reference.main()
+
+    assert seen == {
+        "position": len(golden["solar_position"]),
+        "daylight": len(golden["daylight"]),
+        "chain": len(golden["chain"]),
+    }
+    assert "pvlib 0.0-test" in capsys.readouterr().out

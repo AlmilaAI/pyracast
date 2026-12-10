@@ -34,7 +34,7 @@ Choose evidence at the changed boundary:
   missing intervals, timezone boundaries and numerical invariants using independent
   reference values.
 - CI/configuration: validate syntax, execute corresponding local commands and
-  inspect an actual workflow run when available. Windows results do not prove Ubuntu.
+  inspect an actual workflow run when available.
 - Before each push: search code, tests, documents, command help and templates for every
   name and text the change touches, and run the contract tests of its kind, since a stale
   pin or a missed one costs a whole hosted run: a migration, `tests/test_migration_command.py`

@@ -38,8 +38,6 @@ def wait_for_text(
 def test_shutdown_finishes_active_work_and_closes_broker(
     tmp_path: Path, role: str, method: str
 ) -> None:
-    if method == "signal" and os.name == "nt":
-        pytest.skip("External SIGTERM delivery requires a POSIX process")
     probe = tmp_path / "shutdown_probe.py"
     probe.write_text(
         dedent(
@@ -128,7 +126,6 @@ def test_shutdown_finishes_active_work_and_closes_broker(
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
         text=True,
-        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
     )
     try:
         events = tmp_path / "events"

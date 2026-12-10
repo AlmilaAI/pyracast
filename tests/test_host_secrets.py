@@ -1,7 +1,6 @@
 import getpass
 import itertools
 import json
-import os
 import secrets
 from collections.abc import Callable
 from pathlib import Path
@@ -98,8 +97,7 @@ def test_create_writes_three_private_files_once_and_prints_no_value(
     output = printed(capsys)
     assert ("authorize_gmail.py" in output) is (backend == "gmail")
     assert not any(value in output for value in [*generated, "smtp-password"])
-    if os.name == "posix":
-        assert {(tmp_path / name).stat().st_mode & 0o777 for name in FILES} == {0o600}
+    assert {(tmp_path / name).stat().st_mode & 0o777 for name in FILES} == {0o600}
 
     assert run(tmp_path, "create") == 2
     assert "already exist" in printed(capsys)
@@ -339,8 +337,7 @@ def test_unset_removes_a_retired_key_and_leaves_every_other_key_as_it_was(
     assert output == "Removed PYRACAST_WEATHER_ENABLED from runtime.json.\n"
     assert not any(value in output for value in [*generated, "retired-value", "smtp-password"])
     assert sorted(path.name for path in created.iterdir()) == sorted(FILES)
-    if os.name == "posix":
-        assert runtime.stat().st_mode & 0o777 == 0o600
+    assert runtime.stat().st_mode & 0o777 == 0o600
     assert run(created, "check") == 0
 
 

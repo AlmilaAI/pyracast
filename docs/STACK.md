@@ -6,8 +6,8 @@ Each part of the stack that a person pins, where the pin lives, and the outside 
 | --- | --- | --- |
 | Python | CPython 3.15.2; uv 0.13.10 | `.python-version`, `requires-python` in `pyproject.toml`, `Dockerfile`, workflows |
 | Node.js | Node.js 26 (image and CI); 26.13.0 is the local floor | base image of `web/Dockerfile`; `engines` in `web/package.json` |
-| PostgreSQL | PostgreSQL 19.0 in every cluster (production, CI and development) | `deploy/postgres/Dockerfile`; Windows archive in `scripts/start_postgres.py` |
-| RabbitMQ | RabbitMQ 4 | `deploy/rabbitmq/Dockerfile`; Windows release in `scripts/start_rabbitmq.py` |
+| PostgreSQL | PostgreSQL 19.0 in every cluster (production, CI and development) | `deploy/postgres/Dockerfile` |
+| RabbitMQ | RabbitMQ 4 | `deploy/rabbitmq/Dockerfile` |
 | Gateway | Traefik 3, built with Go 1.27 | `deploy/gateway/go.mod`; `deploy/gateway/Dockerfile` |
 | Infrastructure | Terraform 1.17.2 | `infra/terraform/versions.tf`, `.github/workflows/ci.yml` |
 | Docker on the VM | Engine and Compose | `infra/terraform/templates/startup.sh.tftpl` |

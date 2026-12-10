@@ -18,10 +18,7 @@ type ServerProcess = { pid: number; threadId: number };
 type ScriptCoverage = { url: string; functions: unknown[] };
 
 function samePath(a: string, b: string): boolean {
-    const [left, right] = [path.resolve(a), path.resolve(b)];
-    return process.platform === "win32"
-        ? left.toLowerCase() === right.toLowerCase()
-        : left === right;
+    return path.resolve(a) === path.resolve(b);
 }
 
 export function serverProcess(answer: unknown): ServerProcess {

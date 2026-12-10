@@ -152,16 +152,10 @@ PINS: dict[str, list[Text | ActionInput]] = {
     ],
     "PostgreSQL in production and CI": [
         Text("deploy/postgres/Dockerfile", r"FROM postgres:(\d+\.\d+)-"),
-        Text("scripts/start_postgres.py", r'^ARCHIVE_VERSION = "(\d+\.\d+)"$'),
         Text("docs/DEPLOYMENT.md", r"PostgreSQL (\d+\.\d+) on Alpine"),
         Text("docs/STACK.md", r"PostgreSQL (\d+\.\d+) in every cluster"),
     ],
     "RabbitMQ": [Text("deploy/rabbitmq/Dockerfile", rf"^FROM rabbitmq:{VERSION}@")],
-    "RabbitMQ for Windows development": [
-        Text("scripts/start_rabbitmq.py", rf"rabbitmq-server-windows-{VERSION}\.zip"),
-        Text("scripts/start_rabbitmq.py", rf"/download/v{VERSION}/"),
-        Text("scripts/start_rabbitmq.py", rf"rabbitmq_server-{VERSION}"),
-    ],
     "Traefik": [Text("deploy/gateway/go.mod", rf"github\.com/traefik/traefik/v3 v{VERSION}")],
     "Go": [Text("deploy/gateway/Dockerfile", rf"FROM golang:{VERSION}-")],
     "Terraform": [
@@ -226,13 +220,6 @@ def test_the_gateway_module_needs_at_most_the_go_release_of_its_build_image() ->
 
     assert release(directive)[:2] == release(image)[:2]
     assert release(directive) <= release(image)
-
-
-def test_the_windows_rabbitmq_runs_the_release_of_the_broker_image() -> None:
-    assert single("RabbitMQ for Windows development") == single("RabbitMQ"), (
-        "Move the release, the download URL, SHA256 and SERVER in scripts/start_rabbitmq.py to "
-        "the RabbitMQ release of deploy/rabbitmq/Dockerfile."
-    )
 
 
 PINNED_IMAGE_READ = re.compile(

@@ -99,7 +99,6 @@ def _entries(directory: Path) -> frozenset[str]:
 
 
 def _exists(relative: PurePosixPath) -> bool:
-    """Case-sensitive on every system, so a document passes on Windows only where Ubuntu agrees."""
     current = ROOT
     for part in relative.parts:
         if part not in _entries(current):
@@ -716,7 +715,7 @@ def test_path_rules_accept_globs_placeholders_and_ignored_outputs_only(
         ("rooftop_sites/{site}/forecasts", None),
         ("application/json", None),
         ("pyproject.toml", None),
-        ("start.cmd", None),
+        ("qodana.yaml", None),
         ("pylock.*.toml", None),
         ("accounts/absent.py", "no accounts/absent.py below the root, src/pyracast/, web/"),
         ("features/Plant/plant-site.tsx", "no features/Plant/plant-site.tsx below the root"),

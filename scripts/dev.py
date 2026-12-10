@@ -1,5 +1,6 @@
 import argparse
 import errno
+import fcntl
 import hashlib
 import json
 import os
@@ -24,24 +25,13 @@ ROLES = ("api", "worker", "mailer", "dispatcher", "frontend")
 BACKGROUND_ROLES = ("worker", "mailer", "dispatcher")
 PORTS = {"api": 8000, "frontend": 3000}
 
-if sys.platform == "win32":
-    import msvcrt
 
-    def _lock_file(stream: BinaryIO) -> None:
-        msvcrt.locking(stream.fileno(), msvcrt.LK_NBLCK, 1)
+def _lock_file(stream: BinaryIO) -> None:
+    fcntl.flock(stream.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
 
-    def _unlock_file(stream: BinaryIO) -> None:
-        stream.seek(0)
-        msvcrt.locking(stream.fileno(), msvcrt.LK_UNLCK, 1)
 
-else:
-    import fcntl
-
-    def _lock_file(stream: BinaryIO) -> None:
-        fcntl.flock(stream.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-
-    def _unlock_file(stream: BinaryIO) -> None:
-        fcntl.flock(stream.fileno(), fcntl.LOCK_UN)
+def _unlock_file(stream: BinaryIO) -> None:
+    fcntl.flock(stream.fileno(), fcntl.LOCK_UN)
 
 
 @contextmanager
@@ -104,9 +94,7 @@ def process_role(process: psutil.Process, root: Path) -> str | None:
     try:
         cwd = Path(process.cwd()).resolve()
         args = process.cmdline()
-        backend = args[1:3] == ["-m", "django"] or any(
-            Path(arg).name.lower() in ("pyracast", "pyracast.exe") for arg in args
-        )
+        backend = args[1:3] == ["-m", "django"] or any(Path(arg).name == "pyracast" for arg in args)
         if cwd == root and backend:
             for command_name, role in (
                 ("runserver", "api"),
@@ -246,8 +234,6 @@ def npm_cli(npm: str, node: str) -> Path:
     package = Path("node_modules/npm/bin/npm-cli.js")
     candidates = [
         *([resolved] if resolved.suffix == ".js" else []),
-        resolved.parent / package,
-        node_directory / package,
         node_directory.parent / "lib" / package,
     ]
     for candidate in candidates:
@@ -270,7 +256,10 @@ def frontend_command(root: Path, *, running: bool = False) -> list[str]:
     installed = marker.read_text() if marker.exists() else ""
     if installed != lock_hash or not (root / "web/node_modules/next").is_dir():
         if running:
-            raise RuntimeError("Frontend dependencies changed. Run stop.cmd, then start.cmd.")
+            raise RuntimeError(
+                "Frontend dependencies changed. Run uv run --locked python -m scripts.dev stop, "
+                "then uv run --locked python -m scripts.dev start."
+            )
         cli = npm_cli(npm, node)
         print(
             "Installing locked frontend dependencies (first start or lockfile change)...",
@@ -370,8 +359,7 @@ def start(root: Path, state: dict[str, Any]) -> None:
                         cwd=root / "web" if role == "frontend" else root,
                         stdout=output,
                         stderr=output,
-                        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-                        start_new_session=os.name != "nt",
+                        start_new_session=True,
                     )
                 process = psutil.Process(child.pid)
                 launched.append((role, process, child))
@@ -402,7 +390,10 @@ def start(root: Path, state: dict[str, Any]) -> None:
         except OSError:
             startup_error.add_note("Cleanup state could not be saved; inspect running processes.")
         raise
-    print("Open http://127.0.0.1:3000. Services stay running; use stop.cmd to stop them.")
+    print(
+        "Open http://127.0.0.1:3000. Services stay running; "
+        "use uv run --locked python -m scripts.dev stop to stop them."
+    )
 
 
 def wait_for_jobs(timeout: float = DRAIN.total_seconds()) -> None:

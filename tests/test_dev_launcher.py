@@ -60,7 +60,6 @@ def cooperative_process(
         env={**os.environ, "PYTHONPATH": str(root)},
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
-        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
     )
     try:
         wait_for_marker(root / "ready")
@@ -95,7 +94,6 @@ def fake_processes() -> Iterator[Callable[[Path, str], subprocess.Popen[bytes]]]
             env=env,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
-            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
         identities = [psutil.Process(process.pid)]
         children.append((process, identities))
@@ -397,7 +395,6 @@ def test_command_lock_waits_for_another_process_to_release_it(tmp_path: Path) ->
                 stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT,
                 text=True,
-                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             )
             assert read_child_line(process) == (
                 "Another launcher command is running; waiting for it to finish..."
@@ -470,7 +467,6 @@ def test_command_lock_is_released_after_process_crash_without_deleting_file(tmp_
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
         text=True,
-        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
     )
     try:
         assert read_child_line(process) == "acquired"
@@ -588,7 +584,14 @@ def test_running_frontend_dependencies_are_not_replaced(
     setup = MagicMock()
     monkeypatch.setattr(launcher, "run_setup", setup)
 
-    with pytest.raises(RuntimeError, match="dependencies changed"):
+    with pytest.raises(
+        RuntimeError,
+        match=(
+            r"Frontend dependencies changed\. "
+            r"Run uv run --locked python -m scripts\.dev stop, "
+            r"then uv run --locked python -m scripts\.dev start\."
+        ),
+    ):
         launcher.frontend_command(tmp_path, running=True)
 
     setup.assert_not_called()
@@ -802,14 +805,6 @@ def _touch(path: Path) -> Path:
     return path
 
 
-def test_npm_is_found_beside_node_behind_a_version_manager_shim(tmp_path: Path) -> None:
-    shim = _touch(tmp_path / "nvm" / "symlink" / "npm.exe")
-    node = _touch(tmp_path / "nodejs" / "node.exe")
-    cli = _touch(tmp_path / "nodejs" / "node_modules" / "npm" / "bin" / "npm-cli.js")
-
-    assert launcher.npm_cli(str(shim), str(node)) == cli.resolve()
-
-
 def test_npm_is_found_in_the_posix_library_directory_of_node(tmp_path: Path) -> None:
     npm = _touch(tmp_path / "shims" / "npm")
     node = _touch(tmp_path / "prefix" / "bin" / "node")
@@ -819,11 +814,11 @@ def test_npm_is_found_in_the_posix_library_directory_of_node(tmp_path: Path) -> 
 
 
 def test_missing_npm_names_every_path_that_was_tried(tmp_path: Path) -> None:
-    npm = _touch(tmp_path / "shims" / "npm")
+    npm = tmp_path / "shims" / "npm-cli.js"
     node = _touch(tmp_path / "prefix" / "bin" / "node")
 
     with pytest.raises(RuntimeError, match=r"npm-cli\.js") as failure:
         launcher.npm_cli(str(npm), str(node))
 
     assert str((tmp_path / "prefix" / "lib").resolve()) in str(failure.value)
-    assert str((tmp_path / "shims" / "node_modules").resolve()) in str(failure.value)
+    assert str(npm.resolve()) in str(failure.value)

@@ -11,14 +11,10 @@ import pytest
 from scripts import agent_graph
 
 
-@pytest.mark.parametrize("windows", [False, True])
-def test_graph_cache_uses_a_user_directory_and_isolates_checkouts(
-    tmp_path: Path, windows: bool
-) -> None:
-    variable = "LOCALAPPDATA" if windows else "XDG_CACHE_HOME"
-    environment = {variable: str(tmp_path / "user cache")}
-    first = agent_graph.graph_directory(tmp_path / "one" / "project", environment, windows=windows)
-    second = agent_graph.graph_directory(tmp_path / "two" / "project", environment, windows=windows)
+def test_graph_cache_uses_a_user_directory_and_isolates_checkouts(tmp_path: Path) -> None:
+    environment = {"XDG_CACHE_HOME": str(tmp_path / "user cache")}
+    first = agent_graph.graph_directory(tmp_path / "one" / "project", environment)
+    second = agent_graph.graph_directory(tmp_path / "two" / "project", environment)
     assert first.is_relative_to(tmp_path / "user cache" / "code-review-graph")
     assert first != second
     assert not first.exists()
@@ -26,35 +22,29 @@ def test_graph_cache_uses_a_user_directory_and_isolates_checkouts(
 
 def test_graph_cache_respects_an_external_override(tmp_path: Path) -> None:
     external = tmp_path / "external cache"
-    assert (
-        agent_graph.graph_directory(
-            tmp_path / "project", {"CRG_HOME": str(external)}, windows=False
-        )
-        == external
+    assert agent_graph.graph_directory(tmp_path / "project", {"CRG_HOME": str(external)}) == (
+        external
     )
 
 
 @pytest.mark.parametrize("override", ["relative-cache", ".", "nested/cache"])
 def test_relative_graph_cache_is_rejected(tmp_path: Path, override: str) -> None:
     with pytest.raises(ValueError, match="absolute"):
-        agent_graph.graph_directory(tmp_path, {"CRG_HOME": override}, windows=False)
+        agent_graph.graph_directory(tmp_path, {"CRG_HOME": override})
 
 
 def test_graph_cache_cannot_write_into_source_tree(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="outside"):
-        agent_graph.graph_directory(tmp_path, {"CRG_HOME": str(tmp_path / "cache")}, windows=False)
+        agent_graph.graph_directory(tmp_path, {"CRG_HOME": str(tmp_path / "cache")})
 
 
 def test_graph_cache_resolves_symlinks_before_validating(tmp_path: Path) -> None:
     root = tmp_path / "repository"
     root.mkdir()
     link = tmp_path / "external-link"
-    try:
-        link.symlink_to(root, target_is_directory=True)
-    except OSError:
-        pytest.skip("Creating a directory symlink needs Windows Developer Mode or permission.")
+    link.symlink_to(root, target_is_directory=True)
     with pytest.raises(ValueError, match="including symlinks"):
-        agent_graph.graph_directory(root, {"CRG_HOME": str(link)}, windows=False)
+        agent_graph.graph_directory(root, {"CRG_HOME": str(link)})
 
 
 @pytest.mark.parametrize("operation", ["build", "update", "query"])
@@ -111,7 +101,6 @@ def test_default_graph_cache_only_enters_the_child_environment(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     monkeypatch.delenv("CRG_HOME", raising=False)
-    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "user cache"))
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "user cache"))
     monkeypatch.setattr(shutil, "which", lambda _: "/installed/code-review-graph")
     child_environments: list[dict[str, str]] = []
@@ -188,37 +177,16 @@ def test_query_targets_cannot_become_child_cli_options(
     assert agent_graph.main(["query", "callers_of", "--", target]) == 0
 
 
-@pytest.mark.parametrize("suffix", [".CMD", ".bat"])
-def test_windows_batch_launchers_are_rejected_before_starting(
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path: Path,
-    capsys: pytest.CaptureFixture[str],
-    suffix: str,
-) -> None:
-    monkeypatch.setattr(sys, "platform", "win32")
-    monkeypatch.setenv("CRG_HOME", str(tmp_path / "external cache"))
-    monkeypatch.setattr(shutil, "which", lambda _: f"/installed/code-review-graph{suffix}")
-
-    def run(command: list[str], **kwargs: Any) -> subprocess.CompletedProcess[bytes]:
-        pytest.fail("The Windows batch launcher must not start.")
-
-    monkeypatch.setattr(subprocess, "run", run)
-    assert agent_graph.main(["query", "callers_of", "--", 'symbol" & command & "']) == 1
-    assert "native code-review-graph executable" in capsys.readouterr().err
-
-
 @pytest.mark.parametrize(
-    ("platform", "executable"),
+    "executable",
     [
-        ("win32", "/installed/code-review-graph.EXE"),
-        ("linux", "/installed/code-review-graph"),
-        ("linux", "/installed/code-review-graph.sh"),
+        "/installed/code-review-graph",
+        "/installed/code-review-graph.sh",
     ],
 )
-def test_native_and_unix_entry_points_remain_supported(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, platform: str, executable: str
+def test_unix_entry_points_remain_supported(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, executable: str
 ) -> None:
-    monkeypatch.setattr(sys, "platform", platform)
     monkeypatch.setenv("CRG_HOME", str(tmp_path / "external cache"))
     monkeypatch.setattr(shutil, "which", lambda _: executable)
     calls: list[list[str]] = []

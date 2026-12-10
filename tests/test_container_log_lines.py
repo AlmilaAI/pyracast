@@ -218,7 +218,6 @@ def test_a_record_starts_one_line_whatever_line_break_its_text_carries(
     assert assert_one_line_start(WRITERS[writer], security_line) == ""
 
 
-@pytest.mark.skipif(os.name == "nt", reason="Gunicorn runs only on the POSIX host")
 @pytest.mark.parametrize("writer", GUNICORN_WRITERS)
 def test_a_gunicorn_record_starts_one_line_whatever_the_request_path_carries(
     writer: str, security_line: str
