@@ -99,6 +99,16 @@ def test_an_anonymous_session_with_unknown_extra_keys_is_accepted() -> None:
     assert sleeps == []
 
 
+def test_an_anonymous_session_with_a_numeric_idle_timeout_is_accepted() -> None:
+    answers = healthy()
+    payload = session_payload(idle_seconds=1800)
+    answers["https://pyracast.example/api/session/"] = [(200, json.dumps(payload).encode())]
+    sleeps: list[float] = []
+
+    assert probe_origin.probe("https://pyracast.example", site(answers), sleeps.append) == []
+    assert sleeps == []
+
+
 @pytest.mark.parametrize("missing_key", REQUIRED_ANONYMOUS_SESSION_KEYS)
 def test_a_session_missing_any_required_key_is_refused(missing_key: str) -> None:
     payload = session_payload()
