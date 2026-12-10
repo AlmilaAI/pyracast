@@ -122,6 +122,8 @@ def layouts_in_service(world: World, layouts: Sequence[DatedLayout]) -> tuple[La
     for index, group in groupby(range(len(world.days)), key=in_force.__getitem__):
         day_indices = list(group)
         start, stop = np.searchsorted(world.day_index, (day_indices[0], day_indices[-1] + 1))
+        if start == stop:
+            continue
         hours = slice(int(start), int(stop))
         arrays = tuple(
             ArrayInService(array, world.dc_mw[hours] * array.dc_share)
