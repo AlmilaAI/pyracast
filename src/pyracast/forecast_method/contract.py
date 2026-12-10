@@ -93,7 +93,7 @@ class PlantFacts:
 
 
 @dataclass(frozen=True)
-class MeterHour:  # usable hours only: outages, curtailment and stops are left out by the caller
+class MeterHour:  # stops and curtailed hours are left out by the caller; a partial outage stays
     start: datetime  # aware UTC hour start
     energy_mwh: float
 

@@ -23,8 +23,5 @@ def incident(
         notes="",
         starts_at=start,
         ends_at=end,
-        **(
-            {"available_dc_mw": 65, "available_inverter_mw": None, "available_export_mw": None}
-            | caps
-        ),
+        **({"effect": "plant_stopped", "stations_out": [], "available_dc_mw": None} | caps),
     )

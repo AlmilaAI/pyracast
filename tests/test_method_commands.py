@@ -293,9 +293,7 @@ def test_a_replay_reads_the_outage_revision_its_issue_read_not_one_inserted_late
             "title": "Grid stopped",
             "starts_at": (yesterday + 10 * hour).isoformat(),
             "ends_at": (yesterday + 11 * hour).isoformat(),
-            "available_dc_mw": 0,
-            "available_inverter_mw": 0,
-            "available_export_mw": 0,
+            "effect": "plant_stopped",
         },
         content_type="application/json",
     )

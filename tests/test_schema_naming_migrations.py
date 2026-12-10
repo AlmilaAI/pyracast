@@ -401,7 +401,6 @@ def populate(schema: Apps) -> tuple[System, int]:
         kind="inverter",
         title="Outage",
         starts_at=start,
-        available_dc_mw=60,
         created_by_id=system.member.pk,
         updated_by_id=system.member.pk,
     )
@@ -421,7 +420,6 @@ def populate(schema: Apps) -> tuple[System, int]:
         kind="inverter",
         title="Outage",
         starts_at=start,
-        available_dc_mw=60,
         applied_revision_id=revision.pk,
     )
     job = historical_create(
@@ -667,13 +665,24 @@ def test_upgrade_keeps_every_row_and_builds_the_fresh_catalog(
     ]
     for row in before["forecasts_forecastsnapshot"]:
         del row["weather_payload"], row["weather_error"]
-    for row in after["incidents_plantincident"]:
-        assert row.pop("declared_dc_mw") == 130
+    for table in ("incidents_plantincident", "change_requests_incidentchange"):
+        for row in after[table]:
+            assert (row.pop("effect"), row.pop("stations_out")) == ("unknown", [])
     for row in after["incidents_incidentrevision"]:
         assert row["snapshot"].pop("declared_dc_mw") == 130
+        assert (row["snapshot"].pop("effect"), row["snapshot"].pop("stations_out")) == (
+            "unknown",
+            [],
+        )
     for row in after["plants_calibrationrun"]:
         assert row.pop("capacity_id") is None
     expected = renamed(before)
+    for table in ("incidents_plantincident", "change_requests_incidentchange"):
+        for row in expected[table]:
+            assert (row.pop("available_inverter_mw"), row.pop("available_export_mw")) == (
+                None,
+                None,
+            )
     for table, dropped_columns in DROPPED_DECLARATION_COLUMNS.items():
         for row in expected[table]:
             assert (row.pop("export_limit_mw"), row.pop("dc_capacity_mw")) == pairs[

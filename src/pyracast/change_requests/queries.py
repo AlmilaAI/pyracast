@@ -37,7 +37,7 @@ from pyracast.change_requests.preparation import (
     review_context,
 )
 from pyracast.errors import MESSAGES, ErrorCode
-from pyracast.incidents.models import IncidentRevision
+from pyracast.incidents.models import IncidentRevision, OutageEffect
 from pyracast.incidents.operations import lock_incident_plant
 from pyracast.plants.models import Plant
 
@@ -185,11 +185,7 @@ def request_detail(access: WorkspaceAccess, tenant_id: int, request_id: int) -> 
             "expected_revision": change.expected_revision,
             "values": incident_values(change) if change.action in INCIDENT_EDITS else None,
             "ends_at": change.ends_at if change.action == IncidentChangeAction.RESOLVE else None,
-            "before": (
-                {"id": baseline.incident_id, "revision": baseline.revision, **baseline.snapshot}
-                if baseline
-                else None
-            ),
+            "before": _before(baseline) if baseline else None,
             "applied_revision_id": change.applied_revision_id,
         }
     return {
@@ -198,6 +194,20 @@ def request_detail(access: WorkspaceAccess, tenant_id: int, request_id: int) -> 
         "review_fingerprint": fingerprint,
         "production_items": items,
         "incident": incident,
+    }
+
+
+def _before(baseline: IncidentRevision) -> dict[str, Any]:
+    snapshot = baseline.snapshot
+    # Revisions recorded before effects keep old figures that no effect reads.
+    panels = (
+        snapshot["available_dc_mw"] if snapshot["effect"] == OutageEffect.REDUCED_CAPACITY else None
+    )
+    return {
+        "id": baseline.incident_id,
+        "revision": baseline.revision,
+        **snapshot,
+        "available_dc_mw": panels,
     }
 
 

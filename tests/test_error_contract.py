@@ -592,8 +592,8 @@ CASES: dict[str, Case] = {
     ),
     "incident_capacity_exceeded": Case(
         400,
-        "Enter a value no greater than the one in the plant's technical details.",
-        "Santralin teknik bilgilerindeki değerden büyük olmayan bir değer girin.",
+        "Enter less than the plant's panel capacity.",
+        "Santralin panel gücünden az bir değer girin.",
         domain("DomainError", "incident_capacity_exceeded", field="available_dc_mw"),
         fields=("available_dc_mw",),
     ),

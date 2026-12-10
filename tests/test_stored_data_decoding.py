@@ -6,7 +6,16 @@ from typing import Any, cast
 import pytest
 
 from pyracast.forecasts.faults import DamagedStoredDataError, decoding, finite_numbers
-from pyracast.incidents.evidence import _capacity, _identifier, _moment, _recorded, _text
+from pyracast.incidents.evidence import (
+    _effect,
+    _identifier,
+    _moment,
+    _panels,
+    _recorded,
+    _stations,
+    _text,
+)
+from pyracast.incidents.models import OutageEffect
 from pyracast.plants.forecasting import _source_row, stored_figure
 
 
@@ -19,18 +28,45 @@ from pyracast.plants.forecasting import _source_row, stored_figure
         (float("inf"), ValueError),
         (10**400, OverflowError),
         (-1, ValueError),
+        (0, ValueError),
     ],
-    ids=["boolean", "text", "list", "infinite", "beyond-a-float", "negative"],
+    ids=["boolean", "text", "list", "infinite", "beyond-a-float", "negative", "zero"],
 )
-def test_a_stored_available_capacity_that_is_not_a_finite_nonnegative_number_is_refused(
+def test_a_stored_panel_figure_that_is_not_a_finite_positive_number_is_refused(
     value: object, error: type[Exception]
 ) -> None:
     with pytest.raises(error):
-        _capacity(value)
+        _panels(value)
 
 
-def test_a_stored_available_capacity_keeps_a_number_and_a_missing_value() -> None:
-    assert (_capacity(None), _capacity(2), _capacity(1.5), _capacity(0)) == (None, 2, 1.5, 0)
+def test_a_stored_panel_figure_keeps_a_number_and_a_missing_value() -> None:
+    assert (_panels(None), _panels(2), _panels(1.5)) == (None, 2, 1.5)
+
+
+@pytest.mark.parametrize(
+    ("value", "error"),
+    [
+        ((3,), TypeError),
+        ([3, True], TypeError),
+        ([3, "7"], TypeError),
+        ([7, 3], ValueError),
+        ([3, 3], ValueError),
+        ([0, 3], ValueError),
+    ],
+    ids=["tuple", "boolean", "text", "unsorted", "repeated", "zero"],
+)
+def test_stored_stations_that_are_not_ascending_distinct_numbers_are_refused(
+    value: object, error: type[Exception]
+) -> None:
+    with pytest.raises(error):
+        _stations(value)
+
+
+def test_stored_stations_and_effects_decode() -> None:
+    assert (_stations([]), _stations([3, 7])) == ((), (3, 7))
+    assert _effect("stations_out") is OutageEffect.STATIONS_OUT
+    with pytest.raises(ValueError, match="partly"):
+        _effect("partly")
 
 
 @pytest.mark.parametrize("value", [True, "5", 5.0], ids=["boolean", "text", "float"])

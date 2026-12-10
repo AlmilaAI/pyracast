@@ -11,6 +11,8 @@ from pyracast.accounts.acting import ActingRole
 from pyracast.accounts.authorization import ActedBy, WorkspaceAccess, authorize_change
 from pyracast.accounts.models import WorkspaceRole
 from pyracast.errors import DomainError, ErrorCode
+from pyracast.incidents.capacity_in_service import check_capacity_change
+from pyracast.incidents.operations import live_partial_outages
 from pyracast.method_forecasts.outage_runtime import recheck_capacity_history
 from pyracast.plants.calibration_runs import SupersedeReason, supersede_open_runs
 from pyracast.plants.capacity import (
@@ -156,6 +158,8 @@ def record_capacity_change(
     *,
     origin: CapacityOrigin,
 ) -> None:
+    """The caller holds the plant lock that outage writes take too."""
+    check_capacity_change(before, after, live_partial_outages(plant.pk), plant.region.timezone)
     stored = record_capacity(
         plant, after, actor=actor, revision=revision, recorded_at=now, origin=origin
     )

@@ -187,18 +187,15 @@ test("an administrator checks evidence and records an edited, open outage", asyn
                 notes: "",
                 starts_at: "2026-07-14T06:00:00.000Z",
                 ends_at: null,
+                effect: "plant_stopped",
+                stations_out: [],
                 available_dc_mw: null,
-                available_inverter_mw: null,
-                available_export_mw: 1.5,
             });
             outages.push({
                 ...activeOutage,
                 kind: values.kind,
                 title: values.title,
                 starts_at: values.starts_at,
-                available_dc_mw: null,
-                available_inverter_mw: null,
-                available_export_mw: 1.5,
             });
             const saved = {
                 ...sustained,
@@ -243,8 +240,7 @@ test("an administrator checks evidence and records an edited, open outage", asyn
     await form.getByLabel("Type").selectOption("grid");
     await form.getByLabel("Title").fill("Reduced grid export");
     await form.getByLabel("Start", { exact: true }).fill("2026-07-14T09:00");
-    await form.getByLabel("Effect").selectOption("reduced");
-    await form.getByLabel("Power that can still be exported (MW)").fill("1.5");
+    await form.getByLabel("Effect").selectOption("plant_stopped");
     expect(await accessibilityViolations(page, ".outage-candidates")).toEqual(
         [],
     );
@@ -320,9 +316,9 @@ test("an administrator records a possible outage with the default type and unkno
         notes: "",
         starts_at: "2026-07-13T07:00:00.000Z",
         ends_at: null,
+        effect: "unknown",
+        stations_out: [],
         available_dc_mw: null,
-        available_inverter_mw: null,
-        available_export_mw: null,
     });
     await expect(
         page.getByText("Outage recorded from candidate."),

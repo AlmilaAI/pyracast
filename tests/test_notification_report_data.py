@@ -30,7 +30,7 @@ def test_report_uses_the_pinned_issue_and_outage_without_external_work(
     system, plant, delivery, facts = method_email
     selected = issue(facts, TOMORROW, SLOT - timedelta(hours=1), 50)
     monkeypatch.setattr(timezone, "now", lambda: SLOT - timedelta(minutes=1))
-    outage = incident(system, plant, SLOT - timedelta(hours=2), None, available_dc_mw=46)
+    outage = incident(system, plant, SLOT - timedelta(hours=2), None)
     sources = (RequestAttempt, CollectionJob, ForecastSnapshot)
     counts = [model.objects.count() for model in sources]
 
@@ -41,7 +41,7 @@ def test_report_uses_the_pinned_issue_and_outage_without_external_work(
     assert "configuration_id" not in context
     assert tomorrow["issue_id"] == selected.pk
     assert tomorrow["normal"]["energy_mwh"] == 100
-    assert tomorrow["outage"]["energy_mwh"] == 50
+    assert tomorrow["outage"]["energy_mwh"] == 0
     assert tomorrow["outage_status"] == "estimated"
     assert tomorrow["incident_revision_ids"] == [outage.revisions.get().pk]
     assert len(tomorrow["normal"]["intervals"]) == 24
@@ -93,7 +93,7 @@ def test_unknown_reported_outage_keeps_normal_estimate_and_missing_scenario(
 ) -> None:
     system, plant, delivery, facts = method_email
     monkeypatch.setattr(timezone, "now", lambda: SLOT - timedelta(minutes=1))
-    incident(system, plant, SLOT - timedelta(hours=1), None, available_dc_mw=None)
+    incident(system, plant, SLOT - timedelta(hours=1), None, effect="unknown")
     issue(facts, TOMORROW, SLOT - timedelta(hours=1), 50)
     tomorrow = compose(delivery, SLOT).context["days"]
     tomorrow = cast(list[dict[str, Any]], tomorrow)[1]

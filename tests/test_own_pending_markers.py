@@ -215,7 +215,7 @@ def _propose_outage_update(case: RequestCase, actor: User, incident_id: int) -> 
         idempotency_key=uuid4(),
         incident_id=incident_id,
         expected_revision=1,
-        values={**incident_values(), "available_dc_mw": 0},
+        values={**incident_values(), "effect": "plant_stopped"},
     )
 
 
@@ -273,7 +273,7 @@ def test_outage_markers_keep_a_fixed_number_of_queries(monkeypatch: pytest.Monke
                 idempotency_key=uuid4(),
                 incident_id=incident.pk,
                 expected_revision=1,
-                values={**values, "available_dc_mw": 0},
+                values={**values, "effect": "plant_stopped"},
             )
 
     def listed() -> None:
@@ -300,7 +300,7 @@ def test_markers_never_cross_to_another_plant_of_the_same_workspace(
         beside.tenant.pk,
         beside.region.pk,
         sibling.pk,
-        **{**incident_values(), "available_dc_mw": 1.0},
+        **{**incident_values(), "effect": "plant_stopped"},
     )
     client = _signed_in(case.proposer)
 

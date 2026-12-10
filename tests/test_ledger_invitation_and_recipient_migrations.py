@@ -107,6 +107,7 @@ BEFORE_LINK_EXPIRY = {
     "plants": ("plants", "0016_configuration_location"),
     "metering": ("metering", "0011_official_schedule_job_refused_call"),
     "incidents": ("incidents", "0006_outage_reference_selection"),
+    "change_requests": ("change_requests", "0004_schema_naming_convention"),
     "method_forecasts": ("method_forecasts", "0005_outage_shadow_sample"),
 }
 
@@ -148,7 +149,6 @@ def previous_case(schema: Apps, *, rejection_reason: str | None = None) -> Reque
             kind="inverter",
             title="Outage",
             starts_at=NOW - timedelta(hours=2),
-            available_dc_mw=60,
         )
     historical_rows(schema, AuditEvent).create(
         region_id=system.region.pk,
@@ -280,7 +280,7 @@ def test_migrations_close_superseded_invitations_and_keep_every_valid_row() -> N
     alone = invited(case, "e@example.com", START, START + timedelta(days=1))
     invitations = stored(previous_invitations().all())
 
-    migrate(*through_checks())
+    checked = migrate_schema(*through_checks())
 
     assert {table: installed(table) for table in NEW} == NEW
     assert broken_rules() == {}
@@ -295,7 +295,7 @@ def test_migrations_close_superseded_invitations_and_keep_every_valid_row() -> N
         accepted: None,
         alone: None,
     }
-    assert {model: stored(model._default_manager.all()) for model in kept} == kept
+    assert {model: stored(historical_rows(checked, model).all()) for model in kept} == kept
     assert [stored_rows(rows) for rows in reminders] == reminder_rows
     assert AuditEvent.objects.exists()
     assert not AuditEvent.objects.exclude(details={}).exists()

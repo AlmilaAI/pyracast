@@ -6,6 +6,8 @@ import type { ForecastInterval as Interval } from "../forecast-intervals";
 type Schemas = components["schemas"];
 
 export type OutageScenario = Schemas["OutageScenarioOutput"];
+// The names of the figure without and with the outage scenario.
+export type ScenarioNames = { without: string; with: string };
 export type ForecastResult = Schemas["PlantForecastResultOutput"];
 export type RetrospectiveValue = Schemas["RetrospectiveOutput"];
 
@@ -34,10 +36,6 @@ export function dayFigure(
         partial,
         energy: partial ? undefined : summary?.energy_mwh,
     };
-}
-
-export function hasFlag(result: ForecastResult, flag: string) {
-    return result.quality_flags?.includes(flag) ?? false;
 }
 
 export function shownForecastTime(

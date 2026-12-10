@@ -1,0 +1,26 @@
+.stations {
+    min-width: 0;
+    margin: 0 0 var(--space-4);
+    padding: 0;
+    border: 0;
+}
+.grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(3.5rem, 1fr));
+    gap: var(--space-1);
+}
+.station {
+    display: flex;
+    align-items: center;
+    gap: var(--space-1-5);
+    min-width: 44px;
+    min-height: 44px;
+    font-size: 13px;
+    font-weight: 550;
+}
+.station input {
+    width: 18px;
+    height: 18px;
+    margin: 0;
+    accent-color: var(--teal-753);
+}

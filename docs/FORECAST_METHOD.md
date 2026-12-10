@@ -14,6 +14,11 @@ data a forecast is issued is in [flows/forecast-issuance.md](flows/forecast-issu
   (`pyracast.forecast_method.contract.TrackerParams`); a plant with another mounting gets no forecast from it.
 - Days are plant-local, so daylight-saving days have 23 or 25 hours, and the plant facts in force apply per
   day.
+- The DC per day is the capacity in service: the capacity rows scaled by the recorded partial outages of that
+  day (`pyracast.incidents.capacity_in_service`), carried by the input builder, not by the method. Meter
+  hours of a partial outage or of an outage of unknown effect stay in the history; hours of a full outage
+  are left out. The export cap stays the plant's export limit, so near the limit the forecast assumes the
+  stations still in service can reach it.
 - Night hours are 0 MW. A daylight hour without an estimate is missing, never zero.
 - A day that lacks members or history returns no hours and a status naming why
   (`src/pyracast/forecast_method/open_blend.py`).

@@ -621,8 +621,12 @@ const LABELS: Record<Language, Record<string, string>> = {
         day: "Plant local time · UTC",
         data: "Forecast data: Nov 10, 2026, 06:00",
         stale: "Newer forecast data was not available.",
-        total: totalText("Day total", "1.735", "partial estimate"),
-        affected: totalText("With outages", "1.2"),
+        total: totalText("Without full outage", "1.735", "partial estimate"),
+        affected: totalText("With full outage", "1.2"),
+        curve: ", without and with the full outage. See the interval values",
+        legend: "Left bar: without full outage. Right bar: with full outage.",
+        baseColumn: '<th scope="col">Without full outage (MWh)</th>',
+        column: '<th scope="col">With full outage (MWh)</th>',
         heading: "<h1>North field</h1>",
         caption: "<caption>Energy per interval</caption>",
     },
@@ -632,8 +636,12 @@ const LABELS: Record<Language, Record<string, string>> = {
         day: "Santral saati · UTC",
         data: "Tahmin verisi: 10 Kas 2026 06:00",
         stale: "Daha yeni tahmin verisi alınamadı.",
-        total: totalText("Gün toplamı", "1,735", "kısmi tahmin"),
-        affected: totalText("Kesintiler dahil", "1,2"),
+        total: totalText("Tam kesinti olmadan", "1,735", "kısmi tahmin"),
+        affected: totalText("Tam kesinti dahil", "1,2"),
+        curve: ", tam kesinti olmadan ve dahil. Ayrıntılar",
+        legend: "Soldaki çubuk: tam kesinti olmadan. Sağdaki çubuk: tam kesinti dahil.",
+        baseColumn: '<th scope="col">Tam kesinti olmadan (MWh)</th>',
+        column: '<th scope="col">Tam kesinti dahil (MWh)</th>',
         heading: "<h1>North field</h1>",
         caption: "<caption>Aralık başına enerji</caption>",
     },
@@ -888,6 +896,9 @@ if (workerState === "figures")
                     const labels = LABELS[language];
                     for (const label of Object.values(labels))
                         expect(body).toContain(label);
+                    expect(body).not.toMatch(
+                        /normal capacity|normal kapasite|Day total|Gün toplamı|Energy \(MWh\)|Enerji \(MWh\)/,
+                    );
                     expect(links(body)).toContainEqual([
                         "",
                         language === "en" ? "Try again" : "Tekrar dene",
@@ -1050,7 +1061,12 @@ if (workerState === "figures")
                     }),
                 );
                 expect(body).toContain("Outage impact is unknown.");
+                expect(body).toContain(totalText("Without outages", "1.735"));
                 expect(body).toContain(totalText("With outages", "—"));
+                expect(body).toContain(
+                    '<th scope="col">Without outages (MWh)</th>',
+                );
+                expect(body).not.toMatch(/Day total|Energy \(MWh\)/);
             });
 
             const REASONS: [string, string, string][] = [

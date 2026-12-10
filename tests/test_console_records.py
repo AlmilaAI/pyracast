@@ -340,7 +340,7 @@ def test_the_console_lists_the_changes_of_a_visit_oldest_first(
         "title": "Console listed outage",
         "starts_at": (NOW - timedelta(days=1)).isoformat(),
         "ends_at": (NOW - timedelta(hours=23)).isoformat(),
-        "available_dc_mw": 0,
+        "effect": "plant_stopped",
     }
     written = client.post(
         screens.plant_path + "outages/",

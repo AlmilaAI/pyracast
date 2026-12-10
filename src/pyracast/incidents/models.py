@@ -1,6 +1,6 @@
 from django.conf import settings
 from django.contrib.postgres.constraints import ExclusionConstraint
-from django.contrib.postgres.fields import RangeBoundary, RangeOperators
+from django.contrib.postgres.fields import ArrayField, RangeBoundary, RangeOperators
 from django.db import models
 from django.db.models import F, Q
 
@@ -18,6 +18,33 @@ class IncidentKind(models.TextChoices):
     MULTIPLE = "multiple", "Multiple"
 
 
+class OutageEffect(models.TextChoices):
+    PLANT_STOPPED = "plant_stopped", "Plant stopped"
+    STATIONS_OUT = "stations_out", "Inverter stations out"
+    REDUCED_CAPACITY = "reduced_capacity", "Less panel capacity in service"
+    UNKNOWN = "unknown", "Effect unknown"
+
+
+PARTIAL_EFFECTS = (OutageEffect.STATIONS_OUT, OutageEffect.REDUCED_CAPACITY)
+WHOLE_PLANT_EFFECTS = (OutageEffect.PLANT_STOPPED, OutageEffect.UNKNOWN)
+
+
+def effect_shape() -> Q:
+    """Stations only on a stations record and a panel figure only on a panel record."""
+    no_stations, no_panels = Q(stations_out=[]), Q(available_dc_mw__isnull=True)
+    return (
+        (Q(effect=OutageEffect.STATIONS_OUT) & ~no_stations & no_panels)
+        | Q(
+            no_stations,
+            effect=OutageEffect.REDUCED_CAPACITY,
+            available_dc_mw__isnull=False,
+            available_dc_mw__gt=0,
+            available_dc_mw__lt=float("inf"),
+        )
+        | Q(no_stations, no_panels, effect__in=WHOLE_PLANT_EFFECTS)
+    )
+
+
 class IncidentStatus(models.TextChoices):
     ACTIVE = "active", "Active"
     RESOLVED = "resolved", "Resolved"
@@ -28,7 +55,6 @@ CREATE_KEY_FIELDS = ("plant", "created_by", "idempotency_key")
 
 
 class PlantIncident(models.Model):
-    declared_dc_mw = models.FloatField()
     plant = models.ForeignKey("plants.Plant", on_delete=models.PROTECT)
     declared_configuration = models.ForeignKey(
         "plants.PlantConfiguration", on_delete=models.PROTECT
@@ -38,9 +64,11 @@ class PlantIncident(models.Model):
     notes = models.CharField(max_length=2000, blank=True)
     starts_at = models.DateTimeField()
     ends_at = models.DateTimeField(null=True)
+    effect = models.CharField(max_length=20, choices=OutageEffect)
+    # Station numbers within the station count of the capacity row, ascending and distinct.
+    stations_out = ArrayField(models.PositiveSmallIntegerField(), default=list)
+    # MWp of panels still in service over the whole record, whatever the capacity rows say later.
     available_dc_mw = models.FloatField(null=True)
-    available_inverter_mw = models.FloatField(null=True)
-    available_export_mw = models.FloatField(null=True)
     cancelled_at = models.DateTimeField(null=True)
     revision = models.PositiveIntegerField(default=1)
     created_at = models.DateTimeField(auto_now_add=True)
@@ -65,32 +93,15 @@ class PlantIncident(models.Model):
                     ("plant", RangeOperators.EQUAL),
                     (TsTzRange("starts_at", "ends_at", RangeBoundary()), RangeOperators.OVERLAPS),
                 ),
-                condition=Q(cancelled_at__isnull=True),
+                condition=Q(cancelled_at__isnull=True, effect__in=WHOLE_PLANT_EFFECTS),
             ),
             models.CheckConstraint(
                 condition=Q(ends_at__isnull=True) | Q(ends_at__gt=F("starts_at")),
                 name="%(class)s_ends_at_chk",
             ),
             choices_check("kind", IncidentKind),
-            models.CheckConstraint(
-                condition=Q(declared_dc_mw__gt=0, declared_dc_mw__lt=float("inf")),
-                name="%(class)s_declared_dc_mw_chk",
-            ),
-            models.CheckConstraint(
-                condition=Q(available_dc_mw__isnull=True)
-                | Q(available_dc_mw__gte=0, available_dc_mw__lt=float("inf")),
-                name="%(class)s_available_dc_mw_chk",
-            ),
-            models.CheckConstraint(
-                condition=Q(available_inverter_mw__isnull=True)
-                | Q(available_inverter_mw__gte=0, available_inverter_mw__lt=float("inf")),
-                name="%(class)s_available_inverter_mw_chk",
-            ),
-            models.CheckConstraint(
-                condition=Q(available_export_mw__isnull=True)
-                | Q(available_export_mw__gte=0, available_export_mw__lt=float("inf")),
-                name="%(class)s_available_export_mw_chk",
-            ),
+            choices_check("effect", OutageEffect),
+            models.CheckConstraint(condition=effect_shape(), name="%(class)s_effect_shape_chk"),
         )
 
 

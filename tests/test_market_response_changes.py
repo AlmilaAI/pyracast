@@ -1,7 +1,9 @@
 import json
 from collections.abc import Callable
-from datetime import date, datetime, timedelta
+from dataclasses import replace
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
+from typing import Any
 
 import httpx
 import pytest
@@ -9,7 +11,9 @@ from django.contrib.auth.models import User
 from django.utils import timezone
 from django.utils.translation import override
 
+from pyracast.accounts.authorization import Member
 from pyracast.epias import AUTH_URL, TIMEZONE, EpiasClient, OfficialKgupDay
+from pyracast.incidents.operations import save_incident
 from pyracast.irradiance import local_day_bounds
 from pyracast.metering.models import (
     EpiasCollectionJob,
@@ -39,9 +43,10 @@ from pyracast.metering.official_schedules import (
     configure_official_schedule,
 )
 from pyracast.metering.scheduler import enqueue_due_epias_jobs
+from pyracast.method_forecasts.capacity_save import save_capacity
 from pyracast.orchestration.delivery_health import Window, check, delivery_health, listed
-from pyracast.plants.capacity import Row, record_capacity
-from pyracast.plants.measurements import select_measurements
+from pyracast.plants.capacity import Correct, Row, capacity_rows, record_capacity
+from pyracast.plants.measurements import select_measurements, select_plant_meter
 from pyracast.plants.models import CapacityOrigin, Plant, ProductionObservation
 from pyracast.plants.production import production_total
 from pyracast.platform_admin.health import summarize_health
@@ -56,6 +61,7 @@ from tests.support.metering import (
     run_admitted_epias_job,
 )
 from tests.support.metering_settlement import link_settlement
+from tests.support.method_issues import capacity_of
 from tests.support.official_schedule import automatic_mapping, stored_snapshot
 from tests.support.official_schedule_jobs import (
     MIDNIGHT,
@@ -156,6 +162,10 @@ def changed_alarm(now: datetime) -> int:
 
 def nightly_job(monkeypatch: pytest.MonkeyPatch) -> EpiasCollectionJob:
     connected(monkeypatch)
+    return enqueued_night(monkeypatch)
+
+
+def enqueued_night(monkeypatch: pytest.MonkeyPatch) -> EpiasCollectionJob:
     monkeypatch.setattr("pyracast.background.clock.time.monotonic", lambda: 0.0)
     identifiers = enqueue_due_epias_jobs(now=NEXT_NIGHT)
     return EpiasCollectionJob.objects.get(
@@ -866,6 +876,64 @@ def test_an_hour_is_refused_only_above_ten_times_the_power_ceiling(
     assert [
         snapshot.readings[12]["total_mwh"] for snapshot in EpiasSnapshot.objects.filter(job=job)
     ] == stored
+
+
+PARTIAL_OUTAGES: dict[str, dict[str, Any]] = {
+    "stations-out": {
+        "kind": "inverter",
+        "effect": "stations_out",
+        "stations_out": [5],
+        "available_dc_mw": None,
+    },
+    "panels-at-50-mwp": {
+        "kind": "panels",
+        "effect": "reduced_capacity",
+        "stations_out": [],
+        "available_dc_mw": 50,
+    },
+}
+
+
+def partial_outage_all_day(system: System, plant: Plant, day: date, outage: dict[str, Any]) -> None:
+    scope = (Member(system.member), system.tenant.pk, system.region.pk, plant.pk)
+    for row in capacity_rows(capacity_of(plant)):
+        save_capacity(
+            *scope,
+            capacity_of(plant).revision,
+            Correct(replace(row, inverter_station_count=28)),
+        )
+    first_day_out, _ = local_day_bounds(day, TIMEZONE.key)
+    save_incident(
+        *scope, title="Partial outage", notes="", starts_at=first_day_out, ends_at=None, **outage
+    )
+
+
+@pytest.mark.parametrize("outage", [None, *PARTIAL_OUTAGES], ids=["no-outage", *PARTIAL_OUTAGES])
+@pytest.mark.parametrize(
+    ("value", "kept"),
+    [
+        pytest.param(120, True, id="true-reading"),
+        pytest.param(750, True, id="above-the-panels-in-service-below-the-installed-bound"),
+        pytest.param(46_000, False, id="implausible"),
+    ],
+)
+def test_a_partial_outage_keeps_exactly_the_hours_the_plausibility_bound_keeps(
+    monkeypatch: pytest.MonkeyPatch, outage: str | None, value: int, kept: bool
+) -> None:
+    system, plant, _ = connected(monkeypatch)
+    job = enqueued_night(monkeypatch)
+    if outage is not None:
+        partial_outage_all_day(system, plant, job.target_date, PARTIAL_OUTAGES[outage])
+    use_market(monkeypatch, hour_of(value))
+    run_admitted_epias_job(job.pk, now=NEXT_NIGHT)
+    start, end = local_day_bounds(job.target_date, TIMEZONE.key)
+    read_at = datetime.now(UTC)
+
+    rows, dropped = select_plant_meter(plant, start, end, read_at)
+
+    stored = [(stamp, value if stamp.hour == 12 else 1.5) for stamp in hours_of(job.target_date)]
+    assert dropped == 0
+    assert [(row.starts_at, row.energy_mwh) for row in rows] == (stored if kept else [])
 
 
 def test_plan_units_within_the_bound_alone_are_refused_when_their_sum_is_not(

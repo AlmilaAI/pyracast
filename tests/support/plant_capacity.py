@@ -1,21 +1,26 @@
+import json
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
+from io import StringIO
 from typing import Any
 
 import pytest
+from django.core.management import call_command
 from django.test import Client
 from django.utils import timezone
 
+from pyracast.method_forecasts.runtime import deliver_method_issue
 from pyracast.plants.capacity import Row, record_capacity
 from pyracast.plants.models import (
     CapacityOrigin,
+    MethodIssue,
     Plant,
     PlantCapacity,
     PlantCapacityRow,
     PlantMethodFacts,
 )
 from tests.support.domain import System
-from tests.support.method_issues import neutral_plant, region_point
+from tests.support.method_issues import neutral_plant, pending_slot, region_point
 
 MORNING = datetime(2026, 12, 10, 5, 40, tzinfo=UTC)
 TODAY = MORNING.date()
@@ -134,3 +139,26 @@ def make_capacity_site(
 @pytest.fixture
 def capacity_site(monkeypatch: pytest.MonkeyPatch) -> CapacitySite:
     return make_capacity_site(monkeypatch, [FIRST, SECOND])
+
+
+def deliver(site: CapacitySite, slot: datetime) -> list[MethodIssue]:
+    deliver_method_issue(pending_slot(site.plant, slot).pk)
+    return list(
+        MethodIssue.objects.filter(plant=site.plant, reference_at=slot).order_by("target_date")
+    )
+
+
+def exported_inputs(site: CapacitySite, slot: datetime) -> str:
+    report = StringIO()
+    call_command(
+        "forecast_method_status",
+        "--username",
+        site.system.admin.username,
+        "--plant-id",
+        str(site.plant.pk),
+        "--export-inputs",
+        slot.isoformat(),
+        stdout=report,
+    )
+    assert json.loads(report.getvalue())["digests_equal"] is True
+    return report.getvalue()

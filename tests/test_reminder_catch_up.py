@@ -201,9 +201,9 @@ def record_outage(site: Site, monkeypatch: pytest.MonkeyPatch, at: datetime) -> 
         notes="",
         starts_at=at,
         ends_at=None,
+        effect="plant_stopped",
+        stations_out=[],
         available_dc_mw=None,
-        available_inverter_mw=None,
-        available_export_mw=50,
     )
     return list(
         IncidentRevision.objects.filter(incident=incident)
@@ -446,7 +446,7 @@ def test_an_outage_recorded_before_a_late_composition_is_in_its_figures(
     delivery_id = reminder(site.schedule, "08:00", local("09:30"))
     assert process_notification(delivery_id, local("09:30"))
     message = assert_sent(delivery_id, issue_id=fresh.pk, kind="current", due="08:00", stale=False)
-    assert "Includes the recorded outage. Without it: 140.00 MWh." in message.body
+    assert "Includes the recorded full outage. Without it: 140.00 MWh." in message.body
     assert report_day(delivery_id, 1)["incident_revision_ids"] == revisions
 
 
@@ -466,11 +466,11 @@ def test_a_restarted_reminder_waits_for_a_catch_up_issue_and_reports_it_whole(
     message = assert_sent(
         delivery_id, issue_id=catch_up.pk, kind="current", due="10:00", stale=False
     )
-    assert "100.00 MWh" in message.body
-    assert "Includes the recorded outage. Without it: 140.00 MWh." in message.body
+    assert "Tomorrow (Wed 11 Nov 2026): 0.00 MWh" in message.body
+    assert "Includes the recorded full outage. Without it: 140.00 MWh." in message.body
     sheet = attached_sheet(message)
     row = next(cell.row for cell in sheet["A"] if cell.value == datetime(2026, 11, 11))
-    assert (sheet.cell(row, 3).value, sheet.cell(row, 4).value) == (100, 140)
+    assert (sheet.cell(row, 3).value, sheet.cell(row, 4).value) == (0, 140)
     assert report_day(delivery_id, 1)["incident_revision_ids"] == revisions
     assert stored(delivery_id).today_issue_id == same_day.pk
     payload = reminder_schedule_payload(site.schedule, local("10:57"))

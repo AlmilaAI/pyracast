@@ -301,7 +301,7 @@ def confirmed_outage(candidate: OutageCandidate, revision: int) -> dict[str, Any
         "notes": "",
         "starts_at": (candidate.starts_at + HOUR / 2).isoformat(),
         "ends_at": (candidate.starts_at + HOUR).isoformat(),
-        "available_dc_mw": 6,
+        "effect": "plant_stopped",
     }
 
 
@@ -334,9 +334,9 @@ def decide(site: CapacitySite, candidate: OutageCandidate, action: str) -> Outag
                 "notes": "",
                 "starts_at": candidate.starts_at,
                 "ends_at": candidate.starts_at + HOUR,
-                "available_dc_mw": 6,
-                "available_export_mw": None,
-                "available_inverter_mw": None,
+                "effect": "plant_stopped",
+                "stations_out": [],
+                "available_dc_mw": None,
             }
         )
     elif action == "link":

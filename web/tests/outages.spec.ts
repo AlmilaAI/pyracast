@@ -26,18 +26,28 @@ const proposed = answer("ChangeRequestOutput", {
 
 test.use({ timezoneId: "Europe/Istanbul" });
 
+// A partial record covers whole plant days from 3 November; any other record starts at 11:00 on 11 November.
+const PARTIAL_START = "2026-11-02T21:00:00.000Z";
+const isPartialEffect = (effect: unknown) =>
+    effect === "stations_out" || effect === "reduced_capacity";
+
 async function workspace(
     page: Page,
-    unknownImpact = false,
     configurationChanged = false,
     {
         configured = true,
         role = "admin",
         timezone = "Europe/Istanbul",
+        stations = 28,
+        language = "en",
+        capacityRows,
     }: {
         configured?: boolean;
         role?: "admin" | "viewer";
         timezone?: string;
+        stations?: number | null;
+        language?: "en" | "tr";
+        capacityRows?: Schemas["CapacityRowOutput"][];
     } = {},
 ) {
     const paged = <T>(results: T[]) => ({
@@ -52,6 +62,7 @@ async function workspace(
     let outageReads = 0;
     let conflict = false;
     let dropAnswer: (() => void) | null = null;
+    const proposals: unknown[] = [];
     const configuration = {
         id: 31,
         revision: 1,
@@ -80,10 +91,14 @@ async function workspace(
             data = {
                 user: { id: 1, username: "user", email: "user@example.test" },
                 csrf_token: "token",
+                language,
             };
         else if (path === "/api/tenants/")
             data = paged([tenantRow({ id: 1, name: "Tenant", role })]);
-        else if (path.endsWith("/change-requests/")) data = paged([]);
+        else if (path.endsWith("/change-requests/incidents/")) {
+            proposals.push(route.request().postDataJSON());
+            data = proposed;
+        } else if (path.endsWith("/change-requests/")) data = paged([]);
         else if (path.endsWith("/sites/"))
             data = paged([
                 {
@@ -98,13 +113,14 @@ async function workspace(
                         parameters: configuration,
                         capacity: {
                             revision: 1,
-                            rows: [
+                            rows: capacityRows ?? [
                                 {
                                     entry: 1,
                                     first_day: "2026-01-01",
                                     state: "current",
                                     dc_capacity_mw: 5,
                                     export_limit_mw: 4,
+                                    inverter_station_count: stations,
                                 },
                             ],
                         },
@@ -178,7 +194,11 @@ async function workspace(
             }
             if (method === "POST" && path.endsWith("/outages/")) {
                 const { idempotency_key, ...values } = body;
-                expect(values.starts_at).toBe("2026-11-11T08:00:00.000Z");
+                expect(values.starts_at).toBe(
+                    isPartialEffect(values.effect)
+                        ? PARTIAL_START
+                        : "2026-11-11T08:00:00.000Z",
+                );
                 if (!incident || idempotency_key !== createdUnder) {
                     creations++;
                     createdUnder = idempotency_key;
@@ -227,6 +247,7 @@ async function workspace(
                 return;
             }
         } else if (path.endsWith("/forecast/")) {
+            const unknownImpact = incident?.effect === "unknown";
             const intervals = [0, 2, 0].map((power, index) => ({
                 start: `2026-11-12T${String(index + 8).padStart(2, "0")}:00:00Z`,
                 end: `2026-11-12T${String(index + 9).padStart(2, "0")}:00:00Z`,
@@ -249,7 +270,8 @@ async function workspace(
                 source_kind: "forecasts",
                 result,
                 outage_scenario:
-                    incident?.status === "active"
+                    incident?.status === "active" &&
+                    !isPartialEffect(incident.effect)
                         ? {
                               evaluated_at: "2026-11-11T12:00:00Z",
                               status: unknownImpact
@@ -263,20 +285,15 @@ async function workspace(
                                       kind: incident.kind,
                                       starts_at: incident.starts_at,
                                       ends_at: incident.ends_at,
+                                      effect: incident.effect,
+                                      stations_out: incident.stations_out,
                                       available_dc_mw: incident.available_dc_mw,
-                                      available_inverter_mw:
-                                          incident.available_inverter_mw,
-                                      available_export_mw:
-                                          incident.available_export_mw,
                                       declared_configuration_id:
                                           incident.declared_configuration_id,
                                   },
                               ],
                               result: {
                                   ...result,
-                                  quality_flags: configurationChanged
-                                      ? ["outage_configuration_changed"]
-                                      : [],
                                   energy_mwh: unknownImpact ? null : 0,
                                   partial_energy_mwh: 0,
                                   intervals: intervals.map((row) => ({
@@ -295,6 +312,7 @@ async function workspace(
     await page.getByRole("button", { name: /Outage plant/ }).click();
     return {
         reads: () => outageReads,
+        proposals: () => proposals,
         incident: () => incident,
         creations: () => creations,
         conflict: () => {
@@ -314,7 +332,7 @@ async function workspace(
     };
 }
 
-async function create(page: Page, impact = "Full outage", panels?: string) {
+async function create(page: Page, impact = "Full outage") {
     await page.getByRole("button", { name: "Outages", exact: true }).click();
     await page
         .getByRole("button", { name: "Report outage", exact: true })
@@ -322,10 +340,6 @@ async function create(page: Page, impact = "Full outage", panels?: string) {
     await page.getByLabel("Title").fill("Inverter disconnected");
     await page.getByLabel("Start", { exact: true }).fill("2026-11-11T11:00");
     await page.getByLabel("Effect").selectOption({ label: impact });
-    if (panels)
-        await page
-            .getByLabel("Panel capacity still in service (MW)")
-            .fill(panels);
     await page.getByRole("button", { name: "Save", exact: true }).click();
     await expect(
         page.getByRole("heading", {
@@ -335,38 +349,29 @@ async function create(page: Page, impact = "Full outage", panels?: string) {
     ).toBeVisible();
 }
 
-test("outage lifecycle preserves metadata, compares both scenarios and restores one forecast", async ({
+test("a full outage's lifecycle names the full outage in both figures and restores one forecast", async ({
     page,
 }) => {
     const state = await workspace(page);
     expect(state.reads()).toBe(0);
     await create(page);
     expect(state.incident()).toMatchObject({
-        available_dc_mw: 0,
-        available_inverter_mw: 0,
-        available_export_mw: 0,
+        effect: "plant_stopped",
+        stations_out: [],
+        available_dc_mw: null,
         ends_at: null,
     });
-    await page
-        .getByRole("button", { name: "Edit outage", exact: true })
-        .click();
-    await page.getByLabel("Effect").selectOption("reduced");
-    await page.getByLabel("Panel capacity still in service (MW)").fill("2");
-    await page.getByLabel("Inverter capacity still in service (MW)").fill("1");
-    await page.getByRole("button", { name: "Save" }).click();
-    await expect(
-        page
-            .locator("dl > div")
-            .filter({ hasText: "Panel capacity still in service" })
-            .getByText("2 MW", { exact: true }),
-    ).toBeVisible();
+    await expect(page.getByText("Full outage", { exact: true })).toBeVisible();
     await page.getByRole("button", { name: "Forecast", exact: true }).click();
     await expect(
-        page.locator(".stat").getByText("Without outage", { exact: true }),
+        page.locator(".stat").getByText("Without full outage", { exact: true }),
     ).toBeVisible();
     await expect(
-        page.locator(".stat").getByText("With outage", { exact: true }),
+        page.locator(".stat").getByText("With full outage", { exact: true }),
     ).toBeVisible();
+    await expect(page.locator("section.panel").getByRole("status")).toHaveCount(
+        0,
+    );
     const download = page.waitForEvent("download");
     await page
         .getByRole("button", { name: "Download CSV", exact: true })
@@ -381,10 +386,10 @@ test("outage lifecycle preserves metadata, compares both scenarios and restores 
         Plant: "Outage plant",
         Start: "2026-11-12T12:00:00+03:00",
         End: "2026-11-12T13:00:00+03:00",
-        "Without outage (MWh)": "2",
-        "With outage (MWh)": "0",
-        "Average power without outage (MW)": "2",
-        "Average power with outage (MW)": "0",
+        "Without full outage (MWh)": "2",
+        "With full outage (MWh)": "0",
+        "Average power without full outage (MW)": "2",
+        "Average power with full outage (MW)": "0",
     });
     await page.getByRole("button", { name: "Outages", exact: true }).click();
     await expect(
@@ -398,14 +403,14 @@ test("outage lifecycle preserves metadata, compares both scenarios and restores 
     await expect(page.getByText("Ended", { exact: true })).toBeVisible();
     expect(state.incident()).toMatchObject({
         ends_at: "2026-11-11T11:00:00.000Z",
-        revision: 3,
+        revision: 2,
     });
     await page.getByRole("button", { name: "Forecast", exact: true }).click();
     await expect(
         page.locator(".stat").getByText("Daily total", { exact: true }),
     ).toBeVisible();
     await expect(
-        page.locator(".stat").getByText("With outage", { exact: true }),
+        page.locator(".stat").getByText("With full outage", { exact: true }),
     ).toHaveCount(0);
 });
 
@@ -426,9 +431,8 @@ test("a failed reload after saving keeps the outages until a retry loads them", 
     await page
         .getByRole("button", { name: "Edit outage", exact: true })
         .click();
-    await page.getByLabel("Effect").selectOption("reduced");
-    await page.getByLabel("Panel capacity still in service (MW)").fill("2");
-    await page.getByLabel("Inverter capacity still in service (MW)").fill("1");
+    await page.getByLabel("Effect").selectOption("reduced_capacity");
+    await page.getByLabel("Panel capacity still in service (MWp)").fill("2");
     unavailable = true;
     await page.getByRole("button", { name: "Save" }).click();
     const notice = page
@@ -450,7 +454,7 @@ test("a failed reload after saving keeps the outages until a retry loads them", 
         page
             .locator("dl > div")
             .filter({ hasText: "Panel capacity still in service" })
-            .getByText("2 MW", { exact: true }),
+            .getByText("2\u00a0MWp", { exact: true }),
     ).toBeVisible();
 });
 
@@ -511,8 +515,8 @@ test("an edit saved again after its answer was lost closes as saved, shows the o
     await page
         .getByRole("button", { name: "Edit outage", exact: true })
         .click();
-    await page.getByLabel("Effect").selectOption("reduced");
-    await page.getByLabel("Panel capacity still in service (MW)").fill("2.50");
+    await page.getByLabel("Effect").selectOption("reduced_capacity");
+    await page.getByLabel("Panel capacity still in service (MWp)").fill("2.50");
     await page.getByLabel("Notes (optional)").fill(" Replaced fuse ");
     const save = page.getByRole("button", { name: "Save" });
     const dropped = state.dropAnswer();
@@ -532,7 +536,7 @@ test("an edit saved again after its answer was lost closes as saved, shows the o
         page
             .locator("dl > div")
             .filter({ hasText: "Panel capacity still in service" })
-            .getByText("2.5 MW", { exact: true }),
+            .getByText("2.5\u00a0MWp", { exact: true }),
     ).toBeVisible();
     await expect(
         page.getByText("Someone changed this outage after you opened it."),
@@ -588,7 +592,7 @@ test("an edit that ends an active outage, saved again after its answer was lost,
 test("a first save that meets an outage someone else saved with the same values shows the stale notice and saves only when asked", async ({
     page,
 }) => {
-    const state = await workspace(page, false, true);
+    const state = await workspace(page, true);
     await create(page);
     const revisions: unknown[] = [];
     page.on("request", (request) => {
@@ -666,12 +670,12 @@ test("an edit sent again after an unanswered try to an outage cancelled meanwhil
 test("unknown impact remains missing and stale edits show a conflict", async ({
     page,
 }) => {
-    const state = await workspace(page, true, true);
+    const state = await workspace(page, true);
     await create(page, "Effect unknown");
     expect(state.incident()).toMatchObject({
+        effect: "unknown",
+        stations_out: [],
         available_dc_mw: null,
-        available_inverter_mw: null,
-        available_export_mw: null,
     });
     await expect(
         page.getByText(
@@ -680,8 +684,12 @@ test("unknown impact remains missing and stale edits show a conflict", async ({
     ).toBeVisible();
     await page.getByRole("button", { name: "Forecast", exact: true }).click();
     await expect(page.locator("section.panel").getByRole("status")).toHaveText(
-        "Outage impact is unknown. Enter the capacity still in service in the outage record.",
+        "Outage impact is unknown. Enter the stations out or the panel capacity still in service in the outage record; the next forecast includes it.",
     );
+    await expect(
+        page.locator(".stat").getByText("Without outage", { exact: true }),
+    ).toBeVisible();
+    await expect(page.getByText(/full outage/i)).toHaveCount(0);
     await expect(
         page.getByRole("columnheader", {
             name: "With outage (MWh)",
@@ -695,15 +703,19 @@ test("unknown impact remains missing and stale edits show a conflict", async ({
     ).toHaveCount(1);
 });
 
-test("changed technical details under an outage with entered capacity ask for a check of that capacity", async ({
+test("a record of stations out shows no second figure and no notice on the forecast", async ({
     page,
 }) => {
-    const state = await workspace(page, true, true);
-    await create(page, "Partial outage", "2");
-    expect(state.incident()).toMatchObject({ available_dc_mw: 2 });
+    const state = await workspace(page, true);
+    await reportStations(page, [10, 12]);
+    expect(state.incident()).toMatchObject({ effect: "stations_out" });
     await page.getByRole("button", { name: "Forecast", exact: true }).click();
-    await expect(page.locator("section.panel").getByRole("status")).toHaveText(
-        "Outage impact is unknown. Technical details changed. Check the capacity in the outage record.",
+    await expect(
+        page.locator(".stat").getByText("Daily total", { exact: true }),
+    ).toBeVisible();
+    await expect(page.getByText(/with (full )?outage/i)).toHaveCount(0);
+    await expect(page.locator("section.panel").getByRole("status")).toHaveCount(
+        0,
     );
 });
 
@@ -719,8 +731,8 @@ test("a stale edit keeps what was typed, shows what changed and saves only when 
     await page
         .getByRole("button", { name: "Edit outage", exact: true })
         .click();
-    await page.getByLabel("Effect").selectOption("reduced");
-    await page.getByLabel("Panel capacity still in service (MW)").fill("2");
+    await page.getByLabel("Effect").selectOption("reduced_capacity");
+    await page.getByLabel("Panel capacity still in service (MWp)").fill("2");
     state.conflict();
     await page.getByRole("button", { name: "Save" }).click();
     await expect(
@@ -732,7 +744,7 @@ test("a stale edit keeps what was typed, shows what changed and saves only when 
         page.getByText("Title: Inverter disconnected → Changed meanwhile"),
     ).toBeVisible();
     await expect(
-        page.getByLabel("Panel capacity still in service (MW)"),
+        page.getByLabel("Panel capacity still in service (MWp)"),
     ).toHaveValue("2");
     expect(writes).toHaveLength(1);
     expect(state.incident()).toMatchObject({
@@ -755,7 +767,7 @@ const conflictWords = {
     en: {
         edit: "Edit outage",
         save: "Save",
-        row: "Inverter capacity still in service (MW): 0 MW → 1.5 MW",
+        row: "Panel capacity still in service (MWp): — → 1.5\u00a0MWp",
         apply: "Someone else changed it meanwhile. Try again to apply your change to the current version, or discard your change.",
         gone: ["Available inverter", "Save again"],
         revision: "now revision 2",
@@ -763,7 +775,7 @@ const conflictWords = {
     tr: {
         edit: "Kesintiyi düzenle",
         save: "Kaydet",
-        row: "Devrede kalan inverter gücü (MW): 0 MW → 1,5 MW",
+        row: "Devrede kalan panel gücü (MWp): — → 1,5\u00a0MWp",
         apply: "Bu arada başka biri değiştirdi. Değişikliğinizi güncel sürüme uygulamak için tekrar deneyin ya da değişikliğinizi bırakın.",
         gone: ["Kullanılabilir evirici", "yeniden kaydedin"],
         revision: "şimdi 2. sürüm",
@@ -798,7 +810,7 @@ for (const language of ["en", "tr"] as const)
         await page
             .getByRole("button", { name: words.edit, exact: true })
             .click();
-        state.elsewhere({ available_inverter_mw: 1.5 });
+        state.elsewhere({ effect: "reduced_capacity", available_dc_mw: 1.5 });
         await page
             .getByRole("button", { name: words.save, exact: true })
             .click();
@@ -819,37 +831,22 @@ test("an outage card and its editor show a capacity still in service with every 
     await page
         .getByRole("button", { name: "Edit outage", exact: true })
         .click();
-    await page.getByLabel("Effect").selectOption("reduced");
+    await page.getByLabel("Effect").selectOption("reduced_capacity");
     await page
-        .getByLabel("Panel capacity still in service (MW)")
+        .getByLabel("Panel capacity still in service (MWp)")
         .fill("2.345678");
     await page.getByRole("button", { name: "Save" }).click();
     const panels = page
         .locator("dl > div")
         .filter({ hasText: "Panel capacity still in service" })
         .locator("dd");
-    await expect(panels).toHaveJSProperty("textContent", "2.345678\u00a0MW");
+    await expect(panels).toHaveJSProperty("textContent", "2.345678\u00a0MWp");
     await page
         .getByRole("button", { name: "Edit outage", exact: true })
         .click();
     await expect(
-        page.getByLabel("Panel capacity still in service (MW)"),
+        page.getByLabel("Panel capacity still in service (MWp)"),
     ).toHaveValue("2.345678");
-});
-
-test("the capacities of a partial outage are described as left blank when unknown", async ({
-    page,
-}) => {
-    await workspace(page);
-    await create(page);
-    await page
-        .getByRole("button", { name: "Edit outage", exact: true })
-        .click();
-    await page.getByLabel("Effect").selectOption("reduced");
-    await expect(
-        page.getByRole("group", { name: "Partial outage" }),
-    ).toHaveAccessibleDescription("Leave blank if unknown.");
-    await expect(page.getByText("Leave blank if unknown.")).toHaveCount(1);
 });
 
 test("the outage export waits for the list reloaded after a stale edit", async ({
@@ -966,7 +963,7 @@ for (const role of ["admin", "viewer"] as const) {
     test(`without a plant configuration the ${role} cannot report an outage and sees why`, async ({
         page,
     }) => {
-        await workspace(page, false, false, { configured: false, role });
+        await workspace(page, false, { configured: false, role });
         await page
             .getByRole("button", { name: "Outages", exact: true })
             .click();
@@ -981,7 +978,7 @@ for (const role of ["admin", "viewer"] as const) {
     });
 }
 
-test("reduced capacity needs at least one available value", async ({
+test("less panel capacity needs the panel capacity still in service", async ({
     page,
 }) => {
     const state = await workspace(page);
@@ -991,36 +988,18 @@ test("reduced capacity needs at least one available value", async ({
         .click();
     await page.getByLabel("Title").fill("Inverter disconnected");
     await page.getByLabel("Start", { exact: true }).fill("2026-11-11T11:00");
-    await page.getByLabel("Effect").selectOption("reduced");
+    await page.getByLabel("Effect").selectOption("reduced_capacity");
     await page.getByRole("button", { name: "Save", exact: true }).click();
     await expect(
         page.getByRole("alert").filter({
             hasText:
-                "Enter at least one capacity still in service, or choose Effect unknown.",
+                "Enter the panel capacity still in service, or choose Effect unknown.",
         }),
     ).toBeVisible();
     expect(state.incident()).toBeNull();
 });
 
-test("capacity inputs show the declared ceiling", async ({ page }) => {
-    await workspace(page);
-    await page.getByRole("button", { name: "Outages", exact: true }).click();
-    await page
-        .getByRole("button", { name: "Report outage", exact: true })
-        .click();
-    await page.getByLabel("Effect").selectOption("reduced");
-    await expect(
-        page.getByLabel("Panel capacity still in service (MW)"),
-    ).toHaveAttribute("max", "5");
-    await expect(
-        page.getByLabel("Inverter capacity still in service (MW)"),
-    ).toHaveAttribute("max", "4");
-    await expect(
-        page.getByLabel("Power that can still be exported (MW)"),
-    ).toHaveAttribute("max", "4");
-});
-
-test("the outage form says how to record faults, a changing capacity and an unknown capacity", async ({
+test("the panel capacity input shows the panel capacity as its ceiling", async ({
     page,
 }) => {
     await workspace(page);
@@ -1028,27 +1007,44 @@ test("the outage form says how to record faults, a changing capacity and an unkn
     await page
         .getByRole("button", { name: "Report outage", exact: true })
         .click();
+    await page.getByLabel("Effect").selectOption("reduced_capacity");
     await expect(
-        page.getByText("Record faults at the same time as one outage.", {
-            exact: true,
-        }),
-    ).toBeVisible();
+        page.getByLabel("Panel capacity still in service (MWp)"),
+    ).toHaveAttribute("max", "5");
+    await expect(page.getByLabel(/Inverter capacity|exported/)).toHaveCount(0);
+});
+
+test("the outage form says how to record faults, stations coming back and the panel total", async ({
+    page,
+}) => {
+    await workspace(page);
+    await page.getByRole("button", { name: "Outages", exact: true }).click();
+    await page
+        .getByRole("button", { name: "Report outage", exact: true })
+        .click();
+    const backdate =
+        "Enter the day the fault began, even if it was weeks ago. From the next forecast update, the loss is counted from that day.";
+    await expect(page.getByText(backdate, { exact: true })).toHaveCount(0);
+    await page.getByLabel("Effect").selectOption("stations_out");
     await expect(
         page.getByText(
-            "If the capacity changes, end this outage and record the new capacity as a new one.",
+            "Record each fault separately. A station named in two records counts once.",
+            { exact: true },
+        ),
+    ).toBeVisible();
+    await page.getByLabel("Effect").selectOption("reduced_capacity");
+    await expect(page.getByText(backdate, { exact: true })).toBeVisible();
+    await expect(
+        page.getByText(
+            "Enter the total panel capacity still in service, counting every fault on those days. If it changes, end this outage and record the new total from that day.",
             { exact: true },
         ),
     ).toBeVisible();
     await expect(
-        page.getByText("Leave blank if unknown.", { exact: true }),
-    ).toHaveCount(0);
-    await page.getByLabel("Effect").selectOption("reduced");
-    await expect(
-        page.getByText("Leave blank if unknown.", { exact: true }),
-    ).toBeVisible();
-    await expect(
-        page.getByLabel("Panel capacity still in service (MW)"),
-    ).toHaveAccessibleDescription("The technical details allow at most 5 MW.");
+        page.getByLabel("Panel capacity still in service (MWp)"),
+    ).toHaveAccessibleDescription(
+        "Enter less than the panel capacity of 5 MWp.",
+    );
 });
 
 test("an emptied resolution is refused before it is sent", async ({ page }) => {
@@ -1123,7 +1119,7 @@ type OutageRow = Schemas["IncidentListOutput"];
 test("editing only an outage title keeps the start in the second occurrence of a repeated hour", async ({
     page,
 }) => {
-    const state = await workspace(page, false, false, {
+    const state = await workspace(page, false, {
         timezone: "Europe/Berlin",
     });
     state.elsewhere({
@@ -1165,9 +1161,9 @@ function listedOutage(
         notes: "",
         starts_at: "2026-11-09T08:00:00Z",
         ends_at: null,
+        effect: "unknown",
+        stations_out: [],
         available_dc_mw: null,
-        available_inverter_mw: null,
-        available_export_mw: null,
         status: "active",
         declared_configuration_id: 31,
         created_at: "2026-11-09T08:10:00Z",
@@ -2054,4 +2050,445 @@ test("a conflict whose reload repeats the limit already listed while the change 
         editor.getByRole("button", { name: "Send for approval", exact: true }),
     ).toHaveCount(0);
     await expect(editor.getByLabel("Title")).toHaveValue("Inverter replaced");
+});
+
+const stationWords = {
+    en: {
+        outages: "Outages",
+        report: "Report outage",
+        title: "Title",
+        effect: "Effect",
+        option: "Inverter stations out",
+        station: (number: number) => `Station ${number}`,
+        firstDay: "First day out",
+        backDayOptional: "Back in service on (optional)",
+        save: "Save",
+        card: (numbers: string) => `Stations out: ${numbers}`,
+        end: "End outage",
+        backDay: "Back in service on",
+    },
+    tr: {
+        outages: "Kesintiler",
+        report: "Kesinti bildir",
+        title: "Başlık",
+        effect: "Etki",
+        option: "İnverter istasyonları devre dışı",
+        station: (number: number) => `İstasyon ${number}`,
+        firstDay: "Devre dışı ilk gün",
+        backDayOptional: "Yeniden devrede olduğu gün (isteğe bağlı)",
+        save: "Kaydet",
+        card: (numbers: string) => `Devre dışı istasyonlar: ${numbers}`,
+        end: "Kesintiyi sonlandır",
+        backDay: "Yeniden devrede olduğu gün",
+    },
+};
+
+async function openStationsForm(page: Page, words = stationWords.en) {
+    await page
+        .getByRole("button", { name: words.outages, exact: true })
+        .click();
+    await page.getByRole("button", { name: words.report, exact: true }).click();
+    await page.getByLabel(words.title).fill("Inverter disconnected");
+    await page.getByLabel(words.effect).selectOption({ label: words.option });
+}
+
+async function reportStations(
+    page: Page,
+    numbers: number[],
+    words = stationWords.en,
+) {
+    await openStationsForm(page, words);
+    await page.getByLabel(words.firstDay, { exact: true }).fill("2026-11-03");
+    for (const number of numbers)
+        await page
+            .getByRole("checkbox", { name: words.station(number), exact: true })
+            .check();
+    await page.getByRole("button", { name: words.save, exact: true }).click();
+    await expect(
+        page.getByText(words.card(numbers.join(", ")), { exact: true }),
+    ).toBeVisible();
+}
+
+const overflows = (page: Page) =>
+    page.evaluate(
+        () =>
+            document.documentElement.scrollWidth >
+            document.documentElement.clientWidth,
+    );
+
+for (const language of ["en", "tr"] as const)
+    for (const width of [360, 1280])
+        test(`stations out are chosen by number and entered and ended as plant days (${language}, ${width} px)`, async ({
+            page,
+        }) => {
+            await page.setViewportSize({ width, height: 900 });
+            const state = await workspace(page, false, { language });
+            const words = stationWords[language];
+            await openStationsForm(page, words);
+            await expect(
+                page.getByRole("checkbox", {
+                    name: /^(Station|İstasyon) \d+$/,
+                }),
+            ).toHaveCount(28);
+            for (const label of [words.firstDay, words.backDayOptional])
+                await expect(
+                    page.getByLabel(label, { exact: true }),
+                ).toHaveAttribute("type", "date");
+            await expect(page.getByLabel(/^(Start|Başlangıç)$/)).toHaveCount(0);
+            const target = await page
+                .locator("label")
+                .filter({
+                    has: page.getByRole("checkbox", {
+                        name: words.station(28),
+                        exact: true,
+                    }),
+                })
+                .boundingBox();
+            expect(target?.width).toBeGreaterThanOrEqual(44);
+            expect(target?.height).toBeGreaterThanOrEqual(44);
+            expect(await overflows(page)).toBe(false);
+            await page
+                .getByLabel(words.firstDay, { exact: true })
+                .fill("2026-11-03");
+            for (const number of [10, 12])
+                await page
+                    .getByRole("checkbox", {
+                        name: words.station(number),
+                        exact: true,
+                    })
+                    .check();
+            await page
+                .getByRole("button", { name: words.save, exact: true })
+                .click();
+            await expect(
+                page.getByText(words.card("10, 12"), { exact: true }),
+            ).toBeVisible();
+            expect(state.incident()).toMatchObject({
+                effect: "stations_out",
+                stations_out: [10, 12],
+                available_dc_mw: null,
+                starts_at: PARTIAL_START,
+                ends_at: null,
+            });
+            await page
+                .getByRole("button", { name: words.end, exact: true })
+                .click();
+            const back = page.getByLabel(words.backDay, { exact: true });
+            await expect(back).toHaveAttribute("type", "date");
+            await expect(back).toHaveAttribute("min", "2026-11-04");
+            await back.fill("2026-11-08");
+            await page.getByRole("button", { name: words.end }).click();
+            await expect
+                .poll(() => state.incident()?.ends_at)
+                .toBe("2026-11-07T21:00:00.000Z");
+        });
+
+test("a hundred stations stay usable on a 360 px screen", async ({ page }) => {
+    await page.setViewportSize({ width: 360, height: 800 });
+    await workspace(page, false, { stations: 100 });
+    await openStationsForm(page);
+    await expect(
+        page.getByRole("checkbox", { name: /^Station \d+$/ }),
+    ).toHaveCount(100);
+    expect(await overflows(page)).toBe(false);
+    const last = page.getByRole("checkbox", {
+        name: "Station 100",
+        exact: true,
+    });
+    await last.check();
+    await expect(last).toBeChecked();
+    const target = await page
+        .locator("label")
+        .filter({ has: last })
+        .boundingBox();
+    expect(target?.width).toBeGreaterThanOrEqual(44);
+    expect(target?.height).toBeGreaterThanOrEqual(44);
+});
+
+for (const role of ["admin", "viewer"] as const)
+    test(`a capacity row without a station count tells the ${role} how to get one`, async ({
+        page,
+    }) => {
+        await workspace(page, false, { role, stations: null });
+        await openStationsForm(page);
+        await expect(page.getByRole("checkbox")).toHaveCount(0);
+        const missing = page.getByRole("link", {
+            name: "Enter the number of inverter stations under Capacity first.",
+            exact: true,
+        });
+        const viewer = page.getByText(
+            "Ask the workspace administrator to enter the station count.",
+            { exact: true },
+        );
+        if (role === "admin") {
+            await expect(missing).toHaveAttribute(
+                "href",
+                "/app/w/1/plants/11/settings/",
+            );
+            await expect(viewer).toHaveCount(0);
+        } else {
+            await expect(viewer).toBeVisible();
+            await expect(missing).toHaveCount(0);
+        }
+    });
+
+test("a stale save keeps the chosen stations and saves them when asked", async ({
+    page,
+}) => {
+    const state = await workspace(page);
+    await reportStations(page, [10, 12]);
+    await page
+        .getByRole("button", { name: "Edit outage", exact: true })
+        .click();
+    const editor = page.getByRole("region", { name: "Edit outage" });
+    await expect(
+        editor.getByRole("checkbox", { name: "Station 10", exact: true }),
+    ).toBeChecked();
+    await editor
+        .getByRole("checkbox", { name: "Station 14", exact: true })
+        .check();
+    state.conflict();
+    await editor.getByRole("button", { name: "Save" }).click();
+    await expect(
+        page.getByRole("alert").filter({
+            hasText: "Someone changed this outage after you opened it.",
+        }),
+    ).toBeVisible();
+    for (const number of [10, 12, 14])
+        await expect(
+            editor.getByRole("checkbox", {
+                name: `Station ${number}`,
+                exact: true,
+            }),
+        ).toBeChecked();
+    await editor.getByRole("button", { name: "Save" }).click();
+    await expect(editor).toHaveCount(0);
+    expect(state.incident()).toMatchObject({
+        revision: 3,
+        title: "Inverter disconnected",
+        stations_out: [10, 12, 14],
+    });
+});
+
+test("a stations record needs at least one station before it is sent", async ({
+    page,
+}) => {
+    const state = await workspace(page);
+    await openStationsForm(page);
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(
+        page
+            .getByRole("alert")
+            .filter({ hasText: "Choose the stations that are out." }),
+    ).toBeVisible();
+    expect(state.incident()).toBeNull();
+});
+
+test("a day after today is refused before it is sent", async ({ page }) => {
+    const state = await workspace(page);
+    await openStationsForm(page);
+    const firstDay = page.getByLabel("First day out", { exact: true });
+    await expect(firstDay).toHaveAttribute("max", "2026-11-11");
+    await firstDay.fill("2026-11-12");
+    await page
+        .getByRole("checkbox", { name: "Station 1", exact: true })
+        .check();
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    expect(
+        await firstDay.evaluate(
+            (input: HTMLInputElement) => input.validity.rangeOverflow,
+        ),
+    ).toBe(true);
+    expect(state.incident()).toBeNull();
+});
+
+test("a fault under an earlier capacity row is entered while a later row is planned", async ({
+    page,
+}) => {
+    const row = (
+        entry: number,
+        first_day: string,
+        state: Schemas["CapacityRowOutput"]["state"],
+        inverter_station_count: number,
+    ) => ({
+        entry,
+        first_day,
+        state,
+        dc_capacity_mw: 5,
+        export_limit_mw: 4,
+        inverter_station_count,
+    });
+    const state = await workspace(page, false, {
+        capacityRows: [
+            row(3, "2026-12-01", "planned", 32),
+            row(2, "2026-11-05", "current", 30),
+            row(1, "2026-01-01", "past", 28),
+        ],
+    });
+    await openStationsForm(page);
+    const stations = page.getByRole("checkbox", { name: /^Station \d+$/ });
+    const firstDay = page.getByLabel("First day out", { exact: true });
+    await expect(firstDay).toHaveAttribute("min", "2026-01-01");
+    await expect(stations).toHaveCount(30);
+    await firstDay.fill("2025-12-31");
+    await expect(stations).toHaveCount(0);
+    await firstDay.fill("2026-11-03");
+    await expect(stations).toHaveCount(28);
+    await page
+        .getByLabel("Back in service on (optional)", { exact: true })
+        .fill("2026-11-05");
+    await page
+        .getByRole("checkbox", { name: "Station 28", exact: true })
+        .check();
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(
+        page.getByText("Stations out: 28", { exact: true }),
+    ).toBeVisible();
+    expect(state.incident()).toMatchObject({
+        stations_out: [28],
+        starts_at: PARTIAL_START,
+        ends_at: "2026-11-04T21:00:00.000Z",
+    });
+});
+
+test("a Turkish administrator is sent to the section named Kurulu güç for a station count", async ({
+    page,
+}) => {
+    await workspace(page, false, { stations: null, language: "tr" });
+    await openStationsForm(page, stationWords.tr);
+    await expect(
+        page.getByRole("link", {
+            name: "Önce Kurulu güç bölümüne inverter istasyonu sayısını girin.",
+            exact: true,
+        }),
+    ).toBeVisible();
+});
+
+test("the station help shows only with the stations effect", async ({
+    page,
+}) => {
+    await workspace(page);
+    await page.getByRole("button", { name: "Outages", exact: true }).click();
+    await page
+        .getByRole("button", { name: "Report outage", exact: true })
+        .click();
+    const reporting = page.getByText(
+        "Record each fault separately. A station named in two records counts once.",
+        { exact: true },
+    );
+    const editing = page.getByText(
+        /^When the stations are back, end this outage/,
+    );
+    await expect(page.getByLabel("Start", { exact: true })).toBeVisible();
+    await expect(reporting).toHaveCount(0);
+    await expect(editing).toHaveCount(0);
+    await page
+        .getByLabel("Effect")
+        .selectOption({ label: "Inverter stations out" });
+    await expect(reporting).toBeVisible();
+    await expect(editing).toHaveCount(0);
+    await page.getByLabel("Title").fill("Inverter disconnected");
+    await page.getByLabel("First day out", { exact: true }).fill("2026-11-03");
+    await page
+        .getByRole("checkbox", { name: "Station 2", exact: true })
+        .check();
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await page
+        .getByRole("button", { name: "Edit outage", exact: true })
+        .click();
+    await expect(
+        page.getByText(
+            "When the stations are back, end this outage on the day they are back in service. If only some are back, end it on that day and record the stations still out from that day.",
+            { exact: true },
+        ),
+    ).toBeVisible();
+});
+
+test("changing the effect keeps the period the operator entered", async ({
+    page,
+}) => {
+    const state = await workspace(page);
+    await page.getByRole("button", { name: "Outages", exact: true }).click();
+    await page
+        .getByRole("button", { name: "Report outage", exact: true })
+        .click();
+    await page.getByLabel("Title").fill("Inverter disconnected");
+    const effect = page.getByLabel("Effect");
+    await page.getByLabel("Start", { exact: true }).fill("2026-11-03T09:30");
+    await page
+        .getByLabel("End (optional)", { exact: true })
+        .fill("2026-11-05T10:00");
+    await effect.selectOption({ label: "Inverter stations out" });
+    const firstDay = page.getByLabel("First day out", { exact: true });
+    await expect(firstDay).toHaveValue("2026-11-03");
+    await expect(firstDay).toHaveAttribute("min", "2026-01-01");
+    await expect(
+        page.getByLabel("Back in service on (optional)", { exact: true }),
+    ).toHaveValue("2026-11-05");
+    await effect.selectOption({ label: "Full outage" });
+    await expect(page.getByLabel("Start", { exact: true })).toHaveValue(
+        "2026-11-03T09:30",
+    );
+    await expect(
+        page.getByLabel("End (optional)", { exact: true }),
+    ).toHaveValue("2026-11-05T10:00");
+    await effect.selectOption({ label: "Inverter stations out" });
+    await page
+        .getByRole("checkbox", { name: "Station 2", exact: true })
+        .check();
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(
+        page.getByText("Stations out: 2", { exact: true }),
+    ).toBeVisible();
+    expect(state.incident()).toMatchObject({
+        starts_at: PARTIAL_START,
+        ends_at: "2026-11-04T21:00:00.000Z",
+    });
+});
+
+test("a stations record without a station names the station group", async ({
+    page,
+}) => {
+    await workspace(page);
+    await openStationsForm(page);
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    const group = page.getByRole("group", { name: "Stations out" });
+    await expect(
+        group.getByText("Choose the stations that are out.", { exact: true }),
+    ).toBeVisible();
+    await page
+        .getByRole("alert")
+        .getByRole("button", {
+            name: "Stations out: Choose the stations that are out.",
+        })
+        .click();
+    await expect(
+        page.getByRole("checkbox", { name: "Station 1", exact: true }),
+    ).toBeFocused();
+});
+
+test("a viewer's stations record is sent as a proposal with plant days", async ({
+    page,
+}) => {
+    const state = await workspace(page, false, { role: "viewer" });
+    await openStationsForm(page);
+    await page.getByLabel("First day out", { exact: true }).fill("2026-11-03");
+    await page
+        .getByRole("checkbox", { name: "Station 3", exact: true })
+        .check();
+    await page
+        .getByRole("button", { name: "Send for approval", exact: true })
+        .click();
+    await expect.poll(() => state.proposals().length).toBe(1);
+    expect(state.proposals()[0]).toMatchObject({
+        action: "create",
+        values: {
+            effect: "stations_out",
+            stations_out: [3],
+            available_dc_mw: null,
+            starts_at: PARTIAL_START,
+            ends_at: null,
+        },
+    });
+    expect(state.incident()).toBeNull();
 });

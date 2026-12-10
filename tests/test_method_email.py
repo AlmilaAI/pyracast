@@ -9,6 +9,7 @@ from django.utils import timezone
 
 from pyracast.accounts.authorization import Member
 from pyracast.incidents.operations import save_incident
+from pyracast.irradiance import local_day_bounds
 from pyracast.notifications.jobs import process_notification
 from pyracast.notifications.mail import build_message
 from pyracast.notifications.models import NotificationDelivery
@@ -18,6 +19,7 @@ from tests.support.domain import System
 from tests.support.method_email import MORNING, TODAY, TOMORROW, UPDATE_LEAD, issue, morning_sends
 from tests.support.method_email import local_mail as local_mail
 from tests.support.method_email import method_email as method_email
+from tests.support.method_issues import count_stations
 from tests.support.notifications import (
     SLOT,
     attached_sheet,
@@ -28,18 +30,24 @@ from tests.support.notifications import (
 pytestmark = pytest.mark.django_db(transaction=True)
 
 
-@pytest.mark.parametrize("export", [50, None])
+def sheet_text(sheet: Any) -> str:
+    return " ".join(str(cell.value) for row in sheet.iter_rows() for cell in row if cell.value)
+
+
+@pytest.mark.parametrize("effect", ["plant_stopped", "unknown", "stations_out"])
 def test_method_email_uses_issued_figures_and_only_applies_known_outage_limits(
     method_email: tuple[System, Plant, NotificationDelivery, PlantMethodFacts],
     monkeypatch: pytest.MonkeyPatch,
-    export: int | None,
+    effect: str,
 ) -> None:
     system, plant, delivery, facts = method_email
     _, calibration = meter_and_calibration(system, plant)
     assert calibration.factor == 0.5
     today = issue(facts, TODAY, SLOT - timedelta(hours=24), 80)
     tomorrow = issue(facts, TOMORROW, SLOT - timedelta(hours=1), 70)
+    count_stations(plant, system.admin, SLOT - timedelta(minutes=6))
     monkeypatch.setattr(timezone, "now", lambda: SLOT - timedelta(minutes=5))
+    partial = effect == "stations_out"
     save_incident(
         Member(system.member),
         system.tenant.pk,
@@ -48,11 +56,13 @@ def test_method_email_uses_issued_figures_and_only_applies_known_outage_limits(
         kind="grid",
         title="Grid outage",
         notes="",
-        starts_at=SLOT - timedelta(hours=1),
+        starts_at=local_day_bounds(TODAY, system.region.timezone)[0]
+        if partial
+        else SLOT - timedelta(hours=1),
         ends_at=None,
+        effect=effect,
+        stations_out=[3, 7] if partial else [],
         available_dc_mw=None,
-        available_inverter_mw=None,
-        available_export_mw=export,
     )
 
     with CaptureQueriesContext(connection) as queries:
@@ -71,14 +81,19 @@ def test_method_email_uses_issued_figures_and_only_applies_known_outage_limits(
     message = mail.outbox[0]
     assert "Forecast data: 10 Nov 2026, 09:00 (UTC+3)" in message.body
     sheet = attached_sheet(message)
-    if export is None:
-        assert "The recorded outage is not included in this figure." in message.body
-        assert "Enter the capacity still in service" in message.body
-        assert sheet["C11"].value == 140
-    else:
-        assert "Includes the recorded outage. Without it: 140.00 MWh." in message.body
-        assert sheet["C11"].value == 100
+    if effect == "plant_stopped":
+        assert "Includes the recorded full outage. Without it: 140.00 MWh." in message.body
+        assert "Without full outage (MWh)" in sheet_text(sheet)
+        assert sheet["C11"].value == 0
         assert sheet["D11"].value == 140
+        return
+    assert sheet["C11"].value == 140
+    assert sheet["D11"].value is None
+    assert "full outage" not in message.body + sheet_text(sheet)
+    assert ("The recorded outage is not included in this figure." in message.body) is (
+        effect == "unknown"
+    )
+    assert "Enter the capacity still in service" not in message.body
 
 
 @pytest.mark.parametrize("today_available", [True, False])

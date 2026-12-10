@@ -6,7 +6,7 @@ from typing import Any
 from django.db.models import OuterRef, Subquery
 
 from pyracast.forecasts.faults import decoding
-from pyracast.incidents.models import IncidentRevision
+from pyracast.incidents.models import IncidentRevision, OutageEffect
 
 
 @dataclass(frozen=True)
@@ -20,12 +20,19 @@ class IncidentEvidence:
     notes: str
     starts_at: datetime
     ends_at: datetime | None
+    effect: OutageEffect
+    stations_out: tuple[int, ...]
     available_dc_mw: float | None
-    available_inverter_mw: float | None
-    available_export_mw: float | None
     declared_configuration_id: int
-    declared_dc_mw: float
     cancelled_at: datetime | None
+
+    @property
+    def stops_plant(self) -> bool:
+        return self.effect == OutageEffect.PLANT_STOPPED
+
+    @property
+    def effect_unknown(self) -> bool:
+        return self.effect == OutageEffect.UNKNOWN
 
     def overlaps(self, start: datetime, end: datetime) -> bool:
         return self.starts_at < end and (self.ends_at is None or self.ends_at > start)
@@ -44,21 +51,28 @@ def _moment(value: object) -> datetime | None:
     return None if value is None else _instant(value)
 
 
-def _capacity(value: object) -> float | None:
+def _panels(value: object) -> float | None:
     if value is None:
         return None
     if isinstance(value, bool) or not isinstance(value, int | float):
-        raise TypeError("A stored available capacity is not a number.")
-    if not isfinite(float(value)) or value < 0:
-        raise ValueError("A stored available capacity is not a finite nonnegative number.")
+        raise TypeError("A stored panel capacity is not a number.")
+    if not isfinite(float(value)) or value <= 0:
+        raise ValueError("A stored panel capacity is not a finite positive number.")
     return value
 
 
-def _declared_dc(value: object) -> float:
-    capacity = _capacity(value)
-    if capacity is None or capacity <= 0:
-        raise ValueError("Declared panel capacity must be positive.")
-    return capacity
+def _effect(value: object) -> OutageEffect:
+    return OutageEffect(_text(value))
+
+
+def _stations(value: object) -> tuple[int, ...]:
+    if not isinstance(value, list) or any(
+        isinstance(item, bool) or not isinstance(item, int) for item in value
+    ):
+        raise TypeError("Stored stations are not a list of numbers.")
+    if any(number < 1 for number in value) or value != sorted(set(value)):
+        raise ValueError("Stored stations are not ascending distinct positive numbers.")
+    return tuple(value)
 
 
 def _identifier(value: object) -> int:
@@ -82,6 +96,7 @@ def _recorded(revision: IncidentRevision) -> dict[str, Any]:
 def _evidence(revision: IncidentRevision) -> IncidentEvidence:
     with decoding("incident_revision", revision.pk):
         data = _recorded(revision)
+        effect = _effect(data["effect"])
         return IncidentEvidence(
             incident_id=revision.incident_id,
             revision_id=revision.pk,
@@ -92,11 +107,13 @@ def _evidence(revision: IncidentRevision) -> IncidentEvidence:
             notes=_text(data["notes"]),
             starts_at=_instant(data["starts_at"]),
             ends_at=_moment(data["ends_at"]),
-            available_dc_mw=_capacity(data["available_dc_mw"]),
-            available_inverter_mw=_capacity(data["available_inverter_mw"]),
-            available_export_mw=_capacity(data["available_export_mw"]),
+            effect=effect,
+            stations_out=_stations(data["stations_out"]),
+            # Snapshots recorded before effects keep their old figures, which no effect reads.
+            available_dc_mw=_panels(data["available_dc_mw"])
+            if effect == OutageEffect.REDUCED_CAPACITY
+            else None,
             declared_configuration_id=_identifier(data["declared_configuration_id"]),
-            declared_dc_mw=_declared_dc(data["declared_dc_mw"]),
             cancelled_at=_moment(data["cancelled_at"]),
         )
 

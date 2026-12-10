@@ -87,7 +87,7 @@ def outage(title: str = RECORDED_OUTAGE) -> dict[str, Any]:
         "title": title,
         "starts_at": start.isoformat(),
         "ends_at": (start + timedelta(hours=1)).isoformat(),
-        "available_dc_mw": 0,
+        "effect": "plant_stopped",
     }
 
 

@@ -31,13 +31,15 @@ the day after; the method itself is in [FORECAST_METHOD.md](../FORECAST_METHOD.m
 - A refused weather key stops requests for the rest of the morning and days are computed from stored weather;
   a provider wait is never shortened.
 - Issues are immutable and pin the facts, capacity and weather digests they used, a digest of the dated facts
-  (one per change of panel capacity or export limit: a row that changes only the station count adds none)
+  (one per change of panel capacity in service or export limit: a row that changes only the station count
+  adds none)
   and the outage revisions they read as known at the meter's cutoff (the slot, or a past-day estimate's own
   time). A replay reads those revisions, never a time filter, so a later edit of a record changes no past
   issue; an issue made before outage pinning replays with the records known at its cutoff.
 - Every check, retry and reclaim of one morning reads the same outage revisions: its claim and every outage
   writer lock the plant row (`lock_incident_plant`), so no revision stamped by the slot appears after the
-  first claim. An outage writer that skips that lock breaks this.
+  first claim. A capacity save takes the same lock, as it is checked against the partial outages. A writer
+  that skips that lock breaks this.
 - `forecast_method_status` shows a plant's mornings read-only; its input export holds customer data, so keep
   it out of the repository. `day_ahead_accuracy` scores the issue each day had at its decision time against
   each meter and beside the First KGÜP, read-only; screens keep their own pick.

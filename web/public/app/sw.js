@@ -73,16 +73,32 @@ const TEXTS = {
             calculation_out_of_range: "This forecast could not be calculated.",
         },
         total: "Day total",
-        affectedTotal: "With outages",
         partial: "partial estimate",
         impacts: { unknown_impact: "Outage impact is unknown." },
-        curve: (plant, day, affected) =>
-            `Energy per interval of ${plant} on ${day}${affected ? ", at normal capacity and with outages" : ""}. See the interval values for details.`,
-        legend: "Left bar: without outages. Right bar: with outages.",
+        curve: (plant, day, scenario) =>
+            `Energy per interval of ${plant} on ${day}${scenario ? `, ${scenario.curve}` : ""}. See the interval values for details.`,
+        // An estimated scenario holds only a declared full outage; the issued figure already carries partial ones.
+        scenarios: {
+            estimated: {
+                baseTotal: "Without full outage",
+                baseColumn: "Without full outage (MWh)",
+                total: "With full outage",
+                curve: "without and with the full outage",
+                legend: "Left bar: without full outage. Right bar: with full outage.",
+                column: "With full outage (MWh)",
+            },
+            other: {
+                baseTotal: "Without outages",
+                baseColumn: "Without outages (MWh)",
+                total: "With outages",
+                curve: "without and with outages",
+                legend: "Left bar: without outages. Right bar: with outages.",
+                column: "With outages (MWh)",
+            },
+        },
         intervals: "Energy per interval",
         interval: "Time interval",
         energy: "Energy (MWh)",
-        affected: "With outages (MWh)",
         noRows: "No interval data is saved for this day.",
         complete: { true: "Complete day", false: "Incomplete day" },
         quality: "Quality",
@@ -149,16 +165,31 @@ const TEXTS = {
             calculation_out_of_range: "Bu tahmin hesaplanamadı.",
         },
         total: "Gün toplamı",
-        affectedTotal: "Kesintiler dahil",
         partial: "kısmi tahmin",
         impacts: { unknown_impact: "Kesintinin etkisi bilinmiyor." },
-        curve: (plant, day, affected) =>
-            `${plant} santralinin ${day} günü aralık başına enerjisi${affected ? ", normal kapasitede ve kesintiler dahil" : ""}. Ayrıntılar aralık değerlerinde yer alır.`,
-        legend: "Soldaki çubuk: kesinti olmadan. Sağdaki çubuk: kesintiler dahil.",
+        curve: (plant, day, scenario) =>
+            `${plant} santralinin ${day} günü aralık başına enerjisi${scenario ? `, ${scenario.curve}` : ""}. Ayrıntılar aralık değerlerinde yer alır.`,
+        scenarios: {
+            estimated: {
+                baseTotal: "Tam kesinti olmadan",
+                baseColumn: "Tam kesinti olmadan (MWh)",
+                total: "Tam kesinti dahil",
+                curve: "tam kesinti olmadan ve dahil",
+                legend: "Soldaki çubuk: tam kesinti olmadan. Sağdaki çubuk: tam kesinti dahil.",
+                column: "Tam kesinti dahil (MWh)",
+            },
+            other: {
+                baseTotal: "Kesinti olmadan",
+                baseColumn: "Kesinti olmadan (MWh)",
+                total: "Kesintiler dahil",
+                curve: "kesinti olmadan ve kesintiler dahil",
+                legend: "Soldaki çubuk: kesinti olmadan. Sağdaki çubuk: kesintiler dahil.",
+                column: "Kesintiler dahil (MWh)",
+            },
+        },
         intervals: "Aralık başına enerji",
         interval: "Zaman aralığı",
         energy: "Enerji (MWh)",
-        affected: "Kesintiler dahil (MWh)",
         noRows: "Bu gün için kayıtlı aralık verisi yok.",
         complete: { true: "Tam gün", false: "Eksik gün" },
         quality: "Nitelik",
@@ -1141,17 +1172,21 @@ function forecastDay(text, plant, day, format, language) {
     const provenance = `<div class="meta"><p>${escape(text.forecastData(time))}</p></div>
 ${notes.map((value) => `<p class="mark">${escape(value)}</p>`).join("")}`;
     const affected = day.affected;
+    const scenario = affected
+        ? text.scenarios[
+              affected.status === "estimated" ? "estimated" : "other"
+          ]
+        : null;
     const totals = `<div class="totals">
-${total(text, text.total, day.total_mwh, day.partial, format)}
-${affected ? total(text, text.affectedTotal, affected.total_mwh, affected.partial, format) : ""}
+${total(text, scenario ? scenario.baseTotal : text.total, day.total_mwh, day.partial, format)}
+${affected ? total(text, scenario.total, affected.total_mwh, affected.partial, format) : ""}
 </div>`;
     if (day.rows.length === 0)
         return `${totals}${provenance}${emptyChart(text, day)}`;
     const interval = intervalFormat(language, day);
     const head = [
         text.interval,
-        text.energy,
-        ...(affected ? [text.affected] : []),
+        ...(affected ? [scenario.baseColumn, scenario.column] : [text.energy]),
     ];
     const rows = day.rows.map((row) => {
         const cells = [
@@ -1164,7 +1199,7 @@ ${affected ? total(text, text.affectedTotal, affected.total_mwh, affected.partia
             );
         return `<tr>${cells.join("")}</tr>`;
     });
-    return `${totals}${provenance}${charts(text, plant, day, format, language, affected !== null)}${table(text, head, rows)}`;
+    return `${totals}${provenance}${charts(text, plant, day, format, language, scenario)}${table(text, head, rows)}`;
 }
 
 function table(text, head, rows) {
@@ -1240,7 +1275,7 @@ function chartTicks(first, last, dayStart) {
     return ticks;
 }
 
-function charts(text, plant, day, format, language, affected) {
+function charts(text, plant, day, format, language, scenario) {
     const time = new Intl.DateTimeFormat(language, {
         timeZone: day.timezone,
         hour: "2-digit",
@@ -1272,7 +1307,7 @@ function charts(text, plant, day, format, language, affected) {
             ? null
             : focusRange(rows, daylight, full);
     const chart = (range) =>
-        curve(text.curve(plant.name, format.day(day.date), affected), {
+        curve(text.curve(plant.name, format.day(day.date), scenario), {
             rows,
             daylight,
             range,
@@ -1280,7 +1315,7 @@ function charts(text, plant, day, format, language, affected) {
             top,
             number: format.number,
             clock,
-            affected,
+            affected: scenario !== null,
         });
     const zoomed = focus && (focus[0] !== full[0] || focus[1] !== full[1]);
     const plot =
@@ -1300,7 +1335,7 @@ ${focus ? `<div class="focused-chart">${chart(focus)}</div>` : ""}`;
         daylightNote,
         day.rows.some(invalid) ? text.invalidReadings : "",
         top === 0 ? text.allZero : "",
-        affected ? text.legend : "",
+        scenario?.legend ?? "",
         text.marks,
     ].filter(Boolean);
     return `<div>
@@ -1383,7 +1418,7 @@ function productionDay(text, plant, day, format, language) {
             `<tr><td>${escape(interval(row))}</td><td class="number">${escape(format.number(row.mwh))}</td><td>${escape(row.quality === null ? "—" : label(text.qualities, row.quality))}</td><td>${escape(row.source ?? "—")}</td><td>${escape(row.provisional ? text.provisional : "—")}</td></tr>`,
     );
     lines.push(
-        charts(text, plant, day, format, language, false),
+        charts(text, plant, day, format, language, null),
         table(
             text,
             [

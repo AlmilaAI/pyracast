@@ -62,9 +62,9 @@ def incident_values() -> dict[str, Any]:
         "notes": "Reported by the operator",
         "starts_at": NOW - timedelta(hours=2),
         "ends_at": None,
-        "available_dc_mw": 65.0,
-        "available_inverter_mw": None,
-        "available_export_mw": None,
+        "effect": "unknown",
+        "stations_out": [],
+        "available_dc_mw": None,
     }
 
 

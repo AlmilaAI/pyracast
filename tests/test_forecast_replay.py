@@ -752,6 +752,56 @@ def test_adjacent_outage_records_still_held_at_the_records_time_keep_arm_b_avail
     }
 
 
+def test_unchanged_partial_records_give_arm_b_the_capacity_in_service_arm_a_read(
+    replay: ReplayPlant,
+) -> None:
+    replay.outage(
+        local_hour(HISTORY_DAYS[1], 0),
+        None,
+        recorded_at=LIVE_SLOT - HOUR,
+        effect="reduced_capacity",
+        panels_mw=80,
+    )
+    recorded_morning(replay)
+    calls = len(replay.issued_calls)
+
+    replay.replay_json(FIRST, FIRST, "--records-known-at", RECORDS_AT.isoformat())
+
+    a, b = replay.issued_calls[calls:]
+    assert [(fact.first_day, fact.dc_mw) for fact in a.plant.facts_by_date] == [
+        (HISTORY_FROM, 92),
+        (HISTORY_DAYS[1], 80),
+        (SECOND, 80),
+    ]
+    assert b.plant.facts_by_date == a.plant.facts_by_date
+    assert history_hours(b, HISTORY_DAYS[1]) == history_hours(a, HISTORY_DAYS[1])
+
+
+def test_a_later_report_of_only_the_target_day_reaches_the_stand_in_arm_b(
+    replay: ReplayPlant,
+) -> None:
+    replay.register()
+    for day in HISTORY_DAYS:
+        replay.meters(day, kind="realtime_generation", value="20")
+    replay.named_runs(MISSED, (Member.ICON_GLOBAL, Member.GFS), AFTER_SLOT)
+    replay.outage(
+        local_hour(MISSED, 0),
+        local_hour(MISSED + DAY, 0),
+        recorded_at=RECORDS_AT - HOUR,
+        effect="reduced_capacity",
+        panels_mw=80,
+    )
+    replay.at(READ_AT)
+
+    replay.replay_json(MISSED, MISSED, "--records-known-at", RECORDS_AT.isoformat())
+
+    stand_in_a, stand_in_b = replay.issued_calls[-2:]
+    assert (MISSED, 80) not in [
+        (fact.first_day, fact.dc_mw) for fact in stand_in_a.plant.facts_by_date
+    ]
+    assert (MISSED, 80) in [(fact.first_day, fact.dc_mw) for fact in stand_in_b.plant.facts_by_date]
+
+
 @pytest.mark.parametrize("records", [False, True], ids=["candidate", "records-time"])
 def test_a_preparation_that_fails_is_that_arms_method_error_and_the_span_continues(
     replay: ReplayPlant, records: bool

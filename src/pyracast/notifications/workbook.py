@@ -113,7 +113,7 @@ def _row(
 def _notes(report: ForecastReport, figures: list[Figure], outage: bool) -> list[str]:
     notes = [_("Newer forecast data was not available.")] if report.stale else []
     if outage:
-        notes.append(_("The Forecast column includes the recorded outage."))
+        notes.append(_("The Forecast column includes the recorded full outage."))
     for day, shown in zip(report.days, figures, strict=True):
         values = {"date": day_text(day.day)}
         if shown.gap == "missing":
@@ -180,7 +180,7 @@ def _daily(
     _heading(sheet, 8, widths, _("Daily totals"))
     titles = [(_("Forecast (MWh)"), 1, "")]
     if outage:
-        titles.append((_("Without outage (MWh)"), 1, ""))
+        titles.append((_("Without full outage (MWh)"), 1, ""))
     _row(sheet, 9, widths, _INK, [(_("Date"), 2, ""), *titles])
     row = 9
     for position, (day, shown) in enumerate(zip(report.days, figures, strict=True)):
@@ -220,7 +220,7 @@ def _days(
         (_("Forecast (MWh)"), 1, ""),
     ]
     if outage:
-        titles.append((_("Without outage (MWh)"), 1, ""))
+        titles.append((_("Without full outage (MWh)"), 1, ""))
     row = after + 2
     _heading(sheet, row, widths, _("Hourly values"))
     for position, (day, shown) in enumerate(zip(report.days, figures, strict=True)):

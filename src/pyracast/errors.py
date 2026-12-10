@@ -194,9 +194,7 @@ MESSAGES: Mapping[ErrorCode, StrPromise] = {
     ErrorCode.INCIDENT_STARTS_IN_FUTURE: FUTURE_TIME,
     ErrorCode.INCIDENT_ENDS_BEFORE_START: _("The outage end must be after its start."),
     ErrorCode.INCIDENT_ENDS_IN_FUTURE: FUTURE_TIME,
-    ErrorCode.INCIDENT_CAPACITY_EXCEEDED: _(
-        "Enter a value no greater than the one in the plant's technical details."
-    ),
+    ErrorCode.INCIDENT_CAPACITY_EXCEEDED: _("Enter less than the plant's panel capacity."),
     ErrorCode.PRODUCTION_IMPLAUSIBLE: _(
         "Some values exceed what the plant can produce. Check the unit, then confirm to save."
     ),

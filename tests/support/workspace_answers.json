@@ -119,13 +119,13 @@
         "expected_revision": null,
         "incident_id": null,
         "values": {
-          "available_dc_mw": 65.0,
-          "available_export_mw": null,
-          "available_inverter_mw": null,
+          "available_dc_mw": null,
+          "effect": "unknown",
           "ends_at": null,
           "kind": "inverter",
           "notes": "Reported by the operator",
           "starts_at": "2026-11-09T11:00:00Z",
+          "stations_out": [],
           "title": "Inverter maintenance"
         }
       },
@@ -382,11 +382,10 @@
       "proposal_unavailable_reason": "admin_edits_directly",
       "results": [
         {
-          "available_dc_mw": 65.0,
-          "available_export_mw": null,
-          "available_inverter_mw": null,
+          "available_dc_mw": null,
           "created_at": "2026-11-09T13:00:00Z",
           "declared_configuration_id": 1,
+          "effect": "unknown",
           "ends_at": "2026-11-09T10:00:00Z",
           "id": 1,
           "kind": "inverter",
@@ -394,6 +393,7 @@
           "pending_request_id": null,
           "revision": 1,
           "starts_at": "2026-11-09T09:00:00Z",
+          "stations_out": [],
           "status": "resolved",
           "title": "West inverter isolation at breaker 781",
           "updated_at": "2026-11-09T13:00:00Z"
@@ -1170,13 +1170,13 @@
         "expected_revision": null,
         "incident_id": null,
         "values": {
-          "available_dc_mw": 65.0,
-          "available_export_mw": null,
-          "available_inverter_mw": null,
+          "available_dc_mw": null,
+          "effect": "unknown",
           "ends_at": null,
           "kind": "inverter",
           "notes": "Reported by the operator",
           "starts_at": "2026-11-09T11:00:00Z",
+          "stations_out": [],
           "title": "Inverter maintenance"
         }
       },
@@ -1409,11 +1409,10 @@
       "proposal_unavailable_reason": null,
       "results": [
         {
-          "available_dc_mw": 65.0,
-          "available_export_mw": null,
-          "available_inverter_mw": null,
+          "available_dc_mw": null,
           "created_at": "2026-11-09T13:00:00Z",
           "declared_configuration_id": 1,
+          "effect": "unknown",
           "ends_at": "2026-11-09T10:00:00Z",
           "id": 1,
           "kind": "inverter",
@@ -1421,6 +1420,7 @@
           "pending_request_id": null,
           "revision": 1,
           "starts_at": "2026-11-09T09:00:00Z",
+          "stations_out": [],
           "status": "resolved",
           "title": "West inverter isolation at breaker 781",
           "updated_at": "2026-11-09T13:00:00Z"

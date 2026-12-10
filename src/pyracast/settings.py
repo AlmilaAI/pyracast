@@ -300,6 +300,7 @@ SPECTACULAR_SETTINGS = {
         "PlantEditBlockEnum": "pyracast.plants.operations.PlantEditBlock",
         "SiteAttentionEnum": "pyracast.plants.sites.SiteAttention",
         "IncidentKindEnum": "pyracast.incidents.models.IncidentKind",
+        "OutageEffectEnum": "pyracast.incidents.models.OutageEffect",
         "OutageCandidateKindEnum": "pyracast.incidents.models.OutageCandidateKind",
         "OutageCandidateStatusEnum": "pyracast.incidents.models.OutageCandidateStatus",
         "OutagePriorityEnum": "pyracast.incidents.models.OutagePriority",

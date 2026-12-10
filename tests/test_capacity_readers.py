@@ -1,6 +1,6 @@
 from dataclasses import replace
 from datetime import UTC, date, datetime, time, timedelta
-from typing import Any, cast
+from typing import Any
 
 import pytest
 from django.core.exceptions import ValidationError
@@ -9,14 +9,16 @@ from django.db import IntegrityError, transaction
 from django.urls import reverse
 
 from pyracast.accounts.authorization import Member, Platform
+from pyracast.forecast_method.contract import DatedFacts
 from pyracast.forecasts.faults import DamagedStoredDataError
+from pyracast.incidents.capacity_in_service import capacity_in_service
 from pyracast.incidents.detection_state import (
     OutageDetectionScan,
     OutageReferenceSource,
 )
 from pyracast.incidents.evidence import select_incidents
 from pyracast.incidents.models import OutageCandidate, OutageCandidateEvidence, PlantIncident
-from pyracast.incidents.operations import save_incident
+from pyracast.incidents.operations import live_partial_outages, save_incident
 from pyracast.irradiance import local_day_bounds
 from pyracast.method_forecasts import outage_runtime
 from pyracast.method_forecasts.outage_runtime import _claim, _publish, evaluate_claim
@@ -75,6 +77,7 @@ from tests.support.plant_capacity import (
     FUTURE,
     MORNING,
     SECOND,
+    STEP,
     TODAY,
     CapacitySite,
     make_capacity_site,
@@ -92,7 +95,6 @@ from tests.support.plant_operations import (
     snapshot_for,
 )
 from tests.support.plant_training import history
-from tests.support.series_reads import SeriesReads, local_day
 from tests.support.series_reads import series_reads_fixture as series_reads_fixture
 from tests.support.trash_operations import sibling_plant
 
@@ -102,20 +104,24 @@ HOUR = timedelta(hours=1)
 DAY = timedelta(days=1)
 
 
+FIRST_OUT = datetime(2026, 2, 28, 21, tzinfo=UTC)
+
+
 def incident_values(available_dc_mw: float) -> dict[str, Any]:
+    """Panels out from the local midnight of 1 March 2026, under the first row of 121.08 MWp."""
     return {
         "kind": "panels",
         "title": "Unavailable panels",
         "notes": "",
-        "starts_at": datetime(2026, 3, 1, 10, tzinfo=UTC),
+        "starts_at": FIRST_OUT,
         "ends_at": None,
+        "effect": "reduced_capacity",
+        "stations_out": [],
         "available_dc_mw": available_dc_mw,
-        "available_export_mw": None,
-        "available_inverter_mw": None,
     }
 
 
-def test_outages_use_the_panel_capacity_in_force_when_they_start(
+def test_a_panel_figure_is_below_the_first_days_panels_and_stays_absolute(
     capacity_site: CapacitySite,
 ) -> None:
     site = capacity_site
@@ -126,17 +132,22 @@ def test_outages_use_the_panel_capacity_in_force_when_they_start(
         site.plant.pk,
     )
     with raises_code("incident_capacity_exceeded"):
-        save_incident(*scope, **incident_values(122))
+        save_incident(*scope, **incident_values(121.08))
     incident = save_incident(*scope, **incident_values(60))
-    assert incident.declared_dc_mw == 121.08
     result = site.save("correct", entry=2, **(SECOND | {"dc_capacity_mw": 131}))
     assert result.status_code == 200, result.content
     incident.refresh_from_db()
-    assert incident.declared_dc_mw == 121.08
+    assert incident.available_dc_mw == 60
+    rows = capacity_rows(capacity_of(site.plant))
+    assert capacity_in_service(rows, live_partial_outages(site.plant.pk), "Europe/Istanbul") == (
+        DatedFacts(EARLIEST, 121.08, 93.01),
+        DatedFacts(date(2026, 3, 1), 60, 93.01),
+        DatedFacts(STEP, 60, 100),
+    )
 
 
 @pytest.mark.parametrize("change", ["capacity", "inverter", "meter"])
-def test_outage_scenarios_scale_panels_and_recognize_technical_changes(
+def test_a_panel_record_gives_no_outage_scenario_on_either_path(
     capacity_site: CapacitySite,
     change: str,
 ) -> None:
@@ -176,20 +187,7 @@ def test_outage_scenarios_scale_panels_and_recognize_technical_changes(
         "calibration_id": None,
         "result": normal,
     }
-    background = incident_scenario(outlook, target, 60, MORNING).scenario
-    assert background is not None
-    background_result = cast(dict[str, Any], background["result"])
-    changed = change in ("inverter", "meter")
-    assert ("outage_configuration_changed" in background_result["quality_flags"]) == changed
-    assert ("unknown_outage_impact" in background_result["quality_flags"]) == changed
-    if changed:
-        assert background["status"] == "unknown_impact"
-        assert background_result["energy_mwh"] is None
-        return
-    expected = 60 * 130.48 / 121.08
-    assert background["status"] == "estimated"
-    assert background_result["intervals"][12]["mean_power_mw"] == pytest.approx(expected)
-
+    assert incident_scenario(outlook, target, 60, MORNING).scenario is None
     start, end = local_day_bounds(target, configuration.timezone)
     method_day = MethodDayPower(
         tuple(
@@ -201,46 +199,11 @@ def test_outage_scenarios_scale_panels_and_recognize_technical_changes(
         ),
         capacity_rows(capacity_of(site.plant))[-1],
     )
-    scenario = incident_scenario(outlook, target, 60, MORNING, method_day=method_day).scenario
-    assert scenario is not None
-    assert scenario["status"] == "estimated"
-    assert cast(dict[str, Any], scenario["result"])["intervals"][12][
-        "mean_power_mw"
-    ] == pytest.approx(expected)
-
-
-def test_resaving_an_outage_declared_under_another_panel_value_rescales_its_issued_day(
-    series_reads: SeriesReads,
-) -> None:
-    read = series_reads
-    read.issue(0, power_mw=50)
-    system = read.system
-    start, _ = local_day_bounds(local_day(0), system.region.timezone)
-    values = incident_values(40) | {"starts_at": start + 9 * HOUR}
-    scope = (Member(system.member), system.tenant.pk, system.region.pk, read.plant.pk)
-    incident = save_incident(*scope, **values)
-    # As the cutover leaves an outage declared under a configuration of 115 MWp; the list has 92.
-    PlantIncident.objects.filter(pk=incident.pk).update(declared_dc_mw=115)
-    revision = incident.revisions.get()
-    stored_again(revision, snapshot={**revision.snapshot, "declared_dc_mw": 115})
-
-    def outage_hour() -> float:
-        scenario = read.forecast(0)["outage_scenario"]
-        return cast(float, scenario["result"]["intervals"][10]["mean_power_mw"])
-
-    assert outage_hour() == pytest.approx(50 * 40 / 115)
-    save_incident(
-        *scope,
-        incident_id=incident.pk,
-        expected_revision=incident.revision,
-        **(values | {"notes": "Panels inspected"}),
-    )
-    assert PlantIncident.objects.get(pk=incident.pk).declared_dc_mw == 92
-    assert outage_hour() == pytest.approx(50 * 40 / 92)
+    assert incident_scenario(outlook, target, 60, MORNING, method_day=method_day).scenario is None
 
 
 @pytest.mark.parametrize("value", [0.0, -1.0, float("inf"), float("nan")])
-def test_declared_panel_capacity_requires_a_positive_finite_value(
+def test_a_panel_record_requires_a_positive_finite_value(
     capacity_site: CapacitySite,
     value: float,
 ) -> None:
@@ -253,12 +216,12 @@ def test_declared_panel_capacity_requires_a_positive_finite_value(
         **incident_values(60),
     )
     with (
-        pytest.raises(IntegrityError, match="plantincident_declared_dc_mw_chk"),
+        pytest.raises(IntegrityError, match="plantincident_effect_shape_chk"),
         transaction.atomic(),
     ):
-        PlantIncident.objects.filter(pk=incident.pk).update(declared_dc_mw=value)
+        PlantIncident.objects.filter(pk=incident.pk).update(available_dc_mw=value)
     incident.refresh_from_db()
-    assert incident.declared_dc_mw == 121.08
+    assert incident.available_dc_mw == 60
 
 
 def processed_scan(site: CapacitySite, **changes: Any) -> OutageDetectionScan:
@@ -661,7 +624,13 @@ def test_a_forecast_collected_before_the_capacity_list_has_no_issue_or_scenario(
             site.system.tenant.pk,
             site.system.region.pk,
             site.plant.pk,
-            **incident_values(60) | {"starts_at": start + 9 * HOUR, "ends_at": start + 12 * HOUR},
+            **incident_values(60)
+            | {
+                "starts_at": start + 9 * HOUR,
+                "ends_at": start + 12 * HOUR,
+                "effect": "plant_stopped",
+                "available_dc_mw": None,
+            },
         )
         outlook = {
             "plant_id": site.plant.pk,
@@ -923,7 +892,7 @@ def test_a_lower_limit_on_the_second_day_splits_a_joined_stop_like_a_fresh_scan(
     assert candidates(site) == after_change
 
 
-def test_stored_outage_evidence_needs_a_positive_declared_panel_capacity(
+def test_stored_outage_evidence_needs_a_positive_panel_figure(
     capacity_site: CapacitySite,
 ) -> None:
     site = capacity_site
@@ -935,7 +904,7 @@ def test_stored_outage_evidence_needs_a_positive_declared_panel_capacity(
         **incident_values(60),
     )
     revision = incident.revisions.get()
-    stored_again(revision, snapshot={**revision.snapshot, "declared_dc_mw": 0})
+    stored_again(revision, snapshot={**revision.snapshot, "available_dc_mw": 0})
     start = datetime(2026, 3, 1, tzinfo=UTC)
     with pytest.raises(DamagedStoredDataError) as damage:
         select_incidents(site.plant.pk, start, start + DAY, MORNING)

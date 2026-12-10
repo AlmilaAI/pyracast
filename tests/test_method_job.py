@@ -125,13 +125,13 @@ def test_issued_days_and_outage_scenarios_use_the_region_daylight(
         system.region.pk,
         plant.pk,
         kind="grid",
-        title="Export restricted",
+        title="Grid stopped",
         notes="",
         starts_at=SLOT - timedelta(hours=1),
         ends_at=None,
+        effect="plant_stopped",
+        stations_out=[],
         available_dc_mw=None,
-        available_inverter_mw=None,
-        available_export_mw=50,
     )
     monkeypatch.setattr(timezone, "now", lambda: SLOT)
     deliver_method_issue(pending_slot(plant).pk)
@@ -166,10 +166,12 @@ def test_issued_days_and_outage_scenarios_use_the_region_daylight(
 
 
 @pytest.mark.parametrize(
-    ("export_mw", "status"), [(None, "unknown_impact"), (0, "estimated")], ids=["unknown", "stop"]
+    ("effect", "status"),
+    [("unknown", "unknown_impact"), ("plant_stopped", "estimated")],
+    ids=["unknown", "stop"],
 )
 def test_issued_and_replayed_training_keep_hours_under_an_outage_of_unknown_capacity(
-    monkeypatch: pytest.MonkeyPatch, export_mw: float | None, status: str
+    monkeypatch: pytest.MonkeyPatch, effect: str, status: str
 ) -> None:
     from pyracast.method_forecasts.assemble import slot_day
     from pyracast.method_forecasts.runtime import deliver_method_issue
@@ -213,9 +215,9 @@ def test_issued_and_replayed_training_keep_hours_under_an_outage_of_unknown_capa
         notes="",
         starts_at=start,
         ends_at=None,
+        effect=effect,
+        stations_out=[],
         available_dc_mw=None,
-        available_inverter_mw=None,
-        available_export_mw=export_mw,
     )
     monkeypatch.setattr(timezone, "now", lambda: SLOT)
     deliver_method_issue(pending_slot(plant).pk)
@@ -227,7 +229,7 @@ def test_issued_and_replayed_training_keep_hours_under_an_outage_of_unknown_capa
         scenario = row.outage_scenarios["60"]
         assert scenario["status"] == status
         assert ("unknown_outage_impact" in scenario["result"]["quality_flags"]) is (
-            export_mw is None
+            effect == "unknown"
         )
     monkeypatch.setattr(timezone, "now", lambda: SLOT + timedelta(minutes=1))
     save_incident(
@@ -242,9 +244,9 @@ def test_issued_and_replayed_training_keep_hours_under_an_outage_of_unknown_capa
         notes=incident.notes,
         starts_at=incident.starts_at,
         ends_at=incident.ends_at,
-        available_dc_mw=incident.available_dc_mw,
-        available_inverter_mw=incident.available_inverter_mw,
-        available_export_mw=0 if export_mw is None else None,
+        effect="plant_stopped" if effect == "unknown" else "unknown",
+        stations_out=[],
+        available_dc_mw=None,
     )
     output = StringIO()
     call_command(
@@ -256,7 +258,7 @@ def test_issued_and_replayed_training_keep_hours_under_an_outage_of_unknown_capa
     )
     assert json.loads(output.getvalue())["digests_equal"] is True
     assert {row.inputs["meter_sha256"] for row in rows} == {
-        meter_digest(seeded if export_mw is None else ())
+        meter_digest(seeded if effect == "unknown" else ())
     }
 
 

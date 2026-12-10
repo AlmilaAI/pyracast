@@ -66,9 +66,9 @@ def test_a_visit_sees_the_workspace_administrators_forecast(series_reads: Series
         notes="Private service notes",
         starts_at=NOW - HOUR,
         ends_at=None,
-        available_dc_mw=5,
-        available_inverter_mw=None,
-        available_export_mw=None,
+        effect="plant_stopped",
+        stations_out=[],
+        available_dc_mw=None,
     )
     operator, _ = verified_admin()
     headers = visit_headers(operator, read)

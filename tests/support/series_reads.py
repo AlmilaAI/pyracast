@@ -196,7 +196,7 @@ class SeriesReads:
             snapshot_for(self.system, day, power_kw=0.4, collected_at=min(NOW, start) - 12 * HOUR)
         )
 
-    def outage(self, export_mw: float | None = 50) -> PlantIncident:
+    def outage(self, effect: str = "plant_stopped") -> PlantIncident:
         return save_incident(
             WorkspaceMember(self.system.member),
             self.system.tenant.pk,
@@ -207,9 +207,9 @@ class SeriesReads:
             notes="",
             starts_at=NOW - timedelta(days=4),
             ends_at=None,
+            effect=effect,
+            stations_out=[],
             available_dc_mw=None,
-            available_inverter_mw=None,
-            available_export_mw=export_mw,
         )
 
     def seed_readings(self) -> None:

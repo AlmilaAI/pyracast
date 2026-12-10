@@ -12,8 +12,9 @@ from pyracast.api.serializers import FiniteFloat, InputSerializer
 from pyracast.change_requests.queries import outage_proposal, own_pending_outages
 from pyracast.errors import ErrorCode
 from pyracast.incidents import operations
-from pyracast.incidents.models import IncidentKind, IncidentStatus, PlantIncident
+from pyracast.incidents.models import IncidentKind, IncidentStatus, OutageEffect, PlantIncident
 from pyracast.plants.api import ScopedView
+from pyracast.plants.models import MOST_INVERTER_STATIONS
 from pyracast.plants.serializers import AwareDateTime
 
 
@@ -23,9 +24,16 @@ class IncidentInput(InputSerializer):
     notes = serializers.CharField(max_length=2000, allow_blank=True, default="")
     starts_at = AwareDateTime()
     ends_at = AwareDateTime(allow_null=True, default=None)
+    effect = serializers.ChoiceField(choices=OutageEffect.choices)
+    stations_out = serializers.ListField(
+        child=serializers.IntegerField(min_value=1, max_value=MOST_INVERTER_STATIONS),
+        max_length=MOST_INVERTER_STATIONS,
+        default=list,
+    )
     available_dc_mw = FiniteFloat(min_value=0, allow_null=True, default=None)
-    available_inverter_mw = FiniteFloat(min_value=0, allow_null=True, default=None)
-    available_export_mw = FiniteFloat(min_value=0, allow_null=True, default=None)
+
+    def validate_stations_out(self, value: list[int]) -> list[int]:
+        return sorted(set(value))
 
 
 class IncidentCreate(IncidentInput):
@@ -64,9 +72,9 @@ class IncidentOutput(serializers.ModelSerializer[PlantIncident]):
             "notes",
             "starts_at",
             "ends_at",
+            "effect",
+            "stations_out",
             "available_dc_mw",
-            "available_inverter_mw",
-            "available_export_mw",
             "declared_configuration_id",
             "status",
             "created_at",

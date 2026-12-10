@@ -254,6 +254,9 @@ def stored_scenario(scenario: object) -> None:
         )
         _stored_fields(incident, (str,), "kind", "title", "notes", "recorded_at", "starts_at")
         _stored_fields(incident, (str, type(None)), "ends_at", "cancelled_at")
+        _stored_fields(incident, (str,), "effect")
+        _stored_fields(incident, (list,), "stations_out")
+        # Scenarios frozen before effects hold the three old figures instead.
         _stored_figures(incident, "available_dc_mw", "available_inverter_mw", "available_export_mw")
     stored_result(scenario["result"])
 
