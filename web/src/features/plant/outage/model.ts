@@ -357,7 +357,7 @@ const VALUE_FIELDS = [
 ] as const satisfies readonly (keyof OutageInput)[];
 
 // Instants compare by time and stations by the canonical list the server validates: ascending, joined by a comma.
-export function sameValue(field: string, left: unknown, right: unknown) {
+function sameValue(field: string, left: unknown, right: unknown) {
     const comparable = (value: unknown) =>
         field.endsWith("_at") && typeof value === "string"
             ? Date.parse(value)
