@@ -480,6 +480,13 @@ def claim_release_run(host: Host, run: str) -> None:
     write_synced(host.release_run, f"{run}\n")
 
 
+def next_step(session: Session | None) -> str:
+    """The reset-helper arguments that recover the maintenance this session describes."""
+    if session is not None and session.replaced:
+        return f"restore --confirm {session.object}"
+    return "abort"
+
+
 def withdraw_release_run(host: Host) -> None:
     # A release's automatic retry refuses once a helper command has taken the maintenance over.
     write_synced(host.release_run, f"{WITHDRAWN}\n")
@@ -1063,11 +1070,7 @@ def print_prepared(host: Host, record: Record, solcast: SolcastExport) -> None:
 def prepare(host: Host) -> None:
     with release_lock(host):
         if host.marker.exists():
-            session = current_session(host)
-            if session is not None and session.replaced:
-                recovery = host.command(f"restore --confirm {session.object}")
-            else:
-                recovery = host.command("abort")
+            recovery = host.command(next_step(current_session(host)))
             raise RefusedError(
                 f"{host.marker} exists: the site is in maintenance. After an interrupted prepare "
                 f"run {recovery}; after a failed release follow 'A release that fails during "
@@ -1112,8 +1115,7 @@ def require_unchanged_database(host: Host) -> None:
     if session is not None and session.replaced:
         raise RefusedError(
             "the database changed in this maintenance; starting the previous release now "
-            "would serve it without the data it served. Run "
-            f"{host.command(f'restore --confirm {session.object}')}"
+            f"would serve it without the data it served. Run {host.command(next_step(session))}"
         )
 
 
@@ -1217,8 +1219,7 @@ def restore(host: Host, name: str) -> None:
         if session is not None and session.replaced and session.object != name:
             raise RefusedError(
                 f"the database changed in this maintenance; only {session.object} holds the data "
-                "the previous release served. Run "
-                f"{host.command(f'restore --confirm {session.object}')}"
+                f"the previous release served. Run {host.command(next_step(session))}"
             )
         host.state.mkdir(mode=0o700, parents=True, exist_ok=True)
         write_runtime_secrets(host)

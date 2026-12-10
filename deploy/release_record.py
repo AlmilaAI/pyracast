@@ -274,7 +274,7 @@ def admit(host: Host, admission: Admission) -> int:
     if session is not None:
         return refused(
             "An interrupted restore holds this maintenance; a release now would start on a partly "
-            f"restored database. Run {host.command(f'restore --confirm {session.object}')} again "
+            f"restored database. Run {host.command(reset_database.next_step(session))} again "
             "first. Nothing was changed."
         )
     if admission.retry and admission.run is not None:
@@ -310,15 +310,13 @@ def recovery(host: Host) -> str:
             f"The maintenance session {host.session} cannot be read ({error}); the recovery "
             "helper accepts no command while the marker exists and that file cannot be read."
         )
+    command = host.command(reset_database.next_step(session))
     if session is None or not session.replaced:
-        return (
-            f"The database is unchanged in this maintenance. Recover with: {host.command('abort')}"
-        )
+        return f"The database is unchanged in this maintenance. Recover with: {command}"
     advice = (
         f"The database changed in this maintenance: {host.session} names {session.object}, "
-        "which holds the data the previous release served.\n"
-        "Release a forward fix, or recover with: "
-        f"{host.command(f'restore --confirm {session.object}')}"
+        f"which holds the data the previous release served.\nRelease a forward fix, or recover "
+        f"with: {command}"
     )
     if session.quiet_since_dump is True:
         return advice
