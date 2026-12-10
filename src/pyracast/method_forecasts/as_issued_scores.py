@@ -208,7 +208,7 @@ def _sample(scores: Sequence[VariantScore], *, with_plan: bool) -> Sample:
     )
 
 
-def _summarise_variant(scores: Sequence[VariantScore]) -> VariantSummary:
+def summarise_variant(scores: Sequence[VariantScore]) -> VariantSummary:
     scored = [score for score in scores if score.forecast_error_mwh is not None]
     paired = [score for score in scored if score.plan_error_mwh is not None]
     return VariantSummary(
@@ -221,7 +221,7 @@ def _summarise_variant(scores: Sequence[VariantScore]) -> VariantSummary:
 
 def summarise(days: Sequence[DayScore]) -> dict[str, VariantSummary]:
     return {
-        variant.key: _summarise_variant([day.variants[variant.key] for day in days])
+        variant.key: summarise_variant([day.variants[variant.key] for day in days])
         for variant in VARIANTS
     }
 

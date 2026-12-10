@@ -290,6 +290,7 @@ def test_identical_save_capacity_edit_and_duplicate_delivery_reuse_one_check(
             "first_day": START,
             "dc_capacity_mw": 140,
             "export_limit_mw": 100,
+            "inverter_station_count": None,
         },
         content_type="application/json",
     )

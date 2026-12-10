@@ -7,7 +7,9 @@ data a forecast is issued is in [flows/forecast-issuance.md](flows/forecast-issu
 ## Conventions
 - The method is a pure calculation: it imports no other part of Pyracast, reads no clock and gives the same
   result for the same inputs. A change to a released method registers a new version in
-  `pyracast.forecast_method.method.VERSIONS`; past issues keep the version they were issued with.
+  `pyracast.forecast_method.method.VERSIONS`; past issues keep the version they were issued with. A version
+  under evaluation goes in `pyracast.forecast_method.candidates.CANDIDATES`: the replay can run it and the
+  morning never imports it.
 - It models only a horizontal single-axis tracker with assumed geometry
   (`pyracast.forecast_method.contract.TrackerParams`); a plant with another mounting gets no forecast from it.
 - Days are plant-local, so daylight-saving days have 23 or 25 hours, and the plant facts in force apply per

@@ -66,10 +66,12 @@ SUBMISSION: DetailShape = {"eic_confirmed_as_registered": BOOLEAN}
 def _capacity_rows(value: object) -> bool:
     return isinstance(value, list) and all(
         isinstance(row, dict)
-        and row.keys() == {"first_day", "dc_capacity_mw", "export_limit_mw"}
+        and row.keys()
+        == {"first_day", "dc_capacity_mw", "export_limit_mw", "inverter_station_count"}
         and isinstance(row["first_day"], str)
         and type(row["dc_capacity_mw"]) in (int, float)
         and type(row["export_limit_mw"]) in (int, float)
+        and type(row["inverter_station_count"]) in (int, type(None))
         for row in value
     )
 

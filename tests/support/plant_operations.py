@@ -3,6 +3,7 @@ from typing import Any
 
 import pytest
 from django.db import transaction
+from django.test import Client
 from django.utils import timezone
 
 from pyracast.accounts.authorization import Member, Platform
@@ -44,6 +45,16 @@ def make_plant(
             Values(100, 130, date(2025, 10, 23)),
         )
     return system, plant
+
+
+def add_capacity_row(system: System, plant: Plant, **values: Any) -> Any:
+    client = Client()
+    client.force_login(system.member)
+    return client.post(
+        f"/api/tenants/{system.tenant.pk}/regions/{system.region.pk}/plants/{plant.pk}/capacity/",
+        {"operation": "add", "revision": 1, **values},
+        content_type="application/json",
+    )
 
 
 def half_hours(start: datetime, end: datetime, power_kw: float) -> list[dict[str, Any]]:

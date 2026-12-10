@@ -10,7 +10,7 @@ from django.utils import timezone
 
 from pyracast.background.lease import release, take
 from pyracast.irradiance import local_day_bounds
-from pyracast.plants.capacity import Row, capacity_rows, covering, local_day
+from pyracast.plants.capacity import Row, capacity_rows, covering, limit_changes, local_day
 from pyracast.plants.events import record_plant_event
 from pyracast.plants.incident_policy import pin_incidents
 from pyracast.plants.measurement_policy import MEASUREMENT_POLICY
@@ -90,7 +90,10 @@ def pin_inputs(
 def calibration_capacity(run: CalibrationRun, configuration: PlantConfiguration) -> Row:
     if run.capacity is None:
         raise ValueError("A calibration requires a capacity revision.")
-    return covering(capacity_rows(run.capacity), local_day(run.cutoff_at, configuration.timezone))
+    return covering(
+        limit_changes(capacity_rows(run.capacity)),
+        local_day(run.cutoff_at, configuration.timezone),
+    )
 
 
 def create_run(

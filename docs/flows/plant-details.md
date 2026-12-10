@@ -15,10 +15,15 @@ How technical details, dated capacity and location change (`src/pyracast/plants/
   plant code does.
 
 ## Capacity
-- Panel capacity and export limit form one dated list, saved whole as a new revision. Forecast issues,
-  past-day requests and calibration runs pin the revision they used, so a later save never changes them.
-- A save is refused only when its row or that row's neighbours changed since it was read.
-- A changed list supersedes open calibration runs and restarts the outage scan if it reaches a scanned day.
+- Panel capacity, export limit and the optional number of inverter stations (1 to 100) form one dated
+  list, saved whole as a new revision. Forecast issues, past-day requests and calibration runs pin the
+  revision they used, so a later save never changes them.
+- A save is refused on the field when a value is invalid, and as stale when its row or that row's
+  neighbours changed since it was read. A correction states the row's station count; null clears it.
+- A save that records a new revision supersedes open calibration runs; repeating the list as it stands
+  records nothing. A change of panel capacity or export limit on a day already scanned restarts the
+  outage scan from the start of its history, and calibration history starts no earlier than the
+  changed day. A change of the station count alone restarts no scan and shortens no calibration history.
 
 ## Location
 - A move needs platform approval and returns the plant to review, so forecasts stop until it is approved

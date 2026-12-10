@@ -5,7 +5,8 @@ gateway's certificates live on a persistent data disk. Hourly and pre-release du
 that deletes each generation seven days after creation, as the public legal text promises; there is no
 point-in-time recovery and no failover. A release keeps the site in maintenance while it migrates and may run
 at any time. On the VM, `compose` is `docker compose --env-file deploy/release.env -f deploy/compose.yaml` run
-as root from `/opt/pyracast/current`, and `pyracast` commands run in `api` (`compose exec api pyracast`).
+as root from `/opt/pyracast/current`; `pyracast` commands run in `api` (`compose exec api pyracast`;
+`replay_forecast_method` in `compose run --rm --no-deps -T api`).
 
 ## First setup
 
@@ -41,8 +42,7 @@ visitor IP headers and Pseudo IPv4 off (the application reads the visitor from t
 Cloudflare appends); add no Worker, proxy or cache rule for sign-in, API or console answers
 ([edge-gateway-and-tls](flows/edge-gateway-and-tls.md)). The startup script runs at every boot; after an apply
 that changes its input, run `sudo google_metadata_script_runner startup` over IAP SSH. An apply that changes
-the machine restarts the VM. Releases never apply Terraform: after a change under `infra/terraform/`, apply
-it.
+the machine restarts the VM. Releases never apply Terraform: apply a change under `infra/terraform/` yourself.
 
 ### 2. Add secrets
 
@@ -53,7 +53,7 @@ the Open-Meteo key. For Gmail, enable the Gmail API and use an **Internal** audi
 seven-day refresh tokens of an External app in testing
 ([Google](https://developers.google.com/identity/protocols/oauth2#expiration)). Save a **Desktop app** client
 as `secrets/gmail-client.json`; the Gmail helper (skip it for SMTP) stores the token once its check mail is
-accepted. Run the uploads only once every command before them succeeded.
+accepted. Upload only once every earlier command succeeded.
 
 ```bash
 uv run --locked python deploy/host_secrets.py create
@@ -98,7 +98,7 @@ and release the file as a runtime change.
 - Never run `compose config` without `--quiet` or print a container's environment: they hold secrets.
 - `/health/ready/` proves only the API and PostgreSQL; for background work run
   `pyracast check_delivery_health`.
-- Before restarting Docker, rebooting or stopping the VM, run `sudo systemctl stop pyracast` and wait for it.
+- Before restarting Docker, rebooting or stopping the VM, run `sudo systemctl stop pyracast` and wait.
 - While `/var/lib/pyracast/release-blocked` exists, `pyracast.service` refuses to start, also after a reboot;
   delete it only where "A release that fails during maintenance" says so.
 - Releases, the hourly backup, the watchdog's restarts, the reset tool, the host's release recovery and the
@@ -109,7 +109,7 @@ and release the file as a runtime change.
   run **Actions → Release → Run workflow → main**. On exit 3, follow "A release that fails during
   maintenance"; dispatch only as its branch says. A Release refused for want of an unexpired image artifact
   needs CI run on `main` first.
-- Never use `migrate --fake` or automatic reverse migrations, and never delete or prune a data volume.
+- Never use `migrate --fake` or automatic reverse migrations; never delete or prune a data volume.
 - Rollback is a reviewed revert on `main` whose code fits the current schema; an image tag cannot undo a
   schema.
 - Account erasure cannot be undone: run `pyracast erase_account --account ID` (a dry run), take a backup
@@ -156,32 +156,32 @@ initialize a new data directory.
 
 | Event | Means | Check first | Recover |
 | --- | --- | --- | --- |
-| `pyracast_watchdog_heartbeat` | One watchdog run ended; its absence alerts | `systemctl status pyracast-watchdog.timer`, `journalctl -u pyracast-watchdog.service` | Start the timer; start a stopped VM |
-| `pyracast_watchdog_step_failed` | One watchdog check (`step`) timed out or raised | The other lines of the same run | Run that check by hand |
-| `pyracast_host_capacity` | A disk or memory is below its floor (`deploy/watchdog.py`) | `df -h / /var/lib/pyracast`, `free -m` | Free or grow the disk; find the process holding memory |
-| `pyracast_runtime_unhealthy` | `heal` names why `services` stay unhealthy: `failed`, `cap_reached` (three heals an hour), `not_restarted` (`reason`; `mail_transmitting`: mail in flight too long); or `pyracast.service` is down outside a release or stop | `compose ps`, `compose logs --tail 100 SERVICE`, `systemctl status pyracast.service`; a stuck actor: `docker inspect --format '{{json .State.Health.Log}}' CONTAINER`; mail: `pyracast transmitting_mail` | Fix the cause, then `systemctl restart pyracast`; a marked mail then ends `uncertain` |
-| `pyracast_runtime_restarted` | `services` recovered from `states` after a heal; three such runs within an hour alert, a test line never counts | `docker inspect --format '{{.State.ExitCode}} {{.State.OOMKilled}} {{.State.FinishedAt}}' CONTAINER`; memory: `free -m`; a preceding release | Fix what the exit names; revert a release that began it |
+| `pyracast_watchdog_heartbeat` | One watchdog run ended; its absence alerts | `systemctl status pyracast-watchdog.timer`, `journalctl -u pyracast-watchdog.service` | Start the timer or a stopped VM |
+| `pyracast_watchdog_step_failed` | One watchdog check (`step`) timed out or raised | The run's other lines | Run that check by hand |
+| `pyracast_host_capacity` | A disk or memory is below its floor (`deploy/watchdog.py`) | `df -h / /var/lib/pyracast`, `free -m` | Free or grow the disk; find what holds memory |
+| `pyracast_runtime_unhealthy` | `heal` names why `services` stay unhealthy: `failed`, `cap_reached` (three heals an hour), `not_restarted` (`reason`; `mail_transmitting`: mail in flight too long); or `pyracast.service` is down outside a release or stop | `compose ps`, `compose logs --tail 100 SERVICE`, `systemctl status pyracast.service`; stuck actor: `docker inspect --format '{{json .State.Health.Log}}' CONTAINER`; mail: `pyracast transmitting_mail` | Fix the cause; `systemctl restart pyracast`. `mail_transmitting`: wait while relay logs progress; if stalled or `uncertain` is acceptable, `[ ! -e /var/lib/pyracast/release-blocked ] && systemctl is-active pyracast && flock -n /var/lib/pyracast/release.lock compose restart notifications` |
+| `pyracast_runtime_restarted` | `services` recovered from `states` after a heal; three such runs within an hour alert, a test line never counts | `docker inspect --format '{{.State.ExitCode}} {{.State.OOMKilled}} {{.State.FinishedAt}}' CONTAINER`; memory: `free -m`; a preceding release | Fix what the exit names; revert a release causing it |
 | `pyracast_delivery_unhealthy` | Checks failed for 20 minutes, named in `checks`; `alarms`, `dispatch_phases`, `broker_unreachable`, `missing_queues` and `unconsumed_queues` say where, `outcome: unreadable` that no report named a cause | The console's operations page, `pyracast check_delivery_health` | Follow the console's advice beside each alarm |
 | `pyracast_steps_waiting_for_platform_admin` | Plants wait for a step only the platform administrator can take | The console's overview and plant list | Act on each plant through its link; an outage reference is set by command ([outage-management](flows/outage-management.md)) |
-| `pyracast_release_blocked` | The maintenance marker has stood for `hours`, rounded to a tenth (at 0, check that the marker exists); `recovery` names the state | `journalctl -u pyracast-release-recovery.service`, the release log or the reset tool's output | The state's line under "Host recovery states" |
+| `pyracast_release_blocked` | The maintenance marker has stood for `hours`, rounded to a tenth (at 0, check the marker exists); `recovery` names the state | `journalctl -u pyracast-release-recovery.service`, the release log or the reset tool's output | The state's line under "Host recovery states" |
 | `pyracast_release_recovered` | The host finished an interrupted release's maintenance; `recovery` is `database_unchanged`, `promoted` or `unit_start_unfinished` | `journalctl -u pyracast-release-recovery.service` | Redeploy `main`, unless `promoted` |
-| `pyracast_certificate_expiring` | The origin certificate's renewal is failing | Gateway logs, port 80 reachability | Fix the ACME challenge; the gateway renews by itself |
+| `pyracast_certificate_expiring` | Origin certificate renewal is failing | Gateway logs, port 80 reachability | Fix the ACME challenge; the gateway renews itself |
 | `pyracast_origin_pull_unenforced` | Origin pulls are required, but port 443 did not refuse a handshake without the edge certificate; `observation` says what it saw | Gateway logs, `python3 /opt/pyracast/current/deploy/probe_origin_pull.py DOMAIN` | Redeploy; check `origin_pull_ca` |
 | `pyracast_backup_succeeded` | A dump was uploaded | None | None |
 | `pyracast_backup_skipped` | The release lock stayed held or the maintenance marker exists (`reason`) | Whether a release or the reset tool runs | None; the first hour after it ends backs up |
 | `pyracast_backup_failed` | A dump failed, or none verified within 90 minutes of the last or a maintenance's end | `journalctl -u pyracast-backup.service`, the bucket | Fix the cause; `systemctl start pyracast-backup.service` |
 | `pyracast_backup_setting_invalid` | `daily_backups` in `/etc/pyracast/host.json` is not a boolean | The file and `backup_daily_tier` in Terraform | Rerun the startup script, which rewrites it |
 | `pyracast_backup_daily_copied` | The day's first backup was copied under `daily/` | None | None |
-| `pyracast_backup_daily_copy_failed` | The hourly dump succeeded, its daily copy did not | The bucket and its IAM | The next hourly backup retries within the same UTC day |
+| `pyracast_backup_daily_copy_failed` | The hourly dump succeeded, its daily copy did not | The bucket and its IAM | The next hourly backup retries the same UTC day |
 | `pyracast_rehearsal_passed` | A restore rehearsal passed | None | None |
 | `pyracast_rehearsal_failed` | A rehearsal failed in `step`; `pyracast_rehearsal_unhealthy` follows | `journalctl -u pyracast-rehearsal.service` | Fix the step; `systemctl start pyracast-rehearsal.service` |
 | `pyracast_rehearsal_unhealthy` | The last rehearsal failed or none passed recently | `/var/lib/pyracast/last-rehearsal.json` | As for `pyracast_rehearsal_failed` |
-| `pyracast_secrets_failed` | The environment files of a release, a service start or the reset tool were not prepared | The release log, `journalctl -u pyracast.service` or the reset tool's output | Fix what `category` and `secret` name; rerun what failed |
+| `pyracast_secrets_failed` | Preparing environment files failed for a release, service start or the reset tool | The release log, `journalctl -u pyracast.service` or the reset tool's output | Fix what `category` and `secret` name; rerun what failed |
 
 ### Other alerts
 
 Every other alert's text says what to check. **Project access changed**: expected during a reviewed Terraform
-apply; otherwise read the Admin Activity audit entry, undo the change and take the right from whoever made it.
+apply; otherwise read the Admin Activity audit entry, undo the change and revoke the permission used.
 
 ## Restore a backup
 
