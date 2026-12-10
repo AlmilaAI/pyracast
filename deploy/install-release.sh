@@ -37,10 +37,10 @@ take_lock() {
   flock --timeout 300 --conflict-exit-code 75 "$1" && return 0
   local status=$?
   if (( status == 75 )); then
-    echo "Timed out waiting for $2; nothing was changed." >&2
+    echo "Timed out waiting for $2; the site was not touched." >&2
     exit 75
   fi
-  echo "The $3 could not be taken; nothing was changed." >&2
+  echo "The $3 could not be taken; the site was not touched." >&2
   exit 1
 }
 exec 9>>/var/lib/pyracast/release.lock
@@ -51,8 +51,12 @@ python3 "$bundle/deploy/release_record.py" /etc/pyracast/host.json admit "${admi
 # a one-off's open transaction away from the drain and the migration.
 exec 8>>/var/lib/pyracast/one-off.lock
 take_lock 8 'a one-off container to end' 'one-off lock'
-one_offs=$(docker ps --filter label=pyracast.one-off --format '{{.Names}}')
-[[ -z $one_offs ]] || refuse "A one-off container runs without the command that started it: ${one_offs//$'\n'/, }. Let it end or stop it, then release again; nothing was changed."
+# Any api one-off still running started outside this lock (its client died, or a bare compose run);
+# a rehearsal probe's database is a throwaway.
+one_offs=$(docker ps --filter label=com.docker.compose.project=pyracast --filter label=com.docker.compose.service=api \
+  --filter label=com.docker.compose.oneoff=True --format '{{.Names}} {{.Label "pyracast.rehearsal"}}' \
+  | awk '$2 != "true" { print $1 }')
+[[ -z $one_offs ]] || refuse "An api one-off container still runs: ${one_offs//$'\n'/, }. Let it end or stop it, then release again; the site was not touched."
 # A marker that already exists belongs to a reset or an earlier failed release: never resume then.
 blocked_before=0
 if [[ -e /var/lib/pyracast/release-blocked ]]; then blocked_before=1; fi

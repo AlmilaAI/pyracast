@@ -53,7 +53,7 @@ A landing on `main` reaches production through `.github/workflows/release.yml` a
 - `migrate` holds a session advisory lock, so a second runner fails at once, and refuses pooled connections,
   which would lose that lock. Its bounded lock wait fails DDL instead of queueing it behind live traffic; no
   `deploy/one-off.sh` container holds a transaction then: the installer takes `/var/lib/pyracast/one-off.lock`
-  from them for its whole run.
+  from them for its whole run and refuses while any other `api` one-off runs, a rehearsal probe aside.
 - An atomic migration commits with its ledger row, so an interruption leaves a migration boundary and the
   forward retry continues there. It must never end its own transaction (no `COMMIT` or `ROLLBACK` in
   `RunSQL`) and writes only through the migration's connection, or its ledger row is no longer part of its
