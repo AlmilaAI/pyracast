@@ -490,19 +490,34 @@ def recover(host: Host, *, lock_held: bool = False) -> int:
         return recover_marker(host, content, boot)
 
 
-def opening(record: BrokerRecord | None, marker: str, release: str, image: str) -> BrokerRecord:
+def opening(
+    record: BrokerRecord | None, marker: str, release: str | None, image: str
+) -> BrokerRecord:
     """The record once image opens the broker data under marker, with release in current.
 
     It carries the images of this marker's record since current last moved, or of one written
-    before records named the release.
+    before records named the release; a record for every release (None) carries all of them.
     """
     carried = (
         record.images
-        if record is not None and record.marker == marker and record.release in (None, release)
+        if record is not None
+        and record.marker == marker
+        and (release is None or record.release in (None, release))
         else ()
     )
     images = carried if image in carried else (*carried, image)
     return BrokerRecord(marker=marker, release=release, images=images)
+
+
+def keyed_release(host: Host) -> str | None:
+    # Before its first promotion a host has no current: its record then counts for every release.
+    name = host.release_name
+    return name if reset_database.RELEASE_NAME.fullmatch(name) else None
+
+
+def stored_broker_record(record: BrokerRecord) -> dict[str, object]:
+    keyed = {} if record.release is None else {"release": record.release}
+    return {"marker": record.marker, **keyed, "images": list(record.images)}
 
 
 def open_broker(host: Host, image: str) -> int:
@@ -511,12 +526,9 @@ def open_broker(host: Host, image: str) -> int:
     try:
         marker = digest(host.marker.read_bytes())
         record = reset_database.broker_record(host)
-        opened = opening(record, marker, host.release_name, image)
+        opened = opening(record, marker, keyed_release(host), image)
         if opened != record:
-            write_record(
-                path,
-                {"marker": opened.marker, "release": opened.release, "images": list(opened.images)},
-            )
+            write_record(path, stored_broker_record(opened))
     except (OSError, ValueError, KeyError, TypeError) as error:
         print_safely(f"The broker image {image} was not recorded in {path}: {error}", error=True)
         return 1

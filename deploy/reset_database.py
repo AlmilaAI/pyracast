@@ -58,12 +58,14 @@ UNREADABLE_EVIDENCE = (
     AttributeError,
     subprocess.SubprocessError,
 )
+# Seconds a read-only Docker inspection may take; it runs under the release lock.
+INSPECTION_TIMEOUT = 30
 SERVICE_LABEL = "com.docker.compose.service"
 ONE_OFF_LABEL = "com.docker.compose.oneoff"
 RELEASE_FORWARD = (
-    "A broker image other than the previous release's opened the broker data in this maintenance, "
-    "and RabbitMQ does not guarantee downgrades: abort and restore would start the previous broker "
-    "on that data. Release the same revision or a forward fix."
+    "A broker image other than the previous release's may have opened the broker data in this "
+    "maintenance, and RabbitMQ does not guarantee downgrades: abort and restore would start the "
+    "previous broker on that data. Release the same revision or a forward fix."
 )
 BUCKET_PATTERN = re.compile(r"[a-z0-9][a-z0-9._-]{1,220}[a-z0-9]")
 COUNT_SQL = (
@@ -524,7 +526,8 @@ def withdraw_release_run(host: Host) -> None:
             f"The release run claim {host.release_run} cannot be read ({error}); run the same "
             "command again once it reads."
         ) from error
-    if claim is not None and not claim.withdrawn:
+    if claim is not None and claim.run is not None:
+        # Written again when already withdrawn: an earlier command may have stopped before its sync.
         write_synced(host.release_run, f"{WITHDRAWN} {claim.run}\n")
 
 
@@ -555,7 +558,7 @@ def deployment_configuration(release: Path) -> dict[str, Any]:
     configuration: dict[str, Any] = json.loads(
         capture(
             [*compose_command(release), "config", "--format", "json", "--no-env-resolution"],
-            timeout=30,
+            timeout=INSPECTION_TIMEOUT,
         )
     )
     return configuration
@@ -601,10 +604,14 @@ def recorded_other_image(host: Host, image: str, marker: str) -> bool:
 
 
 def broker_containers(host: Host) -> list[dict[str, Any]]:
-    listed = capture([*compose(host), "ps", "--all", "--quiet", "rabbitmq"]).split()
+    listed = capture(
+        [*compose(host), "ps", "--all", "--quiet", "rabbitmq"], timeout=INSPECTION_TIMEOUT
+    ).split()
     if not listed:
         return []
-    containers: list[dict[str, Any]] = json.loads(capture(["docker", "inspect", *listed]))
+    containers: list[dict[str, Any]] = json.loads(
+        capture(["docker", "inspect", *listed], timeout=INSPECTION_TIMEOUT)
+    )
     return containers
 
 
@@ -623,7 +630,9 @@ def broker_verdict(host: Host, image: str, marker: str) -> BrokerVerdict:
     containers = broker_containers(host)
     if not containers:
         return BrokerVerdict.NO_SERVICE_CONTAINER
-    expected = capture(["docker", "image", "inspect", "--format", "{{.Id}}", image]).strip()
+    expected = capture(
+        ["docker", "image", "inspect", "--format", "{{.Id}}", image], timeout=INSPECTION_TIMEOUT
+    ).strip()
     if any(container["Image"] != expected for container in containers):
         return BrokerVerdict.OTHER_IMAGE
     if not any(broker_service(container) for container in containers):
@@ -691,9 +700,10 @@ def next_step(host: Host, session: Session | None, broker: BrokerEvidence) -> Ne
         if session is not None and session.restoring:
             return NoHelperStep(
                 "An interrupted restore holds this maintenance, so no release is accepted, and a "
-                "broker image other than the previous release's opened the broker data or has a "
-                "rabbitmq container; RabbitMQ does not guarantee downgrades: run neither abort nor "
-                f"restore until the rabbitmq containers and {broker_path(host)} are checked."
+                "broker image other than the previous release's may have opened the broker data "
+                "or has a rabbitmq container; RabbitMQ does not guarantee downgrades: run neither "
+                f"abort nor restore until the rabbitmq containers and {broker_path(host)} are "
+                "checked."
             )
         return NoHelperStep(RELEASE_FORWARD)
     if session is not None and current_moved(host, session):
@@ -702,7 +712,7 @@ def next_step(host: Host, session: Session | None, broker: BrokerEvidence) -> Ne
             f"{session.object}: run neither abort nor restore. Follow 'A release that fails "
             "during maintenance' in the deployment guide."
         )
-    if session is not None and session.replaced:
+    if session is not None and (session.replaced or session.restoring):
         return HelperStep(f"restore --confirm {session.object}")
     return HelperStep("abort")
 
@@ -1244,8 +1254,8 @@ def prepare(host: Host) -> None:
             raise RefusedError(f"{host.marker} exists: the site is in maintenance. {recovery}")
         if not site_ready(host, attempts=0):
             raise RefusedError("The site does not answer /health/ready/ with ok.")
-        host.state.mkdir(mode=0o700, parents=True, exist_ok=True)
         withdraw_release_run(host)
+        host.state.mkdir(mode=0o700, parents=True, exist_ok=True)
         step(f"Blocking automatic starts with {host.marker}")
         identity = uuid.uuid4().hex
         write_synced(host.marker, identity)

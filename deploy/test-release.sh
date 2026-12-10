@@ -379,7 +379,6 @@ case "$*" in
     printf '{"services": {"postgres": {"image": "postgres@sha256:fixture", "volumes": [{"type": "bind", "source": "/var/lib/pyracast/postgres", "target": "/var/lib/postgresql"}]}, "rabbitmq": {"image": "%s"}}}\n' "${broker:-$PUBLIC_BROKER}"
     ;;
   *' ps --all --quiet rabbitmq') if [[ -s /broker-image ]]; then echo rabbitmq-container; fi ;;
-  'inspect --format {{.Image}} rabbitmq-container') printf 'id:%s\n' "$(cat /broker-image)" ;;
   'inspect rabbitmq-container')
     printf '[{"Image": "id:%s", "Config": {"Labels": {"com.docker.compose.service": "rabbitmq", "com.docker.compose.oneoff": "False"}}}]\n' "$(cat /broker-image)"
     ;;

@@ -323,16 +323,26 @@ def recovery(host: Host, broker: BrokerEvidence) -> str:
     if not isinstance(step, HelperStep):
         return step.text
     command = host.command(step.arguments)
-    if session is None or not session.replaced:
+    if session is None or not (session.replaced or session.restoring):
         return f"The database is unchanged in this maintenance. Recover with: {command}"
-    advice = (
+    advice = restore_advice(host, session, command)
+    if session.quiet_since_dump is True:
+        return advice
+    return f"{advice}\n{HOLD_ADVICE}"
+
+
+def restore_advice(host: Host, session: Session, command: str) -> str:
+    # admit refuses every release while a restore is interrupted, so only its restore is named.
+    if session.restoring:
+        return (
+            f"An interrupted restore of {session.object} holds this maintenance, so no release is "
+            f"accepted. Recover with: {command}"
+        )
+    return (
         f"The database changed in this maintenance: {host.session} names {session.object}, "
         f"which holds the data the previous release served.\nRelease a forward fix, or recover "
         f"with: {command}"
     )
-    if session.quiet_since_dump is True:
-        return advice
-    return f"{advice}\n{HOLD_ADVICE}"
 
 
 HOLD_ADVICE = (
