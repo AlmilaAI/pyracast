@@ -134,6 +134,19 @@ def _scaled_dc(incident: IncidentEvidence, capacity: Row) -> float | None:
     )
 
 
+def scenario_records(
+    plant_id: int, start: datetime, end: datetime, known_at: datetime
+) -> tuple[IncidentEvidence, ...]:
+    """The records known at `known_at` that make a scenario for [start, end): none unless the
+    day is over or one of them is ongoing then."""
+    incidents = select_incidents(plant_id, start, end, known_at)
+    needed = known_at >= end or any(
+        row.starts_at <= known_at and (row.ends_at is None or row.ends_at > known_at)
+        for row in incidents
+    )
+    return incidents if needed else ()
+
+
 def incident_scenario(
     outlook: Mapping[str, Any],
     target_date: date,
@@ -159,15 +172,8 @@ def incident_scenario(
         configuration = configurations.get()
         start, end = method_day.steps[0].start, method_day.steps[-1].end
     evidence_changed = bool(evidence_changed)
-    incidents = select_incidents(configuration.plant_id, start, end, known_at)
-    scenario_needed = bool(incidents) and (
-        known_at >= end
-        or any(
-            row.starts_at <= known_at and (row.ends_at is None or row.ends_at > known_at)
-            for row in incidents
-        )
-    )
-    if not scenario_needed:
+    incidents = scenario_records(configuration.plant_id, start, end, known_at)
+    if not incidents:
         return ScenarioResult(None, evidence_changed)
     if method_day is None:
         snapshot = ForecastSnapshot.objects.defer("raw_payload").get(

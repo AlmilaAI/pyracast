@@ -5,7 +5,7 @@ from uuid import UUID
 
 from django.contrib.auth.models import User
 from django.db import transaction
-from django.db.models import Q
+from django.db.models import Q, QuerySet
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 
@@ -64,8 +64,8 @@ def capacity_at_start(configuration: PlantConfiguration, start: datetime) -> Row
     return in_force(rows, local_day(start, configuration.timezone)) or rows[0]
 
 
-def _validate(values: dict[str, Any], configuration: PlantConfiguration, now: datetime) -> Row:
-    if values.keys() != {
+INCIDENT_VALUES = frozenset(
+    {
         "kind",
         "title",
         "notes",
@@ -74,15 +74,28 @@ def _validate(values: dict[str, Any], configuration: PlantConfiguration, now: da
         "available_dc_mw",
         "available_inverter_mw",
         "available_export_mw",
-    }:
+    }
+)
+
+
+def _validate(values: dict[str, Any], configuration: PlantConfiguration, now: datetime) -> Row:
+    if values.keys() != INCIDENT_VALUES:
         raise DomainError(ErrorCode.INVALID_REQUEST, UNEXPECTED)
-    start, end = values["starts_at"], values["ends_at"]
+    _validate_period(values["starts_at"], values["ends_at"], now)
+    _validate_text(values)
+    return _validate_capacity(values, configuration)
+
+
+def _validate_period(start: datetime, end: datetime | None, now: datetime) -> None:
     if start.utcoffset() is None:
         raise DomainError(ErrorCode.INVALID_REQUEST, UNEXPECTED, field="starts_at")
     if start > now:
         raise DomainError(ErrorCode.INCIDENT_STARTS_IN_FUTURE, field="starts_at")
     if end is not None:
         _validate_end(start, end, now)
+
+
+def _validate_text(values: dict[str, Any]) -> None:
     if values["kind"] not in IncidentKind.values:
         raise DomainError(ErrorCode.INVALID_REQUEST, UNEXPECTED, field="kind")
     title, notes = values["title"], values["notes"]
@@ -96,7 +109,10 @@ def _validate(values: dict[str, Any], configuration: PlantConfiguration, now: da
         raise DomainError(
             ErrorCode.INVALID_REQUEST, _("Enter notes of at most 2,000 characters."), field="notes"
         )
-    capacity = capacity_at_start(configuration, start)
+
+
+def _validate_capacity(values: dict[str, Any], configuration: PlantConfiguration) -> Row:
+    capacity = capacity_at_start(configuration, values["starts_at"])
     for field, baseline in (
         ("available_dc_mw", capacity.dc_capacity_mw),
         ("available_inverter_mw", configuration.inverter_capacity_mw),
@@ -165,6 +181,15 @@ def _replay(
     return previous
 
 
+def _overlapping(
+    plant: Plant, row: PlantIncident, values: dict[str, Any]
+) -> QuerySet[PlantIncident]:
+    others = PlantIncident.objects.filter(plant=plant, cancelled_at__isnull=True).exclude(pk=row.pk)
+    if values["ends_at"] is not None:
+        others = others.filter(starts_at__lt=values["ends_at"])
+    return others.filter(Q(ends_at__isnull=True) | Q(ends_at__gt=values["starts_at"]))
+
+
 def prepare_incident(
     actor: User,
     plant: Plant,
@@ -205,14 +230,7 @@ def prepare_incident(
         row.updated_by = actor
     capacity = _validate(values, configuration, timezone.now())
     row.declared_dc_mw = capacity.dc_capacity_mw
-    overlap = (
-        PlantIncident.objects.filter(plant=plant, cancelled_at__isnull=True)
-        .exclude(pk=row.pk)
-        .filter(starts_at__lt=values["ends_at"])
-        if values["ends_at"] is not None
-        else PlantIncident.objects.filter(plant=plant, cancelled_at__isnull=True).exclude(pk=row.pk)
-    )
-    if overlap.filter(Q(ends_at__isnull=True) | Q(ends_at__gt=values["starts_at"])).exists():
+    if _overlapping(plant, row, values).exists():
         raise DomainError(ErrorCode.INCIDENT_OVERLAP, field="starts_at")
     for name, value in values.items():
         setattr(row, name, value)
