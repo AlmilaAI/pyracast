@@ -317,7 +317,7 @@
             "reference_unverified": "Pyracast bu santralin beklenen enerjisini kontrol edene kadar otomatik kesinti tespiti beklemede.",
             "missing_reference": "Son saatlerin bazıları için beklenen enerji hesaplanamadı.",
             "missing_production": "Otomatik kesinti tespiti için yakın tarihli üretim ölçümü gerekiyor.",
-            "recorded_outage": "Otomatik kesinti tespiti, kayıtlı bir kesintinin kapsadığı son saatleri kontrol edemiyor.",
+            "recorded_outage": "Otomatik kesinti tespiti, kayıtlı bir kesintinin kapsadığı son saatleri kontrol etmiyor.",
             "missing_weather": "Otomatik kesinti tespiti için yakın tarihli kar ve don verileri gerekiyor.",
             "insufficient_support": "Kesinti kontrolü için karşılaştırılabilir veri aralığı yetersiz.",
             "unsupported_configuration": "Otomatik kesinti tespiti için uyumlu tesis teknik bilgileri gerekiyor."

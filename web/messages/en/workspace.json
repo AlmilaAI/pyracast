@@ -317,7 +317,7 @@
             "reference_unverified": "Automatic outage detection is on hold until Pyracast has checked the expected energy for this plant.",
             "missing_reference": "Expected energy could not be calculated for some recent hours.",
             "missing_production": "Automatic outage detection needs recent measured production.",
-            "recorded_outage": "Automatic outage detection cannot check recent hours covered by a recorded outage.",
+            "recorded_outage": "Automatic outage detection does not check recent hours covered by a recorded outage.",
             "missing_weather": "Automatic outage detection needs recent snow and frost data.",
             "insufficient_support": "There are too few comparable intervals to check for outages.",
             "unsupported_configuration": "Automatic outage detection needs compatible plant technical details."
