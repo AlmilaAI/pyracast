@@ -205,11 +205,10 @@ def _covers(
 
 
 def _records_at_slot(row: MethodIssue, call: RecordedCall) -> tuple[IncidentEvidence, ...]:
-    pinned = row.inputs.get("incident_revision_ids")
-    if pinned is not None:
+    if call.incident_revision_ids is not None:
         return tuple(
             record
-            for record in pinned_incidents(row.plant_id, pinned)
+            for record in pinned_incidents(row.plant_id, call.incident_revision_ids)
             if excludes_meter_hours(record)
         )
     return outage_records_known_at(

@@ -1,4 +1,4 @@
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from datetime import date, datetime
 from typing import Literal, TypedDict, cast
@@ -36,7 +36,9 @@ from .assemble import (
 )
 from .gate import HOUR, cycle_at, history_candidates
 
-RECORDED_DIGESTS = ("history_sha256", "meter_sha256", "facts_sha256")
+_ISSUE_DIGESTS = ("history_sha256", "meter_sha256")
+# Recorded together; an issue made before them holds neither and reads outages by receipt time.
+_READ_PINS = ("incident_revision_ids", "facts_sha256")
 
 
 @dataclass(frozen=True)
@@ -300,6 +302,10 @@ def _recorded_days(value: object) -> tuple[date, ...]:
     return tuple(date.fromisoformat(day) for day in value)
 
 
+def _pins_reads(stored: Mapping[str, object]) -> bool:
+    return any(key in stored for key in _READ_PINS)
+
+
 def recorded_call(row: MethodIssue, *, capacity: PlantCapacity | None = None) -> RecordedCall:
     """A given capacity replaces the issue's own, with the dated facts and history it implies."""
     stored = row.inputs
@@ -313,7 +319,7 @@ def recorded_call(row: MethodIssue, *, capacity: PlantCapacity | None = None) ->
         _recorded_days(stored["target_days"]) if "target_days" in stored else None,
         datetime.fromisoformat(stored["meter_known_by"]) if "meter_known_by" in stored else None,
         MeterHourPolicy(stored.get("meter_policy", MeterHourPolicy.WHOLE_HOURS)),
-        _pinned_ids(stored["incident_revision_ids"]) if "incident_revision_ids" in stored else None,
+        _pinned_ids(stored["incident_revision_ids"]) if _pins_reads(stored) else None,
     )
 
 
@@ -342,10 +348,8 @@ def outage_records_known_at(
 
 
 def recorded_inputs_match(row: MethodIssue, replay: Prepared) -> bool:
-    # A digest introduced after an issue was made is absent from it and not compared.
+    digests = (*_ISSUE_DIGESTS, "facts_sha256") if _pins_reads(row.inputs) else _ISSUE_DIGESTS
     return (
-        all(
-            replay.manifest[key] == row.inputs[key] for key in RECORDED_DIGESTS if key in row.inputs
-        )
+        all(replay.manifest[key] == row.inputs[key] for key in digests)
         and replay.target_runs[row.target_date.isoformat()] == row.inputs["target_runs"]
     )
