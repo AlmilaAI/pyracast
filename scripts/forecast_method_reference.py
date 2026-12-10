@@ -31,6 +31,7 @@ SOLAR_FIELDS = ("zenith", "apparent_zenith", "azimuth", "apparent_elevation")
 SKY_FIELDS = ("ghi", "dni", "dhi", "apparent_zenith", "azimuth")
 ARRAY_FIELDS = ("surface_tilt", "surface_azimuth", "aoi", "effective", "cell_c")
 PLANT_FIELDS = ("power_mw", "clear_mw")
+GOLDEN_FIELDS = (*SKY_FIELDS, *ARRAY_FIELDS, *PLANT_FIELDS)
 
 
 def _seconds(values: list[str]) -> TimeArray:
@@ -291,8 +292,10 @@ def _port_chain(
 
 
 def _compare_azimuth(actual: FloatArray, expected: FloatArray, label: str) -> None:
-    circular = (actual - expected + 180) % 360 - 180
-    _compare(circular, np.where(np.isnan(expected), np.nan, 0.0), PORT_ATOL, label)
+    missing = np.isnan(expected)
+    np.testing.assert_array_equal(np.isnan(actual), missing, err_msg=label, strict=True)
+    circular = (actual[~missing] - expected[~missing] + 180) % 360 - 180
+    _compare(circular, np.zeros_like(circular), PORT_ATOL, label)
 
 
 @dataclass(frozen=True)
@@ -390,9 +393,9 @@ def _stops(rotation: FloatArray | None, zenith: FloatArray) -> int:
 def _check_chain(pvlib: ModuleType, case: dict[str, Any]) -> dict[str, int]:
     golden = _check_layout(pvlib, case, "golden tracker", (_golden_tracker(case),))
     expected = {"power_mw": case["power_mw"], "clear_mw": case["clear_mw"], **case["sub"]}
-    if sorted(expected) != sorted((*SKY_FIELDS, *ARRAY_FIELDS, *PLANT_FIELDS)):
-        raise AssertionError(f"{case['name']}: golden fields changed")
     reference = {**golden.reference, **golden.reference_arrays[0]}
+    if not sorted(reference) == sorted(expected) == sorted(GOLDEN_FIELDS):
+        raise AssertionError(f"{case['name']}: golden fields changed")
     for field, values in expected.items():
         _compare(reference[field], values, REFERENCE_ATOL, f"{case['name']} {field}")
 
