@@ -14,6 +14,7 @@ from ...market_checks import (
     busy,
     check_responses,
     enabled_connection,
+    local_midnight,
     refuse,
     sign_in_first,
 )
@@ -35,6 +36,11 @@ class Command(BaseCommand):
         parser.add_argument("--realtime-day", type=date.fromisoformat)
         parser.add_argument("--plan-day", type=date.fromisoformat)
         parser.add_argument("--settlement-month", type=_month)
+        parser.add_argument(
+            "--stored-before",
+            type=date.fromisoformat,
+            help="Compare only with what was stored before this market-zone day.",
+        )
 
     def handle(self, *args: Any, **options: Any) -> None:
         actor = operator(options["username"])
@@ -44,7 +50,13 @@ class Command(BaseCommand):
             session = MarketSession(actor, plant, connection)
         except EpiasCredentialsError:
             raise refuse("Market credentials are not configured.") from None
-        periods = Periods(options["realtime_day"], options["plan_day"], options["settlement_month"])
+        stored_before = options["stored_before"]
+        periods = Periods(
+            options["realtime_day"],
+            options["plan_day"],
+            options["settlement_month"],
+            None if stored_before is None else local_midnight(stored_before),
+        )
         lines: list[Line] = []
         try:
             check_responses(session, plant, connection, periods, lines)

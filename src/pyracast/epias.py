@@ -585,7 +585,7 @@ class EpiasClient:
             )
             ticket = answer.decode("utf-8", "replace").strip()
             if not re.fullmatch(r"TGT-[A-Za-z0-9._-]{1,4090}", ticket):
-                raise EpiasError("invalid_epias_ticket")
+                raise EpiasError("invalid_epias_ticket", call=EpiasCall.SIGN_IN)
             if self._observer is not None:
                 self._observer.signed_in()
             self._ticket = ticket

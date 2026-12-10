@@ -32,9 +32,9 @@ Meter readings and first-version production plans (KGÜP) from EPİAŞ; `src/pyr
 - A decoded answer the reader cannot use is a changed market response: an energy key missing from every row,
   a broken type, interval or page rule, or an hour above ten times the plant's power ceiling
   (`src/pyracast/metering/plausibility.py`). Nothing of it is stored; the job records it and ends failed, and
-  delivery health raises `market_response_changed` until the same period succeeds. Refusals, empty answers and
-  a body that is not JSON keep their outcomes. A settlement plant once resolved is never looked up again, so
-  a directory answer cannot erase it.
+  delivery health raises `market_response_changed` until the same period succeeds or for a day after its last
+  failed attempt. Refusals, empty answers and a body that is not JSON keep their outcomes. A settlement plant
+  once resolved is never looked up again, so a directory answer cannot erase it.
 
 ## Production plans
 - A plan link is the plant, its EIC and its units' EICs, without the market's own numbers, which it renumbers;
@@ -43,12 +43,15 @@ Meter readings and first-version production plans (KGÜP) from EPİAŞ; `src/pyr
   ignored.
 - A changed market response, judged as for meter readings on the plant's hourly total, stores nothing; the job
   records it, keeps its automatic returns and stays counted in `market_response_changed` until that day is
-  stored.
+  stored, another link takes the day over, or a day has passed since its last failed attempt.
 
 ## Checks
 - `check_market_responses` and `check_settlement_corrections` are read-only host commands for a platform
-  administrator. They read through the collection path with the console permit, one call per permit, and wait
-  while collection work is due. They print counts and fixed outcomes, never a value, identifier or name.
-- `check_market_responses` compares the given realtime day, plan day and settlement month with what is
-  stored; `check_settlement_corrections` measures how stored settlement reads changed and re-reads the three
-  months the nightly collection no longer revisits.
+  administrator. They read through the collection path with the console permit, one call (a plan read with
+  its unit lookups, as the collection reads it) per permit, and wait while collection work is due. They print counts and fixed outcomes, never a value, identifier or name.
+- `check_market_responses` compares the given realtime day, plan day and settlement month with what the
+  current meter period and plan link stored, by default the newest copy, with `--stored-before DAY` the newest
+  copy stored before that day, so a change the nightly re-read already stored is still seen.
+  `check_settlement_corrections` bounds every change of a stored settlement hour between two reads and re-reads
+  the three months the nightly collection no longer revisits; a month without stored hours is not re-read and
+  leaves the run incomplete.

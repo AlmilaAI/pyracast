@@ -23,7 +23,8 @@ def refuse_implausible_energy(
         if energy is None:
             continue
         capacity = in_force(installed, local_day(start, configuration.timezone))
-        if capacity is not None and energy > IMPLAUSIBLE_CEILING_FACTOR * power_ceiling_mw(
-            configuration, capacity
+        # The float ceiling goes through its shortest text, so 0.41 MW bounds at exactly 4.1 MWh.
+        if capacity is not None and energy > IMPLAUSIBLE_CEILING_FACTOR * Decimal(
+            str(power_ceiling_mw(configuration, capacity))
         ):
             raise EpiasError("epias_energy_implausible", retryable=False, call=call, received=True)

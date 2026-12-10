@@ -30,6 +30,7 @@ from pyracast.metering.models import (
     EpiasState,
     OfficialScheduleJob,
 )
+from pyracast.metering.official_schedule_precedence import preferred_schedule_mappings
 from pyracast.metering.official_schedule_scheduler import eligible_collection_mappings
 from pyracast.plants.models import Plant
 from pyracast.plants.operations import configuration_is_current
@@ -226,7 +227,8 @@ def connection_reading_days(connection: EpiasConnection, now: datetime) -> set[d
 
 
 def regions_with_changed_market_responses(since: datetime) -> QuerySet[EpiasCollectionJob, int]:
-    """A meter period counts until a later attempt collects it; a plan day until it is stored."""
+    """A meter period counts until a later attempt collects it; a plan day until it is stored or
+    another link takes the day over."""
     period_end = Coalesce("period_end_day", "target_date")
     later_success = EpiasCollectionJob.objects.annotate(period_end=period_end).filter(
         status=EpiasJobStatus.SUCCEEDED,
@@ -247,10 +249,11 @@ def regions_with_changed_market_responses(since: datetime) -> QuerySet[EpiasColl
         .exclude(Exists(later_success))
         .values_list("plant__region_id", flat=True)
     )
+    preferred = preferred_schedule_mappings(eligible_collection_mappings(), OuterRef("target_date"))
     plans = OfficialScheduleJob.objects.filter(
+        Exists(preferred.filter(pk=OuterRef("mapping_id"))),
         status__in=(EpiasJobStatus.PENDING, EpiasJobStatus.FAILED),
         last_error=EpiasJobError.RESPONSE_CHANGED,
         attempt_ended_at__gte=since,
-        mapping__in=eligible_collection_mappings(),
     ).values_list("mapping__plant__region_id", flat=True)
     return meters.union(plans)
