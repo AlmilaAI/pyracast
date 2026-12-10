@@ -362,9 +362,7 @@ export function OutageFields({
     };
     const startDay = toPlantInput(period.starts, timezone).slice(0, 10);
     const capacity =
-        startDay && ceilings
-            ? (capacityOn(ceilings.rows, startDay) ?? ceilings.rows.at(-1))
-            : undefined;
+        startDay && ceilings ? capacityOn(ceilings.rows, startDay) : undefined;
     return (
         <>
             <div className="form-grid">
@@ -414,7 +412,7 @@ export function OutageFields({
                             name="starts_at"
                             timezone={timezone}
                             filledFrom={period.starts}
-                            min={ceilings?.rows[0]?.first_day}
+                            min={ceilings?.rows.at(-1)?.first_day}
                             onEdit={edit("starts")}
                             required
                         />
@@ -447,9 +445,9 @@ export function OutageFields({
                     />
                 </div>
             )}
-            {effect === "stations_out" && ceilings && (
+            {effect === "stations_out" && ceilings && capacity && (
                 <StationChoice
-                    count={capacity?.inverter_station_count}
+                    count={capacity.inverter_station_count}
                     chosen={outage?.stations_out ?? []}
                     capacityHref={ceilings.capacityHref}
                 />

@@ -2321,7 +2321,7 @@ test("a fault under an earlier capacity row is entered while a later row is plan
     const state = await workspace(page, false, {
         capacityRows: [
             row(3, "2026-12-01", "planned", 32),
-            row(2, "2026-10-01", "current", 30),
+            row(2, "2026-11-05", "current", 30),
             row(1, "2026-01-01", "past", 28),
         ],
     });
@@ -2332,7 +2332,7 @@ test("a fault under an earlier capacity row is entered while a later row is plan
     await expect(stations).toHaveCount(30);
     await firstDay.fill("2025-12-31");
     await expect(stations).toHaveCount(0);
-    await firstDay.fill("2026-09-15");
+    await firstDay.fill("2026-11-03");
     await expect(stations).toHaveCount(28);
     await page
         .getByRole("checkbox", { name: "Station 28", exact: true })
@@ -2343,7 +2343,7 @@ test("a fault under an earlier capacity row is entered while a later row is plan
     ).toBeVisible();
     expect(state.incident()).toMatchObject({
         stations_out: [28],
-        starts_at: "2026-09-14T21:00:00.000Z",
+        starts_at: PARTIAL_START,
     });
 });
 
