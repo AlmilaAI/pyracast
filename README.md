@@ -36,8 +36,8 @@ generates it and Django refuses an empty one; with the example's `PYRACAST_DEBUG
 mail, every other empty entry may stay empty. Plant-specific Solcast accounts and keys belong in
 the operations console, not in `.env`.
 
-The launcher below starts a missing local PostgreSQL itself (pinned binaries on Windows, a pinned
-Docker image on Ubuntu). To start PostgreSQL by hand, pass the port `.env` names:
+The launcher below starts a missing local PostgreSQL itself using the pinned Docker image. To start
+PostgreSQL by hand, pass the port `.env` names:
 
 ```text
 uv run --locked python -m scripts.start_postgres --port 5432

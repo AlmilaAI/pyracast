@@ -152,7 +152,6 @@ PINS: dict[str, list[Text | ActionInput]] = {
     ],
     "PostgreSQL in production and CI": [
         Text("deploy/postgres/Dockerfile", r"FROM postgres:(\d+\.\d+)-"),
-        Text("scripts/start_postgres.py", r'^ARCHIVE_VERSION = "(\d+\.\d+)"$'),
         Text("docs/DEPLOYMENT.md", r"PostgreSQL (\d+\.\d+) on Alpine"),
         Text("docs/STACK.md", r"PostgreSQL (\d+\.\d+) in every cluster"),
     ],

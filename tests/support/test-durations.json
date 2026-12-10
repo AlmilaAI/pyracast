@@ -439,7 +439,6 @@
   "tests/test_platform_membership_migration.py": 4.697,
   "tests/test_platform_membership_rule.py": 12.321,
   "tests/test_platform_workspace_authority.py": 15.027,
-  "tests/test_postgres_workspace.py": 0.001,
   "tests/test_probe_origin.py": 0.051,
   "tests/test_probe_origin_pull.py": 1.051,
   "tests/test_production_admission_migration.py": 173.409,
