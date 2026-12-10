@@ -242,6 +242,16 @@ def test_an_issue_without_outages_pins_none_and_the_digest_of_its_dated_facts(
     assert replay["digests_equal"] is False
     assert [call["digests_equal"] for call in replay["calls"]] == [False, True]
 
+    same_day.inputs = {
+        key: value
+        for key, value in same_day.inputs.items()
+        if key not in ("incident_revision_ids", "facts_sha256")
+    }
+    with transaction.atomic():
+        MethodIssue.objects.filter(pk=same_day.pk).delete()
+        same_day.save(force_insert=True)
+    assert exported(system, plant)["digests_equal"] is True
+
 
 def test_a_replay_reads_the_outage_revision_its_issue_read_not_one_inserted_later(
     monkeypatch: pytest.MonkeyPatch, settings: LazySettings

@@ -120,7 +120,7 @@ def test_a_recorded_issue_replays_to_equal_inputs_and_output_scored_as_issued(
         assert day["inputs"]["reason"] is None
         assert day["inputs"]["issue_id"] == issue.pk == scored["issue"]["id"]
         assert day["inputs"]["slot_at"] == LIVE_SLOT.isoformat()
-        assert day["inputs"]["outages"] == "receipt_time"
+        assert day["inputs"]["outages"] == "pinned"
         assert day["inputs"]["target_runs"] == issue.inputs["target_runs"]
         assert day["a"]["status"] == day["b"]["status"] == "issued"
         assert day["a"]["capacity_revision"] == issue.capacity.revision
@@ -678,13 +678,10 @@ def test_a_records_time_before_any_outage_record_passes_no_outage_on_a_stand_in_
 
 
 def test_outage_records_pinned_in_the_manifest_are_arm_as_records(replay: ReplayPlant) -> None:
-    recorded_morning(replay)
     start = local_hour(HISTORY_DAYS[1], 0)
-    later = replay.outage(start, start + 24 * HOUR, recorded_at=AFTER_SLOT)
-    pinned = IncidentRevision.objects.get(incident=later, revision=later.revision)
-    issue = replay.issue_on(FIRST)
-    rewrite(issue, inputs=issue.inputs | {"incident_revision_ids": [pinned.pk]})
-    replay.cancel(later, LATE_RECORD)
+    read = replay.outage(start, start + 24 * HOUR, recorded_at=LIVE_SLOT - HOUR)
+    recorded_morning(replay)
+    replay.cancel(read, LATE_RECORD)
     replay.at(READ_AT)
 
     document = replay.replay_json(FIRST, FIRST, "--records-known-at", RECORDS_AT.isoformat())
