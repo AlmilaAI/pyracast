@@ -204,16 +204,17 @@ def _covers(
     )
 
 
-def _records_at_slot(row: MethodIssue, call: RecordedCall) -> tuple[IncidentEvidence, ...]:
-    if call.incident_revision_ids is not None:
-        return tuple(
-            record
-            for record in pinned_incidents(row.plant_id, call.incident_revision_ids)
-            if excludes_meter_hours(record)
-        )
-    return outage_records_known_at(
-        call.site, call.window.cutoff, meter_known_by=call.meter_known_by
+def _stops(records: Sequence[IncidentEvidence]) -> tuple[IncidentEvidence, ...]:
+    return tuple(record for record in records if excludes_meter_hours(record))
+
+
+def _stops_at_slot(row: MethodIssue, call: RecordedCall) -> tuple[IncidentEvidence, ...]:
+    records = (
+        outage_records_known_at(call.site, call.window.cutoff, meter_known_by=call.meter_known_by)
+        if call.incident_revision_ids is None
+        else pinned_incidents(row.plant_id, call.incident_revision_ids)
     )
+    return _stops(records)
 
 
 def _recorded_counterfactual(
@@ -227,8 +228,10 @@ def _recorded_counterfactual(
     ):
         return unavailable
     changed = recorded_call(row, capacity=capacity)
-    records = outage_records_known_at(changed.site, known_at, meter_known_by=call.meter_known_by)
-    if not _covers(records, _records_at_slot(row, call), call.window):
+    records = outage_records_known_at(
+        changed.site, known_at, target_days=call.target_days, meter_known_by=call.meter_known_by
+    )
+    if not _covers(_stops(records), _stops_at_slot(row, call), call.window):
         return unavailable
     try:
         prepared = changed.prepare(incident_revision_ids=_ids(records))
@@ -331,7 +334,9 @@ def _stand_in_arm(
     capacity_known_at: datetime,
     outages_known_at: datetime,
 ) -> tuple[_Arm, Prepared | None]:
-    records = outage_records_known_at(site, outages_known_at, meter_known_by=span.now)
+    records = outage_records_known_at(
+        site, outages_known_at, target_days=(day,), meter_known_by=span.now
+    )
     try:
         prepared = prepare(
             site,

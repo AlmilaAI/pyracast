@@ -21,7 +21,6 @@ from pyracast.irradiance import local_day_bounds
 from pyracast.openmeteo.access import Mode
 from pyracast.openmeteo.series import Point
 from pyracast.plants.capacity import capacity_rows, history_start
-from pyracast.plants.incident_policy import excludes_meter_hours
 from pyracast.plants.measurements import MeterHourPolicy, select_plant_meter
 from pyracast.plants.models import MethodIssue, PlantCapacity, PlantMethodFacts
 
@@ -333,16 +332,16 @@ def prepare_recorded_issue(
 
 
 def outage_records_known_at(
-    site: WeatherSite, known_at: datetime, *, meter_known_by: datetime | None = None
+    site: WeatherSite,
+    known_at: datetime,
+    *,
+    target_days: tuple[date, ...] | None = None,
+    meter_known_by: datetime | None = None,
 ) -> tuple[IncidentEvidence, ...]:
-    window = meter_window(site, meter_known_by)
-    if window.end <= window.start:
-        return ()
-    return tuple(
-        row
-        for row in select_incidents(site.facts.plant_id, window.start, window.end, known_at)
-        if excludes_meter_hours(row)
-    )
+    """Every record a preparation reads, as known at `known_at` instead of the meter's cutoff."""
+    window = replace(meter_window(site, meter_known_by), cutoff=known_at)
+    days = horizons(site.slot, site.plant.timezone) if target_days is None else target_days
+    return _outages_read(site, window, days)
 
 
 def recorded_inputs_match(row: MethodIssue, replay: Prepared) -> bool:
