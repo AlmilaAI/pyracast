@@ -3,6 +3,7 @@ import { useTranslations } from "next-intl";
 import { useRef, useState } from "react";
 import { PendingApproval } from "@/features/inbox/pending-approval";
 import { DisplayError } from "@/lib/api/errors";
+import { toPlantInput } from "@/lib/format/time";
 import { useFormat } from "@/lib/format/use-format";
 import { ActionForm, CheckboxField, formText, type Submitted } from "@/ui/form";
 import { Notice } from "@/ui/ui";
@@ -232,6 +233,13 @@ type FormProps = {
     attempt: Repeats | null | undefined;
 };
 
+function dayAfter(day: string): string {
+    const millisecondsPerDay = 86_400_000;
+    return new Date(Date.parse(`${day}T00:00:00Z`) + millisecondsPerDay)
+        .toISOString()
+        .slice(0, 10);
+}
+
 function ResolveOutageForm({
     workflow,
     timezone,
@@ -295,6 +303,12 @@ function ResolveOutageForm({
                         name="ends_at"
                         timezone={timezone}
                         filledFrom={openedAt}
+                        min={dayAfter(
+                            toPlantInput(outage.starts_at, timezone).slice(
+                                0,
+                                10,
+                            ),
+                        )}
                         required
                     />
                 ) : (
