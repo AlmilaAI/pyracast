@@ -1,6 +1,6 @@
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
 
@@ -19,6 +19,9 @@ from pyracast.forecast_method.contract import DayStatus, Member
 from pyracast.forecasts.models import CollectionJob
 from pyracast.hosted_weather.plan import HistoryItem
 from pyracast.hosted_weather.store import store_series
+from pyracast.incidents.models import PlantIncident
+from pyracast.incidents.operations import save_incident
+from pyracast.irradiance import local_day_bounds
 from pyracast.method_forecasts.gate import gate_run
 from pyracast.method_forecasts.models import MethodSlotJob
 from pyracast.method_forecasts.runtime import deliver_method_issue
@@ -28,7 +31,7 @@ from pyracast.openmeteo.fetch import fetch_run
 from pyracast.openmeteo.series import HourWindow, Model
 from pyracast.orchestration.dispatcher import phases
 from pyracast.orchestration.kinds import METHOD_ISSUE, register_actors
-from pyracast.plants.models import MethodIssue, Plant, PlantMethodFacts
+from pyracast.plants.models import MethodIssue, Plant, PlantMethodFacts, ProductionObservation
 from tests.support.domain import System
 from tests.support.hosted_weather import POINT, recorded_history
 from tests.support.method_issues import (
@@ -42,6 +45,7 @@ from tests.support.method_issues import (
 from tests.support.notifications import LOCAL_MAIL, member_set
 
 DAY = timedelta(days=1)
+HOUR = timedelta(hours=1)
 MINUTE = timedelta(minutes=1)
 TICK = timedelta(seconds=5)
 REFERENCE = datetime(2026, 12, 3, 5, 40, tzinfo=UTC)
@@ -151,6 +155,40 @@ class Morning:
             apps.get_model("method_forecasts", "MethodCheck")
             .objects.filter(job=self.job())
             .order_by("check_at")
+        )
+
+    def meter_day(self, day: date, energy_mwh: float = 12.0) -> datetime:
+        configuration = self.plant.current_configuration
+        assert configuration is not None
+        start, end = local_day_bounds(day, self.system.region.timezone)
+        ProductionObservation.objects.bulk_create(
+            ProductionObservation(
+                plant=self.plant,
+                configuration=configuration,
+                starts_at=start + offset * HOUR,
+                ends_at=start + (offset + 1) * HOUR,
+                energy_mwh=energy_mwh,
+                source="Plant meter",
+                recorded_by=self.system.member,
+            )
+            for offset in range((end - start) // HOUR)
+        )
+        return start
+
+    def stop(self, start: datetime, end: datetime) -> PlantIncident:
+        return save_incident(
+            WorkspaceMember(self.system.member),
+            self.system.tenant.pk,
+            self.system.region.pk,
+            self.plant.pk,
+            kind="grid",
+            title="Grid stopped",
+            notes="",
+            starts_at=start,
+            ends_at=end,
+            available_dc_mw=0,
+            available_inverter_mw=0,
+            available_export_mw=0,
         )
 
 

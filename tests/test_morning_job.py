@@ -7,6 +7,7 @@ import httpx
 import pytest
 from django.core.management import call_command
 from django.db.models import QuerySet
+from django.test import Client
 
 from pyracast.accounts.authorization import Member as WorkspaceMember
 from pyracast.accounts.authorization import Platform
@@ -14,7 +15,6 @@ from pyracast.background.deadlines import LEASE
 from pyracast.forecast_method.contract import Member
 from pyracast.forecasts.models import CollectionJob
 from pyracast.incidents.operations import save_incident
-from pyracast.irradiance import local_day_bounds
 from pyracast.method_forecasts.gate import gate_run
 from pyracast.method_forecasts.inputs import WeatherSite, prepare
 from pyracast.method_forecasts.models import MethodSlotJob
@@ -22,7 +22,7 @@ from pyracast.method_forecasts.runtime import plant_facts
 from pyracast.method_forecasts.scheduler import regions_missing_tomorrow
 from pyracast.openmeteo.access import Mode
 from pyracast.orchestration.kinds import COLLECTION
-from pyracast.plants.models import MethodIssue, ProductionObservation
+from pyracast.plants.models import MethodIssue
 from pyracast.regions.operations import correct_location
 from pyracast.solar import daylight_window
 from tests.support.late_morning import (
@@ -46,6 +46,7 @@ from tests.support.morning import (
     DAYS,
     GATE_ICON,
     GFS,
+    HOUR,
     ICON,
     MINUTE,
     REFERENCE,
@@ -137,23 +138,8 @@ def test_a_run_arriving_during_the_window_issues_at_the_next_check(morning: Morn
 
 @pytest.fixture
 def morning_with_complete_meter(morning: Morning) -> Morning:
-    configuration = morning.plant.current_configuration
-    assert configuration is not None
-    start, end = local_day_bounds(TODAY - DAY, morning.system.region.timezone)
-    hour = timedelta(hours=1)
     morning.now = REFERENCE - TICK
-    ProductionObservation.objects.bulk_create(
-        ProductionObservation(
-            plant=morning.plant,
-            configuration=configuration,
-            starts_at=start + offset * hour,
-            ends_at=start + (offset + 1) * hour,
-            energy_mwh=12.0,
-            source="Plant meter",
-            recorded_by=morning.system.member,
-        )
-        for offset in range((end - start) // hour)
-    )
+    morning.meter_day(TODAY - DAY)
     return morning
 
 
@@ -926,3 +912,48 @@ def test_a_delayed_first_claim_uses_the_due_check_before_the_next_one(morning: M
     check = morning.checks().get()
     assert (check.check_at, check.started_at) == (REFERENCE, started)
     assert list(morning.rows().values_list("issued_at", flat=True)) == [started] * 3
+
+
+def test_a_reclaimed_check_pins_the_outages_its_interrupted_phase_read(morning: Morning) -> None:
+    morning.now = REFERENCE - TICK
+    yesterday = morning.meter_day(TODAY - DAY)
+    read = morning.stop(yesterday + 10 * HOUR, yesterday + 11 * HOUR).revisions.get()
+    computed = 0
+
+    def stop_before_today() -> None:
+        nonlocal computed
+        computed += 1
+        if computed == 2:
+            raise SystemExit
+
+    morning.hold_previous()
+    morning_version(morning, before_return=stop_before_today)
+    started = REFERENCE + TICK
+    with pytest.raises(SystemExit):
+        morning.cycle(started)
+    assert list(morning.rows().values_list("target_date", flat=True)) == [TOMORROW, AFTER]
+
+    morning.now = started + MINUTE
+    client = Client()
+    client.force_login(morning.system.member)
+    later = client.post(
+        f"/api/tenants/{morning.system.tenant.pk}/regions/{morning.system.region.pk}"
+        f"/plants/{morning.plant.pk}/outages/",
+        {
+            "kind": "grid",
+            "title": "Grid stopped again",
+            "starts_at": (yesterday + 12 * HOUR).isoformat(),
+            "ends_at": (yesterday + 13 * HOUR).isoformat(),
+            "available_dc_mw": 0,
+            "available_inverter_mw": 0,
+            "available_export_mw": 0,
+        },
+        content_type="application/json",
+    )
+    assert later.status_code == 201, later.content
+    morning_version(morning)
+    morning.cycle(started + LEASE)
+
+    rows = morning.rows()
+    assert sorted(rows.values_list("target_date", flat=True)) == list(DAYS)
+    assert [row.inputs["incident_revision_ids"] for row in rows] == [[read.pk]] * 3

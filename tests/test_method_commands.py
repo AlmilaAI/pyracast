@@ -1,3 +1,4 @@
+import hashlib
 import json
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict
@@ -12,6 +13,7 @@ from django.conf import LazySettings
 from django.core.management import call_command
 from django.core.management.base import CommandError
 from django.db import OperationalError, connections, transaction
+from django.test import Client
 from django.utils import timezone
 
 from pyracast.accounts.authorization import Member
@@ -184,6 +186,141 @@ def test_status_replays_the_same_inputs_after_another_run_is_stored(
         MethodIssue.objects.filter(pk=same_day.pk).delete()
         same_day.save(force_insert=True)
     export((False, True))
+
+
+def exported(system: Any, plant: Any) -> dict[str, Any]:
+    stream = StringIO()
+    call_command(
+        "forecast_method_status",
+        "--username",
+        system.admin.username,
+        "--plant-id",
+        str(plant.pk),
+        "--export-inputs",
+        SLOT.isoformat(),
+        stdout=stream,
+    )
+    return dict(json.loads(stream.getvalue()))
+
+
+def facts_digest_by_hand(*facts: tuple[str, float, float]) -> str:
+    listed = [
+        {"first_day": day, "dc_mw": dc_mw, "export_limit_mw": export_limit_mw}
+        for day, dc_mw, export_limit_mw in facts
+    ]
+    text = json.dumps(listed, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
+def test_an_issue_without_outages_pins_none_and_the_digest_of_its_dated_facts(
+    monkeypatch: pytest.MonkeyPatch, settings: LazySettings
+) -> None:
+    from pyracast.method_forecasts.runtime import deliver_method_issue
+    from pyracast.plants.models import MethodIssue
+
+    system, plant = neutral_plant(monkeypatch)
+    enroll(system, plant, monkeypatch)
+    recorded_access(monkeypatch, settings)
+    fake_version(monkeypatch)
+    weather_transport(monkeypatch)
+    monkeypatch.setattr(timezone, "now", lambda: SLOT)
+    deliver_method_issue(pending_slot(plant).pk)
+
+    issues = MethodIssue.objects.filter(plant=plant, slot_at=SLOT).order_by("target_date")
+    facts = facts_digest_by_hand(("2025-11-01", 92.0, 70.0), ("2026-11-30", 100.0, 76.0))
+    assert [
+        (row.inputs["incident_revision_ids"], row.inputs["facts_sha256"]) for row in issues
+    ] == [([], facts)] * 3
+    assert exported(system, plant)["digests_equal"] is True
+
+    same_day = issues[0]
+    same_day.inputs["facts_sha256"] = "0" * 64
+    with transaction.atomic():
+        MethodIssue.objects.filter(pk=same_day.pk).delete()
+        same_day.save(force_insert=True)
+    replay = exported(system, plant)
+    assert replay["digests_equal"] is False
+    assert [call["digests_equal"] for call in replay["calls"]] == [False, True]
+
+
+def test_a_replay_reads_the_outage_revision_its_issue_read_not_one_inserted_later(
+    monkeypatch: pytest.MonkeyPatch, settings: LazySettings
+) -> None:
+    from pyracast.incidents.models import IncidentRevision
+    from pyracast.irradiance import local_day_bounds
+    from pyracast.method_forecasts.assemble import canonical_json
+    from pyracast.method_forecasts.runtime import deliver_method_issue
+    from pyracast.plants.models import MethodIssue, ProductionObservation
+
+    system, plant = neutral_plant(monkeypatch)
+    enroll(system, plant, monkeypatch)
+    recorded_access(monkeypatch, settings)
+    received = fake_version(monkeypatch)
+    weather_transport(monkeypatch)
+    configuration = plant.current_configuration
+    assert configuration is not None
+    hour = timedelta(hours=1)
+    yesterday, _ = local_day_bounds(SLOT.date() - timedelta(days=1), system.region.timezone)
+    monkeypatch.setattr(timezone, "now", lambda: SLOT - 2 * hour)
+    ProductionObservation.objects.bulk_create(
+        ProductionObservation(
+            plant=plant,
+            configuration=configuration,
+            starts_at=yesterday + index * hour,
+            ends_at=yesterday + (index + 1) * hour,
+            energy_mwh=5.0,
+            source="Plant meter",
+            recorded_by=system.member,
+        )
+        for index in range(9, 15)
+    )
+    client = Client()
+    client.force_login(system.member)
+    response = client.post(
+        f"/api/tenants/{system.tenant.pk}/regions/{system.region.pk}/plants/{plant.pk}/outages/",
+        {
+            "kind": "grid",
+            "title": "Grid stopped",
+            "starts_at": (yesterday + 10 * hour).isoformat(),
+            "ends_at": (yesterday + 11 * hour).isoformat(),
+            "available_dc_mw": 0,
+            "available_inverter_mw": 0,
+            "available_export_mw": 0,
+        },
+        content_type="application/json",
+    )
+    assert response.status_code == 201, response.content
+    read = IncidentRevision.objects.get(incident_id=response.json()["id"])
+    monkeypatch.setattr(timezone, "now", lambda: SLOT)
+    deliver_method_issue(pending_slot(plant).pk)
+    issued_hours = [index for index in range(9, 15) if index != 10]
+    for inputs in received:
+        assert [meter.start for meter in inputs.meter] == [
+            yesterday + index * hour for index in issued_hours
+        ]
+
+    monkeypatch.setattr(timezone, "now", lambda: SLOT - hour)
+    IncidentRevision.objects.create(
+        incident_id=read.incident_id,
+        revision=2,
+        snapshot=read.snapshot | {"ends_at": (yesterday + 13 * hour).isoformat()},
+        actor=system.member,
+    )
+    monkeypatch.setattr(timezone, "now", lambda: SLOT + hour)
+    replay = exported(system, plant)
+
+    assert replay["digests_equal"] is True
+    issued = {
+        tuple(day.isoformat() for day in inputs.target_days): json.loads(
+            canonical_json(asdict(inputs))
+        )
+        for inputs in received
+    }
+    assert [call["inputs"] for call in replay["calls"]] == [
+        issued[tuple(call["target_days"])] for call in replay["calls"]
+    ]
+    pins = MethodIssue.objects.filter(plant=plant, slot_at=SLOT).values_list("inputs", flat=True)
+    assert [inputs["incident_revision_ids"] for inputs in pins] == [[read.pk]] * 3
 
 
 @pytest.mark.parametrize(

@@ -10,6 +10,7 @@ from django.utils import timezone
 
 from pyracast.accounts.authorization import Member
 from pyracast.forecast_method.contract import Member as WeatherMember
+from tests.support.concurrency import behind_open_transaction
 from tests.support.late_morning import LATE
 from tests.support.method_issues import (
     LIVE_SLOT as SLOT,
@@ -22,7 +23,18 @@ from tests.support.method_issues import (
     recorded_access,
     weather_transport,
 )
-from tests.support.morning import Morning, morning_version
+from tests.support.morning import (
+    AFTER,
+    DAY,
+    HOUR,
+    MINUTE,
+    REFERENCE,
+    TICK,
+    TODAY,
+    TOMORROW,
+    Morning,
+    morning_version,
+)
 from tests.support.morning import morning as morning
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -234,3 +246,38 @@ def test_concurrent_and_repeated_claims_of_a_late_final_check_pay_once(
     assert rows.count() == 2
     assert rows.values("target_date", "slot_at", "version").distinct().count() == 2
     assert morning.job().status == "succeeded"
+
+
+def test_an_outage_saved_under_the_plant_lock_as_the_claim_starts_is_read_by_both_phases(
+    morning: Morning,
+) -> None:
+    from pyracast.forecast_method.contract import MethodInput, MethodOutput
+    from pyracast.method_forecasts import issue
+
+    morning.now = REFERENCE - TICK
+    yesterday = morning.meter_day(TODAY - DAY)
+    morning.hold_previous()
+    morning_version(morning)
+    fake = issue.forecast
+    received: list[MethodInput] = []
+
+    def forecast(version: str, inputs: MethodInput) -> MethodOutput:
+        received.append(inputs)
+        return fake(version, inputs)
+
+    morning.monkeypatch.setattr(issue, "forecast", forecast)
+    morning.now = REFERENCE - MINUTE
+
+    def stop() -> int:
+        return morning.stop(yesterday + 10 * HOUR, yesterday + 11 * HOUR).revisions.get().pk
+
+    read, _ = behind_open_transaction(stop, lambda: morning.cycle(REFERENCE + TICK))
+
+    assert [inputs.target_days for inputs in received] == [(TOMORROW, AFTER), (TODAY,)]
+    for inputs in received:
+        hours = {hour.start for hour in inputs.meter}
+        assert yesterday + 9 * HOUR in hours
+        assert yesterday + 10 * HOUR not in hours
+    rows = morning.rows()
+    assert rows.count() == 3
+    assert [row.inputs["incident_revision_ids"] for row in rows] == [[read]] * 3
