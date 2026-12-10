@@ -603,7 +603,7 @@ def _provider_measurements(
 ) -> list[Measurement]:
     rows = []
     for value in snapshot.readings:
-        reading = decode_provider_hour(value, snapshot.target_date)
+        reading = decode_provider_hour(value, snapshot.target_date, TIMEZONE)
         if reading is None:
             continue
         begin, finish = reading.start, reading.end

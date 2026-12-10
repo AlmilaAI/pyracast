@@ -319,7 +319,7 @@ def reading_hours(snapshot: EpiasSnapshot) -> Hours:
     decimal."""
     hours: Hours = {}
     for row in snapshot.readings:
-        reading = decode_provider_hour(row, snapshot.target_date)
+        reading = decode_provider_hour(row, snapshot.target_date, TIMEZONE)
         if reading is not None and isinstance(row, dict):
             hours[reading.start] = Decimal(str(row["total_mwh"]))
     return hours
