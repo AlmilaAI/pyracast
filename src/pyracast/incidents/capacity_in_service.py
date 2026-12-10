@@ -211,11 +211,41 @@ def check_partial_outages(
     check_capacity_in_service(rows, (*others, written), zone, field=field)
 
 
+def _check_panel_total_kept(rows: Sequence[Row], outage: PartialOutage, first: date) -> None:
+    if outage.panels_mw is not None and outage.panels_mw >= covering(rows, first).dc_capacity_mw:
+        raise _refuse(
+            gettext(
+                "An outage record states %(value)s MWp of panels in service from %(date)s. "
+                "Enter more panel capacity than that."
+            )
+            % {"value": localize(Decimal(str(outage.panels_mw)).normalize()), "date": _day(first)},
+            "dc_capacity_mw",
+        )
+
+
+def _check_station_count_kept(
+    before: Sequence[Row], after: Sequence[Row], outage: PartialOutage, first: date, zone: str
+) -> None:
+    days = {first} | {row.first_day for row in (*before, *after) if row.first_day > first}
+    for day in sorted(day for day in days if covers(outage, day, zone)):
+        if covering(before, day).inverter_station_count != (
+            covering(after, day).inverter_station_count
+        ):
+            raise _refuse(
+                gettext(
+                    "Outage records name stations on %(date)s. End them before you "
+                    "change the station count."
+                )
+                % {"date": _day(day)},
+                "inverter_station_count",
+            )
+
+
 def check_capacity_change(
     before: Sequence[Row], after: Sequence[Row], outages: Sequence[PartialOutage], zone: str
 ) -> None:
-    """A capacity save keeps the station count of every day a stations record covers, keeps
-    every partial record on or after the first row and leaves capacity in service."""
+    """A capacity save keeps every partial record valid: on or after the first row, its panel
+    total below its first day's panels, its station count unchanged, capacity left in service."""
     for outage in outages:
         first = local_day(outage.starts_at, zone)
         if first < after[0].first_day:
@@ -224,18 +254,7 @@ def check_capacity_change(
                 % {"date": _day(first)},
                 "first_day",
             )
-        if not outage.stations:
-            continue
-        days = {first} | {row.first_day for row in (*before, *after) if row.first_day > first}
-        for day in sorted(day for day in days if covers(outage, day, zone)):
-            old, new = covering(before, day), covering(after, day)
-            if old.inverter_station_count != new.inverter_station_count:
-                raise _refuse(
-                    gettext(
-                        "Outage records name stations on %(date)s. End them before you "
-                        "change the station count."
-                    )
-                    % {"date": _day(day)},
-                    "inverter_station_count",
-                )
+        _check_panel_total_kept(after, outage, first)
+        if outage.stations:
+            _check_station_count_kept(before, after, outage, first, zone)
     check_capacity_in_service(after, outages, zone, field="dc_capacity_mw")

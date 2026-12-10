@@ -328,6 +328,13 @@ msgstr ""
 "30 veya 60 dakikalık periyot bilgisi gerekli. Dosyada yoksa periyodu seçin."
 
 msgid ""
+"An outage record states %(value)s MWp of panels in service from %(date)s. "
+"Enter more panel capacity than that."
+msgstr ""
+"Bir kesinti kaydı %(date)s gününden itibaren devrede %(value)s MWp panel "
+"gücü belirtiyor. Bundan daha fazla panel gücü girin."
+
+msgid ""
 "Another account already holds this key, or it could not be read. Replace "
 "this key with the account's own key."
 msgstr ""
