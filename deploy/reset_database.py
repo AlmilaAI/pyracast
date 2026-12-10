@@ -43,6 +43,9 @@ APPLICATION_SERVICES = frozenset(service for _, group in STOP_ORDER for service 
 SUPPORT_SERVICES = ("postgres", "rabbitmq")
 OBJECT_PATTERN = re.compile(r"postgres/[A-Za-z0-9/_.-]+\.dump")
 PRERESET = "-prereset-"
+# A Release job's run: <commit>-<run id>-<run attempt>.
+RUN = re.compile(r"[0-9a-f]{40}-[0-9]+-[0-9]+")
+WITHDRAWN = "withdrawn"
 BUCKET_PATTERN = re.compile(r"[a-z0-9][a-z0-9._-]{1,220}[a-z0-9]")
 COUNT_SQL = (
     "SELECT c.relname || ' ' || (xpath('/row/n/text()', query_to_xml("
@@ -462,9 +465,20 @@ def save_session(host: Host, session: Session) -> None:
     write_synced(host.session, json.dumps(session_record(session), indent=2, sort_keys=True))
 
 
+def read_release_run(host: Host) -> str | None:
+    try:
+        return host.release_run.read_text(encoding="utf-8").removesuffix("\n")
+    except FileNotFoundError:
+        return None
+
+
+def claim_release_run(host: Host, run: str) -> None:
+    write_synced(host.release_run, f"{run}\n")
+
+
 def withdraw_release_run(host: Host) -> None:
     # A release's automatic retry refuses once a helper command has taken the maintenance over.
-    write_synced(host.release_run, "withdrawn\n")
+    write_synced(host.release_run, f"{WITHDRAWN}\n")
 
 
 def marker_identity(host: Host) -> str:

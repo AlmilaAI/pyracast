@@ -10,7 +10,7 @@ if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from deploy import reset_database
-from deploy.reset_database import Host, Record, Session
+from deploy.reset_database import RUN, WITHDRAWN, Host, Record, Session
 
 # The installer prints the name into a shell command: no whitespace, quotes, NUL or dot segments.
 OBJECT = re.compile(r"postgres(?:/[A-Za-z0-9_.-]+)+\.dump")
@@ -20,9 +20,6 @@ HELPER_MARKER = re.compile(r"[0-9a-f]{32}")
 REVISION = re.compile(r"[0-9a-f]{40}")
 # install-release.sh names a release directory <commit>-<image digest prefix>.
 RELEASE_NAME = re.compile(r"[0-9a-f]{40}-[0-9a-f]{12}")
-# A Release job's run: <commit>-<run id>-<run attempt>.
-RUN = re.compile(r"[0-9a-f]{40}-[0-9]+-[0-9]+")
-WITHDRAWN = "withdrawn"
 RETRY_REFUSED = (
     "This maintenance is not this release's: an operator acted on it after the first try. The "
     "automatic retry changed nothing; release again by hand when the operator is done."
@@ -228,13 +225,6 @@ def restoring_session(host: Host) -> Session | None:
     return session if session is not None and session.restoring else None
 
 
-def claimed_run(host: Host) -> str | None:
-    try:
-        return host.release_run.read_text(encoding="utf-8").removesuffix("\n")
-    except FileNotFoundError:
-        return None
-
-
 def own_maintenance(host: Host) -> bool:
     """The marker and session are as the run's admitted first try left them, or gone."""
     try:
@@ -276,7 +266,7 @@ def admit(host: Host, admission: Admission) -> int:
             "retry changed nothing. Release again by hand."
         )
         try:
-            claimed = claimed_run(host)
+            claimed = reset_database.read_release_run(host)
         except (OSError, ValueError):
             return refused(unreadable)
         if claimed == WITHDRAWN:
@@ -295,7 +285,7 @@ def admit(host: Host, admission: Admission) -> int:
         return 3
     if admission.run is not None:
         try:
-            reset_database.write_synced(host.release_run, f"{admission.run}\n")
+            reset_database.claim_release_run(host, admission.run)
         except (OSError, subprocess.CalledProcessError):
             print(
                 f"The release run claim {host.release_run} could not be written; the release did "
