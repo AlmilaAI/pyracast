@@ -370,3 +370,57 @@ def test_cap_only_hours_cannot_seed_a_reference_or_recover_an_unclipped_event() 
         state = _advance(state, offset, 0.6)
     assert state["active"] is not None
     assert advance_derating(state, day, window) == (state, None)
+
+
+def test_a_window_at_exactly_eighty_five_percent_neither_counts_as_low_nor_clears_the_onset() -> (
+    None
+):
+    state = _seeded()
+    for offset in range(14, 20):
+        state = _advance(state, offset, 0.8 * 0.83)
+    assert len(state["onset"]) == 6
+    day = (START + 20 * DAY).date()
+    at = datetime.combine(day, START.timetz())
+    boundary = daily_comparison(
+        day,
+        tuple(
+            DetectionHour(
+                at + index * HOUR, at + (index + 1) * HOUR, (ReferencePiece(1, 25, None),), 21.25
+            )
+            for index in range(4)
+        ),
+        factor=1.0,
+        dc_mw=100,
+        cap_mw=65,
+    )
+    assert boundary is not None
+    assert (boundary["actual_mwh"], boundary["expected_mwh"]) == (85, 100)
+    assert boundary["actual_mwh"] / boundary["expected_mwh"] == 0.85
+    state, found = advance_derating(state, day, boundary)
+    assert found is None
+    assert state["active"] is None
+    assert len(state["onset"]) == 6
+    state = _advance(state, 21, 0.8 * 0.83)
+    assert state["active"] is not None
+
+
+# The smallest positive float: less than half of it rounds to 0 MW.
+VANISHING_MW = 5e-324
+
+
+@pytest.mark.parametrize(
+    ("power_mw", "dc_mw"), [(VANISHING_MW * 0.4, VANISHING_MW), (float("nan"), 100.0)]
+)
+def test_an_hour_without_positive_finite_expected_energy_is_not_compared(
+    power_mw: float, dc_mw: float
+) -> None:
+    hours = tuple(
+        DetectionHour(
+            START + index * HOUR,
+            START + (index + 1) * HOUR,
+            (ReferencePiece(1, power_mw, None),),
+            0.0,
+        )
+        for index in range(4)
+    )
+    assert daily_comparison(START.date(), hours, factor=1.0, dc_mw=dc_mw, cap_mw=65) is None

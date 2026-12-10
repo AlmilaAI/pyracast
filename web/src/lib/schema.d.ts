@@ -1224,6 +1224,7 @@ export interface components {
          *     * `reference_unverified` - Outage reference unverified
          *     * `missing_reference` - Selected outage reference unavailable
          *     * `missing_production` - Measured production unavailable
+         *     * `recorded_outage` - Recorded outage
          *     * `missing_weather` - Snow and frost conditions unavailable
          *     * `insufficient_support` - Insufficient comparable intervals
          *     * `unsupported_configuration` - Technical details unavailable
@@ -1235,6 +1236,7 @@ export interface components {
             | "reference_unverified"
             | "missing_reference"
             | "missing_production"
+            | "recorded_outage"
             | "missing_weather"
             | "insufficient_support"
             | "unsupported_configuration";

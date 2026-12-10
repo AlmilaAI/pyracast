@@ -55,9 +55,10 @@ def _before_declaration_cutover() -> None:
         *(
             node
             for node in leaf_nodes()
-            if node[0] not in {"plants", "notifications", "metering", "hosted_weather"}
+            if node[0] not in {"plants", "notifications", "metering", "hosted_weather", "incidents"}
         ),
         ("hosted_weather", "0002_hostedrun_version"),
+        ("incidents", "0009_outage_effect"),
         ("metering", "0011_official_schedule_job_refused_call"),
         ("plants", "0018_capacity_only_in_list"),
         ("notifications", "0017_drop_reminder_departure_mark"),

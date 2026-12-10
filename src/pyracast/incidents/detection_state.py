@@ -1,4 +1,5 @@
-from typing import TYPE_CHECKING
+from datetime import date, datetime
+from typing import TYPE_CHECKING, TypedDict
 
 from django.db import models
 from django.db.models.functions import Cast, Coalesce
@@ -30,6 +31,7 @@ class DetectionDataStatus(models.TextChoices):
     REFERENCE_UNVERIFIED = "reference_unverified", "Outage reference unverified"
     MISSING_REFERENCE = "missing_reference", "Selected outage reference unavailable"
     MISSING_PRODUCTION = "missing_production", "Measured production unavailable"
+    RECORDED_OUTAGE = "recorded_outage", "Recorded outage"
     MISSING_WEATHER = "missing_weather", "Snow and frost conditions unavailable"
     INSUFFICIENT_SUPPORT = "insufficient_support", "Insufficient comparable intervals"
     UNSUPPORTED_CONFIGURATION = "unsupported_configuration", "Technical details unavailable"
@@ -47,9 +49,41 @@ class OutageDetectionScan(models.Model):
         max_length=30, choices=DetectionDataStatus, default=DetectionDataStatus.PENDING
     )
     checkpoint = models.JSONField(default=dict)
+    # The first day the current checkpoint read; null reads as unbounded below.
+    scanned_from = models.DateField(null=True)
+    # Set by an outage write that changed what the scan read; only a restart clears it.
+    restart_owed_from = models.DateField(null=True)
+    restart_owed_configuration = models.ForeignKey(
+        "plants.PlantConfiguration", null=True, on_delete=models.CASCADE, related_name="+"
+    )
+    restart_owed_meter = models.ForeignKey(
+        EpiasConnectionRevision, null=True, on_delete=models.CASCADE, related_name="+"
+    )
 
     class Meta:
-        constraints = (choices_check("data_status", DetectionDataStatus),)
+        constraints = (
+            choices_check("data_status", DetectionDataStatus),
+            models.CheckConstraint(
+                condition=models.Q(
+                    restart_owed_from__isnull=True,
+                    restart_owed_configuration__isnull=True,
+                    restart_owed_meter__isnull=True,
+                )
+                | models.Q(
+                    restart_owed_from__isnull=False, restart_owed_configuration__isnull=False
+                ),
+                name="%(class)s_restart_owed_chk",
+            ),
+        )
+
+
+def has_scanned(scan: OutageDetectionScan | None, configuration_id: int, day: date) -> bool:
+    return (
+        scan is not None
+        and scan.configuration_id == configuration_id
+        and scan.processed_through is not None
+        and day <= scan.processed_through
+    )
 
 
 def current_scan(plant: Plant) -> models.QuerySet[OutageDetectionScan]:
@@ -71,6 +105,47 @@ def current_scan(plant: Plant) -> models.QuerySet[OutageDetectionScan]:
                 Cast(models.Subquery(active_meter), models.CharField()), models.Value("")
             ),
         )
+    )
+
+
+class DetectionStatus(TypedDict):
+    data_status: str
+    evaluated_at: datetime | None
+    last_usable_at: datetime | None
+    processed_through: date | None
+
+
+def detection_status(plant: Plant) -> DetectionStatus:
+    """The current scan's status and figures, and pending while the plant's scan owes a
+    restart in any scope: until it runs, the cards it replaces are hidden and reviews wait."""
+    row = (
+        OutageDetectionScan.objects.filter(plant=plant)
+        .annotate(current=models.Exists(current_scan(plant).filter(pk=models.OuterRef("pk"))))
+        .values(
+            "current",
+            "restart_owed_from",
+            "data_status",
+            "evaluated_at",
+            "last_usable_at",
+            "processed_through",
+        )
+        .first()
+    )
+    if row is not None and row["current"]:
+        return DetectionStatus(
+            data_status=row["data_status"],
+            evaluated_at=row["evaluated_at"],
+            last_usable_at=row["last_usable_at"],
+            processed_through=row["processed_through"],
+        )
+    if row is not None and row["restart_owed_from"] is not None:
+        status = DetectionDataStatus.PENDING
+    elif plant.current_configuration_id is None:
+        status = DetectionDataStatus.UNSUPPORTED_CONFIGURATION
+    else:
+        status = DetectionDataStatus.REFERENCE_UNVERIFIED
+    return DetectionStatus(
+        data_status=status, evaluated_at=None, last_usable_at=None, processed_through=None
     )
 
 

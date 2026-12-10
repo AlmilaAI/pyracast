@@ -65,6 +65,8 @@ FOREIGN_KEYS = {
     ("incidents.OutageCandidateEvidence", "candidate"): ORDERED,
     ("incidents.OutageDetectionScan", "configuration"): ORDERED,
     ("incidents.OutageDetectionScan", "plant"): ORDERED,
+    ("incidents.OutageDetectionScan", "restart_owed_configuration"): ORDERED,
+    ("incidents.OutageDetectionScan", "restart_owed_meter"): ORDERED,
     ("incidents.OutageReferenceDecision", "configuration"): ORDERED,
     ("incidents.OutageReferenceDecision", "meter_identity"): ORDERED,
     ("incidents.PlantIncident", "declared_configuration"): ORDERED,

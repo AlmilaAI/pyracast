@@ -3,7 +3,7 @@ from datetime import datetime
 from math import isfinite
 from typing import Any
 
-from django.db.models import OuterRef, Subquery
+from django.db.models import OuterRef, Q, QuerySet, Subquery
 
 from pyracast.forecasts.faults import decoding
 from pyracast.incidents.models import IncidentRevision, OutageEffect
@@ -146,18 +146,38 @@ def select_incidents(
 ) -> tuple[IncidentEvidence, ...]:
     """The newest revision of each outage recorded by `known_at` that overlaps [start, end);
     cancelled outages are dropped."""
-    if any(x.utcoffset() is None for x in (start, end, known_at)) or end <= start:
-        raise ValueError("An aware, nonempty interval and aware knowledge time are required.")
-    latest = (
-        IncidentRevision.objects.filter(
-            incident_id=OuterRef("incident_id"), created_at__lte=known_at
+    _require_aware_range(start, end, known_at)
+    return tuple(
+        _evidence(revision)
+        for revision in _newest_revisions(plant_id, known_at)
+        if _active_within(revision, start, end)
+    )
+
+
+def current_incident_revision_ids(plant_id: int, start: datetime, end: datetime) -> tuple[int, ...]:
+    """The newest revision of each live outage overlapping [start, end), whenever recorded."""
+    _require_aware_range(start, end)
+    return tuple(
+        sorted(
+            revision.pk
+            for revision in _newest_revisions(plant_id, None)
+            if _active_within(revision, start, end)
         )
+    )
+
+
+def _require_aware_range(start: datetime, end: datetime, *instants: datetime) -> None:
+    if any(x.utcoffset() is None for x in (start, end, *instants)) or end <= start:
+        raise ValueError("An aware, nonempty interval and aware instants are required.")
+
+
+def _newest_revisions(plant_id: int, known_at: datetime | None) -> QuerySet[IncidentRevision]:
+    known = Q() if known_at is None else Q(created_at__lte=known_at)
+    latest = (
+        IncidentRevision.objects.filter(known, incident_id=OuterRef("incident_id"))
         .order_by("-revision")
         .values("pk")[:1]
     )
-    revisions = IncidentRevision.objects.filter(
-        incident__plant_id=plant_id, created_at__lte=known_at, pk=Subquery(latest)
+    return IncidentRevision.objects.filter(
+        known, incident__plant_id=plant_id, pk=Subquery(latest)
     ).order_by("incident_id")
-    return tuple(
-        _evidence(revision) for revision in revisions if _active_within(revision, start, end)
-    )

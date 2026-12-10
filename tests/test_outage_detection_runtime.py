@@ -1,26 +1,36 @@
-from datetime import UTC, date, datetime, timedelta
+from collections.abc import Callable
+from dataclasses import replace
+from datetime import UTC, date, datetime, time, timedelta
+from typing import Any, cast
 
 import httpx
 import pytest
 from django.conf import LazySettings
+from django.contrib.auth.models import User
+from django.test import Client
 from django.utils import timezone
 from dramatiq.brokers.stub import StubBroker
 
 from pyracast.accounts.authorization import Member, Platform
+from pyracast.accounts.models import Membership, WorkspaceRole
 from pyracast.connections.models import ProviderAccount, SiteBinding
 from pyracast.connections.secrets import encrypt_secret
+from pyracast.incidents.capacity_in_service import capacity_in_service, partial_outages
 from pyracast.incidents.detection_state import (
     DetectionDataStatus,
     OutageDetectionScan,
     OutageReferenceDecision,
     OutageReferenceSource,
 )
-from pyracast.incidents.models import OutageCandidate, OutageCandidateEvidence
-from pyracast.incidents.operations import save_incident
+from pyracast.incidents.evidence import pinned_incidents
+from pyracast.incidents.models import IncidentRevision, OutageCandidate, OutageCandidateEvidence
 from pyracast.irradiance import local_day_bounds
 from pyracast.method_forecasts.outage_runtime import (
+    _claim,
+    _publish,
     deliver_outage_detection,
     dispatch_outage_detection,
+    evaluate_claim,
 )
 from pyracast.method_forecasts.outage_sources import solcast_hours
 from pyracast.openmeteo.access import Access
@@ -29,18 +39,23 @@ from pyracast.openmeteo.satellite import (
     SatelliteRequest,
     SatelliteSeries,
 )
-from pyracast.plants.capacity import capacity_rows
+from pyracast.plants.capacity import Row, capacity_rows
 from pyracast.plants.measurements import select_measurements
 from pyracast.plants.models import Plant, PlantConfiguration, ProductionObservation
 from pyracast.plants.outage_signals import DetectionCheckpoint, initial_checkpoint
 from tests.support.domain import NOW, System, plant_today
-from tests.support.method_issues import capacity_of, count_stations
+from tests.support.method_issues import capacity_of, count_stations, enrol_capacity
 from tests.support.outage_scan import (
     decision_evidence,
+    hourly_readings,
     legacy_state,
+    local_midnight,
     readings,
+    record_outage,
     reference_models_of,
     reference_series,
+    scan_through,
+    serve_ghi,
 )
 from tests.support.plant_operations import make_plant, snapshot_for
 from tests.support.satellite import serve_satellite, steady
@@ -166,44 +181,17 @@ def test_worker_publishes_using_actual_satellite_and_meter_evidence_only(
 
 
 @pytest.mark.django_db(transaction=True)
-@pytest.mark.parametrize("effect", ["plant_stopped", "stations_out"])
-def test_a_scan_over_a_recorded_outage_excludes_its_hours_and_finds_nothing(
+def test_a_stop_under_an_open_partial_record_is_still_raised(
     monkeypatch: pytest.MonkeyPatch,
     settings: LazySettings,
-    effect: str,
 ) -> None:
     system, plant = make_plant(monkeypatch)
     count_stations(plant, system.admin, NOW - HOUR)
     readings(system, plant, TARGET_DAY, {8, 9})
-    settings.PYRACAST_OPENMETEO_API_KEY = "fake-paid-key"
     future = NOW + HOUR
     start, end = local_day_bounds(TARGET_DAY, system.region.timezone)
-    save_incident(
-        Member(system.member),
-        system.tenant.pk,
-        system.region.pk,
-        plant.pk,
-        kind="inverter",
-        title="Inverter stations out",
-        notes="",
-        starts_at=start,
-        ends_at=end,
-        effect=effect,
-        stations_out=[3, 7] if effect == "stations_out" else [],
-        available_dc_mw=None,
-    )
-    requests: list[SatelliteRequest] = []
-
-    def response(request: SatelliteRequest, access: Access, **_: object) -> SatelliteSeries:
-        requests.append(request)
-        return SatelliteSeries(
-            {request.start + i * HOUR: 600 for i in range((request.end - request.start) // HOUR)},
-            40,
-            29.005,
-            future,
-        )
-
-    monkeypatch.setattr("pyracast.method_forecasts.outage_runtime.fetch_satellite", response)
+    record_outage(system, plant, start, end, "stations_out", stations=(3, 7))
+    requests = serve_ghi(monkeypatch, settings)
     monkeypatch.setattr(timezone, "now", lambda: future)
     scan = verified_scan(plant)
 
@@ -213,12 +201,75 @@ def test_a_scan_over_a_recorded_outage_excludes_its_hours_and_finds_nothing(
     measured = select_measurements(configuration_of_plant(plant), start, end, future)[0]
     assert measured
     assert {row.quality for row in measured} == {"outage"}
-    assert not OutageCandidate.objects.filter(plant=plant).exists()
-    assert requests == []
+    [stop] = OutageCandidate.objects.filter(plant=plant)
+    assert stop.kind == "short_stop"
+    assert (stop.starts_at, stop.ends_at) == (at(TARGET_DAY, 8), at(TARGET_DAY, 10))
+    assert stop.expected_mwh == pytest.approx(117 * 26 / 28)
+    assert stop.actual_mwh == 0
+    assert len(requests) == 1
     scan.refresh_from_db()
-    assert (scan.processed_through, scan.data_status) == (
-        TARGET_DAY - DAY,
-        DetectionDataStatus.MISSING_PRODUCTION,
+    assert (scan.processed_through, scan.data_status) == (TARGET_DAY, DetectionDataStatus.AVAILABLE)
+
+
+def stations_half_out(system: System, plant: Plant, first: date, last: date) -> None:
+    """Stations 1 to 14 of 28 out from `first` through `last`: 65 of 130 MWp in service."""
+    count_stations(plant, system.admin, NOW - 2 * HOUR)
+    record_outage(
+        system,
+        plant,
+        local_midnight(plant, first),
+        local_midnight(plant, last + DAY),
+        "stations_out",
+        stations=range(1, 15),
+    )
+
+
+@pytest.mark.django_db(transaction=True)
+def test_a_stop_recovers_on_an_hour_above_the_floor_for_the_panels_in_service(
+    monkeypatch: pytest.MonkeyPatch,
+    settings: LazySettings,
+) -> None:
+    system, plant = make_plant(monkeypatch)
+    stations_half_out(system, plant, TARGET_DAY, TARGET_DAY)
+    # At the stop factor 0.75: 65 MWp x 0.3 x 0.75 = 14.625 MWh, between 0.15 x 65 = 9.75 MWh
+    # and 0.15 x 130 = 19.5 MWh.
+    hourly_readings(system, plant, TARGET_DAY, {7: 39.0, 8: 0.0, 9: 0.0, 10: 19.5, 11: 39.0})
+    serve_ghi(monkeypatch, settings, lambda hour: 300.0 if hour == at(TARGET_DAY, 10) else 600.0)
+    monkeypatch.setattr(timezone, "now", lambda: NOW + HOUR)
+    scan = verified_scan(plant)
+
+    deliver_outage_detection(scan.pk)
+
+    [stop] = OutageCandidate.objects.filter(plant=plant)
+    assert (stop.starts_at, stop.ends_at, stop.status) == (
+        at(TARGET_DAY, 8),
+        at(TARGET_DAY, 10),
+        "recovered",
+    )
+    assert stop.expected_mwh == pytest.approx(2 * 65 * 0.6 * 0.75)
+
+
+@pytest.mark.django_db(transaction=True)
+def test_a_stop_without_a_witness_recovers_the_next_day_above_the_floor_in_service(
+    monkeypatch: pytest.MonkeyPatch,
+    settings: LazySettings,
+) -> None:
+    system, plant = make_plant(monkeypatch)
+    stopped = TARGET_DAY - DAY
+    stations_half_out(system, plant, stopped, TARGET_DAY)
+    hourly_readings(system, plant, stopped, {8: 39.0, 9: 39.0, 10: 39.0, 11: 0.0, 12: 0.0})
+    hourly_readings(system, plant, TARGET_DAY, {8: 19.5})
+    serve_ghi(monkeypatch, settings, lambda hour: 300.0 if hour == at(TARGET_DAY, 8) else 600.0)
+    monkeypatch.setattr(timezone, "now", lambda: NOW + HOUR)
+    scan = verified_scan(plant, processed_through=stopped - DAY)
+
+    deliver_outage_detection(scan.pk)
+
+    [stop] = OutageCandidate.objects.filter(plant=plant)
+    assert (stop.starts_at, stop.ends_at, stop.status) == (
+        at(stopped, 11),
+        at(TARGET_DAY, 8),
+        "recovered",
     )
 
 
@@ -263,7 +314,13 @@ def test_solcast_requires_current_authorization_and_uses_native_capacity_normali
     actual.job.save(update_fields=("endpoint", "status"))
     assert (
         solcast_hours(
-            configuration, start, end, NOW, capacity_rows(capacity_of(configuration.plant))
+            configuration,
+            start,
+            end,
+            NOW,
+            capacity_in_service(
+                capacity_rows(capacity_of(configuration.plant)), (), configuration.timezone
+            ),
         )
         == {}
     )
@@ -280,7 +337,13 @@ def test_solcast_requires_current_authorization_and_uses_native_capacity_normali
     )
     configuration.refresh_from_db()
     result = solcast_hours(
-        configuration, start, end, NOW, capacity_rows(capacity_of(configuration.plant))
+        configuration,
+        start,
+        end,
+        NOW,
+        capacity_in_service(
+            capacity_rows(capacity_of(configuration.plant)), (), configuration.timezone
+        ),
     )
     [first, second] = result[start]
     assert first.snapshot_id == second.snapshot_id == actual.pk
@@ -289,7 +352,13 @@ def test_solcast_requires_current_authorization_and_uses_native_capacity_normali
     assert not first.clipped
     assert (
         solcast_hours(
-            configuration, start, end, NOW - HOUR, capacity_rows(capacity_of(configuration.plant))
+            configuration,
+            start,
+            end,
+            NOW - HOUR,
+            capacity_in_service(
+                capacity_rows(capacity_of(configuration.plant)), (), configuration.timezone
+            ),
         )
         == {}
     )
@@ -963,9 +1032,9 @@ def test_data_status_distinguishes_low_sun_and_partial_meter_evidence() -> None:
     begin = datetime(2026, 11, 8, 8, tzinfo=UTC)
     known = DetectionHour(begin, begin + HOUR, (ReferencePiece(1, 9, 1),), 2)
     missing = DetectionHour(begin + HOUR, begin + 2 * HOUR, (ReferencePiece(1, 9, 1),), None)
-    assert _source_status(()) == "insufficient_support"
-    assert _source_status((known, missing)) == "missing_production"
-    assert _source_status((known,)) == "insufficient_support"
+    assert _source_status((), lambda _hour: False) == "insufficient_support"
+    assert _source_status((known, missing), lambda _hour: False) == "missing_production"
+    assert _source_status((known,), lambda _hour: False) == "insufficient_support"
 
 
 def test_persistent_recovery_evidence_includes_the_recovery_witness() -> None:
@@ -1104,6 +1173,7 @@ def test_unsupported_satellite_archive_bounds_do_not_consume_a_request() -> None
         configuration=configuration,
         capacity_id=1,
         capacity_rows=(),
+        capacity_in_service=(),
         lease_end=NOW + HOUR,
         generation=None,
         requested_by_id=None,
@@ -1364,3 +1434,434 @@ def test_each_signal_records_the_satellite_series_it_was_compared_with(
 
     assert result.signals
     assert {signal.evidence["reference_model"] for signal in result.signals} == {model}
+
+
+def at(day: date, hour: int) -> datetime:
+    return datetime.combine(day, time(hour), UTC)
+
+
+def seed_window(scan: OutageDetectionScan, day: date) -> dict[str, Any]:
+    [window] = [row for row in scan.checkpoint["detector"]["seed"] if row["day"] == day.isoformat()]
+    return cast(dict[str, Any], window)
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize(
+    ("effect", "outage", "in_service_mw"),
+    [
+        ("stations_out", {"stations": (3, 7)}, 130 * 26 / 28),
+        ("reduced_capacity", {"panels_mw": 120}, 120),
+    ],
+)
+def test_expected_energy_scales_by_the_capacity_in_service(
+    monkeypatch: pytest.MonkeyPatch,
+    settings: LazySettings,
+    effect: str,
+    outage: dict[str, Any],
+    in_service_mw: float,
+) -> None:
+    system, plant = make_plant(monkeypatch)
+    count_stations(plant, system.admin, NOW - HOUR)
+    record_outage(
+        system, plant, local_midnight(plant, TARGET_DAY - 20 * DAY), None, effect, **outage
+    )
+    readings(system, plant, TARGET_DAY, set(), healthy_mwh=in_service_mw * 0.6)
+    requests = serve_ghi(monkeypatch, settings)
+    monkeypatch.setattr(timezone, "now", lambda: NOW + HOUR)
+    scan = verified_scan(plant)
+
+    deliver_outage_detection(scan.pk)
+
+    scan.refresh_from_db()
+    assert (scan.processed_through, scan.data_status) == (TARGET_DAY, DetectionDataStatus.AVAILABLE)
+    assert not OutageCandidate.objects.filter(plant=plant).exists()
+    assert len(requests) == 1
+    window = seed_window(scan, TARGET_DAY)
+    # GHI 600 W/m² on a fixed horizontal plant: 0.6 MWh per MWp in service and hour, under the
+    # 100 MW inverter cap, at the factor 1 a scan without a baseline compares at.
+    assert window["compared_hours"] >= 3
+    assert window["expected_mwh"] == pytest.approx(
+        window["compared_hours"] * min(in_service_mw * 0.6, 100)
+    )
+    assert window["actual_mwh"] == pytest.approx(window["expected_mwh"])
+
+
+@pytest.mark.django_db(transaction=True)
+def test_an_hour_above_the_comparison_floor_for_the_panels_in_service_is_compared(
+    monkeypatch: pytest.MonkeyPatch,
+    settings: LazySettings,
+) -> None:
+    system, plant = make_plant(monkeypatch)
+    stations_half_out(system, plant, TARGET_DAY, TARGET_DAY)
+    weak = at(TARGET_DAY, 10)
+    # 65 MWp x 0.25 = 16.25 MWh: above 0.20 x 65 = 13 MWh, below 0.20 x 130 = 26 MWh.
+    hourly_readings(
+        system, plant, TARGET_DAY, {hour: 16.25 if hour == 10 else 39.0 for hour in range(5, 14)}
+    )
+    serve_ghi(monkeypatch, settings, lambda hour: 250.0 if hour == weak else 600.0)
+    monkeypatch.setattr(timezone, "now", lambda: NOW + HOUR)
+    scan = verified_scan(plant)
+
+    deliver_outage_detection(scan.pk)
+
+    scan.refresh_from_db()
+    assert scan.data_status == DetectionDataStatus.AVAILABLE
+    window = seed_window(scan, TARGET_DAY)
+    assert any(
+        datetime.fromisoformat(begin) <= weak and weak + HOUR <= datetime.fromisoformat(end)
+        for begin, end in window["comparison_intervals"]
+    )
+    assert window["expected_mwh"] == pytest.approx((window["compared_hours"] - 1) * 39 + 16.25)
+
+
+@pytest.mark.django_db(transaction=True)
+def test_a_claim_reads_the_capacity_in_service_the_forecast_builds_from_the_same_records(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system, plant = make_plant(monkeypatch)
+    first = capacity_rows(capacity_of(plant))[0]
+    enrol_capacity(
+        plant,
+        system.admin,
+        NOW - HOUR,
+        (
+            Row(1, first.first_day, 100, 130, 28),
+            Row(2, TARGET_DAY - 10 * DAY, 100, 140, 28),
+        ),
+    )
+    zone = system.region.timezone
+    open_record = record_outage(
+        system,
+        plant,
+        local_midnight(plant, TARGET_DAY - 13 * DAY),
+        None,
+        "stations_out",
+        stations=(3, 7),
+    )
+    overlapping = record_outage(
+        system,
+        plant,
+        local_midnight(plant, TARGET_DAY - 12 * DAY),
+        local_midnight(plant, TARGET_DAY - 5 * DAY),
+        "stations_out",
+        stations=(1, 3),
+    )
+    scan = verified_scan(plant, processed_through=TARGET_DAY - 15 * DAY)
+
+    claim = _claim(scan.pk, NOW)
+
+    assert claim is not None
+    revisions = IncidentRevision.objects.filter(incident__in=(open_record, overlapping))
+    assert claim.incident_revision_ids == tuple(sorted(row.pk for row in revisions))
+    facts = [
+        (fact.first_day, round(fact.dc_mw, 9), fact.export_limit_mw)
+        for fact in claim.capacity_in_service
+    ]
+    assert facts == [
+        (first.first_day, 130, 100),
+        (TARGET_DAY - 13 * DAY, round(130 * 26 / 28, 9), 100),
+        (TARGET_DAY - 12 * DAY, round(130 * 25 / 28, 9), 100),
+        (TARGET_DAY - 10 * DAY, round(140 * 25 / 28, 9), 100),
+        (TARGET_DAY - 5 * DAY, round(140 * 26 / 28, 9), 100),
+    ]
+    assert claim.capacity_in_service == capacity_in_service(
+        capacity_rows(capacity_of(plant)),
+        partial_outages(pinned_incidents(plant.pk, list(claim.incident_revision_ids))),
+        zone,
+    )
+
+
+def low_days(
+    system: System, plant: Plant, first: date, count: int, *, share: float, loss: float
+) -> None:
+    for offset in range(count):
+        readings(system, plant, first + offset * DAY, set(), healthy_mwh=78 * share * (1 - loss))
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("loss", [0.16, 0.12, 0.0])
+def test_a_further_loss_above_fifteen_percent_of_the_capacity_in_service_is_raised(
+    monkeypatch: pytest.MonkeyPatch,
+    settings: LazySettings,
+    loss: float,
+) -> None:
+    system, plant = make_plant(monkeypatch)
+    count_stations(plant, system.admin, NOW - HOUR)
+    seeded, lowered = TARGET_DAY - 30 * DAY, TARGET_DAY - 16 * DAY
+    record_outage(
+        system, plant, local_midnight(plant, seeded), None, "stations_out", stations=(3, 7)
+    )
+    share = 26 / 28
+    low_days(system, plant, seeded, 14, share=share, loss=0)
+    low_days(system, plant, lowered, 10, share=share, loss=loss)
+    serve_ghi(monkeypatch, settings)
+    future = NOW + HOUR
+    monkeypatch.setattr(timezone, "now", lambda: future)
+    scan = verified_scan(plant, processed_through=seeded - DAY)
+
+    scan_through(scan, lowered - DAY, now=future)
+    scan.refresh_from_db()
+    detector = scan.checkpoint["detector"]
+    assert detector["baseline"] is not None
+    assert detector["baseline"]["factor"] == pytest.approx(1.0)
+    seeded_through = detector["healthy_through"]
+
+    scan_through(scan, lowered + 5 * DAY, now=future)
+    scan.refresh_from_db()
+    assert scan.checkpoint["detector"]["active"] is None
+    assert not OutageCandidate.objects.filter(plant=plant).exists()
+
+    scan_through(scan, lowered + 6 * DAY, now=future)
+    scan.refresh_from_db()
+    detector = scan.checkpoint["detector"]
+    found = OutageCandidate.objects.filter(plant=plant, kind="persistent_derating")
+    if loss > 0.15:
+        assert detector["active"] is not None
+        [derating] = found
+        assert derating.starts_at == datetime.fromisoformat(
+            detector["active"]["windows"][0]["begins"]
+        )
+        assert derating.severity == pytest.approx(loss)
+        assert derating.expected_mwh == pytest.approx(
+            sum(window["compared_hours"] for window in detector["active"]["windows"]) * 78 * share
+        )
+        return
+    scan_through(scan, lowered + 9 * DAY, now=future)
+    scan.refresh_from_db()
+    detector = scan.checkpoint["detector"]
+    assert detector["active"] is None
+    assert not found.exists()
+    if loss > 0:
+        assert detector["healthy_through"] == seeded_through
+    else:
+        assert detector["healthy_through"] > seeded_through
+        assert datetime.fromisoformat(detector["healthy_through"]).date() == lowered + 9 * DAY
+
+
+def view_candidates(system: System, plant: Plant, user: User) -> dict[str, Any]:
+    client = Client()
+    client.force_login(user)
+    response = client.get(
+        f"/api/tenants/{system.tenant.pk}/regions/{system.region.pk}/plants/{plant.pk}/"
+        "outage-candidates/"
+    )
+    assert response.status_code == 200, response.content
+    return cast(dict[str, Any], response.json())
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("effect", ["plant_stopped", "unknown"])
+def test_a_full_or_unknown_record_keeps_its_hours_out_and_the_status_names_it(
+    monkeypatch: pytest.MonkeyPatch,
+    settings: LazySettings,
+    effect: str,
+) -> None:
+    system, plant = make_plant(monkeypatch)
+    readings(system, plant, TARGET_DAY, {8, 9})
+    start, end = local_day_bounds(TARGET_DAY, system.region.timezone)
+    record_outage(system, plant, start, end, effect)
+    requests = serve_ghi(monkeypatch, settings)
+    future = NOW + HOUR
+    monkeypatch.setattr(timezone, "now", lambda: future)
+    scan = verified_scan(plant)
+
+    deliver_outage_detection(scan.pk)
+
+    measured = select_measurements(configuration_of_plant(plant), start, end, future)[0]
+    assert measured
+    assert {row.quality for row in measured} == {"outage"}
+    assert not OutageCandidate.objects.filter(plant=plant).exists()
+    assert requests == []
+    scan.refresh_from_db()
+    assert (scan.processed_through, scan.data_status) == (
+        TARGET_DAY - DAY,
+        "recorded_outage",
+    )
+    viewer = User.objects.create(username="viewer")
+    Membership.objects.create(tenant=system.tenant, user=viewer, role=WorkspaceRole.VIEWER)
+    for user in (system.member, viewer):
+        assert view_candidates(system, plant, user)["data_status"] == "recorded_outage"
+
+
+def unread_hour_beside_stops(system: System, plant: Plant) -> None:
+    hourly_readings(system, plant, TARGET_DAY, {hour: 55.0 for hour in range(5, 14) if hour != 10})
+    start, end = local_day_bounds(TARGET_DAY, system.region.timezone)
+    record_outage(system, plant, start, at(TARGET_DAY, 10), "plant_stopped")
+    record_outage(system, plant, at(TARGET_DAY, 10) + HOUR / 2, end, "plant_stopped")
+
+
+def one_hour_stopped(system: System, plant: Plant) -> None:
+    hourly_readings(system, plant, TARGET_DAY, {8: 55.0})
+    record_outage(system, plant, at(TARGET_DAY, 8), at(TARGET_DAY, 9), "plant_stopped")
+
+
+def manual_outage_readings(system: System, plant: Plant) -> None:
+    hourly_readings(
+        system, plant, TARGET_DAY, {hour: 0.0 for hour in range(5, 14)}, quality="outage"
+    )
+
+
+def partial_record_without_readings(system: System, plant: Plant) -> None:
+    count_stations(plant, system.admin, NOW - HOUR)
+    record_outage(
+        system,
+        plant,
+        local_midnight(plant, TARGET_DAY - 2 * DAY),
+        None,
+        "stations_out",
+        stations=(3, 7),
+    )
+
+
+def nothing_recorded(_system: System, _plant: Plant) -> None:
+    return None
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize(
+    "day_of",
+    [
+        one_hour_stopped,
+        unread_hour_beside_stops,
+        manual_outage_readings,
+        partial_record_without_readings,
+        nothing_recorded,
+    ],
+)
+def test_a_day_with_hours_no_record_hides_reads_missing_production(
+    monkeypatch: pytest.MonkeyPatch,
+    settings: LazySettings,
+    day_of: Callable[[System, Plant], None],
+) -> None:
+    system, plant = make_plant(monkeypatch)
+    day_of(system, plant)
+    serve_ghi(monkeypatch, settings)
+    monkeypatch.setattr(timezone, "now", lambda: NOW + HOUR)
+    scan = verified_scan(plant)
+
+    deliver_outage_detection(scan.pk)
+
+    scan.refresh_from_db()
+    assert (scan.processed_through, scan.data_status) == (
+        TARGET_DAY - DAY,
+        DetectionDataStatus.MISSING_PRODUCTION,
+    )
+    assert not OutageCandidate.objects.filter(plant=plant).exists()
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize(
+    ("stopped_until", "status"),
+    [(None, "recorded_outage"), (12, "missing_production")],
+)
+def test_a_day_still_being_collected_awaits_only_hours_no_record_hides(
+    monkeypatch: pytest.MonkeyPatch,
+    settings: LazySettings,
+    stopped_until: int | None,
+    status: str,
+) -> None:
+    system, plant = make_plant(monkeypatch)
+    start, end = local_day_bounds(TARGET_DAY, system.region.timezone)
+    stop_end = end if stopped_until is None else at(TARGET_DAY, stopped_until)
+    record_outage(system, plant, start, stop_end, "plant_stopped")
+    serve_ghi(monkeypatch, settings)
+    scan = verified_scan(plant)
+    claim = _claim(scan.pk, NOW)
+    assert claim is not None
+    claim = replace(claim, collecting=frozenset({TARGET_DAY}))
+
+    result = evaluate_claim(claim, NOW)
+
+    assert (result.processed_through, result.status) == (TARGET_DAY - DAY, status)
+    _publish(claim, result, NOW)
+    scan.refresh_from_db()
+    assert (scan.processed_through, scan.data_status) == (TARGET_DAY - DAY, status)
+
+
+def authorize_solcast(system: System) -> None:
+    ProviderAccount.objects.filter(pk=system.account.pk).update(
+        provider="solcast",
+        encrypted_api_key=encrypt_secret("fixture-solcast-key"),
+        authorization_reference="Fixture commercial license",
+        authorized_at=NOW - DAY,
+        authorized_by=system.admin,
+    )
+    SiteBinding.objects.filter(pk=system.binding.pk).update(
+        settings_verification_reference="Fixture horizontal AC",
+    )
+
+
+@pytest.mark.django_db(transaction=True)
+def test_the_solcast_reference_scales_by_the_capacity_in_service(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system, plant = make_plant(monkeypatch)
+    count_stations(plant, system.admin, NOW - HOUR)
+    record_outage(
+        system, plant, local_midnight(plant, TARGET_DAY), None, "stations_out", stations=(3, 7)
+    )
+    actual = snapshot_for(
+        system,
+        TARGET_DAY,
+        power_kw=0.4,
+        available_at=NOW,
+        source_kind="estimated_actuals",
+        collected_at=NOW,
+    )
+    actual.job.endpoint = "estimated_actuals"
+    actual.job.status = "succeeded"
+    actual.job.save(update_fields=("endpoint", "status"))
+    authorize_solcast(system)
+    # 0.4 of the site's rated power over 130 MWp is 52 MW unscaled.
+    in_service_mw = 52 * 26 / 28
+    readings(system, plant, TARGET_DAY, set(), healthy_mwh=in_service_mw)
+    monkeypatch.setattr(timezone, "now", lambda: NOW + HOUR)
+    scan = verified_scan(plant, source=OutageReferenceSource.SOLCAST)
+
+    deliver_outage_detection(scan.pk)
+
+    scan.refresh_from_db()
+    assert (scan.processed_through, scan.data_status) == (TARGET_DAY, DetectionDataStatus.AVAILABLE)
+    assert not OutageCandidate.objects.filter(plant=plant).exists()
+    window = seed_window(scan, TARGET_DAY)
+    assert window["expected_mwh"] == pytest.approx(window["compared_hours"] * in_service_mw)
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize(("measured_mwh", "stopped"), [(0.9, False), (0.0, True)])
+def test_near_zero_under_a_severe_partial_record_is_scaled_to_the_panels_in_service(
+    monkeypatch: pytest.MonkeyPatch,
+    settings: LazySettings,
+    measured_mwh: float,
+    stopped: bool,
+) -> None:
+    system, plant = make_plant(monkeypatch)
+    start, end = local_day_bounds(TARGET_DAY, system.region.timezone)
+    record_outage(system, plant, start, end, "reduced_capacity", panels_mw=4)
+    # GHI 800 W/m² on 4 MWp: 3.2 MW, 2.4 MWh at the stop factor 0.75. Near zero is
+    # 0.02 x 100 MW x 4/130 = 0.062 MWh; unscaled it would be 2 MWh.
+    healthy = 4 * 0.8
+    hourly_readings(
+        system,
+        plant,
+        TARGET_DAY,
+        {hour: measured_mwh if hour in (8, 9) else healthy for hour in range(5, 14)},
+    )
+    serve_ghi(monkeypatch, settings, lambda _hour: 800.0)
+    monkeypatch.setattr(timezone, "now", lambda: NOW + HOUR)
+    scan = verified_scan(plant)
+
+    deliver_outage_detection(scan.pk)
+
+    stops = OutageCandidate.objects.filter(plant=plant, kind="short_stop")
+    if not stopped:
+        assert not stops.exists()
+        scan.refresh_from_db()
+        assert (scan.processed_through, scan.data_status) == (
+            TARGET_DAY,
+            DetectionDataStatus.AVAILABLE,
+        )
+        return
+    [stop] = stops
+    assert (stop.starts_at, stop.ends_at) == (at(TARGET_DAY, 8), at(TARGET_DAY, 10))
+    assert stop.expected_mwh == pytest.approx(2 * 4 * 0.8 * 0.75)

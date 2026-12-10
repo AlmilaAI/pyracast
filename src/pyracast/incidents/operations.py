@@ -12,7 +12,13 @@ from django.utils.translation import gettext_lazy as _
 from pyracast.accounts.authorization import WorkspaceAccess, authorize_change
 from pyracast.accounts.models import WorkspaceRole
 from pyracast.errors import UNEXPECTED, ConflictError, DomainError, ErrorCode
-from pyracast.incidents.capacity_in_service import PartialOutage, check_partial_outages
+from pyracast.incidents.capacity_in_service import (
+    DetectionInputs,
+    PartialOutage,
+    check_partial_outages,
+    merged_spans,
+)
+from pyracast.incidents.detection_debt import outage_records_changed
 from pyracast.incidents.models import (
     CREATE_KEY_FIELDS,
     PARTIAL_EFFECTS,
@@ -77,6 +83,13 @@ def live_partial_outages(
     if excluding is not None:
         rows = rows.exclude(pk=excluding)
     return tuple(partial_outage(row) for row in rows.order_by("pk"))
+
+
+def live_detection_inputs(plant_id: int) -> DetectionInputs:
+    hidden = PlantIncident.objects.filter(
+        plant_id=plant_id, cancelled_at__isnull=True, effect__in=WHOLE_PLANT_EFFECTS
+    ).values_list("starts_at", "ends_at")
+    return DetectionInputs(live_partial_outages(plant_id), merged_spans(hidden))
 
 
 def _check_partial(plant: Plant, row: PlantIncident) -> None:
@@ -174,21 +187,29 @@ def _validate_end(start: datetime, end: datetime, now: datetime) -> None:
         raise DomainError(ErrorCode.INCIDENT_ENDS_IN_FUTURE, field="ends_at")
 
 
-def _write(row: PlantIncident, actor: User) -> PlantIncident:
+def _write(plant: Plant, row: PlantIncident, actor: User) -> PlantIncident:
     previous = (
-        PlantIncident.objects.values_list("starts_at", "ends_at", "cancelled_at").get(
+        PlantIncident.objects.values_list("starts_at", "ends_at", "cancelled_at", "effect").get(
             pk=row.pk, plant_id=row.plant_id
         )
         if row.pk is not None
         else None
     )
+    partial = row.effect in PARTIAL_EFFECTS or (
+        previous is not None and previous[3] in PARTIAL_EFFECTS
+    )
+    inputs_before = live_detection_inputs(plant.pk) if partial else None
     row.save()
     IncidentRevision.objects.create(
         incident=row, revision=row.revision, snapshot=_snapshot(row), actor=actor
     )
-    before = incident_period(*previous) if previous is not None else None
+    before = incident_period(*previous[:3]) if previous is not None else None
     if before != incident_period(row.starts_at, row.ends_at, row.cancelled_at):
         incidents_changed(row.plant_id)
+    if inputs_before is not None:
+        outage_records_changed(
+            plant, inputs_before, live_detection_inputs(plant.pk), timezone.now()
+        )
     return row
 
 
@@ -287,7 +308,7 @@ def save_incident(
             expected_revision=expected_revision,
             values=values,
         )
-        return _write(row, actor)
+        return _write(plant, row, actor)
 
 
 def create_incident(
@@ -307,7 +328,7 @@ def create_incident(
             return previous
         row = prepare_incident(actor, plant, values=values)
         row.idempotency_key = idempotency_key
-        return _write(row, actor)
+        return _write(plant, row, actor)
 
 
 def prepare_incident_finish(
@@ -366,4 +387,4 @@ def finish_incident(
             ends_at=ends_at,
             cancel=cancel,
         )
-        return _write(row, actor)
+        return _write(plant, row, actor)
