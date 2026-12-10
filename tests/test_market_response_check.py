@@ -1,6 +1,7 @@
 import json
 from calendar import monthrange
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal
@@ -703,15 +704,18 @@ def test_only_readings_of_the_current_meter_period_are_compared(
 
 def test_stored_hours_follow_the_collection_reading_rules_and_reveal_nothing(site: Site) -> None:
     def unusable(rows: list[dict[str, object]]) -> list[dict[str, object]]:
+        half_hour = timedelta(minutes=30)
         rows[0] = {**rows[0], "reported": False, "total_mwh": "90"}
         rows[1] = {**rows[1], "period_start": "Kirazli unreadable"}
+        rows[2] = {**rows[2], "period_start": (day_hours(REALTIME_DAY)[2] + half_hour).isoformat()}
+        rows[3] = {**rows[3], "period_end": (day_hours(REALTIME_DAY)[3] + half_hour).isoformat()}
         return rows
 
     job = meter_job(site.connection, "realtime_generation", REALTIME_DAY)
     store_read(job, 1, NOW - timedelta(hours=1), lambda _: [VALUE] * 24, unusable)
     result = check_responses(site, "--realtime-day", REALTIME_DAY.isoformat())
     assert result.lines()["realtime_generation"].startswith(
-        "matches | rows 24 | hours compared 22, differing 0"
+        "matches | rows 24 | hours compared 20, differing 0"
     )
     assert all(sentinel not in result.text() for sentinel in SENTINELS)
 
@@ -738,6 +742,7 @@ def test_a_rate_limited_plan_is_reported_before_the_paused_account_stops_the_che
             id="malformed-ticket",
         ),
         pytest.param(lambda: httpx.Response(500), "refused 500", id="refused"),
+        pytest.param(lambda: httpx.Response(401), "refused 401", id="credentials-rejected"),
     ],
 )
 def test_a_failed_sign_in_is_named_once_and_no_call_is_counted(
@@ -753,6 +758,36 @@ def test_a_failed_sign_in_is_named_once_and_no_call_is_counted(
     for call in ("realtime_directory", "settlement_directory", "realtime_generation"):
         assert outcomes[call] == "not exercised sign-in failed"
     assert site.market.requests == []
+    assert result.returncode == 1
+
+
+def test_a_check_cancelled_before_its_first_request_names_no_sign_in(
+    site: Site, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    stored(site)
+    sign_ins: list[httpx.Response] = []
+
+    def sign_in() -> httpx.Response:
+        sign_ins.append(httpx.Response(201, text=TICKET))
+        return sign_ins[-1]
+
+    site.market.sign_in = sign_in
+    permit = market_checks.manual_request
+
+    @contextmanager
+    def revoked_inside_the_permit(
+        actor_id: int, *, current: Callable[[], bool] | None = None
+    ) -> Iterator[None]:
+        with permit(actor_id, current=current):
+            User.objects.filter(pk=actor_id).update(is_superuser=False)
+            yield
+
+    monkeypatch.setattr(market_checks, "manual_request", revoked_inside_the_permit)
+    result = check_responses(site, "--realtime-day", REALTIME_DAY.isoformat())
+    outcomes = result.outcomes()
+    assert "sign_in" not in outcomes
+    assert outcomes["realtime_directory"] == "cancelled"
+    assert (sign_ins, site.market.requests) == ([], [])
     assert result.returncode == 1
 
 
@@ -846,7 +881,7 @@ def test_corrections_are_measured_from_stored_reads_and_three_old_months(site: S
     )
     assert lines[f"stored {month[2]}"] == (
         "reads 3, incomplete 0 | hours compared 720, changed 2, never covered 0 | "
-        "2 hours changed between day 25 and day 40"
+        "changes between day 25 and day 40: 2"
     )
     assert lines[f"stored {month[3]}"] == (
         "reads 2, incomplete 0 | hours compared 744, changed 0, never covered 0"
@@ -857,7 +892,7 @@ def test_corrections_are_measured_from_stored_reads_and_three_old_months(site: S
             "reads 1, incomplete 0 | hours compared 0, changed 0, never covered 0"
         )
         age = (TODAY - month_end(months_before(count))).days
-        changes = f" | 3 hours changed between day 10 and day {age}" if count == 4 else ""
+        changes = f" | changes between day 10 and day {age}: 3" if count == 4 else ""
         assert lines[f"re-read {month[count]}"] == (
             f"hours compared {hours}, changed {3 if count == 4 else 0}, missing 0 | "
             f"newest stored read day 10, today day {age}{changes}"
@@ -910,9 +945,21 @@ def test_every_later_correction_of_an_hour_is_bounded_by_its_own_reads(site: Sit
     lines = corrections(site).lines()
     assert lines[f"stored {september:%Y-%m}"] == (
         f"reads 5, incomplete 1 | hours compared {24 * 30}, changed 1, never covered 0 | "
-        "1 hours changed between day 10 and day 25 | "
-        "1 hours changed between day 25 and day 70 | "
-        "1 hours changed between day 70 and day 80"
+        "changes between day 10 and day 25: 1 | "
+        "changes between day 25 and day 70: 1 | "
+        "changes between day 70 and day 80: 1"
+    )
+
+
+def test_changes_of_one_hour_between_the_same_days_are_counted_as_changes(site: Site) -> None:
+    september = months_before(2)
+    job = settlement_month(site, september)
+    for attempt, value in enumerate([VALUE, "8", "9"], start=1):
+        collected = read_at(september, 10) + timedelta(hours=attempt)
+        store_read(job, attempt, collected, with_hour(5, value))
+    assert corrections(site).lines()[f"stored {september:%Y-%m}"] == (
+        f"reads 3, incomplete 0 | hours compared {24 * 30}, changed 1, never covered 0 | "
+        "changes between day 10 and day 10: 2"
     )
 
 
@@ -933,7 +980,7 @@ def test_a_reread_change_is_bounded_by_the_last_read_that_carried_the_hour(site:
     assert corrections(site).lines()[f"re-read {july:%Y-%m}"] == (
         f"hours compared {24 * 31}, changed 1, missing 0 | "
         f"newest stored read day 70, today day {age} | "
-        f"1 hours changed between day 10 and day {age}"
+        f"changes between day 10 and day {age}: 1"
     )
 
 
