@@ -8,7 +8,9 @@ from collections.abc import Callable, Sequence
 from urllib.parse import urlsplit
 
 ORIGIN = re.compile(r"https://[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+")
-SESSION_KEYS = {"user", "csrf_token", "language", "expires_at", "idle_seconds", "session_tag"}
+REQUIRED_SESSION_KEYS = frozenset(
+    {"user", "csrf_token", "language", "expires_at", "idle_seconds", "session_tag", "support"}
+)
 ATTEMPTS = 6
 RETRY_SECONDS = 10
 Fetch = Callable[[str], tuple[int, bytes]]
@@ -42,7 +44,12 @@ def _anonymous_session(body: bytes) -> bool:
         session = json.loads(body)
     except ValueError:
         return False
-    return isinstance(session, dict) and set(session) == SESSION_KEYS and session["user"] is None
+    return (
+        isinstance(session, dict)
+        and session.keys() >= REQUIRED_SESSION_KEYS
+        and session["user"] is None
+        and session["support"] is None
+    )
 
 
 def _sign_in_page(body: bytes) -> bool:

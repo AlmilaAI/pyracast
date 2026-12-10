@@ -4,39 +4,41 @@ A landing on `main` reaches production through `.github/workflows/release.yml` a
 `deploy/install-release.sh`. Landing itself:
 [developer-quality-gate.md](developer-quality-gate.md#landing-a-pull-request).
 
-- CI builds the images once; Release deploys exactly those archives by digest, after scanning them again and
-  before any cloud credential exists ([dependency-and-code-scanning.md](dependency-and-code-scanning.md)).
-- Release deploys only the current `main` commit whose CI passed `CI result` and still has its image artifact;
-  a commit that `main` has moved past ends green before `deploy` and cancels itself once `deploy` has started,
-  so it records no successful deployment.
+- CI builds images once; Release deploys those exact archives by digest after rescanning them before any cloud
+  credential exists ([dependency-and-code-scanning.md](dependency-and-code-scanning.md)).
+- Release deploys only current `main` when CI passed `CI result` and its image artifact remains; superseded
+  commits end green before `deploy` and cancel themselves once `deploy` starts, recording no successful
+  deployment.
 - `deploy/release_authorization.py` reads CI jobs by display name: renaming a job it names breaks releases.
-- A push of `main` skips its test suites only when the newest merge queue run of that exact commit passed every
-  job and ended before `main` reached it, within 24 hours, and nothing `main` gained since its last successful
-  push run touches a pipeline path (`PIPELINE_DIRECTORIES` and `PIPELINE_FILES` there), so a pipeline change
-  runs `main` in full once. CI's first job, Release and Sonar main judge this one proof (`prove_landing`); a
-  fact that cannot be read proves nothing.
+- A `main` push skips test suites only when that commit's newest merge-queue run passed every job and ended
+  within 24 hours before `main` reached it, and nothing gained since the last successful push run touches
+  `PIPELINE_DIRECTORIES` or `PIPELINE_FILES` there, so pipeline changes run `main` in full once. CI's first
+  job, Release and Sonar main judge `prove_landing`; unreadable facts prove nothing.
 - `admit` is the installer's one gate under the release lock. While `/var/lib/pyracast/release-blocked`
-  exists, the first attempt of a Release that CI started exits 3 there and changes nothing (a claimed restore
-  exits 2 first); only an operator's dispatch or re-run installs over a held maintenance, or an automatic
-  Release's own second try over the maintenance its admitted first try began. A held Release does not run
-  again when the host's recovery timer later ends the maintenance.
-- A unit that ends without a status, a lost stage or a lock timeout gives 75; the job then runs the same
-  release once more, which refuses while `/var/lib/pyracast/release-run` records that a reset-helper
-  command withdrew that run's claim before its first change. Stop a release unit with `systemctl stop`,
-  never SIGKILL: a migration that outlives its killed client keeps its lock, and the second try ends 1 at
-  `migrate --plan`.
-- A release under a marker that stood before it starts the existing PostgreSQL container before its checks,
-  because a clean shutdown leaves it stopped.
-- Each Release is named after the CI run, attempt and commit it judges (`run-name`); landing tools read the
-  commit there; a `workflow_run` head can be newer.
-- A change only to unshipped paths (`ALLOWLIST` in `deploy/release_scope.py`) does not release on its own. A
-  dispatch of Release always releases; a dispatch of CI alone does not.
-- Checks that refuse a release run before maintenance, leaving the live release untouched; each release has
-  its own directory and staged secrets, so a failed one never changes what the live one reads.
-- A failure before `migrate` restarts the previous release; a later one leaves the site stopped for an
-  operator ([DEPLOYMENT.md](../DEPLOYMENT.md#a-release-that-fails-during-maintenance)); one after promotion
-  keeps it serving and the marker in place: the host finishes units and service under the installer's
-  marker. Rerunning the live release ends 0 once its units, service and readiness check out.
+  exists, a CI-started Release's first attempt exits 3 unchanged (a claimed restore exits 2 first); only an
+  operator dispatch or re-run installs over held maintenance, or an automatic Release's second try over
+  maintenance its admitted first try began. Held Releases do not re-run when host recovery clears maintenance.
+- A statusless unit, lost stage or lock timeout exits 75; the job retries once, refusing while
+  `/var/lib/pyracast/release-run` records a reset-helper withdrew its claim before any change. Stop release
+  units with `systemctl stop`, never SIGKILL: a migration outliving its killed client keeps its lock, failing
+  the retry with 1 at `migrate --plan`.
+- Under a pre-existing marker, a release starts the existing PostgreSQL container before checks because clean
+  shutdown stops it.
+- Each Release's `run-name` holds the CI run, attempt and commit; landing tools read the commit there since a
+  `workflow_run` head can be newer.
+- Changes only to unshipped paths (`ALLOWLIST` in `deploy/release_scope.py`) never release alone. Dispatching
+  Release always releases; dispatching CI alone does not.
+- Refusal checks run before maintenance, leaving the live release untouched; each release has its own
+  directory and staged secrets, so a failed one never changes what the live one reads.
+- Failure before `migrate` restarts the previous release; a later failure leaves the site stopped for an
+  operator ([DEPLOYMENT.md](../DEPLOYMENT.md#a-release-that-fails-during-maintenance)); post-promotion failure
+  keeps it serving with the marker in place while the host finishes units and service. Rerunning the live
+  release exits 0 once units, service and readiness pass.
+- After the installer clears maintenance, `deploy/probe_origin.py` probes the public anonymous session
+  (required keys present, null `user` and `support`, unknown keys accepted) and sign-in page through the edge
+  when `PYRACAST_PUBLIC_ORIGIN` is set; unset, it warns and exits 0. Unlike installer failures under
+  maintenance, a probe failure leaves the new release serving with no maintenance marker, fails `deploy`,
+  skips `cleanup` and leaves no successful deployment baseline for the next Release.
 - Under a release's marker, the recovery timer restarts `current` only while no session or upgrade checkpoint
   records a database change and readable broker evidence shows `current`'s service container, no other-image
   container, and no record for this marker naming `current` (or no release) of another image possibly
