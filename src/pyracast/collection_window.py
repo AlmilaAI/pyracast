@@ -9,6 +9,21 @@ NIGHT_RETRY_DELAY = timedelta(minutes=30)
 INTRADAY_HISTORY_WINDOW = timedelta(minutes=30)
 
 
+def next_attempt_start(
+    now: datetime,
+    proposed: datetime,
+    cut_off: datetime,
+    lease: timedelta,
+    *,
+    pause_until: datetime | None = None,
+) -> datetime:
+    # The last start lets a lost attempt's lease end before the cut-off, so it is taken again.
+    last_start = cut_off - lease
+    if proposed < cut_off or now >= last_start:
+        return proposed
+    return last_start if pause_until is None else max(last_start, pause_until)
+
+
 def nightly_window(day: date, timezone_name: str) -> tuple[datetime, datetime] | None:
     zone = ZoneInfo(timezone_name)
     end = local_slot(day, HISTORY_END_CLOCK, zone)
