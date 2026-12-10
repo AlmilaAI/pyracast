@@ -467,7 +467,7 @@ def test_abort_refuses_once_the_database_was_replaced(
     changed = f"the database changed in this maintenance.* restore --confirm {name}"
     with pytest.raises(RefusedError, match=changed):
         reset_database.abort(host)
-    assert commands.calls[calls:] == []
+    assert only_reads(commands.calls[calls:])
     assert host.marker.exists()
 
 
@@ -1705,7 +1705,6 @@ def test_script_entry_point_prints_usage(monkeypatch: pytest.MonkeyPatch) -> Non
     assert finished.value.code == 0
 
 
-CLAIM = "withdrawn\n"
 SESSION_FIELDS = {"marker", "object", "release", "replaced", "restoring"}
 
 
@@ -1739,6 +1738,7 @@ def test_a_restore_claims_its_maintenance_before_it_changes_the_database_or_the_
     host: Host, commands: FakeCommands, uploads: dict[str, bytes], interrupted: str
 ) -> None:
     name = prepared(host, uploads)
+    claim_run(host, f"{RUN}\n")
     commands.fail = interrupted
 
     with pytest.raises(subprocess.CalledProcessError):
@@ -1748,7 +1748,7 @@ def test_a_restore_claims_its_maintenance_before_it_changes_the_database_or_the_
     assert session["object"] == name
     assert session["replaced"] is True
     assert session.get("restoring") is True
-    assert release_run(host).read_text() == CLAIM
+    assert release_run(host).read_text() == f"withdrawn {RUN}\n"
     assert host.marker.exists()
 
 

@@ -615,6 +615,7 @@ release_printed() {
   grep -Fq 'Release the same revision or a forward fix.' "${1:-/result}"
   if grep -q 'reset_database.py' "${1:-/result}"; then return 1; fi
 }
+broker_reads='^docker (compose .* (config --format json --no-env-resolution|ps --all --quiet rabbitmq)|inspect rabbitmq-container|image inspect --format \{\{\.Id\}\} .*)$'
 # The broker record names this maintenance's marker, the release in current when the broker
 # data was opened, and the candidate's broker image only.
 broker_opened_by_candidate() {
@@ -856,7 +857,9 @@ PY
     interrupted-restore)
       for automatic in '' 1; do
         RELEASE_AUTOMATIC=$automatic next_run 1
-        [[ "$result" == 2 && ! -s /calls ]]
+        # The refusal reads only the broker evidence that chooses its next step.
+        [[ "$result" == 2 ]]
+        if grep -Eqv "$broker_reads" /calls; then exit 1; fi
         grep -Fq 'An interrupted restore holds this maintenance; a release now would start on a partly restored database.' /result
         grep -Fq "Run $tool restore --confirm postgres/restore-archive.dump again first." /result
         grep -Fxq reset-session /var/lib/pyracast/release-blocked
@@ -1473,7 +1476,9 @@ PY
           /usr/local/bin/python3 "$new_release/deploy/reset_database.py" /etc/pyracast/host.json \
             restore --confirm postgres/fixture-prerelease-2.dump 2>/refused || refused=$?
           [[ "$refused" == 2 ]]
-          grep -Fq "restore --confirm postgres/fixture-prerelease-1.dump" /refused
+          # The candidate's broker opened the data, so the refusal names a release, not the restore.
+          grep -Fq "only postgres/fixture-prerelease-1.dump holds the data" /refused
+          release_printed /refused
           cmp /first-session.json "$session"
         fi
         case "$MODE" in

@@ -19,6 +19,7 @@ import uuid
 import zlib
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager, suppress
+from enum import StrEnum
 from functools import partial
 from pathlib import Path
 from types import FrameType
@@ -49,7 +50,21 @@ WITHDRAWN = "withdrawn"
 # install-release.sh names a release directory <commit>-<image digest prefix>.
 RELEASE_NAME = re.compile(r"[0-9a-f]{40}-[0-9a-f]{12}")
 MARKER_DIGEST = re.compile(r"[0-9a-f]{64}")
-UNREADABLE_EVIDENCE = (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError)
+UNREADABLE_EVIDENCE = (
+    OSError,
+    ValueError,
+    KeyError,
+    TypeError,
+    AttributeError,
+    subprocess.SubprocessError,
+)
+SERVICE_LABEL = "com.docker.compose.service"
+ONE_OFF_LABEL = "com.docker.compose.oneoff"
+RELEASE_FORWARD = (
+    "A broker image other than the previous release's opened the broker data in this maintenance, "
+    "and RabbitMQ does not guarantee downgrades: abort and restore would start the previous broker "
+    "on that data. Release the same revision or a forward fix."
+)
 BUCKET_PATTERN = re.compile(r"[a-z0-9][a-z0-9._-]{1,220}[a-z0-9]")
 COUNT_SQL = (
     "SELECT c.relname || ' ' || (xpath('/row/n/text()', query_to_xml("
@@ -469,35 +484,71 @@ def save_session(host: Host, session: Session) -> None:
     write_synced(host.session, json.dumps(session_record(session), indent=2, sort_keys=True))
 
 
-def read_release_run(host: Host) -> str | None:
+@dataclasses.dataclass(frozen=True)
+class RunClaim:
+    """`RUN`, written by admit; `withdrawn RUN`, that run's claim ended by a helper command;
+    `withdrawn`, an ended claim that names no run (written by helpers before the run was named)."""
+
+    run: str | None
+    withdrawn: bool
+
+
+def read_release_run(host: Host) -> RunClaim | None:
+    """Raises ValueError for content that is no claim."""
     try:
-        return host.release_run.read_text(encoding="utf-8").removesuffix("\n")
+        content = host.release_run.read_text(encoding="utf-8").removesuffix("\n")
     except FileNotFoundError:
         return None
+    match content.split(" "):
+        case [run] if RUN.fullmatch(run):
+            return RunClaim(run=run, withdrawn=False)
+        case [word] if word == WITHDRAWN:
+            return RunClaim(run=None, withdrawn=True)
+        case [word, run] if word == WITHDRAWN and RUN.fullmatch(run):
+            return RunClaim(run=run, withdrawn=True)
+    raise ValueError(f"{host.release_run} holds no release run claim")
 
 
 def claim_release_run(host: Host, run: str) -> None:
     write_synced(host.release_run, f"{run}\n")
 
 
-def next_step(session: Session | None) -> str:
-    """The reset-helper arguments that recover the maintenance this session describes."""
-    if session is not None and session.replaced:
-        return f"restore --confirm {session.object}"
-    return "abort"
-
-
 def withdraw_release_run(host: Host) -> None:
-    # A release's automatic retry refuses once a helper command has taken the maintenance over.
-    write_synced(host.release_run, f"{WITHDRAWN}\n")
+    # The takeover point of a helper command: from here only the run it names is refused a retry.
+    try:
+        claim = read_release_run(host)
+    except ValueError:
+        return
+    except OSError as error:
+        raise RefusedError(
+            f"The release run claim {host.release_run} cannot be read ({error}); run the same "
+            "command again once it reads."
+        ) from error
+    if claim is not None and not claim.withdrawn:
+        write_synced(host.release_run, f"{WITHDRAWN} {claim.run}\n")
 
 
 @dataclasses.dataclass(frozen=True)
 class BrokerRecord:
-    """The broker images the installer started on the broker data under one marker."""
+    """The broker images that opened the broker data under one marker while current named
+    release (None: a record written before records named it)."""
 
     marker: str
+    release: str | None
     images: tuple[str, ...]
+
+
+class BrokerVerdict(StrEnum):
+    UNCHANGED = "unchanged"
+    OTHER_IMAGE = "other_image"
+    NO_SERVICE_CONTAINER = "no_service_container"
+    UNREADABLE = "unreadable"
+
+
+@dataclasses.dataclass(frozen=True)
+class BrokerEvidence:
+    verdict: BrokerVerdict
+    detail: str = ""
 
 
 def deployment_configuration(release: Path) -> dict[str, Any]:
@@ -526,37 +577,149 @@ def broker_record(host: Host) -> BrokerRecord | None:
     if not path.exists():
         return None
     data = json.loads(path.read_text())
-    marker, images = data["marker"], data["images"]
+    marker, images, release = data["marker"], data["images"], data.get("release")
     if not isinstance(marker, str) or not MARKER_DIGEST.fullmatch(marker):
         raise ValueError("the broker record names no marker digest")
+    if "release" in data and not (isinstance(release, str) and RELEASE_NAME.fullmatch(release)):
+        raise ValueError("the broker record names no release directory")
     if not isinstance(images, list):
         raise ValueError("the broker record lists no images")
     if not all(isinstance(image, str) for image in images):
         raise ValueError("the broker record lists an image that is not a reference")
-    return BrokerRecord(marker=marker, images=tuple(images))
+    return BrokerRecord(marker=marker, release=release, images=tuple(images))
 
 
-# RabbitMQ does not guarantee downgrades: an image other than current's that opened the broker
-# data in this maintenance, or another broker container, keeps the previous release off.
 def recorded_other_image(host: Host, image: str, marker: str) -> bool:
+    # Only openings since current last moved decide whether current may start on the data.
     record = broker_record(host)
     return (
         record is not None
         and record.marker == marker
+        and record.release in (None, host.release_name)
         and any(item != image for item in record.images)
     )
 
 
-def broker_container_differs(host: Host, image: str) -> bool:
-    containers = capture([*compose(host), "ps", "--all", "--quiet", "rabbitmq"]).split()
+def broker_containers(host: Host) -> list[dict[str, Any]]:
+    listed = capture([*compose(host), "ps", "--all", "--quiet", "rabbitmq"]).split()
+    if not listed:
+        return []
+    containers: list[dict[str, Any]] = json.loads(capture(["docker", "inspect", *listed]))
+    return containers
+
+
+def broker_service(container: dict[str, Any]) -> bool:
+    # Compose labels a service container oneoff=False and a `compose run` one True; only the
+    # explicit value proves the service.
+    labels = container["Config"]["Labels"] or {}
+    return labels.get(SERVICE_LABEL) == "rabbitmq" and labels.get(ONE_OFF_LABEL) == "False"
+
+
+def broker_verdict(host: Host, image: str, marker: str) -> BrokerVerdict:
+    # RabbitMQ does not guarantee downgrades: an image other than current's that opened the broker
+    # data in this maintenance, or runs on it now, keeps the previous release off.
+    if recorded_other_image(host, image, marker):
+        return BrokerVerdict.OTHER_IMAGE
+    containers = broker_containers(host)
     if not containers:
-        return True
-    running = {
-        capture(["docker", "inspect", "--format", "{{.Image}}", container]).strip()
-        for container in containers
-    }
-    expected = capture(["docker", "image", "inspect", "--format", "{{.Id}}", image])
-    return running != {expected.strip()}
+        return BrokerVerdict.NO_SERVICE_CONTAINER
+    expected = capture(["docker", "image", "inspect", "--format", "{{.Id}}", image]).strip()
+    if any(container["Image"] != expected for container in containers):
+        return BrokerVerdict.OTHER_IMAGE
+    if not any(broker_service(container) for container in containers):
+        return BrokerVerdict.NO_SERVICE_CONTAINER
+    return BrokerVerdict.UNCHANGED
+
+
+def broker_evidence(host: Host, image: str, marker: str) -> BrokerEvidence:
+    try:
+        return BrokerEvidence(broker_verdict(host, image, marker))
+    except UNREADABLE_EVIDENCE as error:
+        return BrokerEvidence(BrokerVerdict.UNREADABLE, str(error))
+
+
+def current_broker_evidence(host: Host) -> BrokerEvidence:
+    try:
+        image = broker_image(deployment_configuration(host.release))
+        marker = file_sha256(host.marker)
+    except UNREADABLE_EVIDENCE as error:
+        return BrokerEvidence(BrokerVerdict.UNREADABLE, str(error))
+    return broker_evidence(host, image, marker)
+
+
+@dataclasses.dataclass(frozen=True)
+class HelperStep:
+    arguments: str
+
+
+@dataclasses.dataclass(frozen=True)
+class NoHelperStep:
+    text: str
+
+
+type NextStep = HelperStep | NoHelperStep
+
+
+def current_moved(host: Host, session: Session) -> bool:
+    return session.release != host.release_name
+
+
+def evidence_step(host: Host, broker: BrokerEvidence) -> NoHelperStep | None:
+    # The steps the broker evidence decides alone, whatever the session holds.
+    match broker.verdict:
+        case BrokerVerdict.UNREADABLE:
+            return NoHelperStep(
+                "Which broker images opened the broker data in this maintenance cannot be read "
+                f"({broker.detail}); run neither abort nor restore until {broker_path(host)} and "
+                "the rabbitmq container are checked."
+            )
+        case BrokerVerdict.NO_SERVICE_CONTAINER:
+            return NoHelperStep(
+                f"No rabbitmq service container of the release in {host.release} is listed (a "
+                "one-off does not count), so which image last opened the broker data cannot be "
+                "shown; run neither abort nor restore until the rabbitmq containers and "
+                f"{broker_path(host)} are checked."
+            )
+    return None
+
+
+def next_step(host: Host, session: Session | None, broker: BrokerEvidence) -> NextStep:
+    step = evidence_step(host, broker)
+    if step is not None:
+        return step
+    if broker.verdict is BrokerVerdict.OTHER_IMAGE:
+        if session is not None and session.restoring:
+            return NoHelperStep(
+                "An interrupted restore holds this maintenance, so no release is accepted, and a "
+                "broker image other than the previous release's opened the broker data or has a "
+                "rabbitmq container; RabbitMQ does not guarantee downgrades: run neither abort nor "
+                f"restore until the rabbitmq containers and {broker_path(host)} are checked."
+            )
+        return NoHelperStep(RELEASE_FORWARD)
+    if session is not None and current_moved(host, session):
+        return NoHelperStep(
+            f"The release in {host.release} is not {session.release}, which served "
+            f"{session.object}: run neither abort nor restore. Follow 'A release that fails "
+            "during maintenance' in the deployment guide."
+        )
+    if session is not None and session.replaced:
+        return HelperStep(f"restore --confirm {session.object}")
+    return HelperStep("abort")
+
+
+def next_step_text(host: Host, session: Session | None, helper: Callable[[str], str]) -> str:
+    # The step under the broker evidence read now; helper frames the command of a helper step.
+    step = next_step(host, session, current_broker_evidence(host))
+    if isinstance(step, HelperStep):
+        return helper(host.command(step.arguments))
+    return step.text
+
+
+def require_session_release(host: Host, session: Session, consequence: str) -> None:
+    # The session's archive holds what its release served; no other release can serve it.
+    if current_moved(host, session):
+        step = next_step_text(host, session, lambda command: f"Run {command}.")
+        raise RefusedError(f"{consequence} {step}")
 
 
 def marker_identity(host: Host) -> str:
@@ -1070,12 +1233,15 @@ def print_prepared(host: Host, record: Record, solcast: SolcastExport) -> None:
 def prepare(host: Host) -> None:
     with release_lock(host):
         if host.marker.exists():
-            recovery = host.command(next_step(current_session(host)))
-            raise RefusedError(
-                f"{host.marker} exists: the site is in maintenance. After an interrupted prepare "
-                f"run {recovery}; after a failed release follow 'A release that fails during "
-                "maintenance' in the deployment guide."
+            recovery = next_step_text(
+                host,
+                current_session(host),
+                lambda command: (
+                    f"After an interrupted prepare run {command}; after a failed release follow "
+                    "'A release that fails during maintenance' in the deployment guide."
+                ),
             )
+            raise RefusedError(f"{host.marker} exists: the site is in maintenance. {recovery}")
         if not site_ready(host, attempts=0):
             raise RefusedError("The site does not answer /health/ready/ with ok.")
         host.state.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -1115,7 +1281,8 @@ def require_unchanged_database(host: Host) -> None:
     if session is not None and session.replaced:
         raise RefusedError(
             "the database changed in this maintenance; starting the previous release now "
-            f"would serve it without the data it served. Run {host.command(next_step(session))}"
+            "would serve it without the data it served. "
+            + next_step_text(host, session, lambda command: f"Run {command}")
         )
 
 
@@ -1155,8 +1322,13 @@ def reset(host: Host, name: str) -> None:
                 f"{name} is not the pre-reset archive that prepare verified in this maintenance, "
                 "or a restore holds it. Run prepare first and confirm the object it printed."
             )
-        verified_record(host, name)
+        require_session_release(
+            host,
+            session,
+            f"a reset now would erase what the release in {host.release} has served since.",
+        )
         withdraw_release_run(host)
+        verified_record(host, name)
         write_runtime_secrets(host)
         start_support(host)
         require_roles(host)
@@ -1219,8 +1391,17 @@ def restore(host: Host, name: str) -> None:
         if session is not None and session.replaced and session.object != name:
             raise RefusedError(
                 f"the database changed in this maintenance; only {session.object} holds the data "
-                f"the previous release served. Run {host.command(next_step(session))}"
+                "the previous release served. "
+                + next_step_text(host, session, lambda command: f"Run {command}")
             )
+        if session is not None:
+            require_session_release(
+                host,
+                session,
+                f"a restore now would start the release in {host.release} on data it did not "
+                "serve.",
+            )
+        withdraw_release_run(host)
         host.state.mkdir(mode=0o700, parents=True, exist_ok=True)
         write_runtime_secrets(host)
         if load_record(host, name) is None:
@@ -1232,7 +1413,6 @@ def restore(host: Host, name: str) -> None:
                 "prepare printed, or the pre-release dump of a release that failed without a reset."
             )
         # The claim precedes every change: neither the host nor a release takes this maintenance.
-        withdraw_release_run(host)
         claim = claim_restore(host, session, name)
         start_support(host)
         require_roles(host)

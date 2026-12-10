@@ -285,8 +285,8 @@ states", then:
    - the recovery's last report is not `unreadable`, and a session, if any, is the marker's (step 2);
    - advice read just now names it:
      `python3 /opt/pyracast/current/deploy/release_recovery.py /etc/pyracast/host.json advice`;
-   - for `restore`: `OBJECT` is the session's `object` and `current` still ends in its `release`; you give up
-     every queued message and all written since that dump ("Restore a backup", step 4).
+   - for `restore`: `OBJECT` is the session's `object`; you give up every queued message and all written
+     since that dump ("Restore a backup", step 4).
 
 #### Host recovery states
 

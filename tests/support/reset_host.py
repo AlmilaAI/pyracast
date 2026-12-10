@@ -233,8 +233,6 @@ class FakeCommands:
     def inspected(self, command: list[str]) -> str:
         # An image ID models the reference the image was pulled by.
         listed = {container.identifier: container for container in self.broker_containers}
-        if "--format" in command:
-            return f"id:{listed[command[-1]].image}\n"
         return json.dumps(
             [
                 {

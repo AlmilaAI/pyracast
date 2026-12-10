@@ -168,7 +168,7 @@ def assessment(host: Host, broker: str = CURRENT_BROKER) -> list[list[str]]:
     return [
         [*compose, "config", "--format", "json", "--no-env-resolution"],
         [*compose, "ps", "--all", "--quiet", "rabbitmq"],
-        ["docker", "inspect", "--format", "{{.Image}}", "rabbitmq-container"],
+        ["docker", "inspect", "rabbitmq-container"],
         ["docker", "image", "inspect", "--format", "{{.Id}}", broker],
     ]
 
@@ -920,7 +920,9 @@ def test_a_last_check_that_refuses_the_restart_alarms_and_changes_nothing(
 
     assert recovery.run() == 1
 
-    assert shown(commands.calls) == assessment(host)
+    # The refusal of a changed database reads the broker evidence again to name the next step.
+    reread = assessment(host) if change == "database_changed" else []
+    assert shown(commands.calls) == [*assessment(host), *reread]
     assert not recovery.record_path.exists()
     assert commands.running & {"api", "web"} == {"api", "web"}
     assert [details["recovery"] for details in recovery.blocked()] == ["restart_inputs_unavailable"]
@@ -1037,9 +1039,7 @@ def printed_recovery(
 
 
 @pytest.mark.parametrize("session", [False, True])
-@pytest.mark.parametrize(
-    "arrange", [broker_on_another_image, broker_missing, broker_opened_by_the_candidate]
-)
+@pytest.mark.parametrize("arrange", [broker_on_another_image, broker_opened_by_the_candidate])
 def test_once_another_broker_opened_its_data_the_printed_recovery_is_a_release(
     recovery: Recovery,
     monkeypatch: pytest.MonkeyPatch,

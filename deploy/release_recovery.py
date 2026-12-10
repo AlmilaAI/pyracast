@@ -29,6 +29,7 @@ from deploy.release_record import HELPER_MARKER, installer_revision, valid_sessi
 from deploy.reset_database import (
     UNREADABLE_EVIDENCE,
     BrokerRecord,
+    BrokerVerdict,
     Host,
     RefusedError,
     StartFailedError,
@@ -160,38 +161,19 @@ def assess(host: Host, content: bytes) -> RecoveryState:
     )
     if session is not None and not promoted:
         return RecoveryState.MIGRATION_MAY_HAVE_STARTED
-    try:
-        changed = reset_database.recorded_other_image(
-            host, broker, marker
-        ) or reset_database.broker_container_differs(host, broker)
-    except UNREADABLE_EVIDENCE:
-        return RecoveryState.UNREADABLE
-    if changed:
-        return RecoveryState.SUPPORT_CHANGED
-    return RecoveryState.PROMOTED if promoted else RecoveryState.DATABASE_UNCHANGED
+    match reset_database.broker_evidence(host, broker, marker).verdict:
+        case BrokerVerdict.UNREADABLE:
+            return RecoveryState.UNREADABLE
+        case BrokerVerdict.UNCHANGED:
+            return RecoveryState.PROMOTED if promoted else RecoveryState.DATABASE_UNCHANGED
+    return RecoveryState.SUPPORT_CHANGED
 
 
 def advice(host: Host) -> str:
     """The recovery an operator may run for the maintenance a failed installer leaves."""
-    try:
-        broker = reset_database.broker_image(reset_database.deployment_configuration(host.release))
-        marker = digest(host.marker.read_bytes())
-        changed = reset_database.recorded_other_image(
-            host, broker, marker
-        ) or reset_database.broker_container_differs(host, broker)
-    except UNREADABLE_EVIDENCE as error:
-        return (
-            f"Which broker images opened the broker data in this maintenance cannot be read "
-            f"({error}); run neither abort nor restore until {reset_database.broker_path(host)} "
-            "and the rabbitmq container are checked."
-        )
-    if changed:
-        return (
-            "A broker image other than the previous release's opened the broker data in this "
-            "maintenance, and RabbitMQ does not guarantee downgrades: abort and restore would "
-            "start the previous broker on that data. Release the same revision or a forward fix."
-        )
-    return release_record.recovery(host)
+    broker = reset_database.current_broker_evidence(host)
+    step = reset_database.evidence_step(host, broker)
+    return release_record.recovery(host, broker) if step is None else step.text
 
 
 def alarm(host: Host, state: RecoveryState) -> None:
@@ -508,16 +490,33 @@ def recover(host: Host, *, lock_held: bool = False) -> int:
         return recover_marker(host, content, boot)
 
 
+def opening(record: BrokerRecord | None, marker: str, release: str, image: str) -> BrokerRecord:
+    """The record once image opens the broker data under marker, with release in current.
+
+    It carries the images of this marker's record since current last moved, or of one written
+    before records named the release.
+    """
+    carried = (
+        record.images
+        if record is not None and record.marker == marker and record.release in (None, release)
+        else ()
+    )
+    images = carried if image in carried else (*carried, image)
+    return BrokerRecord(marker=marker, release=release, images=images)
+
+
 def open_broker(host: Host, image: str) -> int:
     """The installer names each broker image before it starts it on the broker data."""
     path = reset_database.broker_path(host)
     try:
         marker = digest(host.marker.read_bytes())
         record = reset_database.broker_record(host)
-        images = record.images if record is not None and record.marker == marker else ()
-        if image not in images:
-            opened = BrokerRecord(marker=marker, images=(*images, image))
-            write_record(path, {"marker": opened.marker, "images": list(opened.images)})
+        opened = opening(record, marker, host.release_name, image)
+        if opened != record:
+            write_record(
+                path,
+                {"marker": opened.marker, "release": opened.release, "images": list(opened.images)},
+            )
     except (OSError, ValueError, KeyError, TypeError) as error:
         print_safely(f"The broker image {image} was not recorded in {path}: {error}", error=True)
         return 1

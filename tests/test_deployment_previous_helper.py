@@ -15,6 +15,7 @@ import pytest
 import yaml
 
 from deploy import release_record, reset_database
+from deploy.reset_database import BrokerEvidence, BrokerVerdict
 from tests.support.reset_host import (
     BROKER_CASES,
     FakeCommands,
@@ -51,6 +52,7 @@ REPLACED = {"marker": "m", "object": ARCHIVE, "release": "current", "replaced": 
 # The release directory the installer promotes in this maintenance.
 TARGET = "d" * 40 + "-0123456789ab"
 OTHER_TARGET = "e" * 40 + "-0123456789ab"
+UNCHANGED = BrokerEvidence(BrokerVerdict.UNCHANGED)
 # Table counts of a database whose ledger the previous release serves ("current"), one that names
 # migrations of a newer release ("newer") and a recreated, empty one.
 COUNTS = {
@@ -516,7 +518,7 @@ def test_the_printed_recovery_serves_what_the_previous_release_served(
     root = helper_root(helper, tmp_path)
     maintenance, kept = maintenance_after(tmp_path / "host", scenario)
     arguments = "abort" if kept is None else f"restore --confirm {kept}"
-    printed = release_record.recovery(maintenance.host)
+    printed = release_record.recovery(maintenance.host, UNCHANGED)
 
     result = run_helper(root, maintenance.state, arguments)
 
@@ -567,7 +569,7 @@ def test_an_unreadable_session_is_named_and_no_recovery_is_printed(
     maintenance.host.state.mkdir()
     maintenance.host.session.write_text(content, encoding="utf-8")
 
-    printed = release_record.recovery(maintenance.host)
+    printed = release_record.recovery(maintenance.host, UNCHANGED)
 
     assert str(maintenance.host.session) in printed
     assert "reset_database.py" not in printed
@@ -995,7 +997,7 @@ def test_the_record_command_prints_the_recovery_point_and_the_recovery_reads_it(
     assert release_record.main(["/etc/pyracast/host.json", "record", record, TARGET]) == 0
     assert name in capsys.readouterr().out
     assert maintenance.host.command(f"restore --confirm {name}") in release_record.recovery(
-        maintenance.host
+        maintenance.host, UNCHANGED
     )
     assert release_record.main(["/etc/pyracast/host.json"]) == 2
 
@@ -1593,7 +1595,7 @@ def advice_for(tmp_path: Path, session: dict[str, object] | None) -> tuple[Maint
     if session is not None:
         maintenance.host.state.mkdir()
         maintenance.host.session.write_text(json.dumps(session), encoding="utf-8")
-    return maintenance, release_record.recovery(maintenance.host)
+    return maintenance, release_record.recovery(maintenance.host, UNCHANGED)
 
 
 @pytest.mark.parametrize(

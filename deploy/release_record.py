@@ -10,7 +10,15 @@ if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from deploy import reset_database
-from deploy.reset_database import RELEASE_NAME, RUN, WITHDRAWN, Host, Record, Session
+from deploy.reset_database import (
+    RELEASE_NAME,
+    RUN,
+    BrokerEvidence,
+    HelperStep,
+    Host,
+    Record,
+    Session,
+)
 
 # The installer prints the name into a shell command: no whitespace, quotes, NUL or dot segments.
 OBJECT = re.compile(r"postgres(?:/[A-Za-z0-9_.-]+)+\.dump")
@@ -252,16 +260,15 @@ def retry_verdict(host: Host, run: str) -> int | None:
         "retry changed nothing. Release again by hand."
     )
     try:
-        claimed = reset_database.read_release_run(host)
+        claim = reset_database.read_release_run(host)
     except (OSError, ValueError):
         return refused(unreadable)
-    if claimed == WITHDRAWN:
-        return refused(RETRY_REFUSED)
-    if claimed is not None and not RUN.fullmatch(claimed):
-        return refused(unreadable)
-    if claimed == run:
-        return 0 if own_maintenance(host) else refused(RETRY_REFUSED)
-    return None
+    # Another run's claim leaves this a first try; a withdrawal naming no run cannot tell whose.
+    if claim is None or claim.run not in (run, None):
+        return None
+    if not claim.withdrawn and own_maintenance(host):
+        return 0
+    return refused(RETRY_REFUSED)
 
 
 def admit(host: Host, admission: Admission) -> int:
@@ -272,10 +279,12 @@ def admit(host: Host, admission: Admission) -> int:
     """
     session = restoring_session(host)
     if session is not None:
+        recovery = reset_database.next_step_text(
+            host, session, lambda command: f"Run {command} again first."
+        )
         return refused(
             "An interrupted restore holds this maintenance; a release now would start on a partly "
-            f"restored database. Run {host.command(reset_database.next_step(session))} again "
-            "first. Nothing was changed."
+            f"restored database. {recovery} Nothing was changed."
         )
     if admission.retry and admission.run is not None:
         verdict = retry_verdict(host, admission.run)
@@ -302,7 +311,7 @@ def admit(host: Host, admission: Admission) -> int:
     return 0
 
 
-def recovery(host: Host) -> str:
+def recovery(host: Host, broker: BrokerEvidence) -> str:
     try:
         session = held_session(host)
     except (OSError, ValueError, TypeError) as error:
@@ -310,7 +319,10 @@ def recovery(host: Host) -> str:
             f"The maintenance session {host.session} cannot be read ({error}); the recovery "
             "helper accepts no command while the marker exists and that file cannot be read."
         )
-    command = host.command(reset_database.next_step(session))
+    step = reset_database.next_step(host, session, broker)
+    if not isinstance(step, HelperStep):
+        return step.text
+    command = host.command(step.arguments)
     if session is None or not session.replaced:
         return f"The database is unchanged in this maintenance. Recover with: {command}"
     advice = (
