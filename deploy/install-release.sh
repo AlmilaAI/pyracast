@@ -32,17 +32,20 @@ if [[ -n ${PYRACAST_RELEASE_RUN:-} ]]; then
     admission+=(--retry)
   fi
 fi
-exec 9>>/var/lib/pyracast/release.lock
-# systemd stop takes the same lock; releases must drain containers directly.
-flock --timeout 300 --conflict-exit-code 75 9 || {
-  status=$?
+# A lock still held after 300 s ends the installer with 75, which the Release job tries once more.
+take_lock() {
+  flock --timeout 300 --conflict-exit-code 75 "$1" && return 0
+  local status=$?
   if (( status == 75 )); then
-    echo 'Timed out waiting for another release, backup or watchdog operation; nothing was changed.' >&2
+    echo "Timed out waiting for $2; nothing was changed." >&2
     exit 75
   fi
-  echo 'The release lock could not be taken; nothing was changed.' >&2
+  echo "The $3 could not be taken; nothing was changed." >&2
   exit 1
 }
+exec 9>>/var/lib/pyracast/release.lock
+# systemd stop takes the same lock; releases must drain containers directly.
+take_lock 9 'another release, backup or watchdog operation' 'release lock'
 python3 "$bundle/deploy/release_record.py" /etc/pyracast/host.json admit "${admission[@]}" || exit $?
 # A marker that already exists belongs to a reset or an earlier failed release: never resume then.
 blocked_before=0
