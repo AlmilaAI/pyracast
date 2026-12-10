@@ -784,7 +784,13 @@ class _ChainCall:
     result: ChainMatrices
 
 
-def _chain_calls(version: str, inputs: MethodInput) -> list[_ChainCall]:
+@dataclass(frozen=True)
+class _RecordedReplay:
+    output: MethodOutput
+    chain_calls: tuple[_ChainCall, ...]
+
+
+def _recorded_replay(version: str, inputs: MethodInput) -> _RecordedReplay:
     calls: list[_ChainCall] = []
     hourly_chain = chain.hourly_chain
 
@@ -796,15 +802,16 @@ def _chain_calls(version: str, inputs: MethodInput) -> list[_ChainCall]:
         return result
 
     with patch.object(chain, "hourly_chain", recorded):
-        replay_forecast(version, inputs)
-    return calls
+        output = replay_forecast(version, inputs)
+    return _RecordedReplay(output, tuple(calls))
 
 
-def _assert_negative_wind_leaves_power_unchanged(
-    calm: list[_ChainCall], windy: list[_ChainCall]
+def _assert_negative_wind_leaves_forecast_unchanged(
+    calm: _RecordedReplay, windy: _RecordedReplay
 ) -> None:
-    assert len(windy) == len(Member)
-    for before, after in zip(calm, windy, strict=True):
+    assert windy.output == calm.output
+    assert len(windy.chain_calls) == len(Member)
+    for before, after in zip(calm.chain_calls, windy.chain_calls, strict=True):
         negative = after.weather.wind_ms == -3.0
         assert np.any(negative)
         assert np.all(after.result.power_mw[negative] > 0)
@@ -826,10 +833,11 @@ def test_shares_that_sum_to_one_are_used_as_given(
     (layout,) = wind_inputs.plant.layouts_by_date
     (facts,) = wind_inputs.plant.facts_by_date
 
-    calls = _chain_calls(CANDIDATE, with_layouts(wind_inputs, replace(layout, arrays=arrays)))
+    replay = _recorded_replay(CANDIDATE, with_layouts(wind_inputs, replace(layout, arrays=arrays)))
 
-    assert len(calls) == len(Member)
-    for call in calls:
+    assert [day.day for day in replay.output.days] == list(wind_inputs.target_days)
+    assert len(replay.chain_calls) == len(Member)
+    for call in replay.chain_calls:
         (in_service,) = call.layouts
         hours = len(call.weather.starts)
         assert tuple(array.array for array in in_service.arrays) == arrays
@@ -842,13 +850,13 @@ def test_shares_that_sum_to_one_are_used_as_given(
 def test_a_negative_wind_is_accepted_where_no_array_reads_wind(
     wind_inputs: MethodInput, version: str
 ) -> None:
-    calm = _chain_calls(version, wind_inputs)
+    calm = _recorded_replay(version, wind_inputs)
 
-    windy = _chain_calls(
+    windy = _recorded_replay(
         version, replace(wind_inputs, history=_with_wind(wind_inputs.history, -3.0))
     )
 
-    _assert_negative_wind_leaves_power_unchanged(calm, windy)
+    _assert_negative_wind_leaves_forecast_unchanged(calm, windy)
 
 
 def test_a_negative_wind_is_refused_only_on_days_whose_layout_reads_wind(
@@ -872,8 +880,8 @@ def test_a_negative_wind_is_refused_only_on_days_whose_layout_reads_wind(
         replace(cooled, first_day=wind_inputs.target_days[-1] + timedelta(days=1)),
     )
 
-    _assert_negative_wind_leaves_power_unchanged(
-        _chain_calls(CANDIDATE, inputs), _chain_calls(CANDIDATE, before)
+    _assert_negative_wind_leaves_forecast_unchanged(
+        _recorded_replay(CANDIDATE, inputs), _recorded_replay(CANDIDATE, before)
     )
     with pytest.raises(ValueError, match="Wind speed must not be negative"):
         replay_forecast(CANDIDATE, on_first_day)
