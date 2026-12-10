@@ -377,7 +377,8 @@ def test_nightly_expired_lease_waits_half_hour_and_dispatch_expires_once(
 
 
 @pytest.mark.parametrize(
-    ("lost_at", "reclaimed_at"), [("08:31", "08:55"), ("08:40", "08:55"), ("08:54", "08:59")]
+    ("lost_at", "reclaimed_at"),
+    [("08:27", "08:57"), ("08:31", "08:55"), ("08:40", "08:55"), ("08:54", "08:59")],
 )
 def test_a_claim_lost_before_the_last_start_is_taken_again_and_collects_the_day_before_nine(
     monkeypatch: pytest.MonkeyPatch, lost_at: str, reclaimed_at: str
@@ -387,7 +388,7 @@ def test_a_claim_lost_before_the_last_start_is_taken_again_and_collects_the_day_
     lost, reclaimed = istanbul(lost_at), istanbul(reclaimed_at)
 
     assert claim_epias_job(job.pk, lost) is not None
-    for cycle in (min(lost + timedelta(minutes=6), reclaimed - SECOND), reclaimed - SECOND):
+    for cycle in sorted({min(lost + timedelta(minutes=6), reclaimed - SECOND), reclaimed - SECOND}):
         assert pending_epias_ids(cycle) == []
         job.refresh_from_db()
         assert job.status == "running"
@@ -428,6 +429,24 @@ def test_a_partial_day_before_the_last_start_is_read_again_at_it(
     job.refresh_from_db()
     assert (job.status, job.available_at) == ("pending", LAST_START)
     assert run_epias_job(job.pk, now=LAST_START)
+
+    job.refresh_from_db()
+    assert (job.status, job.attempts) == ("succeeded", 2)
+    assert EpiasSnapshot.objects.filter(job=job, complete=True).count() == 1
+    assert operator.requests == 2
+
+
+def test_a_partial_day_whose_next_read_falls_before_nine_keeps_that_later_read(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    job = nightly_job_alone(monkeypatch)
+    operator = market_operator(monkeypatch, partial_day)
+
+    assert not run_epias_job(job.pk, now=istanbul("08:28"))
+    job.refresh_from_db()
+    assert (job.status, job.available_at) == ("pending", istanbul("08:58"))
+    assert pending_epias_ids(LAST_START) == []
+    assert run_epias_job(job.pk, now=istanbul("08:58"))
 
     job.refresh_from_db()
     assert (job.status, job.attempts) == ("succeeded", 2)
@@ -578,13 +597,17 @@ def test_an_attempt_holding_the_job_at_the_last_start_is_the_only_request(
     job = nightly_job_alone(monkeypatch)
     asked = Event()
     answered = Event()
+    elapsed = 0.0
 
     def held_request(plant: EpiasPlant, day: date) -> EpiasDay:
+        nonlocal elapsed
         asked.set()
         assert answered.wait(timeout=10)
+        elapsed = 240.0
         return day_data(plant, day)
 
     operator = market_operator(monkeypatch, held_request)
+    monkeypatch.setattr("pyracast.background.clock.time.monotonic", lambda: elapsed)
 
     def first_worker() -> bool:
         close_old_connections()
@@ -595,15 +618,19 @@ def test_an_attempt_holding_the_job_at_the_last_start_is_the_only_request(
 
     with ThreadPoolExecutor(max_workers=1) as pool:
         first = pool.submit(first_worker)
-        assert asked.wait(timeout=10)
-        assert not run_epias_job(job.pk, now=LAST_START)
-        assert pending_epias_ids(LAST_START) == []
-        answered.set()
+        try:
+            assert asked.wait(timeout=10)
+            assert not run_epias_job(job.pk, now=LAST_START)
+            assert pending_epias_ids(LAST_START) == []
+        finally:
+            answered.set()
         assert first.result(timeout=10)
 
     job.refresh_from_db()
     assert (job.status, job.attempts) == ("succeeded", 1)
-    assert EpiasSnapshot.objects.filter(job=job).count() == 1
+    assert job.attempt_ended_at is not None
+    assert LAST_START < job.attempt_ended_at < istanbul("08:57")
+    assert EpiasSnapshot.objects.filter(job=job, complete=True).count() == 1
     assert operator.requests == 1
 
 
