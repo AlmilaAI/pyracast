@@ -48,7 +48,7 @@ RUN apt-get update && apt-get upgrade --no-install-recommends -y \
       cp -L "/usr/share/doc/$package/copyright" "/runtime/usr/share/doc/$package/"; \
       done
 
-FROM gcr.io/distroless/cc-debian13:nonroot@sha256:46bae1955087b0be4992274c775bbc94896c664fad4a45c0ab0cbbb6d4cf47ea AS runtime
+FROM gcr.io/distroless/cc-debian13:nonroot@sha256:147226966a55b5d45e282d5c504872f2b0abcc2ef2a3a7eba44f8e175f872bdd AS runtime
 ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 \
     PATH="/app/.venv/bin:/usr/local/bin:$PATH" LD_LIBRARY_PATH=/usr/local/lib \
     DJANGO_SETTINGS_MODULE=pyracast.production \
