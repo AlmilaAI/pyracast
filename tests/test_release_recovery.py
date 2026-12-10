@@ -12,7 +12,7 @@ from typing import Any
 
 import pytest
 
-from deploy import backup, operations_log, postgres_upgrade, reset_database
+from deploy import backup, operations_log, postgres_upgrade, release_record, reset_database
 from deploy import host as host_files
 from deploy.reset_database import Host
 from tests.support.reset_host import (
@@ -975,6 +975,45 @@ def test_an_opening_after_current_moved_starts_the_record_of_that_release(
     }
 
 
+def test_a_first_installation_records_its_broker_for_every_release_and_the_next_one_opens(
+    recovery: Recovery, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fresh = dataclasses.replace(recovery.host, release=recovery.host.release.parent / "current")
+    monkeypatch.setattr(reset_database, "load_host", lambda _config: fresh)
+
+    assert recovery.main("opening-broker", CANDIDATE_BROKER) == 0
+
+    assert broker_record(recovery) == {
+        "marker": recovery.marker_hash(),
+        "images": [CANDIDATE_BROKER],
+    }
+    recovery.host.marker.write_text("next-maintenance\n")
+    monkeypatch.setattr(reset_database, "load_host", lambda _config: recovery.host)
+
+    assert recovery.main("opening-broker", CURRENT_BROKER) == 0
+
+    assert broker_record(recovery) == {
+        "marker": recovery.marker_hash(),
+        "release": recovery.host.release.name,
+        "images": [CURRENT_BROKER],
+    }
+
+
+def test_an_opening_without_a_release_in_current_keeps_every_image_of_its_maintenance(
+    recovery: Recovery, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    record_broker_openings(recovery.host, CURRENT_BROKER, release=recovery.host.release.name)
+    fresh = dataclasses.replace(recovery.host, release=recovery.host.release.parent / "current")
+    monkeypatch.setattr(reset_database, "load_host", lambda _config: fresh)
+
+    assert recovery.main("opening-broker", CANDIDATE_BROKER) == 0
+
+    assert broker_record(recovery) == {
+        "marker": recovery.marker_hash(),
+        "images": [CURRENT_BROKER, CANDIDATE_BROKER],
+    }
+
+
 @pytest.mark.parametrize(
     ("image", "images"),
     [
@@ -1201,15 +1240,56 @@ def test_the_printed_recovery_names_only_the_step_the_broker_evidence_allows(
     assert printed == broker_step(case, recovery.host, claimed=claimed) + "\n"
 
 
-def test_under_a_claim_with_the_broker_unchanged_the_printed_recovery_is_its_restore(
-    recovery: Recovery, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+@pytest.mark.parametrize(
+    "hung", ["ps --all --quiet rabbitmq", "docker inspect", "docker image inspect"]
+)
+def test_a_docker_that_does_not_answer_is_unreadable_broker_evidence_within_thirty_seconds(
+    recovery: Recovery,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    hung: str,
 ) -> None:
-    recovery.session(restoring=True)
+    recovery.session()
+    recovery.commands.hung = hung
 
     printed = printed_recovery(recovery, monkeypatch, capsys)
 
-    assert recovery.host.command(f"restore --confirm {ARCHIVE}") in printed
-    assert printed.count("reset_database.py") == 1
+    assert printed.startswith("Which broker images opened the broker data in this maintenance")
+    assert "timed out after 30 seconds" in printed
+    assert "reset_database.py" not in printed
+
+
+@pytest.mark.parametrize("quiet", [True, False])
+def test_under_a_claim_with_the_broker_unchanged_the_printed_recovery_is_only_its_restore(
+    recovery: Recovery,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    quiet: bool,
+) -> None:
+    recovery.session(restoring=True, quiet_since_dump=quiet)
+
+    printed = printed_recovery(recovery, monkeypatch, capsys)
+
+    restore = recovery.host.command(f"restore --confirm {ARCHIVE}")
+    claimed = (
+        f"An interrupted restore of {ARCHIVE} holds this maintenance, so no release is accepted. "
+        f"Recover with: {restore}"
+    )
+    assert printed == (claimed if quiet else f"{claimed}\n{release_record.HOLD_ADVICE}") + "\n"
+
+
+def test_a_restoring_session_that_does_not_say_replaced_is_still_recovered_by_its_restore(
+    recovery: Recovery, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    recovery.session(restoring=True, replaced=False, quiet_since_dump=True)
+
+    printed = printed_recovery(recovery, monkeypatch, capsys)
+
+    restore = recovery.host.command(f"restore --confirm {ARCHIVE}")
+    assert printed == (
+        f"An interrupted restore of {ARCHIVE} holds this maintenance, so no release is accepted. "
+        f"Recover with: {restore}\n"
+    )
 
 
 ANOTHER_RELEASE = "d" * 40 + "-0123456789ab"

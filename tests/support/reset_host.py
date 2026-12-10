@@ -29,9 +29,9 @@ HOLD_RECOVERY = "Recovery id: 5b0c4f7e-2f61-4c37-9a51-3d6c0e7b9a10"
 SERVICE_LABELS = {"com.docker.compose.service": "rabbitmq", "com.docker.compose.oneoff": "False"}
 ONE_OFF_LABELS = {"com.docker.compose.service": "rabbitmq", "com.docker.compose.oneoff": "True"}
 RELEASE_FORWARD = (
-    "A broker image other than the previous release's opened the broker data in this maintenance, "
-    "and RabbitMQ does not guarantee downgrades: abort and restore would start the previous broker "
-    "on that data. Release the same revision or a forward fix."
+    "A broker image other than the previous release's may have opened the broker data in this "
+    "maintenance, and RabbitMQ does not guarantee downgrades: abort and restore would start the "
+    "previous broker on that data. Release the same revision or a forward fix."
 )
 
 
@@ -104,9 +104,9 @@ def unreadable_broker_step(host: Host, error: str) -> str:
 def claim_other_image_step(host: Host) -> str:
     return (
         "An interrupted restore holds this maintenance, so no release is accepted, and a broker "
-        "image other than the previous release's opened the broker data or has a rabbitmq "
-        "container; RabbitMQ does not guarantee downgrades: run neither abort nor restore until "
-        f"the rabbitmq containers and {broker_record_path(host)} are checked."
+        "image other than the previous release's may have opened the broker data or has a "
+        "rabbitmq container; RabbitMQ does not guarantee downgrades: run neither abort nor restore "
+        f"until the rabbitmq containers and {broker_record_path(host)} are checked."
     )
 
 
@@ -142,6 +142,8 @@ class FakeCommands:
         self.ready = True
         self.roles = "2"
         self.fail: str | None = None
+        # A command that never answers: it ends only at the timeout its caller gives.
+        self.hung: str | None = None
         self.lock_held = False
         self.locks = SimpleNamespace(LOCK_EX=2, LOCK_NB=4, flock=self.flock)
         self.lock_handle: IO[str] | None = None
@@ -173,6 +175,8 @@ class FakeCommands:
             self.inputs.append(script)
         if self.fail is not None and self.fail in " ".join(command):
             raise subprocess.CalledProcessError(1, command, "", "fixture failure detail")
+        if self.hung is not None and self.hung in " ".join(command):
+            raise subprocess.TimeoutExpired(command, kwargs["timeout"])
         if self.needs_missing_environment(command):
             # Compose resolves required env_file entries for config, up and run, not for ps or exec.
             if kwargs.get("check"):

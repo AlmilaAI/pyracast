@@ -629,6 +629,16 @@ marker = hashlib.sha256(Path(sys.argv[2]).read_bytes()).hexdigest()
 assert record == {'marker': marker, 'release': sys.argv[4], 'images': [sys.argv[3]]}, record
 PY
 }
+# Before the first promotion no current exists, so the record counts for every later release.
+broker_opened_for_every_release() {
+  /usr/local/bin/python3 - /var/lib/pyracast/broker-opened.json "$rabbitmq_image" <<'PY'
+import json
+import sys
+from pathlib import Path
+record = json.loads(Path(sys.argv[1]).read_text())
+assert set(record) == {'marker', 'images'} and record['images'] == [sys.argv[2]], record
+PY
+}
 # The attempt that created the marker recorded its revision and when the block began, in UTC.
 marker_records() {
   /usr/local/bin/python3 - /var/lib/pyracast/release-blocked "$revision" <<'PY'
@@ -1578,6 +1588,7 @@ PY
         fi
         [[ "$(readlink /opt/pyracast/current)" == "$new_release" ]]
         [[ ! -e /var/lib/pyracast/release-blocked ]]
+        if [[ $MODE == first-* ]]; then broker_opened_for_every_release; fi
         grep -Fxq "POSTGRES_IMAGE=$postgres_image" "$new_release/deploy/release.env"
         grep -Fxq "RABBITMQ_IMAGE=$rabbitmq_image" "$new_release/deploy/release.env"
         # The first five-image release keeps the four-image one it replaced, unchanged, to return to.

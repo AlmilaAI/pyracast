@@ -52,6 +52,8 @@ REPLACED = {"marker": "m", "object": ARCHIVE, "release": "current", "replaced": 
 # The release directory the installer promotes in this maintenance.
 TARGET = "d" * 40 + "-0123456789ab"
 OTHER_TARGET = "e" * 40 + "-0123456789ab"
+# The release a prepared archive was dumped from, other than the one current names.
+PREPARED_UNDER = "f" * 40 + "-0123456789ab"
 UNCHANGED = BrokerEvidence(BrokerVerdict.UNCHANGED)
 # Table counts of a database whose ledger the previous release serves ("current"), one that names
 # migrations of a newer release ("newer") and a recreated, empty one.
@@ -283,7 +285,7 @@ class Maintenance:
     def ledger(self) -> str:
         return str(json.loads((self.state / "database.json").read_text(encoding="utf-8")))
 
-    def prepare(self) -> None:
+    def prepare(self, release: str = "current") -> None:
         identity = "prepared-identity"
         reset_database.write_synced(self.host.marker, identity)
         self.host.state.mkdir(exist_ok=True)
@@ -305,7 +307,7 @@ class Maintenance:
         session = reset_database.Session(
             marker=identity,
             object=ARCHIVE,
-            release="current",
+            release=release,
             replaced=False,
             quiet_since_dump=True,
         )
@@ -607,14 +609,14 @@ def test_the_record_names_this_runs_dump_when_no_session_holds_the_marker(
 
 def test_the_record_keeps_a_prepared_reset_archive_and_marks_it_replaced(tmp_path: Path) -> None:
     maintenance = Maintenance(tmp_path / "host")
-    maintenance.prepare()
+    maintenance.prepare(release=PREPARED_UNDER)
 
     maintenance.release(migrates=True)
 
     assert json.loads(maintenance.host.session.read_text(encoding="utf-8")) == {
         "marker": "prepared-identity",
         "object": ARCHIVE,
-        "release": "current",
+        "release": PREPARED_UNDER,
         "replaced": True,
         "target": TARGET,
         "quiet_since_dump": True,
@@ -1508,11 +1510,16 @@ def test_a_claim_that_cannot_be_written_stops_the_release(
         (None, ["--automatic", HELD_REVISION, "--run", OTHER_RUN]),
     ],
 )
+@pytest.mark.parametrize("replaced", [True, False])
 def test_an_interrupted_restore_refuses_before_the_claim_is_read(
-    gate: Gate, capsys: pytest.CaptureFixture[str], claim: str | None, options: list[str]
+    gate: Gate,
+    capsys: pytest.CaptureFixture[str],
+    claim: str | None,
+    options: list[str],
+    replaced: bool,
 ) -> None:
     gate.mark("helper")
-    gate.hold(restoring=True)
+    gate.hold(restoring=True, replaced=replaced)
     gate.claim(claim)
     before = gate.claimed()
     restore = gate.host.command(f"restore --confirm {PRERESET}")

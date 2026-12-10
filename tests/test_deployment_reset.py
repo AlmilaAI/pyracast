@@ -1939,7 +1939,7 @@ def test_a_helper_command_that_cannot_read_the_claim_refuses_before_it_acts(
     name = helper_command_on(host, commands, uploads, command)
     release_run(host).unlink(missing_ok=True)
     release_run(host).mkdir(parents=True)
-    kept = {path: path.read_bytes() for path in (host.marker, host.session) if path.exists()}
+    before = left_by_a_helper(host)
     monkeypatch.setattr(reset_database, "load_host", lambda _path: host)
     capsys.readouterr()
 
@@ -1954,7 +1954,33 @@ def test_a_helper_command_that_cannot_read_the_claim_refuses_before_it_acts(
     )
     assert capsys.readouterr().err == f"Refused: {error} No data was changed.\n"
     assert matched_reads(command, commands.calls) == len(commands.calls)
-    assert {path: path.read_bytes() for path in kept} == kept
+    assert left_by_a_helper(host) == before
+
+
+def left_by_a_helper(host: Host) -> tuple[bytes | None, bytes | None, bool]:
+    def content(path: Path) -> bytes | None:
+        return path.read_bytes() if path.is_file() else None
+
+    return content(host.marker), content(host.session), host.state.is_dir()
+
+
+@pytest.mark.parametrize("command", ["prepare", "reset", "restore", "abort"])
+def test_a_helper_command_syncs_a_withdrawal_an_earlier_one_left_unsynced_before_it_acts(
+    host: Host, commands: FakeCommands, uploads: dict[str, bytes], command: str
+) -> None:
+    name = helper_command_on(host, commands, uploads, command)
+    claim_run(host, f"{RUN}\n")
+    commands.fail = f"sync -f {release_run(host)}"
+    with pytest.raises(subprocess.CalledProcessError):
+        run_command(host, command, name)
+    assert claimed(host) == f"withdrawn {RUN}\n".encode()
+    commands.fail = None
+    commands.calls.clear()
+
+    run_command(host, command, name)
+
+    matched = matched_reads(command, commands.calls)
+    assert commands.calls[matched] == ["sync", "-f", str(release_run(host))]
 
 
 def restore_refused_at_a_changed_archive(
