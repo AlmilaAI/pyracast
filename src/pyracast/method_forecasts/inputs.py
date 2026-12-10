@@ -21,7 +21,7 @@ from pyracast.irradiance import local_day_bounds
 from pyracast.openmeteo.access import Mode
 from pyracast.openmeteo.series import Point
 from pyracast.plants.capacity import capacity_rows, history_start
-from pyracast.plants.incident_policy import limit_applies
+from pyracast.plants.incident_policy import excludes_meter_hours
 from pyracast.plants.measurements import MeterHourPolicy, select_plant_meter
 from pyracast.plants.models import MethodIssue, PlantCapacity, PlantMethodFacts
 
@@ -34,6 +34,8 @@ from .assemble import (
     slot_day,
 )
 from .gate import HOUR, cycle_at, history_candidates
+
+RECORDED_DIGESTS = ("history_sha256", "meter_sha256")
 
 
 @dataclass(frozen=True)
@@ -308,12 +310,12 @@ def outage_records_known_at(
     return tuple(
         row
         for row in select_incidents(site.facts.plant_id, window.start, window.end, known_at)
-        if limit_applies(row)
+        if excludes_meter_hours(row)
     )
 
 
 def recorded_inputs_match(row: MethodIssue, replay: Prepared) -> bool:
     return (
-        all(replay.manifest[key] == row.inputs[key] for key in ("history_sha256", "meter_sha256"))
+        all(replay.manifest[key] == row.inputs[key] for key in RECORDED_DIGESTS)
         and replay.target_runs[row.target_date.isoformat()] == row.inputs["target_runs"]
     )

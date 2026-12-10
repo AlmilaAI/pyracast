@@ -13,7 +13,7 @@ from pyracast.plants.forecasting import (
     power_intervals,
     power_limit,
 )
-from pyracast.plants.incident_policy import exclusions_changed, limit_applies
+from pyracast.plants.incident_policy import exclusions_changed, impact_unknown
 from pyracast.plants.models import CalibrationRun, PlantConfiguration
 from pyracast.plants.numerics import PowerInterval, forecast
 from pyracast.plants.operating_limits import OperatingLimit, affected_power
@@ -216,7 +216,7 @@ def incident_scenario(
             method=True,
         )
         changed = False
-    unknown = changed or any(not limit_applies(row) for row in incidents)
+    unknown = changed or any(impact_unknown(row) for row in incidents)
     provenance = normal.get("provenance")
     result["provenance"] = {
         **(provenance if isinstance(provenance, dict) else {}),

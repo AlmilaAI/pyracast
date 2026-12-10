@@ -14,7 +14,7 @@ from pyracast.plants.comparison_figure import (
     issued_hourly_forecast,
     usable_hourly_figure,
 )
-from pyracast.plants.incident_policy import limit_applies
+from pyracast.plants.incident_policy import excludes_meter_hours
 from pyracast.plants.issued_forecasts import day_ahead_issues
 from pyracast.plants.models import (
     ForecastSeries,
@@ -208,7 +208,9 @@ def _records_at_slot(row: MethodIssue, call: RecordedCall) -> tuple[IncidentEvid
     pinned = row.inputs.get("incident_revision_ids")
     if pinned is not None:
         return tuple(
-            record for record in pinned_incidents(row.plant_id, pinned) if limit_applies(record)
+            record
+            for record in pinned_incidents(row.plant_id, pinned)
+            if excludes_meter_hours(record)
         )
     return outage_records_known_at(
         call.site, call.window.cutoff, meter_known_by=call.meter_known_by
