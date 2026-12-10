@@ -76,9 +76,11 @@ class Command(DjangoFlushCommand):
         if not is_teardown_call(options):
             super().handle(*args, **options)
             return
-        if only_reference_receivers() and rebuilt_reference_rows.get(
-            database
-        ) == reference_fingerprint(connection):
+        if not only_reference_receivers():
+            rebuilt_reference_rows.pop(database, None)
+            super().handle(*args, **options)
+            return
+        if rebuilt_reference_rows.get(database) == reference_fingerprint(connection):
             empty_all_but_reference_tables(connection)
             ContentType.objects.clear_cache()
             return
