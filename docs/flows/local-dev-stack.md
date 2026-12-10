@@ -1,7 +1,6 @@
 # Local development stack
 
-`scripts/dev.py`, behind `start.cmd`, `stop.cmd` and `status.cmd`, runs the product locally; README.md has the
-commands.
+`scripts/dev.py` runs the product locally; README.md has the commands.
 
 - The launcher accepts only a loopback database and starts it if missing. It uses any reachable broker;
   start RabbitMQ with the Docker command in README.md.

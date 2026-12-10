@@ -63,8 +63,7 @@ uv run --locked python -m scripts.dev stop
 
 `start` compiles the translation catalogs, migrates the database and starts the API, frontend,
 collection worker, mailer and dispatcher; open `http://127.0.0.1:3000`. `stop` leaves PostgreSQL
-and RabbitMQ running. On Windows, `start.cmd`, `status.cmd` and `stop.cmd` do the same, and
-`start.cmd` also opens the browser unless given `--no-browser`. Launcher rules:
+and RabbitMQ running. Launcher rules:
 [local development stack](docs/flows/local-dev-stack.md).
 
 ### First administrator and demo

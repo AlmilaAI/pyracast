@@ -716,7 +716,7 @@ def test_path_rules_accept_globs_placeholders_and_ignored_outputs_only(
         ("rooftop_sites/{site}/forecasts", None),
         ("application/json", None),
         ("pyproject.toml", None),
-        ("start.cmd", None),
+        ("qodana.yaml", None),
         ("pylock.*.toml", None),
         ("accounts/absent.py", "no accounts/absent.py below the root, src/pyracast/, web/"),
         ("features/Plant/plant-site.tsx", "no features/Plant/plant-site.tsx below the root"),
