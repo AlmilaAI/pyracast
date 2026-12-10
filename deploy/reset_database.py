@@ -1101,7 +1101,6 @@ def reset(host: Host, name: str) -> None:
 def claim_restore(host: Host, session: Session | None, name: str) -> Session:
     """Takes the maintenance for this restore. Only the session's own object keeps evidence that
     nothing served after its dump; a re-run reads its own claim and so keeps the decision."""
-    withdraw_release_run(host)
     quiet = session is not None and session.object == name and session.quiet_since_dump is True
     claim = Session(
         marker=marker_identity(host),
@@ -1161,6 +1160,7 @@ def restore(host: Host, name: str) -> None:
                 "prepare printed, or the pre-release dump of a release that failed without a reset."
             )
         # The claim precedes every change: neither the host nor a release takes this maintenance.
+        withdraw_release_run(host)
         claim = claim_restore(host, session, name)
         start_support(host)
         require_roles(host)
