@@ -1,4 +1,5 @@
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 from datetime import date, datetime, timedelta
 from threading import Barrier
 from typing import Any
@@ -9,7 +10,8 @@ from django.db import close_old_connections, connection
 from django.test import Client
 from django.utils import timezone
 
-from pyracast.forecast_method.contract import DatedFacts, MethodInput
+from pyracast.forecast_method import method
+from pyracast.forecast_method.contract import DatedFacts, MethodInput, Site
 from pyracast.incidents.capacity_in_service import (
     PartialOutage,
     capacity_in_service,
@@ -19,10 +21,14 @@ from pyracast.incidents.evidence import select_incidents
 from pyracast.incidents.models import PlantIncident
 from pyracast.incidents.operations import live_partial_outages
 from pyracast.irradiance import local_day_bounds
+from pyracast.method_forecasts.inputs import Prepared, WeatherSite
+from pyracast.method_forecasts.issue import compute_rows
+from pyracast.openmeteo.access import Mode
 from pyracast.plants.capacity import Row, capacity_rows, current_capacity
 from pyracast.plants.models import MethodIssue, ProductionObservation
 from pyracast.regions.zones import ISTANBUL_ZONE
-from tests.support.method_issues import fake_version, recorded_access, weather_transport
+from tests.support.method_issues import VERSION, fake_version, recorded_access, weather_transport
+from tests.support.open_blend import fixed_weather_inputs
 from tests.support.plant_capacity import (
     MORNING,
     TODAY,
@@ -172,6 +178,55 @@ def test_two_and_one_stations_of_28_scale_the_panels_in_training_and_forecast(
     assert exported_inputs(site, MORNING) == replayed
 
 
+def issued_power(row: MethodIssue) -> list[float | None]:
+    return [step["power_mw"] for step in row.steps]
+
+
+def test_the_released_method_issues_its_own_hours_on_the_capacity_in_service(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Nothing after the method scales its hours again; the export limit stays the only cap."""
+    site = plant_site(monkeypatch)
+    targets = (TODAY + DAY, TODAY + 2 * DAY)
+    fixture = fixed_weather_inputs(targets, 60, Site(39, 35, 1000), ZONE)
+    history = fixture.plant.facts_by_date[0].first_day
+    hand_built = replace(
+        fixture,
+        plant=replace(
+            fixture.plant,
+            facts_by_date=(
+                DatedFacts(history, DC, EXPORT),
+                DatedFacts(TODAY - 20 * DAY, DC * 26 / STATIONS, EXPORT),
+                DatedFacts(TODAY - 10 * DAY, DC * 25 / STATIONS, EXPORT),
+            ),
+        ),
+        meter=tuple(replace(hour, energy_mwh=3 * hour.energy_mwh) for hour in fixture.meter),
+    )
+    expected = {day.day: day for day in method.forecast(VERSION, hand_built).days}
+    weather_site = WeatherSite(
+        hand_built.plant, site.facts, current_capacity(site.plant.pk), MORNING, Mode.PAID
+    )
+    days = [day.isoformat() for day in targets]
+    prepared = Prepared(
+        hand_built,
+        {"as_of": MORNING.isoformat()},
+        {day: {} for day in days},
+        {day: {} for day in days},
+        0,
+    )
+    monkeypatch.setattr(timezone, "now", lambda: MORNING)
+    configuration = site.plant.current_configuration
+    assert configuration is not None
+
+    rows = compute_rows(weather_site, configuration, prepared, lambda: 0.0)
+
+    assert [(row.target_date, row.status) for row in rows] == [(day, "issued") for day in targets]
+    for row in rows:
+        assert issued_power(row) == [hour.power_mw for hour in expected[row.target_date].hours]
+    powers = [power for row in rows for power in issued_power(row) if power is not None]
+    assert max(powers) == pytest.approx(EXPORT)
+
+
 def test_a_station_back_in_service_ends_its_share_on_that_day(
     monkeypatch: pytest.MonkeyPatch, settings: LazySettings
 ) -> None:
@@ -203,6 +258,7 @@ def test_a_late_entry_applies_from_the_faults_first_day_like_one_entered_that_da
     on_time = plant_site(monkeypatch, label="on time")
     meter_days(on_time, first_day - 2 * DAY, TODAY - DAY)
     record_outage(on_time, monkeypatch, midnight(first_day) + MINUTE, **outage)
+    morning_inputs(on_time, monkeypatch, settings, MORNING - DAY)
     _, expected = morning_inputs(on_time, monkeypatch, settings, MORNING)
 
     late = plant_site(monkeypatch, label="late")
@@ -216,8 +272,7 @@ def test_a_late_entry_applies_from_the_faults_first_day_like_one_entered_that_da
         DatedFacts(FIRST_ROW, DC, EXPORT),
         DatedFacts(first_day, DC * 26 / STATIONS, EXPORT),
     )
-    assert entered_late.plant.facts_by_date == expected.plant.facts_by_date
-    assert entered_late.meter == expected.meter
+    assert entered_late == expected, "the pure method then issues the same hours"
     refreshed = MethodIssue.objects.filter(pk__in=[pk for pk, _, _ in issued_before])
     assert [(row.pk, row.payloads, row.inputs) for row in refreshed.order_by("pk")] == sorted(
         issued_before, key=lambda row: row[0]
