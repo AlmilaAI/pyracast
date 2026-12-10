@@ -241,6 +241,7 @@ def short_stops(
     cap_mw: float,
     as_of: datetime,
     reference_source: str,
+    in_service_share: float = 1.0,
 ) -> list[OutageSignal]:
     factor = 0.75 if baseline is None else baseline["factor"]
     rows = [(hour, hour.valid_actual, hour.expected_mwh(factor, cap_mw)) for hour in hours]
@@ -255,7 +256,8 @@ def short_stops(
     boundary_known = all(hour.reference for hour in hours)
     candidates = []
     for run in runs:
-        if len(run) < 2 or min(actual for _, actual, _ in run) > 0.02 * cap_mw:
+        # Near zero is 2 % of the AC cap scaled to the share of panels in service.
+        if len(run) < 2 or min(actual for _, actual, _ in run) > 0.02 * cap_mw * in_service_share:
             continue
         start, last = run[0][0].starts_at, run[-1][0].ends_at
         witness = next(

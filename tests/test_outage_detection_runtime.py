@@ -311,7 +311,13 @@ def test_solcast_requires_current_authorization_and_uses_native_capacity_normali
     actual.job.save(update_fields=("endpoint", "status"))
     assert (
         solcast_hours(
-            configuration, start, end, NOW, capacity_rows(capacity_of(configuration.plant))
+            configuration,
+            start,
+            end,
+            NOW,
+            capacity_in_service(
+                capacity_rows(capacity_of(configuration.plant)), (), configuration.timezone
+            ),
         )
         == {}
     )
@@ -328,7 +334,13 @@ def test_solcast_requires_current_authorization_and_uses_native_capacity_normali
     )
     configuration.refresh_from_db()
     result = solcast_hours(
-        configuration, start, end, NOW, capacity_rows(capacity_of(configuration.plant))
+        configuration,
+        start,
+        end,
+        NOW,
+        capacity_in_service(
+            capacity_rows(capacity_of(configuration.plant)), (), configuration.timezone
+        ),
     )
     [first, second] = result[start]
     assert first.snapshot_id == second.snapshot_id == actual.pk
@@ -337,7 +349,13 @@ def test_solcast_requires_current_authorization_and_uses_native_capacity_normali
     assert not first.clipped
     assert (
         solcast_hours(
-            configuration, start, end, NOW - HOUR, capacity_rows(capacity_of(configuration.plant))
+            configuration,
+            start,
+            end,
+            NOW - HOUR,
+            capacity_in_service(
+                capacity_rows(capacity_of(configuration.plant)), (), configuration.timezone
+            ),
         )
         == {}
     )
@@ -1152,6 +1170,7 @@ def test_unsupported_satellite_archive_bounds_do_not_consume_a_request() -> None
         configuration=configuration,
         capacity_id=1,
         capacity_rows=(),
+        capacity_in_service=(),
         lease_end=NOW + HOUR,
         generation=None,
         requested_by_id=None,

@@ -200,6 +200,7 @@ def select_measurements(
     production_snapshot_ids: list[int] | None = None,
     incident_revision_ids: list[int] | None = None,
     policy: str = MEASUREMENT_POLICY,
+    marks_outage: Callable[[IncidentEvidence], bool] | None = None,
     settlement_of_current_period: bool = False,
 ) -> tuple[list[Measurement], list[int]]:
     selection = _select_sources(
@@ -211,6 +212,7 @@ def select_measurements(
         production_snapshot_ids=production_snapshot_ids,
         incident_revision_ids=incident_revision_ids,
         policy=policy,
+        marks_outage=marks_outage,
         settlement_of_current_period=settlement_of_current_period,
     )[configuration.pk]
     return selection.effective, selection.snapshot_ids

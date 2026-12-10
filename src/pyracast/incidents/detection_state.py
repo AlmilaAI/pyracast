@@ -1,3 +1,4 @@
+from datetime import date
 from typing import TYPE_CHECKING
 
 from django.db import models
@@ -50,6 +51,15 @@ class OutageDetectionScan(models.Model):
 
     class Meta:
         constraints = (choices_check("data_status", DetectionDataStatus),)
+
+
+def has_scanned(scan: OutageDetectionScan | None, configuration_id: int, day: date) -> bool:
+    return (
+        scan is not None
+        and scan.configuration_id == configuration_id
+        and scan.processed_through is not None
+        and day <= scan.processed_through
+    )
 
 
 def current_scan(plant: Plant) -> models.QuerySet[OutageDetectionScan]:

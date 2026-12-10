@@ -10,6 +10,7 @@ import pytest
 from astral import Observer, sun
 
 from pyracast.connections.models import ProviderAccount, SiteBinding
+from pyracast.incidents.capacity_in_service import capacity_in_service
 from pyracast.incidents.detection_state import OutageReferenceSource
 from pyracast.irradiance import local_day_bounds
 from pyracast.method_forecasts.outage_sources import (
@@ -83,7 +84,13 @@ def test_solcast_prefers_newer_native_intervals_and_drops_unrepresentable_plant_
         snapshot.job.save(update_fields=("endpoint", "status"))
 
     hours = solcast_hours(
-        configuration, START, START + 2 * HOUR, NOW, capacity_rows(capacity_of(configuration.plant))
+        configuration,
+        START,
+        START + 2 * HOUR,
+        NOW,
+        capacity_in_service(
+            capacity_rows(capacity_of(configuration.plant)), (), configuration.timezone
+        ),
     )
 
     assert set(hours) == {START}

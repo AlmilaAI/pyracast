@@ -7,6 +7,7 @@ from astral import Observer
 from astral.sun import elevation
 from django.db.models import Q
 
+from pyracast.forecast_method.contract import DatedFacts
 from pyracast.forecasts.models import (
     CollectionEndpoint,
     CollectionJobStatus,
@@ -25,7 +26,7 @@ from pyracast.openmeteo.satellite import (
     SatelliteRequest,
     SatelliteSeries,
 )
-from pyracast.plants.capacity import Row, covering, local_day
+from pyracast.plants.capacity import covering, local_day
 from pyracast.plants.measurements import Measurement
 from pyracast.plants.models import ObservationQuality, PlantConfiguration
 from pyracast.plants.outage_signals import DetectionHour, ReferencePiece
@@ -88,7 +89,7 @@ def solcast_hours(
     start: datetime,
     end: datetime,
     cutoff: datetime,
-    rows: tuple[Row, ...],
+    capacity_in_service: tuple[DatedFacts, ...],
 ) -> dict[datetime, tuple[ReferencePiece, ...]]:
     binding = configuration.binding
     if binding is None or reference_problems(binding):
@@ -140,14 +141,14 @@ def solcast_hours(
                 or left in pieces
             ):
                 continue
-            capacity = covering(rows, local_day(left, configuration.timezone))
+            in_service = covering(capacity_in_service, local_day(left, configuration.timezone))
             power = reference_power_mw(
                 configuration,
                 left,
                 right,
                 row.power_kw,
                 model_version=model,
-                dc_capacity_mw=capacity.dc_capacity_mw,
+                dc_capacity_mw=in_service.dc_mw,
             )
             if isfinite(power) and power >= 0:
                 pieces[left] = ReferencePiece(

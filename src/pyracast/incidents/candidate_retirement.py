@@ -4,7 +4,7 @@ from datetime import datetime
 
 from django.db.models import OuterRef, Subquery
 
-from pyracast.incidents.candidates import with_evidence_meter
+from pyracast.incidents.candidates import scan_scope_candidates
 from pyracast.incidents.models import (
     OutageCandidate,
     OutageCandidateEvidence,
@@ -88,21 +88,16 @@ def withdraw_unbacked_candidates(
 def retire_scan_results(
     plant_id: int, *, configuration_id: int, meter_identity_id: int | None, retired_at: datetime
 ) -> None:
-    in_scope = with_evidence_meter(
-        OutageCandidateEvidence.objects.filter(
-            candidate__plant_id=plant_id,
-            candidate__evidence__configuration_id=configuration_id,
-        ),
-        meter_identity_id,
-    ).values("candidate_id")
     newest_support = (
         OutageCandidateEvidence.objects.filter(candidate_id=OuterRef("pk"))
         .order_by("-revision")
         .values("support")[:1]
     )
     rows = list(
-        OutageCandidate.objects.select_for_update()
-        .filter(pk__in=in_scope, retired_at__isnull=True)
+        scan_scope_candidates(
+            plant_id, configuration_id=configuration_id, meter_identity_id=meter_identity_id
+        )
+        .select_for_update()
         .annotate(reviewed_support=Subquery(newest_support))
         .order_by("pk")
     )

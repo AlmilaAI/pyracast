@@ -20,6 +20,7 @@ from pyracast.accounts.authorization import Member, Platform
 from pyracast.accounts.models import Membership, WorkspaceRole
 from pyracast.change_requests.operations import submit_production
 from pyracast.forecasts.validation import validate_binding
+from pyracast.incidents.capacity_in_service import capacity_in_service
 from pyracast.incidents.detection_state import (
     DetectionDataStatus,
     OutageDetectionScan,
@@ -569,7 +570,9 @@ def test_site_free_outage_scan_uses_its_approved_configuration_location(
             local_start,
             local_end,
             OUTAGE_TICK,
-            capacity_rows(capacity_of(configuration.plant)),
+            capacity_in_service(
+                capacity_rows(capacity_of(configuration.plant)), (), configuration.timezone
+            ),
         )
         == {}
     )

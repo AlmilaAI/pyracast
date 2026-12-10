@@ -276,6 +276,20 @@ def with_evidence_meter(
     )
 
 
+def scan_scope_candidates(
+    plant_id: int, *, configuration_id: int, meter_identity_id: int | None
+) -> QuerySet[OutageCandidate]:
+    """The unretired candidates a scan of this configuration and meter found."""
+    in_scope = with_evidence_meter(
+        OutageCandidateEvidence.objects.filter(
+            candidate__plant_id=plant_id,
+            candidate__evidence__configuration_id=configuration_id,
+        ),
+        meter_identity_id,
+    ).values("candidate_id")
+    return OutageCandidate.objects.filter(pk__in=in_scope, retired_at__isnull=True)
+
+
 def pending_intervals_as_of(
     plant_id: int,
     *,

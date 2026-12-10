@@ -17,18 +17,21 @@ from dramatiq import Actor
 from pyracast.accounts.authorization import Platform, require_platform_admin
 from pyracast.background.deadlines import DISPATCH_RESERVATION, LEASE
 from pyracast.background.failures import log_failure, queue_full
+from pyracast.forecast_method.contract import DatedFacts
 from pyracast.incidents.candidate_retirement import (
     CandidateScope,
     retire_scan_results,
     withdraw_unbacked_candidates,
 )
 from pyracast.incidents.candidates import sync_signals
+from pyracast.incidents.capacity_in_service import capacity_in_service
 from pyracast.incidents.detection_state import (
     DetectionDataStatus,
     OutageDetectionScan,
     OutageReferenceDecision,
     OutageReferenceSource,
     current_outage_meter_revisions,
+    has_scanned,
 )
 from pyracast.incidents.models import OutageCandidate, OutageCandidateKind, OutageReviewStatus
 from pyracast.irradiance import local_day_bounds
@@ -114,6 +117,7 @@ class ScanClaim:
     configuration: PlantConfiguration
     capacity_id: int
     capacity_rows: tuple[Row, ...]
+    capacity_in_service: tuple[DatedFacts, ...]
     lease_end: datetime
     generation: str | None
     requested_by_id: int | None
@@ -519,13 +523,7 @@ def request_outage_rescan(access: Platform, plant_id: int, *, reason: str, now: 
 def recheck_capacity_history(plant: Plant, first_day: date, now: datetime) -> None:
     scan = OutageDetectionScan.objects.select_for_update().filter(plant=plant).first()
     configuration = plant.current_configuration
-    if (
-        scan is None
-        or configuration is None
-        or scan.configuration_id != configuration.pk
-        or scan.processed_through is None
-        or first_day > scan.processed_through
-    ):
+    if scan is None or configuration is None or not has_scanned(scan, configuration.pk, first_day):
         return
     meter = _checkpoint_meter(scan, configuration, _meter_identity(configuration))
     _restart_scan(scan, configuration, meter, now, actor_id=None)
@@ -648,24 +646,27 @@ def _claim(scan_id: int, now: datetime | None = None) -> ScanClaim | None:
     scan.save(update_fields=("claimed_until",))
     link = EpiasConnection.objects.filter(plant=plant).first()
     return ScanClaim(
-        scan.pk,
-        configuration,
-        capacity.pk,
-        rows,
-        lease_end,
-        checkpoint.get("generation"),
-        checkpoint.get("requested_by_id"),
-        first,
-        last,
-        today,
-        identity,
-        previous,
-        usable,
-        state,
-        source,
-        None if link is None else (link.revision, link.enabled),
-        now,
-        _collecting(link, configuration, first, last) if identity is not None else frozenset(),
+        scan_id=scan.pk,
+        configuration=configuration,
+        capacity_id=capacity.pk,
+        capacity_rows=rows,
+        capacity_in_service=capacity_in_service(rows, (), configuration.timezone),
+        lease_end=lease_end,
+        generation=checkpoint.get("generation"),
+        requested_by_id=checkpoint.get("requested_by_id"),
+        start_day=first,
+        end_day=last,
+        today=today,
+        measured_identity=identity,
+        previous=previous,
+        last_usable_at=usable,
+        state=state,
+        reference_source=source,
+        measured_activation=None if link is None else (link.revision, link.enabled),
+        measured_at=now,
+        collecting=(
+            _collecting(link, configuration, first, last) if identity is not None else frozenset()
+        ),
     )
 
 
@@ -709,7 +710,7 @@ def _collect(
 ) -> ReferenceHours:
     if source == OutageReferenceSource.SOLCAST:
         return ReferenceHours(
-            solcast_hours(claim.configuration, start, end, now, claim.capacity_rows), None
+            solcast_hours(claim.configuration, start, end, now, claim.capacity_in_service), None
         )
     return ReferenceHours({}, _satellite(claim, start, end))
 
@@ -812,16 +813,16 @@ def evaluate_claim(claim: ScanClaim, now: datetime) -> ScanResult:
                     None,
                 )
         for day in _day_iterator(claim.start_day, claim.end_day):
-            capacity = covering(claim.capacity_rows, day)
+            in_service = covering(claim.capacity_in_service, day)
             # Known once today's cap is: a missing cap depends on the configuration, not the row.
-            day_cap = cast(float, power_limit(configuration, capacity.export_limit_mw))
+            day_cap = cast(float, power_limit(configuration, in_service.export_limit_mw))
             hours = comparable_day(
                 configuration,
                 day,
                 measured,
                 references,
                 source=source,
-                dc_capacity_mw=capacity.dc_capacity_mw,
+                dc_capacity_mw=in_service.dc_mw,
             )
             if day in claim.collecting and any(
                 hour.actual_mwh is None
@@ -837,7 +838,7 @@ def evaluate_claim(claim: ScanClaim, now: datetime) -> ScanResult:
                     day,
                     hours,
                     factor=1.0 if baseline is None else baseline["factor"],
-                    dc_mw=capacity.dc_capacity_mw,
+                    dc_mw=in_service.dc_mw,
                     cap_mw=day_cap,
                 )
                 if all(hour.reference for hour in hours)
@@ -847,7 +848,7 @@ def evaluate_claim(claim: ScanClaim, now: datetime) -> ScanResult:
                 day,
                 hours,
                 baseline,
-                dc_mw=capacity.dc_capacity_mw,
+                dc_mw=in_service.dc_mw,
                 cap_mw=day_cap,
                 as_of=now,
                 reference_source=source,
@@ -865,7 +866,7 @@ def evaluate_claim(claim: ScanClaim, now: datetime) -> ScanResult:
                     pending,
                     day,
                     hours,
-                    dc_mw=capacity.dc_capacity_mw,
+                    dc_mw=in_service.dc_mw,
                     cap_mw=day_cap,
                     as_of=pending.observed_through,
                 )
