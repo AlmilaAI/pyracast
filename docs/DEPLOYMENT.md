@@ -5,7 +5,8 @@ gateway's certificates live on a persistent data disk. Hourly and pre-release du
 that deletes each generation seven days after creation, as the public legal text promises; there is no
 point-in-time recovery and no failover. A release keeps the site in maintenance while it migrates and may run
 at any time. On the VM, `compose` is `docker compose --env-file deploy/release.env -f deploy/compose.yaml` run
-as root from `/opt/pyracast/current`, and `pyracast` commands run in `api` (`compose exec api pyracast`).
+as root from `/opt/pyracast/current`; `pyracast` commands run in `api` (`compose exec api pyracast`;
+`replay_forecast_method` in `compose run --rm --no-deps -T api`).
 
 ## First setup
 
@@ -41,8 +42,7 @@ visitor IP headers and Pseudo IPv4 off (the application reads the visitor from t
 Cloudflare appends); add no Worker, proxy or cache rule for sign-in, API or console answers
 ([edge-gateway-and-tls](flows/edge-gateway-and-tls.md)). The startup script runs at every boot; after an apply
 that changes its input, run `sudo google_metadata_script_runner startup` over IAP SSH. An apply that changes
-the machine restarts the VM. Releases never apply Terraform: after a change under `infra/terraform/`, apply
-it.
+the machine restarts the VM. Releases never apply Terraform: apply a change under `infra/terraform/` yourself.
 
 ### 2. Add secrets
 
@@ -53,7 +53,7 @@ the Open-Meteo key. For Gmail, enable the Gmail API and use an **Internal** audi
 seven-day refresh tokens of an External app in testing
 ([Google](https://developers.google.com/identity/protocols/oauth2#expiration)). Save a **Desktop app** client
 as `secrets/gmail-client.json`; the Gmail helper (skip it for SMTP) stores the token once its check mail is
-accepted. Run the uploads only once every command before them succeeded.
+accepted. Upload only once every earlier command succeeded.
 
 ```bash
 uv run --locked python deploy/host_secrets.py create
@@ -98,7 +98,7 @@ and release the file as a runtime change.
 - Never run `compose config` without `--quiet` or print a container's environment: they hold secrets.
 - `/health/ready/` proves only the API and PostgreSQL; for background work run
   `pyracast check_delivery_health`.
-- Before restarting Docker, rebooting or stopping the VM, run `sudo systemctl stop pyracast` and wait for it.
+- Before restarting Docker, rebooting or stopping the VM, run `sudo systemctl stop pyracast` and wait.
 - While `/var/lib/pyracast/release-blocked` exists, `pyracast.service` refuses to start, also after a reboot;
   delete it only where "A release that fails during maintenance" says so.
 - Releases, the hourly backup, the watchdog's restarts, the reset tool, the host's release recovery and the
@@ -109,7 +109,7 @@ and release the file as a runtime change.
   run **Actions → Release → Run workflow → main**. On exit 3, follow "A release that fails during
   maintenance"; dispatch only as its branch says. A Release refused for want of an unexpired image artifact
   needs CI run on `main` first.
-- Never use `migrate --fake` or automatic reverse migrations, and never delete or prune a data volume.
+- Never use `migrate --fake` or automatic reverse migrations; never delete or prune a data volume.
 - Rollback is a reviewed revert on `main` whose code fits the current schema; an image tag cannot undo a
   schema.
 - Account erasure cannot be undone: run `pyracast erase_account --account ID` (a dry run), take a backup

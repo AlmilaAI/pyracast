@@ -347,6 +347,7 @@ def select_plant_meter(
     cutoff: datetime,
     *,
     snapshot_ids: list[int] | None = None,
+    incident_revision_ids: list[int] | None = None,
     meter_policy: MeterHourPolicy = MeterHourPolicy.COMPLETE_PAIRS,
 ) -> tuple[list[Measurement], int]:
     return select_configuration_meter(
@@ -355,6 +356,7 @@ def select_plant_meter(
         end,
         cutoff,
         snapshot_ids=snapshot_ids,
+        incident_revision_ids=incident_revision_ids,
         meter_policy=meter_policy,
     )
 
@@ -366,6 +368,7 @@ def select_configuration_meter(
     cutoff: datetime,
     *,
     snapshot_ids: list[int] | None = None,
+    incident_revision_ids: list[int] | None = None,
     meter_policy: MeterHourPolicy = MeterHourPolicy.COMPLETE_PAIRS,
 ) -> tuple[list[Measurement], int]:
     if not configurations or cutoff <= start:
@@ -376,6 +379,7 @@ def select_configuration_meter(
         end,
         cutoff,
         production_snapshot_ids=snapshot_ids,
+        incident_revision_ids=incident_revision_ids,
         applied_limits_only=True,
     )
     hours: dict[datetime, Measurement] = {}

@@ -95,6 +95,7 @@ def correct_panel_capacity(
             "first_day": row["first_day"],
             "dc_capacity_mw": dc_capacity_mw,
             "export_limit_mw": row["export_limit_mw"],
+            "inverter_station_count": row["inverter_station_count"],
         },
         content_type="application/json",
     )

@@ -232,6 +232,7 @@ CUSTOMER_FIELDS = {
     "input_coverage_seconds",
     "intervals",
     "inverter_capacity_mw",
+    "inverter_station_count",
     "invitation_id",
     "invitations",
     "inviter",

@@ -1,6 +1,6 @@
 "use client";
 import { useTranslations } from "next-intl";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Plant, PlantScope } from "@/lib/api";
 import { api } from "@/lib/api/client";
 import { ApiError, UnconfirmedError } from "@/lib/api/errors";
@@ -35,13 +35,14 @@ import {
     capacityDeleteResult,
     sameCapacity,
     sameDeletion,
+    stationCount,
     type Capacity,
     type CapacityRow,
 } from "./capacity-rows";
 
 type Schemas = components["schemas"];
 type Operation = Schemas["CapacityOperationInput"];
-type Edits = Partial<CapacityValues>;
+type Edits = Partial<CapacityValues & { inverter_station_count: string }>;
 type Target = {
     row?: CapacityRow;
     day: string;
@@ -193,6 +194,10 @@ function CapacityLine({
     const t = useTranslations("PlantCapacity");
     const format = useFormat();
     const date = format.longDay(row.first_day);
+    const figures = {
+        limit: format.recorded(row.export_limit_mw),
+        panels: format.recorded(row.dc_capacity_mw),
+    };
     const label =
         row.state === "past"
             ? t("past", { date, end: format.longDay(capacityEnd(rows, row)!) })
@@ -213,10 +218,12 @@ function CapacityLine({
                 )}
             </span>
             <span>
-                {t("figures", {
-                    limit: format.recorded(row.export_limit_mw),
-                    panels: format.recorded(row.dc_capacity_mw),
-                })}
+                {row.inverter_station_count === null
+                    ? t("figures", figures)
+                    : t("figuresWithStations", {
+                          ...figures,
+                          stations: row.inverter_station_count,
+                      })}
             </span>
         </>
     );
@@ -360,6 +367,9 @@ function CapacityEditor({
             edits.export_limit_mw ??
             format.editableDecimal(inForce?.export_limit_mw),
     };
+    const stations =
+        edits.inverter_station_count ??
+        String(inForce?.inverter_station_count ?? "");
     const duplicate = plant.capacity.rows.find(
         (candidate) =>
             candidate.first_day === day && candidate.entry !== row?.entry,
@@ -373,6 +383,7 @@ function CapacityEditor({
         canDeleteCapacity(plant.capacity.rows, shownRow);
 
     function operation(data: FormData): Operation {
+        const count = stationCount(formText(data, "inverter_station_count"));
         return {
             operation: row ? "correct" : "add",
             revision,
@@ -380,6 +391,7 @@ function CapacityEditor({
             first_day: formText(data, "first_day"),
             export_limit_mw: decimalValue(formText(data, "export_limit_mw")),
             dc_capacity_mw: decimalValue(formText(data, "dc_capacity_mw")),
+            inverter_station_count: count ?? null,
         };
     }
     const repeats = (data: FormData) =>
@@ -497,6 +509,7 @@ function CapacityEditor({
                       ["first_day", t("day")],
                       ["export_limit_mw", labels("exportLimitLabel")],
                       ["dc_capacity_mw", labels("dcCapacityLabel")],
+                      ["inverter_station_count", t("stationCount")],
                   ] as const
               ).flatMap(([field, label]) =>
                   conflict.previous[field] === conflict.current[field]
@@ -646,6 +659,18 @@ function CapacityEditor({
                                 })
                             }
                         />
+                        <StationCountField
+                            value={stations}
+                            onChange={(text) =>
+                                setDraft({
+                                    ...draft,
+                                    edits: {
+                                        ...edits,
+                                        inverter_station_count: text,
+                                    },
+                                })
+                            }
+                        />
                     </div>
                 </ActionForm>
             )}
@@ -691,21 +716,62 @@ function CapacityDayField({
     );
 }
 
+function StationCountField({
+    value,
+    onChange,
+}: {
+    value: string;
+    onChange: (text: string) => void;
+}) {
+    const t = useTranslations("PlantCapacity");
+    const input = useRef<HTMLInputElement>(null);
+    const [blocked, setBlocked] = useState(false);
+    const refusal =
+        stationCount(value) === undefined ? t("stationCountRange") : "";
+    useLayoutEffect(() => input.current?.setCustomValidity(refusal), [refusal]);
+    return (
+        <Field
+            ref={input}
+            label={t("stationCount")}
+            name="inverter_station_count"
+            inputMode="numeric"
+            value={value}
+            feedback={
+                blocked && refusal
+                    ? { message: refusal, status: "invalid" }
+                    : undefined
+            }
+            onChange={(event) => onChange(event.currentTarget.value)}
+            onInvalid={() => setBlocked(true)}
+        />
+    );
+}
+
 function DeleteResult({ base, row }: { base: Capacity; row: CapacityRow }) {
     const t = useTranslations("PlantCapacity");
     const format = useFormat();
     const result = capacityDeleteResult(base.rows, row);
     const start = format.longDay(result.firstDay);
-    return result.kind === "gap" ? (
-        <p>{t("deleteGap", { start, end: format.longDay(result.lastDay) })}</p>
-    ) : (
+    if (result.kind === "gap")
+        return (
+            <p>
+                {t("deleteGap", { start, end: format.longDay(result.lastDay) })}
+            </p>
+        );
+    const figures = {
+        date: start,
+        limit: format.recorded(result.exportLimit),
+        panels: format.recorded(result.panelCapacity),
+    };
+    return (
         <>
             <p>
-                {t("deleteContinues", {
-                    date: start,
-                    limit: format.recorded(result.exportLimit),
-                    panels: format.recorded(result.panelCapacity),
-                })}
+                {result.stations === null
+                    ? t("deleteContinues", figures)
+                    : t("deleteContinuesWithStations", {
+                          ...figures,
+                          stations: result.stations,
+                      })}
             </p>
             {result.mergedDay && (
                 <p>

@@ -122,6 +122,14 @@ def _diagnostics(site: WeatherSite, prepared: Prepared, day: date) -> dict[str, 
     }
 
 
+def checked_output(
+    output: MethodOutput, version: str, target_days: tuple[date, ...]
+) -> MethodOutput:
+    if output.version != version or tuple(day.day for day in output.days) != target_days:
+        raise ValueError("The method returned a different version or target days")
+    return output
+
+
 def _version_rows(
     site: WeatherSite,
     configuration: PlantConfiguration,
@@ -130,13 +138,10 @@ def _version_rows(
     elapsed: Callable[[], float],
     label: datetime,
 ) -> list[MethodIssue]:
-    output = forecast(version, prepared.inputs)
+    output = checked_output(
+        forecast(version, prepared.inputs), version, prepared.inputs.target_days
+    )
     issued_at = max(timezone.now(), label)
-    if (
-        output.version != version
-        or tuple(day.day for day in output.days) != prepared.inputs.target_days
-    ):
-        raise ValueError("The method returned a different version or target days")
     rows = []
     capacity = capacity_rows(site.capacity)
     for day in output.days:

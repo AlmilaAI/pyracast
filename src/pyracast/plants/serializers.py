@@ -28,6 +28,7 @@ from pyracast.forecasts.selection import REQUESTED_MODES, SELECTION_RULES
 from pyracast.local_time import CLOCK_PATTERN
 from pyracast.plants.capacity import (
     POSITIVE_CAPACITY,
+    STATION_COUNT_RANGE,
     Add,
     Correct,
     Delete,
@@ -43,6 +44,7 @@ from pyracast.plants.capacity import (
 from pyracast.plants.compared_hours import ComparedHour
 from pyracast.plants.day_reason import DayReason
 from pyracast.plants.models import (
+    MOST_INVERTER_STATIONS,
     MeasurementBasis,
     MountingType,
     ObservationQuality,
@@ -161,16 +163,28 @@ class CapacityOperationInput(InputSerializer):
     first_day = serializers.DateField(required=False)
     dc_capacity_mw = CapacityValueField(required=False)
     export_limit_mw = CapacityValueField(required=False)
+    inverter_station_count = serializers.IntegerField(
+        min_value=1,
+        max_value=MOST_INVERTER_STATIONS,
+        required=False,
+        allow_null=True,
+        error_messages=dict.fromkeys(
+            ("invalid", "min_value", "max_value", "max_string_length"), STATION_COUNT_RANGE
+        ),
+        help_text="Null: not declared. Optional on add; required on correct, where null clears it.",
+    )
 
     def validate(self, attrs: dict[str, Any]) -> dict[str, Any]:
         operation = attrs["operation"]
+        row = {"first_day", "dc_capacity_mw", "export_limit_mw"}
         required = {
-            "add": {"first_day", "dc_capacity_mw", "export_limit_mw"},
-            "correct": {"entry", "first_day", "dc_capacity_mw", "export_limit_mw"},
+            "add": row,
+            "correct": row | {"entry", "inverter_station_count"},
             "delete": {"entry"},
         }[operation]
+        optional = {"inverter_station_count"} if operation == "add" else set()
         values = attrs.keys() - {"operation", "revision"}
-        if values - required:
+        if values - required - optional:
             raise serializers.ValidationError({"non_field_errors": [UNEXPECTED]})
         if missing := required - values:
             raise serializers.ValidationError(
@@ -186,7 +200,11 @@ class CapacityOperationInput(InputSerializer):
         if data["operation"] == "delete":
             return Delete(data["entry"])
         row = Row(
-            data.get("entry", 0), data["first_day"], data["export_limit_mw"], data["dc_capacity_mw"]
+            data.get("entry", 0),
+            data["first_day"],
+            data["export_limit_mw"],
+            data["dc_capacity_mw"],
+            data.get("inverter_station_count"),
         )
         return Add(row) if data["operation"] == "add" else Correct(row)
 
@@ -226,6 +244,7 @@ class CapacityRowOutput(serializers.Serializer[dict[str, Any]]):
     first_day = serializers.DateField()
     export_limit_mw = serializers.FloatField()
     dc_capacity_mw = serializers.FloatField()
+    inverter_station_count = serializers.IntegerField(allow_null=True)
     state = serializers.ChoiceField(choices=("current", "planned", "past"))
 
 

@@ -1,3 +1,4 @@
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
@@ -46,16 +47,21 @@ def comparison_figure(issue: MethodIssue, *, context: str) -> Figure:
     )
 
 
+def usable_hourly_figure(
+    intervals: Sequence[Mapping[str, Any]],
+) -> dict[tuple[datetime, datetime], float]:
+    return {
+        interval: value
+        for interval, value in hourly_forecast_values(intervals).items()
+        if value is not None and value >= 0
+    }
+
+
 def issued_hourly_forecast(
     issue: MethodIssue, *, context: str
 ) -> dict[tuple[datetime, datetime], float]:
     try:
-        figure = comparison_figure(issue, context=context)
-        return {
-            interval: value
-            for interval, value in hourly_forecast_values(figure.intervals).items()
-            if value is not None and value >= 0
-        }
+        return usable_hourly_figure(comparison_figure(issue, context=context).intervals)
     except CALCULATION_FAULTS as error:
         log_fault("plant", issue.plant_id, issue.target_date, context, error)
         return {}
