@@ -2335,6 +2335,9 @@ test("a fault under an earlier capacity row is entered while a later row is plan
     await firstDay.fill("2026-11-03");
     await expect(stations).toHaveCount(28);
     await page
+        .getByLabel("Back in service on (optional)", { exact: true })
+        .fill("2026-11-05");
+    await page
         .getByRole("checkbox", { name: "Station 28", exact: true })
         .check();
     await page.getByRole("button", { name: "Save", exact: true }).click();
@@ -2344,6 +2347,7 @@ test("a fault under an earlier capacity row is entered while a later row is plan
     expect(state.incident()).toMatchObject({
         stations_out: [28],
         starts_at: PARTIAL_START,
+        ends_at: "2026-11-04T21:00:00.000Z",
     });
 });
 
