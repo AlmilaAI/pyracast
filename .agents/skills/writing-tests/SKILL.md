@@ -22,13 +22,18 @@ tenant isolation with separate authenticated identities; checking only list
 filters does not prove detail, mutation or worker isolation.
 
 Provider fixtures preserve units, missingness, timestamps and provenance. Fake
-external I/O at the adapter boundary rather than mocking every internal operation.
-Fixtures do not establish live-provider accuracy.
+external I/O at the adapter boundary rather than mocking every internal operation:
+drive the test through the production entry point with its real writer, lock, parser
+and validation. A helper never swallows an error, and a fake or fixture produces only
+answers and states the real system can reach. Fixtures do not establish live-provider
+accuracy.
 
 For durable jobs, cover duplicate delivery, interrupted leases, stale revisions,
 retry budget consumption and publication after approval changes. Synchronize
 concurrent tests with events and use bounded timeouts rather than arbitrary sleeps.
 
-Regression tests should fail before the fix. Assert exact public outcomes, not
-private call counts. Environment skips name the required resource; configured but
+Prove each regression test: break the code the way the bug would and see the test
+fail. Give each side of a comparison its own value, and assert the state the action
+changed, not one that already held. Assert exact public outcomes, not private call
+counts. Environment skips name the required resource; configured but
 unreachable dependencies should fail rather than silently skip.

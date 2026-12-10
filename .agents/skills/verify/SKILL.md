@@ -35,6 +35,15 @@ Choose evidence at the changed boundary:
   reference values.
 - CI/configuration: validate syntax, execute corresponding local commands and
   inspect an actual workflow run when available. Windows results do not prove Ubuntu.
+- Before each push: search code, tests, documents, command help and templates for every
+  name and text the change touches, and run the contract tests of its kind, since a stale
+  pin or a missed one costs a whole hosted run: a migration, `tests/test_migration_command.py`
+  and `tests/test_schema_snapshot.py`; a new module, `tests/test_import_contract.py`; a test
+  file, `tests/test_suite_conventions.py`; a relation to an account,
+  `tests/test_account_erasure.py`; a text column, `tests/test_vocabularies.py`; a route or
+  request field, `tests/test_route_policy.py` and `tests/test_workspace_isolation.py`; a
+  document, `tests/test_documentation.py`; the installer or CI,
+  `tests/test_operations_contracts.py` and `tests/test_release_workflow.py`.
 
 Review the diff and relevant callers. Check that documents naming the changed code still
 hold; fix or delete in the same change. Report concrete defects and missing evidence
