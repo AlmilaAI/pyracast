@@ -23,7 +23,7 @@ successful provider requests do not establish measured accuracy.
 ## Set up
 
 Install CPython **3.15.2**, [uv](https://docs.astral.sh/uv/getting-started/installation/) and
-Node.js **26.13.0+** with npm. From the repository root, in PowerShell or a Unix shell:
+Node.js **26.13.0+** with npm. From the repository root:
 
 ```text
 uv sync --locked

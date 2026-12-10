@@ -16,8 +16,6 @@ see only the method of [FORECAST_METHOD.md](FORECAST_METHOD.md); Solcast data is
 - Settings and shared credentials come from environment variables; the ignored `.env` never overrides a set
   one. Provider accounts and their keys are database records.
 - Logs except the security log go to standard error: standard output belongs to what a command prints.
-- Correctness never depends on Bash, cron, `fork` or Unix-only signals: development runs on Windows,
-  production and CI on Ubuntu.
 - API views, console views, commands and job actors call the same operations, so a rule is enforced once.
   Views check access, validate and serialize; serializers do not write; no model signal holds business logic.
 - Packages form layers, and a new upward import fails `tests/test_import_contract.py`. The lowest layer,
