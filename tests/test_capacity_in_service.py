@@ -277,6 +277,20 @@ def test_records_of_one_day_combine_by_one_rule(
     assert dc_in_service_on(DAY_ONE, ROW, outages, ZONE) == expected
 
 
+@pytest.mark.parametrize(
+    ("row", "stations"),
+    [
+        pytest.param(Row(1, FIRST_ROW, EXPORT, DC), {3}, id="row-without-a-station-count"),
+        pytest.param(Row(1, FIRST_ROW, EXPORT, DC, 20), {27}, id="station-beyond-the-count"),
+    ],
+)
+def test_stations_a_row_does_not_count_are_never_scaled_silently(
+    row: Row, stations: set[int]
+) -> None:
+    with pytest.raises(ValueError, match="station"):
+        capacity_in_service((row,), (outage(DAY_ONE, stations=stations),), ZONE)
+
+
 def test_a_panel_total_stays_absolute_under_a_later_larger_row() -> None:
     larger = Row(2, TODAY - 5 * DAY, EXPORT, 150, STATIONS)
     facts = capacity_in_service((ROW, larger), (outage(DAY_ONE, panels=120),), ZONE)

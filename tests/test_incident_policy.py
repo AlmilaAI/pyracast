@@ -41,6 +41,7 @@ def test_only_a_stop_excludes_its_meter_hours_and_only_an_unknown_effect_is_unkn
 
     assert excludes_meter_hours(record) is excludes
     assert impact_unknown(record) is unknown
+    assert excludes_meter_hours(replace(record, cancelled_at=start)) is False
 
 
 def test_exclusions_clip_merge_and_normalize_active_periods() -> None:
