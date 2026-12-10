@@ -219,7 +219,8 @@ def _finish_failure(
             _schedule_retry(job, now, pause or now, pause_until=pause)
         elif waiting:
             job.attempts -= 1
-            _schedule_retry(job, now, now + BACK_OFF, pause_until=pause)
+            back_off_ends = now + BACK_OFF
+            _schedule_retry(job, now, back_off_ends, pause_until=back_off_ends)
         elif not retryable:
             job.status = EpiasJobStatus.FAILED
         else:
