@@ -29,6 +29,8 @@ cp /source/__init__.py /source/backup.py /source/host.py /source/operations_log.
   /source/edge_gate.py /source/postgres_cutover.py /source/postgres_upgrade.py \
   /source/release_recovery.py /source/one-off.sh /fixture/deploy/
 cp -R /source/systemd /fixture/deploy/
+# The installer's look for running api one-offs, as the docker mock receives it.
+export ONE_OFF_SCAN='ps --filter label=com.docker.compose.project=pyracast --filter label=com.docker.compose.service=api --filter label=com.docker.compose.oneoff=True --format {{.Names}} {{.Label "pyracast.rehearsal"}}'
 units=(pyracast-backup.service pyracast-backup.timer pyracast-rehearsal.service pyracast-rehearsal.timer pyracast-release-recovery.service pyracast-release-recovery.timer pyracast-watchdog.service pyracast-watchdog.timer)
 # State model: host.json names the runtime secret "new-runtime"; the serving release staged the
 # earlier "old-runtime". /role holds the secret the runtime role's password was last set to, and
@@ -287,12 +289,15 @@ if [[ "$*" == *' run --rm --no-deps migrate' ]]; then
   bash /fixture/deploy/one-off.sh pyracast replay_forecast_method 2>/dev/null
   (( $? == 75 )) || exit 98
 fi
+# Running api one-offs: a rehearsal probe, whose database is a throwaway, and one that the
+# Compose command documented before deploy/one-off.sh started, which carries only Compose's labels.
 case "$MODE:$*" in
   *' -T api pyracast hold')
     printf 'locked\n'
     read -r _
     ;;
-  orphaned-one-off:'ps --filter label=pyracast.one-off --format {{.Names}}') echo pyracast-api-run-0123456789ab ;;
+  success:"$ONE_OFF_SCAN") echo 'pyracast-rehearsal-0123-probe true' ;;
+  orphaned-one-off:"$ONE_OFF_SCAN") printf '%s\n' 'pyracast-rehearsal-0123-probe true' 'pyracast-api-run-0123456789ab ' ;;
   pg19-*:*'current/deploy/compose.yaml stop -t 120 postgres') touch /pg18-stopped ;;
   pg19-retry:*'current/deploy/compose.yaml up -d --wait --wait-timeout 180 postgres')
     test -f "$PREVIOUS_SECRETS/database.env" && test ! -e /pg19-staged || exit 97
@@ -703,7 +708,7 @@ PY
   unset PYRACAST_RELEASE_RUN PYRACAST_RELEASE_TRY RELEASE_AUTOMATIC
   # Modes that model a try of the Release job; the others run the installer as by hand.
   case $MODE in
-    killed|killed-before-swap|killed-migration-locked|reboot-preflight-fails|second-try-*|killed-promoted*|units-fail-after-promotion*|stray-tempfail)
+    killed|killed-before-swap|killed-migration-locked|reboot-preflight-fails|second-try-*|killed-promoted*|units-fail-after-promotion*|stray-tempfail|one-off-timeout|orphaned-one-off)
       export PYRACAST_RELEASE_RUN=$release_run PYRACAST_RELEASE_TRY=1
       ;;
     invalid-try)
@@ -1178,27 +1183,32 @@ PY
     case $MODE in
       lock-timeout)
         [[ "$result" == 75 ]]
-        grep -Fxq 'Timed out waiting for another release, backup or watchdog operation; nothing was changed.' /result
+        grep -Fxq 'Timed out waiting for another release, backup or watchdog operation; the site was not touched.' /result
         ;;
       lock-error)
         [[ "$result" == 1 ]]
-        grep -Fxq 'The release lock could not be taken; nothing was changed.' /result
+        grep -Fxq 'The release lock could not be taken; the site was not touched.' /result
         ;;
       one-off-timeout)
         [[ "$result" == 75 ]]
-        grep -Fxq 'Timed out waiting for a one-off container to end; nothing was changed.' /result
+        grep -Fxq 'Timed out waiting for a one-off container to end; the site was not touched.' /result
         ;;
       orphaned-one-off)
         [[ "$result" == 2 ]]
-        grep -Fxq 'A one-off container runs without the command that started it: pyracast-api-run-0123456789ab. Let it end or stop it, then release again; nothing was changed.' /result
+        grep -Fxq 'An api one-off container still runs: pyracast-api-run-0123456789ab. Let it end or stop it, then release again; the site was not touched.' /result
         ;;
     esac
     [[ ! -e /var/lib/pyracast/release-blocked ]]
-    [[ -f /migration.json ]]
-    # Only the running one-off's docker client, or the installer's look for one, was called.
+    # A try of a Release run refused here leaves only its claim, which a retry or the next run takes.
     case $MODE in
-      one-off-timeout) [[ "$(cat /calls)" == 'docker compose --env-file /source/release.env -f /source/compose.yaml -f /source/compose.one-off.yaml run --rm --no-deps -T api pyracast hold' ]] ;;
-      orphaned-one-off) [[ "$(cat /calls)" == 'docker ps --filter label=pyracast.one-off --format {{.Names}}' ]] ;;
+      one-off-timeout | orphaned-one-off) grep -Fxq "$release_run" /var/lib/pyracast/release-run ;;
+    esac
+    [[ -f /migration.json ]]
+    # Only the running one-off's docker client, the run's claim, or the installer's look for one-offs.
+    claimed=$'sync -f /var/lib/pyracast/release-run\nsync -f /var/lib/pyracast'
+    case $MODE in
+      one-off-timeout) [[ "$(cat /calls)" == $'docker compose --env-file /source/release.env -f /source/compose.yaml -f /source/compose.one-off.yaml run --rm --no-deps -T api pyracast hold\n'"$claimed" ]] ;;
+      orphaned-one-off) [[ "$(cat /calls)" == "$claimed"$'\n'"docker $ONE_OFF_SCAN" ]] ;;
       *) [[ ! -s /calls ]] ;;
     esac
     [[ "$(readlink /opt/pyracast/current)" == "$old_release" ]]
