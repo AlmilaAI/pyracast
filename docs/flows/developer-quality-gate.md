@@ -15,6 +15,9 @@ land.
   environment; after a change to its header, relock with `uv lock --no-config --script scripts/check_web.py`.
   `PLAYWRIGHT_WEB_PORT=<port> npm --prefix web test` moves the mocked suite's web server off port 3100, so two
   checkouts can run it at once.
+- A transactional test's teardown empties every table but keeps the content types and permissions while
+  they are as Django created them; any other `post_migrate` receiver turns that off
+  (`tests/database_teardown`).
 - Property tests run the reproducible `gate` profile; pin a counterexample found with `explore` by `@example`.
 - After an API change run `npm --prefix web run api:generate` and commit both generated files. Generation
   fails on any schema warning, so a new view declares its serializer or `@extend_schema`. The allauth routes

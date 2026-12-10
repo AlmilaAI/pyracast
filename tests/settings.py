@@ -34,7 +34,9 @@ os.environ.update(
 )
 
 from pyracast.settings import *  # noqa: F403 -- Django settings overlay.
-from pyracast.settings import DATABASES
+from pyracast.settings import DATABASES, INSTALLED_APPS
+
+INSTALLED_APPS = ["tests.database_teardown", *INSTALLED_APPS]
 
 SECRET_KEY = "test-only-not-a-deployment-secret"  # noqa: S105
 ALLOWED_HOSTS = ["testserver", "localhost", "127.0.0.1"]
