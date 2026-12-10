@@ -99,6 +99,17 @@ def mismatched(replay: ReplayPlant, first: date, last: date, *options: str) -> d
     return dict(json.loads(text))
 
 
+def assert_one_tracker_layout(replay: ReplayPlant) -> None:
+    from pyracast.forecast_method.contract import DatedLayout
+    from pyracast.forecast_method.method import OPEN_BLEND_V2_TRACKER
+
+    calls = (*replay.issued_calls, *replay.candidate_calls)
+    assert calls
+    assert {inputs.plant.layouts_by_date for inputs in calls} == {
+        (DatedLayout(HISTORY_FROM, (OPEN_BLEND_V2_TRACKER,)),)
+    }
+
+
 def unpaired(day: dict[str, Any]) -> bool:
     return all(day["pairs"][key] is None for key in VARIANTS)
 
@@ -112,6 +123,7 @@ def test_a_recorded_issue_replays_to_equal_inputs_and_output_scored_as_issued(
     as_issued = accuracy(replay, FIRST, SECOND)
 
     assert document["replay_check"] == {"recorded": 2, "equal": 2, "mismatches": []}
+    assert_one_tracker_layout(replay)
     for day, scored in zip(document["days"], as_issued["days"], strict=True):
         issue = replay.issue_on(date.fromisoformat(day["day"]))
         assert day["a"]["score"] == scored
@@ -142,6 +154,7 @@ def test_a_recorded_issue_of_the_earlier_manifest_shape_replays_equal(
     document = replay.replay_json(FIRST, SECOND, "--candidate", CANDIDATE)
 
     assert document["replay_check"] == {"recorded": 2, "equal": 2, "mismatches": []}
+    assert_one_tracker_layout(replay)
 
 
 def test_a_changed_issued_version_is_a_loud_output_mismatch_and_the_day_is_unpaired(
@@ -1109,3 +1122,61 @@ def test_the_released_method_reproduces_its_stored_rows_through_postgresql(
         figure = issued_hourly_forecast(row, context="replay_forecast_method")
         assert figure
         assert output_reproduced(row.steps, figure, replayed.days[row.target_date])
+
+
+def test_the_candidate_reproduces_the_issued_rows_of_the_live_tracker_hour_by_hour(
+    replay: ReplayPlant,
+) -> None:
+    from pyracast.forecast_method.contract import Site
+    from pyracast.method_forecasts import issue
+    from pyracast.method_forecasts.inputs import Prepared, WeatherSite
+    from pyracast.method_forecasts.replay_reads import output_reproduced, run_arm
+    from pyracast.openmeteo.access import Mode
+    from pyracast.plants.comparison_figure import issued_hourly_forecast
+    from tests.support.method_issues import capacity_of
+    from tests.support.open_blend import fixed_weather_inputs
+
+    targets = (date(2026, 11, 30), date(2026, 12, 1))
+    inputs = fixed_weather_inputs(targets, 395, Site(39, 35, 1000), "Europe/Istanbul")
+    site = WeatherSite(
+        inputs.plant, replay.facts, capacity_of(replay.plant), inputs.slot_at, Mode.PAID
+    )
+    days = [day.isoformat() for day in targets]
+    prepared = Prepared(
+        inputs,
+        {"as_of": inputs.slot_at.isoformat()},
+        {day: {} for day in days},
+        {day: {} for day in days},
+        0,
+    )
+    replay.at(inputs.slot_at)
+    MethodIssue.objects.bulk_create(
+        issue.compute_rows(site, replay.configuration, prepared, lambda: 0.0)
+    )
+
+    candidate = run_arm("open-blend-v3", prepared, site)
+
+    stored = list(
+        MethodIssue.objects.filter(plant=replay.plant, status="issued").order_by("target_date")
+    )
+    assert [(row.target_date, row.version) for row in stored] == [
+        (target, VERSION) for target in targets
+    ]
+    assert candidate.error is None
+    for row in stored:
+        figure = issued_hourly_forecast(row, context="replay_forecast_method")
+        assert figure
+        assert output_reproduced(row.steps, figure, candidate.days[row.target_date])
+
+
+def test_the_command_offers_the_candidate_from_the_registry(replay: ReplayPlant) -> None:
+    replay.at(READ_AT)
+    yesterday = date(2026, 12, 1)
+    arguments = replay.arguments(yesterday, yesterday, "--candidate", "open-blend-v3")
+    arguments[1] = replay.system.member.username
+
+    with pytest.raises(CommandError) as refused:
+        call_command("replay_forecast_method", *arguments)
+
+    assert refused.value.returncode == 2
+    assert str(refused.value) == "An active platform administrator is required."

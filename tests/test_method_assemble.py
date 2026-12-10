@@ -4,6 +4,7 @@ from datetime import UTC, date, datetime, timedelta
 from typing import TYPE_CHECKING, Literal
 
 import pytest
+from django.conf import LazySettings
 
 from tests.support.method_issues import SLOT, capacity_of
 
@@ -94,7 +95,7 @@ def test_evening_icon_is_used_only_for_the_day_after_with_the_usual_history() ->
     ) == ((after, evening.initialised_at),)
 
     history_start = date(2026, 12, 1)
-    plant = PlantFacts(site, zone, (DatedFacts(history_start, 92, 70),))
+    plant = PlantFacts(site, zone, (DatedFacts(history_start, 92, 70),), ())
     history = weather(4, datetime(2026, 11, 30, tzinfo=UTC))
     usual, _ = assemble_with_weather(
         plant, reference, history_start, (history, midnight), (), as_of=reference
@@ -150,7 +151,9 @@ def test_history_uses_the_gate_relation_and_retains_fixed_lead_gaps() -> None:
         weather(5, midnight - timedelta(days=4), kind="fixed_24h", missing=("ghi", 12)),
     )
     history_start = date(2026, 11, 24)
-    plant = PlantFacts(Site(39, 35, 1000), "Europe/Istanbul", (DatedFacts(history_start, 92, 70),))
+    plant = PlantFacts(
+        Site(39, 35, 1000), "Europe/Istanbul", (DatedFacts(history_start, 92, 70),), ()
+    )
     result = assemble(plant, SLOT, history_start, rows, (), as_of=SLOT)
     selected = {run.day: run for run in result.history}
     fixed = selected[history_start]
@@ -186,7 +189,7 @@ def test_history_keeps_night_gaps_and_uses_earlier_runs_for_daylight_gaps(
     midnight = datetime.combine(TODAY, datetime.min.time(), UTC)
     gate = weather(1, midnight - timedelta(days=1), missing=("ghi", missing_hour))
     fallback = weather(2, midnight - timedelta(days=2))
-    plant = PlantFacts(Site(39, 35, 1000), "UTC", (DatedFacts(TODAY, 92, 70),))
+    plant = PlantFacts(Site(39, 35, 1000), "UTC", (DatedFacts(TODAY, 92, 70),), ())
 
     (run,) = assemble(plant, SLOT, TODAY, (gate, fallback), (), as_of=SLOT).history
 
@@ -291,3 +294,55 @@ def test_prepare_reads_every_held_version_at_the_cutoff_and_replays_recorded_row
     assert selected(run + 6 * hour) == first.pk
     assert selected(run + 7 * hour) == second.pk
     assert selected(run + 7 * hour, [first.pk]) == first.pk
+
+
+@pytest.mark.django_db(transaction=True)
+def test_prepare_declares_the_tracker_from_the_first_capacity_row_and_keeps_the_manifest(
+    monkeypatch: pytest.MonkeyPatch, settings: LazySettings
+) -> None:
+    from pyracast.forecast_method.contract import DatedLayout
+    from pyracast.forecast_method.method import OPEN_BLEND_V2_TRACKER
+    from pyracast.method_forecasts.inputs import prepare_recorded_issue
+    from tests.support.forecast_replay import FIRST, HOUR, local_hour, replay_plant
+    from tests.support.method_issues import FACTS, LIVE_SLOT
+
+    replay = replay_plant(monkeypatch, settings)
+    outage_day = date(2026, 11, 26)
+    replay.outage(
+        local_hour(outage_day, 0),
+        None,
+        recorded_at=LIVE_SLOT - HOUR,
+        effect="reduced_capacity",
+        panels_mw=80,
+    )
+    replay.register()
+    for day in (outage_day - timedelta(days=1), outage_day):
+        replay.meters(day, kind="realtime_generation", value="20")
+    replay.morning()
+    issue = replay.issue_on(FIRST)
+
+    prepared = prepare_recorded_issue(issue)
+
+    plant = prepared.inputs.plant
+    first_row, second_row = FACTS
+    assert [fact.first_day for fact in plant.facts_by_date] == [
+        first_row.first_day,
+        outage_day,
+        second_row.first_day,
+    ]
+    assert plant.layouts_by_date == (DatedLayout(first_row.first_day, (OPEN_BLEND_V2_TRACKER,)),)
+    assert set(prepared.manifest) == {
+        "as_of",
+        "site",
+        "history_sha256",
+        "weather_ids",
+        "meter_sha256",
+        "meter_snapshot_ids",
+        "incident_revision_ids",
+        "facts_sha256",
+        "provider_outcomes",
+        "meter_policy",
+        "target_days",
+    }
+    for key in ("history_sha256", "meter_sha256", "facts_sha256"):
+        assert prepared.manifest[key] == issue.inputs[key]

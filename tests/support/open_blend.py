@@ -1,4 +1,5 @@
 import json
+from dataclasses import replace
 from datetime import UTC, date, datetime, time, timedelta
 from math import cos, pi
 from pathlib import Path
@@ -7,11 +8,13 @@ from zoneinfo import ZoneInfo
 
 import numpy as np
 
+from pyracast.forecast_method.chain import ArrayInService, LayoutInService
 from pyracast.forecast_method.contract import (
     SUB_STEPS,
     BoolArray,
     ChainMatrices,
     DatedFacts,
+    DatedLayout,
     DayStatus,
     FloatArray,
     HourSource,
@@ -19,11 +22,13 @@ from pyracast.forecast_method.contract import (
     MemberRun,
     MeterHour,
     MethodInput,
+    PanelArray,
     PlantFacts,
     Site,
     TimeArray,
     WeatherHour,
 )
+from pyracast.forecast_method.method import OPEN_BLEND_V2_TRACKER
 from pyracast.forecast_method.open_blend import world_hours
 
 FIXTURES = Path(__file__).parents[1] / "fixtures" / "forecast_method"
@@ -90,6 +95,25 @@ class ParityFixture(TypedDict):
     cases: list[Case]
 
 
+def tracker_layouts(first_day: date) -> tuple[DatedLayout, ...]:
+    return (DatedLayout(first_day, (OPEN_BLEND_V2_TRACKER,)),)
+
+
+def with_layouts(inputs: MethodInput, *layouts: DatedLayout) -> MethodInput:
+    return replace(inputs, plant=replace(inputs.plant, layouts_by_date=layouts))
+
+
+def one_layout(*arrays: tuple[PanelArray, FloatArray]) -> tuple[LayoutInService, ...]:
+    hours = {dc_mw.size for _, dc_mw in arrays}
+    assert len(hours) == 1
+    return (
+        LayoutInService(
+            slice(0, hours.pop()),
+            tuple(ArrayInService(array, dc_mw) for array, dc_mw in arrays),
+        ),
+    )
+
+
 def read_parity() -> ParityFixture:
     fixture: ParityFixture = json.loads(
         (FIXTURES / "open_blend_parity.json").read_text(encoding="utf-8")
@@ -99,17 +123,19 @@ def read_parity() -> ParityFixture:
 
 def case_inputs(fixture: ParityFixture, case: Case) -> MethodInput:
     plant_record = fixture["plant"]
+    facts = tuple(
+        DatedFacts(
+            date.fromisoformat(str(row["first_day"])),
+            float(row["dc_mw"]),
+            float(row["export_limit_mw"]),
+        )
+        for row in plant_record["facts_by_date"]
+    )
     plant = PlantFacts(
         Site(**plant_record["site"]),
         plant_record["timezone"],
-        tuple(
-            DatedFacts(
-                date.fromisoformat(str(row["first_day"])),
-                float(row["dc_mw"]),
-                float(row["export_limit_mw"]),
-            )
-            for row in plant_record["facts_by_date"]
-        ),
+        facts,
+        tracker_layouts(facts[0].first_day),
     )
     targets = tuple(map(date.fromisoformat, case["target_days"]))
     runs, history = [], []
@@ -188,7 +214,9 @@ def case_chains(
 def synthetic_day_inputs(history_days: int, meter: FloatArray) -> MethodInput:
     slot_day = FIRST_DAY + timedelta(days=history_days)
     target = slot_day + timedelta(days=1)
-    plant = PlantFacts(Site(39, 35, 1000), "UTC", (DatedFacts(FIRST_DAY, 100, 70),))
+    plant = PlantFacts(
+        Site(39, 35, 1000), "UTC", (DatedFacts(FIRST_DAY, 100, 70),), tracker_layouts(FIRST_DAY)
+    )
     history = (_synthetic_run(Member.ICON_GLOBAL, FIRST_DAY),)
     runs = tuple(_synthetic_run(member, target) for member in (Member.ICON_GLOBAL, Member.IFS025))
     first = datetime.combine(FIRST_DAY, datetime.min.time(), UTC)
@@ -232,7 +260,9 @@ def fixed_weather_inputs(
     zone = ZoneInfo(timezone)
     slot_day = targets[0] - day_step
     first_day = slot_day - history_days * day_step
-    plant = PlantFacts(site, timezone, (DatedFacts(first_day, 100, 70),))
+    plant = PlantFacts(
+        site, timezone, (DatedFacts(first_day, 100, 70),), tracker_layouts(first_day)
+    )
     history: list[MemberRun] = []
     runs: list[MemberRun] = []
     meter: list[MeterHour] = []

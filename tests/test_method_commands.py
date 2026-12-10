@@ -688,7 +688,7 @@ def test_the_registry_is_the_method_package_and_forecast_delegates_to_it(
     from pyracast.method_forecasts import issue
 
     inputs = MethodInput(
-        PlantFacts(Site(39, 35, 1000), "Europe/Istanbul", ()), SLOT, (), (), (), ()
+        PlantFacts(Site(39, 35, 1000), "Europe/Istanbul", (), ()), SLOT, (), (), (), ()
     )
 
     def forecast(version: str, received: MethodInput) -> MethodOutput:

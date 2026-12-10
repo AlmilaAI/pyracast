@@ -26,7 +26,7 @@ TARGET = RUN_SLOT.date() + timedelta(days=1)
 def weather_site(monkeypatch: pytest.MonkeyPatch) -> WeatherSite:
     system, plant = neutral_plant(monkeypatch)
     facts = enroll(system, plant, monkeypatch)
-    site = PlantFacts(Site(39, 35, 1000), system.region.timezone, ())
+    site = PlantFacts(Site(39, 35, 1000), system.region.timezone, (), ())
     return WeatherSite(site, facts, capacity_of(facts.plant), RUN_SLOT, Mode.PAID)
 
 

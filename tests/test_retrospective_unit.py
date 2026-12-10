@@ -118,7 +118,7 @@ def test_a_retrospective_day_matches_the_real_live_method_for_tomorrow(
                 member=member,
             )
     site = WeatherSite(
-        PlantFacts(Site(39, 35, 1000), system.region.timezone, ()),
+        PlantFacts(Site(39, 35, 1000), system.region.timezone, (), ()),
         facts,
         capacity_of(facts.plant),
         SLOT,
