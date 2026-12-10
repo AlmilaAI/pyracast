@@ -193,7 +193,7 @@ class ReplayPlant:
     def outage(
         self,
         start: datetime,
-        end: datetime,
+        end: datetime | None,
         *,
         recorded_at: datetime,
         effect: str = "plant_stopped",

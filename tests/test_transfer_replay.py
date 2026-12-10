@@ -5,8 +5,8 @@ from django.utils import timezone
 
 from pyracast.accounts.authorization import Platform
 from pyracast.connections.models import SiteBinding
-from pyracast.irradiance import local_day_bounds
 from pyracast.forecasts.models import ForecastSnapshot
+from pyracast.irradiance import local_day_bounds
 from pyracast.plants.activation import activate_calibration
 from pyracast.plants.incident_forecasts import incident_scenario
 from pyracast.plants.models import ForecastIssuance, Plant, PlantConfiguration
@@ -78,11 +78,13 @@ def test_outage_scenario_replays_the_transfer_model_of_its_saved_forecast(
     }
     scenario = incident_scenario(outlook, DAY, 60, stop + timedelta(minutes=30)).scenario
     assert scenario is not None
-    hours = list(zip(normal["intervals"], scenario["result"]["intervals"], strict=True))
+    result = scenario["result"]
+    assert isinstance(result, dict)
+    hours = list(zip(normal["intervals"], result["intervals"], strict=True))
     before = [(saved_hour, hour) for saved_hour, hour in hours if _at(saved_hour["end"]) <= stop]
     stopped = [hour for saved_hour, hour in hours if _at(saved_hour["start"]) >= stop]
     assert before
     assert all(hour["energy_mwh"] == saved_hour["energy_mwh"] > 0 for saved_hour, hour in before)
     assert stopped
     assert all(hour["energy_mwh"] == 0 for hour in stopped)
-    assert scenario["result"]["model_version"] == normal["model_version"] == MODEL_VERSION
+    assert result["model_version"] == normal["model_version"] == MODEL_VERSION

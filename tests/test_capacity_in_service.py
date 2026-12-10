@@ -179,6 +179,7 @@ def test_two_and_one_stations_of_28_scale_the_panels_in_training_and_forecast(
 
 
 def issued_power(row: MethodIssue) -> list[float | None]:
+    assert row.steps is not None
     return [step["power_mw"] for step in row.steps]
 
 
