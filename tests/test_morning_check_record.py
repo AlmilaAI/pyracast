@@ -18,7 +18,7 @@ def test_the_final_window_check_reports_late_weather_after_the_clock_steps_back(
     day = date(2026, 12, 4)
     member = Member.GFS
     site = WeatherSite(
-        PlantFacts(Site(40, 29, 0), "Europe/Istanbul", ()),
+        PlantFacts(Site(40, 29, 0), "Europe/Istanbul", (), ()),
         PlantMethodFacts(),
         PlantCapacity(),
         reference,
@@ -45,7 +45,7 @@ def test_the_previous_cycle_cannot_replace_the_gate_in_the_check_record(
     evening = datetime(2026, 12, 2, 18, tzinfo=UTC)
     member = Member.ICON_GLOBAL
     site = WeatherSite(
-        PlantFacts(Site(40, 29, 0), "Europe/Istanbul", ()),
+        PlantFacts(Site(40, 29, 0), "Europe/Istanbul", (), ()),
         PlantMethodFacts(),
         PlantCapacity(),
         reference,

@@ -6,6 +6,7 @@ from typing import Literal, TypedDict, cast
 from django.db.models import QuerySet
 
 from pyracast.forecast_method.contract import (
+    DatedLayout,
     Member,
     MeterHour,
     MethodInput,
@@ -13,6 +14,7 @@ from pyracast.forecast_method.contract import (
     Site,
     WeatherHour,
 )
+from pyracast.forecast_method.method import OPEN_BLEND_V2_TRACKER
 from pyracast.hosted_weather.models import HostedRun
 from pyracast.hosted_weather.points import coordinate_decimal, rounded_point
 from pyracast.incidents.capacity_in_service import capacity_in_service, partial_outages
@@ -72,11 +74,11 @@ class RecordedSite(TypedDict):
     timezone: str
 
 
-def plant_facts_from_recorded_site(site: RecordedSite, facts: PlantMethodFacts) -> PlantFacts:
-    """Without dated facts: `prepare` derives them from the capacity and the outages it reads."""
-    return PlantFacts(
-        Site(site["latitude"], site["longitude"], facts.altitude_m), site["timezone"], ()
-    )
+def undated_plant_facts(
+    latitude: float, longitude: float, timezone: str, facts: PlantMethodFacts
+) -> PlantFacts:
+    """Without dated facts or layouts: `prepare` derives them from the capacity and outages."""
+    return PlantFacts(Site(latitude, longitude, facts.altitude_m), timezone, (), ())
 
 
 def read_weather(row: HostedRun) -> StoredWeather:
@@ -169,10 +171,11 @@ def _outages_read(
 
 
 def _plant_in_service(site: WeatherSite, outages: Iterable[IncidentEvidence]) -> PlantFacts:
-    facts = capacity_in_service(
-        capacity_rows(site.capacity), partial_outages(outages), site.plant.timezone
-    )
-    return replace(site.plant, facts_by_date=facts)
+    rows = capacity_rows(site.capacity)
+    facts = capacity_in_service(rows, partial_outages(outages), site.plant.timezone)
+    # Until arrays are declared, every plant served is a tracking plant computed as the v2 tracker.
+    layouts = (DatedLayout(rows[0].first_day, (OPEN_BLEND_V2_TRACKER,)),)
+    return replace(site.plant, facts_by_date=facts, layouts_by_date=layouts)
 
 
 def prepare(
@@ -307,9 +310,10 @@ def recorded_call(row: MethodIssue, *, capacity: PlantCapacity | None = None) ->
     """A given capacity replaces the issue's own, with the dated facts and history it implies."""
     stored = row.inputs
     held = row.capacity if capacity is None else capacity
-    facts = plant_facts_from_recorded_site(stored["site"], row.facts)
+    site: RecordedSite = stored["site"]
+    plant = undated_plant_facts(site["latitude"], site["longitude"], site["timezone"], row.facts)
     return RecordedCall(
-        WeatherSite(facts, row.facts, held, row.reference_at, Mode(row.mode)),
+        WeatherSite(plant, row.facts, held, row.reference_at, Mode(row.mode)),
         datetime.fromisoformat(stored["as_of"]),
         _pinned_ids(stored["meter_snapshot_ids"]),
         _pinned_ids(stored["weather_ids"]),

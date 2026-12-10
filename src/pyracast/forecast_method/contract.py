@@ -23,17 +23,35 @@ class Site:
 
 
 @dataclass(frozen=True)
-class TrackerParams:  # horizontal single axis, backtracking on; degrees, azimuth from north
-    gcr: float = 0.45
-    max_angle: float = 55.0
-    axis_azimuth: float = 180.0
-    albedo: float = 0.20
-    linke_turbidity: float = 3.0
-    diffuse_iam: float = 0.96
-    iam_n: float = 1.526
-    gamma_pdc: float = -0.0035  # per kelvin
-    u_c: float = 29.0
-    u_v: float = 0.0  # W m-2 K-1 and W m-2 K-1 per m s-1
+class FixedMount:
+    tilt: float  # degrees from horizontal
+    azimuth: float  # degrees clockwise from north, the direction the panels face
+
+
+@dataclass(frozen=True)
+class SingleAxisMount:  # horizontal axis
+    axis_azimuth: float  # degrees clockwise from north
+    gcr: float
+    max_angle: float  # degrees either side of horizontal
+    backtrack: bool
+
+
+type Mount = FixedMount | SingleAxisMount
+
+
+@dataclass(frozen=True)
+class PanelArray:
+    dc_share: float  # of the plant's DC in service while the layout is in force
+    mount: Mount
+    gamma_pdc: float  # per kelvin
+    u_c: float
+    u_v: float  # W m-2 K-1 and W m-2 K-1 per m s-1
+
+
+@dataclass(frozen=True)
+class DatedLayout:
+    first_day: date  # plant-local; in force until the next entry
+    arrays: tuple[PanelArray, ...]
 
 
 @dataclass(frozen=True)
@@ -90,6 +108,7 @@ class PlantFacts:
     site: Site
     timezone: str  # IANA name
     facts_by_date: tuple[DatedFacts, ...]
+    layouts_by_date: tuple[DatedLayout, ...]
 
 
 @dataclass(frozen=True)

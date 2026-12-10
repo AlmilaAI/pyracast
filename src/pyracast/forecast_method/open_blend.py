@@ -1,7 +1,8 @@
 from bisect import bisect_right
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, time, timedelta
+from itertools import groupby
 from typing import cast
 from zoneinfo import ZoneInfo
 
@@ -10,9 +11,11 @@ import numpy.typing as npt
 
 from .analog import AnalogDay, analog_day
 from .blend import MIN_MEMBERS, blend_members
+from .chain import ArrayInService, LayoutInService
 from .contract import (
     BoolArray,
     ChainMatrices,
+    DatedLayout,
     DayDiagnostics,
     DayForecast,
     DayStages,
@@ -72,6 +75,10 @@ def _hours(first: date, last: date, zone: ZoneInfo) -> TimeArray:
     )
 
 
+def in_force_on(first_days: Sequence[date], day: date) -> int:
+    return bisect_right(first_days, day) - 1
+
+
 def world_hours(inputs: MethodInput) -> TimeArray:
     zone = ZoneInfo(inputs.plant.timezone)
     days = _world_days(inputs, zone)
@@ -89,7 +96,7 @@ def build_world(inputs: MethodInput, daylight: BoolArray, mid_elevation: FloatAr
     )
     facts = inputs.plant.facts_by_date
     changes = tuple(fact.first_day for fact in facts)
-    by_day = [facts[bisect_right(changes, day) - 1] for day in days]
+    by_day = [facts[in_force_on(changes, day)] for day in days]
     meter = np.full(len(starts), np.nan)
     meter_starts = np.array(
         [_utc_second(hour.start) for hour in inputs.meter], dtype="datetime64[s]"
@@ -106,6 +113,24 @@ def build_world(inputs: MethodInput, daylight: BoolArray, mid_elevation: FloatAr
         meter,
         {(run.member, run.day): run.initialised_at for run in inputs.runs},
     )
+
+
+def layouts_in_service(world: World, layouts: Sequence[DatedLayout]) -> tuple[LayoutInService, ...]:
+    first_days = [layout.first_day for layout in layouts]
+    in_force = [in_force_on(first_days, day) for day in world.days]
+    spans = []
+    for index, group in groupby(range(len(world.days)), key=in_force.__getitem__):
+        day_indices = list(group)
+        start, stop = np.searchsorted(world.day_index, (day_indices[0], day_indices[-1] + 1))
+        if start == stop:
+            continue
+        hours = slice(int(start), int(stop))
+        arrays = tuple(
+            ArrayInService(array, world.dc_mw[hours] * array.dc_share)
+            for array in layouts[index].arrays
+        )
+        spans.append(LayoutInService(hours, arrays))
+    return tuple(spans)
 
 
 def _day_hours(

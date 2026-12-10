@@ -1,9 +1,14 @@
 # Derived from pvlib 0.16.1 irradiance and tracker models. See LICENSE-pvlib.txt.
 from dataclasses import dataclass
+from typing import assert_never
 
 import numpy as np
 
-from .contract import FloatArray, TimeArray, TrackerParams
+from .contract import FixedMount, FloatArray, Mount, SingleAxisMount, TimeArray
+
+ALBEDO = 0.20
+DIFFUSE_IAM = 0.96
+GLASS_REFRACTIVE_INDEX = 1.526
 
 _PEREZ_BINS = (0.0, 1.065, 1.23, 1.5, 1.95, 2.8, 4.5, 6.2)
 _PEREZ_ALLSITES_1990 = np.array(
@@ -29,7 +34,7 @@ class Components:
 
 
 @dataclass(frozen=True)
-class TrackerPlane:
+class Plane:
     tilt: FloatArray
     azimuth: FloatArray
     aoi: FloatArray
@@ -75,38 +80,65 @@ def clear_sky(
     return Components(ghi, dni, ghi - dni * cosine)
 
 
-def tracker_plane(tracker: TrackerParams, zenith: FloatArray, azimuth: FloatArray) -> TrackerPlane:
+def fixed_orientation(mount: FixedMount, shape: tuple[int, ...]) -> tuple[FloatArray, FloatArray]:
+    return np.full(shape, mount.tilt, np.float64), np.full(shape, mount.azimuth, np.float64)
+
+
+def _backtracking_correction(ideal: FloatArray, gcr: float) -> FloatArray:
+    spacing = np.abs((1 / gcr) * np.cos(np.radians(ideal)))
+    correction: FloatArray = np.degrees(-np.sign(ideal) * np.arccos(np.minimum(spacing, 1)))
+    return correction
+
+
+def single_axis_orientation(
+    mount: SingleAxisMount, zenith: FloatArray, azimuth: FloatArray
+) -> tuple[FloatArray, FloatArray]:
     zenith_rad, azimuth_rad = np.radians(zenith), np.radians(azimuth)
-    axis_rad = np.radians(tracker.axis_azimuth)
+    axis_rad = np.radians(mount.axis_azimuth)
     sin_zenith, cos_zenith = np.sin(zenith_rad), np.cos(zenith_rad)
     east, north = sin_zenith * np.sin(azimuth_rad), sin_zenith * np.cos(azimuth_rad)
     across_axis = east * np.cos(axis_rad) - north * np.sin(axis_rad)
     ideal = np.degrees(np.arctan2(across_axis, cos_zenith))
-    spacing = np.abs((1 / tracker.gcr) * np.cos(np.radians(ideal)))
-    correction = np.degrees(-np.sign(ideal) * np.arccos(np.minimum(spacing, 1)))
-    rotation = np.clip(ideal + correction, -tracker.max_angle, tracker.max_angle)
+    tracked = ideal + _backtracking_correction(ideal, mount.gcr) if mount.backtrack else ideal
+    rotation = np.clip(tracked, -mount.max_angle, mount.max_angle)
 
     sin_rotation = np.sin(np.radians(rotation))
     tilt = np.degrees(np.arccos(np.cos(np.radians(rotation))))
     heading = np.degrees(
         np.arctan2(np.cos(-axis_rad) * sin_rotation, np.sin(-axis_rad) * sin_rotation)
     )
-    heading = np.mod(np.where(tilt == 0, tracker.axis_azimuth - 90, heading), 360)
+    heading = np.mod(np.where(tilt == 0, mount.axis_azimuth - 90, heading), 360)
     daylight = zenith <= 90
-    tilt = np.where(daylight, tilt, 0.0)
-    heading = np.where(daylight, heading, 90.0)
+    return np.where(daylight, tilt, 0.0), np.where(daylight, heading, 90.0)
+
+
+def mount_plane(mount: Mount, zenith: FloatArray, sun_azimuth: FloatArray) -> Plane:
+    match mount:
+        case FixedMount():
+            tilt, azimuth = fixed_orientation(mount, zenith.shape)
+        case SingleAxisMount():
+            tilt, azimuth = single_axis_orientation(mount, zenith, sun_azimuth)
+        case _:
+            assert_never(mount)
+    return plane_angles(tilt, azimuth, zenith, sun_azimuth)
+
+
+def plane_angles(
+    tilt: FloatArray, azimuth: FloatArray, zenith: FloatArray, sun_azimuth: FloatArray
+) -> Plane:
+    zenith_rad = np.radians(zenith)
     tilt_rad = np.radians(tilt)
     projection = np.clip(
-        np.cos(tilt_rad) * cos_zenith
-        + np.sin(tilt_rad) * sin_zenith * np.cos(np.radians(azimuth - heading)),
+        np.cos(tilt_rad) * np.cos(zenith_rad)
+        + np.sin(tilt_rad) * np.sin(zenith_rad) * np.cos(np.radians(sun_azimuth - azimuth)),
         -1,
         1,
     )
     aoi = np.degrees(np.arccos(projection))
-    return TrackerPlane(tilt, heading, aoi, projection, zenith, relative_airmass(zenith))
+    return Plane(tilt, azimuth, aoi, projection, zenith, relative_airmass(zenith))
 
 
-def _perez(plane: TrackerPlane, light: Components, extra: FloatArray) -> FloatArray:
+def _perez(plane: Plane, light: Components, extra: FloatArray) -> FloatArray:
     zenith_rad, tilt_rad = np.radians(plane.zenith), np.radians(plane.tilt)
     brightness = light.dhi * plane.airmass / extra
     zenith_term = 1.041 * zenith_rad**3
@@ -145,14 +177,12 @@ def _physical_iam(aoi: FloatArray, index: float) -> FloatArray:
     return np.where(front, incident / ((1 - normal) * np.exp(-0.008)), 0)
 
 
-def effective_irradiance(
-    plane: TrackerPlane, light: Components, extra: FloatArray, tracker: TrackerParams
-) -> FloatArray:
+def effective_irradiance(plane: Plane, light: Components, extra: FloatArray) -> FloatArray:
     direct = np.fmax(light.dni * plane.projection, 0)
     sky = _perez(plane, light, extra)
-    ground = light.ghi * tracker.albedo * (1 - np.cos(np.radians(plane.tilt))) * 0.5
+    ground = light.ghi * ALBEDO * (1 - np.cos(np.radians(plane.tilt))) * 0.5
     return np.maximum(
-        direct * _physical_iam(plane.aoi, tracker.iam_n)
-        + (sky + np.where(np.isnan(ground), 0.0, ground)) * tracker.diffuse_iam,
+        direct * _physical_iam(plane.aoi, GLASS_REFRACTIVE_INDEX)
+        + (sky + np.where(np.isnan(ground), 0.0, ground)) * DIFFUSE_IAM,
         0,
     )

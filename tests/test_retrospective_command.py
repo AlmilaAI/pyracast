@@ -170,7 +170,7 @@ def test_live_input_export_ignores_retrospective_rows_without_live_inputs(
 
     system, _, facts = retrospective_plant(monkeypatch)
     site = WeatherSite(
-        PlantFacts(Site(39, 35, 1000), system.region.timezone, ()),
+        PlantFacts(Site(39, 35, 1000), system.region.timezone, (), ()),
         facts,
         capacity_of(facts.plant),
         SLOT,
