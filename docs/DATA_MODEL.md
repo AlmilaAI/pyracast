@@ -1414,7 +1414,7 @@ erDiagram
         smallint automatic_returns
         varchar_20 last_call
         varchar_12 last_call_status
-        timestamp_with_time_zone attempt_ended_at "nullable"
+        timestamp_with_time_zone response_changed_at "nullable"
     }
     metering_officialschedulemapping {
         bigint id PK

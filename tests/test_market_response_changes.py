@@ -494,7 +494,7 @@ def test_a_changed_plan_answer_is_recorded_counted_and_keeps_its_returns(
         "epias_response_changed",
         1,
     )
-    assert job.attempt_ended_at == FIRST_REQUEST
+    assert job.response_changed_at == FIRST_REQUEST
     assert not OfficialScheduleSnapshot.objects.filter(target_date=job.target_date).exists()
     assert changed_alarm(FIRST_REQUEST) == 1
 
@@ -526,7 +526,7 @@ def test_an_old_plan_day_failing_on_a_return_is_counted_until_its_own_success(
     returned_at = job.available_at
     assert not run_official_schedule_job(job.pk, now=returned_at)
     job.refresh_from_db()
-    assert job.attempt_ended_at == returned_at
+    assert job.response_changed_at == returned_at
     assert changed_alarm(returned_at) == 1
     other = OfficialScheduleJob.objects.get(mapping=job.mapping, target_date=other_day)
     assert run_official_schedule_job(other.pk, now=returned_at)
@@ -628,6 +628,8 @@ def test_a_changed_plan_day_queued_again_stays_counted_until_an_attempt_collects
     assert run_official_schedule_job(job.pk, now=due)
     assert counted_while_running == [1]
     assert changed_alarm(due) == 0
+    assert recheck(system, job, due + RECHECK_WAIT)
+    assert changed_alarm(due + RECHECK_WAIT) == 0
 
 
 def test_a_daily_plan_refused_at_0005_then_collected_raises_no_alarm(
@@ -756,7 +758,7 @@ def test_a_plan_day_a_manual_link_takes_over_is_no_longer_counted(
         available_at=NOW,
         status="failed",
         last_error="epias_response_changed",
-        attempt_ended_at=NOW,
+        response_changed_at=NOW,
     )
     assert changed_alarm(NOW) == 1
     manual_mapping(system, plant)

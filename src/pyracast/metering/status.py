@@ -227,8 +227,8 @@ def connection_reading_days(connection: EpiasConnection, now: datetime) -> set[d
 
 
 def regions_with_changed_market_responses(since: datetime) -> QuerySet[EpiasCollectionJob, int]:
-    """A meter period counts until a later attempt collects it; a plan day until it is stored or
-    another link takes the day over."""
+    """A meter period counts until a later attempt collects it; a plan day, queued again or not,
+    until it is stored or another link takes the day over."""
     period_end = Coalesce("period_end_day", "target_date")
     later_success = EpiasCollectionJob.objects.annotate(period_end=period_end).filter(
         status=EpiasJobStatus.SUCCEEDED,
@@ -252,8 +252,7 @@ def regions_with_changed_market_responses(since: datetime) -> QuerySet[EpiasColl
     preferred = preferred_schedule_mappings(eligible_collection_mappings(), OuterRef("target_date"))
     plans = OfficialScheduleJob.objects.filter(
         Exists(preferred.filter(pk=OuterRef("mapping_id"))),
-        status__in=(EpiasJobStatus.PENDING, EpiasJobStatus.FAILED),
-        last_error=EpiasJobError.RESPONSE_CHANGED,
-        attempt_ended_at__gte=since,
+        status__in=(EpiasJobStatus.PENDING, EpiasJobStatus.RUNNING, EpiasJobStatus.FAILED),
+        response_changed_at__gte=since,
     ).values_list("mapping__plant__region_id", flat=True)
     return meters.union(plans)

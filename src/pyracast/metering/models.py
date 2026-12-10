@@ -346,7 +346,8 @@ class OfficialScheduleJob(models.Model):
     last_call_status = models.CharField(max_length=12, blank=True, default="", db_default="")
     attempts = models.PositiveSmallIntegerField(default=0)
     automatic_returns = models.PositiveSmallIntegerField(default=0)
-    attempt_ended_at = models.DateTimeField(null=True)
+    # Queueing and claiming keep it; only a stored day clears it.
+    response_changed_at = models.DateTimeField(null=True)
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:

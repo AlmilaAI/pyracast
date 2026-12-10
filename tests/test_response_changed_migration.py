@@ -50,6 +50,10 @@ def test_the_forward_migration_keeps_existing_jobs_without_an_attempt_end(
             "EpiasCollectionJob": meter,
             "OfficialScheduleJob": plan,
         }
+        added = {
+            "EpiasCollectionJob": {"attempt_ended_at": None},
+            "OfficialScheduleJob": {"response_changed_at": None},
+        }
         before = {}
         for name, pk in tables.items():
             rows = old.get_model("metering", name)._default_manager
@@ -61,6 +65,6 @@ def test_the_forward_migration_keeps_existing_jobs_without_an_attempt_end(
         new = MigrationExecutor(connection).loader.project_state([NEXT]).apps
         for name, pk in tables.items():
             migrated = new.get_model("metering", name)._default_manager.values().get(pk=pk)
-            assert migrated == {**before[name], "attempt_ended_at": None}
+            assert migrated == {**before[name], **added[name]}
     finally:
         forward()

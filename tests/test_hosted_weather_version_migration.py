@@ -209,7 +209,7 @@ def test_background_upgrade_preserves_acquisitions_and_running_system_state(
         )
         migrated_market = {
             **historical_rows(old, OfficialScheduleJob).values().get(pk=market.pk),
-            "attempt_ended_at": None,
+            "response_changed_at": None,
         }
 
         if not account_released:

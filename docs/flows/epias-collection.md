@@ -42,8 +42,9 @@ Meter readings and first-version production plans (KGÜP) from EPİAŞ; `src/pyr
 - A saved hour sums the verified units' solar plan; a partial or non-solar reply is refused, an empty one
   ignored.
 - A changed market response, judged as for meter readings on the plant's hourly total, stores nothing; the job
-  records it, keeps its automatic returns and stays counted in `market_response_changed` until that day is
-  stored, another link takes the day over, or a day has passed since its last failed attempt.
+  records it, keeps its automatic returns and stays counted in `market_response_changed`, also while a retry,
+  backfill or recheck is queued or running, until that day is stored, another link takes the day over, or a
+  day has passed since its last changed answer.
 
 ## Checks
 - `check_market_responses` and `check_settlement_corrections` are read-only host commands for a platform

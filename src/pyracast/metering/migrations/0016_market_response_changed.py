@@ -23,7 +23,7 @@ class Migration(migrations.Migration):
         ),
         migrations.AddField(
             model_name="officialschedulejob",
-            name="attempt_ended_at",
+            name="response_changed_at",
             field=models.DateTimeField(null=True),
         ),
         migrations.AlterField(

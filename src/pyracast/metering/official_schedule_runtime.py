@@ -98,6 +98,11 @@ def _save_outcome(
     job.save()
 
 
+def _succeed(job: OfficialScheduleJob) -> None:
+    job.response_changed_at = None
+    _save_outcome(job, EpiasJobStatus.SUCCEEDED, "")
+
+
 def _ending_status(reason: str) -> EpiasJobStatus:
     return (
         EpiasJobStatus.AWAITING_PUBLICATION if reason in PUBLICATION_GAPS else EpiasJobStatus.FAILED
@@ -141,7 +146,7 @@ def claim_official_schedule(job_id: int, now: datetime) -> JobLease | None:
         _save_outcome(job, EpiasJobStatus.SUPERSEDED, job.last_error if _is_returning(job) else "")
         return None
     if _stored(job):
-        _save_outcome(job, EpiasJobStatus.SUCCEEDED, "")
+        _succeed(job)
         return None
     if job.retry_until is not None and job.retry_until <= now:
         job.retry_until = None
@@ -221,7 +226,6 @@ def _finish(lease: JobLease, now: datetime, error: Exception | None, *, collecte
     job = _lease_row(lease, now)
     if job is None:
         return False
-    job.attempt_ended_at = now
     job.last_call, job.last_call_status = refused_call(error)
     job.provider_pause_until, rate_limited = provider_cooldown(now, error)
     job.attempts -= int(rate_limited)
@@ -242,7 +246,7 @@ def _finish(lease: JobLease, now: datetime, error: Exception | None, *, collecte
         return False
     if collected or _stored(job):
         job.last_call = job.last_call_status = ""
-        _save_outcome(job, EpiasJobStatus.SUCCEEDED, "")
+        _succeed(job)
         return True
     retryable = not isinstance(error, EpiasError) or error.retryable or awaiting_publication
     if isinstance(error, EpiasCredentialsError):
@@ -260,6 +264,7 @@ def _finish(lease: JobLease, now: datetime, error: Exception | None, *, collecte
         if error is not None and response_changed(error):
             reason = EpiasJobError.RESPONSE_CHANGED
             retryable = False
+            job.response_changed_at = now
         elif error is None:
             reason = EpiasJobError.UNPUBLISHED_DATA
         elif isinstance(error, EpiasError) and str(error) == "epias_official_schedule_partial":
