@@ -14,6 +14,7 @@ from pyracast.forecast_method.contract import (
     Member,
     MethodInput,
     MethodOutput,
+    Mount,
     PanelArray,
     SingleAxisMount,
     Site,
@@ -92,7 +93,7 @@ def test_monthly_layouts_compute_only_the_arrays_in_force_within_the_budget(
     late = DatedLayout(TARGETS[-1] + timedelta(days=1), (never,))
     dated = with_layouts(inputs, *monthly, late)
     plane_hours: list[int] = []
-    mounts: list[Any] = []
+    mounts: list[Mount] = []
     skies: list[int] = []
     member_calls: list[tuple[int, int, int]] = []
     plane_angles, mount_plane, hour_sky = (
@@ -106,7 +107,7 @@ def test_monthly_layouts_compute_only_the_arrays_in_force_within_the_budget(
         plane_hours.append(len(tilt))
         return plane_angles(tilt, *args)
 
-    def recorded_mount(mount: Any, *args: Any) -> Any:
+    def recorded_mount(mount: Mount, *args: Any) -> Any:
         mounts.append(mount)
         return mount_plane(mount, *args)
 
@@ -129,7 +130,7 @@ def test_monthly_layouts_compute_only_the_arrays_in_force_within_the_budget(
 
     hours = len(world_hours(dated))
     assert member_calls == [(4 * hours, 1, hours)] * len(Member)
-    assert never not in mounts
+    assert never.mount not in mounts
     assert Counter(type(mount) for mount in mounts) == {
         FixedMount: 3 * 13 * len(Member),
         SingleAxisMount: 13 * len(Member),

@@ -1,4 +1,4 @@
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, timedelta, timezone, tzinfo
 from math import isfinite
@@ -11,6 +11,7 @@ import pytest
 
 from pyracast.forecast_method import chain, method, sun
 from pyracast.forecast_method.candidates import replay_forecast
+from pyracast.forecast_method.chain import LayoutInService
 from pyracast.forecast_method.contract import (
     ChainMatrices,
     DatedFacts,
@@ -776,26 +777,78 @@ def wind_inputs(refusal_inputs: dict[str, MethodInput]) -> MethodInput:
     return refusal_inputs["unknown version"]
 
 
-def test_shares_that_sum_to_one_are_used_as_given(wind_inputs: MethodInput) -> None:
+@dataclass(frozen=True)
+class _ChainCall:
+    layouts: tuple[LayoutInService, ...]
+    weather: HourlyWeather
+    result: ChainMatrices
+
+
+def _chain_calls(version: str, inputs: MethodInput) -> list[_ChainCall]:
+    calls: list[_ChainCall] = []
+    hourly_chain = chain.hourly_chain
+
+    def recorded(
+        site: Site, layouts: Sequence[LayoutInService], weather: HourlyWeather
+    ) -> ChainMatrices:
+        result = hourly_chain(site, layouts, weather)
+        calls.append(_ChainCall(tuple(layouts), weather, result))
+        return result
+
+    with patch.object(chain, "hourly_chain", recorded):
+        replay_forecast(version, inputs)
+    return calls
+
+
+def _assert_negative_wind_leaves_power_unchanged(
+    calm: list[_ChainCall], windy: list[_ChainCall]
+) -> None:
+    assert len(windy) == len(Member)
+    for before, after in zip(calm, windy, strict=True):
+        negative = after.weather.wind_ms == -3.0
+        assert np.any(negative)
+        assert np.all(after.result.power_mw[negative] > 0)
+        np.testing.assert_array_equal(after.result.power_mw, before.result.power_mw)
+        np.testing.assert_array_equal(after.result.clear_mw, before.result.clear_mw)
+
+
+@pytest.mark.parametrize(
+    "arrays",
+    [
+        (replace(EAST, dc_share=0.1), replace(WEST, dc_share=0.2), replace(ROOF, dc_share=0.7)),
+        (replace(EAST, dc_share=0.4), replace(WEST, dc_share=0.6000000005)),
+    ],
+    ids=["exact", "within-tolerance"],
+)
+def test_shares_that_sum_to_one_are_used_as_given(
+    wind_inputs: MethodInput, arrays: tuple[PanelArray, ...]
+) -> None:
     (layout,) = wind_inputs.plant.layouts_by_date
-    arrays = (replace(EAST, dc_share=0.1), replace(WEST, dc_share=0.2), replace(ROOF, dc_share=0.7))
+    (facts,) = wind_inputs.plant.facts_by_date
 
-    output = replay_forecast(CANDIDATE, with_layouts(wind_inputs, replace(layout, arrays=arrays)))
+    calls = _chain_calls(CANDIDATE, with_layouts(wind_inputs, replace(layout, arrays=arrays)))
 
-    assert [day.day for day in output.days] == list(wind_inputs.target_days)
+    assert len(calls) == len(Member)
+    for call in calls:
+        (in_service,) = call.layouts
+        hours = len(call.weather.starts)
+        assert tuple(array.array for array in in_service.arrays) == arrays
+        for array in in_service.arrays:
+            expected = np.full(hours, facts.dc_mw * array.array.dc_share)
+            np.testing.assert_array_equal(array.dc_mw, expected)
 
 
 @pytest.mark.parametrize("version", [VERSION, CANDIDATE])
 def test_a_negative_wind_is_accepted_where_no_array_reads_wind(
     wind_inputs: MethodInput, version: str
 ) -> None:
-    calm = replay_forecast(version, wind_inputs)
+    calm = _chain_calls(version, wind_inputs)
 
-    windy = replay_forecast(
+    windy = _chain_calls(
         version, replace(wind_inputs, history=_with_wind(wind_inputs.history, -3.0))
     )
 
-    assert windy == calm
+    _assert_negative_wind_leaves_power_unchanged(calm, windy)
 
 
 def test_a_negative_wind_is_refused_only_on_days_whose_layout_reads_wind(
@@ -819,7 +872,23 @@ def test_a_negative_wind_is_refused_only_on_days_whose_layout_reads_wind(
         replace(cooled, first_day=wind_inputs.target_days[-1] + timedelta(days=1)),
     )
 
-    assert replay_forecast(CANDIDATE, before) == replay_forecast(CANDIDATE, inputs)
+    _assert_negative_wind_leaves_power_unchanged(
+        _chain_calls(CANDIDATE, inputs), _chain_calls(CANDIDATE, before)
+    )
     with pytest.raises(ValueError, match="Wind speed must not be negative"):
         replay_forecast(CANDIDATE, on_first_day)
     assert replay_forecast(CANDIDATE, never_in_force).days
+
+
+def test_a_layout_from_a_skipped_local_day_hands_its_hours_to_the_next_layout() -> None:
+    inputs = fixed_weather_inputs((date(2012, 1, 1),), 9, Site(-13.8, -171.8, 2), "Pacific/Apia")
+    (layout,) = inputs.plant.layouts_by_date
+    skipped = date(2011, 12, 30)
+    dated = with_layouts(
+        inputs,
+        layout,
+        replace(layout, first_day=skipped),
+        replace(layout, first_day=skipped + timedelta(days=1)),
+    )
+
+    assert replay_forecast(CANDIDATE, dated) == replay_forecast(CANDIDATE, inputs)
