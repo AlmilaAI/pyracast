@@ -4,6 +4,7 @@ from datetime import date, datetime, timedelta
 from threading import Barrier
 from typing import Any
 
+import httpx
 import pytest
 from django.conf import LazySettings
 from django.db import close_old_connections, connection
@@ -11,7 +12,7 @@ from django.test import Client
 from django.utils import timezone
 
 from pyracast.forecast_method import method
-from pyracast.forecast_method.contract import DatedFacts, MethodInput, Site
+from pyracast.forecast_method.contract import DatedFacts, MethodInput, MethodOutput
 from pyracast.incidents.capacity_in_service import (
     PartialOutage,
     capacity_in_service,
@@ -21,14 +22,13 @@ from pyracast.incidents.evidence import select_incidents
 from pyracast.incidents.models import PlantIncident
 from pyracast.incidents.operations import live_partial_outages
 from pyracast.irradiance import local_day_bounds
-from pyracast.method_forecasts.inputs import Prepared, WeatherSite
-from pyracast.method_forecasts.issue import compute_rows
-from pyracast.openmeteo.access import Mode
+from pyracast.method_forecasts import issue
 from pyracast.plants.capacity import Row, capacity_rows, current_capacity
 from pyracast.plants.models import MethodIssue, ProductionObservation
 from pyracast.regions.zones import ISTANBUL_ZONE
+from tests.support.forecast_replay import fixed_history
+from tests.support.hosted_weather import recorded_history
 from tests.support.method_issues import VERSION, fake_version, recorded_access, weather_transport
-from tests.support.open_blend import fixed_weather_inputs
 from tests.support.plant_capacity import (
     MORNING,
     TODAY,
@@ -63,7 +63,9 @@ def plant_site(
     )
 
 
-def meter_days(site: CapacitySite, first: date, last: date) -> set[datetime]:
+def meter_days(
+    site: CapacitySite, first: date, last: date, energy_mwh: float = 12.0
+) -> set[datetime]:
     configuration = site.plant.current_configuration
     assert configuration is not None
     start, end = midnight(first), midnight(last + DAY)
@@ -74,7 +76,7 @@ def meter_days(site: CapacitySite, first: date, last: date) -> set[datetime]:
             configuration=configuration,
             starts_at=hour,
             ends_at=hour + HOUR,
-            energy_mwh=12.0,
+            energy_mwh=energy_mwh,
             source="Plant meter",
             recorded_by=site.system.member,
         )
@@ -141,25 +143,99 @@ def morning_inputs(
     return issues, first
 
 
+IRRADIANCE = (
+    "shortwave_radiation",
+    "direct_normal_irradiance",
+    "diffuse_radiation",
+    "direct_radiation",
+)
+TRAINING_DAYS = 70
+
+
+def bright_runs(request: httpx.Request) -> httpx.Response:
+    """The recorded runs under a clear sky, so the export limit caps some target hours."""
+    response = recorded_history(request)
+    if "run" not in request.url.params:
+        return response
+    answer = response.json()
+    for field in IRRADIANCE:
+        answer["hourly"][field] = [
+            None if value is None else 2.5 * value for value in answer["hourly"][field]
+        ]
+    return httpx.Response(200, json=answer)
+
+
+@pytest.fixture
+def weather_history() -> None:
+    fixed_history(TODAY - (TRAINING_DAYS + 2) * DAY, TRAINING_DAYS + 2)
+
+
+def trained(site: CapacitySite, monkeypatch: pytest.MonkeyPatch) -> set[datetime]:
+    """A meter history long enough for the released method to fit its levels."""
+    monkeypatch.setattr(timezone, "now", lambda: MORNING - 3 * DAY)
+    return meter_days(site, TODAY - TRAINING_DAYS * DAY, TODAY - DAY, energy_mwh=70.0)
+
+
+def released_morning(
+    site: CapacitySite, monkeypatch: pytest.MonkeyPatch, settings: LazySettings, slot: datetime
+) -> tuple[list[MethodIssue], list[MethodInput]]:
+    """The issue rows of the released method and every input it was given."""
+    monkeypatch.setattr(timezone, "now", lambda: slot)
+    recorded_access(monkeypatch, settings)
+    weather_transport(monkeypatch, bright_runs)
+    calls: list[MethodInput] = []
+
+    def released(version: str, inputs: MethodInput) -> MethodOutput:
+        calls.append(inputs)
+        return method.forecast(version, inputs)
+
+    monkeypatch.setattr(issue, "forecast", released)
+    issues = deliver(site, slot)
+    assert {row.status for row in issues} == {"issued"}
+    return issues, calls
+
+
+def issued_power(row: MethodIssue) -> list[float | None]:
+    assert row.steps is not None
+    return [step["power_mw"] for step in row.steps]
+
+
+def issued_hours(issues: list[MethodIssue]) -> dict[date, list[float | None]]:
+    return {row.target_date: issued_power(row) for row in issues}
+
+
+@pytest.mark.usefixtures("weather_history")
 def test_two_and_one_stations_of_28_scale_the_panels_in_training_and_forecast(
     monkeypatch: pytest.MonkeyPatch, settings: LazySettings
 ) -> None:
     site = plant_site(monkeypatch)
-    metered = meter_days(site, TODAY - 22 * DAY, TODAY - DAY)
+    metered = trained(site, monkeypatch)
     record_outage(site, monkeypatch, MORNING - 2 * MINUTE, **stations_out(TODAY - 20 * DAY, [3, 7]))
     later = record_outage(
         site, monkeypatch, MORNING - MINUTE, **stations_out(TODAY - 10 * DAY, [15])
     )
 
-    issues, inputs = morning_inputs(site, monkeypatch, settings, MORNING)
+    issues, calls = released_morning(site, monkeypatch, settings, MORNING)
 
-    assert metered - {hour.start for hour in inputs.meter} == set()
     facts = (
         DatedFacts(FIRST_ROW, DC, EXPORT),
         DatedFacts(TODAY - 20 * DAY, DC * 26 / STATIONS, EXPORT),
         DatedFacts(TODAY - 10 * DAY, DC * 25 / STATIONS, EXPORT),
     )
-    assert inputs.plant.facts_by_date == facts
+    for inputs in calls:
+        assert inputs.plant.facts_by_date == facts
+        assert metered - {hour.start for hour in inputs.meter} == set()
+    hand_built = [
+        replace(inputs, plant=replace(inputs.plant, facts_by_date=facts)) for inputs in calls
+    ]
+    expected = {
+        day.day: [hour.power_mw for hour in day.hours]
+        for inputs in hand_built
+        for day in method.forecast(VERSION, inputs).days
+    }
+    assert issued_hours(issues) == expected, "nothing after the method scales its hours again"
+    powers = [power for hours in expected.values() for power in hours if power is not None]
+    assert max(powers) == pytest.approx(EXPORT)
     assert {len(row.inputs["incident_revision_ids"]) for row in issues} == {2}
     replayed = exported_inputs(site, MORNING)
 
@@ -176,56 +252,6 @@ def test_two_and_one_stations_of_28_scale_the_panels_in_training_and_forecast(
     )
     assert edited.status_code == 200, edited.content
     assert exported_inputs(site, MORNING) == replayed
-
-
-def issued_power(row: MethodIssue) -> list[float | None]:
-    assert row.steps is not None
-    return [step["power_mw"] for step in row.steps]
-
-
-def test_the_released_method_issues_its_own_hours_on_the_capacity_in_service(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Nothing after the method scales its hours again; the export limit stays the only cap."""
-    site = plant_site(monkeypatch)
-    targets = (TODAY + DAY, TODAY + 2 * DAY)
-    fixture = fixed_weather_inputs(targets, 60, Site(39, 35, 1000), ZONE)
-    history = fixture.plant.facts_by_date[0].first_day
-    hand_built = replace(
-        fixture,
-        plant=replace(
-            fixture.plant,
-            facts_by_date=(
-                DatedFacts(history, DC, EXPORT),
-                DatedFacts(TODAY - 20 * DAY, DC * 26 / STATIONS, EXPORT),
-                DatedFacts(TODAY - 10 * DAY, DC * 25 / STATIONS, EXPORT),
-            ),
-        ),
-        meter=tuple(replace(hour, energy_mwh=3 * hour.energy_mwh) for hour in fixture.meter),
-    )
-    expected = {day.day: day for day in method.forecast(VERSION, hand_built).days}
-    weather_site = WeatherSite(
-        hand_built.plant, site.facts, current_capacity(site.plant.pk), MORNING, Mode.PAID
-    )
-    days = [day.isoformat() for day in targets]
-    prepared = Prepared(
-        hand_built,
-        {"as_of": MORNING.isoformat()},
-        {day: {} for day in days},
-        {day: {} for day in days},
-        0,
-    )
-    monkeypatch.setattr(timezone, "now", lambda: MORNING)
-    configuration = site.plant.current_configuration
-    assert configuration is not None
-
-    rows = compute_rows(weather_site, configuration, prepared, lambda: 0.0)
-
-    assert [(row.target_date, row.status) for row in rows] == [(day, "issued") for day in targets]
-    for row in rows:
-        assert issued_power(row) == [hour.power_mw for hour in expected[row.target_date].hours]
-    powers = [power for row in rows for power in issued_power(row) if power is not None]
-    assert max(powers) == pytest.approx(EXPORT)
 
 
 def test_a_station_back_in_service_ends_its_share_on_that_day(
@@ -251,34 +277,57 @@ def test_a_station_back_in_service_ends_its_share_on_that_day(
     )
 
 
+def comparison(site: CapacitySite, day: date) -> Any:
+    answer = site.client.get(
+        f"{site.plant_url}performance/",
+        {"start_date": day.isoformat(), "end_date": day.isoformat()},
+    )
+    assert answer.status_code == 200, answer.content
+    return answer.json()["days"]
+
+
+def frozen(site: CapacitySite, issues: list[MethodIssue]) -> list[tuple[Any, ...]]:
+    fields = ("pk", "payloads", "outage_scenarios", "steps", "inputs")
+    return list(
+        MethodIssue.objects.filter(pk__in=[row.pk for row in issues])
+        .order_by("pk")
+        .values_list(*fields)
+    )
+
+
+@pytest.mark.usefixtures("weather_history")
 def test_a_late_entry_applies_from_the_faults_first_day_like_one_entered_that_day(
     monkeypatch: pytest.MonkeyPatch, settings: LazySettings
 ) -> None:
     first_day = TODAY - 40 * DAY
+    day_ahead = MORNING - 2 * DAY
+    scored_day = TODAY - DAY
     outage = stations_out(first_day, [5, 9])
     on_time = plant_site(monkeypatch, label="on time")
-    meter_days(on_time, first_day - 2 * DAY, TODAY - DAY)
+    trained(on_time, monkeypatch)
     record_outage(on_time, monkeypatch, midnight(first_day) + MINUTE, **outage)
-    morning_inputs(on_time, monkeypatch, settings, MORNING - DAY)
-    _, expected = morning_inputs(on_time, monkeypatch, settings, MORNING)
+    released_morning(on_time, monkeypatch, settings, day_ahead)
+    on_time_issues, (expected, *_) = released_morning(on_time, monkeypatch, settings, MORNING)
 
     late = plant_site(monkeypatch, label="late")
-    meter_days(late, first_day - 2 * DAY, TODAY - DAY)
-    earlier, _ = morning_inputs(late, monkeypatch, settings, MORNING - DAY)
-    issued_before = [(row.pk, row.payloads, row.inputs) for row in earlier]
+    trained(late, monkeypatch)
+    earlier, _ = released_morning(late, monkeypatch, settings, day_ahead)
+    monkeypatch.setattr(timezone, "now", lambda: MORNING - 2 * MINUTE)
+    scored = comparison(late, scored_day)
+    assert [day["status"] for day in scored] == ["matched"]
+    issued_before = frozen(late, earlier)
     record_outage(late, monkeypatch, MORNING - MINUTE, **outage)
-    _, entered_late = morning_inputs(late, monkeypatch, settings, MORNING)
+    late_issues, (entered_late, *_) = released_morning(late, monkeypatch, settings, MORNING)
 
     assert entered_late.plant.facts_by_date == (
         DatedFacts(FIRST_ROW, DC, EXPORT),
         DatedFacts(first_day, DC * 26 / STATIONS, EXPORT),
     )
-    assert entered_late == expected, "the pure method then issues the same hours"
-    refreshed = MethodIssue.objects.filter(pk__in=[pk for pk, _, _ in issued_before])
-    assert [(row.pk, row.payloads, row.inputs) for row in refreshed.order_by("pk")] == sorted(
-        issued_before, key=lambda row: row[0]
-    )
-    exported_inputs(late, MORNING - DAY)
+    assert entered_late == expected
+    assert issued_hours(late_issues) == issued_hours(on_time_issues)
+    assert frozen(late, earlier) == issued_before
+    assert comparison(late, scored_day) == scored
+    exported_inputs(late, day_ahead)
     exported_inputs(late, MORNING)
 
 
