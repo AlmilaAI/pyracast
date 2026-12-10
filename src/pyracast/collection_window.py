@@ -19,10 +19,9 @@ def next_attempt_start(
 ) -> datetime:
     # The last start lets a lost attempt's lease end before the cut-off, so it is taken again.
     last_start = cut_off - lease
-    if now >= last_start:
+    if proposed < cut_off or now >= last_start:
         return proposed
-    brought_back_to = last_start if pause_until is None else max(last_start, pause_until)
-    return min(proposed, brought_back_to)
+    return last_start if pause_until is None else max(last_start, pause_until)
 
 
 def nightly_window(day: date, timezone_name: str) -> tuple[datetime, datetime] | None:
