@@ -16,7 +16,6 @@ from typing import IO, Any, NamedTuple
 import pytest
 
 from deploy import backup, host, rehearsal, reset_database
-from tests.support.links import link, unlink
 
 BOUNDED_RUN = backup.bounded_run
 POPEN = subprocess.Popen
@@ -643,12 +642,12 @@ def test_one_rehearsal_reads_one_release_while_another_is_promoted(rehearsed: Re
         (releases / name / "deploy").mkdir(parents=True)
         (releases / name / "deploy/bootstrap.sql").write_text(script, encoding="utf-8")
     current = rehearsed.root / "current"
-    link(releases / "first", current)
+    current.symlink_to(releases / "first")
     rehearsed.release = current
 
     def promote() -> None:
-        unlink(current)
-        link(releases / "second", current)
+        current.unlink()
+        current.symlink_to(releases / "second")
 
     rehearsed.docker.on_restore = promote
 

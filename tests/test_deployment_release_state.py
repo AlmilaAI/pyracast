@@ -10,7 +10,6 @@ import pytest
 
 from deploy import host as helpers
 from deploy import release_state
-from tests.support.links import link
 
 REPOSITORY = "us-docker.pkg.dev/project/repo"
 YIELDED = "A restore rehearsal is running, so nothing was pruned; the next release prunes.\n"
@@ -329,7 +328,7 @@ def test_a_rehearsal_that_starts_right_after_pruning_looked_binds_to_a_kept_rele
     host: Host, rehearsal: Rehearsal, docker: list[list[str]]
 ) -> None:
     retired, previous, serving = three_releases(host)
-    link(serving, host.current)
+    host.current.symlink_to(serving)
     release_state.record(host.state, serving, previous)
     bound: list[Path] = []
     rehearsal.on_look = lambda: bound.append(host.current.resolve(strict=True))
