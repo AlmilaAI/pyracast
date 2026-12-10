@@ -562,6 +562,7 @@ def test_upgrade_keeps_every_row_and_builds_the_fresh_catalog(
     for row in after["regions_region"]:
         del row["purge_started_at"]
         del row["purge_warning_sent_at"]
+        assert row.pop("purge_not_before") is None
     assert all(
         row.pop("purge_plant_ids") is row.pop("purge_bindings") is None
         for row in after["regions_region"]
@@ -584,6 +585,7 @@ def test_upgrade_keeps_every_row_and_builds_the_fresh_catalog(
     assert after["incidents_plantincident"]
     assert all(row.pop("idempotency_key") is None for row in after["incidents_plantincident"])
     assert after.pop("accounts_supportvisit") == []
+    assert after.pop("forecasts_restorehold") == []
     assert after.pop("accounts_supportread") == []
     assert after.pop("accounts_supportediting") == []
     assert after.pop("accounts_supportchange") == []

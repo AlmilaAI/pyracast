@@ -6,6 +6,9 @@ order: [ARCHITECTURE.md](../ARCHITECTURE.md#tenancy-and-authorization).
 
 - Each cycle runs every phase in `src/pyracast/orchestration/dispatcher.py`; a failing phase or item never
   stops the others. A phase stores a failure code, never a message, which could carry provider answers.
+- While a database restore's hold stands, no phase runs and only sign-in codes, reset codes and invitations
+  asked for since the restore are published ([backups](host-supervision-and-alerting.md#backups)). A hold
+  that cannot be read publishes nothing.
 - A full queue gets nothing until it drains; the ids wait in the database. The heartbeat renews only after the
   broker answers, so during a broker outage the watchdog restarts the dispatcher.
 - Background loads (weather history, initial production, past days) run one at a time and wait around the

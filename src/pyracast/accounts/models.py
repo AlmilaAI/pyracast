@@ -386,6 +386,8 @@ CODED_MAIL = (
     OutboundMailKind.PASSWORD_RESET_CODE,
     OutboundMailKind.LOGIN_CODE,
 )
+# What a person asks for and waits on: it goes out while a restore holds every other mail.
+REQUESTED_MAIL = (*CODED_MAIL, OutboundMailKind.WORKSPACE_INVITATION)
 # Anyone can trigger these for any address, so the worker sends them within one shared budget.
 ANONYMOUS_MAIL = (OutboundMailKind.UNKNOWN_ACCOUNT, OutboundMailKind.ACCOUNT_ALREADY_EXISTS)
 
@@ -421,6 +423,7 @@ class OutboundMailError(models.TextChoices):
     MAIL_SENDER_FORBIDDEN = MailFailure.SENDER_FORBIDDEN, "Mail sender forbidden"
     MAIL_PREPARATION_FAILED = MailFailure.PREPARATION_FAILED, "Mail preparation failed"
     MAIL_OUTCOME_UNCERTAIN = MailFailure.OUTCOME_UNCERTAIN, "Mail outcome uncertain"
+    RESTORED = "restored", "Delivery could not be confirmed after recovery"
 
 
 class OutboundMail(models.Model):

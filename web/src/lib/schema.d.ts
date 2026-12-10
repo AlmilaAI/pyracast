@@ -1873,6 +1873,7 @@ export interface components {
          *     * `mail_sender_forbidden` - Mail sender forbidden
          *     * `mail_preparation_failed` - Mail preparation failed
          *     * `mail_outcome_uncertain` - Mail outcome uncertain
+         *     * `restored` - Delivery could not be confirmed after recovery
          * @enum {string}
          */
         NotificationDeliveryErrorEnum:
@@ -1894,7 +1895,8 @@ export interface components {
             | "mail_rejected"
             | "mail_sender_forbidden"
             | "mail_preparation_failed"
-            | "mail_outcome_uncertain";
+            | "mail_outcome_uncertain"
+            | "restored";
         /**
          * @description * `pending` - Preparing
          *     * `retry` - Will retry
@@ -2922,7 +2924,7 @@ export interface components {
             stale: boolean | null;
             /** Format: date-time */
             sent_at: string | null;
-            recipient_count: number;
+            recipient_count: number | null;
             recipients: string[] | null;
             recipient_roles:
                 components["schemas"]["AddressRoleOutput"][] | null;

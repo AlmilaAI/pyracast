@@ -195,10 +195,11 @@ apply; otherwise read the Admin Activity audit entry, undo the change and revoke
    instead.
 3. Run `restore --confirm OBJECT` and start no release until it ends: its claim holds off releases and the
    host's recovery only while its marker stands. If interrupted: "A release that fails during maintenance".
-4. The restored database forgets what happened since the dump: mail that waited then can go out again, and the
-   Solcast request ledger misses the requests made since, so the account can exceed its quota; a 402 then
-   pauses it until after UTC midnight ([solcast-collection](flows/solcast-collection.md)). Run no manual
-   Solcast check that day.
+4. Unless the helper knows that nothing served since the archive was dumped, the restore holds mail and
+   scheduled work, ending every session ([what waits](flows/host-supervision-and-alerting.md#backups)).
+   At once, bring members, recipients and invitations to the access intended now. Run
+   `pyracast lift_restore_hold --username ADMIN --dry-run` in `api` (prefix: step 5 below), then again with the
+   `--recovery` and `--suppress-through` it proposes.
 
 ## Database reset and restore
 
@@ -283,9 +284,8 @@ states", then:
    - the recovery's last report is not `unreadable`, and a session, if any, is the marker's (step 2);
    - advice read just now names it:
      `python3 /opt/pyracast/current/deploy/release_recovery.py /etc/pyracast/host.json advice`;
-   - for `restore`: `OBJECT` is the session's `object`, `current` still ends in its `release`, and you give
-     up what was written since that dump, a failed release's customer writes included ("Restore a backup",
-     step 4), and every queued message.
+   - for `restore`: `OBJECT` is the session's `object` and `current` still ends in its `release`; you give up
+     every queued message and all written since that dump ("Restore a backup", step 4).
 
 #### Host recovery states
 

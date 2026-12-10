@@ -679,5 +679,5 @@ def test_the_whole_report_reads_a_fixed_number_of_statements_whatever_the_tenant
     assert_scale_invariant(seed, report, small=1, large=4)
     with captured_statements() as statements:
         report()
-    # BEGIN, SET LOCAL statement_timeout, twelve reads and COMMIT.
-    assert len(statements) <= 15
+    # BEGIN, SET LOCAL statement_timeout, thirteen reads and COMMIT.
+    assert len(statements) <= 16

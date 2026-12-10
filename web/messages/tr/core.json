@@ -445,7 +445,8 @@
             "mail_rejected": "E-posta reddedildi.",
             "mail_sender_forbidden": "Pyracast e-postayı gönderemedi. Pyracast'e yazın: {contact}",
             "mail_preparation_failed": "Pyracast e-postayı gönderemedi.",
-            "mail_outcome_uncertain": "Ulaşıp ulaşmadığını bir alıcıya sorun."
+            "mail_outcome_uncertain": "Ulaşıp ulaşmadığını bir alıcıya sorun.",
+            "restored": "Kurtarma sonrasında e-postanın ulaşıp ulaşmadığı doğrulanamadı"
         },
         "PreparedMessageKind": {
             "current": "Tahmin",

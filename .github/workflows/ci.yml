@@ -733,6 +733,10 @@ jobs:
       - *checkout
       - *cached-uv
       - *sync-project
+      - name: Fetch the released recovery helper the mixed-version control runs
+        id: released_helper
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
+        run: git fetch --no-tags --depth=1 origin c6d7f69b8148880c71afe63e0102724ceca50ca6
       - *start-postgres
       - name: Start RabbitMQ
         id: rabbitmq
@@ -784,6 +788,7 @@ jobs:
           OUTCOME_checkout: ${{ steps.checkout.outcome }}
           OUTCOME_uv: ${{ steps.uv.outcome }}
           OUTCOME_sync: ${{ steps.sync.outcome }}
+          OUTCOME_released_helper: ${{ steps.released_helper.outcome }}
           OUTCOME_database: ${{ steps.database.outcome }}
           OUTCOME_rabbitmq: ${{ steps.rabbitmq.outcome }}
           OUTCOME_tests: ${{ steps.tests.outcome }}

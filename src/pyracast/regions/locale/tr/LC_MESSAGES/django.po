@@ -460,6 +460,9 @@ msgstr "Santrallere dön"
 msgid "Background work"
 msgstr "Arka plan işleri"
 
+msgid "Background work held after a restore"
+msgstr "Geri yüklemeden sonra arka plan işleri bekletiliyor"
+
 msgid "Based on revision"
 msgstr "Esas alınan revizyon"
 
@@ -944,6 +947,9 @@ msgstr "Silinen santraller"
 
 msgid "Delivery"
 msgstr "Gönderim"
+
+msgid "Delivery could not be confirmed after recovery"
+msgstr "Kurtarma sonrasında e-postanın ulaşıp ulaşmadığı doğrulanamadı"
 
 msgid "Delivery deadline exceeded"
 msgstr "Teslim süresi aşıldı"
@@ -2144,6 +2150,13 @@ msgstr "Hiçbir şey değişmedi."
 msgid "Nothing is waiting for review."
 msgstr "İnceleme bekleyen kayıt yok."
 
+msgid ""
+"Nothing the restored database held open is sent and no scheduled work runs "
+"until the operator lifts the hold on the server."
+msgstr ""
+"Geri yüklenen veritabanında bekleyen hiçbir şey gönderilmiyor; operatör "
+"bekletmeyi sunucuda kaldırana kadar zamanlanmış işler çalışmıyor."
+
 msgid "Nothing to retry."
 msgstr "Yeniden denenecek yükleme yok."
 
@@ -2768,6 +2781,9 @@ msgstr "Alıcı sınırı aşıldı"
 
 msgid "Recipients"
 msgstr "Alıcılar"
+
+msgid "Recipients not known"
+msgstr "Alıcılar bilinmiyor"
 
 msgid "Recipients per plant"
 msgstr "Santral başına alıcı"

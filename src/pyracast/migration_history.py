@@ -35,6 +35,7 @@ HISTORY: tuple[tuple[str, str], ...] = (
     ("forecasts", "0010_remove_collection_schedule"),
     ("forecasts", "0011_outage_dispatch_phase"),
     ("forecasts", "0012_preparation_and_background"),
+    ("forecasts", "0013_restore_hold"),
     ("hosted_weather", "0001_initial"),
     ("hosted_weather", "0002_hostedrun_version"),
     ("hosted_weather", "0003_weather_history"),
@@ -91,6 +92,7 @@ HISTORY: tuple[tuple[str, str], ...] = (
     ("notifications", "0019_mailbox_only_bcc"),
     ("notifications", "0020_prepared_message_before_marker_not_valid"),
     ("notifications", "0021_validate_prepared_message_before_marker"),
+    ("notifications", "0022_restored_delivery_and_mail"),
     ("plants", "0001_initial"),
     ("plants", "0002_plant_event_action_and_calibration_error_checks"),
     ("plants", "0003_lease_check_and_observation_trigger"),
@@ -129,4 +131,5 @@ HISTORY: tuple[tuple[str, str], ...] = (
     ("regions", "0010_region_created_audit_and_purge_findings"),
     ("regions", "0011_plant_review_names"),
     ("regions", "0012_independent_approval"),
+    ("regions", "0013_region_purge_not_before"),
 )

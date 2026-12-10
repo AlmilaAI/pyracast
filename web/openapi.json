@@ -8069,10 +8069,11 @@
                     "mail_rejected",
                     "mail_sender_forbidden",
                     "mail_preparation_failed",
-                    "mail_outcome_uncertain"
+                    "mail_outcome_uncertain",
+                    "restored"
                 ],
                 "type": "string",
-                "description": "* `missed_schedule` - Missed schedule\n* `delivery_deadline_exceeded` - Delivery deadline exceeded\n* `cancelled_by_settings_change` - Cancelled by settings change\n* `schedule_or_authority_changed` - Schedule or authority changed\n* `no_recipients` - No recipients\n* `invalid_recipient` - Invalid recipient\n* `recipient_limit_exceeded` - Recipient limit exceeded\n* `definition_trashed` - Plant in recycle bin\n* `interrupted_send` - Interrupted during sending\n* `interrupted_connection` - Interrupted before sending\n* `mail_not_sent` - Mail not sent\n* `mail_configuration_invalid` - Mail configuration invalid\n* `mail_credentials_rejected` - Mail credentials rejected\n* `mail_authorization_revoked` - Mail authorization revoked\n* `mail_rate_limited` - Mail rate limited\n* `mail_rejected` - Mail rejected\n* `mail_sender_forbidden` - Mail sender forbidden\n* `mail_preparation_failed` - Mail preparation failed\n* `mail_outcome_uncertain` - Mail outcome uncertain"
+                "description": "* `missed_schedule` - Missed schedule\n* `delivery_deadline_exceeded` - Delivery deadline exceeded\n* `cancelled_by_settings_change` - Cancelled by settings change\n* `schedule_or_authority_changed` - Schedule or authority changed\n* `no_recipients` - No recipients\n* `invalid_recipient` - Invalid recipient\n* `recipient_limit_exceeded` - Recipient limit exceeded\n* `definition_trashed` - Plant in recycle bin\n* `interrupted_send` - Interrupted during sending\n* `interrupted_connection` - Interrupted before sending\n* `mail_not_sent` - Mail not sent\n* `mail_configuration_invalid` - Mail configuration invalid\n* `mail_credentials_rejected` - Mail credentials rejected\n* `mail_authorization_revoked` - Mail authorization revoked\n* `mail_rate_limited` - Mail rate limited\n* `mail_rejected` - Mail rejected\n* `mail_sender_forbidden` - Mail sender forbidden\n* `mail_preparation_failed` - Mail preparation failed\n* `mail_outcome_uncertain` - Mail outcome uncertain\n* `restored` - Delivery could not be confirmed after recovery"
             },
             "NotificationDeliveryStatusEnum": {
                 "enum": [
@@ -10886,7 +10887,8 @@
                         "nullable": true
                     },
                     "recipient_count": {
-                        "type": "integer"
+                        "type": "integer",
+                        "nullable": true
                     },
                     "recipients": {
                         "type": "array",

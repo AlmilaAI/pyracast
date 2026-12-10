@@ -158,7 +158,7 @@ def test_email_replacement_keeps_marked_headers_and_withdraws_old_from_safe_retr
     history = delivery_envelope(first)
     confirm = pending_address_change(user, NEW)
     candidate = marked.recipient_rows.get(key=OLD)
-    observed: list[tuple[bool, int, str, str, bool]] = []
+    observed: list[tuple[bool, int | None, str, str, bool]] = []
 
     def complete_handoff(message: EmailMessage) -> None:
         assert_wire(message, initial)
