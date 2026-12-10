@@ -80,12 +80,16 @@ const TEXTS = {
         // An estimated scenario holds only a declared full outage; the issued figure already carries partial ones.
         scenarios: {
             estimated: {
+                baseTotal: "Without full outage",
+                baseColumn: "Without full outage (MWh)",
                 total: "With full outage",
                 curve: "without and with the full outage",
                 legend: "Left bar: without full outage. Right bar: with full outage.",
                 column: "With full outage (MWh)",
             },
             other: {
+                baseTotal: "Without outages",
+                baseColumn: "Without outages (MWh)",
                 total: "With outages",
                 curve: "without and with outages",
                 legend: "Left bar: without outages. Right bar: with outages.",
@@ -167,12 +171,16 @@ const TEXTS = {
             `${plant} santralinin ${day} günü aralık başına enerjisi${scenario ? `, ${scenario.curve}` : ""}. Ayrıntılar aralık değerlerinde yer alır.`,
         scenarios: {
             estimated: {
+                baseTotal: "Tam kesinti olmadan",
+                baseColumn: "Tam kesinti olmadan (MWh)",
                 total: "Tam kesinti dahil",
                 curve: "tam kesinti olmadan ve dahil",
                 legend: "Soldaki çubuk: tam kesinti olmadan. Sağdaki çubuk: tam kesinti dahil.",
                 column: "Tam kesinti dahil (MWh)",
             },
             other: {
+                baseTotal: "Kesinti olmadan",
+                baseColumn: "Kesinti olmadan (MWh)",
                 total: "Kesintiler dahil",
                 curve: "kesinti olmadan ve kesintiler dahil",
                 legend: "Soldaki çubuk: kesinti olmadan. Sağdaki çubuk: kesintiler dahil.",
@@ -1170,7 +1178,7 @@ ${notes.map((value) => `<p class="mark">${escape(value)}</p>`).join("")}`;
           ]
         : null;
     const totals = `<div class="totals">
-${total(text, text.total, day.total_mwh, day.partial, format)}
+${total(text, scenario ? scenario.baseTotal : text.total, day.total_mwh, day.partial, format)}
 ${affected ? total(text, scenario.total, affected.total_mwh, affected.partial, format) : ""}
 </div>`;
     if (day.rows.length === 0)
@@ -1178,8 +1186,7 @@ ${affected ? total(text, scenario.total, affected.total_mwh, affected.partial, f
     const interval = intervalFormat(language, day);
     const head = [
         text.interval,
-        text.energy,
-        ...(affected ? [scenario.column] : []),
+        ...(affected ? [scenario.baseColumn, scenario.column] : [text.energy]),
     ];
     const rows = day.rows.map((row) => {
         const cells = [
