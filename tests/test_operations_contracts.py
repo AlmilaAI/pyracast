@@ -16,6 +16,7 @@ from collections import Counter
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
+from urllib.parse import urlsplit
 
 import pytest
 import yaml
@@ -32,6 +33,7 @@ from deploy import (
     host,
     host_contract,
     operations_log,
+    probe_origin,
     probe_origin_pull,
     rehearsal,
     release_state,
@@ -246,6 +248,26 @@ def test_smoke_accepts_the_anonymous_session_contract(
     runpy.run_path(str(fixture))
 
     assert capsys.readouterr().out.strip() == response.json()["csrf_token"]
+
+
+@pytest.mark.django_db
+def test_public_origin_probe_accepts_the_anonymous_session_contract(client: Client) -> None:
+    paths: list[str] = []
+    sleeps: list[float] = []
+
+    def get(url: str) -> tuple[int, bytes]:
+        path = urlsplit(url).path
+        paths.append(path)
+        if path == "/app/":
+            return 200, b"<title>Pyracast</title>"
+        response = client.get(path)
+        return response.status_code, response.content
+
+    problems = probe_origin.probe("https://pyracast.example", get, sleeps.append)
+
+    assert problems == []
+    assert sleeps == []
+    assert "/api/session/" in paths
 
 
 @pytest.mark.django_db
