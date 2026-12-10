@@ -15,9 +15,11 @@ from pyracast.metering.models import (
     EpiasCollectionJob,
     EpiasConnection,
     EpiasSnapshot,
+    OfficialScheduleDiscoveryError,
     OfficialScheduleHour,
     OfficialScheduleJob,
     OfficialScheduleSnapshot,
+    ScheduleDiscoveryJob,
 )
 from pyracast.metering.official_schedule_runtime import (
     reserve_official_schedule_jobs,
@@ -630,6 +632,77 @@ def test_a_changed_plan_day_queued_again_stays_counted_until_an_attempt_collects
     assert changed_alarm(due) == 0
     assert recheck(system, job, due + RECHECK_WAIT)
     assert changed_alarm(due + RECHECK_WAIT) == 0
+
+
+def unpublished_after_a_change_then_retried(
+    system: System, plant: Plant, monkeypatch: pytest.MonkeyPatch
+) -> tuple[OfficialScheduleJob, datetime, datetime]:
+    job, changed_at = changed_once(system, plant, monkeypatch)
+    job.refresh_from_db()
+    returned_at = job.available_at
+    use_plan_market(monkeypatch, lambda _: httpx.Response(200, json={"items": []}))
+    assert not run_official_schedule_job(job.pk, now=returned_at)
+    job.refresh_from_db()
+    assert (job.status, job.last_error, job.response_changed_at) == (
+        "awaiting_publication",
+        "unpublished_data",
+        changed_at,
+    )
+    assert changed_alarm(returned_at) == 1
+    retried_at = returned_at + RECHECK_WAIT
+    assert retry_missed(system, job, retried_at)
+    assert changed_alarm(retried_at) == 1
+    return job, changed_at, retried_at
+
+
+def test_a_changed_plan_day_left_awaiting_publication_is_counted_for_a_day(
+    setup: tuple[System, Plant, JobProvider], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    system, plant, _ = setup
+    _, changed_at, _ = unpublished_after_a_change_then_retried(system, plant, monkeypatch)
+    assert changed_alarm(changed_at + DAY) == 1
+    assert changed_alarm(changed_at + DAY + timedelta(seconds=1)) == 0
+
+
+def test_a_changed_plan_day_left_awaiting_publication_is_counted_until_stored(
+    setup: tuple[System, Plant, JobProvider], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    system, plant, _ = setup
+    job, _, retried_at = unpublished_after_a_change_then_retried(system, plant, monkeypatch)
+    use_plan_market(monkeypatch, plan_answer)
+    assert run_official_schedule_job(job.pk, now=retried_at)
+    assert changed_alarm(retried_at) == 0
+
+
+def test_a_changed_plan_day_set_aside_by_a_mapping_change_stays_counted(
+    setup: tuple[System, Plant, JobProvider], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    system, plant, provider = setup
+    day = TODAY - DAY
+    mapping = automatic_mapping(system, plant, day, NOW, provider_plant_id=22, unit=UNIT)
+    job = OfficialScheduleJob.objects.create(mapping=mapping, target_date=day, available_at=NOW)
+    monkeypatch.setattr("pyracast.background.clock.time.monotonic", lambda: 0.0)
+    provider.result = Decimal(46_000)
+    assert not run_official_schedule_job(job.pk, now=NOW)
+    job.refresh_from_db()
+    assert (job.status, job.last_error, job.automatic_returns) == (
+        "pending",
+        "epias_response_changed",
+        1,
+    )
+    assert mapping.connection_revision is not None
+    ScheduleDiscoveryJob.objects.create(
+        connection_revision=mapping.connection_revision,
+        available_at=NOW,
+        status="failed",
+        last_error=OfficialScheduleDiscoveryError.MAPPING_CHANGED,
+    )
+    returned_at = job.available_at
+    assert not run_official_schedule_job(job.pk, now=returned_at)
+    job.refresh_from_db()
+    assert (job.status, job.response_changed_at) == ("superseded", NOW)
+    assert changed_alarm(returned_at) == 1
+    assert changed_alarm(NOW + DAY + timedelta(seconds=1)) == 0
 
 
 def test_a_daily_plan_refused_at_0005_then_collected_raises_no_alarm(
