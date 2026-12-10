@@ -490,6 +490,21 @@ def test_a_provider_pause_that_ends_after_nine_ends_the_night_at_once(
     assert (job.status, job.last_error) == ("failed", kept_error)
 
 
+@pytest.mark.parametrize(("limited_at", "next_start"), [("08:40", "08:41"), ("08:57", "08:58")])
+def test_a_rate_limit_near_nine_keeps_its_short_pause_and_returns_the_attempt(
+    monkeypatch: pytest.MonkeyPatch, limited_at: str, next_start: str
+) -> None:
+    job = nightly_job_alone(monkeypatch)
+    limited = EpiasError("request_failed", retry_after_seconds=60, http_status=429)
+    market_operator(monkeypatch, refusal(limited))
+
+    assert not run_epias_job(job.pk, now=istanbul(limited_at))
+
+    job.refresh_from_db()
+    assert (job.status, job.attempts) == ("pending", 0)
+    assert job.available_at == istanbul(next_start)
+
+
 def test_a_partial_day_after_the_last_start_ends_the_night_without_a_retry(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
