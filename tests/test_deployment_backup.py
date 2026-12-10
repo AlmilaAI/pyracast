@@ -6,6 +6,7 @@ import re
 import shutil
 import signal
 import subprocess
+import sys
 import tempfile
 import time
 import urllib.request
@@ -22,7 +23,6 @@ from urllib.parse import parse_qs, urlsplit
 import pytest
 
 from deploy import backup, host, operations_log
-from tests.support.processes import interpreter
 
 
 @pytest.mark.parametrize("valid_checksum", [True, False])
@@ -568,7 +568,7 @@ def test_a_bounded_command_left_early_is_killed_and_reaped_at_once(
 
     with pytest.raises(raised):
         backup.bounded_run(
-            [interpreter(), "-c", SLEEPER],
+            [sys.executable, "-c", SLEEPER],
             stdin=None,
             stdout=subprocess.DEVNULL,
             stderr=None,
@@ -613,7 +613,7 @@ def test_a_dump_left_early_removes_its_files_ends_its_backends_and_reports_the_f
         terminated.append(command)
         return subprocess.CompletedProcess(command, 0)
 
-    monkeypatch.setattr(backup, "compose_command", lambda _release: [interpreter(), "-c", SLEEPER])
+    monkeypatch.setattr(backup, "compose_command", lambda _release: [sys.executable, "-c", SLEEPER])
     monkeypatch.setattr(subprocess, "run", run)
     monkeypatch.setattr(signal, "signal", lambda *_args: None)
     monkeypatch.setattr(tempfile, "tempdir", str(temporary))

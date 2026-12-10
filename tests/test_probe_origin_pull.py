@@ -78,8 +78,8 @@ def entrypoint(certificate: Path, behaviour: str) -> Iterator[int]:
                 ) as secure:
                     with contextlib.suppress(ssl.SSLError):
                         secure.do_handshake()
-                    # Closing with unread client bytes resets the connection, and Windows then
-                    # discards the alert the client has not read yet.
+                    # Drain unread client bytes before closing so TCP sends FIN rather than RST
+                    # over the TLS alert.
                     while socket.socket.recv(secure, 4096):
                         pass
 

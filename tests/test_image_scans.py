@@ -389,7 +389,6 @@ PULLED_POSTGRES = f"registry.example/postgres@sha256:{'1' * 64}"
 PULLED_RABBITMQ = f"registry.example/rabbitmq@sha256:{'2' * 64}"
 
 
-@pytest.mark.skipif(os.name == "nt", reason="The scan's bash runs only on the POSIX runner")
 def test_the_scan_names_the_registry_digest_of_a_pulled_image_and_the_id_of_a_built_one(
     tmp_path: Path,
 ) -> None:

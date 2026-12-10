@@ -397,7 +397,6 @@ def test_a_rehearsal_lock_that_cannot_be_opened_or_locked_never_stops_pruning(
     assert capsys.readouterr() == ("", "")
 
 
-@pytest.mark.skipif(os.name == "nt", reason="flock exists only on the POSIX host")
 def test_a_rehearsal_lock_held_by_another_descriptor_makes_pruning_yield_until_it_is_released(
     host: Host,
     command_line: Path,

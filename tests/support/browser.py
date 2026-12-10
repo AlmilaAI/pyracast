@@ -113,7 +113,7 @@ def capture_codes(mailbox: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 
 def run_spec(spec: str, gateway: Gateway, *, origin: str | None = None, **environment: str) -> None:
-    npm = shutil.which("npm.cmd" if os.name == "nt" else "npm")
+    npm = shutil.which("npm")
     assert npm is not None, "Node.js and npm run the browser scenarios"
     port = free_port()
     gateway.frontend = f"http://127.0.0.1:{port}"

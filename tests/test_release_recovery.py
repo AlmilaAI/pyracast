@@ -154,7 +154,6 @@ def recovery(
     (host.environment / "runtime.env").unlink()
     recovery = Recovery(host, commands, boot_id)
     monkeypatch.setattr(operations_log, "report", recovery.report)
-    # Windows cannot open a directory to fsync it; the host is Ubuntu.
     monkeypatch.setattr(postgres_upgrade, "sync_directory", recovery.synced.append)
     return recovery
 
@@ -532,7 +531,6 @@ def test_an_operators_maintenance_is_never_touched_and_never_reported(
     assert recovery.host.marker.read_bytes() == marker
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="fcntl locks exist only on POSIX")
 def test_a_recovery_that_finds_the_release_lock_held_does_nothing(
     recovery: Recovery, monkeypatch: pytest.MonkeyPatch
 ) -> None:

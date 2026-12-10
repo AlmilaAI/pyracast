@@ -5,6 +5,7 @@ import json
 import shutil
 import signal
 import subprocess
+import sys
 import time
 import urllib.request
 from collections.abc import Callable
@@ -16,7 +17,6 @@ import pytest
 
 from deploy import backup, host, rehearsal, reset_database
 from tests.support.links import link, unlink
-from tests.support.processes import interpreter
 
 BOUNDED_RUN = backup.bounded_run
 POPEN = subprocess.Popen
@@ -590,7 +590,7 @@ def test_a_restore_left_early_ends_its_process_at_once_and_removes_the_throwaway
 
     def bounded(_command: list[str], **options: Any) -> None:
         checks.clear()
-        sleeper = [interpreter(), "-c", "import time; time.sleep(20)"]
+        sleeper = [sys.executable, "-c", "import time; time.sleep(20)"]
         BOUNDED_RUN(sleeper, **options)
 
     def checked(path: Path) -> object:

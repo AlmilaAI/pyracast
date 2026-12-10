@@ -99,7 +99,6 @@ def _entries(directory: Path) -> frozenset[str]:
 
 
 def _exists(relative: PurePosixPath) -> bool:
-    """Case-sensitive on every system, so a document passes on Windows only where Ubuntu agrees."""
     current = ROOT
     for part in relative.parts:
         if part not in _entries(current):

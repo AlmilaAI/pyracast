@@ -1434,7 +1434,6 @@ def run_transfer(tmp_path: Path, answers: dict[str, list[object]], automatic: st
     return Transfer(result, [json.loads(line) for line in lines])
 
 
-@pytest.mark.skipif(os.name == "nt", reason="GitHub's step shell runs only on the POSIX runner")
 @pytest.mark.parametrize(
     ("starts", "tries", "status"),
     [
@@ -1465,7 +1464,6 @@ def test_the_job_tries_the_same_release_once_more_only_when_asked_to(
     assert (retried in transfer.result.stdout) is (tries == 2)
 
 
-@pytest.mark.skipif(os.name == "nt", reason="GitHub's step shell runs only on the POSIX runner")
 def test_a_lost_stage_after_a_lost_connection_tries_the_release_once_more(
     tmp_path: Path,
 ) -> None:
@@ -1477,7 +1475,6 @@ def test_a_lost_stage_after_a_lost_connection_tries_the_release_once_more(
     assert transfer.cleaned_stages() == [f"{RUN_STAGE}-1", f"{RUN_STAGE}-2"]
 
 
-@pytest.mark.skipif(os.name == "nt", reason="GitHub's step shell runs only on the POSIX runner")
 @pytest.mark.parametrize("failed", ["stage", "scp"])
 def test_a_failed_transfer_starts_no_release_and_fails_the_job(tmp_path: Path, failed: str) -> None:
     transfer = run_transfer(tmp_path, {failed: [1]}, "true")
@@ -1682,7 +1679,6 @@ def main_with_a_side_branch(tmp_path: Path) -> dict[str, str]:
     return commits
 
 
-@pytest.mark.skipif(os.name == "nt", reason="GitHub's step shell runs only on the POSIX runner")
 @pytest.mark.parametrize("identifier", CODE_RUNNING_RELEASE_JOBS)
 @pytest.mark.parametrize(
     ("authorized", "moves"),

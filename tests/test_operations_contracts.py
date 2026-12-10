@@ -1596,7 +1596,6 @@ def answered_pin(tmp_path: Path, pin: str, answer: list[str], curl_status: int) 
     ).returncode
 
 
-@pytest.mark.skipif(os.name == "nt", reason="The smoke's bash runs only on the POSIX host")
 @pytest.mark.parametrize(
     ("answer", "pin", "passes"),
     [

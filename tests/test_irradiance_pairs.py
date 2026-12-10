@@ -157,12 +157,7 @@ def test_rejects_a_symlink_to_an_input_outside_the_working_directory(
     outside = tmp_path / "outside.json"
     outside.write_text('{"estimated_actuals": []}', encoding="utf-8")
     link = workspace / "linked.json"
-    try:
-        link.symlink_to(outside)
-    except OSError as error:
-        if getattr(error, "winerror", None) == 1314:
-            pytest.skip("Windows symlink creation requires Developer Mode or privilege")
-        raise
+    link.symlink_to(outside)
     monkeypatch.chdir(workspace)
     with pytest.raises(ValueError, match="existing JSON file within the trusted directory"):
         load_pairs(p, link)
