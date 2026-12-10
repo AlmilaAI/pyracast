@@ -40,12 +40,14 @@ async function workspace(
         timezone = "Europe/Istanbul",
         stations = 28,
         language = "en",
+        capacityRows,
     }: {
         configured?: boolean;
         role?: "admin" | "viewer";
         timezone?: string;
         stations?: number | null;
         language?: "en" | "tr";
+        capacityRows?: Schemas["CapacityRowOutput"][];
     } = {},
 ) {
     const paged = <T>(results: T[]) => ({
@@ -111,7 +113,7 @@ async function workspace(
                         parameters: configuration,
                         capacity: {
                             revision: 1,
-                            rows: [
+                            rows: capacityRows ?? [
                                 {
                                     entry: 1,
                                     first_day: "2026-01-01",
@@ -2298,6 +2300,51 @@ test("a day after today is refused before it is sent", async ({ page }) => {
         ),
     ).toBe(true);
     expect(state.incident()).toBeNull();
+});
+
+test("a fault under an earlier capacity row is entered while a later row is planned", async ({
+    page,
+}) => {
+    const row = (
+        entry: number,
+        first_day: string,
+        state: Schemas["CapacityRowOutput"]["state"],
+        inverter_station_count: number,
+    ) => ({
+        entry,
+        first_day,
+        state,
+        dc_capacity_mw: 5,
+        export_limit_mw: 4,
+        inverter_station_count,
+    });
+    const state = await workspace(page, false, {
+        capacityRows: [
+            row(3, "2026-12-01", "planned", 32),
+            row(2, "2026-10-01", "current", 30),
+            row(1, "2026-01-01", "past", 28),
+        ],
+    });
+    await openStationsForm(page);
+    const stations = page.getByRole("checkbox", { name: /^Station \d+$/ });
+    const firstDay = page.getByLabel("First day out", { exact: true });
+    await expect(firstDay).toHaveAttribute("min", "2026-01-01");
+    await expect(stations).toHaveCount(30);
+    await firstDay.fill("2025-12-31");
+    await expect(stations).toHaveCount(0);
+    await firstDay.fill("2026-09-15");
+    await expect(stations).toHaveCount(28);
+    await page
+        .getByRole("checkbox", { name: "Station 28", exact: true })
+        .check();
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(
+        page.getByText("Stations out: 28", { exact: true }),
+    ).toBeVisible();
+    expect(state.incident()).toMatchObject({
+        stations_out: [28],
+        starts_at: "2026-09-14T21:00:00.000Z",
+    });
 });
 
 test("a Turkish administrator is sent to the section named Kurulu güç for a station count", async ({
