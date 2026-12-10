@@ -37,23 +37,21 @@ mail, every other empty entry may stay empty. Plant-specific Solcast accounts an
 the operations console, not in `.env`.
 
 The launcher below starts a missing local PostgreSQL itself (pinned binaries on Windows, a pinned
-Docker image on Ubuntu), and a missing RabbitMQ on Windows only. To start them by hand, pass the
-port `.env` names:
+Docker image on Ubuntu). To start PostgreSQL by hand, pass the port `.env` names:
 
 ```text
 uv run --locked python -m scripts.start_postgres --port 5432
-uv run --locked python -m scripts.start_rabbitmq
 ```
 
-`scripts.start_rabbitmq` is Windows-only. On Ubuntu, run RabbitMQ in Docker:
+Run RabbitMQ in Docker:
 
 ```text
 image=$(python3 deploy/pinned_image.py deploy/rabbitmq/Dockerfile rabbitmq)
 docker run -d --name pyracast-rabbitmq --hostname pyracast-rabbitmq -v pyracast-rabbitmq-data:/var/lib/rabbitmq -p 127.0.0.1:5672:5672 "$image"
 ```
 
-Both helpers are for development only and listen on loopback; the PostgreSQL helper trusts every
-loopback connection.
+The PostgreSQL helper is for development only, listens on loopback and trusts every loopback
+connection.
 
 ## Run locally
 

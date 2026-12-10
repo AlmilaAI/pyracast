@@ -40,7 +40,7 @@ updates:
       # The PostgreSQL release also pins the Windows archive in scripts/start_postgres.py and the upgrade rehearsal.
       - dependency-name: postgres
         update-types: ['version-update:semver-major', 'version-update:semver-minor', 'version-update:semver-patch']
-      # The RabbitMQ release also pins the Windows zip and its SHA-256 in scripts/start_rabbitmq.py.
+      # A RabbitMQ release requires a coordinated update with deploy/test-broker-rollback.sh (see docs/STACK.md).
       - dependency-name: rabbitmq
         update-types: ['version-update:semver-major', 'version-update:semver-minor', 'version-update:semver-patch']
       # A Node.js major needs a coordinated compatibility review and moves the local floor.

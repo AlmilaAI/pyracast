@@ -583,7 +583,6 @@
   "tests/test_sonar_main.py": 0.493,
   "tests/test_stale_account_processes.py": 31.834,
   "tests/test_start_postgres.py": 0.101,
-  "tests/test_start_rabbitmq.py": 0.012,
   "tests/test_started_check_migration.py": 21.795,
   "tests/test_step_up.py": 152.961,
   "tests/test_stored_data_decoding.py": 0.046,
