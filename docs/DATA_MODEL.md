@@ -1323,7 +1323,6 @@ erDiagram
         timestamp_with_time_zone dispatched_at "nullable"
         boolean background
         timestamp_with_time_zone attempt_ended_at "nullable"
-        boolean brought_forward
     }
     metering_epiasconnection {
         bigint id PK

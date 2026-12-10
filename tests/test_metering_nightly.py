@@ -7,7 +7,6 @@ from types import SimpleNamespace
 import pytest
 from django.db import close_old_connections, connection, connections
 
-from pyracast.background.deadlines import DISPATCH_POLL_SECONDS
 from pyracast.epias import TIMEZONE, EpiasCredentialsError, EpiasDay, EpiasError, EpiasPlant
 from pyracast.metering.jobs import (
     EpiasLease,
@@ -22,11 +21,8 @@ from pyracast.metering.scheduler import enqueue_due_epias_jobs
 from pyracast.metering.settlement_directory import refresh_settlement_directory
 from pyracast.plants.models import CalibrationRun
 from pyracast.plants.production import native_production_days, production_total
-from tests.support.domain import NOW
-from tests.support.meter_periods import Meter, attach
 from tests.support.metering import (
     NEXT_NIGHT,
-    PROVIDER_PLANT,
     FixtureClient,
     connect,
     connected,
@@ -35,7 +31,6 @@ from tests.support.metering import (
     unconnected,
 )
 from tests.support.metering_settlement import SettlementClient
-from tests.support.plant_operations import make_plant
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -53,23 +48,20 @@ LAST_START = istanbul("08:55")
 
 
 class MarketOperator(FixtureClient):
-    def __init__(self, *answers: Fetcher, otherwise: Fetcher = day_data) -> None:
+    def __init__(self, *answers: Fetcher) -> None:
         super().__init__()
         self.answers = list(answers)
-        self.otherwise = otherwise
         self.requests = 0
 
     def fetch_day(self, plant: EpiasPlant, day: date, *, deadline: float | None = None) -> EpiasDay:
         assert not connection.in_atomic_block
         self.requests += 1
-        answer = self.answers.pop(0) if self.answers else self.otherwise
+        answer = self.answers.pop(0) if self.answers else day_data
         return answer(plant, day)
 
 
-def market_operator(
-    monkeypatch: pytest.MonkeyPatch, *answers: Fetcher, otherwise: Fetcher = day_data
-) -> MarketOperator:
-    operator = MarketOperator(*answers, otherwise=otherwise)
+def market_operator(monkeypatch: pytest.MonkeyPatch, *answers: Fetcher) -> MarketOperator:
+    operator = MarketOperator(*answers)
     monkeypatch.setattr("pyracast.metering.jobs.get_epias_client", lambda: operator)
     monkeypatch.setattr("pyracast.background.clock.time.monotonic", lambda: 0.0)
     return operator
@@ -100,34 +92,6 @@ def nightly_job_alone(monkeypatch: pytest.MonkeyPatch) -> EpiasCollectionJob:
     assert job.retry_until == CUT_OFF
     EpiasCollectionJob.objects.exclude(pk=job.pk).update(status="succeeded")
     return job
-
-
-def yesterdays_jobs_alone(monkeypatch: pytest.MonkeyPatch, plants: int) -> list[EpiasCollectionJob]:
-    system, *_ = connected(monkeypatch)
-    for number in range(1, plants):
-        meter = Meter(realtime=PROVIDER_PLANT.id + number, code=f"40X{number:013}")
-        _, plant = make_plant(monkeypatch, label=f"neighbour {number}")
-        attach(monkeypatch, plant, system.admin, NOW, meter)
-    identifiers = enqueue_due_epias_jobs(now=NEXT_NIGHT)
-    jobs = list(
-        EpiasCollectionJob.objects.filter(
-            pk__in=identifiers, target_date=NEXT_NIGHT.date() - timedelta(days=1)
-        ).order_by("pk")
-    )
-    assert [job.retry_until for job in jobs] == [CUT_OFF] * plants
-    EpiasCollectionJob.objects.exclude(pk__in=[job.pk for job in jobs]).update(status="succeeded")
-    return jobs
-
-
-def completes_only(job: EpiasCollectionJob) -> Fetcher:
-    def answer(plant: EpiasPlant, day: date) -> EpiasDay:
-        return (
-            day_data(plant, day)
-            if plant.id == job.provider_plant["id"]
-            else partial_day(plant, day)
-        )
-
-    return answer
 
 
 def snapshots_complete(job: EpiasCollectionJob) -> list[bool]:
@@ -564,49 +528,6 @@ def test_a_rate_limit_near_nine_keeps_its_short_pause_and_returns_the_attempt(
     job.refresh_from_db()
     assert (job.status, job.attempts) == ("pending", 0)
     assert job.available_at == istanbul(next_start)
-
-
-@pytest.mark.parametrize("brought_forward", [9, 10])
-def test_attempts_brought_forward_to_the_last_start_leave_an_on_time_read_its_cycle(
-    monkeypatch: pytest.MonkeyPatch, brought_forward: int
-) -> None:
-    on_time, *late = yesterdays_jobs_alone(monkeypatch, brought_forward + 1)
-    operator = market_operator(monkeypatch, partial_day, otherwise=completes_only(on_time))
-    assert not run_epias_job(on_time.pk, now=istanbul("08:28"))
-    for job in late:
-        assert not run_epias_job(job.pk, now=istanbul("08:35"))
-
-    cycle = LAST_START
-    while cycle < CUT_OFF:
-        for identifier in pending_epias_ids(cycle):
-            run_epias_job(identifier, now=cycle)
-        cycle += timedelta(seconds=DISPATCH_POLL_SECONDS)
-    assert pending_epias_ids(CUT_OFF) == []
-
-    on_time.refresh_from_db()
-    assert on_time.status == "succeeded"
-    assert snapshots_complete(on_time) == [False, True]
-    read_again = EpiasCollectionJob.objects.filter(pk__in=[job.pk for job in late], attempts=2)
-    assert read_again.count() == 9
-    assert operator.requests == 2 + brought_forward + 9
-
-
-def test_a_rate_limited_attempt_brought_forward_stays_behind_an_on_time_read(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    on_time, late = yesterdays_jobs_alone(monkeypatch, 2)
-    limited = EpiasError("request_failed", retry_after_seconds=60, http_status=429)
-    market_operator(monkeypatch, partial_day, partial_day, refusal(limited))
-    assert not run_epias_job(on_time.pk, now=istanbul("08:26:30"))
-    assert not run_epias_job(late.pk, now=istanbul("08:35"))
-
-    assert pending_epias_ids(LAST_START) == [late.pk]
-    assert not run_epias_job(late.pk, now=LAST_START)
-    late.refresh_from_db()
-    assert (late.status, late.attempts, late.available_at) == ("pending", 1, istanbul("08:56"))
-
-    assert not run_epias_job(late.pk, now=istanbul("08:56:30"))
-    assert pending_epias_ids(istanbul("08:56:30")) == [on_time.pk]
 
 
 def test_a_partial_day_after_the_last_start_ends_the_night_without_a_retry(

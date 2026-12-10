@@ -238,8 +238,6 @@ class EpiasCollectionJob(models.Model):
     attempts = models.PositiveSmallIntegerField(default=0)
     available_at = models.DateTimeField()
     retry_until = models.DateTimeField(null=True)
-    # Moved from past retry_until to just before it: dispatched only in cycles no on-time job needs.
-    brought_forward = models.BooleanField(default=False, db_default=False)
     last_error = models.CharField(max_length=40, choices=EpiasJobError, blank=True, default="")
     last_call = models.CharField(max_length=20, choices=MarketCall, blank=True, default="")
     last_call_status = models.CharField(max_length=12, blank=True, default="")

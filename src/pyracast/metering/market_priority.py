@@ -57,8 +57,6 @@ def _daily_meter() -> Q:
 def meter_priority(job: EpiasCollectionJob) -> int:
     if job.retry_until is None:
         return 5
-    if job.brought_forward:
-        return 1
     if (
         job.source_kind == EpiasSourceKind.REALTIME_GENERATION
         and job.target_date == job.scheduled_for.astimezone(TIMEZONE).date() - timedelta(days=1)
@@ -150,21 +148,18 @@ def leading(now: datetime, *, background_meter_id: int | None = None) -> Candida
         .values_list("pk", "retry_until")
         .first()
     )
-    on_time = meters.filter(brought_forward=False)
     urgent = [
         candidate
         for candidate in (
             Candidate(PLAN, plan[0], 0, plan[1]) if plan and plan[1] else None,
-            _first_meter(on_time.filter(_daily_meter()), 0, "retry_until"),
+            _first_meter(meters.filter(_daily_meter()), 0, "retry_until"),
         )
         if candidate
     ]
     if urgent:
         return min(urgent, key=Candidate.order)
-    if nightly := _first_meter(on_time.filter(retry_until__isnull=False), 1, "available_at"):
+    if nightly := _first_meter(meters.filter(retry_until__isnull=False), 1, "available_at"):
         return nightly
-    if spare := _first_meter(meters.filter(brought_forward=True), 1, "available_at"):
-        return spare
     discovery = (
         ScheduleDiscoveryJob.objects.filter(due(now))
         .order_by("available_at", "pk")

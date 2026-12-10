@@ -176,7 +176,9 @@ def claim_epias_job(
                 Plant.objects.filter(pk=job.plant_id).update(last_background_served_at=now)
             token = take(job, EpiasJobStatus.RUNNING, now, LEASE_DURATION)
             if job.retry_until is not None:
-                _start_before_cut_off(job, now, now + NIGHT_RETRY_DELAY, job.retry_until)
+                job.available_at = next_attempt_start(
+                    now, now + NIGHT_RETRY_DELAY, job.retry_until, LEASE_DURATION
+                )
             job.save()
             grant(METER, job.pk, token, now + LEASE_DURATION)
             return EpiasLease(job, token)
@@ -242,27 +244,14 @@ def _partial_data_retry_at(job: EpiasCollectionJob, now: datetime) -> datetime:
     return now + timedelta(minutes=30 * 2 ** (job.attempts - 1))
 
 
-def _start_before_cut_off(
-    job: EpiasCollectionJob,
-    now: datetime,
-    proposed: datetime,
-    cut_off: datetime,
-    *,
-    pause_until: datetime | None = None,
-) -> None:
-    job.available_at = next_attempt_start(
-        now, proposed, cut_off, LEASE_DURATION, pause_until=pause_until
-    )
-    job.brought_forward = job.brought_forward or job.available_at < cut_off <= proposed
-
-
 def _schedule_retry(
     job: EpiasCollectionJob, now: datetime, at: datetime, *, pause_until: datetime | None = None
 ) -> None:
-    if job.retry_until is None:
-        job.available_at = at
-    else:
-        _start_before_cut_off(job, now, at, job.retry_until, pause_until=pause_until)
+    job.available_at = (
+        at
+        if job.retry_until is None
+        else next_attempt_start(now, at, job.retry_until, LEASE_DURATION, pause_until=pause_until)
+    )
     job.status = EpiasJobStatus.PENDING
     if (job.retry_until is not None and job.available_at >= job.retry_until) or (
         not _nightly_retry(job) and PROVIDER_JOB.exhausted(job.attempts)
