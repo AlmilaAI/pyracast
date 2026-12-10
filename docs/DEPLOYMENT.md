@@ -6,7 +6,8 @@ that deletes each generation seven days after creation, as the public legal text
 point-in-time recovery and no failover. A release keeps the site in maintenance while it migrates and may run
 at any time. On the VM, `compose` is `docker compose --env-file deploy/release.env -f deploy/compose.yaml` run
 as root from `/opt/pyracast/current`; `pyracast` commands run in `api` (`compose exec api pyracast`;
-`replay_forecast_method` in `compose run --rm --no-deps -T api`).
+`replay_forecast_method` in `compose run --rm --no-deps -T api`, a one-off the watchdog neither watches nor
+heals).
 
 ## First setup
 
@@ -107,8 +108,8 @@ and release the file as a runtime change.
   in that order and leave `postgres`, `rabbitmq`, `gateway` and `maintenance` running.
 - To redeploy `main`, run **Actions → CI → Run workflow → main**; if its Release reports "Nothing to release",
   run **Actions → Release → Run workflow → main**. On exit 3, follow "A release that fails during
-  maintenance"; dispatch only as its branch says. A Release refused for want of an unexpired image artifact
-  needs CI run on `main` first.
+  maintenance"; dispatch only as its branch says. A Release refused without an unexpired image artifact
+  needs CI on `main` first.
 - Never use `migrate --fake` or automatic reverse migrations; never delete or prune a data volume.
 - Rollback is a reviewed revert on `main` whose code fits the current schema; an image tag cannot undo a
   schema.
@@ -260,8 +261,8 @@ states", then:
      `curl -f https://DOMAIN/health/ready/` answers, then end a remaining session with
      `python3 /opt/pyracast/current/deploy/release_record.py /etc/pyracast/host.json end`.
    - The upgrade checkpoint is this maintenance's: "Major-upgrade recovery".
-   - A claim: while the marker stands and `docker ps` lists no long-running application container (a one-off
-     `…-run-…` one does not serve), run its `restore` again under step 4. Otherwise it reached its start: do
+   - A claim: while the marker stands and `docker ps` lists no application container but a one-off
+     (`…-run-…`), run its `restore` again under step 4. Otherwise it reached its start: do
      not replay it; run `rm -f /var/lib/pyracast/release-blocked`, then the first branch.
    - `current` moved to the session's `target`: the host finishes it (`pyracast_release_recovered`:
      `promoted`). Under a uuid marker or after `attempts_spent`, run

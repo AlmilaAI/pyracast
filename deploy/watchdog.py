@@ -131,6 +131,15 @@ class Run:
         return None
 
 
+def supervised_service(container: dict[str, Any]) -> str | None:
+    labels = container["Config"]["Labels"]
+    # `ps --all` lists `compose run` containers, which carry their service's label and health check.
+    if labels.get("com.docker.compose.oneoff") == "True":
+        return None
+    service = labels.get("com.docker.compose.service")
+    return service if service in SERVICES else None
+
+
 def inspect_containers(run: Run, compose: list[str]) -> dict[str, dict[str, Any]]:
     listed = run.command([*compose, "ps", "--all", "--quiet"], capture_output=True, check=True)
     identifiers = listed.stdout.split()
@@ -140,7 +149,7 @@ def inspect_containers(run: Run, compose: list[str]) -> dict[str, dict[str, Any]
     return {
         service: container
         for container in json.loads(inspected.stdout)
-        if (service := container["Config"]["Labels"].get("com.docker.compose.service")) in SERVICES
+        if (service := supervised_service(container)) is not None
     }
 
 
