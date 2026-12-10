@@ -616,8 +616,15 @@ def test_a_plan_day_a_manual_link_takes_over_is_no_longer_counted(
     assert changed_alarm(NOW) == 0
 
 
-def test_an_hour_exactly_ten_times_the_power_ceiling_is_stored(
-    monkeypatch: pytest.MonkeyPatch,
+@pytest.mark.parametrize(
+    ("value", "status", "stored"),
+    [
+        pytest.param(4.1, "succeeded", ["4.1"], id="exactly-ten-times"),
+        pytest.param(4.100001, "failed", [], id="just-above"),
+    ],
+)
+def test_an_hour_is_refused_only_above_ten_times_the_power_ceiling(
+    monkeypatch: pytest.MonkeyPatch, value: float, status: str, stored: list[str]
 ) -> None:
     job = nightly_job(monkeypatch)
     administrator = EpiasConnection.objects.get().connected_by
@@ -630,13 +637,13 @@ def test_an_hour_exactly_ten_times_the_power_ceiling_is_stored(
         revision=2,
         recorded_at=NOW,
     )
-    use_market(monkeypatch, hour_of(4.1))
-    assert run_admitted_epias_job(job.pk, now=NEXT_NIGHT)
+    use_market(monkeypatch, hour_of(value))
+    run_admitted_epias_job(job.pk, now=NEXT_NIGHT)
     job.refresh_from_db()
-    assert (job.status, EpiasSnapshot.objects.get(job=job).readings[12]["total_mwh"]) == (
-        "succeeded",
-        "4.1",
-    )
+    assert job.status == status
+    assert [
+        snapshot.readings[12]["total_mwh"] for snapshot in EpiasSnapshot.objects.filter(job=job)
+    ] == stored
 
 
 def test_plan_units_within_the_bound_alone_are_refused_when_their_sum_is_not(
