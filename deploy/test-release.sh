@@ -226,9 +226,11 @@ cat >/mock-bin/flock <<'SH'
 #!/bin/bash
 # The installer's lock waits: the lock modes model the release lock (9), the one-off modes the one-off lock (8).
 case "$MODE:$1:${!#}" in
-  lock-*:--timeout:9 | one-off-*:--timeout:8)
+  lock-*:--timeout:9 | one-off-*:--timeout:8 | second-try-after-stale-withdrawal:--timeout:9)
+    # The stale-withdrawal mode's first try times out on the release lock; its second try takes it.
+    if [[ $MODE == second-try-after-stale-withdrawal && $RUN != 1 ]]; then exec /usr/bin/flock "$@"; fi
     printf 'attempt\n' >/lock-attempt
-    if [[ $MODE == *-timeout ]]; then
+    if [[ $MODE == *-timeout || $MODE == second-try-after-stale-withdrawal ]]; then
       exec /usr/bin/flock --timeout 0.2 "${@:3}"
     fi
     if [[ $MODE == lock-error ]]; then exit 64; fi
@@ -378,6 +380,9 @@ case "$*" in
     ;;
   *' ps --all --quiet rabbitmq') if [[ -s /broker-image ]]; then echo rabbitmq-container; fi ;;
   'inspect --format {{.Image}} rabbitmq-container') printf 'id:%s\n' "$(cat /broker-image)" ;;
+  'inspect rabbitmq-container')
+    printf '[{"Image": "id:%s", "Config": {"Labels": {"com.docker.compose.service": "rabbitmq", "com.docker.compose.oneoff": "False"}}}]\n' "$(cat /broker-image)"
+    ;;
   'image inspect --format {{.Id}} '*) printf 'id:%s\n' "${!#}" ;;
   *query_to_xml*) printf 'django_migrations 40\nplants_plant 3\n' ;;
   *'FROM pg_roles WHERE rolname IN'*) printf '2\n' ;;
@@ -455,7 +460,7 @@ run_release() {
     run_cancelled_release
     return
   fi
-  if [[ $MODE != lock-* && $MODE != one-off-* ]]; then
+  if [[ $MODE != lock-* && $MODE != one-off-* && ! ($MODE == second-try-after-stale-withdrawal && $RUN == 1) ]]; then
     bash -c 'printf "%s\n" "$$" >/installer-pid; exec bash /source/install-release.sh "$@"' installer \
       "$revision" "${images[@]}" /fixture /migration.json
     return
@@ -610,16 +615,17 @@ release_printed() {
   grep -Fq 'Release the same revision or a forward fix.' "${1:-/result}"
   if grep -q 'reset_database.py' "${1:-/result}"; then return 1; fi
 }
-# The broker record names this maintenance's marker and the candidate's broker image only.
+# The broker record names this maintenance's marker, the release in current when the broker
+# data was opened, and the candidate's broker image only.
 broker_opened_by_candidate() {
-  /usr/local/bin/python3 - /var/lib/pyracast/broker-opened.json /var/lib/pyracast/release-blocked "$rabbitmq_image" <<'PY'
+  /usr/local/bin/python3 - /var/lib/pyracast/broker-opened.json /var/lib/pyracast/release-blocked "$rabbitmq_image" "${old_release##*/}" <<'PY'
 import hashlib
 import json
 import sys
 from pathlib import Path
 record = json.loads(Path(sys.argv[1]).read_text())
 marker = hashlib.sha256(Path(sys.argv[2]).read_bytes()).hexdigest()
-assert record == {'marker': marker, 'images': [sys.argv[3]]}, record
+assert record == {'marker': marker, 'release': sys.argv[4], 'images': [sys.argv[3]]}, record
 PY
 }
 # The attempt that created the marker recorded its revision and when the block began, in UTC.
@@ -681,7 +687,7 @@ forward_after_reboot() {
   absent "$new_release/deploy/compose.yaml up"
   cmp /rows-after /database.rows
 }
-for MODE in killed-recovery-cleanup resume-after-broker-failed mixed-handoff interrupted-restore pg19-success pg19-stage-fails pg19-write-fails pg19-retry pg19-resume-promoted pg19-resume-same pg19-resume-sync-fails pg19-foreign-marker preflight deploy-check plan secrets units-invalid metadata check-secrets image public-broker live-artifact redeploy-preflight drain backup support-postgres support-rabbit resume-failed resume-unready stop-failed switch maintenance-backup migration legacy-migration health tls response success prune first-success redeploy final-start first-backup killed-backup killed lock-wait lock-timeout maintenance-success maintenance-migration maintenance-replaced maintenance-prepared maintenance-record-invalid record-invalid retry-migration retry-held retry-backup recovered cancelled origin-pull origin-pull-edge origin-pull-challenge first-origin-pull first-origin-pull-edge lock-error stray-tempfail killed-before-swap killed-migration-locked reboot-preflight-fails second-try-after-reset second-try-after-restore second-try-operator-marker second-try-after-prepare held-then-rebooted killed-promoted killed-promoted-retry-first killed-promoted-recovery-fails killed-promoted-after-reset units-fail-after-promotion units-fail-after-promotion-uuid finished-unacknowledged finished-unacknowledged-unready invalid-try one-off-wait one-off-timeout orphaned-one-off; do
+for MODE in killed-recovery-cleanup resume-after-broker-failed mixed-handoff interrupted-restore pg19-success pg19-stage-fails pg19-write-fails pg19-retry pg19-resume-promoted pg19-resume-same pg19-resume-sync-fails pg19-foreign-marker preflight deploy-check plan secrets units-invalid metadata check-secrets image public-broker live-artifact redeploy-preflight drain backup support-postgres support-rabbit resume-failed resume-unready stop-failed switch maintenance-backup migration legacy-migration health tls response success prune first-success redeploy final-start first-backup killed-backup killed lock-wait lock-timeout maintenance-success maintenance-migration maintenance-replaced maintenance-prepared maintenance-record-invalid record-invalid retry-migration retry-held retry-backup recovered cancelled origin-pull origin-pull-edge origin-pull-challenge first-origin-pull first-origin-pull-edge lock-error stray-tempfail killed-before-swap killed-migration-locked reboot-preflight-fails second-try-after-reset second-try-after-restore second-try-after-stale-withdrawal second-try-operator-marker second-try-after-prepare held-then-rebooted killed-promoted killed-promoted-retry-first killed-promoted-recovery-fails killed-promoted-after-reset units-fail-after-promotion units-fail-after-promotion-uuid finished-unacknowledged finished-unacknowledged-unready invalid-try one-off-wait one-off-timeout orphaned-one-off; do
   export MODE RUN=1
   cp /host.json /etc/pyracast/host.json
   if [[ $MODE == *origin-pull* ]]; then
@@ -716,6 +722,10 @@ PY
       ;;
   esac
   if [[ $MODE == second-try-operator-marker ]]; then PYRACAST_RELEASE_TRY=2; fi
+  # An operator's abort or restore, completed before this run, withdrew another run's claim.
+  if [[ $MODE == second-try-after-stale-withdrawal ]]; then
+    printf 'withdrawn %s\n' "$revision-76-1" >/var/lib/pyracast/release-run
+  fi
   if [[ $MODE == killed-promoted || $MODE == killed-promoted-retry-first || $MODE == killed-promoted-recovery-fails ]]; then
     export RELEASE_AUTOMATIC=1
   fi
@@ -848,6 +858,7 @@ PY
         RELEASE_AUTOMATIC=$automatic next_run 1
         [[ "$result" == 2 && ! -s /calls ]]
         grep -Fq 'An interrupted restore holds this maintenance; a release now would start on a partly restored database.' /result
+        grep -Fq "Run $tool restore --confirm postgres/restore-archive.dump again first." /result
         grep -Fxq reset-session /var/lib/pyracast/release-blocked
         grep -Fxq 'restore archive' /var/lib/pyracast/reset/restore-archive.dump
         grep -Fq '"restoring": true' "$session"
@@ -918,8 +929,8 @@ PY
       ;;
     second-try-after-restore)
       [[ "$result" == 137 && -f /migration-entered ]]
-      # A completed restore withdraws the claim and removes the marker and the session.
-      printf 'withdrawn\n' >/var/lib/pyracast/release-run
+      # A completed restore withdraws this run's claim and removes the marker and the session.
+      printf 'withdrawn %s\n' "$release_run" >/var/lib/pyracast/release-run
       rm -f /var/lib/pyracast/release-blocked "$session"
       rm -rf /run/pyracast
       run_entries >/run-before
@@ -928,6 +939,16 @@ PY
       grep -Fxq "$retry_refused" /result
       [[ "$(readlink /opt/pyracast/current)" == "$old_release" ]]
       run_entries | cmp - /run-before
+      continue
+      ;;
+    second-try-after-stale-withdrawal)
+      [[ "$result" == 75 && ! -e /var/lib/pyracast/release-blocked ]]
+      grep -Fxq 'Timed out waiting for another release, backup or watchdog operation; the site was not touched.' /result
+      grep -Fxq "withdrawn $revision-76-1" /var/lib/pyracast/release-run
+      RELEASE_AUTOMATIC=1 PYRACAST_RELEASE_TRY=2 next_run 2
+      [[ "$result" == 0 && ! -e /var/lib/pyracast/release-blocked ]]
+      grep -Fxq "$release_run" /var/lib/pyracast/release-run
+      [[ "$(readlink /opt/pyracast/current)" == "$new_release" ]]
       continue
       ;;
     second-try-operator-marker)

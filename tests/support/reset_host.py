@@ -1,4 +1,6 @@
+import dataclasses
 import gzip
+import hashlib
 import json
 import subprocess
 import sys
@@ -24,6 +26,95 @@ CANDIDATE_BROKER = "registry.example/rabbitmq@sha256:" + "7" * 64
 POSTGRES_MOUNT = "/var/lib/postgresql"
 # What the restored database's hold command prints for the operator.
 HOLD_RECOVERY = "Recovery id: 5b0c4f7e-2f61-4c37-9a51-3d6c0e7b9a10"
+SERVICE_LABELS = {"com.docker.compose.service": "rabbitmq", "com.docker.compose.oneoff": "False"}
+ONE_OFF_LABELS = {"com.docker.compose.service": "rabbitmq", "com.docker.compose.oneoff": "True"}
+RELEASE_FORWARD = (
+    "A broker image other than the previous release's opened the broker data in this maintenance, "
+    "and RabbitMQ does not guarantee downgrades: abort and restore would start the previous broker "
+    "on that data. Release the same revision or a forward fix."
+)
+
+
+@dataclasses.dataclass(frozen=True)
+class BrokerContainer:
+    """A container `compose ps --all rabbitmq` lists; a `compose run` one-off is listed too."""
+
+    image: str
+    labels: dict[str, str] = dataclasses.field(default_factory=lambda: dict(SERVICE_LABELS))
+    identifier: str = "rabbitmq-container"
+
+
+def broker_one_off(image: str) -> BrokerContainer:
+    return BrokerContainer(image, dict(ONE_OFF_LABELS), "rabbitmq-run")
+
+
+def broker_record_path(host: Host) -> Path:
+    return host.marker.with_name("broker-opened.json")
+
+
+def record_broker_openings(host: Host, *images: str, **fields: object) -> None:
+    marker = hashlib.sha256(host.marker.read_bytes()).hexdigest()
+    record = {"marker": marker, **fields, "images": list(images)}
+    broker_record_path(host).write_text(json.dumps(record))
+
+
+# Broker evidence the next-step texts follow; each case lists no command a gate would refuse.
+BROKER_CASES = ("only a one-off", "no container", "record not json", "record names the candidate")
+JSON_ERROR = "Expecting value: line 1 column 1 (char 0)"
+
+
+def arrange_broker(case: str, host: Host, commands: FakeCommands) -> None:
+    match case:
+        case "only a one-off":
+            commands.broker_containers = [broker_one_off(CURRENT_BROKER)]
+        case "no container":
+            commands.broker_containers = []
+        case "record not json":
+            broker_record_path(host).write_text("not json")
+        case _:
+            record_broker_openings(host, CANDIDATE_BROKER, CURRENT_BROKER)
+
+
+def broker_step(case: str, host: Host, *, claimed: bool) -> str:
+    match case:
+        case "only a one-off" | "no container":
+            return missing_service_step(host)
+        case "record not json":
+            return unreadable_broker_step(host, JSON_ERROR)
+    return claim_other_image_step(host) if claimed else RELEASE_FORWARD
+
+
+def missing_service_step(host: Host) -> str:
+    return (
+        f"No rabbitmq service container of the release in {host.release} is listed (a one-off "
+        "does not count), so which image last opened the broker data cannot be shown; run neither "
+        f"abort nor restore until the rabbitmq containers and {broker_record_path(host)} are "
+        "checked."
+    )
+
+
+def unreadable_broker_step(host: Host, error: str) -> str:
+    return (
+        "Which broker images opened the broker data in this maintenance cannot be read "
+        f"({error}); run neither abort nor restore until {broker_record_path(host)} and the "
+        "rabbitmq container are checked."
+    )
+
+
+def claim_other_image_step(host: Host) -> str:
+    return (
+        "An interrupted restore holds this maintenance, so no release is accepted, and a broker "
+        "image other than the previous release's opened the broker data or has a rabbitmq "
+        "container; RabbitMQ does not guarantee downgrades: run neither abort nor restore until "
+        f"the rabbitmq containers and {broker_record_path(host)} are checked."
+    )
+
+
+def moved_step(host: Host, served_by: str, name: str) -> str:
+    return (
+        f"The release in {host.release} is not {served_by}, which served {name}: run neither abort "
+        "nor restore. Follow 'A release that fails during maintenance' in the deployment guide."
+    )
 
 
 class FakeCommands:
@@ -59,7 +150,7 @@ class FakeCommands:
         self.claims: list[str | None] = []
         # Compose prints the configuration as JSON, whatever the release's file names.
         self.broker_image: object = CURRENT_BROKER
-        self.broker_container: str | None = CURRENT_BROKER
+        self.broker_containers: list[BrokerContainer] = [BrokerContainer(CURRENT_BROKER)]
         self.postgres_data = environment.parent / "postgres"
         self.unit_active = False
 
@@ -92,8 +183,7 @@ class FakeCommands:
                 command, 0 if self.ready else 22, "ok\n" if self.ready else "", ""
             )
         if command[:2] == ["docker", "inspect"]:
-            # An image ID models the reference the image was pulled by.
-            return subprocess.CompletedProcess(command, 0, f"id:{self.broker_container}\n", "")
+            return subprocess.CompletedProcess(command, 0, self.inspected(command), "")
         if command[:3] == ["docker", "image", "inspect"]:
             return subprocess.CompletedProcess(command, 0, f"id:{command[-1]}\n", "")
         if command[:2] == ["systemctl", "is-active"]:
@@ -109,7 +199,7 @@ class FakeCommands:
         elif command[0] == "gzip":
             self.compress(Path(command[-1]))
         elif "ps" in command and "--all" in command:
-            stdout = "rabbitmq-container\n" if self.broker_container else ""
+            stdout = "".join(f"{container.identifier}\n" for container in self.broker_containers)
         elif "ps" in command:
             stdout = "".join(f"{service}\n" for service in sorted(self.running))
         elif "stop" in command:
@@ -139,6 +229,22 @@ class FakeCommands:
         elif command[:2] == ["systemctl", "start"]:
             self.unit_active = True
         return subprocess.CompletedProcess(command, 0, stdout, "")
+
+    def inspected(self, command: list[str]) -> str:
+        # An image ID models the reference the image was pulled by.
+        listed = {container.identifier: container for container in self.broker_containers}
+        if "--format" in command:
+            return f"id:{listed[command[-1]].image}\n"
+        return json.dumps(
+            [
+                {
+                    "Id": identifier,
+                    "Image": f"id:{listed[identifier].image}",
+                    "Config": {"Labels": listed[identifier].labels},
+                }
+                for identifier in command[2:]
+            ]
+        )
 
     def needs_missing_environment(self, command: list[str]) -> bool:
         return (
