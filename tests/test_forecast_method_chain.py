@@ -2,7 +2,7 @@ import json
 from dataclasses import replace
 from datetime import date, timedelta
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 from unittest.mock import patch
 
 import numpy as np
@@ -659,3 +659,15 @@ def test_two_identical_halves_issue_the_days_of_one_whole_array() -> None:
         for split, single in zip(halves_day.hours, one_day.hours, strict=True):
             assert (split.start, split.source) == (single.start, single.source)
             assert split.power_mw == pytest.approx(single.power_mw, rel=0, abs=1e-9)
+
+
+def test_an_unsupported_mount_never_reaches_a_plane(daytime_weather: HourlyWeather) -> None:
+    from pyracast.forecast_method.chain import hourly_chain
+    from pyracast.forecast_method.contract import Mount, Site
+
+    unsupported = replace(_live_tracker(), mount=cast("Mount", object()))
+
+    with pytest.raises(AssertionError):
+        hourly_chain(
+            Site(39, 35, 1000), one_layout((unsupported, np.full(2, 100.0))), daytime_weather
+        )

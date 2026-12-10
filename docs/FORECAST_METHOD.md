@@ -10,8 +10,12 @@ data a forecast is issued is in [flows/forecast-issuance.md](flows/forecast-issu
   `pyracast.forecast_method.method.VERSIONS`; past issues keep the version they were issued with. A version
   under evaluation goes in `pyracast.forecast_method.candidates.CANDIDATES`: the replay can run it and the
   morning never imports it.
-- It models only a horizontal single-axis tracker with assumed geometry
-  (`pyracast.forecast_method.contract.TrackerParams`); a plant with another mounting gets no forecast from it.
+- It computes the plant's declared arrays (`pyracast.forecast_method.contract.PanelArray`), fixed or on a
+  horizontal single axis, in dated layouts (`pyracast.forecast_method.contract.DatedLayout`). The issued
+  version computes only the assumed single-axis tracker
+  (`pyracast.forecast_method.method.OPEN_BLEND_V2_TRACKER`); the candidate computes any declared layout.
+  Until arrays are declared every plant is passed as that tracker, and a plant with another mounting gets no
+  forecast.
 - Days are plant-local, so daylight-saving days have 23 or 25 hours, and the plant facts in force apply per
   day.
 - The DC per day is the capacity in service: the capacity rows scaled by the recorded partial outages of that
@@ -19,6 +23,9 @@ data a forecast is issued is in [flows/forecast-issuance.md](flows/forecast-issu
   hours of a partial outage or of an outage of unknown effect stay in the history; hours of a full outage
   are left out. The export cap stays the plant's export limit, so near the limit the forecast assumes the
   stations still in service can reach it.
+- An array's share is of the DC in service, so a partial outage counted in stations derates every array
+  alike unless the caller passes a layout of the arrays still in service for the days one is out.
+- All arrays share the plant's one export cap; inverter groups that clip on their own are not modelled.
 - Night hours are 0 MW. A daylight hour without an estimate is missing, never zero.
 - A day that lacks members or history returns no hours and a status naming why
   (`src/pyracast/forecast_method/open_blend.py`).
@@ -42,7 +49,14 @@ data a forecast is issued is in [flows/forecast-issuance.md](flows/forecast-issu
 - The sun's position is taken at six ten-minute midpoints per hour. The hourly GHI and DNI are shaped within
   the hour by the clear-sky profile, beam light is cut below the true horizon and diffuse light follows by
   closure.
-- Tracker rotation and transposition use the apparent zenith. Power is floored at zero, and the same chain on
-  clear-sky light gives the reference the correction needs.
+- Each array's plane, cell temperature and DC power are computed on its own with its own module and thermal
+  values, and only on the hours its layout is in force. The arrays' power is summed per ten-minute sub-step
+  before the levels and the cap; a plane's light, angle or temperature is never averaged across arrays.
+- A fixed plane keeps its orientation at night; a tracker lies flat. A tracker backtracks only when declared
+  to. Rotation and transposition use the apparent zenith.
+- The cell is heated by the array's effective irradiance, after the optical losses. A negative wind speed is
+  refused on the days whose layout has an array whose heat loss depends on wind.
+- Power is floored at zero, and the same chain on clear-sky light gives the reference the correction needs.
 - The solar and irradiance code derives from pvlib (`src/pyracast/forecast_method/LICENSE-pvlib.txt`). CI's
-  scientific check compares it with pvlib, and `tests/fixtures/forecast_method/` pins its results.
+  scientific check compares fixed and tracking arrays with pvlib's models composed in this sequence, and
+  `tests/fixtures/forecast_method/` pins its results.

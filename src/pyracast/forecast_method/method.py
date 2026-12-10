@@ -2,7 +2,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import replace
 from datetime import UTC, date, datetime, time, timedelta
 from itertools import pairwise
-from math import isfinite
+from math import fsum, isfinite
 from types import MappingProxyType
 from typing import cast
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -12,20 +12,41 @@ import numpy as np
 from . import chain, sun
 from .contract import (
     DatedFacts,
+    DatedLayout,
+    FixedMount,
     HourlyWeather,
     Member,
     MemberRun,
     MeterHour,
     MethodInput,
     MethodOutput,
+    PanelArray,
+    SingleAxisMount,
     TimeArray,
-    TrackerParams,
 )
-from .open_blend import _world_days, build_world, issue_day, world_hours
+from .open_blend import (
+    _world_days,
+    build_world,
+    in_force_on,
+    issue_day,
+    layouts_in_service,
+    world_hours,
+)
 
-_VERSION = "open-blend-v2"
+_ISSUED_VERSION = "open-blend-v2"
+_CANDIDATE_VERSION = "open-blend-v3"
 _HOUR = timedelta(hours=1)
 _DAY = timedelta(days=1)
+_SHARE_SUM_TOLERANCE = 1e-9
+
+# The geometry every plant was assumed to have before arrays could be declared.
+OPEN_BLEND_V2_TRACKER = PanelArray(
+    1.0,
+    SingleAxisMount(axis_azimuth=180.0, gcr=0.45, max_angle=55.0, backtrack=True),
+    gamma_pdc=-0.0035,
+    u_c=29.0,
+    u_v=0.0,
+)
 
 
 def _utc(instant: datetime, label: str) -> datetime:
@@ -63,6 +84,65 @@ def _validate_facts(facts: tuple[DatedFacts, ...], first_day: date) -> None:
     for fact in facts:
         if not all(isfinite(value) and value > 0 for value in (fact.dc_mw, fact.export_limit_mw)):
             raise ValueError("Capacities must be finite and positive")
+
+
+def _validate_azimuth(azimuth: float) -> None:
+    if not 0 <= azimuth < 360:
+        raise ValueError("Azimuth must be at least 0 and below 360 degrees")
+
+
+def _validate_mount(mount: object) -> None:
+    match mount:
+        case FixedMount():
+            if not 0 <= mount.tilt <= 90:
+                raise ValueError("Tilt must be between 0 and 90 degrees")
+            _validate_azimuth(mount.azimuth)
+        case SingleAxisMount():
+            _validate_azimuth(mount.axis_azimuth)
+            if not 0 < mount.gcr <= 1:
+                raise ValueError("Ground coverage ratio must be above 0 and at most 1")
+            if not 0 < mount.max_angle <= 90:
+                raise ValueError("Rotation limit must be above 0 and at most 90 degrees")
+            if not isinstance(mount.backtrack, bool):
+                raise ValueError("Backtracking must be true or false")
+        case _:
+            raise ValueError(f"Unsupported mount: {type(mount).__name__}")
+
+
+def _validate_array(array: PanelArray) -> None:
+    if not 0 < array.dc_share <= 1:
+        raise ValueError("DC share must be above 0 and at most 1")
+    _validate_mount(array.mount)
+    if not isfinite(array.gamma_pdc):
+        raise ValueError("Temperature coefficient must be finite")
+    if not (isfinite(array.u_c) and array.u_c > 0):
+        raise ValueError("Constant heat loss must be finite and positive")
+    if not (isfinite(array.u_v) and array.u_v >= 0):
+        raise ValueError("Wind heat loss must be finite and non-negative")
+
+
+def _validate_layouts(layouts: tuple[DatedLayout, ...], first_day: date) -> None:
+    if any(left.first_day >= right.first_day for left, right in pairwise(layouts)):
+        raise ValueError("Dated layouts must be strictly increasing")
+    if not layouts or layouts[0].first_day > first_day:
+        raise ValueError("Dated layouts must cover the first world day")
+    for layout in layouts:
+        if not layout.arrays:
+            raise ValueError("A dated layout must have at least one array")
+        for array in layout.arrays:
+            _validate_array(array)
+        if abs(fsum(array.dc_share for array in layout.arrays) - 1) > _SHARE_SUM_TOLERANCE:
+            raise ValueError("The DC shares of a layout must sum to 1")
+
+
+def _validate_wind(runs: tuple[MemberRun, ...], layouts: tuple[DatedLayout, ...]) -> None:
+    first_days = [layout.first_day for layout in layouts]
+    for run in runs:
+        layout = layouts[in_force_on(first_days, run.day)]
+        if any(array.u_v > 0 for array in layout.arrays) and any(
+            hour.wind_speed_ms is not None and hour.wind_speed_ms < 0 for hour in run.hours
+        ):
+            raise ValueError("Wind speed must not be negative")
 
 
 def _validate_run(run: MemberRun, start: datetime, stop: datetime) -> MemberRun:
@@ -120,16 +200,16 @@ def _validated_inputs(inputs: MethodInput) -> tuple[MethodInput, dict[date, date
     inputs = replace(inputs, slot_at=slot, meter=_validated_meter(inputs.meter, slot))
     days = _world_days(inputs, zone)
     _validate_facts(inputs.plant.facts_by_date, days[0])
+    _validate_layouts(inputs.plant.layouts_by_date, days[0])
     starts = {}
     for day in (*days, days[-1] + _DAY):
         midnight = datetime.combine(day, time.min, zone)
         _require_whole_hour_offset(midnight)
         starts[day] = midnight.astimezone(UTC)
-    return replace(
-        inputs,
-        runs=_validated_runs(inputs.runs, starts),
-        history=_validated_runs(inputs.history, starts),
-    ), starts
+    runs = _validated_runs(inputs.runs, starts)
+    history = _validated_runs(inputs.history, starts)
+    _validate_wind((*history, *runs), inputs.plant.layouts_by_date)
+    return replace(inputs, runs=runs, history=history), starts
 
 
 def _member_weather(
@@ -151,31 +231,37 @@ def _member_weather(
     return HourlyWeather(starts, ghi, dni, dhi, temperature, wind)
 
 
-def open_blend_v2(inputs: MethodInput) -> MethodOutput:
+def _open_blend(version: str, inputs: MethodInput) -> MethodOutput:
     inputs, day_starts = _validated_inputs(inputs)
     site = inputs.plant.site
     hours = world_hours(inputs)
     world = build_world(
         inputs, sun.daylight_hours(site, hours), sun.hour_mid_elevation(site, hours)
     )
+    layouts = layouts_in_service(world, inputs.plant.layouts_by_date)
     by_member: dict[Member, list[MemberRun]] = {run.member: [] for run in inputs.runs}
     for run in (*inputs.history, *inputs.runs):
         if run.member in by_member:
             by_member[run.member].append(run)
-    tracker = TrackerParams()
     chains = {
-        member: chain.hourly_chain(
-            site, tracker, _member_weather(hours, runs, day_starts), world.dc_mw
-        )
+        member: chain.hourly_chain(site, layouts, _member_weather(hours, runs, day_starts))
         for member, runs in by_member.items()
     }
-    return MethodOutput(
-        _VERSION, tuple(issue_day(world, chains, day) for day in inputs.target_days)
-    )
+    return MethodOutput(version, tuple(issue_day(world, chains, day) for day in inputs.target_days))
+
+
+def open_blend_v2(inputs: MethodInput) -> MethodOutput:
+    if any(layout.arrays != (OPEN_BLEND_V2_TRACKER,) for layout in inputs.plant.layouts_by_date):
+        raise ValueError(f"{_ISSUED_VERSION} computes only its single-axis tracker")
+    return _open_blend(_ISSUED_VERSION, inputs)
+
+
+def open_blend_v3(inputs: MethodInput) -> MethodOutput:
+    return _open_blend(_CANDIDATE_VERSION, inputs)
 
 
 VERSIONS: Mapping[str, Callable[[MethodInput], MethodOutput]] = MappingProxyType(
-    {_VERSION: open_blend_v2}
+    {_ISSUED_VERSION: open_blend_v2}
 )
 
 

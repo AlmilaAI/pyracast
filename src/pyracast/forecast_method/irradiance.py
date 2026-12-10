@@ -1,9 +1,10 @@
 # Derived from pvlib 0.16.1 irradiance and tracker models. See LICENSE-pvlib.txt.
 from dataclasses import dataclass
+from typing import assert_never
 
 import numpy as np
 
-from .contract import FloatArray, TimeArray
+from .contract import FixedMount, FloatArray, Mount, SingleAxisMount, TimeArray
 
 ALBEDO = 0.20
 DIFFUSE_IAM = 0.96
@@ -79,27 +80,47 @@ def clear_sky(
     return Components(ghi, dni, ghi - dni * cosine)
 
 
+def fixed_orientation(mount: FixedMount, shape: tuple[int, ...]) -> tuple[FloatArray, FloatArray]:
+    return np.full(shape, mount.tilt, np.float64), np.full(shape, mount.azimuth, np.float64)
+
+
+def _backtracking_correction(ideal: FloatArray, gcr: float) -> FloatArray:
+    spacing = np.abs((1 / gcr) * np.cos(np.radians(ideal)))
+    correction: FloatArray = np.degrees(-np.sign(ideal) * np.arccos(np.minimum(spacing, 1)))
+    return correction
+
+
 def single_axis_orientation(
-    axis_azimuth: float, gcr: float, max_angle: float, zenith: FloatArray, azimuth: FloatArray
+    mount: SingleAxisMount, zenith: FloatArray, azimuth: FloatArray
 ) -> tuple[FloatArray, FloatArray]:
     zenith_rad, azimuth_rad = np.radians(zenith), np.radians(azimuth)
-    axis_rad = np.radians(axis_azimuth)
+    axis_rad = np.radians(mount.axis_azimuth)
     sin_zenith, cos_zenith = np.sin(zenith_rad), np.cos(zenith_rad)
     east, north = sin_zenith * np.sin(azimuth_rad), sin_zenith * np.cos(azimuth_rad)
     across_axis = east * np.cos(axis_rad) - north * np.sin(axis_rad)
     ideal = np.degrees(np.arctan2(across_axis, cos_zenith))
-    spacing = np.abs((1 / gcr) * np.cos(np.radians(ideal)))
-    correction = np.degrees(-np.sign(ideal) * np.arccos(np.minimum(spacing, 1)))
-    rotation = np.clip(ideal + correction, -max_angle, max_angle)
+    tracked = ideal + _backtracking_correction(ideal, mount.gcr) if mount.backtrack else ideal
+    rotation = np.clip(tracked, -mount.max_angle, mount.max_angle)
 
     sin_rotation = np.sin(np.radians(rotation))
     tilt = np.degrees(np.arccos(np.cos(np.radians(rotation))))
     heading = np.degrees(
         np.arctan2(np.cos(-axis_rad) * sin_rotation, np.sin(-axis_rad) * sin_rotation)
     )
-    heading = np.mod(np.where(tilt == 0, axis_azimuth - 90, heading), 360)
+    heading = np.mod(np.where(tilt == 0, mount.axis_azimuth - 90, heading), 360)
     daylight = zenith <= 90
     return np.where(daylight, tilt, 0.0), np.where(daylight, heading, 90.0)
+
+
+def mount_plane(mount: Mount, zenith: FloatArray, sun_azimuth: FloatArray) -> Plane:
+    match mount:
+        case FixedMount():
+            tilt, azimuth = fixed_orientation(mount, zenith.shape)
+        case SingleAxisMount():
+            tilt, azimuth = single_axis_orientation(mount, zenith, sun_azimuth)
+        case _:
+            assert_never(mount)
+    return plane_angles(tilt, azimuth, zenith, sun_azimuth)
 
 
 def plane_angles(
