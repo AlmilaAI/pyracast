@@ -15,7 +15,7 @@ from django.core.management import CommandError, call_command
 from django.db.models import F
 
 from pyracast.epias import AUTH_URL, TIMEZONE, EpiasClient
-from pyracast.metering import market_checks, official_schedules
+from pyracast.metering import market_admission, market_checks, official_schedules
 from pyracast.metering.models import (
     EpiasCollectionJob,
     EpiasConnection,
@@ -772,7 +772,7 @@ def test_a_check_cancelled_before_its_first_request_names_no_sign_in(
         return sign_ins[-1]
 
     site.market.sign_in = sign_in
-    permit = market_checks.manual_request
+    permit = market_admission.manual_request
 
     @contextmanager
     def revoked_inside_the_permit(

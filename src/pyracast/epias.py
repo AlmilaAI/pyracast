@@ -571,7 +571,7 @@ class EpiasClient:
     def _tgt(self, deadline: float | None) -> str:
         with self._ticket_lock:
             if self._rejected:
-                raise EpiasCredentialsError(CREDENTIALS_REJECTED)
+                raise EpiasCredentialsError(CREDENTIALS_REJECTED, call=EpiasCall.SIGN_IN)
             if self._ticket and time.monotonic() < self._ticket_expires:
                 return self._ticket
             _before(deadline)

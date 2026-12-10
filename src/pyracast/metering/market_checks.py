@@ -3,7 +3,7 @@
 import re
 from calendar import monthrange
 from collections import Counter
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import date, datetime, time, timedelta
@@ -51,7 +51,7 @@ from pyracast.metering.official_schedules import (
 from pyracast.metering.plausibility import refuse_implausible_energy
 from pyracast.metering.scheduler import provider_plant
 from pyracast.plants.models import Plant, PlantConfiguration
-from pyracast.provider_readings import decode_provider_reading
+from pyracast.provider_readings import decode_provider_hour
 
 WAIT_LIMIT_SECONDS = 600
 BUSY = "market account busy"
@@ -131,6 +131,7 @@ class AnswerRecorder:
     def __init__(self) -> None:
         self._shapes: dict[EpiasCall, Shape] | None = None
         self.signed_in_during_read = False
+        self.answered_during_read = False
 
     def signed_in(self) -> None:
         if self._shapes is not None:
@@ -138,6 +139,7 @@ class AnswerRecorder:
 
     def answered(self, call: EpiasCall, payload: object) -> None:
         if self._shapes is not None:
+            self.answered_during_read = True
             self._shapes.setdefault(call, Shape(call)).add(payload)
 
     @contextmanager
@@ -208,7 +210,6 @@ class MarketSession:
         self.plant_id = plant.pk
         self.connection_id = connection.pk
         self.revision = connection.revision
-        self.requested = False
         self.recorder = AnswerRecorder()
         self.client = observed_epias_client(self.recorder)
 
@@ -251,7 +252,7 @@ class MarketSession:
         with self.recorder.read() as shapes:
             try:
                 with manual_request(self.actor.pk, current=check):
-                    started = self.requested = True
+                    started = True
                     value = body(self.client)
             except Exception as error:
                 if isinstance(error, EpiasError) and error.args[0] == "market_account_unavailable":
@@ -313,12 +314,13 @@ def compare(stored: Hours, fresh: Hours, rows: int) -> tuple[str, tuple[int, int
     return outcome, (len(compared), differing)
 
 
-def reading_hours(readings: Iterable[object]) -> Hours:
-    """Stored hours the collection itself would read, each total kept as its exact decimal."""
+def reading_hours(snapshot: EpiasSnapshot) -> Hours:
+    """Stored hours the measurement reader itself would read, each total kept as its exact
+    decimal."""
     hours: Hours = {}
-    for row in readings:
-        reading = decode_provider_reading(row)
-        if reading is not None and reading.start.tzinfo is not None and isinstance(row, dict):
+    for row in snapshot.readings:
+        reading = decode_provider_hour(row, snapshot.target_date)
+        if reading is not None and isinstance(row, dict):
             hours[reading.start] = Decimal(str(row["total_mwh"]))
     return hours
 
@@ -362,7 +364,7 @@ def stored_meter_hours(
         newest[snapshot.target_date] = snapshot
     hours: Hours = {}
     for snapshot in newest.values():
-        hours |= reading_hours(snapshot.readings)
+        hours |= reading_hours(snapshot)
     return hours
 
 
@@ -566,15 +568,16 @@ def check_responses(
 
 
 def sign_in_first(session: MarketSession, lines: list[Line]) -> list[Line]:
-    """One sign-in line: its first failure, else how the reads were signed in; none before any
-    request."""
+    """One sign-in line: its first failure, else how the answers were signed in; none before any
+    answer."""
     calls = [line for line in lines if line.label != EpiasCall.SIGN_IN]
     failed = next((line for line in lines if line.label == EpiasCall.SIGN_IN), None)
+    recorder = session.recorder
     if failed is not None:
         return [failed, *calls]
-    if session.recorder.signed_in_during_read:
+    if recorder.signed_in_during_read:
         return [Line(EpiasCall.SIGN_IN, "matches"), *calls]
-    if session.requested:
+    if recorder.answered_during_read:
         return [Line(EpiasCall.SIGN_IN, "not exercised cached ticket"), *calls]
     return calls
 
@@ -596,7 +599,7 @@ def stored_settlement_reads(connection: EpiasConnection) -> dict[date, list[Stor
         )
         read.collected_at = min(read.collected_at, snapshot.collected_at)
         read.complete = read.complete and snapshot.complete
-        read.hours |= reading_hours(snapshot.readings)
+        read.hours |= reading_hours(snapshot)
     return {
         first: sorted(month.values(), key=lambda read: read.collected_at)
         for first, month in sorted(reads.items())
@@ -649,7 +652,7 @@ class HourHistory:
 
     def change_bounds(self) -> str:
         return "".join(
-            f" | {count} hours changed between day {agreed} and day {changed}"
+            f" | changes between day {agreed} and day {changed}: {count}"
             for (agreed, changed), count in sorted(self.changes.items())
         )
 
