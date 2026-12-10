@@ -27,7 +27,7 @@ cp /source/__init__.py /source/backup.py /source/host.py /source/operations_log.
   /source/reset_database.py /source/install-units.sh /source/release_record.py \
   /source/release_state.py /source/release_environment.py /source/host_contract.py \
   /source/edge_gate.py /source/postgres_cutover.py /source/postgres_upgrade.py \
-  /source/release_recovery.py /fixture/deploy/
+  /source/release_recovery.py /source/one-off.sh /fixture/deploy/
 cp -R /source/systemd /fixture/deploy/
 units=(pyracast-backup.service pyracast-backup.timer pyracast-rehearsal.service pyracast-rehearsal.timer pyracast-release-recovery.service pyracast-release-recovery.timer pyracast-watchdog.service pyracast-watchdog.timer)
 # State model: host.json names the runtime secret "new-runtime"; the serving release staged the
@@ -222,13 +222,16 @@ if [[ $MODE == units-invalid ]]; then exit 54; fi
 SH
 cat >/mock-bin/flock <<'SH'
 #!/bin/bash
-if [[ $MODE == lock-* ]]; then
-  printf 'attempt\n' >/lock-attempt
-  if [[ $MODE == lock-timeout ]]; then
-    exec /usr/bin/flock --timeout 0.2 "${@:3}"
-  fi
-  if [[ $MODE == lock-error ]]; then exit 64; fi
-fi
+# The installer's lock waits: the lock modes model the release lock (9), the one-off modes the one-off lock (8).
+case "$MODE:$1:${!#}" in
+  lock-*:--timeout:9 | one-off-*:--timeout:8)
+    printf 'attempt\n' >/lock-attempt
+    if [[ $MODE == *-timeout ]]; then
+      exec /usr/bin/flock --timeout 0.2 "${@:3}"
+    fi
+    if [[ $MODE == lock-error ]]; then exit 64; fi
+    ;;
+esac
 exec /usr/bin/flock "$@"
 SH
 cat >/mock-bin/docker <<'SH'
@@ -279,7 +282,17 @@ if [[ "$*" == *' up -d postgres' || "$*" == *' up -d rabbitmq' ]]; then
   test -f /backup-complete || exit 91
   touch /support-changed
 fi
+# The installer holds the one-off lock to its end, so a one-off asked for while it migrates is refused.
+if [[ "$*" == *' run --rm --no-deps migrate' ]]; then
+  bash /fixture/deploy/one-off.sh pyracast replay_forecast_method 2>/dev/null
+  (( $? == 75 )) || exit 98
+fi
 case "$MODE:$*" in
+  *' -T api pyracast hold')
+    printf 'locked\n'
+    read -r _
+    ;;
+  orphaned-one-off:'ps --filter label=pyracast.one-off --format {{.Names}}') echo pyracast-api-run-0123456789ab ;;
   pg19-*:*'current/deploy/compose.yaml stop -t 120 postgres') touch /pg18-stopped ;;
   pg19-retry:*'current/deploy/compose.yaml up -d --wait --wait-timeout 180 postgres')
     test -f "$PREVIOUS_SECRETS/database.env" && test ! -e /pg19-staged || exit 97
@@ -437,7 +450,7 @@ run_release() {
     run_cancelled_release
     return
   fi
-  if [[ $MODE != lock-* ]]; then
+  if [[ $MODE != lock-* && $MODE != one-off-* ]]; then
     bash -c 'printf "%s\n" "$$" >/installer-pid; exec bash /source/install-release.sh "$@"' installer \
       "$revision" "${images[@]}" /fixture /migration.json
     return
@@ -450,9 +463,11 @@ import sys
 
 os.mkfifo('/lock-attempt')
 attempt = os.open('/lock-attempt', os.O_RDWR | os.O_NONBLOCK)
+# A one-off holds its lock through the docker client deploy/one-off.sh runs it with.
+one_off = sys.argv[1].startswith('one-off-')
 holder = subprocess.Popen(
-    ['/usr/bin/flock', '/var/lib/pyracast/release.lock', 'bash', '-c',
-     "printf 'locked\\n'; read -r release"],
+    ['bash', '/source/one-off.sh', 'pyracast', 'hold'] if one_off else
+    ['/usr/bin/flock', '/var/lib/pyracast/release.lock', 'bash', '-c', "printf 'locked\\n'; read -r release"],
     stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
 )
 installer = None
@@ -463,13 +478,19 @@ try:
     installer = subprocess.Popen(['bash', *sys.argv[2:]])
     assert select.select([attempt], [], [], 10)[0], 'Installer did not attempt the lock'
     assert os.read(attempt, 100) == b'attempt\n'
-    if sys.argv[1] == 'lock-wait':
+    if sys.argv[1] in ('lock-wait', 'one-off-wait'):
         try:
             status = installer.wait(timeout=0.5)
         except subprocess.TimeoutExpired:
             pass
         else:
             raise AssertionError(f'Installer exited while the shared lock was held: {status}')
+        held = (
+            'docker compose --env-file /source/release.env -f /source/compose.yaml'
+            ' -f /source/compose.one-off.yaml run --rm --no-deps -T api pyracast hold\n'
+        ) if one_off else ''
+        with open('/calls') as calls:
+            assert calls.read() == held, 'The installer acted before it held its locks'
         holder.stdin.write('release\n')
         holder.stdin.flush()
         assert holder.wait(timeout=5) == 0
@@ -655,7 +676,7 @@ forward_after_reboot() {
   absent "$new_release/deploy/compose.yaml up"
   cmp /rows-after /database.rows
 }
-for MODE in killed-recovery-cleanup resume-after-broker-failed mixed-handoff interrupted-restore pg19-success pg19-stage-fails pg19-write-fails pg19-retry pg19-resume-promoted pg19-resume-same pg19-resume-sync-fails pg19-foreign-marker preflight deploy-check plan secrets units-invalid metadata check-secrets image public-broker live-artifact redeploy-preflight drain backup support-postgres support-rabbit resume-failed resume-unready stop-failed switch maintenance-backup migration legacy-migration health tls response success prune first-success redeploy final-start first-backup killed-backup killed lock-wait lock-timeout maintenance-success maintenance-migration maintenance-replaced maintenance-prepared maintenance-record-invalid record-invalid retry-migration retry-held retry-backup recovered cancelled origin-pull origin-pull-edge origin-pull-challenge first-origin-pull first-origin-pull-edge lock-error stray-tempfail killed-before-swap killed-migration-locked reboot-preflight-fails second-try-after-reset second-try-after-restore second-try-operator-marker second-try-after-prepare held-then-rebooted killed-promoted killed-promoted-retry-first killed-promoted-recovery-fails killed-promoted-after-reset units-fail-after-promotion units-fail-after-promotion-uuid finished-unacknowledged finished-unacknowledged-unready invalid-try; do
+for MODE in killed-recovery-cleanup resume-after-broker-failed mixed-handoff interrupted-restore pg19-success pg19-stage-fails pg19-write-fails pg19-retry pg19-resume-promoted pg19-resume-same pg19-resume-sync-fails pg19-foreign-marker preflight deploy-check plan secrets units-invalid metadata check-secrets image public-broker live-artifact redeploy-preflight drain backup support-postgres support-rabbit resume-failed resume-unready stop-failed switch maintenance-backup migration legacy-migration health tls response success prune first-success redeploy final-start first-backup killed-backup killed lock-wait lock-timeout maintenance-success maintenance-migration maintenance-replaced maintenance-prepared maintenance-record-invalid record-invalid retry-migration retry-held retry-backup recovered cancelled origin-pull origin-pull-edge origin-pull-challenge first-origin-pull first-origin-pull-edge lock-error stray-tempfail killed-before-swap killed-migration-locked reboot-preflight-fails second-try-after-reset second-try-after-restore second-try-operator-marker second-try-after-prepare held-then-rebooted killed-promoted killed-promoted-retry-first killed-promoted-recovery-fails killed-promoted-after-reset units-fail-after-promotion units-fail-after-promotion-uuid finished-unacknowledged finished-unacknowledged-unready invalid-try one-off-wait one-off-timeout orphaned-one-off; do
   export MODE RUN=1
   cp /host.json /etc/pyracast/host.json
   if [[ $MODE == *origin-pull* ]]; then
@@ -1153,17 +1174,33 @@ PY
     [[ -f /var/lib/pyracast/reset/20261118T090000Z-prereset-kept.dump ]]
   fi
   [[ ! -e /switched-while-running ]]
-  if [[ $MODE == lock-timeout || $MODE == lock-error ]]; then
-    if [[ $MODE == lock-timeout ]]; then
-      [[ "$result" == 75 ]]
-      grep -Fxq 'Timed out waiting for another release, backup or watchdog operation; nothing was changed.' /result
-    else
-      [[ "$result" == 1 ]]
-      grep -Fxq 'The release lock could not be taken; nothing was changed.' /result
-    fi
+  if [[ $MODE == lock-timeout || $MODE == lock-error || $MODE == one-off-timeout || $MODE == orphaned-one-off ]]; then
+    case $MODE in
+      lock-timeout)
+        [[ "$result" == 75 ]]
+        grep -Fxq 'Timed out waiting for another release, backup or watchdog operation; nothing was changed.' /result
+        ;;
+      lock-error)
+        [[ "$result" == 1 ]]
+        grep -Fxq 'The release lock could not be taken; nothing was changed.' /result
+        ;;
+      one-off-timeout)
+        [[ "$result" == 75 ]]
+        grep -Fxq 'Timed out waiting for a one-off container to end; nothing was changed.' /result
+        ;;
+      orphaned-one-off)
+        [[ "$result" == 2 ]]
+        grep -Fxq 'A one-off container runs without the command that started it: pyracast-api-run-0123456789ab. Let it end or stop it, then release again; nothing was changed.' /result
+        ;;
+    esac
     [[ ! -e /var/lib/pyracast/release-blocked ]]
     [[ -f /migration.json ]]
-    [[ ! -s /calls ]]
+    # Only the running one-off's docker client, or the installer's look for one, was called.
+    case $MODE in
+      one-off-timeout) [[ "$(cat /calls)" == 'docker compose --env-file /source/release.env -f /source/compose.yaml -f /source/compose.one-off.yaml run --rm --no-deps -T api pyracast hold' ]] ;;
+      orphaned-one-off) [[ "$(cat /calls)" == 'docker ps --filter label=pyracast.one-off --format {{.Names}}' ]] ;;
+      *) [[ ! -s /calls ]] ;;
+    esac
     [[ "$(readlink /opt/pyracast/current)" == "$old_release" ]]
   elif [[ $MODE == image || $MODE == public-broker ]]; then
     [[ "$result" == 2 ]]
@@ -1476,7 +1513,7 @@ PY
         run_recovery
         [[ "$recovery_result" == 0 && ! -s /calls ]]
         ;;
-      success|prune|first-success|redeploy|lock-wait|maintenance-success|recovered|cancelled|origin-pull|first-origin-pull)
+      success|prune|first-success|redeploy|lock-wait|one-off-wait|maintenance-success|recovered|cancelled|origin-pull|first-origin-pull)
         [[ "$result" == 0 ]]
         maintenance_ended
         if [[ $MODE == *origin-pull ]]; then

@@ -477,11 +477,20 @@ def test_compose_pins_the_fixture_provider_off_and_only_the_smoke_turns_it_on() 
     )
 
 
-def test_a_documented_one_off_runs_api_without_its_health_check_and_changes_nothing_else() -> None:
-    one_off = "`compose -f deploy/compose.one-off.yaml run --rm --no-deps -T api`"
+ONE_OFF_LABEL = "pyracast.one-off"
+
+
+def test_a_documented_one_off_runs_a_marked_api_without_its_health_check() -> None:
+    one_off = "`bash deploy/one-off.sh pyracast replay_forecast_method`"
 
     assert compose_document("compose.one-off.yaml") == {
-        "services": {"api": {"healthcheck": {"disable": True}}}
+        "services": {"api": {"healthcheck": {"disable": True}, "labels": {ONE_OFF_LABEL: "true"}}}
     }
     for page in ("docs/DEPLOYMENT.md", "docs/flows/forecast-issuance.md"):
         assert one_off in " ".join((ROOT / page).read_text(encoding="utf-8").split())
+
+
+def test_a_release_looks_for_running_one_offs_by_the_label_their_override_sets() -> None:
+    installer = (ROOT / "deploy" / "install-release.sh").read_text(encoding="utf-8")
+
+    assert f"docker ps --filter label={ONE_OFF_LABEL} " in installer
