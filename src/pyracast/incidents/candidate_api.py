@@ -114,9 +114,11 @@ class OutageCandidatesView(ScopedView[OutageCandidate]):
     )
     def get(self, _request: Request, **_kwargs: Any) -> Response:
         plant = self.plant()
+        # Status before cards: an answer whose status shows an outage write lists none it hides.
+        status = _detection_status(plant)
         page = cast(list[OutageCandidate], self.paginate_queryset(_review_order(plant)))
         response = self.get_paginated_response(OutageCandidateOutput(page, many=True).data)
-        response.data.update(_detection_status(plant))
+        response.data.update(status)
         return response
 
 

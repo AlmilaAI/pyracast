@@ -1,9 +1,14 @@
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, date, datetime, time, timedelta
+from typing import Any
 
 import pytest
+from django.db import connections
+from django.db.models import QuerySet
 
 from pyracast.accounts.authorization import Platform
+from pyracast.incidents import candidate_api
 from pyracast.incidents.detection_state import (
     DetectionDataStatus,
     OutageDetectionScan,
@@ -17,6 +22,7 @@ from pyracast.method_forecasts.outage_runtime import (
     evaluate_claim,
     request_outage_rescan,
 )
+from pyracast.plants.models import Plant
 from tests.support.metering import connect, disconnect
 from tests.support.outage_scan import (
     STOP_THEN_RECOVERY,
@@ -374,3 +380,34 @@ def test_a_restart_owed_before_a_configuration_change_retires_exactly_the_cards_
         content_type="application/json",
     )
     assert refused.status_code == 404, refused.content
+
+
+@pytest.mark.parametrize("read", ["current_scan", "available_candidates"])
+def test_no_list_answer_shows_a_hidden_card_beside_the_status_its_write_set(
+    monkeypatch: pytest.MonkeyPatch, read: str
+) -> None:
+    site, scan, stop = scanned_site(monkeypatch)
+    original: Callable[[Plant], QuerySet[Any]] = getattr(candidate_api, read)
+
+    def committed_write() -> None:
+        try:
+            owed(site, scan)
+        finally:
+            connections.close_all()
+
+    def write_before_reading(plant: Plant) -> QuerySet[Any]:
+        with ThreadPoolExecutor(1) as pool:
+            pool.submit(committed_write).result(timeout=20)
+        return original(plant)
+
+    monkeypatch.setattr(candidate_api, read, write_before_reading)
+    during = candidates_page(site.client, site)
+    monkeypatch.setattr(candidate_api, read, original)
+    after = candidates_page(site.client, site)
+
+    assert not (
+        stop.pk in [row["id"] for row in during["results"]]
+        and during["data_status"] == DetectionDataStatus.PENDING
+    )
+    assert stop.pk not in [row["id"] for row in after["results"]]
+    assert after["data_status"] == DetectionDataStatus.PENDING
