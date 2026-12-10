@@ -9,6 +9,7 @@ Write code, documents and commits in English; explain progress and decisions in 
 - Use CPython 3.15.2 and uv. Lock stable compatible dependencies; commit the lockfile. Verify upgrades deliberately; never silently downgrade Python or use prereleases.
 - Prefer small cohesive functions, explicit boundaries, type hints and idiomatic framework features. Add abstractions only for actual needs.
 - Keep HTTP, persistence and queue details outside calculations. Validate external input; preserve units, missingness and provenance.
+- Base an alarm, a count or a guarantee on state that its own event writes and only its resolution clears, not on a field that retries, requeues or administrator actions also rewrite, and not on timing.
 - Keep views focused on access, input validation and serialization; place reusable selection and preparation policies in application functions. Use typed values at boundaries and avoid generic service or repository layers without a concrete need.
 - Give frontend components one workflow to own. Group state that changes together, use discriminated unions for mutually exclusive async states and derive values instead of keeping duplicate state.
 - CI runs on Ubuntu, the production system. Use focused checks for fast feedback on Windows and run long or resource-intensive verification in CI. Do not infer OS or live-provider support from mocks or metadata.
