@@ -12,7 +12,7 @@ from django.utils import timezone
 from pyracast.accounts.authorization import WorkspaceAccess, authorize_change
 from pyracast.accounts.models import WorkspaceRole
 from pyracast.errors import ConflictError, DomainError, ErrorCode
-from pyracast.incidents.detection_state import DetectionDataStatus, current_scan
+from pyracast.incidents.detection_state import DetectionDataStatus, detection_status
 from pyracast.incidents.models import (
     PARTIAL_EFFECTS,
     OutageCandidate,
@@ -420,7 +420,7 @@ def review_candidate(
     if (
         row.revision != expected_revision
         or row.review_status != OutageReviewStatus.PENDING
-        or current_scan(plant).filter(data_status=DetectionDataStatus.PENDING).exists()
+        or detection_status(plant)["data_status"] == DetectionDataStatus.PENDING
     ):
         raise StaleCandidateError(row)
     if isinstance(decision, ConfirmCandidate):

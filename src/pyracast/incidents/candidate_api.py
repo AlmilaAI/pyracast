@@ -1,4 +1,3 @@
-from collections.abc import Mapping
 from typing import Any, cast
 
 from django.db.models import Case, QuerySet, Value, When
@@ -18,7 +17,7 @@ from pyracast.incidents.candidates import (
     available_candidates,
     review_candidate,
 )
-from pyracast.incidents.detection_state import DetectionDataStatus, current_scan
+from pyracast.incidents.detection_state import DetectionDataStatus, detection_status
 from pyracast.incidents.models import OutageCandidate, OutagePriority, OutageReviewStatus
 from pyracast.plants.api import ScopedView
 from pyracast.plants.models import Plant
@@ -115,7 +114,7 @@ class OutageCandidatesView(ScopedView[OutageCandidate]):
     def get(self, _request: Request, **_kwargs: Any) -> Response:
         plant = self.plant()
         # Status before cards: an answer whose status shows an outage write lists none it hides.
-        status = _detection_status(plant)
+        status = detection_status(plant)
         page = cast(list[OutageCandidate], self.paginate_queryset(_review_order(plant)))
         response = self.get_paginated_response(OutageCandidateOutput(page, many=True).data)
         response.data.update(status)
@@ -133,26 +132,6 @@ def _review_order(plant: Plant) -> QuerySet[OutageCandidate]:
         )
         .order_by("pending_first", "red_first", "-starts_at", "-id")
     )
-
-
-def _detection_status(plant: Plant) -> Mapping[str, object]:
-    scan = (
-        current_scan(plant)
-        .values("data_status", "evaluated_at", "last_usable_at", "processed_through")
-        .first()
-    )
-    if scan is not None:
-        return scan
-    return {
-        "data_status": (
-            DetectionDataStatus.REFERENCE_UNVERIFIED
-            if plant.current_configuration_id is not None
-            else DetectionDataStatus.UNSUPPORTED_CONFIGURATION
-        ),
-        "evaluated_at": None,
-        "last_usable_at": None,
-        "processed_through": None,
-    }
 
 
 class CandidateReviewView(ScopedView[OutageCandidate]):

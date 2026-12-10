@@ -1,5 +1,5 @@
-from datetime import date
-from typing import TYPE_CHECKING
+from datetime import date, datetime
+from typing import TYPE_CHECKING, TypedDict
 
 from django.db import models
 from django.db.models.functions import Cast, Coalesce
@@ -105,6 +105,47 @@ def current_scan(plant: Plant) -> models.QuerySet[OutageDetectionScan]:
                 Cast(models.Subquery(active_meter), models.CharField()), models.Value("")
             ),
         )
+    )
+
+
+class DetectionStatus(TypedDict):
+    data_status: str
+    evaluated_at: datetime | None
+    last_usable_at: datetime | None
+    processed_through: date | None
+
+
+def detection_status(plant: Plant) -> DetectionStatus:
+    """The current scan's status and figures, and pending while the plant's scan owes a
+    restart in any scope: until it runs, the cards it replaces are hidden and reviews wait."""
+    row = (
+        OutageDetectionScan.objects.filter(plant=plant)
+        .annotate(current=models.Exists(current_scan(plant).filter(pk=models.OuterRef("pk"))))
+        .values(
+            "current",
+            "restart_owed_from",
+            "data_status",
+            "evaluated_at",
+            "last_usable_at",
+            "processed_through",
+        )
+        .first()
+    )
+    if row is not None and row["current"]:
+        return DetectionStatus(
+            data_status=row["data_status"],
+            evaluated_at=row["evaluated_at"],
+            last_usable_at=row["last_usable_at"],
+            processed_through=row["processed_through"],
+        )
+    if row is not None and row["restart_owed_from"] is not None:
+        status = DetectionDataStatus.PENDING
+    elif plant.current_configuration_id is None:
+        status = DetectionDataStatus.UNSUPPORTED_CONFIGURATION
+    else:
+        status = DetectionDataStatus.REFERENCE_UNVERIFIED
+    return DetectionStatus(
+        data_status=status, evaluated_at=None, last_usable_at=None, processed_through=None
     )
 
 

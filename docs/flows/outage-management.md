@@ -42,7 +42,8 @@ Recorded outages and detected candidates (`src/pyracast/incidents/`, `src/pyraca
   replays from the history limit and retires the restarted scope's pending candidates. It keeps recorded
   outages, reviewed candidates, recorded references and the candidates of other configurations or meters.
   Until an owed restart runs, the possible outages it will replace are not listed and a review of one is
-  answered as not found.
+  answered as not found; detection reads as pending and no review is taken, also after a configuration
+  change or a meter disconnect.
 - Under a partial outage the plant in its recorded state reads about 1, so lasting derating raises a further
   loss above 15 % of the capacity in service, as on a plant without one, once the baseline froze on days
   healthy for the recorded state; a loss present through the seed days is absorbed into the baseline, so

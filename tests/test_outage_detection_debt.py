@@ -1,11 +1,9 @@
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, date, datetime, time, timedelta
-from typing import Any
 
 import pytest
 from django.db import connections
-from django.db.models import QuerySet
 
 from pyracast.accounts.authorization import Platform
 from pyracast.incidents import candidate_api
@@ -382,12 +380,49 @@ def test_a_restart_owed_before_a_configuration_change_retires_exactly_the_cards_
     assert refused.status_code == 404, refused.content
 
 
-@pytest.mark.parametrize("read", ["current_scan", "available_candidates"])
+@pytest.mark.parametrize("scope_change", ["configuration", "meter"])
+def test_reviews_wait_for_an_owed_restart_after_its_scope_changes(
+    monkeypatch: pytest.MonkeyPatch, scope_change: str
+) -> None:
+    holder: list[int] = []
+
+    def with_earlier_configuration(site: CapacitySite) -> None:
+        holder.append(earlier_configuration(site, monkeypatch, at(SCANNED - 8 * DAY, 12)))
+
+    site, scan, stop = scanned_site(
+        monkeypatch, before_scan=with_earlier_configuration, meter=scope_change == "meter"
+    )
+    card_9 = stale_card_of(stop, holder[0], -2 * DAY)
+    owed(site, scan)
+    if scope_change == "configuration":
+        earlier_configuration(site, monkeypatch, MORNING)
+    else:
+        assert disconnect(site.plant, site.system.admin)
+
+    page = candidates_page(site.client, site)
+    refused = site.client.post(
+        f"{site.plant_url}outage-candidates/{card_9.pk}/reject/",
+        {"expected_revision": card_9.revision, "reason": "Known"},
+        content_type="application/json",
+    )
+
+    assert page["data_status"] == DetectionDataStatus.PENDING
+    assert (page["evaluated_at"], page["last_usable_at"], page["processed_through"]) == (
+        None,
+        None,
+        None,
+    )
+    assert [row["id"] for row in page["results"]] == [card_9.pk]
+    assert refused.status_code == 409, refused.content
+    assert OutageCandidate.objects.get(pk=card_9.pk).review_status == "pending"
+
+
+@pytest.mark.parametrize("read", ["detection_status", "available_candidates"])
 def test_no_list_answer_shows_a_hidden_card_beside_the_status_its_write_set(
     monkeypatch: pytest.MonkeyPatch, read: str
 ) -> None:
     site, scan, stop = scanned_site(monkeypatch)
-    original: Callable[[Plant], QuerySet[Any]] = getattr(candidate_api, read)
+    original: Callable[[Plant], object] = getattr(candidate_api, read)
 
     def committed_write() -> None:
         try:
@@ -395,7 +430,7 @@ def test_no_list_answer_shows_a_hidden_card_beside_the_status_its_write_set(
         finally:
             connections.close_all()
 
-    def write_before_reading(plant: Plant) -> QuerySet[Any]:
+    def write_before_reading(plant: Plant) -> object:
         with ThreadPoolExecutor(1) as pool:
             pool.submit(committed_write).result(timeout=20)
         return original(plant)
