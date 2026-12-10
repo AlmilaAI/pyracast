@@ -19,7 +19,8 @@ One page per area: the rules a change there must keep. Rules that span areas are
 | | How does a plant get approved? | [plant-onboarding-and-approval](plant-onboarding-and-approval.md) |
 | | How do plant facts change over time? | [plant-details](plant-details.md) |
 | | What happens when a plant is deleted? | [plant-trash-and-restore](plant-trash-and-restore.md) |
-| | How are outages recorded and found? | [outage-management](outage-management.md) |
+| | How are outages recorded and reviewed? | [outage-management](outage-management.md) |
+| | How are possible outages found? | [outage-detection](outage-detection.md) |
 | Measurements | How are measured values written and exported? | [production-values](production-values.md) |
 | | How does meter data arrive? | [epias-collection](epias-collection.md) |
 | | When does a calibration apply? | [calibration](calibration.md) |
