@@ -1,0 +1,5 @@
+# A one-off `api` container serves no HTTP, so the service's health check could only fail in it.
+services:
+  api:
+    healthcheck:
+      disable: true

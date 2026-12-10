@@ -6,8 +6,8 @@ that deletes each generation seven days after creation, as the public legal text
 point-in-time recovery and no failover. A release keeps the site in maintenance while it migrates and may run
 at any time. On the VM, `compose` is `docker compose --env-file deploy/release.env -f deploy/compose.yaml` run
 as root from `/opt/pyracast/current`; `pyracast` commands run in `api` (`compose exec api pyracast`;
-`replay_forecast_method` in `compose run --rm --no-deps -T api`, a one-off the watchdog neither watches nor
-heals).
+`replay_forecast_method` in `compose -f deploy/compose.one-off.yaml run --rm --no-deps -T api`, a one-off the
+watchdog ignores).
 
 ## First setup
 
@@ -261,8 +261,8 @@ states", then:
      `curl -f https://DOMAIN/health/ready/` answers, then end a remaining session with
      `python3 /opt/pyracast/current/deploy/release_record.py /etc/pyracast/host.json end`.
    - The upgrade checkpoint is this maintenance's: "Major-upgrade recovery".
-   - A claim: while the marker stands and `docker ps` lists no application container but a one-off
-     (`…-run-…`), run its `restore` again under step 4. Otherwise it reached its start: do
+   - A claim: while the marker stands and `docker ps` lists no application container (one-offs `…-run-…` do
+     not count), run its `restore` again under step 4. Otherwise it reached its start: do
      not replay it; run `rm -f /var/lib/pyracast/release-blocked`, then the first branch.
    - `current` moved to the session's `target`: the host finishes it (`pyracast_release_recovered`:
      `promoted`). Under a uuid marker or after `attempts_spent`, run
