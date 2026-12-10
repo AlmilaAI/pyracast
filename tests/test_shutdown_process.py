@@ -81,6 +81,7 @@ def test_shutdown_finishes_active_work_and_closes_broker(
             command.make_broker = lambda: broker
             if role == "dispatch":
                 command.record_dispatch_phase = MagicMock()
+                command.standing_hold = lambda: None
 
             if role == "worker":
                 @dramatiq.actor(broker=broker, max_retries=0)

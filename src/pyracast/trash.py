@@ -6,7 +6,19 @@ from typing import Any, cast
 
 from django.core.exceptions import ValidationError
 from django.db import transaction
-from django.db.models import BooleanField, Exists, ExpressionWrapper, F, OuterRef, Q, QuerySet
+from django.db.models import (
+    BooleanField,
+    DateTimeField,
+    Exists,
+    Expression,
+    ExpressionWrapper,
+    F,
+    OuterRef,
+    Q,
+    QuerySet,
+)
+from django.db.models.functions import Greatest
+from django.db.models.lookups import GreaterThan, LessThan, LessThanOrEqual
 from django.utils import timezone
 
 from pyracast.accounts.authorization import ActedBy, WorkspaceAccess, authorize_change
@@ -95,6 +107,7 @@ from pyracast.regions.models import (
 )
 
 RETENTION = timedelta(days=30)
+PURGE_WARNING_LEAD = timedelta(days=7)
 PURGE_BATCH_SIZE = 100
 PURGE_CHUNK_SIZE = 500
 PURGE_STATEMENT_BUDGET = 200
@@ -126,9 +139,40 @@ def with_restore_facts(regions: QuerySet[Region]) -> QuerySet[Region]:
     return located.annotate(location_taken=Exists(occupants))
 
 
+def purge_due() -> Expression:
+    """When a trashed region's purge is due; null for a region in use. PostgreSQL's GREATEST
+    ignores a null `purge_not_before`."""
+    return Greatest(
+        ExpressionWrapper(F("deleted_at") + RETENTION, output_field=DateTimeField()),
+        F("purge_not_before"),
+        output_field=DateTimeField(),
+    )
+
+
+def purge_due_of(region: Region) -> datetime:
+    due = cast(datetime, region.deleted_at) + RETENTION
+    return due if region.purge_not_before is None else max(due, region.purge_not_before)
+
+
+def postpone_purges(now: datetime) -> list[int]:
+    """After a restore hold is lifted, keeps each trashed region due before the end of a fresh
+    warning period until then and warns again: a warning sent after the dump may be lost."""
+    kept_until = now + PURGE_WARNING_LEAD
+    near = Q(purge_started_at__isnull=True, deleted_at__isnull=False) & Q(
+        LessThan(purge_due(), kept_until)
+    )
+    ids = list(
+        Region.objects.select_for_update().filter(near).order_by("pk").values_list("pk", flat=True)
+    )
+    Region.objects.filter(near, pk__in=ids).update(
+        purge_not_before=kept_until, purge_warning_sent_at=None
+    )
+    return ids
+
+
 def restore_blocker(region: Region, now: datetime) -> ErrorCode | None:
     if region.purge_started_at is not None or (
-        region.deleted_at is not None and now >= region.deleted_at + RETENTION
+        region.deleted_at is not None and now >= purge_due_of(region)
     ):
         return ErrorCode.TRASH_RETENTION_EXPIRED
     if region.__dict__["location_taken"]:
@@ -199,8 +243,8 @@ def restore_region(access: WorkspaceAccess, tenant_id: int, region_id: int) -> R
         )
         for plant in legacy:
             _disable_plant_meter(plant, ActedBy.of(access))
-        region.deleted_at = region.purge_warning_sent_at = None
-        region.save(update_fields=("deleted_at", "purge_warning_sent_at"))
+        region.deleted_at = region.purge_warning_sent_at = region.purge_not_before = None
+        region.save(update_fields=("deleted_at", "purge_warning_sent_at", "purge_not_before"))
         if region.approved_binding_id is not None:
             queue_revalidation(region.approved_binding_id, now)
         ReminderSchedule.objects.filter(region=region).update(
@@ -390,11 +434,11 @@ def _purge_region(region: Region, plants: list[Plant], budget: _Budget) -> None:
 
 
 def trashed_within_retention(now: datetime, remaining: timedelta) -> Q:
-    return Q(deleted_at__lte=now - (RETENTION - remaining), deleted_at__gt=now - RETENTION)
+    return Q(LessThanOrEqual(purge_due(), now + remaining), GreaterThan(purge_due(), now))
 
 
-def _purgeable(cutoff: datetime) -> Q:
-    return Q(deleted_at__lte=cutoff) | Q(purge_started_at__isnull=False)
+def _purgeable(now: datetime) -> Q:
+    return Q(LessThanOrEqual(purge_due(), now)) | Q(purge_started_at__isnull=False)
 
 
 def purge_expired(now: datetime | None = None) -> dict[str, int]:
@@ -403,10 +447,9 @@ def purge_expired(now: datetime | None = None) -> dict[str, int]:
     moment = timezone.now() if now is None else now
     if moment.utcoffset() is None:
         raise ValidationError("An aware timestamp is required.")
-    cutoff = moment - RETENTION
     waiting = ExpressionWrapper(Q(purge_started_at__isnull=True), output_field=BooleanField())
     regions = list(
-        Region.objects.filter(_purgeable(cutoff))
+        Region.objects.filter(_purgeable(moment))
         .exclude(pk__in=_deferrals.active(moment))
         .order_by(waiting, "pk")
         .values_list("pk", flat=True)[:PURGE_BATCH_SIZE]
@@ -426,11 +469,7 @@ def purge_expired(now: datetime | None = None) -> dict[str, int]:
 
 def _purge_expired_region(region_id: int, moment: datetime, budget: _Budget) -> int | None:
     with transaction.atomic():
-        region = (
-            Region.objects.select_for_update()
-            .filter(_purgeable(moment - RETENTION), pk=region_id)
-            .first()
-        )
+        region = Region.objects.select_for_update().filter(_purgeable(moment), pk=region_id).first()
         if region is None:
             return None
         plants = list(Plant.objects.select_for_update().filter(region=region).order_by("pk"))

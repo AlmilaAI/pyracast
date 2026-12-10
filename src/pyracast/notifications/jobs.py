@@ -422,3 +422,25 @@ def pending_notification_ids(now: datetime, limit: int = 100) -> list[int]:
         .order_by("available_at", "pk")
         .values_list("pk", flat=True)[:limit]
     )
+
+
+def settle_archive_deliveries() -> None:
+    """When a restore holds, before any process starts: every open delivery came with the archive
+    and may have gone out after its dump, so none is sent again, and no process owns a lease.
+    Past the transmit marker one stays uncertain; recipients and markers stay as they were."""
+    deliveries = NotificationDelivery.objects
+    deliveries.filter(
+        status=NotificationDeliveryStatus.SENDING, transmit_started_at__isnull=False
+    ).update(
+        status=NotificationDeliveryStatus.UNCERTAIN,
+        last_error=NotificationDeliveryError.INTERRUPTED_SEND,
+        **RELEASED,
+    )
+    deliveries.filter(status__in=(*WAITING, NotificationDeliveryStatus.SENDING)).update(
+        status=NotificationDeliveryStatus.SKIPPED,
+        last_error=NotificationDeliveryError.RESTORED,
+        **RELEASED,
+    )
+    deliveries.filter(
+        status=NotificationDeliveryStatus.UNCERTAIN, lease_token__isnull=False
+    ).update(**RELEASED)

@@ -4,8 +4,9 @@ Deleting, restoring and purging a plant with its location (`src/pyracast/trash.p
 
 - Deleting stops collection, weather loads, calibration, forecast email and the meter feed in one transaction.
   An email whose transmission may have begun stays uncertain and keeps its lease, so a late outcome lands.
-- Restore works until `pyracast.trash.RETENTION` ends and while no other plant of the workspace holds the
-  location. It revives no stale work: email restarts from the restore, the Solcast site is validated again,
+- Restore works until the purge date, the end of `pyracast.trash.RETENTION`, and while no other plant of the
+  workspace holds the location. Lifting a database restore's hold moves a purge date due within a week to a
+  week later and sends the warning again ([backups](host-supervision-and-alerting.md#backups)). It revives no stale work: email restarts from the restore, the Solcast site is validated again,
   and a meter without a declared EIC needs a platform-verified reconnect
   ([epias-collection](epias-collection.md)).
 - The purge starts at the instant restore refuses; once it has started, restore stays refused. A warning to

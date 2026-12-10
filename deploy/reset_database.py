@@ -180,6 +180,9 @@ class Session:
     restoring: bool = False
     # The release directory whose migration the session guards, written before each migrate.
     target: str | None = None
+    # True only while no application served this database since `object` was dumped; anything
+    # else makes a restore of `object` hold mail and scheduled work until a person lifts it.
+    quiet_since_dump: bool = False
 
 
 SESSION_FIELDS = frozenset(field.name for field in dataclasses.fields(Session))
@@ -445,6 +448,8 @@ def session_record(session: Session) -> dict[str, object]:
         del record["restoring"]
     if session.target is None:
         del record["target"]
+    if session.quiet_since_dump is not True:
+        del record["quiet_since_dump"]
     return record
 
 
@@ -851,6 +856,7 @@ def release_serves(host: Host) -> bool:
 def start_release(host: Host) -> None:
     step(f"Starting the release in {host.release}")
     identity = host.marker.read_text()
+    mark_served(host)
     try:
         subprocess.run(
             [*compose(host), "up", "--detach", "--wait", "--wait-timeout", "180"],
@@ -997,7 +1003,16 @@ def prepare(host: Host) -> None:
         record = Record(object=name, sha256=digest, counts=live, solcast=solcast)
         save_record(host, record)
         release = host.release.resolve().name
-        save_session(host, Session(marker=identity, object=name, release=release, replaced=False))
+        save_session(
+            host,
+            Session(
+                marker=identity,
+                object=name,
+                release=release,
+                replaced=False,
+                quiet_since_dump=True,
+            ),
+        )
     print_prepared(host, record, solcast)
 
 
@@ -1065,6 +1080,47 @@ def reset(host: Host, name: str) -> None:
     print(f"  {host.command(f'restore --confirm {name}')}")
 
 
+def claim_restore(host: Host, session: Session | None, name: str) -> Session:
+    """Takes the maintenance for this restore. Only the session's own object keeps evidence that
+    nothing served after its dump; a re-run reads its own claim and so keeps the decision."""
+    withdraw_release_run(host)
+    quiet = session is not None and session.object == name and session.quiet_since_dump is True
+    claim = Session(
+        marker=marker_identity(host),
+        object=name,
+        release=host.release.resolve().name,
+        replaced=True,
+        restoring=True,
+        quiet_since_dump=quiet,
+    )
+    save_session(host, claim)
+    return claim
+
+
+def mark_served(host: Host) -> None:
+    """Before anything serves under a session, its dump stops being evidence of a quiet database."""
+    session = current_session(host)
+    if session is not None and session.quiet_since_dump is not False:
+        save_session(host, dataclasses.replace(session, quiet_since_dump=False))
+
+
+HOLD_COMMAND = ("pyracast", "hold_after_restore", "--archive")
+
+
+def hold_background_work(host: Host, name: str) -> str:
+    """Holds mail and scheduled work in the restored database before any process starts; the
+    printed hold names the recovery id the operator lifts it with."""
+    step("Holding mail and scheduled work until a person lifts the hold")
+    result = subprocess.run(
+        [*compose(host), "run", "--rm", "--no-deps", "api", *HOLD_COMMAND, name],
+        check=True,
+        capture_output=True,
+        text=True,
+        timeout=300,
+    )
+    return result.stdout.strip()
+
+
 def restore(host: Host, name: str) -> None:
     require_object_name(name)
     with release_lock(host):
@@ -1087,13 +1143,7 @@ def restore(host: Host, name: str) -> None:
                 "prepare printed, or the pre-release dump of a release that failed without a reset."
             )
         # The claim precedes every change: neither the host nor a release takes this maintenance.
-        withdraw_release_run(host)
-        release = host.release.resolve().name
-        identity = marker_identity(host)
-        save_session(
-            host,
-            Session(marker=identity, object=name, release=release, replaced=True, restoring=True),
-        )
+        claim = claim_restore(host, session, name)
         start_support(host)
         require_roles(host)
         purge_queues(host)
@@ -1107,9 +1157,15 @@ def restore(host: Host, name: str) -> None:
                 f"The release in {host.release} cannot serve the restored database: migrate "
                 "--check reports unapplied migrations. Restore an archive that this release wrote."
             )
+        held = None if claim.quiet_since_dump else hold_background_work(host, name)
         start_release(host)
         end_session(host)
     print(f"\n{name} is restored and the previous release serves again; the marker is removed.")
+    if held is not None:
+        print(
+            f"{held}\nMail and scheduled work are held and every session has ended. "
+            "Lift the hold as 'Restore a backup' in the deployment guide says."
+        )
 
 
 RECOVERY = {

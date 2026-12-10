@@ -109,7 +109,8 @@ switch_runtime() {
 # Starts the previous release as pyracast.service starts it, with the secrets host.json names, so a
 # restart or reboot reproduces what runs. Before migrate the database still fits that release.
 resume_previous() {
-  python3 /opt/pyracast/current/deploy/runtime_secrets.py /etc/pyracast/host.json \
+  python3 "$release/deploy/release_record.py" /etc/pyracast/host.json serving \
+    && python3 /opt/pyracast/current/deploy/runtime_secrets.py /etc/pyracast/host.json \
     && "${old[@]}" up -d --wait --wait-timeout 180 && ready /opt/pyracast/current \
     && rm -f /var/lib/pyracast/release-blocked && sync -f /var/lib/pyracast
 }
@@ -414,6 +415,10 @@ python3 "$release/deploy/bootstrap_database.py" converge "$release" "$secrets"
 rm -f "$secrets/migration.env"
 
 if [[ $postgres_plan == upgrade ]]; then postgres_release accept; fi
+# From here an application may send, so a restore of the recorded dump must hold until lifted.
+if (( recorded == 1 )); then
+  python3 "$release/deploy/release_record.py" /etc/pyracast/host.json serving
+fi
 "${compose[@]}" up -d --wait --wait-timeout 180
 ready "$release"
 if (( gated == 0 )); then edge_answers; fi

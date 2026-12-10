@@ -10,6 +10,10 @@ command and the console, which only reads it ([platform-console.md](platform-con
 - Each check is one entry in `pyracast.orchestration.delivery_health.CHECKS`, whose one condition serves the
   count and the console list, so they cannot disagree. Make it an alarm only when the operator must act: a
   customer's own empty or over-limit recipient list never pages.
+- A standing restore hold is the alarm `restore_hold`, printed with its recovery id and times, and the
+  console's first item ([backups](host-supervision-and-alerting.md#backups)). It follows the 20-minute rule
+  below: the restore that set it has already told its operator. A delivery recorded as skipped after a
+  restore raises no alarm; one whose send a restore interrupted counts in `failed_notifications`.
 - The printed report goes to Cloud Logging: counts and names only, never tenant data, addresses or keys.
 - Overdue checks compare a job's due time with the lag. Work that waits by design moves its due time while
   it waits, as a reminder waiting for the morning forecast and a collection held for it do; a check never

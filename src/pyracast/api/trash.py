@@ -1,5 +1,5 @@
 from datetime import datetime
-from typing import Any, cast
+from typing import Any
 
 from django.db.models import OuterRef, QuerySet, Subquery
 from django.db.models.functions import Coalesce
@@ -32,7 +32,7 @@ class TrashedRegionOutput(serializers.ModelSerializer[Region]):
     restore_blocker = serializers.SerializerMethodField()
 
     def get_purge_after(self, region: Region) -> datetime:
-        return cast(datetime, region.deleted_at) + trash.RETENTION
+        return trash.purge_due_of(region)
 
     @extend_schema_field(
         serializers.ChoiceField(

@@ -1,7 +1,6 @@
 import logging
-from datetime import datetime, timedelta
+from datetime import datetime
 from functools import partial
-from typing import cast
 
 from django.core.exceptions import ValidationError
 from django.db import transaction
@@ -12,9 +11,8 @@ from pyracast.accounts.mail_intents import enqueue_mail
 from pyracast.accounts.models import OutboundMailKind, WorkspaceRole
 from pyracast.background.failures import BACK_OFF, Deferrals, isolate
 from pyracast.regions.models import Region
-from pyracast.trash import RETENTION, trashed_within_retention
+from pyracast.trash import PURGE_WARNING_LEAD, purge_due_of, trashed_within_retention
 
-PURGE_WARNING_LEAD = timedelta(days=7)
 WARNING_BATCH_SIZE = 100
 
 logger = logging.getLogger(__name__)
@@ -65,7 +63,7 @@ def _warn(region_id: int, now: datetime) -> bool:
                 membership.user.email,
                 language=recipient_language(membership.user),
                 # The warning ends when the purge is due; the mail states this time.
-                expires_at=cast(datetime, region.deleted_at) + RETENTION,
+                expires_at=purge_due_of(region),
                 now=now,
                 context={"subject_id": str(region.pk)},
             )

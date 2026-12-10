@@ -34,6 +34,8 @@ Solcast data, collected only for plants with a Solcast site, is a reference path
 - Claiming a history job moves its next start forward, so a crashed worker cannot cause an earlier request.
 - Retries back off with jitter and never sooner than Retry-After (`src/pyracast/provider_retry.py`); waits and
   quota refusals give the attempt back, and refusals or invalid answers fail the job at once.
+- A database restore loses the ledger rows written since its dump, so the account can exceed its quota and a
+  402 pauses it; run no manual Solcast check that day.
 
 ## Waits and key blocks
 - A 401 blocks the account's key until it is replaced; a 402 blocks the account until just after the next UTC

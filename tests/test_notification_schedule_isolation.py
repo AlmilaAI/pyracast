@@ -205,7 +205,9 @@ def test_a_terminated_connection_is_recovered_before_processing_another_tenant(
     healthy = another_tenant_schedule(system)
     original = notification_scheduler._enqueue_schedule
 
-    def interrupt(schedule: ReminderSchedule, now: datetime) -> list[int]:
+    def interrupt(
+        schedule: ReminderSchedule, now: datetime, cutoff: datetime | None = None
+    ) -> list[int]:
         if schedule.pk == broken.pk:
             with connection.cursor() as cursor:
                 cursor.execute("SELECT pg_backend_pid()")
@@ -218,7 +220,7 @@ def test_a_terminated_connection_is_recovered_before_processing_another_tenant(
             ):
                 cursor.execute("SELECT pg_terminate_backend(%s)", (own_pid,))
                 assert cursor.fetchone() == (True,)
-        return original(schedule, now)
+        return original(schedule, now, cutoff)
 
     monkeypatch.setattr(notification_scheduler, "_enqueue_schedule", interrupt)
     with pytest.raises(ItemsFailedError, match="1 item"):
@@ -234,10 +236,12 @@ def test_a_failing_schedule_is_logged_with_its_origin_and_the_others_are_publish
     healthy = another_tenant_schedule(system)
     original = notification_scheduler._enqueue_schedule
 
-    def enqueue(schedule: ReminderSchedule, now: datetime) -> list[int]:
+    def enqueue(
+        schedule: ReminderSchedule, now: datetime, cutoff: datetime | None = None
+    ) -> list[int]:
         if schedule.pk == broken.pk:
             raise RuntimeError("private schedule detail")
-        return original(schedule, now)
+        return original(schedule, now, cutoff)
 
     monkeypatch.setattr(notification_scheduler, "_enqueue_schedule", enqueue)
     actor = MagicMock()
@@ -260,10 +264,12 @@ def test_a_failing_schedule_leaves_the_mail_publication_and_code_erasure_of_its_
     healthy = another_tenant_schedule(system)
     original = notification_scheduler._enqueue_schedule
 
-    def enqueue(schedule: ReminderSchedule, now: datetime) -> list[int]:
+    def enqueue(
+        schedule: ReminderSchedule, now: datetime, cutoff: datetime | None = None
+    ) -> list[int]:
         if schedule.pk == broken.pk:
             raise RuntimeError("private schedule detail")
-        return original(schedule, now)
+        return original(schedule, now, cutoff)
 
     monkeypatch.setattr(notification_scheduler, "_enqueue_schedule", enqueue)
     now = SLOT + timedelta(minutes=1)

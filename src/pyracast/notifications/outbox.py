@@ -15,6 +15,7 @@ from pyracast.accounts.models import (
     ANONYMOUS_MAIL,
     EVENT_MAIL,
     OPEN_MAIL,
+    REQUESTED_MAIL,
     InvitationDeliveryStatus,
     OutboundMail,
     OutboundMailError,
@@ -58,15 +59,24 @@ def _due(now: datetime) -> Q:
     return Q(status__in=WAITING, available_at__lte=now) | claimable(OutboundMailStatus.SENDING, now)
 
 
+def requested_mail(after: int) -> Q:
+    """Mail a person asked for after a restore: written after the archive's last mail."""
+    return Q(pk__gt=after, kind__in=REQUESTED_MAIL)
+
+
 def publish_due_mail(
-    publish: Callable[[int], object], now: datetime, limit: int = PUBLISH_BATCH
+    publish: Callable[[int], object],
+    now: datetime,
+    limit: int = PUBLISH_BATCH,
+    *,
+    eligible: Q | None = None,
 ) -> int:
     """Hand each due intent to the mailer at most once a minute; a lost message is published
-    again by a later call."""
+    again by a later call. `eligible`, when given, narrows the mail that may go out."""
     with transaction.atomic():
         ids = list(
             OutboundMail.objects.select_for_update(skip_locked=True)
-            .filter(_due(now))
+            .filter(_due(now), eligible or Q())
             .filter(Q(published_at__isnull=True) | Q(published_at__lte=now - REPUBLISH_AFTER))
             .order_by("available_at", "pk")
             .values_list("pk", flat=True)[:limit]
@@ -96,15 +106,23 @@ def _report(mail: OutboundMail) -> None:
         )
 
 
+def invitation_delivery(status: str, error: str) -> InvitationDeliveryStatus | None:
+    """What an invitation shows of its mail's final status and error; None leaves it as it is."""
+    if status in (OutboundMailStatus.SENT, *UNDELIVERED):
+        return InvitationDeliveryStatus(status)
+    if error == OutboundMailError.RESTORED:
+        return InvitationDeliveryStatus.UNCERTAIN
+    return None
+
+
 def _finish(mail: OutboundMail, status: OutboundMailStatus, error: str, now: datetime) -> None:
     mail.status, mail.last_error, mail.finished_at, mail.sealed_code = status, error, now, ""
     if status != OutboundMailStatus.UNCERTAIN:
         release(mail)
     mail.save()
-    if mail.invitation_id is not None and status in (OutboundMailStatus.SENT, *UNDELIVERED):
-        WorkspaceInvitation.objects.filter(pk=mail.invitation_id).update(
-            delivery_status=InvitationDeliveryStatus(status)
-        )
+    delivery = invitation_delivery(status, error)
+    if mail.invitation_id is not None and delivery is not None:
+        WorkspaceInvitation.objects.filter(pk=mail.invitation_id).update(delivery_status=delivery)
     _report(mail)
 
 
@@ -284,11 +302,12 @@ def send_outbound_mail(mail_id: int, now: datetime) -> bool:
         return _record(mail_id, token, clock(), outcome, code)
 
 
-def end_expired_mail(now: datetime, limit: int = 100) -> int:
+def end_expired_mail(now: datetime, limit: int = 100, *, eligible: Q | None = None) -> int:
     with transaction.atomic():
         ended = list(
             OutboundMail.objects.select_for_update(skip_locked=True)
             .filter(status__in=WAITING, expires_at__lte=now)
+            .filter(eligible or Q())
             .order_by("pk")[:limit]
         )
         for mail in ended:
@@ -306,3 +325,68 @@ def purge_finished_mail(cutoff: datetime, limit: int) -> int:
             .values_list("pk", flat=True)[:limit]
         )
         return OutboundMail.objects.filter(pk__in=ids).delete()[0]
+
+
+def _settle_invitations(invitation_ids: list[int], status: str, error: str) -> None:
+    delivery = invitation_delivery(status, error)
+    ids = sorted({pk for pk in invitation_ids if pk is not None})
+    if delivery is None or not ids:
+        return
+    locked = list(
+        WorkspaceInvitation.objects.select_for_update()
+        .filter(pk__in=ids)
+        .order_by("pk")
+        .values_list("pk", flat=True)
+    )
+    WorkspaceInvitation.objects.filter(pk__in=locked).update(delivery_status=delivery)
+
+
+def settle_interrupted_mail(now: datetime) -> None:
+    """A restored archive's in-flight mail, before any process starts: no process owns its
+    leases. Past the transmit marker a mail may have left, so it stays unsent."""
+    released = {"lease_token": None, "lease_expires_at": None}
+    sending = OutboundMail.objects.filter(status=OutboundMailStatus.SENDING)
+    marked = sending.filter(transmit_started_at__isnull=False)
+    invitations = list(marked.values_list("invitation_id", flat=True))
+    marked.update(
+        status=OutboundMailStatus.UNCERTAIN,
+        last_error=OutboundMailError.INTERRUPTED_SEND,
+        finished_at=now,
+        sealed_code="",
+        **released,
+    )
+    _settle_invitations(
+        invitations, OutboundMailStatus.UNCERTAIN, OutboundMailError.INTERRUPTED_SEND
+    )
+    sending.filter(transmit_started_at__isnull=True).update(
+        status=OutboundMailStatus.RETRY,
+        last_error=OutboundMailError.INTERRUPTED_CONNECTION,
+        available_at=now,
+        **released,
+    )
+    OutboundMail.objects.filter(
+        status=OutboundMailStatus.UNCERTAIN, lease_token__isnull=False
+    ).update(**released)
+
+
+def settle_archive_mail(archive_last_mail_id: int, now: datetime) -> int:
+    """At a restore hold's lift, every archive mail still open may already have gone out before
+    the restore; each ends unsent and its invitation shows that its delivery is not known. A row
+    erased meanwhile matches nothing and stays erased."""
+    open_mail = OutboundMail.objects.filter(status__in=OPEN_MAIL, pk__lte=archive_last_mail_id)
+    locked = list(open_mail.select_for_update().order_by("pk").values_list("pk", "invitation_id"))
+    ids = [pk for pk, _ in locked]
+    ended = open_mail.filter(pk__in=ids).update(
+        status=OutboundMailStatus.SKIPPED,
+        last_error=OutboundMailError.RESTORED,
+        finished_at=now,
+        sealed_code="",
+        lease_token=None,
+        lease_expires_at=None,
+    )
+    _settle_invitations(
+        [invitation for _, invitation in locked],
+        OutboundMailStatus.SKIPPED,
+        OutboundMailError.RESTORED,
+    )
+    return ended
