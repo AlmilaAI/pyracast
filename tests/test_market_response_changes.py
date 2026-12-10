@@ -25,6 +25,10 @@ from pyracast.metering.official_schedule_scheduler import (
     enqueue_official_schedule_jobs,
     queue_official_schedule_backfill,
 )
+from pyracast.metering.official_schedules import (
+    OfficialScheduleUnitInput,
+    configure_official_schedule,
+)
 from pyracast.metering.scheduler import enqueue_due_epias_jobs
 from pyracast.orchestration.delivery_health import Window, check, delivery_health, listed
 from pyracast.plants.capacity import Row, record_capacity
@@ -42,8 +46,14 @@ from tests.support.metering import (
     run_admitted_epias_job,
 )
 from tests.support.metering_settlement import link_settlement
-from tests.support.official_schedule import stored_snapshot
-from tests.support.official_schedule_jobs import MIDNIGHT, TODAY, JobProvider, manual_mapping
+from tests.support.official_schedule import automatic_mapping, stored_snapshot
+from tests.support.official_schedule_jobs import (
+    MIDNIGHT,
+    TODAY,
+    UNIT,
+    JobProvider,
+    manual_mapping,
+)
 from tests.support.official_schedule_jobs import setup as setup
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -52,6 +62,7 @@ NIGHT_3 = NEXT_NIGHT + timedelta(days=2)
 FIRST_REQUEST = MIDNIGHT + timedelta(minutes=5)
 LAG = timedelta(minutes=5)
 Answer = Callable[[httpx.Request], httpx.Response]
+SECOND_UNIT = OfficialScheduleUnitInput(31, 842, "40W000000000842X")
 
 
 def hours_of(day: date, *, minute: int = 0) -> list[datetime]:
@@ -585,3 +596,67 @@ def test_a_true_reading_and_a_day_before_the_first_capacity_row_are_stored(
     job.refresh_from_db()
     assert job.status == "succeeded"
     assert EpiasSnapshot.objects.get(job=job).readings[12]["total_mwh"] == str(value)
+
+
+def test_a_plan_day_a_manual_link_takes_over_is_no_longer_counted(
+    setup: tuple[System, Plant, JobProvider],
+) -> None:
+    system, plant, _ = setup
+    automatic = automatic_mapping(system, plant, TODAY - 6 * DAY, NOW)
+    OfficialScheduleJob.objects.create(
+        mapping=automatic,
+        target_date=TODAY - DAY,
+        available_at=NOW,
+        status="failed",
+        last_error="epias_response_changed",
+        attempt_ended_at=NOW,
+    )
+    assert changed_alarm(NOW) == 1
+    manual_mapping(system, plant)
+    assert changed_alarm(NOW) == 0
+
+
+def test_an_hour_exactly_ten_times_the_power_ceiling_is_stored(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    job = nightly_job(monkeypatch)
+    administrator = EpiasConnection.objects.get().connected_by
+    assert administrator is not None
+    record_capacity(
+        job.plant,
+        [Row(1, job.target_date, 0.41, 130)],
+        actor=administrator,
+        origin=CapacityOrigin.PLATFORM,
+        revision=2,
+        recorded_at=NOW,
+    )
+    use_market(monkeypatch, hour_of(4.1))
+    assert run_admitted_epias_job(job.pk, now=NEXT_NIGHT)
+    job.refresh_from_db()
+    assert (job.status, EpiasSnapshot.objects.get(job=job).readings[12]["total_mwh"]) == (
+        "succeeded",
+        "4.1",
+    )
+
+
+def test_plan_units_within_the_bound_alone_are_refused_when_their_sum_is_not(
+    setup: tuple[System, Plant, JobProvider], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    system, plant, provider = setup
+    provider.known_units = (UNIT, SECOND_UNIT)
+    mapping = configure_official_schedule(
+        plant.pk,
+        actor=system.admin,
+        starts_on=TODAY - 6 * DAY,
+        ends_before=None,
+        units=(UNIT, SECOND_UNIT),
+    )
+    day = mapping.starts_on
+    assert queue_official_schedule_backfill(system.admin, plant.pk, day, day, now=NOW) == 1
+    monkeypatch.setattr("pyracast.background.clock.time.monotonic", lambda: 0.0)
+    job = OfficialScheduleJob.objects.get(mapping=mapping, target_date=day)
+    provider.result = Decimal(600)
+    assert not run_official_schedule_job(job.pk, now=job.available_at)
+    job.refresh_from_db()
+    assert job.last_error == "epias_response_changed"
+    assert not OfficialScheduleSnapshot.objects.exists()

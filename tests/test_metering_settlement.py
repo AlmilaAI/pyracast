@@ -350,9 +350,8 @@ def test_settlement_backfill_requires_a_configuration_and_a_verified_settlement_
     assert list(EpiasCollectionJob.objects.order_by("pk").values_list("pk", flat=True)) == jobs
 
 
-@pytest.mark.parametrize("eics", [False, True])
-def test_no_directory_answer_can_erase_a_resolved_settlement_plant(
-    monkeypatch: pytest.MonkeyPatch, eics: bool
+def test_a_resolved_settlement_plant_is_never_looked_up_again(
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _, _, linked = connected(monkeypatch)
     now = NEXT_NIGHT + timedelta(hours=1)
@@ -369,10 +368,7 @@ def test_no_directory_answer_can_erase_a_resolved_settlement_plant(
             self, *, deadline: float | None = None
         ) -> tuple[EpiasPlant, ...]:
             requests.append("list")
-            return tuple(
-                EpiasPlant(identifier, "40X000000000009B" if eics else None, "Solar", "Solar")
-                for identifier in (7001, 7002)
-            )
+            return (EpiasPlant(7001, None, "Solar", "Solar"),)
 
     monkeypatch.setattr("pyracast.metering.settlement_directory.get_epias_client", Directory)
     assert settlement_candidate(now) is None

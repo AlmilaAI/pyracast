@@ -18,6 +18,7 @@ from pyracast.metering import market_checks, official_schedules
 from pyracast.metering.models import (
     EpiasCollectionJob,
     EpiasConnection,
+    EpiasConnectionRevision,
     EpiasSnapshot,
     MarketAccount,
     OfficialScheduleHour,
@@ -100,10 +101,11 @@ class Market:
     overrides: dict[str, Answer] = field(default_factory=dict)
     after: dict[str, Callable[[], object]] = field(default_factory=dict)
     requests: list[tuple[str, dict[str, object] | None]] = field(default_factory=list)
+    sign_in: Callable[[], httpx.Response] = lambda: httpx.Response(201, text=TICKET)
 
     def handle(self, request: httpx.Request) -> httpx.Response:
         if str(request.url) == AUTH_URL:
-            return httpx.Response(201, text=TICKET)
+            return self.sign_in()
         path = request.url.path.rsplit("/", 1)[-1]
         self.requests.append((path, json.loads(request.content) if request.content else None))
         answer = self.overrides.get(path, self.default)(request)
@@ -657,6 +659,101 @@ def test_a_refused_check_stops_before_any_request(site: Site) -> None:
     result = check_responses(site, *ALL_PERIODS)
     assert (result.returncode, result.message) == (2, "market account busy")
     assert site.market.requests == []
+    assert result.output == ""
+
+
+def test_a_baseline_stored_before_a_given_day_reveals_a_reread_already_stored_rescaled(
+    site: Site,
+) -> None:
+    last = month_days(SETTLEMENT_MONTH)[-1]
+    before = meter_job(site.connection, "settlement_injection", SETTLEMENT_MONTH, last)
+    store_read(before, 1, NOW - timedelta(days=2), lambda _: [VALUE] * 24)
+    EpiasCollectionJob.objects.filter(pk=before.pk).update(scheduled_for=NOW - timedelta(days=2))
+    nightly = meter_job(site.connection, "settlement_injection", SETTLEMENT_MONTH, last)
+    store_read(nightly, 1, NOW - timedelta(hours=1), lambda _: ["0.007125"] * 24)
+    site.market.value = 0.007125
+    month = ("--settlement-month", SETTLEMENT_MONTH.strftime("%Y-%m"))
+    assert check_responses(site, *month).outcomes()["settlement_injection"] == "matches"
+    result = check_responses(site, *month, "--stored-before", TODAY.isoformat())
+    assert result.outcomes()["settlement_injection"] == "rescaled"
+    assert result.returncode == 1
+
+
+@pytest.mark.parametrize(
+    ("same_meter", "outcome"),
+    [pytest.param(True, "matches", id="same-meter"), pytest.param(False, "not compared", id="new")],
+)
+def test_only_readings_of_the_current_meter_period_are_compared(
+    site: Site, same_meter: bool, outcome: str
+) -> None:
+    stored(site)
+    first = site.connection.revision
+    EpiasConnection.objects.filter(pk=site.connection.pk).update(revision=first + 1)
+    EpiasConnectionRevision.objects.create(
+        connection=site.connection,
+        revision=first + 1,
+        meter_period_start=first if same_meter else first + 1,
+        provider_plant_id=PROVIDER_ID,
+        eic=PLANT_EIC,
+        connected_at=NOW,
+    )
+    result = check_responses(site, "--realtime-day", REALTIME_DAY.isoformat())
+    assert result.outcomes()["realtime_generation"] == outcome
+
+
+def test_stored_hours_follow_the_collection_reading_rules_and_reveal_nothing(site: Site) -> None:
+    def unusable(rows: list[dict[str, object]]) -> list[dict[str, object]]:
+        rows[0] = {**rows[0], "reported": False, "total_mwh": "90"}
+        rows[1] = {**rows[1], "period_start": "Kirazli unreadable"}
+        return rows
+
+    job = meter_job(site.connection, "realtime_generation", REALTIME_DAY)
+    store_read(job, 1, NOW - timedelta(hours=1), lambda _: [VALUE] * 24, unusable)
+    result = check_responses(site, "--realtime-day", REALTIME_DAY.isoformat())
+    assert result.lines()["realtime_generation"].startswith(
+        "matches | rows 24 | hours compared 22, differing 0"
+    )
+    assert all(sentinel not in result.text() for sentinel in SENTINELS)
+
+
+def test_a_rate_limited_plan_is_reported_before_the_paused_account_stops_the_check(
+    site: Site,
+) -> None:
+    stored(site)
+    site.market.overrides["dpp-first-version"] = lambda _: httpx.Response(
+        429, headers={"Retry-After": "600"}
+    )
+    result = check_responses(site, "--plan-day", TODAY.isoformat())
+    assert result.outcomes()["plan"] == "refused 429"
+    assert (result.returncode, result.message) == (2, "market account busy")
+    assert site.market.paths()[-1] == "dpp-first-version"
+
+
+@pytest.mark.parametrize(
+    ("answer", "outcome"),
+    [
+        pytest.param(
+            lambda: httpx.Response(201, text="not a ticket"),
+            "failed invalid_epias_ticket",
+            id="malformed-ticket",
+        ),
+        pytest.param(lambda: httpx.Response(500), "refused 500", id="refused"),
+    ],
+)
+def test_a_failed_sign_in_is_named_once_and_no_call_is_counted(
+    site: Site, answer: Callable[[], httpx.Response], outcome: str
+) -> None:
+    stored(site)
+    site.market.sign_in = answer
+    result = check_responses(site, "--realtime-day", REALTIME_DAY.isoformat())
+    assert [line for line in result.output.splitlines() if line.startswith("sign_in")] == [
+        f"sign_in: {outcome}"
+    ]
+    outcomes = result.outcomes()
+    for call in ("realtime_directory", "settlement_directory", "realtime_generation"):
+        assert outcomes[call] == "not exercised sign-in failed"
+    assert site.market.requests == []
+    assert result.returncode == 1
 
 
 def month_end(first: date) -> date:
@@ -760,9 +857,10 @@ def test_corrections_are_measured_from_stored_reads_and_three_old_months(site: S
             "reads 1, incomplete 0 | hours compared 0, changed 0, never covered 0"
         )
         age = (TODAY - month_end(months_before(count))).days
+        changes = f" | 3 hours changed between day 10 and day {age}" if count == 4 else ""
         assert lines[f"re-read {month[count]}"] == (
             f"hours compared {hours}, changed {3 if count == 4 else 0}, missing 0 | "
-            f"newest stored read day 10, today day {age}"
+            f"newest stored read day 10, today day {age}{changes}"
         )
     assert site.market.paths() == ["injection-quantity"] * 24
     assert len(lines) == 9
@@ -789,6 +887,85 @@ def test_a_month_without_a_stored_read_or_with_a_refused_reread_is_reported_apar
     lines = result.lines()
     assert lines[f"re-read {months_before(6).strftime('%Y-%m')}"] == "no baseline"
     assert lines[f"re-read {months_before(5).strftime('%Y-%m')}"] == "refused 500"
+    assert result.returncode == 1
+
+
+def with_hour(index: int, value: str | None) -> Callable[[date], list[str | None]]:
+    def values(day: date) -> list[str | None]:
+        hours = uniform(day)
+        if day.day == 1:
+            hours[index] = value
+        return hours
+
+    return values
+
+
+def test_every_later_correction_of_an_hour_is_bounded_by_its_own_reads(site: Site) -> None:
+    september = months_before(2)
+    job = settlement_month(site, september)
+    for attempt, (day, value) in enumerate(
+        [(10, VALUE), (25, "8"), (40, None), (70, "9"), (80, "8")], start=1
+    ):
+        store_read(job, attempt, read_at(september, day), with_hour(5, value))
+    lines = corrections(site).lines()
+    assert lines[f"stored {september:%Y-%m}"] == (
+        f"reads 5, incomplete 1 | hours compared {24 * 30}, changed 1, never covered 0 | "
+        "1 hours changed between day 10 and day 25 | "
+        "1 hours changed between day 25 and day 70 | "
+        "1 hours changed between day 70 and day 80"
+    )
+
+
+def test_a_reread_change_is_bounded_by_the_last_read_that_carried_the_hour(site: Site) -> None:
+    july = months_before(4)
+    job = settlement_month(site, july)
+    store_read(job, 1, read_at(july, 10), uniform)
+    store_read(job, 2, read_at(july, 70), with_hour(5, None))
+
+    def changed(request: httpx.Request) -> httpx.Response:
+        rows = site_rows(request)
+        if requested_days(request)[0] == july:
+            rows[5]["total"] = 9.5
+        return page_of(rows, request)
+
+    site.market.overrides["injection-quantity"] = changed
+    age = (TODAY - month_end(july)).days
+    assert corrections(site).lines()[f"re-read {july:%Y-%m}"] == (
+        f"hours compared {24 * 31}, changed 1, missing 0 | "
+        f"newest stored read day 70, today day {age} | "
+        f"1 hours changed between day 10 and day {age}"
+    )
+
+
+def test_a_month_without_stored_hours_is_not_reread_and_leaves_the_measurement_incomplete(
+    site: Site,
+) -> None:
+    stored_settlement_history(site, months=5)
+    may = months_before(6)
+    store_read(settlement_month(site, may), 1, read_at(may, 10), uniform, lambda _: [])
+    result = corrections(site)
+    assert result.lines()[f"re-read {may:%Y-%m}"] == "no baseline"
+    assert may not in {
+        datetime.fromisoformat(str(body["startDate"])).date()
+        for _, body in site.market.requests
+        if body is not None
+    }
+    assert result.returncode == 1
+
+
+def test_an_implausible_reread_is_a_changed_answer_not_a_correction(site: Site) -> None:
+    stored_settlement_history(site)
+
+    def implausible(request: httpx.Request) -> httpx.Response:
+        rows = site_rows(request)
+        rows[5]["total"] = 46_000
+        return page_of(rows, request)
+
+    site.market.overrides["injection-quantity"] = implausible
+    result = corrections(site)
+    assert result.lines()[f"re-read {months_before(4):%Y-%m}"] == (
+        "changed epias_energy_implausible"
+    )
     assert result.returncode == 1
 
 
