@@ -763,6 +763,12 @@ function ReadingValue({ value }: { value: Reading | null }) {
     );
 }
 
+// A row of a partial effect only when the outage before or after the change has that effect.
+const EFFECT_FIELDS = {
+    stations_out: "stations_out",
+    available_dc_mw: "reduced_capacity",
+} as const satisfies Record<string, Effect>;
+
 function IncidentProposal({
     heading: Heading,
     incident,
@@ -792,6 +798,12 @@ function IncidentProposal({
         "available_dc_mw",
         "notes",
     ] as const;
+    const usedBy = (field: (typeof fields)[number]) => {
+        const effect = EFFECT_FIELDS[field as keyof typeof EFFECT_FIELDS];
+        return (
+            !effect || before?.effect === effect || proposed?.effect === effect
+        );
+    };
     const show = (
         name: (typeof fields)[number],
         value: string | number | readonly number[] | null | undefined,
@@ -822,7 +834,7 @@ function IncidentProposal({
                 <p>{t("cancel")}</p>
             ) : (
                 <dl className="incident-proposal-values">
-                    {fields.map((field) => {
+                    {fields.filter(usedBy).map((field) => {
                         const proposedValue =
                             field === "ends_at" && incident.action === "resolve"
                                 ? incident.ends_at
