@@ -57,7 +57,7 @@ def _daily_window(connection: EpiasConnection, now: datetime) -> tuple[datetime,
     return window
 
 
-def _provider_plant(connection: EpiasConnection, kind: str) -> dict[str, object]:
+def provider_plant(connection: EpiasConnection, kind: str) -> dict[str, object]:
     return {
         "id": connection.settlement_plant_id
         if kind == EpiasSourceKind.SETTLEMENT_INJECTION
@@ -297,7 +297,7 @@ def enqueue_connection(
             source_kind=EpiasSourceKind.REALTIME_GENERATION,
             scheduled_for=scheduled_for,
             defaults={
-                "provider_plant": _provider_plant(connection, EpiasSourceKind.REALTIME_GENERATION),
+                "provider_plant": provider_plant(connection, EpiasSourceKind.REALTIME_GENERATION),
                 "available_at": now,
                 "retry_until": deadline,
                 "background": initial and deadline is None,
@@ -344,7 +344,7 @@ def _enqueue_settlement_months(
             defaults={
                 "period_end_day": month_end,
                 "background": retry_until is None,
-                "provider_plant": _provider_plant(connection, EpiasSourceKind.SETTLEMENT_INJECTION),
+                "provider_plant": provider_plant(connection, EpiasSourceKind.SETTLEMENT_INJECTION),
                 "available_at": now,
                 "retry_until": retry_until,
             },
@@ -440,7 +440,7 @@ def repair_connection(
             scheduled_for=slot,
             defaults={
                 "period_end_day": horizon[(kind, target)],
-                "provider_plant": _provider_plant(connection, kind),
+                "provider_plant": provider_plant(connection, kind),
                 "available_at": now,
                 "retry_until": retry_until,
             },

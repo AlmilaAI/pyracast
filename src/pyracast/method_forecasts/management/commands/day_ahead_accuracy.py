@@ -6,17 +6,12 @@ from django.core.management.base import BaseCommand, CommandParser
 from django.utils import timezone
 
 from pyracast.db import read_snapshot
+from pyracast.operator_commands import active_plant, operator
 
 from ...as_issued_reads import as_issued_report
 from ...as_issued_scores import report_text
 from ...assemble import canonical_json
-from ...operator import (
-    active_plant,
-    operator,
-    require_market_zone,
-    require_past_days,
-    require_span,
-)
+from ...operator import require_market_zone, require_past_days, require_span
 
 MAX_SPAN_DAYS = 92
 

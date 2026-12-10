@@ -276,9 +276,16 @@ def fetch_text(text: str) -> EpiasDay:
         return EpiasClient(client, username=USERNAME, password=PASSWORD).fetch_day(PLANT, DAY)
 
 
-@pytest.mark.parametrize("text", ["not json", "{", '"x"'])
-def test_invalid_json_is_rejected(text: str) -> None:
-    with pytest.raises(EpiasError, match="schema"):
+@pytest.mark.parametrize(
+    ("text", "code"),
+    [
+        ("not json", "invalid_epias_json"),
+        ("{", "invalid_epias_json"),
+        ('"x"', "invalid_epias_schema"),
+    ],
+)
+def test_invalid_json_is_rejected(text: str, code: str) -> None:
+    with pytest.raises(EpiasError, match=code):
         fetch_text(text)
 
 

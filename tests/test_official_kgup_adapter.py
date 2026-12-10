@@ -127,7 +127,7 @@ def test_invalid_plan_answer_has_no_refused_request() -> None:
         pytest.raises(EpiasError, match="invalid_epias_schema") as error,
     ):
         EpiasClient(http, username=USERNAME, password=PASSWORD).first_kgup(ORG, UNIT, DAY)
-    assert error.value.call is None
+    assert error.value.call == "plan"
     assert error.value.http_status is None
 
 

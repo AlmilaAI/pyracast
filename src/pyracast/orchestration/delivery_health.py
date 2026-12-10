@@ -31,6 +31,7 @@ from pyracast.forecasts.models import (
 from pyracast.mail.errors import CREDENTIAL_FAILURES
 from pyracast.metering import jobs as metering_jobs
 from pyracast.metering.models import EpiasCollectionJob, EpiasJobStatus
+from pyracast.metering.status import regions_with_changed_market_responses
 from pyracast.method_forecasts.grid_cells import grid_cell_changes
 from pyracast.method_forecasts.models import MethodSlotJob, SlotStatus
 from pyracast.method_forecasts.scheduler import (
@@ -271,6 +272,11 @@ CHECKS: tuple[Check, ...] = (
         "weather_key_refused",
         "plants",
         lambda window: Q(pk__in=regions_with_weather_key_refusal(window.recent)),
+    ),
+    Check(
+        "market_response_changed",
+        "plants",
+        lambda window: Q(pk__in=regions_with_changed_market_responses(window.recent)),
     ),
     Check(waiting.CHECK_KEY, "plants", _steps_waiting),
     Check("regions_without_recent_forecasts", "plants", _stale),

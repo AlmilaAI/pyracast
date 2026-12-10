@@ -20,7 +20,15 @@ from pyracast.background.failures import BACK_OFF, log_failure
 from pyracast.background.lease import RELEASED, held, owns, release, take
 from pyracast.background.retry_policy import PROVIDER_JOB
 from pyracast.collection_window import NIGHT_RETRY_DELAY
-from pyracast.epias import TIMEZONE, EpiasCredentialsError, EpiasDay, EpiasError, EpiasPlant
+from pyracast.epias import (
+    TIMEZONE,
+    EpiasCall,
+    EpiasCredentialsError,
+    EpiasDay,
+    EpiasError,
+    EpiasPlant,
+    response_changed,
+)
 from pyracast.metering.client import get_epias_client
 from pyracast.metering.market_admission import (
     finish_permit,
@@ -46,6 +54,7 @@ from pyracast.metering.models import (
     EpiasSnapshot,
     EpiasSourceKind,
 )
+from pyracast.metering.plausibility import refuse_implausible_energy
 from pyracast.plants.models import Plant
 from pyracast.provider_retry import next_retry_at
 from pyracast.regions.models import Region
@@ -199,6 +208,7 @@ def _finish_failure(
         now = clock.now()
         if job is None or not _owns(job, lease, now):
             return
+        job.attempt_ended_at = now
         job.last_error = error
         job.last_call, job.last_call_status = refused_call(cause)
         pause, rate_limited = provider_cooldown(now, cause)
@@ -308,10 +318,16 @@ def _publish(lease: EpiasLease, data: EpiasDay, now: datetime) -> bool:
         now = clock.now()
         if job is None or not _owns(job, lease, now):
             return False
+        job.attempt_ended_at = now
         if not _current(job):
             job.status = EpiasJobStatus.SUPERSEDED
         else:
             configuration = job.configuration
+            refuse_implausible_energy(
+                configuration,
+                ((reading.period_start, reading.total) for reading in data.readings),
+                EpiasCall(job.source_kind),
+            )
             start = datetime.combine(
                 configuration.production_start, time.min, ZoneInfo(configuration.timezone)
             ).astimezone(UTC)
@@ -441,6 +457,16 @@ def run_epias_job(
         return False
     except Exception as exc:
         log_failure(logger, "metering_job_failed", exc, job=job_id, attempt=lease.job.attempts)
+        if response_changed(exc):
+            _finish_failure(
+                lease,
+                clock.now(),
+                None,
+                error=EpiasJobError.RESPONSE_CHANGED,
+                retryable=False,
+                cause=exc,
+            )
+            return False
         retry_after = exc.retry_after_seconds if isinstance(exc, EpiasError) else None
         _finish_failure(
             lease,

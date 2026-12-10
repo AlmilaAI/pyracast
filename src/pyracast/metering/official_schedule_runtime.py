@@ -16,7 +16,13 @@ from pyracast.background.deadlines import ACTORS, LAST_REQUEST_START
 from pyracast.background.failures import BACK_OFF, log_failure, publish_after
 from pyracast.background.lease import held, owns, release, take
 from pyracast.background.retry_policy import PROVIDER_JOB
-from pyracast.epias import CREDENTIALS_MISSING, EpiasCall, EpiasCredentialsError, EpiasError
+from pyracast.epias import (
+    CREDENTIALS_MISSING,
+    EpiasCall,
+    EpiasCredentialsError,
+    EpiasError,
+    response_changed,
+)
 from pyracast.metering.market_admission import (
     finish_permit,
     grant,
@@ -92,6 +98,11 @@ def _save_outcome(
     job.save()
 
 
+def _succeed(job: OfficialScheduleJob) -> None:
+    job.response_changed_at = None
+    _save_outcome(job, EpiasJobStatus.SUCCEEDED, "")
+
+
 def _ending_status(reason: str) -> EpiasJobStatus:
     return (
         EpiasJobStatus.AWAITING_PUBLICATION if reason in PUBLICATION_GAPS else EpiasJobStatus.FAILED
@@ -135,7 +146,7 @@ def claim_official_schedule(job_id: int, now: datetime) -> JobLease | None:
         _save_outcome(job, EpiasJobStatus.SUPERSEDED, job.last_error if _is_returning(job) else "")
         return None
     if _stored(job):
-        _save_outcome(job, EpiasJobStatus.SUCCEEDED, "")
+        _succeed(job)
         return None
     if job.retry_until is not None and job.retry_until <= now:
         job.retry_until = None
@@ -235,7 +246,7 @@ def _finish(lease: JobLease, now: datetime, error: Exception | None, *, collecte
         return False
     if collected or _stored(job):
         job.last_call = job.last_call_status = ""
-        _save_outcome(job, EpiasJobStatus.SUCCEEDED, "")
+        _succeed(job)
         return True
     retryable = not isinstance(error, EpiasError) or error.retryable or awaiting_publication
     if isinstance(error, EpiasCredentialsError):
@@ -250,7 +261,11 @@ def _finish(lease: JobLease, now: datetime, error: Exception | None, *, collecte
         retryable = True
     else:
         reason = EpiasJobError.PROVIDER_FAILURE
-        if error is None:
+        if error is not None and response_changed(error):
+            reason = EpiasJobError.RESPONSE_CHANGED
+            retryable = False
+            job.response_changed_at = now
+        elif error is None:
             reason = EpiasJobError.UNPUBLISHED_DATA
         elif isinstance(error, EpiasError) and str(error) == "epias_official_schedule_partial":
             reason = EpiasJobError.PARTIAL_DATA
