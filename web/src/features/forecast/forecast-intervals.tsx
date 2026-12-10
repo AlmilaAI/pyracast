@@ -3,6 +3,7 @@ import { useTranslations } from "next-intl";
 import { MISSING } from "@/lib/format/number";
 import { useFormat } from "@/lib/format/use-format";
 import { ScrollRegion } from "@/ui/scroll-region";
+import type { ScenarioNames } from "./panel/model";
 
 export type ForecastInterval = {
     start: string;
@@ -46,15 +47,13 @@ function IntervalValue({
 
 export function ForecastIntervals({
     rows,
-    scenarioLabel,
-    fullOutage = false,
+    names,
     valueLabel,
     label,
     formatTime,
 }: {
     rows: ForecastInterval[];
-    scenarioLabel?: string;
-    fullOutage?: boolean;
+    names?: ScenarioNames | null;
     valueLabel?: string;
     label: string;
     formatTime: (value: string) => string;
@@ -64,7 +63,7 @@ export function ForecastIntervals({
     const missing = rows.some(
         (row) =>
             row.energy_mwh == null ||
-            (scenarioLabel && row.affected_energy_mwh == null),
+            (names && row.affected_energy_mwh == null),
     );
     return (
         <details className="interval-details" open>
@@ -76,18 +75,12 @@ export function ForecastIntervals({
                         <tr>
                             <th scope="col">{t("time_interval")}</th>
                             <th scope="col">
-                                {scenarioLabel
-                                    ? t(
-                                          fullOutage
-                                              ? "without_full_outage"
-                                              : "normal_capacity",
-                                      )
-                                    : (valueLabel ?? t("forecast"))}{" "}
+                                {names?.without ?? valueLabel ?? t("forecast")}{" "}
                                 <span className="interval-unit">(MWh)</span>
                             </th>
-                            {scenarioLabel && (
+                            {names && (
                                 <th scope="col">
-                                    {scenarioLabel}{" "}
+                                    {names.with}{" "}
                                     <span className="interval-unit">(MWh)</span>
                                 </th>
                             )}
@@ -111,7 +104,7 @@ export function ForecastIntervals({
                                         power={row.mean_power_mw}
                                     />
                                 </td>
-                                {scenarioLabel && (
+                                {names && (
                                     <td>
                                         <IntervalValue
                                             value={row.affected_energy_mwh}

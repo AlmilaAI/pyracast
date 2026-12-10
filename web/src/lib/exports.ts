@@ -173,24 +173,15 @@ function forecastValues(
             ["forecast_mwh", (row) => row.energy_mwh ?? null],
             ["power_mw", (row) => row.mean_power_mw ?? null],
         ];
-    if (scenario === "estimated")
-        return [
-            ["without_full_outage_mwh", (row) => row.energy_mwh ?? null],
-            ["with_full_outage_mwh", (row) => row.affected_energy_mwh ?? null],
-            [
-                "power_without_full_outage_mw",
-                (row) => row.mean_power_mw ?? null,
-            ],
-            [
-                "power_with_full_outage_mw",
-                (row) => row.affected_mean_power_mw ?? null,
-            ],
-        ];
+    const outage = scenario === "estimated" ? "full_outage" : "outage";
     return [
-        ["without_outage_mwh", (row) => row.energy_mwh ?? null],
-        ["with_outage_mwh", (row) => row.affected_energy_mwh ?? null],
-        ["power_without_outage_mw", (row) => row.mean_power_mw ?? null],
-        ["power_with_outage_mw", (row) => row.affected_mean_power_mw ?? null],
+        [`without_${outage}_mwh`, (row) => row.energy_mwh ?? null],
+        [`with_${outage}_mwh`, (row) => row.affected_energy_mwh ?? null],
+        [`power_without_${outage}_mw`, (row) => row.mean_power_mw ?? null],
+        [
+            `power_with_${outage}_mw`,
+            (row) => row.affected_mean_power_mw ?? null,
+        ],
     ];
 }
 

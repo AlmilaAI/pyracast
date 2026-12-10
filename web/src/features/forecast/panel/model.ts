@@ -6,11 +6,8 @@ import type { ForecastInterval as Interval } from "../forecast-intervals";
 type Schemas = components["schemas"];
 
 export type OutageScenario = Schemas["OutageScenarioOutput"];
-export type ScenarioStatus = OutageScenario["status"];
-
-// An estimated scenario holds only declared full outages, so its pair of figures names the full outage.
-export const namesFullOutage = (status: ScenarioStatus | null | undefined) =>
-    status === "estimated";
+// The names of the figure without and with the outage scenario.
+export type ScenarioNames = { without: string; with: string };
 export type ForecastResult = Schemas["PlantForecastResultOutput"];
 export type RetrospectiveValue = Schemas["RetrospectiveOutput"];
 

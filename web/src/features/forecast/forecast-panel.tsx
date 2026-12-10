@@ -13,9 +13,9 @@ import { ForecastHeading, ForecastSummary } from "./panel/forecast-summary";
 import { RetrospectiveSummary } from "./panel/retrospective-summary";
 import {
     chartIntervals,
-    namesFullOutage,
     scenarioIntervals,
     shownDay,
+    type ScenarioNames,
 } from "./panel/model";
 
 export function ForecastPanel({ forecast }: { forecast: Forecast }) {
@@ -41,10 +41,12 @@ export function ForecastPanel({ forecast }: { forecast: Forecast }) {
         forecast.timezone,
         rows.map((row) => [row.start, row.end] as const),
     );
-    const fullOutage = namesFullOutage(scenario?.status);
-    const scenarioLabel = t(
-        fullOutage ? "with_full_outage" : "with_outages_title",
-    );
+    // An estimated scenario holds only declared full outages, so its pair of figures names the full outage.
+    const names: ScenarioNames | null = !scenario
+        ? null
+        : scenario.status === "estimated"
+          ? { without: t("without_full_outage"), with: t("with_full_outage") }
+          : { without: t("normal_capacity"), with: t("with_outages_title") };
     return (
         <>
             {day.kind === "issued" ? (
@@ -52,6 +54,7 @@ export function ForecastPanel({ forecast }: { forecast: Forecast }) {
                     forecast={forecast}
                     result={day.result}
                     scenario={scenario}
+                    names={names}
                     rows={allRows}
                 />
             ) : (
@@ -71,15 +74,12 @@ export function ForecastPanel({ forecast }: { forecast: Forecast }) {
                     <ForecastChart
                         rows={rows}
                         outlined={day.kind === "retrospective"}
-                        scenario={Boolean(scenario)}
-                        fullOutage={fullOutage}
-                        scenarioLabel={scenarioLabel}
+                        names={names}
                         time={time}
                     />
                     <ForecastIntervals
                         rows={rows}
-                        scenarioLabel={scenario ? scenarioLabel : undefined}
-                        fullOutage={fullOutage}
+                        names={names}
                         valueLabel={
                             day.kind === "retrospective"
                                 ? intervalText("model_forecast")

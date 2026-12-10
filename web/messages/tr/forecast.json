@@ -19,8 +19,7 @@
         "hourly_values": "Saatlik değerler",
         "with_outages_title": "Kesinti dahil",
         "with_full_outage": "Tam kesinti dahil",
-        "scenario_tooltip": "{time} · Kesinti olmadan: {normal} {unit} · Kesinti dahil: {affected} {unit}",
-        "full_outage_tooltip": "{time} · Tam kesinti olmadan: {normal} {unit} · Tam kesinti dahil: {affected} {unit}",
+        "scenario_tooltip": "{time} · {without}: {normal} {unit} · {with}: {affected} {unit}",
         "interval_tooltip": "{time}: {value} {unit}",
         "local_time": "Santral saati",
         "collected_at": "Tahmin verisi: {time}",
@@ -33,8 +32,6 @@
         "data_unavailable": "Değer yok.",
         "_average_power_unavailable": " Ortalama güç: değer yok.",
         "time_interval": "Saat",
-        "normal_capacity": "Kesinti olmadan",
-        "without_full_outage": "Tam kesinti olmadan",
         "forecast": "Tahmin",
         "_data_unavailable_not_zero": "— değer olmadığını gösterir.",
         "average_power": " Ortalama güç: {power} MW."

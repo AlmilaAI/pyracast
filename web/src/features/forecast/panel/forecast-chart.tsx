@@ -2,20 +2,17 @@
 import { useTranslations } from "next-intl";
 import type { ForecastInterval as Interval } from "../forecast-intervals";
 import { useFormat } from "@/lib/format/use-format";
+import type { ScenarioNames } from "./model";
 
 export function ForecastChart({
     rows,
     outlined,
-    scenario,
-    fullOutage,
-    scenarioLabel,
+    names,
     time,
 }: {
     rows: Interval[];
     outlined?: boolean;
-    scenario: boolean;
-    fullOutage: boolean;
-    scenarioLabel: string;
+    names: ScenarioNames | null;
     time: (value: string) => string;
 }) {
     const t = useTranslations("Forecast");
@@ -35,19 +32,15 @@ export function ForecastChart({
             <div className="chart-title">
                 <strong>{title}</strong>
             </div>
-            {scenario && (
+            {names && (
                 <div className="chart-legend">
                     <span>
                         <i className="normal" aria-hidden="true" />
-                        {t(
-                            fullOutage
-                                ? "without_full_outage"
-                                : "normal_capacity",
-                        )}
+                        {names.without}
                     </span>
                     <span>
                         <i className="affected" aria-hidden="true" />
-                        {scenarioLabel}
+                        {names.with}
                     </span>
                 </div>
             )}
@@ -65,24 +58,18 @@ export function ForecastChart({
                                 Date.parse(row.end) - Date.parse(row.start),
                         }}
                         title={
-                            scenario
-                                ? t(
-                                      fullOutage
-                                          ? "full_outage_tooltip"
-                                          : "scenario_tooltip",
-                                      {
-                                          time: time(row.start),
-                                          normal: rounded(
-                                              row.mean_power_mw,
-                                              unit,
-                                          ),
-                                          affected: rounded(
-                                              row.affected_mean_power_mw,
-                                              unit,
-                                          ),
+                            names
+                                ? t("scenario_tooltip", {
+                                      time: time(row.start),
+                                      without: names.without,
+                                      normal: rounded(row.mean_power_mw, unit),
+                                      with: names.with,
+                                      affected: rounded(
+                                          row.affected_mean_power_mw,
                                           unit,
-                                      },
-                                  )
+                                      ),
+                                      unit,
+                                  })
                                 : t("interval_tooltip", {
                                       time: time(row.start),
                                       value: rounded(row.mean_power_mw, unit),
@@ -100,7 +87,7 @@ export function ForecastChart({
                                 height: `${typeof row.mean_power_mw === "number" ? (row.mean_power_mw / max) * 100 : 0}%`,
                             }}
                         />
-                        {scenario && (
+                        {names && (
                             <div
                                 style={{
                                     height: `${typeof row.affected_mean_power_mw === "number" ? (row.affected_mean_power_mw / max) * 100 : 0}%`,

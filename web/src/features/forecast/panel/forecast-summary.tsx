@@ -12,10 +12,10 @@ import { useFormat } from "@/lib/format/use-format";
 import { DayFigureNotice, DayTotal } from "./day-total";
 import {
     dayFigure,
-    namesFullOutage,
     shownForecastTime,
     type ForecastResult,
     type OutageScenario,
+    type ScenarioNames,
 } from "./model";
 
 export function ForecastHeading({
@@ -45,11 +45,13 @@ export function ForecastSummary({
     forecast,
     result,
     scenario,
+    names,
     rows,
 }: {
     forecast: Forecast;
     result: ForecastResult;
     scenario: OutageScenario | null;
+    names: ScenarioNames | null;
     rows: Interval[];
 }) {
     const t = useTranslations("Forecast");
@@ -59,7 +61,6 @@ export function ForecastSummary({
     const figure = dayFigure(result);
     const affected = dayFigure(scenario?.result);
     const collected = shownForecastTime(forecast);
-    const fullOutage = namesFullOutage(scenario?.status);
     return (
         <>
             <ForecastHeading
@@ -105,26 +106,11 @@ export function ForecastSummary({
             <DayFigureNotice {...figure} />
             <div className="stats forecast-stats">
                 <DayTotal
-                    label={
-                        scenario
-                            ? t(
-                                  fullOutage
-                                      ? "without_full_outage"
-                                      : "normal_capacity",
-                              )
-                            : t("estimated_energy")
-                    }
+                    label={names?.without ?? t("estimated_energy")}
                     value={figure.energy}
                 />
-                {scenario && (
-                    <DayTotal
-                        label={t(
-                            fullOutage
-                                ? "with_full_outage"
-                                : "with_outages_title",
-                        )}
-                        value={affected.energy}
-                    />
+                {names && (
+                    <DayTotal label={names.with} value={affected.energy} />
                 )}
             </div>
         </>

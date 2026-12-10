@@ -19,8 +19,7 @@
         "hourly_values": "Hourly values",
         "with_outages_title": "With outage",
         "with_full_outage": "With full outage",
-        "scenario_tooltip": "{time} · Without outage: {normal} {unit} · With outage: {affected} {unit}",
-        "full_outage_tooltip": "{time} · Without full outage: {normal} {unit} · With full outage: {affected} {unit}",
+        "scenario_tooltip": "{time} · {without}: {normal} {unit} · {with}: {affected} {unit}",
         "interval_tooltip": "{time}: {value} {unit}",
         "local_time": "Plant time",
         "collected_at": "Forecast data: {time}",
@@ -33,8 +32,6 @@
         "data_unavailable": "No value.",
         "_average_power_unavailable": " Average power: no value.",
         "time_interval": "Time",
-        "normal_capacity": "Without outage",
-        "without_full_outage": "Without full outage",
         "forecast": "Forecast",
         "_data_unavailable_not_zero": "— means no value.",
         "average_power": " Average power: {power} MW."
