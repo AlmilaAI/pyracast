@@ -85,7 +85,10 @@ def test_reports_a_database_that_stays_down_without_its_connection_details(
 ) -> None:
     local_dependencies["connect"].side_effect = psycopg.OperationalError("private-password")
 
-    with pytest.raises(RuntimeError, match="did not become available") as failure:
+    with pytest.raises(
+        RuntimeError,
+        match=r"^PostgreSQL did not become available; see docker logs pyracast-postgres\.$",
+    ) as failure:
         dependencies.ensure_dependencies()
 
     assert "private" not in str(failure.value)

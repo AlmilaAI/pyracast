@@ -47,7 +47,9 @@ def _ensure_postgres() -> None:
         return
     start_postgres.main(["--port", port])
     if not _postgres_available(host, port):
-        raise RuntimeError("PostgreSQL did not become available; see its log in the data root.")
+        raise RuntimeError(
+            f"PostgreSQL did not become available; see docker logs {start_postgres.CONTAINER}."
+        )
 
 
 def _rabbit_parameters() -> Any:
