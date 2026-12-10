@@ -17,7 +17,7 @@ from pyracast.change_requests.operations import (
 from pyracast.change_requests.queries import request_detail
 from pyracast.plants.models import Plant
 from pyracast.plants.production_changes import ProductionChange
-from tests.support.domain import NOW, System
+from tests.support.domain import NOW, System, username
 from tests.support.plant_operations import make_plant
 
 
@@ -34,9 +34,9 @@ class RequestCase:
         return f"/api/tenants/{self.system.tenant.pk}/change-requests/{request.pk}/"
 
 
-def make_request_case(monkeypatch: pytest.MonkeyPatch) -> RequestCase:
-    system, plant = make_plant(monkeypatch)
-    proposer = User.objects.create_user(username="proposer")
+def make_request_case(monkeypatch: pytest.MonkeyPatch, *, label: str = "") -> RequestCase:
+    system, plant = make_plant(monkeypatch, label=label)
+    proposer = User.objects.create_user(username=username("proposer", label))
     Membership.objects.create(user=proposer, tenant=system.tenant)
     return RequestCase(system, plant, proposer)
 

@@ -11,7 +11,8 @@ from pyracast.accounts.audit import SecurityEvent, record_security_event
 from pyracast.accounts.authorization import (
     WorkspaceAccess,
     authorize,
-    authorize_change,
+    authorize_under_lock,
+    record_support_change,
     require_platform_admin,
 )
 from pyracast.accounts.event_mail import enqueue_role_mail
@@ -49,7 +50,7 @@ def _refuse_administrator(membership: Membership | None) -> None:
 def _absent_under_workspace_lock(access: WorkspaceAccess, tenant_id: int, user_id: int) -> bool:
     # Rolling back to the savepoint releases the tenant lock taken after it (PostgreSQL).
     savepoint = transaction.savepoint_create()
-    authorize_change(access, tenant_id, role=WorkspaceRole.ADMIN)
+    authorize_under_lock(access, tenant_id, role=WorkspaceRole.ADMIN)
     if not _membership(tenant_id, user_id).exists():
         transaction.savepoint_commit(savepoint)
         return True
@@ -73,11 +74,12 @@ def remove_workspace_member(access: WorkspaceAccess, tenant_id: int, user_id: in
     if target is None and _absent_under_workspace_lock(access, tenant_id, user_id):
         return False
     lock_account(user_id)
-    actor = authorize_change(access, tenant_id, role=WorkspaceRole.ADMIN).user
+    actor = authorize_under_lock(access, tenant_id, role=WorkspaceRole.ADMIN).user
     membership = _membership(tenant_id, user_id).select_related("user").first()
     if membership is None:
         return False
     _refuse_administrator(membership)
+    record_support_change(access)
     from pyracast.notifications.recipients import remove_member_recipients
 
     addresses = list(EmailAddress.objects.filter(user_id=user_id).values_list("email", "verified"))

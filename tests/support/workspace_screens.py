@@ -34,16 +34,19 @@ from tests.support.change_request_boundaries import (
     make_request_case,
     production_request,
 )
-from tests.support.domain import NOW, plant_today
+from tests.support.domain import NOW, System, address, labelled, plant_today
 
-ADDRESS = "support-parity-forecast-operations-overnight-distribution@example.test"
-VIEWER_ADDRESS = "support-parity-viewer@example.test"
+DISTRIBUTION = "support-parity-forecast-operations-overnight-distribution"
+ADDRESS = address(DISTRIBUTION, "")
+VIEWER = "support-parity-viewer"
+VIEWER_ADDRESS = address(VIEWER, "")
 OUTAGE_TITLE = "West inverter isolation at breaker 781"
 LOCATION_NOTE = "Keep the coordinates on the approved connection record"
 
 
 @dataclass(frozen=True)
 class WorkspaceScreens:
+    system: System
     tenant: Tenant
     admin: User
     viewer: User
@@ -125,7 +128,8 @@ def _region(tenant: Tenant, admin: User, name: str, latitude: float) -> Region:
     return submit_region(Member(admin), tenant.pk, name=name, latitude=latitude, longitude=29)
 
 
-def _reminders(case: RequestCase, second: Plant, viewer: Membership) -> None:
+def _reminders(case: RequestCase, second: Plant, viewer: Membership, label: str) -> None:
+    recipient = address(DISTRIBUTION, label)
     schedule = ReminderSchedule.objects.create(
         region=case.system.region,
         enabled=True,
@@ -137,7 +141,7 @@ def _reminders(case: RequestCase, second: Plant, viewer: Membership) -> None:
         configured_by=case.system.member,
         revision=1,
     )
-    ReminderRecipient.objects.create(schedule=schedule, address=ADDRESS, key=ADDRESS, role="cc")
+    ReminderRecipient.objects.create(schedule=schedule, address=recipient, key=recipient, role="cc")
     ReminderMemberRole.objects.create(schedule=schedule, membership=viewer, role="bcc")
     delivery = NotificationDelivery.objects.create(
         schedule=schedule,
@@ -150,7 +154,7 @@ def _reminders(case: RequestCase, second: Plant, viewer: Membership) -> None:
         region_revision=case.system.region.revision,
         language="tr",
     )
-    DeliveryRecipient.objects.create(delivery=delivery, address=ADDRESS, key=ADDRESS, role="to")
+    DeliveryRecipient.objects.create(delivery=delivery, address=recipient, key=recipient, role="to")
     hidden = ReminderSchedule.objects.create(
         region_id=second.region_id,
         enabled=True,
@@ -160,35 +164,46 @@ def _reminders(case: RequestCase, second: Plant, viewer: Membership) -> None:
         configured_by=case.system.member,
         revision=1,
     )
-    ReminderRecipient.objects.create(schedule=hidden, address=ADDRESS, key=ADDRESS)
+    ReminderRecipient.objects.create(schedule=hidden, address=recipient, key=recipient)
 
 
-def workspace_screens(monkeypatch: pytest.MonkeyPatch) -> WorkspaceScreens:
-    case = make_request_case(monkeypatch)
+def workspace_screens(monkeypatch: pytest.MonkeyPatch, *, label: str = "") -> WorkspaceScreens:
+    case = make_request_case(monkeypatch, label=label)
     system, plant = case.system, case.plant
-    case.proposer.email = VIEWER_ADDRESS
+    viewer_address = address(VIEWER, label)
+    case.proposer.email = viewer_address
     case.proposer.save(update_fields=["email"])
     EmailAddress.objects.create(
-        user=case.proposer, email=VIEWER_ADDRESS, verified=True, primary=True
+        user=case.proposer, email=viewer_address, verified=True, primary=True
     )
     viewer = Membership.objects.get(tenant=system.tenant, user=case.proposer)
-    second_region = _region(system.tenant, system.member, "Second site", 41)
+    second_region = _region(system.tenant, system.member, labelled("Second site", label), 41)
     second = create_plant(
         Member(system.member),
         system.tenant.pk,
         second_region.pk,
-        PlantParameters(name="Second plant", production_start=plant_today(), mounting_type="fixed"),
+        PlantParameters(
+            name=labelled("Second plant", label),
+            production_start=plant_today(),
+            mounting_type="fixed",
+        ),
         Values(10, 10),
     )
     proposal = production_request(case)
     decided = reject_request(
-        Member(system.member), system.tenant.pk, incident_request(case).pk, reason="Scheduled work"
+        Member(system.member),
+        system.tenant.pk,
+        incident_request(case).pk,
+        reason=labelled("Scheduled work", label),
     )
     start = NOW - timedelta(hours=4)
     finish = NOW - timedelta(hours=3)
     outage = create_incident(
         *case.scope(system.member),
-        **(incident_values() | {"title": OUTAGE_TITLE, "starts_at": start, "ends_at": finish}),
+        **(
+            incident_values()
+            | {"title": labelled(OUTAGE_TITLE, label), "starts_at": start, "ends_at": finish}
+        ),
     )
     candidate = OutageCandidate.objects.create(
         plant=plant,
@@ -231,19 +246,20 @@ def workspace_screens(monkeypatch: pytest.MonkeyPatch) -> WorkspaceScreens:
         status="rejected",
         reviewed_by=system.admin,
         reviewed_at=NOW,
-        decision_reason=LOCATION_NOTE,
+        decision_reason=labelled(LOCATION_NOTE, label),
     )
-    _reminders(case, second, viewer)
+    _reminders(case, second, viewer, label)
     invitation = WorkspaceInvitation.objects.create(
         tenant=system.tenant,
         created_by=system.member,
-        email="invited-maintainer@example.test",
+        email=address("invited-maintainer", label),
         expires_at=NOW + timedelta(days=3),
     )
-    trash = _region(system.tenant, system.member, "Retired site", 40.5)
+    trash = _region(system.tenant, system.member, labelled("Retired site", label), 40.5)
     trash.deleted_at = NOW - timedelta(days=1)
     trash.save(update_fields=["deleted_at"])
     return WorkspaceScreens(
+        system,
         system.tenant,
         system.member,
         case.proposer,

@@ -2,7 +2,8 @@ import time
 from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
-from threading import Event
+from threading import Event, Lock
+from typing import Literal
 
 import pytest
 from django.db import connection, connections, transaction
@@ -16,9 +17,15 @@ def _waits_for(holder_pid: int, waiter_pid: int) -> bool:
     return bool(row and row[0])
 
 
-def behind_open_transaction[T, U](holder: Callable[[], T], waiter: Callable[[], U]) -> tuple[T, U]:
+def behind_open_transaction[T, U](
+    holder: Callable[[], T],
+    waiter: Callable[[], U],
+    *,
+    expect_waiter: Literal["blocks", "returns"] | None = None,
+) -> tuple[T, U]:
     # The holder commits only once the waiter blocks on one of its locks (or has finished), so
     # whatever the waiter reads before it blocks comes from the state before the holder's change.
+    # `expect_waiter` asserts which of the two happened while the holder was still open.
     held, release = Event(), Event()
     holder_pid: list[int] = []
     waiter_pid: list[int] = []
@@ -54,9 +61,18 @@ def behind_open_transaction[T, U](holder: Callable[[], T], waiter: Callable[[], 
             waiting = pool.submit(wait)
             assert waiter_ready.wait(timeout=10)
             deadline = time.monotonic() + 10
-            while not waiting.done() and not _waits_for(holder_pid[0], waiter_pid[0]):
+            blocked = False
+            while not waiting.done():
+                if blocked := _waits_for(holder_pid[0], waiter_pid[0]):
+                    break
                 assert time.monotonic() < deadline
                 time.sleep(0.02)
+            if expect_waiter is not None:
+                assert holder_pid[0] != waiter_pid[0]
+                expected = "block on" if expect_waiter == "blocks" else "return before"
+                assert blocked == (expect_waiter == "blocks"), (
+                    f"Expected the waiter to {expected} the open holder."
+                )
         finally:
             release.set()
         return holding.result(timeout=20), waiting.result(timeout=20)
@@ -208,3 +224,50 @@ def row_locked_elsewhere(model: type[Model], pk: int) -> Iterator[None]:
         finally:
             release.set()
             holder.result(timeout=10)
+
+
+class FirstRead:
+    """An outside read whose first call waits until released; every call is counted."""
+
+    def __init__(self) -> None:
+        self.entered, self.released = Event(), Event()
+        self._count = 0
+        self._lock = Lock()
+
+    @property
+    def count(self) -> int:
+        with self._lock:
+            return self._count
+
+    def wait_if_first(self) -> None:
+        with self._lock:
+            self._count += 1
+            first = self._count == 1
+        if first:
+            self.entered.set()
+            assert self.released.wait(timeout=20)
+
+
+def _on_own_connection[T](action: Callable[[], T]) -> T:
+    try:
+        return action()
+    finally:
+        connections.close_all()
+
+
+def delivered_again_while_first_reads[S](
+    first_read: FirstRead, deliver: Callable[[], object], state: Callable[[], S]
+) -> S:
+    # The first delivery is held inside its first outside read; the second runs on its own
+    # connection and must finish meanwhile, leaving `state` as the first delivery's claim left it.
+    with ThreadPoolExecutor(2) as pool:
+        first = pool.submit(_on_own_connection, deliver)
+        try:
+            assert first_read.entered.wait(timeout=10), first.exception(timeout=0)
+            held = state()
+            assert pool.submit(_on_own_connection, deliver).result(timeout=20) is None
+            assert state() == held
+        finally:
+            first_read.released.set()
+        assert first.result(timeout=20) is None
+    return held

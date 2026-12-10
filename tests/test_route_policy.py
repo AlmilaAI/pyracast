@@ -1,7 +1,7 @@
 import inspect
 import json
 import re
-from collections.abc import Callable, Iterator
+from collections.abc import Callable
 from dataclasses import fields
 from pathlib import Path
 from types import ModuleType
@@ -13,7 +13,7 @@ from django.contrib.auth.models import User
 from django.db import transaction
 from django.http import HttpRequest
 from django.test import Client, override_settings
-from django.urls import URLPattern, URLResolver, get_resolver, path
+from django.urls import get_resolver, path
 from django.utils import timezone
 from rest_framework.request import Request
 from rest_framework.response import Response
@@ -40,6 +40,7 @@ from pyracast.plants.parameters import PlantParameters
 from tests.support.account_sessions import capture_security_events
 from tests.support.api import verified_admin
 from tests.support.domain import make_system, plant_today
+from tests.support.route_requests import concrete, walk_routes
 from tests.support.support_visits import (
     changes,
     editing_on,
@@ -205,20 +206,10 @@ urlpatterns = [
 ]
 
 
-def _walk(
-    patterns: list[URLPattern | URLResolver], prefix: str = ""
-) -> Iterator[tuple[str, Callable[..., Any]]]:
-    for pattern in patterns:
-        if isinstance(pattern, URLResolver):
-            yield from _walk(pattern.url_patterns, prefix + str(pattern.pattern))
-        else:
-            yield prefix + str(pattern.pattern), pattern.callback
-
-
 def framework_views() -> dict[str, type[APIView]]:
     return {
         route: view
-        for route, callback in _walk(get_resolver().url_patterns)
+        for route, callback in walk_routes(get_resolver().url_patterns)
         if isinstance(view := getattr(callback, "cls", None), type) and issubclass(view, APIView)
     }
 
@@ -264,12 +255,6 @@ def client_for(role: str, tenant_id: int, admin: User) -> Client:
             Membership.objects.create(user=user, tenant_id=tenant_id, role=WorkspaceRole.VIEWER)
         client.force_login(user)
     return client
-
-
-def concrete(route: str, ids: dict[str, int]) -> str:
-    for name, value in ids.items():
-        route = route.replace(f"<int:{name}>", str(value))
-    return "/" + route
 
 
 @pytest.mark.django_db(transaction=True)

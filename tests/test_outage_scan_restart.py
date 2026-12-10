@@ -1,3 +1,5 @@
+import logging
+from collections.abc import Callable
 from dataclasses import replace
 from datetime import UTC, date, datetime, time, timedelta
 from io import StringIO
@@ -14,6 +16,7 @@ from django.utils import timezone
 
 from pyracast.accounts.authorization import Member, Platform
 from pyracast.accounts.models import Membership
+from pyracast.background.deadlines import LEASE
 from pyracast.change_requests.models import ChangeRequest
 from pyracast.change_requests.operations import submit_incident
 from pyracast.connections.models import SiteBinding
@@ -37,6 +40,7 @@ from pyracast.method_forecasts.outage_runtime import (
     RECHECK,
     _claim,
     _publish,
+    deliver_outage_detection,
     evaluate_claim,
     request_outage_rescan,
 )
@@ -45,7 +49,12 @@ from pyracast.openmeteo.client import OpenMeteoError
 from pyracast.openmeteo.satellite import SatelliteRequest, SatelliteSeries
 from pyracast.plants.models import PlantEvent
 from pyracast.plants.outage_signals import initial_checkpoint
-from tests.support.concurrency import behind_open_transaction
+from pyracast.update_clock import update_windows
+from tests.support.concurrency import (
+    FirstRead,
+    behind_open_transaction,
+    delivered_again_while_first_reads,
+)
 from tests.support.historical_production_identity import record_identity
 from tests.support.metering import PROVIDER_PLANT, FixtureClient, connect, disconnect
 from tests.support.outage_scan import (
@@ -756,9 +765,11 @@ def satellite_reads(
     return failures
 
 
-def satellite_site(monkeypatch: pytest.MonkeyPatch) -> tuple[CapacitySite, date]:
+def satellite_site(
+    monkeypatch: pytest.MonkeyPatch, *, label: str = ""
+) -> tuple[CapacitySite, date]:
     day = date(2026, 11, 26)
-    site = make_capacity_site(monkeypatch, [period(day - 6 * DAY, 93.01, 121.08)])
+    site = make_capacity_site(monkeypatch, [period(day - 6 * DAY, 93.01, 121.08)], label=label)
     scan_days(monkeypatch, {day: STOP_THEN_RECOVERY})
     return site, day
 
@@ -802,6 +813,110 @@ def test_a_refused_reference_read_passes_the_batch(
     publish_once(scan)
     assert scan.processed_through is not None
     assert scan.processed_through >= day
+
+
+CLAIM_AT = datetime(2026, 12, 10, 12, tzinfo=UTC)
+
+
+def satellite_scan(
+    monkeypatch: pytest.MonkeyPatch, settings: Any, *, label: str = ""
+) -> tuple[CapacitySite, OutageDetectionScan]:
+    site, day = satellite_site(monkeypatch, label=label)
+    satellite_reads(monkeypatch, settings, day)
+    scan = new_scan(site)
+    restart("reference", site)
+    scan.refresh_from_db()
+    return site, scan
+
+
+def read_satellite(on_read: Callable[[], None]) -> Callable[..., SatelliteSeries]:
+    def fetch(request: SatelliteRequest, *_: object, **__: object) -> SatelliteSeries:
+        on_read()
+        return SatelliteSeries({}, 39.0, 35.0, MORNING)
+
+    return fetch
+
+
+def own_candidate(site: CapacitySite, row: OutageCandidate) -> dict[str, Any]:
+    # The evidence names the plant's own configuration, whose id differs between two sites.
+    fields = model_to_dict(row, exclude=("id", "plant"))
+    named = fields["evidence"].pop("configuration_id")
+    assert named == configuration_of(site).pk
+    return fields
+
+
+def published(site: CapacitySite) -> tuple[Any, ...]:
+    scan = OutageDetectionScan.objects.get(plant=site.plant)
+    candidates = OutageCandidate.objects.filter(plant=site.plant)
+    return (
+        [own_candidate(site, row) for row in candidates.order_by("starts_at")],
+        [
+            model_to_dict(row, exclude=("id", "candidate"))
+            for row in OutageCandidateEvidence.objects.filter(candidate__in=candidates).order_by(
+                "candidate__starts_at", "revision"
+            )
+        ],
+        scan.processed_through,
+        scan.evaluated_at,
+        scan.claimed_until,
+    )
+
+
+def test_a_second_delivery_of_a_scan_in_flight_reads_and_changes_nothing(
+    monkeypatch: pytest.MonkeyPatch, settings: Any, pyracast_logs: pytest.LogCaptureFixture
+) -> None:
+    expected_site, expected_scan = satellite_scan(monkeypatch, settings, label="expected")
+    site, scan = satellite_scan(monkeypatch, settings)
+    clock(monkeypatch, CLAIM_AT)
+    assert update_windows(CLAIM_AT, LEASE) == ()
+    expected_reads: list[None] = []
+    monkeypatch.setattr(
+        outage_runtime, "fetch_satellite", read_satellite(lambda: expected_reads.append(None))
+    )
+    deliver_outage_detection(expected_scan.pk)
+    expected = published(expected_site)
+    assert len(expected_reads) == 1
+    assert len(expected[0]) == len(expected[1]) == 1
+    assert expected[3:] == (CLAIM_AT, None)
+    before = published(site)
+    first_read = FirstRead()
+    monkeypatch.setattr(outage_runtime, "fetch_satellite", read_satellite(first_read.wait_if_first))
+
+    reads, *held, _scan = delivered_again_while_first_reads(
+        first_read,
+        lambda: deliver_outage_detection(scan.pk),
+        lambda: (
+            first_read.count,
+            *published(site),
+            OutageDetectionScan.objects.values().get(pk=scan.pk),
+        ),
+    )
+
+    assert reads == 1
+    assert held[:-1] == list(before[:-1])
+    assert before[-1] is None
+    assert held[-1] == CLAIM_AT + LEASE
+    assert first_read.count == 1
+    assert published(site) == expected
+    assert not [record for record in pyracast_logs.records if record.levelno >= logging.ERROR]
+
+
+def test_two_simultaneous_claims_of_a_scan_admit_one(
+    monkeypatch: pytest.MonkeyPatch, settings: Any
+) -> None:
+    _, scan = satellite_scan(monkeypatch, settings)
+    clock(monkeypatch, CLAIM_AT)
+
+    winner, loser = behind_open_transaction(
+        lambda: _claim(scan.pk, CLAIM_AT),
+        lambda: _claim(scan.pk, CLAIM_AT),
+        expect_waiter="blocks",
+    )
+
+    assert winner is not None
+    assert loser is None
+    scan.refresh_from_db()
+    assert scan.claimed_until == winner.lease_end == CLAIM_AT + LEASE
 
 
 def test_the_scan_stays_pending_and_takes_no_decision_until_it_reaches_yesterday(

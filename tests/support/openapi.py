@@ -8,10 +8,15 @@ from jsonschema import Draft202012Validator
 
 
 @cache
-def components() -> dict[str, Any]:
+def document() -> dict[str, Any]:
     output = StringIO()
     call_command("spectacular", format="openapi-json", stdout=output)
-    schemas: dict[str, Any] = json.loads(output.getvalue())["components"]["schemas"]
+    schema: dict[str, Any] = json.loads(output.getvalue())
+    return schema
+
+
+def components() -> dict[str, Any]:
+    schemas: dict[str, Any] = document()["components"]["schemas"]
     return schemas
 
 

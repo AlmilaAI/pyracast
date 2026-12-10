@@ -1,3 +1,4 @@
+import logging
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
@@ -72,7 +73,13 @@ from pyracast.plants.preparation import prepare_calibration
 from pyracast.trash import restore_region, trash_region
 from tests.support.api import verified_admin
 from tests.support.calibration_preparation import add_days
-from tests.support.concurrency import behind_open_transaction, committed_elsewhere, paused_in
+from tests.support.concurrency import (
+    FirstRead,
+    behind_open_transaction,
+    committed_elsewhere,
+    delivered_again_while_first_reads,
+    paused_in,
+)
 from tests.support.domain import make_system
 from tests.support.epias import PASSWORD, TICKET, USERNAME
 from tests.support.ob4 import site_free_approval
@@ -831,6 +838,91 @@ def test_two_reconcilers_connect_one_approved_plant_without_a_weather_site(
     assert current_lookup(plant).manual_error == ""
     assert not CalibrationRun.objects.filter(plant=plant).exists()
     assert approval_artifacts() == before
+
+
+def reserved_lookup(monkeypatch: pytest.MonkeyPatch) -> tuple[Plant, Any, MeteringCycle]:
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
+    plant = submit(workspace())
+    admin, _ = verified_admin()
+    approve(plant, admin)
+    lookup = current_lookup(plant)
+    cycle = MeteringCycle()
+    cycle.dispatch()
+    account = MarketAccount.objects.get(pk=1)
+    assert (account.kind, account.work_id) == (meter_lookup.ACTOR, lookup.pk)
+    return plant, lookup, cycle
+
+
+def permit() -> tuple[Any, ...]:
+    account = MarketAccount.objects.get(pk=1)
+    return account.kind, account.work_id, account.lease_token, account.reserved_until
+
+
+def test_a_second_delivery_of_a_lookup_in_flight_reads_and_changes_nothing(
+    monkeypatch: pytest.MonkeyPatch,
+    directories: Directories,
+    pyracast_logs: pytest.LogCaptureFixture,
+) -> None:
+    plant, lookup, cycle = reserved_lookup(monkeypatch)
+    (message,) = cycle.messages()
+    assert message.args == (lookup.pk,)
+    first_read = FirstRead()
+    directories.on_realtime = first_read.wait_if_first
+
+    def state() -> tuple[Any, ...]:
+        return (
+            list(directories.calls),
+            evidence(current_lookup(plant)),
+            current_lookup(plant).lease_token,
+            permit(),
+            lookups().values().get(pk=lookup.pk),
+            MarketAccount.objects.values().get(pk=1),
+        )
+
+    calls, held, token, account, *_rows = delivered_again_while_first_reads(
+        first_read, lambda: cycle.deliver(message), state
+    )
+
+    assert calls == ["realtime"]
+    assert held[6] == 1
+    assert token is not None
+    assert account == (meter_lookup.ACTOR, lookup.pk, token, None)
+    assert directories.calls == ["realtime", "settlement"]
+    assert first_read.count == 1
+    result = current_lookup(plant)
+    assert evidence(result) == (
+        lookup.pk,
+        "matched",
+        REALTIME.id,
+        SETTLEMENT.id,
+        REALTIME.name,
+        [],
+        1,
+        NOW,
+        lookup.available_at,
+    )
+    assert result.lease_token is None
+    assert lookups().filter(plant_id=plant.pk).count() == 1
+    assert permit() == ("", None, None, None)
+    assert not [record for record in pyracast_logs.records if record.levelno >= logging.ERROR]
+
+
+def test_two_simultaneous_claims_of_a_reserved_lookup_admit_one(
+    monkeypatch: pytest.MonkeyPatch, directories: Directories
+) -> None:
+    _, lookup, _ = reserved_lookup(monkeypatch)
+
+    winner, loser = behind_open_transaction(
+        lambda: meter_lookup._claim(lookup.pk, NOW),
+        lambda: meter_lookup._claim(lookup.pk, NOW),
+        expect_waiter="returns",
+    )
+
+    assert winner is not None
+    assert loser is None
+    assert permit()[:3] == (meter_lookup.ACTOR, lookup.pk, winner.token)
+    assert lookups().get(pk=lookup.pk).attempts == 1
+    assert directories.calls == []
 
 
 @pytest.mark.parametrize("source", ["meter", "import"])
