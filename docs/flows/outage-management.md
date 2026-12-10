@@ -7,8 +7,8 @@ Recorded outages and detected candidates (`src/pyracast/incidents/`, `src/pyraca
   half-open; an open outage has no end. Full and unknown-effect outages may not overlap each other; partial
   ones cover whole plant days and may overlap anything.
 - A day's capacity in service is the row's panels scaled by the distinct stations out, capped by the lowest
-  panel total; a day with every station out is refused. The station count cannot change inside a stations
-  record, and a stations record cannot span two counts. Training per effect:
+  panel total; a day with every station out is refused. Capacity changes keep stations records within one
+  count and panel totals under the row's panels. Training per effect:
   [FORECAST_METHOD.md](../FORECAST_METHOD.md#conventions); the second figure:
   [forecast-and-comparison.md](forecast-and-comparison.md). Detection still leaves out every outage's hours.
 - Every write adds an immutable revision; a read as of a past time sees the revision known then.
