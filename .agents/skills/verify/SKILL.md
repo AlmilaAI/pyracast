@@ -47,4 +47,5 @@ Choose evidence at the changed boundary:
 
 Review the diff and relevant callers. Check that documents naming the changed code still
 hold; fix or delete in the same change. Report concrete defects and missing evidence
-without mandatory review labels or extra process. Keep the handoff short and in Turkish.
+without mandatory review labels or extra process. Keep the handoff to the owner short
+and in Turkish.
