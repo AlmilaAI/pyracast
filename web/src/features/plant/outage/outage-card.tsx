@@ -252,7 +252,7 @@ function ResolveOutageForm({
     const partial = isPartial(outage.effect);
     const changeOf = (data: FormData): OutageChange => {
         const ends = partial
-            ? plantMidnight(data, "back_day", timezone, t)
+            ? plantMidnight(data, "ends_at", timezone, t)
             : plantInstant(data, "ends_at", timezone, t);
         if (!ends)
             throw new DisplayError(
@@ -292,7 +292,7 @@ function ResolveOutageForm({
                 {partial ? (
                     <OutageDayField
                         label={t("backInService")}
-                        name="back_day"
+                        name="ends_at"
                         timezone={timezone}
                         filledFrom={openedAt}
                         required

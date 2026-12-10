@@ -414,6 +414,16 @@ function labelText(control: unknown): string | null {
     return copy.textContent?.trim() || null;
 }
 
+// Checkboxes that share a name answer as one group, named by their fieldset's legend.
+function groupLabel(control: Node | undefined): string | null {
+    if (!(control instanceof HTMLInputElement) || control.type !== "checkbox")
+        return null;
+    const legend = control
+        .closest("fieldset")
+        ?.querySelector(":scope > legend");
+    return legend?.textContent?.trim() || null;
+}
+
 function fieldEntries(
     form: HTMLFormElement | null,
     fields: Record<string, string>,
@@ -425,9 +435,10 @@ function fieldEntries(
             return {
                 name,
                 message,
-                label: labelText(
-                    control instanceof RadioNodeList ? control[0] : control,
-                ),
+                label:
+                    control instanceof RadioNodeList
+                        ? (groupLabel(control[0]) ?? labelText(control[0]))
+                        : labelText(control),
             };
         });
 }

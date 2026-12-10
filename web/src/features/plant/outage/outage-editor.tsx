@@ -1,7 +1,7 @@
 "use client";
 import { useTranslations } from "next-intl";
 import { useEffect, useId, useRef, useState, type RefObject } from "react";
-import { DisplayError } from "@/lib/api/errors";
+import { ApiError, DisplayError } from "@/lib/api/errors";
 import {
     fromPlantDay,
     fromPlantInput,
@@ -63,8 +63,8 @@ const EFFECT_LABELS = {
 } as const satisfies Record<Effect, string>;
 
 type Translate = ReturnType<typeof useTranslations<"Outages">>;
+// A day field carries the API's name too, so a refusal of `starts_at` or `ends_at` lands on the control shown.
 type OutageTimeName = "starts_at" | "ends_at";
-type OutageDayName = "first_day" | "back_day";
 
 export function startOfCurrentMinute(): number {
     const millisecondsPerMinute = 60_000;
@@ -119,13 +119,15 @@ export function OutageDayField({
     name,
     timezone,
     filledFrom,
+    min,
     required,
     onEdit,
 }: {
     label: string;
-    name: OutageDayName;
+    name: OutageTimeName;
     timezone: string;
     filledFrom: string | number | null | undefined;
+    min?: string;
     required?: boolean;
     onEdit?: (value: string) => void;
 }) {
@@ -138,6 +140,7 @@ export function OutageDayField({
             name={name}
             type="date"
             defaultValue={day}
+            min={min}
             max={plantDay(timezone)}
             required={required}
             onChange={onEdit && ((event) => onEdit(event.currentTarget.value))}
@@ -148,7 +151,7 @@ export function OutageDayField({
 // The plant midnight that starts a chosen day; the day field's own maximum refuses a day after today.
 export function plantMidnight(
     data: FormData,
-    name: OutageDayName,
+    name: OutageTimeName,
     timezone: string,
     t: Translate,
 ): string | null {
@@ -229,10 +232,10 @@ export function outageValues(
     if (!effect) throw new DisplayError(t("chooseAValidOutageType"));
     const partial = isPartial(effect);
     const starts = partial
-        ? plantMidnight(data, "first_day", timezone, t)
+        ? plantMidnight(data, "starts_at", timezone, t)
         : plantInstant(data, "starts_at", timezone, t);
     const ends = partial
-        ? plantMidnight(data, "back_day", timezone, t)
+        ? plantMidnight(data, "ends_at", timezone, t)
         : plantInstant(data, "ends_at", timezone, t);
     if (!starts)
         throw new DisplayError(
@@ -249,7 +252,9 @@ export function outageValues(
             ? data.getAll("stations_out").map(Number)
             : [];
     if (effect === "stations_out" && !stations.length)
-        throw new DisplayError(t("chooseStations"));
+        throw new ApiError(t("chooseStations"), {
+            fields: { stations_out: t("chooseStations") },
+        });
     const panels = formText(data, "available_dc_mw").trim();
     if (effect === "reduced_capacity" && !panels)
         throw new DisplayError(t("capacityRequired"));
@@ -338,18 +343,28 @@ export function OutageFields({
     const [effect, setEffect] = useState<Effect>(
         outage?.effect ?? (candidate ? "unknown" : "plant_stopped"),
     );
-    const [openedAt] = useState(startOfCurrentMinute);
-    const initialStart = outage?.starts_at ?? candidate?.starts_at ?? openedAt;
-    const initialEnd = outage?.ends_at ?? candidate?.ends_at;
-    const [startDay, setStartDay] = useState(() =>
-        toPlantInput(initialStart, timezone).slice(0, 10),
-    );
+    const [period, setPeriod] = useState(() => ({
+        starts: instant(
+            outage?.starts_at ?? candidate?.starts_at ?? startOfCurrentMinute(),
+        )?.toISOString(),
+        ends: instant(outage?.ends_at ?? candidate?.ends_at)?.toISOString(),
+    }));
+    const partial = isPartial(effect);
+    // The fields of the other effect are mounted again from this draft, so a change of effect keeps the entered period.
+    const edit = (end: keyof typeof period) => (value: string) => {
+        const at = partial
+            ? fromPlantDay(value, timezone)
+            : fromPlantInput(value, timezone);
+        setPeriod((draft) => ({
+            ...draft,
+            [end]: value ? (at ?? draft[end]) : undefined,
+        }));
+    };
+    const startDay = toPlantInput(period.starts, timezone).slice(0, 10);
     const capacity =
         startDay && ceilings
             ? (capacityOn(ceilings.rows, startDay) ?? ceilings.rows.at(-1))
             : undefined;
-    const partial = isPartial(effect);
-    const editStart = (value: string) => setStartDay(value.slice(0, 10));
     return (
         <>
             <div className="form-grid">
@@ -396,17 +411,19 @@ export function OutageFields({
                     <div className="form-grid">
                         <OutageDayField
                             label={t("firstDayOut")}
-                            name="first_day"
+                            name="starts_at"
                             timezone={timezone}
-                            filledFrom={initialStart}
-                            onEdit={editStart}
+                            filledFrom={period.starts}
+                            min={ceilings?.rows[0]?.first_day}
+                            onEdit={edit("starts")}
                             required
                         />
                         <OutageDayField
                             label={t("backInServiceOptional")}
-                            name="back_day"
+                            name="ends_at"
                             timezone={timezone}
-                            filledFrom={initialEnd}
+                            filledFrom={period.ends}
+                            onEdit={edit("ends")}
                         />
                     </div>
                     {!candidate && <p className="fine">{t("backdateHelp")}</p>}
@@ -417,15 +434,16 @@ export function OutageFields({
                         label={t("startedAt")}
                         name="starts_at"
                         timezone={timezone}
-                        filledFrom={initialStart}
-                        onEdit={editStart}
+                        filledFrom={period.starts}
+                        onEdit={edit("starts")}
                         required
                     />
                     <OutageTimeField
                         label={t("resolvedAtOptional")}
                         name="ends_at"
                         timezone={timezone}
-                        filledFrom={initialEnd}
+                        filledFrom={period.ends}
+                        onEdit={edit("ends")}
                     />
                 </div>
             )}
