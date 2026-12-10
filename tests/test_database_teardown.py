@@ -7,6 +7,7 @@ from django.contrib.auth import get_permission_codename
 from django.contrib.auth.models import Permission
 from django.contrib.contenttypes.models import ContentType
 from django.core.management import call_command, get_commands, load_command_class
+from django.core.management.color import no_style
 from django.db import connection
 from django.db.models.signals import post_migrate
 from psycopg import sql
@@ -15,7 +16,6 @@ from pyracast.accounts.authorization import Member
 from pyracast.accounts.models import Tenant
 from pyracast.plants.models import Plant
 from pyracast.regions.operations import submit_region
-from tests.support.migrations import clear_migration_rows
 from tests.support.workspaces import administered_workspace
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -107,6 +107,16 @@ def rename_one_content_type() -> None:
     ContentType.objects.filter(app_label="accounts", model="tenant").update(model="renamed")
 
 
+def empty_reference_tables() -> None:
+    connection.ops.execute_sql_flush(
+        connection.ops.sql_flush(no_style(), sorted(REFERENCE_TABLES), allow_cascade=True)
+    )
+
+
+def delete_view_tenant_permission(**kwargs: Any) -> None:
+    Permission.objects.filter(codename="view_tenant").delete()
+
+
 def test_a_teardown_flush_keeps_the_content_types_and_permissions_as_they_are() -> None:
     teardown_flush()
     store_workspace_rows()
@@ -122,6 +132,7 @@ def test_a_teardown_flush_keeps_the_content_types_and_permissions_as_they_are() 
 
 
 def test_a_teardown_flush_empties_every_other_table() -> None:
+    teardown_flush()
     store_workspace_rows()
     filled = tables_with_rows()
     assert Tenant._meta.db_table in filled
@@ -135,12 +146,13 @@ def test_a_teardown_flush_empties_every_other_table() -> None:
 
 @pytest.mark.parametrize(
     "change",
-    [delete_one_permission, rename_one_content_type, clear_migration_rows],
+    [delete_one_permission, rename_one_content_type, empty_reference_tables],
     ids=["a permission deleted", "a content type renamed", "both tables emptied"],
 )
 def test_changed_reference_rows_are_rebuilt_as_django_creates_them(
     change: Callable[[], None],
 ) -> None:
+    teardown_flush()
     change()
 
     for _ in range(2):
@@ -155,6 +167,7 @@ def test_any_other_post_migrate_receiver_runs_at_every_teardown_flush() -> None:
     def record(**kwargs: Any) -> None:
         calls.append(kwargs["using"])
 
+    teardown_flush()
     post_migrate.connect(record, sender=contenttypes, weak=False)
     try:
         teardown_flush()
@@ -163,6 +176,19 @@ def test_any_other_post_migrate_receiver_runs_at_every_teardown_flush() -> None:
         post_migrate.disconnect(record, sender=contenttypes)
 
     assert calls == ["default", "default"]
+
+
+def test_rows_a_removed_receiver_changed_are_rebuilt_at_the_next_teardown_flush() -> None:
+    teardown_flush()
+    post_migrate.connect(delete_view_tenant_permission, weak=False)
+    try:
+        teardown_flush()
+    finally:
+        post_migrate.disconnect(delete_view_tenant_permission)
+
+    teardown_flush()
+
+    assert reference_natural_keys() == installed_natural_keys()
 
 
 def test_a_flush_that_inhibits_post_migrate_leaves_the_reference_tables_empty() -> None:
