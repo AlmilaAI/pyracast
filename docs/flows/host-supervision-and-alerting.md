@@ -46,19 +46,15 @@ A watchdog checks and repairs the production host; Cloud Monitoring turns host e
   the watchdog saw, since hourly backups skip while a marker stands.
 - Uploads never overwrite and the host may only create and read objects, so a compromised host cannot delete
   backups. Restoring: [DEPLOYMENT.md](../DEPLOYMENT.md#restore-a-backup).
-- A restore holds mail and scheduled work unless its helper knows nothing served after the archive was dumped:
-  only a `prepare` dump, or a release's dump before its new code first served, catches up by itself. Stop the
-  old host before restoring onto a replacement. The hold ends every session and support visit and records
-  every open archive reminder as possibly sent. Sign-in codes, reset codes and invitations asked for during
-  the hold go out; every other mail, phase and scheduled outside call waits.
-- The restored database forgets every change to members, recipients and invitations since the dump. As soon
-  as the site serves, since sign-in works during the hold, bring them to who should have access now: revoke
-  every restored invitation that should be closed, remove anyone who should not be a member or recipient, and
-  invite only those who should have an open invitation and have none, never one revoked or replaced since the
-  dump. `lift_restore_hold --dry-run` lists what the lift ends, the recovery id and the proposed cutoff, the
-  restore time. The lift records every open archive mail and every slot at or before the cutoff as possibly
-  sent, never sending it again; trashed plants due within a week are kept a week and warned again.
-- From the lift every phase runs again and rebuilds the erased forecasts, collections and market data. The
-  Solcast request ledger misses the requests since the dump, so the account can exceed its quota; a 402 then
-  pauses it until after UTC midnight ([solcast-collection](solcast-collection.md)). Run no manual Solcast
-  check that day.
+- A restore holds mail and scheduled work unless its helper knows nothing served after the dump (a `prepare`
+  dump, or a release's dump before its new code served). Stop the old host before restoring onto a
+  replacement. The hold ends every session and support visit, records open archive reminders as possibly sent
+  and settles the archive's claimed mail, so none holds off a `notifications` restart. No phase runs; only
+  sign-in codes, reset codes and invitations asked for meanwhile go out.
+- The restored database forgets changes since the dump to members, recipients and invitations, and sign-in
+  works during the hold: at once revoke restored invitations that should be closed, remove who should not be
+  a member or recipient, and invite who should have an open invitation and has none.
+  `lift_restore_hold --dry-run` lists what the lift ends. The lift records open archive mail and every slot
+  at or before its cutoff as possibly sent; trashed plants due within a week are kept a week and warned again.
+- After the lift the phases rebuild erased forecasts, collections and market data; the Solcast quota can
+  run out that day ([solcast-collection](solcast-collection.md#requests-and-retries)).
