@@ -705,6 +705,30 @@ def test_outage_records_pinned_in_the_manifest_are_arm_as_records(replay: Replay
     assert document["replay_check"]["equal"] == 1
 
 
+def test_an_issue_made_before_read_pins_reads_its_outages_by_receipt_time(
+    replay: ReplayPlant,
+) -> None:
+    start = local_hour(HISTORY_DAYS[1], 0)
+    read = replay.outage(start, start + 24 * HOUR, recorded_at=LIVE_SLOT - HOUR)
+    recorded_morning(replay)
+    for target in (FIRST, SECOND):
+        issue = replay.issue_on(target)
+        rewrite(issue, inputs=without(issue.inputs, "incident_revision_ids", "facts_sha256"))
+    replay.cancel(read, LATE_RECORD)
+    replay.at(READ_AT)
+    calls = len(replay.issued_calls)
+
+    document = replay.replay_json(FIRST, SECOND, "--records-known-at", RECORDS_AT.isoformat())
+
+    assert document["replay_check"] == {"recorded": 2, "equal": 2, "mismatches": []}
+    assert len(replay.issued_calls) - calls == 2
+    assert history_hours(replay.issued_calls[calls], HISTORY_DAYS[1]) == set()
+    for day in document["days"]:
+        assert day["inputs"]["outages"] == "receipt_time"
+        assert day["b"]["status"] == "records_unavailable"
+        assert unpaired(day)
+
+
 def test_adjacent_outage_records_still_held_at_the_records_time_keep_arm_b_available(
     replay: ReplayPlant,
 ) -> None:
