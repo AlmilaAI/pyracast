@@ -9,6 +9,7 @@ from django.utils import timezone
 
 from pyracast.accounts.authorization import Member, Platform
 from pyracast.accounts.models import Tenant
+from pyracast.errors import DomainError
 from pyracast.incidents.models import IncidentRevision, PlantIncident
 from pyracast.incidents.operations import save_incident
 from pyracast.irradiance import local_day_bounds
@@ -136,10 +137,16 @@ def test_reopening_a_resolved_panel_record_declares_and_validates_the_current_ca
     )
     listed = capacity_of(plant)
     (row,) = capacity_rows(listed)
+    with pytest.raises(DomainError, match="100 MWp"):
+        save_capacity(
+            *scope,
+            listed.revision,
+            Correct(replace(row, export_limit_mw=70, dc_capacity_mw=80)),
+        )
     save_capacity(
         *scope,
         listed.revision,
-        Correct(replace(row, export_limit_mw=70, dc_capacity_mw=80)),
+        Correct(replace(row, export_limit_mw=70, dc_capacity_mw=110)),
     )
     client = admin(system)
     detail = f"{outages_url(system, plant)}{outage.pk}/"
@@ -152,7 +159,7 @@ def test_reopening_a_resolved_panel_record_declares_and_validates_the_current_ca
         "expected_revision": 1,
     }
     rejected = client.put(
-        detail, payload | {"available_dc_mw": 80}, content_type="application/json"
+        detail, payload | {"available_dc_mw": 110}, content_type="application/json"
     )
     assert rejected.status_code == 400, rejected.content
     assert rejected.json()["code"] == "incident_capacity_exceeded"
