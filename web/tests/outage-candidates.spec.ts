@@ -1089,12 +1089,24 @@ test("a failed candidate read can be retried and a healthy empty result leaves t
 });
 
 const recordedOutage = {
-    en: "Automatic outage detection cannot check recent hours covered by a recorded outage.",
-    tr: "Otomatik kesinti tespiti, kayıtlı bir kesintinin kapsadığı son saatleri kontrol edemiyor.",
+    en: "Automatic outage detection does not check recent hours covered by a recorded outage.",
+    tr: "Otomatik kesinti tespiti, kayıtlı bir kesintinin kapsadığı son saatleri kontrol etmiyor.",
+} as const;
+
+const recordedOutageEmpty = {
+    en: {
+        loading: "Checking for possible outages…",
+        endOutage: "End outage",
+    },
+    tr: {
+        loading: "Olası kesintiler kontrol ediliyor…",
+        endOutage: "Kesintiyi sonlandır",
+    },
 } as const;
 
 for (const language of ["en", "tr"] as const) {
     const copy = vanished[language];
+    const emptyCopy = recordedOutageEmpty[language];
     for (const width of [360, 1280]) {
         test(`a recorded outage that keeps recent hours from being checked is named in ${language} at ${width} px`, async ({
             page,
@@ -1117,6 +1129,47 @@ for (const language of ["en", "tr"] as const) {
             expect(
                 await accessibilityViolations(page, ".outage-candidates"),
             ).toEqual([]);
+        });
+
+        test(`a recorded outage with nothing to review hides the possible outages panel in ${language} at ${width} px`, async ({
+            page,
+        }) => {
+            await page.setViewportSize({ width, height: 800 });
+            await signIn(page, { language });
+            await page.clock.setFixedTime(now);
+            await serveOutages(page, [activeOutage]);
+            let allowAnswer: () => void = () => {};
+            const waitForAnswer = new Promise<void>((resolve) => {
+                allowAnswer = resolve;
+            });
+            await page.route(
+                "**/plants/21/outage-candidates/",
+                async (route) => {
+                    await waitForAnswer;
+                    await route.fulfill({
+                        json: candidatePage([], "recorded_outage"),
+                    });
+                },
+            );
+            await openPlant(page, copy.tab);
+            const panel = page.getByRole("region", { name: copy.panel });
+            await expect(page.getByText(activeOutage.title)).toBeVisible();
+            await expect(
+                page.getByRole("button", {
+                    name: emptyCopy.endOutage,
+                    exact: true,
+                }),
+            ).toBeVisible();
+            await expect(panel.getByText(emptyCopy.loading)).toBeVisible();
+            allowAnswer();
+            await expect(panel).toHaveCount(0);
+            await expect(page.getByText(activeOutage.title)).toBeVisible();
+            await expect(
+                page.getByRole("button", {
+                    name: emptyCopy.endOutage,
+                    exact: true,
+                }),
+            ).toBeVisible();
         });
 
         test(`while past days are checked no review is offered in ${language} at ${width} px`, async ({
