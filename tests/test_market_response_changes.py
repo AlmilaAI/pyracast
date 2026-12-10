@@ -5,7 +5,9 @@ from decimal import Decimal
 
 import httpx
 import pytest
+from django.contrib.auth.models import User
 from django.utils import timezone
+from django.utils.translation import override
 
 from pyracast.epias import AUTH_URL, TIMEZONE, EpiasClient, OfficialKgupDay
 from pyracast.irradiance import local_day_bounds
@@ -36,6 +38,7 @@ from pyracast.plants.capacity import Row, record_capacity
 from pyracast.plants.measurements import select_measurements
 from pyracast.plants.models import CapacityOrigin, Plant, ProductionObservation
 from pyracast.plants.production import production_total
+from pyracast.platform_admin.health import summarize_health
 from tests.support.domain import NOW, System
 from tests.support.epias import PASSWORD, TICKET, USERNAME
 from tests.support.metering import (
@@ -56,6 +59,7 @@ from tests.support.official_schedule_jobs import (
     manual_mapping,
 )
 from tests.support.official_schedule_jobs import setup as setup
+from tests.support.restore_hold import hold, lift
 
 pytestmark = pytest.mark.django_db(transaction=True)
 NIGHT_2 = NEXT_NIGHT + timedelta(days=1)
@@ -330,6 +334,37 @@ def test_an_attempt_that_ended_over_a_day_ago_is_not_counted(
     failed_reread(monkeypatch)
     assert changed_alarm(NIGHT_2 + timedelta(days=1)) == 1
     assert changed_alarm(NIGHT_2 + timedelta(days=1, seconds=1)) == 0
+
+
+def test_a_restore_hold_leaves_the_archives_changed_answer_to_its_own_attempt_window(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    archived = nightly_job(monkeypatch)
+    use_market(monkeypatch, changed_realtime(archived.target_date))
+    assert not run_admitted_epias_job(archived.pk, now=NEXT_NIGHT)
+    archived_row = EpiasCollectionJob.objects.values().get(pk=archived.pk)
+    restored_at = NEXT_NIGHT + timedelta(hours=1)
+    monkeypatch.setattr(timezone, "now", lambda: restored_at)
+    recovery = hold()
+
+    assert EpiasCollectionJob.objects.values().get(pk=archived.pk) == archived_row
+    held = delivery_health(restored_at, LAG)
+    assert held.alarms.keys() >= {"restore_hold", "market_response_changed"}
+    with override("en"):
+        shown = [item.key for item in summarize_health(held).checks]
+    assert shown[0] == "restore_hold"
+    assert "market_response_changed" in shown
+    aged = delivery_health(NEXT_NIGHT + timedelta(days=1, seconds=1), LAG)
+    assert (aged.counts["market_response_changed"], aged.alarms.get("restore_hold")) == (0, 1)
+
+    User.objects.create(username="operator", is_staff=True, is_superuser=True)
+    lift("operator", recovery, restored_at)
+    fresh = reread_after_yesterday(NIGHT_2, archived.target_date)
+    use_market(monkeypatch, changed_realtime(archived.target_date))
+    assert not run_admitted_epias_job(fresh.pk, now=NIGHT_2)
+    fresh.refresh_from_db()
+    assert (fresh.last_error, fresh.attempt_ended_at) == ("epias_response_changed", NIGHT_2)
+    assert changed_alarm(NIGHT_2 + timedelta(seconds=1)) == 1
 
 
 @pytest.mark.parametrize("status", [404, 400])
