@@ -431,24 +431,23 @@ def test_each_layout_gives_its_own_arrays_power_on_its_own_hours() -> None:
 @pytest.mark.parametrize(
     "spans",
     [
-        pytest.param(((0, 10), (12, 24)), id="gap"),
-        pytest.param(((0, 12), (10, 24)), id="overlap"),
-        pytest.param(((0, 0), (0, 24)), id="empty"),
-        pytest.param(((0, 20),), id="short"),
-        pytest.param(((0, 30),), id="long"),
-        pytest.param(((12, 24), (0, 12)), id="unordered"),
+        pytest.param((slice(0, 10), slice(12, 24)), id="gap"),
+        pytest.param((slice(0, 12), slice(10, 24)), id="overlap"),
+        pytest.param((slice(0, 0), slice(0, 24)), id="empty"),
+        pytest.param((slice(0, 20),), id="short"),
+        pytest.param((slice(0, 30),), id="long"),
+        pytest.param((slice(12, 24), slice(0, 12)), id="unordered"),
+        pytest.param((slice(0, None),), id="open"),
         pytest.param((), id="none"),
     ],
 )
-def test_layout_spans_must_tile_the_hours_in_order(spans: tuple[tuple[int, int], ...]) -> None:
+def test_layout_spans_must_tile_the_hours_in_order(spans: tuple[slice, ...]) -> None:
     from pyracast.forecast_method.chain import ArrayInService, LayoutInService, hourly_chain
 
     case = GOLDEN["chain"][0]
+    dc = np.full(30, 50.0)
     layouts = tuple(
-        LayoutInService(
-            slice(start, stop), (ArrayInService(_live_tracker(), np.full(stop - start, 50.0)),)
-        )
-        for start, stop in spans
+        LayoutInService(span, (ArrayInService(_live_tracker(), dc[span]),)) for span in spans
     )
     with pytest.raises(ValueError, match="Layout spans must tile the hours in order"):
         hourly_chain(_golden_site(case), layouts, _weather(case["hours"]))

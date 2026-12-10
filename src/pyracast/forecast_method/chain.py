@@ -114,7 +114,12 @@ def _validate_layouts(layouts: Sequence[LayoutInService], hours: int) -> None:
     stop = 0
     for layout in layouts:
         span = layout.hours
-        if span.step is not None or span.start != stop or not stop < span.stop <= hours:
+        if (
+            span.step is not None
+            or span.start != stop
+            or span.stop is None
+            or not stop < span.stop <= hours
+        ):
             raise ValueError("Layout spans must tile the hours in order")
         if not layout.arrays:
             raise ValueError("A layout in service must have at least one array")
