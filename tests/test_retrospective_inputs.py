@@ -10,7 +10,7 @@ from pyracast.incidents.operations import save_incident
 from pyracast.irradiance import local_day_bounds
 from pyracast.metering.models import EpiasConnection
 from pyracast.method_forecasts.assemble import meter_digest
-from pyracast.method_forecasts.inputs import WeatherSite, dated_facts, prepare
+from pyracast.method_forecasts.inputs import WeatherSite, prepare
 from pyracast.openmeteo.access import Mode
 from pyracast.plants.models import MethodIssueStatus, ProductionObservation
 from tests.support.method_issues import SLOT, capacity_of, enroll, neutral_plant
@@ -26,9 +26,7 @@ TARGET = RUN_SLOT.date() + timedelta(days=1)
 def weather_site(monkeypatch: pytest.MonkeyPatch) -> WeatherSite:
     system, plant = neutral_plant(monkeypatch)
     facts = enroll(system, plant, monkeypatch)
-    site = PlantFacts(
-        Site(39, 35, 1000), system.region.timezone, dated_facts(capacity_of(facts.plant))
-    )
+    site = PlantFacts(Site(39, 35, 1000), system.region.timezone, ())
     return WeatherSite(site, facts, capacity_of(facts.plant), RUN_SLOT, Mode.PAID)
 
 
@@ -120,9 +118,9 @@ def test_retrospective_meter_uses_the_request_vintage_and_stops_before_the_slot_
         notes="",
         starts_at=start + hour,
         ends_at=start + 2 * hour,
+        effect="plant_stopped",
+        stations_out=[],
         available_dc_mw=None,
-        available_inverter_mw=None,
-        available_export_mw=0,
     )
     ProductionObservation.objects.create(
         plant=plant,
@@ -144,9 +142,9 @@ def test_retrospective_meter_uses_the_request_vintage_and_stops_before_the_slot_
     assert result.manifest["meter_known_by"] == known_by.isoformat()
 
 
-@pytest.mark.parametrize("export_mw", [None, 0], ids=["unknown", "stop"])
+@pytest.mark.parametrize("effect", ["unknown", "plant_stopped"], ids=["unknown", "stop"])
 def test_live_and_past_day_training_keep_meter_under_an_outage_of_unknown_capacity(
-    weather_site: WeatherSite, monkeypatch: pytest.MonkeyPatch, export_mw: float | None
+    weather_site: WeatherSite, monkeypatch: pytest.MonkeyPatch, effect: str
 ) -> None:
     plant = weather_site.facts.plant
     configuration = plant.current_configuration
@@ -188,12 +186,12 @@ def test_live_and_past_day_training_keep_meter_under_an_outage_of_unknown_capaci
         notes="",
         starts_at=start + hour,
         ends_at=start + 2 * hour,
+        effect=effect,
+        stations_out=[],
         available_dc_mw=None,
-        available_inverter_mw=None,
-        available_export_mw=export_mw,
     )
 
-    expected = initial_meter if export_mw is None else (initial_meter[0], initial_meter[2])
+    expected = initial_meter if effect == "unknown" else (initial_meter[0], initial_meter[2])
     digest = meter_digest(expected)
     live = prepare(weather_site, RUN_SLOT, {})
     past = prepare(weather_site, known_by, {}, meter_known_by=known_by)
@@ -227,9 +225,9 @@ def test_a_past_day_estimate_pins_an_outage_on_its_target_day_and_none_after_it(
             notes="",
             starts_at=starts_at,
             ends_at=starts_at + hour,
-            available_dc_mw=0,
-            available_inverter_mw=0,
-            available_export_mw=0,
+            effect="plant_stopped",
+            stations_out=[],
+            available_dc_mw=None,
         )
         return incident.revisions.get().pk
 

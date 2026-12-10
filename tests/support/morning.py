@@ -186,9 +186,9 @@ class Morning:
             notes="",
             starts_at=start,
             ends_at=end,
-            available_dc_mw=0,
-            available_inverter_mw=0,
-            available_export_mw=0,
+            effect="plant_stopped",
+            stations_out=[],
+            available_dc_mw=None,
         )
 
 

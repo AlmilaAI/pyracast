@@ -94,7 +94,7 @@ def test_a_visit_refuses_writes_while_editing_is_off_without_changing_customer_d
         "title": "Downtime",
         "starts_at": start.isoformat(),
         "ends_at": finish.isoformat(),
-        "available_dc_mw": 0,
+        "effect": "plant_stopped",
     }
     observation = {"starts_at": start.isoformat(), "ends_at": finish.isoformat(), "energy": 1}
     changes = {

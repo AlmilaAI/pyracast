@@ -15,6 +15,7 @@ from pyracast.irradiance import local_day_bounds
 from pyracast.plants.capacity import Values
 from pyracast.plants.operations import create_plant
 from pyracast.plants.parameters import PlantParameters
+from pyracast.regions.zones import ISTANBUL_ZONE
 from tests.support.domain import make_system, plant_today
 from tests.support.plant_operations import make_plant
 from tests.support.provisional_measurements import DAY
@@ -51,6 +52,7 @@ def test_outage_rules_answer_their_own_codes_and_fields() -> None:
         "kind": "panels",
         "title": "Panels",
         "starts_at": (now - timedelta(hours=2)).isoformat(),
+        "effect": "unknown",
     }
 
     future = post(client, path, {**outage, "starts_at": (now + timedelta(hours=1)).isoformat()})
@@ -65,16 +67,18 @@ def test_outage_rules_answer_their_own_codes_and_fields() -> None:
     assert set(backwards.json()["fields"]) == {"ends_at"}
     later = post(client, path, {**outage, "ends_at": (now + timedelta(hours=1)).isoformat()})
     assert later.json()["code"] == "incident_ends_in_future"
-    capacity = post(client, path, {**outage, "available_dc_mw": 2}, language="tr")
+    panels = {
+        **outage,
+        "effect": "reduced_capacity",
+        "available_dc_mw": 2,
+        "starts_at": local_day_bounds(plant_today(), ISTANBUL_ZONE)[0].isoformat(),
+    }
+    capacity = post(client, path, panels, language="tr")
     assert capacity.status_code == 400
     assert capacity.json() == {
         "code": "incident_capacity_exceeded",
-        "message": "Santralin teknik bilgilerindeki değerden büyük olmayan bir değer girin.",
-        "fields": {
-            "available_dc_mw": (
-                "Santralin teknik bilgilerindeki değerden büyük olmayan bir değer girin."
-            ),
-        },
+        "message": "1 MWp panel gücünden az bir değer girin.",
+        "fields": {"available_dc_mw": "1 MWp panel gücünden az bir değer girin."},
     }
 
     created = post(client, path, outage)
@@ -267,9 +271,9 @@ def test_outage_operations_key_each_invalid_value_by_field() -> None:
         "notes": "",
         "starts_at": start,
         "ends_at": None,
+        "effect": "unknown",
+        "stations_out": [],
         "available_dc_mw": None,
-        "available_inverter_mw": None,
-        "available_export_mw": None,
     }
     for invalid, field in (
         ({"starts_at": start.replace(tzinfo=None)}, "starts_at"),

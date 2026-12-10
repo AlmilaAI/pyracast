@@ -328,6 +328,13 @@ msgstr ""
 "30 veya 60 dakikalık periyot bilgisi gerekli. Dosyada yoksa periyodu seçin."
 
 msgid ""
+"An outage record states %(value)s MWp of panels in service from %(date)s. "
+"Enter more panel capacity than that."
+msgstr ""
+"Bir kesinti kaydı %(date)s gününden itibaren devrede %(value)s MWp panel "
+"gücü belirtiyor. Bundan daha fazla panel gücü girin."
+
+msgid ""
 "Another account already holds this key, or it could not be read. Replace "
 "this key with the account's own key."
 msgstr ""
@@ -633,6 +640,9 @@ msgstr "Kontrol ediliyor…"
 msgid "Choose %(date)s or a later day, no later than today."
 msgstr "%(date)s veya sonraki, en geç bugün olan bir gün seçin."
 
+msgid "Choose %(date)s or a later day."
+msgstr "%(date)s veya daha sonraki bir gün seçin."
+
 msgid "Choose %(date)s or an earlier day."
 msgstr "%(date)s veya daha önceki bir günü seçin."
 
@@ -704,6 +714,9 @@ msgstr "Üretime başlama tarihini veya daha sonraki bir günü seçin."
 msgid "Choose the production start date."
 msgstr "Üretime başlama tarihini seçin."
 
+msgid "Choose the stations that are out."
+msgstr "Devre dışı olan istasyonları seçin."
+
 msgid "Choose the verified basis"
 msgstr "Doğrulanmış esası seçin"
 
@@ -720,6 +733,9 @@ msgstr "Bugün dahil en fazla 366 günlük bir aralık seçin."
 
 msgid "Choose what the plan measures."
 msgstr "Planın neyi ölçtüğünü seçin."
+
+msgid "Choose whole days for stations out or less panel capacity."
+msgstr "Devre dışı istasyonlar veya azalan panel gücü için tam günler seçin."
 
 msgid "Clear"
 msgstr "Temizle"
@@ -1136,11 +1152,6 @@ msgstr "En fazla 200 karakterlik bir başlık girin."
 msgid "Enter a unit manually"
 msgstr "Birimi elle gir"
 
-msgid ""
-"Enter a value no greater than the one in the plant's technical details."
-msgstr ""
-"Santralin teknik bilgilerindeki değerden büyük olmayan bir değer girin."
-
 msgid "Enter a value."
 msgstr "Bir değer girin."
 
@@ -1155,6 +1166,12 @@ msgstr "Bir ile %(maximum)s arasında piyasa birimi girin."
 
 msgid "Enter both the start and the end date."
 msgstr "Başlangıç ve bitiş tarihlerini birlikte girin."
+
+msgid "Enter less than the panel capacity of %(value)s MWp."
+msgstr "%(value)s MWp panel gücünden az bir değer girin."
+
+msgid "Enter less than the plant's panel capacity."
+msgstr "Santralin panel gücünden az bir değer girin."
 
 msgid "Enter notes of at most 2,000 characters."
 msgstr "En fazla 2.000 karakterlik bir not girin."
@@ -1172,6 +1189,10 @@ msgstr "Davet ettiğiniz kişinin e-posta adresini girin."
 
 msgid "Enter the exact numeric UEVÇB ID or its full EIC."
 msgstr "Sayısal UEVÇB kimliğini veya EIC kodunun tamamını girin."
+
+msgid "Enter the panel capacity still in service, or choose Effect unknown."
+msgstr ""
+"Devrede kalan panel gücünü girin veya Etkisi bilinmiyor seçeneğini seçin."
 
 msgid "Enter the reason the customer will read."
 msgstr "Müşterinin okuyacağı gerekçeyi yazın."
@@ -1200,6 +1221,11 @@ msgstr ""
 
 msgid "Every requested day needs a verified UEVÇB mapping."
 msgstr "İstenen her gün için doğrulanmış bir UEVÇB eşlemesi gerekir."
+
+msgid "Every station would be out on %(date)s. Report a full outage instead."
+msgstr ""
+"%(date)s günü tüm istasyonlar devre dışı olur. Bunun yerine tam kesinti "
+"bildirin."
 
 msgid "Existing Solcast account"
 msgstr "Mevcut Solcast hesabı"
@@ -1538,6 +1564,9 @@ msgstr "İnverter gücü (MW AC, isteğe bağlı)"
 
 msgid "Inverter output"
 msgstr "İnverter çıkışındaki üretim"
+
+msgid "Inverter stations"
+msgstr "İnverter istasyonları"
 
 msgid "Invitation created"
 msgstr "Davet oluşturuldu"
@@ -1980,6 +2009,16 @@ msgstr "Bu santral için yeni tahmin verisi gelmiyor."
 msgid "No new forecast for %(day)s. Morning update: %(update)s"
 msgstr "%(day)s için yeni tahmin yok. Sabah güncellemesi: %(update)s"
 
+msgid ""
+"No number of inverter stations is entered for %(date)s. Enter it under "
+"Capacity first."
+msgstr ""
+"%(date)s için inverter istasyonu sayısı girilmemiş. Önce Kurulu güç bölümüne"
+" girin."
+
+msgid "No panel capacity would stay in service on %(date)s."
+msgstr "%(date)s günü devrede panel gücü kalmaz."
+
 msgid "No passkey was used. Try again."
 msgstr "Geçiş anahtarı kullanılmadı. Tekrar deneyin."
 
@@ -2231,6 +2270,18 @@ msgstr "Kesinti tespiti"
 
 msgid "Outage ended"
 msgstr "Kesinti sona erdi"
+
+msgid "Outage records cover %(date)s. Choose that day or an earlier day."
+msgstr ""
+"Kesinti kayıtları %(date)s gününü kapsıyor. O günü veya daha önceki bir günü"
+" seçin."
+
+msgid ""
+"Outage records name stations on %(date)s. End them before you change the "
+"station count."
+msgstr ""
+"Kesinti kayıtları %(date)s günü istasyon içeriyor. İstasyon sayısını "
+"değiştirmeden önce bu kayıtları sonlandırın."
 
 msgid "Outage updated"
 msgstr "Kesinti güncellendi"
@@ -3373,6 +3424,9 @@ msgstr "Başlatan: %(user)s · %(time)s"
 msgid "State"
 msgstr "Durum"
 
+msgid "Station %(number)s is not in the station count on %(date)s."
+msgstr "%(number)s numaralı istasyon %(date)s günü istasyon sayısında yok."
+
 msgid "Status"
 msgstr "Durum"
 
@@ -3603,6 +3657,13 @@ msgstr ""
 "Yeni anahtar, bu hesabı kullanan tüm santraller için mevcut anahtarın yerini"
 " alır. Santraller ardından günlük istek bütçesi içinde otomatik olarak "
 "yeniden doğrulanır."
+
+msgid ""
+"The number of inverter stations changes on %(date)s. Record the days before "
+"it and the days from it as separate outages."
+msgstr ""
+"İnverter istasyonu sayısı %(date)s günü değişiyor. Bu günden önceki günleri "
+"ve bu günden itibaren olan günleri ayrı kesintiler olarak kaydedin."
 
 msgid ""
 "The organization, UEVÇB ID and EIC do not match the catalog on the effective"

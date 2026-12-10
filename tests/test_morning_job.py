@@ -153,10 +153,10 @@ def test_a_complete_day_of_meter_readings_is_recorded_at_the_morning_check(
 
 
 @pytest.mark.parametrize(
-    ("export_mw", "complete"), [(None, True), (0, False)], ids=["unknown", "stop"]
+    ("effect", "complete"), [("unknown", True), ("plant_stopped", False)], ids=["unknown", "stop"]
 )
 def test_the_morning_meter_check_counts_hours_under_an_outage_of_unknown_capacity(
-    morning_with_complete_meter: Morning, export_mw: float | None, complete: bool
+    morning_with_complete_meter: Morning, effect: str, complete: bool
 ) -> None:
     morning = morning_with_complete_meter
     system = morning.system
@@ -174,9 +174,9 @@ def test_the_morning_meter_check_counts_hours_under_an_outage_of_unknown_capacit
         notes="",
         starts_at=daylight.sunrise,
         ends_at=daylight.sunset,
+        effect=effect,
+        stations_out=[],
         available_dc_mw=None,
-        available_inverter_mw=None,
-        available_export_mw=export_mw,
     )
 
     morning_version(morning)
@@ -743,7 +743,7 @@ def test_a_single_window_check_keeps_the_reference_and_uses_held_weather(
         from pyracast.method_forecasts.issue import compute_rows
 
         site = WeatherSite(
-            plant_facts(morning.system.region, morning.facts, capacity_of(morning.facts.plant)),
+            plant_facts(morning.system.region, morning.facts),
             morning.facts,
             capacity_of(morning.facts.plant),
             WINDOW[2],
@@ -765,7 +765,7 @@ def test_a_single_window_check_keeps_the_reference_and_uses_held_weather(
 
 def test_each_day_reads_the_newest_run_version_that_covers_it(morning: Morning) -> None:
     site = WeatherSite(
-        plant_facts(morning.system.region, morning.facts, capacity_of(morning.facts.plant)),
+        plant_facts(morning.system.region, morning.facts),
         morning.facts,
         capacity_of(morning.facts.plant),
         REFERENCE,
@@ -944,9 +944,7 @@ def test_a_reclaimed_check_pins_the_outages_its_interrupted_phase_read(morning: 
             "title": "Grid stopped again",
             "starts_at": (yesterday + 12 * HOUR).isoformat(),
             "ends_at": (yesterday + 13 * HOUR).isoformat(),
-            "available_dc_mw": 0,
-            "available_inverter_mw": 0,
-            "available_export_mw": 0,
+            "effect": "plant_stopped",
         },
         content_type="application/json",
     )

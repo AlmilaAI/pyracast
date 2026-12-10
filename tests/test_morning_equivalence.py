@@ -36,7 +36,7 @@ def test_the_same_held_inputs_make_the_same_forecasts_at_either_time(morning: Mo
     configuration = morning.plant.current_configuration
     assert configuration is not None
     site = WeatherSite(
-        plant_facts(morning.system.region, morning.facts, capacity_of(morning.facts.plant)),
+        plant_facts(morning.system.region, morning.facts),
         morning.facts,
         capacity_of(morning.facts.plant),
         REFERENCE,

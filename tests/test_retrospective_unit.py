@@ -13,7 +13,7 @@ from pyracast.forecast_method.contract import Member, PlantFacts, Site
 from pyracast.forecasts.models import CollectionJob
 from pyracast.irradiance import local_day_bounds
 from pyracast.method_forecasts import issue
-from pyracast.method_forecasts.inputs import WeatherSite, dated_facts, prepare
+from pyracast.method_forecasts.inputs import WeatherSite, prepare
 from pyracast.openmeteo.access import Mode
 from pyracast.plants.capacity import Row
 from pyracast.plants.forecast_archive import forecast_cutoff
@@ -118,9 +118,7 @@ def test_a_retrospective_day_matches_the_real_live_method_for_tomorrow(
                 member=member,
             )
     site = WeatherSite(
-        PlantFacts(
-            Site(39, 35, 1000), system.region.timezone, dated_facts(capacity_of(facts.plant))
-        ),
+        PlantFacts(Site(39, 35, 1000), system.region.timezone, ()),
         facts,
         capacity_of(facts.plant),
         SLOT,

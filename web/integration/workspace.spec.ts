@@ -232,22 +232,22 @@ test("a customer manages one plant site through the real API", async ({
     ).toBeVisible();
     await page.getByRole("button", { name: "Forecast", exact: true }).click();
     await expect(
-        page.locator(".stat").getByText("Without outage", { exact: true }),
+        page.locator(".stat").getByText("Without full outage", { exact: true }),
     ).toBeVisible();
     await expect(
-        page.locator(".stat").getByText("With outage", { exact: true }),
+        page.locator(".stat").getByText("With full outage", { exact: true }),
     ).toBeVisible();
     await expectShownTotal(
         page
             .locator(".stat")
-            .filter({ hasText: /^Without outage/ })
+            .filter({ hasText: /^Without full outage/ })
             .locator("strong"),
         hourlyDaylight.energy_mwh,
     );
     await expect(
         page
             .locator(".stat")
-            .filter({ hasText: /^With outage/ })
+            .filter({ hasText: /^With full outage/ })
             .locator("strong"),
     ).toHaveText("0.00 MWh");
     const outageDownload = page.waitForEvent("download");
@@ -263,14 +263,14 @@ test("a customer manages one plant site through the real API", async ({
     expect(outageCsv.data).toHaveLength(24);
     expect(
         outageCsv.data.some(
-            (row) => Number(row["Average power without outage (MW)"]) > 0,
+            (row) => Number(row["Average power without full outage (MW)"]) > 0,
         ),
     ).toBe(true);
     expect(
         outageCsv.data.every(
             (row) =>
-                row["Average power with outage (MW)"] === "0" &&
-                row["With outage (MWh)"] === "0",
+                row["Average power with full outage (MW)"] === "0" &&
+                row["With full outage (MWh)"] === "0",
         ),
     ).toBe(true);
     expect(outageCsv.data[0]).toMatchObject({ Plant: "Browser plant" });
@@ -304,6 +304,7 @@ test("a customer manages one plant site through the real API", async ({
                     kind: "inverter",
                     title: "Inverter outage changed elsewhere",
                     starts_at: outage.starts_at,
+                    effect: "plant_stopped",
                     expected_revision: outage.revision,
                 }),
             });
@@ -346,7 +347,7 @@ test("a customer manages one plant site through the real API", async ({
         page.locator(".stat").getByText("Daily total", { exact: true }),
     ).toBeVisible();
     await expect(
-        page.locator(".stat").getByText("With outage", { exact: true }),
+        page.locator(".stat").getByText("With full outage", { exact: true }),
     ).toHaveCount(0);
     await expectFullForecastCsv();
     await page.getByLabel("Forecast date").fill(process.env.BROWSER_TODAY!);

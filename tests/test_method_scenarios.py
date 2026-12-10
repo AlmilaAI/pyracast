@@ -10,24 +10,24 @@ from pyracast.plants.capacity import Row
 from pyracast.plants.incident_forecasts import MethodDayPower, incident_scenario
 from pyracast.plants.numerics import PowerInterval
 from pyracast.solar import daylight_window
-from tests.support.method_issues import SLOT, VERSION, neutral_plant
+from tests.support.method_issues import SLOT, VERSION, count_stations, neutral_plant
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
 
 @pytest.mark.parametrize(
-    ("dc_mw", "export_mw", "recorded_before", "status", "expected"),
+    ("effect", "recorded_before", "status", "expected"),
     [
-        (None, 50, True, "estimated", 50),
-        (65, None, True, "estimated", 35),
-        (None, None, True, "unknown_impact", None),
-        (None, 50, False, None, None),
+        ("plant_stopped", True, "estimated", 0.0),
+        ("reduced_capacity", True, None, None),
+        ("stations_out", True, None, None),
+        ("unknown", True, "unknown_impact", None),
+        ("plant_stopped", False, None, None),
     ],
 )
-def test_outage_scenario_uses_the_method_steps_and_slot_vintage(
+def test_outage_scenario_uses_the_method_steps_and_slot_vintage_and_skips_partial_records(
     monkeypatch: pytest.MonkeyPatch,
-    dc_mw: float | None,
-    export_mw: float | None,
+    effect: str,
     recorded_before: bool,
     status: str | None,
     expected: float | None,
@@ -38,20 +38,24 @@ def test_outage_scenario_uses_the_method_steps_and_slot_vintage(
     day = SLOT.date() + timedelta(days=1)
     start, _ = local_day_bounds(day, system.region.timezone)
     recorded_at = SLOT + timedelta(minutes=-1 if recorded_before else 1)
+    count_stations(plant, system.admin, recorded_at - timedelta(minutes=1))
     monkeypatch.setattr(timezone, "now", lambda: recorded_at)
+    partial = effect in ("reduced_capacity", "stations_out")
     save_incident(
         Member(system.member),
         system.tenant.pk,
         system.region.pk,
         plant.pk,
         kind="grid",
-        title="Export restricted",
+        title="Grid outage",
         notes="",
-        starts_at=SLOT - timedelta(hours=1),
+        starts_at=local_day_bounds(SLOT.date(), system.region.timezone)[0]
+        if partial
+        else SLOT - timedelta(hours=1),
         ends_at=None,
-        available_dc_mw=dc_mw,
-        available_inverter_mw=None,
-        available_export_mw=export_mw,
+        effect=effect,
+        stations_out=[3, 7] if effect == "stations_out" else [],
+        available_dc_mw=1 if effect == "reduced_capacity" else None,
     )
     steps = tuple(
         PowerInterval(

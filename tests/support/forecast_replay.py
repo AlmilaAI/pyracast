@@ -193,10 +193,11 @@ class ReplayPlant:
     def outage(
         self,
         start: datetime,
-        end: datetime,
+        end: datetime | None,
         *,
         recorded_at: datetime,
-        export_mw: float | None = 10,
+        effect: str = "plant_stopped",
+        panels_mw: float | None = None,
     ) -> PlantIncident:
         self.at(recorded_at)
         return save_incident(
@@ -209,9 +210,9 @@ class ReplayPlant:
             notes="",
             starts_at=start,
             ends_at=end,
-            available_dc_mw=None,
-            available_inverter_mw=None,
-            available_export_mw=export_mw,
+            effect=effect,
+            stations_out=[],
+            available_dc_mw=panels_mw,
         )
 
     def cancel(self, incident: PlantIncident, at: datetime) -> None:

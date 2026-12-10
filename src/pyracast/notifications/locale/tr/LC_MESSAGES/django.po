@@ -94,10 +94,6 @@ msgstr ""
 "%(workspace)s çalışma alanıyla ilgili e-posta; bu çalışma alanında rolü olan"
 " kişilere gönderilir."
 
-msgid ""
-"Enter the capacity still in service in the outage record to include it."
-msgstr "Dahil edilmesi için kesinti kaydına devrede kalan gücü girin."
-
 msgid "Estimated actuals"
 msgstr "Gerçekleşen tahmini"
 
@@ -139,8 +135,8 @@ msgid "Hourly values are in the attached Excel file."
 msgstr "Saatlik değerler ekteki Excel dosyasındadır."
 
 #, python-format
-msgid "Includes the recorded outage. Without it: %(energy)s."
-msgstr "Kayıtlı kesinti dahil. Kesinti olmasaydı: %(energy)s."
+msgid "Includes the recorded full outage. Without it: %(energy)s."
+msgstr "Kayıtlı tam kesinti dahil. Tam kesinti olmasaydı: %(energy)s."
 
 msgid "Newer forecast data was not available."
 msgstr "Daha yeni tahmin verisi alınamadı."
@@ -202,8 +198,8 @@ msgstr ""
 msgid "Suspended at"
 msgstr "Askıya alma zamanı"
 
-msgid "The Forecast column includes the recorded outage."
-msgstr "Tahmin sütunu kayıtlı kesintiyi içerir."
+msgid "The Forecast column includes the recorded full outage."
+msgstr "Tahmin sütunu kayıtlı tam kesintiyi içerir."
 
 #, python-format
 msgid ""
@@ -240,8 +236,8 @@ msgstr "Yarın"
 msgid "Unit"
 msgstr "Birim"
 
-msgid "Without outage (MWh)"
-msgstr "Kesinti olmadan (MWh)"
+msgid "Without full outage (MWh)"
+msgstr "Tam kesinti olmadan (MWh)"
 
 msgid "You are no longer the workspace administrator of %(workspace)s"
 msgstr "Artık %(workspace)s çalışma alanının yöneticisi değilsiniz"

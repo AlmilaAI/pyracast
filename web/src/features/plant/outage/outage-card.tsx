@@ -3,14 +3,18 @@ import { useTranslations } from "next-intl";
 import { useRef, useState } from "react";
 import { PendingApproval } from "@/features/inbox/pending-approval";
 import { DisplayError } from "@/lib/api/errors";
+import { toPlantInput } from "@/lib/format/time";
 import { useFormat } from "@/lib/format/use-format";
 import { ActionForm, CheckboxField, formText, type Submitted } from "@/ui/form";
 import { Notice } from "@/ui/ui";
 import { StatusTag, useLabel } from "@/ui/vocabulary";
+import { isPartial } from "@/lib/outages";
 import type { Outage, OutageChange, OutageControls, Workflow } from "./model";
 import {
+    OutageDayField,
     OutageTimeField,
     plantInstant,
+    plantMidnight,
     ProposalReason,
     repeatsWith,
     startOfCurrentMinute,
@@ -21,19 +25,62 @@ import { StaleChanges } from "./stale-changes";
 
 type Submit = (change: OutageChange) => Promise<Submitted>;
 
-function Capacity({ label, value }: { label: string; value: number | null }) {
+// A partial record covers whole plant days, so it reads as days; the others keep their start and end times.
+function OutagePeriod({
+    outage,
+    timezone,
+}: {
+    outage: Outage;
+    timezone: string;
+}) {
     const t = useTranslations("Outages");
     const format = useFormat();
+    const label = useLabel();
+    const kind = label("IncidentKind", outage.kind);
+    const partial = isPartial(outage.effect);
+    const time = (value: string) =>
+        partial ? format.date(value, timezone) : format.time(value, timezone);
     return (
-        <div>
-            <dt>{label}</dt>
-            <dd>
-                {value == null
-                    ? t("unknown")
-                    : t("power", { value: format.recorded(value) })}
-            </dd>
-        </div>
+        <p>
+            {partial
+                ? t("firstDayLine", { kind, day: time(outage.starts_at) })
+                : t("started", { kind, time: time(outage.starts_at) })}
+            {outage.status === "cancelled"
+                ? t("cancelledEntry")
+                : outage.ends_at
+                  ? partial
+                      ? t("backInServiceLine", { day: time(outage.ends_at) })
+                      : t("resolved", { time: time(outage.ends_at) })
+                  : t("ongoing")}
+        </p>
     );
+}
+
+function OutageEffect({ outage }: { outage: Outage }) {
+    const t = useTranslations("Outages");
+    const format = useFormat();
+    if (outage.effect === "stations_out")
+        return (
+            <p>
+                {t("stationsLine", {
+                    numbers: outage.stations_out.join(", "),
+                })}
+            </p>
+        );
+    if (outage.effect === "reduced_capacity" && outage.available_dc_mw != null)
+        return (
+            <dl className="stats">
+                <div>
+                    <dt>{t("availablePanels")}</dt>
+                    <dd>
+                        {t("panelPower", {
+                            value: format.recorded(outage.available_dc_mw),
+                        })}
+                    </dd>
+                </div>
+            </dl>
+        );
+    return null;
 }
 
 export function OutageCard({
@@ -73,11 +120,9 @@ export function OutageCard({
 }) {
     const t = useTranslations("Outages");
     const proposals = useTranslations("ChangeRequests");
-    const format = useFormat();
     const label = useLabel();
     const cancellation = useRef<HTMLDetailsElement>(null);
     const summary = useRef<HTMLElement>(null);
-    const time = (value: string) => format.time(value, timezone);
     const resolving = workflow?.kind === "resolve" ? workflow : null;
     const cancelling = workflow?.kind === "cancel" ? workflow : null;
     useHeldFocus(cancelling && hold, cancellation, summary);
@@ -89,31 +134,9 @@ export function OutageCard({
                 </h3>
                 <StatusTag group="IncidentStatus" value={outage.status} />
             </div>
-            <p>
-                {t("started", {
-                    kind: label("IncidentKind", outage.kind),
-                    time: time(outage.starts_at),
-                })}
-                {outage.status === "cancelled"
-                    ? t("cancelledEntry")
-                    : outage.ends_at
-                      ? t("resolved", { time: time(outage.ends_at) })
-                      : t("ongoing")}
-            </p>
-            <dl className="stats">
-                <Capacity
-                    label={t("availablePanels")}
-                    value={outage.available_dc_mw}
-                />
-                <Capacity
-                    label={t("availableInverter")}
-                    value={outage.available_inverter_mw}
-                />
-                <Capacity
-                    label={t("availableExport")}
-                    value={outage.available_export_mw}
-                />
-            </dl>
+            <p>{label("OutageEffect", outage.effect)}</p>
+            <OutagePeriod outage={outage} timezone={timezone} />
+            <OutageEffect outage={outage} />
             {outage.notes && <p>{outage.notes}</p>}
             {configurationChanged && (
                 <Notice>{t("configurationChanged")}</Notice>
@@ -210,6 +233,13 @@ type FormProps = {
     attempt: Repeats | null | undefined;
 };
 
+function dayAfter(day: string): string {
+    const millisecondsPerDay = 86_400_000;
+    return new Date(Date.parse(`${day}T00:00:00Z`) + millisecondsPerDay)
+        .toISOString()
+        .slice(0, 10);
+}
+
 function ResolveOutageForm({
     workflow,
     timezone,
@@ -227,11 +257,19 @@ function ResolveOutageForm({
     const closeButton = useRef<HTMLButtonElement>(null);
     useHeldFocus(hold, container, closeButton);
     const { outage, stale } = workflow;
+    const partial = isPartial(outage.effect);
     const changeOf = (data: FormData): OutageChange => {
-        const ends = plantInstant(data, "ends_at", timezone, t);
-        if (!ends) throw new DisplayError(t("chooseEndTime"));
+        const ends = partial
+            ? plantMidnight(data, "ends_at", timezone, t)
+            : plantInstant(data, "ends_at", timezone, t);
+        if (!ends)
+            throw new DisplayError(
+                t(partial ? "chooseBackDay" : "chooseEndTime"),
+            );
         if (Date.parse(ends) <= Date.parse(outage.starts_at))
-            throw new DisplayError(t("resolutionAfterStart"));
+            throw new DisplayError(
+                t(partial ? "backAfterFirstDay" : "resolutionAfterStart"),
+            );
         return {
             action: "resolve",
             outage,
@@ -259,13 +297,29 @@ function ResolveOutageForm({
                 onSubmit={(data) => onSubmit(changeOf(data))}
             >
                 {!direct && <ProposalReason />}
-                <OutageTimeField
-                    label={t("resolvedAt")}
-                    name="ends_at"
-                    timezone={timezone}
-                    filledFrom={openedAt}
-                    required
-                />
+                {partial ? (
+                    <OutageDayField
+                        label={t("backInService")}
+                        name="ends_at"
+                        timezone={timezone}
+                        filledFrom={openedAt}
+                        min={dayAfter(
+                            toPlantInput(outage.starts_at, timezone).slice(
+                                0,
+                                10,
+                            ),
+                        )}
+                        required
+                    />
+                ) : (
+                    <OutageTimeField
+                        label={t("resolvedAt")}
+                        name="ends_at"
+                        timezone={timezone}
+                        filledFrom={openedAt}
+                        required
+                    />
+                )}
             </ActionForm>
             <div className="button-group">
                 <button

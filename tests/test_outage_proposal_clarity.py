@@ -69,7 +69,7 @@ def _propose_update(actor: User, system: System, plant: Plant, incident: int) ->
         idempotency_key=uuid4(),
         incident_id=incident,
         expected_revision=1,
-        values={**incident_values(), "available_dc_mw": 0},
+        values={**incident_values(), "effect": "plant_stopped"},
     )
 
 
@@ -269,7 +269,7 @@ def test_an_outage_proposal_counts_the_members_pending_requests_once(
             idempotency_key=uuid4(),
             incident_id=existing,
             expected_revision=None if existing is None else 1,
-            values={**incident_values(), "available_dc_mw": 0},
+            values={**incident_values(), "effect": "plant_stopped"},
         )
 
     counts = [

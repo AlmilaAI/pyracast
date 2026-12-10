@@ -138,9 +138,9 @@ export const activeOutage: Outage = {
     revision: 1,
     starts_at: "2026-11-09T08:00:00Z",
     ends_at: null,
-    available_dc_mw: 0,
-    available_inverter_mw: 0,
-    available_export_mw: 0,
+    effect: "plant_stopped",
+    stations_out: [],
+    available_dc_mw: null,
     declared_configuration_id: 31,
     notes: "",
     created_at: "2026-11-09T08:00:00Z",
@@ -737,9 +737,9 @@ const VALUES = [
     "notes",
     "starts_at",
     "ends_at",
+    "effect",
+    "stations_out",
     "available_dc_mw",
-    "available_inverter_mw",
-    "available_export_mw",
 ] as const;
 
 // A keyed create repeated with the values of its first application answers with that outage as it now is.

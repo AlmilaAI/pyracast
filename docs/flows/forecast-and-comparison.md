@@ -8,7 +8,9 @@ Comparison; `src/pyracast/plants/` serves both. They see only the forecast metho
   today and later made at the plant's current location. Reads use one read-only snapshot and call no provider.
 - For a past day Automatic picks the day-ahead issue closest to measured production (newest wins a tie), else
   the newest day-ahead issue, and keeps its frozen outage scenario. Today and later show the newest issue with
-  outages recomputed from current reports.
+  full outages and outages of unknown effect recomputed from current reports; a partial outage is already in
+  the figures of issues made after it was entered, from its first day. The pair names the full outage when
+  only full outages are declared and keeps its general labels when an effect is unknown.
 - Past days before the first live issue day show estimates
   ([retrospective-values.md](retrospective-values.md)).
 - Damaged stored data is logged and left out of a read; it never breaks the whole read.

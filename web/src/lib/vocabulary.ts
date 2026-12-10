@@ -13,6 +13,7 @@ export const vocabulary = {
     ChangeRequestStatus: "ChangeRequestStatusEnum",
     IncidentKind: "IncidentKindEnum",
     IncidentStatus: "IncidentStatusEnum",
+    OutageEffect: "OutageEffectEnum",
     ObservationQuality: "ObservationQualityEnum",
     NotificationDeliveryStatus: "NotificationDeliveryStatusEnum",
     NotificationDeliveryError: "NotificationDeliveryErrorEnum",

@@ -391,7 +391,7 @@ def test_forecast_projects_the_public_figure_and_outage(
 ) -> None:
     issue = series_reads.issue(offset, frozen=offset == -1)
     if offset == 0:
-        series_reads.outage(50)
+        series_reads.outage()
 
     outlook = series_reads.forecast(offset, resolution)
 
@@ -408,7 +408,7 @@ def test_forecast_projects_the_public_figure_and_outage(
         assert set(scenario) == SCENARIO_KEYS
         _assert_result_keys(scenario["result"])
         assert {row["mean_power_mw"] for row in scenario["result"]["intervals"]} == {
-            35 if offset == -1 else 50
+            35 if offset == -1 else 0
         }
     _assert_public_values(outlook)
 

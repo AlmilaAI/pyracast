@@ -149,7 +149,7 @@ def verified_outage(candidate: OutageCandidate, revision: int) -> dict[str, Any]
         "notes": "",
         "starts_at": (candidate.starts_at + HOUR / 2).isoformat(),
         "ends_at": (candidate.starts_at + HOUR).isoformat(),
-        "available_dc_mw": 6,
+        "effect": "plant_stopped",
     }
 
 
@@ -254,9 +254,9 @@ def decide(site: CapacitySite, candidate: OutageCandidate, decision: str) -> Out
                     "notes": "",
                     "starts_at": candidate.starts_at,
                     "ends_at": candidate.starts_at + HOUR,
-                    "available_dc_mw": 6,
-                    "available_export_mw": None,
-                    "available_inverter_mw": None,
+                    "effect": "plant_stopped",
+                    "stations_out": [],
+                    "available_dc_mw": None,
                 }
             )
         ),
@@ -274,9 +274,9 @@ def recorded_outage(site: CapacitySite, day: date) -> tuple[PlantIncident, Chang
         notes="",
         starts_at=at(day, 7),
         ends_at=at(day, 10),
-        available_dc_mw=60,
-        available_export_mw=None,
-        available_inverter_mw=None,
+        effect="plant_stopped",
+        stations_out=[],
+        available_dc_mw=None,
     )
     viewer = User.objects.create(username="viewer")
     Membership.objects.create(tenant=system.tenant, user=viewer)
@@ -406,9 +406,9 @@ def test_a_retired_candidate_is_gone_for_people_and_kept_for_history(
         notes="",
         starts_at=at(day, 9),
         ends_at=at(day, 11),
-        available_dc_mw=6,
-        available_export_mw=None,
-        available_inverter_mw=None,
+        effect="plant_stopped",
+        stations_out=[],
+        available_dc_mw=None,
     )
     clock(monkeypatch, restarted)
     restart("capacity", site, entry=1, row=DAY_ONE_CHANGE)

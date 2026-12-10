@@ -64,13 +64,13 @@ def test_workbook_matches_the_published_issue_before_the_next_update_completes(
         system.region.pk,
         plant.pk,
         kind="grid",
-        title="New export limit",
+        title="Grid stopped",
         notes="",
         starts_at=second_slot - timedelta(minutes=1),
         ends_at=None,
+        effect="plant_stopped",
+        stations_out=[],
         available_dc_mw=None,
-        available_inverter_mw=None,
-        available_export_mw=50,
     )
     second = NotificationDelivery.objects.create(
         schedule=delivery.schedule,
@@ -90,14 +90,14 @@ def test_workbook_matches_the_published_issue_before_the_next_update_completes(
     assert later.payloads is not None
     assert row["normal"] == later.payloads["60"]
     sheet = attached_sheet(build_message(second))
-    assert sheet["C11"].value == 100
+    assert sheet["C11"].value == 0
     assert sheet["D11"].value == 184
     block = max(
         index
         for index, cell in enumerate(sheet["A"], 1)
         if cell.value == datetime.combine(TOMORROW, datetime.min.time())
     )
-    assert [sheet.cell(block + offset, 3).value for offset in (3, 4)] == [50, 50]
+    assert [sheet.cell(block + offset, 3).value for offset in (3, 4)] == [0, 0]
     assert [sheet.cell(block + offset, 4).value for offset in (3, 4)] == [92, 92]
 
 

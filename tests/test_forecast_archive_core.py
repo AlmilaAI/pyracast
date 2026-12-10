@@ -194,13 +194,13 @@ def test_saved_outage_keeps_timestamp_precision_and_archive_provenance(
         system.region.pk,
         plant.pk,
         kind="panels",
-        title="Reduced capacity",
+        title="Plant stopped",
         notes="",
         starts_at=starts_at,
         ends_at=None,
-        available_dc_mw=65,
-        available_inverter_mw=None,
-        available_export_mw=100,
+        effect="plant_stopped",
+        stations_out=[],
+        available_dc_mw=None,
     )
     source = snapshot_for(system, DAY, collected_at=NOW.replace(microsecond=654321))
     issuance = freeze(source, plant)
@@ -214,13 +214,13 @@ def test_saved_outage_keeps_timestamp_precision_and_archive_provenance(
         assert scenario["result"]["provenance"] == (
             issuance.payloads[resolution]["provenance"]
             | {
-                "scenario_policy": "reported-operating-limits-v2",
+                "scenario_policy": "reported-operating-limits-v3",
                 "evaluated_at": source.collected_at.isoformat(),
                 "incident_revision_ids": scenario["incident_revision_ids"],
             }
         )
         assert scenario["result"]["provenance"]["selection_policy"] == ARCHIVE_SELECTION_POLICY
-        assert scenario["result"]["energy_mwh"] == 624
+        assert scenario["result"]["energy_mwh"] == 0
         assert issuance.payloads[resolution]["energy_mwh"] == 1248
 
 

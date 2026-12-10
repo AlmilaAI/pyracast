@@ -104,7 +104,7 @@ def archived(monkeypatch: pytest.MonkeyPatch) -> Archived:
     monkeypatch.setattr(issue, "forecast", model)
     monkeypatch.setattr(timezone, "now", lambda: LIVE_SLOT)
     site = WeatherSite(
-        plant_facts(plant.region, facts, capacity_of(facts.plant)),
+        plant_facts(plant.region, facts),
         facts,
         capacity_of(facts.plant),
         LIVE_SLOT,

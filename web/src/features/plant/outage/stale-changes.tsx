@@ -18,9 +18,9 @@ const FIELD_LABELS = {
     title: "incidentTitle",
     starts_at: "startedAt",
     ends_at: "resolvedAt",
+    effect: "capacityImpact",
+    stations_out: "stationsLegend",
     available_dc_mw: "availablePanelDCCapacityMW",
-    available_inverter_mw: "availableInverterACCapacityMW",
-    available_export_mw: "availableGridExportCapacityMW",
     notes: "notes",
 } as const satisfies Record<OutageField, string>;
 
@@ -52,10 +52,13 @@ export function StaleChanges({
                 : proposals("ongoing");
         if (field === "title" || field === "notes")
             return outage[field] || MISSING;
-        const value = outage[field];
+        if (field === "effect") return label("OutageEffect", outage.effect);
+        if (field === "stations_out")
+            return outage.stations_out.join(", ") || MISSING;
+        const value = outage.available_dc_mw;
         return value === null
-            ? t("unknown")
-            : t("power", { value: format.recorded(value) });
+            ? MISSING
+            : t("panelPower", { value: format.recorded(value) });
     };
     return (
         <div className="notice" role="status">

@@ -145,7 +145,7 @@ def test_direct_production_write_wins_against_waiting_proposal_approval(
             )
         with pytest.raises(ConflictError) as conflict:
             future.result(timeout=10)
-    assert conflict.value.code == "request_conflict"
+    assert conflict.value.code == "review_context_changed"
     proposal.refresh_from_db()
     assert proposal.status == "pending"
     observation = ProductionObservation.objects.get()

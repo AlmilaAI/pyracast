@@ -52,7 +52,7 @@ test("a scenario adds its values to the interval with the same start", () => {
         scenarioIntervals(rows, [
             {
                 ...interval(7, 0.5),
-                quality_flags: ["outage_configuration_changed"],
+                quality_flags: ["clipped"],
             },
         ]),
     ).toEqual([
@@ -66,7 +66,7 @@ test("a scenario adds its values to the interval with the same start", () => {
             ...rows[1],
             affected_mean_power_mw: 0.5,
             affected_energy_mwh: 0.5,
-            affected_quality_flags: ["outage_configuration_changed"],
+            affected_quality_flags: ["clipped"],
         },
     ]);
 });

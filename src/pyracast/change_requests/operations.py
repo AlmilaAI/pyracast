@@ -277,10 +277,10 @@ def approve_request(
     request = request_for(authority, request_id, lock=True)
     if _terminal(request, ChangeRequestStatus.APPROVED):
         return request
-    _validate(authority.user, request, plant)
     context = decision_context(request, plant)
     if review_fingerprint != "v1:" + digest(context["context"]):
         raise ConflictError(ErrorCode.REVIEW_CONTEXT_CHANGED)
+    _validate(authority.user, request, plant)
     request.reviewed_context = context
     request.save(update_fields=("reviewed_context",))
     scope = access, tenant_id, plant.region_id, plant.pk

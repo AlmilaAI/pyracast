@@ -1299,7 +1299,7 @@ test("the technical details download contains the current capacities and the dec
     expect(record).toContain('"2025-10-01","48W0000000001234"');
 });
 
-test("outage ceilings follow the capacity in force on the plant-local start day", async ({
+test("the outage panel ceiling follows the capacity in force on the plant-local first day", async ({
     page,
 }) => {
     await mockCapacity(page);
@@ -1321,19 +1321,16 @@ test("outage ceilings follow the capacity in force on the plant-local start day"
     await page
         .getByRole("button", { name: "Report outage", exact: true })
         .click();
-    await page.getByLabel("Effect").selectOption("reduced");
-    const start = page.getByLabel("Start", { exact: true });
-    const panels = page.getByLabel("Panel capacity still in service (MW)");
-    const limit = page.getByLabel("Power that can still be exported (MW)");
-    await start.fill("2025-11-01T12:00");
+    await page.getByLabel("Effect").selectOption("reduced_capacity");
+    const start = page.getByLabel("First day out", { exact: true });
+    const panels = page.getByLabel("Panel capacity still in service (MWp)");
+    await start.fill("2025-11-01");
     await expect(panels).toHaveAttribute("max", "121.08");
-    await expect(limit).toHaveAttribute("max", "93.01");
-    await start.fill("2026-12-10T12:00");
+    await start.fill("2026-12-10");
     await expect(panels).toHaveAttribute("max", "130.48");
-    await expect(limit).toHaveAttribute("max", "100");
 });
 
-test("editing a resolved outage from an older configuration keeps dated panel and export ceilings", async ({
+test("editing a resolved outage from an older configuration keeps its dated panel ceiling", async ({
     page,
 }) => {
     await mockCapacity(page);
@@ -1348,9 +1345,9 @@ test("editing a resolved outage from an older configuration keeps dated panel an
                     title: "Past inverter outage",
                     starts_at: "2025-11-01T09:00:00Z",
                     ends_at: "2025-11-01T10:00:00Z",
+                    effect: "reduced_capacity",
+                    stations_out: [],
                     available_dc_mw: 100,
-                    available_export_mw: 90,
-                    available_inverter_mw: 2,
                     declared_configuration_id: 30,
                 }),
             ]),
@@ -1372,13 +1369,11 @@ test("editing a resolved outage from an older configuration keeps dated panel an
         .getByRole("button", { name: "Edit outage", exact: true })
         .click();
     const editor = page.getByRole("region", { name: "Edit outage" });
-    const panels = editor.getByLabel("Panel capacity still in service (MW)");
-    const limit = editor.getByLabel("Power that can still be exported (MW)");
-    await expect.soft(panels).toHaveAttribute("max", "121.08");
-    await expect.soft(limit).toHaveAttribute("max", "93.01");
-    await expect(
-        editor.getByLabel("Inverter capacity still in service (MW)"),
-    ).not.toHaveAttribute("max", /.+/);
+    const panels = editor.getByLabel("Panel capacity still in service (MWp)");
+    await expect(panels).toHaveAttribute("max", "121.08");
+    await expect(editor.getByLabel(/Inverter capacity|exported/)).toHaveCount(
+        0,
+    );
 });
 
 test("the capacity editor spaces its actions and shows programmatic row focus on a phone", async ({

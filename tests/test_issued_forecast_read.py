@@ -73,34 +73,29 @@ def keys(value: Any) -> set[str]:
     return set()
 
 
-@pytest.mark.parametrize("export", [50, 90, None])
-def test_an_open_outage_updates_the_shown_issue(
-    series_reads: SeriesReads, export: float | None
-) -> None:
-    # The outage starts under a 100 MW limit; the issued day's row caps exports at 76 MW.
+@pytest.mark.parametrize("effect", ["plant_stopped", "unknown"])
+def test_an_open_outage_updates_the_shown_issue(series_reads: SeriesReads, effect: str) -> None:
     rows = (Row(1, HISTORY_FROM, 100, 92), Row(2, local_day(1), 76, 92))
     enrol_capacity(series_reads.plant, series_reads.system.admin, NOW - timedelta(days=5), rows)
     series_reads.issue(1)
-    series_reads.outage(export)
+    series_reads.outage(effect)
 
     outlook = series_reads.forecast(1)
     assert outlook.get("issue") is not None
     scenario = outlook["outage_scenario"]
-    if export is None:
+    if effect == "unknown":
         assert scenario["status"] == "unknown_impact"
         assert scenario["result"]["energy_mwh"] is None
     else:
         assert scenario["status"] == "estimated"
-        assert {row["mean_power_mw"] for row in scenario["result"]["intervals"]} == {
-            min(export, 76)
-        }
+        assert {row["mean_power_mw"] for row in scenario["result"]["intervals"]} == {0}
 
 
 def test_an_open_outage_uses_the_issued_figures_without_private_metadata(
     series_reads: SeriesReads,
 ) -> None:
     issue = series_reads.issue(1)
-    series_reads.outage(50)
+    series_reads.outage()
     assert issue.payloads is not None
     for key in ("provenance", "factor", "model_version"):
         del issue.payloads["60"][key]
@@ -109,7 +104,7 @@ def test_an_open_outage_uses_the_issued_figures_without_private_metadata(
     forecast = series_reads.forecast(1)
 
     assert forecast["result"]["energy_mwh"] == 76 * 24
-    assert forecast["outage_scenario"]["result"]["energy_mwh"] == 50 * 24
+    assert forecast["outage_scenario"]["result"]["energy_mwh"] == 0
 
 
 def test_an_issue_without_optional_bounds_or_daylight_keeps_its_full_day_figures(
@@ -161,7 +156,7 @@ def test_past_forecast_keeps_its_saved_scenario_and_today_uses_the_open_outage(
     assert past["outage_scenario"] == frozen
     today = series_reads.forecast(0)
     assert datetime.fromisoformat(today["issue"]["issued_at"]).date() == local_day(-1)
-    assert today["outage_scenario"]["result"]["energy_mwh"] == 50 * 24
+    assert today["outage_scenario"]["result"]["energy_mwh"] == 0
 
 
 def test_issue_becomes_stale_strictly_after_one_day_and_fifteen_minutes(

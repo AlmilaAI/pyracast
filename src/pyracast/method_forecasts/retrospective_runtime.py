@@ -84,7 +84,7 @@ def past_weather_site(
     plant: Plant, facts: PlantMethodFacts, capacity: PlantCapacity, slot_at: datetime, mode: Mode
 ) -> WeatherSite:
     facts.plant = plant
-    return WeatherSite(plant_facts(plant.region, facts, capacity), facts, capacity, slot_at, mode)
+    return WeatherSite(plant_facts(plant.region, facts), facts, capacity, slot_at, mode)
 
 
 def compute_retrospective(

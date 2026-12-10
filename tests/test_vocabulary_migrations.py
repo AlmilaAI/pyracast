@@ -186,7 +186,6 @@ def _incident_change(
         kind="inverter",
         title="Outage",
         starts_at=NOW - timedelta(hours=2),
-        available_dc_mw=60,
     )
 
 
@@ -214,7 +213,6 @@ def _cancelled_incident_change(
         title="Outage",
         created_by_id=system.member.pk,
         updated_by_id=system.member.pk,
-        available_dc_mw=60,
     )
     return historical_create(
         schema,

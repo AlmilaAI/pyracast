@@ -5,8 +5,9 @@ Members propose production values or outage changes; administrators decide (`src
 - A request changes no calculation input until approved; administrators edit directly and cannot propose.
 - Submission is idempotent per membership and key; the same key with other content is refused.
 - Pending requests per member and plant are capped (`pyracast.change_requests.policy.PENDING_LIMIT`).
-- Approval revalidates under locks and needs the fingerprint returned with the detail, so an administrator
-  never approves values that changed after reading them.
+- Approval needs the fingerprint returned with the detail and compares it under locks before it
+  revalidates, so anything changed after reading, even a change that makes the request invalid, is refused
+  as stale and the reloaded detail shows it.
 - Approval runs the same operation as a direct edit, acting as the administrator; the request keeps its
   proposer ([production-values](production-values.md)).
 - A repeated decision returns the first; an opposite one or a withdrawn request is refused. Rejection needs a

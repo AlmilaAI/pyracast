@@ -112,7 +112,7 @@ def reviewed_incident(*, start: datetime, end: datetime, revision: int = 1) -> d
         "notes": "Inspected the inverter",
         "starts_at": start.isoformat(),
         "ends_at": end.isoformat(),
-        "available_dc_mw": 6,
+        "effect": "plant_stopped",
     }
 
 
@@ -406,7 +406,7 @@ def test_member_visibility_admin_review_and_normal_incident_exclusion() -> None:
     assert decision["status"] == "stale"
     revision = IncidentRevision.objects.get(incident_id=decision["incident_id"])
     assert revision.snapshot["title"] == changed["title"]
-    assert revision.snapshot["available_dc_mw"] == changed["available_dc_mw"]
+    assert revision.snapshot["effect"] == changed["effect"]
     assert excluded_periods(select_incidents(plant.pk, START, NOW, timezone.now()), START, NOW) == (
         (START + HOUR, START + 2 * HOUR),
     )
@@ -427,6 +427,7 @@ def test_confirm_requires_kind_but_accepts_an_open_outage_with_unknown_capacity(
         "expected_revision": candidate.revision,
         "title": "Verified outage",
         "starts_at": start.isoformat(),
+        "effect": "unknown",
     }
 
     missing_kind = admin.post(target, payload, content_type="application/json")
@@ -448,9 +449,11 @@ def test_confirm_requires_kind_but_accepts_an_open_outage_with_unknown_capacity(
     assert outage["kind"] == "other"
     assert outage["status"] == "active"
     revision = IncidentRevision.objects.get(incident_id=outage["id"])
-    for field in ("ends_at", "available_dc_mw", "available_inverter_mw", "available_export_mw"):
+    for field in ("ends_at", "available_dc_mw"):
         assert outage[field] is None
         assert revision.snapshot[field] is None
+    assert (outage["effect"], outage["stations_out"]) == ("unknown", [])
+    assert (revision.snapshot["effect"], revision.snapshot["stations_out"]) == ("unknown", [])
 
     (selected,) = select_incidents(plant.pk, START + HOUR, START + 2 * HOUR, timezone.now())
     assert selected.revision_id == revision.pk
@@ -472,9 +475,9 @@ def test_link_requires_real_overlap_on_the_same_plant_and_purges_its_history() -
     record(plant, signal(first, last))
     record(foreign_plant, signal(first))
     row = OutageCandidate.objects.get(plant=plant)
-    other_incident = incident(foreign_scope, foreign_plant, *last, available_dc_mw=4)
-    gap_incident = incident(system, plant, START + HOUR, START + 2 * HOUR, available_dc_mw=4)
-    eligible = incident(system, plant, *last, available_dc_mw=4)
+    other_incident = incident(foreign_scope, foreign_plant, *last)
+    gap_incident = incident(system, plant, START + HOUR, START + 2 * HOUR)
+    eligible = incident(system, plant, *last)
 
     client = client_for(system.member)
     path = f"{scoped_path(plant)}outage-candidates/{row.pk}/"
@@ -645,7 +648,7 @@ def test_a_retired_candidate_is_never_matched_again_and_keeps_its_history(
     assert pending_intervals_as_of(plant.pk, known_by=reproduced_at, first=START, last=NOW) == (
         reproduced_span,
     )
-    recorded = incident(system, plant, START, START + HOUR, available_dc_mw=1)
+    recorded = incident(system, plant, START, START + HOUR)
     refusal = client_for(system.member).post(
         f"{scoped_path(plant)}outage-candidates/{retired.pk}/link/",
         {"expected_revision": retired.revision, "incident_id": recorded.pk},

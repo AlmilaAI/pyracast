@@ -1,10 +1,11 @@
 from django.conf import settings
+from django.contrib.postgres.fields import ArrayField
 from django.core.serializers.json import DjangoJSONEncoder
 from django.db import models
 from django.db.models import F, Q
 
 from pyracast.db import choices_check
-from pyracast.incidents.models import IncidentKind
+from pyracast.incidents.models import IncidentKind, OutageEffect, effect_shape
 from pyracast.plants.models import ObservationQuality
 
 
@@ -161,9 +162,9 @@ class IncidentChange(models.Model):
     notes = models.CharField(max_length=2000, blank=True)
     starts_at = models.DateTimeField(null=True)
     ends_at = models.DateTimeField(null=True)
+    effect = models.CharField(max_length=20, choices=OutageEffect, blank=True)
+    stations_out = ArrayField(models.PositiveSmallIntegerField(), default=list)
     available_dc_mw = models.FloatField(null=True)
-    available_inverter_mw = models.FloatField(null=True)
-    available_export_mw = models.FloatField(null=True)
     applied_revision = models.ForeignKey(
         "incidents.IncidentRevision", on_delete=models.PROTECT, null=True
     )
@@ -210,12 +211,15 @@ class IncidentChange(models.Model):
             ),
             choices_check("action", IncidentChangeAction),
             choices_check("kind", IncidentKind, blank=True),
-            *(
-                models.CheckConstraint(
-                    condition=Q(**{f"{field}__isnull": True})
-                    | Q(**{f"{field}__gte": 0, f"{field}__lt": float("inf")}),
-                    name=f"%(class)s_{field}_chk",
+            choices_check("effect", OutageEffect, blank=True),
+            models.CheckConstraint(
+                condition=Q(
+                    action__in=(IncidentChangeAction.RESOLVE, IncidentChangeAction.CANCEL),
+                    effect="",
+                    stations_out=[],
+                    available_dc_mw__isnull=True,
                 )
-                for field in ("available_dc_mw", "available_inverter_mw", "available_export_mw")
+                | Q(action__in=INCIDENT_EDITS) & effect_shape(),
+                name="%(class)s_effect_shape_chk",
             ),
         )

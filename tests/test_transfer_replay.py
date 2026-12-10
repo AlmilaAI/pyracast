@@ -1,11 +1,14 @@
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 
 import pytest
+from django.utils import timezone
 
 from pyracast.accounts.authorization import Platform
 from pyracast.connections.models import SiteBinding
 from pyracast.forecasts.models import ForecastSnapshot
+from pyracast.irradiance import local_day_bounds
 from pyracast.plants.activation import activate_calibration
+from pyracast.plants.incident_forecasts import incident_scenario
 from pyracast.plants.models import ForecastIssuance, Plant, PlantConfiguration
 from pyracast.plants.numerics import MODEL_VERSION
 from tests.support.domain import NOW, System
@@ -20,6 +23,10 @@ DAY = date(2026, 11, 10)
 def _declare_tracking(system: System, plant: Plant) -> None:
     SiteBinding.objects.filter(pk=system.binding.pk).update(dc_capacity_kw=1)
     PlantConfiguration.objects.filter(plant=plant).update(mounting_type="tracking")
+
+
+def _at(value: str) -> datetime:
+    return datetime.fromisoformat(value)
 
 
 def _stored(plant: Plant, snapshot: ForecastSnapshot) -> ForecastIssuance:
@@ -55,11 +62,29 @@ def test_outage_scenario_replays_the_transfer_model_of_its_saved_forecast(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     system, plant = make_plant(monkeypatch)
-    incident(system, plant, NOW - timedelta(hours=1), None)
     source = publish_snapshot(snapshot_for(system, DAY, collected_at=NOW))
     _declare_tracking(system, plant)
-    result = _stored(plant, source)
-    normal = result.payloads["60"]
-    scenario = result.outage_scenarios["60"]["result"]
-    assert normal["model_version"] == scenario["model_version"] == MODEL_VERSION
-    assert scenario["partial_energy_mwh"] == pytest.approx(0.5 * normal["partial_energy_mwh"])
+    saved = _stored(plant, source)
+    start, _ = local_day_bounds(DAY, system.binding.timezone)
+    stop = start + timedelta(hours=11)
+    monkeypatch.setattr(timezone, "now", lambda: stop + timedelta(minutes=30))
+    incident(system, plant, stop, None)
+    normal = saved.payloads["60"]
+    outlook = {
+        "plant_id": plant.pk,
+        "configuration_id": saved.configuration_id,
+        "calibration_id": saved.calibration_id,
+        "result": normal,
+    }
+    scenario = incident_scenario(outlook, DAY, 60, stop + timedelta(minutes=30)).scenario
+    assert scenario is not None
+    result = scenario["result"]
+    assert isinstance(result, dict)
+    hours = list(zip(normal["intervals"], result["intervals"], strict=True))
+    before = [(saved_hour, hour) for saved_hour, hour in hours if _at(saved_hour["end"]) <= stop]
+    stopped = [hour for saved_hour, hour in hours if _at(saved_hour["start"]) >= stop]
+    assert before
+    assert all(hour["energy_mwh"] == saved_hour["energy_mwh"] > 0 for saved_hour, hour in before)
+    assert stopped
+    assert all(hour["energy_mwh"] == 0 for hour in stopped)
+    assert result["model_version"] == normal["model_version"] == MODEL_VERSION

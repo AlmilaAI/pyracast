@@ -165,14 +165,12 @@ def test_live_input_export_ignores_retrospective_rows_without_live_inputs(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from pyracast.forecast_method.contract import PlantFacts, Site
-    from pyracast.method_forecasts.inputs import WeatherSite, dated_facts, prepare
+    from pyracast.method_forecasts.inputs import WeatherSite, prepare
     from pyracast.openmeteo.access import Mode
 
     system, _, facts = retrospective_plant(monkeypatch)
     site = WeatherSite(
-        PlantFacts(
-            Site(39, 35, 1000), system.region.timezone, dated_facts(capacity_of(facts.plant))
-        ),
+        PlantFacts(Site(39, 35, 1000), system.region.timezone, ()),
         facts,
         capacity_of(facts.plant),
         SLOT,

@@ -1,8 +1,14 @@
 "use client";
 import { useTranslations } from "next-intl";
 import { useEffect, useId, useRef, useState, type RefObject } from "react";
-import { DisplayError } from "@/lib/api/errors";
-import { fromPlantInput, instant, toPlantInput } from "@/lib/format/time";
+import { ApiError, DisplayError } from "@/lib/api/errors";
+import {
+    fromPlantDay,
+    fromPlantInput,
+    instant,
+    plantDay,
+    toPlantInput,
+} from "@/lib/format/time";
 import { useFormat } from "@/lib/format/use-format";
 import { serverTrim } from "@/lib/idempotency";
 import type { components } from "@/lib/schema";
@@ -12,23 +18,26 @@ import {
     Select,
     TextAreaField,
     formText,
+    useFieldError,
     type Submitted,
 } from "@/ui/form";
 import { Notice } from "@/ui/ui";
 import { useLabel } from "@/ui/vocabulary";
+import { isPartial, type Effect } from "@/lib/outages";
 import {
-    capacityImpact,
     type Outage,
     type OutageChange,
     type OutageControls,
     type Stale,
 } from "./model";
+import styles from "./outage-editor.module.css";
 import { StaleChanges } from "./stale-changes";
 import { capacityOn, type CapacityRow } from "../workspace/capacity-rows";
 
+// `capacityHref` links an administrator to the capacity rows; a viewer, who cannot change them, gets none.
 export type Ceilings = {
     rows: CapacityRow[];
-    inverter_capacity_mw?: number | null;
+    capacityHref: string | null;
 };
 
 const INCIDENT_KINDS = [
@@ -39,9 +48,22 @@ const INCIDENT_KINDS = [
     "multiple",
 ] as const satisfies readonly components["schemas"]["IncidentKindEnum"][];
 
-const IMPACTS = ["total", "reduced", "unknown"] as const;
+const EFFECTS = [
+    "plant_stopped",
+    "stations_out",
+    "reduced_capacity",
+    "unknown",
+] as const satisfies readonly Effect[];
+
+const EFFECT_LABELS = {
+    plant_stopped: "totalOutage",
+    stations_out: "stationsOut",
+    reduced_capacity: "reducedPanels",
+    unknown: "unknownImpact",
+} as const satisfies Record<Effect, string>;
 
 type Translate = ReturnType<typeof useTranslations<"Outages">>;
+// A day field carries the API's name too, so a refusal of `starts_at` or `ends_at` lands on the control shown.
 type OutageTimeName = "starts_at" | "ends_at";
 
 export function startOfCurrentMinute(): number {
@@ -90,6 +112,54 @@ export function OutageTimeField({
             />
         </>
     );
+}
+
+export function OutageDayField({
+    label,
+    name,
+    timezone,
+    filledFrom,
+    min,
+    required,
+    onEdit,
+}: {
+    label: string;
+    name: OutageTimeName;
+    timezone: string;
+    filledFrom: string | number | null | undefined;
+    min?: string;
+    required?: boolean;
+    onEdit?: (value: string) => void;
+}) {
+    const [day] = useState(() =>
+        toPlantInput(filledFrom, timezone).slice(0, 10),
+    );
+    return (
+        <Field
+            label={label}
+            name={name}
+            type="date"
+            defaultValue={day}
+            min={min}
+            max={plantDay(timezone)}
+            required={required}
+            onChange={onEdit && ((event) => onEdit(event.currentTarget.value))}
+        />
+    );
+}
+
+// The plant midnight that starts a chosen day; the day field's own maximum refuses a day after today.
+export function plantMidnight(
+    data: FormData,
+    name: OutageTimeName,
+    timezone: string,
+    t: Translate,
+): string | null {
+    const day = formText(data, name);
+    if (!day) return null;
+    const start = fromPlantDay(day, timezone);
+    if (!start) throw new DisplayError(t("nonexistentTime"));
+    return start;
 }
 
 export function plantInstant(
@@ -158,29 +228,35 @@ export function outageValues(
     timezone: string,
     t: Translate,
 ): components["schemas"]["IncidentInput"] {
-    const starts = plantInstant(data, "starts_at", timezone, t);
-    const ends = plantInstant(data, "ends_at", timezone, t);
-    if (!starts) throw new DisplayError(t("enterTheOutageStart"));
+    const effect = EFFECTS.find((value) => value === data.get("effect"));
+    if (!effect) throw new DisplayError(t("chooseAValidOutageType"));
+    const partial = isPartial(effect);
+    const starts = partial
+        ? plantMidnight(data, "starts_at", timezone, t)
+        : plantInstant(data, "starts_at", timezone, t);
+    const ends = partial
+        ? plantMidnight(data, "ends_at", timezone, t)
+        : plantInstant(data, "ends_at", timezone, t);
+    if (!starts)
+        throw new DisplayError(
+            t(partial ? "chooseFirstDay" : "enterTheOutageStart"),
+        );
     if (ends && Date.parse(ends) <= Date.parse(starts))
-        throw new DisplayError(t("resolutionAfterStart"));
+        throw new DisplayError(
+            t(partial ? "backAfterFirstDay" : "resolutionAfterStart"),
+        );
     const kind = INCIDENT_KINDS.find((value) => value === data.get("kind"));
     if (!kind) throw new DisplayError(t("chooseAValidOutageType"));
-    const impact = data.get("capacity_impact");
-    const capacity = (key: string) =>
-        impact === "total"
-            ? 0
-            : impact === "unknown" || formText(data, key).trim() === ""
-              ? null
-              : Number(data.get(key));
-    const capacities = {
-        available_dc_mw: capacity("available_dc_mw"),
-        available_inverter_mw: capacity("available_inverter_mw"),
-        available_export_mw: capacity("available_export_mw"),
-    };
-    if (
-        impact === "reduced" &&
-        Object.values(capacities).every((value) => value === null)
-    )
+    const stations =
+        effect === "stations_out"
+            ? data.getAll("stations_out").map(Number)
+            : [];
+    if (effect === "stations_out" && !stations.length)
+        throw new ApiError(t("chooseStations"), {
+            fields: { stations_out: t("chooseStations") },
+        });
+    const panels = formText(data, "available_dc_mw").trim();
+    if (effect === "reduced_capacity" && !panels)
         throw new DisplayError(t("capacityRequired"));
     return {
         kind,
@@ -188,8 +264,66 @@ export function outageValues(
         notes: serverTrim(formText(data, "notes")),
         starts_at: starts,
         ends_at: ends,
-        ...capacities,
+        effect,
+        stations_out: stations,
+        available_dc_mw: effect === "reduced_capacity" ? Number(panels) : null,
     };
+}
+
+function StationChoice({
+    count,
+    chosen,
+    capacityHref,
+}: {
+    count: number | null | undefined;
+    chosen: readonly number[];
+    capacityHref: string | null;
+}) {
+    const t = useTranslations("Outages");
+    const help = useId();
+    const error = useFieldError("stations_out");
+    if (!count)
+        return (
+            <Notice>
+                {capacityHref ? (
+                    <a href={capacityHref}>{t("stationCountMissing")}</a>
+                ) : (
+                    t("stationCountMissingViewer")
+                )}
+            </Notice>
+        );
+    return (
+        <fieldset
+            className={styles.stations}
+            aria-describedby={error ? `${help} ${help}-error` : help}
+        >
+            <legend>{t("stationsLegend")}</legend>
+            <p className="field-hint" id={help}>
+                {t("stationsHelp")}
+            </p>
+            {error && (
+                <p className="field-error" id={`${help}-error`}>
+                    {error}
+                </p>
+            )}
+            <div className={styles.grid}>
+                {Array.from({ length: count }, (_, index) => index + 1).map(
+                    (number) => (
+                        <label key={number} className={styles.station}>
+                            <input
+                                type="checkbox"
+                                name="stations_out"
+                                value={number}
+                                defaultChecked={chosen.includes(number)}
+                                aria-label={t("station", { number })}
+                            />
+                            <span aria-hidden="true">{number}</span>
+                        </label>
+                    ),
+                )}
+            </div>
+        </fieldset>
+    );
 }
 
 export function OutageFields({
@@ -206,23 +340,29 @@ export function OutageFields({
     const t = useTranslations("Outages");
     const format = useFormat();
     const label = useLabel();
-    const [impact, setImpact] = useState(
-        candidate ? "unknown" : capacityImpact(outage),
+    const [effect, setEffect] = useState<Effect>(
+        outage?.effect ?? (candidate ? "unknown" : "plant_stopped"),
     );
-    const blankHelp = useId();
-    const [openedAt] = useState(startOfCurrentMinute);
-    const initialStart = outage?.starts_at ?? candidate?.starts_at ?? openedAt;
-    const [startDay, setStartDay] = useState(() =>
-        toPlantInput(initialStart, timezone).slice(0, 10),
-    );
+    const [period, setPeriod] = useState(() => ({
+        starts: instant(
+            outage?.starts_at ?? candidate?.starts_at ?? startOfCurrentMinute(),
+        )?.toISOString(),
+        ends: instant(outage?.ends_at ?? candidate?.ends_at)?.toISOString(),
+    }));
+    const partial = isPartial(effect);
+    // The fields of the other effect are mounted again from this draft, so a change of effect keeps the entered period.
+    const edit = (end: keyof typeof period) => (value: string) => {
+        const at = partial
+            ? fromPlantDay(value, timezone)
+            : fromPlantInput(value, timezone);
+        setPeriod((draft) => ({
+            ...draft,
+            [end]: value ? (at ?? draft[end]) : undefined,
+        }));
+    };
+    const startDay = toPlantInput(period.starts, timezone).slice(0, 10);
     const capacity =
-        startDay && ceilings
-            ? (capacityOn(ceilings.rows, startDay) ?? ceilings.rows.at(-1))
-            : undefined;
-    const ceiling = (value?: number | null) =>
-        value == null
-            ? undefined
-            : t("capacityCeiling", { value: format.recorded(value) });
+        startDay && ceilings ? capacityOn(ceilings.rows, startDay) : undefined;
     return (
         <>
             <div className="form-grid">
@@ -246,85 +386,96 @@ export function OutageFields({
                     defaultValue={outage?.title ?? candidate?.title}
                     required
                 />
-                <OutageTimeField
-                    label={t("startedAt")}
-                    name="starts_at"
-                    timezone={timezone}
-                    filledFrom={initialStart}
-                    onEdit={(value) => setStartDay(value.slice(0, 10))}
-                    required
-                />
-                <OutageTimeField
-                    label={t("resolvedAtOptional")}
-                    name="ends_at"
-                    timezone={timezone}
-                    filledFrom={outage?.ends_at ?? candidate?.ends_at}
-                />
             </div>
             <Select
                 label={t("capacityImpact")}
-                name="capacity_impact"
-                value={impact}
+                name="effect"
+                value={effect}
                 onChange={(event) =>
-                    setImpact(
-                        IMPACTS.find((value) => value === event.target.value) ??
-                            "total",
+                    setEffect(
+                        EFFECTS.find((value) => value === event.target.value) ??
+                            "plant_stopped",
                     )
                 }
             >
-                <option value="total">{t("totalOutage")}</option>
-                <option value="reduced">{t("reducedCapacity")}</option>
-                <option value="unknown">{t("unknownImpact")}</option>
+                {EFFECTS.map((value) => (
+                    <option key={value} value={value}>
+                        {t(EFFECT_LABELS[value])}
+                    </option>
+                ))}
             </Select>
-            {impact === "reduced" && (
+            {partial ? (
                 <>
-                    <div
-                        className="form-grid"
-                        role="group"
-                        aria-label={t("reducedCapacity")}
-                        aria-describedby={blankHelp}
-                    >
-                        {(
-                            [
-                                {
-                                    name: "available_dc_mw",
-                                    label: t("availablePanelDCCapacityMW"),
-                                    max: capacity?.dc_capacity_mw,
-                                },
-                                {
-                                    name: "available_inverter_mw",
-                                    label: t("availableInverterACCapacityMW"),
-                                    max: ceilings?.inverter_capacity_mw,
-                                },
-                                {
-                                    name: "available_export_mw",
-                                    label: t("availableGridExportCapacityMW"),
-                                    max: capacity?.export_limit_mw,
-                                },
-                            ] as const
-                        ).map(({ name, label, max }) => (
-                            <Field
-                                key={name}
-                                label={label}
-                                name={name}
-                                type="number"
-                                min={0}
-                                max={max ?? undefined}
-                                hint={ceiling(max)}
-                                step="any"
-                                defaultValue={outage?.[name] ?? ""}
-                            />
-                        ))}
+                    <div className="form-grid">
+                        <OutageDayField
+                            label={t("firstDayOut")}
+                            name="starts_at"
+                            timezone={timezone}
+                            filledFrom={period.starts}
+                            min={ceilings?.rows.at(-1)?.first_day}
+                            onEdit={edit("starts")}
+                            required
+                        />
+                        <OutageDayField
+                            label={t("backInServiceOptional")}
+                            name="ends_at"
+                            timezone={timezone}
+                            filledFrom={period.ends}
+                            onEdit={edit("ends")}
+                        />
                     </div>
-                    <p id={blankHelp} className="fine">
-                        {t("remainingCapacityHelp")}
-                    </p>
+                    {!candidate && <p className="fine">{t("backdateHelp")}</p>}
+                </>
+            ) : (
+                <div className="form-grid">
+                    <OutageTimeField
+                        label={t("startedAt")}
+                        name="starts_at"
+                        timezone={timezone}
+                        filledFrom={period.starts}
+                        onEdit={edit("starts")}
+                        required
+                    />
+                    <OutageTimeField
+                        label={t("resolvedAtOptional")}
+                        name="ends_at"
+                        timezone={timezone}
+                        filledFrom={period.ends}
+                        onEdit={edit("ends")}
+                    />
+                </div>
+            )}
+            {effect === "stations_out" && ceilings && capacity && (
+                <StationChoice
+                    count={capacity.inverter_station_count}
+                    chosen={outage?.stations_out ?? []}
+                    capacityHref={ceilings.capacityHref}
+                />
+            )}
+            {effect === "reduced_capacity" && (
+                <>
+                    <Field
+                        label={t("availablePanelDCCapacityMW")}
+                        name="available_dc_mw"
+                        type="number"
+                        min={0}
+                        max={capacity?.dc_capacity_mw}
+                        hint={
+                            capacity &&
+                            t("capacityCeiling", {
+                                value: format.recorded(capacity.dc_capacity_mw),
+                            })
+                        }
+                        step="any"
+                        defaultValue={outage?.available_dc_mw ?? ""}
+                    />
+                    <p className="fine">{t("panelsHelp")}</p>
                 </>
             )}
-            {!candidate && (
+            {!candidate && effect === "stations_out" && (
                 <>
                     <p className="fine">{t("reportingHelp")}</p>
-                    <p className="fine">{t("editingHelp")}</p>
+                    {outage && <p className="fine">{t("editingHelp")}</p>}
                 </>
             )}
             <TextAreaField

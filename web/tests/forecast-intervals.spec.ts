@@ -323,13 +323,13 @@ for (const scenario of ["outage"] as const) {
             page.getByRole("img", { name: "Average power (MW)", exact: true }),
         ).toBeVisible();
         await expect(page.locator(".chart-legend")).toHaveText(
-            "Without outageWith outage",
+            "Without full outageWith full outage",
         );
         const table = page.getByRole("table");
         await expect(table.getByRole("columnheader")).toHaveText([
             "Time",
-            "Without outage (MWh)",
-            "With outage (MWh)",
+            "Without full outage (MWh)",
+            "With full outage (MWh)",
         ]);
         await expect(table.locator(".interval-value")).toHaveText([
             "2",
@@ -386,16 +386,16 @@ for (const scenario of ["outage"] as const) {
             "Plant",
             "Start",
             "End",
-            "Without outage (MWh)",
-            "With outage (MWh)",
-            "Average power without outage (MW)",
-            "Average power with outage (MW)",
+            "Without full outage (MWh)",
+            "With full outage (MWh)",
+            "Average power without full outage (MW)",
+            "Average power with full outage (MW)",
         ]);
         expect(records.data[0]).toMatchObject({
-            "Without outage (MWh)": "2",
-            "With outage (MWh)": "1",
-            "Average power without outage (MW)": "2",
-            "Average power with outage (MW)": "1",
+            "Without full outage (MWh)": "2",
+            "With full outage (MWh)": "1",
+            "Average power without full outage (MW)": "2",
+            "Average power with full outage (MW)": "1",
         });
     });
 }

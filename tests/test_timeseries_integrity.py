@@ -224,7 +224,7 @@ def test_database_rejects_configuration_from_another_tenant(
                 PlantIncident.objects.create(
                     plant=first.plant,
                     declared_configuration=second,
-                    declared_dc_mw=1,
+                    effect="unknown",
                     kind="grid",
                     title="Unavailable",
                     starts_at=NOW,

@@ -234,9 +234,9 @@ const outage: Schemas["IncidentOutput"] = {
     notes: "line one\nline two",
     starts_at: "2026-11-11T08:00:00Z",
     ends_at: null,
-    available_dc_mw: 0,
-    available_inverter_mw: null,
-    available_export_mw: 1.5,
+    effect: "stations_out",
+    stations_out: [10, 12],
+    available_dc_mw: null,
     declared_configuration_id: 31,
     status: "active",
     created_at: "2026-11-11T12:00:00Z",
@@ -703,16 +703,26 @@ test("an empty list gives the header and no fabricated row", () => {
         expect(lines(file)).toHaveLength(2);
 });
 
-test("the outage file names its columns, types and states as the screen does and keeps typed text inert", () => {
-    const file = outagesExport(plant, [outage], "outages");
+test("the outage file names its columns, types, effects and states as the screen does and keeps typed text inert", () => {
+    const panels: Schemas["IncidentOutput"] = {
+        ...outage,
+        title: "Panels",
+        notes: "",
+        effect: "reduced_capacity",
+        stations_out: [],
+        available_dc_mw: 120.5,
+    };
+    const file = outagesExport(plant, [outage, panels], "outages");
     expect(file.filename).toBe("pyracast-dogu-array-outages.csv");
-    expect(lines(file).slice(0, 2)).toEqual([
-        '"Plant","Title","Type","Status","Start","End","Panel capacity still in service (MW)","Inverter capacity still in service (MW)","Power that can still be exported (MW)","Notes"',
-        `"Doğu: array","'=HYPERLINK(""x""), ""quoted""","Inverter","Ongoing","2026-11-11T11:00:00+03:00",,0,,1.5,"line one\nline two"`,
+    expect(lines(file).slice(0, 3)).toEqual([
+        '"Plant","Title","Type","Status","Start","End","Effect","Stations out","Panel capacity still in service (MWp)","Notes"',
+        `"Doğu: array","'=HYPERLINK(""x""), ""quoted""","Inverter","Ongoing","2026-11-11T11:00:00+03:00",,"Inverter stations out","10 12",,"line one\nline two"`,
+        `"Doğu: array","Panels","Inverter","Ongoing","2026-11-11T11:00:00+03:00",,"Less panel capacity in service",,120.5,""`,
     ]);
-    expect(lines(file, "tr").slice(0, 2)).toEqual([
-        '"Santral","Başlık","Tür","Durum","Başlangıç","Bitiş","Devrede kalan panel gücü (MW)","Devrede kalan inverter gücü (MW)","Şebekeye verilebilecek güç (MW)","Notlar"',
-        `"Doğu: array","'=HYPERLINK(""x""), ""quoted""","İnverter","Devam ediyor","2026-11-11T11:00:00+03:00",,0,,1.5,"line one\nline two"`,
+    expect(lines(file, "tr").slice(0, 3)).toEqual([
+        '"Santral","Başlık","Tür","Durum","Başlangıç","Bitiş","Etki","Devre dışı istasyonlar","Devrede kalan panel gücü (MWp)","Notlar"',
+        `"Doğu: array","'=HYPERLINK(""x""), ""quoted""","İnverter","Devam ediyor","2026-11-11T11:00:00+03:00",,"İnverter istasyonları devre dışı","10 12",,"line one\nline two"`,
+        `"Doğu: array","Panels","İnverter","Devam ediyor","2026-11-11T11:00:00+03:00",,"Devrede daha az panel gücü",,120.5,""`,
     ]);
 });
 
@@ -759,7 +769,7 @@ const forecastRow = {
 test("the generation file names its columns as the values table does, without quality flags", () => {
     const forecast = { date: "2026-11-12" };
     const file = forecastExport(plant, forecast, [forecastRow], {
-        scenario: false,
+        scenario: null,
         file: "generation",
     });
     expect(file.filename).toBe("pyracast-dogu-array-2026-11-12-generation.csv");
@@ -770,7 +780,7 @@ test("the generation file names its columns as the values table does, without qu
             '"Doğu: array","2026-11-12T11:00:00+03:00","2026-11-12T12:00:00+03:00",2,2',
         ]);
     const turkish = forecastExport(plant, forecast, [forecastRow], {
-        scenario: false,
+        scenario: null,
         file: "uretim",
     });
     expect(turkish.filename).toBe("pyracast-dogu-array-2026-11-12-uretim.csv");
@@ -784,7 +794,7 @@ function forecastLines(
     language: Language,
     forecast: { date: string },
     rows: readonly ForecastRow[],
-    scenario: boolean,
+    scenario: "estimated" | "unknown_impact",
 ) {
     const file = forecastExport(plant, forecast, rows, {
         scenario,
@@ -793,13 +803,13 @@ function forecastLines(
     return lines(file, language);
 }
 
-test("the generation file with an outage holds both figures with and without it", () => {
+test("the generation file with an outage of unknown effect holds both figures with and without it", () => {
     const outageFile = (language: Language) =>
         forecastLines(
             language,
             { date: "2026-11-12" },
             [forecastRow],
-            true,
+            "unknown_impact",
         ).slice(0, 2);
     expect
         .soft(outageFile("en"))
@@ -813,11 +823,31 @@ test("the generation file with an outage holds both figures with and without it"
     ]);
 });
 
+test("the generation file with a declared full outage names the full outage in its columns", () => {
+    const outageFile = (language: Language) =>
+        forecastLines(
+            language,
+            { date: "2026-11-12" },
+            [forecastRow],
+            "estimated",
+        ).slice(0, 2);
+    expect
+        .soft(outageFile("en"))
+        .toEqual([
+            '"Plant","Start","End","Without full outage (MWh)","With full outage (MWh)","Average power without full outage (MW)","Average power with full outage (MW)"',
+            '"Doğu: array","2026-11-12T11:00:00+03:00","2026-11-12T12:00:00+03:00",2,0,2,0',
+        ]);
+    expect(outageFile("tr")).toEqual([
+        '"Santral","Başlangıç","Bitiş","Tam kesinti olmadan (MWh)","Tam kesinti dahil (MWh)","Tam kesinti olmadan ortalama güç (MW)","Tam kesinti dahil ortalama güç (MW)"',
+        '"Doğu: array","2026-11-12T11:00:00+03:00","2026-11-12T12:00:00+03:00",2,0,2,0',
+    ]);
+});
+
 test("forecast file names keep the date and kind for the longest plant name and name a plant without ASCII letters", () => {
     const longest = "Güneş ".repeat(34).slice(0, 200);
     const file = (name: string) =>
         forecastExport({ ...plant, name }, { date: "2026-11-14" }, [], {
-            scenario: false,
+            scenario: null,
             file: "generation",
         }).filename;
     const generation = file(longest);
