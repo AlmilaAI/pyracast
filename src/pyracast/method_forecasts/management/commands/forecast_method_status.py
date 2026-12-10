@@ -6,11 +6,11 @@ from django.utils import timezone
 
 from pyracast.db import read_snapshot
 from pyracast.errors import DomainError, ErrorCode
+from pyracast.operator_commands import active_plant, operator
 from pyracast.orchestration.forecast_arrivals import arrivals
 from pyracast.plants.models import Plant
 
 from ...assemble import canonical_json
-from ...operator import active_plant, operator
 from ...retrospective import requested_slots
 from ...status import export_inputs, retrospective_lines, status
 

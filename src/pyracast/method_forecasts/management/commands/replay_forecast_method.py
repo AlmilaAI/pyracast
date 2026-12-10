@@ -7,15 +7,10 @@ from django.utils import timezone
 
 from pyracast.db import read_snapshot
 from pyracast.forecast_method.candidates import replayable_versions
+from pyracast.operator_commands import active_plant, operator
 
 from ...assemble import canonical_json
-from ...operator import (
-    active_plant,
-    operator,
-    require_market_zone,
-    require_past_days,
-    require_span,
-)
+from ...operator import require_market_zone, require_past_days, require_span
 from ...replay_reads import ISSUED_VERSION, ReplayArms, replay_report
 from ...replay_text import report_text
 

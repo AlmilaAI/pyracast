@@ -41,6 +41,7 @@ LAYERS: tuple[tuple[str, ...], ...] = (
     ("connections",),
     ("calculation", "forecasts"),
     ("plants",),
+    ("operator_commands",),
     ("hosted_weather", "incidents", "metering"),
     ("method_forecasts",),
     ("change_requests", "notifications"),

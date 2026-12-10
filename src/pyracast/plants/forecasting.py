@@ -44,6 +44,11 @@ def power_limit(configuration: PlantConfiguration, export_limit_mw: float) -> fl
     return min(known) if known else None
 
 
+def power_ceiling_mw(configuration: PlantConfiguration, capacity: Row) -> float:
+    limit = power_limit(configuration, capacity.export_limit_mw)
+    return min(capacity.dc_capacity_mw, limit) if limit is not None else capacity.dc_capacity_mw
+
+
 def power_intervals(
     snapshot: ForecastSnapshot,
     configuration: PlantConfiguration,

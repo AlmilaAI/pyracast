@@ -3,8 +3,8 @@ from django.core.management import BaseCommand, CommandError, CommandParser
 from django.utils import timezone
 
 from pyracast.accounts.authorization import Platform
-from pyracast.method_forecasts.operator import operator
 from pyracast.method_forecasts.outage_runtime import request_outage_rescan
+from pyracast.operator_commands import operator
 from pyracast.plants.models import Plant
 
 

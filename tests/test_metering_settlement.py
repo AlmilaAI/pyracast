@@ -448,3 +448,32 @@ def test_settlement_backfill_requires_a_configuration_and_a_verified_settlement_
     assert production_range(linked, NOW.date()) == ProductionRange()
     assert enqueue_settlement_backfill(linked, NOW) == []
     assert list(EpiasCollectionJob.objects.order_by("pk").values_list("pk", flat=True)) == jobs
+
+
+def test_a_resolved_settlement_plant_is_never_looked_up_again(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _, _, linked = connected(monkeypatch)
+    now = NEXT_NIGHT + timedelta(hours=1)
+    identifiers = enqueue_due_epias_jobs(now=now)
+    EpiasCollectionJob.objects.filter(pk__in=identifiers).update(status="succeeded")
+    candidates = [{"directory": "settlement", "id": 7001, "name": "Solar"}]
+    EpiasConnection.objects.filter(pk=linked.pk).update(
+        settlement_plant_id=7001, settlement_candidates=candidates, settlement_checked_at=None
+    )
+    requests: list[str] = []
+
+    class Directory(SettlementClient):
+        def list_settlement_plants(
+            self, *, deadline: float | None = None
+        ) -> tuple[EpiasPlant, ...]:
+            requests.append("list")
+            return (EpiasPlant(7001, None, "Solar", "Solar"),)
+
+    monkeypatch.setattr("pyracast.metering.settlement_directory.get_epias_client", Directory)
+    assert settlement_candidate(now) is None
+    assert not refresh_settlement_directory(linked.pk, now=now)
+    linked.refresh_from_db()
+    assert (linked.settlement_plant_id, linked.settlement_candidates) == (7001, candidates)
+    assert linked.settlement_checked_at is None
+    assert requests == []

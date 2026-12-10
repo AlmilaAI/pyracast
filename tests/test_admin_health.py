@@ -19,6 +19,7 @@ COUNTERS = [
     ("unvalidated_provider_credentials", "action", "plants"),
     ("blocked_provider_credentials", "action", "plants"),
     ("weather_key_refused", "action", "plants"),
+    ("market_response_changed", "action", "plants"),
     ("regions_without_recent_forecasts", "action", "plants"),
     ("overdue_method_jobs", "action", "plants"),
     ("interrupted_method_jobs", "action", "plants"),
@@ -87,6 +88,36 @@ def test_each_health_reason_has_its_count_guidance_and_filtered_destination(
             f"{reverse('admin:workspace_operations')}?issue={key}#{target}-title"
         )
     assert summary.tone == ("attention" if category == "action" else category)
+
+
+@pytest.mark.parametrize(
+    ("language", "label", "help_text", "action"),
+    [
+        (
+            "en",
+            "Market response changed",
+            "EPİAŞ answered in a form or with values the collection cannot use, so nothing was "
+            "stored. Run the market response check on the host and update the collection.",
+            "Review production collection",
+        ),
+        (
+            "tr",
+            "Piyasa yan\u0131t\u0131 değişti",
+            "EPİAŞ toplaman\u0131n kullanamad\u0131ğ\u0131 bir biçimde ya da değerlerle "
+            "yan\u0131t verdi; hiçbir değer kaydedilmedi. Sunucuda piyasa yan\u0131t\u0131 "
+            "denetimini çal\u0131şt\u0131r\u0131n ve toplamay\u0131 güncelleyin.",
+            "EPİAŞ kay\u0131tlar\u0131n\u0131 aç",
+        ),
+    ],
+)
+def test_a_changed_market_response_is_named_with_its_action_in_both_languages(
+    language: str, label: str, help_text: str, action: str
+) -> None:
+    with override(language):
+        [shown] = summarize_health(healthy_report(market_response_changed=1)).checks
+    assert (shown.key, shown.count, shown.category) == ("market_response_changed", 1, "action")
+    assert (shown.label, shown.help, shown.action_label) == (label, help_text, action)
+    assert shown.action_url == f"{reverse('admin:workspace_plants')}?issue=market_response_changed"
 
 
 def test_healthy_summary_has_no_attention_reasons_and_keeps_the_check_time() -> None:

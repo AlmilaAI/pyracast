@@ -41,7 +41,7 @@ from pyracast.plants.models import (
     ProductionObservation,
 )
 from pyracast.plants.observations import observation_heads
-from pyracast.provider_readings import decode_provider_reading
+from pyracast.provider_readings import decode_provider_hour
 
 
 def _source_kinds(policy: str) -> list[str]:
@@ -603,21 +603,11 @@ def _provider_measurements(
 ) -> list[Measurement]:
     rows = []
     for value in snapshot.readings:
-        reading = decode_provider_reading(value)
+        reading = decode_provider_hour(value, snapshot.target_date, TIMEZONE)
         if reading is None:
             continue
         begin, finish = reading.start, reading.end
-        local_begin = begin.astimezone(TIMEZONE) if begin.utcoffset() is not None else begin
-        if (
-            begin.utcoffset() is None
-            or finish.utcoffset() is None
-            or finish - begin != timedelta(hours=1)
-            or local_begin.date() != snapshot.target_date
-            or any((local_begin.minute, local_begin.second, local_begin.microsecond))
-            or begin < start
-            or finish > end
-            or finish > cutoff
-        ):
+        if begin < start or finish > end or finish > cutoff:
             continue
         rows.append(
             Measurement(
