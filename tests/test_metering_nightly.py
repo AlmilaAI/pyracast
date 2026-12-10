@@ -605,6 +605,7 @@ def test_a_rate_limited_attempt_brought_forward_stays_behind_an_on_time_read(
     late.refresh_from_db()
     assert (late.status, late.attempts, late.available_at) == ("pending", 1, istanbul("08:56"))
 
+    assert not run_epias_job(late.pk, now=istanbul("08:56:30"))
     assert pending_epias_ids(istanbul("08:56:30")) == [on_time.pk]
 
 
