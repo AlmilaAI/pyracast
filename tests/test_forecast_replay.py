@@ -262,8 +262,21 @@ def test_a_damaged_stored_figure_is_an_output_mismatch_scored_as_missing(
         (lambda inputs: inputs | {"target_days": []}, "ValueError"),
         (lambda inputs: inputs | {"weather_ids": None}, "TypeError"),
         (lambda inputs: inputs | {"meter_snapshot_ids": [True]}, "TypeError"),
+        (lambda inputs: without(inputs, "history_sha256"), "KeyError"),
+        (lambda inputs: without(inputs, "meter_sha256"), "KeyError"),
+        (lambda inputs: without(inputs, "incident_revision_ids"), "KeyError"),
+        (lambda inputs: without(inputs, "facts_sha256"), "KeyError"),
     ],
-    ids=["no-site", "no-target-days", "unpinned-weather", "not-an-id"],
+    ids=[
+        "no-site",
+        "no-target-days",
+        "unpinned-weather",
+        "not-an-id",
+        "no-history-digest",
+        "no-meter-digest",
+        "facts-digest-without-outage-pins",
+        "outage-pins-without-facts-digest",
+    ],
 )
 def test_a_damaged_manifest_is_reported_without_its_content_and_the_span_continues(
     replay: ReplayPlant,
@@ -681,7 +694,7 @@ def test_outage_records_pinned_in_the_manifest_are_arm_as_records(replay: Replay
     start = local_hour(HISTORY_DAYS[1], 0)
     read = replay.outage(start, start + 24 * HOUR, recorded_at=LIVE_SLOT - HOUR)
     recorded_morning(replay)
-    replay.cancel(read, LATE_RECORD)
+    replay.cancel(read, LIVE_SLOT - HOUR / 2)
     replay.at(READ_AT)
 
     document = replay.replay_json(FIRST, FIRST, "--records-known-at", RECORDS_AT.isoformat())
@@ -719,18 +732,23 @@ def test_adjacent_outage_records_still_held_at_the_records_time_keep_arm_b_avail
 def test_a_preparation_that_fails_is_that_arms_method_error_and_the_span_continues(
     replay: ReplayPlant, records: bool
 ) -> None:
-    from pyracast.method_forecasts import inputs
+    from pyracast.method_forecasts.inputs import RecordedCall
 
     recorded_morning(replay)
-    released = inputs.prepare
+    issued_records = RecordedCall.prepare
 
-    def refused(*args: Any, **options: Any) -> Any:
-        if options.get("incident_revision_ids") is not None:
+    def counterfactual_refused(
+        call: RecordedCall, *, incident_revision_ids: list[int] | None = None
+    ) -> Any:
+        if incident_revision_ids is not None:
             raise ValueError("The outage records cannot be applied.")
-        return released(*args, **options)
+        return issued_records(call)
 
-    replay.monkeypatch.setattr(inputs, "prepare", refused)
-    replay.monkeypatch.setattr("pyracast.method_forecasts.replay_reads.prepare", refused)
+    def stand_in_refused(*args: Any, **options: Any) -> Any:
+        raise ValueError("The outage records cannot be applied.")
+
+    replay.monkeypatch.setattr(RecordedCall, "prepare", counterfactual_refused)
+    replay.monkeypatch.setattr("pyracast.method_forecasts.replay_reads.prepare", stand_in_refused)
     options = (
         ("--records-known-at", RECORDS_AT.isoformat()) if records else ("--candidate", CANDIDATE)
     )

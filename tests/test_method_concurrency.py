@@ -253,6 +253,7 @@ def test_an_outage_saved_under_the_plant_lock_as_the_claim_starts_is_read_by_bot
 ) -> None:
     from pyracast.forecast_method.contract import MethodInput, MethodOutput
     from pyracast.method_forecasts import issue
+    from pyracast.method_forecasts.runtime import deliver_method_issue
 
     morning.now = REFERENCE - TICK
     yesterday = morning.meter_day(TODAY - DAY)
@@ -266,12 +267,18 @@ def test_an_outage_saved_under_the_plant_lock_as_the_claim_starts_is_read_by_bot
         return fake(version, inputs)
 
     morning.monkeypatch.setattr(issue, "forecast", forecast)
+    morning.cycle(REFERENCE + TICK, deliver=False)
+    job = morning.job().pk
     morning.now = REFERENCE - MINUTE
 
     def stop() -> int:
         return morning.stop(yesterday + 10 * HOUR, yesterday + 11 * HOUR).revisions.get().pk
 
-    read, _ = behind_open_transaction(stop, lambda: morning.cycle(REFERENCE + TICK))
+    def claim() -> None:
+        morning.now = REFERENCE + TICK
+        deliver_method_issue(job)
+
+    read, _ = behind_open_transaction(stop, claim)
 
     assert [inputs.target_days for inputs in received] == [(TOMORROW, AFTER), (TODAY,)]
     for inputs in received:
