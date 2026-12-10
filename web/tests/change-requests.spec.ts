@@ -1124,75 +1124,132 @@ test("inbox loads bounded pages and requires an explicit rejection reason", asyn
     expect(requests).not.toContain("history:2");
 });
 
-test("the inbox compares a stations proposal's effect, stations and panels and says when it changes the forecasts", async ({
-    page,
-}) => {
-    await mockApi(page);
-    const before = {
-        kind: "inverter",
-        title: "Stations tripped",
-        notes: "",
-        starts_at: "2026-11-02T21:00:00Z",
-        ends_at: null,
-        effect: "stations_out",
-        stations_out: [10],
-        available_dc_mw: null,
-    };
-    const item = {
-        ...proposal(3),
-        kind: "incident",
-        production_items: [],
-        status: "pending",
-        can_review: true,
-        decision_reason: "",
-        conflict: null,
-        incident: {
-            action: "update",
-            incident_id: 4,
-            expected_revision: 1,
-            values: { ...before, stations_out: [10, 12] },
-            ends_at: null,
-            before,
-            applied_revision_id: null,
+const partialWords = {
+    en: {
+        inbox: "Inbox",
+        details: "Review details",
+        notice: "Approving this outage changes the forecasts from the next update.",
+        effect: "Effect",
+        stations: "Stations out",
+        panels: "Panel capacity still in service (MWp)",
+        value: (before: string, after: string) =>
+            `Value when sent: ${before}Requested value: ${after}`,
+        stationsOut: "Inverter stations out",
+        reducedPanels: "Less panel capacity in service",
+    },
+    tr: {
+        inbox: "Gelen kutusu",
+        details: "Ayrıntıları incele",
+        notice: "Bu kesintiyi onaylarsanız tahminler bir sonraki güncellemeden itibaren değişir.",
+        effect: "Etki",
+        stations: "Devre dışı istasyonlar",
+        panels: "Devrede kalan panel gücü (MWp)",
+        value: (before: string, after: string) =>
+            `Talep gönderildiğindeki değer: ${before}Talep edilen değer: ${after}`,
+        stationsOut: "İnverter istasyonları devre dışı",
+        reducedPanels: "Devrede daha az panel gücü",
+    },
+};
+
+const partialBefore = {
+    kind: "inverter",
+    title: "Stations tripped",
+    notes: "",
+    starts_at: "2026-11-02T21:00:00Z",
+    ends_at: null,
+};
+
+for (const language of ["en", "tr"] as const)
+    for (const { name, before, values, shown, hidden } of [
+        {
+            name: "stations",
+            before: {
+                ...partialBefore,
+                effect: "stations_out",
+                stations_out: [10],
+                available_dc_mw: null,
+            },
+            values: { stations_out: [10, 12] },
+            shown: (words: (typeof partialWords)["en"]): [string, string][] => [
+                [
+                    words.effect,
+                    words.value(words.stationsOut, words.stationsOut),
+                ],
+                [words.stations, words.value("10", "10, 12")],
+            ],
+            hidden: (words: (typeof partialWords)["en"]) => words.panels,
         },
-    };
-    await page.route("**/change-requests/?*", (route) =>
-        route.fulfill({ json: paged([item]) }),
-    );
-    await page.route("**/change-requests/3/", (route) =>
-        route.fulfill({ json: item }),
-    );
-    await page.goto("/app/");
-    await page.getByRole("button", { name: "Inbox", exact: true }).click();
-    await page
-        .getByRole("button", { name: "Review details", exact: true })
-        .click();
-    await expect(
-        page.getByText(
-            "Approving this outage changes the forecasts from the next update.",
-            { exact: true },
-        ),
-    ).toBeVisible();
-    await expect(
-        page.getByText(
-            "Approving this ongoing outage changes the forecasts and the forecast email at once.",
-        ),
-    ).toHaveCount(0);
-    const row = (name: string) =>
-        page
-            .locator(".incident-proposal-values > div")
-            .filter({ has: page.getByText(name, { exact: true }) })
-            .locator("dd");
-    await expect(row("Effect")).toHaveText(
-        "Value when sent: Inverter stations outRequested value: Inverter stations out",
-    );
-    await expect(row("Stations out")).toHaveText(
-        "Value when sent: 10Requested value: 10, 12",
-    );
-    await expect(row("Panel capacity still in service (MWp)")).toHaveText(
-        "Value when sent: —Requested value: —",
-    );
-});
+        {
+            name: "panels",
+            before: {
+                ...partialBefore,
+                effect: "reduced_capacity",
+                stations_out: [],
+                available_dc_mw: 120,
+            },
+            values: { available_dc_mw: 80 },
+            shown: (words: (typeof partialWords)["en"]): [string, string][] => [
+                [
+                    words.effect,
+                    words.value(words.reducedPanels, words.reducedPanels),
+                ],
+                [words.panels, words.value("120", "80")],
+            ],
+            hidden: (words: (typeof partialWords)["en"]) => words.stations,
+        },
+    ])
+        test(`the inbox compares a ${name} proposal only on the rows its effect uses and says when it changes the forecasts in ${language}`, async ({
+            page,
+        }) => {
+            const words = partialWords[language];
+            const account = await mockApi(page);
+            await page.route("**/api/session/", (route) =>
+                route.fulfill({
+                    json: { ...sessionIdentity(account.current), language },
+                }),
+            );
+            const item = {
+                ...proposal(3),
+                kind: "incident",
+                production_items: [],
+                status: "pending",
+                can_review: true,
+                decision_reason: "",
+                conflict: null,
+                incident: {
+                    action: "update",
+                    incident_id: 4,
+                    expected_revision: 1,
+                    values: { ...before, ...values },
+                    ends_at: null,
+                    before,
+                    applied_revision_id: null,
+                },
+            };
+            await page.route("**/change-requests/?*", (route) =>
+                route.fulfill({ json: paged([item]) }),
+            );
+            await page.route("**/change-requests/3/", (route) =>
+                route.fulfill({ json: item }),
+            );
+            await page.goto("/app/");
+            await page
+                .getByRole("button", { name: words.inbox, exact: true })
+                .click();
+            await page
+                .getByRole("button", { name: words.details, exact: true })
+                .click();
+            await expect(
+                page.getByText(words.notice, { exact: true }),
+            ).toBeVisible();
+            const row = (label: string) =>
+                page
+                    .locator(".incident-proposal-values > div")
+                    .filter({ has: page.getByText(label, { exact: true }) });
+            for (const [label, text] of shown(words))
+                await expect(row(label).locator("dd")).toHaveText(text);
+            await expect(row(hidden(words))).toHaveCount(0);
+        });
 
 test("workspace and current role changes clear review controls and previous tenant data", async ({
     page,
