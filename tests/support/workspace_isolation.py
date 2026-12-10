@@ -1341,9 +1341,10 @@ INVITEE = (
     " recent-invitation budget is shared by every workspace: tests/test_invitation_limits.py."
 )
 AMOUNT = "An amount, a count or a currency code."
+STATION = "A station number within the path's plant's own station count."
 FILE = "The name and digest of the caller's own file."
 CAPABILITY = "The token is a capability for its bearer: tests/test_invitation_{}.py."
-INCIDENT_VALUES = ("/title", "/notes", "/starts_at", "/ends_at")
+INCIDENT_VALUES = ("/title", "/notes", "/starts_at", "/ends_at", "/stations_out/*")
 PLANT_VALUES = ("/name", "/production_start", "/eic", "/capacities_from")
 REMINDER_INPUTS = {
     "/recipients/*": ADDRESS,
@@ -1361,7 +1362,7 @@ def _plant_value(pointer: str) -> str:
 
 
 def _incident_value(pointer: str) -> str:
-    return TEXT if pointer in ("/title", "/notes") else TIME
+    return {"/title": TEXT, "/notes": TEXT, "/stations_out/*": STATION}.get(pointer, TIME)
 
 
 def _noted(route: str, method: str, inputs: Mapping[str, str]) -> dict[tuple[str, str, str], str]:
