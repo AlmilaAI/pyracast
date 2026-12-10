@@ -247,6 +247,25 @@ def refused(text: str) -> int:
     return 2
 
 
+def retry_verdict(host: Host, run: str) -> int | None:
+    """0 admitted, 2 refused, None when the retry is judged as a first try."""
+    unreadable = (
+        f"The release run claim {host.release_run} cannot be read as a run's; the automatic "
+        "retry changed nothing. Release again by hand."
+    )
+    try:
+        claimed = reset_database.read_release_run(host)
+    except (OSError, ValueError):
+        return refused(unreadable)
+    if claimed == WITHDRAWN:
+        return refused(RETRY_REFUSED)
+    if claimed is not None and not RUN.fullmatch(claimed):
+        return refused(unreadable)
+    if claimed == run:
+        return 0 if own_maintenance(host) else refused(RETRY_REFUSED)
+    return None
+
+
 def admit(host: Host, admission: Admission) -> int:
     """The installer's one gate under the release lock: 0 admitted, 2 refused, 3 held.
 
@@ -260,21 +279,10 @@ def admit(host: Host, admission: Admission) -> int:
             f"restored database. Run {host.command(f'restore --confirm {session.object}')} again "
             "first. Nothing was changed."
         )
-    if admission.retry:
-        unreadable = (
-            f"The release run claim {host.release_run} cannot be read as a run's; the automatic "
-            "retry changed nothing. Release again by hand."
-        )
-        try:
-            claimed = reset_database.read_release_run(host)
-        except (OSError, ValueError):
-            return refused(unreadable)
-        if claimed == WITHDRAWN:
-            return refused(RETRY_REFUSED)
-        if claimed is not None and not RUN.fullmatch(claimed):
-            return refused(unreadable)
-        if claimed == admission.run:
-            return 0 if own_maintenance(host) else refused(RETRY_REFUSED)
+    if admission.retry and admission.run is not None:
+        verdict = retry_verdict(host, admission.run)
+        if verdict is not None:
+            return verdict
     if admission.revision is not None and host.marker.exists():
         print(
             f"Release {admission.revision} was not installed: production is blocked by an earlier "
