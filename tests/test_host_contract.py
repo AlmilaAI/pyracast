@@ -475,3 +475,13 @@ def test_compose_pins_the_fixture_provider_off_and_only_the_smoke_turns_it_on() 
     assert "PYRACAST_FIXTURE_PROVIDER" not in (ROOT / "deploy" / "smoke.sh").read_text(
         encoding="utf-8"
     )
+
+
+def test_a_documented_one_off_runs_api_without_its_health_check_and_changes_nothing_else() -> None:
+    one_off = "`compose -f deploy/compose.one-off.yaml run --rm --no-deps -T api`"
+
+    assert compose_document("compose.one-off.yaml") == {
+        "services": {"api": {"healthcheck": {"disable": True}}}
+    }
+    for page in ("docs/DEPLOYMENT.md", "docs/flows/forecast-issuance.md"):
+        assert one_off in " ".join((ROOT / page).read_text(encoding="utf-8").split())

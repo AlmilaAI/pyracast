@@ -63,11 +63,12 @@ def container(
     service: str, state: str, check: list[str] | None = None, *, one_off: bool = False
 ) -> dict[str, object]:
     # The Engine marks every stopped container that has a health check unhealthy.
-    status: dict[str, object] = {"Status": state}
+    status: dict[str, object] = {"Status": state, "ExitCode": 0}
     if state in ("healthy", "unhealthy", "starting"):
-        status = {"Status": "running", "Health": {"Status": state}}
+        status = {"Status": "running", "ExitCode": 0, "Health": {"Status": state}}
     elif state not in ("running", "created"):
-        status = {"Status": state, "Health": {"Status": "unhealthy"}}
+        exit_code = 1 if state == "exited" else 0
+        status = {"Status": state, "ExitCode": exit_code, "Health": {"Status": "unhealthy"}}
     # As Compose labels them: `compose run` writes "True", `up` writes "False".
     labels = {
         "com.docker.compose.service": service,
