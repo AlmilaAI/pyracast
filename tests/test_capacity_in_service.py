@@ -333,6 +333,27 @@ def test_a_notes_edit_after_a_capacity_correction_keeps_the_panels_in_service(
     assert facts == (DatedFacts(FIRST_ROW, 126, EXPORT), DatedFacts(DAY_ONE, 120, EXPORT))
 
 
+def test_a_capacity_correction_keeps_a_panel_total_below_its_first_days_panels(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    site = plant_site(monkeypatch)
+    created = record_outage(
+        site, monkeypatch, MORNING - HOUR, kind="panels", **panels_in_service(DAY_ONE, 120)
+    )
+    monkeypatch.setattr(timezone, "now", lambda: MORNING)
+    lowered = site.save("correct", entry=1, **period(FIRST_ROW, EXPORT, 110, STATIONS))
+    assert refusal(lowered) == (400, "dc_capacity_mw"), lowered.content
+    assert "120 MWp" in lowered.json()["message"]
+    later = site.save("add", **period(DAY_ONE + 5 * DAY, EXPORT, 110, STATIONS))
+    assert later.status_code == 200, later.content
+    ended = site.client.post(
+        f"{site.plant_url}outages/{created['id']}/resolve/",
+        {"expected_revision": 1, "ends_at": midnight(TODAY).isoformat()},
+        content_type="application/json",
+    )
+    assert ended.status_code == 200, ended.content
+
+
 COUNT_CHANGE = TODAY - 10 * DAY
 
 
