@@ -1129,6 +1129,8 @@ const partialWords = {
         inbox: "Inbox",
         details: "Review details",
         notice: "Approving this outage changes the forecasts from the next update.",
+        immediate:
+            "Approving this ongoing outage changes the forecasts and the forecast email at once.",
         effect: "Effect",
         stations: "Stations out",
         panels: "Panel capacity still in service (MWp)",
@@ -1141,6 +1143,8 @@ const partialWords = {
         inbox: "Gelen kutusu",
         details: "Ayrıntıları incele",
         notice: "Bu kesintiyi onaylarsanız tahminler bir sonraki güncellemeden itibaren değişir.",
+        immediate:
+            "Devam eden bu kesintiyi onaylarsanız tahminler ve tahmin e-postası hemen değişir.",
         effect: "Etki",
         stations: "Devre dışı istasyonlar",
         panels: "Devrede kalan panel gücü (MWp)",
@@ -1242,6 +1246,7 @@ for (const language of ["en", "tr"] as const)
             await expect(
                 page.getByText(words.notice, { exact: true }),
             ).toBeVisible();
+            await expect(page.getByText(words.immediate)).toHaveCount(0);
             const row = (label: string) =>
                 page
                     .locator(".incident-proposal-values > div")
