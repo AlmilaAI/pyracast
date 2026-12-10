@@ -1,6 +1,7 @@
+from collections.abc import Mapping
 from typing import Any, cast
 
-from django.db.models import Case, Value, When
+from django.db.models import Case, QuerySet, Value, When
 from drf_spectacular.utils import OpenApiParameter, extend_schema, extend_schema_serializer
 from rest_framework import serializers
 from rest_framework.request import Request
@@ -20,6 +21,7 @@ from pyracast.incidents.candidates import (
 from pyracast.incidents.detection_state import DetectionDataStatus, current_scan
 from pyracast.incidents.models import OutageCandidate, OutagePriority, OutageReviewStatus
 from pyracast.plants.api import ScopedView
+from pyracast.plants.models import Plant
 
 
 class OutageCandidateConfirm(IncidentInput):
@@ -112,38 +114,43 @@ class OutageCandidatesView(ScopedView[OutageCandidate]):
     )
     def get(self, _request: Request, **_kwargs: Any) -> Response:
         plant = self.plant()
-        rows = (
-            available_candidates(plant)
-            .alias(
-                pending_first=Case(
-                    When(review_status=OutageReviewStatus.PENDING, then=Value(0)), default=Value(1)
-                ),
-                red_first=Case(When(priority=OutagePriority.RED, then=Value(0)), default=Value(1)),
-            )
-            .order_by("pending_first", "red_first", "-starts_at", "-id")
-        )
-        page = cast(list[OutageCandidate], self.paginate_queryset(rows))
+        page = cast(list[OutageCandidate], self.paginate_queryset(_review_order(plant)))
         response = self.get_paginated_response(OutageCandidateOutput(page, many=True).data)
-        scan = (
-            current_scan(plant)
-            .values("data_status", "evaluated_at", "last_usable_at", "processed_through")
-            .first()
-        )
-        response.data.update(
-            scan
-            if scan is not None
-            else {
-                "data_status": (
-                    DetectionDataStatus.REFERENCE_UNVERIFIED
-                    if plant.current_configuration_id is not None
-                    else DetectionDataStatus.UNSUPPORTED_CONFIGURATION
-                ),
-                "evaluated_at": None,
-                "last_usable_at": None,
-                "processed_through": None,
-            }
-        )
+        response.data.update(_detection_status(plant))
         return response
+
+
+def _review_order(plant: Plant) -> QuerySet[OutageCandidate]:
+    return (
+        available_candidates(plant)
+        .alias(
+            pending_first=Case(
+                When(review_status=OutageReviewStatus.PENDING, then=Value(0)), default=Value(1)
+            ),
+            red_first=Case(When(priority=OutagePriority.RED, then=Value(0)), default=Value(1)),
+        )
+        .order_by("pending_first", "red_first", "-starts_at", "-id")
+    )
+
+
+def _detection_status(plant: Plant) -> Mapping[str, object]:
+    scan = (
+        current_scan(plant)
+        .values("data_status", "evaluated_at", "last_usable_at", "processed_through")
+        .first()
+    )
+    if scan is not None:
+        return scan
+    return {
+        "data_status": (
+            DetectionDataStatus.REFERENCE_UNVERIFIED
+            if plant.current_configuration_id is not None
+            else DetectionDataStatus.UNSUPPORTED_CONFIGURATION
+        ),
+        "evaluated_at": None,
+        "last_usable_at": None,
+        "processed_through": None,
+    }
 
 
 class CandidateReviewView(ScopedView[OutageCandidate]):
