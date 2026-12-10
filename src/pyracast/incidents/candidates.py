@@ -129,18 +129,24 @@ def _same_event(
     overlaps = rows.filter(
         tracked_through__gt=signal.starts_at, tracked_from__lt=signal.observed_through
     ).exclude(same_start)
-    reviewed = None
-    for row in chain(
-        rows.filter(same_start),
-        (row for row in overlaps if _overlaps(_intervals(row.tracked_support), packet)),
-    ):
-        if _scope(row.evidence) != scope or _under_partial_record(row, packet):
-            continue
-        if _reference_scope(row.evidence) == reference:
-            return row
-        if reviewed is None and row.review_status != OutageReviewStatus.PENDING:
-            reviewed = row
-    return reviewed
+    matches = [
+        row
+        for row in chain(
+            rows.filter(same_start),
+            (row for row in overlaps if _overlaps(_intervals(row.tracked_support), packet)),
+        )
+        if _scope(row.evidence) == scope and not _under_partial_record(row, packet)
+    ]
+    same_series = [row for row in matches if _reference_scope(row.evidence) == reference]
+    # A pending card of the event keeps its figures current even where a reviewed one matches.
+    return next(
+        chain(
+            (row for row in same_series if row.review_status == OutageReviewStatus.PENDING),
+            same_series,
+            (row for row in matches if row.review_status != OutageReviewStatus.PENDING),
+        ),
+        None,
+    )
 
 
 def _record_signal(

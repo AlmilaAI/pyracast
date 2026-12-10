@@ -48,8 +48,9 @@ Recorded outages and detected candidates (`src/pyracast/incidents/`, `src/pyraca
   healthy for the recorded state; a loss present through the seed days is absorbed into the baseline, so
   record an outage from its own first day. Stops are found as on a healthy plant, with near zero scaled to
   the panels in service. A candidate confirmed as or linked to a partial outage does not cover a further
-  loss on the days that outage is in force, which gets a candidate of its own, and a scan in flight does not
-  publish across an outage write.
+  loss on the days that outage is in force, which gets a candidate of its own; a pending candidate of an event
+  takes its later figures and recovery before a reviewed one. A scan in flight does not publish while a
+  restart is owed or once the outages over its days changed.
 - The meter a scan and a reference belong to is the first revision of its meter period
   ([epias-collection.md](epias-collection.md)), so a same-meter reconnect keeps the cursor, candidates and
   reference, while a replacement meter's history starts at its first full day. A scan claimed before a

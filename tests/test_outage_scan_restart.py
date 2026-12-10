@@ -1195,13 +1195,14 @@ def derating_site(
     share: Callable[[date], float],
     *,
     label: str = "",
+    through: date = YESTERDAY + 2 * DAY,
 ) -> CapacitySite:
     """Fixed 130 MWp under GHI 600 W/m² from YESTERDAY - 60, producing `share` of 78 MWh an
     hour: on horizontal radiation its expected energy has no season to drift with."""
     first = YESTERDAY - 60 * DAY
     site = make_capacity_site(monkeypatch, [period(first, 100, 130, 28)], label=label)
     PlantConfiguration.objects.filter(pk=configuration_of(site).pk).update(mounting_type="fixed")
-    for offset in range(63):
+    for offset in range((through - first).days + 1):
         day = first + offset * DAY
         readings(site.system, site.plant, day, set(), healthy_mwh=78 * share(day))
     serve_ghi(monkeypatch, settings)
@@ -1341,6 +1342,39 @@ def test_a_stop_confirmed_as_a_stop_record_keeps_absorbing_its_event(
 
     assert pending_starts(site) == []
     assert listed_ids(site) == [stop.pk]
+
+
+def test_a_further_loss_card_follows_its_event_to_recovery_after_its_record_ends(
+    monkeypatch: pytest.MonkeyPatch, settings: Any
+) -> None:
+    def low_until_recovery(day: date) -> float:
+        return 0.7 if YESTERDAY - 30 * DAY <= day < YESTERDAY + 10 * DAY else 1.0
+
+    site = derating_site(monkeypatch, settings, low_until_recovery, through=YESTERDAY + 12 * DAY)
+    scan = new_scan(site)
+    scan_through(scan, YESTERDAY)
+    [confirmed] = deratings(site)
+    record = confirm_as_panels(site, confirmed, YESTERDAY - 30 * DAY, 117)
+    scan_again(scan, YESTERDAY)
+    [residual] = deratings(site)
+    confirmed.refresh_from_db()
+    assert residual.starts_at == confirmed.starts_at
+    assert residual.severity == pytest.approx(1 - 0.7 / 0.9)
+    kept = model_to_dict(confirmed, fields=REVIEWED)
+    finish_outage(site, record, ends_at=site_midnight(site, YESTERDAY + DAY))
+
+    scan_through(scan, YESTERDAY + 12 * DAY, now=MORNING + 12 * DAY)
+
+    [recovered] = deratings(site)
+    assert recovered.pk == residual.pk
+    assert recovered.status == "recovered"
+    assert (
+        site_midnight(site, YESTERDAY + 10 * DAY)
+        <= cast(datetime, recovered.ends_at)
+        < site_midnight(site, YESTERDAY + 11 * DAY)
+    )
+    assert recovered.severity == pytest.approx(0.3)
+    assert model_to_dict(OutageCandidate.objects.get(pk=confirmed.pk), fields=REVIEWED) == kept
 
 
 def test_a_further_loss_linked_to_its_record_is_judged_again_after_the_record_is_edited(
