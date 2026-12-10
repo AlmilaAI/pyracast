@@ -1,5 +1,5 @@
 from concurrent.futures import ThreadPoolExecutor
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from threading import Barrier
 from typing import Any
 
@@ -11,7 +11,11 @@ from django.test import Client
 from django.utils import timezone
 
 from pyracast.accounts.authorization import Member
-from pyracast.incidents.evidence import pinned_incidents, select_incidents
+from pyracast.incidents.evidence import (
+    current_incident_revision_ids,
+    pinned_incidents,
+    select_incidents,
+)
 from pyracast.incidents.models import IncidentRevision, PlantIncident
 from pyracast.incidents.operations import save_incident
 from pyracast.plants.capacity import Values
@@ -263,6 +267,22 @@ def test_incident_updates_and_validation() -> None:
         select_incidents(plant.pk, start, start, timezone.now())
     Plant.objects.filter(pk=plant.pk).update(current_configuration=None)
     assert client.post(url, payload, content_type="application/json").status_code == 400
+
+
+@pytest.mark.parametrize(
+    ("start", "end"),
+    [
+        (datetime(2026, 11, 2, tzinfo=UTC), datetime(2026, 11, 1, tzinfo=UTC)),
+        (datetime(2026, 11, 1, tzinfo=UTC), datetime(2026, 11, 1, tzinfo=UTC)),
+        (datetime(2026, 11, 1), datetime(2026, 11, 2, tzinfo=UTC)),
+    ],
+    ids=["reversed", "empty", "naive"],
+)
+def test_current_revisions_are_read_only_over_an_aware_nonempty_range(
+    start: datetime, end: datetime
+) -> None:
+    with pytest.raises(ValueError, match="aware, nonempty interval"):
+        current_incident_revision_ids(1, start, end)
 
 
 def test_active_incident_reconfirmation_uses_current_configuration() -> None:

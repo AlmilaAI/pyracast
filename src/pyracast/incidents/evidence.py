@@ -146,8 +146,7 @@ def select_incidents(
 ) -> tuple[IncidentEvidence, ...]:
     """The newest revision of each outage recorded by `known_at` that overlaps [start, end);
     cancelled outages are dropped."""
-    if any(x.utcoffset() is None for x in (start, end, known_at)) or end <= start:
-        raise ValueError("An aware, nonempty interval and aware knowledge time are required.")
+    _require_aware_range(start, end, known_at)
     return tuple(
         _evidence(revision)
         for revision in _newest_revisions(plant_id, known_at)
@@ -157,6 +156,7 @@ def select_incidents(
 
 def current_incident_revision_ids(plant_id: int, start: datetime, end: datetime) -> tuple[int, ...]:
     """The newest revision of each live outage overlapping [start, end), whenever recorded."""
+    _require_aware_range(start, end)
     return tuple(
         sorted(
             revision.pk
@@ -164,6 +164,11 @@ def current_incident_revision_ids(plant_id: int, start: datetime, end: datetime)
             if _active_within(revision, start, end)
         )
     )
+
+
+def _require_aware_range(start: datetime, end: datetime, *instants: datetime) -> None:
+    if any(x.utcoffset() is None for x in (start, end, *instants)) or end <= start:
+        raise ValueError("An aware, nonempty interval and aware instants are required.")
 
 
 def _newest_revisions(plant_id: int, known_at: datetime | None) -> QuerySet[IncidentRevision]:
