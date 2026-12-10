@@ -59,14 +59,21 @@ def liveness_check(service: str) -> list[str]:
     return compose_checks()[service][1:]
 
 
-def container(service: str, state: str, check: list[str] | None = None) -> dict[str, object]:
+def container(
+    service: str, state: str, check: list[str] | None = None, *, one_off: bool = False
+) -> dict[str, object]:
     # The Engine marks every stopped container that has a health check unhealthy.
     status: dict[str, object] = {"Status": state}
     if state in ("healthy", "unhealthy", "starting"):
         status = {"Status": "running", "Health": {"Status": state}}
     elif state not in ("running", "created"):
         status = {"Status": state, "Health": {"Status": "unhealthy"}}
-    configuration: dict[str, object] = {"Labels": {"com.docker.compose.service": service}}
+    # As Compose labels them: `compose run` writes "True", `up` writes "False".
+    labels = {
+        "com.docker.compose.service": service,
+        "com.docker.compose.oneoff": "True" if one_off else "False",
+    }
+    configuration: dict[str, object] = {"Labels": labels}
     if check is None and service in compose_checks():
         check = compose_checks()[service]
     if check is not None:
@@ -102,6 +109,7 @@ class Host:
         self.free = {"/": 50, "/var/lib/pyracast": 50}
         self.unit = "active"
         self.snapshots = [HEALTHY]
+        self.one_offs: dict[str, str] = {}
         self.delivery: int | BaseException = 0
         self.delivery_output = "{}"
         self.lock_free = True
@@ -152,7 +160,11 @@ class Host:
                 for service, state in current.items()
                 if state != "missing"
             ]
-            return subprocess.CompletedProcess(command, 0, json.dumps(containers), "")
+            # Listed last, so an inspection keyed by the service label alone keeps the one-off.
+            one_offs = [
+                container(service, state, one_off=True) for service, state in self.one_offs.items()
+            ]
+            return subprocess.CompletedProcess(command, 0, json.dumps(containers + one_offs), "")
         if "check_delivery_health" in command:
             if isinstance(self.delivery, BaseException):
                 raise self.delivery
@@ -453,6 +465,29 @@ def test_a_container_never_started_reads_created_and_a_stopped_one_its_engine_st
         "worker": "exited",
         "dispatcher": "restarting",
     }
+
+
+@pytest.mark.parametrize("one_off", ["unhealthy", "exited"])
+def test_a_one_off_container_beside_a_healthy_service_is_never_healed_or_reported(
+    watched: Host, one_off: str
+) -> None:
+    watched.one_offs = {"api": one_off}
+
+    assert watchdog.main() == 0
+    assert watched.heals() == []
+    assert watched.marks() == {}
+    assert not {"pyracast_runtime_restarted", "pyracast_runtime_unhealthy"} & set(watched.names())
+    assert watched.heartbeat() == {"state": "ok"}
+
+
+def test_an_unhealthy_service_beside_a_healthy_one_off_container_is_healed(watched: Host) -> None:
+    watched.snapshots = [states(api="unhealthy"), states(api="unhealthy"), HEALTHY]
+    watched.one_offs = {"api": "healthy"}
+
+    assert watchdog.main() == 0
+    assert watched.heals() == heal_commands("api")
+    assert watched.marks() == {"api": [UPTIME]}
+    assert watched.details("pyracast_runtime_restarted") == restarted(api="unhealthy")
 
 
 @pytest.mark.parametrize(
@@ -2290,6 +2325,21 @@ def test_containers_of_services_the_watchdog_does_not_supervise_are_ignored() ->
         "api": "healthy",
     }
     assert listing.commands[-1] == ["docker", "inspect", "one", "two"]
+
+
+@pytest.mark.parametrize("one_off", ["unhealthy", "starting", "exited"])
+def test_a_service_reads_its_own_container_whatever_a_one_off_of_it_reads(one_off: str) -> None:
+    listing = Listing(
+        "service\none-off\n", [container("api", "healthy"), container("api", one_off, one_off=True)]
+    )
+
+    assert watchdog.inspect_services(cast(watchdog.Run, listing), ["compose"])["api"] == "healthy"
+
+
+def test_a_service_with_only_a_one_off_container_reads_missing() -> None:
+    listing = Listing("one-off\n", [container("api", "healthy", one_off=True)])
+
+    assert watchdog.inspect_services(cast(watchdog.Run, listing), ["compose"])["api"] == "missing"
 
 
 @pytest.mark.parametrize(
