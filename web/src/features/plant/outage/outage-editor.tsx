@@ -474,10 +474,10 @@ export function OutageFields({
                     <p className="fine">{t("panelsHelp")}</p>
                 </>
             )}
-            {!candidate && (
+            {!candidate && effect === "stations_out" && (
                 <>
                     <p className="fine">{t("reportingHelp")}</p>
-                    <p className="fine">{t("editingHelp")}</p>
+                    {outage && <p className="fine">{t("editingHelp")}</p>}
                 </>
             )}
             <TextAreaField

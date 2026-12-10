@@ -235,7 +235,7 @@
         "backInServiceOptional": "Yeniden devrede olduğu gün (isteğe bağlı)",
         "backInService": "Yeniden devrede olduğu gün",
         "backdateHelp": "Arıza haftalar önce başladıysa bile başladığı günü girin. Bir sonraki tahmin güncellemesinden itibaren kayıp o günden başlayarak hesaba katılır.",
-        "stationCountMissing": "Önce Kapasite bölümüne inverter istasyonu sayısını girin.",
+        "stationCountMissing": "Önce Kurulu güç bölümüne inverter istasyonu sayısını girin.",
         "stationCountMissingViewer": "İstasyon sayısını çalışma alanı yöneticisinden isteyin.",
         "panelsHelp": "O günlerdeki tüm arızaları hesaba katarak devrede kalan toplam panel gücünü girin. Değişirse bu kesintiyi sonlandırın ve yeni toplamı o günden itibaren kaydedin.",
         "stationsLine": "Devre dışı istasyonlar: {numbers}",
