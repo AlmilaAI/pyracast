@@ -2304,6 +2304,69 @@ test("a day after today is refused before it is sent", async ({ page }) => {
     expect(state.incident()).toBeNull();
 });
 
+test("changing the effect keeps the period the operator entered", async ({
+    page,
+}) => {
+    const state = await workspace(page);
+    await page.getByRole("button", { name: "Outages", exact: true }).click();
+    await page
+        .getByRole("button", { name: "Report outage", exact: true })
+        .click();
+    await page.getByLabel("Title").fill("Inverter disconnected");
+    const effect = page.getByLabel("Effect");
+    await page.getByLabel("Start", { exact: true }).fill("2026-11-03T09:30");
+    await page
+        .getByLabel("End (optional)", { exact: true })
+        .fill("2026-11-05T10:00");
+    await effect.selectOption({ label: "Inverter stations out" });
+    const firstDay = page.getByLabel("First day out", { exact: true });
+    await expect(firstDay).toHaveValue("2026-11-03");
+    await expect(firstDay).toHaveAttribute("min", "2026-01-01");
+    await expect(
+        page.getByLabel("Back in service on (optional)", { exact: true }),
+    ).toHaveValue("2026-11-05");
+    await effect.selectOption({ label: "Full outage" });
+    await expect(page.getByLabel("Start", { exact: true })).toHaveValue(
+        "2026-11-03T09:30",
+    );
+    await expect(
+        page.getByLabel("End (optional)", { exact: true }),
+    ).toHaveValue("2026-11-05T10:00");
+    await effect.selectOption({ label: "Inverter stations out" });
+    await page
+        .getByRole("checkbox", { name: "Station 2", exact: true })
+        .check();
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(
+        page.getByText("Stations out: 2", { exact: true }),
+    ).toBeVisible();
+    expect(state.incident()).toMatchObject({
+        starts_at: PARTIAL_START,
+        ends_at: "2026-11-04T21:00:00.000Z",
+    });
+});
+
+test("a stations record without a station names the station group", async ({
+    page,
+}) => {
+    await workspace(page);
+    await openStationsForm(page);
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    const group = page.getByRole("group", { name: "Stations out" });
+    await expect(
+        group.getByText("Choose the stations that are out.", { exact: true }),
+    ).toBeVisible();
+    await page
+        .getByRole("alert")
+        .getByRole("button", {
+            name: "Stations out: Choose the stations that are out.",
+        })
+        .click();
+    await expect(
+        page.getByRole("checkbox", { name: "Station 1", exact: true }),
+    ).toBeFocused();
+});
+
 test("a viewer's stations record is sent as a proposal with plant days", async ({
     page,
 }) => {
