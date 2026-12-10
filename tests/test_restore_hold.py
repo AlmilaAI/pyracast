@@ -1,5 +1,6 @@
 import uuid
 from collections import Counter
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
 from types import SimpleNamespace
@@ -12,6 +13,7 @@ from django.conf import LazySettings
 from django.contrib.auth.models import User
 from django.contrib.sessions.models import Session
 from django.core import mail
+from django.core.mail import EmailMultiAlternatives
 from django.test import Client
 from django.utils import timezone
 
@@ -28,7 +30,7 @@ from pyracast.accounts.models import (
     WorkspaceRole,
 )
 from pyracast.forecasts.models import DispatcherStatus
-from pyracast.notifications import runtime
+from pyracast.notifications import outbox, runtime
 from pyracast.notifications.models import (
     DeliveryRecipient,
     NotificationDelivery,
@@ -36,7 +38,7 @@ from pyracast.notifications.models import (
 )
 from pyracast.notifications.operations import configure_reminders
 from pyracast.notifications.scheduler import enqueue_due
-from pyracast.notifications.transmitting import transmitting_mail
+from pyracast.notifications.transmitting import TransmittingMail, transmitting_mail
 from pyracast.orchestration.delivery_health import delivery_health
 from pyracast.plants.approval import approve_region, decide_review
 from pyracast.regions.models import Region
@@ -249,15 +251,53 @@ def test_nothing_the_archive_held_open_reaches_the_transport_while_held(
     assert outcome(archive.marked_mail) == ("uncertain", "interrupted_send")
     assert outcome(archive.unmarked_mail) == ("retry", "interrupted_connection")
     assert archive.marked_mail.sealed_code == ""
-    assert transmitting_mail(now.at).count == 0
+    assert transmitting_mail() == TransmittingMail(0, 0)
     assert NotificationDelivery.objects.filter(lease_token__isnull=False).count() == 0
     assert OutboundMail.objects.filter(lease_token__isnull=False).count() == 0
+
+
+def test_the_hold_leaves_no_claim_that_may_begin_and_takes_no_sender_lock(now: Now) -> None:
+    plant = plant_with_times(now, ["09:00"])
+    now.at = local("09:00")
+    enqueue_due(now.at)
+    live_lease = leased(local("10:50"))
+    NotificationDelivery.objects.filter(schedule=plant.schedule).update(
+        status="sending", **live_lease
+    )
+    account_mail(OutboundMailKind.EMAIL_CHANGED, local("10:30"), status="sending", **live_lease)
+    now.at = local("10:40")
+    assert transmitting_mail() == TransmittingMail(2, 0)
+
+    hold()
+
+    assert transmitting_mail() == TransmittingMail(0, 0)
+
+
+def senders_at_marker(monkeypatch: pytest.MonkeyPatch) -> list[int]:
+    """The senders at work each account mail sender sees as its transmit marker commits."""
+    seen: list[int] = []
+    authorize = outbox._authorize
+
+    def observed(
+        mail_id: int,
+        token: uuid.UUID,
+        clock: Callable[[], datetime],
+        message: EmailMultiAlternatives,
+    ) -> bool:
+        marked = authorize(mail_id, token, clock, message)
+        if marked:
+            seen.append(transmitting_mail().count)
+        return marked
+
+    monkeypatch.setattr(outbox, "_authorize", observed)
+    return seen
 
 
 def test_mail_a_person_requests_during_the_hold_goes_out_once(
     now: Now, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     archive = restored_archive(now)
+    at_marker = senders_at_marker(monkeypatch)
     now.at = local("10:50")
     client = Client(enforce_csrf_checks=True)
     assert submit(client, "auth/password/request", {"email": MEMBER}).status_code == 401
@@ -273,6 +313,8 @@ def test_mail_a_person_requests_during_the_hold_goes_out_once(
     ticked = Ticks(2, lambda: account_mail(OutboundMailKind.LOGIN_CODE, now.at))
     assert dispatch(monkeypatch, ticked) == Counter({MAIL: 2})
     assert recipients() == [MEMBER, MEMBER]
+    assert at_marker == [1] * 5
+    assert transmitting_mail() == TransmittingMail(0, 0)
     archive.invitation.refresh_from_db()
     assert archive.invitation.delivery_status == "pending"
 
