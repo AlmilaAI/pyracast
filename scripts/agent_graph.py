@@ -8,16 +8,13 @@ from collections.abc import Mapping
 from pathlib import Path
 
 
-def graph_directory(root: Path, environment: Mapping[str, str], *, windows: bool) -> Path:
+def graph_directory(root: Path, environment: Mapping[str, str]) -> Path:
     override = environment.get("CRG_HOME")
     if override:
         directory = Path(override).expanduser()
     else:
-        variable = "LOCALAPPDATA" if windows else "XDG_CACHE_HOME"
-        default = Path.home() / ("AppData/Local" if windows else ".cache")
-        cache = Path(environment.get(variable) or default).expanduser()
-        identity = str(root.resolve())
-        digest = hashlib.sha256((identity.casefold() if windows else identity).encode()).hexdigest()
+        cache = Path(environment.get("XDG_CACHE_HOME") or Path.home() / ".cache").expanduser()
+        digest = hashlib.sha256(str(root.resolve()).encode()).hexdigest()
         directory = cache / "code-review-graph" / f"{root.name}-{digest[:12]}"
     if not directory.is_absolute():
         raise ValueError("The graph cache must be an absolute path outside the repository.")
@@ -51,15 +48,10 @@ def main(argv: list[str] | None = None) -> int:
     root = Path(__file__).resolve().parents[1]
     try:
         environment = os.environ.copy()
-        directory = graph_directory(root, environment, windows=sys.platform == "win32")
+        directory = graph_directory(root, environment)
         executable = shutil.which("code-review-graph")
         if executable is None:
             raise FileNotFoundError("Install the user-level code-review-graph CLI before using it.")
-        if sys.platform == "win32" and Path(executable).suffix.casefold() in {".bat", ".cmd"}:
-            # Windows routes batch files through cmd.exe even without shell=True.
-            raise ValueError(
-                "Use the native code-review-graph executable; batch launchers are unsafe."
-            )
         environment["CRG_HOME"] = str(directory)
         # Queries otherwise fall back into the checkout before a registry entry exists.
         environment["CRG_DATA_DIR"] = str(directory)
