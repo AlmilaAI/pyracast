@@ -666,14 +666,14 @@ def test_a_plan_day_a_manual_link_takes_over_is_no_longer_counted(
 
 
 @pytest.mark.parametrize(
-    ("value", "status", "stored"),
+    ("value", "collected", "status", "stored"),
     [
-        pytest.param(4.1, "succeeded", ["4.1"], id="exactly-ten-times"),
-        pytest.param(4.100001, "failed", [], id="just-above"),
+        pytest.param(4.1, True, "succeeded", ["4.1"], id="exactly-ten-times"),
+        pytest.param(4.100001, False, "failed", [], id="just-above"),
     ],
 )
 def test_an_hour_is_refused_only_above_ten_times_the_power_ceiling(
-    monkeypatch: pytest.MonkeyPatch, value: float, status: str, stored: list[str]
+    monkeypatch: pytest.MonkeyPatch, value: float, collected: bool, status: str, stored: list[str]
 ) -> None:
     job = nightly_job(monkeypatch)
     administrator = EpiasConnection.objects.get().connected_by
@@ -687,7 +687,7 @@ def test_an_hour_is_refused_only_above_ten_times_the_power_ceiling(
         recorded_at=NOW,
     )
     use_market(monkeypatch, hour_of(value))
-    run_admitted_epias_job(job.pk, now=NEXT_NIGHT)
+    assert run_admitted_epias_job(job.pk, now=NEXT_NIGHT) is collected
     job.refresh_from_db()
     assert job.status == status
     assert [
