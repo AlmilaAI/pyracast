@@ -207,7 +207,10 @@ def test_background_upgrade_preserves_acquisitions_and_running_system_state(
             last_call="plan",
             last_call_status="429",
         )
-        old_market = historical_rows(old, OfficialScheduleJob).values().get(pk=market.pk)
+        migrated_market = {
+            **historical_rows(old, OfficialScheduleJob).values().get(pk=market.pk),
+            "attempt_ended_at": None,
+        }
 
         if not account_released:
             expected_account = {
@@ -224,7 +227,7 @@ def test_background_upgrade_preserves_acquisitions_and_running_system_state(
         forward()
         assert MarketAccount.objects.values().get() == expected_account
         assert list(HostedRun.objects.order_by("pk").values()) == old_weather
-        assert OfficialScheduleJob.objects.values().get(pk=market.pk) == old_market
+        assert OfficialScheduleJob.objects.values().get(pk=market.pk) == migrated_market
         assert DispatcherStatus.objects.values().get(pk="outage_detection") == outage_heartbeat
 
         new_heartbeat = {**old_heartbeat, "phase": "background"}
@@ -256,6 +259,7 @@ def test_background_upgrade_preserves_acquisitions_and_running_system_state(
                 **job,
                 "background": classifications[job["id"]],
                 "dispatched_at": None,
+                "attempt_ended_at": None,
             }
             for job in old_jobs
         ]
@@ -275,7 +279,7 @@ def test_background_upgrade_preserves_acquisitions_and_running_system_state(
         assert not DispatcherStatus.objects.filter(pk="reconcile").exists()
         assert list(HostedRun.objects.order_by("pk").values()) == old_weather
         assert list(EpiasCollectionJob.objects.order_by("pk").values()) == expected_jobs
-        assert OfficialScheduleJob.objects.values().get(pk=market.pk) == old_market
+        assert OfficialScheduleJob.objects.values().get(pk=market.pk) == migrated_market
     finally:
         forward()
 

@@ -107,6 +107,7 @@ ADDED: dict[str, dict[str, object]] = {
         "dispatched_at": None,
         "last_call": "",
         "last_call_status": "",
+        "attempt_ended_at": None,
     },
     "metering_epiasconnection": {
         "disconnected_by_id": None,
