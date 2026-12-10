@@ -1020,21 +1020,16 @@ test("the outage form says how to record faults, stations coming back and the pa
     await page
         .getByRole("button", { name: "Report outage", exact: true })
         .click();
+    const backdate =
+        "Enter the day the fault began, even if it was weeks ago. From the next forecast update, the loss is counted from that day.";
+    await expect(page.getByText(backdate, { exact: true })).toHaveCount(0);
+    await page.getByLabel("Effect").selectOption("stations_out");
     await expect(
         page.getByText(
             "Record each fault separately. A station named in two records counts once.",
             { exact: true },
         ),
     ).toBeVisible();
-    await expect(
-        page.getByText(
-            "When the stations are back, end this outage on the day they are back in service. If only some are back, end it on that day and record the stations still out from that day.",
-            { exact: true },
-        ),
-    ).toBeVisible();
-    const backdate =
-        "Enter the day the fault began, even if it was weeks ago. From the next forecast update, the loss is counted from that day.";
-    await expect(page.getByText(backdate, { exact: true })).toHaveCount(0);
     await page.getByLabel("Effect").selectOption("reduced_capacity");
     await expect(page.getByText(backdate, { exact: true })).toBeVisible();
     await expect(
@@ -2178,6 +2173,7 @@ for (const language of ["en", "tr"] as const)
                 .click();
             const back = page.getByLabel(words.backDay, { exact: true });
             await expect(back).toHaveAttribute("type", "date");
+            await expect(back).toHaveAttribute("min", "2026-11-04");
             await back.fill("2026-11-08");
             await page.getByRole("button", { name: words.end }).click();
             await expect
@@ -2340,6 +2336,21 @@ test("the station help shows only with the stations effect", async ({
         .selectOption({ label: "Inverter stations out" });
     await expect(reporting).toBeVisible();
     await expect(editing).toHaveCount(0);
+    await page.getByLabel("Title").fill("Inverter disconnected");
+    await page.getByLabel("First day out", { exact: true }).fill("2026-11-03");
+    await page
+        .getByRole("checkbox", { name: "Station 2", exact: true })
+        .check();
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await page
+        .getByRole("button", { name: "Edit outage", exact: true })
+        .click();
+    await expect(
+        page.getByText(
+            "When the stations are back, end this outage on the day they are back in service. If only some are back, end it on that day and record the stations still out from that day.",
+            { exact: true },
+        ),
+    ).toBeVisible();
 });
 
 test("changing the effect keeps the period the operator entered", async ({
