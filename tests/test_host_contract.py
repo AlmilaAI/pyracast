@@ -11,7 +11,7 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import NameOID
 
-from deploy import host_contract, release_environment
+from deploy import host_contract, rehearsal, release_environment
 from deploy.host_contract import HostConfigError
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -475,3 +475,21 @@ def test_compose_pins_the_fixture_provider_off_and_only_the_smoke_turns_it_on() 
     assert "PYRACAST_FIXTURE_PROVIDER" not in (ROOT / "deploy" / "smoke.sh").read_text(
         encoding="utf-8"
     )
+
+
+def test_a_documented_one_off_runs_api_without_its_health_check() -> None:
+    one_off = "`bash deploy/one-off.sh pyracast replay_forecast_method`"
+
+    assert compose_document("compose.one-off.yaml") == {
+        "services": {"api": {"healthcheck": {"disable": True}}}
+    }
+    for page in ("docs/DEPLOYMENT.md", "docs/flows/forecast-issuance.md"):
+        assert one_off in " ".join((ROOT / page).read_text(encoding="utf-8").split())
+
+
+def test_a_release_looks_for_running_api_one_offs_of_its_project_but_rehearsal_probes() -> None:
+    installer = (ROOT / "deploy" / "install-release.sh").read_text(encoding="utf-8")
+    project = compose_document("compose.yaml")["name"]
+
+    assert f"--filter label=com.docker.compose.project={project} " in installer
+    assert f'{{{{.Label "{rehearsal.LABEL}"}}}}' in installer

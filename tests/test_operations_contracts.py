@@ -1261,23 +1261,24 @@ def test_the_printed_recovery_runs_the_helper_in_current_with_the_host_configura
     assert "last-backup.json` and run" not in deployment
 
 
-def test_a_release_that_cannot_get_the_lock_says_nothing_changed() -> None:
+def test_a_release_that_cannot_take_a_lock_leaves_the_site_untouched() -> None:
     script = text(DEPLOY / "install-release.sh")
     wait = (
-        "flock --timeout 300 --conflict-exit-code 75 9 || {\n"
-        "  status=$?\n"
+        "take_lock() {\n"
+        '  flock --timeout 300 --conflict-exit-code 75 "$1" && return 0\n'
+        "  local status=$?\n"
         "  if (( status == 75 )); then\n"
-        "    echo 'Timed out waiting for another release, backup or watchdog operation; nothing "
-        "was changed.' >&2\n"
+        '    echo "Timed out waiting for $2; the site was not touched." >&2\n'
         "    exit 75\n"
         "  fi\n"
-        "  echo 'The release lock could not be taken; nothing was changed.' >&2\n"
+        '  echo "The $3 could not be taken; the site was not touched." >&2\n'
         "  exit 1\n"
         "}\n"
     )
 
     assert wait in script
-    assert script.index(wait) < script.index("mkdir -p /run/pyracast")
+    for lock in ("take_lock 9 ", "take_lock 8 "):
+        assert script.index(wait) < script.index(lock) < script.index("mkdir -p /run/pyracast")
 
 
 def installer() -> str:
