@@ -1,16 +1,19 @@
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Any
 
 import pytest
 from django.db import IntegrityError, transaction
 
 from pyracast.irradiance import local_day_bounds
-from pyracast.metering.models import EpiasConnection
+from pyracast.metering.models import EpiasCollectionJob, EpiasConnection
 from pyracast.plants.measurements import (
     MEASUREMENT_POLICY,
     latest_measurement_day,
+    meter_hours_by_source,
     production_identity_current,
     select_measurements,
+    select_plant_meter,
+    select_provider_measurements,
     selection_fingerprint,
 )
 from pyracast.plants.models import CalibrationRun, PlantConfiguration, ProductionObservation
@@ -70,6 +73,62 @@ def test_latest_per_source_never_backfills_an_older_acquisition(
     assert old_settlement.pk not in ids
     assert latest.pk in ids
     assert len(rows) == 3
+
+
+ANSWERS_WITHOUT_A_READING = [
+    pytest.param([], id="no-rows"),
+    pytest.param(hourly_readings([None] * 24), id="no-totals"),
+    pytest.param(
+        [{**row, "reported": False} for row in hourly_readings(["20"] * 24)], id="unreported"
+    ),
+]
+
+
+@pytest.mark.parametrize("kind", ["realtime_generation", "settlement_injection"])
+@pytest.mark.parametrize("readings", ANSWERS_WITHOUT_A_READING)
+def test_an_answer_without_a_reading_never_hides_an_earlier_one(
+    source: tuple[PlantConfiguration, EpiasConnection],
+    kind: str,
+    readings: list[dict[str, object]],
+) -> None:
+    configuration, _ = source
+    earlier = acquisition(source, kind, values=["20"] * 24)
+    acquisition(source, kind, minute=1, readings=readings)
+    start, end = local_day_bounds(DAY, configuration.timezone)
+    hours = meter_hours_by_source(configuration.plant, start, end, NOW)
+    collected = {start + timedelta(hours=hour): 20.0 for hour in range(24)}
+    assert (hours.provisional, hours.settlement) == (
+        (collected, {}) if kind == "realtime_generation" else ({}, collected)
+    )
+    for rows, ids in (
+        select_measurements(configuration, start, end, NOW),
+        select_provider_measurements(configuration, start, end, NOW),
+    ):
+        assert [(row.energy_mwh, row.source) for row in rows] == [(20, kind)] * 24
+        assert ids == [earlier.pk]
+    meter, dropped = select_plant_meter(configuration.plant, start, end, NOW)
+    assert [(row.energy_mwh, row.quality) for row in meter] == [(20, "valid")] * 24
+    assert dropped == 0
+    assert latest_measurement_day(configuration, end, NOW, 0) == DAY
+
+
+def test_an_empty_reread_keeps_a_partial_answer_until_an_answer_with_readings_replaces_it(
+    source: tuple[PlantConfiguration, EpiasConnection],
+) -> None:
+    configuration, _ = source
+    partial = acquisition(source, values=["5", None, "7"])
+    acquisition(source, minute=1, values=[])
+    start, end = local_day_bounds(DAY, configuration.timezone)
+    rows, ids = select_measurements(configuration, start, end, NOW)
+    assert [(row.starts_at, row.energy_mwh) for row in rows] == [
+        (start, 5),
+        (start + timedelta(hours=2), 7),
+    ]
+    assert ids == [partial.pk]
+    zeros = acquisition(source, minute=2, values=["0"] * 24)
+    rows, ids = select_measurements(configuration, start, end, NOW)
+    assert [row.energy_mwh for row in rows] == [0] * 24
+    assert ids == [zeros.pk]
 
 
 def test_equal_energy_settlement_replaces_provisional_fingerprint(
@@ -300,3 +359,61 @@ def test_acquisitions_cannot_cross_configuration_boundaries(
         assert select_measurements(
             configuration, start, end, NOW, production_snapshot_ids=[snapshot.pk]
         ) == ([], [])
+
+
+def test_the_provisional_and_settlement_meters_are_read_apart_and_missing_stays_missing(
+    source: tuple[PlantConfiguration, EpiasConnection],
+) -> None:
+    configuration, connection = source
+    EpiasConnection.objects.filter(pk=connection.pk).update(revision=2)
+    connection.refresh_from_db()
+    current = (configuration, connection)
+    acquisition(current, values=["26"] * 24)
+    acquisition(current, "settlement_injection", values=["25"] * 24)
+    acquisition(current, minute=1, values=["27"] * 12 + [None] + ["27"] * 11)
+    newer = PlantConfiguration.objects.create(
+        production_start=plant_today(),
+        mounting_type="fixed",
+        region_id=configuration.plant.region_id,
+        plant=configuration.plant,
+        binding=configuration.binding,
+        region_revision=configuration.region_revision,
+        latitude=configuration.latitude,
+        longitude=configuration.longitude,
+        timezone=configuration.timezone,
+        revision=configuration.revision + 1,
+        measurement_basis="net_export",
+        created_by=configuration.created_by,
+    )
+    acquisition((newer, connection), minute=2, values=[None] * 13 + ["30"] + [None] * 10)
+    start, end = local_day_bounds(DAY, configuration.timezone)
+    ProductionObservation.objects.create(
+        plant=configuration.plant,
+        configuration=configuration,
+        starts_at=start + timedelta(hours=10),
+        ends_at=start + timedelta(hours=11),
+        energy_mwh=99,
+        source="meter",
+        recorded_by=configuration.created_by,
+    )
+    next_day = DAY + timedelta(days=1)
+    acquisition(current, day=next_day, values=["24"] * 24)
+    earlier_period = acquisition(current, "settlement_injection", day=next_day, values=["23"] * 24)
+    EpiasCollectionJob.objects.filter(pk=earlier_period.job_id).update(connection_revision=1)
+    _, next_end = local_day_bounds(next_day, configuration.timezone)
+
+    hours = meter_hours_by_source(configuration.plant, start, next_end, NOW)
+
+    def hour(index: int) -> datetime:
+        return start + timedelta(hours=index)
+
+    assert hours.provisional == {
+        **{hour(index): 27.0 for index in range(24) if index != 12},
+        hour(13): 30.0,
+        **{hour(index): 24.0 for index in range(24, 48)},
+    }
+    assert hours.settlement == {hour(index): 25.0 for index in range(24)}
+    rows, _ = select_measurements(configuration, start, end, NOW)
+    assert [(row.starts_at, row.energy_mwh) for row in rows] == [
+        (hour(index), 99.0 if index == 10 else 25.0) for index in range(24)
+    ]

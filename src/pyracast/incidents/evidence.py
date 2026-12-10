@@ -27,6 +27,9 @@ class IncidentEvidence:
     declared_dc_mw: float
     cancelled_at: datetime | None
 
+    def overlaps(self, start: datetime, end: datetime) -> bool:
+        return self.starts_at < end and (self.ends_at is None or self.ends_at > start)
+
 
 def _instant(value: object) -> datetime:
     if not isinstance(value, str):

@@ -235,7 +235,7 @@ export function Field({
     autoCapitalize?: string;
     autoCorrect?: string;
     spellCheck?: boolean;
-    inputMode?: "decimal";
+    inputMode?: "decimal" | "numeric";
     hint?: string;
     warningHint?: boolean;
     feedback?: FieldFeedback;

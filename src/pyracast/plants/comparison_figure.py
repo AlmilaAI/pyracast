@@ -1,9 +1,11 @@
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
 from pyracast.forecasts.faults import CALCULATION_FAULTS, log_fault
 from pyracast.forecasts.selection import day_total
+from pyracast.plants.compared_hours import hourly_forecast_values
 from pyracast.plants.day_reason import DayReason
 from pyracast.plants.method_outlook import Issue, past_method_issue, retrospective_value
 from pyracast.plants.models import MethodIssue, MethodIssueOrigin
@@ -43,3 +45,23 @@ def comparison_figure(issue: MethodIssue, *, context: str) -> Figure:
         forecast_id=issue.pk,
         intervals=tuple(result["intervals"]),
     )
+
+
+def usable_hourly_figure(
+    intervals: Sequence[Mapping[str, Any]],
+) -> dict[tuple[datetime, datetime], float]:
+    return {
+        interval: value
+        for interval, value in hourly_forecast_values(intervals).items()
+        if value is not None and value >= 0
+    }
+
+
+def issued_hourly_forecast(
+    issue: MethodIssue, *, context: str
+) -> dict[tuple[datetime, datetime], float]:
+    try:
+        return usable_hourly_figure(comparison_figure(issue, context=context).intervals)
+    except CALCULATION_FAULTS as error:
+        log_fault("plant", issue.plant_id, issue.target_date, context, error)
+        return {}

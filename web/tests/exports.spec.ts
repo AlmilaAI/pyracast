@@ -848,6 +848,7 @@ test("the technical details file names the location and technical details as the
                     state: "current",
                     dc_capacity_mw: 5,
                     export_limit_mw: 4,
+                    inverter_station_count: null,
                 },
             ],
         },

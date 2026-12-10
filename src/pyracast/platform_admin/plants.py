@@ -283,11 +283,13 @@ def save_plant_details(
             return None
         site = form.site
         values = site.capacity_values()
+        earliest = capacity[1][0]
         row = Row(
-            capacity[1][0].entry,
+            earliest.entry,
             cast(date, values.first_day),
             values.export_limit_mw,
             values.dc_capacity_mw,
+            earliest.inverter_station_count,
         )
         location = site.location()
         validate_location(**location)

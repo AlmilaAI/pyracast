@@ -17,12 +17,26 @@ export function capacityEnd(rows: readonly CapacityRow[], row: CapacityRow) {
     return next && endsBefore(next.first_day);
 }
 
-export function sameCapacity(left: CapacityRow, right: CapacityRow) {
+const mostStations = 100;
+
+// Blank is not declared (null); undefined is text that is not a whole number from 1 to 100.
+export function stationCount(text: string): number | null | undefined {
+    const value = text.trim();
+    if (!value) return null;
+    const count = /^\d+$/.test(value) ? Number(value) : 0;
+    return count >= 1 && count <= mostStations ? count : undefined;
+}
+
+function sameValues(left: CapacityRow, right: CapacityRow) {
     return (
-        left.first_day === right.first_day &&
         left.export_limit_mw === right.export_limit_mw &&
-        left.dc_capacity_mw === right.dc_capacity_mw
+        left.dc_capacity_mw === right.dc_capacity_mw &&
+        left.inverter_station_count === right.inverter_station_count
     );
+}
+
+export function sameCapacity(left: CapacityRow, right: CapacityRow) {
+    return left.first_day === right.first_day && sameValues(left, right);
 }
 
 function around(rows: readonly CapacityRow[], row: CapacityRow) {
@@ -66,15 +80,13 @@ export function capacityDeleteResult(
             lastDay: endsBefore(next!.first_day),
         } as const;
     }
-    const merged =
-        next &&
-        next.dc_capacity_mw === previous.dc_capacity_mw &&
-        next.export_limit_mw === previous.export_limit_mw;
+    const merged = next && sameValues(next, previous);
     return {
         kind: "continues",
         firstDay: row.first_day,
         exportLimit: previous.export_limit_mw,
         panelCapacity: previous.dc_capacity_mw,
+        stations: previous.inverter_station_count,
         ...(merged && { mergedDay: next.first_day }),
     } as const;
 }

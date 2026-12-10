@@ -297,6 +297,21 @@ def test_hosted_inputs_do_not_enter_customer_paths() -> None:
                 }
 
 
+def test_only_the_replay_loads_candidate_versions() -> None:
+    modules = dict(_modules())
+    assert "forecast_method.candidates" in modules
+    importers = {
+        source
+        for source, tree in modules.items()
+        for target, _ in _internal(tree, set(modules))
+        if target == "forecast_method.candidates"
+    }
+    assert importers == {
+        "method_forecasts.replay_reads",
+        "method_forecasts.management.commands.replay_forecast_method",
+    }
+
+
 def platform_constructions() -> set[str]:
     return {
         module

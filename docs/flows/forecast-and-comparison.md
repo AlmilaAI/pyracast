@@ -19,6 +19,6 @@ Comparison; `src/pyracast/plants/` serves both. They see only the forecast metho
 - Viewers see no money values; workspace administrators and support visits see modelled costs.
 - The EPİAŞ First KGÜP plan is compared only for plants in the market time zone with a confirmed meter
   basis and matching plant code, against a forecast issued by the cutoff in
-  `src/pyracast/plants/plan_comparison.py`.
+  `src/pyracast/plants/plan_source.py`.
 - A recorded company plan never changes: a repeat is accepted, missing costs may be added once, all else
   conflicts.

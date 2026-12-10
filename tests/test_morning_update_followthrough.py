@@ -267,6 +267,7 @@ def test_the_morning_alarm_reads_eligible_live_issues_after_the_deadline(
                     reference_at=REFERENCE,
                     origin=MethodIssueOrigin.LIVE,
                 )
+                type(job).objects.filter(pk=job.pk).update(status="succeeded", finished_at=catch_up)
                 at = catch_up + timedelta(seconds=30)
     if case == "before":
         at -= timedelta(seconds=1)
@@ -322,10 +323,12 @@ def late_check(
     *,
     fallbacks: dict[str, str] | None = None,
 ) -> None:
-    job, _ = MethodSlotJob.objects.get_or_create(
-        plant=plant, slot_at=reference, defaults={"available_at": reference}
-    )
     at = reference + timedelta(minutes=delay)
+    job, _ = MethodSlotJob.objects.update_or_create(
+        plant=plant,
+        slot_at=reference,
+        defaults={"available_at": reference, "status": SlotStatus.SUCCEEDED, "finished_at": at},
+    )
     MethodCheck.objects.create(
         job=job,
         check_at=at,

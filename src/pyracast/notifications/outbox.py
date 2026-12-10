@@ -37,6 +37,7 @@ from pyracast.mail.errors import (
 )
 from pyracast.mail.send import send
 from pyracast.notifications.event_messages import compose_event_mail
+from pyracast.notifications.transmitting import sender_at_work
 
 logger = logging.getLogger(__name__)
 
@@ -190,21 +191,28 @@ def _compose(mail: OutboundMail, now: datetime) -> EmailMultiAlternatives | Outb
     return compose_account_mail(mail, code)
 
 
+def _ended(mail: OutboundMail, now: datetime) -> bool:
+    if expired(mail, now):
+        _recover(mail, now)
+        return True
+    if mail.expires_at <= now:
+        _finish(mail, OutboundMailStatus.SKIPPED, OutboundMailError.EXPIRED, now)
+        return True
+    return False
+
+
 def _authorize(
     mail_id: int, token: uuid.UUID, clock: Callable[[], datetime], message: EmailMultiAlternatives
 ) -> bool:
     """Runs on the open connection, just before the mail transaction: re-checks the lease and
-    the intent, renders the message in memory and sets the transmit marker."""
+    the intent, renders the message in memory, checks them again on a fresh reading, since the
+    budget lock and the composition may outlast the lease, and sets the transmit marker to it."""
     with transaction.atomic():
         mail = OutboundMail.objects.select_for_update().filter(pk=mail_id).first()
         now = clock()
         if mail is None or not carries(mail, token, OutboundMailStatus.SENDING):
             return False
-        if expired(mail, now):
-            _recover(mail, now)
-            return False
-        if mail.expires_at <= now:
-            _finish(mail, OutboundMailStatus.SKIPPED, OutboundMailError.EXPIRED, now)
+        if _ended(mail, now):
             return False
         if mail.kind in ANONYMOUS_MAIL and not _anonymous_budget_left(now):
             _finish(mail, OutboundMailStatus.SKIPPED, OutboundMailError.BUDGET_EXHAUSTED, now)
@@ -212,6 +220,8 @@ def _authorize(
         composed = _compose(mail, now)
         if isinstance(composed, OutboundMailError):
             _finish(mail, OutboundMailStatus.SKIPPED, composed, now)
+            return False
+        if _ended(mail, now := clock()):
             return False
         message.subject, message.body, message.to = composed.subject, composed.body, composed.to
         message.from_email, message.extra_headers = composed.from_email, composed.extra_headers
@@ -255,37 +265,41 @@ def send_outbound_mail(mail_id: int, now: datetime) -> bool:
     message = EmailMultiAlternatives(to=[mail.recipient])
     transmitting = False
 
-    def before_send() -> bool:
-        nonlocal transmitting
-        transmitting = _authorize(mail_id, token, clock, message)
-        return transmitting
+    with sender_at_work() as at_work:
 
-    try:
-        send(message, before_send=before_send)
-    except SendCancelledError:
-        return False
-    except PermanentlyNotSentError as error:
-        outcome, code = OutboundMailStatus.FAILED, str(error.code)
-    except NotSentError as error:
-        outcome, code = OutboundMailStatus.RETRY, str(error.code)
-    except DeliveryUncertainError:
-        outcome, code = OutboundMailStatus.UNCERTAIN, str(MailFailure.OUTCOME_UNCERTAIN)
-    except Exception as error:
-        logger.warning(
-            "outbound_mail_send_failed mail_id=%s kind=%s error_type=%s transmitting=%s",
-            mail_id,
-            mail.kind,
-            type(error).__name__,
-            transmitting,
-        )
-        outcome, code = (
-            (OutboundMailStatus.UNCERTAIN, str(MailFailure.OUTCOME_UNCERTAIN))
-            if transmitting
-            else (OutboundMailStatus.RETRY, str(MailFailure.NOT_SENT))
-        )
-    else:
-        outcome, code = OutboundMailStatus.SENT, ""
-    return _record(mail_id, token, clock(), outcome, code)
+        def before_send() -> bool:
+            nonlocal transmitting
+            with transaction.atomic():
+                at_work.take()
+                transmitting = _authorize(mail_id, token, clock, message)
+            return transmitting
+
+        try:
+            send(message, before_send=before_send)
+        except SendCancelledError:
+            return False
+        except PermanentlyNotSentError as error:
+            outcome, code = OutboundMailStatus.FAILED, str(error.code)
+        except NotSentError as error:
+            outcome, code = OutboundMailStatus.RETRY, str(error.code)
+        except DeliveryUncertainError:
+            outcome, code = OutboundMailStatus.UNCERTAIN, str(MailFailure.OUTCOME_UNCERTAIN)
+        except Exception as error:
+            logger.warning(
+                "outbound_mail_send_failed mail_id=%s kind=%s error_type=%s transmitting=%s",
+                mail_id,
+                mail.kind,
+                type(error).__name__,
+                transmitting,
+            )
+            outcome, code = (
+                (OutboundMailStatus.UNCERTAIN, str(MailFailure.OUTCOME_UNCERTAIN))
+                if transmitting
+                else (OutboundMailStatus.RETRY, str(MailFailure.NOT_SENT))
+            )
+        else:
+            outcome, code = OutboundMailStatus.SENT, ""
+        return _record(mail_id, token, clock(), outcome, code)
 
 
 def end_expired_mail(now: datetime, limit: int = 100, *, eligible: Q | None = None) -> int:

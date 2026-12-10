@@ -3,10 +3,10 @@ from typing import TYPE_CHECKING
 
 from django.conf import settings
 from django.db import models
-from django.db.models import F, Q
+from django.db.models import F, Q, Value
 from django.utils.translation import gettext_lazy
 
-from pyracast.db import choices_check, lease_check
+from pyracast.db import JsonPathExists, choices_check, lease_check
 from pyracast.metering.lookup_models import EicLookup as EicLookup
 from pyracast.metering.lookup_models import EicVerification as EicVerification
 from pyracast.metering.market_calls import MarketCall
@@ -315,6 +315,13 @@ class EpiasSnapshot(models.Model):
                 name="%(class)s_connection_idx",
             ),
         )
+
+
+def carries_reading() -> Q:
+    # Must agree with decode_provider_reading on which stored row is a reading.
+    return Q(
+        JsonPathExists("readings", Value("$[*] ? (@.total_mwh != null && !(@.reported == false))"))
+    )
 
 
 class OfficialScheduleJob(models.Model):

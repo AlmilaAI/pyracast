@@ -24,6 +24,7 @@ const past: Row = {
     first_day: "2025-10-23",
     export_limit_mw: 93.01,
     dc_capacity_mw: 121.08,
+    inverter_station_count: null,
     state: "past",
 };
 const current: Row = {
@@ -31,6 +32,7 @@ const current: Row = {
     first_day: "2026-03-08",
     export_limit_mw: 100,
     dc_capacity_mw: 130.48,
+    inverter_station_count: null,
     state: "current",
 };
 const planned: Row = {
@@ -38,6 +40,7 @@ const planned: Row = {
     first_day: "2027-01-01",
     export_limit_mw: 110,
     dc_capacity_mw: 139,
+    inverter_station_count: null,
     state: "planned",
 };
 const added: Row = {
@@ -45,6 +48,7 @@ const added: Row = {
     first_day: "2025-11-01",
     export_limit_mw: 95,
     dc_capacity_mw: 121.08,
+    inverter_station_count: null,
     state: "past",
 };
 const settings = "/app/w/1/plants/11/settings/";
@@ -130,6 +134,10 @@ function fields(page: Page) {
         date: capacity.getByLabel("Applies from"),
         limit: capacity.getByLabel("Grid export limit (MW)", { exact: true }),
         panels: capacity.getByLabel("Panel capacity (MWp)", { exact: true }),
+        stations: capacity.getByLabel(
+            "Number of inverter stations (optional)",
+            { exact: true },
+        ),
         save: capacity.getByRole("button", { name: "Save", exact: true }),
         cancel: capacity.getByRole("button", { name: "Cancel", exact: true }),
         remove: capacity.getByRole("button", { name: "Delete", exact: true }),
@@ -261,6 +269,7 @@ test("adding capacity prefills as of the chosen day and keeps a typed value and 
             first_day: "2025-11-01",
             export_limit_mw: 95,
             dc_capacity_mw: 121.08,
+            inverter_station_count: null,
         },
     ]);
     await expect.poll(reads).toBeGreaterThan(beforeSave);
@@ -425,6 +434,7 @@ test("a delete opened after the list refreshed sends the revision the correction
         first_day: "2025-10-10",
         export_limit_mw: 90,
         dc_capacity_mw: 115,
+        inverter_station_count: null,
         state: "past",
     };
     const changed = [{ ...current, dc_capacity_mw: 140 }, past, older];
@@ -560,6 +570,7 @@ test("a delete conflict on a changed row clears an unanswered save and saves the
         first_day: "2026-03-08",
         export_limit_mw: 98,
         dc_capacity_mw: 136,
+        inverter_station_count: null,
     });
 });
 
@@ -622,6 +633,7 @@ test("a delete conflict compares the server's row with the polled delete target 
             first_day: "2026-03-08",
             export_limit_mw: 100,
             dc_capacity_mw: 131,
+            inverter_station_count: null,
         },
     ]);
 });
@@ -701,6 +713,7 @@ test("a moved correction refused for a nearby change keeps the typed day and val
             first_day: "2027-02-01",
             export_limit_mw: 105,
             dc_capacity_mw: 130.48,
+            inverter_station_count: null,
         },
     ]);
 });
@@ -808,6 +821,7 @@ test("a correction refused because the row itself changed takes every value from
         first_day: "2026-03-08",
         export_limit_mw: 96,
         dc_capacity_mw: 140,
+        inverter_station_count: null,
     });
 });
 
@@ -869,6 +883,7 @@ for (const scenario of [
             first_day: "2025-10-23",
             export_limit_mw: 95,
             dc_capacity_mw: 121.08,
+            inverter_station_count: null,
         });
     });
 }
@@ -908,6 +923,7 @@ test("an open Add uses polled capacity values and keeps the typed limit and focu
             first_day: "2026-12-10",
             export_limit_mw: 96,
             dc_capacity_mw: 140,
+            inverter_station_count: null,
         },
     ]);
 });
@@ -950,6 +966,7 @@ test("an unanswered capacity change can be sent again with the same body and rev
             first_day: "2025-11-01",
             export_limit_mw: 95,
             dc_capacity_mw: 121.08,
+            inverter_station_count: null,
         },
         {
             operation: "add",
@@ -957,6 +974,7 @@ test("an unanswered capacity change can be sent again with the same body and rev
             first_day: "2025-11-01",
             export_limit_mw: 95,
             dc_capacity_mw: 121.08,
+            inverter_station_count: null,
         },
     ]);
 });
@@ -1404,6 +1422,168 @@ test("the capacity editor spaces its actions and shows programmatic row focus on
     expect(
         await saved.evaluate((node) => getComputedStyle(node).outlineWidth),
     ).toBe("3px");
+});
+
+const counted: Row = { ...current, inverter_station_count: 28 };
+
+for (const { language, heading, line } of [
+    {
+        language: "en",
+        heading: "Capacity",
+        line: "Export limit 100 MW · Panel capacity 130.48 MWp · 28 inverter stations",
+    },
+    {
+        language: "tr",
+        heading: "Kurulu güç",
+        line: "Veriş sınırı 100 MW · Panel gücü 130,48 MWp · 28 inverter istasyonu",
+    },
+] as const) {
+    test(`a row shows its station count on a phone in ${language}`, async ({
+        page,
+    }) => {
+        await page.setViewportSize({ width: 360, height: 800 });
+        await mockCapacity(page, { language, rows: [counted, past] });
+        await page.goto(settings);
+        const capacity = page.locator("section").filter({
+            has: page.getByRole("heading", { name: heading, exact: true }),
+        });
+        await expect(capacity.getByText(line, { exact: true })).toBeVisible();
+        await expect(
+            capacity.getByText(/inverter (stations?|istasyonu)/),
+        ).toHaveCount(1);
+        expect(
+            await page.evaluate(() => document.documentElement.scrollWidth),
+        ).toBe(360);
+    });
+}
+
+test("correcting the export limit of a row sends its station count back unchanged", async ({
+    page,
+}) => {
+    await mockCapacity(page, { rows: [counted, past] });
+    const writes: Operation[] = [];
+    await page.route("**/plants/21/capacity/", (route) => {
+        writes.push(route.request().postDataJSON());
+        return route.fulfill({
+            json: snapshot([{ ...counted, export_limit_mw: 96 }, past], 4),
+        });
+    });
+    const form = await openCapacity(page);
+    await form.row(/Since 8 March 2026/).click();
+    await expect(form.stations).toHaveValue("28");
+    await form.limit.fill("96");
+    await form.save.click();
+    await expect(savedReceipt(form)).toBeVisible();
+    expect(writes).toEqual([
+        {
+            operation: "correct",
+            revision: 3,
+            entry: 2,
+            first_day: "2026-03-08",
+            export_limit_mw: 96,
+            dc_capacity_mw: 130.48,
+            inverter_station_count: 28,
+        },
+    ]);
+});
+
+test("clearing the station count of a row sends it as not declared", async ({
+    page,
+}) => {
+    await mockCapacity(page, { rows: [counted, past] });
+    const writes: Operation[] = [];
+    await page.route("**/plants/21/capacity/", (route) => {
+        writes.push(route.request().postDataJSON());
+        return route.fulfill({ json: snapshot([current, past], 4) });
+    });
+    const form = await openCapacity(page);
+    await form.row(/Since 8 March 2026/).click();
+    await form.stations.fill("");
+    await form.save.click();
+    await expect(savedReceipt(form)).toBeVisible();
+    expect(writes).toEqual([
+        {
+            operation: "correct",
+            revision: 3,
+            entry: 2,
+            first_day: "2026-03-08",
+            export_limit_mw: 100,
+            dc_capacity_mw: 130.48,
+            inverter_station_count: null,
+        },
+    ]);
+});
+
+for (const { before, result } of [
+    {
+        before: 20,
+        result: "From 8 March 2026: export limit 100 MW · Panel capacity 130.48 MWp · 20 inverter stations.",
+    },
+    {
+        before: null,
+        result: "From 8 March 2026: export limit 100 MW · Panel capacity 130.48 MWp.",
+    },
+]) {
+    test(`deleting a row that changed only the station count shows the count that continues (${before ?? "none"})`, async ({
+        page,
+    }) => {
+        const earlier: Row = {
+            ...past,
+            export_limit_mw: 100,
+            dc_capacity_mw: 130.48,
+            inverter_station_count: before,
+        };
+        await mockCapacity(page, { rows: [counted, earlier] });
+        const form = await openCapacity(page);
+        await form.row(/Since 8 March 2026/).click();
+        await form.remove.click();
+        await expect(
+            form.capacity.getByRole("region", { name: "Delete this change?" }),
+        ).toContainText(result);
+    });
+}
+
+test("a station count must be a whole number from 1 to 100 before it is sent", async ({
+    page,
+}) => {
+    await mockCapacity(page);
+    const writes: Operation[] = [];
+    await page.route("**/plants/21/capacity/", (route) => {
+        writes.push(route.request().postDataJSON());
+        return route.fulfill({ json: snapshot([counted, past], 4) });
+    });
+    const form = await openCapacity(page);
+    await form.row(/Since 8 March 2026/).click();
+    await expect(form.stations).toHaveValue("");
+    for (const text of ["2.5", "0", "101", "text"]) {
+        await form.stations.fill(text);
+        await form.save.click();
+        await expect(form.stations).toHaveJSProperty(
+            "validationMessage",
+            "Enter a whole number from 1 to 100.",
+        );
+        await expect(form.stations).toHaveAttribute("aria-invalid", "true");
+        await expect(form.stations).toHaveAccessibleDescription(
+            "Enter a whole number from 1 to 100.",
+        );
+    }
+    expect(writes).toEqual([]);
+    await form.stations.fill("28");
+    await expect(form.stations).not.toHaveAttribute("aria-invalid");
+    await expect(form.stations).toHaveAccessibleDescription("");
+    await form.save.click();
+    await expect(savedReceipt(form)).toBeVisible();
+    expect(writes).toEqual([
+        {
+            operation: "correct",
+            revision: 3,
+            entry: 2,
+            first_day: "2026-03-08",
+            export_limit_mw: 100,
+            dc_capacity_mw: 130.48,
+            inverter_station_count: 28,
+        },
+    ]);
 });
 
 test("read-only technical details use the Turkish inverter wording", async ({

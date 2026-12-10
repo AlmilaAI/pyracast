@@ -93,6 +93,9 @@ msgstr "Teslimat gününün başlangıcını aşmayan, geçmiş bir karar zaman�
 msgid "Enter a value above 0."
 msgstr "0'dan büyük bir değer girin."
 
+msgid "Enter a whole number from 1 to 100."
+msgstr "1 ile 100 arasında bir tam sayı girin."
+
 msgid "Enter both directional costs and the currency together."
 msgstr "Eksik ve fazla üretim maliyetlerini para birimiyle birlikte girin."
 

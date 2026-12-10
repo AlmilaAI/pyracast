@@ -79,8 +79,17 @@ def latest_facts(plant: Plant, as_of: datetime) -> PlantMethodFacts | None:
     )
 
 
-def _slot_on(day: date) -> Slot:
+def day_ahead_slot(day: date) -> Slot:
     return Slot(day, datetime.combine(day - DAY, MORNING_UTC))
+
+
+def first_morning_at(plant: Plant) -> datetime | None:
+    return (
+        MethodSlotJob.objects.filter(plant=plant)
+        .order_by("slot_at")
+        .values_list("slot_at", flat=True)
+        .first()
+    )
 
 
 def _period(
@@ -97,12 +106,7 @@ def _period(
     first = max(
         SINGLE_RUNS_FROM.date() + 2 * DAY, history_start(facts.history_from, capacity) + 60 * DAY
     )
-    first_job = (
-        MethodSlotJob.objects.filter(plant=plant)
-        .order_by("slot_at")
-        .values_list("slot_at", flat=True)
-        .first()
-    )
+    first_job = first_morning_at(plant)
     boundary = facts.recorded_at if first_job is None else first_job
     first_issue = (
         MethodIssue.objects.filter(
@@ -119,7 +123,7 @@ def _period(
     last = min(today - DAY, boundary.astimezone(zone).date() + DAY)
     if first_issue is not None:
         last = min(last, first_issue - DAY)
-    if _slot_on(last).slot_at >= boundary:
+    if day_ahead_slot(last).slot_at >= boundary:
         last -= DAY
     if last < first:
         return None
@@ -167,7 +171,7 @@ def _requested_slots(
     days = (last - first).days + 1
     if days > MAX_UNITS:
         raise DomainError(ErrorCode.INVALID_REQUEST, field="last_day")
-    return tuple(_slot_on(first + offset * DAY) for offset in range(days))
+    return tuple(day_ahead_slot(first + offset * DAY) for offset in range(days))
 
 
 def issue_keys(plant: Plant) -> QuerySet[MethodIssue]:
@@ -340,7 +344,7 @@ def _default_days(plant: Plant, period: Period) -> tuple[date, date] | None:
     missing = [
         slot.target_date
         for offset in range(days)
-        if (slot := _slot_on(period.first + offset * DAY)) not in held
+        if (slot := day_ahead_slot(period.first + offset * DAY)) not in held
     ]
     if not missing:
         return None

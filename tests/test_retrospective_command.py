@@ -303,6 +303,36 @@ def test_trial_emits_a_refusal_when_its_vintage_has_no_configuration(
     assert not MethodIssue.objects.exists()
 
 
+def test_trial_refuses_a_vintage_before_reading_the_weather_access(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from pyracast.plants.models import PlantConfiguration
+
+    system, plant, facts = retrospective_plant(monkeypatch)
+    assert plant.current_configuration_id is not None
+    PlantConfiguration.objects.filter(pk=plant.current_configuration_id).update(
+        created_at=NOW + timedelta(seconds=1)
+    )
+
+    def unread() -> None:
+        raise AssertionError("A refused vintage must not read the weather access.")
+
+    monkeypatch.setattr("pyracast.method_forecasts.retrospective_runtime.configured_access", unread)
+    (line,) = lines(
+        system.admin.username,
+        facts,
+        "--retrospective",
+        "trial",
+        "--from",
+        DAY.isoformat(),
+        "--to",
+        DAY.isoformat(),
+        "--time",
+        TIMES[0],
+    )
+    assert line["status"] == "no_configuration"
+
+
 def moved_to_another_cell(region_id: int, **changes: object) -> None:
     Region.objects.filter(pk=region_id).update(
         latitude=39.5, longitude=35.5, revision=F("revision") + 1, **changes

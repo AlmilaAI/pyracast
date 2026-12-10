@@ -734,13 +734,13 @@ def test_an_application_container_the_engine_is_restarting_is_left_to_finish(
 @pytest.mark.parametrize(
     ("failure", "left", "healed"),
     [
-        (states(worker="unhealthy"), watchdog.HEAL_STOP_SECONDS + 5, False),
-        (states(worker="unhealthy"), watchdog.HEAL_STOP_SECONDS + 15, True),
-        (states(api="missing"), 5, False),
-        (states(api="missing"), 15, True),
+        (states(worker="unhealthy"), watchdog.HEAL_STOP_SECONDS + 15, False),
+        (states(worker="unhealthy"), watchdog.HEAL_STOP_SECONDS + 25, True),
+        (states(api="missing"), 15, False),
+        (states(api="missing"), 25, True),
     ],
 )
-def test_a_heal_starts_only_with_time_left_for_the_stop_and_the_inspection_after_it(
+def test_a_heal_starts_only_with_time_left_for_the_stop_the_start_and_the_inspection_after_it(
     watched: Host,
     monkeypatch: pytest.MonkeyPatch,
     failure: dict[str, str],
@@ -859,6 +859,60 @@ def test_a_stage_that_hangs_still_starts_and_reports_what_earlier_stages_healed(
         "pyracast_watchdog_step_failed"
     )
     assert watched.marks() == {"api": [UPTIME], "worker": [UPTIME], "notifications": [UPTIME]}
+    assert watched.heartbeat() == {"state": "runtime_failed"}
+
+
+def test_a_hung_restart_still_starts_the_service_its_stage_only_had_to_start(
+    watched: Host, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    clock = run_clock(monkeypatch)
+
+    def hung_worker_stop(command: list[str], **options: Any) -> subprocess.CompletedProcess[str]:
+        answer = watched.run(command, **options)
+        if command[-2:] == ["60", "worker"]:
+            clock[0] += options["timeout"]
+            raise subprocess.TimeoutExpired(command, options["timeout"])
+        return answer
+
+    monkeypatch.setattr(subprocess, "run", hung_worker_stop)
+    stuck = states(api="exited", worker="unhealthy")
+    watched.snapshots = [stuck, stuck, states(worker="unhealthy")]
+
+    assert watchdog.main() == 1
+    (restart,) = watched.compose("restart", "--timeout", "60", "worker")
+    spent = json.loads(watched.budgets[watched.commands.index(restart)] or "{}")
+    assert spent["heals"] == {"api": [UPTIME], "worker": [UPTIME]}
+    assert watched.heals()[-1] == start_command("api")
+    assert watched.details("pyracast_runtime_restarted") == restarted(api="exited")
+    assert watched.heartbeat() == {"state": "runtime_failed"}
+
+
+def test_the_inspection_keeps_its_time_after_a_start_that_hangs(
+    watched: Host, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    clock = run_clock(monkeypatch)
+
+    def hung(command: list[str], **options: Any) -> subprocess.CompletedProcess[str]:
+        answer = watched.run(command, **options)
+        if command[-2:] == ["60", "notifications"] or "up" in command:
+            clock[0] += options["timeout"]
+            raise subprocess.TimeoutExpired(command, options["timeout"])
+        return answer
+
+    monkeypatch.setattr(subprocess, "run", hung)
+    stuck = states(worker="unhealthy", notifications="unhealthy")
+    watched.snapshots = [stuck, stuck, states(notifications="unhealthy")]
+
+    assert watchdog.main() == 1
+    (start,) = [index for index, command in enumerate(watched.commands) if "up" in command]
+    inspection = [
+        watched.timeouts[index]
+        for index, command in enumerate(watched.commands)
+        if index > start and command[:2] == ["docker", "inspect"]
+    ]
+    assert inspection
+    assert min(inspection) >= watchdog.INSPECTION_SECONDS
+    assert watched.details("pyracast_runtime_restarted") == restarted(worker="unhealthy")
     assert watched.heartbeat() == {"state": "runtime_failed"}
 
 
@@ -2169,13 +2223,16 @@ def test_every_command_gets_only_the_time_left_before_the_shared_deadline(
 
     assert watchdog.main() == 0
     assert len(watched.timeouts) > 8
-    assert watched.timeouts == [
-        watchdog.DEADLINE_SECONDS - 10 * index for index in range(len(watched.timeouts))
-    ]
     ((index, start),) = [
         (index, command)
         for index, command in enumerate(watched.commands)
         if "--wait-timeout" in command
+    ]
+    assert watched.timeouts == [
+        watchdog.DEADLINE_SECONDS
+        - 10 * position
+        - (watchdog.INSPECTION_SECONDS if position == index else 0)
+        for position in range(len(watched.timeouts))
     ]
     assert int(start[start.index("--wait-timeout") + 1]) == watched.timeouts[index] - 10
 

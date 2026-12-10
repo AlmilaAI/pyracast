@@ -17,7 +17,7 @@ from pyracast.background.failures import log_failure
 from pyracast.background.lease import held, owns, release, take
 from pyracast.background.retry_policy import RETROSPECTIVE_UNIT
 from pyracast.forecast_method.contract import MethodInput
-from pyracast.openmeteo.access import configured_access
+from pyracast.openmeteo.access import Mode, configured_access
 from pyracast.openmeteo.client import OpenMeteoError
 from pyracast.plants.models import (
     MethodIssue,
@@ -56,6 +56,37 @@ class RetrospectiveResult:
     reason: MethodIssueStatus | None
 
 
+@dataclass(frozen=True)
+class PastConfiguration:
+    configuration: PlantConfiguration
+    assumed: bool
+
+
+def past_configuration(
+    plant: Plant,
+    facts: PlantMethodFacts,
+    capacity: PlantCapacity,
+    slot_at: datetime,
+    known_by: datetime,
+) -> PastConfiguration | MethodIssueStatus:
+    configurations = PlantConfiguration.objects.filter(plant=plant, created_at__lte=known_by)
+    configuration = configurations.filter(created_at__lte=slot_at).order_by("-revision").first()
+    assumed = configuration is None
+    if assumed:
+        configuration = configurations.order_by("revision").first()
+    reason = refusal(configuration, capacity, facts, plant.region)
+    if reason is not None:
+        return reason
+    return PastConfiguration(cast(PlantConfiguration, configuration), assumed)
+
+
+def past_weather_site(
+    plant: Plant, facts: PlantMethodFacts, capacity: PlantCapacity, slot_at: datetime, mode: Mode
+) -> WeatherSite:
+    facts.plant = plant
+    return WeatherSite(plant_facts(plant.region, facts, capacity), facts, capacity, slot_at, mode)
+
+
 def compute_retrospective(
     plant: Plant,
     facts: PlantMethodFacts,
@@ -64,32 +95,24 @@ def compute_retrospective(
     known_by: datetime,
     elapsed: Callable[[], float],
 ) -> RetrospectiveResult:
-    configurations = PlantConfiguration.objects.filter(plant=plant, created_at__lte=known_by)
-    configuration = configurations.filter(created_at__lte=slot_at).order_by("-revision").first()
-    assumed = configuration is None
-    if assumed:
-        configuration = configurations.order_by("revision").first()
-    reason = refusal(configuration, capacity, facts, plant.region)
-    if reason is not None:
-        return RetrospectiveResult([], None, reason)
-    configuration = cast(PlantConfiguration, configuration)
-    facts.plant = plant
-    region = plant.region
-    site = WeatherSite(
-        plant_facts(region, facts, capacity), facts, capacity, slot_at, configured_access().mode
-    )
-    day = horizons(slot_at, region.timezone)[0]
+    chosen = past_configuration(plant, facts, capacity, slot_at, known_by)
+    if isinstance(chosen, MethodIssueStatus):
+        return RetrospectiveResult([], None, chosen)
+    site = past_weather_site(plant, facts, capacity, slot_at, configured_access().mode)
+    day = horizons(slot_at, plant.region.timezone)[0]
     try:
         prepared = prepare(site, known_by, {}, meter_known_by=known_by, target_days=(day,))
     except ValueError as error:
         log_failure(logger, "method_inputs_failed", error, plant_id=plant.pk)
         return RetrospectiveResult([], None, MethodIssueStatus.METHOD_ERROR)
-    rows = issue.compute_rows(site, configuration, prepared, elapsed, retry_database_errors=True)
+    rows = issue.compute_rows(
+        site, chosen.configuration, prepared, elapsed, retry_database_errors=True
+    )
     reason = None
     for row in rows:
         row.origin = MethodIssueOrigin.RETROSPECTIVE
         row.cutoff_at = issue.site_cutoff(row.target_date, site.plant)
-        row.diagnostics["configuration_assumed"] = assumed
+        row.diagnostics["configuration_assumed"] = chosen.assumed
         if row.status != MethodIssueStatus.ISSUED:
             reason = MethodIssueStatus(row.status)
     return RetrospectiveResult(rows, prepared.inputs, reason)

@@ -245,6 +245,7 @@ def test_changing_total_between_pages_is_rejected() -> None:
         {"total": -1},
         {"total": float("nan")},
         {"total": float("inf")},
+        {"total": 10**309},
         {"sun": -1},
     ],
 )

@@ -295,6 +295,29 @@ def test_a_capacity_recheck_restarts_the_scan_at_the_history_limit_without_its_d
     assert "recheck_until" not in scan.checkpoint
 
 
+@pytest.mark.parametrize(
+    ("change", "rechecked"),
+    [({"inverter_station_count": 28}, False), ({"dc_capacity_mw": 131}, True)],
+    ids=["station-count", "panel-capacity"],
+)
+def test_only_a_changed_limit_rechecks_scanned_history_while_every_save_supersedes_runs(
+    capacity_site: CapacitySite, change: dict[str, Any], rechecked: bool
+) -> None:
+    site = capacity_site
+    scan = processed_scan(site)
+    held = (scan.processed_through, scan.checkpoint, scan.next_scan_at)
+    run = request_run(site.system, site.plant)
+    response = site.save("correct", entry=2, **(SECOND | change))
+    assert response.status_code == 200, response.content
+    scan.refresh_from_db()
+    if rechecked:
+        assert scan.processed_through == TODAY - timedelta(days=401)
+    else:
+        assert (scan.processed_through, scan.checkpoint, scan.next_scan_at) == held
+    run.refresh_from_db()
+    assert run.status == "superseded"
+
+
 def test_capacity_added_before_scan_history_rewinds_to_the_history_limit(
     capacity_site: CapacitySite,
 ) -> None:
@@ -410,8 +433,13 @@ def test_capacity_history_corrections_restart_the_scan_and_keep_decided_candidat
     assert scan.checkpoint == before
 
 
+@pytest.mark.parametrize(
+    ("operation", "values"),
+    [("add", FUTURE), ("correct", {"entry": 2, **SECOND, "inverter_station_count": 28})],
+    ids=["planned-row", "station-count"],
+)
 def test_a_scan_claimed_before_a_capacity_save_cannot_publish(
-    capacity_site: CapacitySite,
+    capacity_site: CapacitySite, operation: str, values: dict[str, Any]
 ) -> None:
     site = capacity_site
     assert site.plant.current_configuration_id is not None
@@ -426,7 +454,7 @@ def test_a_scan_claimed_before_a_capacity_save_cannot_publish(
     claim = _claim(scan.pk, MORNING)
     assert claim is not None
     evaluated = evaluate_claim(claim, MORNING)
-    response = site.save("add", **FUTURE)
+    response = site.save(operation, **values)
     assert response.status_code == 200, response.content
     _publish(claim, evaluated, MORNING)
     scan.refresh_from_db()
