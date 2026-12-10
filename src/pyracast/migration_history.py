@@ -49,6 +49,7 @@ HISTORY: tuple[tuple[str, str], ...] = (
     ("incidents", "0007_declared_panel_capacity"),
     ("incidents", "0008_outage_candidate_retirement"),
     ("incidents", "0009_outage_effect"),
+    ("incidents", "0010_detection_restart_debt"),
     ("metering", "0001_initial"),
     ("metering", "0002_epias_vocabulary_choices"),
     ("metering", "0003_lease_check_and_snapshot_trigger"),
