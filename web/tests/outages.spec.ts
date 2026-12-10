@@ -2304,6 +2304,44 @@ test("a day after today is refused before it is sent", async ({ page }) => {
     expect(state.incident()).toBeNull();
 });
 
+test("a Turkish administrator is sent to the section named Kurulu güç for a station count", async ({
+    page,
+}) => {
+    await workspace(page, false, { stations: null, language: "tr" });
+    await openStationsForm(page, stationWords.tr);
+    await expect(
+        page.getByRole("link", {
+            name: "Önce Kurulu güç bölümüne inverter istasyonu sayısını girin.",
+            exact: true,
+        }),
+    ).toBeVisible();
+});
+
+test("the station help shows only with the stations effect", async ({
+    page,
+}) => {
+    await workspace(page);
+    await page.getByRole("button", { name: "Outages", exact: true }).click();
+    await page
+        .getByRole("button", { name: "Report outage", exact: true })
+        .click();
+    const reporting = page.getByText(
+        "Record each fault separately. A station named in two records counts once.",
+        { exact: true },
+    );
+    const editing = page.getByText(
+        /^When the stations are back, end this outage/,
+    );
+    await expect(page.getByLabel("Start", { exact: true })).toBeVisible();
+    await expect(reporting).toHaveCount(0);
+    await expect(editing).toHaveCount(0);
+    await page
+        .getByLabel("Effect")
+        .selectOption({ label: "Inverter stations out" });
+    await expect(reporting).toBeVisible();
+    await expect(editing).toHaveCount(0);
+});
+
 test("changing the effect keeps the period the operator entered", async ({
     page,
 }) => {
