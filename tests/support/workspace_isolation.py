@@ -873,6 +873,8 @@ PERIOD = {
     "start_date": local_day(METERED_DAY).isoformat(),
     "end_date": local_day(METERED_DAY + 1).isoformat(),
 }
+# B's last capacity row as the positive correction leaves it.
+CORRECTED_ROW = Row(ROWS[-1].entry, ROWS[-1].first_day, 76, 95, 12)
 
 
 def _candidate_revision(objects: WorkspaceObjects) -> int:
@@ -1091,10 +1093,16 @@ CASES: Mapping[tuple[str, str], IsolationCase] = {
                         "operation": "correct",
                         "revision": values["body:/revision"],
                         "entry": values["body:/entry"],
-                        "first_day": ROWS[-1].first_day.isoformat(),
-                        "dc_capacity_mw": 95,
-                        "export_limit_mw": 76,
+                        "first_day": CORRECTED_ROW.first_day.isoformat(),
+                        "dc_capacity_mw": CORRECTED_ROW.dc_capacity_mw,
+                        "export_limit_mw": CORRECTED_ROW.export_limit_mw,
+                        "inverter_station_count": CORRECTED_ROW.inverter_station_count,
                     }
+                ),
+                Outcome(
+                    200,
+                    stored=lambda objects: capacity_rows(capacity_of(objects.plant)),
+                    stored_as=lambda _objects: (*ROWS[:-1], CORRECTED_ROW),
                 ),
                 unknown=INVALID,
                 name="correct",
@@ -1332,7 +1340,7 @@ INVITEE = (
     "An e-mail address; members are matched within the path's workspace, while an address's"
     " recent-invitation budget is shared by every workspace: tests/test_invitation_limits.py."
 )
-AMOUNT = "An amount or a currency code."
+AMOUNT = "An amount, a count or a currency code."
 FILE = "The name and digest of the caller's own file."
 CAPABILITY = "The token is a capability for its bearer: tests/test_invitation_{}.py."
 INCIDENT_VALUES = ("/title", "/notes", "/starts_at", "/ends_at")
@@ -1407,7 +1415,11 @@ NOT_REFERENCES: Mapping[tuple[str, str, str], str] = {
             | {"/expected_revision": VERSION}
         ),
     ),
-    (PLANT + "capacity/", "POST", "body:/first_day"): TIME,
+    **_noted(
+        PLANT + "capacity/",
+        "POST",
+        _body({"/first_day": TIME, "/inverter_station_count": AMOUNT}),
+    ),
     **_noted(
         PLANT + "change-requests/incidents/",
         "POST",
