@@ -10,6 +10,7 @@ from zoneinfo import ZoneInfo
 import numpy as np
 
 from pyracast.forecast_method.contract import (
+    DatedFacts,
     Member,
     MemberRun,
     MeterHour,
@@ -248,3 +249,7 @@ def history_digest(history: tuple[MemberRun, ...]) -> str:
 
 def meter_digest(meter: tuple[MeterHour, ...]) -> str:
     return _digest([vars(hour) for hour in meter])
+
+
+def facts_digest(facts: tuple[DatedFacts, ...]) -> str:
+    return _digest([vars(fact) for fact in facts])

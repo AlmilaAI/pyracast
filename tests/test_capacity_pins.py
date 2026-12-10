@@ -1,3 +1,4 @@
+import hashlib
 import json
 from datetime import UTC, date, datetime, timedelta
 from io import StringIO
@@ -222,6 +223,33 @@ def test_a_dated_station_count_changes_no_input_of_an_issued_or_a_later_morning(
         for offset in range((last - first).days + 1):
             day = first + timedelta(days=offset)
             assert limits_on(later, day) == limits_on(issued, day)
+
+
+def test_a_dated_station_count_adds_no_dated_fact_and_the_issue_digests_the_one_it_read(
+    monkeypatch: pytest.MonkeyPatch, settings: LazySettings
+) -> None:
+    first_day = TODAY - timedelta(days=100)
+    site = make_capacity_site(monkeypatch, [period(first_day, 99.85, 130.48)])
+    monkeypatch.setattr(timezone, "now", lambda: MORNING - timedelta(minutes=1))
+    counted = period(TODAY - timedelta(days=30), 99.85, 130.48, stations=28)
+    response = site.save("add", **counted)
+    assert response.status_code == 200, response.content
+    monkeypatch.setattr(timezone, "now", lambda: MORNING)
+    recorded_access(monkeypatch, settings)
+    calls = fake_version(monkeypatch)
+    weather_transport(monkeypatch)
+
+    issues = deliver(site, MORNING)
+
+    assert {inputs.plant.facts_by_date for inputs in calls} == {
+        (DatedFacts(first_day, 130.48, 99.85),)
+    }
+    fact = {"first_day": first_day.isoformat(), "dc_mw": 130.48, "export_limit_mw": 99.85}
+    text = json.dumps([fact], sort_keys=True, separators=(",", ":"))
+    assert {row.inputs["facts_sha256"] for row in issues} == {
+        hashlib.sha256(text.encode()).hexdigest()
+    }
+    exported_inputs(site, MORNING)
 
 
 def test_earlier_capacity_unlocks_already_held_history(

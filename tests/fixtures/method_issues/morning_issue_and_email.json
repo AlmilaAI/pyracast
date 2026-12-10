@@ -465,7 +465,9 @@
       },
       "inputs": {
         "as_of": "2026-12-03T05:40:05+00:00",
+        "facts_sha256": "4499647f901eac9a1c72ce30d05de93f301aad7b98a723f488da0bb43e49fd76",
         "history_sha256": "d4d5c223dcad01307165280f19356e0b59e49b04479d8d3f6eb04da5a86e6314",
+        "incident_revision_ids": [],
         "meter_policy": "whole_utc_hours_and_complete_pairs_v2",
         "meter_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
         "meter_snapshot_ids": [],
@@ -1472,7 +1474,9 @@
       },
       "inputs": {
         "as_of": "2026-12-03T05:40:05+00:00",
+        "facts_sha256": "4499647f901eac9a1c72ce30d05de93f301aad7b98a723f488da0bb43e49fd76",
         "history_sha256": "5130ad3312437e919f3bf598b8ef683795ef191c1e3930c4bd10269e4b7d9f31",
+        "incident_revision_ids": [],
         "meter_policy": "whole_utc_hours_and_complete_pairs_v2",
         "meter_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
         "meter_snapshot_ids": [],
@@ -2480,7 +2484,9 @@
       },
       "inputs": {
         "as_of": "2026-12-03T05:40:05+00:00",
+        "facts_sha256": "4499647f901eac9a1c72ce30d05de93f301aad7b98a723f488da0bb43e49fd76",
         "history_sha256": "5130ad3312437e919f3bf598b8ef683795ef191c1e3930c4bd10269e4b7d9f31",
+        "incident_revision_ids": [],
         "meter_policy": "whole_utc_hours_and_complete_pairs_v2",
         "meter_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
         "meter_snapshot_ids": [],

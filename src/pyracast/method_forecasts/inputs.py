@@ -1,4 +1,4 @@
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from datetime import date, datetime
 from typing import Literal, TypedDict, cast
@@ -20,20 +20,25 @@ from pyracast.incidents.evidence import IncidentEvidence, select_incidents
 from pyracast.irradiance import local_day_bounds
 from pyracast.openmeteo.access import Mode
 from pyracast.openmeteo.series import Point
-from pyracast.plants.capacity import capacity_rows, history_start
-from pyracast.plants.incident_policy import limit_applies
+from pyracast.plants.capacity import capacity_rows, history_start, limit_changes
+from pyracast.plants.incident_policy import excludes_meter_hours
 from pyracast.plants.measurements import MeterHourPolicy, select_plant_meter
 from pyracast.plants.models import MethodIssue, PlantCapacity, PlantMethodFacts
 
 from .assemble import (
     StoredWeather,
     assemble_with_weather,
+    facts_digest,
     history_digest,
     horizons,
     meter_digest,
     slot_day,
 )
 from .gate import HOUR, cycle_at, history_candidates
+
+_ISSUE_DIGESTS = ("history_sha256", "meter_sha256")
+# Recorded together; an issue made before them holds neither and reads outages by receipt time.
+_READ_PINS = ("incident_revision_ids", "facts_sha256")
 
 
 @dataclass(frozen=True)
@@ -61,7 +66,7 @@ class Prepared:
 def dated_facts(capacity: PlantCapacity) -> tuple[DatedFacts, ...]:
     return tuple(
         DatedFacts(row.first_day, row.dc_capacity_mw, row.export_limit_mw)
-        for row in capacity_rows(capacity)
+        for row in limit_changes(capacity_rows(capacity))
     )
 
 
@@ -164,6 +169,17 @@ def meter_window(site: WeatherSite, meter_known_by: datetime | None) -> MeterWin
     return MeterWindow(start, slot_start, meter_known_by)
 
 
+def _outage_revisions_read(
+    site: WeatherSite, window: MeterWindow, target_days: tuple[date, ...]
+) -> list[int]:
+    """The knowledge time is the meter's cutoff, so records and the hours they describe agree."""
+    _, target_end = local_day_bounds(max(target_days), site.plant.timezone)
+    records = select_incidents(
+        site.facts.plant_id, window.start, max(window.end, target_end), window.cutoff
+    )
+    return sorted(row.revision_id for row in records)
+
+
 def prepare(
     site: WeatherSite,
     as_of: datetime,
@@ -179,13 +195,19 @@ def prepare(
     plant, slot = site.plant, site.slot
     first = history_start(site.facts.history_from, site.capacity)
     window = meter_window(site, meter_known_by)
+    days = horizons(slot, plant.timezone) if target_days is None else target_days
+    revision_ids = (
+        _outage_revisions_read(site, window, days)
+        if incident_revision_ids is None
+        else sorted(incident_revision_ids)
+    )
     rows, dropped = select_plant_meter(
         site.facts.plant,
         window.start,
         window.end,
         window.cutoff,
         snapshot_ids=snapshot_ids,
-        incident_revision_ids=incident_revision_ids,
+        incident_revision_ids=revision_ids,
         meter_policy=meter_policy,
     )
     meter = tuple(MeterHour(row.starts_at, row.energy_mwh) for row in rows)
@@ -218,6 +240,8 @@ def prepare(
         "weather_ids": sorted(row.id for row in weather),
         "meter_sha256": meter_digest(inputs.meter),
         "meter_snapshot_ids": sorted({row.snapshot.pk for row in rows if row.snapshot is not None}),
+        "incident_revision_ids": revision_ids,
+        "facts_sha256": facts_digest(inputs.plant.facts_by_date),
         "provider_outcomes": errors,
     }
     if meter_policy != MeterHourPolicy.WHOLE_HOURS:
@@ -238,12 +262,14 @@ class RecordedCall:
     target_days: tuple[date, ...] | None
     meter_known_by: datetime | None
     meter_policy: MeterHourPolicy
+    incident_revision_ids: list[int] | None
 
     @property
     def window(self) -> MeterWindow:
         return meter_window(self.site, self.meter_known_by)
 
     def prepare(self, *, incident_revision_ids: list[int] | None = None) -> Prepared:
+        """Other revision ids replay a counterfactual; by default the issue's own are read."""
         return prepare(
             self.site,
             self.as_of,
@@ -253,7 +279,11 @@ class RecordedCall:
             target_days=self.target_days,
             meter_known_by=self.meter_known_by,
             meter_policy=self.meter_policy,
-            incident_revision_ids=incident_revision_ids,
+            incident_revision_ids=(
+                self.incident_revision_ids
+                if incident_revision_ids is None
+                else incident_revision_ids
+            ),
         )
 
 
@@ -272,6 +302,10 @@ def _recorded_days(value: object) -> tuple[date, ...]:
     return tuple(date.fromisoformat(day) for day in value)
 
 
+def _pins_reads(stored: Mapping[str, object]) -> bool:
+    return any(key in stored for key in _READ_PINS)
+
+
 def recorded_call(row: MethodIssue, *, capacity: PlantCapacity | None = None) -> RecordedCall:
     """A given capacity replaces the issue's own, with the dated facts and history it implies."""
     stored = row.inputs
@@ -285,6 +319,7 @@ def recorded_call(row: MethodIssue, *, capacity: PlantCapacity | None = None) ->
         _recorded_days(stored["target_days"]) if "target_days" in stored else None,
         datetime.fromisoformat(stored["meter_known_by"]) if "meter_known_by" in stored else None,
         MeterHourPolicy(stored.get("meter_policy", MeterHourPolicy.WHOLE_HOURS)),
+        _pinned_ids(stored["incident_revision_ids"]) if _pins_reads(stored) else None,
     )
 
 
@@ -308,12 +343,13 @@ def outage_records_known_at(
     return tuple(
         row
         for row in select_incidents(site.facts.plant_id, window.start, window.end, known_at)
-        if limit_applies(row)
+        if excludes_meter_hours(row)
     )
 
 
 def recorded_inputs_match(row: MethodIssue, replay: Prepared) -> bool:
+    digests = (*_ISSUE_DIGESTS, "facts_sha256") if _pins_reads(row.inputs) else _ISSUE_DIGESTS
     return (
-        all(replay.manifest[key] == row.inputs[key] for key in ("history_sha256", "meter_sha256"))
+        all(replay.manifest[key] == row.inputs[key] for key in digests)
         and replay.target_runs[row.target_date.isoformat()] == row.inputs["target_runs"]
     )
