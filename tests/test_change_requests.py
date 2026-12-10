@@ -349,17 +349,20 @@ def test_a_capacity_save_after_reading_a_stations_proposal_refuses_its_approval(
     )
     save_capacity(*case.scope(reviewer), capacity_of(case.plant).revision, operation)
 
-    stale = "changed after you opened it"
-    if save == "station count":
-        stale = "The number of inverter stations changes on " + date_format(
-            NOW.date() + timedelta(days=7), "j F Y"
-        )
-    with pytest.raises(ConflictError, match=stale):
+    with pytest.raises(ConflictError, match="changed after you opened it"):
         approve_request(
             Member(reviewer), tenant_id, request.pk, review_fingerprint=opened["review_fingerprint"]
         )
     assert not PlantIncident.objects.filter(plant=case.plant).exists()
     if save == "station count":
+        reloaded = request_detail(Member(reviewer), tenant_id, request.pk)
+        assert "The number of inverter stations changes on " + date_format(
+            NOW.date() + timedelta(days=7), "j F Y"
+        ) in str(reloaded["conflict"])
+        with pytest.raises(ConflictError) as conflict:
+            approve(case, request)
+        assert conflict.value.code == "request_conflict"
+        assert not PlantIncident.objects.filter(plant=case.plant).exists()
         return
     approve(case, request)
     applied = PlantIncident.objects.get(plant=case.plant)
