@@ -16,7 +16,7 @@ from pyracast.background.deadlines import LEASE
 from pyracast.background.failures import log_failure
 from pyracast.background.lease import held, owns, release, take
 from pyracast.background.retry_policy import METHOD_ISSUE
-from pyracast.forecast_method.contract import Member, PlantFacts, Site
+from pyracast.forecast_method.contract import Member, PlantFacts
 from pyracast.forecasts.timing import update_start
 from pyracast.openmeteo.access import Mode, configured_access
 from pyracast.openmeteo.client import OpenMeteoError
@@ -54,7 +54,13 @@ from .checking import (
     next_check,
 )
 from .fetching import COMPUTE_START_LIMIT, KEY_REFUSED, Fetches, RunCheck, RunOutcome, RunRecord
-from .inputs import WeatherSite, prepare, recorded_in_cell, visible_weather_ids
+from .inputs import (
+    WeatherSite,
+    prepare,
+    recorded_in_cell,
+    undated_plant_facts,
+    visible_weather_ids,
+)
 from .models import MethodCheck, MethodSlotJob, SlotPhase, SlotStatus
 from .slots import WAITING
 
@@ -74,10 +80,7 @@ def lock_plant_for_forecast(
 
 
 def plant_facts(region: Region, facts: PlantMethodFacts) -> PlantFacts:
-    """Without dated facts: `prepare` derives them from the capacity and the outages it reads."""
-    return PlantFacts(
-        Site(region.latitude, region.longitude, facts.altitude_m), region.timezone, ()
-    )
+    return undated_plant_facts(region.latitude, region.longitude, region.timezone, facts)
 
 
 def refusal(

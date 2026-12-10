@@ -72,11 +72,11 @@ class RecordedSite(TypedDict):
     timezone: str
 
 
-def plant_facts_from_recorded_site(site: RecordedSite, facts: PlantMethodFacts) -> PlantFacts:
+def undated_plant_facts(
+    latitude: float, longitude: float, timezone: str, facts: PlantMethodFacts
+) -> PlantFacts:
     """Without dated facts: `prepare` derives them from the capacity and the outages it reads."""
-    return PlantFacts(
-        Site(site["latitude"], site["longitude"], facts.altitude_m), site["timezone"], ()
-    )
+    return PlantFacts(Site(latitude, longitude, facts.altitude_m), timezone, ())
 
 
 def read_weather(row: HostedRun) -> StoredWeather:
@@ -307,9 +307,10 @@ def recorded_call(row: MethodIssue, *, capacity: PlantCapacity | None = None) ->
     """A given capacity replaces the issue's own, with the dated facts and history it implies."""
     stored = row.inputs
     held = row.capacity if capacity is None else capacity
-    facts = plant_facts_from_recorded_site(stored["site"], row.facts)
+    site: RecordedSite = stored["site"]
+    plant = undated_plant_facts(site["latitude"], site["longitude"], site["timezone"], row.facts)
     return RecordedCall(
-        WeatherSite(facts, row.facts, held, row.reference_at, Mode(row.mode)),
+        WeatherSite(plant, row.facts, held, row.reference_at, Mode(row.mode)),
         datetime.fromisoformat(stored["as_of"]),
         _pinned_ids(stored["meter_snapshot_ids"]),
         _pinned_ids(stored["weather_ids"]),

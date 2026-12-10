@@ -1,5 +1,5 @@
 from bisect import bisect_right
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, time, timedelta
 from typing import cast
@@ -72,6 +72,10 @@ def _hours(first: date, last: date, zone: ZoneInfo) -> TimeArray:
     )
 
 
+def in_force_on(first_days: Sequence[date], day: date) -> int:
+    return bisect_right(first_days, day) - 1
+
+
 def world_hours(inputs: MethodInput) -> TimeArray:
     zone = ZoneInfo(inputs.plant.timezone)
     days = _world_days(inputs, zone)
@@ -89,7 +93,7 @@ def build_world(inputs: MethodInput, daylight: BoolArray, mid_elevation: FloatAr
     )
     facts = inputs.plant.facts_by_date
     changes = tuple(fact.first_day for fact in facts)
-    by_day = [facts[bisect_right(changes, day) - 1] for day in days]
+    by_day = [facts[in_force_on(changes, day)] for day in days]
     meter = np.full(len(starts), np.nan)
     meter_starts = np.array(
         [_utc_second(hour.start) for hour in inputs.meter], dtype="datetime64[s]"
