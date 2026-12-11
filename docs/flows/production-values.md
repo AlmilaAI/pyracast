@@ -5,8 +5,8 @@ Measured production and its CSV files: `src/pyracast/plants/` owns the values, `
 ## Which value counts
 - Entered values belong to their code run (`PlantConfiguration.code_run`): a current entered value of the active
   code run wins and hides the whole meter hour it overlaps; pre-meter entries (`code_run == 0`) count where the
-  active run has no head (including reverted ones) and are overridden by new corrections under the run (never
-  superseded across runs, which the database refuses). Values of another code run never count or block edits.
+  active run has no non-reverted entry and are overridden by new corrections under the run (never superseded
+  across runs, which the database refuses). Values of another code run never count or block edits.
 - Otherwise, only for a `net_export` meter basis with an enabled EPİAŞ connection, provider readings (both
   realtime and settlement) come only from the current meter period, with settlement (UEVM) winning over
   real-time; a renumbered ID of the same code hides older provider readings until backfill completes while
@@ -21,7 +21,8 @@ Measured production and its CSV files: `src/pyracast/plants/` owns the values, `
 
 ## Entering and correcting values
 - Every save appends a revision that records the acting user and never changes a stored one. Removing an
-  entered value writes a reverted revision, so the interval falls back to the meter reading or to missing.
+  entered value writes a reverted revision, so the interval falls back to any eligible pre-meter entry, the meter
+  reading or missing.
 - A change names the revision it was made from; any other current revision refuses the whole batch. A retry of
   an applied batch answers as the first call did, and a batch mixing applied and new changes is refused.
 - Mean power above `pyracast.plants.production_changes.PLAUSIBLE_CAPACITY_FACTOR` times the power ceiling

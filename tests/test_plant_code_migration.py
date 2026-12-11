@@ -1391,25 +1391,8 @@ def test_classify_counts_distinct_plant_hour_buckets_for_run0_fallback(
         half_past["run0_fallback_entering_figures_days"],
     ) == (1, 2, 1)
 
-    # 3. Combined with a reverted current-config head shadowing 15:00-16:00.
-    obs_mgr.create(
-        plant_id=plant.pk,
-        configuration_id=cfg1.pk,
-        starts_at=h10,
-        ends_at=h10_30,
-        energy_mwh=1.0,
-        source="operator",
-        recorded_by_id=member.pk,
-    )
-    obs_mgr.create(
-        plant_id=plant.pk,
-        configuration_id=cfg1.pk,
-        starts_at=h10_30,
-        ends_at=h11,
-        energy_mwh=1.2,
-        source="operator",
-        recorded_by_id=member.pk,
-    )
+    # 3. A reverted current-config correction overlapping a live run-0 entry does NOT exclude it.
+    obs_mgr.filter(plant_id=plant.pk).delete()
     obs_mgr.create(
         plant_id=plant.pk,
         configuration_id=cfg1.pk,
@@ -1442,11 +1425,47 @@ def test_classify_counts_distinct_plant_hour_buckets_for_run0_fallback(
         recorded_by_id=member.pk,
     )
     with connection.cursor() as cursor:
+        reverted_overlap = classify(cursor)
+    assert (
+        reverted_overlap["run0_fallback_entering_figures_values"],
+        reverted_overlap["run0_fallback_entering_figures_hours"],
+        reverted_overlap["run0_fallback_entering_figures_days"],
+    ) == (1, 1, 1)
+
+    # 4. Combined: two adjacent half hours + one half-past hour + one reverted-overlap hour.
+    obs_mgr.create(
+        plant_id=plant.pk,
+        configuration_id=cfg1.pk,
+        starts_at=h12_30,
+        ends_at=h13_30,
+        energy_mwh=2.0,
+        source="operator",
+        recorded_by_id=member.pk,
+    )
+    obs_mgr.create(
+        plant_id=plant.pk,
+        configuration_id=cfg1.pk,
+        starts_at=h10,
+        ends_at=h10_30,
+        energy_mwh=1.0,
+        source="operator",
+        recorded_by_id=member.pk,
+    )
+    obs_mgr.create(
+        plant_id=plant.pk,
+        configuration_id=cfg1.pk,
+        starts_at=h10_30,
+        ends_at=h11,
+        energy_mwh=1.2,
+        source="operator",
+        recorded_by_id=member.pk,
+    )
+    with connection.cursor() as cursor:
         combined = classify(cursor)
     assert (
         combined["run0_fallback_entering_figures_values"],
         combined["run0_fallback_entering_figures_hours"],
         combined["run0_fallback_entering_figures_days"],
-    ) == (3, 3, 1)
+    ) == (4, 4, 1)
 
     forward()

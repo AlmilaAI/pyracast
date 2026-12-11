@@ -41,7 +41,7 @@ from pyracast.plants.models import (
     PlantConfiguration,
     ProductionObservation,
 )
-from pyracast.plants.observations import observation_heads, run_values
+from pyracast.plants.observations import boundary_overlap_filter, observation_heads, run_values
 from pyracast.provider_readings import decode_provider_hour
 
 
@@ -163,6 +163,7 @@ def latest_measurement_day(
         run_heads = heads.filter(
             configuration=configuration,
             code_run=run,
+            is_reverted=False,
             ends_at__lte=cutoff,
             starts_at__lt=OuterRef("ends_at"),
             ends_at__gt=OuterRef("starts_at"),
@@ -259,18 +260,36 @@ def select_production_measurements(
     eligible_manual = [
         row
         for row in all_heads
-        if row.ends_at <= cutoff
+        if not row.is_reverted
+        and row.ends_at <= cutoff
         and (
             (row.configuration_id == configuration.pk and row.code_run == run)
             or (
                 run > 0
                 and row.code_run == 0
-                and not row.is_reverted
                 and row.configuration.measurement_basis == configuration.measurement_basis
             )
         )
     ]
-    manual = run_values(eligible_manual, run)
+    if run > 0:
+        bounds = boundary_overlap_filter(
+            [row for row in eligible_manual if row.code_run == 0], start, end
+        )
+        if bounds is not None:
+            eligible_manual.extend(
+                observation_heads(cutoff=cutoff).filter(
+                    bounds,
+                    configuration=configuration,
+                    code_run=run,
+                    is_reverted=False,
+                    ends_at__lte=cutoff,
+                )
+            )
+    manual = [
+        row
+        for row in run_values(eligible_manual, run)
+        if row.starts_at < end and row.ends_at > start
+    ]
     providers = _provider_selection([configuration], start, end, cutoff)[configuration.pk]
     incidents = select_incidents(configuration.plant_id, start, end, cutoff)
     return ProductionMeasurements(run_heads, _combine(start, end, manual, providers, incidents))
@@ -304,20 +323,35 @@ def _select_sources(
         scope |= Q(
             plant_id=plant_id,
             code_run=0,
-            is_reverted=False,
             configuration__measurement_basis=active_basis,
         )
+    heads_query = observation_heads(cutoff=cutoff, observation_id_cutoff=observation_id_cutoff)
     eligible = list(
-        observation_heads(cutoff=cutoff, observation_id_cutoff=observation_id_cutoff)
-        .filter(
+        heads_query.filter(
             scope,
+            is_reverted=False,
             starts_at__lt=end,
             ends_at__gt=start,
             ends_at__lte=cutoff,
-        )
-        .order_by("starts_at", "id")
+        ).order_by("starts_at", "id")
     )
+    if active_run > 0:
+        bounds = boundary_overlap_filter(
+            [row for row in eligible if row.code_run == 0], start, end
+        )
+        if bounds is not None:
+            eligible.extend(
+                heads_query.filter(
+                    bounds,
+                    configuration_id__in=active_ids,
+                    code_run=active_run,
+                    is_reverted=False,
+                    ends_at__lte=cutoff,
+                )
+            )
     for observation in run_values(eligible, active_run):
+        if not (observation.starts_at < end and observation.ends_at > start):
+            continue
         if observation.code_run == active_run and observation.configuration_id in manual:
             manual[observation.configuration_id].append(observation)
         else:
@@ -342,6 +376,18 @@ def _select_sources(
         row.pk: _combine(start, end, manual[row.pk], providers[row.pk], incidents)
         for row in configurations
     }
+
+
+def combine_with_incidents(
+    configuration: PlantConfiguration,
+    start: datetime,
+    end: datetime,
+    cutoff: datetime,
+    manual: list[ProductionObservation],
+    providers: list[Measurement],
+) -> list[Measurement]:
+    incidents = select_incidents(configuration.plant_id, start, end, cutoff)
+    return _combine(start, end, manual, (providers, []), incidents).effective
 
 
 def _combine(

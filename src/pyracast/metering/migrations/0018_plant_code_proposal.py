@@ -202,6 +202,7 @@ run0_fallback AS (
           WHERE cur_o.plant_id = o.plant_id
             AND cur_o.configuration_id = p.current_configuration_id
             AND cur_o.is_current = TRUE
+            AND cur_o.is_reverted = FALSE
             AND cur_o.starts_at < o.ends_at
             AND cur_o.ends_at > o.starts_at
       )

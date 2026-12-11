@@ -35,7 +35,7 @@ from pyracast.plants.models import (
     ProductionObservation,
 )
 from pyracast.plants.numerics import PowerInterval
-from pyracast.plants.observations import observation_heads, run_values
+from pyracast.plants.observations import boundary_overlap_filter, observation_heads, run_values
 from pyracast.plants.operations import configuration_is_current
 from pyracast.plants.preparation import request_preparation
 from pyracast.regions.models import Region
@@ -414,45 +414,90 @@ def _hour_span(rows: list[PreparedChange]) -> tuple[datetime, datetime]:
     return start, end + timedelta(hours=1) if end < last else end
 
 
-def production_change_warnings(
-    configuration: PlantConfiguration, prepared: list[PreparedChange]
-) -> list[dict[str, Any]]:
-    now = timezone.now()
-    start, end = _hour_span(prepared)
-    providers = select_provider_measurements(configuration, start, end, now)[0]
+def effective_manual_after_changes(
+    configuration: PlantConfiguration,
+    start: datetime,
+    end: datetime,
+    now: datetime,
+    prepared: list[PreparedChange],
+) -> list[ProductionObservation]:
     replaced = {row.previous.pk for row in prepared if row.previous is not None}
     scope = Q(configuration=configuration, code_run=configuration.code_run)
     if configuration.code_run > 0:
         scope |= Q(
             plant_id=configuration.plant_id,
             code_run=0,
-            is_reverted=False,
             configuration__measurement_basis=configuration.measurement_basis,
         )
+    heads = observation_heads(cutoff=now)
     existing = [
         row
-        for row in observation_heads(cutoff=now).filter(
+        for row in heads.filter(
             scope,
+            is_reverted=False,
             starts_at__lt=end,
             ends_at__gt=start,
+            ends_at__lte=now,
         )
         if row.pk not in replaced
     ]
+    boundary_active: list[ProductionObservation] = []
+    if configuration.code_run > 0:
+        bounds = boundary_overlap_filter(
+            [row for row in existing if row.code_run == 0], start, end
+        )
+        if bounds is not None:
+            boundary_active = list(
+                heads.filter(
+                    bounds,
+                    configuration=configuration,
+                    code_run=configuration.code_run,
+                    is_reverted=False,
+                    ends_at__lte=now,
+                )
+            )
     pending = [
         ProductionObservation(
             code_run=configuration.code_run,
             starts_at=row.starts_at,
             ends_at=row.ends_at,
-            is_reverted=row.reverted,
+            energy_mwh=cast(float, row.energy_mwh),
+            quality=row.quality,
+            source=row.source,
+            is_reverted=False,
+            created_at=now,
         )
         for row in prepared
+        if not row.reverted
     ]
-    effective = run_values([*existing, *pending], configuration.code_run)
+    effective = run_values([*existing, *boundary_active, *pending], configuration.code_run)
+    return [row for row in effective if row.starts_at < end and row.ends_at > start]
+
+
+def production_change_warnings(
+    configuration: PlantConfiguration,
+    prepared: list[PreparedChange],
+    *,
+    providers: list[Measurement] | None = None,
+    manual: list[ProductionObservation] | None = None,
+) -> list[dict[str, Any]]:
+    now = timezone.now()
+    start, end = _hour_span(prepared)
+    provider_rows = (
+        providers
+        if providers is not None
+        else select_provider_measurements(configuration, start, end, now)[0]
+    )
+    effective = (
+        manual
+        if manual is not None
+        else effective_manual_after_changes(configuration, start, end, now, prepared)
+    )
     manual_spans = sorted((row.starts_at, row.ends_at) for row in effective)
     changed = sorted((row.starts_at, row.ends_at) for row in prepared)
     return [
         {"code": "provider_hour_incomplete", "starts_at": row.starts_at, "ends_at": row.ends_at}
-        for row in providers
+        for row in provider_rows
         if _overlaps(changed, row.starts_at, row.ends_at)
         and _overlaps(manual_spans, row.starts_at, row.ends_at)
         and not _covers(manual_spans, row.starts_at, row.ends_at)

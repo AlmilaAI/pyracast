@@ -31,6 +31,7 @@ from pyracast.plants.measurements import (
     production_identity_current,
     select_measurements,
     select_plant_meter,
+    select_production_measurements,
 )
 from pyracast.plants.models import Plant, PlantConfiguration, ProductionObservation
 from pyracast.plants.operations import revise_plant
@@ -771,7 +772,7 @@ def test_p21_run0_override_import_observations_and_earlier_period_exclusion(
     assert all(v == 0.0 for k, v in imported_by_slot.items() if k not in (slot10, slot11))
 
 
-def test_reverting_a_correction_over_a_pre_meter_entry_falls_back_to_the_shown_meter_or_empty(
+def test_reverting_a_correction_over_a_pre_meter_entry_restores_the_pre_meter_entry(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(timezone, "now", lambda: NOW)
@@ -827,7 +828,7 @@ def test_reverting_a_correction_over_a_pre_meter_entry_falls_back_to_the_shown_m
     assert row11["can_revert"] is True
     assert row11["provider_originals"] == []
 
-    # Direct revert matches what the editor offered: 3.0 MWh meter on slot10, empty on slot11.
+    # Reverting run-1 corrections restores the pre-meter run-0 entries on both hours.
     write(
         system,
         plant,
@@ -837,22 +838,24 @@ def test_reverting_a_correction_over_a_pre_meter_entry_falls_back_to_the_shown_m
         ],
     )
     after = production_history(plant, start_date=DAY, end_date=DAY)
-    assert after["intervals"][10]["effective"]["energy_mwh"] == 3.0
-    assert after["intervals"][10]["effective"]["source_kind"] == "realtime_generation"
-    assert after["intervals"][11]["effective"] is None
+    assert after["intervals"][10]["effective"]["energy_mwh"] == 2.0
+    assert after["intervals"][10]["effective"]["source_kind"] == "manual"
+    assert after["intervals"][11]["effective"]["energy_mwh"] == 2.5
+    assert after["intervals"][11]["effective"]["source_kind"] == "manual"
 
     selected, _ = select_measurements(cfg, start, end, NOW)
     by_slot = {row.starts_at: row for row in selected}
-    assert by_slot[slot10].energy_mwh == 3.0
-    assert by_slot[slot10].snapshot is not None
-    assert slot11 not in by_slot
+    assert by_slot[slot10].energy_mwh == 2.0
+    assert by_slot[slot10].snapshot is None
+    assert by_slot[slot11].energy_mwh == 2.5
+    assert by_slot[slot11].snapshot is None
 
     meter_rows, _ = select_plant_meter(plant, start, end, NOW)
     meter_by_slot = {row.starts_at: row for row in meter_rows}
-    assert meter_by_slot[slot10].energy_mwh == 3.0
-    assert slot11 not in meter_by_slot
+    assert meter_by_slot[slot10].energy_mwh == 2.0
+    assert meter_by_slot[slot11].energy_mwh == 2.5
 
-    # On a day with only a pre-meter entry reverted in run 1, latest_measurement_day skips it.
+    # On a day with a pre-meter entry overridden and reverted in run 1, the entry remains effective.
     other_day = DAY - timedelta(days=1)
     other_start, _ = local_day_bounds(other_day, system.binding.timezone)
     other_slot = other_start + timedelta(hours=10)
@@ -872,7 +875,7 @@ def test_reverting_a_correction_over_a_pre_meter_entry_falls_back_to_the_shown_m
     rev_id = write(system, plant, [edit(other_slot, 5.0)])["ids"][0]
     write(system, plant, [edit(other_slot, revision_id=rev_id, action="revert")])
     watermark_after = ProductionObservation.objects.latest("pk").pk
-    assert latest_measurement_day(cfg, day_end, NOW, watermark_after) is None
+    assert latest_measurement_day(cfg, day_end, NOW, watermark_after) == other_day
 
 
 def test_preview_counts_eligible_pre_meter_half_hours_for_provider_hour_coverage(
@@ -926,3 +929,112 @@ def test_preview_counts_eligible_pre_meter_half_hours_for_provider_hour_coverage
     slots = {(row["starts_at"], row["ends_at"]): row["effective"] for row in hist["intervals"]}
     assert slots[(h10, h10_30)]["energy_mwh"] == 1.5
     assert slots[(h10_30, h11)]["energy_mwh"] == 2.0
+
+
+def test_preview_warns_when_boundary_active_correction_suppresses_straddling_pre_meter_entry(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
+    system, plant = make_plant(monkeypatch, label="t5-boundary")
+    start, _ = local_day_bounds(DAY, system.binding.timezone)
+    h10 = start + timedelta(hours=10)
+    h10_30 = h10 + timedelta(minutes=30)
+    h11 = h10 + timedelta(hours=1)
+    h11_30 = h11 + timedelta(minutes=30)
+    h12 = h11 + timedelta(hours=1)
+    h14 = start + timedelta(hours=14)
+    h14_30 = h14 + timedelta(minutes=30)
+    h15 = h14 + timedelta(hours=1)
+    h15_30 = h15 + timedelta(minutes=30)
+    h16 = h15 + timedelta(hours=1)
+    h17 = start + timedelta(hours=17)
+    h17_30 = h17 + timedelta(minutes=30)
+    h18 = h17 + timedelta(hours=1)
+    h18_30 = h18 + timedelta(minutes=30)
+    h19 = h18 + timedelta(hours=1)
+
+    # Pre-meter entries straddling 11:00 (start boundary), 15:00 (end mirror), and 18:00 (reverted control).
+    write(
+        system,
+        plant,
+        [
+            edit(h10_30, 1.5),
+            edit(h14_30, 1.6),
+            edit(h17_30, 1.7),
+        ],
+    )
+    conn = connect(plant, system.admin)
+    plant.refresh_from_db()
+    cfg = _current_cfg(plant)
+    settlement(
+        conn,
+        cfg,
+        DAY,
+        source_kind="realtime_generation",
+        value=3,
+        identity={"id": conn.provider_plant_id, "eic": conn.eic, "name": conn.name},
+    )
+
+    # Live corrections suppress 10:30-11:30 (via 10:00-11:00) and 14:30-15:30 (via 15:00-16:00).
+    # A reverted correction at 17:00-18:00 does NOT suppress 17:30-18:30.
+    rev_id = write(
+        system,
+        plant,
+        [edit(h10, 4.0), edit(h15, 4.1), edit(h17, 4.2)],
+    )["ids"][2]
+    write(system, plant, [edit(h17, revision_id=rev_id, action="revert")])
+
+    # Start boundary: previewing 11:30-12:00 must warn because 10:30-11:30 is suppressed by 10:00-11:00.
+    preview_start = preview_production(
+        Member(system.member),
+        system.tenant.pk,
+        system.region.pk,
+        plant.pk,
+        configuration_id=cfg.pk,
+        unit="MWh",
+        observations=[ObservationInput(h11_30, h12, 2.0, source="csv")],
+    )
+    assert preview_start["warnings"] == [
+        {"code": "provider_hour_incomplete", "starts_at": h11, "ends_at": h12}
+    ]
+
+    # End boundary mirror: previewing 14:00-14:30 must warn because 14:30-15:30 is suppressed by 15:00-16:00.
+    preview_end = preview_production(
+        Member(system.member),
+        system.tenant.pk,
+        system.region.pk,
+        plant.pk,
+        configuration_id=cfg.pk,
+        unit="MWh",
+        observations=[ObservationInput(h14, h14_30, 2.1, source="csv")],
+    )
+    assert preview_end["warnings"] == [
+        {"code": "provider_hour_incomplete", "starts_at": h14, "ends_at": h15}
+    ]
+
+    # Control: reverted 17:00-18:00 leaves 17:30-18:30 eligible, so 18:30-19:00 completes 18:00-19:00.
+    preview_control = preview_production(
+        Member(system.member),
+        system.tenant.pk,
+        system.region.pk,
+        plant.pk,
+        configuration_id=cfg.pk,
+        unit="MWh",
+        observations=[ObservationInput(h18_30, h19, 2.2, source="csv")],
+    )
+    assert preview_control["warnings"] == []
+
+    # After saving both warned half hours, full-day production history confirms the uncovered halves are empty.
+    write(system, plant, [edit(h11_30, 2.0, minutes=30), edit(h14, 2.1, minutes=30)])
+    hist = production_history(plant, start_date=DAY, end_date=DAY, native_intervals=True)
+    slots = {(row["starts_at"], row["ends_at"]): row["effective"] for row in hist["intervals"]}
+    assert slots[(h11, h11_30)] is None
+    assert slots[(h11_30, h12)]["energy_mwh"] == 2.0
+    assert slots[(h14, h14_30)]["energy_mwh"] == 2.1
+    assert slots[(h14_30, h15)] is None
+
+    # Narrow-window readers must also suppress straddling run-0 entries via boundary active heads.
+    narrow_selected, _ = select_measurements(cfg, h11, h12, NOW)
+    assert [row.starts_at for row in narrow_selected] == [h11_30]
+    narrow_prod = select_production_measurements(plant, cfg, h11, h12, NOW)
+    assert [row.starts_at for row in narrow_prod.selection.effective] == [h11_30]
