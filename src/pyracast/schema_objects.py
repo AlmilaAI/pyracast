@@ -62,7 +62,7 @@ class RowTrigger:
     function: str
     body: str
     migration: MigrationKey
-    revision: BodyRevision | None = None
+    revisions: tuple[BodyRevision, ...] = ()
 
     def function_sql(self, body: str, *, replace: bool = False) -> str:
         create = "CREATE OR REPLACE" if replace else "CREATE"
@@ -70,10 +70,21 @@ class RowTrigger:
 
     def create_sql(self) -> list[str]:
         return [
-            self.function_sql(self.revision.created_with if self.revision else self.body),
+            self.function_sql(self.revisions[0].created_with if self.revisions else self.body),
             f"CREATE TRIGGER {self.name} {self.timing} ON {self.table} "
             f"FOR EACH ROW EXECUTE FUNCTION {self.function}()",
         ]
+
+    def body_transition(self, migration: MigrationKey) -> tuple[str, str] | None:
+        for index, revision in enumerate(self.revisions):
+            if revision.migration == migration:
+                after = (
+                    self.revisions[index + 1].created_with
+                    if index + 1 < len(self.revisions)
+                    else self.body
+                )
+                return after, revision.created_with
+        return None
 
     def drop_sql(self) -> list[str]:
         return [f"DROP TRIGGER {self.name} ON {self.table}", f"DROP FUNCTION {self.function}()"]
@@ -688,7 +699,11 @@ SCHEMA_OBJECTS: tuple[SchemaObject, ...] = (
         "guard_forecastsnapshot_publication",
         _SNAPSHOT_GUARD,
         ("forecasts", "0003_lease_import_and_archive_checks"),
-        BodyRevision(_SNAPSHOT_GUARD_WITH_WEATHER, ("forecasts", "0007_remove_weather_reference")),
+        (
+            BodyRevision(
+                _SNAPSHOT_GUARD_WITH_WEATHER, ("forecasts", "0007_remove_weather_reference")
+            ),
+        ),
     ),
     _immutable(
         "metering_epiassnapshot",
@@ -702,8 +717,11 @@ SCHEMA_OBJECTS: tuple[SchemaObject, ...] = (
         "guard_officialschedulemapping_identity",
         _MAPPING_IDENTITY_GUARD,
         ("metering", "0006_official_plant_schedules"),
-        BodyRevision(
-            _MAPPING_IDENTITY_GUARD_BEFORE_VERIFICATION, ("metering", "0014_plan_link_continuity")
+        (
+            BodyRevision(
+                _MAPPING_IDENTITY_GUARD_BEFORE_VERIFICATION,
+                ("metering", "0014_plan_link_continuity"),
+            ),
         ),
     ),
     RowTrigger(
@@ -920,20 +938,16 @@ def operations(app_label: str, migration: str) -> list[Operation]:
             )
         )
     revised = [
-        (item, item.revision)
+        (item, transition)
         for item in SCHEMA_OBJECTS
         if isinstance(item, RowTrigger)
-        and item.revision
-        and item.revision.migration == (app_label, migration)
+        and (transition := item.body_transition((app_label, migration))) is not None
     ]
     if revised:
         created.append(
             RunSQL(
-                [item.function_sql(item.body, replace=True) for item, _ in revised],
-                [
-                    item.function_sql(revision.created_with, replace=True)
-                    for item, revision in revised
-                ],
+                [item.function_sql(after, replace=True) for item, (after, _) in revised],
+                [item.function_sql(before, replace=True) for item, (_, before) in revised],
             )
         )
     return created
