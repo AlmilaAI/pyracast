@@ -451,7 +451,8 @@ def test_empty_eic_then_settings_edits_resubmission_and_operator_write(
     assert (second.eic, second.outcome) == (OTHER_EIC, "pending")
     assert second.pk != first.pk
     withdraw(space, plant, second.pk)
-    assert not PlantCodeProposal.objects.open().filter(plant=plant).exists()
+    open_proposals = PlantCodeProposal.objects.open().filter(plant=plant)
+    assert not open_proposals.exists()
     MeteringCycle().dispatch()
     assert directories.calls == []
 
@@ -1151,7 +1152,8 @@ def test_disconnect_is_held_across_cycles_and_renames_until_verified_reconnect(
     linked.refresh_from_db()
     assert not linked.enabled
     assert linked.disconnected_by_id == operator.pk
-    assert not PlantCodeProposal.objects.open().filter(plant=plant).exists()
+    open_proposals = PlantCodeProposal.objects.open().filter(plant=plant)
+    assert not open_proposals.exists()
     assert directories.calls == ["realtime", "settlement"]
 
     if realtime_changed:
@@ -1575,7 +1577,8 @@ def test_a_legacy_enabled_feed_survives_an_unrelated_edit_or_proposing_its_eic(
     if propose_same:
         propose(space, plant, EIC)
     assert directories.calls == []
-    assert not PlantCodeProposal.objects.open().filter(plant=plant).exists()
+    open_proposals = PlantCodeProposal.objects.open().filter(plant=plant)
+    assert not open_proposals.exists()
     assert plant.current_configuration_id == original_configuration
     assert dict(jobs.values_list("pk", "status")) == initial
 
@@ -1799,7 +1802,8 @@ def test_reserved_lookup_rechecks_its_declaration_and_retry_budget_at_delivery(
     if change == "cleared":
         assert lookup.retired_at == NOW
         assert lookup.attempts == 0
-        assert not PlantCodeProposal.objects.open().filter(plant=plant).exists()
+        open_proposals = PlantCodeProposal.objects.open().filter(plant=plant)
+        assert not open_proposals.exists()
         account = MarketAccount.objects.get()
         assert (account.work_id, account.reserved_until, account.lease_token) == (None, None, None)
     assert not EpiasConnection.objects.exists()

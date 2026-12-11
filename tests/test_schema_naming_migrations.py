@@ -665,7 +665,8 @@ def test_upgrade_keeps_every_row_and_builds_the_fresh_catalog(
             "last_call_status": "",
         }
     ]
-    assert after.pop("metering_plantcodeproposal") == []
+    plant_code_proposals = after.pop("metering_plantcodeproposal")
+    assert plant_code_proposals == []
     assert after.pop("metering_eicverification") == []
     assert after.pop("metering_officialschedulehour") == []
     assert after.pop("metering_officialschedulebasis") == []

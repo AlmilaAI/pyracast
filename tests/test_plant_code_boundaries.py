@@ -189,7 +189,8 @@ def test_code_api_rejects_unexpected_field_and_plant_creation_and_release_market
     )
     assert created.status_code == 201
     plant = Plant.objects.get(pk=created.json()["id"])
-    assert PlantCodeProposal.objects.open().filter(plant=plant, eic=CODE_A).exists()
+    open_proposals = PlantCodeProposal.objects.open().filter(plant=plant, eic=CODE_A)
+    assert open_proposals.exists()
 
     code_url = f"{plants_url}{plant.pk}/code/"
     version = client.get(code_url).json()["version"]
@@ -1226,9 +1227,11 @@ def test_trash_restore_without_connection_and_with_open_proposal_only() -> None:
         workspace_code_state(plant).version,
     )
     trash_region(Member(member), plant.region.tenant_id, plant.region.pk)
-    assert not PlantCodeProposal.objects.open().filter(plant=plant).exists()
+    open_after_trash = PlantCodeProposal.objects.open().filter(plant=plant)
+    assert not open_after_trash.exists()
     restore_region(Member(member), plant.region.tenant_id, plant.region.pk)
-    assert not PlantCodeProposal.objects.open().filter(plant=plant).exists()
+    open_after_restore = PlantCodeProposal.objects.open().filter(plant=plant)
+    assert not open_after_restore.exists()
 
 
 def test_proposing_connected_code_withdraws_visible_open_proposal_only() -> None:

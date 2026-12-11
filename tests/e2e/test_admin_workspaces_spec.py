@@ -55,7 +55,8 @@ def test_a_platform_administrator_creates_a_workspace_with_a_plant_and_manages_m
     assert console_plant.submission.production_start == date(2025, 10, 23)
     from pyracast.metering.models import PlantCodeProposal
 
-    assert PlantCodeProposal.objects.open().get(plant=console_plant).eic == "40W0000000000014"
+    proposal = PlantCodeProposal.objects.open().get(plant=console_plant)
+    assert proposal.eic == "40W0000000000014"
     assert not Membership.objects.filter(user=other.removable).exists()
     invited_viewer = WorkspaceInvitation.objects.get(
         tenant=other.tenant, email="browser-viewer@example.test"

@@ -1350,7 +1350,8 @@ def test_the_platform_administrator_adds_a_plant_whose_registered_code_looks_mis
     plant = Plant.objects.get(region__tenant=tenant)
     from pyracast.metering.models import PlantCodeProposal
 
-    assert PlantCodeProposal.objects.open().get(plant=plant).eic == "40W0000000000015"
+    proposal = PlantCodeProposal.objects.open().get(plant=plant)
+    assert proposal.eic == "40W0000000000015"
     proposed_event = PlantEvent.objects.get(plant=plant, action="plant_code_proposed")
     assert proposed_event.actor_id == operator.pk
     assert proposed_event.details["eic_confirmed_as_registered"] is True
@@ -1443,7 +1444,8 @@ def test_console_propose_offers_the_confirmation_only_for_a_new_mistyped_code() 
     )
 
     assert saved.status_code == 302, saved.content
-    assert PlantCodeProposal.objects.open().get(plant=plant).eic == "40W0000000000025"
+    proposal = PlantCodeProposal.objects.open().get(plant=plant)
+    assert proposal.eic == "40W0000000000025"
     proposed = PlantEvent.objects.get(plant=plant, action="plant_code_proposed")
     assert (proposed.actor_id, proposed.details["eic_confirmed_as_registered"]) == (
         operator.pk,

@@ -1122,7 +1122,10 @@ def test_approval_keeps_a_proposed_plant_code_without_checking_it(
     plant.refresh_from_db()
     assert plant.current_configuration is not None
     assert plant.current_configuration.eic == ""
-    assert PlantCodeProposal.objects.open().filter(pk=proposal.pk, eic=STORED_MISTYPED).exists()
+    matching_open_proposals = PlantCodeProposal.objects.open().filter(
+        pk=proposal.pk, eic=STORED_MISTYPED
+    )
+    assert matching_open_proposals.exists()
 
 
 def refuse_any_code_lock(*codes: str) -> None:

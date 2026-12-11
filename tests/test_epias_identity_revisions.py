@@ -101,7 +101,8 @@ def test_a_failed_event_write_leaves_no_revision(
     with pytest.raises(RuntimeError, match="event store unavailable"):
         write_connection()
 
-    assert PlantCodeProposal.objects.open().filter(pk=lookup.pk).exists()
+    open_proposals = PlantCodeProposal.objects.open().filter(pk=lookup.pk)
+    assert open_proposals.exists()
     assert EicVerification.objects.filter(lookup=lookup).exists() is False
     assert not PlantEvent.objects.filter(plant=plant, action="epias_connected").exists()
     assert not revisions().exists()

@@ -261,7 +261,8 @@ def test_operator_workflow_and_permissions(tmp_path: Path, monkeypatch: pytest.M
     assert plant.current_configuration.eic == ""
     from pyracast.metering.models import PlantCodeProposal
 
-    assert PlantCodeProposal.objects.open().get(plant=plant).eic == "40W0000000000014"
+    proposal = PlantCodeProposal.objects.open().get(plant=plant)
+    assert proposal.eic == "40W0000000000014"
     config_id = plant.current_configuration_id
     assert config_id is not None
     csv_path = tmp_path / "meter.csv"
