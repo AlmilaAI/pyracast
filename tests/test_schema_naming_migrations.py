@@ -110,10 +110,13 @@ ADDED: dict[str, dict[str, object]] = {
         "attempt_ended_at": None,
     },
     "metering_epiasconnection": {
+        "disconnect_cause": "",
         "disconnected_by_id": None,
         "reconnect_required": False,
         "settlement_candidates": [],
     },
+    "plants_plantconfiguration": {"code_run": 0},
+    "plants_productionobservation": {"code_run": 0},
 }
 # notifications.0007 moves the address lists into recipient rows.
 RECIPIENT_LISTS = {
@@ -645,7 +648,7 @@ def test_upgrade_keeps_every_row_and_builds_the_fresh_catalog(
             "last_call_status": "",
         }
     ]
-    assert after.pop("metering_eiclookup") == []
+    assert after.pop("metering_plantcodeproposal") == []
     assert after.pop("metering_eicverification") == []
     assert after.pop("metering_officialschedulehour") == []
     assert after.pop("metering_officialschedulebasis") == []
@@ -691,7 +694,8 @@ def test_upgrade_keeps_every_row_and_builds_the_fresh_catalog(
             for column in dropped_columns:
                 del row[column]
             row["production_start"] = pairs[row["plant_id"]][0]
-            row["eic"] = ""
+            if table == "plants_plantconfiguration":
+                row["eic"] = ""
     bindings = {row["id"]: row for row in expected["connections_sitebinding"]}
     first_forecasts: dict[int, str] = {}
     for row in sorted(

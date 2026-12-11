@@ -23,6 +23,7 @@ from pyracast.metering.models import (
     EpiasConnection,
     EpiasConnectionRevision,
     EpiasJobStatus,
+    PlantCodeProposal,
 )
 from pyracast.metering.scheduler import enqueue_due_epias_jobs
 from pyracast.method_forecasts.outage_runtime import _claim, _publish, evaluate_claim
@@ -38,6 +39,7 @@ from tests.support.meter_periods import (
     collected,
     detach,
     job_for,
+    release,
     second_plant,
 )
 from tests.support.metering import day_data, run_admitted_epias_job, unconnected
@@ -69,6 +71,7 @@ def stored_starts(plant: Plant) -> list[tuple[int, int]]:
 def record_periods(capsys: pytest.CaptureFixture[str]) -> str:
     """Take the schema back before the meter periods and forward through them; what the
     migration printed. The caller restores the leaf schema."""
+    PlantCodeProposal.objects.all().delete()
     capsys.readouterr()
     migrate_schema(BEFORE)
     call_command("migrate", *PERIODS, interactive=False, verbosity=0)
@@ -304,7 +307,7 @@ def held_with_earlier_facts(
 def held_before(monkeypatch: pytest.MonkeyPatch, plant: Plant, admin: User, code: str) -> None:
     """The plant connected the code and let it go before another plant took it."""
     attach(monkeypatch, plant, admin, NOW - 12 * HOUR, Meter(code=code, settlement=17))
-    detach(monkeypatch, plant, admin, NOW - 23 * HOUR / 2)
+    release(monkeypatch, plant, admin, NOW - 23 * HOUR / 2)
 
 
 def test_another_plants_connection_event_without_its_revision_keeps_the_code_apart(
@@ -420,6 +423,15 @@ def test_the_migration_keeps_apart_what_the_stored_rows_cannot_prove(
         printed = record_periods(capsys)
         starts = {name: stored_starts(plant) for name, plant in plants.items()}
     finally:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "UPDATE metering_epiasconnection SET revision = 2 WHERE plant_id = %s",
+                [plants["Rowless"].pk],
+            )
+            cursor.execute(
+                "UPDATE plants_plantconfiguration SET eic = '' WHERE plant_id = %s",
+                [plants["Out of order"].pk],
+            )
         forward()
 
     assert first.pk > latest["Out of order"].pk
@@ -449,9 +461,9 @@ def test_the_migration_joins_only_revisions_the_stored_evidence_proves_continuou
     frozen = NOW - 20 * HOUR
     shared = Meter(code=OTHER_CODE, settlement=17)
     attach(monkeypatch, handed, admin, frozen, shared)
-    detach(monkeypatch, handed, admin, frozen)
+    release(monkeypatch, handed, admin, frozen)
     attach(monkeypatch, holder, admin, frozen, shared)
-    detach(monkeypatch, holder, admin, frozen)
+    release(monkeypatch, holder, admin, frozen)
     attach(monkeypatch, handed, admin, frozen, shared)
 
     unproven = second_plant(system, monkeypatch, name="Unproven")
@@ -511,6 +523,11 @@ def test_the_migration_joins_only_revisions_the_stored_evidence_proves_continuou
         assert stored_starts(live) == [(1, 1), (2, 1)]
         assert stored_starts(held) == [(1, 1), (2, 1)]
     finally:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "UPDATE plants_plantconfiguration SET eic = '' WHERE plant_id IN (%s, %s)",
+                [handed.pk, holder.pk],
+            )
         forward()
 
     for plant, revision, outcome in (
