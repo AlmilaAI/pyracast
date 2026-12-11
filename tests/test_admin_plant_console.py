@@ -1457,3 +1457,41 @@ def test_the_console_code_field_takes_a_code_as_it_is_typed() -> None:
         field = code_input(client.get(url).content.decode())
         assert [attribute for attribute in CODE_FIELD_ATTRIBUTES if attribute not in field] == []
         assert "maxlength" not in field
+
+
+def test_old_configuration_event_labels_survive_field_removal(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from pyracast.plants.models import COMPARED_CONFIGURATION_FIELDS, PlantEventAction
+    from tests.support.plant_operations import make_plant
+
+    assert "mounting_type" not in COMPARED_CONFIGURATION_FIELDS
+    assert "inverter_capacity_mw" not in COMPARED_CONFIGURATION_FIELDS
+
+    system, plant = make_plant(monkeypatch)
+    cfg = plant.current_configuration
+    assert cfg is not None
+    PlantEvent.objects.create(
+        plant=plant,
+        actor=system.member,
+        action=PlantEventAction.CONFIGURATION_CREATED,
+        details={
+            "configuration_id": cfg.pk,
+            "changed_fields": ["mounting_type", "inverter_capacity_mw", "measurement_basis"],
+        },
+    )
+    admin_client, _ = verified_admin()
+    with translation.override("en"):
+        en_page = admin_client.get(f"/admin/plants/{system.region.pk}/")
+        assert en_page.status_code == 200
+        en_body = en_page.content.decode()
+        assert "Mounting" in en_body
+        assert "Inverter capacity (MW AC)" in en_body
+    with translation.override("tr"):
+        tr_page = admin_client.get(
+            f"/admin/plants/{system.region.pk}/", headers={"Accept-Language": "tr"}
+        )
+        assert tr_page.status_code == 200
+        tr_body = tr_page.content.decode()
+        assert "Montaj" in tr_body
+        assert "İnverter gücü (MW AC)" in tr_body

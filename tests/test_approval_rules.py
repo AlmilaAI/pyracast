@@ -490,3 +490,58 @@ def test_the_review_page_names_the_plant_from_the_read_its_values_and_hash_come_
     assert "<h1>East array</h1>" in page
     assert "<title>East array " in page
     assert "Renamed array" not in page
+
+
+def test_layout_change_after_review_opens_refuses_approval() -> None:
+    system = make_system()
+    member_client = Client()
+    member_client.force_login(system.member)
+    created = member_client.post(
+        f"/api/tenants/{system.tenant.pk}/regions/{system.region.pk}/plants/",
+        {
+            "name": "Pending roof plant",
+            "mounting_type": "fixed",
+            "production_start": plant_today().isoformat(),
+            "dc_capacity_mw": 10.0,
+            "export_limit_mw": 8.0,
+        },
+        content_type="application/json",
+    )
+    assert created.status_code == 201, created.content
+    validate_binding(system.admin, system.binding.pk, FakeAdapter(), NOW)
+
+    admin_client, _ = verified_admin()
+    seen = page_actions(admin_client, system.region)
+
+    layout_url = reverse("admin:workspace_plant_layout", args=(system.region.pk, 1))
+    saved = admin_client.post(
+        layout_url,
+        {
+            "expected_revision": "1",
+            "export_limit_mode": "value",
+            "export_limit_mw": "8",
+            "inverter_capacity_mw": "",
+            "storage_present": "no",
+            "other_generation_present": "no",
+            "arrays-TOTAL_FORMS": "1",
+            "arrays-INITIAL_FORMS": "1",
+            "arrays-MIN_NUM_FORMS": "1",
+            "arrays-MAX_NUM_FORMS": "100",
+            "arrays-0-dc_share": "1",
+            "arrays-0-placement": "roof",
+            "arrays-0-mount": "fixed",
+            "arrays-0-tilt": "15",
+            "arrays-0-azimuth": "180",
+            "stations-TOTAL_FORMS": "0",
+            "stations-INITIAL_FORMS": "0",
+            "stations-MIN_NUM_FORMS": "0",
+            "stations-MAX_NUM_FORMS": "100",
+            "form_action": "save",
+        },
+    )
+    assert saved.status_code == 302, saved.content
+
+    response = admin_client.post(plant_url(system.region), {**seen, "action": "approve"})
+    assert response.status_code == 400
+    assert DECLARATION_CHANGED in response.content.decode()
+    assert status_of(system.region) == RegionStatus.PENDING

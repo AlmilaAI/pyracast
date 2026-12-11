@@ -869,3 +869,182 @@ def test_a_day_before_the_earliest_row_is_not_covered() -> None:
     assert covering(rows, STEP) == rows[0]
     with pytest.raises(ValueError, match="starts after 2026-03-07"):
         covering(rows, STEP - timedelta(days=1))
+
+
+def test_workspace_admin_cannot_clear_or_zero_positive_export_limit(
+    capacity_site: CapacitySite,
+) -> None:
+    from django.urls import reverse
+
+    from tests.support.api import verified_admin
+
+    site = capacity_site
+    before_revisions = site.plant.capacity_revisions.count()
+    # Clearing (None) or zeroing (0) a positive export limit via correct or add is refused.
+    for bad_limit in (None, 0, 0.0):
+        corr = site.save(
+            "correct",
+            entry=2,
+            first_day=SECOND["first_day"],
+            dc_capacity_mw=SECOND["dc_capacity_mw"],
+            export_limit_mw=bad_limit,
+            inverter_station_count=None,
+        )
+        assert corr.status_code == 400, corr.content
+        assert corr.json()["fields"] == {"export_limit_mw": "Enter a value above 0."}
+
+        added = site.save(
+            "add",
+            first_day=FUTURE["first_day"],
+            dc_capacity_mw=FUTURE["dc_capacity_mw"],
+            export_limit_mw=bad_limit,
+        )
+        assert added.status_code == 400, added.content
+        assert added.json()["fields"] == {"export_limit_mw": "Enter a value above 0."}
+    assert site.plant.capacity_revisions.count() == before_revisions
+
+    admin_client, _ = verified_admin()
+    layout_url = reverse("admin:workspace_plant_layout", args=(site.system.region.pk, 2))
+    tracker_array = {
+        "arrays-TOTAL_FORMS": "1",
+        "arrays-INITIAL_FORMS": "1",
+        "arrays-MIN_NUM_FORMS": "1",
+        "arrays-MAX_NUM_FORMS": "100",
+        "arrays-0-dc_share": "1",
+        "arrays-0-placement": "ground",
+        "arrays-0-mount": "fixed",
+        "arrays-0-tilt": "30",
+        "arrays-0-azimuth": "180",
+        "stations-TOTAL_FORMS": "0",
+        "stations-INITIAL_FORMS": "0",
+        "stations-MIN_NUM_FORMS": "0",
+        "stations-MAX_NUM_FORMS": "100",
+        "storage_present": "no",
+        "other_generation_present": "no",
+        "inverter_capacity_mw": "",
+        "form_action": "save",
+    }
+
+    for mode, kept, switched in (("zero", 0.0, None), ("unknown", None, 0.0)):
+        rev = current_capacity(site.plant.pk).revision
+        saved = admin_client.post(
+            layout_url,
+            {
+                **tracker_array,
+                "expected_revision": str(rev),
+                "export_limit_mode": mode,
+                "export_limit_mw": "",
+            },
+        )
+        assert saved.status_code == 302, saved.content
+        rev = current_capacity(site.plant.pk).revision
+
+        # Correcting DC preserves the exact unchanged console-set 0 or None limit.
+        ok = site.client.post(
+            f"{site.plant_url}capacity/",
+            {
+                "operation": "correct",
+                "revision": rev,
+                "entry": 2,
+                "first_day": SECOND["first_day"],
+                "dc_capacity_mw": 132.0 if kept == 0.0 else 133.0,
+                "export_limit_mw": kept,
+                "inverter_station_count": None,
+            },
+            content_type="application/json",
+        )
+        assert ok.status_code == 200, ok.content
+        assert ok.json()["capacity"]["rows"][0]["export_limit_mw"] == kept
+
+        # Switching 0 -> None or None -> 0 from the workspace path is refused with 400.
+        rev = current_capacity(site.plant.pk).revision
+        bad_switch = site.client.post(
+            f"{site.plant_url}capacity/",
+            {
+                "operation": "correct",
+                "revision": rev,
+                "entry": 2,
+                "first_day": SECOND["first_day"],
+                "dc_capacity_mw": 134.0,
+                "export_limit_mw": switched,
+                "inverter_station_count": None,
+            },
+            content_type="application/json",
+        )
+        assert bad_switch.status_code == 400, bad_switch.content
+        assert bad_switch.json()["fields"] == {"export_limit_mw": "Enter a value above 0."}
+
+
+def test_customer_capacity_lower_station_count_clears_disagreeing_station_ac_to_not_known(
+    capacity_site: CapacitySite,
+) -> None:
+    from django.urls import reverse
+
+    from tests.support.api import verified_admin
+
+    site = capacity_site
+    admin_client, _ = verified_admin()
+    layout_url = reverse("admin:workspace_plant_layout", args=(site.system.region.pk, 2))
+    saved = admin_client.post(
+        layout_url,
+        {
+            "expected_revision": "1",
+            "export_limit_mode": "value",
+            "export_limit_mw": str(SECOND["export_limit_mw"]),
+            "inverter_capacity_mw": "100",
+            "storage_present": "no",
+            "other_generation_present": "no",
+            "arrays-TOTAL_FORMS": "1",
+            "arrays-INITIAL_FORMS": "1",
+            "arrays-MIN_NUM_FORMS": "1",
+            "arrays-MAX_NUM_FORMS": "100",
+            "arrays-0-dc_share": "1",
+            "arrays-0-placement": "ground",
+            "arrays-0-mount": "fixed",
+            "arrays-0-tilt": "30",
+            "arrays-0-azimuth": "180",
+            "stations-TOTAL_FORMS": "3",
+            "stations-INITIAL_FORMS": "0",
+            "stations-MIN_NUM_FORMS": "0",
+            "stations-MAX_NUM_FORMS": "100",
+            "stations-0-number": "1",
+            "stations-0-name": "Alpha",
+            "stations-0-ac_capacity_mw": "40",
+            "stations-0-inverter_make": "SMA",
+            "stations-1-number": "2",
+            "stations-1-name": "Beta",
+            "stations-1-ac_capacity_mw": "35",
+            "stations-1-inverter_make": "Huawei",
+            "stations-2-number": "3",
+            "stations-2-name": "Gamma",
+            "stations-2-ac_capacity_mw": "25",
+            "stations-2-inverter_make": "Sungrow",
+            "form_action": "save",
+        },
+    )
+    assert saved.status_code == 302, saved.content
+
+    rev = current_capacity(site.plant.pk).revision
+    lowered = site.client.post(
+        f"{site.plant_url}capacity/",
+        {
+            "operation": "correct",
+            "revision": rev,
+            "entry": 2,
+            "first_day": SECOND["first_day"],
+            "dc_capacity_mw": SECOND["dc_capacity_mw"],
+            "export_limit_mw": SECOND["export_limit_mw"],
+            "inverter_station_count": 2,
+        },
+        content_type="application/json",
+    )
+    assert lowered.status_code == 200, lowered.content
+    row = next(r for r in lowered.json()["capacity"]["rows"] if r["entry"] == 2)
+    assert row["inverter_capacity_mw"] == 100.0
+    assert row["inverter_station_count"] == 2
+    assert [
+        (s["number"], s["name"], s["ac_capacity_mw"], s["inverter_make"]) for s in row["stations"]
+    ] == [
+        (1, "Alpha", None, "SMA"),
+        (2, "Beta", None, "Huawei"),
+    ]

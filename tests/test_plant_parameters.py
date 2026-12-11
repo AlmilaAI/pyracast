@@ -629,3 +629,270 @@ def test_a_site_submission_failing_after_its_location_records_no_creation_event(
         )
     assert AuditEvent.objects.count() == events
     assert Region.objects.count() == 1
+
+
+def test_customer_onboarding_and_put_write_assumed_layout_and_propagate_ac() -> None:
+    from django.apps import apps
+
+    system = make_system(approved=True)
+    client = session(system.member)
+    array_name, station_name = "PlantCapacityArray", "PlantCapacityStation"
+    array_model: Any = apps.get_model("plants", array_name)
+    station_model: Any = apps.get_model("plants", station_name)
+
+    # POST /sites/ writes 1 assumed array, row total AC, and 0 stations.
+    site_resp = client.post(
+        f"/api/tenants/{system.tenant.pk}/sites/",
+        {
+            "name": "Onboarded site",
+            "latitude": 41.2,
+            "longitude": 33.2,
+            "mounting_type": "tracking",
+            "inverter_capacity_mw": 100.0,
+            "production_start": START.isoformat(),
+            "dc_capacity_mw": 120.0,
+            "export_limit_mw": 90.0,
+        },
+        content_type="application/json",
+    )
+    assert site_resp.status_code == 201, site_resp.content
+    site_plant = Plant.objects.get(region_id=site_resp.json()["id"])
+    assert array_model._default_manager.filter(row__capacity__plant=site_plant).count() == 1
+    assert station_model._default_manager.filter(row__capacity__plant=site_plant).count() == 0
+
+    # POST /plants/ on approved region, add a planned future row, then PUT mount + AC.
+    plant_resp = client.post(
+        f"/api/tenants/{system.tenant.pk}/regions/{system.region.pk}/plants/",
+        {
+            "name": "Onboarded plant",
+            "mounting_type": "fixed",
+            "inverter_capacity_mw": 100.0,
+            "production_start": START.isoformat(),
+            "dc_capacity_mw": 120.0,
+            "export_limit_mw": 90.0,
+        },
+        content_type="application/json",
+    )
+    assert plant_resp.status_code == 201, plant_resp.content
+    plant_id = plant_resp.json()["id"]
+    plant_url = f"/api/tenants/{system.tenant.pk}/regions/{system.region.pk}/plants/{plant_id}/"
+    assert (
+        client.post(
+            f"{plant_url}capacity/",
+            {
+                "operation": "add",
+                "revision": 1,
+                "first_day": "2027-06-01",
+                "dc_capacity_mw": 140.0,
+                "export_limit_mw": 95.0,
+            },
+            content_type="application/json",
+        ).status_code
+        == 200
+    )
+
+    updated = client.put(
+        plant_url,
+        {
+            "name": "Onboarded plant",
+            "mounting_type": "tracking",
+            "inverter_capacity_mw": 110.0,
+            "production_start": START.isoformat(),
+            "measurement_basis": "net_export",
+            "expected_revision": plant_resp.json()["parameters_revision"],
+        },
+        content_type="application/json",
+    )
+    assert updated.status_code == 200, updated.content
+    body = updated.json()
+    assert body["parameters"]["mounting_type"] == "tracking"
+    assert body["parameters"]["inverter_capacity_mw"] == 110.0
+    assert body["parameters"]["forecast_available"] is True
+    # Both past/current and planned rows received propagated mount and AC.
+    rows = body["capacity"]["rows"]
+    assert len(rows) == 2
+    assert all(row["inverter_capacity_mw"] == 110.0 for row in rows)
+    assert all(
+        len(row["arrays"]) == 1 and row["arrays"][0]["mount"] == "single_axis" for row in rows
+    )
+
+
+def test_customer_put_and_capacity_never_clobber_declared_layout(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from django.urls import reverse
+
+    from tests.support.api import verified_admin
+    from tests.support.plant_operations import make_plant
+
+    system, plant = make_plant(monkeypatch)
+    client = session(system.member)
+    plant_url = f"/api/tenants/{system.tenant.pk}/regions/{system.region.pk}/plants/{plant.pk}/"
+    admin_client, _ = verified_admin()
+    layout_url = reverse("admin:workspace_plant_layout", args=(system.region.pk, 1))
+    saved = admin_client.post(
+        layout_url,
+        {
+            "expected_revision": "1",
+            "export_limit_mode": "zero",
+            "export_limit_mw": "",
+            "inverter_capacity_mw": "100",
+            "storage_present": "no",
+            "other_generation_present": "no",
+            "arrays-TOTAL_FORMS": "2",
+            "arrays-INITIAL_FORMS": "1",
+            "arrays-MIN_NUM_FORMS": "1",
+            "arrays-MAX_NUM_FORMS": "100",
+            "arrays-0-dc_share": "0.600000",
+            "arrays-0-placement": "roof",
+            "arrays-0-mount": "fixed",
+            "arrays-0-tilt": "20",
+            "arrays-0-azimuth": "90",
+            "arrays-1-dc_share": "0.400000",
+            "arrays-1-placement": "roof",
+            "arrays-1-mount": "fixed",
+            "arrays-1-tilt": "20",
+            "arrays-1-azimuth": "270",
+            "stations-TOTAL_FORMS": "1",
+            "stations-INITIAL_FORMS": "0",
+            "stations-MIN_NUM_FORMS": "0",
+            "stations-MAX_NUM_FORMS": "100",
+            "stations-0-number": "1",
+            "stations-0-name": "Roof inv",
+            "stations-0-ac_capacity_mw": "100",
+            "stations-0-inverter_make": "Fronius",
+            "form_action": "save",
+        },
+    )
+    assert saved.status_code == 302, saved.content
+
+    # PUT without mounting_type edits name & measurement_basis while keeping declared layout intact.
+    plant.refresh_from_db()
+    put_ok = client.put(
+        plant_url,
+        {
+            "name": "Renamed roof plant",
+            "production_start": START.isoformat(),
+            "measurement_basis": "ac_generation",
+            "expected_revision": plant.parameters_revision,
+        },
+        content_type="application/json",
+    )
+    assert put_ok.status_code == 200, put_ok.content
+    body = put_ok.json()
+    assert body["parameters"]["mounting_type"] is None
+    assert body["parameters"]["forecast_available"] is False
+    row = body["capacity"]["rows"][0]
+    assert len(row["arrays"]) == 2
+    assert row["export_limit_mw"] == 0.0
+    assert row["stations"][0]["name"] == "Roof inv"
+
+    # PUT attempting to replace declared layout via mounting_type is refused.
+    put_bad = client.put(
+        plant_url,
+        {
+            "name": "Renamed roof plant",
+            "mounting_type": "fixed",
+            "production_start": START.isoformat(),
+            "measurement_basis": "ac_generation",
+            "expected_revision": body["parameters_revision"],
+        },
+        content_type="application/json",
+    )
+    assert put_bad.status_code == 400
+    assert "mounting_type" in put_bad.json()["fields"]
+
+    # POST /capacity/ preserves arrays, AC, stations, storage, other gen and 0 limit.
+    cap_ok = client.post(
+        f"{plant_url}capacity/",
+        {
+            "operation": "correct",
+            "revision": body["capacity"]["revision"],
+            "entry": 1,
+            "first_day": START.isoformat(),
+            "dc_capacity_mw": 135.0,
+            "export_limit_mw": 0.0,
+            "inverter_station_count": 1,
+        },
+        content_type="application/json",
+    )
+    assert cap_ok.status_code == 200, cap_ok.content
+    cap_row = cap_ok.json()["capacity"]["rows"][0]
+    assert cap_row["dc_capacity_mw"] == 135.0
+    assert cap_row["export_limit_mw"] == 0.0
+    assert len(cap_row["arrays"]) == 2
+    assert cap_row["inverter_capacity_mw"] == 100.0
+    assert cap_row["stations"][0]["name"] == "Roof inv"
+    assert cap_row["storage"]["present"] is False
+    assert cap_row["other_generation"]["present"] is False
+
+
+def test_customer_put_ac_change_clears_disagreeing_station_ac_to_not_known(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from django.urls import reverse
+
+    from tests.support.api import verified_admin
+    from tests.support.plant_operations import make_plant
+
+    system, plant = make_plant(monkeypatch)
+    client = session(system.member)
+    plant_url = f"/api/tenants/{system.tenant.pk}/regions/{system.region.pk}/plants/{plant.pk}/"
+    admin_client, _ = verified_admin()
+    layout_url = reverse("admin:workspace_plant_layout", args=(system.region.pk, 1))
+    saved = admin_client.post(
+        layout_url,
+        {
+            "expected_revision": "1",
+            "export_limit_mode": "value",
+            "export_limit_mw": "100",
+            "inverter_capacity_mw": "100",
+            "storage_present": "no",
+            "other_generation_present": "no",
+            "arrays-TOTAL_FORMS": "1",
+            "arrays-INITIAL_FORMS": "1",
+            "arrays-MIN_NUM_FORMS": "1",
+            "arrays-MAX_NUM_FORMS": "100",
+            "arrays-0-dc_share": "1",
+            "arrays-0-placement": "ground",
+            "arrays-0-mount": "fixed",
+            "arrays-0-tilt": "30",
+            "arrays-0-azimuth": "180",
+            "stations-TOTAL_FORMS": "2",
+            "stations-INITIAL_FORMS": "0",
+            "stations-MIN_NUM_FORMS": "0",
+            "stations-MAX_NUM_FORMS": "100",
+            "stations-0-number": "1",
+            "stations-0-name": "Station East",
+            "stations-0-ac_capacity_mw": "60",
+            "stations-0-inverter_make": "SMA",
+            "stations-1-number": "2",
+            "stations-1-name": "Station West",
+            "stations-1-ac_capacity_mw": "40",
+            "stations-1-inverter_make": "Huawei",
+            "form_action": "save",
+        },
+    )
+    assert saved.status_code == 302, saved.content
+
+    plant.refresh_from_db()
+    updated = client.put(
+        plant_url,
+        {
+            "name": plant.name,
+            "production_start": START.isoformat(),
+            "measurement_basis": "net_export",
+            "inverter_capacity_mw": 115.0,
+            "expected_revision": plant.parameters_revision,
+        },
+        content_type="application/json",
+    )
+    assert updated.status_code == 200, updated.content
+    row = updated.json()["capacity"]["rows"][0]
+    assert row["inverter_capacity_mw"] == 115.0
+    assert [
+        (s["number"], s["name"], s["ac_capacity_mw"], s["inverter_make"]) for s in row["stations"]
+    ] == [
+        (1, "Station East", None, "SMA"),
+        (2, "Station West", None, "Huawei"),
+    ]

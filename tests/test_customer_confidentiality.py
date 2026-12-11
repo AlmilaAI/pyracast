@@ -1156,3 +1156,44 @@ def test_what_support_did_in_a_visit_is_shown_as_pyracast_support_without_the_op
     assert decided["reviewed_by"] == {"name": "Pyracast support"}
     assert ChangeRequest.objects.get(pk=proposal.pk).reviewed_by_id == visit.user_id
     assert ProductionObservation.objects.filter(recorded_by_id=visit.user_id).exists()
+
+
+@pytest.mark.django_db(transaction=True)
+def test_customer_layout_payload_uses_field_sources_and_hides_provenance(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from tests.support.plant_operations import make_plant
+
+    system, _ = make_plant(monkeypatch)
+    client = Client()
+    client.force_login(system.member)
+    response = client.get(f"/api/tenants/{system.tenant.pk}/regions/{system.region.pk}/plants/")
+    assert response.status_code == 200, response.content
+    payload = response.json()
+    plant_data = payload["results"][0]
+    assert "forecast_available" in plant_data["parameters"]
+    assert "mounting_type" not in plant_data["current_configuration"]
+    assert "inverter_capacity_mw" not in plant_data["current_configuration"]
+    row = plant_data["capacity"]["rows"][0]
+    assert "arrays" in row
+    assert "stations" in row
+    assert "storage" in row
+    assert "other_generation" in row
+    assert "field_sources" in row
+    assert "field_sources" in row["arrays"][0]
+
+    def walk_keys(node: object) -> set[str]:
+        found: set[str] = set()
+        if isinstance(node, dict):
+            for key, value in node.items():
+                found.add(key)
+                if key != "field_sources":
+                    found.update(walk_keys(value))
+        elif isinstance(node, list):
+            for item in node:
+                found.update(walk_keys(item))
+        return found
+
+    keys = walk_keys(payload)
+    assert "provenance" not in keys
+    assert keys <= CUSTOMER_FIELDS | {"results", "next", "previous"}

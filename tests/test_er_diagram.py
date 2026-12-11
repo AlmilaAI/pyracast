@@ -157,3 +157,23 @@ def test_direct_entrypoint_uses_project_settings_without_a_database(tmp_path: Pa
         )
         assert result.returncode == 0, result.stdout + result.stderr
     assert output.read_bytes() == generate_er_diagram.generate().encode()
+
+
+def test_er_diagram_parses_constraint_triggers() -> None:
+    from pyracast import schema_objects
+
+    statement = (
+        "CREATE CONSTRAINT TRIGGER plantcapacityrow_arrays_chk AFTER INSERT "
+        "ON plants_plantcapacityrow DEFERRABLE INITIALLY DEFERRED FOR EACH ROW "
+        "EXECUTE FUNCTION check_plantcapacityrow_arrays()"
+    )
+    assert generate_er_diagram.migration_rules(statement) == {
+        "plants_plantcapacityrow": [
+            (
+                "plantcapacityrow_arrays_chk",
+                "CONSTRAINT TRIGGER AFTER INSERT DEFERRABLE INITIALLY DEFERRED "
+                "FOR EACH ROW EXECUTE FUNCTION check_plantcapacityrow_arrays()",
+            )
+        ]
+    }
+    assert hasattr(schema_objects, "ConstraintTrigger")
