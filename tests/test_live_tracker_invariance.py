@@ -1,6 +1,5 @@
-import hashlib
 import json
-from datetime import date, datetime
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any, cast
 
@@ -10,8 +9,8 @@ from django.core.mail import EmailMultiAlternatives
 from django.core.serializers.json import DjangoJSONEncoder
 
 from pyracast.accounts.authorization import Member as WorkspaceMember
-from pyracast.forecast_method.contract import DatedFacts, DatedLayout, Site
-from pyracast.forecast_method.method import OPEN_BLEND_V2_TRACKER, open_blend_v2
+from pyracast.forecast_method.contract import DatedFacts, DatedLayout, Member, Site
+from pyracast.forecast_method.method import OPEN_BLEND_V2_TRACKER, open_blend_v2, open_blend_v3
 from pyracast.hosted_weather.models import HostedRun
 from pyracast.incidents.candidates import sync_signals
 from pyracast.incidents.detection_state import OutageReferenceDecision, OutageReferenceSource
@@ -49,7 +48,60 @@ from tests.support.plant_operations import snapshot_for
 pytestmark = pytest.mark.django_db(transaction=True)
 
 GOLDEN = Path(__file__).parent / "fixtures" / "method_issues" / "live_tracker_invariance.json"
-REAL_V2_OUTPUT_SHA256 = "35e805e6d4046faf7e0dd754e96377814a3bd52ef2c43549c9f3c23cda3af90f"
+
+# Expected open-blend-v2 figures for fixed_weather_inputs on 2026-11-30 and 2026-12-01.
+# Compared with tight float tolerances because NumPy SIMD (AVX-512 SVML) and glibc libm
+# differ by up to a few ULPs on transcendental ufuncs across Linux runners.
+REAL_V2_EXPECTED_DAYS: tuple[
+    tuple[date, datetime, float, float, int, int, tuple[tuple[str, float], ...]], ...
+] = (
+    (
+        date(2026, 11, 30),
+        datetime(2026, 11, 29, 21, tzinfo=UTC),
+        0.6925575073,
+        388.57349659,
+        4429,
+        395,
+        (
+            *(("blend", 0.0),) * 7,
+            ("low_sun", 2.647004366),
+            ("analog", 40.806105667),
+            ("analog", 46.763304173),
+            ("analog", 52.11047343),
+            ("analog", 52.85706255),
+            ("analog", 49.948014323),
+            ("analog", 50.38670288),
+            ("analog", 45.68919084),
+            ("analog", 35.542260434),
+            ("analog", 23.574385934),
+            ("low_sun", 0.924986968),
+            *(("blend", 0.0),) * 6,
+        ),
+    ),
+    (
+        date(2026, 12, 1),
+        datetime(2026, 11, 30, 21, tzinfo=UTC),
+        0.6925575073,
+        389.159015913,
+        4429,
+        395,
+        (
+            *(("blend", 0.0),) * 7,
+            ("low_sun", 2.619242802),
+            ("analog", 41.004280716),
+            ("analog", 47.369705862),
+            ("analog", 52.192910163),
+            ("analog", 53.24995719),
+            ("analog", 50.18899777),
+            ("analog", 50.711670704),
+            ("analog", 45.708917268),
+            ("analog", 35.778646566),
+            ("analog", 23.683787997),
+            ("low_sun", 0.923706871),
+            *(("blend", 0.0),) * 6,
+        ),
+    ),
+)
 
 
 def _normalized_issue(row: MethodIssue, weather_ranks: dict[int, int]) -> dict[str, Any]:
@@ -263,37 +315,35 @@ def test_live_tracker_real_open_blend_v2_output_and_digests_stay_unchanged() -> 
     inputs = fixed_weather_inputs(targets, 395, Site(39, 35, 1000), "Europe/Istanbul")
     output = open_blend_v2(inputs)
     assert output.version == "open-blend-v2"
-    assert [(day.day, day.status) for day in output.days] == [
-        (date(2026, 11, 30), "issued"),
-        (date(2026, 12, 1), "issued"),
-    ]
-    serialized = json.dumps(
-        {
-            "version": output.version,
-            "days": [
-                {
-                    "day": day.day.isoformat(),
-                    "status": day.status,
-                    "members_used": [m.value for m in day.members_used],
-                    "diagnostics": {
-                        "levels": {m.value: v for m, v in day.diagnostics.levels.items()},
-                        "blend_mwh": day.diagnostics.blend_mwh,
-                        "analog_history_hours": day.diagnostics.analog_history_hours,
-                        "meter_days": day.diagnostics.meter_days,
-                    },
-                    "hours": [
-                        {
-                            "start": hour.start.isoformat(),
-                            "power_mw": hour.power_mw,
-                            "source": hour.source,
-                        }
-                        for hour in day.hours
-                    ],
-                }
-                for day in output.days
-            ],
-        },
-        sort_keys=True,
-    )
-    digest = hashlib.sha256(serialized.encode("utf-8")).hexdigest()
-    assert digest == REAL_V2_OUTPUT_SHA256
+    assert len(output.days) == len(REAL_V2_EXPECTED_DAYS)
+    for actual, (
+        expected_day,
+        first_hour,
+        expected_level,
+        expected_blend_mwh,
+        expected_history_hours,
+        expected_meter_days,
+        expected_hours,
+    ) in zip(output.days, REAL_V2_EXPECTED_DAYS, strict=True):
+        assert actual.day == expected_day
+        assert actual.status == "issued"
+        assert actual.members_used == tuple(Member)
+        assert dict(actual.diagnostics.levels) == pytest.approx(
+            dict.fromkeys(Member, expected_level), rel=0, abs=1e-9
+        )
+        assert actual.diagnostics.blend_mwh == pytest.approx(expected_blend_mwh, rel=0, abs=1e-6)
+        assert actual.diagnostics.analog_history_hours == expected_history_hours
+        assert actual.diagnostics.meter_days == expected_meter_days
+        assert len(actual.hours) == len(expected_hours)
+        for offset, (hour, (expected_source, expected_power)) in enumerate(
+            zip(actual.hours, expected_hours, strict=True)
+        ):
+            assert hour.start == first_hour + timedelta(hours=offset)
+            assert hour.source == expected_source
+            if expected_source == "blend":
+                assert hour.power_mw == 0.0
+            else:
+                assert hour.power_mw == pytest.approx(expected_power, rel=0, abs=1e-6)
+    v3_output = open_blend_v3(inputs)
+    assert v3_output.version == "open-blend-v3"
+    assert repr(v3_output.days) == repr(output.days)
