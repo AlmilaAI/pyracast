@@ -1090,8 +1090,10 @@ test("a failed candidate read can be retried and a healthy empty result leaves t
 
 const recordedOutage = {
     en: {
+        forecastTab: "Forecast",
         status: "Automatic outage detection does not check recent hours covered by a recorded outage.",
         lastUsable: "Checked up to 9 Nov 2026, 13:00 (UTC+3).",
+        loading: "Checking for possible outages…",
         noOutages: "No outages recorded.",
         endOutage: "End outage",
         retry: "Try again",
@@ -1100,9 +1102,11 @@ const recordedOutage = {
             "Pyracast could not be reached. Check your connection and try again.",
     },
     tr: {
+        forecastTab: "Tahmin",
         status: "Otomatik kesinti tespiti, kayıtlı bir kesintinin kapsadığı son saatleri kontrol etmiyor.",
         lastUsable:
             "9 Kasım 2026, 13:00 (UTC+3) tarihine kadar kontrol edildi.",
+        loading: "Olası kesintiler kontrol ediliyor…",
         noOutages: "Kayıtlı kesinti yok.",
         endOutage: "Kesintiyi sonlandır",
         retry: "Tekrar dene",
@@ -1111,6 +1115,14 @@ const recordedOutage = {
             "Pyracast'e ulaşılamadı. Bağlantınızı kontrol edip tekrar deneyin.",
     },
 } as const;
+
+function gate() {
+    let open: () => void = () => {};
+    const wait = new Promise<void>((resolve) => {
+        open = resolve;
+    });
+    return { wait, open };
+}
 
 for (const language of ["en", "tr"] as const) {
     const copy = vanished[language];
@@ -1149,7 +1161,7 @@ for (const language of ["en", "tr"] as const) {
             const panel = page.getByRole("region", { name: copy.panel });
             await requested;
             await expect(page.getByText(outageCopy.noOutages)).toBeVisible();
-            await expect.soft(panel).toHaveCount(0);
+            await expect(panel).toHaveCount(0);
             allowAnswer();
             await expect(panel.getByText(outageCopy.status)).toBeVisible();
             await expect(panel.getByText(outageCopy.lastUsable)).toBeVisible();
@@ -1380,5 +1392,326 @@ for (const language of ["en", "tr"] as const) {
                 await accessibilityViolations(page, ".outage-candidates"),
             ).toEqual([]);
         });
+
+        test(`a retry after a failed first candidate read keeps the panel present until a second failure in ${language} at ${width} px`, async ({
+            page,
+        }) => {
+            await page.setViewportSize({ width, height: 800 });
+            await signIn(page, { language });
+            await page.clock.setFixedTime(now);
+            await serveOutages(page, [activeOutage]);
+            const firstRequested = gate();
+            const allowFirst = gate();
+            const retryRequested = gate();
+            const allowRetry = gate();
+            let phase: "first" | "retry" | "done" = "first";
+            await page.route(
+                "**/plants/21/outage-candidates/",
+                async (route) => {
+                    if (phase === "first") {
+                        firstRequested.open();
+                        await allowFirst.wait;
+                        await route.fulfill({
+                            status: 503,
+                            json: errorBody(
+                                "busy",
+                                "Outage detection is temporarily unavailable.",
+                            ),
+                        });
+                        return;
+                    }
+                    if (phase === "retry") {
+                        phase = "done";
+                        retryRequested.open();
+                        await allowRetry.wait;
+                    }
+                    await route.fulfill({
+                        status: 503,
+                        json: errorBody(
+                            "busy",
+                            "Outage detection is still unavailable.",
+                        ),
+                    });
+                },
+            );
+            await openPlant(page, copy.tab);
+            const panel = page.getByRole("region", { name: copy.panel });
+            const endOutage = page.getByRole("button", {
+                name: outageCopy.endOutage,
+                exact: true,
+            });
+            await firstRequested.wait;
+            await expect(endOutage).toBeVisible();
+            await expect(panel).toHaveCount(0);
+            const whileHidden = await endOutage.boundingBox();
+            expect(whileHidden).not.toBeNull();
+            allowFirst.open();
+            await expect(panel.getByRole("alert")).toContainText(
+                "Outage detection is temporarily unavailable.",
+            );
+            const retry = panel.getByRole("button", {
+                name: outageCopy.retry,
+                exact: true,
+            });
+            await expect(retry).toBeVisible();
+            phase = "retry";
+            await retry.click();
+            await retryRequested.wait;
+            await expect(panel.getByRole("status")).toHaveText(
+                outageCopy.loading,
+            );
+            await expect(panel).toBeVisible();
+            const duringRetry = await endOutage.boundingBox();
+            expect(duringRetry).not.toBeNull();
+            expect(duringRetry!.y).toBeGreaterThan(whileHidden!.y);
+            allowRetry.open();
+            await expect(panel.getByRole("alert")).toContainText(
+                "Outage detection is still unavailable.",
+            );
+            await expect(retry).toBeVisible();
+        });
+
+        test(`a retry after a failed first candidate read keeps the panel present until an empty hideable answer in ${language} at ${width} px`, async ({
+            page,
+        }) => {
+            await page.setViewportSize({ width, height: 800 });
+            await signIn(page, { language });
+            await page.clock.setFixedTime(now);
+            await serveOutages(page, [activeOutage]);
+            const firstRequested = gate();
+            const allowFirst = gate();
+            const retryRequested = gate();
+            const allowRetry = gate();
+            let phase: "first" | "retry" | "done" = "first";
+            await page.route(
+                "**/plants/21/outage-candidates/",
+                async (route) => {
+                    if (phase === "first") {
+                        firstRequested.open();
+                        await allowFirst.wait;
+                        await route.fulfill({
+                            status: 503,
+                            json: errorBody(
+                                "busy",
+                                "Outage detection is temporarily unavailable.",
+                            ),
+                        });
+                        return;
+                    }
+                    if (phase === "retry") {
+                        phase = "done";
+                        retryRequested.open();
+                        await allowRetry.wait;
+                    }
+                    await route.fulfill({
+                        json: candidatePage([], "recorded_outage"),
+                    });
+                },
+            );
+            await openPlant(page, copy.tab);
+            const panel = page.getByRole("region", { name: copy.panel });
+            const endOutage = page.getByRole("button", {
+                name: outageCopy.endOutage,
+                exact: true,
+            });
+            await firstRequested.wait;
+            await expect(endOutage).toBeVisible();
+            await expect(panel).toHaveCount(0);
+            const whileHidden = await endOutage.boundingBox();
+            expect(whileHidden).not.toBeNull();
+            allowFirst.open();
+            await expect(panel.getByRole("alert")).toContainText(
+                "Outage detection is temporarily unavailable.",
+            );
+            phase = "retry";
+            await panel
+                .getByRole("button", { name: outageCopy.retry, exact: true })
+                .click();
+            await retryRequested.wait;
+            await expect(panel.getByRole("status")).toHaveText(
+                outageCopy.loading,
+            );
+            await expect(panel).toBeVisible();
+            const duringRetry = await endOutage.boundingBox();
+            expect(duringRetry).not.toBeNull();
+            expect(duringRetry!.y).toBeGreaterThan(whileHidden!.y);
+            allowRetry.open();
+            await expect(panel).toHaveCount(0);
+            await expect(endOutage).toBeVisible();
+            expect(await endOutage.boundingBox()).toEqual(whileHidden);
+        });
+
+        test(`a poll after a failed first candidate read keeps the panel present in ${language} at ${width} px`, async ({
+            page,
+        }) => {
+            await page.setViewportSize({ width, height: 800 });
+            await signIn(page, { language });
+            await serveOutages(page, [activeOutage]);
+            const pollRequested = gate();
+            const allowPoll = gate();
+            let phase: "first" | "poll" | "done" = "first";
+            await page.route(
+                "**/plants/21/outage-candidates/",
+                async (route) => {
+                    if (phase === "first") {
+                        await route.fulfill({
+                            status: 503,
+                            json: errorBody(
+                                "busy",
+                                "Outage detection is temporarily unavailable.",
+                            ),
+                        });
+                        return;
+                    }
+                    if (phase === "poll") {
+                        phase = "done";
+                        pollRequested.open();
+                        await allowPoll.wait;
+                    }
+                    await route.fulfill({
+                        status: 503,
+                        json: errorBody(
+                            "busy",
+                            "Outage detection is still unavailable.",
+                        ),
+                    });
+                },
+            );
+            await openPlant(page, copy.tab);
+            const panel = page.getByRole("region", { name: copy.panel });
+            await expect(panel.getByRole("alert")).toContainText(
+                "Outage detection is temporarily unavailable.",
+            );
+            phase = "poll";
+            await page.clock.runFor(125_000);
+            await pollRequested.wait;
+            await expect(panel.getByRole("status")).toHaveText(
+                outageCopy.loading,
+            );
+            await expect(panel).toBeVisible();
+            allowPoll.open();
+            await expect(panel.getByRole("alert")).toContainText(
+                "Outage detection is still unavailable.",
+            );
+            await expect(
+                panel.getByRole("button", {
+                    name: outageCopy.retry,
+                    exact: true,
+                }),
+            ).toBeVisible();
+        });
+
+        test(`regaining window focus after a failed first candidate read keeps the panel present in ${language} at ${width} px`, async ({
+            page,
+        }) => {
+            await page.setViewportSize({ width, height: 800 });
+            await signIn(page, { language });
+            await serveOutages(page, [activeOutage]);
+            const focusRequested = gate();
+            const allowFocus = gate();
+            let phase: "first" | "focus" | "done" = "first";
+            await page.route(
+                "**/plants/21/outage-candidates/",
+                async (route) => {
+                    if (phase === "first") {
+                        await route.fulfill({
+                            status: 503,
+                            json: errorBody(
+                                "busy",
+                                "Outage detection is temporarily unavailable.",
+                            ),
+                        });
+                        return;
+                    }
+                    if (phase === "focus") {
+                        phase = "done";
+                        focusRequested.open();
+                        await allowFocus.wait;
+                    }
+                    await route.fulfill({
+                        status: 503,
+                        json: errorBody(
+                            "busy",
+                            "Outage detection is still unavailable.",
+                        ),
+                    });
+                },
+            );
+            await openPlant(page, copy.tab);
+            const panel = page.getByRole("region", { name: copy.panel });
+            await expect(panel.getByRole("alert")).toContainText(
+                "Outage detection is temporarily unavailable.",
+            );
+            phase = "focus";
+            await page.clock.runFor(5_000);
+            await focusWindow(page);
+            await focusRequested.wait;
+            await expect(panel.getByRole("status")).toHaveText(
+                outageCopy.loading,
+            );
+            await expect(panel).toBeVisible();
+            allowFocus.open();
+            await expect(panel.getByRole("alert")).toContainText(
+                "Outage detection is still unavailable.",
+            );
+            await expect(
+                panel.getByRole("button", {
+                    name: outageCopy.retry,
+                    exact: true,
+                }),
+            ).toBeVisible();
+        });
     }
+
+    test(`returning to outages with a cached failure hides the panel until the new read answers in ${language}`, async ({
+        page,
+    }) => {
+        await signIn(page, { language });
+        await page.clock.setFixedTime(now);
+        await serveOutages(page, [activeOutage]);
+        const returnRequested = gate();
+        const allowReturn = gate();
+        let phase: "first" | "return" | "done" = "first";
+        await page.route("**/plants/21/outage-candidates/", async (route) => {
+            if (phase === "first") {
+                await route.fulfill({
+                    status: 503,
+                    json: errorBody(
+                        "busy",
+                        "Outage detection is temporarily unavailable.",
+                    ),
+                });
+                return;
+            }
+            if (phase === "return") {
+                phase = "done";
+                returnRequested.open();
+                await allowReturn.wait;
+            }
+            await route.fulfill({
+                status: 503,
+                json: errorBody(
+                    "busy",
+                    "Outage detection is still unavailable.",
+                ),
+            });
+        });
+        await openPlant(page, copy.tab);
+        const panel = page.getByRole("region", { name: copy.panel });
+        await expect(panel.getByRole("alert")).toContainText(
+            "Outage detection is temporarily unavailable.",
+        );
+        await page
+            .getByRole("button", { name: outageCopy.forecastTab, exact: true })
+            .click();
+        phase = "return";
+        await page.getByRole("button", { name: copy.tab, exact: true }).click();
+        await returnRequested.wait;
+        await expect(page.getByText(activeOutage.title)).toBeVisible();
+        await expect(panel).toHaveCount(0);
+        allowReturn.open();
+        await expect(panel.getByRole("alert")).toContainText(
+            "Outage detection is still unavailable.",
+        );
+    });
 }
