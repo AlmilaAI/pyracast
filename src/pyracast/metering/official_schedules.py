@@ -9,8 +9,21 @@ from uuid import UUID
 
 from django.contrib.auth.models import User
 from django.db import transaction
-from django.db.models import F, OuterRef, Q, QuerySet, Subquery
+from django.db.models import (
+    BooleanField,
+    Case,
+    CharField,
+    F,
+    OuterRef,
+    Q,
+    QuerySet,
+    Subquery,
+    Value,
+    When,
+)
+from django.db.models.expressions import BaseExpression, Combinable
 from django.db.models.functions import Coalesce
+from django.db.models.lookups import Exact, IsNull
 from django.utils import timezone
 
 from pyracast.accounts.authorization import require_platform_admin
@@ -133,6 +146,60 @@ def _validate_units(units: Sequence[OfficialScheduleUnitInput]) -> None:
         raise EpiasError("invalid_epias_schedule_mapping", retryable=False)
 
 
+class CatalogueContradictionError(EpiasError):
+    def __init__(self) -> None:
+        super().__init__(
+            "epias_schedule_identity_mismatch",
+            retryable=False,
+            call=EpiasCall.UNITS_BY_PLANT,
+        )
+
+
+def _verify_manual_plant_catalogue(
+    provider: EpiasClient,
+    plant_code: str | None,
+    units: Sequence[OfficialScheduleUnitInput],
+    target_date: date,
+    deadline: float | None,
+) -> None:
+    if not plant_code:
+        return
+    try:
+        pms_id = provider.pms_plant_id(plant_code, target_date, deadline=deadline)
+    except EpiasError as error:
+        if str(error) == "epias_schedule_discovery_unmatched":
+            return
+        raise
+    listed = provider.pms_schedule_units(pms_id, target_date, deadline=deadline)
+    if not listed:
+        return
+    matches_by_unit = [
+        (
+            unit,
+            {
+                (entry.id, entry.eic)
+                for entry in listed
+                if entry.id == unit.uevcb_id or entry.eic == unit.uevcb_eic
+            },
+        )
+        for unit in units
+    ]
+    if any(len(matches) > 1 for _, matches in matches_by_unit):
+        raise EpiasError(
+            "epias_schedule_discovery_ambiguous",
+            retryable=False,
+            call=EpiasCall.UNITS_BY_PLANT,
+        )
+    for unit, matches in matches_by_unit:
+        if not matches:
+            raise CatalogueContradictionError
+        ((entry_id, entry_eic),) = matches
+        if entry_id != unit.uevcb_id or (
+            entry_eic is not None and is_eic(entry_eic) and entry_eic != unit.uevcb_eic
+        ):
+            raise CatalogueContradictionError
+
+
 def _verify_units(
     provider: EpiasClient,
     units: Sequence[OfficialScheduleUnitInput],
@@ -209,6 +276,10 @@ def configure_official_schedule(
     _validate_units(units)
     if starts_on == date.max or (ends_before is not None and ends_before <= starts_on):
         raise EpiasError("invalid_epias_schedule_period", retryable=False)
+    original_configuration_id = plant.current_configuration_id
+    checked_code = production_plant_code(plant.pk)
+    if checked_code is None:
+        raise EpiasError("epias_schedule_identity_mismatch", retryable=False)
 
     def still_current() -> bool:
         return (
@@ -216,7 +287,6 @@ def configure_official_schedule(
             .filter(
                 pk=plant.pk,
                 region__revision=plant.region.revision,
-                current_configuration_id=plant.current_configuration_id,
             )
             .exists()
         )
@@ -224,6 +294,7 @@ def configure_official_schedule(
     with manual_request(actor.pk, current=still_current):
         provider = client or get_epias_client()
         confirmed = _verify_units(provider, units, starts_on, deadline)
+        _verify_manual_plant_catalogue(provider, checked_code, units, starts_on, deadline)
     ordered = tuple(sorted(units))
     with transaction.atomic():
         require_platform_admin(User.objects.select_for_update(no_key=True).get(pk=actor.pk))
@@ -235,14 +306,21 @@ def configure_official_schedule(
             .select_for_update(of=("self",))
             .get(pk=plant_id)
         )
+        if not Plant.objects.filter(
+            plan_matches_meter("", Value(checked_code, output_field=CharField())),
+            pk=plant.pk,
+        ).exists():
+            raise EpiasError("epias_schedule_identity_mismatch", retryable=False)
+        if plant.current_configuration_id != original_configuration_id:
+            raise EpiasError("market_account_unavailable", retryable=False)
         _reject_shared_units(plant, ordered, starts_on, ends_before)
-        plant_code = production_plant_code(plant.pk)
         matching = _mappings().filter(plant=plant, source=OfficialScheduleSource.MANUAL)
         exact = matching.filter(starts_on=starts_on, ends_before=ends_before).first()
         if (
             exact is not None
+            and exact.catalogue_contradicted_on is None
             and exact.measurement_basis == measurement_basis
-            and exact.plant_eic == plant_code
+            and exact.plant_eic == checked_code
             and mapping_units(exact) == ordered
         ):
             return exact
@@ -265,7 +343,7 @@ def configure_official_schedule(
             ends_before=ends_before,
             measurement_basis=measurement_basis,
             configured_by=actor,
-            plant_eic=plant_code,
+            plant_eic=checked_code,
         )
         _save_units(mapping, confirmed)
         record_plan_link_event(PlantEventAction.PLAN_LINK_STARTED, mapping, actor)
@@ -641,6 +719,7 @@ def read_official_schedule(
         mapping.plant_eic if mapping.source == OfficialScheduleSource.EPIAS_PMS else None
     )
     if catalogue_code is None:
+        _verify_manual_plant_catalogue(provider, mapping.plant_eic, units, target_date, deadline)
         _verify_units(provider, units, target_date, deadline)
     else:
         if deadline is None:
@@ -688,8 +767,37 @@ def collect_official_schedule(
     )
     if mapping is None or not _mapping_source_current(mapping):
         raise EpiasError("epias_schedule_mapping_unavailable", retryable=False)
-    read = read_official_schedule(mapping, target_date, client or get_epias_client(), deadline)
+    if mapping.catalogue_contradicted_on is not None:
+        raise CatalogueContradictionError
+    try:
+        read = read_official_schedule(mapping, target_date, client or get_epias_client(), deadline)
+    except CatalogueContradictionError:
+        _record_catalogue_contradiction(mapping, target_date, publication)
+        raise
     return _publish_schedule(read, publication)
+
+
+@transaction.atomic
+def _record_catalogue_contradiction(
+    mapping: OfficialScheduleMapping,
+    target_date: date,
+    publication: SchedulePublication | None,
+) -> None:
+    if publication is not None and not publication.lock_permit():
+        raise EpiasError("epias_schedule_mapping_unavailable", retryable=False)
+    Region.objects.select_for_update().filter(pk=mapping.plant.region_id).first()
+    Plant.objects.select_for_update().filter(pk=mapping.plant_id).first()
+    current = (
+        preferred_schedule_mappings(_mappings(), target_date)
+        .filter(pk=mapping.pk, source=OfficialScheduleSource.MANUAL)
+        .select_for_update(of=("self",))
+        .first()
+    )
+    if current is None or (publication is not None and not publication.lock_current_job()):
+        raise EpiasError("epias_schedule_mapping_unavailable", retryable=False)
+    if current.catalogue_contradicted_on is None:
+        current.catalogue_contradicted_on = target_date
+        current.save(update_fields=("catalogue_contradicted_on",))
 
 
 def plan_hour_totals(days: Sequence[OfficialKgupDay]) -> tuple[Decimal, ...]:
@@ -749,6 +857,8 @@ def _publish_schedule(
         or (publication is not None and not publication.lock_current_job())
     ):
         raise EpiasError("epias_schedule_mapping_unavailable", retryable=False)
+    if current.catalogue_contradicted_on is not None:
+        raise CatalogueContradictionError
     hours = validated_plan_hours(read, current.plant.current_configuration)
     if not hours:
         return None
@@ -815,6 +925,11 @@ def production_plant_code(plant_id: int) -> str | None:
     return code
 
 
+def plan_matches_meter(plant_path: str, checked_code: BaseExpression | Combinable) -> Q:
+    meter = _production_plant_code(plant_path)
+    return Q(IsNull(checked_code, False), IsNull(meter, False), Exact(checked_code, meter))
+
+
 def official_schedule_hours(
     plant: Plant, start: datetime, end: datetime, *, known_by: datetime | None = None
 ) -> list[OfficialPlanHour]:
@@ -831,7 +946,7 @@ def official_schedule_hours(
             target_date__gte=start.astimezone(TIMEZONE).date(),
             target_date__lte=(end - HOUR).astimezone(TIMEZONE).date(),
         )
-    )
+    ).filter(mapping__catalogue_contradicted_on__isnull=True)
     if known_by is not None:
         newest = newest.filter(retrieved_at__lte=known_by)
     snapshot_ids = (
@@ -856,7 +971,16 @@ def official_schedule_hours(
         )
         .annotate(
             active_basis=Coalesce(Subquery(known_basis), F("snapshot__mapping__measurement_basis")),
-            production_code=_production_plant_code("snapshot__mapping__plant"),
+            matches_meter=Case(
+                When(
+                    plan_matches_meter(
+                        "snapshot__mapping__plant", F("snapshot__mapping__plant_eic")
+                    ),
+                    then=Value(True),
+                ),
+                default=Value(False),
+                output_field=BooleanField(),
+            ),
         )
         .order_by("interval_start")
         .values_list(
@@ -866,8 +990,7 @@ def official_schedule_hours(
             "active_basis",
             "snapshot_id",
             "snapshot__mapping_id",
-            "snapshot__mapping__plant_eic",
-            "production_code",
+            "matches_meter",
         )
     )
     return [
@@ -879,7 +1002,7 @@ def official_schedule_hours(
             measurement_basis=MeasurementBasis(basis) if basis is not None else None,
             snapshot_id=snapshot_id,
             mapping_id=mapping_id,
-            same_plant_code=plan_code is not None and plan_code == production_code,
+            matches_meter=matches_meter,
         )
         for (
             stamp,
@@ -888,7 +1011,6 @@ def official_schedule_hours(
             basis,
             snapshot_id,
             mapping_id,
-            plan_code,
-            production_code,
+            matches_meter,
         ) in hours
     ]

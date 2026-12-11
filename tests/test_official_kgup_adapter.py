@@ -13,6 +13,7 @@ from pyracast.background.deadlines import HTTP_BODY_SECONDS
 from pyracast.epias import (
     AUTH_URL,
     BASE_URL,
+    EpiasCall,
     EpiasClient,
     EpiasCredentialsError,
     EpiasError,
@@ -352,3 +353,132 @@ def test_discovery_refuses_partial_catalogs_and_unrequested_org_ids(
             client.bulk_schedule_units((ORG, ORG), DAY)
         with pytest.raises(EpiasError, match="invalid_epias_pagination"):
             client.pms_schedule_units(13, DAY)
+
+
+@pytest.mark.parametrize(
+    ("path", "read_units", "with_org"),
+    [
+        pytest.param(
+            "uevcb-list-by-power-plant-id",
+            lambda client: client.pms_schedule_units(22, DAY),
+            False,
+            id="units_by_plant",
+        ),
+        pytest.param(
+            "uevcb-list",
+            lambda client: client.schedule_units(ORG, DAY),
+            False,
+            id="units_by_org",
+        ),
+        pytest.param(
+            "uevcb-list-bulk",
+            lambda client: client.bulk_schedule_units((ORG,), DAY),
+            True,
+            id="unit_check",
+        ),
+    ],
+)
+def test_unit_catalog_treats_blank_eic_and_name_as_missing(
+    path: str, read_units: Callable[[EpiasClient], object], with_org: bool
+) -> None:
+    rows: list[dict[str, object]] = [
+        {"id": UNIT, "eic": "", "name": ""},
+        {"id": UNIT + 1, "eic": "   ", "name": " \t "},
+    ]
+    if with_org:
+        rows = [{**row, "orgId": ORG} for row in rows]
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        if str(request.url) == AUTH_URL:
+            return httpx.Response(201, text=TICKET)
+        assert request.url.path.rsplit("/", 1)[-1] == path
+        return httpx.Response(200, json={"items": rows})
+
+    expected_units = (
+        EpiasScheduleUnit(UNIT, None, None),
+        EpiasScheduleUnit(UNIT + 1, None, None),
+    )
+    expected: object = tuple((ORG, unit) for unit in expected_units) if with_org else expected_units
+    with httpx.Client(transport=httpx.MockTransport(handle)) as http:
+        assert read_units(EpiasClient(http, username=USERNAME, password=PASSWORD)) == expected
+
+
+@pytest.mark.parametrize(
+    ("call", "path", "read_units", "with_org"),
+    [
+        pytest.param(
+            EpiasCall.UNITS_BY_PLANT,
+            "uevcb-list-by-power-plant-id",
+            lambda client: client.pms_schedule_units(22, DAY),
+            False,
+            id="units_by_plant",
+        ),
+        pytest.param(
+            EpiasCall.UNITS_BY_ORG,
+            "uevcb-list",
+            lambda client: client.schedule_units(ORG, DAY),
+            False,
+            id="units_by_org",
+        ),
+        pytest.param(
+            EpiasCall.UNIT_CHECK,
+            "uevcb-list-bulk",
+            lambda client: client.bulk_schedule_units((ORG,), DAY),
+            True,
+            id="unit_check",
+        ),
+    ],
+)
+@pytest.mark.parametrize("field", ["eic", "name"])
+def test_unit_catalog_rejects_non_string_eic_or_name_as_invalid_schema(
+    call: EpiasCall,
+    path: str,
+    read_units: Callable[[EpiasClient], object],
+    with_org: bool,
+    field: str,
+) -> None:
+    row: dict[str, object] = {"id": UNIT, "eic": EIC, "name": "Unit 1", field: 123}
+    if with_org:
+        row["orgId"] = ORG
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        if str(request.url) == AUTH_URL:
+            return httpx.Response(201, text=TICKET)
+        assert request.url.path.rsplit("/", 1)[-1] == path
+        return httpx.Response(200, json={"items": [row]})
+
+    with (
+        httpx.Client(transport=httpx.MockTransport(handle)) as http,
+        pytest.raises(EpiasError, match="invalid_epias_schema") as error,
+    ):
+        read_units(EpiasClient(http, username=USERNAME, password=PASSWORD))
+    assert error.value.call == call
+    assert error.value.received is True
+
+
+def test_unsafe_response_names_its_call_without_notifying_observer() -> None:
+    observed: list[EpiasCall] = []
+
+    class RecordingObserver:
+        def signed_in(self) -> None:
+            pass
+
+        def answered(self, call: EpiasCall, payload: object) -> None:
+            observed.append(call)
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        if str(request.url) == AUTH_URL:
+            return httpx.Response(201, text=TICKET)
+        assert request.url.path.rsplit("/", 1)[-1] == "power-plant-list-by-organization-id"
+        return httpx.Response(200, json={"items": [{"id": 22, "eic": EIC, "name": USERNAME}]})
+
+    with (
+        httpx.Client(transport=httpx.MockTransport(handle)) as http,
+        pytest.raises(EpiasError, match="unsafe_epias_response") as error,
+    ):
+        EpiasClient(
+            http, username=USERNAME, password=PASSWORD, observer=RecordingObserver()
+        ).pms_plant_id(EIC, DAY)
+    assert error.value.call == EpiasCall.PLANT_LIST
+    assert error.value.received is False
+    assert observed == []

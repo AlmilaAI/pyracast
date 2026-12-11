@@ -125,6 +125,14 @@ def test_repeated_throttling_bounds_all_market_requests(
         if str(request.url) == AUTH_URL:
             return httpx.Response(201, text=TICKET)
         if len(requests) == 2:
+            assert request.url.path.endswith("/power-plant-list-by-organization-id")
+            return httpx.Response(200, json={"items": [{"id": 22, "eic": "40W0000000008310"}]})
+        if len(requests) == 3:
+            assert request.url.path.endswith("/uevcb-list-by-power-plant-id")
+            return httpx.Response(
+                200, json={"items": [{"id": UNIT.uevcb_id, "eic": UNIT.uevcb_eic}]}
+            )
+        if len(requests) == 4:
             assert request.url.path.endswith("/uevcb-list")
             return httpx.Response(
                 200, json={"items": [{"id": UNIT.uevcb_id, "eic": UNIT.uevcb_eic}]}
@@ -140,7 +148,7 @@ def test_repeated_throttling_bounds_all_market_requests(
         client = EpiasClient(transport, username=USERNAME, password=PASSWORD)
         monkeypatch.setattr(official_schedules, "get_epias_client", lambda: client)
         assert not run_official_schedule_job(plan.pk, now=current)
-        assert len(requests) == 3
+        assert len(requests) == 5
         assert requests[-1].endswith("/dpp-first-version")
         plan.refresh_from_db()
         assert plan.attempts == 0

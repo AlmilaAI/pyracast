@@ -40,7 +40,6 @@ from pyracast.metering.models import (
     OfficialScheduleHour,
     OfficialScheduleMapping,
     OfficialScheduleSnapshot,
-    OfficialScheduleSource,
 )
 from pyracast.metering.official_schedules import (
     current_schedule_mapping,
@@ -472,7 +471,16 @@ def read_plan(
             stored_plan_hours(mapping.pk, day, before), attempt.value, len(attempt.value)
         )
         lines += attempt_lines(attempt, EpiasCall.PLAN, outcome, compared)
-    shape_only_reads(session, mapping, connection, day, linked, lines)
+    shape_only_reads(session, mapping, connection, day, linked, lines, _exercised_calls(attempt))
+
+
+def _exercised_calls(attempt: Attempt[object]) -> frozenset[EpiasCall]:
+    failed = (
+        {attempt.error.call}
+        if isinstance(attempt.error, EpiasError) and attempt.error.call is not None
+        else set()
+    )
+    return frozenset(attempt.shapes) | failed
 
 
 def shape_only_reads(
@@ -482,17 +490,12 @@ def shape_only_reads(
     day: date,
     linked: Callable[[], bool],
     lines: list[Line],
+    exercised: frozenset[EpiasCall],
 ) -> None:
-    """The resolution path the link does not use, read with the link's own identities."""
+    """Resolution calls not already exercised by the link's own read, using its own identities."""
     organizations = tuple(sorted({unit.organization_id for unit in mapping_units(mapping)}))
     shape = " (shape only)"
-    if mapping.source == OfficialScheduleSource.EPIAS_PMS:
-        units = session.call(
-            lambda client: [client.schedule_units(org, day) for org in organizations], linked
-        )
-        lines += attempt_lines(units, EpiasCall.UNITS_BY_ORG, suffix=shape)
-        return
-    if connection.eic:
+    if connection.eic and EpiasCall.PLANT_LIST not in exercised:
         eic = connection.eic
         plant_list = session.call(lambda client: client.pms_plant_id(eic, day), linked)
         lines += attempt_lines(plant_list, EpiasCall.PLANT_LIST, suffix=shape)
@@ -501,13 +504,20 @@ def shape_only_reads(
                 lambda client: client.pms_schedule_units(pms_id, day), linked
             )
             lines += attempt_lines(units_by_plant, EpiasCall.UNITS_BY_PLANT, suffix=shape)
-    organization_list = session.call(lambda client: client.schedule_organizations(day), linked)
-    lines += attempt_lines(organization_list, EpiasCall.ORGANIZATION_LIST, suffix=shape)
-    unit_check = session.call(
-        lambda client: client.bulk_schedule_units(organizations[:SCHEDULE_ORG_BATCH], day),
-        linked,
+    checks: tuple[tuple[EpiasCall, Callable[[EpiasClient], object]], ...] = (
+        (
+            EpiasCall.UNITS_BY_ORG,
+            lambda client: [client.schedule_units(org, day) for org in organizations],
+        ),
+        (EpiasCall.ORGANIZATION_LIST, lambda client: client.schedule_organizations(day)),
+        (
+            EpiasCall.UNIT_CHECK,
+            lambda client: client.bulk_schedule_units(organizations[:SCHEDULE_ORG_BATCH], day),
+        ),
     )
-    lines += attempt_lines(unit_check, EpiasCall.UNIT_CHECK, suffix=shape)
+    for call, body in checks:
+        if call not in exercised:
+            lines += attempt_lines(session.call(body, linked), call, suffix=shape)
 
 
 @dataclass(frozen=True)

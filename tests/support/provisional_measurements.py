@@ -41,7 +41,7 @@ def acquisition(
     stamp = end + timedelta(hours=2, minutes=minute)
     identity = {
         "id": 77 if kind == "settlement_injection" else 2,
-        "eic": "EIC",
+        "eic": connection.eic,
         "name": "Plant",
     }
     job = EpiasCollectionJob.objects.create(

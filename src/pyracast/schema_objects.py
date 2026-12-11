@@ -54,6 +54,16 @@ class BodyRevision:
     migration: MigrationKey
 
 
+def _body_transition(
+    revisions: tuple[BodyRevision, ...], body: str, migration: MigrationKey
+) -> tuple[str, str] | None:
+    for index, revision in enumerate(revisions):
+        if revision.migration == migration:
+            after = revisions[index + 1].created_with if index + 1 < len(revisions) else body
+            return after, revision.created_with
+    return None
+
+
 @dataclass(frozen=True)
 class RowTrigger:
     name: str
@@ -62,7 +72,7 @@ class RowTrigger:
     function: str
     body: str
     migration: MigrationKey
-    revision: BodyRevision | None = None
+    revisions: tuple[BodyRevision, ...] = ()
 
     def function_sql(self, body: str, *, replace: bool = False) -> str:
         create = "CREATE OR REPLACE" if replace else "CREATE"
@@ -70,10 +80,13 @@ class RowTrigger:
 
     def create_sql(self) -> list[str]:
         return [
-            self.function_sql(self.revision.created_with if self.revision else self.body),
+            self.function_sql(self.revisions[0].created_with if self.revisions else self.body),
             f"CREATE TRIGGER {self.name} {self.timing} ON {self.table} "
             f"FOR EACH ROW EXECUTE FUNCTION {self.function}()",
         ]
+
+    def body_transition(self, migration: MigrationKey) -> tuple[str, str] | None:
+        return _body_transition(self.revisions, self.body, migration)
 
     def drop_sql(self) -> list[str]:
         return [f"DROP TRIGGER {self.name} ON {self.table}", f"DROP FUNCTION {self.function}()"]
@@ -89,7 +102,7 @@ class ConstraintTrigger:
     migration: MigrationKey
     deferrable: bool = True
     initially_deferred: bool = True
-    revision: BodyRevision | None = None
+    revisions: tuple[BodyRevision, ...] = ()
 
     def function_sql(self, body: str, *, replace: bool = False) -> str:
         create = "CREATE OR REPLACE" if replace else "CREATE"
@@ -106,10 +119,13 @@ class ConstraintTrigger:
 
     def create_sql(self) -> list[str]:
         return [
-            self.function_sql(self.revision.created_with if self.revision else self.body),
+            self.function_sql(self.revisions[0].created_with if self.revisions else self.body),
             f"CREATE CONSTRAINT TRIGGER {self.name} {self.timing} ON {self.table} "
             f"{self.defer_clause()} FOR EACH ROW EXECUTE FUNCTION {self.function}()",
         ]
+
+    def body_transition(self, migration: MigrationKey) -> tuple[str, str] | None:
+        return _body_transition(self.revisions, self.body, migration)
 
     def drop_sql(self) -> list[str]:
         return [f"DROP TRIGGER {self.name} ON {self.table}", f"DROP FUNCTION {self.function}()"]
@@ -308,6 +324,69 @@ _METER_PERIOD_GUARD = """
             END;
             """
 
+_MAPPING_IDENTITY_GUARD_BEFORE_CONTRADICTION = """
+            BEGIN
+                IF TG_OP = 'INSERT' THEN
+                    IF NEW.source = 'epias_pms' AND NOT EXISTS (
+                        SELECT 1 FROM metering_epiasconnectionrevision AS revision
+                        JOIN metering_epiasconnection AS connection
+                            ON connection.id = revision.connection_id
+                        WHERE revision.id = NEW.connection_revision_id
+                            AND connection.plant_id = NEW.plant_id
+                            AND revision.eic = NEW.plant_eic
+                    ) OR (
+                        NEW.source = 'epias_pms'
+                        AND NEW.verified_revision_id IS DISTINCT FROM NEW.connection_revision_id
+                    ) THEN
+                        RAISE EXCEPTION 'Official schedule connection belongs to another identity'
+                            USING ERRCODE = '23514';
+                    END IF;
+                    RETURN NEW;
+                END IF;
+                IF NEW.verified_revision_id IS DISTINCT FROM OLD.verified_revision_id
+                   AND NOT EXISTS (
+                        SELECT 1 FROM metering_epiasconnectionrevision AS revision
+                        JOIN metering_epiasconnection AS connection
+                            ON connection.id = revision.connection_id
+                        JOIN metering_epiasconnectionrevision AS previous
+                            ON previous.id = OLD.verified_revision_id
+                        WHERE revision.id = NEW.verified_revision_id
+                            AND connection.plant_id = NEW.plant_id
+                            AND revision.connection_id = previous.connection_id
+                            AND revision.eic = NEW.plant_eic
+                            AND revision.revision > previous.revision
+                   )
+                THEN
+                    RAISE EXCEPTION 'Official schedule mapping may be verified only again later'
+                        USING ERRCODE = '23514';
+                END IF;
+                IF NEW.revoked_by_id IS DISTINCT FROM OLD.revoked_by_id
+                   AND NOT (OLD.revoked_by_id IS NULL AND OLD.revoked_at IS NULL
+                            AND NEW.revoked_at IS NOT NULL)
+                THEN
+                    RAISE EXCEPTION 'Official schedule mapping removal is recorded once'
+                        USING ERRCODE = '23514';
+                END IF;
+                IF NEW.plant_id IS DISTINCT FROM OLD.plant_id
+                   OR NEW.starts_on IS DISTINCT FROM OLD.starts_on
+                   OR NEW.measurement_basis IS DISTINCT FROM OLD.measurement_basis
+                   OR NEW.created_at IS DISTINCT FROM OLD.created_at
+                   OR NEW.source IS DISTINCT FROM OLD.source
+                   OR NEW.plant_eic IS DISTINCT FROM OLD.plant_eic
+                   OR NEW.pms_plant_id IS DISTINCT FROM OLD.pms_plant_id
+                   OR NEW.connection_revision_id IS DISTINCT FROM OLD.connection_revision_id
+                   OR (OLD.revoked_at IS NOT NULL AND
+                       NEW.revoked_at IS DISTINCT FROM OLD.revoked_at)
+                   OR (OLD.ends_before IS NOT NULL AND
+                       (NEW.ends_before IS NULL OR NEW.ends_before > OLD.ends_before))
+                THEN
+                    RAISE EXCEPTION 'Official schedule mapping identity is immutable'
+                        USING ERRCODE = '23514';
+                END IF;
+                RETURN NEW;
+            END;
+            """
+
 _MAPPING_IDENTITY_GUARD = """
             BEGIN
                 IF TG_OP = 'INSERT' THEN
@@ -349,6 +428,13 @@ _MAPPING_IDENTITY_GUARD = """
                             AND NEW.revoked_at IS NOT NULL)
                 THEN
                     RAISE EXCEPTION 'Official schedule mapping removal is recorded once'
+                        USING ERRCODE = '23514';
+                END IF;
+                IF NEW.catalogue_contradicted_on IS DISTINCT FROM OLD.catalogue_contradicted_on
+                   AND OLD.catalogue_contradicted_on IS NOT NULL
+                THEN
+                    RAISE EXCEPTION
+                        'Official schedule mapping catalogue contradiction is recorded once'
                         USING ERRCODE = '23514';
                 END IF;
                 IF NEW.plant_id IS DISTINCT FROM OLD.plant_id
@@ -847,7 +933,11 @@ SCHEMA_OBJECTS: tuple[SchemaObject, ...] = (
         "guard_forecastsnapshot_publication",
         _SNAPSHOT_GUARD,
         ("forecasts", "0003_lease_import_and_archive_checks"),
-        BodyRevision(_SNAPSHOT_GUARD_WITH_WEATHER, ("forecasts", "0007_remove_weather_reference")),
+        (
+            BodyRevision(
+                _SNAPSHOT_GUARD_WITH_WEATHER, ("forecasts", "0007_remove_weather_reference")
+            ),
+        ),
     ),
     _immutable(
         "metering_epiassnapshot",
@@ -861,8 +951,15 @@ SCHEMA_OBJECTS: tuple[SchemaObject, ...] = (
         "guard_officialschedulemapping_identity",
         _MAPPING_IDENTITY_GUARD,
         ("metering", "0006_official_plant_schedules"),
-        BodyRevision(
-            _MAPPING_IDENTITY_GUARD_BEFORE_VERIFICATION, ("metering", "0014_plan_link_continuity")
+        (
+            BodyRevision(
+                _MAPPING_IDENTITY_GUARD_BEFORE_VERIFICATION,
+                ("metering", "0014_plan_link_continuity"),
+            ),
+            BodyRevision(
+                _MAPPING_IDENTITY_GUARD_BEFORE_CONTRADICTION,
+                ("metering", "0017_manual_plan_catalogue_contradiction"),
+            ),
         ),
     ),
     RowTrigger(
@@ -1079,20 +1176,16 @@ def operations(app_label: str, migration: str) -> list[Operation]:
             )
         )
     revised = [
-        (item, item.revision)
+        (item, transition)
         for item in SCHEMA_OBJECTS
         if isinstance(item, (RowTrigger, ConstraintTrigger))
-        and item.revision
-        and item.revision.migration == (app_label, migration)
+        and (transition := item.body_transition((app_label, migration))) is not None
     ]
     if revised:
         created.append(
             RunSQL(
-                [item.function_sql(item.body, replace=True) for item, _ in revised],
-                [
-                    item.function_sql(revision.created_with, replace=True)
-                    for item, revision in revised
-                ],
+                [item.function_sql(after, replace=True) for item, (after, _) in revised],
+                [item.function_sql(before, replace=True) for item, (_, before) in revised],
             )
         )
     return created
