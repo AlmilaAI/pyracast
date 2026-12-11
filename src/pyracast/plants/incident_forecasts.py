@@ -14,6 +14,7 @@ from pyracast.plants.forecasting import (
     power_limit,
 )
 from pyracast.plants.incident_policy import exclusions_changed, impact_unknown
+from pyracast.plants.layout import method_cap_mw
 from pyracast.plants.models import CalibrationRun, PlantConfiguration
 from pyracast.plants.numerics import PowerInterval, forecast
 from pyracast.plants.operating_limits import OperatingLimit, affected_power
@@ -69,7 +70,7 @@ def _limited_forecast(
         affected_power(
             intervals,
             limits,
-            normal_limit_mw=capacity.export_limit_mw
+            normal_limit_mw=method_cap_mw(capacity, configuration.measurement_basis)
             if method
             else power_limit(configuration, capacity),
             factor=1.0 if method else normal["factor"],

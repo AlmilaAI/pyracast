@@ -55,7 +55,7 @@ from pyracast.plants.approval import (
 )
 from pyracast.plants.capacity import in_force, local_day, plant_capacity, row_state
 from pyracast.plants.layout import is_single_fixed_array, layout_refusal
-from pyracast.plants.models import MethodIssueStatus, Plant, PlantSubmission
+from pyracast.plants.models import MeasurementBasis, MethodIssueStatus, Plant, PlantSubmission
 from pyracast.plants.parameters import declaration
 from pyracast.platform_admin.forms import (
     BindingActionForm,
@@ -500,7 +500,13 @@ def _render(request: HttpRequest, site: PlatformAdminSite, page: PlantPage) -> T
     today = local_day(now, page.region.timezone)
     current = in_force(rows, today)
     effective_row = current or (rows[-1] if rows else None)
-    refusal = layout_refusal(rows) if rows else None
+    primary_record = shown[0][1] if shown else None
+    basis = (
+        primary_record.measurement_basis
+        if primary_record is not None
+        else MeasurementBasis.NET_EXPORT
+    )
+    refusal = layout_refusal(rows, basis) if rows else None
     served = configuration is not None and bool(rows) and refusal is None
     fixed_panels = (
         refusal == MethodIssueStatus.UNSUPPORTED_MOUNTING

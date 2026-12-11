@@ -18,7 +18,8 @@ from pyracast.plants.capacity import (
     with_latest_capacity,
 )
 from pyracast.plants.layout import layout_refusal, method_serves_rows
-from pyracast.plants.models import ArrayPlacement, MountKind, Plant
+from pyracast.plants.models import ArrayPlacement, MeasurementBasis, MountKind, Plant
+from pyracast.plants.parameters import declaration
 from pyracast.platform_admin.forms import add_refusal
 from pyracast.platform_admin.layout_forms import (
     ArrayFormSet,
@@ -37,7 +38,12 @@ if TYPE_CHECKING:
 FORBIDDEN_FIELDS = frozenset({"first_day", "dc_capacity_mw"})
 
 
-def _draft_not_forecast_yet(data: QueryDict, all_rows: tuple[Row, ...], entry: int) -> bool:
+def _draft_not_forecast_yet(
+    data: QueryDict,
+    all_rows: tuple[Row, ...],
+    entry: int,
+    measurement_basis: str,
+) -> bool:
     if data.get("export_limit_mode") != "value":
         return True
     if data.get("storage_present") == "yes" or data.get("other_generation_present") == "yes":
@@ -68,7 +74,7 @@ def _draft_not_forecast_yet(data: QueryDict, all_rows: tuple[Row, ...], entry: i
     ):
         return True
     other_rows = [row for row in all_rows if row.entry != entry]
-    return bool(other_rows and layout_refusal(other_rows) is not None)
+    return bool(other_rows and layout_refusal(other_rows, measurement_basis) is not None)
 
 
 def _expand_formset(post: QueryDict, prefix: str, *, station_number: bool = False) -> QueryDict:
@@ -97,14 +103,18 @@ def plant_layout_page(
     if target is None:
         return HttpResponse(status=404)
 
+    record = declaration(plant)
+    measurement_basis = (
+        record.measurement_basis if record is not None else MeasurementBasis.NET_EXPORT
+    )
     currently_served = (
         region.status == RegionStatus.APPROVED
         and plant.current_configuration_id is not None
-        and method_serves_rows(rows)
+        and method_serves_rows(rows, measurement_basis)
     )
     stale = False
     status = 200
-    not_forecast_yet = layout_refusal(rows) is not None
+    not_forecast_yet = layout_refusal(rows, measurement_basis) is not None
 
     if request.method == "POST":
         if FORBIDDEN_FIELDS & set(request.POST.keys()):
@@ -116,14 +126,14 @@ def plant_layout_page(
             array_formset = ArrayFormSet(expanded, prefix="arrays")
             station_formset = StationFormSet(expanded, prefix="stations")
             row_form.errors.clear()
-            not_forecast_yet = _draft_not_forecast_yet(expanded, rows, entry)
+            not_forecast_yet = _draft_not_forecast_yet(expanded, rows, entry, measurement_basis)
         elif action == "add_station":
             expanded = _expand_formset(request.POST, "stations", station_number=True)
             row_form = LayoutRowForm(expanded)
             array_formset = ArrayFormSet(expanded, prefix="arrays")
             station_formset = StationFormSet(expanded, prefix="stations")
             row_form.errors.clear()
-            not_forecast_yet = _draft_not_forecast_yet(expanded, rows, entry)
+            not_forecast_yet = _draft_not_forecast_yet(expanded, rows, entry, measurement_basis)
         else:
             row_form = LayoutRowForm(request.POST)
             array_formset = ArrayFormSet(request.POST, prefix="arrays")
@@ -131,7 +141,7 @@ def plant_layout_page(
             array_formset.row_dc_capacity_mw = target.dc_capacity_mw
             array_formset.original_arrays = target.arrays
             station_formset.original_stations = target.stations
-            not_forecast_yet = _draft_not_forecast_yet(request.POST, rows, entry)
+            not_forecast_yet = _draft_not_forecast_yet(request.POST, rows, entry, measurement_basis)
 
             operation = build_declare_layout(target, row_form, array_formset, station_formset)
             if operation is not None:

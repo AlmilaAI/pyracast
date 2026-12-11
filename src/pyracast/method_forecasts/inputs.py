@@ -23,10 +23,15 @@ from pyracast.incidents.evidence import IncidentEvidence, pinned_incidents, sele
 from pyracast.irradiance import local_day_bounds
 from pyracast.openmeteo.access import Mode
 from pyracast.openmeteo.series import Point
-from pyracast.plants.capacity import capacity_rows, history_start
-from pyracast.plants.layout import canonical_layout_rows
+from pyracast.plants.capacity import capacity_rows, covering, history_start
+from pyracast.plants.layout import canonical_layout_rows, method_cap_mw
 from pyracast.plants.measurements import MeterHourPolicy, select_plant_meter
-from pyracast.plants.models import MethodIssue, PlantCapacity, PlantMethodFacts
+from pyracast.plants.models import (
+    MeasurementBasis,
+    MethodIssue,
+    PlantCapacity,
+    PlantMethodFacts,
+)
 
 from .assemble import (
     StoredWeather,
@@ -52,6 +57,7 @@ class WeatherSite:
     capacity: PlantCapacity
     slot: datetime
     mode: Mode
+    measurement_basis: str | None
 
     @property
     def point(self) -> Point:
@@ -176,13 +182,11 @@ def _outages_read(
 def _plant_in_service(site: WeatherSite, outages: Iterable[IncidentEvidence]) -> PlantFacts:
     rows = capacity_rows(site.capacity)
     in_service = capacity_in_service(rows, partial_outages(outages), site.plant.timezone)
-    facts: list[DatedFacts] = []
-    for fact in in_service:
-        if fact.export_limit_mw is None or fact.export_limit_mw <= 0:
-            raise ValueError(
-                f"Forecast method requires a positive export limit on {fact.first_day}."
-            )
-        facts.append(DatedFacts(fact.first_day, fact.dc_mw, fact.export_limit_mw))
+    basis = site.measurement_basis or MeasurementBasis.NET_EXPORT
+    facts: list[DatedFacts] = [
+        DatedFacts(fact.first_day, fact.dc_mw, method_cap_mw(covering(rows, fact.first_day), basis))
+        for fact in in_service
+    ]
     # Every plant served by open_blend_v2 holds OPEN_BLEND_V2_TRACKER across all rows.
     layouts = (DatedLayout(rows[0].first_day, (OPEN_BLEND_V2_TRACKER,)),)
     return replace(site.plant, facts_by_date=tuple(facts), layouts_by_date=layouts)
@@ -324,7 +328,14 @@ def recorded_call(row: MethodIssue, *, capacity: PlantCapacity | None = None) ->
     site: RecordedSite = stored["site"]
     plant = undated_plant_facts(site["latitude"], site["longitude"], site["timezone"], row.facts)
     return RecordedCall(
-        WeatherSite(plant, row.facts, held, row.reference_at, Mode(row.mode)),
+        WeatherSite(
+            plant,
+            row.facts,
+            held,
+            row.reference_at,
+            Mode(row.mode),
+            row.configuration.measurement_basis if row.configuration is not None else None,
+        ),
         datetime.fromisoformat(stored["as_of"]),
         _pinned_ids(stored["meter_snapshot_ids"]),
         _pinned_ids(stored["weather_ids"]),

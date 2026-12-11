@@ -822,6 +822,9 @@ class ForecastSeries(models.TextChoices):
     OPEN_BLEND_V2 = "open-blend-v2", "Open Blend v2"
 
 
+METHOD_SERIES = (ForecastSeries.OPEN_BLEND_V2,)
+
+
 class PublishedSeries(models.Model):
     plant = models.ForeignKey(Plant, on_delete=models.PROTECT)
     series = models.CharField(max_length=30, choices=ForecastSeries)

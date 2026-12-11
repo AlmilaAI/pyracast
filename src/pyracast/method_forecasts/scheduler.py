@@ -21,7 +21,7 @@ from pyracast.forecast_method.contract import Member
 from pyracast.forecasts.jobs.ready import slot_bound_jobs
 from pyracast.plants.issued_forecasts import issue_at_current_location
 from pyracast.plants.models import (
-    ForecastSeries,
+    METHOD_SERIES,
     MethodIssue,
     MethodIssueOrigin,
     MethodIssueStatus,
@@ -120,7 +120,7 @@ def regions_missing_tomorrow(now: datetime) -> QuerySet[Plant, int]:
         plant_id=OuterRef("pk"),
         origin=MethodIssueOrigin.LIVE,
         status=MethodIssueStatus.ISSUED,
-        version=ForecastSeries.OPEN_BLEND_V2,
+        version__in=METHOD_SERIES,
         mode="paid",
         reference_at__gte=reference,
         issued_at__lte=now,

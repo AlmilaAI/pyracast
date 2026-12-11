@@ -1,4 +1,4 @@
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import replace
 from datetime import UTC, date, datetime, time, timedelta
 from itertools import pairwise
@@ -33,8 +33,10 @@ from .open_blend import (
     world_hours,
 )
 
-_ISSUED_VERSION = "open-blend-v2"
-_CANDIDATE_VERSION = "open-blend-v3"
+OPEN_BLEND_V2 = "open-blend-v2"
+OPEN_BLEND_V3 = "open-blend-v3"
+_ISSUED_VERSION = OPEN_BLEND_V2
+_CANDIDATE_VERSION = OPEN_BLEND_V3
 _HOUR = timedelta(hours=1)
 _DAY = timedelta(days=1)
 _SHARE_SUM_TOLERANCE = 1e-9
@@ -262,8 +264,12 @@ def open_blend_v3(inputs: MethodInput) -> MethodOutput:
 
 
 VERSIONS: Mapping[str, Callable[[MethodInput], MethodOutput]] = MappingProxyType(
-    {_ISSUED_VERSION: open_blend_v2}
+    {OPEN_BLEND_V2: open_blend_v2}
 )
+
+
+def choose_version(layouts: Sequence[DatedLayout]) -> str:
+    return OPEN_BLEND_V2
 
 
 def forecast(version: str, inputs: MethodInput) -> MethodOutput:

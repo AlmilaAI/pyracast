@@ -402,7 +402,7 @@ class PlantOutput(serializers.ModelSerializer[Plant]):
             "inverter_capacity_mw": current.inverter_capacity_mw if current is not None else None,
             "measurement_basis": record.measurement_basis,
             "mounting_type": simple_assumed_mounting(rows),
-            "forecast_available": layout_refusal(rows) is None,
+            "forecast_available": layout_refusal(rows, record.measurement_basis) is None,
             "production_start": record.production_start,
             "eic": record.eic,
         }

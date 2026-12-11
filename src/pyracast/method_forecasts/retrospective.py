@@ -18,7 +18,7 @@ from pyracast.hosted_weather.plan import SINGLE_RUNS_FROM
 from pyracast.plants.capacity import capacity_rows, history_start, latest_capacity
 from pyracast.plants.layout import method_serves_rows
 from pyracast.plants.models import (
-    ForecastSeries,
+    METHOD_SERIES,
     MethodIssue,
     MethodIssueOrigin,
     MethodIssueStatus,
@@ -96,7 +96,9 @@ def _period(
     plant: Plant, now: datetime, facts: PlantMethodFacts, capacity: PlantCapacity
 ) -> Period | None:
     configuration = plant.current_configuration
-    if configuration is None or not method_serves_rows(capacity_rows(capacity)):
+    if configuration is None or not method_serves_rows(
+        capacity_rows(capacity), configuration.measurement_basis
+    ):
         return None
     region = plant.region
     if update_start(region) is None:
@@ -175,7 +177,7 @@ def _requested_slots(
 
 
 def issue_keys(plant: Plant) -> QuerySet[MethodIssue]:
-    return MethodIssue.objects.filter(plant=plant, version=ForecastSeries.OPEN_BLEND_V2)
+    return MethodIssue.objects.filter(plant=plant, version__in=METHOD_SERIES)
 
 
 def _held_keys(plant: Plant, first: date, last: date) -> set[Slot]:

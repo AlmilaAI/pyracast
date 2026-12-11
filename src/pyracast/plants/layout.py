@@ -1,9 +1,14 @@
 from collections.abc import Sequence
+from math import isfinite
 
 from django.db.models import Exists, OuterRef, Q, QuerySet
 
 from pyracast.forecast_method.contract import THERMAL_CLASS_COEFFICIENTS
-from pyracast.forecast_method.method import OPEN_BLEND_V2_MOUNT, OPEN_BLEND_V2_TRACKER
+from pyracast.forecast_method.method import (
+    OPEN_BLEND_V2,
+    OPEN_BLEND_V2_MOUNT,
+    OPEN_BLEND_V2_TRACKER,
+)
 from pyracast.plants.capacity import (
     SHARE_ONE,
     CapacityArray,
@@ -14,6 +19,7 @@ from pyracast.plants.capacity import (
     with_latest_capacity,
 )
 from pyracast.plants.models import (
+    MeasurementBasis,
     MethodIssueStatus,
     MountingType,
     MountKind,
@@ -29,8 +35,10 @@ __all__ = [
     "canonical_layout_rows",
     "is_single_fixed_array",
     "layout_refusal",
+    "method_cap_mw",
     "method_serves_plant",
     "method_serves_rows",
+    "plant_version",
     "served_plant_ids",
     "simple_assumed_mounting",
     "single_axis_for_reference",
@@ -65,7 +73,22 @@ def array_matches_open_blend_v2(array: CapacityArray) -> bool:
     )
 
 
-def layout_refusal(rows: Sequence[Row]) -> MethodIssueStatus | None:
+def plant_version(rows: Sequence[Row]) -> str:
+    return OPEN_BLEND_V2
+
+
+def method_cap_mw(row: Row, measurement_basis: MeasurementBasis | str) -> float:
+    MeasurementBasis(measurement_basis)
+    limit = row.export_limit_mw
+    if limit is None or not isfinite(limit) or limit <= 0:
+        raise ValueError(f"Forecast method requires a positive export limit on {row.first_day}.")
+    return limit
+
+
+def layout_refusal(
+    rows: Sequence[Row], measurement_basis: MeasurementBasis | str
+) -> MethodIssueStatus | None:
+    MeasurementBasis(measurement_basis)
     if not rows:
         return MethodIssueStatus.FACTS_INCOMPLETE
     if any(len(row.arrays) != 1 or not array_matches_open_blend_v2(row.arrays[0]) for row in rows):
@@ -77,16 +100,19 @@ def layout_refusal(rows: Sequence[Row]) -> MethodIssueStatus | None:
     return None
 
 
-def method_serves_rows(rows: Sequence[Row]) -> bool:
-    return layout_refusal(rows) is None
+def method_serves_rows(rows: Sequence[Row], measurement_basis: MeasurementBasis | str) -> bool:
+    return layout_refusal(rows, measurement_basis) is None
 
 
 def method_serves_plant(plant: Plant) -> bool:
+    configuration = plant.current_configuration
+    if configuration is None:
+        return False
     try:
         _, rows = plant_capacity(plant)
     except PlantCapacity.DoesNotExist:
         return False
-    return method_serves_rows(rows)
+    return method_serves_rows(rows, configuration.measurement_basis)
 
 
 def single_axis_for_reference(rows: Sequence[Row]) -> bool:
@@ -132,7 +158,11 @@ def canonical_layout_rows(rows: Sequence[Row]) -> list[dict[str, object]]:
 
 
 def served_plant_ids(plants: QuerySet[Plant]) -> list[int]:
-    return [plant.pk for plant in with_latest_capacity(plants) if method_serves_plant(plant)]
+    return [
+        plant.pk
+        for plant in with_latest_capacity(plants.select_related("current_configuration"))
+        if method_serves_plant(plant)
+    ]
 
 
 def unserved_plants(plants: QuerySet[Plant]) -> QuerySet[Plant]:

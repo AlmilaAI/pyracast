@@ -125,6 +125,7 @@ def test_a_retrospective_day_matches_the_real_live_method_for_tomorrow(
         capacity_of(facts.plant),
         SLOT,
         Mode.PAID,
+        "net_export",
     )
     live = issue.compute_rows(site, configuration, prepare(site, NOW, {}), lambda: 0)[0]
     result = compute_retrospective(plant, facts, capacity_of(facts.plant), SLOT, NOW, lambda: 0)

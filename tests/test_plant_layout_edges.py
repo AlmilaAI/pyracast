@@ -299,7 +299,7 @@ def test_check_rows_rejects_zero_dc_share_array() -> None:
 def test_layout_predicates_and_summary_template_filter(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    assert layout_refusal(()) == MethodIssueStatus.FACTS_INCOMPLETE
+    assert layout_refusal((), "net_export") == MethodIssueStatus.FACTS_INCOMPLETE
     assert simple_assumed_mounting(()) is None
 
     bare_system = make_system(approved=True, label="bare")
@@ -401,7 +401,7 @@ def test_layout_predicates_and_summary_template_filter(
 
     tracker_array = (assumed_array_for_mounting("tracking"),)
     assert (
-        layout_refusal((Row(1, date(2026, 1, 1), 0.0, 12.0, arrays=tracker_array),))
+        layout_refusal((Row(1, date(2026, 1, 1), 0.0, 12.0, arrays=tracker_array),), "net_export")
         == MethodIssueStatus.UNSUPPORTED_EXPORT_LIMIT
     )
     assert (
@@ -415,7 +415,8 @@ def test_layout_predicates_and_summary_template_filter(
                     arrays=tracker_array,
                     storage=StorageSpec(present=True),
                 ),
-            )
+            ),
+            "net_export",
         )
         == MethodIssueStatus.UNSUPPORTED_SITE_EQUIPMENT
     )
@@ -902,6 +903,7 @@ def test_not_forecast_yet_reasons_plausibility_and_method_export_limit_guard(
         capacity=zero_cap,
         slot=NOW,
         mode=Mode.PAID,
+        measurement_basis="net_export",
     )
     with pytest.raises(ValueError, match="positive export limit"):
         _plant_in_service(site, ())

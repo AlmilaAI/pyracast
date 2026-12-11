@@ -93,7 +93,7 @@ def history_site(
         check_rows(rows, today, record.production_start)
     except PlantCapacity.DoesNotExist, DomainError:
         return None
-    if not method_serves_rows(rows):
+    if not method_serves_rows(rows, record.measurement_basis):
         return None
     horizon_day = through.astimezone(zone).date() if through is not None else today
     first = max(horizon_day - ANNUAL_WINDOW, record.production_start, rows[0].first_day)

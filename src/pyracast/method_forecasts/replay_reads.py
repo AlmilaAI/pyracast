@@ -55,7 +55,7 @@ from .replay_scores import (
     unpaired,
 )
 from .retrospective import day_ahead_slot, first_morning_at, latest_facts
-from .retrospective_runtime import past_configuration, past_weather_site
+from .retrospective_runtime import PastConfiguration, past_configuration, past_weather_site
 
 ISSUED_VERSION = ForecastSeries.OPEN_BLEND_V2
 RECORDS_UNAVAILABLE = "records_unavailable"
@@ -112,8 +112,17 @@ class _Span:
 def _day_output(day: DayForecast, site: WeatherSite, rows: Sequence[Row]) -> DayOutput:
     if day.status != _ISSUED:
         return DayOutput(day.status, [], {})
+    if site.measurement_basis is None:
+        raise ValueError("Forecast replay requires a plant measurement basis.")
     steps = hourly_power(day)
-    payload = power_payload(steps, day.day, site.plant, covering(rows, day.day), RESOLUTION_MINUTES)
+    payload = power_payload(
+        steps,
+        day.day,
+        site.plant,
+        covering(rows, day.day),
+        RESOLUTION_MINUTES,
+        site.measurement_basis,
+    )
     intervals = cast(list[dict[str, Any]], payload["intervals"])
     return DayOutput(day.status, recorded_steps(steps, day), usable_hourly_figure(intervals))
 
@@ -369,7 +378,9 @@ def _stand_in_b(
     if capacity is None:
         return _Arm(RECORDS_UNAVAILABLE, None, None, known_at, known_at)
     facts = cast(PlantMethodFacts, span.facts)
-    changed = past_weather_site(span.plant, facts, capacity, slot, Mode.PAID)
+    changed = past_weather_site(
+        span.plant, facts, capacity, slot, Mode.PAID, site.measurement_basis
+    )
     arm, _ = _stand_in_arm(
         span,
         changed,
@@ -381,11 +392,10 @@ def _stand_in_b(
     return arm
 
 
-def _stand_in_refusal(span: _Span, slot: datetime) -> str | None:
+def _stand_in_configuration(span: _Span, slot: datetime) -> PastConfiguration | MethodIssueStatus:
     if span.facts is None or span.capacity is None:
         return MethodIssueStatus.FACTS_INCOMPLETE
-    chosen = past_configuration(span.plant, span.facts, span.capacity, slot, span.now)
-    return chosen if isinstance(chosen, MethodIssueStatus) else None
+    return past_configuration(span.plant, span.facts, span.capacity, slot, span.now)
 
 
 def _reason(span: _Span, slot: datetime) -> StandInReason:
@@ -396,14 +406,16 @@ def _reason(span: _Span, slot: datetime) -> StandInReason:
 
 def _stand_in_day(span: _Span, day: date) -> DayReplay:
     slot = day_ahead_slot(day).slot_at
-    refused = _stand_in_refusal(span, slot)
-    if refused is not None:
-        refusal = _Arm(refused, None, span.capacity, span.now, slot)
+    chosen = _stand_in_configuration(span, slot)
+    if isinstance(chosen, MethodIssueStatus):
+        refusal = _Arm(chosen, None, span.capacity, span.now, slot)
         a = _arm_day(span, day, None, refusal)
         b = _arm_day(span, day, None, _b_not_run(span, refusal))
         return DayReplay(day, _stand_in_inputs(span, slot, {}), a, b, unpaired())
     facts, capacity = cast(PlantMethodFacts, span.facts), cast(PlantCapacity, span.capacity)
-    site = past_weather_site(span.plant, facts, capacity, slot, Mode.PAID)
+    site = past_weather_site(
+        span.plant, facts, capacity, slot, Mode.PAID, chosen.configuration.measurement_basis
+    )
     arm, prepared = _stand_in_arm(
         span, site, day, ISSUED_VERSION, capacity_known_at=span.now, outages_known_at=slot
     )
@@ -435,8 +447,8 @@ def _read_span(
     counted = day_ahead_issues(plant.pk, {day: day_ahead_decision_cutoff(day) for day in days})
     recorded = (
         MethodIssue.objects.filter(pk__in=[issue.pk for issue in counted.values()])
-        .select_related("facts", "capacity")
-        .prefetch_related("capacity__rows")
+        .select_related("configuration", "facts", "capacity")
+        .prefetch_related("capacity__rows__arrays", "capacity__rows__stations")
         .defer("payloads", "outage_scenarios", "stages")
         .in_bulk()
     )

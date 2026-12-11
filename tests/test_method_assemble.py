@@ -255,6 +255,7 @@ def test_prepare_reads_every_held_version_at_the_cutoff_and_replays_recorded_row
         capacity_of(facts.plant),
         SLOT,
         Mode.FREE,
+        "net_export",
     )
     model = Model.ICON_GLOBAL
     run = SLOT.replace(hour=0, minute=0)

@@ -319,7 +319,7 @@ def stopped_weather_reasons(_: Window) -> dict[int, tuple[str, ...]]:
 
 def not_forecast_yet_reasons(_window: Window) -> dict[int, tuple[str, ...]]:
     plants = with_latest_capacity(
-        Plant.objects.filter(
+        Plant.objects.select_related("current_configuration").filter(
             active_plant(),
             current_configuration__isnull=False,
             region__status=RegionStatus.APPROVED,
@@ -328,8 +328,11 @@ def not_forecast_yet_reasons(_window: Window) -> dict[int, tuple[str, ...]]:
     )
     result: dict[int, tuple[str, ...]] = {}
     for plant in plants:
+        configuration = plant.current_configuration
+        if configuration is None:
+            continue
         _revision, rows = plant_capacity(plant)
-        refusal = layout_refusal(rows)
+        refusal = layout_refusal(rows, configuration.measurement_basis)
         if refusal is None:
             continue
         reasons: list[str] = []

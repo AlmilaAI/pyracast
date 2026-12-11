@@ -1006,7 +1006,7 @@ def test_the_replay_keeps_no_days_inputs_beyond_that_day(
     assert facts is not None
     assert capacity is not None
     slot = datetime(2026, 11, 9, 5, 40, tzinfo=UTC)
-    site = past_weather_site(plant, facts, capacity, slot, Mode.PAID)
+    site = past_weather_site(plant, facts, capacity, slot, Mode.PAID, "net_export")
     tracemalloc.start()
     try:
         held = tracemalloc.get_traced_memory()[0]
@@ -1112,7 +1112,12 @@ def test_the_released_method_reproduces_its_stored_rows_through_postgresql(
     targets = (date(2026, 11, 30), date(2026, 12, 1))
     inputs = fixed_weather_inputs(targets, 395, Site(39, 35, 1000), "Europe/Istanbul")
     site = WeatherSite(
-        inputs.plant, replay.facts, capacity_of(replay.plant), inputs.slot_at, Mode.PAID
+        inputs.plant,
+        replay.facts,
+        capacity_of(replay.plant),
+        inputs.slot_at,
+        Mode.PAID,
+        "net_export",
     )
     days = [day.isoformat() for day in targets]
     prepared = Prepared(
@@ -1155,7 +1160,12 @@ def test_the_candidate_reproduces_the_issued_rows_of_the_live_tracker_hour_by_ho
     targets = (date(2026, 11, 30), date(2026, 12, 1))
     inputs = fixed_weather_inputs(targets, 395, Site(39, 35, 1000), "Europe/Istanbul")
     site = WeatherSite(
-        inputs.plant, replay.facts, capacity_of(replay.plant), inputs.slot_at, Mode.PAID
+        inputs.plant,
+        replay.facts,
+        capacity_of(replay.plant),
+        inputs.slot_at,
+        Mode.PAID,
+        "net_export",
     )
     days = [day.isoformat() for day in targets]
     prepared = Prepared(

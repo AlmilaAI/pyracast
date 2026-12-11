@@ -73,7 +73,11 @@ def method_meter(
     facts = enroll(system, plant, monkeypatch)
     capacity = capacity_of(plant)
     site = PlantFacts(Site(39, 35, 1000), configuration.timezone, (), ())
-    return system, configuration, WeatherSite(site, facts, capacity, SLOT, Mode.PAID)
+    return (
+        system,
+        configuration,
+        WeatherSite(site, facts, capacity, SLOT, Mode.PAID, configuration.measurement_basis),
+    )
 
 
 @pytest.mark.parametrize(
