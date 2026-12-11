@@ -192,7 +192,7 @@ export function OutageCandidates({
     const canHide =
         reviewId === null &&
         !receipt &&
-        (resource.loading ||
+        ((resource.loading && !resource.answered) ||
             ((page?.data_status === "available" ||
                 page?.data_status === "recorded_outage") &&
                 !visible?.length));

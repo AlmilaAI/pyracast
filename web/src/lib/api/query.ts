@@ -92,6 +92,8 @@ export type Loaded<T> = {
     // A refused read keeps the answer it last stored, so its figures can outlive the refusal.
     invalidFields: string[];
     loading: boolean;
+    // True once a read of the current request has answered since this view mounted.
+    answered: boolean;
     updatedAt: number;
     retry: () => void;
     reload: () => Promise<T>;
@@ -222,6 +224,7 @@ function useLoaded<T>(
         ...shownAnswer<T>(query),
         invalidFields: invalidFields(query.error),
         loading: query.isPending,
+        answered: query.isFetchedAfterMount,
         updatedAt: query.dataUpdatedAt,
         retry: () => void query.refetch({ cancelRefetch: false }),
         reload: () => reload<T>(client, queryKey),
