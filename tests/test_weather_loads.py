@@ -3056,3 +3056,294 @@ def test_weather_redelivery_keeps_an_acquisition_committed_before_the_worker_sto
         1,
     )
     assert HostedRun.objects.get(model=key.model, first_hour=key.first_hour).pk == acquisition.pk
+
+
+def test_weather_backfill_follows_widened_serving_predicate_and_buys_nothing_for_refused_layouts(
+    weather: WeatherScenario,
+) -> None:
+    from pyracast.plants.capacity import (
+        CapacityArray,
+        OtherGenerationSpec,
+        StorageSpec,
+        record_capacity,
+    )
+    from pyracast.plants.models import (
+        ArrayPlacement,
+        CapacityOrigin,
+        MeasurementBasis,
+        MountKind,
+        StorageCoupling,
+        ThermalClass,
+    )
+    from tests.support.method_issues import TRACKING_ARRAYS
+
+    fixed_declared = (
+        CapacityArray(
+            dc_share=Decimal("1.000000"),
+            placement=ArrayPlacement.ROOF,
+            mount=MountKind.FIXED,
+            tilt=12.0,
+            azimuth=180.0,
+            gamma_pdc=-0.0035,
+            thermal_class=ThermalClass.SEMI_INTEGRATED,
+        ),
+    )
+    custom_tracker = (
+        CapacityArray(
+            dc_share=Decimal("1.000000"),
+            placement=ArrayPlacement.GROUND,
+            mount=MountKind.SINGLE_AXIS,
+            axis_azimuth=200.0,
+            gcr=0.40,
+            max_angle=60.0,
+            backtrack=False,
+            gamma_pdc=-0.0035,
+            thermal_class=ThermalClass.FREESTANDING,
+        ),
+    )
+
+    # 1. Declared fixed roof (net_export) gets a load.
+    fixed_net = weather.plant("Fixed net roof", longitude=35.0, mounting="fixed")
+    record_capacity(
+        fixed_net,
+        (Row(1, DECLARED_START, 12.0, 14.0, arrays=fixed_declared),),
+        actor=weather.admin,
+        origin=CapacityOrigin.PLATFORM,
+        recorded_at=AS_OF,
+        revision=2,
+    )
+    weather.connect(fixed_net)
+
+    # 2. Declared fixed roof (ac_generation with imported observations) gets a load.
+    fixed_ac = weather.plant(
+        "Fixed AC roof",
+        longitude=35.5,
+        mounting="fixed",
+        reference_days=(TODAY - 2 * DAY,),
+    )
+    assert fixed_ac.current_configuration_id is not None
+    PlantConfiguration.objects.filter(pk=fixed_ac.current_configuration_id).update(
+        measurement_basis=MeasurementBasis.AC_GENERATION
+    )
+    record_capacity(
+        fixed_ac,
+        (Row(1, DECLARED_START, None, 14.0, inverter_capacity_mw=14.0, arrays=fixed_declared),),
+        actor=weather.admin,
+        origin=CapacityOrigin.PLATFORM,
+        recorded_at=AS_OF,
+        revision=2,
+    )
+    _record_day(fixed_ac, TODAY - 2 * DAY)
+
+    # 3. Custom single-axis tracker gets a load.
+    custom = weather.plant("Custom tracker", longitude=36.0, mounting="tracking")
+    record_capacity(
+        custom,
+        (Row(1, DECLARED_START, 50.0, 60.0, arrays=custom_tracker),),
+        actor=weather.admin,
+        origin=CapacityOrigin.PLATFORM,
+        recorded_at=AS_OF,
+        revision=2,
+    )
+    weather.connect(custom)
+
+    weather.reconcile()
+    for served in (fixed_net, fixed_ac, custom):
+        load = weather.loads(served).get()
+        assert load.status == "queued"
+        assert load.planned > 0
+
+    # 4. Every Ruling 3 refusal creates zero loads and makes zero provider requests.
+    refused_specs: list[tuple[str, str, Row]] = [
+        (
+            "dual_axis",
+            MeasurementBasis.NET_EXPORT,
+            Row(
+                1,
+                DECLARED_START,
+                70.0,
+                90.0,
+                arrays=(
+                    CapacityArray(
+                        dc_share=Decimal("1.000000"),
+                        placement=ArrayPlacement.GROUND,
+                        mount=MountKind.DUAL_AXIS,
+                        gamma_pdc=-0.0035,
+                        thermal_class=ThermalClass.FREESTANDING,
+                    ),
+                ),
+            ),
+        ),
+        (
+            "other_mount",
+            MeasurementBasis.NET_EXPORT,
+            Row(
+                1,
+                DECLARED_START,
+                70.0,
+                90.0,
+                arrays=(
+                    CapacityArray(
+                        dc_share=Decimal("1.000000"),
+                        placement=ArrayPlacement.GROUND,
+                        mount=MountKind.OTHER,
+                        other_description="Vertical panels",
+                        gamma_pdc=-0.0035,
+                        thermal_class=ThermalClass.FREESTANDING,
+                    ),
+                ),
+            ),
+        ),
+        (
+            "assumed_azimuth",
+            MeasurementBasis.NET_EXPORT,
+            Row(
+                1,
+                DECLARED_START,
+                70.0,
+                90.0,
+                arrays=(
+                    CapacityArray(
+                        dc_share=Decimal("1.000000"),
+                        placement=ArrayPlacement.ROOF,
+                        mount=MountKind.FIXED,
+                        tilt=15.0,
+                        azimuth=180.0,
+                        gamma_pdc=-0.0035,
+                        thermal_class=ThermalClass.SEMI_INTEGRATED,
+                        provenance={"azimuth": "assumed"},
+                    ),
+                ),
+            ),
+        ),
+        (
+            "net_zero_export",
+            MeasurementBasis.NET_EXPORT,
+            Row(1, DECLARED_START, 0.0, 90.0, arrays=TRACKING_ARRAYS),
+        ),
+        (
+            "net_null_export",
+            MeasurementBasis.NET_EXPORT,
+            Row(1, DECLARED_START, None, 90.0, arrays=TRACKING_ARRAYS),
+        ),
+        (
+            "ac_export_below_ac",
+            MeasurementBasis.AC_GENERATION,
+            Row(1, DECLARED_START, 60.0, 90.0, inverter_capacity_mw=80.0, arrays=TRACKING_ARRAYS),
+        ),
+        (
+            "ac_zero_export",
+            MeasurementBasis.AC_GENERATION,
+            Row(1, DECLARED_START, 0.0, 90.0, inverter_capacity_mw=80.0, arrays=TRACKING_ARRAYS),
+        ),
+        (
+            "ac_missing_ac",
+            MeasurementBasis.AC_GENERATION,
+            Row(1, DECLARED_START, 100.0, 90.0, inverter_capacity_mw=None, arrays=TRACKING_ARRAYS),
+        ),
+        (
+            "net_storage",
+            MeasurementBasis.NET_EXPORT,
+            Row(
+                1,
+                DECLARED_START,
+                70.0,
+                90.0,
+                arrays=TRACKING_ARRAYS,
+                storage=StorageSpec(present=True, coupling=StorageCoupling.AC),
+            ),
+        ),
+        (
+            "ac_dc_storage",
+            MeasurementBasis.AC_GENERATION,
+            Row(
+                1,
+                DECLARED_START,
+                100.0,
+                90.0,
+                inverter_capacity_mw=80.0,
+                arrays=TRACKING_ARRAYS,
+                storage=StorageSpec(present=True, coupling=StorageCoupling.DC),
+            ),
+        ),
+        (
+            "ac_unknown_coupling_storage",
+            MeasurementBasis.AC_GENERATION,
+            Row(
+                1,
+                DECLARED_START,
+                100.0,
+                90.0,
+                inverter_capacity_mw=80.0,
+                arrays=TRACKING_ARRAYS,
+                storage=StorageSpec(present=True, coupling=None),
+            ),
+        ),
+        (
+            "net_other_gen",
+            MeasurementBasis.NET_EXPORT,
+            Row(
+                1,
+                DECLARED_START,
+                70.0,
+                90.0,
+                arrays=TRACKING_ARRAYS,
+                other_generation=OtherGenerationSpec(present=True, kind="wind"),
+            ),
+        ),
+    ]
+    refused_plants: list[Plant] = []
+    for index, (label, basis, refused_row) in enumerate(refused_specs, 1):
+        refused_plant = weather.plant(
+            f"Refused {label}",
+            longitude=37.0 + index * 0.2,
+            mounting="tracking",
+            reference_days=(TODAY - 2 * DAY,),
+        )
+        assert refused_plant.current_configuration_id is not None
+        PlantConfiguration.objects.filter(pk=refused_plant.current_configuration_id).update(
+            measurement_basis=basis
+        )
+        record_capacity(
+            refused_plant,
+            (refused_row,),
+            actor=weather.admin,
+            origin=CapacityOrigin.PLATFORM,
+            recorded_at=AS_OF,
+            revision=2,
+        )
+        _record_day(refused_plant, TODAY - 2 * DAY)
+        refused_plants.append(refused_plant)
+
+    weather.reconcile()
+    for refused_plant in refused_plants:
+        assert weather.loads(refused_plant).count() == 0
+    assert weather.requests == []
+
+    # 5. Changing layout or measurement basis to a refused state cancels an open load.
+    record_capacity(
+        fixed_net,
+        (
+            Row(
+                1,
+                DECLARED_START,
+                12.0,
+                14.0,
+                arrays=fixed_declared,
+                storage=StorageSpec(present=True, coupling=StorageCoupling.AC),
+            ),
+        ),
+        actor=weather.admin,
+        origin=CapacityOrigin.PLATFORM,
+        recorded_at=AS_OF + SECOND,
+        revision=3,
+    )
+    assert custom.current_configuration_id is not None
+    PlantConfiguration.objects.filter(pk=custom.current_configuration_id).update(
+        measurement_basis=MeasurementBasis.AC_GENERATION
+    )
+    weather.reconcile()
+    assert weather.loads(fixed_net).get().status == "cancelled"
+    assert weather.loads(custom).get().status == "cancelled"
+    assert weather.loads(fixed_ac).get().status == "queued"
+    assert weather.requests == []

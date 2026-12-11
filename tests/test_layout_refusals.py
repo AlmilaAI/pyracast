@@ -1,0 +1,459 @@
+from datetime import UTC, date, datetime, timedelta
+from decimal import Decimal
+from html import escape
+
+import pytest
+from django.conf import LazySettings
+from django.utils import timezone
+
+from pyracast.accounts.models import UserLanguagePreference
+from pyracast.forecasts.models import CollectionJob, DispatcherPhase
+from pyracast.method_forecasts.models import (
+    MethodSlotJob,
+    SlotStatus,
+    UnitOutcome,
+    UnitStatus,
+)
+from pyracast.method_forecasts.retrospective import start_retrospective
+from pyracast.method_forecasts.retrospective_runtime import deliver_retrospective_unit
+from pyracast.method_forecasts.runtime import deliver_method_issue
+from pyracast.orchestration.delivery_health import delivery_health
+from pyracast.orchestration.dispatcher import record_dispatch_phase
+from pyracast.plants.capacity import (
+    CapacityArray,
+    OtherGenerationSpec,
+    Row,
+    StorageSpec,
+    record_capacity,
+)
+from pyracast.plants.models import (
+    ArrayPlacement,
+    CapacityOrigin,
+    MeasurementBasis,
+    MethodIssue,
+    MethodIssueStatus,
+    MountKind,
+    PlantConfiguration,
+    PlantMethodFacts,
+    StorageCoupling,
+    ThermalClass,
+)
+from tests.support.api import verified_admin
+from tests.support.delivery_health import answering_broker, recent_forecast
+from tests.support.domain import System
+from tests.support.method_issues import (
+    HISTORY_FROM,
+    TRACKING_ARRAYS,
+    capacity_of,
+    enroll,
+    neutral_plant,
+    pending_slot,
+    recorded_access,
+    weather_transport,
+)
+
+pytestmark = pytest.mark.django_db(transaction=True)
+
+REFERENCE = datetime(2026, 12, 3, 5, 40, tzinfo=UTC)
+DUE = REFERENCE + timedelta(minutes=20)
+RETRO_DAY = date(2026, 11, 24)
+
+
+def _healthy_at(system: System, at: datetime) -> None:
+    recent_forecast(system, at)
+    for phase in DispatcherPhase.values:
+        record_dispatch_phase(phase, at)
+
+
+def _declared_fixed(
+    *,
+    tilt: float = 15.0,
+    azimuth: float = 180.0,
+    provenance: dict[str, str] | None = None,
+) -> CapacityArray:
+    return CapacityArray(
+        dc_share=Decimal("1.000000"),
+        placement=ArrayPlacement.ROOF,
+        mount=MountKind.FIXED,
+        tilt=tilt,
+        azimuth=azimuth,
+        gamma_pdc=-0.0035,
+        thermal_class=ThermalClass.SEMI_INTEGRATED,
+        provenance=provenance or {},
+    )
+
+
+REFUSAL_CASES = [
+    (
+        "dual_axis",
+        MeasurementBasis.NET_EXPORT,
+        Row(
+            1,
+            HISTORY_FROM,
+            70.0,
+            90.0,
+            arrays=(
+                CapacityArray(
+                    dc_share=Decimal("1.000000"),
+                    placement=ArrayPlacement.GROUND,
+                    mount=MountKind.DUAL_AXIS,
+                    gamma_pdc=-0.0035,
+                    thermal_class=ThermalClass.FREESTANDING,
+                ),
+            ),
+        ),
+        "unsupported_mounting",
+        "Dual-axis tracker is not modelled yet.",
+        "Çift eksenli takip henüz modellenmiyor.",
+    ),
+    (
+        "other_mount",
+        MeasurementBasis.NET_EXPORT,
+        Row(
+            1,
+            HISTORY_FROM,
+            70.0,
+            90.0,
+            arrays=(
+                CapacityArray(
+                    dc_share=Decimal("1.000000"),
+                    placement=ArrayPlacement.GROUND,
+                    mount=MountKind.OTHER,
+                    other_description="Vertical bifacial fence",
+                    gamma_pdc=-0.0035,
+                    thermal_class=ThermalClass.FREESTANDING,
+                ),
+            ),
+        ),
+        "unsupported_mounting",
+        "Mount not modelled: Vertical bifacial fence",
+        "Modellenmeyen montaj: Vertical bifacial fence",
+    ),
+    (
+        "fixed_assumed_azimuth",
+        MeasurementBasis.NET_EXPORT,
+        Row(
+            1,
+            HISTORY_FROM,
+            70.0,
+            90.0,
+            arrays=(_declared_fixed(provenance={"azimuth": "assumed"}),),
+        ),
+        "undeclared_array_direction",
+        "Fixed array direction is assumed. Declare the direction the panels face.",
+        "Sabit dizi yönü varsay\u0131lan. Panellerin bakt\u0131ğ\u0131 yönü beyan edin.",
+    ),
+    (
+        "net_export_zero_limit",
+        MeasurementBasis.NET_EXPORT,
+        Row(1, HISTORY_FROM, 0.0, 90.0, arrays=TRACKING_ARRAYS),
+        "unsupported_export_limit",
+        "Export limit is zero or not known.",
+        "Şebekeye veriş s\u0131n\u0131r\u0131 s\u0131f\u0131r veya bilinmiyor.",
+    ),
+    (
+        "net_export_unknown_limit",
+        MeasurementBasis.NET_EXPORT,
+        Row(1, HISTORY_FROM, None, 90.0, arrays=TRACKING_ARRAYS),
+        "unsupported_export_limit",
+        "Export limit is zero or not known.",
+        "Şebekeye veriş s\u0131n\u0131r\u0131 s\u0131f\u0131r veya bilinmiyor.",
+    ),
+    (
+        "ac_generation_limit_below_ac",
+        MeasurementBasis.AC_GENERATION,
+        Row(1, HISTORY_FROM, 60.0, 90.0, inverter_capacity_mw=80.0, arrays=TRACKING_ARRAYS),
+        "unsupported_export_limit",
+        "Export limit is below declared inverter capacity.",
+        "Şebekeye veriş s\u0131n\u0131r\u0131 beyan edilen inverter gücünün alt\u0131nda.",
+    ),
+    (
+        "ac_generation_zero_limit",
+        MeasurementBasis.AC_GENERATION,
+        Row(1, HISTORY_FROM, 0.0, 90.0, inverter_capacity_mw=80.0, arrays=TRACKING_ARRAYS),
+        "unsupported_export_limit",
+        "Export limit is below declared inverter capacity.",
+        "Şebekeye veriş s\u0131n\u0131r\u0131 beyan edilen inverter gücünün alt\u0131nda.",
+    ),
+    (
+        "ac_generation_missing_ac",
+        MeasurementBasis.AC_GENERATION,
+        Row(1, HISTORY_FROM, 100.0, 90.0, inverter_capacity_mw=None, arrays=TRACKING_ARRAYS),
+        "missing_inverter_capacity",
+        "Inverter capacity is not known for this inverter-output meter.",
+        "Bu inverter ç\u0131k\u0131ş\u0131 ölçümü için inverter gücü bilinmiyor.",
+    ),
+    (
+        "net_export_ac_storage",
+        MeasurementBasis.NET_EXPORT,
+        Row(
+            1,
+            HISTORY_FROM,
+            70.0,
+            90.0,
+            arrays=TRACKING_ARRAYS,
+            storage=StorageSpec(present=True, coupling=StorageCoupling.AC),
+        ),
+        "unsupported_site_equipment",
+        "Storage is behind the measured meter.",
+        "Ölçülen sayac\u0131n arkas\u0131nda depolama bulunuyor.",
+    ),
+    (
+        "ac_generation_dc_storage",
+        MeasurementBasis.AC_GENERATION,
+        Row(
+            1,
+            HISTORY_FROM,
+            100.0,
+            90.0,
+            inverter_capacity_mw=80.0,
+            arrays=TRACKING_ARRAYS,
+            storage=StorageSpec(present=True, coupling=StorageCoupling.DC),
+        ),
+        "unsupported_site_equipment",
+        "Storage is behind the measured meter.",
+        "Ölçülen sayac\u0131n arkas\u0131nda depolama bulunuyor.",
+    ),
+    (
+        "ac_generation_unknown_coupling_storage",
+        MeasurementBasis.AC_GENERATION,
+        Row(
+            1,
+            HISTORY_FROM,
+            100.0,
+            90.0,
+            inverter_capacity_mw=80.0,
+            arrays=TRACKING_ARRAYS,
+            storage=StorageSpec(present=True, coupling=None),
+        ),
+        "unsupported_site_equipment",
+        "Storage is behind the measured meter.",
+        "Ölçülen sayac\u0131n arkas\u0131nda depolama bulunuyor.",
+    ),
+    (
+        "net_export_other_generation",
+        MeasurementBasis.NET_EXPORT,
+        Row(
+            1,
+            HISTORY_FROM,
+            70.0,
+            90.0,
+            arrays=TRACKING_ARRAYS,
+            other_generation=OtherGenerationSpec(present=True, kind="wind"),
+        ),
+        "unsupported_site_equipment",
+        "Other generation shares the net-export meter.",
+        "Şebekeye veriş sayac\u0131n\u0131 paylaşan başka üretim bulunuyor.",
+    ),
+]
+
+
+@pytest.mark.parametrize(
+    ("case_id", "basis", "refused_row", "expected_status", "reason_en", "reason_tr"),
+    REFUSAL_CASES,
+    ids=[case[0] for case in REFUSAL_CASES],
+)
+def test_every_ruling_3_refusal_stops_before_compute_and_lists_with_reason(
+    monkeypatch: pytest.MonkeyPatch,
+    settings: LazySettings,
+    case_id: str,
+    basis: str,
+    refused_row: Row,
+    expected_status: str,
+    reason_en: str,
+    reason_tr: str,
+) -> None:
+    recorded_access(monkeypatch, settings)
+    received = weather_transport(monkeypatch)
+
+    system, plant = neutral_plant(monkeypatch)
+    facts = enroll(system, plant, monkeypatch, at=REFERENCE - timedelta(days=4))
+    monkeypatch.setattr(timezone, "now", lambda: REFERENCE + timedelta(seconds=5))
+    CollectionJob.objects.filter(binding=system.binding).update(status="succeeded")
+    retro = start_retrospective(
+        system.admin,
+        system.region.pk,
+        RETRO_DAY,
+        RETRO_DAY,
+        ("08:40",),
+        expected_facts=facts.pk,
+        expected_capacity=capacity_of(plant).pk,
+        now=REFERENCE,
+    )
+    unit = retro.units.get()
+
+    from pyracast.method_forecasts.models import RetrospectiveRequest
+
+    assert plant.current_configuration_id is not None
+    PlantConfiguration.objects.filter(pk=plant.current_configuration_id).update(
+        measurement_basis=basis
+    )
+    refused_cap = record_capacity(
+        plant,
+        (refused_row,),
+        actor=system.admin,
+        origin=CapacityOrigin.PLATFORM,
+        recorded_at=REFERENCE - timedelta(hours=1),
+        revision=capacity_of(plant).revision + 1,
+    )
+    RetrospectiveRequest.objects.filter(pk=retro.pk).update(capacity=refused_cap)
+
+    job = pending_slot(plant, REFERENCE)
+    deliver_method_issue(job.pk)
+    job.refresh_from_db()
+
+    assert received == []
+    assert job.status == SlotStatus.FAILED
+    assert job.last_error == expected_status
+    assert job.attempts == 0
+
+    morning_rows = list(MethodIssue.objects.filter(plant=plant, slot_at=REFERENCE))
+    assert len(morning_rows) == 3
+    assert all(row.status == expected_status for row in morning_rows)
+
+    # Deliver retrospective outside the live morning priority window.
+    monkeypatch.setattr(timezone, "now", lambda: REFERENCE + timedelta(hours=4))
+    deliver_retrospective_unit(unit.pk)
+    unit.refresh_from_db()
+    assert received == []
+    assert unit.status == UnitStatus.DONE
+    assert unit.outcome == UnitOutcome.NOT_COMPUTED
+    assert unit.reason == expected_status
+
+    monkeypatch.setattr(timezone, "now", lambda: DUE)
+    _healthy_at(system, DUE)
+    answering_broker(monkeypatch)
+    report = delivery_health(DUE)
+    assert report.counts["failed_method_jobs"] == 0
+    assert report.counts["tomorrow_missing"] == 0
+    assert report.counts["plants_not_forecast_yet"] == 1
+    assert "plants_not_forecast_yet" not in report.alarms
+    assert report.healthy is True
+
+    client, admin = verified_admin()
+    for language, expected_reason in (("en", reason_en), ("tr", reason_tr)):
+        UserLanguagePreference.objects.update_or_create(user=admin, defaults={"language": language})
+        response = client.get("/admin/plants/", {"issue": "plants_not_forecast_yet"})
+        assert response.status_code == 200
+        html = response.content.decode()
+        assert plant.name in html
+        assert escape(expected_reason) in html
+
+
+def test_served_controls_and_actionable_failures_keep_alarming(
+    monkeypatch: pytest.MonkeyPatch, settings: LazySettings
+) -> None:
+    from pyracast.plants.layout import layout_refusal
+
+    # Served controls: none refused.
+    assert (
+        layout_refusal(
+            (
+                Row(
+                    1,
+                    HISTORY_FROM,
+                    70.0,
+                    90.0,
+                    arrays=(
+                        _declared_fixed(
+                            provenance={
+                                "tilt": "assumed",
+                                "gamma_pdc": "assumed",
+                                "thermal_class": "assumed",
+                            }
+                        ),
+                    ),
+                ),
+            ),
+            MeasurementBasis.NET_EXPORT,
+        )
+        is None
+    )
+    assert (
+        layout_refusal(
+            (
+                Row(
+                    1,
+                    HISTORY_FROM,
+                    80.0,
+                    90.0,
+                    inverter_capacity_mw=80.0,
+                    arrays=TRACKING_ARRAYS,
+                    storage=StorageSpec(present=True, coupling=StorageCoupling.AC),
+                    other_generation=OtherGenerationSpec(present=True, kind="wind"),
+                ),
+            ),
+            MeasurementBasis.AC_GENERATION,
+        )
+        is None
+    )
+    assert (
+        layout_refusal(
+            (
+                Row(
+                    1,
+                    HISTORY_FROM,
+                    None,
+                    90.0,
+                    inverter_capacity_mw=80.0,
+                    arrays=TRACKING_ARRAYS,
+                    storage=StorageSpec(present=None),
+                    other_generation=OtherGenerationSpec(present=None),
+                ),
+            ),
+            MeasurementBasis.AC_GENERATION,
+        )
+        is None
+    )
+    assert (
+        layout_refusal(
+            (
+                Row(
+                    1,
+                    HISTORY_FROM,
+                    70.0,
+                    90.0,
+                    arrays=TRACKING_ARRAYS,
+                    storage=StorageSpec(present=None),
+                    other_generation=OtherGenerationSpec(present=None),
+                ),
+            ),
+            MeasurementBasis.NET_EXPORT,
+        )
+        is None
+    )
+
+    # Actionable failures (FACTS_INCOMPLETE, NO_CONFIGURATION) keep alarming.
+    recorded_access(monkeypatch, settings)
+    weather_transport(monkeypatch)
+    for fault in (MethodIssueStatus.FACTS_INCOMPLETE, MethodIssueStatus.NO_CONFIGURATION):
+        MethodSlotJob.objects.all().delete()
+        MethodIssue.objects.all().delete()
+        system, plant = neutral_plant(monkeypatch)
+        facts = enroll(system, plant, monkeypatch, at=REFERENCE - timedelta(days=4))
+        monkeypatch.setattr(timezone, "now", lambda: REFERENCE + timedelta(seconds=5))
+        if fault == MethodIssueStatus.FACTS_INCOMPLETE:
+            PlantMethodFacts.objects.filter(pk=facts.pk).update(latitude=37.0, longitude=31.0)
+        else:
+            PlantConfiguration.objects.filter(plant=plant).update(
+                created_at=REFERENCE + timedelta(days=1)
+            )
+            plant.current_configuration = None
+            plant.save(update_fields=("current_configuration",))
+        job = pending_slot(plant, REFERENCE)
+        deliver_method_issue(job.pk)
+        job.refresh_from_db()
+        assert job.status == SlotStatus.FAILED
+        assert job.last_error == fault
+
+        monkeypatch.setattr(timezone, "now", lambda: DUE)
+        _healthy_at(system, DUE)
+        answering_broker(monkeypatch)
+        report = delivery_health(DUE)
+        assert report.counts["failed_method_jobs"] == 1
+        assert report.counts["plants_not_forecast_yet"] == 0
+        assert "failed_method_jobs" in report.alarms
+        assert report.healthy is False
+        # Clean up this plant so the second loop iteration sees only its own fault.
+        system.region.deleted_at = DUE
+        system.region.save(update_fields=("deleted_at",))

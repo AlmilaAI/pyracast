@@ -173,3 +173,59 @@ def test_reference_main_checks_every_section_of_the_golden_fixture(
         "chain": len(golden["chain"]),
     }
     assert "pvlib 0.0-test" in capsys.readouterr().out
+
+
+def test_reference_layouts_include_three_face_roof_and_check_layout_golden(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    golden = json.loads(forecast_method_reference.GOLDEN.read_text("utf-8"))
+    case = golden["chain"][0]
+    layouts = forecast_method_reference._layouts(case)
+
+    for required in (
+        "fixed semi-integrated roof",
+        "east-west pair",
+        "three-face roof",
+        "custom single-axis tracker",
+    ):
+        assert required in layouts
+
+    three_face = layouts["three-face roof"]
+    assert len(three_face) == 3
+    assert [array.dc_share for array in three_face] == [0.333334, 0.333333, 0.333333]
+    assert all((array.u_c, array.u_v) == (20.0, 0.0) for array in three_face)
+
+    layout_golden = json.loads(forecast_method_reference.LAYOUT_GOLDEN.read_text("utf-8"))
+    first = layout_golden["layouts"][0]
+    drifted = {
+        **layout_golden,
+        "layouts": [
+            {
+                **first,
+                "power_mw": [
+                    [v + 1e-3 if v is not None else v for v in row] for row in first["power_mw"]
+                ],
+            },
+            *layout_golden["layouts"][1:],
+        ],
+    }
+
+    def fake_check_layout(*args: object) -> LayoutCheck:
+        return LayoutCheck(
+            {
+                "power_mw": np.array(first["power_mw"], dtype=float),
+                "clear_mw": np.array(first["clear_mw"], dtype=float),
+            },
+            [],
+            {
+                "power_mw": np.array(first["power_mw"], dtype=float),
+                "clear_mw": np.array(first["clear_mw"], dtype=float),
+            },
+            [],
+        )
+
+    monkeypatch.setattr(forecast_method_reference, "_check_layout", fake_check_layout)
+    with pytest.raises(AssertionError):
+        forecast_method_reference._check_layout_golden(
+            ModuleType("pvlib"), golden["chain"], drifted
+        )
