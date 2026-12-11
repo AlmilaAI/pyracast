@@ -33,10 +33,12 @@ from pyracast.plants.models import (
     ProductionObservation,
 )
 from pyracast.plants.operations import (
+    StaleParametersError,
     create_plant,
     lock_plant_for_parameter_edit,
     request_calibration,
     revise_plant,
+    revise_plant_outcome,
     save_locked_plant_parameters,
 )
 from pyracast.plants.parameters import PlantParameters, declared_parameters
@@ -1167,3 +1169,86 @@ def test_only_the_platform_administrator_confirms_a_plant_code_as_registered(
     plant.refresh_from_db()
     assert plant.current_configuration is not None
     assert plant.current_configuration.eic == ""
+
+
+def test_revise_plant_refuses_stale_expected_revision_when_parameters_change(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system, plant = make_plant(monkeypatch)
+    seen = plant.parameters_revision
+    start = declared_start(plant)
+    first = revise_plant_outcome(
+        Member(system.member),
+        system.tenant.pk,
+        system.region.pk,
+        plant.pk,
+        PlantParameters(
+            name="Plant",
+            production_start=start,
+            measurement_basis="ac_generation",
+        ),
+        expected_revision=seen,
+    )
+    assert (first.before, first.changed, first.plant.parameters_revision) == (seen, True, seen + 1)
+    configurations_before = PlantConfiguration.objects.filter(plant=plant).count()
+    events_before = PlantEvent.objects.filter(plant=plant).count()
+
+    unchanged = revise_plant_outcome(
+        Member(system.member),
+        system.tenant.pk,
+        system.region.pk,
+        plant.pk,
+        PlantParameters(
+            name="Plant",
+            production_start=start,
+            measurement_basis="ac_generation",
+        ),
+        expected_revision=seen,
+    )
+    assert (unchanged.before, unchanged.changed, unchanged.plant.parameters_revision) == (
+        seen + 1,
+        False,
+        seen + 1,
+    )
+
+    with pytest.raises(StaleParametersError) as refused:
+        revise_plant(
+            Member(system.member),
+            system.tenant.pk,
+            system.region.pk,
+            plant.pk,
+            PlantParameters(
+                name="Renamed",
+                production_start=start,
+                measurement_basis="ac_generation",
+            ),
+            expected_revision=seen,
+        )
+    assert refused.value.code == "plant_parameters_changed"
+    assert refused.value.current.pk == plant.pk
+    assert refused.value.current.parameters_revision == seen + 1
+    assert refused.value.current.name == "Plant"
+    plant.refresh_from_db()
+    assert plant.parameters_revision == seen + 1
+    assert plant.name == "Plant"
+    assert PlantConfiguration.objects.filter(plant=plant).count() == configurations_before
+    assert PlantEvent.objects.filter(plant=plant).count() == events_before
+
+    retried = revise_plant_outcome(
+        Member(system.member),
+        system.tenant.pk,
+        system.region.pk,
+        plant.pk,
+        PlantParameters(
+            name="Renamed",
+            production_start=start,
+            measurement_basis="ac_generation",
+        ),
+        expected_revision=seen + 1,
+    )
+    assert (retried.before, retried.changed, retried.plant.parameters_revision) == (
+        seen + 1,
+        True,
+        seen + 2,
+    )
+    assert retried.plant.name == "Renamed"
