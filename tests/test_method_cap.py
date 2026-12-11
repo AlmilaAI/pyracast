@@ -15,7 +15,7 @@ from pyracast.forecast_method.contract import (
 )
 from pyracast.incidents.candidates import sync_signals
 from pyracast.incidents.detection_state import OutageReferenceDecision, OutageReferenceSource
-from pyracast.incidents.operations import save_incident
+from pyracast.incidents.operations import finish_incident, save_incident
 from pyracast.irradiance import local_day_bounds
 from pyracast.method_forecasts.inputs import prepare_recorded_issue
 from pyracast.method_forecasts.outage_shadow import evaluate_outage_shadow
@@ -157,18 +157,19 @@ def test_one_cap_function_serves_net_export_and_inverter_output_across_all_paths
     morning.now = REFERENCE - HOUR
     morning.meter_day(TODAY - 2 * DAY, 15.0)
     morning.meter_day(TODAY - DAY, 18.0)
-    # Ongoing incident of unknown effect activates outage_scenarios and exercises _limited_forecast.
-    save_incident(
+    # Ongoing stop activates outage_scenarios at issue time; finishing it after hour 9 of TOMORROW
+    # leaves 5 unstopped daylight hours whose cap exercises _limited_forecast(..., method=True).
+    incident = save_incident(
         WorkspaceMember(morning.system.member),
         morning.system.tenant.pk,
         morning.system.region.pk,
         morning.plant.pk,
-        kind="other",
-        title="Investigating feeder",
+        kind="grid",
+        title="Substation stop",
         notes="",
         starts_at=REFERENCE - HOUR,
         ends_at=None,
-        effect="unknown",
+        effect="plant_stopped",
         stations_out=[],
         available_dc_mw=None,
     )
@@ -196,43 +197,59 @@ def test_one_cap_function_serves_net_export_and_inverter_output_across_all_paths
     assert payload_60["limit_mw"] == active_cap
     assert payload_60["energy_mwh"] == pytest.approx(6.0 * active_cap)
 
-    # Path 3a: Frozen outage_scenarios["60"]["result"]["limit_mw"] and clipped energy.
+    # Path 3a: Frozen outage_scenarios["60"]["result"]["limit_mw"].
     assert tomorrow_row.outage_scenarios is not None
     frozen_scenario = tomorrow_row.outage_scenarios["60"]
     assert frozen_scenario is not None
+    assert frozen_scenario["status"] == "estimated"
     assert frozen_scenario["result"]["limit_mw"] == active_cap
-    assert frozen_scenario["result"]["energy_mwh"] == pytest.approx(6.0 * active_cap)
+    assert frozen_scenario["result"]["energy_mwh"] == 0.0
 
-    # Path 3b: Live method_outlook incident_scenario.
+    # Schedule reminder delivery before advancing past TOMORROW.
+    email_at = REFERENCE + 20 * MINUTE
+    morning.cycle(email_at)
+    delivery = NotificationDelivery.objects.get(
+        schedule__region_id=morning.system.region.pk, scheduled_for=email_at
+    )
+
+    # Finish the stop after hour 9 of TOMORROW so hours 10..14 (5 hours) clip to active_cap.
+    tomorrow_start, tomorrow_end = local_day_bounds(TOMORROW, configuration.timezone)
+    morning.now = tomorrow_end
+    finish_incident(
+        WorkspaceMember(morning.system.member),
+        morning.system.tenant.pk,
+        morning.system.region.pk,
+        morning.plant.pk,
+        incident_id=incident.pk,
+        expected_revision=incident.revision,
+        ends_at=tomorrow_start + 10 * HOUR,
+    )
+
+    # Path 3b: Live method_outlook incident_scenario clips unstopped hours to active_cap.
     live_outlook = method_outlook(
         morning.plant,
         tomorrow_row,
         TOMORROW,
         60,
-        REFERENCE + TICK,
+        tomorrow_end,
         past=False,
         selection=None,
     )
     assert live_outlook["outage_scenario"] is not None
     assert live_outlook["outage_scenario"]["result"]["limit_mw"] == active_cap
     assert live_outlook["outage_scenario"]["result"]["energy_mwh"] == pytest.approx(
-        6.0 * active_cap
+        5.0 * active_cap
     )
 
-    # Path 3c: Forecast email report_context incident_scenario.
-    email_at = REFERENCE + 20 * MINUTE
-    morning.cycle(email_at)
-    delivery = NotificationDelivery.objects.get(
-        schedule__region_id=morning.system.region.pk, scheduled_for=email_at
-    )
-    issued = issued_days(morning.plant.pk, TODAY, TOMORROW, known_by=email_at)
-    context = report_context(delivery, issued, plant=morning.plant, known_at=email_at)
+    # Path 3c: Forecast email report_context incident_scenario clips unstopped hours to active_cap.
+    issued = issued_days(morning.plant.pk, TODAY, TOMORROW, known_by=tomorrow_end)
+    context = report_context(delivery, issued, plant=morning.plant, known_at=tomorrow_end)
     report_days = cast(list[dict[str, Any]], context["days"])
     tomorrow_report = next(item for item in report_days if item["date"] == TOMORROW.isoformat())
     assert tomorrow_report["outage"] is not None
     outage_dict = cast(dict[str, Any], tomorrow_report["outage"])
     assert outage_dict["limit_mw"] == active_cap
-    assert outage_dict["energy_mwh"] == pytest.approx(6.0 * active_cap)
+    assert outage_dict["energy_mwh"] == pytest.approx(5.0 * active_cap)
 
     # Path 4: outage_shadow replay matches archived MethodIssue under the same cap.
     morning.now = REFERENCE - HOUR
