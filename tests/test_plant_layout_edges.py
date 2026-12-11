@@ -50,6 +50,7 @@ from pyracast.plants.models import (
     PlantCapacityRow,
 )
 from pyracast.plants.parameters import declared_parameters
+from pyracast.plants.serializers import PlantOutput
 from pyracast.regions.models import RegionStatus
 from pyracast.regions.templatetags.capacity_format import layout_summary
 from tests.support.admin_setup import submitted_plant
@@ -305,6 +306,7 @@ def test_layout_predicates_and_summary_template_filter(
     bare_system = make_system(approved=True, label="bare")
     bare_plant = Plant.objects.create(region=bare_system.region, name="Bare")
     assert not method_serves_plant(bare_plant)
+    assert PlantOutput().get_parameters(bare_plant) is None
     assert bare_plant.pk not in unserved_plant_ids(Plant.objects.filter(pk=bare_plant.pk))
     assert bare_system.region.pk not in unserved_region_ids(Plant.objects.filter(pk=bare_plant.pk))
 

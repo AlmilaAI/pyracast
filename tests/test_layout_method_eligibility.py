@@ -157,6 +157,7 @@ def test_single_predicate_governs_all_undated_method_readers(
         assert computable_period(plant, CHECK_AT) is None, label
         assert served_fn(plant, system.region) is False, label
         assert history_site(plant, CHECK_AT) is None, label
+        assert history_site(plant, CHECK_AT, approval=plant.current_configuration) is None, label
         assert plant.pk not in set(_eligible_plants().values_list("pk", flat=True)), label
         review = admin_client.get(f"/admin/plants/{system.region.pk}/").content.decode()
         if label == "fixed":
