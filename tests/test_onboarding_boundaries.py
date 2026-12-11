@@ -1,7 +1,7 @@
 import pytest
 from django.test import Client
 
-from pyracast.plants.models import PlantConfiguration, PlantEvent, PlantSubmission
+from pyracast.plants.models import PlantCapacity, PlantConfiguration, PlantEvent, PlantSubmission
 from pyracast.plants.operations import EDIT_BLOCK_MESSAGES, PlantEditBlock
 from pyracast.regions.models import Region
 from tests.support.plant_operations import make_plant
@@ -31,6 +31,7 @@ def test_suspension_blocks_edits_and_provider_key_rotation_keeps_the_plant_edita
         {
             "name": "Changed",
             "inverter_capacity_mw": 150,
+            "measurement_basis": "ac_generation",
             "expected_revision": 1,
             "mounting_type": "fixed",
             "production_start": "2025-10-23",
@@ -44,6 +45,7 @@ def test_suspension_blocks_edits_and_provider_key_rotation_keeps_the_plant_edita
         assert plant.name == "Changed"
         assert plant.current_configuration_id != configuration_id
         assert PlantConfiguration.objects.count() == 2
+        assert response.json()["capacity"]["rows"][0]["inverter_capacity_mw"] == 150
         return
 
     assert response.status_code == 400
@@ -55,5 +57,6 @@ def test_suspension_blocks_edits_and_provider_key_rotation_keeps_the_plant_edita
     assert plant.current_configuration_id == previous_configuration["id"]
     assert PlantConfiguration.objects.values().get(pk=configuration_id) == (previous_configuration)
     assert PlantConfiguration.objects.count() == 1
+    assert PlantCapacity.objects.count() == 1
     assert list(PlantEvent.objects.filter(plant=plant).values_list("pk", flat=True)) == events
     assert not PlantSubmission.objects.exists()

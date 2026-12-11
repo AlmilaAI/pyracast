@@ -212,12 +212,20 @@ test("layout and inverter capacity changes count as different row values", async
                 },
             ],
         },
+        { stations: [] },
         { storage: { ...defaultRowLayout.storage, present: true } },
         {
             other_generation: {
                 ...defaultRowLayout.other_generation,
                 present: true,
                 kind: "Wind",
+            },
+        },
+        { field_sources: { export_limit_mw: "assumed" } },
+        {
+            field_sources: {
+                export_limit_mw: "assumed",
+                inverter_capacity_mw: "derived",
             },
         },
         {
