@@ -42,6 +42,7 @@ from allauth.socialaccount.providers.oauth2.views import OAuth2Adapter, OAuth2Ca
 from django.conf import settings
 from django.contrib.auth.models import User
 from django.contrib.sessions.backends.base import UpdateError
+from django.contrib.sessions.exceptions import SessionInterrupted
 from django.core.exceptions import ObjectNotUpdated, PermissionDenied, ValidationError
 from django.db import DatabaseError, IntegrityError, transaction
 from django.db.models import QuerySet
@@ -174,16 +175,20 @@ class RedirectToProviderView(AllauthRedirectToProviderView):
             return HttpResponseRedirect(f"{callback}&error=invalid_request")
         process = form.cleaned_data["process"]
         session = request.session
-        response = cast(
-            HttpResponse,
-            form.cleaned_data["provider"].redirect(
-                request,
-                process,
-                next_url=callback,
-                data=self.state_data(request, process),
-                headless=True,
-            ),
-        )
+        try:
+            response = cast(
+                HttpResponse,
+                form.cleaned_data["provider"].redirect(
+                    request,
+                    process,
+                    next_url=callback,
+                    data=self.state_data(request, process),
+                    headless=True,
+                ),
+            )
+        except SessionInterrupted as error:
+            raise_failed_session_save(error)
+            raise
         # allauth saved the session with the state and swapped in a store marked modified; a
         # browser that holds its key is sent nothing after the commit.
         if request.session is not session and request.session.session_key == request.COOKIES.get(
@@ -273,7 +278,7 @@ class ManageProvidersView(StepUpAnswers, AllauthManageProvidersView):
 
 
 class ProviderCallbackView(OAuth2CallbackView):
-    # allauth contract: allauth 65.23.0's OAuth2CallbackView.dispatch up to the adapter's
+    # allauth contract: allauth 65.23.1's OAuth2CallbackView.dispatch up to the adapter's
     # complete_login (tests/test_provider_callback_contract.py pins those sources). The callback
     # only verifies: it takes its state while the session's requests are serialized, exchanges
     # with no lock and no transaction, and stores the verified login for the browser session that
@@ -328,6 +333,19 @@ ADAPTERS: dict[str, type[OAuth2Adapter]] = {
 }
 
 
+def raise_failed_session_save(error: SessionInterrupted) -> None:
+    # allauth 65.23.1 saves the session as it stashes or takes the provider state and wraps
+    # UpdateError in SessionInterrupted; a session that ended before fails that save. Django
+    # raises the same error for any failed save, such as a lock timeout, which leaves the
+    # session and its state; that failure is answered as itself.
+    cause = error.__cause__
+    if not isinstance(cause, UpdateError):
+        return
+    failure = cause.__context__
+    if isinstance(failure, DatabaseError) and not isinstance(failure, ObjectNotUpdated):
+        raise failure from failure.__cause__
+
+
 @require_GET
 def provider_callback(request: HttpRequest, provider: str) -> HttpResponseBase:
     if provider not in settings.SOCIALACCOUNT_PROVIDERS:
@@ -340,14 +358,10 @@ def provider_callback(request: HttpRequest, provider: str) -> HttpResponseBase:
     view.adapter = ADAPTERS[provider](request)
     try:
         return view.dispatch(request)
-    except UpdateError as error:
-        # allauth saves the session as it takes the provider state, and a session that ended
-        # before fails that save. Django raises the same error for any failed save, such as a
-        # lock timeout, which leaves the session and its state; that failure is answered as
-        # itself.
-        failure = error.__context__
-        if isinstance(failure, DatabaseError) and not isinstance(failure, ObjectNotUpdated):
-            raise failure from failure.__cause__
+    except SessionInterrupted as error:
+        raise_failed_session_save(error)
+        if not isinstance(error.__cause__, UpdateError):
+            raise
         return nothing_pending(request, provider)
 
 

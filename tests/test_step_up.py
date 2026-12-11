@@ -25,6 +25,7 @@ from allauth.socialaccount.internal import statekit
 from allauth.socialaccount.models import SocialAccount
 from django.contrib.auth.hashers import make_password
 from django.contrib.auth.models import User
+from django.contrib.sessions.models import Session
 from django.core import mail
 from django.db import DatabaseError, connection, transaction
 from django.test import Client, override_settings
@@ -1128,6 +1129,83 @@ def test_a_provider_callback_whose_session_save_times_out_answers_busy_and_keeps
     assert credentials(user)["identities"] == []
     assert session_user(client) == user.pk
     assert state in client.session["socialaccount_states"]
+
+
+def test_a_provider_callback_whose_session_lock_is_lost_answers_session_ended(
+    now: float,
+    providers: None,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    user, client, _other = arranged(WRITES["connect"])
+    state = connection_started(client, now)
+    client.raise_request_exception = False
+    unstash = statekit.unstash_state
+
+    def unstash_then_drop_lock(*args: Any, **kwargs: Any) -> Any:
+        taken = unstash(*args, **kwargs)
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT pg_advisory_unlock_all()")
+        return taken
+
+    monkeypatch.setattr(statekit, "unstash_state", unstash_then_drop_lock)
+    monkeypatch.setattr(refusal_throttle, "_seen", OrderedDict())
+    events = capture_security_events(caplog, monkeypatch)
+
+    response = callback(client, state)
+
+    refusals = [event for event in events() if event["event"] == "social_login_refused"]
+    assert (response.status_code, response.json()["code"]) == (400, "session_ended")
+    assert "Location" not in response
+    assert session_cookie(response) is None
+    assert credentials(user)["identities"] == []
+    assert refusals == []
+
+
+def test_a_connect_redirect_whose_session_save_times_out_answers_busy_and_keeps_the_session(
+    providers: None,
+) -> None:
+    case = WRITES["connect-redirect"]
+    user, client, _other = arranged(case)
+    token = token_of(client)
+    client.raise_request_exception = False
+
+    with session_row_held(session_key(client)):
+        response = case.send(client, token, None)
+
+    assert (response.status_code, response.json()["code"]) == (503, "busy")
+    assert session_cookie(response) is None
+    assert session_user(client) == user.pk
+    assert "socialaccount_states" not in client.session
+
+
+def test_a_provider_redirect_whose_session_ends_before_state_is_saved_answers_session_ended(
+    providers: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client = browser()
+    session = client.session
+    session["visited"] = True
+    session.save()
+    key = session_key(client)
+    token = token_of(client)
+    client.raise_request_exception = False
+    stash = statekit.stash_state
+
+    def end_session_then_stash(*args: Any, **kwargs: Any) -> str:
+        elsewhere(lambda: Session.objects.filter(session_key=key).delete())
+        return str(stash(*args, **kwargs))
+
+    monkeypatch.setattr(statekit, "stash_state", end_session_then_stash)
+
+    response = client.post(
+        AUTH + "auth/provider/redirect",
+        {"provider": "google", "process": "login", "callback_url": CALLBACK},
+        HTTP_X_CSRFTOKEN=token,
+    )
+
+    assert (response.status_code, response.json()["code"]) == (400, "session_ended")
+    assert session_cookie(response) is None
+    assert not Session.objects.filter(session_key=key).exists()
 
 
 @pytest.mark.parametrize("change", ["first-authenticator-added", "address-removed"])
