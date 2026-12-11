@@ -47,7 +47,7 @@ def test_active_rows_exclude_trashed_regions_and_everything_under_them(
         Member(system.member),
         system.tenant.pk,
         kept.pk,
-        PlantParameters(production_start=plant_today(), mounting_type="fixed", name="Kept"),
+        PlantParameters(production_start=plant_today(), name="Kept"),
         Values(5, 5),
     )
     Region.objects.filter(pk=system.region.pk).update(deleted_at=NOW)

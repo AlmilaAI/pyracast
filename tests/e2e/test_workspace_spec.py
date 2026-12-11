@@ -1,3 +1,5 @@
+from datetime import date
+
 import pytest
 
 from pyracast.accounts.authorization import WorkspaceAccess
@@ -6,7 +8,9 @@ from pyracast.plants import operations
 from pyracast.plants.capacity import Values
 from pyracast.plants.models import (
     CalibrationRun,
+    CapacityOrigin,
     Plant,
+    PlantCapacity,
     ProductionObservation,
 )
 from pyracast.plants.parameters import PlantParameters
@@ -64,11 +68,26 @@ def test_a_member_configures_plants_production_and_forecast_mail(
     )
     configuration = plant.current_configuration
     assert configuration is not None
-    assert capacity_of(plant).rows.get().dc_capacity_mw == 130
-    assert configuration.inverter_capacity_mw == 100
-    assert capacity_of(plant).rows.get().export_limit_mw == 100
+    capacity = capacity_of(plant)
+    row = capacity.rows.get()
+    # Revision 1 is onboarding, revision 2 is issue_forecast_days enrolling capacity,
+    # and revision 3 is the single settings save changing mount and inverter AC.
+    assert list(
+        PlantCapacity.objects.filter(plant=plant)
+        .order_by("revision")
+        .values_list("revision", "origin")
+    ) == [
+        (1, CapacityOrigin.WORKSPACE),
+        (2, CapacityOrigin.SYSTEM),
+        (3, CapacityOrigin.WORKSPACE),
+    ]
+    assert capacity.revision == 3
+    assert row.dc_capacity_mw == 130
+    assert row.export_limit_mw == 100
+    assert row.inverter_capacity_mw == 100
     assert configuration.revision == 2
-    assert configuration.mounting_type == "fixed"
+    assert configuration.production_start == date(2024, 12, 31)
+    assert row.arrays.get().mount == "fixed"
     system.region.refresh_from_db()
     assert system.region.deleted_at is None
     revisions = list(ProductionObservation.objects.filter(plant=plant).order_by("id"))

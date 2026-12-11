@@ -31,7 +31,7 @@ _MIGRATION_FOREIGN_KEY = re.compile(
     re.IGNORECASE,
 )
 _MIGRATION_TRIGGER = re.compile(
-    r"CREATE TRIGGER (\w+) ([^;]+?) ON (\w+) ([^;]+?)\s*(?:;|$)", re.IGNORECASE
+    r"CREATE ((?:CONSTRAINT )?TRIGGER) (\w+) ([^;]+?) ON (\w+) ([^;]+?)\s*(?:;|$)", re.IGNORECASE
 )
 _MIGRATION_VALIDATION = re.compile(r"VALIDATE CONSTRAINT (\w+)", re.IGNORECASE)
 _MIGRATION_RENAME = re.compile(r"ALTER TABLE (\w+) RENAME CONSTRAINT (\w+) TO (\w+)", re.IGNORECASE)
@@ -181,8 +181,8 @@ def migration_rules(script: str) -> Rules:
         for table_name, name, sql, pending in _MIGRATION_FOREIGN_KEY.findall(script)
     ]
     found += [
-        (table_name, name, f"TRIGGER {timing} {action}")
-        for name, timing, table_name, action in _MIGRATION_TRIGGER.findall(script)
+        (table_name, name, f"{kind.upper()} {timing} {action}")
+        for kind, name, timing, table_name, action in _MIGRATION_TRIGGER.findall(script)
     ]
     # Unread DDL would leave the document silently incomplete.
     if len(found) != len(_MIGRATION_DDL.findall(script)):

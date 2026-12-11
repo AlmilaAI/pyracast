@@ -172,7 +172,7 @@ def test_an_active_fit_from_before_the_cutover_does_not_repeat_on_the_same_data(
         dataset_manifest=run.dataset_manifest
         | {
             "dc_capacity_mw": capacity.dc_capacity_mw + panels_added,
-            "limit_mw": power_limit(run.configuration, capacity.export_limit_mw),
+            "limit_mw": power_limit(run.configuration, capacity),
         },
     )
     scheduled = PlantEvent.objects.filter(plant=plant, action="calibration_scheduled")

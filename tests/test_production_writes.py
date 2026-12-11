@@ -297,10 +297,8 @@ def test_earlier_configuration_correction_stays_visible_without_entering_totals(
         system.region.pk,
         plant.pk,
         PlantParameters(
-            production_start=declared_start(plant),
-            mounting_type="fixed",
+            production_start=declared_start(plant) - timedelta(days=1),
             name="New",
-            inverter_capacity_mw=150,
         ),
     )
     plant.refresh_from_db()

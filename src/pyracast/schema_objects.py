@@ -54,6 +54,16 @@ class BodyRevision:
     migration: MigrationKey
 
 
+def _body_transition(
+    revisions: tuple[BodyRevision, ...], body: str, migration: MigrationKey
+) -> tuple[str, str] | None:
+    for index, revision in enumerate(revisions):
+        if revision.migration == migration:
+            after = revisions[index + 1].created_with if index + 1 < len(revisions) else body
+            return after, revision.created_with
+    return None
+
+
 @dataclass(frozen=True)
 class RowTrigger:
     name: str
@@ -68,26 +78,32 @@ class RowTrigger:
         create = "CREATE OR REPLACE" if replace else "CREATE"
         return f"{create} FUNCTION {self.function}() RETURNS trigger LANGUAGE plpgsql AS $${body}$$"
 
+    def trigger_sql(self) -> str:
+        return (
+            f"CREATE TRIGGER {self.name} {self.timing} ON {self.table} "
+            f"FOR EACH ROW EXECUTE FUNCTION {self.function}()"
+        )
+
     def create_sql(self) -> list[str]:
         return [
             self.function_sql(self.revisions[0].created_with if self.revisions else self.body),
-            f"CREATE TRIGGER {self.name} {self.timing} ON {self.table} "
-            f"FOR EACH ROW EXECUTE FUNCTION {self.function}()",
+            self.trigger_sql(),
         ]
 
     def body_transition(self, migration: MigrationKey) -> tuple[str, str] | None:
-        for index, revision in enumerate(self.revisions):
-            if revision.migration == migration:
-                after = (
-                    self.revisions[index + 1].created_with
-                    if index + 1 < len(self.revisions)
-                    else self.body
-                )
-                return after, revision.created_with
-        return None
+        return _body_transition(self.revisions, self.body, migration)
 
     def drop_sql(self) -> list[str]:
         return [f"DROP TRIGGER {self.name} ON {self.table}", f"DROP FUNCTION {self.function}()"]
+
+
+@dataclass(frozen=True)
+class ConstraintTrigger(RowTrigger):
+    def trigger_sql(self) -> str:
+        return (
+            f"CREATE CONSTRAINT TRIGGER {self.name} {self.timing} ON {self.table} "
+            f"DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION {self.function}()"
+        )
 
 
 type SchemaObject = Extension | CompositeForeignKey | RowTrigger
@@ -736,6 +752,129 @@ SCHEMA_OBJECTS: tuple[SchemaObject, ...] = (
     ),
     _immutable(
         "plants_plantcapacityrow", "Recorded capacity rows", ("plants", "0017_plant_capacity")
+    ),
+    _immutable(
+        "plants_plantcapacityarray",
+        "Recorded capacity arrays",
+        ("plants", "0027_capacity_layout"),
+    ),
+    _immutable(
+        "plants_plantcapacitystation",
+        "Recorded capacity stations",
+        ("plants", "0027_capacity_layout"),
+    ),
+    ConstraintTrigger(
+        "plantcapacityrow_arrays_chk",
+        "plants_plantcapacityrow",
+        "AFTER INSERT",
+        "check_plantcapacityrow_arrays",
+        """
+            DECLARE
+                array_count integer;
+                share_sum numeric;
+            BEGIN
+                SELECT COUNT(*), COALESCE(SUM(dc_share), 0)
+                INTO array_count, share_sum
+                FROM plants_plantcapacityarray
+                WHERE row_id = NEW.id;
+                IF array_count < 1 OR share_sum <> 1 THEN
+                    RAISE EXCEPTION 'Capacity row arrays must have positive shares summing to 1'
+                        USING ERRCODE = '23514';
+                END IF;
+                RETURN NULL;
+            END;
+            """,
+        ("plants", "0027_capacity_layout"),
+    ),
+    ConstraintTrigger(
+        "plantcapacityarray_shares_chk",
+        "plants_plantcapacityarray",
+        "AFTER INSERT",
+        "check_plantcapacityarray_shares",
+        """
+            DECLARE
+                array_count integer;
+                share_sum numeric;
+            BEGIN
+                SELECT COUNT(*), COALESCE(SUM(dc_share), 0)
+                INTO array_count, share_sum
+                FROM plants_plantcapacityarray
+                WHERE row_id = NEW.row_id;
+                IF array_count < 1 OR share_sum <> 1 THEN
+                    RAISE EXCEPTION 'Capacity row arrays must have positive shares summing to 1'
+                        USING ERRCODE = '23514';
+                END IF;
+                RETURN NULL;
+            END;
+            """,
+        ("plants", "0027_capacity_layout"),
+    ),
+    ConstraintTrigger(
+        "plantcapacityrow_stations_chk",
+        "plants_plantcapacityrow",
+        "AFTER INSERT",
+        "check_plantcapacityrow_stations",
+        """
+            DECLARE
+                station_count integer;
+                max_number integer;
+            BEGIN
+                SELECT COUNT(*), COALESCE(MAX(number), 0)
+                INTO station_count, max_number
+                FROM plants_plantcapacitystation
+                WHERE row_id = NEW.id;
+                IF (NEW.inverter_station_count IS NULL AND station_count <> 0)
+                    OR (
+                        NEW.inverter_station_count IS NOT NULL
+                        AND (
+                            station_count <> NEW.inverter_station_count
+                            OR max_number <> NEW.inverter_station_count
+                        )
+                    ) THEN
+                    RAISE EXCEPTION
+                        'Capacity row stations must match inverter_station_count numbered 1..N'
+                        USING ERRCODE = '23514';
+                END IF;
+                RETURN NULL;
+            END;
+            """,
+        ("plants", "0027_capacity_layout"),
+    ),
+    ConstraintTrigger(
+        "plantcapacitystation_count_chk",
+        "plants_plantcapacitystation",
+        "AFTER INSERT",
+        "check_plantcapacitystation_count",
+        """
+            DECLARE
+                expected_count smallint;
+                station_count integer;
+                max_number integer;
+            BEGIN
+                SELECT inverter_station_count
+                INTO expected_count
+                FROM plants_plantcapacityrow
+                WHERE id = NEW.row_id;
+                SELECT COUNT(*), COALESCE(MAX(number), 0)
+                INTO station_count, max_number
+                FROM plants_plantcapacitystation
+                WHERE row_id = NEW.row_id;
+                IF (expected_count IS NULL AND station_count <> 0)
+                    OR (
+                        expected_count IS NOT NULL
+                        AND (
+                            station_count <> expected_count
+                            OR max_number <> expected_count
+                        )
+                    ) THEN
+                    RAISE EXCEPTION
+                        'Capacity row stations must match inverter_station_count numbered 1..N'
+                        USING ERRCODE = '23514';
+                END IF;
+                RETURN NULL;
+            END;
+            """,
+        ("plants", "0027_capacity_layout"),
     ),
     _immutable(
         "method_forecasts_methodcheck",

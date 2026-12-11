@@ -260,6 +260,18 @@ def json_shape_check(field: str, kind: str, breach: str = "") -> models.CheckCon
     )
 
 
+def provenance_check(fields: tuple[str, ...]) -> models.CheckConstraint:
+    if not fields:
+        raise ValueError("provenance_check requires at least one allowed field name.")
+    allowed = " || ".join(f'@.key == "{field}"' for field in fields)
+    breach = (
+        f"strict $.keyvalue() ? (!({allowed}) "
+        '|| @.value.type() != "string" '
+        '|| (@.value != "assumed" && @.value != "derived"))'
+    )
+    return json_shape_check("provenance", "object", breach)
+
+
 def violated_constraint(error: IntegrityError) -> str | None:
     name = getattr(getattr(error.__cause__, "diag", None), "constraint_name", None)
     return name if isinstance(name, str) else None

@@ -34,7 +34,7 @@ def outage_plant(system: System) -> Plant:
         Member(system.member),
         system.tenant.pk,
         system.region.pk,
-        PlantParameters(production_start=plant_today(), mounting_type="fixed", name="PV"),
+        PlantParameters(production_start=plant_today(), name="PV"),
         Values(10, 10),
     )
 

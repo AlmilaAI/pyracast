@@ -406,8 +406,7 @@ def test_reapproval_quotes_production_at_the_reviewed_point(weather: WeatherScen
         PlantParameters(
             name=plant.name,
             production_start=DECLARED_START,
-            mounting_type="tracking",
-            inverter_capacity_mw=80,
+            measurement_basis="ac_generation",
         ),
     )
     record = declaration(plant)

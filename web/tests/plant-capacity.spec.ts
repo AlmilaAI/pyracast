@@ -7,6 +7,7 @@ import { expect, test, type Page } from "./support/test";
 import {
     accountWith,
     answer,
+    defaultRowLayout,
     mockApi,
     paged,
     plant,
@@ -20,6 +21,7 @@ type Row = Schemas["CapacityRowOutput"];
 type Operation = Schemas["CapacityOperationInput"];
 const fallbackFont = "Arial, Liberation Sans, sans-serif";
 const past: Row = {
+    ...defaultRowLayout,
     entry: 1,
     first_day: "2025-10-23",
     export_limit_mw: 93.01,
@@ -28,6 +30,7 @@ const past: Row = {
     state: "past",
 };
 const current: Row = {
+    ...defaultRowLayout,
     entry: 2,
     first_day: "2026-03-08",
     export_limit_mw: 100,
@@ -36,6 +39,7 @@ const current: Row = {
     state: "current",
 };
 const planned: Row = {
+    ...defaultRowLayout,
     entry: 3,
     first_day: "2027-01-01",
     export_limit_mw: 110,
@@ -44,6 +48,7 @@ const planned: Row = {
     state: "planned",
 };
 const added: Row = {
+    ...defaultRowLayout,
     entry: 4,
     first_day: "2025-11-01",
     export_limit_mw: 95,
@@ -65,6 +70,7 @@ function snapshot(rows: Row[] = [current, past], revision = 3) {
             inverter_capacity_mw: 4,
             measurement_basis: "net_export",
             mounting_type: "tracking",
+            forecast_available: true,
             production_start: "2025-10-01",
             eic: "48W0000000001234",
         },
@@ -430,6 +436,7 @@ test("a delete opened after the list refreshed sends the revision the correction
     let listing = snapshot();
     await mockCapacity(page, { read: () => listing });
     const older: Row = {
+        ...defaultRowLayout,
         entry: 5,
         first_day: "2025-10-10",
         export_limit_mw: 90,
@@ -1587,6 +1594,6 @@ test("read-only technical details use the Turkish inverter wording", async ({
     await mockCapacity(page, { role: "viewer", language: "tr" });
     await page.goto(settings);
     await expect(
-        page.getByText("İnverter gücü (MW AC)", { exact: true }),
+        page.getByText("Beyan edilen inverter gücü", { exact: true }),
     ).toBeVisible();
 });

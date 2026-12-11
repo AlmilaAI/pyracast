@@ -622,7 +622,6 @@ def test_solcast_export_copies_each_solcast_snapshot_with_its_job_binding_and_pl
         plants.append(Plant.objects.create(region=region, name=provider))
         PlantConfiguration.objects.create(
             production_start=plant_today(),
-            mounting_type="fixed",
             plant=plants[-1],
             region=region,
             binding=binding,

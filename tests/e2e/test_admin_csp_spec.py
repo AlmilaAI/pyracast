@@ -30,7 +30,7 @@ def test_an_mfa_administrator_reviews_a_plant_and_changes_settings_under_csp(
         Member(system.member),
         system.tenant.pk,
         system.region.pk,
-        PlantParameters(name="Solar array", mounting_type="fixed", production_start=plant_today()),
+        PlantParameters(name="Solar array", production_start=plant_today()),
         Values(12, 16),
     )
     directory_name = "Northern Ridge Solar Production and Grid Connection Station " * 4

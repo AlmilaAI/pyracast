@@ -30,15 +30,18 @@ and `src/pyracast/plants/`.
   an interval mean into invented day and night parts.
 
 ## Reference power transfer
-- Normalized reference power scales to the plant's DC capacity and clips at the inverter capacity, and for a
-  `net_export` meter basis also at the export limit; an unknown limit is left out, never invented.
+- Normalized reference power scales to the plant's DC capacity and clips at the row's inverter capacity, and for
+  a `net_export` meter basis also at the row's export limit: a positive limit clips at that value, `0` clips to
+  zero output (refused on the forecast method path), and `None` (not known) leaves the export limit out, never
+  invented.
 - Clipping applies to each native interval before hourly aggregation: a mean cannot recover finer clipping.
 
 ## Tracking geometry transfer
-- One scalar cannot map a horizontal reference to a tracker, so a tracking plant whose reference site declares
-  DC capacity multiplies reference power by a solar-geometry gain. Axis, row spacing, bifacial gain and
-  terrain are assumed, not modelled; `scripts/check_scientific.py` holds the gains to an independent pvlib
-  chain in CI.
+- One scalar cannot map a horizontal reference to a tracker, so a plant whose capacity rows share a single
+  single-axis array (`single_axis_for_reference`) and whose reference site declares DC capacity multiplies
+  reference power by a solar-geometry gain. Axis, row spacing, bifacial gain and terrain are assumed on the
+  reference path, not modelled; `scripts/check_scientific.py` holds the gains to an independent pvlib chain in
+  CI.
 - Erbs decomposition takes the true zenith and tracker geometry the apparent zenith. v2 follows this; v1 feeds
   the refraction-adjusted zenith to both. `scripts/evaluate_tracker_geometry.py` decides whether
   `pyracast.plants.tracking.DEFAULT_MODEL` moves to v2 and prints its rule with the verdict.

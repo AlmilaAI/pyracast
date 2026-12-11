@@ -82,7 +82,6 @@ def test_the_morning_stores_every_stage_as_part_of_each_issued_row(morning: Morn
         PlantParameters(
             name=morning.plant.name,
             production_start=configuration.production_start - timedelta(days=1),
-            mounting_type=configuration.mounting_type,
         ),
     )
     assert revised.current_configuration_id != configuration.pk

@@ -151,13 +151,17 @@ def verify_queued_meter(
     run_eic_lookup(lookup.pk, client=cast(EpiasClient, client))
 
 
-def unconnected(monkeypatch: pytest.MonkeyPatch) -> tuple[System, Plant]:
+def unconnected(
+    monkeypatch: pytest.MonkeyPatch, *, mounting_type: str = "fixed"
+) -> tuple[System, Plant]:
     monkeypatch.setattr("pyracast.metering.settlement_directory.get_epias_client", FixtureClient)
-    return make_plant(monkeypatch)
+    return make_plant(monkeypatch, mounting_type=mounting_type)
 
 
-def connected(monkeypatch: pytest.MonkeyPatch) -> tuple[System, Plant, EpiasConnection]:
-    system, plant = unconnected(monkeypatch)
+def connected(
+    monkeypatch: pytest.MonkeyPatch, *, mounting_type: str = "fixed"
+) -> tuple[System, Plant, EpiasConnection]:
+    system, plant = unconnected(monkeypatch, mounting_type=mounting_type)
     return system, plant, connect(plant, system.admin)
 
 

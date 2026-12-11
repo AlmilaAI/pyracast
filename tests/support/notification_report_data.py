@@ -22,10 +22,8 @@ def report_delivery(
         Member(system.member),
         system.tenant.pk,
         system.region.pk,
-        PlantParameters(
-            production_start=plant_today(), mounting_type="fixed", name="Electrical plant"
-        ),
-        Values(100, 130),
+        PlantParameters(production_start=plant_today(), name="Electrical plant"),
+        Values(100, 130, mounting_type="fixed"),
     )
     if with_snapshot:
         return system, plant, saved_delivery(system)

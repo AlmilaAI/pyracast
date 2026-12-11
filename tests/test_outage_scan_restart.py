@@ -48,7 +48,7 @@ from pyracast.method_forecasts.outage_runtime import (
 from pyracast.method_forecasts.outage_sources import PowerEvidence
 from pyracast.openmeteo.client import OpenMeteoError
 from pyracast.openmeteo.satellite import SatelliteRequest, SatelliteSeries
-from pyracast.plants.models import PlantConfiguration, PlantEvent
+from pyracast.plants.models import PlantEvent
 from pyracast.plants.outage_signals import initial_checkpoint
 from pyracast.update_clock import update_windows
 from tests.support.concurrency import (
@@ -102,6 +102,7 @@ from tests.support.plant_capacity import (
 from tests.support.plant_capacity import (
     capacity_site as capacity_site,
 )
+from tests.support.plant_operations import set_plant_mounting
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -671,7 +672,6 @@ def test_outage_publication_requires_the_meter_and_configuration_used_by_the_sca
             site.plant_url,
             {
                 "name": site.plant.name,
-                "mounting_type": configuration.mounting_type,
                 "production_start": (configuration.production_start - DAY).isoformat(),
                 "expected_revision": site.plant.parameters_revision,
             },
@@ -1201,7 +1201,7 @@ def derating_site(
     hour: on horizontal radiation its expected energy has no season to drift with."""
     first = YESTERDAY - 60 * DAY
     site = make_capacity_site(monkeypatch, [period(first, 100, 130, 28)], label=label)
-    PlantConfiguration.objects.filter(pk=configuration_of(site).pk).update(mounting_type="fixed")
+    set_plant_mounting(site.plant, "fixed")
     for offset in range((through - first).days + 1):
         day = first + offset * DAY
         readings(site.system, site.plant, day, set(), healthy_mwh=78 * share(day))

@@ -1,4 +1,5 @@
 from datetime import timedelta
+from decimal import Decimal
 from typing import Any
 
 import pytest
@@ -10,6 +11,9 @@ from pyracast.forecasts.models import CollectionJob
 from pyracast.plants.models import (
     CalibrationRun,
     Plant,
+    PlantCapacity,
+    PlantCapacityArray,
+    PlantCapacityRow,
     PlantConfiguration,
     ProductionObservation,
 )
@@ -36,7 +40,6 @@ def test_observation_overlap_is_scoped_to_plant_and_not_configuration() -> None:
     other = Plant.objects.create(region=other_region, name="Two")
     config = PlantConfiguration.objects.create(
         production_start=plant_today(),
-        mounting_type="fixed",
         region_id=plant.region_id,
         plant=plant,
         binding=system.binding,
@@ -49,7 +52,6 @@ def test_observation_overlap_is_scoped_to_plant_and_not_configuration() -> None:
     )
     revised = PlantConfiguration.objects.create(
         production_start=plant_today(),
-        mounting_type="fixed",
         region_id=plant.region_id,
         plant=plant,
         binding=system.binding,
@@ -62,7 +64,6 @@ def test_observation_overlap_is_scoped_to_plant_and_not_configuration() -> None:
     )
     other_config = PlantConfiguration.objects.create(
         production_start=plant_today(),
-        mounting_type="fixed",
         region_id=other.region_id,
         plant=other,
         binding=other_binding,
@@ -115,25 +116,20 @@ def test_observation_overlap_is_scoped_to_plant_and_not_configuration() -> None:
 def test_database_rejects_invalid_values_and_duplicate_baseline_forecast() -> None:
     system = make_system(approved=True)
     plant = Plant.objects.create(region=system.region, name="One")
+    capacity_rev = PlantCapacity.objects.create(
+        plant=plant, revision=1, origin="workspace", recorded_at=NOW, actor=system.member
+    )
     for capacity in (0.0, float("inf"), float("nan")):
         with pytest.raises(IntegrityError), transaction.atomic():
-            PlantConfiguration.objects.create(
-                production_start=plant_today(),
-                mounting_type="fixed",
-                region_id=plant.region_id,
-                plant=plant,
-                binding=system.binding,
-                region_revision=system.binding.region_revision,
-                latitude=system.binding.latitude,
-                longitude=system.binding.longitude,
-                timezone=system.binding.timezone,
-                revision=1,
+            PlantCapacityRow.objects.create(
+                capacity=capacity_rev,
+                entry=1,
+                first_day=plant_today(),
+                dc_capacity_mw=10.0,
                 inverter_capacity_mw=capacity,
-                created_by=system.member,
             )
     config = PlantConfiguration.objects.create(
         production_start=plant_today(),
-        mounting_type="fixed",
         region_id=plant.region_id,
         plant=plant,
         binding=system.binding,
@@ -183,36 +179,41 @@ def test_database_rejects_invalid_values_and_duplicate_baseline_forecast() -> No
 def test_database_enforces_supported_mounting() -> None:
     system = make_system(approved=True)
     plant = Plant.objects.create(region=system.region, name="Geometry")
-    invalid: list[dict[str, Any]] = [
-        {"mounting_type": "dual_axis"},
-        {"mounting_type": "unknown"},
-    ]
-    for values in invalid:
-        with pytest.raises(IntegrityError), transaction.atomic():
-            PlantConfiguration.objects.create(
-                production_start=plant_today(),
-                region_id=plant.region_id,
-                plant=plant,
-                binding=system.binding,
-                region_revision=system.binding.region_revision,
-                latitude=system.binding.latitude,
-                longitude=system.binding.longitude,
-                timezone=system.binding.timezone,
-                revision=1,
-                created_by=system.member,
-                **values,
-            )
-    configuration = PlantConfiguration.objects.create(
-        production_start=plant_today(),
-        region_id=plant.region_id,
-        plant=plant,
-        binding=system.binding,
-        region_revision=system.binding.region_revision,
-        latitude=system.binding.latitude,
-        longitude=system.binding.longitude,
-        timezone=system.binding.timezone,
-        revision=1,
-        created_by=system.member,
-        mounting_type="fixed",
+    capacity = PlantCapacity.objects.create(
+        plant=plant, revision=1, origin="workspace", recorded_at=NOW, actor=system.member
     )
-    assert configuration.mounting_type == "fixed"
+    invalid: list[dict[str, Any]] = [
+        {"mount": "tracking"},
+        {"mount": "unknown"},
+    ]
+    for index, values in enumerate(invalid, start=1):
+        with transaction.atomic():
+            row = PlantCapacityRow.objects.create(
+                capacity=capacity,
+                entry=index,
+                first_day=plant_today() + timedelta(days=index),
+                dc_capacity_mw=10.0,
+            )
+            with pytest.raises(IntegrityError):
+                PlantCapacityArray.objects.create(
+                    row=row,
+                    position=1,
+                    dc_share=Decimal("1.000000"),
+                    placement="ground",
+                    **values,
+                )
+            transaction.set_rollback(True)
+    with transaction.atomic():
+        row = PlantCapacityRow.objects.create(
+            capacity=capacity, entry=10, first_day=plant_today(), dc_capacity_mw=10.0
+        )
+        array = PlantCapacityArray.objects.create(
+            row=row,
+            position=1,
+            dc_share=Decimal("1.000000"),
+            placement="ground",
+            mount="fixed",
+            tilt=30.0,
+            azimuth=180.0,
+        )
+    assert array.mount == "fixed"

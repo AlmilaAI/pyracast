@@ -79,10 +79,8 @@ def test_configuration_revision_enqueues_its_own_ninety_day_history(
         system.region.pk,
         plant.pk,
         PlantParameters(
-            production_start=declared_start(plant),
-            mounting_type="fixed",
+            production_start=declared_start(plant) - timedelta(days=1),
             name=plant.name,
-            inverter_capacity_mw=140,
         ),
     )
     jobs = EpiasCollectionJob.objects.filter(connection=linked)

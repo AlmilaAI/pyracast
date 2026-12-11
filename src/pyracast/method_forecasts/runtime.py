@@ -20,12 +20,12 @@ from pyracast.forecast_method.contract import Member, PlantFacts
 from pyracast.forecasts.timing import update_start
 from pyracast.openmeteo.access import Mode, configured_access
 from pyracast.openmeteo.client import OpenMeteoError
-from pyracast.plants.capacity import latest_capacity
+from pyracast.plants.capacity import capacity_rows, latest_capacity
+from pyracast.plants.layout import layout_refusal
 from pyracast.plants.models import (
     MethodIssue,
     MethodIssueOrigin,
     MethodIssueStatus,
-    MountingType,
     Plant,
     PlantCapacity,
     PlantConfiguration,
@@ -91,9 +91,11 @@ def refusal(
 ) -> MethodIssueStatus | None:
     if configuration is None:
         return MethodIssueStatus.NO_CONFIGURATION
-    if configuration.mounting_type != MountingType.TRACKING:
-        return MethodIssueStatus.UNSUPPORTED_MOUNTING
-    if capacity is None or not recorded_in_cell(facts, region.latitude, region.longitude):
+    if capacity is None:
+        return MethodIssueStatus.FACTS_INCOMPLETE
+    if (reason := layout_refusal(capacity_rows(capacity))) is not None:
+        return reason
+    if not recorded_in_cell(facts, region.latitude, region.longitude):
         return MethodIssueStatus.FACTS_INCOMPLETE
     return None
 

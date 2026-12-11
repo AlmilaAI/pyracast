@@ -169,6 +169,23 @@ function conflictPlant(error: unknown, id: number): Plant | null {
     return isPlant(current) && current.id === id ? current : null;
 }
 
+function forecastNoticeKey(
+    plant: Plant,
+): "fixedForecastNotice" | "layoutForecastNotice" | null {
+    if (!plant.parameters || plant.parameters.forecast_available) return null;
+    const currentRow = plant.capacity.rows.find(
+        (row) => row.state === "current",
+    );
+    if (
+        currentRow &&
+        currentRow.arrays.length === 1 &&
+        currentRow.arrays[0]?.mount === "fixed"
+    ) {
+        return "fixedForecastNotice";
+    }
+    return "layoutForecastNotice";
+}
+
 function PlantConfiguration({
     plant,
     scope,
@@ -206,6 +223,7 @@ function PlantConfiguration({
                     <RecordedDetails
                         name={plant.name}
                         parameters={plant.parameters}
+                        forecastNotice={forecastNoticeKey(plant)}
                     />
                 )
             ) : (
@@ -236,6 +254,7 @@ function TechnicalDetails({
     const [draft, setDraft] = useState(() => loadedDraft(plant, parameters, 0));
     if (!draft.edited && draft.base !== plant.parameters_revision)
         setDraft(loadedDraft(plant, parameters, draft.key + 1));
+    const forecastNotice = forecastNoticeKey(plant);
     return (
         <ActionForm
             submit={t("saveConfiguration")}
@@ -249,9 +268,13 @@ function TechnicalDetails({
                 );
                 if (Number.isNaN(inverter))
                     throw new DisplayError(labels("invalidInverterCapacity"));
+                const mounting =
+                    draft.values.mounting_type === null
+                        ? null
+                        : mountingInput(data);
                 const typed = {
                     name: formText(data, "name"),
-                    mounting_type: mountingInput(data),
+                    mounting_type: mounting,
                     production_start: formText(data, "production_start"),
                     eic: formText(data, "eic"),
                     inverter_capacity_mw: inverter ?? null,
@@ -262,7 +285,18 @@ function TechnicalDetails({
                         "/api/tenants/{tenant_id}/regions/{region_id}/plants/{plant_id}/",
                         {
                             path: scope,
-                            body: { ...typed, expected_revision: draft.base },
+                            body: {
+                                name: typed.name,
+                                ...(mounting !== null && {
+                                    mounting_type: mounting,
+                                }),
+                                production_start: typed.production_start,
+                                eic: typed.eic,
+                                inverter_capacity_mw:
+                                    typed.inverter_capacity_mw,
+                                measurement_basis: typed.measurement_basis,
+                                expected_revision: draft.base,
+                            },
                         },
                     );
                     setDraft(
@@ -300,7 +334,9 @@ function TechnicalDetails({
                     maxLength={200}
                     required
                 />
-                <MountingField initial={draft.values.mounting_type} />
+                {draft.values.mounting_type !== null && (
+                    <MountingField initial={draft.values.mounting_type} />
+                )}
                 <Field
                     label={labels("productionStart")}
                     name="production_start"
@@ -337,6 +373,13 @@ function TechnicalDetails({
                     </option>
                 </Select>
             </div>
+            {forecastNotice &&
+                (draft.values.mounting_type === null ||
+                    forecastNotice === "layoutForecastNotice") && (
+                    <p className="fine field-warning">
+                        {labels(forecastNotice)}
+                    </p>
+                )}
         </ActionForm>
     );
 }
@@ -344,23 +387,18 @@ function TechnicalDetails({
 function RecordedDetails({
     name,
     parameters,
+    forecastNotice,
 }: {
     name: string;
     parameters: Configuration;
+    forecastNotice: "fixedForecastNotice" | "layoutForecastNotice" | null;
 }) {
     const t = useTranslations("PlantConfiguration");
     const format = useFormat();
     const rows = [
         [t("plantName"), name],
-        [t("mountingType"), t(parameters.mounting_type)],
         [t("productionStart"), format.longDay(parameters.production_start)],
         [t("eicCode"), parameters.eic || t("notSet")],
-        [
-            t("inverterCapacity"),
-            parameters.inverter_capacity_mw === null
-                ? t("notSet")
-                : format.recorded(parameters.inverter_capacity_mw),
-        ],
         [
             t("measurementPoint"),
             t(
@@ -380,8 +418,8 @@ function RecordedDetails({
                     </div>
                 ))}
             </dl>
-            {parameters.mounting_type === "fixed" && (
-                <p className="fine field-warning">{t("fixedForecastNotice")}</p>
+            {forecastNotice && (
+                <p className="fine field-warning">{t(forecastNotice)}</p>
             )}
         </>
     );

@@ -68,9 +68,7 @@ def enrolled_plant(system: System, monkeypatch: pytest.MonkeyPatch) -> Plant:
             Member(system.member),
             system.tenant.pk,
             region.pk,
-            PlantParameters(
-                production_start=date(2025, 10, 23), mounting_type="fixed", name="Plant"
-            ),
+            PlantParameters(production_start=date(2025, 10, 23), name="Plant"),
             Values(100, 130, date(2025, 10, 23)),
         )
     enroll(system, plant, monkeypatch)

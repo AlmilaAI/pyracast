@@ -856,12 +856,15 @@ def test_a_preparation_that_fails_is_that_arms_method_error_and_the_span_continu
 def test_an_arm_b_that_cannot_run_names_the_records_it_would_have_read(
     replay: ReplayPlant,
 ) -> None:
+    from pyracast.plants.capacity import assumed_array_for_mounting
+    from pyracast.plants.models import MountingType
+
+    fixed = (assumed_array_for_mounting(MountingType.FIXED),)
     recorded_morning(replay)
-    records = replay.capacity((Row(1, HISTORY_FROM, 70, 99),), RECORDS_AT - HOUR)
-    current = replay.capacity((Row(1, HISTORY_FROM, 70, 95),), RECORDS_AT + HOUR)
+    records = replay.capacity((Row(1, HISTORY_FROM, 70, 99, arrays=fixed),), RECORDS_AT - HOUR)
+    current = replay.capacity((Row(1, HISTORY_FROM, 70, 95, arrays=fixed),), RECORDS_AT + HOUR)
     damaged = replay.issue_on(FIRST)
     rewrite(damaged, inputs=without(damaged.inputs, "site"))
-    fixed_mounting(replay)
 
     document = mismatched(replay, FIRST, MISSED, "--records-known-at", RECORDS_AT.isoformat())
 
@@ -877,7 +880,19 @@ def test_an_arm_b_that_cannot_run_names_the_records_it_would_have_read(
 
 
 def fixed_mounting(replay: ReplayPlant) -> datetime:
-    PlantConfiguration.objects.filter(pk=replay.configuration.pk).update(mounting_type="fixed")
+    from dataclasses import replace
+
+    from pyracast.plants.capacity import assumed_array_for_mounting, capacity_rows, latest_capacity
+    from pyracast.plants.models import MountingType
+    from tests.support.method_issues import enrol_capacity
+
+    latest = latest_capacity(replay.plant.pk)
+    assert latest is not None
+    rows = tuple(
+        replace(row, arrays=(assumed_array_for_mounting(MountingType.FIXED),))
+        for row in capacity_rows(latest)
+    )
+    enrol_capacity(replay.plant, replay.system.admin, READ_AT - DAY, rows)
     return READ_AT
 
 
@@ -1023,6 +1038,7 @@ def test_the_command_refuses_what_it_cannot_replay(replay: ReplayPlant) -> None:
         call_command("replay_forecast_method", *member)
     assert refused.value.returncode == 2
     assert str(refused.value) == "An active platform administrator is required."
+
     assert refusal(replay, yesterday, yesterday - DAY, *pick) == "--from must not be after --to."
     assert refusal(replay, yesterday - 31 * DAY, yesterday, *pick) == (
         "The span must be between 1 and 31 days."
@@ -1180,3 +1196,73 @@ def test_the_command_offers_the_candidate_from_the_registry(replay: ReplayPlant)
 
     assert refused.value.returncode == 2
     assert str(refused.value) == "An active platform administrator is required."
+
+
+def test_layout_digest_pins_layout_while_pre_migration_issues_replay_equal(
+    replay: ReplayPlant,
+) -> None:
+    from django.urls import reverse
+
+    from pyracast.method_forecasts.inputs import prepare_recorded_issue, recorded_inputs_match
+    from pyracast.plants.capacity import current_capacity
+    from tests.support.api import verified_admin
+
+    recorded_morning(replay)
+    issue = replay.issue_on(FIRST)
+    assert "layout_sha256" in issue.inputs
+    assert isinstance(issue.inputs["layout_sha256"], str)
+    assert len(issue.inputs["layout_sha256"]) == 64
+
+    # Pre-migration issue dict without layout_sha256 still replays equal.
+    legacy_inputs = without(issue.inputs, "layout_sha256")
+    rewrite(issue, inputs=legacy_inputs)
+    legacy_issue = MethodIssue.objects.select_related("capacity", "facts").get(pk=issue.pk)
+    assert recorded_inputs_match(legacy_issue, prepare_recorded_issue(legacy_issue))
+
+    # Restore layout_sha256, then declare a second PlantCapacity with equal limits and changed
+    # layout; replaying the post-migration issue against that capacity must fail to match.
+    rewrite(issue, inputs={**legacy_inputs, "layout_sha256": issue.inputs["layout_sha256"]})
+    pinned = MethodIssue.objects.select_related("capacity", "facts").get(pk=issue.pk)
+    assert recorded_inputs_match(pinned, prepare_recorded_issue(pinned))
+
+    admin_client, _ = verified_admin()
+    cap = current_capacity(replay.plant.pk)
+    first_row = cap.rows.order_by("first_day").first()
+    assert first_row is not None
+    url = reverse("admin:workspace_plant_layout", args=(replay.system.region.pk, first_row.entry))
+    saved = admin_client.post(
+        url,
+        {
+            "expected_revision": str(cap.revision),
+            "export_limit_mode": "value",
+            "export_limit_mw": str(first_row.export_limit_mw),
+            "inverter_capacity_mw": "",
+            "storage_present": "no",
+            "other_generation_present": "no",
+            "arrays-TOTAL_FORMS": "1",
+            "arrays-INITIAL_FORMS": "1",
+            "arrays-MIN_NUM_FORMS": "1",
+            "arrays-MAX_NUM_FORMS": "100",
+            "arrays-0-dc_share": "1",
+            "arrays-0-placement": "ground",
+            "arrays-0-mount": "single_axis",
+            "arrays-0-axis_azimuth": "180",
+            "arrays-0-gcr": "0.40",
+            "arrays-0-max_angle": "55",
+            "arrays-0-backtrack": "yes",
+            "arrays-0-gamma_pdc": "-0.0035",
+            "arrays-0-thermal_class": "freestanding",
+            "stations-TOTAL_FORMS": "0",
+            "stations-INITIAL_FORMS": "0",
+            "stations-MIN_NUM_FORMS": "0",
+            "stations-MAX_NUM_FORMS": "100",
+            "form_action": "save",
+        },
+    )
+    assert saved.status_code == 302, saved.content
+    changed_cap = current_capacity(replay.plant.pk)
+    assert changed_cap.pk != pinned.capacity_id
+    other_replay = prepare_recorded_issue(pinned, capacity=changed_cap)
+    assert other_replay.manifest["facts_sha256"] == pinned.inputs["facts_sha256"]
+    assert other_replay.manifest["layout_sha256"] != pinned.inputs["layout_sha256"]
+    assert not recorded_inputs_match(pinned, other_replay)

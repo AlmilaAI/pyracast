@@ -11,7 +11,14 @@ from django.contrib.auth.models import User
 from django.utils import timezone
 
 from pyracast.irradiance import local_day_bounds
-from pyracast.plants.capacity import Row, capacity_rows, latest_capacity, record_capacity
+from pyracast.plants.capacity import (
+    Row,
+    assumed_array_for_mounting,
+    capacity_rows,
+    latest_capacity,
+    record_capacity,
+    sync_stations,
+)
 from pyracast.plants.models import (
     CapacityOrigin,
     MountingType,
@@ -42,9 +49,10 @@ SLOT = datetime(2026, 11, 28, 6, 50, tzinfo=UTC)
 LIVE_SLOT = SLOT.replace(hour=5, minute=40)
 HISTORY_FROM = date(2025, 11, 1)
 VERSION = "open-blend-v2"
+TRACKING_ARRAYS = (assumed_array_for_mounting(MountingType.TRACKING),)
 FACTS = (
-    Row(1, HISTORY_FROM, 70, 92),
-    Row(2, date(2026, 11, 30), 76, 100),
+    Row(1, HISTORY_FROM, 70, 92, arrays=TRACKING_ARRAYS),
+    Row(2, date(2026, 11, 30), 76, 100, arrays=TRACKING_ARRAYS),
 )
 
 
@@ -71,9 +79,20 @@ def enrol_capacity(
     plant: Plant, actor: User, at: datetime, rows: tuple[Row, ...] = FACTS
 ) -> PlantCapacity:
     revision = latest_capacity(plant.pk)
+    existing = capacity_rows(revision) if revision is not None else ()
+    default_arrays = existing[0].arrays if existing and existing[0].arrays else TRACKING_ARRAYS
+    prepared = tuple(
+        replace(
+            row,
+            arrays=row.arrays or default_arrays,
+            stations=row.stations
+            or sync_stations((), row.inverter_station_count, row.inverter_capacity_mw),
+        )
+        for row in rows
+    )
     return record_capacity(
         plant,
-        rows,
+        prepared,
         actor=actor,
         origin=CapacityOrigin.SYSTEM,
         recorded_at=at,
@@ -84,7 +103,17 @@ def enrol_capacity(
 def count_stations(plant: Plant, actor: User, at: datetime, count: int = 28) -> PlantCapacity:
     rows = capacity_rows(capacity_of(plant))
     return enrol_capacity(
-        plant, actor, at, tuple(replace(row, inverter_station_count=count) for row in rows)
+        plant,
+        actor,
+        at,
+        tuple(
+            replace(
+                row,
+                inverter_station_count=count,
+                stations=sync_stations(row.stations, count, row.inverter_capacity_mw),
+            )
+            for row in rows
+        ),
     )
 
 
@@ -96,10 +125,13 @@ def region_point(plant: Plant) -> tuple[float, float]:
 def neutral_plant(
     monkeypatch: pytest.MonkeyPatch, *, eic: str = "", label: str = ""
 ) -> tuple[System, Plant]:
-    system, plant = make_plant(monkeypatch, eic=eic, label=label)
+    system, plant = make_plant(
+        monkeypatch, eic=eic, label=label, mounting_type=MountingType.TRACKING
+    )
     system.region.latitude = 39.0
     system.region.longitude = 35.0
     system.region.save(update_fields=("latitude", "longitude"))
+    system.region.refresh_from_db()
     system.binding.latitude = 39.0
     system.binding.longitude = 35.0
     system.binding.save(update_fields=("latitude", "longitude"))
@@ -107,8 +139,8 @@ def neutral_plant(
     PlantConfiguration.objects.filter(pk=plant.current_configuration_id).update(
         latitude=system.region.latitude,
         longitude=system.region.longitude,
-        mounting_type=MountingType.TRACKING,
     )
+    plant.region = system.region
     return system, plant
 
 

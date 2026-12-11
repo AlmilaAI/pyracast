@@ -9,9 +9,8 @@ from django.db import IntegrityError, transaction
 from django.urls import reverse
 
 from pyracast.accounts.authorization import Member, Platform
-from pyracast.forecast_method.contract import DatedFacts
 from pyracast.forecasts.faults import DamagedStoredDataError
-from pyracast.incidents.capacity_in_service import capacity_in_service
+from pyracast.incidents.capacity_in_service import DatedInService, capacity_in_service
 from pyracast.incidents.detection_state import (
     OutageDetectionScan,
     OutageReferenceSource,
@@ -36,7 +35,6 @@ from pyracast.plants.models import (
     CalibrationActivation,
     CalibrationRun,
     MethodIssueStatus,
-    MountingType,
     Plant,
     PlantCapacity,
     PlantConfiguration,
@@ -140,9 +138,9 @@ def test_a_panel_figure_is_below_the_first_days_panels_and_stays_absolute(
     assert incident.available_dc_mw == 60
     rows = capacity_rows(capacity_of(site.plant))
     assert capacity_in_service(rows, live_partial_outages(site.plant.pk), "Europe/Istanbul") == (
-        DatedFacts(EARLIEST, 121.08, 93.01),
-        DatedFacts(date(2026, 3, 1), 60, 93.01),
-        DatedFacts(STEP, 60, 100),
+        DatedInService(EARLIEST, 121.08, 93.01),
+        DatedInService(date(2026, 3, 1), 60, 93.01),
+        DatedInService(STEP, 60, 100),
     )
 
 
@@ -161,14 +159,19 @@ def test_a_panel_record_gives_no_outage_scenario_on_either_path(
     save_incident(*scope, **incident_values(60))
     target = date(2026, 3, 9)
     if change != "capacity":
+        from pyracast.method_forecasts.capacity_save import revise_plant_declaration
+
         parameters = declared_parameters(site.plant)
         assert parameters is not None
-        site.plant.current_configuration = revise_plant(
-            *scope,
-            replace(parameters, inverter_capacity_mw=110)
-            if change == "inverter"
-            else replace(parameters, measurement_basis="ac_generation"),
-        ).current_configuration
+        if change == "inverter":
+            site.plant.current_configuration = revise_plant_declaration(
+                *scope, parameters, inverter_capacity_mw=110
+            ).plant.current_configuration
+        else:
+            site.plant.current_configuration = revise_plant(
+                *scope,
+                replace(parameters, measurement_basis="ac_generation"),
+            ).current_configuration
     configuration = site.plant.current_configuration
     assert configuration is not None
     snapshot = snapshot_for(site.system, target, power_kw=1, collected_at=MORNING)
@@ -912,7 +915,7 @@ def test_stored_outage_evidence_needs_a_positive_panel_figure(
 
 
 def test_rules_for_a_missing_capacity_pin() -> None:
-    tracking = PlantConfiguration(mounting_type=MountingType.TRACKING, timezone="UTC")
+    tracking = PlantConfiguration(timezone="UTC")
     assert (
         refusal(tracking, None, PlantMethodFacts(), Region()) == MethodIssueStatus.FACTS_INCOMPLETE
     )

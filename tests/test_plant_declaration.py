@@ -269,10 +269,8 @@ def approved_plant(production_start: date = FIRST_ROW) -> tuple[Client, Plant, s
         Member(system.member),
         system.tenant.pk,
         system.region.pk,
-        PlantParameters(
-            name="Approved plant", production_start=production_start, mounting_type="tracking"
-        ),
-        Values(80, 100, FIRST_ROW),
+        PlantParameters(name="Approved plant", production_start=production_start),
+        Values(80, 100, FIRST_ROW, mounting_type="tracking"),
     )
     client = Client()
     client.force_login(system.member)

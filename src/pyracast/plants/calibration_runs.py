@@ -87,11 +87,18 @@ def pin_inputs(
     )
 
 
-def calibration_capacity(run: CalibrationRun, configuration: PlantConfiguration) -> Row:
-    if run.capacity is None:
+def calibration_rows(run: CalibrationRun) -> tuple[Row, ...]:
+    if run.capacity_id is None:
         raise ValueError("A calibration requires a capacity revision.")
+    pinned = PlantCapacity.objects.prefetch_related("rows__arrays", "rows__stations").get(
+        pk=run.capacity_id
+    )
+    return capacity_rows(pinned)
+
+
+def calibration_capacity(run: CalibrationRun, configuration: PlantConfiguration) -> Row:
     return covering(
-        limit_changes(capacity_rows(run.capacity)),
+        limit_changes(calibration_rows(run)),
         local_day(run.cutoff_at, configuration.timezone),
     )
 

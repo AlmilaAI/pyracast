@@ -88,6 +88,11 @@ def _positive(value: float, name: str) -> None:
         raise ValueError(f"{name} must be finite and positive")
 
 
+def _nonnegative(value: float, name: str) -> None:
+    if not isfinite(value) or value < 0:
+        raise ValueError(f"{name} must be finite and nonnegative")
+
+
 def _finite(value: float, name: str) -> float:
     if not isfinite(value):
         raise CalculationOutOfRangeError(f"{name} must be finite")
@@ -149,7 +154,7 @@ def forecast(
         raise ValueError("Resolution must be 30 or 60 minutes")
     _positive(factor, "factor")
     if limit_mw is not None:
-        _positive(limit_mw, "limit_mw")
+        _nonnegative(limit_mw, "limit_mw")
     intervals = _validate(intervals)
     records: list[dict[str, object]] = []
     prorated = False
@@ -586,7 +591,7 @@ def evaluate_samples(
 ) -> dict[str, object]:
     _positive(factor, "factor")
     if limit_mw is not None:
-        _positive(limit_mw, "limit_mw")
+        _nonnegative(limit_mw, "limit_mw")
     rows, exclusions, days = _rows(
         samples,
         ZoneInfo(timezone),
@@ -809,7 +814,7 @@ def fit_calibration(
 ) -> FitResult:
     _positive(normalization_mw, "normalization_mw")
     if limit_mw is not None:
-        _positive(limit_mw, "limit_mw")
+        _nonnegative(limit_mw, "limit_mw")
     _positive(incumbent_factor, "incumbent_factor")
     if not FACTOR_MIN <= incumbent_factor <= FACTOR_MAX:
         raise ValueError("incumbent_factor must be inside the allowed factor bounds")

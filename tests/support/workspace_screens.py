@@ -185,9 +185,8 @@ def workspace_screens(monkeypatch: pytest.MonkeyPatch, *, label: str = "") -> Wo
         PlantParameters(
             name=labelled("Second plant", label),
             production_start=plant_today(),
-            mounting_type="fixed",
         ),
-        Values(10, 10),
+        Values(10, 10, mounting_type="fixed"),
     )
     proposal = production_request(case)
     decided = reject_request(

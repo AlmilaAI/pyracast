@@ -9,11 +9,17 @@ from pyracast.forecasts.models import ForecastSnapshot
 from pyracast.irradiance import local_day_bounds
 from pyracast.plants.activation import activate_calibration
 from pyracast.plants.incident_forecasts import incident_scenario
-from pyracast.plants.models import ForecastIssuance, Plant, PlantConfiguration
+from pyracast.plants.models import ForecastIssuance, Plant
 from pyracast.plants.numerics import MODEL_VERSION
 from tests.support.domain import NOW, System
 from tests.support.incident_calibration import incident
-from tests.support.plant_operations import make_plant, publish_snapshot, ready_run, snapshot_for
+from tests.support.plant_operations import (
+    make_plant,
+    publish_snapshot,
+    ready_run,
+    set_plant_mounting,
+    snapshot_for,
+)
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -22,7 +28,7 @@ DAY = date(2026, 11, 10)
 
 def _declare_tracking(system: System, plant: Plant) -> None:
     SiteBinding.objects.filter(pk=system.binding.pk).update(dc_capacity_kw=1)
-    PlantConfiguration.objects.filter(plant=plant).update(mounting_type="tracking")
+    set_plant_mounting(plant, "tracking")
 
 
 def _at(value: str) -> datetime:

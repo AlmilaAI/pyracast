@@ -11,6 +11,9 @@ msgstr ""
 msgid "%(calls)s calls in this load"
 msgstr "Bu yüklemede %(calls)s çağrı"
 
+msgid "%(count)s arrays"
+msgstr "%(count)s dizi"
+
 #, python-format
 msgid "%(count)s day from file"
 msgid_plural "%(count)s days from file"
@@ -196,6 +199,12 @@ msgstr "Bir değer santral saatine göre gece yarısını aşamaz."
 msgid "A verified horizontal reference configuration is required."
 msgstr "Doğrulanmış yatay referans yapılandırması gereklidir."
 
+msgid "AC"
+msgstr "AC"
+
+msgid "AC power (MW, optional)"
+msgstr "AC güç (MW, isteğe bağlı)"
+
 msgid ""
 "API key replaced. The account's plants are revalidated automatically within "
 "the daily request budget."
@@ -253,8 +262,14 @@ msgstr ""
 msgid "Add another passkey first."
 msgstr "Önce başka bir geçiş anahtarı ekleyin."
 
+msgid "Add array"
+msgstr "Dizi ekle"
+
 msgid "Add plant"
 msgstr "Santral ekle"
+
+msgid "Add station"
+msgstr "İstasyon ekle"
 
 msgid "Add the first plant"
 msgstr "İlk santrali ekle"
@@ -397,6 +412,15 @@ msgstr "Onaylayınca hava geçmişi yüklenir: yaklaşık %(calls)s ücretli ça
 msgid "Archived days"
 msgstr "Arşivlenen günler"
 
+msgid "Array %(number)s"
+msgstr "Dizi %(number)s"
+
+msgid "Array DC power (MWp)"
+msgstr "Dizi DC gücü (MWp)"
+
+msgid "Array DC powers must sum to the row panel capacity."
+msgstr "Dizi DC güçlerinin toplamı satırın panel gücüyle eşleşmelidir."
+
 msgid ""
 "Ask the workspace administrator to correct the saved recipient addresses."
 msgstr "Kayıtlı alıcı adreslerini çalışma alanı yöneticisi düzeltmeli."
@@ -436,6 +460,9 @@ msgstr "Verisi olan günler"
 msgid "Awaiting publication"
 msgstr "Yayımlama bekleniyor"
 
+msgid "Axis direction (° from north)"
+msgstr "Eksen yönü (kuzeyden °)"
+
 msgid "Azimuth"
 msgstr "Azimut"
 
@@ -463,8 +490,22 @@ msgstr "Arka plan işleri"
 msgid "Background work held after a restore"
 msgstr "Geri yüklemeden sonra arka plan işleri bekletiliyor"
 
+msgid "Backtracking"
+msgstr "Geri takip"
+
 msgid "Based on revision"
 msgstr "Esas alınan revizyon"
+
+msgid "Bifacial"
+msgstr "Çift yüzeyli"
+
+msgid "Bifaciality"
+msgstr "Çift yüzeylilik katsayısı"
+
+msgid "Bifaciality must be above 0 up to 1 when bifacial is yes."
+msgstr ""
+"Çift yüzeyli seçildiğinde çift yüzeylilik katsayısı 0 ile 1 arasında "
+"olmalıdır."
 
 msgid "Binding not current"
 msgstr "Bağlantı güncel değil"
@@ -531,6 +572,9 @@ msgstr "Kurulu güç"
 msgid "Capacity details saved"
 msgstr "Kapasite bilgileri kaydedildi"
 
+msgid "Capacity row"
+msgstr "Kurulu güç satırı"
+
 msgid "Catalog date"
 msgstr "Katalog tarihi"
 
@@ -566,6 +610,9 @@ msgid "Changes need a recent confirmation with your passkey."
 msgstr ""
 "Değişiklikler, geçiş anahtarınızla yakın zamanda verilmiş bir onay "
 "gerektirir."
+
+msgid "Charges from grid"
+msgstr "Şebekeden şarj"
 
 msgid "Check a JSON or CSV export before saving."
 msgstr "JSON veya CSV dosyasını kaydetmeden önce kontrol edin."
@@ -737,6 +784,9 @@ msgstr "Planın neyi ölçtüğünü seçin."
 msgid "Choose whole days for stations out or less panel capacity."
 msgstr "Devre dışı istasyonlar veya azalan panel gücü için tam günler seçin."
 
+msgid "Choose yes or no."
+msgstr "Evet veya hayır seçin."
+
 msgid "Clear"
 msgstr "Temizle"
 
@@ -868,6 +918,9 @@ msgstr "Tüketiciler"
 msgid "Could not collect the plan: %(days)s"
 msgstr "Plan alınamadı: %(days)s"
 
+msgid "Coupling"
+msgstr "Bağlantı"
+
 msgid "Coverage (UTC)"
 msgstr "Tarih aralığı (UTC)"
 
@@ -900,6 +953,9 @@ msgid "Customers see an incomplete or paused result until you act."
 msgstr ""
 "Siz işlem yapana kadar müşteriler eksik ya da duraklatılmış bir sonuç görür."
 
+msgid "DC"
+msgstr "DC"
+
 msgid "DC capacity"
 msgstr "DC kapasitesi"
 
@@ -908,6 +964,9 @@ msgstr "DC kapasite girildiyse sonlu ve pozitif olmalıdır."
 
 msgid "DC capacity not declared"
 msgstr "DC kapasitesi belirtilmemiş"
+
+msgid "DC share"
+msgstr "DC payı"
 
 msgid "Data"
 msgstr "Veri"
@@ -954,8 +1013,14 @@ msgstr "Kurtarma sonrasında e-postanın ulaşıp ulaşmadığı doğrulanamadı
 msgid "Delivery deadline exceeded"
 msgstr "Teslim süresi aşıldı"
 
+msgid "Describe the mount (one sentence)"
+msgstr "Montajı açıklayın (bir cümle)"
+
 msgid "Details"
 msgstr "Ayrıntılar"
+
+msgid "Direction (° from north)"
+msgstr "Yön (kuzeyden °)"
 
 msgid "Disabled"
 msgstr "Devre dışı"
@@ -1083,8 +1148,14 @@ msgstr ""
 "Her hesabın anahtarı ve günlük istek bütçesi, onu kullanan tüm santrallerce "
 "paylaşılır."
 
+msgid "Each array must have a share above 0."
+msgstr "Her dizinin payı 0'dan büyük olmalıdır."
+
 msgid "Edit forecast details"
 msgstr "Tahmin bilgilerini düzenle"
+
+msgid "Edit layout"
+msgstr "Düzeni düzenle"
 
 msgid "Edit plant"
 msgstr "Santrali düzenle"
@@ -1107,11 +1178,20 @@ msgstr "E-posta kimlik doğrulama hataları"
 msgid "End"
 msgstr "Bitiş"
 
+msgid "Energy (MWh)"
+msgstr "Enerji (MWh)"
+
 msgid "Energy delivered to the grid"
 msgstr "Şebekeye verilen enerji"
 
 msgid "Enter 16 characters."
 msgstr "16 karakter girin."
+
+msgid "Enter a direction from 0 to under 360 degrees."
+msgstr "0 ile 360 derece arasında bir yön girin."
+
+msgid "Enter a ground coverage ratio above 0 up to 1."
+msgstr "0'dan büyük, en fazla 1 olacak şekilde zemin kaplama oranı girin."
 
 msgid "Enter a latitude between -90 and 90 degrees."
 msgstr "-90 ile 90 derece arasında bir enlem girin."
@@ -1127,6 +1207,9 @@ msgstr "-180 ile 180 derece arasında bir boylam girin."
 
 msgid "Enter a longitude from -180 to 180, such as 28.9784."
 msgstr "-180 ile 180 arasında bir boylam girin. Örnek: 28,9784."
+
+msgid "Enter a negative temperature coefficient between -0.01 and 0 per K."
+msgstr "K başına -0,01 ile 0 arasında negatif bir sıcaklık katsayısı girin."
 
 msgid "Enter a number greater than %(limit)s."
 msgstr "%(limit)s değerinden büyük bir sayı girin."
@@ -1146,6 +1229,15 @@ msgstr "Bu değişiklik için bir gerekçe girin."
 msgid "Enter a reason of at most 1,000 characters."
 msgstr "En fazla 1.000 karakterlik bir gerekçe girin."
 
+msgid "Enter a rotation limit above 0 up to 90 degrees."
+msgstr "0'dan büyük, en fazla 90 derece dönüş sınırı girin."
+
+msgid "Enter a short description of the mount."
+msgstr "Montaj için kısa bir açıklama girin."
+
+msgid "Enter a tilt from 0 to 90 degrees."
+msgstr "0 ile 90 derece arasında bir eğim girin."
+
 msgid "Enter a title of at most 200 characters."
 msgstr "En fazla 200 karakterlik bir başlık girin."
 
@@ -1161,11 +1253,17 @@ msgstr "Yeni hesap için bir API anahtarı girin."
 msgid "Enter an API key without spaces, up to 1024 characters."
 msgstr "Boşluk içermeyen, en fazla 1024 karakterlik bir API anahtarı girin."
 
+msgid "Enter an axis direction from 0 to under 360 degrees."
+msgstr "0 ile 360 derece arasında bir eksen yönü girin."
+
 msgid "Enter between one and %(maximum)s market units."
 msgstr "Bir ile %(maximum)s arasında piyasa birimi girin."
 
 msgid "Enter both the start and the end date."
 msgstr "Başlangıç ve bitiş tarihlerini birlikte girin."
+
+msgid "Enter either DC share for every array or DC power for every array."
+msgstr "Her dizi için yalnızca DC payı ya da yalnızca DC gücü girin."
 
 msgid "Enter less than the panel capacity of %(value)s MWp."
 msgstr "%(value)s MWp panel gücünden az bir değer girin."
@@ -1252,6 +1350,9 @@ msgstr "Süresi doldu"
 
 msgid "Expires"
 msgstr "Son geçerlilik"
+
+msgid "Export limit is zero or not known."
+msgstr "Şebekeye veriş sınırı sıfır veya bilinmiyor."
 
 msgid "Failed"
 msgstr "Başarısız"
@@ -1404,6 +1505,9 @@ msgstr "Sabit paneller için henüz tahmin yapılmıyor."
 msgid "Forecasts are not yet available for plants at this location."
 msgstr "Bu konumdaki santraller için henüz tahmin yapılmıyor."
 
+msgid "Forecasts are not yet available for this layout."
+msgstr "Bu düzen için henüz tahmin yapılmıyor."
+
 msgid "From"
 msgstr "Başlangıç"
 
@@ -1413,8 +1517,20 @@ msgstr "%(first)s tarihinden itibaren · %(basis)s"
 msgid "Generation estimates for past days"
 msgstr "Geçmiş günler için üretim tahmini"
 
+msgid "Generation type"
+msgstr "Üretim türü"
+
+msgid "Grid export limit"
+msgstr "Şebekeye veriş sınırı"
+
 msgid "Grid export limit (MW)"
 msgstr "Şebekeye veriş sınırı (MW)"
+
+msgid "Grid export limit and declared AC"
+msgstr "Şebekeye veriş sınırı ve beyan edilen AC"
+
+msgid "Ground coverage ratio"
+msgstr "Zemin kaplama oranı"
 
 msgid "Health"
 msgstr "Sağlık"
@@ -1484,6 +1600,12 @@ msgstr "İncelemede"
 
 msgid "Inactive account"
 msgstr "Devre dışı hesap"
+
+msgid "Inside licence"
+msgstr "Lisans içinde"
+
+msgid "Inside market unit"
+msgstr "Piyasa biriminde"
 
 msgid "Installation date"
 msgstr "Kurulum tarihi"
@@ -1561,6 +1683,9 @@ msgstr "İnverter gücü (MW AC)"
 
 msgid "Inverter capacity (MW AC, optional)"
 msgstr "İnverter gücü (MW AC, isteğe bağlı)"
+
+msgid "Inverter make (optional)"
+msgstr "İnverter markası (isteğe bağlı)"
 
 msgid "Inverter output"
 msgstr "İnverter çıkışındaki üretim"
@@ -1658,8 +1783,28 @@ msgstr "Enlem"
 msgid "Latitude (°)"
 msgstr "Enlem (°)"
 
+msgid "Layout"
+msgstr "Düzen"
+
+msgid "Layout is not forecast yet."
+msgstr "Düzen henüz tahmin edilmiyor."
+
+msgid "Layout saved."
+msgstr "Düzen kaydedildi."
+
+msgid "Layout, export limit or site equipment is not forecast yet."
+msgstr ""
+"Düzen, şebekeye veriş sınırı veya saha donanımı henüz tahmin edilmiyor."
+
 msgid "Leave empty to list market units for this organization."
 msgstr "Bu kuruluşun piyasa birimlerini listelemek için boş bırakın."
+
+msgid ""
+"Leave other generation details blank when other generation on site is no."
+msgstr "Sahada başka üretim yoksa diğer üretim bilgilerini boş bırakın."
+
+msgid "Leave storage details blank when storage on site is no."
+msgstr "Sahada depolama yoksa depolama bilgilerini boş bırakın."
 
 msgid "Left"
 msgstr "Ayrıldı"
@@ -1875,6 +2020,9 @@ msgstr "Eksik tahminler"
 msgid "Missing message queues"
 msgstr "Eksik mesaj kuyrukları"
 
+msgid "Module temperature coefficient (1/K)"
+msgstr "Modül sıcaklık katsayısı (1/K)"
+
 msgid "Monthly call limit"
 msgstr "Aylık çağrı sınırı"
 
@@ -1883,6 +2031,12 @@ msgstr "Aylık sınıra ulaşıldı · %(date)s itibarıyla devam eder"
 
 msgid "Morning weather data late"
 msgstr "Sabah hava verisi geç geliyor"
+
+msgid "Mount"
+msgstr "Montaj"
+
+msgid "Mount not modelled: %(description)s"
+msgstr "Modellenmeyen montaj: %(description)s"
 
 msgid "Mounting"
 msgstr "Montaj"
@@ -1898,6 +2052,9 @@ msgstr "Saat farkı bulunmayan kayıtlar seçilen saat dilimine göre yorumland�
 
 msgid "Naive timestamps require an explicit file time zone."
 msgstr "Dosyada saat farkı belirtilmemiş. Dosyanın saat dilimini seçin."
+
+msgid "Name (optional)"
+msgstr "Ad (isteğe bağlı)"
 
 msgid "Needs a workspace administrator"
 msgstr "Çalışma alanı yöneticisi gerekiyor"
@@ -2132,6 +2289,9 @@ msgstr "Bağlı değil"
 msgid "Not declared"
 msgstr "Tanımlanmamış"
 
+msgid "Not known"
+msgstr "Bilinmiyor"
+
 msgid "Not known whether sent"
 msgstr "Gönderildiği belli değil"
 
@@ -2259,6 +2419,12 @@ msgstr "Diğer hesaplamalar"
 msgid "Other decisions"
 msgstr "Diğer kararlar"
 
+msgid "Other generation"
+msgstr "Başka üretim"
+
+msgid "Other generation on site"
+msgstr "Sahada başka üretim"
+
 msgid "Outage added"
 msgstr "Kesinti eklendi"
 
@@ -2307,6 +2473,9 @@ msgstr "Sayfa"
 
 msgid "Page %(number)s of %(total)s"
 msgstr "Sayfa %(number)s / %(total)s"
+
+msgid "Panel arrays"
+msgstr "Panel dizileri"
 
 msgid "Panel capacity (MWp)"
 msgstr "Panel kurulu gücü (MWp)"
@@ -2367,6 +2536,9 @@ msgstr "Başlangıç ve bitiş saatleri periyot süresiyle uyuşmuyor."
 
 msgid "Phase"
 msgstr "Aşama"
+
+msgid "Placement"
+msgstr "Yerleşim"
 
 msgid "Plan date"
 msgstr "Plan tarihi"
@@ -2491,6 +2663,9 @@ msgstr "Santral, konum veya çalışma alanı"
 msgid "Plants"
 msgstr "Santraller"
 
+msgid "Plants not forecast yet"
+msgstr "Henüz tahmin edilmeyen santraller"
+
 msgid "Plants over the limit"
 msgstr "Sınırı aşan santraller"
 
@@ -2506,6 +2681,9 @@ msgstr "Platform yöneticisi hesapları bir çalışma alanına katılamaz."
 msgid "Positive finite capacity is required."
 msgstr "Pozitif ve sonlu bir kapasite gereklidir."
 
+msgid "Positive value (MW)"
+msgstr "Pozitif değer (MW)"
+
 msgid "Possible outage confirmed"
 msgstr "Olası kesinti doğrulandı"
 
@@ -2517,6 +2695,12 @@ msgstr "Olası kesinti reddedildi"
 
 msgid "Possible outages"
 msgstr "Olası kesintiler"
+
+msgid "Power (MW AC)"
+msgstr "Güç (MW AC)"
+
+msgid "Power (MW)"
+msgstr "Güç (MW)"
 
 msgid "Power basis"
 msgstr "Güç türü"
@@ -3144,6 +3328,9 @@ msgstr "Yetki kalktı"
 msgid "Role"
 msgstr "Rol"
 
+msgid "Rotation limit (°)"
+msgstr "Dönüş sınırı (°)"
+
 msgid "Row %(row)s: the date or time is not valid."
 msgstr "Satır %(row)s: tarih veya saat geçerli değil."
 
@@ -3195,6 +3382,12 @@ msgid "Saving creates a pending revision that must be validated and approved."
 msgstr ""
 "Kaydetme işlemi, doğrulanması ve onaylanması gereken bekleyen bir revizyon "
 "oluşturur."
+
+msgid ""
+"Saving this layout stops forecasts for this plant until this layout is "
+"supported."
+msgstr ""
+"Bu düzeni kaydetmek, desteklenene kadar bu santralin tahminlerini durdurur."
 
 msgid "Saving…"
 msgstr "Kaydediliyor…"
@@ -3424,8 +3617,24 @@ msgstr "Başlatan: %(user)s · %(time)s"
 msgid "State"
 msgstr "Durum"
 
+msgid "Station %(number)s"
+msgstr "İstasyon %(number)s"
+
 msgid "Station %(number)s is not in the station count on %(date)s."
 msgstr "%(number)s numaralı istasyon %(date)s günü istasyon sayısında yok."
+
+msgid ""
+"Station AC total (%(sum)s MW) must match declared inverter capacity "
+"(%(total)s MW)."
+msgstr ""
+"İstasyon AC toplamı (%(sum)s MW) beyan edilen inverter gücüyle (%(total)s "
+"MW) eşleşmelidir."
+
+msgid "Station number"
+msgstr "İstasyon numarası"
+
+msgid "Station numbers must run 1 to %(count)s without gaps."
+msgstr "İstasyon numaraları boşluksuz 1'den %(count)s'e kadar gitmelidir."
 
 msgid "Status"
 msgstr "Durum"
@@ -3438,6 +3647,15 @@ msgstr "Bugün tahminlerin ve yeniden doğrulamaların hâlâ ihtiyaç duyduğu"
 
 msgid "Stopped: %(reason)s"
 msgstr "Durdu: %(reason)s"
+
+msgid "Storage"
+msgstr "Depolama"
+
+msgid "Storage on site"
+msgstr "Sahada depolama"
+
+msgid "Storage or other generation is present on site."
+msgstr "Sahada depolama veya başka üretim bulunuyor."
 
 msgid "Submitted"
 msgstr "Başvuru tarihi:"
@@ -3605,6 +3823,13 @@ msgstr ""
 
 msgid "The latest market answer did not match what the collection reads."
 msgstr "Son piyasa yanıtı toplamanın okuduğu biçimle uyuşmadı."
+
+msgid ""
+"The layout, export limit or site equipment is not forecast yet. Open the "
+"plant to review its layout."
+msgstr ""
+"Düzen, şebekeye veriş sınırı veya saha donanımı henüz tahmin edilmiyor. "
+"Düzeni incelemek için santrali açın."
 
 msgid ""
 "The mail server's acceptance is unknown. Confirm with the mail provider "
@@ -4018,6 +4243,9 @@ msgstr "Kaldırılacak girilen değer yok."
 msgid "There is no provider wait to clear."
 msgstr "Kaldırılacak bir sağlayıcı beklemesi yok."
 
+msgid "Thermal class"
+msgstr "Isıl sınıf"
+
 msgid "These days are not tried again automatically."
 msgstr "Bu günler kendiliğinden yeniden denenmez."
 
@@ -4142,6 +4370,13 @@ msgid "This is required for a new account."
 msgstr "Yeni hesap için bu alan zorunludur."
 
 msgid ""
+"This layout is not forecast yet. Saving keeps the record whole and lists "
+"this plant for review."
+msgstr ""
+"Bu düzen henüz tahmin edilmiyor. Kaydettiğinizde kayıt eksiksiz saklanır ve "
+"santral inceleme listesinde görünür."
+
+msgid ""
 "This limit pauses the forecast email of the plants listed above. Confirm to "
 "save it."
 msgstr ""
@@ -4215,6 +4450,13 @@ msgstr "Bu santral zaten askıya alınmış."
 msgid "This plant is not connected to EPİAŞ."
 msgstr "Bu santral EPİAŞ'a bağlı değil."
 
+msgid ""
+"This plant's capacity changed after you opened this page. Reload to see the "
+"current values."
+msgstr ""
+"Bu sayfayı açtıktan sonra santralin kurulu gücü değişti. Güncel değerleri "
+"görmek için sayfayı yenileyin."
+
 msgid "This review decision is unavailable for the current review status."
 msgstr "Bu inceleme kararı güncel inceleme durumu için kullanılamaz."
 
@@ -4246,6 +4488,9 @@ msgstr "Bitiş (dahil)"
 
 msgid "Tilt"
 msgstr "Eğim"
+
+msgid "Tilt (°)"
+msgstr "Eğim (°)"
 
 msgid "Time zone"
 msgstr "Saat dilimi"
@@ -4564,6 +4809,9 @@ msgstr "Bu işlem için yetkiniz yok."
 
 msgid "Your session has ended."
 msgstr "Oturum kapandı."
+
+msgid "Zero (no grid export)"
+msgstr "Sıfır (şebekeye veriş yok)"
 
 msgid "about %(duration)s; live work can extend this."
 msgstr "yaklaşık %(duration)s; canlı işler uzatabilir."

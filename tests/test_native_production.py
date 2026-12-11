@@ -163,10 +163,8 @@ def test_native_earlier_configuration_correction_is_shown_apart_and_reentry_afte
         system.region.pk,
         plant.pk,
         PlantParameters(
-            production_start=declared_start(plant),
-            mounting_type="fixed",
+            production_start=declared_start(plant) - timedelta(days=1),
             name="New",
-            inverter_capacity_mw=150,
         ),
     )
     plant.refresh_from_db()

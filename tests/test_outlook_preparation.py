@@ -117,7 +117,7 @@ def test_ended_incident_still_produces_completed_day_scenario(
         None,
         day,
         60,
-        model_version=transfer_model(configuration, None),
+        model_version=transfer_model(configuration, None, rows_at(plant.pk, snapshot.collected_at)),
         rows=rows_at(plant.pk, snapshot.collected_at),
     )
     outlook: dict[str, Any] = {

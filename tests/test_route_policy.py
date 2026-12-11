@@ -268,7 +268,7 @@ def test_each_role_meets_the_route_policy(route: str, method: str) -> None:
         Member(system.member),
         system.tenant.pk,
         system.region.pk,
-        PlantParameters(production_start=plant_today(), mounting_type="fixed", name="Plant"),
+        PlantParameters(production_start=plant_today(), name="Plant"),
         Values(10, 10),
     )
     access = POLICIES[route][method][0]
@@ -477,7 +477,7 @@ def test_a_visit_answers_every_tenant_route_as_the_administrator_and_changes_onl
         Member(system.member),
         system.tenant.pk,
         system.region.pk,
-        PlantParameters(production_start=plant_today(), mounting_type="fixed", name="Plant"),
+        PlantParameters(production_start=plant_today(), name="Plant"),
         Values(10, 10),
     )
     ids = {"tenant_id": system.tenant.pk, "region_id": system.region.pk, "plant_id": plant.pk}

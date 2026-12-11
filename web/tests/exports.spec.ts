@@ -19,6 +19,7 @@ import { parseProduction } from "../src/lib/production";
 import type { Language } from "../src/i18n/language";
 import { csvTexts, fileTexts } from "./support/production-csv";
 import { test as browserTest } from "./support/test";
+import { defaultRowLayout } from "./support/workspace";
 import type { components } from "../src/lib/schema";
 import {
     methodDate,
@@ -866,6 +867,7 @@ test("the technical details file names the location and technical details as the
             inverter_capacity_mw: 4,
             measurement_basis: "net_export",
             mounting_type: "fixed",
+            forecast_available: false,
             production_start: "2025-10-01",
             eic: "48W0000000001234",
         },
@@ -873,6 +875,7 @@ test("the technical details file names the location and technical details as the
             revision: 1,
             rows: [
                 {
+                    ...defaultRowLayout,
                     entry: 1,
                     first_day: "2025-10-01",
                     state: "current",

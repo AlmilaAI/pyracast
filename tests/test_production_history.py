@@ -158,10 +158,8 @@ def test_mixed_resolution_preserves_observations_after_revision_and_reference_lo
         system.region.pk,
         plant.pk,
         PlantParameters(
-            production_start=declared_start(plant),
-            mounting_type="fixed",
+            production_start=declared_start(plant) - timedelta(days=1),
             name="New",
-            inverter_capacity_mw=140,
         ),
     )
     plant.refresh_from_db()

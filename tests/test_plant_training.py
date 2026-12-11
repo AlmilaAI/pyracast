@@ -261,10 +261,8 @@ def test_revision_or_approval_change_during_fit_cannot_publish(
                 system.region.pk,
                 plant.pk,
                 PlantParameters(
-                    production_start=declared_start(plant),
-                    mounting_type="fixed",
+                    production_start=declared_start(plant) - timedelta(days=1),
                     name="Changed",
-                    inverter_capacity_mw=140,
                 ),
             )
         else:

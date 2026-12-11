@@ -63,15 +63,34 @@ AUTOMATION: DetailShape = {"configuration_id": OPTIONAL_INTEGER, "cause": TEXT}
 SUBMISSION: DetailShape = {"eic_confirmed_as_registered": BOOLEAN}
 
 
+_CAPACITY_ROW_KEYS = {
+    "first_day",
+    "dc_capacity_mw",
+    "export_limit_mw",
+    "inverter_station_count",
+    "inverter_capacity_mw",
+    "arrays",
+    "stations",
+    "storage",
+    "other_generation",
+    "provenance",
+}
+
+
 def _capacity_rows(value: object) -> bool:
     return isinstance(value, list) and all(
         isinstance(row, dict)
-        and row.keys()
-        == {"first_day", "dc_capacity_mw", "export_limit_mw", "inverter_station_count"}
+        and row.keys() == _CAPACITY_ROW_KEYS
         and isinstance(row["first_day"], str)
         and type(row["dc_capacity_mw"]) in (int, float)
-        and type(row["export_limit_mw"]) in (int, float)
+        and type(row["export_limit_mw"]) in (int, float, type(None))
         and type(row["inverter_station_count"]) in (int, type(None))
+        and type(row["inverter_capacity_mw"]) in (int, float, type(None))
+        and isinstance(row["arrays"], list)
+        and isinstance(row["stations"], list)
+        and isinstance(row["storage"], dict)
+        and isinstance(row["other_generation"], dict)
+        and isinstance(row["provenance"], dict)
         for row in value
     )
 

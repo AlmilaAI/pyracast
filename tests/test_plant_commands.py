@@ -11,6 +11,7 @@ from django.utils import timezone
 from pyracast.accounts.authorization import Platform
 from pyracast.accounts.models import Membership, WorkspaceRole
 from pyracast.plants.automation import set_calibration_automation
+from pyracast.plants.capacity import plant_capacity
 from pyracast.plants.models import (
     CalibrationActivation,
     CalibrationRun,
@@ -228,7 +229,7 @@ def test_operator_workflow_and_permissions(tmp_path: Path, monkeypatch: pytest.M
     plant = Plant.objects.get()
     initial_configuration = plant.current_configuration
     assert initial_configuration is not None
-    assert initial_configuration.mounting_type == "tracking"
+    assert plant_capacity(plant)[1][0].arrays[0].mount == "single_axis"
     assert initial_configuration.eic == ""
     assert f"Plant {plant.pk}" in out.getvalue()
     assert plant.current_configuration_id is not None
@@ -246,8 +247,9 @@ def test_operator_workflow_and_permissions(tmp_path: Path, monkeypatch: pytest.M
     )
     plant.refresh_from_db()
     assert plant.current_configuration is not None
-    assert plant.current_configuration.inverter_capacity_mw == 2
-    assert plant.current_configuration.mounting_type == "fixed"
+    revised_row = plant_capacity(plant)[1][0]
+    assert revised_row.inverter_capacity_mw == 2
+    assert revised_row.arrays[0].mount == "fixed"
     assert plant.current_configuration.eic == "40W0000000000014"
     config_id = plant.current_configuration_id
     assert config_id is not None

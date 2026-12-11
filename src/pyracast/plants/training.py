@@ -195,7 +195,7 @@ def run_calibration(run_id: int, now: datetime | None = None) -> bool:
             dataset.samples,
             timezone=lease.configuration.timezone,
             normalization_mw=capacity.dc_capacity_mw,
-            limit_mw=power_limit(lease.configuration, capacity.export_limit_mw),
+            limit_mw=power_limit(lease.configuration, capacity),
             incumbent_factor=dataset.incumbent_factor,
             incumbent_is_active=dataset.incumbent_is_active,
             required_windows=dataset.required_windows,

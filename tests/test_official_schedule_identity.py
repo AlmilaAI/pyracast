@@ -1073,7 +1073,6 @@ def test_manual_save_refuses_configuration_eic_switch_during_verification(
             PlantParameters(
                 name=fresh.name,
                 production_start=record.production_start,
-                mounting_type=record.mounting_type,
                 eic=switched_eic,
                 measurement_basis=record.measurement_basis,
             ),
@@ -1115,7 +1114,6 @@ def test_manual_save_refuses_same_code_configuration_change_during_verification(
             PlantParameters(
                 name=fresh.name,
                 production_start=record.production_start,
-                mounting_type=record.mounting_type,
                 eic=PLANT_CODE,
                 measurement_basis=MeasurementBasis.AC_GENERATION,
             ),

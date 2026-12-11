@@ -1,5 +1,6 @@
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
+from typing import Any
 
 import pytest
 from django.apps import apps as live_apps
@@ -220,7 +221,7 @@ def test_declaration_upgrade_uses_the_latest_capacity_list_and_the_only_location
     )
 
     migrated = migrate_schema(TARGET)
-    declarations = migrated.get_model("plants", "PlantConfiguration")._default_manager
+    declarations: Any = migrated.get_model("plants", "PlantConfiguration")._default_manager
     assert (
         list(
             declarations.filter(pk__in=configurations)

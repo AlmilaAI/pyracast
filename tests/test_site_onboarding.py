@@ -56,6 +56,8 @@ def submitted(actor: User, tenant_id: int, **updates: Any) -> Region:
         values.pop("export_limit_mw"),
         values.pop("dc_capacity_mw"),
         values.pop("capacities_from", None),
+        mounting_type=values.pop("mounting_type", "fixed"),
+        inverter_capacity_mw=values.pop("inverter_capacity_mw", None),
     )
     return submit_site(Member(actor), tenant_id, PlantParameters(**values), capacity, **location)
 
@@ -65,7 +67,7 @@ def pending_plant(system: System) -> Plant:
         Member(system.member),
         system.tenant.pk,
         system.region.pk,
-        PlantParameters(production_start=plant_today(), mounting_type="fixed", name="Pending"),
+        PlantParameters(production_start=plant_today(), name="Pending"),
         Values(120, 120),
     )
 
@@ -82,7 +84,7 @@ def test_combined_site_api_saves_technical_submission_before_provider_approval()
     assert site["latitude"] == 41.123456
     assert site["plant"]["current_configuration"] is None
     assert site["plant"]["capacity"]["rows"][0]["dc_capacity_mw"] == 120
-    assert site["plant"]["parameters"]["inverter_capacity_mw"] is None
+    assert site["plant"]["capacity"]["rows"][0]["inverter_capacity_mw"] is None
     assert site["plant"]["capacity"]["rows"][0]["export_limit_mw"] == 100
     assert PlantConfiguration.objects.count() == CollectionJob.objects.count() == 0
     rows = client.get(base).json()["results"]
@@ -96,7 +98,6 @@ def test_combined_site_api_saves_technical_submission_before_provider_approval()
         {
             "name": "Updated",
             "expected_revision": 1,
-            "mounting_type": "fixed",
             "production_start": plant_today(),
         },
         content_type="application/json",
@@ -145,8 +146,53 @@ def test_site_declaration_records_capacity_from_the_plant_local_day(
                 "first_day": "2026-12-10",
                 "dc_capacity_mw": 50,
                 "export_limit_mw": 40,
+                "inverter_capacity_mw": None,
                 "inverter_station_count": None,
                 "state": "current",
+                "arrays": [
+                    {
+                        "position": 1,
+                        "dc_share": "1.000000",
+                        "placement": "ground",
+                        "mount": "fixed",
+                        "tilt": 30.0,
+                        "azimuth": 180.0,
+                        "axis_azimuth": None,
+                        "gcr": None,
+                        "max_angle": None,
+                        "backtrack": None,
+                        "other_description": "",
+                        "bifacial": None,
+                        "bifaciality": None,
+                        "gamma_pdc": -0.0035,
+                        "thermal_class": "freestanding",
+                        "field_sources": {
+                            "azimuth": "assumed",
+                            "gamma_pdc": "assumed",
+                            "placement": "assumed",
+                            "thermal_class": "assumed",
+                            "tilt": "assumed",
+                        },
+                    }
+                ],
+                "stations": [],
+                "storage": {
+                    "present": None,
+                    "power_mw": None,
+                    "energy_mwh": None,
+                    "coupling": None,
+                    "charges_from_grid": None,
+                    "in_licence": None,
+                    "in_market_unit": None,
+                },
+                "other_generation": {
+                    "present": None,
+                    "kind": "",
+                    "power_mw": None,
+                    "in_licence": None,
+                    "in_market_unit": None,
+                },
+                "field_sources": {},
             }
         ],
     }
@@ -231,8 +277,8 @@ def test_approval_materializes_submission_once_and_preserves_customer_declaratio
         PlantParameters(
             production_start=declared_start(plant),
             name="Declared",
-            inverter_capacity_mw=140,
-            mounting_type="tracking",
+            eic="40W0000000000014",
+            measurement_basis="ac_generation",
         ),
     )
     validate_binding(system.admin, system.binding.pk, FakeAdapter(), NOW)
@@ -243,12 +289,12 @@ def test_approval_materializes_submission_once_and_preserves_customer_declaratio
     assert repeated_job.pk == job.pk
     plant.refresh_from_db()
     assert plant.current_configuration is not None
-    assert plant.current_configuration.inverter_capacity_mw == 140
-    assert plant.current_configuration.mounting_type == "tracking"
+    assert plant.current_configuration.eic == "40W0000000000014"
+    assert plant.current_configuration.measurement_basis == "ac_generation"
     assert plant.current_configuration.binding_id == system.binding.pk
     assert PlantConfiguration.objects.count() == 1
     submission.refresh_from_db()
-    assert submission.inverter_capacity_mw == 140
+    assert submission.eic == "40W0000000000014"
     revise_plant(
         Member(system.member),
         system.tenant.pk,
@@ -256,13 +302,13 @@ def test_approval_materializes_submission_once_and_preserves_customer_declaratio
         plant.pk,
         PlantParameters(
             production_start=declared_start(plant),
-            mounting_type="fixed",
             name="Later",
-            inverter_capacity_mw=150,
+            eic="40W0000000000022",
+            measurement_basis="net_export",
         ),
     )
     submission.refresh_from_db()
-    assert submission.inverter_capacity_mw == 140
+    assert submission.eic == "40W0000000000014"
     assert PlantConfiguration.objects.count() == 2
 
 
@@ -289,9 +335,8 @@ def test_reapproval_rebinds_current_technical_parameters_without_rewriting_histo
         plant.pk,
         PlantParameters(
             production_start=declared_start(plant),
-            mounting_type="fixed",
             name="Revised",
-            inverter_capacity_mw=150,
+            measurement_basis="ac_generation",
         ),
     )
     previous = plant.current_configuration
@@ -311,9 +356,9 @@ def test_reapproval_rebinds_current_technical_parameters_without_rewriting_histo
     assert plant.current_configuration is not None
     assert plant.current_configuration.revision == 3
     assert plant.current_configuration.binding_id == replacement.pk
-    assert plant.current_configuration.inverter_capacity_mw == 150
+    assert plant.current_configuration.measurement_basis == "ac_generation"
     assert previous.binding_id == system.binding.pk
-    assert PlantSubmission.objects.get(plant=plant).inverter_capacity_mw is None
+    assert PlantSubmission.objects.get(plant=plant).measurement_basis == "net_export"
     system.region.refresh_from_db()
     system.region.status = "suspended"
     system.region.save(update_fields=("status",))
@@ -409,9 +454,7 @@ def test_concurrent_site_and_plant_submission_preserve_uniqueness(kind: str) -> 
                     Member(actor),
                     system.tenant.pk,
                     system.region.pk,
-                    PlantParameters(
-                        production_start=plant_today(), mounting_type="fixed", name="PV"
-                    ),
+                    PlantParameters(production_start=plant_today(), name="PV"),
                     Values(1, 1),
                 )
             return "created"

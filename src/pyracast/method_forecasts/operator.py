@@ -19,7 +19,8 @@ from pyracast.epias import TIMEZONE as MARKET_ZONE
 from pyracast.errors import ConflictError, DomainError, ErrorCode
 from pyracast.hosted_weather.models import HostedRun
 from pyracast.hosted_weather.points import coordinate_decimal
-from pyracast.plants.models import MountingType, Plant, PlantMethodFacts
+from pyracast.plants.layout import method_serves_plant
+from pyracast.plants.models import Plant, PlantMethodFacts
 from pyracast.plants.parameters import declaration
 from pyracast.plants.production import plant_today, production_timezone
 from pyracast.regions.models import Region, RegionStatus
@@ -64,14 +65,14 @@ class ProposedFacts:
     altitude_recorded_here: bool
 
 
-def tracking_at_approved_location(plant: Plant, region: Region) -> bool:
+def method_served_at_approved_location(plant: Plant, region: Region) -> bool:
     configuration = plant.current_configuration
     return bool(
         configuration
         and region.status == RegionStatus.APPROVED
         and region.approved_revision == region.revision
         and configuration.region_revision == region.revision
-        and configuration.mounting_type == MountingType.TRACKING
+        and method_serves_plant(plant)
     )
 
 
@@ -144,7 +145,7 @@ def store_facts(
             if revision != expected_revision or region.revision != region_revision:
                 raise ConflictError(ErrorCode.CONFLICT, FORECAST_DETAILS_CHANGED)
             record = plant.current_configuration
-            if record is None or not tracking_at_approved_location(plant, region):
+            if record is None or not method_served_at_approved_location(plant, region):
                 raise ConflictError(ErrorCode.CONFLICT, FORECAST_DETAILS_CHANGED)
             recorded_at = timezone.now()
             today = recorded_at.astimezone(ZoneInfo(region.timezone)).date()

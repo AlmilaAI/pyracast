@@ -46,7 +46,10 @@ export type CsvWord =
     | "net_export"
     | "ac_generation"
     | "fixed"
-    | "tracking";
+    | "tracking"
+    | "dual_axis"
+    | "other"
+    | "multiple_arrays";
 
 type Group = keyof Vocabulary;
 type Label = { [G in Group]: { group: G; value: Vocabulary[G] } }[Group];

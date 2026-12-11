@@ -45,7 +45,13 @@ from pyracast.metering.official_schedules import (
 from pyracast.metering.scheduler import enqueue_due_epias_jobs
 from pyracast.method_forecasts.capacity_save import save_capacity
 from pyracast.orchestration.delivery_health import Window, check, delivery_health, listed
-from pyracast.plants.capacity import Correct, Row, capacity_rows, record_capacity
+from pyracast.plants.capacity import (
+    Correct,
+    Row,
+    assumed_array_for_mounting,
+    capacity_rows,
+    record_capacity,
+)
 from pyracast.plants.measurements import select_measurements, select_plant_meter
 from pyracast.plants.models import CapacityOrigin, Plant, ProductionObservation
 from pyracast.plants.production import production_total
@@ -817,7 +823,15 @@ def test_a_true_reading_and_a_day_before_the_first_capacity_row_are_stored(
     if value > 120:
         record_capacity(
             job.plant,
-            [Row(1, job.target_date + timedelta(days=1), 100, 130)],
+            [
+                Row(
+                    1,
+                    job.target_date + timedelta(days=1),
+                    100,
+                    130,
+                    arrays=(assumed_array_for_mounting("fixed"),),
+                )
+            ],
             actor=administrator,
             origin=CapacityOrigin.PLATFORM,
             revision=2,
@@ -863,7 +877,7 @@ def test_an_hour_is_refused_only_above_ten_times_the_power_ceiling(
     assert administrator is not None
     record_capacity(
         job.plant,
-        [Row(1, job.target_date, 0.41, 130)],
+        [Row(1, job.target_date, 0.41, 130, arrays=(assumed_array_for_mounting("fixed"),))],
         actor=administrator,
         origin=CapacityOrigin.PLATFORM,
         revision=2,

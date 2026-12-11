@@ -418,6 +418,7 @@ class SeriesReads:
                 | common
             )
 
+        assert capacity.export_limit_mw is not None
         payloads: dict[str, Any] = {
             str(resolution): result(resolution, capacity.export_limit_mw) for resolution in (30, 60)
         }

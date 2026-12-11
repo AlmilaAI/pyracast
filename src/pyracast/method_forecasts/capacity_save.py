@@ -1,11 +1,14 @@
 from collections.abc import Sequence
 from dataclasses import replace
 from datetime import datetime
+from math import isfinite
+from typing import cast
 
 from django.contrib.auth.models import User
 from django.db import transaction
 from django.db.models import Max
 from django.utils import timezone
+from django.utils.translation import gettext_lazy as _
 
 from pyracast.accounts.acting import ActingRole
 from pyracast.accounts.authorization import ActedBy, WorkspaceAccess, authorize_change
@@ -16,21 +19,32 @@ from pyracast.incidents.operations import live_partial_outages
 from pyracast.method_forecasts.outage_runtime import recheck_capacity_history
 from pyracast.plants.calibration_runs import SupersedeReason, supersede_open_runs
 from pyracast.plants.capacity import (
+    POSITIVE_CAPACITY,
     Add,
+    CapacityStation,
     Correct,
+    DeclareLayout,
     Operation,
     Row,
     apply,
+    assumed_array_for_mounting,
     capacity_origin,
     capacity_rows,
+    check_rows,
     details,
     first_difference,
+    in_force,
     local_day,
+    reconcile_station_ac,
     record_capacity,
+    station_count_is_valid,
+    sync_stations,
 )
 from pyracast.plants.events import record_plant_event
+from pyracast.plants.layout import simple_assumed_mounting
 from pyracast.plants.models import (
     CapacityOrigin,
+    MountingType,
     Plant,
     PlantCapacity,
     PlantCapacityRow,
@@ -38,12 +52,124 @@ from pyracast.plants.models import (
 )
 from pyracast.plants.operations import (
     EDIT_BLOCK_MESSAGES,
+    PlantRevision,
+    StaleParametersError,
     lock_plant_for_parameter_edit,
     plant_edit_block,
     save_locked_plant_parameters,
 )
-from pyracast.plants.parameters import PlantParameters, declaration
+from pyracast.plants.parameters import (
+    CAPACITY_REFUSED,
+    MOUNTING_REQUIRED,
+    PlantParameters,
+    declaration,
+    without_negative_zero,
+)
 from pyracast.regions.models import Region
+
+UNSET: object = object()
+PLATFORM_MANAGED_LAYOUT = _(
+    "This plant's layout is managed on the platform record and cannot be replaced from this form."
+)
+
+
+def _load_capacity(plant: Plant, revision: int | None = None) -> PlantCapacity | None:
+    query = PlantCapacity.objects.filter(plant=plant).prefetch_related(
+        "rows__arrays", "rows__stations"
+    )
+    if revision is None:
+        return query.latest("revision")
+    return query.filter(revision=revision).first()
+
+
+def _synced_stations(
+    existing: tuple[CapacityStation, ...],
+    count: int | None,
+    inverter_capacity_mw: float | None,
+) -> tuple[CapacityStation, ...]:
+    if not station_count_is_valid(count):
+        return existing
+    return sync_stations(existing, count, inverter_capacity_mw)
+
+
+def _prepare_workspace_operation(
+    operation: Operation,
+    base: tuple[Row, ...],
+    before: tuple[Row, ...],
+    plant: Plant,
+) -> Operation:
+    if isinstance(operation, DeclareLayout):
+        raise DomainError(ErrorCode.INVALID_REQUEST)
+    if isinstance(operation, Add):
+        inherited = in_force(before, operation.row.first_day) or before[0]
+        limit = operation.row.export_limit_mw
+        if (limit is None or limit <= 0) and limit != inherited.export_limit_mw:
+            raise DomainError(ErrorCode.INVALID_REQUEST, POSITIVE_CAPACITY, field="export_limit_mw")
+        highest = PlantCapacityRow.objects.filter(capacity__plant=plant).aggregate(
+            last=Max("entry")
+        )["last"]
+        row = operation.row
+        if not row.arrays:
+            row = replace(
+                row,
+                entry=highest + 1,
+                inverter_capacity_mw=inherited.inverter_capacity_mw,
+                arrays=inherited.arrays,
+                stations=_synced_stations(
+                    (), row.inverter_station_count, inherited.inverter_capacity_mw
+                ),
+                storage=inherited.storage,
+                other_generation=inherited.other_generation,
+                provenance=inherited.provenance,
+            )
+        else:
+            row = replace(
+                row,
+                entry=highest + 1,
+                stations=_synced_stations(
+                    row.stations, row.inverter_station_count, row.inverter_capacity_mw
+                ),
+            )
+        return Add(row)
+    if isinstance(operation, Correct):
+        target = next((row for row in before if row.entry == operation.row.entry), None)
+        base_target = next((row for row in base if row.entry == operation.row.entry), None)
+        if target is not None:
+            limit = operation.row.export_limit_mw
+            if (
+                (limit is None or limit <= 0)
+                and limit != target.export_limit_mw
+                and (base_target is None or limit != base_target.export_limit_mw)
+            ):
+                raise DomainError(
+                    ErrorCode.INVALID_REQUEST, POSITIVE_CAPACITY, field="export_limit_mw"
+                )
+            if not operation.row.arrays:
+                row = replace(
+                    operation.row,
+                    inverter_capacity_mw=target.inverter_capacity_mw,
+                    arrays=target.arrays,
+                    stations=_synced_stations(
+                        target.stations,
+                        operation.row.inverter_station_count,
+                        target.inverter_capacity_mw,
+                    ),
+                    storage=target.storage,
+                    other_generation=target.other_generation,
+                    provenance=target.provenance,
+                )
+                return Correct(row)
+            return Correct(
+                replace(
+                    operation.row,
+                    stations=_synced_stations(
+                        operation.row.stations,
+                        operation.row.inverter_station_count,
+                        operation.row.inverter_capacity_mw,
+                    ),
+                )
+            )
+    return operation
 
 
 def save_capacity(
@@ -65,26 +191,42 @@ def save_capacity(
         record = declaration(plant)
         if record is None:
             raise DomainError(ErrorCode.CONFIGURATION_UNAVAILABLE)
-        latest = PlantCapacity.objects.filter(plant=plant).latest("revision")
+        latest = cast(PlantCapacity, _load_capacity(plant))
         before = capacity_rows(latest)
-        if origin == CapacityOrigin.PLATFORM and (
-            not isinstance(operation, Correct)
-            or plant.current_configuration_id is not None
-            or operation.row.entry != before[0].entry
-        ):
-            raise DomainError(ErrorCode.INVALID_REQUEST)
+        if origin == CapacityOrigin.PLATFORM:
+            allowed_pending_correct = (
+                isinstance(operation, Correct)
+                and plant.current_configuration_id is None
+                and operation.row.entry == before[0].entry
+            )
+            if not isinstance(operation, DeclareLayout) and not allowed_pending_correct:
+                raise DomainError(ErrorCode.INVALID_REQUEST)
         if revision == latest.revision:
             base = before
         else:
-            original = PlantCapacity.objects.filter(plant=plant, revision=revision).first()
+            original = _load_capacity(plant, revision)
             if original is None:
                 raise DomainError(ErrorCode.INVALID_REQUEST, field="revision")
             base = capacity_rows(original)
-        if isinstance(operation, Add):
-            highest = PlantCapacityRow.objects.filter(capacity__plant=plant).aggregate(
-                last=Max("entry")
-            )["last"]
-            operation = Add(replace(operation.row, entry=highest + 1))
+        if origin == CapacityOrigin.WORKSPACE:
+            operation = _prepare_workspace_operation(operation, base, before, plant)
+        elif isinstance(operation, Correct) and not operation.row.arrays:
+            target = before[0]
+            operation = Correct(
+                replace(
+                    operation.row,
+                    inverter_capacity_mw=target.inverter_capacity_mw,
+                    arrays=target.arrays,
+                    stations=sync_stations(
+                        target.stations,
+                        operation.row.inverter_station_count,
+                        target.inverter_capacity_mw,
+                    ),
+                    storage=target.storage,
+                    other_generation=target.other_generation,
+                    provenance=target.provenance,
+                )
+            )
         now = timezone.now()
         after = apply(
             operation,
@@ -99,6 +241,119 @@ def save_capacity(
                 actor, plant, latest.revision + 1, operation, before, after, now, origin=origin
             )
         return plant
+
+
+def revise_plant_declaration(
+    access: WorkspaceAccess,
+    tenant_id: int,
+    region_id: int,
+    plant_id: int,
+    parameters: PlantParameters,
+    *,
+    expected_revision: int | None = None,
+    mounting_type: str | object | None = UNSET,
+    inverter_capacity_mw: float | object | None = UNSET,
+) -> PlantRevision:
+    """Updates plant parameters and simple assumed mount/AC layout in one locked transaction."""
+    with transaction.atomic():
+        actor = authorize_change(access, tenant_id, role=WorkspaceRole.ADMIN).user
+        region = Region.objects.active().select_for_update().get(pk=region_id, tenant_id=tenant_id)
+        plant = lock_plant_for_parameter_edit(plant_id, region)
+        plant.region = region
+        if block := plant_edit_block(region):
+            raise DomainError(ErrorCode.PLANT_EDIT_BLOCKED, EDIT_BLOCK_MESSAGES[block])
+        before_revision = plant.parameters_revision
+        latest = cast(PlantCapacity, _load_capacity(plant))
+        before_rows = capacity_rows(latest)
+        current_simple = simple_assumed_mounting(before_rows)
+
+        if mounting_type is not UNSET and mounting_type is not None:
+            if mounting_type not in MountingType.values:
+                raise DomainError(
+                    ErrorCode.INVALID_REQUEST, MOUNTING_REQUIRED, field="mounting_type"
+                )
+            if current_simple is None:
+                raise DomainError(
+                    ErrorCode.INVALID_REQUEST, PLATFORM_MANAGED_LAYOUT, field="mounting_type"
+                )
+
+        if (
+            inverter_capacity_mw is not UNSET
+            and inverter_capacity_mw is not None
+            and (
+                isinstance(inverter_capacity_mw, bool)
+                or not isinstance(inverter_capacity_mw, int | float)
+                or not isfinite(inverter_capacity_mw)
+                or inverter_capacity_mw <= 0
+            )
+        ):
+            raise DomainError(
+                ErrorCode.INVALID_REQUEST, CAPACITY_REFUSED, field="inverter_capacity_mw"
+            )
+
+        now = timezone.now()
+        today = local_day(now, region.timezone)
+        updated_rows = list(before_rows)
+
+        if (
+            mounting_type is not UNSET
+            and mounting_type is not None
+            and current_simple is not None
+            and mounting_type != current_simple
+        ):
+            replacement = (assumed_array_for_mounting(cast(str, mounting_type)),)
+            updated_rows = [replace(row, arrays=replacement) for row in updated_rows]
+
+        if inverter_capacity_mw is not UNSET:
+            new_ac = without_negative_zero(cast(float | None, inverter_capacity_mw))
+            current_row = in_force(before_rows, today) or before_rows[-1]
+            previous_ac = current_row.inverter_capacity_mw
+            if new_ac != previous_ac:
+                updated_rows = [
+                    replace(
+                        row,
+                        inverter_capacity_mw=new_ac,
+                        stations=reconcile_station_ac(row.stations, new_ac),
+                    )
+                    if row.inverter_capacity_mw == previous_ac
+                    else row
+                    for row in updated_rows
+                ]
+
+        collapsed_rows: list[Row] = []
+        for row in updated_rows:
+            if not collapsed_rows or collapsed_rows[-1].values != row.values:
+                collapsed_rows.append(row)
+        updated_rows = collapsed_rows
+
+        layout_changed = tuple(updated_rows) != before_rows
+        if layout_changed and expected_revision not in (None, plant.parameters_revision):
+            raise StaleParametersError(plant)
+
+        saved_params = save_locked_plant_parameters(
+            ActedBy.of(access),
+            plant,
+            region,
+            parameters,
+            expected_revision,
+            earliest_day=before_rows[0].first_day,
+        )
+        if layout_changed:
+            check_rows(updated_rows, today, parameters.production_start)
+            if not saved_params:
+                plant.parameters_revision += 1
+                plant.save(update_fields=("parameters_revision",))
+            record_capacity_change(
+                actor,
+                plant,
+                latest.revision + 1,
+                Correct(updated_rows[0]),
+                before_rows,
+                updated_rows,
+                now,
+                origin=capacity_origin(access),
+            )
+        return PlantRevision(plant, before_revision, saved_params or layout_changed)
 
 
 def revise_pending_declaration(

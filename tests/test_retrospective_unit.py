@@ -14,8 +14,9 @@ from pyracast.forecasts.models import CollectionJob
 from pyracast.irradiance import local_day_bounds
 from pyracast.method_forecasts import issue
 from pyracast.method_forecasts.inputs import WeatherSite, prepare
+from pyracast.method_forecasts.models import RetrospectiveRequest
 from pyracast.openmeteo.access import Mode
-from pyracast.plants.capacity import Row
+from pyracast.plants.capacity import Row, latest_capacity
 from pyracast.plants.forecast_archive import forecast_cutoff
 from pyracast.plants.models import (
     MethodIssue,
@@ -36,6 +37,7 @@ from tests.support.method_issues import (
     recorded_access,
     weather_transport,
 )
+from tests.support.plant_operations import set_plant_mounting
 from tests.support.provider_snapshot_restore import replacement_binding
 from tests.support.retrospective import (
     DAY,
@@ -216,7 +218,6 @@ def test_a_stored_issue_uses_first_daylight_at_the_site_in_force_at_delivery(
         latitude=system.region.latitude,
         longitude=system.region.longitude,
         timezone=system.region.timezone,
-        mounting_type=MountingType.TRACKING,
         created_by=system.member,
     )
     plant.save(update_fields=("current_configuration",))
@@ -253,8 +254,9 @@ def test_refused_units_keep_the_reason_without_saving_an_issue(
         Region.objects.filter(pk=system.region.pk).update(latitude=39.5, longitude=35.5)
     if reason == "unsupported_mounting":
         assert plant.current_configuration_id is not None
-        PlantConfiguration.objects.filter(pk=plant.current_configuration_id).update(
-            mounting_type=MountingType.FIXED
+        set_plant_mounting(plant, MountingType.FIXED)
+        RetrospectiveRequest.objects.filter(pk=request.pk).update(
+            capacity=latest_capacity(plant.pk)
         )
     if reason == "method_error":
 

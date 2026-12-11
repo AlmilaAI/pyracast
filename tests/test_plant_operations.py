@@ -33,10 +33,12 @@ from pyracast.plants.models import (
     ProductionObservation,
 )
 from pyracast.plants.operations import (
+    StaleParametersError,
     create_plant,
     lock_plant_for_parameter_edit,
     request_calibration,
     revise_plant,
+    revise_plant_outcome,
     save_locked_plant_parameters,
 )
 from pyracast.plants.parameters import PlantParameters, declared_parameters
@@ -191,10 +193,8 @@ def test_configuration_revision_and_activation_history(monkeypatch: pytest.Monke
         system.region.pk,
         plant.pk,
         PlantParameters(
-            production_start=declared_start(plant),
-            mounting_type="fixed",
+            production_start=declared_start(plant) - timedelta(days=1),
             name="New",
-            inverter_capacity_mw=105,
         ),
     )
     pending.refresh_from_db()
@@ -212,10 +212,7 @@ def test_configuration_revision_and_activation_history(monkeypatch: pytest.Monke
     [
         {"name": " "},
         {"name": "x" * 201},
-        {"inverter_capacity_mw": float("inf")},
         {"measurement_basis": "dc"},
-        {"mounting_type": "dual_axis"},
-        {"mounting_type": "unknown"},
         {"eic": "48W"},
         {"eic": "48W00000000012_4"},
     ],
@@ -227,7 +224,6 @@ def test_invalid_configuration_is_atomic(
     values: dict[str, Any] = {
         "name": "Plant",
         "production_start": declared_start(plant),
-        "mounting_type": "fixed",
     }
     values.update(arguments)
     with pytest.raises(ValidationError):
@@ -255,44 +251,48 @@ def test_declaration_revisions_keep_the_previously_saved_values(
     system, plant = make_plant(monkeypatch)
     initial = plant.current_configuration
     assert initial is not None
-    assert (initial.mounting_type, initial.eic) == ("fixed", "")
+    assert (initial.measurement_basis, initial.eic) == ("net_export", "")
     start = initial.production_start - timedelta(days=1)
-    fixed = revise_plant(
+    first_edit = revise_plant(
         Member(system.member),
         system.tenant.pk,
         system.region.pk,
         plant.pk,
         PlantParameters(
-            name="Fixed", production_start=start, mounting_type="fixed", eic="40W0000000000014"
+            name="Fixed",
+            production_start=start,
+            measurement_basis="net_export",
+            eic="40W0000000000014",
         ),
     ).current_configuration
-    assert fixed is not None
-    assert (fixed.production_start, fixed.mounting_type, fixed.eic) == (
+    assert first_edit is not None
+    assert (first_edit.production_start, first_edit.measurement_basis, first_edit.eic) == (
         start,
-        "fixed",
+        "net_export",
         "40W0000000000014",
     )
-    tracking = revise_plant(
+    second_edit = revise_plant(
         Member(system.member),
         system.tenant.pk,
         system.region.pk,
         plant.pk,
-        PlantParameters(name="Tracking", production_start=start, mounting_type="tracking"),
+        PlantParameters(name="Tracking", production_start=start, measurement_basis="ac_generation"),
     ).current_configuration
-    assert tracking is not None
-    assert (tracking.production_start, tracking.mounting_type, tracking.eic) == (
+    assert second_edit is not None
+    assert (second_edit.production_start, second_edit.measurement_basis, second_edit.eic) == (
         start,
-        "tracking",
+        "ac_generation",
         "",
     )
-    assert PlantCapacityRow.objects.get(capacity__plant=plant).export_limit_mw == 100
-    assert tracking.inverter_capacity_mw is None
+    row = PlantCapacityRow.objects.get(capacity__plant=plant)
+    assert row.export_limit_mw == 100
+    assert row.inverter_capacity_mw is None
     initial.refresh_from_db()
-    fixed.refresh_from_db()
-    assert (initial.mounting_type, initial.eic) == ("fixed", "")
-    assert (fixed.production_start, fixed.mounting_type, fixed.eic) == (
+    first_edit.refresh_from_db()
+    assert (initial.measurement_basis, initial.eic) == ("net_export", "")
+    assert (first_edit.production_start, first_edit.measurement_basis, first_edit.eic) == (
         start,
-        "fixed",
+        "net_export",
         "40W0000000000014",
     )
 
@@ -307,7 +307,7 @@ def test_tenant_and_binding_boundaries(monkeypatch: pytest.MonkeyPatch) -> None:
             Member(stranger),
             system.tenant.pk,
             system.region.pk,
-            PlantParameters(production_start=plant_today(), mounting_type="fixed", name="X"),
+            PlantParameters(production_start=plant_today(), name="X"),
             Values(1, 1),
         )
     with pytest.raises(Region.DoesNotExist):
@@ -316,9 +316,7 @@ def test_tenant_and_binding_boundaries(monkeypatch: pytest.MonkeyPatch) -> None:
             other.pk,
             system.region.pk,
             plant.pk,
-            PlantParameters(
-                production_start=declared_start(plant), mounting_type="fixed", name="X"
-            ),
+            PlantParameters(production_start=declared_start(plant), name="X"),
         )
     Region.objects.filter(pk=system.region.pk).update(status="suspended")
     with pytest.raises(ValidationError):
@@ -326,7 +324,7 @@ def test_tenant_and_binding_boundaries(monkeypatch: pytest.MonkeyPatch) -> None:
             Member(system.member),
             system.tenant.pk,
             system.region.pk,
-            PlantParameters(production_start=plant_today(), mounting_type="fixed", name="X"),
+            PlantParameters(production_start=plant_today(), name="X"),
             Values(1, 1),
         )
     with pytest.raises(ValidationError):
@@ -337,7 +335,7 @@ def test_tenant_and_binding_boundaries(monkeypatch: pytest.MonkeyPatch) -> None:
             Member(system.member),
             system.tenant.pk,
             system.region.pk,
-            PlantParameters(production_start=plant_today(), mounting_type="fixed", name="X"),
+            PlantParameters(production_start=plant_today(), name="X"),
             Values(1, 1),
         )
 
@@ -396,7 +394,7 @@ def test_new_configuration_accepts_old_meter_history_and_future_batch_rolls_back
         Member(system.member),
         system.tenant.pk,
         system.region.pk,
-        PlantParameters(production_start=history_day, mounting_type="fixed", name="New"),
+        PlantParameters(production_start=history_day, name="New"),
         Values(130, 130, history_day),
     )
     configuration = plant.current_configuration
@@ -580,10 +578,8 @@ def test_configless_plant_cannot_activate_and_historical_imports_keep_revision(
         system.region.pk,
         plant.pk,
         PlantParameters(
-            production_start=declared_start(plant),
-            mounting_type="fixed",
+            production_start=declared_start(plant) - timedelta(days=1),
             name="Revised",
-            inverter_capacity_mw=140,
         ),
     )
     import_observations(
@@ -652,9 +648,7 @@ def test_identical_save_keeps_configuration_calibration_and_jobs(
         system.tenant.pk,
         system.region.pk,
         plant.pk,
-        PlantParameters(
-            production_start=declared_start(plant), mounting_type="fixed", name=" Plant "
-        ),
+        PlantParameters(production_start=declared_start(plant), name=" Plant "),
     )
     plant.refresh_from_db()
     pending.refresh_from_db()
@@ -678,9 +672,7 @@ def test_rename_only_updates_plant_and_region_names(monkeypatch: pytest.MonkeyPa
         system.tenant.pk,
         system.region.pk,
         plant.pk,
-        PlantParameters(
-            production_start=declared_start(plant), mounting_type="fixed", name=" Renamed "
-        ),
+        PlantParameters(production_start=declared_start(plant), name=" Renamed "),
     )
     system.region.refresh_from_db()
     assert (renamed.name, system.region.name) == ("Renamed", "Renamed")
@@ -707,7 +699,6 @@ def test_plant_put_unchanged_returns_same_configuration(monkeypatch: pytest.Monk
         {
             "name": "Plant",
             "expected_revision": 1,
-            "mounting_type": "fixed",
             "production_start": declared_start(plant),
         },
         content_type="application/json",
@@ -740,8 +731,6 @@ CONFIGURATION_FIELDS_OUTSIDE_SAVE = {
 }
 CONFIGURATION_FIELD_CHANGES: dict[str, Callable[[System, Plant], dict[str, Any]]] = {
     "region_revision": _set_stale_location_revision,
-    "inverter_capacity_mw": lambda system, plant: {"inverter_capacity_mw": 120},
-    "mounting_type": lambda system, plant: {"mounting_type": "tracking"},
     "production_start": lambda system, plant: {
         "production_start": declared_start(plant) - timedelta(days=1)
     },
@@ -765,7 +754,6 @@ def test_a_change_of_any_saved_configuration_field_creates_a_revision(
     submission: dict[str, Any] = {
         "name": "Plant",
         "production_start": declared_start(plant),
-        "mounting_type": "fixed",
     }
     base = revise_plant(
         Member(system.member),
@@ -801,7 +789,7 @@ def test_rename_to_the_region_name_leaves_the_region_unchanged(
         system.tenant.pk,
         system.region.pk,
         plant.pk,
-        PlantParameters(production_start=declared_start(plant), mounting_type="fixed", name="Site"),
+        PlantParameters(production_start=declared_start(plant), name="Site"),
     )
     assert renamed.name == "Site"
     assert PlantEvent.objects.get(action="plant_renamed").details == {"old": "Plant", "new": "Site"}
@@ -821,7 +809,6 @@ SUBMISSION_FIELDS_OUTSIDE_SAVE = {
 def pending_submission(system: System) -> tuple[Plant, dict[str, Any]]:
     submission: dict[str, Any] = {
         "name": "Plant",
-        "mounting_type": "fixed",
         "production_start": plant_today(),
     }
     plant = create_plant(
@@ -904,8 +891,6 @@ COMPARED_CONFIGURATION_FIELDS = [
     "latitude",
     "longitude",
     "timezone",
-    "inverter_capacity_mw",
-    "mounting_type",
     "production_start",
     "eic",
     "measurement_basis",
@@ -935,12 +920,10 @@ def test_each_configuration_event_names_the_fields_its_save_changed(
     from pyracast.connections.models import SiteBinding
 
     system, plant = make_plant(monkeypatch)
-    parameters = PlantParameters(
-        production_start=declared_start(plant), mounting_type="fixed", name="Plant"
-    )
+    parameters = PlantParameters(production_start=declared_start(plant), name="Plant")
     save_as_member(system, plant, parameters)
-    larger = replace(parameters, inverter_capacity_mw=105)
-    revised = save_as_member(system, plant, larger)
+    changed_basis = replace(parameters, measurement_basis="ac_generation")
+    revised = save_as_member(system, plant, changed_basis)
     assert revised.current_configuration_id is not None
     replacement = SiteBinding.objects.get(pk=system.binding.pk)
     replacement.pk = None
@@ -952,11 +935,11 @@ def test_each_configuration_event_names_the_fields_its_save_changed(
         approved_revision=replacement.region_revision,
         approved_binding=replacement,
     )
-    save_as_member(system, plant, larger)
+    save_as_member(system, plant, changed_basis)
 
     assert configuration_events(plant) == [
         (COMPARED_CONFIGURATION_FIELDS, system.member.pk),
-        (["inverter_capacity_mw"], system.member.pk),
+        (["measurement_basis"], system.member.pk),
         (["binding"], system.member.pk),
     ]
 
@@ -972,9 +955,7 @@ def test_a_workspace_code_change_disconnects_the_meter_with_its_cause_and_person
 
     system, plant = make_plant(monkeypatch, eic=PROVIDER_PLANT.eic or "")
     connect(plant, system.admin)
-    parameters = PlantParameters(
-        production_start=declared_start(plant), mounting_type="fixed", name="Plant", eic=eic
-    )
+    parameters = PlantParameters(production_start=declared_start(plant), name="Plant", eic=eic)
     recorded = EicLookup.record_declaration
 
     def fail_later(*arguments: Any) -> None:
@@ -1115,7 +1096,7 @@ def test_approval_keeps_a_submitted_plant_code_without_checking_it(
         Member(system.member),
         system.tenant.pk,
         system.region.pk,
-        PlantParameters(production_start=date(2025, 10, 23), mounting_type="fixed", name="Plant"),
+        PlantParameters(production_start=date(2025, 10, 23), name="Plant"),
         Values(100, 130, date(2025, 10, 23)),
     )
     PlantSubmission.objects.filter(plant=plant).update(eic=STORED_MISTYPED)
@@ -1141,7 +1122,6 @@ def test_the_writer_refuses_a_mistyped_new_code_before_it_locks_any_code(
     )
     mistyped = PlantParameters(
         production_start=declared_start(plant),
-        mounting_type="fixed",
         name="Plant",
         eic=STORED_MISTYPED,
     )
@@ -1168,7 +1148,6 @@ def test_only_the_platform_administrator_confirms_a_plant_code_as_registered(
     system, plant = make_plant(monkeypatch)
     mistyped = PlantParameters(
         production_start=declared_start(plant),
-        mounting_type="fixed",
         name="Plant",
         eic=STORED_MISTYPED,
     )
@@ -1190,3 +1169,86 @@ def test_only_the_platform_administrator_confirms_a_plant_code_as_registered(
     plant.refresh_from_db()
     assert plant.current_configuration is not None
     assert plant.current_configuration.eic == ""
+
+
+def test_revise_plant_refuses_stale_expected_revision_when_parameters_change(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system, plant = make_plant(monkeypatch)
+    seen = plant.parameters_revision
+    start = declared_start(plant)
+    first = revise_plant_outcome(
+        Member(system.member),
+        system.tenant.pk,
+        system.region.pk,
+        plant.pk,
+        PlantParameters(
+            name="Plant",
+            production_start=start,
+            measurement_basis="ac_generation",
+        ),
+        expected_revision=seen,
+    )
+    assert (first.before, first.changed, first.plant.parameters_revision) == (seen, True, seen + 1)
+    configurations_before = PlantConfiguration.objects.filter(plant=plant).count()
+    events_before = PlantEvent.objects.filter(plant=plant).count()
+
+    unchanged = revise_plant_outcome(
+        Member(system.member),
+        system.tenant.pk,
+        system.region.pk,
+        plant.pk,
+        PlantParameters(
+            name="Plant",
+            production_start=start,
+            measurement_basis="ac_generation",
+        ),
+        expected_revision=seen,
+    )
+    assert (unchanged.before, unchanged.changed, unchanged.plant.parameters_revision) == (
+        seen + 1,
+        False,
+        seen + 1,
+    )
+
+    with pytest.raises(StaleParametersError) as refused:
+        revise_plant(
+            Member(system.member),
+            system.tenant.pk,
+            system.region.pk,
+            plant.pk,
+            PlantParameters(
+                name="Renamed",
+                production_start=start,
+                measurement_basis="ac_generation",
+            ),
+            expected_revision=seen,
+        )
+    assert refused.value.code == "plant_parameters_changed"
+    assert refused.value.current.pk == plant.pk
+    assert refused.value.current.parameters_revision == seen + 1
+    assert refused.value.current.name == "Plant"
+    plant.refresh_from_db()
+    assert plant.parameters_revision == seen + 1
+    assert plant.name == "Plant"
+    assert PlantConfiguration.objects.filter(plant=plant).count() == configurations_before
+    assert PlantEvent.objects.filter(plant=plant).count() == events_before
+
+    retried = revise_plant_outcome(
+        Member(system.member),
+        system.tenant.pk,
+        system.region.pk,
+        plant.pk,
+        PlantParameters(
+            name="Renamed",
+            production_start=start,
+            measurement_basis="ac_generation",
+        ),
+        expected_revision=seen + 1,
+    )
+    assert (retried.before, retried.changed, retried.plant.parameters_revision) == (
+        seen + 1,
+        True,
+        seen + 2,
+    )
+    assert retried.plant.name == "Renamed"

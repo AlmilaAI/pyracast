@@ -251,10 +251,8 @@ def test_a_calibration_of_earlier_technical_details_asks_for_a_new_calibration(
         system.region.pk,
         plant.pk,
         PlantParameters(
-            production_start=declared_start(plant),
-            mounting_type="fixed",
+            production_start=declared_start(plant) - timedelta(days=1),
             name="Changed",
-            inverter_capacity_mw=140,
         ),
     )
 
@@ -376,7 +374,7 @@ def test_character_limits_are_written_with_the_language_grouping(
         Member(system.member),
         system.tenant.pk,
         system.region.pk,
-        PlantParameters("PV", production_start=plant_today(), mounting_type="fixed"),
+        PlantParameters("PV", production_start=plant_today()),
         Values(1, 1),
     )
 

@@ -89,7 +89,7 @@ def create(system: System) -> Plant:
         Member(system.member),
         system.tenant.pk,
         system.region.pk,
-        PlantParameters(production_start=plant_today(), mounting_type="fixed", name="Solar"),
+        PlantParameters(production_start=plant_today(), name="Solar"),
         Values(10, 10),
     )
 

@@ -312,15 +312,15 @@ def test_solcast_requires_current_authorization_and_uses_native_capacity_normali
     actual.job.endpoint = "estimated_actuals"
     actual.job.status = "succeeded"
     actual.job.save(update_fields=("endpoint", "status"))
+    rows = capacity_rows(capacity_of(configuration.plant))
     assert (
         solcast_hours(
             configuration,
             start,
             end,
             NOW,
-            capacity_in_service(
-                capacity_rows(capacity_of(configuration.plant)), (), configuration.timezone
-            ),
+            capacity_in_service(rows, (), configuration.timezone),
+            rows,
         )
         == {}
     )
@@ -341,9 +341,8 @@ def test_solcast_requires_current_authorization_and_uses_native_capacity_normali
         start,
         end,
         NOW,
-        capacity_in_service(
-            capacity_rows(capacity_of(configuration.plant)), (), configuration.timezone
-        ),
+        capacity_in_service(rows, (), configuration.timezone),
+        rows,
     )
     [first, second] = result[start]
     assert first.snapshot_id == second.snapshot_id == actual.pk
@@ -356,9 +355,8 @@ def test_solcast_requires_current_authorization_and_uses_native_capacity_normali
             start,
             end,
             NOW - HOUR,
-            capacity_in_service(
-                capacity_rows(capacity_of(configuration.plant)), (), configuration.timezone
-            ),
+            capacity_in_service(rows, (), configuration.timezone),
+            rows,
         )
         == {}
     )
@@ -986,7 +984,6 @@ def test_new_technical_revision_supersedes_a_scan_before_publication(
     result = evaluate_claim(claim, NOW)
     replacement = PlantConfiguration.objects.create(
         production_start=plant_today(),
-        mounting_type="fixed",
         plant=plant,
         region_id=plant.region_id,
         binding=system.binding,
@@ -995,7 +992,6 @@ def test_new_technical_revision_supersedes_a_scan_before_publication(
         longitude=system.binding.longitude,
         timezone=system.binding.timezone,
         revision=2,
-        inverter_capacity_mw=100,
         measurement_basis="ac_generation",
         created_by=system.admin,
     )
@@ -1296,10 +1292,17 @@ def test_worker_does_not_treat_zero_power_under_dense_cloud_as_a_stop(
 def tracking_configuration(
     system: System, plant: Plant, *, site: bool = True
 ) -> PlantConfiguration:
+    from pyracast.plants.capacity import assumed_array_for_mounting
+    from tests.support.method_issues import enrol_capacity
+
     SiteBinding.objects.filter(pk=system.binding.pk).update(dc_capacity_kw=130_000)
-    PlantConfiguration.objects.filter(pk=approved_configuration_id(plant)).update(
-        mounting_type="tracking", **({} if site else {"binding": None})
+    if not site:
+        PlantConfiguration.objects.filter(pk=approved_configuration_id(plant)).update(binding=None)
+    rows = tuple(
+        replace(row, arrays=(assumed_array_for_mounting("tracking"),))
+        for row in capacity_rows(capacity_of(plant))
     )
+    enrol_capacity(plant, system.admin, NOW - 12 * DAY, rows)
     plant.refresh_from_db()
     configuration = plant.current_configuration
     assert configuration is not None

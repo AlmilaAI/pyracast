@@ -6,6 +6,7 @@ from typing import Literal, TypedDict, cast
 from django.db.models import QuerySet
 
 from pyracast.forecast_method.contract import (
+    DatedFacts,
     DatedLayout,
     Member,
     MeterHour,
@@ -23,6 +24,7 @@ from pyracast.irradiance import local_day_bounds
 from pyracast.openmeteo.access import Mode
 from pyracast.openmeteo.series import Point
 from pyracast.plants.capacity import capacity_rows, history_start
+from pyracast.plants.layout import canonical_layout_rows
 from pyracast.plants.measurements import MeterHourPolicy, select_plant_meter
 from pyracast.plants.models import MethodIssue, PlantCapacity, PlantMethodFacts
 
@@ -32,6 +34,7 @@ from .assemble import (
     facts_digest,
     history_digest,
     horizons,
+    layout_digest,
     meter_digest,
     slot_day,
 )
@@ -172,10 +175,17 @@ def _outages_read(
 
 def _plant_in_service(site: WeatherSite, outages: Iterable[IncidentEvidence]) -> PlantFacts:
     rows = capacity_rows(site.capacity)
-    facts = capacity_in_service(rows, partial_outages(outages), site.plant.timezone)
-    # Until arrays are declared, every plant served is a tracking plant computed as the v2 tracker.
+    in_service = capacity_in_service(rows, partial_outages(outages), site.plant.timezone)
+    facts: list[DatedFacts] = []
+    for fact in in_service:
+        if fact.export_limit_mw is None or fact.export_limit_mw <= 0:
+            raise ValueError(
+                f"Forecast method requires a positive export limit on {fact.first_day}."
+            )
+        facts.append(DatedFacts(fact.first_day, fact.dc_mw, fact.export_limit_mw))
+    # Every plant served by open_blend_v2 holds OPEN_BLEND_V2_TRACKER across all rows.
     layouts = (DatedLayout(rows[0].first_day, (OPEN_BLEND_V2_TRACKER,)),)
-    return replace(site.plant, facts_by_date=facts, layouts_by_date=layouts)
+    return replace(site.plant, facts_by_date=tuple(facts), layouts_by_date=layouts)
 
 
 def prepare(
@@ -242,6 +252,7 @@ def prepare(
         "meter_snapshot_ids": sorted({row.snapshot.pk for row in rows if row.snapshot is not None}),
         "incident_revision_ids": revision_ids,
         "facts_sha256": facts_digest(inputs.plant.facts_by_date),
+        "layout_sha256": layout_digest(canonical_layout_rows(capacity_rows(site.capacity))),
         "provider_outcomes": errors,
     }
     if meter_policy != MeterHourPolicy.WHOLE_HOURS:
@@ -349,7 +360,11 @@ def outage_records_known_at(
 
 
 def recorded_inputs_match(row: MethodIssue, replay: Prepared) -> bool:
-    digests = (*_ISSUE_DIGESTS, "facts_sha256") if _pins_reads(row.inputs) else _ISSUE_DIGESTS
+    digests: list[str] = list(_ISSUE_DIGESTS)
+    if _pins_reads(row.inputs):
+        digests.append("facts_sha256")
+    if "layout_sha256" in row.inputs:
+        digests.append("layout_sha256")
     return (
         all(replay.manifest[key] == row.inputs[key] for key in digests)
         and replay.target_runs[row.target_date.isoformat()] == row.inputs["target_runs"]

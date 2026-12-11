@@ -1,3 +1,4 @@
+from dataclasses import replace
 from datetime import date, timedelta
 from typing import Any
 
@@ -17,9 +18,12 @@ from pyracast.metering.models import EpiasCollectionJob
 from pyracast.method_forecasts.capacity_save import save_capacity
 from pyracast.plants.capacity import (
     EQUAL_BEFORE,
+    Add,
     Correct,
     Row,
+    assumed_array_for_mounting,
     capacity_rows,
+    check_rows,
     covering,
     current_capacity,
     first_difference,
@@ -59,6 +63,74 @@ def add_viewer(site: CapacitySite) -> tuple[User, Client]:
     return user, client
 
 
+TRACKER_PROVENANCE = {
+    "axis_azimuth": "assumed",
+    "backtrack": "assumed",
+    "gamma_pdc": "assumed",
+    "gcr": "assumed",
+    "max_angle": "assumed",
+    "placement": "assumed",
+    "thermal_class": "assumed",
+}
+TRACKER_ARRAY_BASE = {
+    "position": 1,
+    "dc_share": "1.000000",
+    "placement": "ground",
+    "mount": "single_axis",
+    "tilt": None,
+    "azimuth": None,
+    "axis_azimuth": 180.0,
+    "gcr": 0.45,
+    "max_angle": 55.0,
+    "backtrack": True,
+    "other_description": "",
+    "bifacial": None,
+    "bifaciality": None,
+    "gamma_pdc": -0.0035,
+    "thermal_class": "freestanding",
+}
+NO_STORAGE = {
+    "present": None,
+    "power_mw": None,
+    "energy_mwh": None,
+    "coupling": None,
+    "charges_from_grid": None,
+    "in_licence": None,
+    "in_market_unit": None,
+}
+NO_OTHER_GENERATION = {
+    "present": None,
+    "kind": "",
+    "power_mw": None,
+    "in_licence": None,
+    "in_market_unit": None,
+}
+TRACKER_ROW_LAYOUT = {
+    "inverter_capacity_mw": None,
+    "arrays": [TRACKER_ARRAY_BASE | {"field_sources": TRACKER_PROVENANCE}],
+    "stations": [],
+    "storage": NO_STORAGE,
+    "other_generation": NO_OTHER_GENERATION,
+    "field_sources": {},
+}
+TRACKER_EVENT_LAYOUT = {
+    "inverter_capacity_mw": None,
+    "arrays": [TRACKER_ARRAY_BASE | {"provenance": TRACKER_PROVENANCE}],
+    "stations": [],
+    "storage": NO_STORAGE,
+    "other_generation": NO_OTHER_GENERATION,
+    "provenance": {},
+}
+
+
+def shown_row(values: dict[str, Any], *, entry: int, state: str) -> dict[str, Any]:
+    return values | TRACKER_ROW_LAYOUT | {"entry": entry, "state": state}
+
+
+def event_row(values: dict[str, Any]) -> dict[str, Any]:
+    return values | TRACKER_EVENT_LAYOUT
+
+
 def test_capacity_save_updates_the_list_without_recollecting_data(
     capacity_site: CapacitySite, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -86,9 +158,9 @@ def test_capacity_save_updates_the_list_without_recollecting_data(
     assert shown == {
         "revision": 2,
         "rows": [
-            FUTURE | {"entry": 3, "state": "planned"},
-            SECOND | {"entry": 2, "state": "current"},
-            FIRST | {"entry": 1, "state": "past"},
+            shown_row(FUTURE, entry=3, state="planned"),
+            shown_row(SECOND, entry=2, state="current"),
+            shown_row(FIRST, entry=1, state="past"),
         ],
     }
     event = PlantEvent.objects.get(plant=site.plant, action="capacity_changed")
@@ -96,8 +168,8 @@ def test_capacity_save_updates_the_list_without_recollecting_data(
     assert event.details == {
         "revision": 2,
         "operation": "add",
-        "before": [FIRST, SECOND],
-        "after": [FIRST, SECOND, FUTURE],
+        "before": [event_row(FIRST), event_row(SECOND)],
+        "after": [event_row(FIRST), event_row(SECOND), event_row(FUTURE)],
     }
     assert counts == (
         PlantConfiguration.objects.count(),
@@ -185,9 +257,10 @@ def test_a_correction_keeps_or_clears_the_station_count_only_when_it_says_so(
     assert kept.status_code == 200, kept.content
     cleared = site.save("correct", revision=3, entry=2, **(SECOND | {"export_limit_mw": 96}))
     assert cleared.status_code == 200, cleared.content
+    tracker_arrays = (assumed_array_for_mounting("tracking"),)
     assert [row.values for row in capacity_rows(current_capacity(site.plant.pk))] == [
-        (93.01, 121.08, None),
-        (96, 130.48, None),
+        Row(1, EARLIEST, 93.01, 121.08, None, arrays=tracker_arrays).values,
+        Row(2, STEP, 96, 130.48, None, arrays=tracker_arrays).values,
     ]
     events = PlantEvent.objects.filter(plant=site.plant, action="capacity_changed")
     assert [
@@ -344,8 +417,8 @@ def test_earliest_row_can_move_if_another_row_is_already_in_force(
     response = capacity_site.save("correct", entry=1, **future)
     assert response.status_code == 200, response.content
     assert response.json()["capacity"]["rows"] == [
-        future | {"entry": 1, "state": "planned"},
-        SECOND | {"entry": 2, "state": "current"},
+        shown_row(future, entry=1, state="planned"),
+        shown_row(SECOND, entry=2, state="current"),
     ]
 
 
@@ -376,14 +449,14 @@ def test_deleting_between_equal_rows_keeps_only_the_earlier_row(
     assert response.status_code == 200, response.content
     assert response.json()["capacity"] == {
         "revision": 2,
-        "rows": [FIRST | {"entry": 1, "state": "current"}],
+        "rows": [shown_row(FIRST, entry=1, state="current")],
     }
     event = PlantEvent.objects.get(plant=site.plant, action="capacity_changed")
     assert event.details == {
         "revision": 2,
         "operation": "delete",
-        "before": [FIRST, SECOND, third],
-        "after": [FIRST],
+        "before": [event_row(FIRST), event_row(SECOND), event_row(third)],
+        "after": [event_row(FIRST)],
     }
 
 
@@ -464,10 +537,14 @@ def test_a_delete_holds_while_only_rows_beyond_its_neighbours_changed(
     assert site.save("correct", entry=4, **planned).status_code == 200
     response = site.save("delete", entry=2)
     assert response.status_code == 200, response.content
-    first = ONE | {"entry": 1, "state": "past" if kept else "current"}
+    first = shown_row(ONE, entry=1, state="past" if kept else "current")
     assert response.json()["capacity"] == {
         "revision": 3,
-        "rows": [planned | {"entry": 4, "state": "planned"}, *kept, first],
+        "rows": [
+            shown_row(planned, entry=4, state="planned"),
+            *(row | TRACKER_ROW_LAYOUT for row in kept),
+            first,
+        ],
     }
 
 
@@ -509,7 +586,8 @@ def test_deleting_an_end_row_holds_while_the_far_row_changed(
     response = site.save("delete", entry=deleted)
     assert response.status_code == 200, response.content
     assert response.json()["capacity"]["rows"] == [
-        row | {"dc_capacity_mw": CORRECTED_PANELS} if row["entry"] == corrected else row
+        (row | {"dc_capacity_mw": CORRECTED_PANELS} if row["entry"] == corrected else row)
+        | TRACKER_ROW_LAYOUT
         for row in kept
     ]
 
@@ -565,9 +643,9 @@ def test_a_correction_moved_past_a_neighbour_keeps_that_neighbours_own_change(
     response = site.save("correct", entry=2, **moved)
     assert response.status_code == 200, response.content
     assert response.json()["capacity"]["rows"] == [
-        moved | {"entry": 2, "state": "current"},
-        neighbour | {"entry": 3, "state": "past"},
-        ONE | {"entry": 1, "state": "past"},
+        shown_row(moved, entry=2, state="current"),
+        shown_row(neighbour, entry=3, state="past"),
+        shown_row(ONE, entry=1, state="past"),
     ]
 
 
@@ -690,9 +768,9 @@ def test_concurrent_saves_keep_edits_to_different_capacity_rows(
     assert second.json()["capacity"] == {
         "revision": 3,
         "rows": [
-            FUTURE | {"entry": 3, "state": "planned"},
-            corrected | {"entry": 2, "state": "current"},
-            FIRST | {"entry": 1, "state": "past"},
+            shown_row(FUTURE, entry=3, state="planned"),
+            shown_row(corrected, entry=2, state="current"),
+            shown_row(FIRST, entry=1, state="past"),
         ],
     }
 
@@ -790,8 +868,8 @@ def test_deleting_the_last_planned_row_keeps_the_rows_before_it(
     assert response.json()["capacity"] == {
         "revision": 2,
         "rows": [
-            SECOND | {"entry": 2, "state": "current"},
-            FIRST | {"entry": 1, "state": "past"},
+            shown_row(SECOND, entry=2, state="current"),
+            shown_row(FIRST, entry=1, state="past"),
         ],
     }
 
@@ -869,3 +947,219 @@ def test_a_day_before_the_earliest_row_is_not_covered() -> None:
     assert covering(rows, STEP) == rows[0]
     with pytest.raises(ValueError, match="starts after 2026-03-07"):
         covering(rows, STEP - timedelta(days=1))
+
+
+def test_workspace_admin_cannot_clear_or_zero_positive_export_limit(
+    capacity_site: CapacitySite,
+) -> None:
+    from django.urls import reverse
+
+    from tests.support.api import verified_admin
+
+    site = capacity_site
+    before_revisions = site.plant.capacity_revisions.count()
+    # Clearing (None) or zeroing (0) a positive export limit via correct or add is refused.
+    for bad_limit in (None, 0, 0.0):
+        corr = site.save(
+            "correct",
+            entry=2,
+            first_day=SECOND["first_day"],
+            dc_capacity_mw=SECOND["dc_capacity_mw"],
+            export_limit_mw=bad_limit,
+            inverter_station_count=None,
+        )
+        assert corr.status_code == 400, corr.content
+        assert corr.json()["fields"] == {"export_limit_mw": "Enter a value above 0."}
+
+        added = site.save(
+            "add",
+            first_day=FUTURE["first_day"],
+            dc_capacity_mw=FUTURE["dc_capacity_mw"],
+            export_limit_mw=bad_limit,
+        )
+        assert added.status_code == 400, added.content
+        assert added.json()["fields"] == {"export_limit_mw": "Enter a value above 0."}
+    assert site.plant.capacity_revisions.count() == before_revisions
+
+    admin_client, _ = verified_admin()
+    layout_url = reverse("admin:workspace_plant_layout", args=(site.system.region.pk, 2))
+    tracker_array = {
+        "arrays-TOTAL_FORMS": "1",
+        "arrays-INITIAL_FORMS": "1",
+        "arrays-MIN_NUM_FORMS": "1",
+        "arrays-MAX_NUM_FORMS": "100",
+        "arrays-0-dc_share": "1",
+        "arrays-0-placement": "ground",
+        "arrays-0-mount": "fixed",
+        "arrays-0-tilt": "30",
+        "arrays-0-azimuth": "180",
+        "stations-TOTAL_FORMS": "0",
+        "stations-INITIAL_FORMS": "0",
+        "stations-MIN_NUM_FORMS": "0",
+        "stations-MAX_NUM_FORMS": "100",
+        "storage_present": "no",
+        "other_generation_present": "no",
+        "inverter_capacity_mw": "",
+        "form_action": "save",
+    }
+
+    for mode, kept, switched in (("zero", 0.0, None), ("unknown", None, 0.0)):
+        rev = current_capacity(site.plant.pk).revision
+        saved = admin_client.post(
+            layout_url,
+            {
+                **tracker_array,
+                "expected_revision": str(rev),
+                "export_limit_mode": mode,
+                "export_limit_mw": "",
+            },
+        )
+        assert saved.status_code == 302, saved.content
+        rev = current_capacity(site.plant.pk).revision
+
+        # Correcting DC preserves the exact unchanged console-set 0 or None limit.
+        ok = site.client.post(
+            f"{site.plant_url}capacity/",
+            {
+                "operation": "correct",
+                "revision": rev,
+                "entry": 2,
+                "first_day": SECOND["first_day"],
+                "dc_capacity_mw": 132.0 if kept == 0.0 else 133.0,
+                "export_limit_mw": kept,
+                "inverter_station_count": None,
+            },
+            content_type="application/json",
+        )
+        assert ok.status_code == 200, ok.content
+        assert ok.json()["capacity"]["rows"][0]["export_limit_mw"] == kept
+
+        # Switching 0 -> None or None -> 0 from the workspace path is refused with 400.
+        rev = current_capacity(site.plant.pk).revision
+        bad_switch = site.client.post(
+            f"{site.plant_url}capacity/",
+            {
+                "operation": "correct",
+                "revision": rev,
+                "entry": 2,
+                "first_day": SECOND["first_day"],
+                "dc_capacity_mw": 134.0,
+                "export_limit_mw": switched,
+                "inverter_station_count": None,
+            },
+            content_type="application/json",
+        )
+        assert bad_switch.status_code == 400, bad_switch.content
+        assert bad_switch.json()["fields"] == {"export_limit_mw": "Enter a value above 0."}
+
+
+def test_customer_capacity_lower_station_count_clears_disagreeing_station_ac_to_not_known(
+    capacity_site: CapacitySite,
+) -> None:
+    from django.urls import reverse
+
+    from tests.support.api import verified_admin
+
+    site = capacity_site
+    admin_client, _ = verified_admin()
+    layout_url = reverse("admin:workspace_plant_layout", args=(site.system.region.pk, 2))
+    saved = admin_client.post(
+        layout_url,
+        {
+            "expected_revision": "1",
+            "export_limit_mode": "value",
+            "export_limit_mw": str(SECOND["export_limit_mw"]),
+            "inverter_capacity_mw": "100",
+            "storage_present": "no",
+            "other_generation_present": "no",
+            "arrays-TOTAL_FORMS": "1",
+            "arrays-INITIAL_FORMS": "1",
+            "arrays-MIN_NUM_FORMS": "1",
+            "arrays-MAX_NUM_FORMS": "100",
+            "arrays-0-dc_share": "1",
+            "arrays-0-placement": "ground",
+            "arrays-0-mount": "fixed",
+            "arrays-0-tilt": "30",
+            "arrays-0-azimuth": "180",
+            "stations-TOTAL_FORMS": "3",
+            "stations-INITIAL_FORMS": "0",
+            "stations-MIN_NUM_FORMS": "0",
+            "stations-MAX_NUM_FORMS": "100",
+            "stations-0-number": "1",
+            "stations-0-name": "Alpha",
+            "stations-0-ac_capacity_mw": "40",
+            "stations-0-inverter_make": "SMA",
+            "stations-1-number": "2",
+            "stations-1-name": "Beta",
+            "stations-1-ac_capacity_mw": "35",
+            "stations-1-inverter_make": "Huawei",
+            "stations-2-number": "3",
+            "stations-2-name": "Gamma",
+            "stations-2-ac_capacity_mw": "25",
+            "stations-2-inverter_make": "Sungrow",
+            "form_action": "save",
+        },
+    )
+    assert saved.status_code == 302, saved.content
+
+    rev = current_capacity(site.plant.pk).revision
+    lowered = site.client.post(
+        f"{site.plant_url}capacity/",
+        {
+            "operation": "correct",
+            "revision": rev,
+            "entry": 2,
+            "first_day": SECOND["first_day"],
+            "dc_capacity_mw": SECOND["dc_capacity_mw"],
+            "export_limit_mw": SECOND["export_limit_mw"],
+            "inverter_station_count": 2,
+        },
+        content_type="application/json",
+    )
+    assert lowered.status_code == 200, lowered.content
+    row = next(r for r in lowered.json()["capacity"]["rows"] if r["entry"] == 2)
+    assert row["inverter_capacity_mw"] == 100.0
+    assert row["inverter_station_count"] == 2
+    assert [
+        (s["number"], s["name"], s["ac_capacity_mw"], s["inverter_make"]) for s in row["stations"]
+    ] == [
+        (1, "Alpha", None, "SMA"),
+        (2, "Beta", None, "Huawei"),
+    ]
+
+
+def test_save_capacity_resyncs_stations_when_arrays_are_supplied_and_check_rows_uses_stations_field(
+    capacity_site: CapacitySite,
+) -> None:
+    site = capacity_site
+    current = current_capacity(site.plant.pk)
+    rows = capacity_rows(current)
+
+    save_capacity(
+        Member(site.system.member),
+        site.system.tenant.pk,
+        site.system.region.pk,
+        site.plant.pk,
+        current.revision,
+        Correct(replace(rows[1], inverter_station_count=4)),
+    )
+    after_correct = capacity_rows(current_capacity(site.plant.pk))
+    assert [station.number for station in after_correct[1].stations] == [1, 2, 3, 4]
+
+    rev = current_capacity(site.plant.pk).revision
+    save_capacity(
+        Member(site.system.member),
+        site.system.tenant.pk,
+        site.system.region.pk,
+        site.plant.pk,
+        rev,
+        Add(replace(after_correct[1], entry=0, first_day=PLANNED, inverter_station_count=2)),
+    )
+    after_add = capacity_rows(current_capacity(site.plant.pk))
+    assert [station.number for station in after_add[2].stations] == [1, 2]
+
+    mismatched = replace(after_add[0], inverter_station_count=2, stations=())
+    with pytest.raises(DomainError) as refused:
+        check_rows((mismatched,), TODAY, EARLIEST)
+    assert refused.value.field == "stations"
+    assert refused.value.message == "Station numbers must match the inverter station count."

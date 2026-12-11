@@ -10,13 +10,20 @@ from django.test import Client
 from django.utils import timezone
 
 from pyracast.method_forecasts.runtime import deliver_method_issue
-from pyracast.plants.capacity import Row, record_capacity
+from pyracast.plants.capacity import (
+    CapacityStation,
+    Row,
+    assumed_array_for_mounting,
+    record_capacity,
+)
 from pyracast.plants.models import (
     CapacityOrigin,
     MethodIssue,
     Plant,
     PlantCapacity,
+    PlantCapacityArray,
     PlantCapacityRow,
+    PlantCapacityStation,
     PlantMethodFacts,
 )
 from tests.support.domain import System
@@ -53,6 +60,8 @@ def record_facts(
     recorded_at: datetime = MORNING - timedelta(days=4),
 ) -> PlantMethodFacts:
     if revision == 1:
+        PlantCapacityArray.objects.filter(row__capacity__plant=plant).delete()
+        PlantCapacityStation.objects.filter(row__capacity__plant=plant).delete()
         PlantCapacityRow.objects.filter(capacity__plant=plant).delete()
         PlantCapacity.objects.filter(plant=plant).delete()
     previous = PlantCapacityRow.objects.filter(
@@ -66,13 +75,20 @@ def record_facts(
         if day not in entries:
             highest += 1
             entries[day] = highest
+        count = values["inverter_station_count"]
         rows.append(
             Row(
                 entries[day],
                 day,
                 values["export_limit_mw"],
                 values["dc_capacity_mw"],
-                values["inverter_station_count"],
+                count,
+                arrays=(assumed_array_for_mounting("tracking"),),
+                stations=(
+                    tuple(CapacityStation(number=number) for number in range(1, count + 1))
+                    if count
+                    else ()
+                ),
             )
         )
     record_capacity(

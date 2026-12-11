@@ -407,7 +407,7 @@ def test_calibration_is_prepared_once_after_whole_archive_commits(
         Member(system.member),
         system.tenant.pk,
         system.region.pk,
-        PlantParameters(production_start=plant_today(), mounting_type="fixed", name="Plant"),
+        PlantParameters(production_start=plant_today(), name="Plant"),
         Values(1, 1),
     )
     path = power_file(tmp_path)

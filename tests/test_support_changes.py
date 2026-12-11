@@ -381,7 +381,6 @@ def _technical_details(screens: WorkspaceScreens, name: str, revision: int) -> d
     assert configuration is not None
     return {
         "name": name,
-        "mounting_type": configuration.mounting_type,
         "production_start": configuration.production_start.isoformat(),
         "expected_revision": revision,
     }

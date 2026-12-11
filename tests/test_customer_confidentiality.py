@@ -85,6 +85,7 @@ CUSTOMER_FIELDS = {
     "actual_energy_mwh",
     "actual_mwh",
     "action",
+    "ac_capacity_mw",
     "added",
     "address",
     "address_roles",
@@ -94,6 +95,7 @@ CUSTOMER_FIELDS = {
     "aggregated",
     "applied_observation_id",
     "applied_revision_id",
+    "arrays",
     "as_of",
     "attention",
     "automatic",
@@ -103,10 +105,15 @@ CUSTOMER_FIELDS = {
     "available_dc_mw",
     "available_end_date",
     "available_start_date",
+    "axis_azimuth",
+    "azimuth",
+    "backtrack",
     "base_revision",
     "baseline_energy_mwh",
     "baseline_source_kind",
     "before",
+    "bifacial",
+    "bifaciality",
     "can_admin",
     "can_edit",
     "can_propose",
@@ -119,6 +126,7 @@ CUSTOMER_FIELDS = {
     "capacities_from",
     "capacity",
     "changes",
+    "charges_from_grid",
     "closed_at",
     "code",
     "collected_at",
@@ -135,6 +143,7 @@ CUSTOMER_FIELDS = {
     "content_sha256",
     "corrected",
     "count",
+    "coupling",
     "coverage_fraction",
     "coverage_seconds",
     "created",
@@ -155,9 +164,32 @@ CUSTOMER_FIELDS = {
     "daylight_windows",
     "days",
     "dc_capacity_mw",
+    "dc_share",
     "decision_at",
     "decision_reason",
     "declared_configuration_id",
+    "energy_mwh",
+    "field_sources",
+    "forecast_available",
+    "gamma_pdc",
+    "gcr",
+    "in_licence",
+    "in_market_unit",
+    "inverter_make",
+    "kind",
+    "max_angle",
+    "mount",
+    "number",
+    "other_description",
+    "other_generation",
+    "placement",
+    "position",
+    "power_mw",
+    "present",
+    "stations",
+    "storage",
+    "thermal_class",
+    "tilt",
     "deleted_at",
     "deliveries",
     "disclosure",
@@ -175,7 +207,6 @@ CUSTOMER_FIELDS = {
     "end_date",
     "ends_at",
     "energy",
-    "energy_mwh",
     "entry",
     "error_mwh",
     "evaluated_at",
@@ -240,7 +271,6 @@ CUSTOMER_FIELDS = {
     "issue",
     "issued_at",
     "item_count",
-    "kind",
     "language",
     "language_preference",
     "last_delivery",
@@ -291,7 +321,6 @@ CUSTOMER_FIELDS = {
     "pending_review_count",
     "period_end",
     "period_start",
-    "placement",
     "plan_comparison",
     "comparison_cutoff_at",
     "plan_cost",
@@ -1156,3 +1185,44 @@ def test_what_support_did_in_a_visit_is_shown_as_pyracast_support_without_the_op
     assert decided["reviewed_by"] == {"name": "Pyracast support"}
     assert ChangeRequest.objects.get(pk=proposal.pk).reviewed_by_id == visit.user_id
     assert ProductionObservation.objects.filter(recorded_by_id=visit.user_id).exists()
+
+
+@pytest.mark.django_db(transaction=True)
+def test_customer_layout_payload_uses_field_sources_and_hides_provenance(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from tests.support.plant_operations import make_plant
+
+    system, _ = make_plant(monkeypatch)
+    client = Client()
+    client.force_login(system.member)
+    response = client.get(f"/api/tenants/{system.tenant.pk}/regions/{system.region.pk}/plants/")
+    assert response.status_code == 200, response.content
+    payload = response.json()
+    plant_data = payload["results"][0]
+    assert "forecast_available" in plant_data["parameters"]
+    assert "mounting_type" not in plant_data["current_configuration"]
+    assert "inverter_capacity_mw" not in plant_data["current_configuration"]
+    row = plant_data["capacity"]["rows"][0]
+    assert "arrays" in row
+    assert "stations" in row
+    assert "storage" in row
+    assert "other_generation" in row
+    assert "field_sources" in row
+    assert "field_sources" in row["arrays"][0]
+
+    def walk_keys(node: object) -> set[str]:
+        found: set[str] = set()
+        if isinstance(node, dict):
+            for key, value in node.items():
+                found.add(key)
+                if key != "field_sources":
+                    found.update(walk_keys(value))
+        elif isinstance(node, list):
+            for item in node:
+                found.update(walk_keys(item))
+        return found
+
+    keys = walk_keys(payload)
+    assert "provenance" not in keys
+    assert keys <= CUSTOMER_FIELDS | {"results", "next", "previous"}

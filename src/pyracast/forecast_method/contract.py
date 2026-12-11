@@ -39,6 +39,14 @@ class SingleAxisMount:  # horizontal axis
 type Mount = FixedMount | SingleAxisMount
 
 
+# PVsyst cell-temperature coefficients (u_c, u_v) in W m-2 K-1 and W m-2 K-1 per m s-1.
+THERMAL_CLASS_COEFFICIENTS: Mapping[str, tuple[float, float]] = {
+    "freestanding": (29.0, 0.0),
+    "semi_integrated": (20.0, 0.0),
+    "insulated": (15.0, 0.0),
+}
+
+
 @dataclass(frozen=True)
 class PanelArray:
     dc_share: float  # of the plant's DC in service while the layout is in force

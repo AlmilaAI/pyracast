@@ -12,13 +12,14 @@ from pyracast.forecasts.models import CollectionJob, ForecastSnapshot, RequestAt
 from pyracast.notifications.jobs import process_notification
 from pyracast.notifications.models import NotificationDelivery
 from pyracast.notifications.preparation import compose
-from pyracast.plants.models import Plant, PlantConfiguration, PlantMethodFacts
+from pyracast.plants.models import Plant, PlantMethodFacts
 from tests.support.domain import System
 from tests.support.incident_calibration import incident
 from tests.support.method_email import TODAY, TOMORROW, issue
 from tests.support.method_email import local_mail as local_mail
 from tests.support.method_email import method_email as method_email
 from tests.support.notifications import SLOT, prepare_without_wait
+from tests.support.plant_operations import set_plant_inverter
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -113,9 +114,7 @@ def test_frozen_report_survives_later_input_changes_and_retry(
     original = delivery.prepared_message["report_context"]
     Plant.objects.filter(pk=plant.pk).update(name="Later name")
     assert plant.current_configuration_id is not None
-    PlantConfiguration.objects.filter(pk=plant.current_configuration_id).update(
-        inverter_capacity_mw=260
-    )
+    set_plant_inverter(plant, 260)
     issue(facts, TOMORROW, SLOT, 75)
     prepared = delivery.prepared_message
     prepare_without_wait(delivery, SLOT + timedelta(minutes=3))

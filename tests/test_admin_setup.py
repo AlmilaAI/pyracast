@@ -569,7 +569,7 @@ def approved_admin_system() -> tuple[System, list[int]]:
         Member(system.member),
         system.tenant.pk,
         system.region.pk,
-        PlantParameters(production_start=plant_today(), mounting_type="fixed", name="Plant"),
+        PlantParameters(production_start=plant_today(), name="Plant"),
         Values(1, 1),
     )
     Plant.objects.update(

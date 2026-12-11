@@ -1,5 +1,5 @@
 import json
-from datetime import UTC, datetime, time, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from io import StringIO
 from zoneinfo import ZoneInfo
 
@@ -15,14 +15,18 @@ from pyracast.api.serializers import FiniteFloat
 from pyracast.connections.models import SiteBinding
 from pyracast.forecasts.models import CollectionJob, ForecastSnapshot
 from pyracast.plants.models import (
+    CapacityOrigin,
     ForecastIssuance,
     Plant,
+    PlantCapacity,
     PlantConfiguration,
     ProductionObservation,
 )
 from pyracast.plants.serializers import AwareDateTime
 from pyracast.regions.models import Region
+from tests.support.browser import issue_forecast_days, seed_forecast_days
 from tests.support.domain import make_system, plant_today
+from tests.support.method_issues import capacity_of
 from tests.support.plant_api import setup_plant
 from tests.support.plant_operations import publish_snapshot
 
@@ -32,7 +36,8 @@ pytestmark = pytest.mark.django_db(transaction=True)
 def test_the_plant_declaration_is_validated_and_versioned_in_api() -> None:
     client, base, plant = setup_plant()
     configuration = plant["current_configuration"]
-    assert configuration["mounting_type"] == "fixed"
+    assert plant["parameters"]["mounting_type"] == "fixed"
+    assert plant["capacity"]["rows"][0]["arrays"][0]["mount"] == "fixed"
     assert configuration["eic"] == ""
     values = {
         "name": "Fixed PV",
@@ -44,12 +49,15 @@ def test_the_plant_declaration_is_validated_and_versioned_in_api() -> None:
     detail = f"{base}{plant['id']}/"
     response = client.put(detail, values, content_type="application/json")
     assert response.status_code == 200, response.content
-    values["expected_revision"] = response.json()["parameters_revision"]
-    fixed = response.json()["current_configuration"]
-    assert fixed["mounting_type"] == "fixed"
+    fixed_body = response.json()
+    values["expected_revision"] = fixed_body["parameters_revision"]
+    fixed = fixed_body["current_configuration"]
+    assert fixed_body["parameters"]["mounting_type"] == "fixed"
+    assert fixed_body["capacity"]["rows"][0]["arrays"][0]["mount"] == "fixed"
     assert fixed["eic"] == "40W0000000000014"
-    assert response.json()["capacity"] == plant["capacity"]
-    assert fixed["inverter_capacity_mw"] is None
+    assert fixed_body["capacity"] == plant["capacity"]
+    assert fixed_body["parameters"]["inverter_capacity_mw"] is None
+    assert fixed_body["capacity"]["rows"][0]["inverter_capacity_mw"] is None
     for invalid in (
         {"mounting_type": "unknown"},
         {"mounting_type": "dual_axis"},
@@ -64,10 +72,74 @@ def test_the_plant_declaration_is_validated_and_versioned_in_api() -> None:
         detail, values | {"mounting_type": "tracking", "eic": ""}, content_type="application/json"
     )
     assert response.status_code == 200, response.content
-    tracking = response.json()["current_configuration"]
-    assert tracking["mounting_type"] == "tracking"
+    tracking_body = response.json()
+    tracking = tracking_body["current_configuration"]
+    assert tracking_body["parameters"]["mounting_type"] == "tracking"
+    assert tracking_body["capacity"]["rows"][0]["arrays"][0]["mount"] == "single_axis"
     assert tracking["eic"] == ""
     assert tracking["revision"] == fixed["revision"] + 1
+    assert tracking_body["capacity"]["revision"] == plant["capacity"]["revision"] + 1
+
+
+def test_settings_save_after_forecast_enrollment_adds_one_capacity_revision() -> None:
+    system = make_system()
+    days = seed_forecast_days(system)
+    client = Client()
+    client.force_login(system.member)
+    base = f"/api/tenants/{system.tenant.pk}/regions/{system.region.pk}/plants/"
+    created = client.post(
+        base,
+        {
+            "name": "Browser plant",
+            "dc_capacity_mw": 130,
+            "export_limit_mw": 100,
+            "measurement_basis": "net_export",
+            "mounting_type": "tracking",
+            "production_start": "2025-01-01",
+        },
+        content_type="application/json",
+    )
+    assert created.status_code == 201, created.content
+    created_body = created.json()
+    plant = Plant.objects.select_related("current_configuration").get(pk=created_body["id"])
+    issue_forecast_days(plant, days, system.admin)
+
+    saved = client.put(
+        f"{base}{plant.pk}/",
+        {
+            "name": "Browser plant",
+            "mounting_type": "fixed",
+            "production_start": "2024-12-31",
+            "eic": "",
+            "inverter_capacity_mw": 100,
+            "measurement_basis": "net_export",
+            "expected_revision": created_body["parameters_revision"],
+        },
+        content_type="application/json",
+    )
+    assert saved.status_code == 200, saved.content
+
+    plant.refresh_from_db()
+    configuration = plant.current_configuration
+    assert configuration is not None
+    capacity = capacity_of(plant)
+    row = capacity.rows.get()
+    assert list(
+        PlantCapacity.objects.filter(plant=plant)
+        .order_by("revision")
+        .values_list("revision", "origin")
+    ) == [
+        (1, CapacityOrigin.WORKSPACE),
+        (2, CapacityOrigin.SYSTEM),
+        (3, CapacityOrigin.WORKSPACE),
+    ]
+    assert capacity.revision == 3
+    assert row.dc_capacity_mw == 130
+    assert row.export_limit_mw == 100
+    assert row.inverter_capacity_mw == 100
+    assert row.arrays.get().mount == "fixed"
+    assert configuration.revision == 2
+    assert configuration.production_start == date(2024, 12, 31)
 
 
 def test_new_plant_forecast_reports_unavailable_history_without_rejecting_capacities(
@@ -96,7 +168,8 @@ def test_new_plant_forecast_reports_unavailable_history_without_rejecting_capaci
     plant = created.json()
     configuration = plant["current_configuration"]
     assert plant["capacity"]["rows"][0]["dc_capacity_mw"] == 130
-    assert configuration["inverter_capacity_mw"] == 100
+    assert plant["parameters"]["inverter_capacity_mw"] == 100
+    assert plant["capacity"]["rows"][0]["inverter_capacity_mw"] == 100
     assert plant["capacity"]["rows"][0]["export_limit_mw"] == 100
     detail = f"{base}{plant['id']}/forecast/"
     today = client.get(detail, {"date": "2026-11-10", "resolution_minutes": "30"})
@@ -153,7 +226,6 @@ def test_tenant_scope_and_production_input_validation() -> None:
     other_plant = Plant.objects.create(region=other_region, name="Other PV")
     foreign_configuration = PlantConfiguration.objects.create(
         production_start=plant_today(),
-        mounting_type="fixed",
         plant=other_plant,
         region=other_region,
         binding=other_binding,

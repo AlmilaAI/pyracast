@@ -52,7 +52,7 @@ def site(owner: User, tenant: Tenant, name: str = "Console site") -> Region:
     return submit_site(
         Member(owner),
         tenant.pk,
-        PlantParameters(production_start=plant_today(), mounting_type="fixed", name=name),
+        PlantParameters(production_start=plant_today(), name=name),
         Values(1.5, 1.5),
         latitude=41,
         longitude=29,
