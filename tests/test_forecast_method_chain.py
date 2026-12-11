@@ -664,7 +664,7 @@ def test_an_unsupported_mount_never_reaches_a_plane(daytime_weather: HourlyWeath
     from pyracast.forecast_method.chain import hourly_chain
     from pyracast.forecast_method.contract import Mount, Site
 
-    unsupported = replace(_live_tracker(), mount=cast("Mount", object()))
+    unsupported = replace(_live_tracker(), mount=cast(Mount, object()))
 
     with pytest.raises(AssertionError):
         hourly_chain(

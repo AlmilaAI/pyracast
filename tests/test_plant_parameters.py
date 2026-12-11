@@ -459,7 +459,6 @@ def test_the_plant_command_refuses_an_unusable_expected_revision_before_writing(
     assert all(plant.parameters_revision == 1 for plant in Plant.objects.all())
 
 
-FIXED: dict[str, Any] = {"name": "P", "mounting_type": "fixed", "production_start": START}
 NUMERIC_FIELDS = ("inverter_capacity_mw",)
 
 

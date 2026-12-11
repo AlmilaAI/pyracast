@@ -187,7 +187,7 @@ def test_layout_page_handles_missing_entry_and_formset_additions(
 def test_layout_form_rejects_invalid_array_station_and_equipment_inputs(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    system, _plant = make_plant(monkeypatch)
+    system, _ = make_plant(monkeypatch)
     client, _ = verified_admin()
     url = reverse("admin:workspace_plant_layout", args=(system.region.pk, 1))
 
@@ -809,10 +809,8 @@ def test_capacity_save_and_check_edge_branches(monkeypatch: pytest.MonkeyPatch) 
 def test_not_forecast_yet_reasons_plausibility_and_method_export_limit_guard(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    served_sys, _served_plant = make_plant(monkeypatch, mounting_type="tracking", label="served")
-    _fixed_sys, _fixed_plant = make_plant(
-        monkeypatch, mounting_type="fixed", label="fixed-unserved"
-    )
+    served_sys, _ = make_plant(monkeypatch, mounting_type="tracking", label="served")
+    make_plant(monkeypatch, mounting_type="fixed", label="fixed-unserved")
     zero_sys, zero_plant = make_plant(monkeypatch, mounting_type="tracking", label="zero-export")
     equip_sys, equip_plant = make_plant(monkeypatch, mounting_type="tracking", label="with-storage")
 
