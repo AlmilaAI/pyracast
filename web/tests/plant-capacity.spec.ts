@@ -1052,7 +1052,7 @@ for (const role of ["viewer", "admin"] as const) {
     });
 }
 
-test("technical details revise the declaration and keep typed dates and market codes on a conflict", async ({
+test("technical details revise the declaration and keep typed dates and mounting on a conflict", async ({
     page,
 }) => {
     await page.clock.setFixedTime(new Date("2026-12-10T21:30:00Z"));
@@ -1107,12 +1107,12 @@ test("technical details revise the declaration and keep typed dates and market c
         }),
     });
     const date = details.getByLabel("Production start date");
-    const mounting = details.getByLabel("Mounting");
+    const fixed = details.getByLabel("Fixed", { exact: true });
     await expect(date).toHaveAttribute("max", "2026-12-11");
     await expect(details.getByLabel("Panel capacity (MWp)")).toHaveCount(0);
     await expect(details.getByLabel(/^Grid export limit/)).toHaveCount(0);
     await date.fill("2025-10-24");
-    await mounting.selectOption("fixed");
+    await fixed.check();
     const save = details.getByRole("button", {
         name: "Save technical details",
     });
@@ -1126,7 +1126,7 @@ test("technical details revise the declaration and keep typed dates and market c
     await save.click();
     await expect(details.getByText(/Someone else changed these/)).toBeVisible();
     await expect(date).toHaveValue("2025-10-02");
-    await expect(mounting).toHaveValue("fixed");
+    await expect(fixed).toBeChecked();
     expect(writes[1]).toEqual({
         name: "East array",
         inverter_capacity_mw: 4,

@@ -415,6 +415,12 @@ export async function mockApi(
                 configuration_id: 31,
                 unavailable_reason: "forecast_unavailable",
             });
+        else if (path.endsWith("/code/"))
+            data = answer("PlantCodeOutput", {
+                version: "v0",
+                connection: { state: "none" },
+                proposal: { state: "none" },
+            });
         else if (path.endsWith("/trash/regions/"))
             data = answer("PaginatedTrashedRegionOutputList", paged([]));
         else if (path === "/api/invitations/preview/") data = invitationPreview;

@@ -211,10 +211,7 @@ test("saves from older revisions in a row keep every edit and name what changed"
             : route.fulfill({
                   json: {
                       ...elsewhere(4, 8),
-                      parameters: {
-                          ...elsewhere(4, 8).parameters,
-                          eic: "40W0000000000014",
-                      },
+                      name: "East array renamed",
                   },
               });
     });
@@ -223,8 +220,8 @@ test("saves from older revisions in a row keep every edit and name what changed"
     await page.getByRole("button", { name: "Settings", exact: true }).click();
     const save = page.getByRole("button", { name: "Save technical details" });
     const capacity = page.getByLabel("Inverter capacity (MW AC, optional)");
-    const eic = page.getByLabel("EIC code (optional)");
-    await eic.fill("40W0000000000014");
+    const name = page.getByLabel("Plant name", { exact: true });
+    await name.fill("East array renamed");
     await save.click();
     await expect(page.locator("main").getByRole("alert")).toContainText(
         conflictMessage,
@@ -240,17 +237,17 @@ test("saves from older revisions in a row keep every edit and name what changed"
     );
     await expect(first).toBeVisible();
     await expect(capacity).toHaveValue("6");
-    await expect(eic).toHaveValue("40W0000000000014");
+    await expect(name).toHaveValue("East array renamed");
     await save.click();
     await expect(second).toBeVisible();
     await expect(capacity).toHaveValue("8");
-    await expect(eic).toHaveValue("40W0000000000014");
+    await expect(name).toHaveValue("East array renamed");
     await save.click();
     await expect.poll(() => bodies.length).toBe(3);
     expect(bodies.map((body) => body.expected_revision)).toEqual([1, 2, 3]);
     expect(bodies[2]).toMatchObject({
         inverter_capacity_mw: 8,
-        eic: "40W0000000000014",
+        name: "East array renamed",
     });
     await expect(page.locator("main").getByRole("alert")).toHaveCount(0);
     await expect(first).toHaveCount(0);
@@ -568,6 +565,20 @@ test("Settings technical details save carries no EIC even when a stored code loo
     await page.route("**/sites/", (route) =>
         route.fulfill({ json: paged([{ ...region, plant: saved }]) }),
     );
+    await page.route("**/plants/21/code/", (route) =>
+        route.fulfill({
+            json: {
+                version: "v1",
+                connection: {
+                    state: "connected",
+                    code: stored,
+                    registered_name: "",
+                    revision: 1,
+                },
+                proposal: { state: "none" },
+            },
+        }),
+    );
     const bodies: Record<string, unknown>[] = [];
     await page.route("**/plants/21/", (route) => {
         if (route.request().method() !== "PUT") return route.fallback();
@@ -577,7 +588,8 @@ test("Settings technical details save carries no EIC even when a stored code loo
         });
     });
     const { save } = await openSettings(page);
-    await expect(page.getByLabel(/EIC code/)).toHaveCount(0);
+    const detailsForm = page.locator("form").filter({ has: save });
+    await expect(detailsForm.getByLabel(/EIC code/)).toHaveCount(0);
     await page.getByLabel("Plant name", { exact: true }).fill("Renamed array");
     await save.click();
     await expect.poll(() => bodies.length).toBe(1);
