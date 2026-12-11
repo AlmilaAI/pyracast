@@ -64,7 +64,7 @@ REASONS = {
     "unsupported_mounting": ("Mounting type not supported", "Montaj türü desteklenmiyor"),
     "unsupported_export_limit": (
         "Export limit not supported",
-        "Şebekeye veriş sınırı desteklenmiyor",
+        "Şebekeye veriş s\u0131n\u0131r\u0131 desteklenmiyor",
     ),
     "unsupported_site_equipment": (
         "Storage or other generation on site not supported",

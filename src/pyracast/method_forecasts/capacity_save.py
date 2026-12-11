@@ -212,23 +212,22 @@ def save_capacity(
         if origin == CapacityOrigin.WORKSPACE:
             operation = _prepare_workspace_operation(operation, base, before, plant)
         elif isinstance(operation, Correct) and not operation.row.arrays:
-            target = next((row for row in before if row.entry == operation.row.entry), None)
-            if target is not None:
-                operation = Correct(
-                    replace(
-                        operation.row,
-                        inverter_capacity_mw=target.inverter_capacity_mw,
-                        arrays=target.arrays,
-                        stations=sync_stations(
-                            target.stations,
-                            operation.row.inverter_station_count,
-                            target.inverter_capacity_mw,
-                        ),
-                        storage=target.storage,
-                        other_generation=target.other_generation,
-                        provenance=target.provenance,
-                    )
+            target = before[0]
+            operation = Correct(
+                replace(
+                    operation.row,
+                    inverter_capacity_mw=target.inverter_capacity_mw,
+                    arrays=target.arrays,
+                    stations=sync_stations(
+                        target.stations,
+                        operation.row.inverter_station_count,
+                        target.inverter_capacity_mw,
+                    ),
+                    storage=target.storage,
+                    other_generation=target.other_generation,
+                    provenance=target.provenance,
                 )
+            )
         now = timezone.now()
         after = apply(
             operation,

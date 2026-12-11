@@ -1,5 +1,5 @@
 from collections.abc import Sequence
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal
 from math import isfinite, lcm
 from typing import TYPE_CHECKING, Any, cast
 
@@ -414,8 +414,6 @@ class BaseArrayFormSet(_ArrayFormSetBase):
             if not data or data.get("DELETE"):
                 continue
             active.append((index, form))
-        if not active:
-            raise ValidationError(ARRAY_SHARES_SUM)
 
         has_share = [form.cleaned_data.get("dc_share") is not None for _, form in active]
         has_power = [form.cleaned_data.get("array_dc_mw") is not None for _, form in active]
@@ -423,10 +421,7 @@ class BaseArrayFormSet(_ArrayFormSetBase):
             shares: list[Decimal] = []
             for _, form in active:
                 share = form.cleaned_data["dc_share"]
-                try:
-                    quantized = Decimal(share).quantize(SHARE_QUANTUM)
-                except InvalidOperation as exc:
-                    raise ValidationError(ARRAY_SHARES_SUM) from exc
+                quantized = Decimal(share).quantize(SHARE_QUANTUM)
                 if quantized <= Decimal(0) or quantized > SHARE_ONE:
                     form.add_error("dc_share", ARRAY_SHARES_SUM)
                 shares.append(quantized)

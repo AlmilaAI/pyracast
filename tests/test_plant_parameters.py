@@ -603,9 +603,7 @@ def _accepted_by_values(kwargs: dict[str, Any]) -> bool:
     return True
 
 
-def _accepted_by_declaration_revision(
-    system: System, plant: Plant, kwargs: dict[str, Any]
-) -> bool:
+def _accepted_by_declaration_revision(system: System, plant: Plant, kwargs: dict[str, Any]) -> bool:
     try:
         with transaction.atomic():
             revise_plant_declaration(
@@ -613,7 +611,7 @@ def _accepted_by_declaration_revision(
                 system.tenant.pk,
                 system.region.pk,
                 plant.pk,
-                PlantParameters(name="P", **DECLARED),
+                PlantParameters(name="P", measurement_basis="net_export", production_start=START),
                 **kwargs,
             )
             raise _UndoneError
@@ -1182,7 +1180,7 @@ def test_customer_put_ac_propagation_collapses_adjacent_equal_rows(
         },
     )
     assert saved.status_code == 302, saved.content
-    # Also align row 1's storage/other_generation/provenance with row 2 while keeping row 1 AC at 130.
+    # Align row 1's storage/other_generation/provenance with row 2 while keeping row 1 AC at 130.
     rev = current_capacity(plant.pk).revision
     saved_one = admin_client.post(
         reverse("admin:workspace_plant_layout", args=(system.region.pk, 1)),

@@ -10,7 +10,6 @@ from django.utils.translation import gettext as _
 from django.views.decorators.http import require_http_methods
 
 from pyracast.accounts.authorization import Platform
-from pyracast.errors import ConflictError
 from pyracast.method_forecasts.capacity_save import save_capacity
 from pyracast.plants.capacity import (
     CapacityConflictError,
@@ -156,10 +155,6 @@ def plant_layout_page(
                             "Reload to see the current values."
                         ),
                     )
-                except ConflictError as error:
-                    stale = True
-                    status = 409
-                    add_refusal(row_form, error)
                 except ValidationError as error:
                     status = 400
                     add_refusal(row_form, error)

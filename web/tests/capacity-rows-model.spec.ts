@@ -181,14 +181,20 @@ test("layout and inverter capacity changes count as different row values", async
                 field_sources: {},
             },
         ],
-        field_sources: { export_limit_mw: "declared", dc_capacity_mw: "declared" },
+        field_sources: {
+            export_limit_mw: "assumed",
+            dc_capacity_mw: "derived",
+        },
         state: "past",
         ...overrides,
     });
 
     const base = makeRow(1, "2025-10-23");
     const reorderedSources = makeRow(1, "2025-10-23", {
-        field_sources: { dc_capacity_mw: "declared", export_limit_mw: "declared" },
+        field_sources: {
+            dc_capacity_mw: "derived",
+            export_limit_mw: "assumed",
+        },
     });
     expect(sameCapacity(base, reorderedSources)).toBe(true);
 
@@ -216,8 +222,8 @@ test("layout and inverter capacity changes count as different row values", async
         },
         {
             field_sources: {
-                export_limit_mw: "assumed",
-                dc_capacity_mw: "declared",
+                export_limit_mw: "derived",
+                dc_capacity_mw: "derived",
             },
         },
     ];

@@ -994,8 +994,7 @@ def record_capacity(
             for stored_row, row in zip(stored_rows, rows, strict=True)
             for position, array in enumerate(row.arrays, start=1)
         ]
-        if arrays:
-            PlantCapacityArray.objects.bulk_create(arrays)
+        PlantCapacityArray.objects.bulk_create(arrays)
         stations = [
             PlantCapacityStation(
                 row=stored_row,

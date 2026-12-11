@@ -337,7 +337,11 @@ def test_database_rejects_invalid_capacity_array_mount(
     )
     with transaction.atomic():
         row = PlantCapacityRow.objects.create(
-            capacity=capacity, entry=1, first_day=NOW.date(), dc_capacity_mw=1.0, export_limit_mw=1.0
+            capacity=capacity,
+            entry=1,
+            first_day=NOW.date(),
+            dc_capacity_mw=1.0,
+            export_limit_mw=1.0,
         )
         PlantCapacityArray.objects.create(
             row=row, position=1, dc_share=Decimal("1.000000"), placement="ground", mount="dual_axis"

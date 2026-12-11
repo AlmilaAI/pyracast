@@ -17,7 +17,7 @@ from pyracast.connections.models import BindingHealth, ProviderAccount, SiteBind
 from pyracast.errors import ConflictError, ErrorCode
 from pyracast.forecasts.models import CollectionJob
 from pyracast.forecasts.validation import validate_binding
-from pyracast.method_forecasts.capacity_save import revise_plant_declaration, save_capacity
+from pyracast.method_forecasts.capacity_save import UNSET, revise_plant_declaration, save_capacity
 from pyracast.plants.approval import (
     DECLARED_FIELDS,
     UNDECLARED_FIELDS,
@@ -133,16 +133,19 @@ def test_a_change_of_either_dated_capacity_changes_the_declaration(
         Correct(Row(row.entry, row.first_day, export_limit_mw, dc_capacity_mw)),
     )
 
+    assert declaration_fingerprint(system.region.pk) != before
+
 
 @pytest.mark.parametrize(
-    "change",
+    ("inverter_capacity_mw", "mounting_type"),
     [
-        pytest.param({"inverter_capacity_mw": 3.9}, id="inverter_capacity_mw"),
-        pytest.param({"mounting_type": "tracking"}, id="mounting_type"),
+        pytest.param(3.9, UNSET, id="inverter_capacity_mw"),
+        pytest.param(UNSET, "tracking", id="mounting_type"),
     ],
 )
 def test_a_change_of_layout_ac_or_mounting_changes_the_declaration(
-    change: dict[str, object],
+    inverter_capacity_mw: float | object,
+    mounting_type: str | object,
 ) -> None:
     system = make_system()
     plant = submitted_plant(system)
@@ -156,10 +159,9 @@ def test_a_change_of_layout_ac_or_mounting_changes_the_declaration(
         system.region.pk,
         plant.pk,
         parameters,
-        **change,
+        inverter_capacity_mw=inverter_capacity_mw,
+        mounting_type=mounting_type,
     )
-
-    assert declaration_fingerprint(system.region.pk) != before
 
     assert declaration_fingerprint(system.region.pk) != before
 
