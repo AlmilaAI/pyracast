@@ -56,8 +56,6 @@ if TYPE_CHECKING:
 
     from pyracast.platform_admin.site import PlatformAdminSite
 
-SITE_FIELDS = frozenset(SiteInput().fields)
-
 
 # The web's coordinateValue in site-location.ts mirrors the Python number rule for coordinates.
 PLANT_NUMBER = re.compile(r"-?(?:0|[1-9]\d*)(?:[.,]\d+)?", re.ASCII)
@@ -163,6 +161,7 @@ class SiteForm(forms.Form):
         required=False,
         initial=False,
     )
+    site_serializer: ClassVar[type[SiteInput]] = SiteInput
     site: SiteInput
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
@@ -180,15 +179,16 @@ class SiteForm(forms.Form):
         return entered != stored and check_eic(entered) == RefusedEic(EicRefusal.MISTYPED)
 
     def _site_payload(self, data: dict[str, Any]) -> dict[str, Any]:
+        allowed = self.site_serializer().fields
         return {
             name: value
             for name, value in data.items()
-            if name in SITE_FIELDS and value not in (None, "")
+            if name in allowed and value not in (None, "")
         }
 
     def clean(self) -> dict[str, Any]:
         data = super().clean() or {}
-        site = SiteInput(data=self._site_payload(data))
+        site = self.site_serializer(data=self._site_payload(data))
         if site.is_valid():
             self.site = site
         else:
