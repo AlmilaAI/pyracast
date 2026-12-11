@@ -78,11 +78,16 @@ class RowTrigger:
         create = "CREATE OR REPLACE" if replace else "CREATE"
         return f"{create} FUNCTION {self.function}() RETURNS trigger LANGUAGE plpgsql AS $${body}$$"
 
+    def trigger_sql(self) -> str:
+        return (
+            f"CREATE TRIGGER {self.name} {self.timing} ON {self.table} "
+            f"FOR EACH ROW EXECUTE FUNCTION {self.function}()"
+        )
+
     def create_sql(self) -> list[str]:
         return [
             self.function_sql(self.revisions[0].created_with if self.revisions else self.body),
-            f"CREATE TRIGGER {self.name} {self.timing} ON {self.table} "
-            f"FOR EACH ROW EXECUTE FUNCTION {self.function}()",
+            self.trigger_sql(),
         ]
 
     def body_transition(self, migration: MigrationKey) -> tuple[str, str] | None:
@@ -93,45 +98,15 @@ class RowTrigger:
 
 
 @dataclass(frozen=True)
-class ConstraintTrigger:
-    name: str
-    table: str
-    timing: str
-    function: str
-    body: str
-    migration: MigrationKey
-    deferrable: bool = True
-    initially_deferred: bool = True
-    revisions: tuple[BodyRevision, ...] = ()
-
-    def function_sql(self, body: str, *, replace: bool = False) -> str:
-        create = "CREATE OR REPLACE" if replace else "CREATE"
-        return f"{create} FUNCTION {self.function}() RETURNS trigger LANGUAGE plpgsql AS $${body}$$"
-
-    def defer_clause(self) -> str:
-        if not self.deferrable:
-            return "NOT DEFERRABLE"
+class ConstraintTrigger(RowTrigger):
+    def trigger_sql(self) -> str:
         return (
-            "DEFERRABLE INITIALLY DEFERRED"
-            if self.initially_deferred
-            else "DEFERRABLE INITIALLY IMMEDIATE"
+            f"CREATE CONSTRAINT TRIGGER {self.name} {self.timing} ON {self.table} "
+            f"DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION {self.function}()"
         )
 
-    def create_sql(self) -> list[str]:
-        return [
-            self.function_sql(self.revisions[0].created_with if self.revisions else self.body),
-            f"CREATE CONSTRAINT TRIGGER {self.name} {self.timing} ON {self.table} "
-            f"{self.defer_clause()} FOR EACH ROW EXECUTE FUNCTION {self.function}()",
-        ]
 
-    def body_transition(self, migration: MigrationKey) -> tuple[str, str] | None:
-        return _body_transition(self.revisions, self.body, migration)
-
-    def drop_sql(self) -> list[str]:
-        return [f"DROP TRIGGER {self.name} ON {self.table}", f"DROP FUNCTION {self.function}()"]
-
-
-type SchemaObject = Extension | CompositeForeignKey | RowTrigger | ConstraintTrigger
+type SchemaObject = Extension | CompositeForeignKey | RowTrigger
 
 
 NAMING = {
@@ -1178,7 +1153,7 @@ def operations(app_label: str, migration: str) -> list[Operation]:
     revised = [
         (item, transition)
         for item in SCHEMA_OBJECTS
-        if isinstance(item, (RowTrigger, ConstraintTrigger))
+        if isinstance(item, RowTrigger)
         and (transition := item.body_transition((app_label, migration))) is not None
     ]
     if revised:

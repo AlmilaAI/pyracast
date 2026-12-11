@@ -1,6 +1,6 @@
 from collections.abc import Sequence
 from decimal import Decimal, InvalidOperation
-from math import isfinite
+from math import isfinite, lcm
 from typing import TYPE_CHECKING, Any, cast
 
 from django import forms
@@ -8,6 +8,7 @@ from django.core.exceptions import ValidationError
 from django.forms import BaseFormSet, formset_factory
 from django.utils.translation import gettext_lazy as _
 
+from pyracast.forecast_method.method import OPEN_BLEND_V2_TRACKER
 from pyracast.plants.capacity import (
     AC_MATCH_TOLERANCE,
     ARRAY_SHARES_SUM,
@@ -37,7 +38,12 @@ from pyracast.platform_admin.plants import format_plain_decimal_value
 CHOOSE_YES_OR_NO = _("Choose yes or no.")
 SHARE_OR_POWER_ONLY = _("Enter either DC share for every array or DC power for every array.")
 ARRAY_POWERS_SUM = _("Array DC powers must sum to the row panel capacity.")
+ARRAY_SHARE_TOO_SMALL = _("Each array must have a share above 0.")
 OTHER_MOUNT_DESCRIPTION_REQUIRED = _("Enter a short description of the mount.")
+STORAGE_DETAIL_NOT_ALLOWED = _("Leave storage details blank when storage on site is no.")
+OTHER_GENERATION_DETAIL_NOT_ALLOWED = _(
+    "Leave other generation details blank when other generation on site is no."
+)
 STATION_NUMBERS_CONTIGUOUS = _("Station numbers must run 1 to %(count)s without gaps.")
 STATION_AC_MISMATCH = _(
     "Station AC total (%(sum)s MW) must match declared inverter capacity (%(total)s MW)."
@@ -96,11 +102,17 @@ def _parse_field_list(raw: str, allowed: tuple[str, ...]) -> set[str]:
 
 
 def hamilton_shares(powers: Sequence[Decimal]) -> list[Decimal]:
-    total = sum(powers, Decimal(0))
+    ratios = [power.as_integer_ratio() for power in powers]
+    scale = lcm(*(denominator for _, denominator in ratios))
+    scaled = [numerator * (scale // denominator) for numerator, denominator in ratios]
+    total = sum(scaled)
     units = 1_000_000
-    exact = [(power * units) / total for power in powers]
-    floors = [int(value) for value in exact]
-    remainders = [value - floor for value, floor in zip(exact, floors, strict=True)]
+    floors: list[int] = []
+    remainders: list[int] = []
+    for value in scaled:
+        floor, remainder = divmod(value * units, total)
+        floors.append(floor)
+        remainders.append(remainder)
     shortfall = units - sum(floors)
     order = sorted(range(len(powers)), key=lambda index: (-remainders[index], index))
     for index in order[:shortfall]:
@@ -177,33 +189,42 @@ class LayoutRowForm(forms.Form):
 
         data["inverter_capacity_mw"] = _check_positive(self, data, "inverter_capacity_mw")
 
-        storage_on = data.get("storage_present") == "yes"
-        data["storage_bool"] = storage_on if data.get("storage_present") in ("yes", "no") else None
-        if storage_on:
+        storage_present = data.get("storage_present")
+        data["storage_bool"] = (
+            storage_present == "yes" if storage_present in ("yes", "no") else None
+        )
+        if storage_present == "yes":
             data["storage_power_mw"] = _check_positive(self, data, "storage_power_mw")
             data["storage_energy_mwh"] = _check_positive(self, data, "storage_energy_mwh")
-        else:
-            data["storage_power_mw"] = None
-            data["storage_energy_mwh"] = None
-            data["storage_coupling"] = ""
-            data["storage_charges_from_grid"] = ""
-            data["storage_in_licence"] = ""
-            data["storage_in_market_unit"] = ""
+        elif storage_present == "no":
+            for field in (
+                "storage_power_mw",
+                "storage_energy_mwh",
+                "storage_coupling",
+                "storage_charges_from_grid",
+                "storage_in_licence",
+                "storage_in_market_unit",
+            ):
+                if data.get(field) not in (None, ""):
+                    self.add_error(field, STORAGE_DETAIL_NOT_ALLOWED)
 
-        other_on = data.get("other_generation_present") == "yes"
-        data["other_bool"] = (
-            other_on if data.get("other_generation_present") in ("yes", "no") else None
-        )
-        if other_on:
+        other_present = data.get("other_generation_present")
+        data["other_bool"] = other_present == "yes" if other_present in ("yes", "no") else None
+        if other_present == "yes":
             data["other_generation_kind"] = (data.get("other_generation_kind") or "").strip()
             data["other_generation_power_mw"] = _check_positive(
                 self, data, "other_generation_power_mw"
             )
-        else:
-            data["other_generation_kind"] = ""
-            data["other_generation_power_mw"] = None
-            data["other_generation_in_licence"] = ""
-            data["other_generation_in_market_unit"] = ""
+        elif other_present == "no":
+            data["other_generation_kind"] = (data.get("other_generation_kind") or "").strip()
+            for field in (
+                "other_generation_kind",
+                "other_generation_power_mw",
+                "other_generation_in_licence",
+                "other_generation_in_market_unit",
+            ):
+                if data.get(field) not in (None, ""):
+                    self.add_error(field, OTHER_GENERATION_DETAIL_NOT_ALLOWED)
 
         return data
 
@@ -427,6 +448,8 @@ class BaseArrayFormSet(_ArrayFormSetBase):
             if abs(sum(powers, Decimal(0)) - row_dc) > POWER_SUM_TOLERANCE:
                 raise ValidationError(ARRAY_POWERS_SUM)
             shares = hamilton_shares(powers)
+            if any(share <= Decimal(0) for share in shares):
+                raise ValidationError(ARRAY_SHARE_TOO_SMALL)
             derived_shares = True
         else:
             raise ValidationError(SHARE_OR_POWER_ONLY)
@@ -437,19 +460,26 @@ class BaseArrayFormSet(_ArrayFormSetBase):
             original = self.original_arrays[index] if index < len(self.original_arrays) else None
             assumed = _parse_field_list(data.get("assumed_fields") or "", ARRAY_PROVENANCE_FIELDS)
             derived = _parse_field_list(data.get("derived_fields") or "", ARRAY_PROVENANCE_FIELDS)
+            mount = data["mount"]
             thermal_class = data.get("thermal_class") or None
             thermal_assumed = False
-            if thermal_class is None:
-                thermal_class = (
-                    ThermalClass.SEMI_INTEGRATED
-                    if data["placement"] == ArrayPlacement.ROOF
-                    else ThermalClass.FREESTANDING
-                )
-                thermal_assumed = True
+            gamma_pdc = data.get("gamma_pdc")
+            gamma_assumed = False
+            if mount in (MountKind.FIXED, MountKind.SINGLE_AXIS):
+                if thermal_class is None:
+                    thermal_class = (
+                        ThermalClass.SEMI_INTEGRATED
+                        if data["placement"] == ArrayPlacement.ROOF
+                        else ThermalClass.FREESTANDING
+                    )
+                    thermal_assumed = True
+                if gamma_pdc is None:
+                    gamma_pdc = OPEN_BLEND_V2_TRACKER.gamma_pdc
+                    gamma_assumed = True
             candidate = CapacityArray(
                 dc_share=share,
                 placement=data["placement"],
-                mount=data["mount"],
+                mount=mount,
                 tilt=data.get("tilt"),
                 azimuth=data.get("azimuth"),
                 axis_azimuth=data.get("axis_azimuth"),
@@ -459,7 +489,7 @@ class BaseArrayFormSet(_ArrayFormSetBase):
                 other_description=data.get("other_description") or "",
                 bifacial=_parse_tristate(data.get("bifacial") or ""),
                 bifaciality=data.get("bifaciality"),
-                gamma_pdc=data.get("gamma_pdc"),
+                gamma_pdc=gamma_pdc,
                 thermal_class=thermal_class,
             )
             provenance: dict[str, str] = {}
@@ -473,6 +503,8 @@ class BaseArrayFormSet(_ArrayFormSetBase):
                 provenance["dc_share"] = "derived"
             if thermal_assumed:
                 provenance["thermal_class"] = "assumed"
+            if gamma_assumed:
+                provenance["gamma_pdc"] = "assumed"
             built.append(
                 CapacityArray(
                     dc_share=candidate.dc_share,

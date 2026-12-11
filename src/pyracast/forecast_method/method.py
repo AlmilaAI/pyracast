@@ -40,9 +40,10 @@ _DAY = timedelta(days=1)
 _SHARE_SUM_TOLERANCE = 1e-9
 
 # The geometry every plant was assumed to have before arrays could be declared.
+OPEN_BLEND_V2_MOUNT = SingleAxisMount(axis_azimuth=180.0, gcr=0.45, max_angle=55.0, backtrack=True)
 OPEN_BLEND_V2_TRACKER = PanelArray(
     1.0,
-    SingleAxisMount(axis_azimuth=180.0, gcr=0.45, max_angle=55.0, backtrack=True),
+    OPEN_BLEND_V2_MOUNT,
     gamma_pdc=-0.0035,
     u_c=29.0,
     u_v=0.0,

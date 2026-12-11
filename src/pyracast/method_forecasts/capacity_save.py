@@ -21,6 +21,7 @@ from pyracast.plants.calibration_runs import SupersedeReason, supersede_open_run
 from pyracast.plants.capacity import (
     POSITIVE_CAPACITY,
     Add,
+    CapacityStation,
     Correct,
     DeclareLayout,
     Operation,
@@ -36,6 +37,7 @@ from pyracast.plants.capacity import (
     local_day,
     reconcile_station_ac,
     record_capacity,
+    station_count_is_valid,
     sync_stations,
 )
 from pyracast.plants.events import record_plant_event
@@ -81,6 +83,16 @@ def _load_capacity(plant: Plant, revision: int | None = None) -> PlantCapacity |
     return query.filter(revision=revision).first()
 
 
+def _synced_stations(
+    existing: tuple[CapacityStation, ...],
+    count: int | None,
+    inverter_capacity_mw: float | None,
+) -> tuple[CapacityStation, ...]:
+    if not station_count_is_valid(count):
+        return existing
+    return sync_stations(existing, count, inverter_capacity_mw)
+
+
 def _prepare_workspace_operation(
     operation: Operation,
     base: tuple[Row, ...],
@@ -104,7 +116,7 @@ def _prepare_workspace_operation(
                 entry=highest + 1,
                 inverter_capacity_mw=inherited.inverter_capacity_mw,
                 arrays=inherited.arrays,
-                stations=sync_stations(
+                stations=_synced_stations(
                     (), row.inverter_station_count, inherited.inverter_capacity_mw
                 ),
                 storage=inherited.storage,
@@ -115,8 +127,9 @@ def _prepare_workspace_operation(
             row = replace(
                 row,
                 entry=highest + 1,
-                stations=row.stations
-                or sync_stations((), row.inverter_station_count, row.inverter_capacity_mw),
+                stations=_synced_stations(
+                    row.stations, row.inverter_station_count, row.inverter_capacity_mw
+                ),
             )
         return Add(row)
     if isinstance(operation, Correct):
@@ -137,7 +150,7 @@ def _prepare_workspace_operation(
                     operation.row,
                     inverter_capacity_mw=target.inverter_capacity_mw,
                     arrays=target.arrays,
-                    stations=sync_stations(
+                    stations=_synced_stations(
                         target.stations,
                         operation.row.inverter_station_count,
                         target.inverter_capacity_mw,
@@ -147,6 +160,16 @@ def _prepare_workspace_operation(
                     provenance=target.provenance,
                 )
                 return Correct(row)
+            return Correct(
+                replace(
+                    operation.row,
+                    stations=_synced_stations(
+                        operation.row.stations,
+                        operation.row.inverter_station_count,
+                        operation.row.inverter_capacity_mw,
+                    ),
+                )
+            )
     return operation
 
 
@@ -298,6 +321,12 @@ def revise_plant_declaration(
                     else row
                     for row in updated_rows
                 ]
+
+        collapsed_rows: list[Row] = []
+        for row in updated_rows:
+            if not collapsed_rows or collapsed_rows[-1].values != row.values:
+                collapsed_rows.append(row)
+        updated_rows = collapsed_rows
 
         layout_changed = tuple(updated_rows) != before_rows
         current_params = declared_parameters(plant)

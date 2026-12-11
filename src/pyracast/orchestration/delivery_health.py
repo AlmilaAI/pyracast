@@ -61,7 +61,7 @@ from pyracast.orchestration import waiting_steps as waiting
 from pyracast.orchestration.kinds import QUEUES
 from pyracast.orchestration.restore_hold import standing_hold
 from pyracast.plants import training
-from pyracast.plants.layout import unserved_region_ids
+from pyracast.plants.layout import unserved_plants
 from pyracast.plants.models import CalibrationRun, CalibrationStatus, Plant, active_plant
 from pyracast.regions.models import Region, RegionStatus, active_region
 
@@ -159,8 +159,10 @@ def _steps_waiting(window: Window) -> Q:
 
 
 def _not_forecast_yet(_: Window) -> Q:
-    return _regions(
-        unserved_region_ids(Plant.objects.active().filter(region__status=RegionStatus.APPROVED))
+    return Q(
+        pk__in=unserved_plants(
+            Plant.objects.active().filter(region__status=RegionStatus.APPROVED)
+        ).values("region_id")
     )
 
 

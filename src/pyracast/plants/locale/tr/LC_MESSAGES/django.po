@@ -252,6 +252,9 @@ msgstr "Tek eksenli takip"
 msgid "Start"
 msgstr "Başlangıç"
 
+msgid "Station numbers must match the inverter station count."
+msgstr "İstasyon numaraları inverter istasyonu sayısıyla eşleşmelidir."
+
 msgid "Storage or other generation on site not supported"
 msgstr "Sahada depolama veya başka üretim desteklenmiyor"
 

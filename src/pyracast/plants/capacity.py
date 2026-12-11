@@ -18,8 +18,7 @@ from django.utils.translation import gettext_lazy as _
 
 from pyracast.accounts.authorization import Platform, WorkspaceAccess
 from pyracast.errors import ConflictError, DomainError, ErrorCode
-from pyracast.forecast_method.contract import SingleAxisMount
-from pyracast.forecast_method.method import OPEN_BLEND_V2_TRACKER
+from pyracast.forecast_method.method import OPEN_BLEND_V2_MOUNT, OPEN_BLEND_V2_TRACKER
 from pyracast.plants.models import (
     MOST_INVERTER_STATIONS,
     ArrayPlacement,
@@ -39,6 +38,7 @@ from pyracast.regions.models import Region
 POSITIVE_CAPACITY = _("Enter a value above 0.")
 NONNEGATIVE_CAPACITY = _("Enter 0 or a higher value.")
 STATION_COUNT_RANGE = _("Enter a whole number from 1 to 100.")
+STATION_NUMBERS_MATCH = _("Station numbers must match the inverter station count.")
 EARLIER_DAY = _("Choose today or an earlier day.")
 BEFORE_PRODUCTION = _("Choose the production start date or a later day.")
 DUPLICATE_DAY = _("There is already a change on this day.")
@@ -132,9 +132,7 @@ class OtherGenerationSpec:
 
 def assumed_array_for_mounting(mounting_type: str) -> CapacityArray:
     if mounting_type == MountingType.TRACKING:
-        mount = OPEN_BLEND_V2_TRACKER.mount
-        if not isinstance(mount, SingleAxisMount):
-            raise TypeError("Expected single-axis tracker contract")
+        mount = OPEN_BLEND_V2_MOUNT
         return CapacityArray(
             dc_share=SHARE_ONE,
             placement=ArrayPlacement.GROUND,
@@ -483,7 +481,11 @@ def check_rows(
             raise DomainError(
                 ErrorCode.INVALID_REQUEST, STATION_COUNT_RANGE, field="inverter_station_count"
             )
-        if not row.arrays or sum((a.dc_share for a in row.arrays), Decimal(0)) != SHARE_ONE:
+        if (
+            not row.arrays
+            or any(array.dc_share <= Decimal(0) for array in row.arrays)
+            or sum((a.dc_share for a in row.arrays), Decimal(0)) != SHARE_ONE
+        ):
             raise DomainError(ErrorCode.INVALID_REQUEST, ARRAY_SHARES_SUM, field="arrays")
         expected_numbers = (
             ()
@@ -491,9 +493,7 @@ def check_rows(
             else tuple(range(1, row.inverter_station_count + 1))
         )
         if tuple(s.number for s in row.stations) != expected_numbers:
-            raise DomainError(
-                ErrorCode.INVALID_REQUEST, STATION_COUNT_RANGE, field="inverter_station_count"
-            )
+            raise DomainError(ErrorCode.INVALID_REQUEST, STATION_NUMBERS_MATCH, field="stations")
     for previous, row in pairwise(ordered):
         if previous.first_day == row.first_day:
             conflicting_entry = row.entry if previous.entry == changed_entry else previous.entry

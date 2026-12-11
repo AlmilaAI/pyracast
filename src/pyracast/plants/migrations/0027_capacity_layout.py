@@ -91,58 +91,56 @@ def _provenance_breach(fields: tuple[str, ...]) -> str:
     )
 
 
-def _assumed_array_kwargs(mounting_type: str) -> dict[str, Any]:
-    if mounting_type == "tracking":
-        return {
-            "dc_share": Decimal("1.000000"),
-            "placement": "ground",
-            "mount": "single_axis",
-            "tilt": None,
-            "azimuth": None,
-            "axis_azimuth": 180.0,
-            "gcr": 0.45,
-            "max_angle": 55.0,
-            "backtrack": True,
-            "other_description": "",
-            "bifacial": None,
-            "bifaciality": None,
-            "gamma_pdc": -0.0035,
-            "thermal_class": "freestanding",
-            "provenance": {
-                "placement": "assumed",
-                "axis_azimuth": "assumed",
-                "gcr": "assumed",
-                "max_angle": "assumed",
-                "backtrack": "assumed",
-                "gamma_pdc": "assumed",
-                "thermal_class": "assumed",
-            },
-        }
-    if mounting_type == "fixed":
-        return {
-            "dc_share": Decimal("1.000000"),
-            "placement": "ground",
-            "mount": "fixed",
-            "tilt": 30.0,
-            "azimuth": 180.0,
-            "axis_azimuth": None,
-            "gcr": None,
-            "max_angle": None,
-            "backtrack": None,
-            "other_description": "",
-            "bifacial": None,
-            "bifaciality": None,
-            "gamma_pdc": -0.0035,
-            "thermal_class": "freestanding",
-            "provenance": {
-                "placement": "assumed",
-                "tilt": "assumed",
-                "azimuth": "assumed",
-                "gamma_pdc": "assumed",
-                "thermal_class": "assumed",
-            },
-        }
-    raise RuntimeError(f"Unexpected mounting_type during layout backfill: {mounting_type!r}")
+_ASSUMED_ARRAYS: dict[str, dict[str, Any]] = {
+    "tracking": {
+        "dc_share": Decimal("1.000000"),
+        "placement": "ground",
+        "mount": "single_axis",
+        "tilt": None,
+        "azimuth": None,
+        "axis_azimuth": 180.0,
+        "gcr": 0.45,
+        "max_angle": 55.0,
+        "backtrack": True,
+        "other_description": "",
+        "bifacial": None,
+        "bifaciality": None,
+        "gamma_pdc": -0.0035,
+        "thermal_class": "freestanding",
+        "provenance": {
+            "placement": "assumed",
+            "axis_azimuth": "assumed",
+            "gcr": "assumed",
+            "max_angle": "assumed",
+            "backtrack": "assumed",
+            "gamma_pdc": "assumed",
+            "thermal_class": "assumed",
+        },
+    },
+    "fixed": {
+        "dc_share": Decimal("1.000000"),
+        "placement": "ground",
+        "mount": "fixed",
+        "tilt": 30.0,
+        "azimuth": 180.0,
+        "axis_azimuth": None,
+        "gcr": None,
+        "max_angle": None,
+        "backtrack": None,
+        "other_description": "",
+        "bifacial": None,
+        "bifaciality": None,
+        "gamma_pdc": -0.0035,
+        "thermal_class": "freestanding",
+        "provenance": {
+            "placement": "assumed",
+            "tilt": "assumed",
+            "azimuth": "assumed",
+            "gamma_pdc": "assumed",
+            "thermal_class": "assumed",
+        },
+    },
+}
 
 
 def backfill_layout(apps: Apps, schema_editor: BaseDatabaseSchemaEditor) -> None:
@@ -168,17 +166,11 @@ def backfill_layout(apps: Apps, schema_editor: BaseDatabaseSchemaEditor) -> None
             mounting_type = cfg.mounting_type
             inverter_ac = cfg.inverter_capacity_mw
         else:
-            submission = (
-                submission_model._default_manager.using(alias).filter(plant_id=plant.pk).first()
-            )
-            if submission is None:
-                raise RuntimeError(
-                    f"Plant {plant.pk} has capacity rows without configuration or submission."
-                )
+            submission = submission_model._default_manager.using(alias).get(plant_id=plant.pk)
             mounting_type = submission.mounting_type
             inverter_ac = submission.inverter_capacity_mw
 
-        array_fields = _assumed_array_kwargs(mounting_type)
+        array_fields = _ASSUMED_ARRAYS[mounting_type]
         plant_rows = list(
             row_model._default_manager.using(alias)
             .filter(capacity__plant_id=plant.pk)
@@ -194,10 +186,8 @@ def backfill_layout(apps: Apps, schema_editor: BaseDatabaseSchemaEditor) -> None
                 for number in range(1, row.inverter_station_count + 1):
                     stations_to_create.append(station_model(row_id=row.pk, number=number))
 
-    if arrays_to_create:
-        array_model._default_manager.using(alias).bulk_create(arrays_to_create)
-    if stations_to_create:
-        station_model._default_manager.using(alias).bulk_create(stations_to_create)
+    array_model._default_manager.using(alias).bulk_create(arrays_to_create)
+    station_model._default_manager.using(alias).bulk_create(stations_to_create)
 
 
 def restore_configuration_mounting_and_ac(
@@ -207,35 +197,27 @@ def restore_configuration_mounting_and_ac(
     plant_model: Any = apps.get_model("plants", "Plant")
     config_model: Any = apps.get_model("plants", "PlantConfiguration")
     submission_model: Any = apps.get_model("plants", "PlantSubmission")
-    capacity_model: Any = apps.get_model("plants", "PlantCapacity")
     row_model: Any = apps.get_model("plants", "PlantCapacityRow")
     array_model: Any = apps.get_model("plants", "PlantCapacityArray")
 
     for plant in plant_model._default_manager.using(alias).order_by("pk"):
-        latest = (
-            capacity_model._default_manager.using(alias)
-            .filter(plant_id=plant.pk)
-            .order_by("-revision")
+        latest_row = (
+            row_model._default_manager.using(alias)
+            .filter(capacity__plant_id=plant.pk)
+            .order_by("-capacity__revision", "-first_day")
             .first()
         )
         mounting_type = "fixed"
         inverter_ac: float | None = None
-        if latest is not None:
-            latest_row = (
-                row_model._default_manager.using(alias)
-                .filter(capacity_id=latest.pk)
-                .order_by("-first_day")
-                .first()
+        if latest_row is not None:
+            inverter_ac = latest_row.inverter_capacity_mw
+            mounts = list(
+                array_model._default_manager.using(alias)
+                .filter(row_id=latest_row.pk)
+                .values_list("mount", flat=True)
             )
-            if latest_row is not None:
-                inverter_ac = latest_row.inverter_capacity_mw
-                mounts = list(
-                    array_model._default_manager.using(alias)
-                    .filter(row_id=latest_row.pk)
-                    .values_list("mount", flat=True)
-                )
-                if mounts == ["single_axis"]:
-                    mounting_type = "tracking"
+            if mounts == ["single_axis"]:
+                mounting_type = "tracking"
         config_model._default_manager.using(alias).filter(plant_id=plant.pk).update(
             mounting_type=mounting_type, inverter_capacity_mw=inverter_ac
         )

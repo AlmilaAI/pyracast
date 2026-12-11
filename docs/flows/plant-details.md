@@ -34,8 +34,9 @@ How technical details, dated capacity and location change (`src/pyracast/plants/
   workspace roles read the in-force row's layout lines directly under the current row of the Capacity list.
 - Platform administrators declare any row's full layout via the console per-row layout page
   (`/admin/plants/<region_id>/capacity/<entry>/layout/`, `DeclareLayout`), entering exact shares or per-array
-  DC powers converted via Hamilton largest-remainder (`dc_share` marked `derived`). On an approved plant the
-  console layout form keeps `first_day` and `dc_capacity_mw` read-only and refuses changes to them.
+  DC powers converted via Hamilton largest-remainder (`dc_share` marked `derived`). The console layout form
+  always keeps `first_day` and `dc_capacity_mw` read-only and refuses changes to them (on a plant awaiting
+  its first approval, row 1's date and panel capacity are edited on Edit plant).
 - A save is refused on the field when a value is invalid, and as stale when its row or that row's
   neighbours changed since it was read. A correction states the row's station count; null clears it.
 - A save that records a new revision supersedes open calibration runs; repeating the list as it stands

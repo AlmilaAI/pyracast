@@ -1148,6 +1148,9 @@ msgstr ""
 "Her hesabın anahtarı ve günlük istek bütçesi, onu kullanan tüm santrallerce "
 "paylaşılır."
 
+msgid "Each array must have a share above 0."
+msgstr "Her dizinin payı 0'dan büyük olmalıdır."
+
 msgid "Edit forecast details"
 msgstr "Tahmin bilgilerini düzenle"
 
@@ -1795,6 +1798,13 @@ msgstr ""
 
 msgid "Leave empty to list market units for this organization."
 msgstr "Bu kuruluşun piyasa birimlerini listelemek için boş bırakın."
+
+msgid ""
+"Leave other generation details blank when other generation on site is no."
+msgstr "Sahada başka üretim yoksa diğer üretim bilgilerini boş bırakın."
+
+msgid "Leave storage details blank when storage on site is no."
+msgstr "Sahada depolama yoksa depolama bilgilerini boş bırakın."
 
 msgid "Left"
 msgstr "Ayrıldı"

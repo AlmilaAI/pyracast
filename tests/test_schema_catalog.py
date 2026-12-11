@@ -101,7 +101,7 @@ def test_triggers_and_their_functions_equal_the_declared_schema_objects() -> Non
             item.name,
             (
                 f"CREATE CONSTRAINT TRIGGER {item.name} {item.timing} ON public.{item.table} "
-                f"{item.defer_clause()} FOR EACH ROW EXECUTE FUNCTION {item.function}()"
+                f"DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION {item.function}()"
                 if isinstance(item, ConstraintTrigger)
                 else f"CREATE TRIGGER {item.name} {item.timing} ON public.{item.table} "
                 f"FOR EACH ROW EXECUTE FUNCTION {item.function}()"

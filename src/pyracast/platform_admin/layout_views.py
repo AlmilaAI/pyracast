@@ -19,7 +19,7 @@ from pyracast.plants.capacity import (
     with_latest_capacity,
 )
 from pyracast.plants.layout import layout_refusal, method_serves_rows
-from pyracast.plants.models import MountKind, Plant
+from pyracast.plants.models import ArrayPlacement, MountKind, Plant
 from pyracast.platform_admin.forms import add_refusal
 from pyracast.platform_admin.layout_forms import (
     ArrayFormSet,
@@ -53,13 +53,19 @@ def _draft_not_forecast_yet(data: QueryDict, all_rows: tuple[Row, ...], entry: i
     index = active_indices[0]
     if data.get(f"arrays-{index}-mount") != MountKind.SINGLE_AXIS:
         return True
+    gamma = data.get(f"arrays-{index}-gamma_pdc", "")
+    thermal = data.get(f"arrays-{index}-thermal_class", "")
+    placement = data.get(f"arrays-{index}-placement", "")
+    thermal_served = thermal == "freestanding" or (
+        thermal == "" and placement != ArrayPlacement.ROOF
+    )
     if (
         data.get(f"arrays-{index}-axis_azimuth") not in ("180", "180.0", "180,0")
         or data.get(f"arrays-{index}-gcr") not in ("0.45", "0,45")
         or data.get(f"arrays-{index}-max_angle") not in ("55", "55.0", "55,0")
         or data.get(f"arrays-{index}-backtrack") != "yes"
-        or data.get(f"arrays-{index}-gamma_pdc") not in ("-0.0035", "-0,0035")
-        or data.get(f"arrays-{index}-thermal_class") != "freestanding"
+        or gamma not in ("", "-0.0035", "-0,0035")
+        or not thermal_served
     ):
         return True
     other_rows = [row for row in all_rows if row.entry != entry]

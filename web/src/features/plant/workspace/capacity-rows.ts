@@ -27,11 +27,47 @@ export function stationCount(text: string): number | null | undefined {
     return count >= 1 && count <= mostStations ? count : undefined;
 }
 
+function sameData(left: unknown, right: unknown): boolean {
+    if (left === right) return true;
+    if (
+        typeof left !== "object" ||
+        typeof right !== "object" ||
+        left === null ||
+        right === null
+    ) {
+        return false;
+    }
+    if (Array.isArray(left) || Array.isArray(right)) {
+        return (
+            Array.isArray(left) &&
+            Array.isArray(right) &&
+            left.length === right.length &&
+            left.every((item, index) => sameData(item, right[index]))
+        );
+    }
+    const leftEntries = Object.entries(left);
+    const rightRecord = right as Record<string, unknown>;
+    return (
+        leftEntries.length === Object.keys(rightRecord).length &&
+        leftEntries.every(
+            ([key, value]) =>
+                Object.hasOwn(rightRecord, key) &&
+                sameData(value, rightRecord[key]),
+        )
+    );
+}
+
 function sameValues(left: CapacityRow, right: CapacityRow) {
     return (
         left.export_limit_mw === right.export_limit_mw &&
         left.dc_capacity_mw === right.dc_capacity_mw &&
-        left.inverter_station_count === right.inverter_station_count
+        left.inverter_capacity_mw === right.inverter_capacity_mw &&
+        left.inverter_station_count === right.inverter_station_count &&
+        sameData(left.arrays, right.arrays) &&
+        sameData(left.stations, right.stations) &&
+        sameData(left.storage, right.storage) &&
+        sameData(left.other_generation, right.other_generation) &&
+        sameData(left.field_sources, right.field_sources)
     );
 }
 

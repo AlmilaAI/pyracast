@@ -178,15 +178,16 @@ class SiteForm(forms.Form):
         stored = normalize_eic(str(self.initial.get("eic") or ""))
         return entered != stored and check_eic(entered) == RefusedEic(EicRefusal.MISTYPED)
 
+    def _site_payload(self, data: dict[str, Any]) -> dict[str, Any]:
+        return {
+            name: value
+            for name, value in data.items()
+            if name in SITE_FIELDS and value not in (None, "")
+        }
+
     def clean(self) -> dict[str, Any]:
         data = super().clean() or {}
-        site = SiteInput(
-            data={
-                name: value
-                for name, value in data.items()
-                if name in SITE_FIELDS and value not in (None, "")
-            }
-        )
+        site = SiteInput(data=self._site_payload(data))
         if site.is_valid():
             self.site = site
         else:
@@ -215,32 +216,23 @@ class PlantDetailsForm(SiteForm):
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         self._custom_layout = bool(kwargs.pop("custom_layout", False))
+        self._preserved_export_limit = bool(kwargs.pop("preserved_export_limit", False))
         super().__init__(*args, **kwargs)
         day = self.fields["capacities_from"]
         day.required = True
         day.label = gettext_lazy("These values apply from")
         if self._custom_layout:
             self.fields.pop("mounting_type", None)
+        if self._preserved_export_limit:
+            self.fields.pop("export_limit_mw", None)
 
-    def clean(self) -> dict[str, Any]:
-        if not self._custom_layout:
-            return super().clean()
-        data = forms.Form.clean(self) or {}
-        payload = {
-            name: value
-            for name, value in data.items()
-            if name in SITE_FIELDS and value not in (None, "")
-        }
-        payload["mounting_type"] = MountingType.FIXED
-        site = SiteInput(data=payload)
-        if site.is_valid():
-            self.site = site
-        else:
-            for name, errors in site.errors.items():
-                field = name if name in self.fields else None
-                if field not in self.errors:
-                    self.add_error(field, errors)
-        return data
+    def _site_payload(self, data: dict[str, Any]) -> dict[str, Any]:
+        payload = super()._site_payload(data)
+        if self._custom_layout:
+            payload["mounting_type"] = MountingType.FIXED
+        if self._preserved_export_limit:
+            payload["export_limit_mw"] = 1.0
+        return payload
 
 
 class ForecastDetailsForm(forms.Form):
@@ -323,10 +315,13 @@ def save_plant_details(
             )
         else:
             arrays = earliest.arrays
+        export_limit = (
+            earliest.export_limit_mw if form._preserved_export_limit else values.export_limit_mw
+        )
         row = Row(
             earliest.entry,
             cast(date, values.first_day),
-            values.export_limit_mw,
+            export_limit,
             values.dc_capacity_mw,
             earliest.inverter_station_count,
             inverter_capacity_mw=new_ac,
@@ -410,9 +405,11 @@ def plant_details_page(
     )
     capacity = plant_capacity(plant)
     details = plant_details(region, plant, capacity)
+    earliest_limit = details.get("export_limit_mw")
     form = PlantDetailsForm(
         form_data(request),
         custom_layout=details.get("mounting_type") is None,
+        preserved_export_limit=earliest_limit is None or earliest_limit == 0,
         initial={
             **{name: format_plain_decimal_value(value) for name, value in details.items()},
             "expected_version": details_version(region, details),

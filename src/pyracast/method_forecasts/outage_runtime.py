@@ -77,6 +77,7 @@ from pyracast.plants.capacity import (
     capacity_rows,
     covering,
     current_capacity,
+    first_capacity_day,
     in_force,
     latest_capacity,
 )
@@ -275,10 +276,12 @@ def _evidence_floor(
     *,
     rows: tuple[Row, ...] | None = None,
 ) -> date:
-    if rows is None:
-        capacity = latest_capacity(configuration.plant_id)
-        rows = capacity_rows(capacity) if capacity is not None else ()
-    first = max(today - MAX_HISTORY, rows[0].first_day) if rows else today
+    first_day = (
+        first_capacity_day(configuration.plant_id)
+        if rows is None
+        else (rows[0].first_day if rows else None)
+    )
+    first = max(today - MAX_HISTORY, first_day) if first_day is not None else today
     binding = configuration.binding
     if binding is not None and binding.installation_date is not None:
         first = max(first, binding.installation_date)
