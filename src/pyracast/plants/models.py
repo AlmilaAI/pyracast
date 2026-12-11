@@ -389,7 +389,7 @@ class ProductionObservation(models.Model):
             ),
             choices_check("quality", ObservationQuality),
             ExclusionConstraint(
-                name="%(class)s_plant_run_interval_excl",
+                name="%(class)s_plant_interval_excl",
                 condition=Q(is_current=True, is_reverted=False),
                 expressions=(
                     ("plant", RangeOperators.EQUAL),

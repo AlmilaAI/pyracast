@@ -921,7 +921,7 @@ erDiagram
 - `productionobservation_ends_at_chk`: `CHECK (("ends_at" = ("starts_at" + '0:30:00'::interval) OR "ends_at" = ("starts_at" + '1:00:00'::interval)))`
 - `productionobservation_energy_mwh_chk`: `CHECK (("energy_mwh" >= 0.0 AND "energy_mwh" < 'Infinity'::float8))`
 - `productionobservation_is_reverted_chk`: `CHECK ((NOT "is_reverted" OR "supersedes_id" IS NOT NULL))`
-- `productionobservation_plant_run_interval_excl`: `EXCLUDE USING GIST ("plant_id" WITH =, "code_run" WITH =, (TSTZRANGE("starts_at", "ends_at", '[)')) WITH &&) WHERE (("is_current" AND NOT "is_reverted"))`
+- `productionobservation_plant_interval_excl`: `EXCLUDE USING GIST ("plant_id" WITH =, "code_run" WITH =, (TSTZRANGE("starts_at", "ends_at", '[)')) WITH &&) WHERE (("is_current" AND NOT "is_reverted"))`
 - `productionobservation_plant_run_interval_uniq`: `UNIQUE INDEX ("plant_id", "code_run", "starts_at", "ends_at") WHERE "is_current"`
 - `productionobservation_quality_chk`: `CHECK ("quality" IN ('valid', 'outage', 'curtailed', 'invalid'))`
 - `productionobservation_revision_guard`: `TRIGGER BEFORE INSERT OR UPDATE FOR EACH ROW EXECUTE FUNCTION guard_productionobservation_revision()`

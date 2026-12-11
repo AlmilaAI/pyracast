@@ -208,7 +208,7 @@ class Migration(migrations.Migration):
                         RangeOperators.OVERLAPS,
                     ),
                 ),
-                name="productionobservation_plant_run_interval_excl",
+                name="productionobservation_plant_interval_excl",
             ),
         ),
         *schema_objects.operations("plants", "0027_plant_code_run"),
