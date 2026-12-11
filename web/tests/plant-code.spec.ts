@@ -61,26 +61,30 @@ const TEXT = {
         saveDetails: "Save technical details",
         checkCode: "Check code",
         changeCode: "Change code",
+        correctCode: "Correct code",
         removeCode: "Remove code",
         connect: "Connect",
         switchConnection: "Switch connection",
         cancel: "Cancel",
         retry: "Try again",
+        readOnlyLabel: "Registered plant",
         connected: (name: string, code: string) =>
             `Registered plant: ${name} · ${code}`,
         firstFound: (name: string, code: string) =>
             `Registered plant found: ${name} · ${code}. Connect to start production data.`,
-        checkingConnected:
-            "Checking the new code. The current connection stays on.",
-        checkingEmpty: "Checking the code.",
+        checkingConnected: (code: string) =>
+            `Checking the code: ${code}. The current connection stays on.`,
+        checkingEmpty: (code: string) => `Checking the code: ${code}`,
         currentPlant: (name: string, code: string) =>
             `Current plant: ${name} · ${code}`,
         newPlant: (name: string, code: string) =>
             `New plant: ${name} · ${code}`,
-        notFoundConnected:
-            "No registered plant has this code. The current connection stays on.",
-        notFoundEmpty: "No registered plant has this code.",
-        needsReview: "Pyracast is checking this code.",
+        notFoundConnected: (code: string) =>
+            `No registered plant has this code: ${code}. The current connection stays on.`,
+        notFoundEmpty: (code: string) =>
+            `No registered plant has this code: ${code}.`,
+        needsReview: (code: string) =>
+            `Pyracast is checking this code by hand: ${code}. You need not do anything.`,
         acceptedPending: "Connects once the plant is approved.",
         acceptedApproved: "Connects shortly.",
         held: `Pyracast stopped this code's connection. To connect it again, write to Pyracast: ${CONTACT}`,
@@ -93,26 +97,30 @@ const TEXT = {
         saveDetails: "Teknik bilgileri kaydet",
         checkCode: "Kodu kontrol et",
         changeCode: "Kodu değiştir",
+        correctCode: "Kodu düzelt",
         removeCode: "Kodu sil",
         connect: "Bağla",
         switchConnection: "Bağlantıyı değiştir",
         cancel: "Vazgeç",
         retry: "Tekrar dene",
+        readOnlyLabel: "Kayıtlı santral",
         connected: (name: string, code: string) =>
             `Kayıtlı santral: ${name} · ${code}`,
         firstFound: (name: string, code: string) =>
             `Kayıtlı santral bulundu: ${name} · ${code}. Üretim verisi için bağlayın.`,
-        checkingConnected:
-            "Yeni kod kontrol ediliyor. Şimdiki bağlantı açık kalır.",
-        checkingEmpty: "Kod kontrol ediliyor.",
+        checkingConnected: (code: string) =>
+            `Kod kontrol ediliyor: ${code}. Şimdiki bağlantı açık kalır.`,
+        checkingEmpty: (code: string) => `Kod kontrol ediliyor: ${code}`,
         currentPlant: (name: string, code: string) =>
             `Şimdiki santral: ${name} · ${code}`,
         newPlant: (name: string, code: string) =>
             `Yeni santral: ${name} · ${code}`,
-        notFoundConnected:
-            "Bu kodla kayıtlı santral bulunamadı. Şimdiki bağlantı açık kalır.",
-        notFoundEmpty: "Bu kodla kayıtlı santral bulunamadı.",
-        needsReview: "Pyracast bu kodu kontrol ediyor.",
+        notFoundConnected: (code: string) =>
+            `Bu kodla kayıtlı santral bulunamadı: ${code}. Şimdiki bağlantı açık kalır.`,
+        notFoundEmpty: (code: string) =>
+            `Bu kodla kayıtlı santral bulunamadı: ${code}.`,
+        needsReview: (code: string) =>
+            `Pyracast bu kodu elle kontrol ediyor: ${code}. Sizin bir şey yapmanız gerekmiyor.`,
         acceptedPending: "Santral onaylanınca bağlanır.",
         acceptedApproved: "Bağlantı birazdan açılır.",
         held: `Bu kodun bağlantısını Pyracast durdurdu. Yeniden bağlamak için Pyracast'e yazın: ${CONTACT}`,
@@ -327,7 +335,7 @@ for (const language of ["en", "tr"] as const) {
             .click();
 
         await expect(
-            panel.getByText(t.checkingEmpty, { exact: true }),
+            panel.getByText(t.checkingEmpty(CODE_A), { exact: true }),
         ).toBeVisible();
         await expect(
             panel.getByRole("button", { name: t.cancel, exact: true }),
@@ -354,7 +362,9 @@ for (const language of ["en", "tr"] as const) {
             panel.getByRole("button", { name: t.removeCode, exact: true }),
         ).toBeVisible();
         await expect(panel.getByLabel(t.eicLabel)).toHaveCount(0);
-        await expect(panel.getByText(t.checkingConnected)).toHaveCount(0);
+        await expect(panel.getByText(t.checkingConnected(CODE_A))).toHaveCount(
+            0,
+        );
         await expect(panel.getByRole("button", { name: t.cancel })).toHaveCount(
             0,
         );
@@ -446,25 +456,51 @@ for (const language of ["en", "tr"] as const) {
             }),
         });
 
-        // Checking connected -> not_found -> Cancel returns to connected view.
+        // Checking connected -> not_found -> Correct code reopens with tried code -> Cancel returns to not_found -> Cancel withdraws to connected view.
         await panel
             .getByRole("button", { name: t.changeCode, exact: true })
             .click();
+        await expect(
+            panel.getByText(t.connected(NAME_A, CODE_A), { exact: true }),
+        ).toBeVisible();
         await panel.getByLabel(t.eicLabel).fill(CODE_B);
         await panel
             .getByRole("button", { name: t.checkCode, exact: true })
             .click();
         await expect(
-            panel.getByText(t.checkingConnected, { exact: true }),
+            panel.getByText(t.connected(NAME_A, CODE_A), { exact: true }),
+        ).toBeVisible();
+        await expect(
+            panel.getByText(t.checkingConnected(CODE_B), { exact: true }),
         ).toBeVisible();
         await expect(panel.getByLabel(t.eicLabel)).toHaveCount(0);
 
         mock.setState(notFoundConnected);
         await page.clock.fastForward(cadence.live);
         await expect(
-            panel.getByText(t.notFoundConnected, { exact: true }),
+            panel.getByText(t.connected(NAME_A, CODE_A), { exact: true }),
+        ).toBeVisible();
+        await expect(
+            panel.getByText(t.notFoundConnected(CODE_B), { exact: true }),
         ).toBeVisible();
         await expect(panel.getByLabel(t.eicLabel)).toHaveCount(0);
+        const correctBtnConnected = panel.getByRole("button", {
+            name: t.correctCode,
+            exact: true,
+        });
+        await expect(correctBtnConnected).toBeVisible();
+        await correctBtnConnected.click();
+        await expect(
+            panel.getByText(t.connected(NAME_A, CODE_A), { exact: true }),
+        ).toBeVisible();
+        await expect(panel.getByLabel(t.eicLabel)).toHaveValue(CODE_B);
+        await expect(panel.getByLabel(t.eicLabel)).toBeFocused();
+        const postsBeforeCancelCorrect = mock.posts.length;
+        await panel
+            .getByRole("button", { name: t.cancel, exact: true })
+            .click();
+        expect(mock.posts.length).toBe(postsBeforeCancelCorrect);
+        await expect(correctBtnConnected).toBeFocused();
         await panel
             .getByRole("button", { name: t.cancel, exact: true })
             .click();
@@ -494,7 +530,26 @@ for (const language of ["en", "tr"] as const) {
             panel.getByText(t.connected(NAME_B, CODE_B), { exact: true }),
         ).toBeVisible();
 
-        // Not-found without connection -> Cancel returns to empty field.
+        // Needs review while connected: keeps registered plant line visible and names tried code.
+        mock.setState(
+            codeState("v5b", connectedB.connection, {
+                state: "needs_review",
+                id: 29,
+                code: CODE_A,
+            }),
+        );
+        await page.reload();
+        await expect(
+            panel.getByText(t.connected(NAME_B, CODE_B), { exact: true }),
+        ).toBeVisible();
+        await expect(
+            panel.getByText(t.needsReview(CODE_A), { exact: true }),
+        ).toBeVisible();
+        await expect(
+            panel.getByRole("button", { name: t.cancel, exact: true }),
+        ).toBeVisible();
+
+        // Not-found without connection -> names tried code, Correct code reopens with tried code and submits replacement.
         mock.setState(
             codeState(
                 "v6",
@@ -508,13 +563,30 @@ for (const language of ["en", "tr"] as const) {
         );
         await page.reload();
         await expect(
-            panel.getByText(t.notFoundEmpty, { exact: true }),
+            panel.getByText(t.notFoundEmpty(CODE_A), { exact: true }),
+        ).toBeVisible();
+        await expect(
+            panel.getByRole("button", { name: t.correctCode, exact: true }),
         ).toBeVisible();
         await expect(
             panel.getByRole("button", { name: t.cancel, exact: true }),
         ).toBeVisible();
+        await panel
+            .getByRole("button", { name: t.correctCode, exact: true })
+            .click();
+        const correctedInput = panel.getByLabel(t.eicLabel);
+        await expect(correctedInput).toHaveValue(CODE_A);
+        await correctedInput.fill(CODE_B);
+        await panel
+            .getByRole("button", { name: t.checkCode, exact: true })
+            .click();
+        expect(mock.posts.at(-1)).toMatchObject({
+            operation: "propose",
+            expected_version: "v6",
+            code: CODE_B,
+        });
 
-        // Needs review.
+        // Needs review without connection: plain wording naming the code and differing from checking.
         mock.setState(
             codeState(
                 "v7",
@@ -528,8 +600,9 @@ for (const language of ["en", "tr"] as const) {
         );
         await page.reload();
         await expect(
-            panel.getByText(t.needsReview, { exact: true }),
+            panel.getByText(t.needsReview(CODE_A), { exact: true }),
         ).toBeVisible();
+        expect(t.needsReview(CODE_A)).not.toBe(t.checkingEmpty(CODE_A));
         await expect(
             panel.getByRole("button", { name: t.cancel, exact: true }),
         ).toBeVisible();
@@ -764,20 +837,29 @@ for (const width of [320, 390, 1280] as const) {
 test("viewer sees read-only market code, read-only visit triggers support strip 403, editing visit acts as admin", async ({
     page,
 }) => {
-    // 1. Viewer: read-only line from market_code, zero requests to /code/.
-    const viewerMock = await setupAdminSettings(page, {
-        role: "viewer",
-        marketCode: { code: CODE_A, registered_name: NAME_A },
-    });
-    await page.goto(SETTINGS_URL);
-    await expect(page.getByText(`${NAME_A} · ${CODE_A}`)).toBeVisible();
-    await expect(
-        page.getByRole("button", { name: TEXT.en.checkCode }),
-    ).toHaveCount(0);
-    await expect(
-        page.getByRole("button", { name: TEXT.en.changeCode }),
-    ).toHaveCount(0);
-    expect(viewerMock.getCount()).toBe(0);
+    // 1. Viewer: read-only row label and value from market_code in EN and TR, zero requests to /code/.
+    for (const language of ["en", "tr"] as const) {
+        const viewerMock = await setupAdminSettings(page, {
+            language,
+            role: "viewer",
+            marketCode: { code: CODE_A, registered_name: NAME_A },
+        });
+        await page.goto(SETTINGS_URL);
+        const row = page.locator("dl div").filter({
+            has: page.locator("dt", { hasText: TEXT[language].readOnlyLabel }),
+        });
+        await expect(row.locator("dt")).toHaveText(
+            TEXT[language].readOnlyLabel,
+        );
+        await expect(row.locator("dd")).toHaveText(`${NAME_A} · ${CODE_A}`);
+        await expect(
+            page.getByRole("button", { name: TEXT[language].checkCode }),
+        ).toHaveCount(0);
+        await expect(
+            page.getByRole("button", { name: TEXT[language].changeCode }),
+        ).toHaveCount(0);
+        expect(viewerMock.getCount()).toBe(0);
+    }
 
     // 2. Support visit (read-only then editing).
     const account = accountWith({ ...adminUser, id: 71 });
@@ -865,6 +947,9 @@ test("viewer sees read-only market code, read-only visit triggers support strip 
         .getByRole("button", { name: TEXT.en.checkCode, exact: true })
         .click();
     await expect(
-        panel.getByText(TEXT.en.checkingConnected, { exact: true }),
+        panel.getByText(TEXT.en.connected(NAME_A, CODE_A), { exact: true }),
+    ).toBeVisible();
+    await expect(
+        panel.getByText(TEXT.en.checkingConnected(CODE_B), { exact: true }),
     ).toBeVisible();
 });

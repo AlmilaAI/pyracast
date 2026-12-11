@@ -175,7 +175,7 @@ test("viewer reads shared settings without write controls or requests", async ({
         }),
     });
     const eic = details.locator("dl div").filter({
-        has: page.locator("dt").filter({ hasText: /^EIC code$/ }),
+        has: page.locator("dt").filter({ hasText: /^Registered plant$/ }),
     });
     await expect(eic.locator("dt + dd")).toHaveText("Not set");
     const inverter = details.locator("dl div").filter({
@@ -264,13 +264,15 @@ test("a Turkish viewer sees a missing inverter capacity and a recorded EIC code"
         }),
     });
     await expect(
-        details.locator("dl dt").filter({ hasText: /^EIC kodu$/ }),
+        details.locator("dl dt").filter({ hasText: /^Kayıtlı santral$/ }),
     ).toHaveCount(1);
     await expect(
         details
             .locator("dl div")
             .filter({
-                has: page.locator("dt").filter({ hasText: /^EIC kodu$/ }),
+                has: page
+                    .locator("dt")
+                    .filter({ hasText: /^Kayıtlı santral$/ }),
             })
             .locator("dt + dd"),
     ).toHaveText("40W000000001234A");

@@ -973,12 +973,12 @@ test("a suspended plant shows its technical details read-only with the reason", 
         }),
     });
     await expect(details.locator("dl dt")).toContainText([
-        "EIC code",
+        "Registered plant",
         "Inverter capacity (MW AC)",
     ]);
     const optional = details.locator("dl div").filter({
         has: page.locator("dt").filter({
-            hasText: /^(EIC code|Inverter capacity \(MW AC\))$/,
+            hasText: /^(Registered plant|Inverter capacity \(MW AC\))$/,
         }),
     });
     await expect(optional.locator("dt + dd")).toHaveText([

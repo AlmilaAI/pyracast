@@ -329,7 +329,7 @@ function RecordedDetails({
         [t("mountingType"), t(mounting)],
         [t("productionStart"), format.longDay(start)],
         [
-            t("eicCode"),
+            t("registeredPlant"),
             code
                 ? code.registered_name
                     ? `${code.registered_name} · ${code.code}`
