@@ -25,7 +25,9 @@ from pyracast.plants.capacity import (
     plant_capacity,
     with_latest_capacity,
 )
+from pyracast.plants.layout import method_serves_plant
 from pyracast.plants.models import MethodIssueStatus, Plant, PlantCapacity
+from tests.support.admin_setup import admin_system, submitted_plant
 from tests.support.api import verified_admin
 from tests.support.delivery_health import dispatched, recent_forecast
 from tests.support.domain import NOW
@@ -457,3 +459,182 @@ def test_other_mount_saves_warns_before_save_refuses_forecast_and_lists_in_deliv
     body = listing.content.decode()
     assert sentence in body
     assert plant.name in body
+
+
+def test_console_defaults_blank_gamma_pdc_on_tracker_and_keeps_dual_axis_and_other_blank(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system, plant = make_plant(monkeypatch)
+    admin_client, _ = verified_admin()
+    url = reverse("admin:workspace_plant_layout", args=(system.region.pk, 1))
+    tracker_array = {
+        "dc_share": "1",
+        "placement": "ground",
+        "mount": "single_axis",
+        "axis_azimuth": "180",
+        "gcr": "0.45",
+        "max_angle": "55",
+        "backtrack": "yes",
+        "gamma_pdc": "",
+        "thermal_class": "",
+    }
+
+    draft_check = admin_client.post(
+        url,
+        _layout_payload(
+            expected_revision=1,
+            storage_present="",
+            other_generation_present="no",
+            arrays=[tracker_array],
+        ),
+    )
+    assert draft_check.status_code == 400
+    assert draft_check.context["not_forecast_yet"] is False
+
+    saved = admin_client.post(
+        url,
+        _layout_payload(
+            expected_revision=1,
+            storage_present="no",
+            other_generation_present="no",
+            arrays=[tracker_array],
+        ),
+    )
+    assert saved.status_code == 302, saved.content
+    (row,) = capacity_rows(current_capacity(plant.pk))
+    assert row.arrays[0].gamma_pdc == -0.0035
+    assert row.arrays[0].provenance["gamma_pdc"] == "assumed"
+    assert row.arrays[0].thermal_class == "freestanding"
+    assert row.arrays[0].provenance["thermal_class"] == "assumed"
+    assert method_serves_plant(with_latest_capacity(Plant.objects.filter(pk=plant.pk)).get())
+
+    for mount, extra_fields in (
+        ("dual_axis", {}),
+        ("other", {"other_description": "Vertical bifacial fence."}),
+    ):
+        rev = current_capacity(plant.pk).revision
+        resp = admin_client.post(
+            url,
+            _layout_payload(
+                expected_revision=rev,
+                storage_present="no",
+                other_generation_present="no",
+                arrays=[
+                    {
+                        "dc_share": "1",
+                        "placement": "ground",
+                        "mount": mount,
+                        "gamma_pdc": "",
+                        "thermal_class": "",
+                        **extra_fields,
+                    }
+                ],
+            ),
+        )
+        assert resp.status_code == 302, resp.content
+        (updated_row,) = capacity_rows(current_capacity(plant.pk))
+        assert updated_row.arrays[0].gamma_pdc is None
+        assert updated_row.arrays[0].thermal_class is None
+        assert "gamma_pdc" not in updated_row.arrays[0].provenance
+        assert "thermal_class" not in updated_row.arrays[0].provenance
+
+
+@pytest.mark.parametrize(
+    ("export_limit_mode", "expected_export_limit"),
+    [("zero", 0.0), ("unknown", None)],
+)
+def test_pending_plant_details_preserves_custom_layout_and_zero_or_unknown_export_limit(
+    export_limit_mode: str,
+    expected_export_limit: float | None,
+) -> None:
+    system = admin_system()
+    plant = submitted_plant(system)
+    admin_client, _ = verified_admin()
+    layout_url = reverse("admin:workspace_plant_layout", args=(system.region.pk, 1))
+    saved_layout = admin_client.post(
+        layout_url,
+        _layout_payload(
+            expected_revision=1,
+            export_limit_mode=export_limit_mode,
+            export_limit_mw="",
+            storage_present="no",
+            other_generation_present="no",
+            arrays=[
+                {
+                    "dc_share": "0.600000",
+                    "placement": "roof",
+                    "mount": "fixed",
+                    "tilt": "20",
+                    "azimuth": "90",
+                },
+                {
+                    "dc_share": "0.400000",
+                    "placement": "roof",
+                    "mount": "fixed",
+                    "tilt": "20",
+                    "azimuth": "270",
+                },
+            ],
+        ),
+    )
+    assert saved_layout.status_code == 302, saved_layout.content
+
+    details_url = reverse("admin:workspace_plant_details", args=(system.region.pk,))
+    page = admin_client.get(details_url)
+    assert page.status_code == 200
+    form = page.context["form"]
+    assert "export_limit_mw" not in form.fields
+    assert "mounting_type" not in form.fields
+
+    post_data = {
+        name: "" if form[name].value() is None else form[name].value() for name in form.fields
+    }
+    post_data["name"] = f"Renamed {export_limit_mode}"
+    post_data["dc_capacity_mw"] = "140"
+    post_data["reason"] = ""
+    response = admin_client.post(details_url, post_data)
+    assert response.status_code == 302, response.content
+
+    plant.refresh_from_db()
+    assert plant.name == f"Renamed {export_limit_mode}"
+    (row,) = capacity_rows(current_capacity(plant.pk))
+    assert row.export_limit_mw == expected_export_limit
+    assert row.dc_capacity_mw == 140.0
+    assert len(row.arrays) == 2
+    assert [a.azimuth for a in row.arrays] == [90.0, 270.0]
+
+
+def test_console_rejects_sub_ppm_array_power_that_rounds_to_zero_share(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system, plant = make_plant(monkeypatch)
+    admin_client, _ = verified_admin()
+    url = reverse("admin:workspace_plant_layout", args=(system.region.pk, 1))
+    # Default row DC is 130.0 MWp: 129.99996 + 0.00004 == 130.00000, ratio of 2nd < 0.5e-6.
+    response = admin_client.post(
+        url,
+        _layout_payload(
+            expected_revision=1,
+            storage_present="no",
+            other_generation_present="no",
+            arrays=[
+                {
+                    "array_dc_mw": "129.99996",
+                    "placement": "ground",
+                    "mount": "fixed",
+                    "tilt": "30",
+                    "azimuth": "180",
+                },
+                {
+                    "array_dc_mw": "0.00004",
+                    "placement": "ground",
+                    "mount": "fixed",
+                    "tilt": "25",
+                    "azimuth": "180",
+                },
+            ],
+        ),
+    )
+    assert response.status_code == 400
+    assert response.context["array_formset"].non_form_errors()
+    assert PlantCapacity.objects.filter(plant=plant).count() == 1

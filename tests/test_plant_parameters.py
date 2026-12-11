@@ -936,3 +936,125 @@ def test_customer_put_ac_change_clears_disagreeing_station_ac_to_not_known(
         (1, "Station East", None, "SMA"),
         (2, "Station West", None, "Huawei"),
     ]
+
+
+def test_customer_put_ac_propagation_collapses_adjacent_equal_rows(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from django.urls import reverse
+
+    from tests.support.api import verified_admin
+    from tests.support.plant_operations import make_plant
+
+    system, plant = make_plant(monkeypatch)
+    client = session(system.member)
+    plant_url = f"/api/tenants/{system.tenant.pk}/regions/{system.region.pk}/plants/{plant.pk}/"
+    added = client.post(
+        f"{plant_url}capacity/",
+        {
+            "operation": "add",
+            "revision": 1,
+            "first_day": "2026-03-08",
+            "dc_capacity_mw": 135.0,
+            "export_limit_mw": 100.0,
+        },
+        content_type="application/json",
+    )
+    assert added.status_code == 200, added.content
+
+    admin_client, _ = verified_admin()
+    rev = current_capacity(plant.pk).revision
+    layout_url = reverse("admin:workspace_plant_layout", args=(system.region.pk, 2))
+    saved = admin_client.post(
+        layout_url,
+        {
+            "expected_revision": str(rev),
+            "export_limit_mode": "value",
+            "export_limit_mw": "100",
+            "inverter_capacity_mw": "110",
+            "storage_present": "no",
+            "other_generation_present": "no",
+            "arrays-TOTAL_FORMS": "1",
+            "arrays-INITIAL_FORMS": "1",
+            "arrays-MIN_NUM_FORMS": "1",
+            "arrays-MAX_NUM_FORMS": "100",
+            "arrays-0-dc_share": "1",
+            "arrays-0-placement": "ground",
+            "arrays-0-mount": "fixed",
+            "arrays-0-tilt": "30",
+            "arrays-0-azimuth": "180",
+            "arrays-0-gamma_pdc": "-0.0035",
+            "arrays-0-thermal_class": "freestanding",
+            "stations-TOTAL_FORMS": "0",
+            "stations-INITIAL_FORMS": "0",
+            "stations-MIN_NUM_FORMS": "0",
+            "stations-MAX_NUM_FORMS": "100",
+            "form_action": "save",
+        },
+    )
+    assert saved.status_code == 302, saved.content
+    # Also align row 1's storage/other_generation/provenance with row 2 while keeping row 1 AC at 130.
+    rev = current_capacity(plant.pk).revision
+    saved_one = admin_client.post(
+        reverse("admin:workspace_plant_layout", args=(system.region.pk, 1)),
+        {
+            "expected_revision": str(rev),
+            "export_limit_mode": "value",
+            "export_limit_mw": "100",
+            "inverter_capacity_mw": "130",
+            "storage_present": "no",
+            "other_generation_present": "no",
+            "arrays-TOTAL_FORMS": "1",
+            "arrays-INITIAL_FORMS": "1",
+            "arrays-MIN_NUM_FORMS": "1",
+            "arrays-MAX_NUM_FORMS": "100",
+            "arrays-0-dc_share": "1",
+            "arrays-0-placement": "ground",
+            "arrays-0-mount": "fixed",
+            "arrays-0-tilt": "30",
+            "arrays-0-azimuth": "180",
+            "arrays-0-gamma_pdc": "-0.0035",
+            "arrays-0-thermal_class": "freestanding",
+            "stations-TOTAL_FORMS": "0",
+            "stations-INITIAL_FORMS": "0",
+            "stations-MIN_NUM_FORMS": "0",
+            "stations-MAX_NUM_FORMS": "100",
+            "form_action": "save",
+        },
+    )
+    assert saved_one.status_code == 302, saved_one.content
+    # Make row 2 match row 1's DC so the two rows differ ONLY in inverter_capacity_mw (130 vs 110).
+    rev = current_capacity(plant.pk).revision
+    aligned = client.post(
+        f"{plant_url}capacity/",
+        {
+            "operation": "correct",
+            "revision": rev,
+            "entry": 2,
+            "first_day": "2026-03-08",
+            "dc_capacity_mw": 130.0,
+            "export_limit_mw": 100.0,
+            "inverter_station_count": None,
+        },
+        content_type="application/json",
+    )
+    assert aligned.status_code == 200, aligned.content
+
+    plant.refresh_from_db()
+    updated = client.put(
+        plant_url,
+        {
+            "name": plant.name,
+            "production_start": START.isoformat(),
+            "measurement_basis": "net_export",
+            "inverter_capacity_mw": 130.0,
+            "expected_revision": plant.parameters_revision,
+        },
+        content_type="application/json",
+    )
+    assert updated.status_code == 200, updated.content
+    rows = updated.json()["capacity"]["rows"]
+    assert len(rows) == 1
+    assert rows[0]["entry"] == 1
+    assert rows[0]["first_day"] == START.isoformat()
+    assert rows[0]["inverter_capacity_mw"] == 130.0

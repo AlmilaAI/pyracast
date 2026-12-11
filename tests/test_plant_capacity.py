@@ -1,3 +1,4 @@
+from dataclasses import replace
 from datetime import date, timedelta
 from typing import Any
 
@@ -17,9 +18,11 @@ from pyracast.metering.models import EpiasCollectionJob
 from pyracast.method_forecasts.capacity_save import save_capacity
 from pyracast.plants.capacity import (
     EQUAL_BEFORE,
+    Add,
     Correct,
     Row,
     capacity_rows,
+    check_rows,
     covering,
     current_capacity,
     first_difference,
@@ -1067,3 +1070,40 @@ def test_customer_capacity_lower_station_count_clears_disagreeing_station_ac_to_
         (1, "Alpha", None, "SMA"),
         (2, "Beta", None, "Huawei"),
     ]
+
+
+def test_save_capacity_resyncs_stations_when_arrays_are_supplied_and_check_rows_uses_stations_field(
+    capacity_site: CapacitySite,
+) -> None:
+    site = capacity_site
+    current = current_capacity(site.plant.pk)
+    rows = capacity_rows(current)
+
+    save_capacity(
+        Member(site.system.member),
+        site.system.tenant.pk,
+        site.system.region.pk,
+        site.plant.pk,
+        current.revision,
+        Correct(replace(rows[1], inverter_station_count=4)),
+    )
+    after_correct = capacity_rows(current_capacity(site.plant.pk))
+    assert [station.number for station in after_correct[1].stations] == [1, 2, 3, 4]
+
+    rev = current_capacity(site.plant.pk).revision
+    save_capacity(
+        Member(site.system.member),
+        site.system.tenant.pk,
+        site.system.region.pk,
+        site.plant.pk,
+        rev,
+        Add(replace(after_correct[1], entry=0, first_day=PLANNED, inverter_station_count=2)),
+    )
+    after_add = capacity_rows(current_capacity(site.plant.pk))
+    assert [station.number for station in after_add[2].stations] == [1, 2]
+
+    mismatched = replace(after_add[0], inverter_station_count=2, stations=())
+    with pytest.raises(DomainError) as refused:
+        check_rows((mismatched,), TODAY, EARLIEST)
+    assert refused.value.field == "stations"
+    assert refused.value.message == "Station numbers must match the inverter station count."

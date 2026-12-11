@@ -5,6 +5,7 @@ import pytest
 from django.urls import reverse
 
 from pyracast.accounts.authorization import Platform
+from pyracast.errors import DomainError
 from pyracast.method_forecasts.capacity_save import save_capacity
 from pyracast.plants.capacity import (
     CapacityArray,
@@ -12,6 +13,7 @@ from pyracast.plants.capacity import (
     OtherGenerationSpec,
     Row,
     StorageSpec,
+    check_rows,
 )
 from pyracast.plants.layout import (
     layout_refusal,
@@ -42,18 +44,18 @@ def _base_post(**overrides: str) -> dict[str, str]:
         "export_limit_mode": "value",
         "export_limit_mw": "100",
         "inverter_capacity_mw": "",
-        "storage_present": "unknown",
+        "storage_present": "no",
         "storage_power_mw": "",
         "storage_energy_mwh": "",
         "storage_coupling": "",
-        "storage_charges_from_grid": "unknown",
-        "storage_in_licence": "unknown",
-        "storage_in_market_unit": "unknown",
-        "other_generation_present": "unknown",
+        "storage_charges_from_grid": "",
+        "storage_in_licence": "",
+        "storage_in_market_unit": "",
+        "other_generation_present": "no",
         "other_generation_kind": "",
         "other_generation_power_mw": "",
-        "other_generation_in_licence": "unknown",
-        "other_generation_in_market_unit": "unknown",
+        "other_generation_in_licence": "",
+        "other_generation_in_market_unit": "",
         "arrays-TOTAL_FORMS": "1",
         "arrays-INITIAL_FORMS": "1",
         "arrays-MIN_NUM_FORMS": "1",
@@ -66,9 +68,9 @@ def _base_post(**overrides: str) -> dict[str, str]:
         "arrays-0-axis_azimuth": "",
         "arrays-0-gcr": "",
         "arrays-0-max_angle": "",
-        "arrays-0-backtrack": "unknown",
+        "arrays-0-backtrack": "",
         "arrays-0-other_description": "",
-        "arrays-0-bifacial": "unknown",
+        "arrays-0-bifacial": "",
         "arrays-0-bifaciality": "",
         "arrays-0-gamma_pdc": "-0.0035",
         "arrays-0-thermal_class": "freestanding",
@@ -165,37 +167,110 @@ def test_layout_form_rejects_invalid_array_station_and_equipment_inputs(
     client, _ = verified_admin()
     url = reverse("admin:workspace_plant_layout", args=(system.region.pk, 1))
 
-    cases = [
-        # Missing positive export limit when mode is value
-        {"export_limit_mode": "value", "export_limit_mw": ""},
-        # Non-contiguous station numbers (2 without 1)
-        {
-            "stations-TOTAL_FORMS": "1",
-            "stations-INITIAL_FORMS": "0",
-            "stations-0-number": "2",
-            "stations-0-name": "Gap",
-            "stations-0-ac_capacity_mw": "",
-            "stations-0-inverter_make": "",
-        },
-        # Fixed array with out-of-range tilt and azimuth
-        {"arrays-0-tilt": "95", "arrays-0-azimuth": "360"},
-        # Other mount without description
-        {
-            "arrays-0-mount": "other",
-            "arrays-0-tilt": "",
-            "arrays-0-azimuth": "",
-            "arrays-0-other_description": "",
-        },
-        # Bifaciality without bifacial=yes
-        {"arrays-0-bifacial": "no", "arrays-0-bifaciality": "0.7"},
-        # Storage detail filled while storage_present=no
-        {"storage_present": "no", "storage_power_mw": "10"},
-        # Other generation detail filled while other_generation_present=no
-        {"other_generation_present": "no", "other_generation_kind": "Wind"},
+    row_error_cases: list[tuple[dict[str, str], tuple[str, ...]]] = [
+        ({"export_limit_mode": "value", "export_limit_mw": ""}, ("export_limit_mw",)),
+        ({"storage_present": "no", "storage_power_mw": "10"}, ("storage_power_mw",)),
+        ({"storage_present": "no", "storage_energy_mwh": "20"}, ("storage_energy_mwh",)),
+        ({"storage_present": "no", "storage_coupling": "ac"}, ("storage_coupling",)),
+        (
+            {"storage_present": "no", "storage_charges_from_grid": "yes"},
+            ("storage_charges_from_grid",),
+        ),
+        ({"storage_present": "no", "storage_in_licence": "no"}, ("storage_in_licence",)),
+        ({"storage_present": "no", "storage_in_market_unit": "yes"}, ("storage_in_market_unit",)),
+        (
+            {"other_generation_present": "no", "other_generation_kind": "Wind"},
+            ("other_generation_kind",),
+        ),
+        (
+            {"other_generation_present": "no", "other_generation_power_mw": "5"},
+            ("other_generation_power_mw",),
+        ),
+        (
+            {"other_generation_present": "no", "other_generation_in_licence": "yes"},
+            ("other_generation_in_licence",),
+        ),
+        (
+            {"other_generation_present": "no", "other_generation_in_market_unit": "no"},
+            ("other_generation_in_market_unit",),
+        ),
     ]
-    for overrides in cases:
+    for overrides, expected_fields in row_error_cases:
         response = client.post(url, _base_post(**overrides))
         assert response.status_code == 400, (overrides, response.status_code)
+        assert set(response.context["form"].errors.keys()) == set(expected_fields), (
+            overrides,
+            response.context["form"].errors,
+        )
+
+    array_error_cases: list[tuple[dict[str, str], tuple[str, ...]]] = [
+        ({"arrays-0-tilt": "95", "arrays-0-azimuth": "360"}, ("tilt", "azimuth")),
+        (
+            {
+                "arrays-0-mount": "other",
+                "arrays-0-tilt": "",
+                "arrays-0-azimuth": "",
+                "arrays-0-other_description": "",
+            },
+            ("other_description",),
+        ),
+        ({"arrays-0-bifacial": "no", "arrays-0-bifaciality": "0.7"}, ("bifaciality",)),
+    ]
+    for overrides, expected_fields in array_error_cases:
+        response = client.post(url, _base_post(**overrides))
+        assert response.status_code == 400, (overrides, response.status_code)
+        assert not response.context["form"].errors, response.context["form"].errors
+        assert set(response.context["array_formset"].forms[0].errors.keys()) == set(
+            expected_fields
+        ), (overrides, response.context["array_formset"].forms[0].errors)
+
+    gap_stations = client.post(
+        url,
+        _base_post(
+            **{
+                "stations-TOTAL_FORMS": "1",
+                "stations-INITIAL_FORMS": "0",
+                "stations-0-number": "2",
+                "stations-0-name": "Gap",
+                "stations-0-ac_capacity_mw": "",
+                "stations-0-inverter_make": "",
+            }
+        ),
+    )
+    assert gap_stations.status_code == 400
+    assert not gap_stations.context["form"].errors
+    assert gap_stations.context["station_formset"].non_form_errors()
+
+    baseline = client.post(url, _base_post())
+    assert baseline.status_code == 302, baseline.content
+
+
+def test_check_rows_rejects_zero_dc_share_array() -> None:
+    row = Row(
+        1,
+        date(2026, 1, 1),
+        10.0,
+        12.0,
+        arrays=(
+            CapacityArray(
+                dc_share=Decimal("1.000000"),
+                placement="ground",
+                mount=MountKind.FIXED,
+                tilt=30.0,
+                azimuth=180.0,
+            ),
+            CapacityArray(
+                dc_share=Decimal("0.000000"),
+                placement="ground",
+                mount=MountKind.FIXED,
+                tilt=20.0,
+                azimuth=180.0,
+            ),
+        ),
+    )
+    with pytest.raises(DomainError) as refused:
+        check_rows((row,), date(2026, 6, 1), date(2026, 1, 1))
+    assert refused.value.field == "arrays"
 
 
 def test_layout_predicates_and_summary_template_filter(
