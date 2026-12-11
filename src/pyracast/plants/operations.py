@@ -59,11 +59,11 @@ from pyracast.plants.parameters import (
     declaration,
     declared_parameters,
 )
+from pyracast.regions.audit import record_audit
+from pyracast.regions.models import AuditAction, Region, RegionStatus, approved_at_current_revision
 
 if TYPE_CHECKING:
     from pyracast.metering.models import EpiasConnection
-from pyracast.regions.audit import record_audit
-from pyracast.regions.models import AuditAction, Region, RegionStatus, approved_at_current_revision
 
 
 class StaleParametersError(ConflictError):

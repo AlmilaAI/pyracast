@@ -1,7 +1,5 @@
 from dataclasses import dataclass
 from datetime import datetime
-from enum import StrEnum
-from typing import Literal, overload
 
 from django.contrib.auth.models import User
 from django.core.exceptions import PermissionDenied
@@ -25,7 +23,7 @@ from pyracast.metering.lookup_models import (
     LookupOutcome,
     VerificationAction,
 )
-from pyracast.metering.meter_periods import next_meter_period_start
+from pyracast.metering.meter_periods import meter_period_start, next_meter_period_start
 from pyracast.metering.models import (
     EpiasConnection,
     EpiasConnectionRevision,
@@ -140,18 +138,11 @@ class VerifiedMeter:
     name: str
 
 
-class ConnectionWriteKind(StrEnum):
-    NONE = "none"
-    ENRICH_SETTLEMENT = "enrich_settlement"
-    NEW_REVISION = "new_revision"
-
-
 @dataclass(frozen=True)
 class NoConnectionWrite:
     revision: int
     settlement_plant_id: int | None
     meter_period_start: None = None
-    kind: Literal[ConnectionWriteKind.NONE] = ConnectionWriteKind.NONE
 
 
 @dataclass(frozen=True)
@@ -159,7 +150,6 @@ class SettlementEnrichmentWrite:
     revision: int
     settlement_plant_id: int
     meter_period_start: None = None
-    kind: Literal[ConnectionWriteKind.ENRICH_SETTLEMENT] = ConnectionWriteKind.ENRICH_SETTLEMENT
 
 
 @dataclass(frozen=True)
@@ -167,10 +157,19 @@ class NewRevisionWrite:
     revision: int
     settlement_plant_id: int | None
     meter_period_start: int
-    kind: Literal[ConnectionWriteKind.NEW_REVISION] = ConnectionWriteKind.NEW_REVISION
 
 
 type ConnectionWrite = NoConnectionWrite | SettlementEnrichmentWrite | NewRevisionWrite
+
+
+def planned_run(connection: EpiasConnection | None, plan: ConnectionWrite) -> int:
+    match plan:
+        case NewRevisionWrite(meter_period_start=start):
+            return start
+        case _:
+            if connection is None:
+                raise ValueError("A connection is required when no new revision is planned.")
+            return meter_period_start(connection)
 
 
 def connect_epias(
@@ -377,7 +376,8 @@ def _apply_verified_connection(
 ) -> bool:
     if eic_ownership(plant, identity.eic).owner is not None:
         raise DomainError(ErrorCode.EIC_CONNECTED_ELSEWHERE)
-    return _write_connection(plant, connection, identity, by, replace=True)
+    plan = plan_connection_write(connection, identity, replace=True)
+    return _apply_connection_write(plant, connection, identity, plan, by)
 
 
 @transaction.atomic
@@ -409,38 +409,16 @@ def connect_matched_eic(lookup_id: int) -> bool:
         not owns_enabled and (ownership.competing or ownership.previous_workspace)
     ):
         return False
-    written = _write_connection(
-        plant,
-        connection,
-        VerifiedMeter(
-            lookup.eic, lookup.provider_plant_id, lookup.settlement_plant_id, lookup.epias_name
-        ),
-        ActedBy.system(),
-        replace=False,
+    meter = VerifiedMeter(
+        lookup.eic, lookup.provider_plant_id, lookup.settlement_plant_id, lookup.epias_name
     )
+    plan = plan_connection_write(connection, meter, replace=False)
+    written = _apply_connection_write(plant, connection, meter, plan, ActedBy.system())
     if written and not owns_enabled and lookup.manual_error:
         EicLookup.objects.filter(pk=lookup.pk).update(
             manual_error="", manual_candidates=[], manual_last_call="", manual_last_call_status=""
         )
     return written
-
-
-@overload
-def plan_connection_write(
-    connection: None, meter: VerifiedMeter, *, replace: bool
-) -> NewRevisionWrite: ...
-
-
-@overload
-def plan_connection_write(
-    connection: EpiasConnection, meter: VerifiedMeter, *, replace: bool
-) -> ConnectionWrite: ...
-
-
-@overload
-def plan_connection_write(
-    connection: EpiasConnection | None, meter: VerifiedMeter, *, replace: bool
-) -> ConnectionWrite: ...
 
 
 def plan_connection_write(
@@ -481,51 +459,51 @@ def plan_connection_write(
     )
 
 
-def _write_connection(
+def _apply_connection_write(
     plant: Plant,
     connection: EpiasConnection | None,
     identity: VerifiedMeter,
+    plan: ConnectionWrite,
     by: ActedBy,
-    *,
-    replace: bool,
 ) -> bool:
-    if connection is None:
-        plan: NewRevisionWrite = plan_connection_write(None, identity, replace=replace)
-        connection = EpiasConnection(plant=plant, connected_by=by.user)
-    else:
-        planned = plan_connection_write(connection, identity, replace=replace)
-        if planned.kind == ConnectionWriteKind.NONE:
+    match plan:
+        case NoConnectionWrite():
             return False
-        if planned.kind == ConnectionWriteKind.ENRICH_SETTLEMENT:
-            _enrich_settlement(connection, planned.settlement_plant_id)
+        case SettlementEnrichmentWrite(settlement_plant_id=settlement_id):
+            if connection is None:
+                raise ValueError("Settlement enrichment requires an existing connection.")
+            _enrich_settlement(connection, settlement_id)
             return True
-        plan = planned
-        connection.supersede_open_jobs()
-    connection.revision = plan.revision
-    connection.provider_plant_id = identity.provider_plant_id
-    connection.settlement_plant_id = plan.settlement_plant_id
-    connection.settlement_checked_at = timezone.now()
-    connection.settlement_candidates = []
-    connection.eic = identity.eic
-    connection.name = identity.name
-    connection.connected_by = by.user
-    connection.disconnected_by = None
-    connection.reconnect_required = False
-    connection.enabled = True
-    connection.save()
-    at = connection.record_event(PlantEventAction.EPIAS_CONNECTED, by)
-    EpiasConnectionRevision.objects.create(
-        connection=connection,
-        revision=plan.revision,
-        provider_plant_id=connection.provider_plant_id,
-        eic=connection.eic,
-        connected_at=at,
-        meter_period_start=plan.meter_period_start,
-    )
-    from pyracast.metering.scheduler import enqueue_initial_backfill
+        case NewRevisionWrite():
+            if connection is None:
+                connection = EpiasConnection(plant=plant, connected_by=by.user)
+            else:
+                connection.supersede_open_jobs()
+            connection.revision = plan.revision
+            connection.provider_plant_id = identity.provider_plant_id
+            connection.settlement_plant_id = plan.settlement_plant_id
+            connection.settlement_checked_at = timezone.now()
+            connection.settlement_candidates = []
+            connection.eic = identity.eic
+            connection.name = identity.name
+            connection.connected_by = by.user
+            connection.disconnected_by = None
+            connection.reconnect_required = False
+            connection.enabled = True
+            connection.save()
+            at = connection.record_event(PlantEventAction.EPIAS_CONNECTED, by)
+            EpiasConnectionRevision.objects.create(
+                connection=connection,
+                revision=plan.revision,
+                provider_plant_id=connection.provider_plant_id,
+                eic=connection.eic,
+                connected_at=at,
+                meter_period_start=plan.meter_period_start,
+            )
+            from pyracast.metering.scheduler import enqueue_initial_backfill
 
-    enqueue_initial_backfill(connection, timezone.now())
-    return True
+            enqueue_initial_backfill(connection, timezone.now())
+            return True
 
 
 def _enrich_settlement(connection: EpiasConnection, settlement_id: int) -> None:

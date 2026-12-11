@@ -217,25 +217,20 @@ def _disconnected_review(
 
 
 def _connection_review(
-    plant: Plant,
     connection: EpiasConnection | None,
     lookup: EicLookup | None,
     eic: str,
+    ownership: EicOwnership | None,
     now: datetime,
-) -> tuple[ProductionReview | None, EicOwnership | None]:
+) -> ProductionReview | None:
     if connection is not None and connection.enabled:
-        return _connected_review(connection, lookup, eic, now), None
-    held = connection if connection is not None and connection.reconnect_required else None
-    ownership_eic = eic or (held.eic if held is not None else "")
-    ownership = eic_ownership(plant, ownership_eic) if ownership_eic else None
+        return _connected_review(connection, lookup, eic, now)
     if ownership is not None and ownership.owner is not None:
-        return (
-            ProductionReview(_("EIC connected to another plant:"), related=(ownership.owner,)),
-            ownership,
-        )
+        return ProductionReview(_("EIC connected to another plant:"), related=(ownership.owner,))
+    held = connection if connection is not None and connection.reconnect_required else None
     if held is not None and eic in ("", held.eic):
-        return _disconnected_review(held, lookup, eic), ownership
-    return None, ownership
+        return _disconnected_review(held, lookup, eic)
+    return None
 
 
 def _proposal_review(
@@ -286,7 +281,12 @@ def _state(
         intent = getattr(lookup, "verification", None)
         if intent is not None and verification_is_current(intent, lookup, plant, connection):
             return ProductionReview(_("Checking EIC"))
-    review, ownership = _connection_review(plant, connection, lookup, eic, now)
+    ownership: EicOwnership | None = None
+    if connection is None or not connection.enabled:
+        held = connection if connection is not None and connection.reconnect_required else None
+        ownership_eic = eic or (held.eic if held is not None else "")
+        ownership = eic_ownership(plant, ownership_eic) if ownership_eic else None
+    review = _connection_review(connection, lookup, eic, ownership, now)
     if review is not None:
         return review
     return _proposal_review(lookup, eic, ownership)

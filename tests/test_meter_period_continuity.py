@@ -219,13 +219,16 @@ def test_plan_connection_write_matches_what_the_writer_records(
     from pyracast.accounts.authorization import ActedBy
     from pyracast.metering.operations import (
         ConnectionWrite,
-        ConnectionWriteKind,
+        NewRevisionWrite,
+        NoConnectionWrite,
+        SettlementEnrichmentWrite,
         VerifiedMeter,
-        _write_connection,
+        _apply_connection_write,
         lock_metering_codes,
         locked_connection,
         locked_metering_plant,
         plan_connection_write,
+        planned_run,
     )
 
     system, plant = unconnected(monkeypatch)
@@ -281,46 +284,46 @@ def test_plan_connection_write_matches_what_the_writer_records(
             existing = locked_connection(locked)
             before = snapshot(target)
             plan = plan_connection_write(existing, verified, replace=replace)
+            run = planned_run(existing, plan)
             assert snapshot(target) == before
-            written = _write_connection(
-                locked, existing, verified, ActedBy(admin, ActingRole.PLATFORM), replace=replace
+            written = _apply_connection_write(
+                locked, existing, verified, plan, ActedBy(admin, ActingRole.PLATFORM)
             )
         after_row, after_revisions, after_events, after_jobs = snapshot(target)
         assert after_row is not None
-        if plan.kind == ConnectionWriteKind.NONE:
-            assert not written
-            assert (after_row, after_revisions, after_events, after_jobs) == before
-            assert (plan.revision, plan.settlement_plant_id, plan.meter_period_start) == (
-                after_row[0],
-                after_row[3],
-                None,
-            )
-        elif plan.kind == ConnectionWriteKind.ENRICH_SETTLEMENT:
-            assert written
-            assert after_revisions == before[1]
-            assert (plan.revision, plan.settlement_plant_id, plan.meter_period_start) == (
-                after_row[0],
-                after_row[3],
-                None,
-            )
-        else:
-            assert written
-            assert len(after_revisions) == len(before[1]) + 1
-            assert (plan.revision, plan.settlement_plant_id, plan.meter_period_start) == (
-                after_row[0],
-                after_row[3],
-                after_revisions[-1][1],
-            )
-            assert after_revisions[-1] == (plan.revision, plan.meter_period_start)
+        match plan:
+            case NoConnectionWrite():
+                assert not written
+                assert (after_row, after_revisions, after_events, after_jobs) == before
+                assert (plan.revision, plan.settlement_plant_id, plan.meter_period_start) == (
+                    after_row[0],
+                    after_row[3],
+                    None,
+                )
+                assert run == after_revisions[-1][1]
+            case SettlementEnrichmentWrite():
+                assert written
+                assert after_revisions == before[1]
+                assert (plan.revision, plan.settlement_plant_id, plan.meter_period_start) == (
+                    after_row[0],
+                    after_row[3],
+                    None,
+                )
+                assert run == after_revisions[-1][1]
+            case NewRevisionWrite():
+                assert written
+                assert len(after_revisions) == len(before[1]) + 1
+                assert (plan.revision, plan.settlement_plant_id, plan.meter_period_start) == (
+                    after_row[0],
+                    after_row[3],
+                    after_revisions[-1][1],
+                )
+                assert after_revisions[-1] == (plan.revision, plan.meter_period_start)
+                assert run == plan.meter_period_start
         return plan
 
     first = apply(plant, Meter())
-    assert (first.kind, first.revision, first.settlement_plant_id, first.meter_period_start) == (
-        ConnectionWriteKind.NEW_REVISION,
-        1,
-        None,
-        1,
-    )
+    assert first == NewRevisionWrite(1, None, 1)
     for replace_flag, candidate in (
         (True, Meter()),
         (False, Meter()),
@@ -328,26 +331,11 @@ def test_plan_connection_write_matches_what_the_writer_records(
         (False, Meter(code=OTHER_CODE)),
     ):
         noop = apply(plant, candidate, replace=replace_flag)
-        assert (noop.kind, noop.revision, noop.settlement_plant_id, noop.meter_period_start) == (
-            ConnectionWriteKind.NONE,
-            1,
-            None,
-            None,
-        )
+        assert noop == NoConnectionWrite(1, None)
 
     assert apply(plant, Meter(), reconnect=True).meter_period_start == 1
     learned = apply(plant, Meter(settlement=17), reconnect=True)
-    assert (
-        learned.kind,
-        learned.revision,
-        learned.settlement_plant_id,
-        learned.meter_period_start,
-    ) == (
-        ConnectionWriteKind.NEW_REVISION,
-        3,
-        17,
-        1,
-    )
+    assert learned == NewRevisionWrite(3, 17, 1)
     for replace_flag, candidate in (
         (True, Meter(settlement=17)),
         (True, Meter()),
@@ -355,12 +343,7 @@ def test_plan_connection_write_matches_what_the_writer_records(
         (False, Meter(realtime=8, settlement=29)),
     ):
         skipped = apply(plant, candidate, replace=replace_flag)
-        assert (
-            skipped.kind,
-            skipped.revision,
-            skipped.settlement_plant_id,
-            skipped.meter_period_start,
-        ) == (ConnectionWriteKind.NONE, 3, 17, None)
+        assert skipped == NoConnectionWrite(3, 17)
 
     assert apply(plant, Meter(settlement=29)).meter_period_start == 4
     assert apply(plant, Meter(realtime=8, settlement=29), reconnect=True).meter_period_start == 5
@@ -368,38 +351,18 @@ def test_plan_connection_write_matches_what_the_writer_records(
     assert apply(plant, Meter(code=OTHER_CODE), reconnect=True).meter_period_start == 7
     assert apply(plant, Meter(), reconnect=True).meter_period_start == 8
     enriched = apply(plant, Meter(settlement=17), replace=False)
-    assert (
-        enriched.kind,
-        enriched.revision,
-        enriched.settlement_plant_id,
-        enriched.meter_period_start,
-    ) == (ConnectionWriteKind.ENRICH_SETTLEMENT, 8, 17, None)
+    assert enriched == SettlementEnrichmentWrite(8, 17)
     EpiasConnection.objects.filter(plant=plant).update(revision=F("revision") + 1)
     assert apply(plant, Meter(), reconnect=True).meter_period_start == 10
 
     moment += HOUR
     detach(monkeypatch, plant, admin, moment)
     neighbour_write = apply(neighbour, Meter())
-    assert (
-        neighbour_write.kind,
-        neighbour_write.revision,
-        neighbour_write.settlement_plant_id,
-        neighbour_write.meter_period_start,
-    ) == (ConnectionWriteKind.NEW_REVISION, 1, None, 1)
+    assert neighbour_write == NewRevisionWrite(1, None, 1)
     moment += HOUR
     detach(monkeypatch, neighbour, admin, moment)
     broken = apply(plant, Meter())
-    assert (
-        broken.kind,
-        broken.revision,
-        broken.settlement_plant_id,
-        broken.meter_period_start,
-    ) == (
-        ConnectionWriteKind.NEW_REVISION,
-        11,
-        17,
-        11,
-    )
+    assert broken == NewRevisionWrite(11, 17, 11)
 
 
 def bare_connection(plant_id: int, actor: User, code: str = CODE) -> EpiasConnection:

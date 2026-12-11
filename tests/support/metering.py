@@ -25,13 +25,14 @@ from pyracast.metering.market_admission import reserve
 from pyracast.metering.models import EpiasCollectionJob, EpiasConnection
 from pyracast.metering.operations import (
     VerifiedMeter,
-    _write_connection,
+    _apply_connection_write,
     connect_epias,
     disconnect_epias,
     lock_metering_codes,
     locked_connection,
     locked_metering_plant,
     metering_configuration_is_current,
+    plan_connection_write,
 )
 from pyracast.metering.scheduler import enqueue_connection
 from pyracast.plants.models import Plant
@@ -104,13 +105,9 @@ def connect(
         if locked is None or not metering_configuration_is_current(locked):
             raise DomainError(ErrorCode.CONFIGURATION_UNAVAILABLE)
         lock_metering_codes(locked, meter.eic)
-        _write_connection(
-            locked,
-            locked_connection(locked),
-            meter,
-            ActedBy(actor, ActingRole.PLATFORM),
-            replace=True,
-        )
+        existing = locked_connection(locked)
+        plan = plan_connection_write(existing, meter, replace=True)
+        _apply_connection_write(locked, existing, meter, plan, ActedBy(actor, ActingRole.PLATFORM))
     return EpiasConnection.objects.get(plant=plant)
 
 
