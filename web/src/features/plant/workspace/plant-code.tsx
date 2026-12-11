@@ -516,6 +516,7 @@ export function PlantCode({ scope }: { scope: PlantScope }) {
                                 onClick={() =>
                                     void submitOperation({
                                         operation: "remove",
+                                        code: connection.code,
                                         expected_version: version,
                                     })
                                 }
