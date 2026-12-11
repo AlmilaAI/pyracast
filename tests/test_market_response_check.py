@@ -1,5 +1,6 @@
 import json
 from calendar import monthrange
+from collections import Counter
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field
@@ -589,6 +590,176 @@ def test_a_connection_without_an_eic_skips_the_catalogue_plant_lookup(
     outcomes = check_responses(site, "--plan-day", TODAY.isoformat()).outcomes()
     assert not {"plant_list (shape only)", "units_by_plant (shape only)"} & outcomes.keys()
     assert outcomes["organization_list (shape only)"] == "matches"
+
+
+def test_an_automatic_link_refused_at_plant_list_checks_unreached_calls_as_shape_only(
+    site: Site,
+) -> None:
+    stored(site)
+    site.market.overrides["power-plant-list-by-organization-id"] = lambda _: httpx.Response(404)
+    result = check_responses(site, "--plan-day", TODAY.isoformat())
+    outcomes = result.outcomes()
+    assert result.returncode == 1
+    assert len(result.output.splitlines()) == len(outcomes)
+    assert outcomes == {
+        "sign_in": "matches",
+        "realtime_directory": "matches",
+        "settlement_directory": "matches",
+        "realtime_generation": "not exercised no period",
+        "settlement_injection": "not exercised no period",
+        "plant_list": "refused 404",
+        "units_by_org (shape only)": "matches",
+        "organization_list (shape only)": "matches",
+        "unit_check (shape only)": "matches",
+    }
+    assert Counter(site.market.paths()) == {
+        "powerplant-list": 1,
+        "injection-quantity-powerplant-list": 1,
+        "power-plant-list-by-organization-id": 1,
+        "uevcb-list": 1,
+        "organization-list": 1,
+        "uevcb-list-bulk": 1,
+    }
+
+
+def test_an_automatic_link_failing_plan_identity_checks_unreached_calls_as_shape_only(
+    site: Site,
+) -> None:
+    stored(site)
+    site.market.overrides["uevcb-list-by-power-plant-id"] = lambda _: httpx.Response(
+        200,
+        json={"items": [{"id": 842, "eic": "40W000000000842X", "name": UNIT_NAME}]},
+    )
+    result = check_responses(site, "--plan-day", TODAY.isoformat())
+    outcomes = result.outcomes()
+    assert result.returncode == 1
+    assert len(result.output.splitlines()) == len(outcomes)
+    assert outcomes == {
+        "sign_in": "matches",
+        "realtime_directory": "matches",
+        "settlement_directory": "matches",
+        "realtime_generation": "not exercised no period",
+        "settlement_injection": "not exercised no period",
+        "plant_list": "matches",
+        "units_by_plant": "matches",
+        "plan": "failed epias_schedule_identity_mismatch",
+        "units_by_org (shape only)": "matches",
+        "organization_list (shape only)": "matches",
+        "unit_check (shape only)": "matches",
+    }
+    assert Counter(site.market.paths()) == {
+        "powerplant-list": 1,
+        "injection-quantity-powerplant-list": 1,
+        "power-plant-list-by-organization-id": 1,
+        "uevcb-list-by-power-plant-id": 1,
+        "uevcb-list": 1,
+        "organization-list": 1,
+        "uevcb-list-bulk": 1,
+    }
+
+
+@pytest.mark.parametrize(
+    ("refused_path", "direct_outcomes", "direct_paths"),
+    [
+        pytest.param(
+            "power-plant-list-by-organization-id",
+            {"plant_list": "refused 404"},
+            {"power-plant-list-by-organization-id": 1},
+            id="plant-list-refused",
+        ),
+        pytest.param(
+            "uevcb-list-by-power-plant-id",
+            {"plant_list": "matches", "units_by_plant": "refused 404"},
+            {"power-plant-list-by-organization-id": 1, "uevcb-list-by-power-plant-id": 1},
+            id="units-by-plant-refused",
+        ),
+    ],
+)
+def test_a_manual_link_failing_before_schedule_units_checks_unreached_calls_as_shape_only(
+    site: Site,
+    monkeypatch: pytest.MonkeyPatch,
+    refused_path: str,
+    direct_outcomes: dict[str, str],
+    direct_paths: dict[str, int],
+) -> None:
+    link_by_hand(site, monkeypatch)
+    site.market.requests.clear()
+    site.market.overrides[refused_path] = lambda _: httpx.Response(404)
+    result = check_responses(site, "--plan-day", TODAY.isoformat())
+    outcomes = result.outcomes()
+    assert result.returncode == 1
+    assert len(result.output.splitlines()) == len(outcomes)
+    assert outcomes == {
+        "sign_in": "matches",
+        "realtime_directory": "matches",
+        "settlement_directory": "matches",
+        "realtime_generation": "not exercised no period",
+        "settlement_injection": "not exercised no period",
+        **direct_outcomes,
+        "units_by_org (shape only)": "matches",
+        "organization_list (shape only)": "matches",
+        "unit_check (shape only)": "matches",
+    }
+    assert Counter(site.market.paths()) == {
+        "powerplant-list": 1,
+        "injection-quantity-powerplant-list": 1,
+        **direct_paths,
+        "uevcb-list": 1,
+        "organization-list": 1,
+        "uevcb-list-bulk": 1,
+    }
+
+
+@pytest.mark.parametrize("manual", [False, True], ids=["automatic", "manual"])
+def test_a_succeeding_plan_read_never_repeats_an_exercised_call(
+    site: Site, monkeypatch: pytest.MonkeyPatch, manual: bool
+) -> None:
+    if manual:
+        link_by_hand(site, monkeypatch)
+        store_plan_day(
+            OfficialScheduleMapping.objects.get(plant=site.plant, source="manual"), TODAY
+        )
+        site.market.requests.clear()
+        expected_plan_outcomes = {
+            "plant_list": "matches",
+            "units_by_plant": "matches",
+            "units_by_org": "matches",
+            "plan": "matches",
+            "organization_list (shape only)": "matches",
+            "unit_check (shape only)": "matches",
+        }
+    else:
+        stored(site)
+        expected_plan_outcomes = {
+            "plant_list": "matches",
+            "units_by_plant": "matches",
+            "organization_list": "matches",
+            "unit_check": "matches",
+            "plan": "matches",
+            "units_by_org (shape only)": "matches",
+        }
+    result = check_responses(site, "--plan-day", TODAY.isoformat())
+    outcomes = result.outcomes()
+    assert result.returncode == 0
+    assert len(result.output.splitlines()) == len(outcomes)
+    assert outcomes == {
+        "sign_in": "matches",
+        "realtime_directory": "matches",
+        "settlement_directory": "matches",
+        "realtime_generation": "not exercised no period",
+        "settlement_injection": "not exercised no period",
+        **expected_plan_outcomes,
+    }
+    assert Counter(site.market.paths()) == {
+        "powerplant-list": 1,
+        "injection-quantity-powerplant-list": 1,
+        "power-plant-list-by-organization-id": 1,
+        "uevcb-list-by-power-plant-id": 1,
+        "uevcb-list": 1,
+        "organization-list": 1,
+        "uevcb-list-bulk": 1,
+        "dpp-first-version": 1,
+    }
 
 
 def test_an_answer_without_its_item_list_is_a_changed_answer_with_no_rows(site: Site) -> None:
