@@ -375,9 +375,7 @@ def seeded(monkeypatch: pytest.MonkeyPatch) -> Seeded:
         longitude=29,
         timezone="Europe/Istanbul",
     )
-    PlantSubmission.objects.create(
-        production_start=plant_today(), mounting_type="fixed", plant=plant, submitted_by=person
-    )
+    PlantSubmission.objects.create(production_start=plant_today(), plant=plant, submitted_by=person)
     assert plant.current_configuration is not None
     incident = PlantIncident.objects.create(
         plant=plant,

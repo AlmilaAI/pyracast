@@ -158,10 +158,8 @@ def test_configuration_changed_during_preparation_cannot_receive_the_old_output(
         system.region.pk,
         plant.pk,
         PlantParameters(
-            production_start=declared_start(plant),
-            mounting_type="fixed",
+            production_start=declared_start(plant) - timedelta(days=1),
             name="Reconfigured",
-            inverter_capacity_mw=150,
         ),
     )
     assert publish(lease, snapshot, {}, MORNING, prepared_issuances=prepared)

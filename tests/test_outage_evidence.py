@@ -67,9 +67,8 @@ def test_outage_keeps_zero_power_after_rename_and_parameter_edit(
     edited = revise_plant(
         *scope,
         PlantParameters(
-            production_start=declared_start(plant),
+            production_start=declared_start(plant) - timedelta(days=1),
             name="Renamed",
-            mounting_type="tracking",
         ),
     )
     assert edited.current_configuration_id != declared
@@ -103,10 +102,8 @@ def test_a_stop_stays_zero_after_the_plant_is_rebuilt(monkeypatch: pytest.Monkey
         system.region.pk,
         plant.pk,
         PlantParameters(
-            production_start=declared_start(plant),
-            mounting_type="fixed",
+            production_start=declared_start(plant) - timedelta(days=1),
             name="Rebuilt",
-            inverter_capacity_mw=100,
         ),
     )
 
@@ -128,10 +125,8 @@ def test_reopening_a_resolved_panel_record_declares_and_validates_the_current_ca
     rebuilt = revise_plant(
         *scope,
         PlantParameters(
-            production_start=declared_start(plant),
-            mounting_type="fixed",
+            production_start=declared_start(plant) - timedelta(days=1),
             name="Plant",
-            inverter_capacity_mw=80,
         ),
     )
     listed = capacity_of(plant)
@@ -267,7 +262,9 @@ def test_an_outage_scenario_retains_the_calibration_of_its_forecast(
         ready,
         target,
         60,
-        model_version=transfer_model(ready.configuration, ready),
+        model_version=transfer_model(
+            ready.configuration, ready, rows_at(plant.pk, snapshot.collected_at)
+        ),
         rows=rows_at(plant.pk, snapshot.collected_at),
     )
     outlook = {
@@ -307,7 +304,9 @@ def test_scenario_of_a_calibrated_outlook_keeps_its_factor_and_flags_changed_evi
         ready,
         target,
         60,
-        model_version=transfer_model(ready.configuration, ready),
+        model_version=transfer_model(
+            ready.configuration, ready, rows_at(plant.pk, snapshot.collected_at)
+        ),
         rows=rows_at(plant.pk, snapshot.collected_at),
     )
     outlook = {

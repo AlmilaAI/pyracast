@@ -39,6 +39,7 @@
         "exportLimitLabel": "Grid export limit (MW)",
         "acGeneration": "Inverter output",
         "fixedForecastNotice": "Forecasts are not yet available for fixed panels.",
+        "layoutForecastNotice": "Forecasts are not yet available for this layout.",
         "productionStart": "Production start date",
         "capacityChanged": "Capacity or export limit changed after production started",
         "capacityFrom": "These values apply from",
@@ -50,9 +51,9 @@
         "eicCharacters": "Use only letters A-Z, digits or hyphens.",
         "eicMistyped": "This code looks mistyped. Check each character. If it matches your documents, write to Pyracast: {contact}",
         "eicOutsideMarket": "This code does not start with 40W. Compare it with the code in your plant's market registration.",
-        "inverterCapacity": "Inverter capacity (MW AC)",
         "notSet": "Not set",
         "invalidInverterCapacity": "Enter an inverter capacity as a number.",
+        "positiveExportLimit": "Enter a number above 0.",
         "limitAbovePanels": "Export limit exceeds panel capacity. Check both values."
     },
     "PlantCode": {
@@ -566,8 +567,9 @@
         "from": "From {date}",
         "current": "Current",
         "planned": "Planned",
-        "figures": "Export limit {limit} MW · Panel capacity {panels} MWp",
-        "figuresWithStations": "Export limit {limit} MW · Panel capacity {panels} MWp · {stations, plural, one {# inverter station} other {# inverter stations}}",
+        "figures": "Export limit {limit} · Panel capacity {panels} MWp",
+        "figuresWithStations": "Export limit {limit} · Panel capacity {panels} MWp · {stations, plural, one {# inverter station} other {# inverter stations}}",
+        "notKnown": "Not known",
         "stationCount": "Number of inverter stations (optional)",
         "stationCountRange": "Enter a whole number from 1 to 100.",
         "change": "Capacity change",
@@ -579,8 +581,8 @@
         "deleted": "Deleted.",
         "deleting": "Deleting…",
         "deleteQuestion": "Delete this change?",
-        "deleteContinues": "From {date}: export limit {limit} MW · Panel capacity {panels} MWp.",
-        "deleteContinuesWithStations": "From {date}: export limit {limit} MW · Panel capacity {panels} MWp · {stations, plural, one {# inverter station} other {# inverter stations}}.",
+        "deleteContinues": "From {date}: export limit {limit} · Panel capacity {panels} MWp.",
+        "deleteContinuesWithStations": "From {date}: export limit {limit} · Panel capacity {panels} MWp · {stations, plural, one {# inverter station} other {# inverter stations}}.",
         "deleteGap": "No capacity will be recorded for {start} – {end}.",
         "deleteMerged": "The change from {date} is removed too, as it has the same values.",
         "deleteChanged": "This change was edited meanwhile. Check the result and delete again.",
@@ -592,6 +594,70 @@
         "changedDeleted": "This change was deleted meanwhile. You can save your values as a new change.",
         "changedNearby": "A nearby change was edited meanwhile. Check the list and save again.",
         "sendAgain": "Send again"
+    },
+    "PlantLayout": {
+        "notSetYet": "Not set yet",
+        "details": "Details",
+        "assumedSupportNote": "Values marked assumed are corrected by Pyracast support.",
+        "badge": {
+            "assumed": "(assumed)",
+            "derived": "(derived)"
+        },
+        "panelArrays": "Panel arrays",
+        "inverterStations": "Inverter stations",
+        "storageOnSite": "Storage on site",
+        "otherGenerationOnSite": "Other generation on site",
+        "declaredInverterCapacity": "Declared inverter capacity",
+        "arrayNumber": "Array {number}",
+        "stationNumber": "Station {number}",
+        "placement": {
+            "ground": "Ground",
+            "roof": "Roof"
+        },
+        "mount": {
+            "fixed": "Fixed",
+            "single_axis": "Single-axis tracker",
+            "dual_axis": "Dual-axis tracker",
+            "other": "Other"
+        },
+        "direction": {
+            "north": "facing north ({deg}°)",
+            "east": "facing east ({deg}°)",
+            "south": "facing south ({deg}°)",
+            "west": "facing west ({deg}°)",
+            "other": "facing {deg}°"
+        },
+        "axisDirection": "Axis direction",
+        "rowSpacing": "Row spacing (ground coverage ratio)",
+        "rotationLimit": "Rotation limit",
+        "shadeAvoidance": "Shade avoidance (backtracking)",
+        "on": "On",
+        "off": "Off",
+        "bifacial": "Bifacial",
+        "bifaciality": "Bifaciality",
+        "moduleTemperatureCoefficient": "Module temperature coefficient",
+        "percentPerDegreeC": "{value} %/°C",
+        "mountingVentilation": "Mounting ventilation",
+        "ventilation": {
+            "freestanding": "Open rack",
+            "semi_integrated": "Roof with air gap",
+            "insulated": "Flush or insulated"
+        },
+        "present": "Present",
+        "none": "None",
+        "notKnown": "Not known",
+        "yes": "Yes",
+        "no": "No",
+        "power": "Power",
+        "energy": "Energy",
+        "coupling": {
+            "ac": "AC-coupled",
+            "dc": "DC-coupled"
+        },
+        "chargesFromGrid": "Charges from grid",
+        "inLicence": "Inside licence",
+        "inMarketUnit": "Inside market unit",
+        "type": "Type"
     },
     "Support": {
         "label": "Support visit",

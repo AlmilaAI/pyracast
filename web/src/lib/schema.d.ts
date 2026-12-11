@@ -890,6 +890,12 @@ export interface components {
             review_fingerprint: string;
         };
         /**
+         * @description * `ground` - Ground
+         *     * `roof` - Roof
+         * @enum {string}
+         */
+        ArrayPlacementEnum: "ground" | "roof";
+        /**
          * @description * `region_created` - Plant sent for approval
          *     * `region_renamed` - Plant renamed
          *     * `location_change_requested` - Location change requested
@@ -965,6 +971,38 @@ export interface components {
         BindingHealthEnum: "unknown" | "healthy" | "error";
         /** @enum {unknown} */
         BlankEnum: "";
+        CapacityArrayOutput: {
+            position: number;
+            dc_share: string;
+            placement: components["schemas"]["ArrayPlacementEnum"];
+            mount: components["schemas"]["MountKindEnum"];
+            /** Format: double */
+            tilt: number | null;
+            /** Format: double */
+            azimuth: number | null;
+            /** Format: double */
+            axis_azimuth: number | null;
+            /** Format: double */
+            gcr: number | null;
+            /** Format: double */
+            max_angle: number | null;
+            backtrack: boolean | null;
+            other_description: string;
+            bifacial: boolean | null;
+            /** Format: double */
+            bifaciality: number | null;
+            /** Format: double */
+            gamma_pdc: number | null;
+            thermal_class:
+                | (
+                      | components["schemas"]["ThermalClassEnum"]
+                      | components["schemas"]["NullEnum"]
+                  )
+                | null;
+            field_sources: {
+                [key: string]: "assumed" | "derived";
+            };
+        };
         CapacityOperationInput: {
             operation: components["schemas"]["CapacityOperationInputOperationEnum"];
             revision: number;
@@ -974,7 +1012,7 @@ export interface components {
             /** Format: double */
             dc_capacity_mw?: number;
             /** Format: double */
-            export_limit_mw?: number;
+            export_limit_mw?: number | null;
             /** @description Null: not declared. Optional on add; required on correct, where null clears it. */
             inverter_station_count?: number | null;
         };
@@ -985,6 +1023,14 @@ export interface components {
          * @enum {string}
          */
         CapacityOperationInputOperationEnum: "add" | "correct" | "delete";
+        CapacityOtherGenerationOutput: {
+            present: boolean | null;
+            kind: string;
+            /** Format: double */
+            power_mw: number | null;
+            in_licence: boolean | null;
+            in_market_unit: boolean | null;
+        };
         CapacityOutput: {
             revision: number;
             rows: components["schemas"]["CapacityRowOutput"][];
@@ -994,11 +1040,20 @@ export interface components {
             /** Format: date */
             first_day: string;
             /** Format: double */
-            export_limit_mw: number;
+            export_limit_mw: number | null;
             /** Format: double */
             dc_capacity_mw: number;
+            /** Format: double */
+            inverter_capacity_mw: number | null;
             inverter_station_count: number | null;
             state: components["schemas"]["CapacityRowOutputStateEnum"];
+            arrays: components["schemas"]["CapacityArrayOutput"][];
+            stations: components["schemas"]["CapacityStationOutput"][];
+            storage: components["schemas"]["CapacityStorageOutput"];
+            other_generation: components["schemas"]["CapacityOtherGenerationOutput"];
+            field_sources: {
+                [key: string]: "assumed" | "derived";
+            };
         };
         /**
          * @description * `current` - current
@@ -1007,6 +1062,32 @@ export interface components {
          * @enum {string}
          */
         CapacityRowOutputStateEnum: "current" | "planned" | "past";
+        CapacityStationOutput: {
+            number: number;
+            name: string;
+            /** Format: double */
+            ac_capacity_mw: number | null;
+            inverter_make: string;
+            field_sources: {
+                [key: string]: "assumed" | "derived";
+            };
+        };
+        CapacityStorageOutput: {
+            present: boolean | null;
+            /** Format: double */
+            power_mw: number | null;
+            /** Format: double */
+            energy_mwh: number | null;
+            coupling:
+                | (
+                      | components["schemas"]["StorageCouplingEnum"]
+                      | components["schemas"]["NullEnum"]
+                  )
+                | null;
+            charges_from_grid: boolean | null;
+            in_licence: boolean | null;
+            in_market_unit: boolean | null;
+        };
         /**
          * @description * `production` - Production
          *     * `incident` - Incident
@@ -1190,15 +1271,8 @@ export interface components {
             readonly id: number;
             /** Technical details revision */
             readonly revision: number;
-            /**
-             * Inverter capacity (MW AC)
-             * Format: double
-             */
-            readonly inverter_capacity_mw: number | null;
             /** Meter point */
             readonly measurement_basis: components["schemas"]["MeasurementBasisEnum"];
-            /** Mounting */
-            readonly mounting_type: components["schemas"]["MountingTypeEnum"];
             /**
              * Production start date
              * Format: date
@@ -1916,6 +1990,14 @@ export interface components {
                   )
                 | null;
         };
+        /**
+         * @description * `fixed` - Fixed
+         *     * `single_axis` - Single-axis tracker
+         *     * `dual_axis` - Dual-axis tracker
+         *     * `other` - Other
+         * @enum {string}
+         */
+        MountKindEnum: "fixed" | "single_axis" | "dual_axis" | "other";
         /**
          * @description * `fixed` - Fixed
          *     * `tracking` - Single-axis tracking
@@ -2685,7 +2767,13 @@ export interface components {
             /** Format: double */
             inverter_capacity_mw: number | null;
             measurement_basis: components["schemas"]["MeasurementBasisEnum"];
-            mounting_type: components["schemas"]["MountingTypeEnum"];
+            mounting_type:
+                | (
+                      | components["schemas"]["MountingTypeEnum"]
+                      | components["schemas"]["NullEnum"]
+                  )
+                | null;
+            forecast_available: boolean;
             /** Format: date */
             production_start: string;
         };
@@ -2706,7 +2794,12 @@ export interface components {
             inverter_capacity_mw?: number | null;
             /** @default net_export */
             measurement_basis?: components["schemas"]["MeasurementBasisEnum"];
-            mounting_type: components["schemas"]["MountingTypeEnum"];
+            mounting_type?:
+                | (
+                      | components["schemas"]["MountingTypeEnum"]
+                      | components["schemas"]["NullEnum"]
+                  )
+                | null;
             /** Format: date */
             production_start: string;
             /** @description The parameters_revision the change was made from. */
@@ -3368,6 +3461,12 @@ export interface components {
          * @enum {string}
          */
         StaleReasonEnum: "collection_overdue";
+        /**
+         * @description * `ac` - AC-coupled
+         *     * `dc` - DC-coupled
+         * @enum {string}
+         */
+        StorageCouplingEnum: "ac" | "dc";
         SupportEditingInput: {
             editing: boolean;
         };
@@ -3380,6 +3479,13 @@ export interface components {
             /** Format: date-time */
             readonly support_changed_at: string | null;
         };
+        /**
+         * @description * `freestanding` - Freestanding
+         *     * `semi_integrated` - Semi-integrated
+         *     * `insulated` - Insulated
+         * @enum {string}
+         */
+        ThermalClassEnum: "freestanding" | "semi_integrated" | "insulated";
         TimeWindowOutput: {
             /** Format: date-time */
             start: string;

@@ -19,7 +19,7 @@ import {
 } from "./eic";
 
 export type Configuration = components["schemas"]["PlantParametersOutput"];
-type Mounting = Configuration["mounting_type"];
+type Mounting = NonNullable<Configuration["mounting_type"]>;
 const mountings = ["tracking", "fixed"] as const satisfies readonly Mounting[];
 
 export function mountingInput(data: FormData): Mounting {

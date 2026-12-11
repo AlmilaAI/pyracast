@@ -80,7 +80,7 @@ def test_platform_authority_runs_workspace_operations_without_membership() -> No
     site = submit_site(
         Platform(platform),
         tenant_id,
-        PlantParameters(production_start=plant_today(), mounting_type="fixed", name="Console site"),
+        PlantParameters(production_start=plant_today(), name="Console site"),
         Values(5, 5),
         latitude=41,
         longitude=29,
@@ -99,7 +99,7 @@ def test_platform_authority_runs_workspace_operations_without_membership() -> No
         Platform(platform),
         tenant_id,
         region.pk,
-        PlantParameters(production_start=plant_today(), mounting_type="fixed", name="Bare plant"),
+        PlantParameters(production_start=plant_today(), name="Bare plant"),
         Values(2, 2),
     )
     revise_plant(
@@ -107,9 +107,7 @@ def test_platform_authority_runs_workspace_operations_without_membership() -> No
         tenant_id,
         region.pk,
         plant.pk,
-        PlantParameters(
-            production_start=declared_start(plant), mounting_type="fixed", name="Renamed plant"
-        ),
+        PlantParameters(production_start=declared_start(plant), name="Renamed plant"),
     )
     declared = capacity_of(plant)
     (row,) = capacity_rows(declared)
@@ -161,7 +159,7 @@ def test_platform_authority_refuses_everyone_who_is_not_a_platform_administrator
         Member(system.member),
         tenant_id,
         region_id,
-        PlantParameters(production_start=plant_today(), mounting_type="fixed", name="Plant"),
+        PlantParameters(production_start=plant_today(), name="Plant"),
         Values(1, 1),
     )
     actor = refused_actor(system, identity)
@@ -173,9 +171,7 @@ def test_platform_authority_refuses_everyone_who_is_not_a_platform_administrator
         lambda: submit_site(
             Platform(actor),
             tenant_id,
-            PlantParameters(
-                production_start=plant_today(), mounting_type="fixed", name="Refused site"
-            ),
+            PlantParameters(production_start=plant_today(), name="Refused site"),
             Values(1, 1),
             latitude=41,
             longitude=29,
@@ -192,9 +188,7 @@ def test_platform_authority_refuses_everyone_who_is_not_a_platform_administrator
             tenant_id,
             region_id,
             plant.pk,
-            PlantParameters(
-                production_start=declared_start(plant), mounting_type="fixed", name="Refused"
-            ),
+            PlantParameters(production_start=declared_start(plant), name="Refused"),
         ),
         lambda: request_location_change(
             Platform(actor),
@@ -461,7 +455,7 @@ def test_tenant_api_treats_a_platform_administrator_without_membership_as_an_out
         Member(system.member),
         system.tenant.pk,
         system.region.pk,
-        PlantParameters(production_start=plant_today(), mounting_type="fixed", name="Plant"),
+        PlantParameters(production_start=plant_today(), name="Plant"),
         Values(1, 1),
     )
     viewer = viewer_of(system)

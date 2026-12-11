@@ -89,7 +89,7 @@ def _other_workspace_plant(case: RequestCase) -> tuple[System, Plant]:
         Member(other.member),
         other.tenant.pk,
         other.region.pk,
-        PlantParameters(production_start=plant_today(), mounting_type="fixed", name="Other plant"),
+        PlantParameters(production_start=plant_today(), name="Other plant"),
         Values(100, 130),
     )
     assert plant.current_configuration_id is not None

@@ -119,7 +119,7 @@ def backfill_code_runs(apps: Apps, schema_editor: BaseDatabaseSchemaEditor) -> N
 
 def guard_reverse_observations(apps: Apps, schema_editor: BaseDatabaseSchemaEditor) -> None:
     """Test-only reverse: refuses when current observations across code runs would violate the
-    0026 per-plant unique or non-overlap constraints."""
+    0027 per-plant unique or non-overlap constraints."""
     with schema_editor.connection.cursor() as cursor:
         cursor.execute(
             """
@@ -144,7 +144,7 @@ def guard_reverse_observations(apps: Apps, schema_editor: BaseDatabaseSchemaEdit
         conflicts = int(cursor.fetchone()[0])
         if conflicts > 0:
             raise ValueError(
-                f"Cannot reverse plants 0027: overlapping_current_observations={conflicts}"
+                f"Cannot reverse plants 0028: overlapping_current_observations={conflicts}"
             )
 
 
@@ -156,7 +156,7 @@ def forget_plant_code_events(apps: Apps, schema_editor: BaseDatabaseSchemaEditor
 
 class Migration(migrations.Migration):
     dependencies: ClassVar = [
-        ("plants", "0026_capacity_row_station_count"),
+        ("plants", "0027_capacity_layout"),
         ("metering", "0018_plant_code_proposal"),
     ]
 
@@ -211,7 +211,7 @@ class Migration(migrations.Migration):
                 name="productionobservation_plant_interval_excl",
             ),
         ),
-        *schema_objects.operations("plants", "0027_plant_code_run"),
+        *schema_objects.operations("plants", "0028_plant_code_run"),
         migrations.RemoveConstraint(model_name="plantevent", name="plantevent_action_chk"),
         migrations.AlterField(
             model_name="plantevent",

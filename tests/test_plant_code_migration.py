@@ -44,7 +44,7 @@ from tests.support.migrations import (
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
-PLANTS_BEFORE = ("plants", "0026_capacity_row_station_count")
+PLANTS_BEFORE = ("plants", "0027_capacity_layout")
 VALID_CODES = (
     "40W0000000000014",
     "40W000000000123R",
@@ -101,12 +101,12 @@ def _find_migrations() -> tuple[tuple[str, str], tuple[str, str], tuple[str, str
         (
             name
             for app, name in loader.disk_migrations
-            if app == "plants" and name.startswith("0027_")
+            if app == "plants" and name.endswith("_plant_code_run")
         ),
         None,
     )
     assert metering_name is not None, "metering plant_code_proposal migration does not exist"
-    assert plants_name is not None, "plants 0027 migration does not exist"
+    assert plants_name is not None, "plants plant_code_run migration does not exist"
     migration = loader.disk_migrations[("metering", metering_name)]
     parent = next(dep for dep in migration.dependencies if dep[0] == "metering")
     return parent, ("metering", metering_name), ("plants", plants_name)
@@ -152,7 +152,6 @@ def _seed_plant(
             timezone=region.timezone,
             created_by_id=member.pk,
             revision=1,
-            mounting_type="fixed",
             production_start=date(2025, 10, 23),
             measurement_basis=measurement_basis,
             eic=eic,
@@ -740,7 +739,6 @@ def test_p13_classification_migration_plan_parity_and_production_parity(
         timezone=r11.timezone,
         created_by_id=member.pk,
         revision=2,
-        mounting_type="fixed",
         production_start=date(2025, 10, 23),
         measurement_basis=MeasurementBasis.NET_EXPORT,
         eic=VALID_CODES[14],
@@ -796,7 +794,6 @@ def test_p13_classification_migration_plan_parity_and_production_parity(
         base_configuration_id=c12_cfg.pk,
         submitted_by_id=member.pk,
         production_start=date(2025, 10, 23),
-        mounting_type="fixed",
         eic=VALID_CODES[15],
     )
 
@@ -811,7 +808,6 @@ def test_p13_classification_migration_plan_parity_and_production_parity(
         timezone=r13.timezone,
         created_by_id=member.pk,
         revision=2,
-        mounting_type="fixed",
         production_start=date(2025, 10, 23),
         measurement_basis=MeasurementBasis.NET_EXPORT,
         eic=VALID_CODES[16],
@@ -1215,7 +1211,6 @@ def test_p13_migration_refuses_invalid_shapes_naming_counts_only(
             base_configuration_id=cfg.pk,
             submitted_by_id=member.pk,
             production_start=date(2025, 10, 23),
-            mounting_type="fixed",
             eic=VALID_CODES[1],
         )
 

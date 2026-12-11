@@ -39,6 +39,7 @@
         "exportLimitLabel": "Şebekeye veriş sınırı (MW)",
         "acGeneration": "İnverter çıkışındaki üretim",
         "fixedForecastNotice": "Sabit paneller için henüz tahmin yapılmıyor.",
+        "layoutForecastNotice": "Bu düzen için henüz tahmin yapılmıyor.",
         "productionStart": "Üretime başlama tarihi",
         "capacityChanged": "Kurulu güç veya veriş sınırı üretime başladıktan sonra değişti",
         "capacityFrom": "Bu değerler şu günden beri geçerli",
@@ -50,9 +51,9 @@
         "eicCharacters": "Yalnızca A-Z harfleri, rakam veya kısa çizgi kullanın.",
         "eicMistyped": "Bu kod hatalı yazılmış görünüyor. Her karakteri kontrol edin. Belgelerinizdekiyle aynıysa Pyracast'e yazın: {contact}",
         "eicOutsideMarket": "Bu kod 40W ile başlamıyor. Santralinizin piyasa kaydındaki kodla karşılaştırın.",
-        "inverterCapacity": "İnverter gücü (MW AC)",
         "notSet": "Girilmedi",
         "invalidInverterCapacity": "İnverter gücünü sayı olarak girin.",
+        "positiveExportLimit": "0'dan büyük bir sayı girin.",
         "limitAbovePanels": "Veriş sınırı panel gücünü aşıyor. İki değeri kontrol edin."
     },
     "PlantCode": {
@@ -566,8 +567,9 @@
         "from": "{date} tarihinden itibaren",
         "current": "Güncel",
         "planned": "Planlandı",
-        "figures": "Veriş sınırı {limit} MW · Panel gücü {panels} MWp",
-        "figuresWithStations": "Veriş sınırı {limit} MW · Panel gücü {panels} MWp · {stations} inverter istasyonu",
+        "figures": "Veriş sınırı {limit} · Panel gücü {panels} MWp",
+        "figuresWithStations": "Veriş sınırı {limit} · Panel gücü {panels} MWp · {stations} inverter istasyonu",
+        "notKnown": "Bilinmiyor",
         "stationCount": "İnverter istasyonu sayısı (isteğe bağlı)",
         "stationCountRange": "1 ile 100 arasında bir tam sayı girin.",
         "change": "Kurulu güç değişikliği",
@@ -579,8 +581,8 @@
         "deleted": "Silindi.",
         "deleting": "Siliniyor…",
         "deleteQuestion": "Bu değişiklik silinsin mi?",
-        "deleteContinues": "{date} tarihinden itibaren veriş sınırı {limit} MW · Panel gücü {panels} MWp geçerli olur.",
-        "deleteContinuesWithStations": "{date} tarihinden itibaren veriş sınırı {limit} MW · Panel gücü {panels} MWp · {stations} inverter istasyonu geçerli olur.",
+        "deleteContinues": "{date} tarihinden itibaren veriş sınırı {limit} · Panel gücü {panels} MWp geçerli olur.",
+        "deleteContinuesWithStations": "{date} tarihinden itibaren veriş sınırı {limit} · Panel gücü {panels} MWp · {stations} inverter istasyonu geçerli olur.",
         "deleteGap": "{start} – {end} için kurulu güç kaydı kalmaz.",
         "deleteMerged": "{date} tarihli değişiklik de aynı değerleri taşıdığı için silinir.",
         "deleteChanged": "Bu değişiklik bu arada düzenlendi. Sonucu kontrol edip yeniden silin.",
@@ -592,6 +594,70 @@
         "changedDeleted": "Bu değişiklik bu arada silindi. Değerlerinizi yeni değişiklik olarak kaydedebilirsiniz.",
         "changedNearby": "Yakındaki bir değişiklik bu arada düzenlendi. Listeyi kontrol edip yeniden kaydedin.",
         "sendAgain": "Yeniden gönder"
+    },
+    "PlantLayout": {
+        "notSetYet": "Henüz belirlenmedi",
+        "details": "Ayrıntılar",
+        "assumedSupportNote": "Varsayılan olarak işaretlenen değerler Pyracast desteği tarafından düzeltilir.",
+        "badge": {
+            "assumed": "(varsayılan)",
+            "derived": "(hesaplanan)"
+        },
+        "panelArrays": "Panel dizileri",
+        "inverterStations": "İnverter istasyonları",
+        "storageOnSite": "Sahada depolama",
+        "otherGenerationOnSite": "Sahada başka üretim",
+        "declaredInverterCapacity": "Beyan edilen inverter gücü",
+        "arrayNumber": "Dizi {number}",
+        "stationNumber": "İstasyon {number}",
+        "placement": {
+            "ground": "Arazi",
+            "roof": "Çatı"
+        },
+        "mount": {
+            "fixed": "Sabit",
+            "single_axis": "Tek eksenli takip",
+            "dual_axis": "Çift eksenli takip",
+            "other": "Diğer"
+        },
+        "direction": {
+            "north": "kuzeye dönük ({deg}°)",
+            "east": "doğuya dönük ({deg}°)",
+            "south": "güneye dönük ({deg}°)",
+            "west": "batıya dönük ({deg}°)",
+            "other": "{deg}° yönüne dönük"
+        },
+        "axisDirection": "Eksen yönü",
+        "rowSpacing": "Sıra aralığı (zemin kaplama oranı)",
+        "rotationLimit": "Dönüş sınırı",
+        "shadeAvoidance": "Gölge önleme (geri takip)",
+        "on": "Açık",
+        "off": "Kapalı",
+        "bifacial": "Çift yüzeyli",
+        "bifaciality": "Çift yüzeylilik",
+        "moduleTemperatureCoefficient": "Modül sıcaklık katsayısı",
+        "percentPerDegreeC": "{value} %/°C",
+        "mountingVentilation": "Montaj havalandırması",
+        "ventilation": {
+            "freestanding": "Açık raf",
+            "semi_integrated": "Hava boşluklu çatı",
+            "insulated": "Yapışık veya yalıtımlı"
+        },
+        "present": "Var",
+        "none": "Yok",
+        "notKnown": "Bilinmiyor",
+        "yes": "Evet",
+        "no": "Hayır",
+        "power": "Güç",
+        "energy": "Enerji",
+        "coupling": {
+            "ac": "AC bağlı",
+            "dc": "DC bağlı"
+        },
+        "chargesFromGrid": "Şebekeden şarj",
+        "inLicence": "Lisans içinde",
+        "inMarketUnit": "Piyasa biriminde",
+        "type": "Tür"
     },
     "Support": {
         "label": "Destek ziyareti",

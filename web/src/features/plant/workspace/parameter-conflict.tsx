@@ -25,14 +25,18 @@ export function ParameterConflict({ conflict }: { conflict: Conflict }) {
     const fields = useTranslations("PlantConfiguration");
     const format = useFormat();
     const label = (field: ValueField) => fields(LABELS[field]);
-    const show = (values: Values, field: ValueField): string =>
-        field === "name"
-            ? values.name || MISSING
-            : field === "measurement_basis" || field === "mounting_type"
-              ? fields(CHOICES[values[field]])
-              : field === "production_start"
-                ? format.day(values.production_start)
-                : format.recorded(values.inverter_capacity_mw);
+    const show = (values: Values, field: ValueField): string => {
+        if (field === "name") return values.name || MISSING;
+        if (field === "measurement_basis")
+            return fields(CHOICES[values.measurement_basis]);
+        if (field === "mounting_type")
+            return values.mounting_type === null
+                ? MISSING
+                : fields(CHOICES[values.mounting_type]);
+        if (field === "production_start")
+            return format.day(values.production_start);
+        return format.recorded(values.inverter_capacity_mw);
+    };
     if (conflict.changed.length === 0) return null;
     return (
         <div className="notice">

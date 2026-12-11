@@ -21,7 +21,6 @@ from pyracast.plants.models import (
     MethodIssueOrigin,
     MountingType,
     Plant,
-    PlantConfiguration,
 )
 from pyracast.regions.models import Region
 from pyracast.trash import trash_region
@@ -31,6 +30,7 @@ from tests.support.concurrency import (
     row_locked_elsewhere,
 )
 from tests.support.method_issues import capacity_of, enroll, neutral_plant, pending_slot
+from tests.support.plant_operations import set_plant_mounting
 from tests.support.retrospective import DAY, NOW, SLOT, TIMES, held_issue, retrospective_plant
 from tests.support.trash_operations import sibling_plant
 
@@ -120,9 +120,7 @@ def test_the_period_requires_an_approved_tracking_plant_with_eligible_days(
             Plant.objects.filter(pk=plant.pk).update(current_configuration=None)
         elif missing == "tracking":
             assert plant.current_configuration_id is not None
-            PlantConfiguration.objects.filter(pk=plant.current_configuration_id).update(
-                mounting_type=MountingType.FIXED
-            )
+            set_plant_mounting(plant, MountingType.FIXED)
         elif missing == "approval":
             Region.objects.filter(pk=system.region.pk).update(status="suspended")
         elif missing == "zone":

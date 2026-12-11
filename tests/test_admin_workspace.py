@@ -794,16 +794,15 @@ def test_setup_page_shows_the_values_approval_activates_and_marks_a_waiting_subm
     system, plant = make_plant(monkeypatch)
     PlantSubmission.objects.create(
         production_start=plant_today(),
-        mounting_type="fixed",
         plant=plant,
         submitted_by=system.member,
-        inverter_capacity_mw=99,
+        measurement_basis="ac_generation",
     )
     client, _ = verified_admin()
     url = reverse("admin:workspace_plant", args=(system.region.pk,))
     page = client.get(url).content
     assert b'<td data-label="Panel capacity (MWp)">130</td>' in page
-    assert b"99.0" not in page
+    assert b"Inverter output" not in page
     assert b'<span class="badge">In review</span>' not in page
     set_review_status(Region.objects.get(pk=system.region.pk), RegionStatus.PENDING)
     revise_plant(
@@ -813,13 +812,12 @@ def test_setup_page_shows_the_values_approval_activates_and_marks_a_waiting_subm
         plant.pk,
         PlantParameters(
             production_start=declared_start(plant),
-            mounting_type="fixed",
             name=plant.name,
-            inverter_capacity_mw=77,
+            measurement_basis="ac_generation",
         ),
     )
     page = client.get(url).content
-    assert b"<dt>Inverter capacity (MW AC)</dt><dd>77.0</dd>" in page
+    assert b"<dt>Meter point</dt><dd>Inverter output</dd>" in page
     assert b'<td data-label="Panel capacity (MWp)">130</td>' in page
     assert b'<span class="badge">In review</span>' in page
 

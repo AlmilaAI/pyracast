@@ -354,10 +354,18 @@ def test_invalid_native_power_rejected(power: float) -> None:
 
 
 @pytest.mark.parametrize(
-    ("factor", "cap"), [(0, 100), (-1, 100), (float("nan"), 100), (1, 0), (1, float("inf"))]
+    ("factor", "cap", "message"),
+    [
+        (0, 100, "finite and positive"),
+        (-1, 100, "finite and positive"),
+        (float("nan"), 100, "finite and positive"),
+        (1, -1, "finite and nonnegative"),
+        (1, float("inf"), "finite and nonnegative"),
+        (1, float("nan"), "finite and nonnegative"),
+    ],
 )
-def test_invalid_scale_and_cap_rejected(factor: float, cap: float) -> None:
-    with pytest.raises(ValueError, match="finite and positive"):
+def test_invalid_scale_and_cap_rejected(factor: float, cap: float, message: str) -> None:
+    with pytest.raises(ValueError, match=message):
         forecast(
             (),
             start=START,
@@ -366,6 +374,20 @@ def test_invalid_scale_and_cap_rejected(factor: float, cap: float) -> None:
             limit_mw=cap,
             factor=factor,
         )
+
+
+def test_zero_export_cap_yields_zero_energy_without_raising() -> None:
+    end = START + timedelta(hours=1)
+    result = forecast(
+        (PowerInterval(START, end, 10.0),),
+        start=START,
+        end=end,
+        resolution_minutes=30,
+        limit_mw=0,
+    )
+    assert result["energy_mwh"] == 0.0
+    records = cast(list[dict[str, object]], result["intervals"])
+    assert all(interval["mean_power_mw"] == 0.0 for interval in records)
 
 
 def test_invalid_bounds_resolution_and_overlap_rejected() -> None:
@@ -571,7 +593,7 @@ def test_fit_rejects_invalid_meter_configuration_and_bounds() -> None:
     sample = _samples(1)[0]
     with pytest.raises(ValueError, match="finite and positive"):
         fit_calibration((), timezone="UTC", normalization_mw=0, limit_mw=None)
-    with pytest.raises(ValueError, match="finite and positive"):
+    with pytest.raises(ValueError, match="finite and nonnegative"):
         fit_calibration((), timezone="UTC", normalization_mw=100, limit_mw=-1)
     with pytest.raises(ValueError, match="Meter energy"):
         _fit((replace(sample, energy_mwh=float("nan")),))
@@ -925,7 +947,10 @@ def test_public_evaluation_validates_factor_and_cap() -> None:
     with pytest.raises(ValueError, match="factor"):
         evaluate_samples((), timezone="UTC", factor=0, limit_mw=None)
     with pytest.raises(ValueError, match="limit_mw"):
-        evaluate_samples((), timezone="UTC", limit_mw=0)
+        evaluate_samples((), timezone="UTC", limit_mw=-1)
+    zero_cap = evaluate_samples(_samples(1), timezone="UTC", limit_mw=0)
+    daily = cast(list[dict[str, object]], zero_cap["day_errors"])
+    assert daily[0]["predicted_energy_mwh"] == 0.0
 
 
 @pytest.mark.parametrize(

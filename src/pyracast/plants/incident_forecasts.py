@@ -71,7 +71,7 @@ def _limited_forecast(
             limits,
             normal_limit_mw=capacity.export_limit_mw
             if method
-            else power_limit(configuration, capacity.export_limit_mw),
+            else power_limit(configuration, capacity),
             factor=1.0 if method else normal["factor"],
         ),
         start=bounds[0],

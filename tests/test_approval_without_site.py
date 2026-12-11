@@ -416,9 +416,7 @@ def test_approved_plant_can_save_technical_details_and_connect_metering(
         site_free.plant.pk,
         PlantParameters(
             production_start=start,
-            mounting_type="fixed",
             name=site_free.plant.name,
-            inverter_capacity_mw=110,
         ),
     )
     propose_code(
@@ -435,8 +433,8 @@ def test_approved_plant_can_save_technical_details_and_connect_metering(
         configuration.latitude,
         configuration.longitude,
         configuration.timezone,
-        configuration.inverter_capacity_mw,
-    ) == (1, 39, 35, "Europe/Istanbul", 110)
+        configuration.production_start,
+    ) == (1, 39, 35, "Europe/Istanbul", start)
     assert configuration.binding_id is None
 
     metering = FixtureClient()

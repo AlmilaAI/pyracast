@@ -62,9 +62,7 @@ export function SettingsSection({
 }) {
     const t = useTranslations("PlantWorkspace");
     const csvFile = useTranslations("CsvFile");
-    const label = useLabel();
     const canManage = useCanManageWorkspace();
-    const blocked = canManage ? region.edit_blocked_reason : null;
     const editable = canManage && !region.edit_blocked_reason;
     const labels = {
         configuration: t("technicalDetails"),
@@ -86,33 +84,17 @@ export function SettingsSection({
             >
                 {view === "configuration" ? (
                     <>
-                        <section className="panel">
-                            <h2>{t("technicalDetails")}</h2>
-                            {blocked && (
-                                <Notice>
-                                    {label("PlantEditBlock", blocked)}
-                                </Notice>
-                            )}
-                            {plant.parameters ? (
-                                editable ? (
-                                    <TechnicalDetails
-                                        plant={plant}
-                                        parameters={plant.parameters}
-                                        scope={scope}
-                                        timezone={timezone}
-                                        onSaved={onSaved}
-                                        onChanged={onChanged}
-                                    />
-                                ) : (
-                                    <RecordedDetails
-                                        plant={plant}
-                                        parameters={plant.parameters}
-                                    />
-                                )
-                            ) : (
-                                <Notice>{t("approvalDetailsRequired")}</Notice>
-                            )}
-                        </section>
+                        <PlantConfiguration
+                            plant={plant}
+                            scope={scope}
+                            blocked={
+                                canManage ? region.edit_blocked_reason : null
+                            }
+                            editable={editable}
+                            timezone={timezone}
+                            onSaved={onSaved}
+                            onChanged={onChanged}
+                        />
                         {editable && <PlantCode scope={scope} />}
                         {plant.parameters && (
                             <CapacityList
@@ -184,6 +166,70 @@ function conflictPlant(error: unknown, id: number): Plant | null {
         : null;
 }
 
+function forecastNoticeKey(
+    plant: Plant,
+): "fixedForecastNotice" | "layoutForecastNotice" | null {
+    if (!plant.parameters || plant.parameters.forecast_available) return null;
+    const currentRow = plant.capacity.rows.find(
+        (row) => row.state === "current",
+    );
+    if (
+        currentRow &&
+        currentRow.arrays.length === 1 &&
+        currentRow.arrays[0]?.mount === "fixed"
+    ) {
+        return "fixedForecastNotice";
+    }
+    return "layoutForecastNotice";
+}
+
+function PlantConfiguration({
+    plant,
+    scope,
+    blocked,
+    editable,
+    timezone,
+    onSaved,
+    onChanged,
+}: {
+    plant: Plant;
+    scope: PlantScope;
+    blocked: Site["edit_blocked_reason"];
+    editable: boolean;
+    timezone: string;
+    onSaved: (plant: Plant) => void;
+    onChanged: () => Promise<unknown>;
+}) {
+    const t = useTranslations("PlantWorkspace");
+    const label = useLabel();
+    return (
+        <section className="panel">
+            <h2>{t("technicalDetails")}</h2>
+            {blocked && <Notice>{label("PlantEditBlock", blocked)}</Notice>}
+            {plant.parameters ? (
+                editable ? (
+                    <TechnicalDetails
+                        plant={plant}
+                        parameters={plant.parameters}
+                        scope={scope}
+                        timezone={timezone}
+                        onSaved={onSaved}
+                        onChanged={onChanged}
+                    />
+                ) : (
+                    <RecordedDetails
+                        plant={plant}
+                        parameters={plant.parameters}
+                        forecastNotice={forecastNoticeKey(plant)}
+                    />
+                )
+            ) : (
+                <Notice>{t("approvalDetailsRequired")}</Notice>
+            )}
+        </section>
+    );
+}
+
 function TechnicalDetails({
     plant,
     parameters,
@@ -206,6 +252,7 @@ function TechnicalDetails({
     if (!draft.edited && draft.base !== plant.parameters_revision)
         setDraft(loadedDraft(plant, parameters, draft.key + 1));
     const values = draft.values;
+    const forecastNotice = forecastNoticeKey(plant);
     return (
         <ActionForm
             submit={t("saveConfiguration")}
@@ -218,9 +265,13 @@ function TechnicalDetails({
                 );
                 if (Number.isNaN(inverter))
                     throw new DisplayError(labels("invalidInverterCapacity"));
+                const mounting =
+                    draft.values.mounting_type === null
+                        ? null
+                        : mountingInput(data);
                 const typed = {
                     name: formText(data, "name"),
-                    mounting_type: mountingInput(data),
+                    mounting_type: mounting,
                     production_start: formText(data, "production_start"),
                     inverter_capacity_mw: inverter ?? null,
                     measurement_basis: meterPointInput(data),
@@ -230,7 +281,17 @@ function TechnicalDetails({
                         "/api/tenants/{tenant_id}/regions/{region_id}/plants/{plant_id}/",
                         {
                             path: scope,
-                            body: { ...typed, expected_revision: draft.base },
+                            body: {
+                                name: typed.name,
+                                ...(mounting !== null && {
+                                    mounting_type: mounting,
+                                }),
+                                production_start: typed.production_start,
+                                inverter_capacity_mw:
+                                    typed.inverter_capacity_mw,
+                                measurement_basis: typed.measurement_basis,
+                                expected_revision: draft.base,
+                            },
                         },
                     );
                     setDraft(
@@ -268,7 +329,9 @@ function TechnicalDetails({
                     maxLength={200}
                     required
                 />
-                <MountingField initial={values.mounting_type} />
+                {values.mounting_type !== null && (
+                    <MountingField initial={values.mounting_type} />
+                )}
                 <Field
                     label={labels("productionStart")}
                     name="production_start"
@@ -304,6 +367,13 @@ function TechnicalDetails({
                     </option>
                 </Select>
             </div>
+            {forecastNotice &&
+                (draft.values.mounting_type === null ||
+                    forecastNotice === "layoutForecastNotice") && (
+                    <p className="fine field-warning">
+                        {labels(forecastNotice)}
+                    </p>
+                )}
         </ActionForm>
     );
 }
@@ -311,23 +381,18 @@ function TechnicalDetails({
 function RecordedDetails({
     plant,
     parameters,
+    forecastNotice,
 }: {
     plant: Plant;
     parameters: Configuration;
+    forecastNotice: "fixedForecastNotice" | "layoutForecastNotice" | null;
 }) {
     const t = useTranslations("PlantConfiguration");
     const format = useFormat();
     const code = plant.market_code;
-    const {
-        mounting_type: mounting,
-        production_start: start,
-        inverter_capacity_mw: inverter,
-        measurement_basis: basis,
-    } = parameters;
     const rows = [
         [t("plantName"), plant.name],
-        [t("mountingType"), t(mounting)],
-        [t("productionStart"), format.longDay(start)],
+        [t("productionStart"), format.longDay(parameters.production_start)],
         [
             t("registeredPlant"),
             code
@@ -337,12 +402,12 @@ function RecordedDetails({
                 : t("notSet"),
         ],
         [
-            t("inverterCapacity"),
-            inverter === null ? t("notSet") : format.recorded(inverter),
-        ],
-        [
             t("measurementPoint"),
-            t(basis === "net_export" ? "netExport" : "acGeneration"),
+            t(
+                parameters.measurement_basis === "net_export"
+                    ? "netExport"
+                    : "acGeneration",
+            ),
         ],
     ];
     return (
@@ -355,8 +420,8 @@ function RecordedDetails({
                     </div>
                 ))}
             </dl>
-            {mounting === "fixed" && (
-                <p className="fine field-warning">{t("fixedForecastNotice")}</p>
+            {forecastNotice && (
+                <p className="fine field-warning">{t(forecastNotice)}</p>
             )}
         </>
     );

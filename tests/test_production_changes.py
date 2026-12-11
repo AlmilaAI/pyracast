@@ -415,9 +415,7 @@ def test_current_configuration_and_meter_basis_boundaries(monkeypatch: pytest.Mo
         plant.pk,
         PlantParameters(
             production_start=declared_start(plant),
-            mounting_type="fixed",
             name="New",
-            inverter_capacity_mw=130,
             measurement_basis="ac_generation",
         ),
     )

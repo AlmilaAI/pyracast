@@ -69,8 +69,8 @@ def enroll_reminder(
         Member(system.member),
         system.tenant.pk,
         system.region.pk,
-        PlantParameters(production_start=plant_today(), mounting_type="fixed", name=name),
-        Values(100, 130),
+        PlantParameters(production_start=plant_today(), name=name),
+        Values(100, 130, mounting_type="fixed"),
     )
     return (
         enroll(system, plant, monkeypatch)

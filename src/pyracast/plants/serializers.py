@@ -45,15 +45,19 @@ from pyracast.plants.capacity import (
 )
 from pyracast.plants.compared_hours import ComparedHour
 from pyracast.plants.day_reason import DayReason
+from pyracast.plants.layout import layout_refusal, simple_assumed_mounting
 from pyracast.plants.models import (
     MOST_INVERTER_STATIONS,
+    ArrayPlacement,
     MeasurementBasis,
     MountingType,
+    MountKind,
     ObservationQuality,
     Plant,
     PlantConfiguration,
-    PlantSubmission,
     ProductionObservation,
+    StorageCoupling,
+    ThermalClass,
 )
 from pyracast.plants.parameters import (
     MOUNTING_REQUIRED,
@@ -146,6 +150,22 @@ class CapacityValueField(FiniteFloat):
         return value
 
 
+class ExportLimitOperationField(FiniteFloat):
+    def __init__(self, **kwargs: Any) -> None:
+        super().__init__(
+            min_value=0,
+            allow_null=True,
+            error_messages=dict.fromkeys(("invalid", "min_value"), POSITIVE_CAPACITY),
+            **kwargs,
+        )
+
+    def to_internal_value(self, data: Any) -> float:
+        value = super().to_internal_value(data)
+        if not isfinite(value) or value < 0:
+            raise serializers.ValidationError(POSITIVE_CAPACITY)
+        return value
+
+
 class PlantInput(PlantParametersInput):
     eic = DeclaredEicField(required=False, allow_blank=True)
     dc_capacity_mw = CapacityValueField()
@@ -154,7 +174,13 @@ class PlantInput(PlantParametersInput):
 
     def capacity_values(self) -> Values:
         data = self.validated_data
-        return Values(data["export_limit_mw"], data["dc_capacity_mw"], data.get("capacities_from"))
+        return Values(
+            data["export_limit_mw"],
+            data["dc_capacity_mw"],
+            data.get("capacities_from"),
+            mounting_type=data["mounting_type"],
+            inverter_capacity_mw=data.get("inverter_capacity_mw"),
+        )
 
 
 class CapacityOperationInput(InputSerializer):
@@ -163,7 +189,7 @@ class CapacityOperationInput(InputSerializer):
     entry = serializers.IntegerField(min_value=1, required=False)
     first_day = serializers.DateField(required=False)
     dc_capacity_mw = CapacityValueField(required=False)
-    export_limit_mw = CapacityValueField(required=False)
+    export_limit_mw = ExportLimitOperationField(required=False)
     inverter_station_count = serializers.IntegerField(
         min_value=1,
         max_value=MOST_INVERTER_STATIONS,
@@ -211,15 +237,23 @@ class CapacityOperationInput(InputSerializer):
 
 
 class PlantRevisionInput(PlantParametersInput):
+    inverter_capacity_mw = FiniteFloat(min_value=0, above=0, allow_null=True, required=False)
+    mounting_type = serializers.ChoiceField(
+        choices=MountingType.choices,
+        required=False,
+        allow_null=True,
+        error_messages={"invalid_choice": MOUNTING_REQUIRED},
+    )
     expected_revision = serializers.IntegerField(
         min_value=1, help_text="The parameters_revision the change was made from."
     )
 
 
-class PlantParametersOutput(serializers.Serializer[PlantSubmission | PlantConfiguration]):
+class PlantParametersOutput(serializers.Serializer[dict[str, Any]]):
     inverter_capacity_mw = serializers.FloatField(allow_null=True)
     measurement_basis = serializers.ChoiceField(choices=MeasurementBasis.choices)
-    mounting_type = serializers.ChoiceField(choices=MountingType.choices)
+    mounting_type = serializers.ChoiceField(choices=MountingType.choices, allow_null=True)
+    forecast_available = serializers.BooleanField()
     production_start = serializers.DateField()
 
 
@@ -229,9 +263,7 @@ class ConfigurationOutput(serializers.ModelSerializer[PlantConfiguration]):
         fields = (
             "id",
             "revision",
-            "inverter_capacity_mw",
             "measurement_basis",
-            "mounting_type",
             "production_start",
             "created_at",
         )
@@ -243,18 +275,104 @@ class MarketCodeOutput(serializers.Serializer[dict[str, Any]]):
     registered_name = serializers.CharField(allow_blank=True)
 
 
+FIELD_SOURCE_CHOICES = ("assumed", "derived")
+
+
+class CapacityArrayOutput(serializers.Serializer[dict[str, Any]]):
+    position = serializers.IntegerField()
+    dc_share = serializers.CharField()
+    placement = serializers.ChoiceField(choices=ArrayPlacement.choices)
+    mount = serializers.ChoiceField(choices=MountKind.choices)
+    tilt = serializers.FloatField(allow_null=True)
+    azimuth = serializers.FloatField(allow_null=True)
+    axis_azimuth = serializers.FloatField(allow_null=True)
+    gcr = serializers.FloatField(allow_null=True)
+    max_angle = serializers.FloatField(allow_null=True)
+    backtrack = serializers.BooleanField(allow_null=True)
+    other_description = serializers.CharField(allow_blank=True)
+    bifacial = serializers.BooleanField(allow_null=True)
+    bifaciality = serializers.FloatField(allow_null=True)
+    gamma_pdc = serializers.FloatField(allow_null=True)
+    thermal_class = serializers.ChoiceField(choices=ThermalClass.choices, allow_null=True)
+    field_sources = serializers.DictField(
+        child=serializers.ChoiceField(choices=FIELD_SOURCE_CHOICES)
+    )
+
+
+class CapacityStationOutput(serializers.Serializer[dict[str, Any]]):
+    number = serializers.IntegerField()
+    name = serializers.CharField(allow_blank=True)
+    ac_capacity_mw = serializers.FloatField(allow_null=True)
+    inverter_make = serializers.CharField(allow_blank=True)
+    field_sources = serializers.DictField(
+        child=serializers.ChoiceField(choices=FIELD_SOURCE_CHOICES)
+    )
+
+
+class CapacityStorageOutput(serializers.Serializer[dict[str, Any]]):
+    present = serializers.BooleanField(allow_null=True)
+    power_mw = serializers.FloatField(allow_null=True)
+    energy_mwh = serializers.FloatField(allow_null=True)
+    coupling = serializers.ChoiceField(choices=StorageCoupling.choices, allow_null=True)
+    charges_from_grid = serializers.BooleanField(allow_null=True)
+    in_licence = serializers.BooleanField(allow_null=True)
+    in_market_unit = serializers.BooleanField(allow_null=True)
+
+
+class CapacityOtherGenerationOutput(serializers.Serializer[dict[str, Any]]):
+    present = serializers.BooleanField(allow_null=True)
+    kind = serializers.CharField(allow_blank=True)
+    power_mw = serializers.FloatField(allow_null=True)
+    in_licence = serializers.BooleanField(allow_null=True)
+    in_market_unit = serializers.BooleanField(allow_null=True)
+
+
 class CapacityRowOutput(serializers.Serializer[dict[str, Any]]):
     entry = serializers.IntegerField()
     first_day = serializers.DateField()
-    export_limit_mw = serializers.FloatField()
+    export_limit_mw = serializers.FloatField(allow_null=True)
     dc_capacity_mw = serializers.FloatField()
+    inverter_capacity_mw = serializers.FloatField(allow_null=True)
     inverter_station_count = serializers.IntegerField(allow_null=True)
     state = serializers.ChoiceField(choices=("current", "planned", "past"))
+    arrays = CapacityArrayOutput(many=True)
+    stations = CapacityStationOutput(many=True)
+    storage = CapacityStorageOutput()
+    other_generation = CapacityOtherGenerationOutput()
+    field_sources = serializers.DictField(
+        child=serializers.ChoiceField(choices=FIELD_SOURCE_CHOICES)
+    )
 
 
 class CapacityOutput(serializers.Serializer[dict[str, Any]]):
     revision = serializers.IntegerField()
     rows = CapacityRowOutput(many=True)
+
+
+def _customer_capacity_row(row: Row, current: Row | None, today: Any) -> dict[str, Any]:
+    raw = details(row)
+    return {
+        "entry": row.entry,
+        "first_day": raw["first_day"],
+        "export_limit_mw": raw["export_limit_mw"],
+        "dc_capacity_mw": raw["dc_capacity_mw"],
+        "inverter_capacity_mw": raw["inverter_capacity_mw"],
+        "inverter_station_count": raw["inverter_station_count"],
+        "state": row_state(row, current, today),
+        "arrays": [
+            {k: v for k, v in item.items() if k != "provenance"}
+            | {"field_sources": item["provenance"]}
+            for item in raw["arrays"]
+        ],
+        "stations": [
+            {k: v for k, v in item.items() if k != "provenance"}
+            | {"field_sources": item["provenance"]}
+            for item in raw["stations"]
+        ],
+        "storage": raw["storage"],
+        "other_generation": raw["other_generation"],
+        "field_sources": raw["provenance"],
+    }
 
 
 class PlantOutput(serializers.ModelSerializer[Plant]):
@@ -267,10 +385,7 @@ class PlantOutput(serializers.ModelSerializer[Plant]):
         current = in_force(rows, today)
         return {
             "revision": revision,
-            "rows": [
-                details(row) | {"entry": row.entry, "state": row_state(row, current, today)}
-                for row in reversed(rows)
-            ],
+            "rows": [_customer_capacity_row(row, current, today) for row in reversed(rows)],
         }
 
     region_id = serializers.IntegerField()
@@ -285,7 +400,19 @@ class PlantOutput(serializers.ModelSerializer[Plant]):
     @extend_schema_field(PlantParametersOutput(allow_null=True))
     def get_parameters(self, plant: Plant) -> dict[str, Any] | None:
         record = declaration(plant)
-        return None if record is None else dict(PlantParametersOutput(record).data)
+        if record is None:
+            return None
+        _, rows = plant_capacity(plant)
+        today = local_day(timezone.now(), plant.region.timezone)
+        current = in_force(rows, today) or (rows[-1] if rows else None)
+        payload = {
+            "inverter_capacity_mw": current.inverter_capacity_mw if current is not None else None,
+            "measurement_basis": record.measurement_basis,
+            "mounting_type": simple_assumed_mounting(rows),
+            "forecast_available": layout_refusal(rows) is None,
+            "production_start": record.production_start,
+        }
+        return dict(PlantParametersOutput(payload).data)
 
     @extend_schema_field(MarketCodeOutput(allow_null=True))
     def get_market_code(self, plant: Plant) -> dict[str, str] | None:

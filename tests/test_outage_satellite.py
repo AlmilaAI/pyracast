@@ -100,9 +100,7 @@ def test_satellite_requires_paid_access_and_bounded_range() -> None:
 
 def test_the_outage_reference_asks_for_horizontal_radiation_only() -> None:
     requests: list[httpx.Request] = []
-    tracker = PlantConfiguration(
-        latitude=39, longitude=35, timezone="Europe/Istanbul", mounting_type="tracking"
-    )
+    tracker = PlantConfiguration(latitude=39, longitude=35, timezone="Europe/Istanbul")
     request = satellite_request(tracker, START, START + 3 * HOUR)
     assert request is not None
 

@@ -649,6 +649,7 @@ test("a customer manages one plant site through the real API", async ({
     await expect(firstHour).toContainText("1.25");
     await page.getByRole("button", { name: "Settings", exact: true }).click();
     await page.getByRole("radio", { name: "Fixed" }).check();
+    await page.getByLabel("Production start date").fill("2024-12-31");
     await page.getByLabel("Inverter capacity (MW AC, optional)").fill("100");
     const configurationSaved = page.waitForResponse(
         (response) =>
@@ -660,6 +661,9 @@ test("a customer manages one plant site through the real API", async ({
     await expect(page.getByText("Saved.", { exact: true })).toBeVisible();
     await page.reload();
     await expect(page.getByRole("radio", { name: "Fixed" })).toBeChecked();
+    await expect(page.getByLabel("Production start date")).toHaveValue(
+        "2024-12-31",
+    );
     await expect(
         page.getByLabel("Inverter capacity (MW AC, optional)"),
     ).toHaveValue("100");

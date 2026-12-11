@@ -1195,7 +1195,6 @@ def test_manual_save_refuses_same_code_configuration_change_during_verification(
             PlantParameters(
                 name=fresh.name,
                 production_start=record.production_start,
-                mounting_type=record.mounting_type,
                 measurement_basis=MeasurementBasis.AC_GENERATION,
             ),
             expected_revision=fresh.parameters_revision,

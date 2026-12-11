@@ -22,7 +22,11 @@ from pyracast.metering.official_schedules import (
     official_schedule_hours,
 )
 from pyracast.metering.plant_codes import propose_code, workspace_code_state
-from pyracast.method_forecasts.capacity_save import save_capacity
+from pyracast.method_forecasts.capacity_save import (
+    UNSET,
+    revise_plant_declaration,
+    save_capacity,
+)
 from pyracast.method_forecasts.plan_replay import verified_plan_replays
 from pyracast.plants import operations
 from pyracast.plants.capacity import CapacityConflictError, with_latest_capacity
@@ -145,11 +149,14 @@ class PlantView(ScopedView[Plant]):
         with current_on_conflict(
             operations.StaleParametersError, lambda stale: PlantOutput(stale.current).data
         ):
-            plant = operations.revise_plant(
+            validated = data.validated_data
+            plant = revise_plant_declaration(
                 *scope,
                 data.parameters(),
-                expected_revision=data.validated_data["expected_revision"],
-            )
+                expected_revision=validated["expected_revision"],
+                mounting_type=validated.get("mounting_type", UNSET),
+                inverter_capacity_mw=validated.get("inverter_capacity_mw", UNSET),
+            ).plant
         return Response(PlantOutput(plant).data)
 
 

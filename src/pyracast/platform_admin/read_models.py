@@ -74,12 +74,16 @@ from pyracast.orchestration.waiting_steps import (
     waiting_steps,
 )
 from pyracast.plants.calibration_runs import OPEN_STATUSES as OPEN_CALIBRATIONS
+from pyracast.plants.capacity import plant_capacity, with_latest_capacity
 from pyracast.plants.events import DisconnectCause
 from pyracast.plants.issued_forecasts import latest_current_issue_at
+from pyracast.plants.layout import layout_refusal
 from pyracast.plants.models import (
     AUTOMATIC_CALIBRATION_ACTIONS,
     CalibrationError,
     CalibrationStatus,
+    MethodIssueStatus,
+    MountKind,
     Plant,
     PlantConfiguration,
     PlantEvent,
@@ -155,6 +159,9 @@ LISTED_BECAUSE = {
     "overdue_method_jobs": gettext_lazy("The morning update is waiting past its time."),
     "interrupted_method_jobs": gettext_lazy("The morning update was interrupted."),
     "failed_method_jobs": gettext_lazy("The morning update failed."),
+    "plants_not_forecast_yet": gettext_lazy(
+        "Layout, export limit or site equipment is not forecast yet."
+    ),
 }
 
 
@@ -310,11 +317,45 @@ def stopped_weather_reasons(_: Window) -> dict[int, tuple[str, ...]]:
     }
 
 
+def not_forecast_yet_reasons(_window: Window) -> dict[int, tuple[str, ...]]:
+    plants = with_latest_capacity(
+        Plant.objects.filter(
+            active_plant(),
+            current_configuration__isnull=False,
+            region__status=RegionStatus.APPROVED,
+            region__approved_revision=F("region__revision"),
+        )
+    )
+    result: dict[int, tuple[str, ...]] = {}
+    for plant in plants:
+        _revision, rows = plant_capacity(plant)
+        refusal = layout_refusal(rows)
+        if refusal is None:
+            continue
+        reasons: list[str] = []
+        for row in rows:
+            for array in row.arrays:
+                if array.mount == MountKind.OTHER and array.other_description:
+                    reasons.append(
+                        _("Mount not modelled: %(description)s")
+                        % {"description": array.other_description}
+                    )
+        if refusal == MethodIssueStatus.UNSUPPORTED_EXPORT_LIMIT:
+            reasons.append(_("Export limit is zero or not known."))
+        elif refusal == MethodIssueStatus.UNSUPPORTED_SITE_EQUIPMENT:
+            reasons.append(_("Storage or other generation is present on site."))
+        elif not reasons:
+            reasons.append(_("Layout is not forecast yet."))
+        result[plant.region_id] = tuple(dict.fromkeys(reasons))
+    return result
+
+
 REASONS: Mapping[str, Callable[[Window], dict[int, tuple[str, ...]]]] = {
     "weather_history_stopped": stopped_weather_reasons,
     "morning_weather_late": late_weather_reasons,
     "weather_unreadable": unreadable_reasons,
     "weather_grid_cell_changed": grid_changes_by_region,
+    "plants_not_forecast_yet": not_forecast_yet_reasons,
 }
 
 
@@ -698,12 +739,21 @@ class ActivityRow:
     detail: str = ""
 
 
+RETIRED_CONFIGURATION_FIELD_LABELS = {
+    "inverter_capacity_mw": gettext_lazy("Inverter capacity (MW AC)"),
+    "mounting_type": gettext_lazy("Mounting"),
+}
+
+
 def _plant_event_detail(action: str, details: Mapping[str, Any]) -> str:
     if action == PlantEventAction.CONFIGURATION_CREATED:
-        names = {
-            field.name: field.verbose_name for field in PlantConfiguration._meta.concrete_fields
+        names: dict[str, Any] = {
+            **RETIRED_CONFIGURATION_FIELD_LABELS,
+            **{
+                field.name: field.verbose_name for field in PlantConfiguration._meta.concrete_fields
+            },
         }
-        return ", ".join(str(names[name]) for name in details.get("changed_fields") or ())
+        return ", ".join(str(names.get(name, name)) for name in details.get("changed_fields") or ())
     if action == PlantEventAction.EPIAS_DISCONNECTED and (cause := details.get("cause")):
         return str(DisconnectCause(cause).label)
     if action in (

@@ -254,10 +254,8 @@ def test_a_revision_keeps_the_calibration_schedule_and_supersedes_the_open_run(
         Member(system.member),
         *scope[1:],
         PlantParameters(
-            production_start=declared_start(plant),
-            mounting_type="fixed",
+            production_start=declared_start(plant) - timedelta(days=1),
             name="Plant",
-            inverter_capacity_mw=140,
         ),
     )
 
@@ -649,10 +647,8 @@ def test_auto_promotion_rejects_stale_incumbent_and_configuration(
         Member(system.member),
         *scope[1:],
         PlantParameters(
-            production_start=declared_start(plant),
-            mounting_type="fixed",
+            production_start=declared_start(plant) - timedelta(days=1),
             name="Changed",
-            inverter_capacity_mw=140,
         ),
     )
     set_calibration_automation(*scope, enabled=True)

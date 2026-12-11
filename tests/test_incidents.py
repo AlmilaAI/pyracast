@@ -35,7 +35,7 @@ def test_incident_api_revision_and_historical_evidence() -> None:
         Member(system.member),
         system.tenant.pk,
         system.region.pk,
-        PlantParameters(production_start=plant_today(), mounting_type="fixed", name="PV"),
+        PlantParameters(production_start=plant_today(), name="PV"),
         Values(10, 10),
     )
     client = Client()
@@ -106,7 +106,7 @@ def test_validation_and_overlap() -> None:
         Member(system.member),
         system.tenant.pk,
         system.region.pk,
-        PlantParameters(production_start=plant_today(), mounting_type="fixed", name="PV"),
+        PlantParameters(production_start=plant_today(), name="PV"),
         Values(10, 10),
     )
     scope = (Member(system.member), system.tenant.pk, system.region.pk, plant.pk)
@@ -152,7 +152,7 @@ def test_concurrent_overlaps_are_serialized() -> None:
         Member(system.member),
         system.tenant.pk,
         system.region.pk,
-        PlantParameters(production_start=plant_today(), mounting_type="fixed", name="PV"),
+        PlantParameters(production_start=plant_today(), name="PV"),
         Values(10, 10),
     )
     barrier = Barrier(2)
@@ -192,7 +192,7 @@ def test_incident_updates_and_validation() -> None:
         Member(system.member),
         system.tenant.pk,
         system.region.pk,
-        PlantParameters(production_start=plant_today(), mounting_type="fixed", name="PV"),
+        PlantParameters(production_start=plant_today(), name="PV"),
         Values(10, 10),
     )
     client = Client()
@@ -291,7 +291,7 @@ def test_active_incident_reconfirmation_uses_current_configuration() -> None:
         Member(system.member),
         system.tenant.pk,
         system.region.pk,
-        PlantParameters(production_start=plant_today(), mounting_type="fixed", name="PV"),
+        PlantParameters(production_start=plant_today(), name="PV"),
         Values(10, 10),
     )
     client = Client()
@@ -309,9 +309,7 @@ def test_active_incident_reconfirmation_uses_current_configuration() -> None:
     first_revision = IncidentRevision.objects.get(incident_id=initial["id"])
     revised = revise_plant(
         *scope,
-        PlantParameters(
-            production_start=plant_today(), mounting_type="fixed", name="PV", inverter_capacity_mw=5
-        ),
+        PlantParameters(production_start=plant_today() - timedelta(days=1), name="PV"),
     )
     detail = f"{url}{initial['id']}/"
     accepted = client.put(
@@ -333,9 +331,7 @@ def test_active_incident_reconfirmation_uses_current_configuration() -> None:
     assert resolved.status_code == 200
     revise_plant(
         *scope,
-        PlantParameters(
-            production_start=plant_today(), mounting_type="fixed", name="PV", inverter_capacity_mw=3
-        ),
+        PlantParameters(production_start=plant_today() - timedelta(days=2), name="PV"),
     )
     corrected = client.put(
         detail,
@@ -357,7 +353,7 @@ def test_incident_history_survives_restore_and_is_purged_with_plant() -> None:
         Member(system.member),
         system.tenant.pk,
         system.region.pk,
-        PlantParameters(production_start=plant_today(), mounting_type="fixed", name="PV"),
+        PlantParameters(production_start=plant_today(), name="PV"),
         Values(10, 10),
     )
     other_region, _ = sibling(system)
@@ -365,7 +361,7 @@ def test_incident_history_survives_restore_and_is_purged_with_plant() -> None:
         Member(system.member),
         system.tenant.pk,
         other_region.pk,
-        PlantParameters(production_start=plant_today(), mounting_type="fixed", name="Other"),
+        PlantParameters(production_start=plant_today(), name="Other"),
         Values(10, 10),
     )
     parent = (Member(system.member), system.tenant.pk, system.region.pk)
@@ -409,7 +405,7 @@ def test_active_incident_update_requires_current_configuration() -> None:
         Member(system.member),
         system.tenant.pk,
         system.region.pk,
-        PlantParameters(production_start=plant_today(), mounting_type="fixed", name="PV"),
+        PlantParameters(production_start=plant_today(), name="PV"),
         Values(10, 10),
     )
     parent = (Member(system.member), system.tenant.pk, system.region.pk, plant.pk)

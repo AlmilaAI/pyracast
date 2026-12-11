@@ -91,10 +91,8 @@ def _revision(system: System, plant: Plant) -> None:
         system.region.pk,
         plant.pk,
         PlantParameters(
-            production_start=declared_start(plant),
-            mounting_type="fixed",
+            production_start=declared_start(plant) - timedelta(days=1),
             name="Revised",
-            inverter_capacity_mw=260,
         ),
     )
 

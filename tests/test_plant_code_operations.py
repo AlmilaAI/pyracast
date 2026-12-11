@@ -365,7 +365,6 @@ def _make_other_workspace(label: str) -> tuple[System, Plant]:
         system.region.pk,
         PlantParameters(
             production_start=START,
-            mounting_type="fixed",
             name=f"{label} plant",
         ),
         Values(100, 130, START),
@@ -450,7 +449,13 @@ def test_p1_ordinary_saves_and_approvals_preserve_open_proposal_lease_and_verifi
     assert EicVerification.objects.filter(pk=verification.pk).exists()
 
     # Physical edit on approved plant: new configuration carries eic and code_run; B survives.
-    edited = _put_details(admin_client, system, plant, mounting_type="tracking")
+    edited = _put_details(
+        admin_client,
+        system,
+        plant,
+        mounting_type="tracking",
+        extra={"measurement_basis": MeasurementBasis.AC_GENERATION},
+    )
     assert edited.status_code == 200, edited.content
     plant.refresh_from_db()
     assert plant.current_configuration_id != cfg_before
@@ -521,7 +526,7 @@ def test_p1_ordinary_saves_and_approvals_preserve_open_proposal_lease_and_verifi
         Member(pending_sys.member),
         pending_sys.tenant.pk,
         pending_sys.region.pk,
-        PlantParameters(production_start=START, mounting_type="fixed", name="Pending P1"),
+        PlantParameters(production_start=START, name="Pending P1"),
         Values(100, 130, START),
     )
     p_state = _get_code(pending_client, pending_sys, pending_plant)
@@ -827,7 +832,7 @@ def test_p3_deferred_connect_deferred_switch_and_r6_version_guard(
         Member(sys1.member),
         sys1.tenant.pk,
         sys1.region.pk,
-        PlantParameters(production_start=START, mounting_type="fixed", name="Pending"),
+        PlantParameters(production_start=START, name="Pending"),
         Values(100, 130, START),
     )
     st = _get_code(c1, sys1, p1)
@@ -2392,7 +2397,7 @@ def test_p11_bin_restore_handover_mistyped_and_purge(monkeypatch: pytest.MonkeyP
         Member(system.member),
         system.tenant.pk,
         region2.pk,
-        PlantParameters(production_start=START, mounting_type="fixed", name="Sibling"),
+        PlantParameters(production_start=START, name="Sibling"),
         Values(100, 130, START),
     )
     sys_sib = System(

@@ -26,9 +26,7 @@ def calibration_request() -> CalibrationRun:
         Member(system.member),
         system.tenant.pk,
         system.region.pk,
-        PlantParameters(
-            production_start=NOW.date() - timedelta(days=7), mounting_type="fixed", name="Plant"
-        ),
+        PlantParameters(production_start=NOW.date() - timedelta(days=7), name="Plant"),
         Values(100, 130, NOW.date() - timedelta(days=7)),
     )
     assert plant.current_configuration_id is not None

@@ -93,14 +93,14 @@ def _prepare_for_configuration(
     if capacity is None:
         return ()
     rows = capacity_rows(capacity)
-    calibration = calibration_at(configuration, snapshot.collected_at)
+    calibration = calibration_at(configuration, snapshot.collected_at, rows=rows)
     if calibration is not None and not production_identity_at(calibration, snapshot.collected_at):
         calibration = None
     evidence_changed = calibration is not None and exclusions_changed(
         calibration, snapshot.collected_at
     )
     factor = float(calibration.factor) if calibration and calibration.factor is not None else 1.0
-    model = transfer_model(configuration, calibration)
+    model = transfer_model(configuration, calibration, rows)
     native = power_intervals(snapshot, configuration, model_version=model, rows=rows)
     first = snapshot.collected_at.astimezone(ZoneInfo(configuration.timezone)).date()
     prepared = []

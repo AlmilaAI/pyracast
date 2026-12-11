@@ -267,7 +267,6 @@ def reconfigure(site: CapacitySite) -> PlantConfiguration:
         site.plant_url,
         {
             "name": site.plant.name,
-            "mounting_type": configuration.mounting_type,
             "production_start": (configuration.production_start - DAY).isoformat(),
             "expected_revision": site.plant.parameters_revision,
         },

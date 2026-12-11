@@ -936,12 +936,20 @@ test("a suspended plant shows its technical details read-only with the reason", 
 }) => {
     await mockApi(page);
     const parameters = { ...plant.parameters, inverter_capacity_mw: null };
+    const capacity = {
+        ...plant.capacity,
+        rows: plant.capacity.rows.map((row) => ({
+            ...row,
+            inverter_capacity_mw: null,
+        })),
+    };
     await sites(page, [
         {
             ...site,
             plant: {
                 ...plant,
                 parameters,
+                capacity,
                 current_configuration: {
                     ...plant.current_configuration,
                     ...parameters,
@@ -972,19 +980,19 @@ test("a suspended plant shows its technical details read-only with the reason", 
             exact: true,
         }),
     });
-    await expect(details.locator("dl dt")).toContainText([
-        "Registered plant",
-        "Inverter capacity (MW AC)",
-    ]);
+    await expect(details.locator("dl dt")).toContainText(["Registered plant"]);
     const optional = details.locator("dl div").filter({
         has: page.locator("dt").filter({
-            hasText: /^(Registered plant|Inverter capacity \(MW AC\))$/,
+            hasText: /^Registered plant$/,
         }),
     });
-    await expect(optional.locator("dt + dd")).toHaveText([
-        "Not set",
-        "Not set",
-    ]);
+    await expect(optional.locator("dt + dd")).toHaveText(["Not set"]);
+    const inverter = page.locator("dl div").filter({
+        has: page.locator("dt").filter({
+            hasText: /^Declared inverter capacity$/,
+        }),
+    });
+    await expect(inverter.locator("dt + dd")).toHaveText("Not known");
 });
 
 test("the plant CSV is offered with the technical details", async ({

@@ -340,9 +340,10 @@ def test_prepare_declares_the_tracker_from_the_first_capacity_row_and_keeps_the_
         "meter_snapshot_ids",
         "incident_revision_ids",
         "facts_sha256",
+        "layout_sha256",
         "provider_outcomes",
         "meter_policy",
         "target_days",
     }
-    for key in ("history_sha256", "meter_sha256", "facts_sha256"):
+    for key in ("history_sha256", "meter_sha256", "facts_sha256", "layout_sha256"):
         assert prepared.manifest[key] == issue.inputs[key]

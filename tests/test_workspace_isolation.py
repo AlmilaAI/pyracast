@@ -604,3 +604,97 @@ def test_a_member_of_another_workspace_alone_is_invited_as_a_new_address(
     )
     assert response.status_code == 201, response.json()
     assert WorkspaceInvitation.objects.filter(tenant_id=pair.b.tenant_id, email=email).exists()
+
+
+def test_layout_routes_enforce_tenant_and_role_boundaries(pair: WorkspacePair) -> None:
+    from django.urls import reverse
+
+    plant_a_url = (
+        f"/api/tenants/{pair.a.tenant_id}/regions/{pair.a.region_id}/plants/{pair.a.plant.pk}/"
+    )
+    plant_b_url = (
+        f"/api/tenants/{pair.b.tenant_id}/regions/{pair.b.region_id}/plants/{pair.b.plant.pk}/"
+    )
+    layout_a_url = reverse("admin:workspace_plant_layout", args=(pair.a.region_id, 1))
+
+    # Cross-tenant admin and viewer cannot read or mutate workspace A's plant or console layout.
+    for role in ("administrator", "viewer"):
+        client = pair.clients[role]
+        assert (
+            client.get(
+                f"/api/tenants/{pair.a.tenant_id}/regions/{pair.a.region_id}/plants/"
+            ).status_code
+            == 403
+        )
+        assert (
+            client.put(
+                plant_a_url,
+                {
+                    "name": "Hijack",
+                    "production_start": "2025-10-23",
+                    "measurement_basis": "net_export",
+                    "expected_revision": 1,
+                },
+                content_type="application/json",
+            ).status_code
+            == 403
+        )
+        assert (
+            client.post(
+                f"{plant_a_url}capacity/",
+                {
+                    "operation": "correct",
+                    "revision": 1,
+                    "entry": 1,
+                    "first_day": "2025-10-23",
+                    "dc_capacity_mw": 10.0,
+                    "export_limit_mw": 8.0,
+                    "inverter_station_count": None,
+                },
+                content_type="application/json",
+            ).status_code
+            == 403
+        )
+        assert client.get(layout_a_url).status_code in (302, 403)
+        assert client.post(layout_a_url, {}).status_code in (302, 403)
+
+    # Same-tenant viewer reads layout via GET /plants/, gets 403 on writes.
+    viewer_b = pair.clients["viewer"]
+    listed = viewer_b.get(f"/api/tenants/{pair.b.tenant_id}/regions/{pair.b.region_id}/plants/")
+    assert listed.status_code == 200
+    assert "arrays" in listed.json()["results"][0]["capacity"]["rows"][0]
+    assert (
+        viewer_b.put(
+            plant_b_url,
+            {
+                "name": "Viewer edit",
+                "production_start": "2025-10-23",
+                "measurement_basis": "net_export",
+                "expected_revision": 1,
+            },
+            content_type="application/json",
+        ).status_code
+        == 403
+    )
+    assert (
+        viewer_b.post(
+            f"{plant_b_url}capacity/",
+            {
+                "operation": "correct",
+                "revision": 1,
+                "entry": 1,
+                "first_day": "2025-10-23",
+                "dc_capacity_mw": 10.0,
+                "export_limit_mw": 8.0,
+                "inverter_station_count": None,
+            },
+            content_type="application/json",
+        ).status_code
+        == 403
+    )
+
+    # Same-tenant workspace admin gets 403/redirect on console layout route.
+    admin_b = pair.clients["administrator"]
+    layout_b_url = reverse("admin:workspace_plant_layout", args=(pair.b.region_id, 1))
+    assert admin_b.get(layout_b_url).status_code in (302, 403)
+    assert admin_b.post(layout_b_url, {}).status_code in (302, 403)

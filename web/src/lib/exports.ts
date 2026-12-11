@@ -245,6 +245,21 @@ export function retrospectiveExport(
     );
 }
 
+function mountingWord(
+    settings: Schemas["PlantParametersOutput"] | null,
+    current: Schemas["CapacityRowOutput"] | undefined,
+): CsvCell {
+    if (settings?.mounting_type) return word(settings.mounting_type);
+    const arrays = current?.arrays;
+    if (!arrays || arrays.length === 0) return null;
+    if (arrays.length > 1) return word("multiple_arrays");
+    const mount = arrays[0]!.mount;
+    if (mount === "single_axis") return word("tracking");
+    if (mount === "fixed") return word("fixed");
+    if (mount === "dual_axis") return word("dual_axis");
+    return word("other");
+}
+
 export function plantExport(
     plant: PlantRef & {
         market_code?: Schemas["PlantOutput"]["market_code"];
@@ -265,11 +280,14 @@ export function plantExport(
             ["panel_capacity_mwp", () => current?.dc_capacity_mw ?? null],
             [
                 "inverter_capacity_mw",
-                () => settings?.inverter_capacity_mw ?? null,
+                () =>
+                    current?.inverter_capacity_mw ??
+                    settings?.inverter_capacity_mw ??
+                    null,
             ],
             ["export_limit_mw", () => current?.export_limit_mw ?? null],
             ["meter_point", () => settings && word(settings.measurement_basis)],
-            ["mounting", () => settings && word(settings.mounting_type)],
+            ["mounting", () => mountingWord(settings, current)],
             ["production_start", () => settings?.production_start ?? null],
             ["eic", () => plant.market_code?.code || null],
         ],

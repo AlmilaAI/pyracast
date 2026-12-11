@@ -38,6 +38,7 @@ from tests.support.method_issues import (
     weather_transport,
 )
 from tests.support.morning import hold_run, weather
+from tests.support.plant_operations import set_plant_mounting
 
 if TYPE_CHECKING:
     from pyracast.forecast_method.contract import DayStatus, MethodInput, MethodOutput
@@ -535,7 +536,14 @@ def test_a_slot_failure_saves_the_reason_for_every_target_day(
     monkeypatch: pytest.MonkeyPatch, failure: str
 ) -> None:
     from pyracast.method_forecasts.runtime import deliver_method_issue
-    from pyracast.plants.models import MethodIssue, MountingType, PlantCapacity, PlantCapacityRow
+    from pyracast.plants.models import (
+        MethodIssue,
+        MountingType,
+        PlantCapacity,
+        PlantCapacityArray,
+        PlantCapacityRow,
+        PlantCapacityStation,
+    )
     from tests.support.method_issues import enrol_capacity
 
     system, plant = neutral_plant(monkeypatch)
@@ -548,8 +556,10 @@ def test_a_slot_failure_saves_the_reason_for_every_target_day(
     if failure == "no_configuration":
         configuration.update(created_at=SLOT + timedelta(seconds=1))
     elif failure == "unsupported_mounting":
-        configuration.update(mounting_type=MountingType.FIXED)
+        set_plant_mounting(plant, MountingType.FIXED)
     elif failure == "facts_incomplete":
+        PlantCapacityArray.objects.filter(row__capacity__plant=plant).delete()
+        PlantCapacityStation.objects.filter(row__capacity__plant=plant).delete()
         PlantCapacityRow.objects.filter(capacity__plant=plant).delete()
         PlantCapacity.objects.filter(plant=plant).delete()
         enrol_capacity(plant, system.admin, SLOT + timedelta(seconds=1))

@@ -120,7 +120,7 @@ def test_support_reads_require_both_headers_and_the_session_and_workspace_of_ent
         Member(system.member),
         system.tenant.pk,
         system.region.pk,
-        PlantParameters(name="Plant", production_start=plant_today(), mounting_type="fixed"),
+        PlantParameters(name="Plant", production_start=plant_today()),
         Values(10, 10),
     )
     client, visit = operator_in_visit(system.tenant)
@@ -171,7 +171,7 @@ def test_forecast_checks_access_again_inside_its_snapshot(
         Member(system.member),
         system.tenant.pk,
         system.region.pk,
-        PlantParameters(name="Plant", production_start=plant_today(), mounting_type="fixed"),
+        PlantParameters(name="Plant", production_start=plant_today()),
         Values(10, 10),
     )
     url = (
@@ -441,9 +441,7 @@ def visited_workspace() -> tuple[Tenant, User]:
         Member(administrator),
         tenant.pk,
         region.pk,
-        PlantParameters(
-            production_start=plant_today(), mounting_type="fixed", name="Visited plant"
-        ),
+        PlantParameters(production_start=plant_today(), name="Visited plant"),
         Values(10, 10),
     )
     return tenant, administrator

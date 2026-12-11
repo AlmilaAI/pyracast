@@ -1,3 +1,4 @@
+from dataclasses import replace
 from datetime import date, datetime, timedelta
 from typing import Any
 
@@ -11,9 +12,16 @@ from pyracast.forecasts.history import HISTORY_SELECTION_POLICY
 from pyracast.forecasts.models import CollectionJob, ForecastResult, ForecastSnapshot
 from pyracast.irradiance import local_day_bounds
 from pyracast.metering.plant_codes import propose_code
-from pyracast.plants.capacity import Values
+from pyracast.plants.capacity import (
+    Values,
+    assumed_array_for_mounting,
+    capacity_rows,
+    latest_capacity,
+    record_capacity,
+)
 from pyracast.plants.models import (
     CalibrationRun,
+    CapacityOrigin,
     Plant,
 )
 from pyracast.plants.numerics import POLICY_VERSION
@@ -27,7 +35,11 @@ from tests.support.invariants import stored_again
 
 
 def make_plant(
-    monkeypatch: pytest.MonkeyPatch, *, eic: str = "", label: str = ""
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    eic: str = "",
+    label: str = "",
+    mounting_type: str = "fixed",
 ) -> tuple[System, Plant]:
     monkeypatch.setattr(timezone, "now", lambda: NOW)
     system = make_system(approved=True, label=label)
@@ -39,10 +51,9 @@ def make_plant(
             system.region.pk,
             PlantParameters(
                 production_start=date(2025, 10, 23),
-                mounting_type="fixed",
                 name=labelled("Plant", label),
             ),
-            Values(100, 130, date(2025, 10, 23)),
+            Values(100, 130, date(2025, 10, 23), mounting_type=mounting_type),
         )
         if eic:
             propose_code(
@@ -203,3 +214,34 @@ def ready_run(system: System, plant: Plant) -> CalibrationRun:
     }
     run.save()
     return run
+
+
+def set_plant_mounting(plant: Plant, mounting_type: str) -> None:
+    latest = latest_capacity(plant.pk)
+    assert latest is not None
+    array = assumed_array_for_mounting(mounting_type)
+    rows = tuple(replace(row, arrays=(array,)) for row in capacity_rows(latest))
+    record_capacity(
+        plant,
+        rows,
+        actor=latest.actor,
+        origin=CapacityOrigin.SYSTEM,
+        revision=latest.revision + 1,
+        recorded_at=latest.recorded_at,
+    )
+
+
+def set_plant_inverter(plant: Plant, inverter_capacity_mw: float | None) -> None:
+    latest = latest_capacity(plant.pk)
+    assert latest is not None
+    rows = tuple(
+        replace(row, inverter_capacity_mw=inverter_capacity_mw) for row in capacity_rows(latest)
+    )
+    record_capacity(
+        plant,
+        rows,
+        actor=latest.actor,
+        origin=CapacityOrigin.SYSTEM,
+        revision=latest.revision + 1,
+        recorded_at=latest.recorded_at,
+    )

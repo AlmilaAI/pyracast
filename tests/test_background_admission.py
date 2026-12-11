@@ -63,7 +63,7 @@ from tests.support.method_issues import (
     weather_transport,
 )
 from tests.support.official_schedule_jobs import JobProvider, manual_mapping
-from tests.support.plant_operations import make_plant
+from tests.support.plant_operations import make_plant, set_plant_mounting
 from tests.support.retrospective import held_issue
 from tests.support.trash_operations import sibling_plant
 
@@ -188,7 +188,7 @@ def other_tracking_plant(system: System) -> Plant:
     plant = sibling_plant(system)
     configuration_id = plant.current_configuration_id
     assert configuration_id is not None
-    PlantConfiguration.objects.filter(pk=configuration_id).update(mounting_type="tracking")
+    set_plant_mounting(plant, "tracking")
     CollectionJob.objects.filter(binding_id=plant.region.approved_binding_id).update(
         status="succeeded"
     )

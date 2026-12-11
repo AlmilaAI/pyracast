@@ -34,6 +34,8 @@ FAILURE_ORDER = (
     MethodIssueStatus.FACTS_INCOMPLETE,
     MethodIssueStatus.NO_CONFIGURATION,
     MethodIssueStatus.UNSUPPORTED_MOUNTING,
+    MethodIssueStatus.UNSUPPORTED_EXPORT_LIMIT,
+    MethodIssueStatus.UNSUPPORTED_SITE_EQUIPMENT,
     MethodIssueStatus.METHOD_ERROR,
     MethodIssueStatus.ATTEMPTS_EXHAUSTED,
 )

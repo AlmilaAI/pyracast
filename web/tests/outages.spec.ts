@@ -3,6 +3,7 @@ import { accessibilityViolations } from "./support/accessibility";
 import {
     accountWith,
     answer,
+    defaultRowLayout,
     missingPerformanceDay,
     mockApi,
     paged,
@@ -2310,6 +2311,7 @@ test("a fault under an earlier capacity row is entered while a later row is plan
         state: Schemas["CapacityRowOutput"]["state"],
         inverter_station_count: number,
     ) => ({
+        ...defaultRowLayout,
         entry,
         first_day,
         state,

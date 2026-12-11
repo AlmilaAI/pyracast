@@ -9,7 +9,7 @@ from django.db import models
 from django.db.models import F, Q
 from django.utils.translation import gettext_lazy
 
-from pyracast.db import choices_check, json_shape, lease_check
+from pyracast.db import choices_check, json_shape, lease_check, provenance_check
 from pyracast.plants.measurement_policy import MEASUREMENT_POLICY
 from pyracast.regions.models import NAME_MAX_LENGTH, active_region
 
@@ -22,6 +22,29 @@ class MeasurementBasis(models.TextChoices):
 class MountingType(models.TextChoices):
     FIXED = "fixed", gettext_lazy("Fixed")
     TRACKING = "tracking", gettext_lazy("Single-axis tracking")
+
+
+class ArrayPlacement(models.TextChoices):
+    GROUND = "ground", gettext_lazy("Ground")
+    ROOF = "roof", gettext_lazy("Roof")
+
+
+class MountKind(models.TextChoices):
+    FIXED = "fixed", gettext_lazy("Fixed")
+    SINGLE_AXIS = "single_axis", gettext_lazy("Single-axis tracker")
+    DUAL_AXIS = "dual_axis", gettext_lazy("Dual-axis tracker")
+    OTHER = "other", gettext_lazy("Other")
+
+
+class ThermalClass(models.TextChoices):
+    FREESTANDING = "freestanding", gettext_lazy("Freestanding")
+    SEMI_INTEGRATED = "semi_integrated", gettext_lazy("Semi-integrated")
+    INSULATED = "insulated", gettext_lazy("Insulated")
+
+
+class StorageCoupling(models.TextChoices):
+    AC = "ac", gettext_lazy("AC-coupled")
+    DC = "dc", gettext_lazy("DC-coupled")
 
 
 class ObservationQuality(models.TextChoices):
@@ -105,9 +128,7 @@ class PlantEventAction(models.TextChoices):
 
 
 CONFIGURATION_PARAMETERS = (
-    "inverter_capacity_mw",
     "measurement_basis",
-    "mounting_type",
     "production_start",
 )
 # PlantConfiguration fields a configuration event compares, in model field order.
@@ -116,8 +137,6 @@ COMPARED_CONFIGURATION_FIELDS = (
     "latitude",
     "longitude",
     "timezone",
-    "inverter_capacity_mw",
-    "mounting_type",
     "production_start",
     "eic",
     "measurement_basis",
@@ -219,14 +238,68 @@ class PlantCapacity(models.Model):
 
 MOST_INVERTER_STATIONS = 100
 
+ROW_PROVENANCE_FIELDS = (
+    "dc_capacity_mw",
+    "export_limit_mw",
+    "inverter_capacity_mw",
+    "inverter_station_count",
+    "storage_present",
+    "storage_power_mw",
+    "storage_energy_mwh",
+    "storage_coupling",
+    "storage_charges_from_grid",
+    "storage_in_licence",
+    "storage_in_market_unit",
+    "other_generation_present",
+    "other_generation_kind",
+    "other_generation_power_mw",
+    "other_generation_in_licence",
+    "other_generation_in_market_unit",
+)
+ARRAY_PROVENANCE_FIELDS = (
+    "dc_share",
+    "placement",
+    "mount",
+    "tilt",
+    "azimuth",
+    "axis_azimuth",
+    "gcr",
+    "max_angle",
+    "backtrack",
+    "other_description",
+    "bifacial",
+    "bifaciality",
+    "gamma_pdc",
+    "thermal_class",
+)
+STATION_PROVENANCE_FIELDS = (
+    "name",
+    "ac_capacity_mw",
+    "inverter_make",
+)
+
 
 class PlantCapacityRow(models.Model):
     capacity = models.ForeignKey(PlantCapacity, related_name="rows", on_delete=models.PROTECT)
     entry = models.PositiveIntegerField()
     first_day = models.DateField()
-    export_limit_mw = models.FloatField()
+    export_limit_mw = models.FloatField(null=True)
     dc_capacity_mw = models.FloatField()
     inverter_station_count = models.PositiveSmallIntegerField(null=True)
+    inverter_capacity_mw = models.FloatField(null=True)
+    storage_present = models.BooleanField(null=True)
+    storage_power_mw = models.FloatField(null=True)
+    storage_energy_mwh = models.FloatField(null=True)
+    storage_coupling = models.CharField(max_length=10, choices=StorageCoupling, null=True)
+    storage_charges_from_grid = models.BooleanField(null=True)
+    storage_in_licence = models.BooleanField(null=True)
+    storage_in_market_unit = models.BooleanField(null=True)
+    other_generation_present = models.BooleanField(null=True)
+    other_generation_kind = models.CharField(max_length=120, blank=True, default="")
+    other_generation_power_mw = models.FloatField(null=True)
+    other_generation_in_licence = models.BooleanField(null=True)
+    other_generation_in_market_unit = models.BooleanField(null=True)
+    provenance = models.JSONField(default=dict)
 
     class Meta:
         ordering = ("first_day",)
@@ -243,7 +316,8 @@ class PlantCapacityRow(models.Model):
                 name="plantcapacityrow_dc_capacity_mw_chk",
             ),
             models.CheckConstraint(
-                condition=Q(export_limit_mw__gt=0, export_limit_mw__lt=float("inf")),
+                condition=Q(export_limit_mw__isnull=True)
+                | Q(export_limit_mw__gte=0, export_limit_mw__lt=float("inf")),
                 name="plantcapacityrow_export_limit_mw_chk",
             ),
             models.CheckConstraint(
@@ -254,16 +328,194 @@ class PlantCapacityRow(models.Model):
                 ),
                 name="plantcapacityrow_inverter_station_count_chk",
             ),
+            models.CheckConstraint(
+                condition=Q(inverter_capacity_mw__isnull=True)
+                | Q(inverter_capacity_mw__gt=0, inverter_capacity_mw__lt=float("inf")),
+                name="plantcapacityrow_inverter_capacity_mw_chk",
+            ),
+            models.CheckConstraint(
+                condition=Q(storage_power_mw__isnull=True)
+                | Q(storage_power_mw__gt=0, storage_power_mw__lt=float("inf")),
+                name="plantcapacityrow_storage_power_mw_chk",
+            ),
+            models.CheckConstraint(
+                condition=Q(storage_energy_mwh__isnull=True)
+                | Q(storage_energy_mwh__gt=0, storage_energy_mwh__lt=float("inf")),
+                name="plantcapacityrow_storage_energy_mwh_chk",
+            ),
+            choices_check("storage_coupling", StorageCoupling),
+            models.CheckConstraint(
+                condition=Q(storage_present__isnull=False, storage_present=True)
+                | Q(
+                    storage_power_mw__isnull=True,
+                    storage_energy_mwh__isnull=True,
+                    storage_coupling__isnull=True,
+                    storage_charges_from_grid__isnull=True,
+                    storage_in_licence__isnull=True,
+                    storage_in_market_unit__isnull=True,
+                ),
+                name="plantcapacityrow_storage_details_chk",
+            ),
+            models.CheckConstraint(
+                condition=Q(other_generation_power_mw__isnull=True)
+                | Q(other_generation_power_mw__gt=0, other_generation_power_mw__lt=float("inf")),
+                name="plantcapacityrow_other_generation_power_mw_chk",
+            ),
+            models.CheckConstraint(
+                condition=Q(other_generation_present__isnull=False, other_generation_present=True)
+                | Q(
+                    other_generation_kind="",
+                    other_generation_power_mw__isnull=True,
+                    other_generation_in_licence__isnull=True,
+                    other_generation_in_market_unit__isnull=True,
+                ),
+                name="plantcapacityrow_other_generation_details_chk",
+            ),
+            provenance_check(ROW_PROVENANCE_FIELDS),
+        )
+
+
+class PlantCapacityArray(models.Model):
+    row = models.ForeignKey(PlantCapacityRow, related_name="arrays", on_delete=models.PROTECT)
+    position = models.PositiveSmallIntegerField()
+    dc_share = models.DecimalField(max_digits=7, decimal_places=6)
+    placement = models.CharField(max_length=10, choices=ArrayPlacement)
+    mount = models.CharField(max_length=20, choices=MountKind)
+    tilt = models.FloatField(null=True)
+    azimuth = models.FloatField(null=True)
+    axis_azimuth = models.FloatField(null=True)
+    gcr = models.FloatField(null=True)
+    max_angle = models.FloatField(null=True)
+    backtrack = models.BooleanField(null=True)
+    other_description = models.CharField(max_length=300, blank=True, default="")
+    bifacial = models.BooleanField(null=True)
+    bifaciality = models.FloatField(null=True)
+    # Engineering judgment: [-0.01, 0) /K spans crystalline silicon and thin-film PV modules.
+    gamma_pdc = models.FloatField(null=True)
+    thermal_class = models.CharField(max_length=20, choices=ThermalClass, null=True)
+    provenance = models.JSONField(default=dict)
+
+    class Meta:
+        ordering = ("position",)
+        constraints = (
+            models.UniqueConstraint(
+                fields=("row", "position"), name="plantcapacityarray_position_uniq"
+            ),
+            models.CheckConstraint(
+                condition=Q(position__gte=1), name="plantcapacityarray_position_chk"
+            ),
+            models.CheckConstraint(
+                condition=Q(dc_share__gt=Decimal("0"), dc_share__lte=Decimal("1")),
+                name="plantcapacityarray_dc_share_chk",
+            ),
+            choices_check("placement", ArrayPlacement),
+            choices_check("mount", MountKind),
+            choices_check("thermal_class", ThermalClass),
+            models.CheckConstraint(
+                condition=Q(
+                    mount=MountKind.FIXED,
+                    tilt__isnull=False,
+                    tilt__gte=0,
+                    tilt__lte=90,
+                    azimuth__isnull=False,
+                    azimuth__gte=0,
+                    azimuth__lt=360,
+                    axis_azimuth__isnull=True,
+                    gcr__isnull=True,
+                    max_angle__isnull=True,
+                    backtrack__isnull=True,
+                    other_description="",
+                )
+                | Q(
+                    mount=MountKind.SINGLE_AXIS,
+                    tilt__isnull=True,
+                    azimuth__isnull=True,
+                    axis_azimuth__isnull=False,
+                    axis_azimuth__gte=0,
+                    axis_azimuth__lt=360,
+                    gcr__isnull=False,
+                    gcr__gt=0,
+                    gcr__lte=1,
+                    max_angle__isnull=False,
+                    max_angle__gt=0,
+                    max_angle__lte=90,
+                    backtrack__isnull=False,
+                    other_description="",
+                )
+                | Q(
+                    mount=MountKind.DUAL_AXIS,
+                    tilt__isnull=True,
+                    azimuth__isnull=True,
+                    axis_azimuth__isnull=True,
+                    gcr__isnull=True,
+                    max_angle__isnull=True,
+                    backtrack__isnull=True,
+                    other_description="",
+                )
+                | (
+                    Q(
+                        mount=MountKind.OTHER,
+                        tilt__isnull=True,
+                        azimuth__isnull=True,
+                        axis_azimuth__isnull=True,
+                        gcr__isnull=True,
+                        max_angle__isnull=True,
+                        backtrack__isnull=True,
+                    )
+                    & ~Q(other_description__regex=r"^\s*$")
+                ),
+                name="plantcapacityarray_mount_fields_chk",
+            ),
+            models.CheckConstraint(
+                condition=Q(bifaciality__isnull=True)
+                | Q(
+                    bifacial__isnull=False,
+                    bifacial=True,
+                    bifaciality__gt=0,
+                    bifaciality__lte=1,
+                ),
+                name="plantcapacityarray_bifaciality_chk",
+            ),
+            models.CheckConstraint(
+                condition=Q(gamma_pdc__isnull=True) | Q(gamma_pdc__gte=-0.01, gamma_pdc__lt=0),
+                name="plantcapacityarray_gamma_pdc_chk",
+            ),
+            provenance_check(ARRAY_PROVENANCE_FIELDS),
+        )
+
+
+class PlantCapacityStation(models.Model):
+    row = models.ForeignKey(PlantCapacityRow, related_name="stations", on_delete=models.PROTECT)
+    number = models.PositiveSmallIntegerField()
+    name = models.CharField(max_length=120, blank=True, default="")
+    ac_capacity_mw = models.FloatField(null=True)
+    inverter_make = models.CharField(max_length=120, blank=True, default="")
+    provenance = models.JSONField(default=dict)
+
+    class Meta:
+        ordering = ("number",)
+        constraints = (
+            models.UniqueConstraint(
+                fields=("row", "number"), name="plantcapacitystation_number_uniq"
+            ),
+            models.CheckConstraint(
+                condition=Q(number__gte=1, number__lte=MOST_INVERTER_STATIONS),
+                name="plantcapacitystation_number_chk",
+            ),
+            models.CheckConstraint(
+                condition=Q(ac_capacity_mw__isnull=True)
+                | Q(ac_capacity_mw__gt=0, ac_capacity_mw__lt=float("inf")),
+                name="plantcapacitystation_ac_capacity_mw_chk",
+            ),
+            provenance_check(STATION_PROVENANCE_FIELDS),
         )
 
 
 class PlantSubmission(models.Model):
     plant = models.OneToOneField(Plant, on_delete=models.CASCADE, related_name="submission")
-    inverter_capacity_mw = models.FloatField(null=True)
     measurement_basis = models.CharField(
         max_length=20, choices=MeasurementBasis, default=MeasurementBasis.NET_EXPORT
     )
-    mounting_type = models.CharField(max_length=10, choices=MountingType)
     production_start = models.DateField(gettext_lazy("Production start date"))
     submitted_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
     # The configuration current when the submission was saved. The submission awaits
@@ -275,15 +527,7 @@ class PlantSubmission(models.Model):
     updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:
-        constraints = (
-            models.CheckConstraint(
-                condition=Q(inverter_capacity_mw__isnull=True)
-                | Q(inverter_capacity_mw__gt=0, inverter_capacity_mw__lt=float("inf")),
-                name="%(class)s_inverter_capacity_mw_chk",
-            ),
-            choices_check("measurement_basis", MeasurementBasis),
-            choices_check("mounting_type", MountingType),
-        )
+        constraints = (choices_check("measurement_basis", MeasurementBasis),)
 
 
 class PlantConfiguration(models.Model):
@@ -300,12 +544,6 @@ class PlantConfiguration(models.Model):
     latitude = models.FloatField(gettext_lazy("Latitude"))
     longitude = models.FloatField(gettext_lazy("Longitude"))
     timezone = models.CharField(gettext_lazy("Time zone"), max_length=100)
-    inverter_capacity_mw = models.FloatField(gettext_lazy("Inverter capacity (MW AC)"), null=True)
-    mounting_type = models.CharField(
-        gettext_lazy("Mounting"),
-        max_length=10,
-        choices=MountingType,
-    )
     production_start = models.DateField(gettext_lazy("Production start date"))
     # System-written record: the code this configuration's figures are measured under.
     eic = models.CharField(gettext_lazy("EIC code"), max_length=16, blank=True)
@@ -336,12 +574,6 @@ class PlantConfiguration(models.Model):
                 condition=Q(longitude__gte=-180, longitude__lte=180), name="%(class)s_longitude_chk"
             ),
             choices_check("measurement_basis", MeasurementBasis),
-            models.CheckConstraint(
-                condition=Q(inverter_capacity_mw__isnull=True)
-                | Q(inverter_capacity_mw__gt=0, inverter_capacity_mw__lt=float("inf")),
-                name="%(class)s_inverter_capacity_mw_chk",
-            ),
-            choices_check("mounting_type", MountingType),
             models.CheckConstraint(
                 condition=Q(code_run=0) | ~Q(eic=""),
                 name="%(class)s_code_run_chk",
@@ -628,6 +860,8 @@ class MethodIssueStatus(models.TextChoices):
     MISSING_HOURS = "missing_hours", "Missing hours"
     NO_CONFIGURATION = "no_configuration", "No configuration"
     UNSUPPORTED_MOUNTING = "unsupported_mounting", "Unsupported mounting"
+    UNSUPPORTED_EXPORT_LIMIT = "unsupported_export_limit", "Unsupported export limit"
+    UNSUPPORTED_SITE_EQUIPMENT = "unsupported_site_equipment", "Unsupported site equipment"
     FACTS_INCOMPLETE = "facts_incomplete", "Incomplete plant facts"
     METHOD_ERROR = "method_error", "Method error"
     ATTEMPTS_EXHAUSTED = "attempts_exhausted", "Attempts exhausted"

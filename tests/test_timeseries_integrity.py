@@ -1,4 +1,5 @@
 from datetime import timedelta
+from decimal import Decimal
 from typing import Any
 
 import pytest
@@ -15,6 +16,7 @@ from pyracast.plants.models import (
     CapacityOrigin,
     Plant,
     PlantCapacity,
+    PlantCapacityArray,
     PlantCapacityRow,
     PlantConfiguration,
     PlantSubmission,
@@ -45,7 +47,6 @@ def owners() -> tuple[System, PlantConfiguration, PlantConfiguration]:
     )
     first = PlantConfiguration.objects.create(
         production_start=plant_today(),
-        mounting_type="fixed",
         region_id=plant.region_id,
         plant=plant,
         binding=system.binding,
@@ -58,7 +59,6 @@ def owners() -> tuple[System, PlantConfiguration, PlantConfiguration]:
     )
     second = PlantConfiguration.objects.create(
         production_start=plant_today(),
-        mounting_type="fixed",
         region_id=other.region_id,
         plant=other,
         binding=other_binding,
@@ -114,7 +114,6 @@ def test_configuration_creation_requires_one_region_owner(
         "timezone": first.timezone,
         "revision": 2,
         "production_start": first.production_start,
-        "mounting_type": first.mounting_type,
         "created_by": system.member,
     }
     values[field] = getattr(second, field)
@@ -278,10 +277,7 @@ def test_database_rechecks_parent_configuration_ownership(
 @pytest.mark.parametrize(
     "values",
     [
-        {"inverter_capacity_mw": float("inf")},
         {"measurement_basis": "unknown"},
-        {"mounting_type": "dual_axis"},
-        {"mounting_type": "unknown"},
     ],
 )
 def test_database_rejects_invalid_customer_declaration(
@@ -291,7 +287,6 @@ def test_database_rejects_invalid_customer_declaration(
     fields = {
         "plant": first.plant,
         "submitted_by": system.member,
-        "mounting_type": "fixed",
         "production_start": first.production_start,
     } | values
     with pytest.raises(IntegrityError), transaction.atomic():
@@ -300,7 +295,13 @@ def test_database_rejects_invalid_customer_declaration(
 
 @pytest.mark.parametrize(
     ("field", "value"),
-    [("dc_capacity_mw", 0), ("dc_capacity_mw", float("nan")), ("export_limit_mw", -1)],
+    [
+        ("dc_capacity_mw", 0),
+        ("dc_capacity_mw", float("nan")),
+        ("export_limit_mw", -1),
+        ("inverter_capacity_mw", 0),
+        ("inverter_capacity_mw", float("inf")),
+    ],
 )
 def test_database_rejects_invalid_dated_capacity(
     owners: tuple[System, PlantConfiguration, PlantConfiguration], field: str, value: float
@@ -316,6 +317,47 @@ def test_database_rejects_invalid_dated_capacity(
     values = {"dc_capacity_mw": 1.0, "export_limit_mw": 1.0} | {field: value}
     with pytest.raises(IntegrityError, match=f"plantcapacityrow_{field}_chk"), transaction.atomic():
         PlantCapacityRow.objects.create(capacity=capacity, entry=1, first_day=NOW.date(), **values)
+
+
+@pytest.mark.parametrize(
+    ("array_values", "constraint"),
+    [
+        ({"mount": "unknown"}, "plantcapacityarray_mount_chk"),
+        ({"mount": "dual_axis", "tilt": 30.0}, "plantcapacityarray_mount_fields_chk"),
+    ],
+)
+def test_database_rejects_invalid_capacity_array_mount(
+    owners: tuple[System, PlantConfiguration, PlantConfiguration],
+    array_values: dict[str, Any],
+    constraint: str,
+) -> None:
+    system, first, _ = owners
+    capacity = PlantCapacity.objects.create(
+        plant=first.plant,
+        revision=1,
+        recorded_at=NOW,
+        actor=system.member,
+        origin=CapacityOrigin.WORKSPACE,
+    )
+    with transaction.atomic():
+        row = PlantCapacityRow.objects.create(
+            capacity=capacity,
+            entry=1,
+            first_day=NOW.date(),
+            dc_capacity_mw=1.0,
+            export_limit_mw=1.0,
+        )
+        PlantCapacityArray.objects.create(
+            row=row, position=1, dc_share=Decimal("1.000000"), placement="ground", mount="dual_axis"
+        )
+    with pytest.raises(IntegrityError, match=constraint), transaction.atomic():
+        PlantCapacityArray.objects.create(
+            row=row,
+            position=2,
+            dc_share=Decimal("1.000000"),
+            placement="ground",
+            **array_values,
+        )
 
 
 def test_epias_archive_keeps_job_configuration_and_connection_lineage(

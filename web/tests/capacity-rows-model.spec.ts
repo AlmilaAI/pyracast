@@ -1,5 +1,6 @@
 import type { components } from "../src/lib/schema";
 import { expect, test } from "./support/test";
+import { defaultRowLayout } from "./support/workspace";
 
 type Row = components["schemas"]["CapacityRowOutput"];
 
@@ -7,6 +8,7 @@ test("dated capacity determines the previous period, values and effects of delet
     const { capacityEnd, capacityOn, canDeleteCapacity, capacityDeleteResult } =
         await import("../src/features/plant/workspace/capacity-rows");
     const past: Row = {
+        ...defaultRowLayout,
         entry: 1,
         first_day: "2025-10-23",
         export_limit_mw: 93.01,
@@ -15,6 +17,7 @@ test("dated capacity determines the previous period, values and effects of delet
         state: "past",
     };
     const current: Row = {
+        ...defaultRowLayout,
         entry: 2,
         first_day: "2026-03-08",
         export_limit_mw: 100,
@@ -59,7 +62,12 @@ test("dated capacity determines the previous period, values and effects of delet
 test("a delete keeps its result only while the row and both neighbours stay as shown", async () => {
     const { sameDeletion } =
         await import("../src/features/plant/workspace/capacity-rows");
-    const row = (entry: number, first_day: string, export_limit_mw = 90) => ({
+    const row = (
+        entry: number,
+        first_day: string,
+        export_limit_mw = 90,
+    ): Row => ({
+        ...defaultRowLayout,
         entry,
         first_day,
         export_limit_mw,
@@ -112,6 +120,7 @@ test("a station count is a whole number from 1 to 100 or not declared, and is on
         first_day: string,
         inverter_station_count: number | null,
     ): Row => ({
+        ...defaultRowLayout,
         entry,
         first_day,
         export_limit_mw: 100,
@@ -146,4 +155,101 @@ test("a station count is a whole number from 1 to 100 or not declared, and is on
     ];
     expect(sameDeletion(shown, target, polled(20), target)).toBe(true);
     expect(sameDeletion(shown, target, polled(null), target)).toBe(false);
+});
+
+test("layout and inverter capacity changes count as different row values", async () => {
+    const { sameCapacity, capacityDeleteResult, sameDeletion } =
+        await import("../src/features/plant/workspace/capacity-rows");
+    const makeRow = (
+        entry: number,
+        first_day: string,
+        overrides: Partial<Row> = {},
+    ): Row => ({
+        ...defaultRowLayout,
+        entry,
+        first_day,
+        export_limit_mw: 100,
+        dc_capacity_mw: 130.48,
+        inverter_station_count: 1,
+        inverter_capacity_mw: 100,
+        stations: [
+            {
+                number: 1,
+                name: "Inv A",
+                ac_capacity_mw: 100,
+                inverter_make: "SMA",
+                field_sources: {},
+            },
+        ],
+        field_sources: {
+            export_limit_mw: "assumed",
+            dc_capacity_mw: "derived",
+        },
+        state: "past",
+        ...overrides,
+    });
+
+    const base = makeRow(1, "2025-10-23");
+    const reorderedSources = makeRow(1, "2025-10-23", {
+        field_sources: {
+            dc_capacity_mw: "derived",
+            export_limit_mw: "assumed",
+        },
+    });
+    expect(sameCapacity(base, reorderedSources)).toBe(true);
+
+    const diffs: Partial<Row>[] = [
+        { inverter_capacity_mw: 110 },
+        { arrays: [{ ...defaultRowLayout.arrays[0]!, tilt: 20 }] },
+        {
+            stations: [
+                {
+                    number: 1,
+                    name: "Inv B",
+                    ac_capacity_mw: 100,
+                    inverter_make: "SMA",
+                    field_sources: {},
+                },
+            ],
+        },
+        { stations: [] },
+        { storage: { ...defaultRowLayout.storage, present: true } },
+        {
+            other_generation: {
+                ...defaultRowLayout.other_generation,
+                present: true,
+                kind: "Wind",
+            },
+        },
+        { field_sources: { export_limit_mw: "assumed" } },
+        {
+            field_sources: {
+                export_limit_mw: "assumed",
+                inverter_capacity_mw: "derived",
+            },
+        },
+        {
+            field_sources: {
+                export_limit_mw: "derived",
+                dc_capacity_mw: "derived",
+            },
+        },
+    ];
+
+    const middle = makeRow(2, "2026-03-08", { dc_capacity_mw: 140 });
+    for (const diff of diffs) {
+        expect(sameCapacity(base, makeRow(1, "2025-10-23", diff))).toBe(false);
+        const next = makeRow(3, "2026-12-11", diff);
+        expect(
+            capacityDeleteResult([next, middle, base], middle),
+        ).not.toHaveProperty("mergedDay");
+        expect(
+            sameDeletion(
+                [makeRow(3, "2026-12-11"), middle, base],
+                middle,
+                [next, middle, base],
+                middle,
+            ),
+        ).toBe(false);
+    }
 });

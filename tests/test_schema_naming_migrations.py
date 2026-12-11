@@ -602,18 +602,35 @@ def test_upgrade_keeps_every_row_and_builds_the_fresh_catalog(
         system.admin.pk,
     )
     capacities = {row["id"]: row for row in after.pop("plants_plantcapacity")}
+    capacity_rows = after.pop("plants_plantcapacityrow")
     pairs = {
         capacities[row["capacity_id"]]["plant_id"]: (
             row["first_day"],
             row["export_limit_mw"],
             row["dc_capacity_mw"],
         )
-        for row in after.pop("plants_plantcapacityrow")
+        for row in capacity_rows
     }
     assert pairs == {
         plant_id: ("2025-11-01", 100, 130),
         before["plants_plantsubmission"][0]["plant_id"]: (NOW.date().isoformat(), 10, 10),
     }
+    inverter_capacities = {
+        capacities[row["capacity_id"]]["plant_id"]: row["inverter_capacity_mw"]
+        for row in capacity_rows
+    }
+    rows_by_id = {row["id"]: row for row in capacity_rows}
+    arrays = after.pop("plants_plantcapacityarray")
+    assert len(arrays) == len(capacity_rows)
+    array_mounts = {
+        capacities[rows_by_id[array["row_id"]]["capacity_id"]]["plant_id"]: array["mount"]
+        for array in arrays
+    }
+    assert array_mounts == {
+        plant_id: "fixed",
+        before["plants_plantsubmission"][0]["plant_id"]: "fixed",
+    }
+    assert after.pop("plants_plantcapacitystation") == []
     assert after.pop("plants_methodissue") == []
     assert after.pop("method_forecasts_methodslotjob") == []
     assert after.pop("method_forecasts_methodcheck") == []
@@ -691,6 +708,8 @@ def test_upgrade_keeps_every_row_and_builds_the_fresh_catalog(
             assert (row.pop("export_limit_mw"), row.pop("dc_capacity_mw")) == pairs[
                 row["plant_id"]
             ][1:]
+            assert row.pop("inverter_capacity_mw") == inverter_capacities[row["plant_id"]]
+            assert row.pop("mounting_type") == array_mounts[row["plant_id"]]
             for column in dropped_columns:
                 del row[column]
             row["production_start"] = pairs[row["plant_id"]][0]

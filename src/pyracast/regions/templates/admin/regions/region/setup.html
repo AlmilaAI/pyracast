@@ -14,6 +14,7 @@
       <dd>
         {% if plant_summary.latest_issue_at %}<time datetime="{{ plant_summary.latest_issue_at|date:'c' }}">{{ plant_summary.latest_issue_at|date:"j M Y, H:i T" }}</time>{% else %}<span class="muted">{% translate "No forecast yet." %}</span>{% endif %}
         {% if fixed_forecasts_unavailable %}<p class="callout callout--warn">{% translate "Forecasts are not yet available for fixed panels." %}</p>
+        {% elif layout_forecasts_unavailable %}<p class="callout callout--warn">{% translate "Forecasts are not yet available for this layout." %}</p>
         {% elif forecast_details_missing %}<p class="callout callout--warn">{% translate "Forecast details missing." %}</p>{% endif %}
       </dd>
     </div>
@@ -78,9 +79,7 @@
       <h3>{% translate "Technical details" %}{% if submitted %} <span class="badge">{% translate "In review" %}</span>{% endif %}</h3>
       {% if record %}
         <dl class="facts">
-          {% if record.inverter_capacity_mw is not None %}<div><dt>{% translate "Inverter capacity (MW AC)" %}</dt><dd>{{ record.inverter_capacity_mw }}</dd></div>{% endif %}
           <div><dt>{% translate "Meter point" %}</dt><dd>{{ record.get_measurement_basis_display }}</dd></div>
-          <div><dt>{% translate "Mounting" %}</dt><dd>{{ record.get_mounting_type_display }}</dd></div>
           <div><dt>{% translate "Production start date" %}</dt><dd>{{ record.production_start|date:"j F Y" }}</dd></div>
           {% if submitted %}
             <div><dt>{% translate "Submitted by" %}</dt><dd>{{ record.submitted_by.username }} · <time datetime="{{ record.created_at|date:'c' }}">{{ record.created_at|date:"j M Y, H:i T" }}</time></dd></div>
@@ -99,6 +98,7 @@
     {% include "admin/workspace/capacity_table.html" %}
     {% if not binding and approvable and can_approve and not stale_review %}
       {% if fixed_panels %}<p class="callout callout--warn" id="fixed-panel-forecast-hint">{% translate "Forecasts are not yet available for fixed panels." %}</p>{% endif %}
+      {% if layout_not_forecast_yet %}<p class="callout callout--warn" id="layout-forecast-hint">{% translate "Forecasts are not yet available for this layout." %}</p>{% endif %}
       {% if weather_approval %}
         <p class="row-meta" id="weather-approval-estimate">{{ weather_approval.notice }}{% if weather_approval.limit %} {{ weather_approval.limit }}{% endif %}</p>
       {% endif %}
@@ -121,6 +121,7 @@
       {% endif %}
     </ul>
     {% if approvable and fixed_panels %}<p class="callout callout--warn" id="fixed-panel-forecast-hint">{% translate "Forecasts are not yet available for fixed panels." %}</p>{% endif %}
+    {% if approvable and layout_not_forecast_yet %}<p class="callout callout--warn" id="layout-forecast-hint">{% translate "Forecasts are not yet available for this layout." %}</p>{% endif %}
     {% if approvable and production.eic %}{% include "admin/regions/region/production_state.html" with approval_summary=True %}{% endif %}
       <form method="post" class="form-actions">
         {% csrf_token %}

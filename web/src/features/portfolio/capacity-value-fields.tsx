@@ -1,5 +1,6 @@
 "use client";
 import { useTranslations } from "next-intl";
+import { useLayoutEffect, useRef, useState } from "react";
 import { Field } from "@/ui/form";
 
 export function decimalValue(text: string): number | undefined {
@@ -15,42 +16,101 @@ export type CapacityValues = {
     export_limit_mw: string;
 };
 
+function PositiveExportLimitField({
+    value,
+    hint,
+    onChange,
+}: {
+    value: string;
+    hint?: string;
+    onChange: (value: string) => void;
+}) {
+    const t = useTranslations("PlantConfiguration");
+    const input = useRef<HTMLInputElement>(null);
+    const [blocked, setBlocked] = useState(false);
+    const parsed = decimalValue(value);
+    const refusal =
+        parsed === undefined || Number.isNaN(parsed) || parsed <= 0
+            ? t("positiveExportLimit")
+            : "";
+    useLayoutEffect(() => input.current?.setCustomValidity(refusal), [refusal]);
+    return (
+        <Field
+            ref={input}
+            name="export_limit_mw"
+            label={t("exportLimitLabel")}
+            inputMode="decimal"
+            value={value}
+            hint={hint}
+            warningHint
+            feedback={
+                blocked && refusal
+                    ? { message: refusal, status: "invalid" }
+                    : undefined
+            }
+            onChange={(event) => onChange(event.currentTarget.value)}
+            onInvalid={() => setBlocked(true)}
+        />
+    );
+}
+
 export function CapacityValueFields({
     values,
     onChange,
     exportFirst = false,
+    exportLimitReadOnly,
+    requirePositiveExportLimit = false,
 }: {
     values: CapacityValues;
     onChange: (field: keyof CapacityValues, value: string) => void;
     exportFirst?: boolean;
+    exportLimitReadOnly?: string;
+    requirePositiveExportLimit?: boolean;
 }) {
     const t = useTranslations("PlantConfiguration");
     const panels = decimalValue(values.dc_capacity_mw);
     const limit = decimalValue(values.export_limit_mw);
+    const limitAboveHint =
+        panels !== undefined && limit !== undefined && limit > panels
+            ? t("limitAbovePanels")
+            : undefined;
     const fields = exportFirst
         ? (["export_limit_mw", "dc_capacity_mw"] as const)
         : (["dc_capacity_mw", "export_limit_mw"] as const);
-    return fields.map((field) => (
-        <Field
-            key={field}
-            name={field}
-            label={t(
-                field === "dc_capacity_mw"
-                    ? "dcCapacityLabel"
-                    : "exportLimitLabel",
-            )}
-            inputMode="decimal"
-            value={values[field]}
-            hint={
-                field === "export_limit_mw" &&
-                panels !== undefined &&
-                limit !== undefined &&
-                limit > panels
-                    ? t("limitAbovePanels")
-                    : undefined
-            }
-            warningHint
-            onChange={(event) => onChange(field, event.currentTarget.value)}
-        />
-    ));
+    return fields.map((field) => {
+        if (field === "export_limit_mw" && exportLimitReadOnly !== undefined) {
+            return (
+                <div key={field} className="field">
+                    <span className="field-label">{t("exportLimitLabel")}</span>
+                    <p className="field-static">{exportLimitReadOnly}</p>
+                </div>
+            );
+        }
+        if (field === "export_limit_mw" && requirePositiveExportLimit) {
+            return (
+                <PositiveExportLimitField
+                    key={field}
+                    value={values.export_limit_mw}
+                    hint={limitAboveHint}
+                    onChange={(value) => onChange(field, value)}
+                />
+            );
+        }
+        return (
+            <Field
+                key={field}
+                name={field}
+                label={t(
+                    field === "dc_capacity_mw"
+                        ? "dcCapacityLabel"
+                        : "exportLimitLabel",
+                )}
+                inputMode="decimal"
+                value={values[field]}
+                hint={field === "export_limit_mw" ? limitAboveHint : undefined}
+                warningHint
+                onChange={(event) => onChange(field, event.currentTarget.value)}
+            />
+        );
+    });
 }

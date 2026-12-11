@@ -132,6 +132,7 @@ CONSOLE_ROUTES = sorted(
         "admin/password_change/",
         "admin/plants/",
         "admin/plants/<int:region_id>/",
+        "admin/plants/<int:region_id>/capacity/<int:entry>/layout/",
         "admin/plants/<int:region_id>/decision/",
         "admin/plants/<int:region_id>/details/",
         "admin/plants/<int:region_id>/historical-import/",

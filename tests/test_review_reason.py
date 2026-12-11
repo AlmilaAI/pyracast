@@ -306,11 +306,10 @@ def test_a_rejected_plant_accepts_edits_of_its_declaration() -> None:
 
     assert response.status_code == 200, response.content
     assert response.json()["parameters"]["inverter_capacity_mw"] == 5
+    assert response.json()["capacity"]["revision"] == 2
     correct_panel_capacity(client, url, response.json()["capacity"], 5.5)
-    assert (
-        PlantCapacityRow.objects.get(capacity__plant=plant, capacity__revision=2).dc_capacity_mw
-        == 5.5
-    )
+    row = PlantCapacityRow.objects.get(capacity__plant=plant, capacity__revision=3)
+    assert (row.dc_capacity_mw, row.inverter_capacity_mw) == (5.5, 5.0)
     assert status_of(system.region) == RegionStatus.REJECTED
 
 
@@ -503,7 +502,8 @@ def test_reject_read_edit_resubmit_and_approve_through_the_real_api() -> None:
     assert (resubmitted.status_code, resubmitted.json()["status"]) == (200, RegionStatus.PENDING)
     assert approved == ["Plant approved."]
     assert (final["status"], final["review_reason"]) == (RegionStatus.APPROVED, None)
-    assert final["plant"]["current_configuration"]["inverter_capacity_mw"] == 3.5
+    assert final["plant"]["parameters"]["inverter_capacity_mw"] == 3.5
+    assert final["plant"]["capacity"]["rows"][0]["inverter_capacity_mw"] == 3.5
     assert final["plant"]["capacity"]["rows"][0]["dc_capacity_mw"] == 3.9
 
 

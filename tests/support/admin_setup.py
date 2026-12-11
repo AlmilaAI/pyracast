@@ -158,16 +158,14 @@ def submitted_plant(system: System) -> Plant:
     start = plant_today()
     PlantSubmission.objects.create(
         production_start=start,
-        mounting_type="fixed",
         plant=plant,
         submitted_by=system.member,
-        inverter_capacity_mw=4,
     )
     declare_capacity(
         system.member,
         plant,
         system.region,
-        Values(3.8, 4.2),
+        Values(3.8, 4.2, mounting_type="fixed", inverter_capacity_mw=4),
         start,
         origin=CapacityOrigin.WORKSPACE,
     )
@@ -181,8 +179,8 @@ def plant_without_declaration(system: System, region: Region, name: str) -> Plan
         Member(system.member),
         system.tenant.pk,
         region.pk,
-        PlantParameters(production_start=plant_today(), mounting_type="fixed", name=name),
-        Values(40, 52),
+        PlantParameters(production_start=plant_today(), name=name),
+        Values(40, 52, mounting_type="fixed"),
     )
     PlantSubmission.objects.filter(plant=plant).delete()
     return Plant.objects.get(pk=plant.pk)

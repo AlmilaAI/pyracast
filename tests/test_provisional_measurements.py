@@ -339,7 +339,6 @@ def test_acquisitions_cannot_cross_configuration_boundaries(
     snapshot = acquisition(source)
     other = PlantConfiguration.objects.create(
         production_start=plant_today(),
-        mounting_type="fixed",
         region_id=configuration.plant.region_id,
         plant=configuration.plant,
         binding=configuration.binding,
@@ -377,7 +376,6 @@ def test_the_provisional_and_settlement_meters_are_read_apart_and_missing_stays_
     acquisition(current, minute=1, values=["27"] * 12 + [None] + ["27"] * 11)
     newer = PlantConfiguration.objects.create(
         production_start=plant_today(),
-        mounting_type="fixed",
         region_id=configuration.plant.region_id,
         plant=configuration.plant,
         binding=configuration.binding,

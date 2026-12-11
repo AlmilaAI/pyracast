@@ -364,7 +364,6 @@ def _store_other_code_configuration_disconnected(world: PlanLinkWorld) -> None:
         created_by=world.system.member,
         revision=current.revision + 1,
         production_start=current.production_start,
-        mounting_type=current.mounting_type,
         measurement_basis=current.measurement_basis,
         eic=OTHER_CODE,
         code_run=0,
@@ -1146,7 +1145,7 @@ def test_p16_removed_code_keeps_plan_comparison_and_unconnected_manual_link_comp
         Member(manual_sys.member),
         manual_sys.tenant.pk,
         manual_sys.region.pk,
-        PlantParameters(production_start=date(2025, 10, 23), mounting_type="fixed", name="Manual"),
+        PlantParameters(production_start=date(2025, 10, 23), name="Manual"),
         Values(100, 130, date(2025, 10, 23)),
     )
     assert manual_plant.current_configuration_id is not None

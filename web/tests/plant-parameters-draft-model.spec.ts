@@ -11,6 +11,7 @@ const parameters = {
     inverter_capacity_mw: 4,
     measurement_basis: "net_export",
     mounting_type: "fixed",
+    forecast_available: false,
     production_start: "2025-10-01",
 } satisfies NonNullable<Plant["parameters"]>;
 

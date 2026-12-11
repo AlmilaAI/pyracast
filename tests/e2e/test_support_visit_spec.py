@@ -35,10 +35,8 @@ def test_a_support_visit_opens_forecast_edits_with_a_passkey_and_leaves(
         PlantParameters(
             name="Visit forecast plant",
             production_start=days.history,
-            mounting_type="fixed",
-            inverter_capacity_mw=100,
         ),
-        Values(100, 130),
+        Values(100, 130, inverter_capacity_mw=100),
     )
     issue_forecast_days(plant, days, system.admin)
     issued = MethodIssue.objects.get(plant=plant, target_date=days.target)

@@ -52,13 +52,7 @@ def test_a_platform_administrator_creates_a_workspace_with_a_plant_and_manages_m
     console_plant = Plant.objects.select_related("submission").get(region__tenant=console_tenant)
     assert console_plant.name == "Browser console plant"
     assert (console_plant.region.latitude, console_plant.region.longitude) == (41.0082, 28.9784)
-    assert (
-        console_plant.submission.production_start,
-        console_plant.submission.mounting_type,
-    ) == (
-        date(2025, 10, 23),
-        "fixed",
-    )
+    assert console_plant.submission.production_start == date(2025, 10, 23)
     from pyracast.metering.models import PlantCodeProposal
 
     assert PlantCodeProposal.objects.open().get(plant=console_plant).eic == "40W0000000000014"

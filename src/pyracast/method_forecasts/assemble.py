@@ -1,6 +1,6 @@
 import hashlib
 import json
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time
 from functools import cache, partial
@@ -253,3 +253,7 @@ def meter_digest(meter: tuple[MeterHour, ...]) -> str:
 
 def facts_digest(facts: tuple[DatedFacts, ...]) -> str:
     return _digest([vars(fact) for fact in facts])
+
+
+def layout_digest(layout: Sequence[Mapping[str, object]]) -> str:
+    return _digest(list(layout))

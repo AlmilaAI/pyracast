@@ -62,9 +62,7 @@ def test_operator_recovers_market_catalog_and_queues_bounded_history(
         Member(system.member),
         system.tenant.pk,
         system.region.pk,
-        PlantParameters(
-            production_start=plant_today(), mounting_type="fixed", name="Browser solar plant"
-        ),
+        PlantParameters(production_start=plant_today(), name="Browser solar plant"),
         Values(12, 16),
     )
     catalog = _Catalog()

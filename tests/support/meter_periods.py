@@ -148,10 +148,9 @@ def second_plant(
             region.pk,
             PlantParameters(
                 production_start=date(2025, 10, 23),
-                mounting_type="fixed",
                 name=name,
             ),
-            Values(100, 130, date(2025, 10, 23)),
+            Values(100, 130, date(2025, 10, 23), mounting_type="fixed"),
         )
 
 

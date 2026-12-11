@@ -944,12 +944,57 @@
               "revision": 1,
               "rows": [
                 {
-                  "dc_capacity_mw": 130,
+                  "arrays": [
+                    {
+                      "axis_azimuth": null,
+                      "azimuth": 180.0,
+                      "backtrack": null,
+                      "bifacial": null,
+                      "bifaciality": null,
+                      "dc_share": "1.000000",
+                      "field_sources": {
+                        "azimuth": "assumed",
+                        "gamma_pdc": "assumed",
+                        "placement": "assumed",
+                        "thermal_class": "assumed",
+                        "tilt": "assumed"
+                      },
+                      "gamma_pdc": -0.0035,
+                      "gcr": null,
+                      "max_angle": null,
+                      "mount": "fixed",
+                      "other_description": "",
+                      "placement": "ground",
+                      "position": 1,
+                      "thermal_class": "freestanding",
+                      "tilt": 30.0
+                    }
+                  ],
+                  "dc_capacity_mw": 130.0,
                   "entry": 1,
-                  "export_limit_mw": 100,
+                  "export_limit_mw": 100.0,
+                  "field_sources": {},
                   "first_day": "2025-10-23",
+                  "inverter_capacity_mw": null,
                   "inverter_station_count": null,
-                  "state": "current"
+                  "other_generation": {
+                    "in_licence": null,
+                    "in_market_unit": null,
+                    "kind": "",
+                    "power_mw": null,
+                    "present": null
+                  },
+                  "state": "current",
+                  "stations": [],
+                  "storage": {
+                    "charges_from_grid": null,
+                    "coupling": null,
+                    "energy_mwh": null,
+                    "in_licence": null,
+                    "in_market_unit": null,
+                    "power_mw": null,
+                    "present": null
+                  }
                 }
               ]
             },
@@ -957,9 +1002,7 @@
             "current_configuration": {
               "created_at": "2026-08-01T13:00:00Z",
               "id": 1,
-              "inverter_capacity_mw": null,
               "measurement_basis": "net_export",
-              "mounting_type": "fixed",
               "production_start": "2025-10-23",
               "revision": 1
             },
@@ -970,6 +1013,7 @@
             },
             "name": "Plant",
             "parameters": {
+              "forecast_available": false,
               "inverter_capacity_mw": null,
               "measurement_basis": "net_export",
               "mounting_type": "fixed",
@@ -1004,12 +1048,57 @@
               "revision": 1,
               "rows": [
                 {
-                  "dc_capacity_mw": 10,
+                  "arrays": [
+                    {
+                      "axis_azimuth": null,
+                      "azimuth": 180.0,
+                      "backtrack": null,
+                      "bifacial": null,
+                      "bifaciality": null,
+                      "dc_share": "1.000000",
+                      "field_sources": {
+                        "azimuth": "assumed",
+                        "gamma_pdc": "assumed",
+                        "placement": "assumed",
+                        "thermal_class": "assumed",
+                        "tilt": "assumed"
+                      },
+                      "gamma_pdc": -0.0035,
+                      "gcr": null,
+                      "max_angle": null,
+                      "mount": "fixed",
+                      "other_description": "",
+                      "placement": "ground",
+                      "position": 1,
+                      "thermal_class": "freestanding",
+                      "tilt": 30.0
+                    }
+                  ],
+                  "dc_capacity_mw": 10.0,
                   "entry": 1,
-                  "export_limit_mw": 10,
+                  "export_limit_mw": 10.0,
+                  "field_sources": {},
                   "first_day": "2026-11-09",
+                  "inverter_capacity_mw": null,
                   "inverter_station_count": null,
-                  "state": "current"
+                  "other_generation": {
+                    "in_licence": null,
+                    "in_market_unit": null,
+                    "kind": "",
+                    "power_mw": null,
+                    "present": null
+                  },
+                  "state": "current",
+                  "stations": [],
+                  "storage": {
+                    "charges_from_grid": null,
+                    "coupling": null,
+                    "energy_mwh": null,
+                    "in_licence": null,
+                    "in_market_unit": null,
+                    "power_mw": null,
+                    "present": null
+                  }
                 }
               ]
             },
@@ -1019,6 +1108,7 @@
             "market_code": null,
             "name": "Second plant",
             "parameters": {
+              "forecast_available": false,
               "inverter_capacity_mw": null,
               "measurement_basis": "net_export",
               "mounting_type": "fixed",
@@ -1973,12 +2063,57 @@
               "revision": 1,
               "rows": [
                 {
-                  "dc_capacity_mw": 130,
+                  "arrays": [
+                    {
+                      "axis_azimuth": null,
+                      "azimuth": 180.0,
+                      "backtrack": null,
+                      "bifacial": null,
+                      "bifaciality": null,
+                      "dc_share": "1.000000",
+                      "field_sources": {
+                        "azimuth": "assumed",
+                        "gamma_pdc": "assumed",
+                        "placement": "assumed",
+                        "thermal_class": "assumed",
+                        "tilt": "assumed"
+                      },
+                      "gamma_pdc": -0.0035,
+                      "gcr": null,
+                      "max_angle": null,
+                      "mount": "fixed",
+                      "other_description": "",
+                      "placement": "ground",
+                      "position": 1,
+                      "thermal_class": "freestanding",
+                      "tilt": 30.0
+                    }
+                  ],
+                  "dc_capacity_mw": 130.0,
                   "entry": 1,
-                  "export_limit_mw": 100,
+                  "export_limit_mw": 100.0,
+                  "field_sources": {},
                   "first_day": "2025-10-23",
+                  "inverter_capacity_mw": null,
                   "inverter_station_count": null,
-                  "state": "current"
+                  "other_generation": {
+                    "in_licence": null,
+                    "in_market_unit": null,
+                    "kind": "",
+                    "power_mw": null,
+                    "present": null
+                  },
+                  "state": "current",
+                  "stations": [],
+                  "storage": {
+                    "charges_from_grid": null,
+                    "coupling": null,
+                    "energy_mwh": null,
+                    "in_licence": null,
+                    "in_market_unit": null,
+                    "power_mw": null,
+                    "present": null
+                  }
                 }
               ]
             },
@@ -1986,9 +2121,7 @@
             "current_configuration": {
               "created_at": "2026-08-01T13:00:00Z",
               "id": 1,
-              "inverter_capacity_mw": null,
               "measurement_basis": "net_export",
-              "mounting_type": "fixed",
               "production_start": "2025-10-23",
               "revision": 1
             },
@@ -1999,6 +2132,7 @@
             },
             "name": "Plant",
             "parameters": {
+              "forecast_available": false,
               "inverter_capacity_mw": null,
               "measurement_basis": "net_export",
               "mounting_type": "fixed",
@@ -2033,12 +2167,57 @@
               "revision": 1,
               "rows": [
                 {
-                  "dc_capacity_mw": 10,
+                  "arrays": [
+                    {
+                      "axis_azimuth": null,
+                      "azimuth": 180.0,
+                      "backtrack": null,
+                      "bifacial": null,
+                      "bifaciality": null,
+                      "dc_share": "1.000000",
+                      "field_sources": {
+                        "azimuth": "assumed",
+                        "gamma_pdc": "assumed",
+                        "placement": "assumed",
+                        "thermal_class": "assumed",
+                        "tilt": "assumed"
+                      },
+                      "gamma_pdc": -0.0035,
+                      "gcr": null,
+                      "max_angle": null,
+                      "mount": "fixed",
+                      "other_description": "",
+                      "placement": "ground",
+                      "position": 1,
+                      "thermal_class": "freestanding",
+                      "tilt": 30.0
+                    }
+                  ],
+                  "dc_capacity_mw": 10.0,
                   "entry": 1,
-                  "export_limit_mw": 10,
+                  "export_limit_mw": 10.0,
+                  "field_sources": {},
                   "first_day": "2026-11-09",
+                  "inverter_capacity_mw": null,
                   "inverter_station_count": null,
-                  "state": "current"
+                  "other_generation": {
+                    "in_licence": null,
+                    "in_market_unit": null,
+                    "kind": "",
+                    "power_mw": null,
+                    "present": null
+                  },
+                  "state": "current",
+                  "stations": [],
+                  "storage": {
+                    "charges_from_grid": null,
+                    "coupling": null,
+                    "energy_mwh": null,
+                    "in_licence": null,
+                    "in_market_unit": null,
+                    "power_mw": null,
+                    "present": null
+                  }
                 }
               ]
             },
@@ -2048,6 +2227,7 @@
             "market_code": null,
             "name": "Second plant",
             "parameters": {
+              "forecast_available": false,
               "inverter_capacity_mw": null,
               "measurement_basis": "net_export",
               "mounting_type": "fixed",

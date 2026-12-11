@@ -251,8 +251,8 @@ class WeatherScenario:
             access,
             tenant.pk,
             region.pk,
-            PlantParameters(name=name, production_start=production_start, mounting_type=mounting),
-            Values(100, 130, first),
+            PlantParameters(name=name, production_start=production_start),
+            Values(100, 130, first, mounting_type=mounting),
         )
         if eic:
             propose_code(access, tenant.pk, region.pk, plant.pk, code=eic, from_creation=True)

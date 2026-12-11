@@ -83,14 +83,14 @@ def test_solcast_prefers_newer_native_intervals_and_drops_unrepresentable_plant_
         snapshot.job.status = "succeeded"
         snapshot.job.save(update_fields=("endpoint", "status"))
 
+    rows = capacity_rows(capacity_of(configuration.plant))
     hours = solcast_hours(
         configuration,
         START,
         START + 2 * HOUR,
         NOW,
-        capacity_in_service(
-            capacity_rows(capacity_of(configuration.plant)), (), configuration.timezone
-        ),
+        capacity_in_service(rows, (), configuration.timezone),
+        rows,
     )
 
     assert set(hours) == {START}
@@ -142,7 +142,6 @@ def test_satellite_request_respects_local_day_grid_and_archive_scope() -> None:
         latitude=35.7,
         longitude=51.4,
         timezone="Asia/Tehran",
-        mounting_type="fixed",
     )
     day = date(2026, 5, 1)
     request = satellite_request(plant, *local_day_bounds(day, plant.timezone))
@@ -150,7 +149,6 @@ def test_satellite_request_respects_local_day_grid_and_archive_scope() -> None:
     assert request.start == datetime(2026, 4, 30, 21, tzinfo=UTC)
     assert request.end == datetime(2026, 5, 1, 20, tzinfo=UTC)
 
-    plant.mounting_type = "tracking"
     assert satellite_request(plant, *local_day_bounds(day, plant.timezone)) == request
     assert satellite_request(plant, *local_day_bounds(date(2025, 5, 1), plant.timezone)) is None
 
@@ -163,6 +161,12 @@ def recorded(variable: str, stamp: datetime) -> float | None:
     if row is None:
         return None
     return float(row["ghi_wm2"] if variable == GHI else row["gti_wm2"])
+
+
+def _rows_for_mounting(mounting: str) -> tuple[Any, ...]:
+    from pyracast.plants.capacity import Row, assumed_array_for_mounting
+
+    return (Row(1, date(2026, 1, 1), DC_MW, DC_MW, arrays=(assumed_array_for_mounting(mounting),)),)
 
 
 def tracker_site(mounting: str = "tracking", *, site: bool = True) -> PlantConfiguration:
@@ -178,13 +182,14 @@ def tracker_site(mounting: str = "tracking", *, site: bool = True) -> PlantConfi
         if site
         else None
     )
-    return PlantConfiguration(
+    cfg = PlantConfiguration(
         binding=binding,
         latitude=TRACKER["latitude"],
         longitude=TRACKER["longitude"],
         timezone=TRACKER["timezone"],
-        mounting_type=mounting,
     )
+    vars(cfg)["_test_mounting"] = mounting
+    return cfg
 
 
 def satellite_day(
@@ -210,6 +215,7 @@ def satellite_day(
         ReferenceHours({}, series),
         source=OutageReferenceSource.SATELLITE,
         dc_capacity_mw=DC_MW,
+        rows=_rows_for_mounting(vars(configuration).get("_test_mounting", "tracking")),
     )
 
 

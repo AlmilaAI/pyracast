@@ -64,7 +64,9 @@ PURGED = frozenset(
         "plants.MethodIssue",
         "plants.Plant",
         "plants.PlantCapacity",
+        "plants.PlantCapacityArray",
         "plants.PlantCapacityRow",
+        "plants.PlantCapacityStation",
         "plants.PlantConfiguration",
         "plants.PlantEvent",
         "plants.PlantMethodFacts",
@@ -114,10 +116,9 @@ def sibling_plant(system: System) -> Plant:
         region.pk,
         PlantParameters(
             production_start=(NOW - timedelta(days=100)).date(),
-            mounting_type="fixed",
             name="Second plant",
         ),
-        Values(2, 2, (NOW - timedelta(days=100)).date()),
+        Values(2, 2, (NOW - timedelta(days=100)).date(), mounting_type="fixed"),
     )
     assert plant.current_configuration_id is not None
     PlantConfiguration.objects.filter(pk=plant.current_configuration_id).update(

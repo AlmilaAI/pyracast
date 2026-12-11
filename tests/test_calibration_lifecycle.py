@@ -96,10 +96,8 @@ def test_a_configuration_revision_completes_open_runs_as_superseded(
     revise_plant(
         *scope,
         PlantParameters(
-            production_start=declared_start(plant),
-            mounting_type="fixed",
+            production_start=declared_start(plant) - timedelta(days=1),
             name="Changed",
-            inverter_capacity_mw=140,
         ),
     )
 

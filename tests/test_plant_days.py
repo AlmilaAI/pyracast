@@ -917,7 +917,7 @@ def test_only_a_member_reads_the_days_of_a_plant_of_an_active_location_in_the_ad
         Member(system.member),
         system.tenant.pk,
         sibling_region.pk,
-        PlantParameters(production_start=plant_today(), mounting_type="fixed", name="Sibling"),
+        PlantParameters(production_start=plant_today(), name="Sibling"),
         Values(10, 10),
     )
     other_member = User.objects.create(username="other-member")
@@ -934,7 +934,7 @@ def test_only_a_member_reads_the_days_of_a_plant_of_an_active_location_in_the_ad
         Member(other_member),
         other_tenant.pk,
         foreign_region.pk,
-        PlantParameters(production_start=plant_today(), mounting_type="fixed", name="Foreign"),
+        PlantParameters(production_start=plant_today(), name="Foreign"),
         Values(10, 10),
     )
     member = client_for(system.member)

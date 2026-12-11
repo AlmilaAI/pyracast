@@ -50,9 +50,7 @@ def test_catch_up_cycle_schedules_method_update_before_publishing_reminder(
         Member(system.member),
         system.tenant.pk,
         system.region.pk,
-        PlantParameters(
-            production_start=plant_today(), mounting_type="fixed", name="Electrical plant"
-        ),
+        PlantParameters(production_start=plant_today(), name="Electrical plant"),
         Values(100, 130),
     )
     facts = enroll(system, plant, monkeypatch, at=NOW)

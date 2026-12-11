@@ -7,7 +7,10 @@
         <th scope="col">{% translate "Applies from" %}</th>
         <th scope="col">{% translate "Grid export limit (MW)" %}</th>
         <th scope="col">{% translate "Panel capacity (MWp)" %}</th>
+        <th scope="col">{% translate "Inverter capacity (MW AC)" %}</th>
         <th scope="col">{% translate "Inverter stations" %}</th>
+        <th scope="col">{% translate "Layout" %}</th>
+        {% if region and not in_capacity_form %}<th scope="col"><span class="sr-only">{% translate "Actions" %}</span></th>{% endif %}
       </tr></thead>
       <tbody>{% for row, state in capacity_rows %}<tr>
         <th scope="row" data-label="{% translate "Applies from" %}">
@@ -17,7 +20,10 @@
         </th>
         <td data-label="{% translate "Grid export limit (MW)" %}">{{ row.export_limit_mw|capacity_number }}</td>
         <td data-label="{% translate "Panel capacity (MWp)" %}">{{ row.dc_capacity_mw|capacity_number }}</td>
+        <td data-label="{% translate "Inverter capacity (MW AC)" %}">{{ row.inverter_capacity_mw|capacity_number }}</td>
         <td data-label="{% translate "Inverter stations" %}">{{ row.inverter_station_count|default_if_none:"—" }}</td>
+        <td data-label="{% translate "Layout" %}">{{ row|layout_summary }}</td>
+        {% if region and not in_capacity_form %}<td data-label="{% translate "Actions" %}"><a class="btn btn--quiet" href="{% url 'admin:workspace_plant_layout' region.pk row.entry %}">{% translate "Edit layout" %}</a></td>{% endif %}
       </tr>{% endfor %}</tbody>
     </table>
   </div>

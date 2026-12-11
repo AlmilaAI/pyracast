@@ -42,9 +42,9 @@ from pyracast.metering.plant_codes import (
 )
 from pyracast.method_forecasts.operator import (
     ProposedFacts,
+    method_served_at_approved_location,
     proposed_facts,
     store_facts,
-    tracking_at_approved_location,
 )
 from pyracast.method_forecasts.retrospective import computable_period, has_requests
 from pyracast.method_forecasts.weather_history_operations import retry_weather_history
@@ -60,7 +60,8 @@ from pyracast.plants.approval import (
     fingerprint_of,
 )
 from pyracast.plants.capacity import in_force, local_day, plant_capacity, row_state
-from pyracast.plants.models import MountingType, Plant, PlantSubmission
+from pyracast.plants.layout import is_single_fixed_array, layout_refusal
+from pyracast.plants.models import MethodIssueStatus, Plant, PlantSubmission
 from pyracast.platform_admin.forms import (
     BindingActionForm,
     EpiasConnectionForm,
@@ -193,7 +194,7 @@ def _page(request: HttpRequest, region_id: int, action: str | None) -> PlantPage
     if (
         primary_plant is not None
         and configuration is not None
-        and tracking_at_approved_location(primary_plant, region)
+        and method_served_at_approved_location(primary_plant, region)
     ):
         primary_plant.region = region
         today = local_day(timezone.now(), region.timezone)
@@ -591,7 +592,6 @@ def _render(request: HttpRequest, site: PlatformAdminSite, page: PlantPage) -> T
         and page.region.approved_revision == page.region.revision
     )
     configuration = primary_plant.current_configuration if primary_plant is not None else None
-    mounting = configuration.mounting_type if configuration is not None else None
     stale_review = page.setup_form.has_error(NON_FIELD_ERRORS, RELOAD_PLANT) or (
         page.action_form.has_error(NON_FIELD_ERRORS, RELOAD_PLANT)
     )
@@ -603,12 +603,17 @@ def _render(request: HttpRequest, site: PlatformAdminSite, page: PlantPage) -> T
     now = timezone.now()
     today = local_day(now, page.region.timezone)
     current = in_force(rows, today)
+    effective_row = current or (rows[-1] if rows else None)
+    refusal = layout_refusal(rows) if rows else None
+    served = configuration is not None and bool(rows) and refusal is None
+    fixed_panels = (
+        refusal == MethodIssueStatus.UNSUPPORTED_MOUNTING
+        and effective_row is not None
+        and is_single_fixed_array((effective_row,))
+    )
+    layout_not_forecast_yet = bool(rows) and refusal is not None and not fixed_panels
     approvable = (page.region.status, RegionStatus.APPROVED) in TRANSITIONS
     can_approve = not blockers if binding else any(record is not None for _plant, record in shown)
-    fixed_panels = any(
-        record is not None and record.mounting_type == MountingType.FIXED
-        for _plant, record in shown
-    )
     quote = (
         approval_estimate(shown, now)
         if approvable and not stale_review and (binding or can_approve)
@@ -618,6 +623,7 @@ def _render(request: HttpRequest, site: PlatformAdminSite, page: PlantPage) -> T
         identifier
         for enabled, identifier in (
             (fixed_panels, "fixed-panel-forecast-hint"),
+            (layout_not_forecast_yet, "layout-forecast-hint"),
             (bool(blockers), "approve-hint"),
             (quote is not None, "weather-approval-estimate"),
         )
@@ -648,6 +654,7 @@ def _render(request: HttpRequest, site: PlatformAdminSite, page: PlantPage) -> T
                 shown_plant.current_configuration_id is None for shown_plant, _record in shown
             ),
             "fixed_panels": fixed_panels,
+            "layout_not_forecast_yet": layout_not_forecast_yet,
             "weather_approval": quote,
             "approval_descriptions": approval_descriptions,
             "binding": binding,
@@ -657,16 +664,19 @@ def _render(request: HttpRequest, site: PlatformAdminSite, page: PlantPage) -> T
             "official_schedules_available": primary_plant is not None
             and approved
             and page.region.timezone == TIMEZONE.key,
-            "fixed_forecasts_unavailable": approved and mounting == MountingType.FIXED,
+            "fixed_forecasts_unavailable": approved and configuration is not None and fixed_panels,
+            "layout_forecasts_unavailable": (
+                approved and configuration is not None and layout_not_forecast_yet
+            ),
             "forecast_details_missing": approved
-            and mounting == MountingType.TRACKING
+            and served
             and not Plant.objects.forecast_enrollment(page.region.pk),
             "forecast_details": page.forecast_details,
             "forecast_altitude": format_plain_decimal_value(page.forecast_details.altitude_m)
             if page.forecast_details is not None and page.forecast_details.altitude_recorded_here
             else "",
             "facts_form": page.facts_form,
-            "show_stale_facts_values": stale_facts and mounting == MountingType.TRACKING,
+            "show_stale_facts_values": stale_facts and served,
             "retrospective_available": primary_plant is not None
             and (computable_period(primary_plant, now) is not None or has_requests(primary_plant)),
             "active_provider_delay": bool(

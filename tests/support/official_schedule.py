@@ -102,8 +102,8 @@ def verified_schedule(
     region = submit_site(
         Member(system.member),
         system.tenant.pk,
-        PlantParameters(production_start=plant_today(), mounting_type="fixed", name=name),
-        Values(10, 15),
+        PlantParameters(production_start=plant_today(), name=name),
+        Values(10, 15, mounting_type="fixed"),
         latitude=latitude,
         longitude=29,
     )
