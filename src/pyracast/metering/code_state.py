@@ -7,7 +7,7 @@ from typing import Literal
 from django.db.models import Q
 
 from pyracast.errors import ConflictError, ErrorCode
-from pyracast.metering.models import EpiasConnection, EpiasConnectionRevision
+from pyracast.metering.models import EpiasConnection, EpiasConnectionRevision, EpiasJobError
 from pyracast.metering.plant_code_models import (
     DirectoryCandidate,
     EicVerification,
@@ -141,6 +141,26 @@ type ProposalState = (
     | NotFoundProposal
     | NeedsReviewProposal
 )
+
+
+def allows_manual_selection(proposal: ProposalState) -> bool:
+    """Whether the platform console may queue manual directory verification for `proposal`."""
+    match proposal:
+        case NotFoundProposal():
+            return True
+        case NeedsReviewProposal(review_reason="not_found" | "ambiguous"):
+            return True
+        case NeedsReviewProposal(review_reason="manual_error"):
+            return (
+                proposal.manual_error != EpiasJobError.PROVIDER_FAILURE
+                or any(row["directory"] == "realtime" for row in proposal.candidates)
+                or (
+                    proposal.realtime_id is not None
+                    and any(row["directory"] == "settlement" for row in proposal.candidates)
+                )
+            )
+        case _:
+            return False
 
 
 @dataclass(frozen=True)

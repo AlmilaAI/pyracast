@@ -1021,9 +1021,11 @@ def test_platform_selects_one_owner_when_two_workspaces_declare_the_same_match(
     first = submit(workspace("first"))
     cycle = MeteringCycle()
     first_lookup = current_lookup(first)
+    directories.settlement = (SETTLEMENT, OTHER_SETTLEMENT)
     cycle.check(first_lookup.pk)
     second = submit(workspace("second"))
     second_lookup = current_lookup(second)
+    directories.settlement = (SETTLEMENT,)
     cycle.check(second_lookup.pk)
     admin, operator = verified_admin()
     approve(first, admin)
@@ -1080,6 +1082,7 @@ def test_a_queued_platform_choice_cannot_finish_after_authority_or_proposal_chan
     admin, operator = verified_admin()
     approve(plant, admin)
     lookup = current_lookup(plant)
+    PlantCodeProposal.objects.filter(pk=lookup.pk).update(outcome="not_found", looked_up_at=NOW)
     queue_connection(admin, plant)
     assert directories.calls == []
     cycle = MeteringCycle()
@@ -1450,6 +1453,9 @@ def test_manual_verification_rechecks_an_owner_committing_in_another_workspace(
     second_lookup = current_lookup(second)
     admin, _ = verified_admin()
     approve(second, admin)
+    PlantCodeProposal.objects.filter(pk=second_lookup.pk).update(
+        outcome="not_found", looked_up_at=NOW
+    )
     queue_connection(admin, second)
     cycle.dispatch()
     manual = cycle.messages()[-1]
@@ -1835,15 +1841,25 @@ def test_a_directory_result_cannot_replace_a_later_choice_or_an_expired_lease(
 ) -> None:
     monkeypatch.setattr(timezone, "now", lambda: NOW)
     plant = submit(workspace())
-    admin, _ = verified_admin()
+    admin, operator = verified_admin()
     approve(plant, admin)
     lookup = current_lookup(plant)
     if change == "expired_verification":
+        PlantCodeProposal.objects.filter(pk=lookup.pk).update(outcome="not_found", looked_up_at=NOW)
         queue_connection(admin, plant)
+    lookup.refresh_from_db()
+    before_outcome, before_looked_up_at = lookup.outcome, lookup.looked_up_at
 
     def supersede() -> None:
         if change == "operator_choice":
-            queue_connection(admin, plant)
+            EicVerification.objects.create(
+                lookup=lookup,
+                operator=operator,
+                action="connect",
+                expected_eic=lookup.eic,
+                provider_plant_id=REALTIME.id,
+                available_at=NOW,
+            )
         elif change == "expired_permit":
             MarketAccount.objects.update(lease_expires_at=NOW)
         elif change == "expired_verification":
@@ -1854,8 +1870,8 @@ def test_a_directory_result_cannot_replace_a_later_choice_or_an_expired_lease(
     directories.on_realtime = supersede
     MeteringCycle().check(lookup.pk)
     lookup.refresh_from_db()
-    assert lookup.outcome == "pending"
-    assert lookup.looked_up_at is None
+    assert lookup.outcome == before_outcome
+    assert lookup.looked_up_at == before_looked_up_at
     assert not EpiasConnection.objects.exists()
     if change == "operator_choice":
         assert lookup.lease_token is None
@@ -1919,6 +1935,7 @@ def test_a_new_operator_choice_between_the_claim_read_and_lock_waits_for_another
     cycle = MeteringCycle()
     cycle.dispatch()
     [message] = cycle.messages()
+    PlantCodeProposal.objects.filter(pk=lookup.pk).update(outcome="not_found", looked_up_at=NOW)
     paused_in(
         monkeypatch,
         meter_lookup,
@@ -1945,9 +1962,11 @@ def test_directory_work_rechecks_authority_and_time_between_sign_in_and_the_firs
     plant = submit(space)
     admin, operator = verified_admin()
     approve(plant, admin)
-    if change in {"operator", "restored_operator"}:
-        queue_connection(admin, plant)
     lookup = current_lookup(plant)
+    if change in {"operator", "restored_operator"}:
+        PlantCodeProposal.objects.filter(pk=lookup.pk).update(outcome="not_found", looked_up_at=NOW)
+        queue_connection(admin, plant)
+    expected_outcome = current_lookup(plant).outcome
     requests = []
 
     def sign_in(request: httpx.Request) -> httpx.Response:
@@ -1982,7 +2001,7 @@ def test_directory_work_rechecks_authority_and_time_between_sign_in_and_the_firs
         assert (choice.attempts, choice.lease_token, choice.lease_expires_at) == (0, None, None)
     else:
         assert not EicVerification.objects.filter(lookup=lookup).exists()
-    assert current_lookup(plant).outcome == "pending"
+    assert current_lookup(plant).outcome == expected_outcome
 
 
 def test_automatic_reconciliation_leaves_a_pending_platform_choice_for_its_worker(
@@ -1995,6 +2014,7 @@ def test_automatic_reconciliation_leaves_a_pending_platform_choice_for_its_worke
     approve(plant, admin)
     lookup = current_lookup(plant)
     assert not connect_accepted_proposal(lookup.pk)
+    directories.realtime = ()
     MeteringCycle().check(lookup.pk)
     queue_connection(admin, plant)
     assert not connect_accepted_proposal(lookup.pk)

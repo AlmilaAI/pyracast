@@ -184,6 +184,9 @@ def test_connecting_and_disconnecting_epias_store_the_connection_and_return_to_t
     url = plant_url(system.region)
 
     lookup = PlantCodeProposal.objects.open().get(plant=plant)
+    lookup.outcome = "not_found"
+    lookup.looked_up_at = timezone.now()
+    lookup.save(update_fields=("outcome", "looked_up_at"))
     connected = client.post(
         url,
         {

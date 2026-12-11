@@ -310,6 +310,9 @@ def test_connection_writers_lock_the_operator_before_the_workspace(
     assert PROVIDER_PLANT.eic is not None
     system, plant = make_plant(monkeypatch, eic=PROVIDER_PLANT.eic)
     lookup = PlantCodeProposal.objects.open().get(plant=plant)
+    lookup.outcome = "not_found"
+    lookup.looked_up_at = NOW
+    lookup.save(update_fields=("outcome", "looked_up_at"))
     with lock_order() as queued:
         assert connect_epias(
             plant.pk,

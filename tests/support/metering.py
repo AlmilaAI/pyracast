@@ -169,8 +169,16 @@ def verify_queued_meter(
     provider_plant_id: int = PROVIDER_PLANT.id,
 ) -> None:
     assert PROVIDER_PLANT.eic is not None
-    state = plant_code_state(plant)
     open_proposal = PlantCodeProposal.objects.open().filter(plant=plant).first()
+    if (
+        open_proposal is not None
+        and open_proposal.outcome == LookupOutcome.PENDING
+        and not open_proposal.manual_only
+    ):
+        open_proposal.outcome = LookupOutcome.NOT_FOUND
+        open_proposal.looked_up_at = timezone.now()
+        open_proposal.save(update_fields=("outcome", "looked_up_at"))
+    state = plant_code_state(plant)
     connect_epias(
         plant.pk,
         access=Platform(actor),

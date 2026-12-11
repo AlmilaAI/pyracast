@@ -22,6 +22,7 @@ from pyracast.connections.models import SiteBinding
 from pyracast.epias import (
     CREDENTIALS_MISSING,
     CREDENTIALS_REJECTED,
+    EpiasClient,
     EpiasCredentialsError,
     EpiasError,
     EpiasPlant,
@@ -29,6 +30,8 @@ from pyracast.epias import (
 from pyracast.errors import ErrorCode
 from pyracast.metering import lookup as lookup_module
 from pyracast.metering.code_state import plant_code_state
+from pyracast.metering.lookup import run_eic_lookup
+from pyracast.metering.market_admission import reserve
 from pyracast.metering.models import (
     EpiasCollectionJob,
     EpiasConnection,
@@ -993,3 +996,70 @@ def test_connected_feed_exposes_each_ambiguous_settlement_identity_to_the_operat
     )
     assert response.status_code == 400
     assert not PlantCodeProposal.objects.filter(verification__isnull=False).exists()
+
+
+def test_recheck_connect_confirmation_shows_retained_settlement_id_used_for_backfill(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
+    _, plant = _console_plant(monkeypatch, approved=True, eic="")
+    assert plant.current_configuration is not None
+    plant.current_configuration.production_start = NOW.date() - timedelta(days=40)
+    plant.current_configuration.save(update_fields=("production_start",))
+    client, operator = verified_admin()
+    connection = EpiasConnection.objects.create(
+        plant=plant,
+        provider_plant_id=716,
+        settlement_plant_id=888,
+        eic=CONSOLE_EIC,
+        name=PROVIDER_PLANT.name,
+        connected_by=operator,
+    )
+    EpiasConnectionRevision.objects.create(
+        connection=connection,
+        revision=1,
+        meter_period_start=1,
+        code_run_start=1,
+        provider_plant_id=716,
+        eic=CONSOLE_EIC,
+        connected_at=NOW,
+    )
+    url = reverse("admin:workspace_plant", args=(plant.region_id,))
+    recheck_fields = form_fields(client.get(url).content, "epias_reconnect") | {
+        "action": "epias_reconnect"
+    }
+    assert client.post(url, recheck_fields).status_code == 302
+
+    renamed = EpiasPlant(916, CONSOLE_EIC, "Renamed Solar", "Solar")
+
+    class RenamedClient(FixtureClient):
+        def list_plants(self, *, deadline: float | None = None) -> tuple[EpiasPlant, ...]:
+            return (renamed,)
+
+    proposal = PlantCodeProposal.objects.open().get(plant=plant)
+    assert reserve(NOW, "look_up_eic") == ("look_up_eic", proposal.pk)
+    run_eic_lookup(proposal.pk, client=cast(EpiasClient, RenamedClient()))
+
+    page = client.get(url)
+    html = unescape(page.content.decode())
+    candidate_block = html.split('id="production-candidate-1"', 1)[1].split("</div>", 1)[0]
+    candidate_text = " ".join(strip_tags(candidate_block).split())
+    assert "Real-time · 916" in candidate_text
+    assert "Settlement · 888" in candidate_text
+
+    confirm_fields = form_fields(page.content, "epias_connect_proposal") | {
+        "action": "epias_connect_proposal"
+    }
+    assert client.post(url, confirm_fields).status_code == 302
+
+    connection.refresh_from_db()
+    assert (connection.provider_plant_id, connection.settlement_plant_id) == (916, 888)
+    jobs = EpiasCollectionJob.objects.filter(connection=connection, connection_revision=2)
+    realtime_ids = set(
+        jobs.filter(source_kind="realtime_generation").values_list("provider_plant__id", flat=True)
+    )
+    settlement_ids = set(
+        jobs.filter(source_kind="settlement_injection").values_list("provider_plant__id", flat=True)
+    )
+    assert realtime_ids == {916}
+    assert settlement_ids == {888}

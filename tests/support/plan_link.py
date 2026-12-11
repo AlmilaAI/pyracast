@@ -356,6 +356,14 @@ class PlanLinkWorld:
     def connect_verified(self, plant: Plant, realtime_id: int, code: str) -> None:
         plant = Plant.objects.select_related("region").get(pk=plant.pk)
         open_proposal = PlantCodeProposal.objects.open().filter(plant=plant).first()
+        if (
+            open_proposal is not None
+            and open_proposal.outcome == LookupOutcome.PENDING
+            and not open_proposal.manual_only
+        ):
+            open_proposal.outcome = LookupOutcome.NOT_FOUND
+            open_proposal.looked_up_at = timezone.now()
+            open_proposal.save(update_fields=("outcome", "looked_up_at"))
         assert connect_epias(
             plant.pk,
             access=Platform(self.operator),

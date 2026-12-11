@@ -36,6 +36,7 @@ from pyracast.metering.code_state import (
     ProposalState,
     ReviewReason,
     StalePlantCodeError,
+    allows_manual_selection,
     code_review,
     eic_ownership,
     is_hidden_operator_check,
@@ -103,6 +104,7 @@ __all__ = [
     "ReviewReason",
     "StalePlantCodeError",
     "_connect_proposal",
+    "allows_manual_selection",
     "code_review",
     "connect_accepted_proposal",
     "connect_proposal",
@@ -776,6 +778,10 @@ def _record_automatic_result(
     proposal.lease_expires_at = None
     proposal.last_call = ""
     proposal.last_call_status = ""
+    proposal.manual_error = ""
+    proposal.manual_candidates = []
+    proposal.manual_last_call = ""
+    proposal.manual_last_call_status = ""
     proposal.operator_verified = False
     if not matches.realtime:
         proposal.outcome = LookupOutcome.NOT_FOUND
@@ -816,6 +822,10 @@ def _record_automatic_result(
             "lease_expires_at",
             "last_call",
             "last_call_status",
+            "manual_error",
+            "manual_candidates",
+            "manual_last_call",
+            "manual_last_call_status",
             "operator_verified",
             "outcome",
             "provider_plant_id",

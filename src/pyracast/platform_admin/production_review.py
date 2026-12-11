@@ -1,6 +1,6 @@
 from dataclasses import dataclass, replace
 from datetime import datetime
-from typing import Literal
+from typing import Literal, cast
 from zoneinfo import ZoneInfo
 
 from django.db.models import Exists, Func, JSONField, OuterRef, Q
@@ -16,7 +16,11 @@ from pyracast.metering.models import (
     EpiasJobError,
     PlantCodeProposal,
 )
-from pyracast.metering.operations import RECHECK_BLOCKED_BY_PROPOSAL
+from pyracast.metering.operations import (
+    RECHECK_BLOCKED_BY_PROPOSAL,
+    VerifiedMeter,
+    plan_connection_write,
+)
 from pyracast.metering.plant_codes import (
     AcceptedProposal,
     CheckingProposal,
@@ -27,6 +31,7 @@ from pyracast.metering.plant_codes import (
     NoProposal,
     NotFoundProposal,
     PlantCodeState,
+    allows_manual_selection,
     code_review,
 )
 from pyracast.metering.status import connection_reading_days
@@ -172,16 +177,30 @@ def _candidate_choices(proposal: NeedsReviewProposal) -> tuple[Recovery, ...]:
     return ()
 
 
-def _connect_proposal_option(code_state: PlantCodeState, proposal: NeedsReviewProposal) -> Recovery:
+def _connect_proposal_option(
+    code_state: PlantCodeState,
+    proposal: NeedsReviewProposal,
+    connection: EpiasConnection | None,
+) -> Recovery:
     is_switch = (
         isinstance(code_state.connection, LiveConnection)
         and code_state.connection.code != proposal.code
+    )
+    plan = plan_connection_write(
+        connection,
+        VerifiedMeter(
+            proposal.code,
+            cast(int, proposal.realtime_id),
+            proposal.settlement_id,
+            proposal.registered_name,
+        ),
+        replace=True,
     )
     return Recovery(
         "epias_connect_proposal",
         proposal_id=proposal.id,
         realtime_id=proposal.realtime_id,
-        settlement_id=proposal.settlement_id,
+        settlement_id=plan.settlement_plant_id,
         candidate_name=proposal.registered_name,
         directory="realtime",
         code=proposal.code,
@@ -192,6 +211,7 @@ def _connect_proposal_option(code_state: PlantCodeState, proposal: NeedsReviewPr
 def _proposal_review(
     code_state: PlantCodeState,
     ownership: EicOwnership | None,
+    connection: EpiasConnection | None,
 ) -> ProductionReview | None:
     proposal = code_state.proposal
     match proposal:
@@ -216,13 +236,14 @@ def _proposal_review(
                 recovery=(Recovery("epias_connect", proposal_id=proposal.id, code=proposal.code),),
             )
         case needs_review:
-            return _needs_review(code_state, needs_review, ownership)
+            return _needs_review(code_state, needs_review, ownership, connection)
 
 
 def _needs_review(
     code_state: PlantCodeState,
     proposal: NeedsReviewProposal,
     ownership: EicOwnership | None,
+    connection: EpiasConnection | None,
 ) -> ProductionReview:
     reason = proposal.review_reason
     if reason == "owner":
@@ -271,9 +292,9 @@ def _needs_review(
         manual_choices = _candidate_choices(proposal)
         if not manual_choices:
             manual_choices = (
-                (Recovery("epias_retry", proposal_id=proposal.id, code=proposal.code),)
-                if proposal.manual_error == EpiasJobError.PROVIDER_FAILURE
-                else (Recovery("epias_connect", proposal_id=proposal.id, code=proposal.code),)
+                (Recovery("epias_connect", proposal_id=proposal.id, code=proposal.code),)
+                if allows_manual_selection(proposal)
+                else (Recovery("epias_retry", proposal_id=proposal.id, code=proposal.code),)
             )
         state = (
             _("EIC matches several plants")
@@ -291,7 +312,7 @@ def _needs_review(
             recovery=manual_choices,
             error=_manual_error_text(proposal.manual_error),
         )
-    option = _connect_proposal_option(code_state, proposal)
+    option = _connect_proposal_option(code_state, proposal, connection)
     if reason == "competing":
         related = ownership.competing if ownership is not None else ()
         return ProductionReview(
@@ -390,7 +411,7 @@ def production_review(
         case _:
             pass
 
-    proposal_part = _proposal_review(code_state, ownership)
+    proposal_part = _proposal_review(code_state, ownership, connection)
     if proposal_part is not None:
         review = replace(
             proposal_part,

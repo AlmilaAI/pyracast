@@ -16,11 +16,14 @@ from pyracast.accounts.authorization import (
     platform_actor,
 )
 from pyracast.epias import MAX_MARKET_ID
-from pyracast.errors import DomainError, ErrorCode
+from pyracast.errors import DomainError, ErrorCode, ForbiddenError
 from pyracast.metering.code_runs import code_run_start, next_code_run_start
 from pyracast.metering.code_state import (
+    AcceptedProposal,
     EicOwnership,
+    FoundProposal,
     StalePlantCodeError,
+    allows_manual_selection,
     eic_ownership,
     plant_code_state,
 )
@@ -252,6 +255,22 @@ def _retire_proposal(
     )
 
 
+def _verification_values(
+    operator: User,
+    action: VerificationAction,
+    identity: VerifiedMeter,
+    connection_revision: int | None,
+) -> dict[str, object]:
+    return {
+        "operator_id": operator.pk,
+        "action": action,
+        "connection_revision": connection_revision,
+        "expected_eic": identity.eic,
+        "provider_plant_id": identity.provider_plant_id,
+        "settlement_plant_id": identity.settlement_plant_id,
+    }
+
+
 def _queue_verification(
     plant: Plant,
     proposal: PlantCodeProposal,
@@ -262,14 +281,7 @@ def _queue_verification(
 ) -> bool:
     if eic_ownership(plant, identity.eic).owner is not None:
         raise DomainError(ErrorCode.EIC_CONNECTED_ELSEWHERE)
-    values = {
-        "operator_id": operator.pk,
-        "action": action,
-        "connection_revision": connection_revision,
-        "expected_eic": identity.eic,
-        "provider_plant_id": identity.provider_plant_id,
-        "settlement_plant_id": identity.settlement_plant_id,
-    }
+    values = _verification_values(operator, action, identity, connection_revision)
     if EicVerification.objects.filter(lookup=proposal, **values).exists():
         return False
     EicVerification.objects.filter(lookup=proposal).delete()
@@ -327,6 +339,19 @@ def connect_epias(
             if proposal is None or proposal.pk != proposal_id:
                 raise StalePlantCodeError(state)
             eic = proposal.eic
+            identity = VerifiedMeter(eic, provider_plant_id, settlement_plant_id, "")
+            connection_revision = connection.revision if connection is not None else None
+            if EicVerification.objects.filter(
+                lookup=proposal,
+                **_verification_values(
+                    operator, VerificationAction.CONNECT, identity, connection_revision
+                ),
+            ).exists():
+                return False
+            if isinstance(state.proposal, (FoundProposal, AcceptedProposal)):
+                raise ForbiddenError(ErrorCode.PERMISSION_DENIED)
+            if not allows_manual_selection(state.proposal):
+                raise StalePlantCodeError(state)
             if (
                 connection is not None
                 and connection.reconnect_required
@@ -341,6 +366,8 @@ def connect_epias(
                 raise DomainError(ErrorCode.CONFIGURATION_UNAVAILABLE)
             now = timezone.now()
             eic = connection.eic
+            identity = VerifiedMeter(eic, provider_plant_id, settlement_plant_id, "")
+            connection_revision = connection.revision
             proposal = PlantCodeProposal.objects.create(
                 plant=plant,
                 eic=eic,
@@ -355,8 +382,8 @@ def connect_epias(
             proposal,
             operator,
             VerificationAction.CONNECT,
-            VerifiedMeter(eic, provider_plant_id, settlement_plant_id, ""),
-            connection.revision if connection is not None else None,
+            identity,
+            connection_revision,
         )
 
 
@@ -601,18 +628,8 @@ def disconnect_epias(
         if connection is None or not connection.enabled:
             return False
         now = timezone.now()
-        if proposal is not None:
-            if proposal.manual_only and proposal.eic == connection.eic:
-                _retire_proposal(proposal, ProposalResolution.SUPERSEDED, now)
-            else:
-                EicVerification.objects.filter(lookup=proposal).delete()
-                PlantCodeProposal.objects.filter(pk=proposal.pk).update(
-                    manual_error="",
-                    manual_candidates=[],
-                    manual_last_call="",
-                    manual_last_call_status="",
-                    operator_verified=False,
-                )
+        if proposal is not None and proposal.manual_only and proposal.eic == connection.eic:
+            _retire_proposal(proposal, ProposalResolution.SUPERSEDED, now)
         return connection.disable(
             by=ActedBy(operator, ActingRole.PLATFORM), cause=DisconnectCause.OPERATOR
         )
