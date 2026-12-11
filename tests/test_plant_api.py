@@ -153,7 +153,6 @@ def test_tenant_scope_and_production_input_validation() -> None:
     other_plant = Plant.objects.create(region=other_region, name="Other PV")
     foreign_configuration = PlantConfiguration.objects.create(
         production_start=plant_today(),
-        mounting_type="fixed",
         plant=other_plant,
         region=other_region,
         binding=other_binding,

@@ -11,8 +11,14 @@ msgstr ""
 msgid "A different plan or cost is already saved for this decision time."
 msgstr "Bu karar zamanı için farklı bir plan veya maliyet zaten kayıtlı."
 
+msgid "AC-coupled"
+msgstr "AC bağlı"
+
 msgid "Actual (MWh)"
 msgstr "Gerçekleşen (MWh)"
+
+msgid "Array shares must sum to 1."
+msgstr "Dizi paylarının toplamı 1 olmalıdır."
 
 msgid "Automatic calibration disabled"
 msgstr "Otomatik kalibrasyon kapatıldı"
@@ -59,6 +65,9 @@ msgstr "Karşılaştırma kesiti"
 msgid "Currency"
 msgstr "Para birimi"
 
+msgid "DC-coupled"
+msgstr "DC bağlı"
+
 msgid "Daily comparison"
 msgstr "Günlük karşılaştırma"
 
@@ -75,6 +84,9 @@ msgstr "Eksik ve fazla üretim maliyetleri için şebekeye veriş planı gerekir
 msgid "Disconnected by hand"
 msgstr "Elle kesildi"
 
+msgid "Dual-axis tracker"
+msgstr "Çift eksenli takip"
+
 msgid "EPIAS connected"
 msgstr "EPİAŞ bağlandı"
 
@@ -83,6 +95,9 @@ msgstr "EPİAŞ bağlantısı kesildi"
 
 msgid "End"
 msgstr "Bitiş"
+
+msgid "Enter 0 or a higher value."
+msgstr "0 veya daha büyük bir değer girin."
 
 msgid "Enter a delivery date that exists in the plant's time zone."
 msgstr "Santralin saat diliminde geçerli bir teslimat tarihi girin."
@@ -114,6 +129,9 @@ msgstr "Teslimat günü içinde bir saat başı girin."
 msgid "Estimated cost reduction"
 msgstr "Tahmini maliyet azalması"
 
+msgid "Export limit not supported"
+msgstr "Şebekeye veriş sınırı desteklenmiyor"
+
 msgid "First KGÜP"
 msgstr "İlk KGÜP"
 
@@ -129,6 +147,12 @@ msgstr "Tahmin yayın zamanı"
 msgid "Forecast time"
 msgstr "Tahmin saati"
 
+msgid "Freestanding"
+msgstr "Açık raf"
+
+msgid "Ground"
+msgstr "Arazi"
+
 msgid "Hour starting"
 msgstr "Saat başlangıcı"
 
@@ -138,8 +162,14 @@ msgstr "Saatlik karşılaştırma"
 msgid "Hours compared"
 msgstr "Karşılaştırılan saat"
 
+msgid "Insulated"
+msgstr "Yalıtımlı"
+
 msgid "Observations imported"
 msgstr "Gözlemler içe aktarıldı"
+
+msgid "Other"
+msgstr "Diğer"
 
 msgid "Outage history rechecked"
 msgstr "Kesinti geçmişi yeniden kontrol edildi"
@@ -204,14 +234,26 @@ msgstr "Pyracast − gerçekleşen (MWh)"
 msgid "Reduction in deviation (MWh)"
 msgstr "Sapmadaki azalma (MWh)"
 
+msgid "Roof"
+msgstr "Çatı"
+
+msgid "Semi-integrated"
+msgstr "Yarı bütünleşik"
+
 msgid "Simulated forecast (MWh)"
 msgstr "Simülasyon tahmini (MWh)"
 
 msgid "Simulation calculated on %(moment)s."
 msgstr "Simülasyon %(moment)s tarihinde hesaplandı."
 
+msgid "Single-axis tracker"
+msgstr "Tek eksenli takip"
+
 msgid "Start"
 msgstr "Başlangıç"
+
+msgid "Storage or other generation on site not supported"
+msgstr "Sahada depolama veya başka üretim desteklenmiyor"
 
 msgid "Submission saved"
 msgstr "Başvuru kaydedildi"
@@ -234,6 +276,13 @@ msgstr "Güncel değerler kalmayacağı için bu değişiklik silinemez."
 msgid ""
 "This change was edited while you were editing. Check it and save again."
 msgstr "Bu değişiklik siz düzenlerken değişti. Kontrol edip yeniden kaydedin."
+
+msgid ""
+"This plant's layout is managed on the platform record and cannot be replaced"
+" from this form."
+msgstr ""
+"Bu santralin düzeni platform kaydından yönetilir ve bu formdan "
+"değiştirilemez."
 
 msgid "Uses plant settings approved after the forecast time."
 msgstr "Tahmin saatinden sonra onaylanan santral ayarları kullanıldı."

@@ -61,6 +61,7 @@ from pyracast.orchestration import waiting_steps as waiting
 from pyracast.orchestration.kinds import QUEUES
 from pyracast.orchestration.restore_hold import standing_hold
 from pyracast.plants import training
+from pyracast.plants.layout import unserved_region_ids
 from pyracast.plants.models import CalibrationRun, CalibrationStatus, Plant, active_plant
 from pyracast.regions.models import Region, RegionStatus, active_region
 
@@ -157,6 +158,12 @@ def _steps_waiting(window: Window) -> Q:
     return _regions(waiting.waiting_steps(window.now).keys())
 
 
+def _not_forecast_yet(_: Window) -> Q:
+    return _regions(
+        unserved_region_ids(Plant.objects.active().filter(region__status=RegionStatus.APPROVED))
+    )
+
+
 def _calibration_claimable_at() -> Greatest:
     # A run has no due time. The claim waits for a cutoff ahead and fails a run whose cutoff lies
     # more than one lease ahead, so a run is claimable from its cutoff, at most a lease after its
@@ -240,6 +247,12 @@ CHECKS: tuple[Check, ...] = (
         "weather_history_load_limit",
         "plants",
         lambda window: Q(pk__in=limited_history_regions(window.now)),
+        alarm=False,
+    ),
+    Check(
+        "plants_not_forecast_yet",
+        "plants",
+        _not_forecast_yet,
         alarm=False,
     ),
     Check(

@@ -6054,6 +6054,11 @@
                 },
                 "required": ["review_fingerprint"]
             },
+            "ArrayPlacementEnum": {
+                "enum": ["ground", "roof"],
+                "type": "string",
+                "description": "* `ground` - Ground\n* `roof` - Roof"
+            },
             "AuditActionEnum": {
                 "enum": [
                     "region_created",
@@ -6110,6 +6115,106 @@
             "BlankEnum": {
                 "enum": [""]
             },
+            "CapacityArrayOutput": {
+                "type": "object",
+                "properties": {
+                    "position": {
+                        "type": "integer"
+                    },
+                    "dc_share": {
+                        "type": "string"
+                    },
+                    "placement": {
+                        "$ref": "#/components/schemas/ArrayPlacementEnum"
+                    },
+                    "mount": {
+                        "$ref": "#/components/schemas/MountKindEnum"
+                    },
+                    "tilt": {
+                        "type": "number",
+                        "format": "double",
+                        "nullable": true
+                    },
+                    "azimuth": {
+                        "type": "number",
+                        "format": "double",
+                        "nullable": true
+                    },
+                    "axis_azimuth": {
+                        "type": "number",
+                        "format": "double",
+                        "nullable": true
+                    },
+                    "gcr": {
+                        "type": "number",
+                        "format": "double",
+                        "nullable": true
+                    },
+                    "max_angle": {
+                        "type": "number",
+                        "format": "double",
+                        "nullable": true
+                    },
+                    "backtrack": {
+                        "type": "boolean",
+                        "nullable": true
+                    },
+                    "other_description": {
+                        "type": "string"
+                    },
+                    "bifacial": {
+                        "type": "boolean",
+                        "nullable": true
+                    },
+                    "bifaciality": {
+                        "type": "number",
+                        "format": "double",
+                        "nullable": true
+                    },
+                    "gamma_pdc": {
+                        "type": "number",
+                        "format": "double",
+                        "nullable": true
+                    },
+                    "thermal_class": {
+                        "nullable": true,
+                        "oneOf": [
+                            {
+                                "$ref": "#/components/schemas/ThermalClassEnum"
+                            },
+                            {
+                                "$ref": "#/components/schemas/NullEnum"
+                            }
+                        ]
+                    },
+                    "field_sources": {
+                        "type": "object",
+                        "additionalProperties": {
+                            "enum": ["assumed", "derived"],
+                            "type": "string",
+                            "description": "* `assumed` - assumed\n* `derived` - derived"
+                        }
+                    }
+                },
+                "required": [
+                    "axis_azimuth",
+                    "azimuth",
+                    "backtrack",
+                    "bifacial",
+                    "bifaciality",
+                    "dc_share",
+                    "field_sources",
+                    "gamma_pdc",
+                    "gcr",
+                    "max_angle",
+                    "mount",
+                    "other_description",
+                    "placement",
+                    "position",
+                    "thermal_class",
+                    "tilt"
+                ]
+            },
             "CapacityOperationInput": {
                 "type": "object",
                 "properties": {
@@ -6136,7 +6241,8 @@
                     "export_limit_mw": {
                         "type": "number",
                         "format": "double",
-                        "minimum": 0
+                        "minimum": 0,
+                        "nullable": true
                     },
                     "inverter_station_count": {
                         "type": "integer",
@@ -6147,6 +6253,38 @@
                     }
                 },
                 "required": ["operation", "revision"]
+            },
+            "CapacityOtherGenerationOutput": {
+                "type": "object",
+                "properties": {
+                    "present": {
+                        "type": "boolean",
+                        "nullable": true
+                    },
+                    "kind": {
+                        "type": "string"
+                    },
+                    "power_mw": {
+                        "type": "number",
+                        "format": "double",
+                        "nullable": true
+                    },
+                    "in_licence": {
+                        "type": "boolean",
+                        "nullable": true
+                    },
+                    "in_market_unit": {
+                        "type": "boolean",
+                        "nullable": true
+                    }
+                },
+                "required": [
+                    "in_licence",
+                    "in_market_unit",
+                    "kind",
+                    "power_mw",
+                    "present"
+                ]
             },
             "CapacityOutput": {
                 "type": "object",
@@ -6175,11 +6313,17 @@
                     },
                     "export_limit_mw": {
                         "type": "number",
-                        "format": "double"
+                        "format": "double",
+                        "nullable": true
                     },
                     "dc_capacity_mw": {
                         "type": "number",
                         "format": "double"
+                    },
+                    "inverter_capacity_mw": {
+                        "type": "number",
+                        "format": "double",
+                        "nullable": true
                     },
                     "inverter_station_count": {
                         "type": "integer",
@@ -6187,21 +6331,138 @@
                     },
                     "state": {
                         "$ref": "#/components/schemas/CapacityRowOutputStateEnum"
+                    },
+                    "arrays": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/CapacityArrayOutput"
+                        }
+                    },
+                    "stations": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/CapacityStationOutput"
+                        }
+                    },
+                    "storage": {
+                        "$ref": "#/components/schemas/CapacityStorageOutput"
+                    },
+                    "other_generation": {
+                        "$ref": "#/components/schemas/CapacityOtherGenerationOutput"
+                    },
+                    "field_sources": {
+                        "type": "object",
+                        "additionalProperties": {
+                            "enum": ["assumed", "derived"],
+                            "type": "string",
+                            "description": "* `assumed` - assumed\n* `derived` - derived"
+                        }
                     }
                 },
                 "required": [
+                    "arrays",
                     "dc_capacity_mw",
                     "entry",
                     "export_limit_mw",
+                    "field_sources",
                     "first_day",
+                    "inverter_capacity_mw",
                     "inverter_station_count",
-                    "state"
+                    "other_generation",
+                    "state",
+                    "stations",
+                    "storage"
                 ]
             },
             "CapacityRowOutputStateEnum": {
                 "enum": ["current", "planned", "past"],
                 "type": "string",
                 "description": "* `current` - current\n* `planned` - planned\n* `past` - past"
+            },
+            "CapacityStationOutput": {
+                "type": "object",
+                "properties": {
+                    "number": {
+                        "type": "integer"
+                    },
+                    "name": {
+                        "type": "string"
+                    },
+                    "ac_capacity_mw": {
+                        "type": "number",
+                        "format": "double",
+                        "nullable": true
+                    },
+                    "inverter_make": {
+                        "type": "string"
+                    },
+                    "field_sources": {
+                        "type": "object",
+                        "additionalProperties": {
+                            "enum": ["assumed", "derived"],
+                            "type": "string",
+                            "description": "* `assumed` - assumed\n* `derived` - derived"
+                        }
+                    }
+                },
+                "required": [
+                    "ac_capacity_mw",
+                    "field_sources",
+                    "inverter_make",
+                    "name",
+                    "number"
+                ]
+            },
+            "CapacityStorageOutput": {
+                "type": "object",
+                "properties": {
+                    "present": {
+                        "type": "boolean",
+                        "nullable": true
+                    },
+                    "power_mw": {
+                        "type": "number",
+                        "format": "double",
+                        "nullable": true
+                    },
+                    "energy_mwh": {
+                        "type": "number",
+                        "format": "double",
+                        "nullable": true
+                    },
+                    "coupling": {
+                        "nullable": true,
+                        "oneOf": [
+                            {
+                                "$ref": "#/components/schemas/StorageCouplingEnum"
+                            },
+                            {
+                                "$ref": "#/components/schemas/NullEnum"
+                            }
+                        ]
+                    },
+                    "charges_from_grid": {
+                        "type": "boolean",
+                        "nullable": true
+                    },
+                    "in_licence": {
+                        "type": "boolean",
+                        "nullable": true
+                    },
+                    "in_market_unit": {
+                        "type": "boolean",
+                        "nullable": true
+                    }
+                },
+                "required": [
+                    "charges_from_grid",
+                    "coupling",
+                    "energy_mwh",
+                    "in_licence",
+                    "in_market_unit",
+                    "power_mw",
+                    "present"
+                ]
             },
             "ChangeRequestKindEnum": {
                 "enum": ["production", "incident"],
@@ -6549,13 +6810,6 @@
                         "readOnly": true,
                         "title": "Technical details revision"
                     },
-                    "inverter_capacity_mw": {
-                        "type": "number",
-                        "format": "double",
-                        "readOnly": true,
-                        "nullable": true,
-                        "title": "Inverter capacity (MW AC)"
-                    },
                     "measurement_basis": {
                         "allOf": [
                             {
@@ -6564,15 +6818,6 @@
                         ],
                         "readOnly": true,
                         "title": "Meter point"
-                    },
-                    "mounting_type": {
-                        "allOf": [
-                            {
-                                "$ref": "#/components/schemas/MountingTypeEnum"
-                            }
-                        ],
-                        "readOnly": true,
-                        "title": "Mounting"
                     },
                     "production_start": {
                         "type": "string",
@@ -6595,9 +6840,7 @@
                     "created_at",
                     "eic",
                     "id",
-                    "inverter_capacity_mw",
                     "measurement_basis",
-                    "mounting_type",
                     "production_start",
                     "revision"
                 ]
@@ -8044,6 +8287,11 @@
                     }
                 },
                 "required": ["address", "memberships", "role"]
+            },
+            "MountKindEnum": {
+                "enum": ["fixed", "single_axis", "dual_axis", "other"],
+                "type": "string",
+                "description": "* `fixed` - Fixed\n* `single_axis` - Single-axis tracker\n* `dual_axis` - Dual-axis tracker\n* `other` - Other"
             },
             "MountingTypeEnum": {
                 "enum": ["fixed", "tracking"],
@@ -9738,7 +9986,18 @@
                         "$ref": "#/components/schemas/MeasurementBasisEnum"
                     },
                     "mounting_type": {
-                        "$ref": "#/components/schemas/MountingTypeEnum"
+                        "nullable": true,
+                        "oneOf": [
+                            {
+                                "$ref": "#/components/schemas/MountingTypeEnum"
+                            },
+                            {
+                                "$ref": "#/components/schemas/NullEnum"
+                            }
+                        ]
+                    },
+                    "forecast_available": {
+                        "type": "boolean"
                     },
                     "production_start": {
                         "type": "string",
@@ -9751,6 +10010,7 @@
                 },
                 "required": [
                     "eic",
+                    "forecast_available",
                     "inverter_capacity_mw",
                     "measurement_basis",
                     "mounting_type",
@@ -9816,7 +10076,15 @@
                         "default": "net_export"
                     },
                     "mounting_type": {
-                        "$ref": "#/components/schemas/MountingTypeEnum"
+                        "nullable": true,
+                        "oneOf": [
+                            {
+                                "$ref": "#/components/schemas/MountingTypeEnum"
+                            },
+                            {
+                                "$ref": "#/components/schemas/NullEnum"
+                            }
+                        ]
                     },
                     "production_start": {
                         "type": "string",
@@ -9832,12 +10100,7 @@
                         "description": "The parameters_revision the change was made from."
                     }
                 },
-                "required": [
-                    "expected_revision",
-                    "mounting_type",
-                    "name",
-                    "production_start"
-                ]
+                "required": ["expected_revision", "name", "production_start"]
             },
             "PowerBasisEnum": {
                 "enum": ["ac", "dc"],
@@ -11760,6 +12023,11 @@
                 "type": "string",
                 "description": "* `collection_overdue` - Collection Overdue"
             },
+            "StorageCouplingEnum": {
+                "enum": ["ac", "dc"],
+                "type": "string",
+                "description": "* `ac` - AC-coupled\n* `dc` - DC-coupled"
+            },
             "SupportEditingInput": {
                 "type": "object",
                 "properties": {
@@ -11812,6 +12080,11 @@
                     "support_changed_at",
                     "unread_outcome_count"
                 ]
+            },
+            "ThermalClassEnum": {
+                "enum": ["freestanding", "semi_integrated", "insulated"],
+                "type": "string",
+                "description": "* `freestanding` - Freestanding\n* `semi_integrated` - Semi-integrated\n* `insulated` - Insulated"
             },
             "TimeWindowOutput": {
                 "type": "object",

@@ -27,12 +27,15 @@ from pyracast.method_forecasts.operator import ALTITUDE_REQUIRED, FORECAST_DETAI
 from pyracast.plants.capacity import (
     POSITIVE_CAPACITY,
     Row,
+    assumed_array_for_mounting,
     in_force,
     local_day,
     plant_capacity,
+    reconcile_station_ac,
     row_state,
     with_latest_capacity,
 )
+from pyracast.plants.layout import simple_assumed_mounting
 from pyracast.plants.models import (
     CONFIGURATION_PARAMETERS,
     MeasurementBasis,
@@ -211,10 +214,33 @@ class PlantDetailsForm(SiteForm):
     expected_version = forms.CharField(widget=forms.HiddenInput)
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
+        self._custom_layout = bool(kwargs.pop("custom_layout", False))
         super().__init__(*args, **kwargs)
         day = self.fields["capacities_from"]
         day.required = True
         day.label = gettext_lazy("These values apply from")
+        if self._custom_layout:
+            self.fields.pop("mounting_type", None)
+
+    def clean(self) -> dict[str, Any]:
+        if not self._custom_layout:
+            return super().clean()
+        data = forms.Form.clean(self) or {}
+        payload = {
+            name: value
+            for name, value in data.items()
+            if name in SITE_FIELDS and value not in (None, "")
+        }
+        payload["mounting_type"] = MountingType.FIXED
+        site = SiteInput(data=payload)
+        if site.is_valid():
+            self.site = site
+        else:
+            for name, errors in site.errors.items():
+                field = name if name in self.fields else None
+                if field not in self.errors:
+                    self.add_error(field, errors)
+        return data
 
 
 class ForecastDetailsForm(forms.Form):
@@ -243,6 +269,8 @@ def plant_details(
                 "dc_capacity_mw": first_row.dc_capacity_mw,
                 "export_limit_mw": first_row.export_limit_mw,
                 "capacities_from": first_row.first_day,
+                "inverter_capacity_mw": first_row.inverter_capacity_mw,
+                "mounting_type": simple_assumed_mounting(rows),
             }
             if first_row is not None
             else {}
@@ -284,12 +312,29 @@ def save_plant_details(
         site = form.site
         values = site.capacity_values()
         earliest = capacity[1][0]
+        new_ac = site.validated_data.get("inverter_capacity_mw")
+        current_simple = simple_assumed_mounting(capacity[1])
+        if current_simple is not None and not form._custom_layout:
+            new_mount = site.validated_data["mounting_type"]
+            arrays = (
+                (assumed_array_for_mounting(new_mount),)
+                if new_mount != current_simple
+                else earliest.arrays
+            )
+        else:
+            arrays = earliest.arrays
         row = Row(
             earliest.entry,
             cast(date, values.first_day),
             values.export_limit_mw,
             values.dc_capacity_mw,
             earliest.inverter_station_count,
+            inverter_capacity_mw=new_ac,
+            arrays=arrays,
+            stations=reconcile_station_ac(earliest.stations, new_ac),
+            storage=earliest.storage,
+            other_generation=earliest.other_generation,
+            provenance=earliest.provenance,
         )
         location = site.location()
         validate_location(**location)
@@ -367,6 +412,7 @@ def plant_details_page(
     details = plant_details(region, plant, capacity)
     form = PlantDetailsForm(
         form_data(request),
+        custom_layout=details.get("mounting_type") is None,
         initial={
             **{name: format_plain_decimal_value(value) for name, value in details.items()},
             "expected_version": details_version(region, details),

@@ -1,5 +1,6 @@
 import type { components } from "../src/lib/schema";
 import { expect, test } from "./support/test";
+import { defaultRowLayout } from "./support/workspace";
 
 type Row = components["schemas"]["CapacityRowOutput"];
 
@@ -7,6 +8,7 @@ test("dated capacity determines the previous period, values and effects of delet
     const { capacityEnd, capacityOn, canDeleteCapacity, capacityDeleteResult } =
         await import("../src/features/plant/workspace/capacity-rows");
     const past: Row = {
+        ...defaultRowLayout,
         entry: 1,
         first_day: "2025-10-23",
         export_limit_mw: 93.01,
@@ -15,6 +17,7 @@ test("dated capacity determines the previous period, values and effects of delet
         state: "past",
     };
     const current: Row = {
+        ...defaultRowLayout,
         entry: 2,
         first_day: "2026-03-08",
         export_limit_mw: 100,
@@ -59,7 +62,12 @@ test("dated capacity determines the previous period, values and effects of delet
 test("a delete keeps its result only while the row and both neighbours stay as shown", async () => {
     const { sameDeletion } =
         await import("../src/features/plant/workspace/capacity-rows");
-    const row = (entry: number, first_day: string, export_limit_mw = 90) => ({
+    const row = (
+        entry: number,
+        first_day: string,
+        export_limit_mw = 90,
+    ): Row => ({
+        ...defaultRowLayout,
         entry,
         first_day,
         export_limit_mw,
@@ -112,6 +120,7 @@ test("a station count is a whole number from 1 to 100 or not declared, and is on
         first_day: string,
         inverter_station_count: number | null,
     ): Row => ({
+        ...defaultRowLayout,
         entry,
         first_day,
         export_limit_mw: 100,

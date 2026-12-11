@@ -102,8 +102,12 @@ def scan_days(monkeypatch: pytest.MonkeyPatch, days: dict[date, Hours]) -> None:
 
 def reference_models_of(configuration: PlantConfiguration) -> dict[str, str]:
     """The reference model of each source's series for a configuration, written out by hand."""
+    from pyracast.plants.capacity import capacity_rows, latest_capacity
+    from pyracast.plants.layout import single_axis_for_reference
+
     binding = configuration.binding
-    tracker = configuration.mounting_type == "tracking"
+    latest = latest_capacity(configuration.plant_id)
+    tracker = single_axis_for_reference(capacity_rows(latest)) if latest is not None else False
     solcast_tracker = (
         tracker
         and binding is not None
@@ -381,7 +385,6 @@ def earlier_configuration(
         site.plant_url,
         {
             "name": site.plant.name,
-            "mounting_type": earlier.mounting_type,
             "production_start": (earlier.production_start - timedelta(days=1)).isoformat(),
             "expected_revision": site.plant.parameters_revision,
         },

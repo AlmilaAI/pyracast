@@ -227,9 +227,7 @@ def test_a_visit_cannot_read_another_workspaces_objects(screens: WorkspaceScreen
         Member(other),
         foreign.pk,
         region.pk,
-        PlantParameters(
-            name="Foreign plant", production_start=plant_today(), mounting_type="fixed"
-        ),
+        PlantParameters(name="Foreign plant", production_start=plant_today()),
         Values(10, 10),
     )
     assert plant.current_configuration_id is not None

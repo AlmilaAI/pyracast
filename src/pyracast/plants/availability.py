@@ -31,7 +31,7 @@ def reference_intervals(
     return actual_power_intervals(
         source.snapshot,
         configuration,
-        model_version=transfer_model(configuration, None),
+        model_version=transfer_model(configuration, None, rows),
         source_intervals=source.intervals,
         rows=rows,
     )
@@ -69,6 +69,7 @@ def actual_power_intervals(
                     power,
                     model_version=model_version,
                     dc_capacity_mw=capacity.dc_capacity_mw,
+                    rows=rows,
                 ),
             )
         )

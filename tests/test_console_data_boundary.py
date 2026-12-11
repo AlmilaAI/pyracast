@@ -123,6 +123,7 @@ PAGES = (
     ("workspace_settings", (), 200),
     ("workspace_plant", ("region_id",), 200),
     ("workspace_plant_details", ("pending_region_id",), 200),
+    ("workspace_plant_layout", ("region_id", "entry"), 200),
     ("workspace_historical_import", ("region_id",), 200),
     ("workspace_official_schedules", ("region_id",), 200),
     ("workspace_retrospective", ("region_id",), 200),
@@ -183,6 +184,7 @@ def console_pages(
     arguments = {
         "region_id": system.region.pk,
         "pending_region_id": pending_region_id,
+        "entry": 1,
         "passkey_id": passkey_id,
         "tenant_id": system.tenant.pk,
         "user_id": system.member.pk,

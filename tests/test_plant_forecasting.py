@@ -162,9 +162,8 @@ def test_historical_issuance_survives_revision_at_both_resolutions(
         plant.pk,
         PlantParameters(
             production_start=declared_start(plant),
-            mounting_type="fixed",
+            measurement_basis="ac_generation",
             name="New",
-            inverter_capacity_mw=140,
         ),
     )
     stored.refresh_from_db()
@@ -178,13 +177,11 @@ def test_measurement_basis_determines_limits(monkeypatch: pytest.MonkeyPatch) ->
     system, plant = make_plant(monkeypatch)
     assert plant.current_configuration_id is not None
     configuration = PlantConfiguration.objects.get(pk=plant.current_configuration_id)
-    capacity = Row(1, DAY, 100.0, 120.0)
-    configuration.inverter_capacity_mw = 110
+    capacity = Row(1, DAY, 100.0, 120.0, inverter_capacity_mw=110.0)
     assert power_limit(configuration, capacity) == 100
     configuration.measurement_basis = "ac_generation"
     assert power_limit(configuration, capacity) == 110
-    configuration.inverter_capacity_mw = None
-    assert power_limit(configuration, capacity) is None
+    assert power_limit(configuration, Row(1, DAY, 100.0, 120.0, inverter_capacity_mw=None)) is None
     configuration.save()
     snapshot = publish_snapshot(snapshot_for(system, DAY))
     stored = ForecastIssuance.objects.get(plant=plant, snapshot=snapshot)

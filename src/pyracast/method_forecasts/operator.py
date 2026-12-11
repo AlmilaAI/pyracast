@@ -19,7 +19,7 @@ from pyracast.epias import TIMEZONE as MARKET_ZONE
 from pyracast.errors import ConflictError, DomainError, ErrorCode
 from pyracast.hosted_weather.models import HostedRun
 from pyracast.hosted_weather.points import coordinate_decimal
-from pyracast.plants.layout import method_served_declaration
+from pyracast.plants.layout import method_serves_plant
 from pyracast.plants.models import Plant, PlantMethodFacts
 from pyracast.plants.parameters import declaration
 from pyracast.plants.production import plant_today, production_timezone
@@ -72,7 +72,7 @@ def method_served_at_approved_location(plant: Plant, region: Region) -> bool:
         and region.status == RegionStatus.APPROVED
         and region.approved_revision == region.revision
         and configuration.region_revision == region.revision
-        and method_served_declaration(configuration)
+        and method_serves_plant(plant)
     )
 
 

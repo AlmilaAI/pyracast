@@ -47,10 +47,8 @@ def site_free(monkeypatch: pytest.MonkeyPatch) -> SiteFree:
     region = submit_site(
         Member(member),
         tenant.pk,
-        PlantParameters(
-            production_start=plant_today(), name="Solar plant", mounting_type=MountingType.TRACKING
-        ),
-        Values(76, 100),
+        PlantParameters(production_start=plant_today(), name="Solar plant"),
+        Values(76, 100, mounting_type=MountingType.TRACKING),
         latitude=39,
         longitude=35,
     )

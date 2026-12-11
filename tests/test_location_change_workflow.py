@@ -344,7 +344,7 @@ def test_the_administrator_corrects_a_never_approved_plant_without_a_review() ->
     region = submit_site(
         Member(system.member),
         system.tenant.pk,
-        PlantParameters(production_start=plant_today(), mounting_type="fixed", name="Typo"),
+        PlantParameters(production_start=plant_today(), name="Typo"),
         Values(1.0, 1.0),
         latitude=37.0,
         longitude=28.0,

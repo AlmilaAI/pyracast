@@ -78,7 +78,6 @@ def test_refused_production_admission_preserves_every_table(
             base_configuration_id=sibling.current_configuration_id,
             submitted_by_id=system.member.pk,
             production_start=NOW.date(),
-            mounting_type="fixed",
             eic="invalid",
         )
     before = stored_tables()

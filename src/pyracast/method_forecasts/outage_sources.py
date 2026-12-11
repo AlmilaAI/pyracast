@@ -1,4 +1,4 @@
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from math import isfinite
@@ -7,7 +7,6 @@ from astral import Observer
 from astral.sun import elevation
 from django.db.models import Q
 
-from pyracast.forecast_method.contract import DatedFacts
 from pyracast.forecasts.models import (
     CollectionEndpoint,
     CollectionJobStatus,
@@ -17,6 +16,7 @@ from pyracast.forecasts.models import (
 from pyracast.forecasts.sources import stored_intervals
 from pyracast.forecasts.trust import reference_problems
 from pyracast.incidents.candidate_retirement import ReferenceSeries
+from pyracast.incidents.capacity_in_service import DatedInService
 from pyracast.irradiance import local_day_bounds
 from pyracast.openmeteo.satellite import (
     ARCHIVE_START,
@@ -26,7 +26,7 @@ from pyracast.openmeteo.satellite import (
     SatelliteRequest,
     SatelliteSeries,
 )
-from pyracast.plants.capacity import covering, local_day
+from pyracast.plants.capacity import Row, capacity_rows, covering, current_capacity, local_day
 from pyracast.plants.measurements import Measurement
 from pyracast.plants.models import ObservationQuality, PlantConfiguration
 from pyracast.plants.outage_signals import DetectionHour, ReferencePiece
@@ -58,16 +58,18 @@ class PowerEvidence:
     excluded: bool = False
 
 
-def reference_model(configuration: PlantConfiguration, source: str) -> str:
+def reference_model(configuration: PlantConfiguration, source: str, rows: Sequence[Row]) -> str:
     # Any change of how a series is built changes its name: decisions and detector state key on it.
     if source == SATELLITE_SOURCE:
-        return f"{SATELLITE_MODEL}/{satellite_transfer_model(configuration)}"
-    return transfer_model(configuration, None)
+        return f"{SATELLITE_MODEL}/{satellite_transfer_model(rows)}"
+    return transfer_model(configuration, None, rows)
 
 
-def current_reference_models(configuration: PlantConfiguration) -> dict[str, str]:
+def current_reference_models(
+    configuration: PlantConfiguration, rows: Sequence[Row]
+) -> dict[str, str]:
     return {
-        source: reference_model(configuration, source)
+        source: reference_model(configuration, source, rows)
         for source in (SATELLITE_SOURCE, SOLCAST_SOURCE)
     }
 
@@ -77,10 +79,11 @@ def current_reference_series(plant_id: int) -> frozenset[ReferenceSeries]:
     configurations = PlantConfiguration.objects.filter(plant_id=plant_id).prefetch_related(
         "binding"
     )
+    rows = capacity_rows(current_capacity(plant_id))
     return frozenset(
         ReferenceSeries(configuration.pk, source, model)
         for configuration in configurations
-        for source, model in current_reference_models(configuration).items()
+        for source, model in current_reference_models(configuration, rows).items()
     )
 
 
@@ -89,7 +92,8 @@ def solcast_hours(
     start: datetime,
     end: datetime,
     cutoff: datetime,
-    capacity_in_service: tuple[DatedFacts, ...],
+    capacity_in_service: tuple[DatedInService, ...],
+    rows: Sequence[Row],
 ) -> dict[datetime, tuple[ReferencePiece, ...]]:
     binding = configuration.binding
     if binding is None or reference_problems(binding):
@@ -122,7 +126,7 @@ def solcast_hours(
         .order_by("job__endpoint", "-collected_at", "-pk")
     )
     pieces: dict[datetime, ReferencePiece] = {}
-    model = transfer_model(configuration, None)
+    model = transfer_model(configuration, None, rows)
     for snapshot in snapshots:
         for row in stored_intervals(snapshot):
             left, right = row.start.astimezone(UTC), row.end.astimezone(UTC)
@@ -149,6 +153,7 @@ def solcast_hours(
                 row.power_kw,
                 model_version=model,
                 dc_capacity_mw=in_service.dc_mw,
+                rows=rows,
             )
             if isfinite(power) and power >= 0:
                 pieces[left] = ReferencePiece(
@@ -250,11 +255,12 @@ def comparable_day(
     *,
     source: str,
     dc_capacity_mw: float,
+    rows: Sequence[Row],
 ) -> tuple[DetectionHour, ...]:
     start, end = local_day_bounds(day, configuration.timezone)
     observer = Observer(configuration.latitude, configuration.longitude)
     radiation = references.satellite.ghi_wm2 if references.satellite is not None else {}
-    transfer = satellite_transfer_model(configuration)
+    transfer = satellite_transfer_model(rows)
     result = []
     for hour in _full_hours(start, end):
         if elevation(observer, hour + HALF_HOUR, with_refraction=False) < MIN_ELEVATION_DEGREES:

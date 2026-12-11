@@ -106,7 +106,7 @@ def test_the_workspace_page_names_the_roles_and_their_actions(
     submit_site(
         Member(owner),
         tenant.pk,
-        PlantParameters(production_start=plant_today(), mounting_type="fixed", name="Console site"),
+        PlantParameters(production_start=plant_today(), name="Console site"),
         Values(1.5, 1.5),
         latitude=41,
         longitude=29,

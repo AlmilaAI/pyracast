@@ -250,10 +250,8 @@ class WeatherScenario:
             access,
             tenant.pk,
             region.pk,
-            PlantParameters(
-                name=name, production_start=production_start, mounting_type=mounting, eic=eic
-            ),
-            Values(100, 130, first),
+            PlantParameters(name=name, production_start=production_start, eic=eic),
+            Values(100, 130, first, mounting_type=mounting),
         )
         binding = None
         if reference_days:

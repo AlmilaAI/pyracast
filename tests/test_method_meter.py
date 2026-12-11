@@ -174,7 +174,7 @@ def test_half_hours_from_separate_configurations_cannot_form_a_pair(
         system.region.pk,
         old.plant_id,
         PlantParameters(
-            name=old.plant.name, production_start=old.production_start, mounting_type="fixed"
+            name=old.plant.name, production_start=old.production_start - timedelta(days=1)
         ),
     )
     newer = plant.current_configuration
@@ -275,7 +275,6 @@ def test_a_newer_configuration_replaces_overlapping_meter_even_without_valid_hou
     acquisition((old, connection), values=["26"] * 4 + [None] * 20)
     newer = PlantConfiguration.objects.create(
         production_start=plant_today(),
-        mounting_type="fixed",
         plant=plant,
         region=system.region,
         binding=system.binding,
@@ -360,7 +359,7 @@ def test_start_date_readiness_uses_the_configuration_visible_at_the_slot(
         system.tenant.pk,
         system.region.pk,
         old.plant_id,
-        PlantParameters(name=old.plant.name, production_start=today, mounting_type="fixed"),
+        PlantParameters(name=old.plant.name, production_start=today - timedelta(days=1)),
     )
     assert revised.current_configuration_id != old.pk
     replay = prepare_recorded_issue(issue)
@@ -437,7 +436,6 @@ def test_meter_selection_uses_the_production_and_outages_known_at_the_slot(
     )
     newer = PlantConfiguration.objects.create(
         production_start=plant_today(),
-        mounting_type="fixed",
         plant=plant,
         region=system.region,
         binding=system.binding,

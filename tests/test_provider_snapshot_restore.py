@@ -1168,7 +1168,7 @@ def test_restored_actuals_request_calibration_preparation_after_commit(
         Member(system.member),
         system.tenant.pk,
         system.region.pk,
-        PlantParameters(production_start=plant_today(), mounting_type="fixed", name="Plant"),
+        PlantParameters(production_start=plant_today(), name="Plant"),
         Values(1, 1),
     )
     before = collections_before_reset(system)

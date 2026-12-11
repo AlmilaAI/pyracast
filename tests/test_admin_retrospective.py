@@ -30,7 +30,6 @@ from pyracast.method_forecasts.status import retrospective_lines
 from pyracast.plants.models import (
     MountingType,
     Plant,
-    PlantConfiguration,
     PlantMethodFacts,
 )
 from pyracast.regions.models import Region
@@ -45,6 +44,7 @@ from tests.support.method_issues import (
     neutral_plant,
     pending_slot,
 )
+from tests.support.plant_operations import set_plant_mounting
 from tests.support.retrospective import DAY, NOW, SLOT, TIMES, held_issue, retrospective_plant
 from tests.support.step_up import with_proof
 from tests.support.trash_operations import sibling_plant
@@ -583,9 +583,7 @@ def test_a_running_calculation_shows_stored_progress_and_keeps_its_address(
     )
     other = sibling_plant(system)
     assert other.current_configuration_id is not None
-    PlantConfiguration.objects.filter(pk=other.current_configuration_id).update(
-        mounting_type=MountingType.TRACKING
-    )
+    set_plant_mounting(other, MountingType.TRACKING)
     other.refresh_from_db()
     other_facts = enroll(system, other, monkeypatch, at=NOW)
     other_binding = other.region.approved_binding

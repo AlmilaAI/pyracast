@@ -59,6 +59,28 @@ def add_viewer(site: CapacitySite) -> tuple[User, Client]:
     return user, client
 
 
+CORE_ROW_KEYS = (
+    "entry",
+    "first_day",
+    "export_limit_mw",
+    "dc_capacity_mw",
+    "inverter_station_count",
+    "state",
+)
+
+
+def core_rows(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    return [{key: row[key] for key in CORE_ROW_KEYS} for row in rows]
+
+
+def core_capacity(shown: dict[str, Any]) -> dict[str, Any]:
+    return {"revision": shown["revision"], "rows": core_rows(shown["rows"])}
+
+
+def core_event_rows(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    return [{key: row[key] for key in FIRST} for row in rows]
+
+
 def test_capacity_save_updates_the_list_without_recollecting_data(
     capacity_site: CapacitySite, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -83,7 +105,7 @@ def test_capacity_save_updates_the_list_without_recollecting_data(
     response = site.save("add", **FUTURE)
     assert response.status_code == 200, response.content
     shown = response.json()["capacity"]
-    assert shown == {
+    assert core_capacity(shown) == {
         "revision": 2,
         "rows": [
             FUTURE | {"entry": 3, "state": "planned"},
@@ -93,12 +115,9 @@ def test_capacity_save_updates_the_list_without_recollecting_data(
     }
     event = PlantEvent.objects.get(plant=site.plant, action="capacity_changed")
     assert event.actor_id == site.system.member.pk
-    assert event.details == {
-        "revision": 2,
-        "operation": "add",
-        "before": [FIRST, SECOND],
-        "after": [FIRST, SECOND, FUTURE],
-    }
+    assert (event.details["revision"], event.details["operation"]) == (2, "add")
+    assert core_event_rows(event.details["before"]) == [FIRST, SECOND]
+    assert core_event_rows(event.details["after"]) == [FIRST, SECOND, FUTURE]
     assert counts == (
         PlantConfiguration.objects.count(),
         EpiasCollectionJob.objects.count(),
@@ -185,7 +204,10 @@ def test_a_correction_keeps_or_clears_the_station_count_only_when_it_says_so(
     assert kept.status_code == 200, kept.content
     cleared = site.save("correct", revision=3, entry=2, **(SECOND | {"export_limit_mw": 96}))
     assert cleared.status_code == 200, cleared.content
-    assert [row.values for row in capacity_rows(current_capacity(site.plant.pk))] == [
+    assert [
+        (row.export_limit_mw, row.dc_capacity_mw, row.inverter_station_count)
+        for row in capacity_rows(current_capacity(site.plant.pk))
+    ] == [
         (93.01, 121.08, None),
         (96, 130.48, None),
     ]
@@ -343,7 +365,7 @@ def test_earliest_row_can_move_if_another_row_is_already_in_force(
     future = period(TODAY + timedelta(days=1), 93.01, 121.08)
     response = capacity_site.save("correct", entry=1, **future)
     assert response.status_code == 200, response.content
-    assert response.json()["capacity"]["rows"] == [
+    assert core_rows(response.json()["capacity"]["rows"]) == [
         future | {"entry": 1, "state": "planned"},
         SECOND | {"entry": 2, "state": "current"},
     ]
@@ -374,17 +396,14 @@ def test_deleting_between_equal_rows_keeps_only_the_earlier_row(
     site = make_capacity_site(monkeypatch, [FIRST, SECOND, third])
     response = site.save("delete", entry=2)
     assert response.status_code == 200, response.content
-    assert response.json()["capacity"] == {
+    assert core_capacity(response.json()["capacity"]) == {
         "revision": 2,
         "rows": [FIRST | {"entry": 1, "state": "current"}],
     }
     event = PlantEvent.objects.get(plant=site.plant, action="capacity_changed")
-    assert event.details == {
-        "revision": 2,
-        "operation": "delete",
-        "before": [FIRST, SECOND, third],
-        "after": [FIRST],
-    }
+    assert (event.details["revision"], event.details["operation"]) == (2, "delete")
+    assert core_event_rows(event.details["before"]) == [FIRST, SECOND, third]
+    assert core_event_rows(event.details["after"]) == [FIRST]
 
 
 ONE = period(date(2025, 11, 4), 40, 52)
@@ -465,7 +484,7 @@ def test_a_delete_holds_while_only_rows_beyond_its_neighbours_changed(
     response = site.save("delete", entry=2)
     assert response.status_code == 200, response.content
     first = ONE | {"entry": 1, "state": "past" if kept else "current"}
-    assert response.json()["capacity"] == {
+    assert core_capacity(response.json()["capacity"]) == {
         "revision": 3,
         "rows": [planned | {"entry": 4, "state": "planned"}, *kept, first],
     }
@@ -508,7 +527,7 @@ def test_deleting_an_end_row_holds_while_the_far_row_changed(
     site, _ = correct_end_site(monkeypatch, corrected)
     response = site.save("delete", entry=deleted)
     assert response.status_code == 200, response.content
-    assert response.json()["capacity"]["rows"] == [
+    assert core_rows(response.json()["capacity"]["rows"]) == [
         row | {"dc_capacity_mw": CORRECTED_PANELS} if row["entry"] == corrected else row
         for row in kept
     ]
@@ -564,7 +583,7 @@ def test_a_correction_moved_past_a_neighbour_keeps_that_neighbours_own_change(
     moved = period(date(2026, 7, 1), 45, 58)
     response = site.save("correct", entry=2, **moved)
     assert response.status_code == 200, response.content
-    assert response.json()["capacity"]["rows"] == [
+    assert core_rows(response.json()["capacity"]["rows"]) == [
         moved | {"entry": 2, "state": "current"},
         neighbour | {"entry": 3, "state": "past"},
         ONE | {"entry": 1, "state": "past"},
@@ -687,7 +706,7 @@ def test_concurrent_saves_keep_edits_to_different_capacity_rows(
         ),
     )
     assert first.status_code == second.status_code == 200, (first.content, second.content)
-    assert second.json()["capacity"] == {
+    assert core_capacity(second.json()["capacity"]) == {
         "revision": 3,
         "rows": [
             FUTURE | {"entry": 3, "state": "planned"},
@@ -787,7 +806,7 @@ def test_deleting_the_last_planned_row_keeps_the_rows_before_it(
     site = make_capacity_site(monkeypatch, [FIRST, SECOND, FUTURE])
     response = site.save("delete", entry=3)
     assert response.status_code == 200, response.content
-    assert response.json()["capacity"] == {
+    assert core_capacity(response.json()["capacity"]) == {
         "revision": 2,
         "rows": [
             SECOND | {"entry": 2, "state": "current"},

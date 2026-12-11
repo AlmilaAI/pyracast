@@ -188,7 +188,6 @@ def save(space: Workspace, plant: Plant, **changes: object) -> None:
             "name": plant.name,
             "expected_revision": plant.parameters_revision,
             "production_start": record.production_start,
-            "mounting_type": record.mounting_type,
             "eic": record.eic,
             **changes,
         },
@@ -937,7 +936,7 @@ def test_automatic_calibration_has_no_requester_even_with_human_recorded_reading
         Member(system.member),
         system.tenant.pk,
         system.region.pk,
-        PlantParameters(name="Bound plant", mounting_type="fixed", production_start=first),
+        PlantParameters(name="Bound plant", production_start=first),
         Values(100, 130, first),
     )
     configuration = plant.current_configuration

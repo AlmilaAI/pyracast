@@ -112,7 +112,7 @@ def test_fixture_workflow_and_freshness(customer: tuple[Client, User, Tenant]) -
         Member(user),
         tenant.pk,
         region.pk,
-        PlantParameters(production_start=plant_today(), mounting_type="fixed", name="Plant"),
+        PlantParameters(production_start=plant_today(), name="Plant"),
         Values(130, 130),
     )
     binding = setup_binding(operator, region.pk)

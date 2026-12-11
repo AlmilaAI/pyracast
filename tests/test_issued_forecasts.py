@@ -99,7 +99,6 @@ def test_issue_options_and_pick_loading_use_a_statement_each(
     assert current is not None
     read.plant.current_configuration = PlantConfiguration.objects.create(
         production_start=plant_today(),
-        mounting_type="fixed",
         plant=read.plant,
         region_id=current.region_id,
         revision=current.revision + 1,

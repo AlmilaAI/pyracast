@@ -1,5 +1,5 @@
 import logging
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta
 from math import fsum
@@ -17,7 +17,6 @@ from dramatiq import Actor
 from pyracast.accounts.authorization import Platform, require_platform_admin
 from pyracast.background.deadlines import DISPATCH_RESERVATION, LEASE
 from pyracast.background.failures import log_failure, queue_full
-from pyracast.forecast_method.contract import DatedFacts
 from pyracast.incidents.candidate_retirement import (
     CandidateScope,
     pay_owed_restart,
@@ -26,6 +25,7 @@ from pyracast.incidents.candidate_retirement import (
 )
 from pyracast.incidents.candidates import sync_signals
 from pyracast.incidents.capacity_in_service import (
+    DatedInService,
     DetectionInputs,
     capacity_in_service,
     detection_inputs,
@@ -124,7 +124,7 @@ class ScanClaim:
     configuration: PlantConfiguration
     capacity_id: int
     capacity_rows: tuple[Row, ...]
-    capacity_in_service: tuple[DatedFacts, ...]
+    capacity_in_service: tuple[DatedInService, ...]
     lease_end: datetime
     generation: str | None
     requested_by_id: int | None
@@ -320,7 +320,7 @@ def reference_evidence_exists(configuration: PlantConfiguration, now: datetime) 
 
 
 def _steering_decision(
-    configuration: PlantConfiguration, identity: int | None
+    configuration: PlantConfiguration, identity: int | None, rows: Sequence[Row]
 ) -> OutageReferenceDecision | None:
     """The newest decision of the configuration and meter, while the series it compared are the
     current ones."""
@@ -332,14 +332,16 @@ def _steering_decision(
         .first()
     )
     if decision is None or decision.evidence.get("reference_models") != current_reference_models(
-        configuration
+        configuration, rows
     ):
         return None
     return decision
 
 
-def _series_state(configuration: PlantConfiguration, source: str | None) -> DetectionCheckpoint:
-    model = None if source is None else reference_model(configuration, source)
+def _series_state(
+    configuration: PlantConfiguration, source: str | None, rows: Sequence[Row]
+) -> DetectionCheckpoint:
+    model = None if source is None else reference_model(configuration, source, rows)
     return {**initial_checkpoint(), "reference_source": source, "reference_model": model}
 
 
@@ -366,14 +368,14 @@ def record_outage_reference(
     benchmark: ReferenceBenchmark,
     now: datetime,
 ) -> OutageReferenceDecision:
-    configuration, decision = _record_decision(
+    configuration, decision, rows = _record_decision(
         plant_id,
         configuration_id=configuration_id,
         meter_identity_id=meter_identity_id,
         benchmark=benchmark,
         now=now,
     )
-    _reconcile_candidates(configuration, decision, timezone.now())
+    _reconcile_candidates(configuration, decision, rows, timezone.now())
     return decision
 
 
@@ -384,13 +386,14 @@ def _record_decision(
     meter_identity_id: int | None,
     benchmark: ReferenceBenchmark,
     now: datetime,
-) -> tuple[PlantConfiguration, OutageReferenceDecision]:
+) -> tuple[PlantConfiguration, OutageReferenceDecision, tuple[Row, ...]]:
     """The plant's locked current configuration and its steering decision once recorded."""
     source, evidence = benchmark.selection(now)
     region_id = Plant.objects.values_list("region_id", flat=True).get(pk=plant_id)
     Region.objects.select_for_update().filter(pk=region_id).first()
     plant = _eligible_plants().select_for_update(of=("self",)).get(pk=plant_id)
     configuration = cast(PlantConfiguration, plant.current_configuration)
+    rows = capacity_rows(current_capacity(plant.pk))
     meter = _meter_identity(configuration)
     identity, meter_starts_at = meter.identity, meter.replacement_starts_at
     if configuration.pk != configuration_id or identity != meter_identity_id:
@@ -401,7 +404,7 @@ def _record_decision(
         raise ValidationError(
             "The outage benchmark report belongs to a different measurement scope."
         )
-    current_models = current_reference_models(configuration)
+    current_models = current_reference_models(configuration, rows)
     if benchmark.reference_models != current_models:
         raise ValidationError(
             "The outage benchmark compared other reference series than the plant's current "
@@ -418,15 +421,15 @@ def _record_decision(
             )
         if benchmark.fit_through < first_hour:
             raise ValidationError("The fit ends before the replacement meter's first full day.")
-    current = _steering_decision(configuration, identity)
+    current = _steering_decision(configuration, identity, rows)
     model = current_models[source]
     if current is not None and current.source == source and current.evidence == evidence:
         scan = OutageDetectionScan.objects.select_for_update().filter(plant=plant).first()
         if scan is not None and not _scan_holds_series(
             scan, configuration_id, identity, source, model
         ):
-            _restart_scan(scan, configuration, identity, now, actor_id=None)
-        return configuration, current
+            _restart_scan(scan, configuration, identity, rows, now, actor_id=None)
+        return configuration, current, rows
     if OutageReferenceDecision.objects.filter(
         configuration_id=configuration_id,
         meter_identity_id=identity,
@@ -441,20 +444,22 @@ def _record_decision(
     )
     series_kept = _scan_holds_series(scan, configuration_id, identity, source, model)
     if current is not None and current.source == source and series_kept:
-        return configuration, decision
+        return configuration, decision, rows
     if not series_kept or (current is None and meter_starts_at is not None):
-        _restart_scan(scan, configuration, identity, now, actor_id=None)
-        return configuration, decision
+        _restart_scan(scan, configuration, identity, rows, now, actor_id=None)
+        return configuration, decision, rows
     scan.checkpoint = {**scan.checkpoint, "generation": uuid4().hex}
     scan.next_scan_at = now
     scan.claimed_until = None
     scan.data_status = DetectionDataStatus.PENDING
     scan.save()
-    return configuration, decision
+    return configuration, decision, rows
 
 
 def _evaluated_scope(
-    configuration: PlantConfiguration, decision: OutageReferenceDecision | None
+    configuration: PlantConfiguration,
+    decision: OutageReferenceDecision | None,
+    rows: Sequence[Row],
 ) -> CandidateScope | None:
     if decision is None:
         return None
@@ -462,17 +467,20 @@ def _evaluated_scope(
         configuration.pk,
         decision.meter_identity_id,
         decision.source,
-        reference_model(configuration, decision.source),
+        reference_model(configuration, decision.source, rows),
     )
 
 
 def _reconcile_candidates(
-    configuration: PlantConfiguration, decision: OutageReferenceDecision | None, now: datetime
+    configuration: PlantConfiguration,
+    decision: OutageReferenceDecision | None,
+    rows: Sequence[Row],
+    now: datetime,
 ) -> None:
     withdraw_unbacked_candidates(
         configuration.plant_id,
         built=current_reference_series(configuration.plant_id),
-        evaluated=_evaluated_scope(configuration, decision),
+        evaluated=_evaluated_scope(configuration, decision, rows),
         now=now,
     )
 
@@ -521,7 +529,8 @@ def request_outage_rescan(access: Platform, plant_id: int, *, reason: str, now: 
     first, today = _history_start(configuration, now, meter)
     if first >= today:
         raise ValidationError("No completed day to check for this plant.")
-    _restart_scan(scan, configuration, meter, now, actor_id=actor.pk)
+    rows = capacity_rows(current_capacity(plant.pk))
+    _restart_scan(scan, configuration, meter, rows, now, actor_id=actor.pk)
     record_plant_event(
         PlantEventAction.OUTAGE_HISTORY_RECHECKED,
         plant_id=plant.pk,
@@ -537,13 +546,15 @@ def recheck_capacity_history(plant: Plant, first_day: date, now: datetime) -> No
     if scan is None or configuration is None or not has_scanned(scan, configuration.pk, first_day):
         return
     meter = _checkpoint_meter(scan, configuration, _meter_identity(configuration))
-    _restart_scan(scan, configuration, meter, now, actor_id=None)
+    rows = capacity_rows(current_capacity(plant.pk))
+    _restart_scan(scan, configuration, meter, rows, now, actor_id=None)
 
 
 def _restart_scan(
     scan: OutageDetectionScan,
     configuration: PlantConfiguration,
     identity: int | None,
+    rows: Sequence[Row],
     now: datetime,
     *,
     actor_id: int | None,
@@ -560,7 +571,7 @@ def _restart_scan(
         meter_identity_id=identity,
         retired_at=retired_at,
     )
-    decision = _steering_decision(configuration, identity)
+    decision = _steering_decision(configuration, identity, rows)
     scan.configuration = configuration
     scan.processed_through = first - DAY if first <= today else None
     scan.scanned_from = first if first <= today else None
@@ -570,7 +581,7 @@ def _restart_scan(
     scan.claimed_until = None
     scan.next_scan_at = now
     scan.checkpoint = StoredCheckpoint(
-        detector=_series_state(configuration, None if decision is None else decision.source),
+        detector=_series_state(configuration, None if decision is None else decision.source, rows),
         meter_identity=identity,
         generation=uuid4().hex,
         requested_by_id=actor_id,
@@ -629,11 +640,13 @@ def _claim(scan_id: int, now: datetime | None = None) -> ScanClaim | None:
     meter = _meter_identity(configuration)
     checkpoint = cast(StoredCheckpoint, scan.checkpoint)
     identity = _checkpoint_meter(scan, configuration, meter)
+    capacity = current_capacity(plant.pk)
+    rows = capacity_rows(capacity)
     if scan.restart_owed_from is not None:
-        _restart_scan(scan, configuration, identity, now, actor_id=None)
+        _restart_scan(scan, configuration, identity, rows, now, actor_id=None)
         checkpoint = cast(StoredCheckpoint, scan.checkpoint)
-    decision = _steering_decision(configuration, identity)
-    _reconcile_candidates(configuration, decision, now)
+    decision = _steering_decision(configuration, identity, rows)
+    _reconcile_candidates(configuration, decision, rows, now)
     if meter.identity is None and identity is not None:
         # The meter is away: scanning without it would start the history over.
         scan.next_scan_at = now + RECHECK
@@ -648,13 +661,11 @@ def _claim(scan_id: int, now: datetime | None = None) -> ScanClaim | None:
     usable = scan.last_usable_at if same_scope else None
     state = checkpoint.get("detector", initial_checkpoint()) if same_scope else initial_checkpoint()
     if source is not None and not _state_matches(
-        state, source, reference_model(configuration, source)
+        state, source, reference_model(configuration, source, rows)
     ):
-        state = _series_state(configuration, source)
+        state = _series_state(configuration, source, rows)
         previous = None
         usable = None
-    capacity = current_capacity(plant.pk)
-    rows = capacity_rows(capacity)
     first = _historical_limit(configuration, today, meter_starts_at, rows=rows)
     if previous is not None:
         first = max(first, previous + DAY)
@@ -764,7 +775,15 @@ def _collect(
 ) -> ReferenceHours:
     if source == OutageReferenceSource.SOLCAST:
         return ReferenceHours(
-            solcast_hours(claim.configuration, start, end, now, claim.capacity_in_service), None
+            solcast_hours(
+                claim.configuration,
+                start,
+                end,
+                now,
+                claim.capacity_in_service,
+                claim.capacity_rows,
+            ),
+            None,
         )
     return ReferenceHours({}, _satellite(claim, start, end))
 
@@ -820,7 +839,7 @@ def evaluate_claim(claim: ScanClaim, now: datetime) -> ScanResult:
     configuration = claim.configuration
     current = in_force(claim.capacity_rows, claim.today)
     cap = power_limit(configuration, current) if current is not None else None
-    if cap is None or current is None:
+    if cap is None or cap <= 0 or current is None:
         return ScanResult(
             [],
             claim.end_day,
@@ -829,6 +848,19 @@ def evaluate_claim(claim: ScanClaim, now: datetime) -> ScanResult:
             DetectionDataStatus.UNSUPPORTED_CONFIGURATION,
             None,
         )
+    if claim.start_day <= claim.end_day:
+        for day in _day_iterator(claim.start_day, claim.end_day):
+            day_row = in_force(claim.capacity_rows, day)
+            day_cap = power_limit(configuration, day_row) if day_row is not None else None
+            if day_cap is None or day_cap <= 0:
+                return ScanResult(
+                    [],
+                    claim.end_day,
+                    claim.last_usable_at,
+                    claim.state,
+                    DetectionDataStatus.UNSUPPORTED_CONFIGURATION,
+                    None,
+                )
     source = claim.reference_source
     if source is None:
         return ScanResult(
@@ -839,7 +871,7 @@ def evaluate_claim(claim: ScanClaim, now: datetime) -> ScanResult:
             DetectionDataStatus.REFERENCE_UNVERIFIED,
             None,
         )
-    model = reference_model(configuration, source)
+    model = reference_model(configuration, source, claim.capacity_rows)
     state = claim.state
     signals: list[OutageSignal] = []
     processed, usable = claim.previous, claim.last_usable_at
@@ -878,7 +910,6 @@ def evaluate_claim(claim: ScanClaim, now: datetime) -> ScanResult:
                 )
         for day in _day_iterator(claim.start_day, claim.end_day):
             in_service = covering(claim.capacity_in_service, day)
-            # Known once today's cap is: a missing cap depends on the configuration, not the row.
             day_cap = cast(float, power_limit(configuration, covering(claim.capacity_rows, day)))
             hours = comparable_day(
                 configuration,
@@ -887,6 +918,7 @@ def evaluate_claim(claim: ScanClaim, now: datetime) -> ScanResult:
                 references,
                 source=source,
                 dc_capacity_mw=in_service.dc_mw,
+                rows=claim.capacity_rows,
             )
             if day in claim.collecting and any(
                 hour.actual_mwh is None

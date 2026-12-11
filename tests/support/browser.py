@@ -217,7 +217,7 @@ def issue_forecast_days(plant: Plant, days: ForecastDays, actor: User) -> None:
         actor=actor,
         reason="Use the declared plant capacity",
     )
-    model = transfer_model(configuration, None)
+    model = transfer_model(configuration, None, rows)
     for day in (days.today, days.target):
         snapshot = ForecastSnapshot.objects.get(
             binding=configuration.binding, job__target_date=day, source_kind="forecast"
@@ -294,10 +294,8 @@ def seed_review(accounts: Accounts, other: OtherWorkspace) -> Review:
         PlantParameters(
             production_start=plant_today(),
             name="Review solar plant",
-            inverter_capacity_mw=10,
-            mounting_type="fixed",
         ),
-        Values(12, 12),
+        Values(12, 12, mounting_type="fixed", inverter_capacity_mw=10),
         latitude=39.5,
         longitude=28.5,
     )

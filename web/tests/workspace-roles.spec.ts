@@ -178,12 +178,12 @@ test("viewer reads shared settings without write controls or requests", async ({
         has: page.locator("dt").filter({ hasText: /^EIC code$/ }),
     });
     await expect(eic.locator("dt + dd")).toHaveText("Not set");
-    const inverter = details.locator("dl div").filter({
+    const inverter = page.locator("dl div").filter({
         has: page
             .locator("dt")
-            .filter({ hasText: /^Inverter capacity \(MW AC\)$/ }),
+            .filter({ hasText: /^Declared inverter capacity$/ }),
     });
-    await expect(inverter.locator("dt + dd")).toHaveText("4");
+    await expect(inverter.locator("dt + dd")).toContainText("4");
     await expect(
         page.getByRole("button", { name: "Download technical details (CSV)" }),
     ).toBeVisible();
@@ -235,6 +235,13 @@ test("a Turkish viewer sees a missing inverter capacity and a recorded EIC code"
         eic: "40W000000001234A",
         inverter_capacity_mw: null,
     };
+    const capacity = {
+        ...plant.capacity,
+        rows: plant.capacity.rows.map((row) => ({
+            ...row,
+            inverter_capacity_mw: null,
+        })),
+    };
     await page.route("**/api/tenants/1/sites/", (route) =>
         route.fulfill({
             json: paged([
@@ -243,6 +250,7 @@ test("a Turkish viewer sees a missing inverter capacity and a recorded EIC code"
                     plant: {
                         ...plant,
                         parameters,
+                        capacity,
                         current_configuration: {
                             ...plant.current_configuration,
                             ...parameters,
@@ -271,16 +279,12 @@ test("a Turkish viewer sees a missing inverter capacity and a recorded EIC code"
             })
             .locator("dt + dd"),
     ).toHaveText("40W000000001234A");
-    await expect(
-        details
-            .locator("dl div")
-            .filter({
-                has: page
-                    .locator("dt")
-                    .filter({ hasText: /^İnverter gücü \(MW AC\)$/ }),
-            })
-            .locator("dt + dd"),
-    ).toHaveText("Girilmedi");
+    const inverter = page.locator("dl div").filter({
+        has: page
+            .locator("dt")
+            .filter({ hasText: /^Beyan edilen inverter gücü$/ }),
+    });
+    await expect(inverter.locator("dt + dd")).toHaveText("Bilinmiyor");
     await expect(details.locator("form")).toHaveCount(0);
     await expect(
         page.getByRole("button", {

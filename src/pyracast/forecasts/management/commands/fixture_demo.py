@@ -49,9 +49,8 @@ def _plant(actor: User, region: Region) -> Plant:
         PlantParameters(
             name="Synthetic plant",
             production_start=local_day(timezone.now(), region.timezone),
-            mounting_type=MountingType.TRACKING,
         ),
-        Values(1, 1),
+        Values(1, 1, mounting_type=MountingType.TRACKING),
     )
 
 

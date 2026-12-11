@@ -15,7 +15,8 @@ from pyracast.forecasts.history import HISTORY_SELECTION_POLICY, select_actual_s
 from pyracast.forecasts.models import CollectionEndpoint, ForecastSnapshot
 from pyracast.irradiance import local_day_bounds
 from pyracast.plants.availability import actual_power_intervals
-from pyracast.plants.calibration_runs import calibration_capacity
+from pyracast.plants.calibration_runs import calibration_rows
+from pyracast.plants.capacity import covering, limit_changes, local_day
 from pyracast.plants.forecasting import power_limit
 from pyracast.plants.measurements import (
     Measurement,
@@ -330,10 +331,11 @@ def _select_reference_cohort(
 def build_calibration_dataset(
     run: CalibrationRun, configuration: PlantConfiguration
 ) -> CalibrationDataset:
-    capacity = calibration_capacity(run, configuration)
+    rows = calibration_rows(run)
+    capacity = covering(limit_changes(rows), local_day(run.cutoff_at, configuration.timezone))
     limit = power_limit(configuration, capacity)
     required_windows = _daylight_windows(run, configuration)
-    model = transfer_model(configuration, None)
+    model = transfer_model(configuration, None, rows)
     comparison = _comparison_calibration(run, model)
     incumbent_factor = comparison.factor if comparison is not None else 1.0
     if incumbent_factor is None:

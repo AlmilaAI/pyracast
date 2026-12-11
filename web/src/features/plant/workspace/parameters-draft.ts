@@ -1,7 +1,8 @@
 import type { Plant } from "@/lib/api";
 import type { Configuration } from "@/features/portfolio/plant-configuration-fields";
 
-export type Values = Configuration & { name: string };
+export type EditableParameters = Omit<Configuration, "forecast_available">;
+export type Values = EditableParameters & { name: string };
 export type ValueField = keyof Values;
 
 const VALUE_FIELDS = [
@@ -32,13 +33,20 @@ export type Draft = {
     conflict: Conflict | null;
 };
 
-function plantValues(plant: Plant, parameters: Configuration): Values {
-    return { ...parameters, name: plant.name };
+function plantValues(plant: Plant, parameters: EditableParameters): Values {
+    return {
+        name: plant.name,
+        mounting_type: parameters.mounting_type,
+        production_start: parameters.production_start,
+        eic: parameters.eic,
+        inverter_capacity_mw: parameters.inverter_capacity_mw,
+        measurement_basis: parameters.measurement_basis,
+    };
 }
 
 export function loadedDraft(
     plant: Plant,
-    parameters: Configuration,
+    parameters: EditableParameters,
     key: number,
 ): Draft {
     const server = plantValues(plant, parameters);
@@ -56,7 +64,7 @@ export function conflictDraft(
     draft: Draft,
     typed: Values,
     current: Plant,
-    parameters: Configuration,
+    parameters: EditableParameters,
 ): Draft {
     const now = plantValues(current, parameters);
     const before = draft.conflict?.before ?? draft.server;

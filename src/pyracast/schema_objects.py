@@ -79,7 +79,43 @@ class RowTrigger:
         return [f"DROP TRIGGER {self.name} ON {self.table}", f"DROP FUNCTION {self.function}()"]
 
 
-type SchemaObject = Extension | CompositeForeignKey | RowTrigger
+@dataclass(frozen=True)
+class ConstraintTrigger:
+    name: str
+    table: str
+    timing: str
+    function: str
+    body: str
+    migration: MigrationKey
+    deferrable: bool = True
+    initially_deferred: bool = True
+    revision: BodyRevision | None = None
+
+    def function_sql(self, body: str, *, replace: bool = False) -> str:
+        create = "CREATE OR REPLACE" if replace else "CREATE"
+        return f"{create} FUNCTION {self.function}() RETURNS trigger LANGUAGE plpgsql AS $${body}$$"
+
+    def defer_clause(self) -> str:
+        if not self.deferrable:
+            return "NOT DEFERRABLE"
+        return (
+            "DEFERRABLE INITIALLY DEFERRED"
+            if self.initially_deferred
+            else "DEFERRABLE INITIALLY IMMEDIATE"
+        )
+
+    def create_sql(self) -> list[str]:
+        return [
+            self.function_sql(self.revision.created_with if self.revision else self.body),
+            f"CREATE CONSTRAINT TRIGGER {self.name} {self.timing} ON {self.table} "
+            f"{self.defer_clause()} FOR EACH ROW EXECUTE FUNCTION {self.function}()",
+        ]
+
+    def drop_sql(self) -> list[str]:
+        return [f"DROP TRIGGER {self.name} ON {self.table}", f"DROP FUNCTION {self.function}()"]
+
+
+type SchemaObject = Extension | CompositeForeignKey | RowTrigger | ConstraintTrigger
 
 
 NAMING = {
@@ -657,6 +693,129 @@ SCHEMA_OBJECTS: tuple[SchemaObject, ...] = (
         "plants_plantcapacityrow", "Recorded capacity rows", ("plants", "0017_plant_capacity")
     ),
     _immutable(
+        "plants_plantcapacityarray",
+        "Recorded capacity arrays",
+        ("plants", "0027_capacity_layout"),
+    ),
+    _immutable(
+        "plants_plantcapacitystation",
+        "Recorded capacity stations",
+        ("plants", "0027_capacity_layout"),
+    ),
+    ConstraintTrigger(
+        "plantcapacityrow_arrays_chk",
+        "plants_plantcapacityrow",
+        "AFTER INSERT",
+        "check_plantcapacityrow_arrays",
+        """
+            DECLARE
+                array_count integer;
+                share_sum numeric;
+            BEGIN
+                SELECT COUNT(*), COALESCE(SUM(dc_share), 0)
+                INTO array_count, share_sum
+                FROM plants_plantcapacityarray
+                WHERE row_id = NEW.id;
+                IF array_count < 1 OR share_sum <> 1 THEN
+                    RAISE EXCEPTION 'Capacity row arrays must have positive shares summing to 1'
+                        USING ERRCODE = '23514';
+                END IF;
+                RETURN NULL;
+            END;
+            """,
+        ("plants", "0027_capacity_layout"),
+    ),
+    ConstraintTrigger(
+        "plantcapacityarray_shares_chk",
+        "plants_plantcapacityarray",
+        "AFTER INSERT",
+        "check_plantcapacityarray_shares",
+        """
+            DECLARE
+                array_count integer;
+                share_sum numeric;
+            BEGIN
+                SELECT COUNT(*), COALESCE(SUM(dc_share), 0)
+                INTO array_count, share_sum
+                FROM plants_plantcapacityarray
+                WHERE row_id = NEW.row_id;
+                IF array_count < 1 OR share_sum <> 1 THEN
+                    RAISE EXCEPTION 'Capacity row arrays must have positive shares summing to 1'
+                        USING ERRCODE = '23514';
+                END IF;
+                RETURN NULL;
+            END;
+            """,
+        ("plants", "0027_capacity_layout"),
+    ),
+    ConstraintTrigger(
+        "plantcapacityrow_stations_chk",
+        "plants_plantcapacityrow",
+        "AFTER INSERT",
+        "check_plantcapacityrow_stations",
+        """
+            DECLARE
+                station_count integer;
+                max_number integer;
+            BEGIN
+                SELECT COUNT(*), COALESCE(MAX(number), 0)
+                INTO station_count, max_number
+                FROM plants_plantcapacitystation
+                WHERE row_id = NEW.id;
+                IF (NEW.inverter_station_count IS NULL AND station_count <> 0)
+                    OR (
+                        NEW.inverter_station_count IS NOT NULL
+                        AND (
+                            station_count <> NEW.inverter_station_count
+                            OR max_number <> NEW.inverter_station_count
+                        )
+                    ) THEN
+                    RAISE EXCEPTION
+                        'Capacity row stations must match inverter_station_count numbered 1..N'
+                        USING ERRCODE = '23514';
+                END IF;
+                RETURN NULL;
+            END;
+            """,
+        ("plants", "0027_capacity_layout"),
+    ),
+    ConstraintTrigger(
+        "plantcapacitystation_count_chk",
+        "plants_plantcapacitystation",
+        "AFTER INSERT",
+        "check_plantcapacitystation_count",
+        """
+            DECLARE
+                expected_count smallint;
+                station_count integer;
+                max_number integer;
+            BEGIN
+                SELECT inverter_station_count
+                INTO expected_count
+                FROM plants_plantcapacityrow
+                WHERE id = NEW.row_id;
+                SELECT COUNT(*), COALESCE(MAX(number), 0)
+                INTO station_count, max_number
+                FROM plants_plantcapacitystation
+                WHERE row_id = NEW.row_id;
+                IF (expected_count IS NULL AND station_count <> 0)
+                    OR (
+                        expected_count IS NOT NULL
+                        AND (
+                            station_count <> expected_count
+                            OR max_number <> expected_count
+                        )
+                    ) THEN
+                    RAISE EXCEPTION
+                        'Capacity row stations must match inverter_station_count numbered 1..N'
+                        USING ERRCODE = '23514';
+                END IF;
+                RETURN NULL;
+            END;
+            """,
+        ("plants", "0027_capacity_layout"),
+    ),
+    _immutable(
         "method_forecasts_methodcheck",
         "Recorded forecast checks",
         ("method_forecasts", "0004_morning_checks"),
@@ -922,7 +1081,7 @@ def operations(app_label: str, migration: str) -> list[Operation]:
     revised = [
         (item, item.revision)
         for item in SCHEMA_OBJECTS
-        if isinstance(item, RowTrigger)
+        if isinstance(item, (RowTrigger, ConstraintTrigger))
         and item.revision
         and item.revision.migration == (app_label, migration)
     ]

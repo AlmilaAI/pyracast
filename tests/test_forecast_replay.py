@@ -856,12 +856,15 @@ def test_a_preparation_that_fails_is_that_arms_method_error_and_the_span_continu
 def test_an_arm_b_that_cannot_run_names_the_records_it_would_have_read(
     replay: ReplayPlant,
 ) -> None:
+    from pyracast.plants.capacity import assumed_array_for_mounting
+    from pyracast.plants.models import MountingType
+
+    fixed = (assumed_array_for_mounting(MountingType.FIXED),)
     recorded_morning(replay)
-    records = replay.capacity((Row(1, HISTORY_FROM, 70, 99),), RECORDS_AT - HOUR)
-    current = replay.capacity((Row(1, HISTORY_FROM, 70, 95),), RECORDS_AT + HOUR)
+    records = replay.capacity((Row(1, HISTORY_FROM, 70, 99, arrays=fixed),), RECORDS_AT - HOUR)
+    current = replay.capacity((Row(1, HISTORY_FROM, 70, 95, arrays=fixed),), RECORDS_AT + HOUR)
     damaged = replay.issue_on(FIRST)
     rewrite(damaged, inputs=without(damaged.inputs, "site"))
-    fixed_mounting(replay)
 
     document = mismatched(replay, FIRST, MISSED, "--records-known-at", RECORDS_AT.isoformat())
 
@@ -877,7 +880,19 @@ def test_an_arm_b_that_cannot_run_names_the_records_it_would_have_read(
 
 
 def fixed_mounting(replay: ReplayPlant) -> datetime:
-    PlantConfiguration.objects.filter(pk=replay.configuration.pk).update(mounting_type="fixed")
+    from dataclasses import replace
+
+    from pyracast.plants.capacity import assumed_array_for_mounting, capacity_rows, latest_capacity
+    from pyracast.plants.models import MountingType
+    from tests.support.method_issues import enrol_capacity
+
+    latest = latest_capacity(replay.plant.pk)
+    assert latest is not None
+    rows = tuple(
+        replace(row, arrays=(assumed_array_for_mounting(MountingType.FIXED),))
+        for row in capacity_rows(latest)
+    )
+    enrol_capacity(replay.plant, replay.system.admin, READ_AT - DAY, rows)
     return READ_AT
 
 

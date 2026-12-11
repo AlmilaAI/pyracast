@@ -5,22 +5,22 @@ Possible outages found from measured production (`src/pyracast/method_forecasts/
 
 - Detection finds stops and lasting derating and skips hours near the export ceiling, so a small loss or one
   only at the ceiling is never found; record those by hand.
-- Detection runs only once a reference source is recorded for the plant's configuration and meter: Solcast
-  estimated actuals or Open-Meteo satellite horizontal radiation, which is used only from its archive start
-  and inside the area set in `src/pyracast/method_forecasts/outage_sources.py`. A tracking plant turns that
-  radiation into the tracker plane with the reference path's tracker model; a fixed plant stays horizontal.
-  A tilted fixed plane's ratio to the horizontal drifts with the season by more than the detector's
-  thresholds, and a short holdout can miss that drift, so choose a satellite reference for a fixed plant only
-  on a holdout that spans the seasons.
-- A recorded reference steers only while the series it compared are the plant's current ones ([reference
+- Detection runs once a reference source is recorded for the plant's configuration and meter: Solcast
+  estimated actuals or Open-Meteo satellite horizontal radiation (from its archive start, inside the area
+  in `src/pyracast/method_forecasts/outage_sources.py`). A plant whose rows share one single-axis array
+  (`single_axis_for_reference`) turns that radiation into the tracker plane; every other layout stays
+  horizontal. Because a tilted fixed plane's ratio to horizontal drifts seasonally beyond detector
+  thresholds, choose a satellite reference for a fixed plant only on a multi-season holdout.
+- `capacity_in_service` returns `DatedInService` entries (`export_limit_mw: float | None`), and `power_limit`
+  reads dated AC and export limits from `Row.limits`. A `None` or `<= 0` ceiling on the current row or any
+  scanned day refuses the claim with `UNSUPPORTED_CONFIGURATION`.
+- A recorded reference steers only while its compared series match the plant's current ones ([reference
   models](../IRRADIANCE.md#tracking-geometry-transfer)); otherwise the plant waits for a new benchmark. A
-  release that renames a reference model therefore stops detection on every plant whose reference names the
-  old one until a new benchmark is recorded, and its pending candidates of the renamed series are retired at
-  the plant's next scan. While a plant waits, the earlier series' detector state and the pending candidates
-  of series the product still builds are kept, not continued. Recording a reference retires them when its
-  series differs from the checkpoint's. When the checkpoint already holds that series, a plant on its first
-  meter keeps them and one on a replacement meter restarts from that meter's first full day. A rescan
-  retires them. The shadow reads references as recorded.
+  renamed reference model therefore stops detection until a new benchmark is recorded and retires pending
+  candidates of the old series on the next scan. While waiting, earlier detector state and still-built
+  pending candidates stay intact. Recording a reference retires them when its series differs; when the
+  checkpoint already holds that series, a first meter keeps them and a replacement meter restarts from its
+  first full day. Rescans retire them; the shadow reads references as recorded.
 - A possible outage stays open for review only while the detector stands behind it. At every scan and
   recording, a pending candidate whose reference series the product no longer builds for its configuration
   is retired. A pending candidate still observed, whose configuration, meter, source or series the scan no

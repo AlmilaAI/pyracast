@@ -55,11 +55,9 @@ def test_a_platform_administrator_creates_a_workspace_with_a_plant_and_manages_m
     assert (
         console_plant.submission.production_start,
         console_plant.submission.eic,
-        console_plant.submission.mounting_type,
     ) == (
         date(2025, 10, 23),
         "40W0000000000014",
-        "fixed",
     )
     assert not Membership.objects.filter(user=other.removable).exists()
     invited_viewer = WorkspaceInvitation.objects.get(

@@ -20,6 +20,7 @@ from psycopg import sql
 from psycopg.types.json import Jsonb
 
 from pyracast.connections.models import SiteBinding
+from pyracast.plants.capacity import Row, assumed_array_for_mounting
 from pyracast.plants.models import PlantConfiguration
 from pyracast.plants.numerics import fit_calibration
 from pyracast.plants.tracking import MODEL_V1, MODEL_V2
@@ -336,8 +337,8 @@ def _generate(archive: Archive, plant: Plant, days: range | tuple[int, ...] = ra
         latitude=LATITUDE,
         longitude=LONGITUDE,
         timezone=plant.timezone,
-        mounting_type=plant.mounting,
     )
+    rows = (Row(1, FIRST_DAY, None, 130.0, arrays=(assumed_array_for_mounting(plant.mounting),)),)
     for index in days:
         day = FIRST_DAY + timedelta(days=index)
         intervals = [(start, end, _reference_kw(start, index)) for start, end in _half_hours(day)]
@@ -351,7 +352,13 @@ def _generate(archive: Archive, plant: Plant, days: range | tuple[int, ...] = ra
         hourly: dict[datetime, float] = {}
         for start, end, power in intervals:
             transferred = reference_power_mw(
-                configuration, start, end, power, model_version=plant.model, dc_capacity_mw=130.0
+                configuration,
+                start,
+                end,
+                power,
+                model_version=plant.model,
+                dc_capacity_mw=130.0,
+                rows=rows,
             )
             hour = start.replace(minute=0)
             hourly[hour] = hourly.get(hour, 0.0) + FACTOR * transferred / 2
@@ -816,12 +823,20 @@ def test_the_evaluation_transfer_equals_the_application_transfer() -> None:
         latitude=LATITUDE,
         longitude=LONGITUDE,
         timezone="Europe/Istanbul",
-        mounting_type="tracking",
+    )
+    rows = (
+        Row(1, date(2026, 1, 1), None, 130.0, arrays=(assumed_array_for_mounting("tracking"),)),
     )
     for start, end in _half_hours(date(2026, 6, 21))[8:40]:
         for model in (MODEL_V1, MODEL_V2):
             assert evaluation.transferred_mw(configuration, (start, end, 431.5), model) == (
                 reference_power_mw(
-                    application, start, end, 431.5, model_version=model, dc_capacity_mw=130.0
+                    application,
+                    start,
+                    end,
+                    431.5,
+                    model_version=model,
+                    dc_capacity_mw=130.0,
+                    rows=rows,
                 )
             )

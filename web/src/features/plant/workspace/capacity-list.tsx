@@ -1,6 +1,6 @@
 "use client";
 import { useTranslations } from "next-intl";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Plant, PlantScope } from "@/lib/api";
 import { api } from "@/lib/api/client";
 import { ApiError, UnconfirmedError } from "@/lib/api/errors";
@@ -39,6 +39,7 @@ import {
     type Capacity,
     type CapacityRow,
 } from "./capacity-rows";
+import { InForceLayout } from "./in-force-layout";
 
 type Schemas = components["schemas"];
 type Operation = Schemas["CapacityOperationInput"];
@@ -133,6 +134,7 @@ export function CapacityList({
     );
     const replacesRow =
         active?.row && rows.some((row) => row.entry === active.row?.entry);
+    const hasCurrent = rows.some((row) => row.state === "current");
 
     return (
         <section className="panel capacity-panel" ref={panel}>
@@ -164,18 +166,30 @@ export function CapacityList({
                         row.entry === active?.row?.entry ? (
                             editor
                         ) : (
-                            <CapacityLine
-                                key={row.entry}
-                                rows={rows}
-                                row={row}
-                                onOpen={
-                                    permitted && !active
-                                        ? () => open(row)
-                                        : undefined
-                                }
-                            />
+                            <Fragment key={row.entry}>
+                                <CapacityLine
+                                    rows={rows}
+                                    row={row}
+                                    onOpen={
+                                        permitted && !active
+                                            ? () => open(row)
+                                            : undefined
+                                    }
+                                />
+                                {row.state === "current" && (
+                                    <InForceLayout row={row} />
+                                )}
+                            </Fragment>
                         ),
                     ),
+                    ...(!hasCurrent
+                        ? [
+                              <InForceLayout
+                                  key="in-force-empty"
+                                  row={undefined}
+                              />,
+                          ]
+                        : []),
                 ]}
             </div>
         </section>
@@ -195,7 +209,10 @@ function CapacityLine({
     const format = useFormat();
     const date = format.longDay(row.first_day);
     const figures = {
-        limit: format.recorded(row.export_limit_mw),
+        limit:
+            row.export_limit_mw === null
+                ? t("notKnown")
+                : `${format.recorded(row.export_limit_mw)}\u00a0MW`,
         panels: format.recorded(row.dc_capacity_mw),
     };
     const label =
@@ -359,6 +376,19 @@ function CapacityEditor({
         attempt?.body.first_day === day && attempt.edits === edits
             ? attempt.body
             : (row ?? capacityOn(plant.capacity.rows, day));
+    const exportSource =
+        row ??
+        capacityOn(plant.capacity.rows, day) ??
+        plant.capacity.rows.at(-1);
+    const lockedExportLimit =
+        exportSource !== undefined &&
+        (exportSource.export_limit_mw === null ||
+            exportSource.export_limit_mw === 0);
+    const exportLimitReadOnly = lockedExportLimit
+        ? exportSource.export_limit_mw === null
+            ? t("notKnown")
+            : `${format.recorded(0)}\u00a0MW`
+        : undefined;
     const values = {
         dc_capacity_mw:
             edits.dc_capacity_mw ??
@@ -389,7 +419,9 @@ function CapacityEditor({
             revision,
             ...(row && { entry: row.entry }),
             first_day: formText(data, "first_day"),
-            export_limit_mw: decimalValue(formText(data, "export_limit_mw")),
+            export_limit_mw: lockedExportLimit
+                ? exportSource.export_limit_mw
+                : decimalValue(formText(data, "export_limit_mw")),
             dc_capacity_mw: decimalValue(formText(data, "dc_capacity_mw")),
             inverter_station_count: count ?? null,
         };
@@ -523,17 +555,23 @@ function CapacityEditor({
                                         ? format.longDay(
                                               conflict.previous[field],
                                           )
-                                        : format.recorded(
-                                              conflict.previous[field],
-                                          ),
+                                        : field === "export_limit_mw" &&
+                                            conflict.previous[field] === null
+                                          ? t("notKnown")
+                                          : format.recorded(
+                                                conflict.previous[field],
+                                            ),
                                 after:
                                     field === "first_day"
                                         ? format.longDay(
                                               conflict.current[field],
                                           )
-                                        : format.recorded(
-                                              conflict.current[field],
-                                          ),
+                                        : field === "export_limit_mw" &&
+                                            conflict.current[field] === null
+                                          ? t("notKnown")
+                                          : format.recorded(
+                                                conflict.current[field],
+                                            ),
                             },
                         ],
               )
@@ -652,6 +690,8 @@ function CapacityEditor({
                         <CapacityValueFields
                             exportFirst
                             values={values}
+                            exportLimitReadOnly={exportLimitReadOnly}
+                            requirePositiveExportLimit={!lockedExportLimit}
                             onChange={(field, value) =>
                                 setDraft({
                                     ...draft,
@@ -760,7 +800,10 @@ function DeleteResult({ base, row }: { base: Capacity; row: CapacityRow }) {
         );
     const figures = {
         date: start,
-        limit: format.recorded(result.exportLimit),
+        limit:
+            result.exportLimit === null
+                ? t("notKnown")
+                : `${format.recorded(result.exportLimit)}\u00a0MW`,
         panels: format.recorded(result.panelCapacity),
     };
     return (

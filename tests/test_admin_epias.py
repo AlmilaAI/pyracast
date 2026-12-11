@@ -425,7 +425,7 @@ def _console_plant(
         Member(system.member),
         system.tenant.pk,
         system.region.pk,
-        PlantParameters(production_start=start, mounting_type="fixed", name="Array", eic=eic),
+        PlantParameters(production_start=start, name="Array", eic=eic),
         Values(100, 130, start),
     )
     return system, plant
@@ -779,9 +779,7 @@ def test_console_links_the_other_eic_claimant_and_limits_recovery(
     other_region = submit_site(
         Member(system.member),
         system.tenant.pk,
-        PlantParameters(
-            production_start=start, mounting_type="fixed", name="Other array", eic=CONSOLE_EIC
-        ),
+        PlantParameters(production_start=start, name="Other array", eic=CONSOLE_EIC),
         Values(100, 130, start),
         latitude=41,
         longitude=29,

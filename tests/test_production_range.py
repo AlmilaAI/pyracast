@@ -109,7 +109,7 @@ def enabled_feed(
         Member(system.member),
         system.tenant.pk,
         system.region.pk,
-        PlantParameters(production_start=start, mounting_type="fixed", name="Plant"),
+        PlantParameters(production_start=start, name="Plant"),
         Values(100, 130, first_capacity),
     )
     assert plant.current_configuration_id is not None
@@ -253,7 +253,7 @@ def test_one_settlement_directory_read_enriches_only_current_eligible_feeds(
         Member(system.member),
         system.tenant.pk,
         region.pk,
-        PlantParameters(production_start=date(2026, 11, 20), mounting_type="fixed", name="Other"),
+        PlantParameters(production_start=date(2026, 11, 20), name="Other"),
         Values(100, 130, MARKET_DAY),
     )
     approve_region(system.admin, region.pk, None, AFTERNOON)

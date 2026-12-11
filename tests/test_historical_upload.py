@@ -447,9 +447,7 @@ def test_hourly_upload_preserves_native_bounds_and_energy_through_calibration(
         Member(system.member),
         system.tenant.pk,
         system.region.pk,
-        PlantParameters(
-            production_start=date(2026, 11, 1), mounting_type="fixed", name="Hourly reference"
-        ),
+        PlantParameters(production_start=date(2026, 11, 1), name="Hourly reference"),
         Values(1, 1, date(2026, 11, 1)),
     )
     configuration = plant.current_configuration

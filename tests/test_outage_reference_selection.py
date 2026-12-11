@@ -590,11 +590,7 @@ def stop_at_the_day_end(configuration: PlantConfiguration, day: date, model: str
 def test_a_detector_state_of_other_series_is_never_applied_to_the_current_one(
     monkeypatch: pytest.MonkeyPatch, settings: LazySettings, stop_model: str, continues: bool
 ) -> None:
-    system, plant = make_plant(monkeypatch)
-    assert plant.current_configuration_id is not None
-    PlantConfiguration.objects.filter(pk=plant.current_configuration_id).update(
-        mounting_type="tracking"
-    )
+    system, plant = make_plant(monkeypatch, mounting_type="tracking")
     plant.refresh_from_db()
     configuration = plant.current_configuration
     assert configuration is not None
@@ -733,11 +729,10 @@ def test_a_report_of_other_reference_series_is_refused_and_one_of_the_current_se
 def test_a_report_without_reference_models_is_refused_with_the_models_it_needs(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_plant(monkeypatch, mounting_type="tracking")
     configuration_id = plant.current_configuration_id
     assert configuration_id is not None
     SiteBinding.objects.filter(pk=system.binding.pk).update(dc_capacity_kw=130_000)
-    PlantConfiguration.objects.filter(pk=configuration_id).update(mounting_type="tracking")
     report = report_file(
         tmp_path / "report.json",
         replace(

@@ -1,0 +1,124 @@
+{% extends "admin/workspace/base.html" %}
+{% load i18n capacity_format %}
+{% block title %}{{ title }} · {{ plant.name }}{% endblock %}
+{% block backlink %}<a class="back-link" href="{% url 'admin:workspace_plant' region.pk %}">{{ plant.name }}</a>{% endblock %}
+{% block heading %}{{ title }}{% endblock %}
+{% block lead %}
+  <p class="lead">{{ plant.name }} · <a href="{% url 'admin:workspace_tenant' region.tenant_id %}">{{ region.tenant.name }}</a></p>
+{% endblock %}
+{% block content %}<div class="form-page">
+  {% if has_errors %}
+    <section class="notice notice--error" role="alert" tabindex="-1" data-error-summary aria-labelledby="errors-title">
+      <h2 id="errors-title">{% translate "Review the form" %}</h2>
+      {% if form.errors %}{% include "admin/workspace/form_errors.html" with form=form %}{% endif %}
+      {% if array_formset.non_form_errors %}<ul class="errorlist">{% for err in array_formset.non_form_errors %}<li>{{ err }}</li>{% endfor %}</ul>{% endif %}
+      {% for array_form in array_formset %}{% if array_form.errors %}{% include "admin/workspace/form_errors.html" with form=array_form %}{% endif %}{% endfor %}
+      {% if station_formset.non_form_errors %}<ul class="errorlist">{% for err in station_formset.non_form_errors %}<li>{{ err }}</li>{% endfor %}</ul>{% endif %}
+      {% for station_form in station_formset %}{% if station_form.errors %}{% include "admin/workspace/form_errors.html" with form=station_form %}{% endif %}{% endfor %}
+      {% if stale %}<p><a href="{{ request.path }}">{% translate "Reload this page" %}</a></p>{% endif %}
+    </section>
+  {% endif %}
+
+  <section class="panel" aria-labelledby="row-summary-title">
+    <div class="panel-head"><h2 id="row-summary-title">{% translate "Capacity row" %}</h2></div>
+    <dl class="facts">
+      <div><dt>{% translate "Applies from" %}</dt><dd><time datetime="{{ row.first_day|date:'Y-m-d' }}">{{ row.first_day|date:"j F Y" }}</time></dd></div>
+      <div><dt>{% translate "Panel capacity (MWp)" %}</dt><dd>{{ row.dc_capacity_mw|capacity_number }} MWp</dd></div>
+    </dl>
+  </section>
+
+  {% if not_forecast_yet %}
+    <div class="callout callout--warn" role="status">
+      <p>{% translate "This layout is not forecast yet. Saving keeps the record whole and lists this plant for review." %}</p>
+      {% if stops_forecasts %}
+        <p>{% translate "Saving this layout stops forecasts for this plant until this layout is supported." %}</p>
+      {% endif %}
+    </div>
+  {% endif %}
+
+  <form method="post" class="panel form">
+    {% csrf_token %}
+    {% for field in form.hidden_fields %}{{ field }}{% endfor %}
+
+    <h3>{% translate "Grid export limit and declared AC" %}</h3>
+    <div class="field-grid">
+      {% include "admin/workspace/field.html" with field=form.export_limit_mode wide=True %}
+      {% include "admin/workspace/field.html" with field=form.export_limit_mw %}
+      {% include "admin/workspace/field.html" with field=form.inverter_capacity_mw %}
+    </div>
+
+    <h3>{% translate "Panel arrays" %}</h3>
+    {{ array_formset.management_form }}
+    {% for array_form in array_formset %}
+      <fieldset class="subpanel">
+        <legend>{% blocktranslate with number=forloop.counter %}Array {{ number }}{% endblocktranslate %}</legend>
+        {% for field in array_form.hidden_fields %}{{ field }}{% endfor %}
+        <div class="field-grid">
+          {% include "admin/workspace/field.html" with field=array_form.dc_share %}
+          {% include "admin/workspace/field.html" with field=array_form.array_dc_mw %}
+          {% include "admin/workspace/field.html" with field=array_form.placement %}
+          {% include "admin/workspace/field.html" with field=array_form.mount %}
+          {% include "admin/workspace/field.html" with field=array_form.tilt %}
+          {% include "admin/workspace/field.html" with field=array_form.azimuth %}
+          {% include "admin/workspace/field.html" with field=array_form.axis_azimuth %}
+          {% include "admin/workspace/field.html" with field=array_form.gcr %}
+          {% include "admin/workspace/field.html" with field=array_form.max_angle %}
+          {% include "admin/workspace/field.html" with field=array_form.backtrack %}
+          {% include "admin/workspace/field.html" with field=array_form.other_description wide=True %}
+          {% include "admin/workspace/field.html" with field=array_form.bifacial %}
+          {% include "admin/workspace/field.html" with field=array_form.bifaciality %}
+          {% include "admin/workspace/field.html" with field=array_form.gamma_pdc %}
+          {% include "admin/workspace/field.html" with field=array_form.thermal_class %}
+          {% if array_form.DELETE %}{% include "admin/workspace/field.html" with field=array_form.DELETE %}{% endif %}
+        </div>
+      </fieldset>
+    {% endfor %}
+    <div class="form-actions">
+      <button type="submit" name="form_action" value="add_array" class="btn btn--quiet" formnovalidate>{% translate "Add array" %}</button>
+    </div>
+
+    <h3>{% translate "Inverter stations" %}</h3>
+    {{ station_formset.management_form }}
+    {% for station_form in station_formset %}
+      <fieldset class="subpanel">
+        <legend>{% blocktranslate with number=forloop.counter %}Station {{ number }}{% endblocktranslate %}</legend>
+        {% for field in station_form.hidden_fields %}{{ field }}{% endfor %}
+        <div class="field-grid">
+          {% include "admin/workspace/field.html" with field=station_form.number %}
+          {% include "admin/workspace/field.html" with field=station_form.name %}
+          {% include "admin/workspace/field.html" with field=station_form.ac_capacity_mw %}
+          {% include "admin/workspace/field.html" with field=station_form.inverter_make %}
+          {% if station_form.DELETE %}{% include "admin/workspace/field.html" with field=station_form.DELETE %}{% endif %}
+        </div>
+      </fieldset>
+    {% endfor %}
+    <div class="form-actions">
+      <button type="submit" name="form_action" value="add_station" class="btn btn--quiet" formnovalidate>{% translate "Add station" %}</button>
+    </div>
+
+    <h3>{% translate "Storage on site" %}</h3>
+    <div class="field-grid">
+      {% include "admin/workspace/field.html" with field=form.storage_present %}
+      {% include "admin/workspace/field.html" with field=form.storage_power_mw %}
+      {% include "admin/workspace/field.html" with field=form.storage_energy_mwh %}
+      {% include "admin/workspace/field.html" with field=form.storage_coupling %}
+      {% include "admin/workspace/field.html" with field=form.storage_charges_from_grid %}
+      {% include "admin/workspace/field.html" with field=form.storage_in_licence %}
+      {% include "admin/workspace/field.html" with field=form.storage_in_market_unit %}
+    </div>
+
+    <h3>{% translate "Other generation on site" %}</h3>
+    <div class="field-grid">
+      {% include "admin/workspace/field.html" with field=form.other_generation_present %}
+      {% include "admin/workspace/field.html" with field=form.other_generation_kind wide=True %}
+      {% include "admin/workspace/field.html" with field=form.other_generation_power_mw %}
+      {% include "admin/workspace/field.html" with field=form.other_generation_in_licence %}
+      {% include "admin/workspace/field.html" with field=form.other_generation_in_market_unit %}
+    </div>
+
+    <div class="form-actions">
+      <button type="submit" name="form_action" value="save" class="btn btn--primary">{% translate "Save" %}</button>
+      <a class="text-link" href="{% url 'admin:workspace_plant' region.pk %}">{% translate "Cancel" context "console" %}</a>
+    </div>
+  </form>
+</div>{% endblock %}

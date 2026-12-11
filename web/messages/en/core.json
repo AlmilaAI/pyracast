@@ -323,7 +323,10 @@
             "net_export": "Energy delivered to the grid",
             "ac_generation": "Inverter output",
             "fixed": "Fixed",
-            "tracking": "Single-axis tracking"
+            "tracking": "Single-axis tracking",
+            "dual_axis": "Dual-axis tracking",
+            "other": "Other",
+            "multiple_arrays": "Multiple arrays"
         },
         "files": {
             "outages": "outages",

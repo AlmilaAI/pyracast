@@ -15,8 +15,8 @@ from pyracast.db import violated_constraint
 from pyracast.errors import ConflictError, DomainError, ErrorCode
 from pyracast.forecasts.timing import update_start
 from pyracast.hosted_weather.plan import SINGLE_RUNS_FROM
-from pyracast.plants.capacity import history_start, latest_capacity
-from pyracast.plants.layout import method_served_declaration
+from pyracast.plants.capacity import capacity_rows, history_start, latest_capacity
+from pyracast.plants.layout import method_serves_rows
 from pyracast.plants.models import (
     ForecastSeries,
     MethodIssue,
@@ -96,7 +96,7 @@ def _period(
     plant: Plant, now: datetime, facts: PlantMethodFacts, capacity: PlantCapacity
 ) -> Period | None:
     configuration = plant.current_configuration
-    if not method_served_declaration(configuration):
+    if configuration is None or not method_serves_rows(capacity_rows(capacity)):
         return None
     region = plant.region
     if update_start(region) is None:

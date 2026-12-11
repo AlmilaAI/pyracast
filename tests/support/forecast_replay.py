@@ -1,5 +1,6 @@
 import json
 from collections.abc import Callable
+from copy import copy
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, time, timedelta
 from io import StringIO
@@ -261,12 +262,13 @@ class ReplayPlant:
 
 def rewrite(row: MethodIssue, **changes: object) -> MethodIssue:
     """Issues are immutable rows; a test replaces one to model a damaged or late record."""
+    clone = copy(row)
     for name, value in changes.items():
-        setattr(row, name, value)
+        setattr(clone, name, value)
     with transaction.atomic():
-        MethodIssue.objects.filter(pk=row.pk).delete()
-        row.save(force_insert=True)
-    return row
+        MethodIssue.objects.filter(pk=clone.pk).delete()
+        clone.save(force_insert=True)
+    return clone
 
 
 def without(inputs: dict[str, Any], *keys: str) -> dict[str, Any]:

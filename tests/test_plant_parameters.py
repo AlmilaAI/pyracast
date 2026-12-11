@@ -1,4 +1,3 @@
-import json
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date
 from io import StringIO
@@ -17,15 +16,22 @@ from django.test import Client
 from pyracast.accounts.authorization import Member
 from pyracast.errors import DomainError, ErrorCode
 from pyracast.forecasts.validation import validate_binding
+from pyracast.method_forecasts.capacity_save import revise_plant_declaration
 from pyracast.plants.approval import (
     approve_region,
     decide_review,
     fingerprint_of,
     resubmit_region,
 )
-from pyracast.plants.capacity import Values
+from pyracast.plants.capacity import Values, capacity_rows, current_capacity
 from pyracast.plants.management.commands.configure_plant import Command as ConfigurePlant
-from pyracast.plants.models import Plant, PlantConfiguration, PlantEvent, PlantSubmission
+from pyracast.plants.models import (
+    Plant,
+    PlantCapacity,
+    PlantConfiguration,
+    PlantEvent,
+    PlantSubmission,
+)
 from pyracast.plants.operations import create_plant, revise_plant
 from pyracast.plants.parameters import PlantParameters
 from pyracast.plants.serializers import PlantParametersInput
@@ -39,13 +45,16 @@ from tests.support.domain import NOW, FakeAdapter, System, declared_start, make_
 pytestmark = pytest.mark.django_db(transaction=True)
 
 START = date(2025, 10, 23)
-VALUES: dict[str, Any] = {
+PARAM_VALUES: dict[str, Any] = {
     "name": "Plant",
-    "inverter_capacity_mw": 130,
-    "mounting_type": "fixed",
     "production_start": START,
 }
-CAPACITY = Values(100, 130, date(2025, 11, 1))
+VALUES: dict[str, Any] = {
+    **PARAM_VALUES,
+    "inverter_capacity_mw": 130,
+    "mounting_type": "fixed",
+}
+CAPACITY = Values(100, 130, date(2025, 11, 1), mounting_type="fixed", inverter_capacity_mw=130)
 SITE: dict[str, Any] = {
     **VALUES,
     "dc_capacity_mw": 130,
@@ -63,7 +72,7 @@ def declared_plant(*, approved: bool) -> tuple[System, Plant]:
         Member(system.member),
         system.tenant.pk,
         system.region.pk,
-        PlantParameters(**VALUES),
+        PlantParameters(**PARAM_VALUES),
         CAPACITY,
     )
     assert (plant.current_configuration_id is not None) is approved
@@ -152,7 +161,7 @@ def test_two_sessions_saving_from_one_revision_at_once_let_exactly_one_win() -> 
     with ThreadPoolExecutor(max_workers=2) as pool:
         codes = sorted(pool.map(submit, (140, 150)))
     assert codes == [200, 409]
-    assert PlantConfiguration.objects.filter(plant=plant).count() == 2
+    assert PlantCapacity.objects.filter(plant=plant).count() == 2
     plant.refresh_from_db()
     assert plant.parameters_revision == seen + 1
 
@@ -210,18 +219,20 @@ def test_a_plant_rejected_after_returning_to_review_keeps_an_edit_for_its_next_a
     )
     decide_review(system.admin, system.region.pk, "reject", reason="Check the export limit.")
 
-    revise_plant(
+    revise_plant_declaration(
         Member(system.member),
         system.tenant.pk,
         system.region.pk,
         plant.pk,
-        PlantParameters(**{**VALUES, "inverter_capacity_mw": 90}),
+        PlantParameters(**{**PARAM_VALUES, "measurement_basis": "ac_generation"}),
+        inverter_capacity_mw=90,
     )
 
     client = session(system.member)
     edited = listed(client, system)
     assert edited["parameters"]["inverter_capacity_mw"] == 90
-    assert edited["current_configuration"]["inverter_capacity_mw"] == 130
+    assert edited["parameters"]["measurement_basis"] == "ac_generation"
+    assert edited["current_configuration"]["measurement_basis"] == "net_export"
     region = Region.objects.get(pk=system.region.pk)
     resubmit_region(
         Member(system.member), system.tenant.pk, region.pk, expected_revision=region.revision
@@ -231,7 +242,11 @@ def test_a_plant_rejected_after_returning_to_review_keeps_an_edit_for_its_next_a
     plant.refresh_from_db()
     configuration = plant.current_configuration
     assert configuration is not None
-    assert (configuration.binding_id, configuration.inverter_capacity_mw) == (replacement.pk, 90)
+    assert (configuration.binding_id, configuration.measurement_basis) == (
+        replacement.pk,
+        "ac_generation",
+    )
+    assert capacity_rows(current_capacity(plant.pk))[0].inverter_capacity_mw == 90
     assert listed(client, system)["parameters"]["inverter_capacity_mw"] == 90
 
 
@@ -251,13 +266,23 @@ FIELD_ERRORS: list[tuple[dict[str, Any], str]] = [
 @pytest.mark.parametrize(("arguments", "field"), FIELD_ERRORS)
 def test_a_refused_plant_value_names_its_field(arguments: dict[str, Any], field: str) -> None:
     system = make_system()
+    cap_args = {
+        k: v for k, v in arguments.items() if k in ("inverter_capacity_mw", "mounting_type")
+    }
+    param_args = {k: v for k, v in arguments.items() if k not in cap_args}
     with pytest.raises(DomainError) as error:
         create_plant(
             Member(system.member),
             system.tenant.pk,
             system.region.pk,
-            PlantParameters(**{**VALUES, **arguments}),
-            CAPACITY,
+            PlantParameters(**{**PARAM_VALUES, **param_args}),
+            Values(
+                100,
+                130,
+                date(2025, 11, 1),
+                mounting_type=cap_args.get("mounting_type", "fixed"),
+                inverter_capacity_mw=cap_args.get("inverter_capacity_mw", 130),
+            ),
         )
     assert (error.value.code, error.value.field) == ("invalid_request", field)
     assert not Plant.objects.exists()
@@ -304,12 +329,13 @@ def revise_by_command(system: System, plant: Plant, **options: Any) -> str:
 
 def test_the_plant_command_refuses_a_revision_other_than_the_expected_one() -> None:
     system, plant = declared_plant(approved=True)
-    revise_plant(
+    revise_plant_declaration(
         Member(system.member),
         system.tenant.pk,
         system.region.pk,
         plant.pk,
-        PlantParameters(**{**VALUES, "inverter_capacity_mw": 90}),
+        PlantParameters(**PARAM_VALUES),
+        inverter_capacity_mw=90,
     )
     written = declarations(plant)
 
@@ -320,7 +346,7 @@ def test_the_plant_command_refuses_a_revision_other_than_the_expected_one() -> N
     assert plant.parameters_revision == 2
     assert declarations(plant) == written
     assert plant.current_configuration is not None
-    assert plant.current_configuration.inverter_capacity_mw == 90
+    assert capacity_rows(current_capacity(plant.pk))[0].inverter_capacity_mw == 90
 
 
 @pytest.mark.parametrize("expected", [{"expected_revision": 1}, {}], ids=["checked", "unchecked"])
@@ -362,17 +388,17 @@ def test_the_plant_command_prints_the_revision_it_started_from_under_the_plant_l
     system, plant = declared_plant(approved=True)
 
     def save_meanwhile() -> None:
-        revise_plant(
+        revise_plant_declaration(
             Member(system.member),
             system.tenant.pk,
             system.region.pk,
             plant.pk,
             PlantParameters(
                 production_start=declared_start(plant),
-                mounting_type="fixed",
                 name="Plant",
-                inverter_capacity_mw=inverter_capacity_mw,
             ),
+            mounting_type="fixed",
+            inverter_capacity_mw=inverter_capacity_mw,
         )
 
     _, output = behind_open_transaction(save_meanwhile, lambda: revise_by_command(system, plant))
@@ -402,8 +428,8 @@ def test_the_plant_command_refuses_an_unusable_expected_revision_before_writing(
             Member(system.member),
             system.tenant.pk,
             system.region.pk,
-            PlantParameters(production_start=plant_today(), mounting_type="fixed", name="Plant"),
-            Values(100, 140),
+            PlantParameters(production_start=plant_today(), name="Plant"),
+            Values(100, 140, mounting_type="fixed"),
         ).pk
     events = PlantEvent.objects.count()
 
@@ -429,17 +455,33 @@ FIXED: dict[str, Any] = {"name": "P", "mounting_type": "fixed", "production_star
 NUMERIC_FIELDS = ("inverter_capacity_mw",)
 
 
-def _declared_hash(**values: Any) -> str:
+def _declared_hash(inverter_capacity_mw: Any) -> str:
     plant = Plant(pk=1, name="P")
     row = {
         "entry": 1,
         "first_day": "2026-01-10",
         "export_limit_mw": 40.0,
         "dc_capacity_mw": 52.0,
+        "inverter_capacity_mw": inverter_capacity_mw,
         "inverter_station_count": None,
+        "arrays": [],
+        "stations": [],
+        "storage_present": None,
+        "storage_power_mw": None,
+        "storage_energy_mwh": None,
+        "storage_coupling": None,
+        "storage_charges_from_grid": None,
+        "storage_in_licence": None,
+        "storage_in_market_unit": None,
+        "other_generation_present": None,
+        "other_generation_kind": "",
+        "other_generation_power_mw": None,
+        "other_generation_in_licence": None,
+        "other_generation_in_market_unit": None,
+        "provenance": {},
     }
     vars(plant)["capacity_version"] = {"revision": 1, "rows": [row]}
-    return fingerprint_of([(plant, PlantSubmission(**values))])
+    return fingerprint_of([(plant, PlantSubmission(production_start=START))])
 
 
 @pytest.mark.parametrize(
@@ -452,36 +494,30 @@ def _declared_hash(**values: Any) -> str:
 def test_an_integer_and_the_equal_float_are_one_plant_value_and_one_hash(
     field: str, integer: int, number: float
 ) -> None:
-    typed = PlantParameters(**{**FIXED, field: integer})
+    typed = Values(100, 130, mounting_type="fixed", inverter_capacity_mw=integer)
     value = getattr(typed, field)
 
     assert type(value) is float
     assert copysign(1, value) == 1
-    assert json.dumps(typed.declared(), default=str) == json.dumps(
-        PlantParameters(**{**FIXED, field: number}).declared(), default=str
-    )
-    assert _declared_hash(**{field: integer}) == _declared_hash(**{field: number})
+    assert typed == Values(100, 130, mounting_type="fixed", inverter_capacity_mw=number)
+    assert _declared_hash(integer) == _declared_hash(number)
 
 
 @pytest.mark.parametrize("field", NUMERIC_FIELDS)
 def test_a_boolean_stays_refused_as_a_plant_number_and_hashes_apart_from_one(field: str) -> None:
     with pytest.raises(DomainError) as refused:
-        PlantParameters(**{**FIXED, field: True})
+        Values(100, 130, mounting_type="fixed", inverter_capacity_mw=True)
 
     assert refused.value.field == field
-    assert _declared_hash(**{field: True}) != _declared_hash(**{field: 1.0})
+    assert _declared_hash(True) != _declared_hash(1.0)
 
 
 DECLARED = {
-    "inverter_capacity_mw": None,
     "measurement_basis": "net_export",
-    "mounting_type": "fixed",
     "production_start": START,
 }
 PROBES: list[dict[str, Any]] = [
-    *({"inverter_capacity_mw": value} for value in (None, 0, 1e-9, 4, 4.0, INF)),
     *({"measurement_basis": value} for value in ("net_export", "ac_generation", "dc")),
-    *({"mounting_type": value} for value in ("unknown", "fixed", "tracking", "dual_axis")),
 ]
 
 
@@ -543,7 +579,9 @@ def test_stored_checks_the_input_and_the_operation_accept_the_same_plant_values(
                 **values,
             )
         ),
-        "input": PlantParametersInput(data={"name": "P", **values}).is_valid(),
+        "input": PlantParametersInput(
+            data={"name": "P", "mounting_type": "fixed", **values}
+        ).is_valid(),
         "operation": _accepted_by_the_operation(system, plant, values),
     }
     assert len(set(accepted.values())) == 1, accepted
@@ -551,7 +589,7 @@ def test_stored_checks_the_input_and_the_operation_accept_the_same_plant_values(
 
 def _refused_field(name: str) -> str | None:
     try:
-        PlantParameters(production_start=plant_today(), mounting_type="fixed", name=name)
+        PlantParameters(production_start=plant_today(), name=name)
     except DomainError as error:
         return error.field
     return None
@@ -571,7 +609,9 @@ def test_the_typed_value_the_input_and_the_database_accept_the_same_plant_names(
     assert refused in (None, "name")
     accepted = {
         "typed": refused is None,
-        "input": PlantParametersInput(data={"name": name, **DECLARED}).is_valid(),
+        "input": PlantParametersInput(
+            data={"name": name, "mounting_type": "fixed", **DECLARED}
+        ).is_valid(),
         "database": _stored_name(system.region, name),
     }
     assert len(set(accepted.values())) == 1, accepted
@@ -622,7 +662,7 @@ def test_a_site_submission_failing_after_its_location_records_no_creation_event(
         submit_site(
             Member(system.member),
             system.tenant.pk,
-            PlantParameters(**VALUES),
+            PlantParameters(**PARAM_VALUES),
             CAPACITY,
             latitude=41.5,
             longitude=33.5,

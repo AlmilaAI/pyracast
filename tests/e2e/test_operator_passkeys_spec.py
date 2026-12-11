@@ -93,7 +93,7 @@ def test_an_operator_uses_passkeys_in_the_console_under_csp(
     review = submit_site(
         Member(system.member),
         system.tenant.pk,
-        PlantParameters(name="Valley plant", mounting_type="fixed", production_start=DAY),
+        PlantParameters(name="Valley plant", production_start=DAY),
         Values(1, 1),
         latitude=39,
         longitude=36,

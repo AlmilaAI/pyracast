@@ -304,7 +304,7 @@ def test_purge_region_removes_owned_dependencies_and_preserves_shared_quota_ledg
         Member(system.member),
         system.tenant.pk,
         region.pk,
-        PlantParameters(production_start=plant_today(), mounting_type="fixed", name="Other plant"),
+        PlantParameters(production_start=plant_today(), name="Other plant"),
         Values(2, 2),
     )
     other_job = CollectionJob.objects.create(

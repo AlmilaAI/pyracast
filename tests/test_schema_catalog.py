@@ -4,7 +4,13 @@ import pytest
 from django.apps import apps
 from django.db import connection, models
 
-from pyracast.schema_objects import SCHEMA_OBJECTS, CompositeForeignKey, Extension, RowTrigger
+from pyracast.schema_objects import (
+    SCHEMA_OBJECTS,
+    CompositeForeignKey,
+    ConstraintTrigger,
+    Extension,
+    RowTrigger,
+)
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -93,13 +99,18 @@ def test_triggers_and_their_functions_equal_the_declared_schema_objects() -> Non
         (
             item.table,
             item.name,
-            f"CREATE TRIGGER {item.name} {item.timing} ON public.{item.table} "
-            f"FOR EACH ROW EXECUTE FUNCTION {item.function}()",
+            (
+                f"CREATE CONSTRAINT TRIGGER {item.name} {item.timing} ON public.{item.table} "
+                f"{item.defer_clause()} FOR EACH ROW EXECUTE FUNCTION {item.function}()"
+                if isinstance(item, ConstraintTrigger)
+                else f"CREATE TRIGGER {item.name} {item.timing} ON public.{item.table} "
+                f"FOR EACH ROW EXECUTE FUNCTION {item.function}()"
+            ),
             item.function,
             item.body,
         )
         for item in SCHEMA_OBJECTS
-        if isinstance(item, RowTrigger)
+        if isinstance(item, (RowTrigger, ConstraintTrigger))
     }
     with connection.cursor() as cursor:
         cursor.execute(

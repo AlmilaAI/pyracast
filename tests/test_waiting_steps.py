@@ -500,10 +500,8 @@ def test_a_new_configuration_alarms_at_once_on_production_stored_under_it_before
         system.region.pk,
         waiting.pk,
         PlantParameters(
-            production_start=declared_start(waiting),
-            mounting_type="fixed",
+            production_start=declared_start(waiting) - timedelta(days=1),
             name="Plant",
-            inverter_capacity_mw=105,
         ),
     )
     configuration = revised.current_configuration

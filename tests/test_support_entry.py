@@ -198,9 +198,7 @@ def test_entry_with_stale_console_proof_hides_workspace_details(reason: str, unk
         Member(system.member),
         system.tenant.pk,
         system.region.pk,
-        PlantParameters(
-            name="Confidential array", production_start=plant_today(), mounting_type="fixed"
-        ),
+        PlantParameters(name="Confidential array", production_start=plant_today()),
         Values(10, 10),
     )
     client, operator = verified_admin(confirmed=False)

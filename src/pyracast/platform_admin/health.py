@@ -96,6 +96,16 @@ PRESENTATION: Mapping[str, Presentation] = {
         PLANTS,
         "review",
     ),
+    "plants_not_forecast_yet": Presentation(
+        gettext_lazy("Plants not forecast yet"),
+        gettext_lazy(
+            "The layout, export limit or site equipment is not forecast yet. "
+            "Open the plant to review its layout."
+        ),
+        PLANTS,
+        "review",
+        recent=False,
+    ),
     "morning_weather_late": Presentation(
         gettext_lazy("Morning weather data late"),
         gettext_lazy("Some weather data was late on at least 3 mornings in the last 14 days."),

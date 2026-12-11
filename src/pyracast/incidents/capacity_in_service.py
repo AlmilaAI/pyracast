@@ -10,7 +10,6 @@ from django.utils.formats import date_format, localize
 from django.utils.translation import gettext, gettext_lazy
 
 from pyracast.errors import DomainError, ErrorCode
-from pyracast.forecast_method.contract import DatedFacts
 from pyracast.incidents.evidence import IncidentEvidence
 from pyracast.incidents.models import PARTIAL_EFFECTS
 from pyracast.irradiance import local_day_bounds
@@ -22,6 +21,13 @@ if TYPE_CHECKING:
 
 DAY = timedelta(days=1)
 WHOLE_DAYS = gettext_lazy("Choose whole days for stations out or less panel capacity.")
+
+
+@dataclass(frozen=True)
+class DatedInService:
+    first_day: date
+    dc_mw: float
+    export_limit_mw: float | None
 
 
 @dataclass(frozen=True)
@@ -89,7 +95,7 @@ def change_days(rows: Sequence[Row], outages: Iterable[PartialOutage], zone: str
 
 def capacity_in_service(
     rows: Sequence[Row], outages: Sequence[PartialOutage], zone: str
-) -> tuple[DatedFacts, ...]:
+) -> tuple[DatedInService, ...]:
     """One fact per change of the panels in service or the export limit; without partial
     outages these are the plant's dated limits."""
     facts = []
@@ -98,7 +104,7 @@ def capacity_in_service(
         dc_mw = dc_in_service_on(day, row, outages, zone)
         if not isfinite(dc_mw) or dc_mw <= 0:
             raise CapacityInServiceError(day)
-        facts.append(DatedFacts(day, dc_mw, row.export_limit_mw))
+        facts.append(DatedInService(day, dc_mw, row.export_limit_mw))
     return tuple(
         next(run) for _, run in groupby(facts, key=lambda fact: (fact.dc_mw, fact.export_limit_mw))
     )

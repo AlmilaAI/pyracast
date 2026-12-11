@@ -79,6 +79,8 @@ from pyracast.plants.models import (
     MethodIssueStatus,
     Plant,
     PlantCapacity,
+    PlantCapacityArray,
+    PlantCapacityRow,
     PlantConfiguration,
     PlantEvent,
     PlantProductionPlan,
@@ -370,8 +372,8 @@ def _plant_submission(monkeypatch: pytest.MonkeyPatch) -> models.Model:
         Member(system.member),
         system.tenant.pk,
         system.region.pk,
-        PlantParameters(production_start=plant_today(), mounting_type="fixed", name="Plant"),
-        Values(1, 1),
+        PlantParameters(production_start=plant_today(), name="Plant"),
+        Values(1, 1, mounting_type="fixed"),
     )
     return PlantSubmission.objects.get(plant=plant)
 
@@ -461,6 +463,18 @@ def _plant_event(monkeypatch: pytest.MonkeyPatch) -> models.Model:
 
 def _plant_capacity(monkeypatch: pytest.MonkeyPatch) -> models.Model:
     return capacity_of(make_plant(monkeypatch)[1])
+
+
+def _plant_capacity_row(monkeypatch: pytest.MonkeyPatch) -> models.Model:
+    return PlantCapacityRow.objects.filter(
+        capacity=capacity_of(make_plant(monkeypatch)[1])
+    ).earliest("pk")
+
+
+def _plant_capacity_array(monkeypatch: pytest.MonkeyPatch) -> models.Model:
+    return PlantCapacityArray.objects.filter(
+        row__capacity=capacity_of(make_plant(monkeypatch)[1])
+    ).earliest("pk")
 
 
 def _method_issue(monkeypatch: pytest.MonkeyPatch) -> models.Model:
@@ -651,9 +665,11 @@ STORED_VOCABULARIES = (
     ),
     StoredVocabulary(OfficialScheduleBasis, "measurement_basis", _official_schedule_basis),
     StoredVocabulary(PlantSubmission, "measurement_basis", _plant_submission),
-    StoredVocabulary(PlantSubmission, "mounting_type", _plant_submission),
     StoredVocabulary(PlantConfiguration, "measurement_basis", _plant_configuration),
-    StoredVocabulary(PlantConfiguration, "mounting_type", _plant_configuration),
+    StoredVocabulary(PlantCapacityRow, "storage_coupling", _plant_capacity_row),
+    StoredVocabulary(PlantCapacityArray, "placement", _plant_capacity_array),
+    StoredVocabulary(PlantCapacityArray, "mount", _plant_capacity_array),
+    StoredVocabulary(PlantCapacityArray, "thermal_class", _plant_capacity_array),
     StoredVocabulary(PlantProductionPlan, "measurement_basis", _production_plan),
     StoredVocabulary(PlantProductionPlan, "source", _production_plan),
     StoredVocabulary(ProductionObservation, "quality", _observation),
@@ -796,10 +812,9 @@ def _create_plant(monkeypatch: pytest.MonkeyPatch) -> Callable[..., object]:
             PlantParameters(
                 name="Plant",
                 production_start=plant_today(),
-                mounting_type=mounting_type,
                 measurement_basis=measurement_basis,
             ),
-            Values(1, 1),
+            Values(1, 1, mounting_type=mounting_type),
         )
 
     return create
@@ -1095,6 +1110,10 @@ FREE_TEXT = frozenset(
         ("metering.OfficialScheduleUnit", "uevcb_eic"),
         ("metering.OfficialScheduleUnit", "name"),
         ("plants.Plant", "name"),
+        ("plants.PlantCapacityRow", "other_generation_kind"),
+        ("plants.PlantCapacityArray", "other_description"),
+        ("plants.PlantCapacityStation", "name"),
+        ("plants.PlantCapacityStation", "inverter_make"),
         ("plants.PlantConfiguration", "eic"),
         ("plants.PlantConfiguration", "timezone"),
         ("plants.PlantSubmission", "eic"),

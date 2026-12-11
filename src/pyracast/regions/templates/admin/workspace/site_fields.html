@@ -29,7 +29,7 @@
 <fieldset class="group">
   <legend>{% translate "Technical details" %}</legend>
   <div class="field-grid">
-    {% include "admin/workspace/field.html" with field=form.mounting_type %}
+    {% if form.mounting_type %}{% include "admin/workspace/field.html" with field=form.mounting_type %}{% endif %}
     {% include "admin/workspace/field.html" with field=form.eic %}
     {% if form.offers_eic_confirmation %}
     <div class="field field--check field--wide">

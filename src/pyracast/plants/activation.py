@@ -14,7 +14,7 @@ from pyracast.forecasts.history import HISTORY_SELECTION_POLICY
 from pyracast.forecasts.models import SnapshotSourceKind
 from pyracast.plants.automation_state import AutomationCause, set_automation_state
 from pyracast.plants.calibration_runs import current_activation
-from pyracast.plants.capacity import latest_capacity
+from pyracast.plants.capacity import Row, capacity_rows, latest_capacity
 from pyracast.plants.events import record_plant_event
 from pyracast.plants.incident_policy import exclusions_changed
 from pyracast.plants.measurements import production_identity_current
@@ -52,7 +52,12 @@ class Selection:
     active_calibration_id: int | None
 
 
-def _activatable(run: CalibrationRun, configuration: PlantConfiguration, now: datetime) -> bool:
+def _activatable(
+    run: CalibrationRun,
+    configuration: PlantConfiguration,
+    rows: tuple[Row, ...],
+    now: datetime,
+) -> bool:
     return (
         run.binding_id == configuration.binding_id
         and run.status == CalibrationStatus.READY
@@ -67,7 +72,7 @@ def _activatable(run: CalibrationRun, configuration: PlantConfiguration, now: da
         and bool(run.result.get("candidate"))
         and bool(run.result.get("baseline"))
         and run.result.get("policy_version") == POLICY_VERSION
-        and calibration_matches_transfer(run, configuration)
+        and calibration_matches_transfer(run, configuration, rows)
         and run.dataset_manifest.get("selection_policy")
         in (HISTORY_SELECTION_POLICY, ACTUAL_COMPOSITION_POLICY)
         and run.dataset_manifest.get("source_kind") == SnapshotSourceKind.ESTIMATED_ACTUALS
@@ -96,7 +101,7 @@ def activation_blocker(
         return ActivationBlocker.OUTAGE_HISTORY_CHANGED
     if (current.pk if current else None) != run.comparison_activation_id:
         return ActivationBlocker.INCUMBENT_CHANGED
-    if not _activatable(run, configuration, now):
+    if not _activatable(run, configuration, capacity_rows(capacity), now):
         return ActivationBlocker.CALIBRATION_NOT_ACTIVATABLE
     return None
 

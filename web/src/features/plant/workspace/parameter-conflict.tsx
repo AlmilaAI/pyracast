@@ -31,7 +31,9 @@ export function ParameterConflict({ conflict }: { conflict: Conflict }) {
         if (field === "measurement_basis")
             return fields(CHOICES[values.measurement_basis]);
         if (field === "mounting_type")
-            return fields(CHOICES[values.mounting_type]);
+            return values.mounting_type === null
+                ? MISSING
+                : fields(CHOICES[values.mounting_type]);
         if (field === "production_start")
             return format.day(values.production_start);
         if (field === "eic") return values.eic || MISSING;

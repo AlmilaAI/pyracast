@@ -156,7 +156,7 @@ def test_preapproval_edit_lists_later_rows_and_marks_a_duplicate_day_on_the_fiel
         Member(system.member),
         system.tenant.pk,
         system.region.pk,
-        PlantParameters(production_start=plant_today(), mounting_type="fixed", name="Plant"),
+        PlantParameters(production_start=plant_today(), name="Plant"),
         Values(100, 130),
     )
     planned = NOW.date() + timedelta(days=1)
@@ -356,7 +356,7 @@ def test_fixed_panels_show_forecast_availability_before_approval(with_site: bool
         Member(system.member),
         system.tenant.pk,
         system.region.pk,
-        PlantParameters(production_start=plant_today(), name="Fixed plant", mounting_type="fixed"),
+        PlantParameters(production_start=plant_today(), name="Fixed plant"),
         Values(80, 100),
     )
     client, _ = verified_admin()
@@ -624,10 +624,8 @@ def test_approved_plants_explain_why_forecasts_are_unavailable(
         Member(system.member),
         system.tenant.pk,
         system.region.pk,
-        PlantParameters(
-            production_start=plant_today(), name="Approved plant", mounting_type=mounting
-        ),
-        Values(80, 100),
+        PlantParameters(production_start=plant_today(), name="Approved plant"),
+        Values(80, 100, mounting_type=mounting),
     )
     client, _ = verified_admin()
 
@@ -642,7 +640,8 @@ def test_technical_details_omit_an_undeclared_inverter_capacity(site_free: SiteF
     page = site_free.client.get(f"/admin/plants/{site_free.region.pk}/")
 
     assert b"Technical details" in page.content
-    assert b"Inverter capacity (MW AC)" not in page.content
+    assert b"<dt>Inverter capacity (MW AC)</dt>" not in page.content
+    assert b'<td data-label="Inverter capacity (MW AC)">Not known</td>' in page.content
 
 
 def test_plant_forms_ask_for_production_start_before_the_capacity_date(
@@ -771,9 +770,9 @@ def test_adding_a_plant_lands_on_its_page_and_confirms_creation() -> None:
     capacity = PlantCapacityRow.objects.get(capacity__plant__region=region)
     assert (
         capacity.dc_capacity_mw,
-        submission.inverter_capacity_mw,
+        capacity.inverter_capacity_mw,
         capacity.export_limit_mw,
-        submission.mounting_type,
+        capacity.arrays.get().mount,
         submission.production_start,
         submission.submitted_by,
     ) == (12.5, None, 10, "fixed", date(2025, 1, 1), operator)
@@ -945,7 +944,7 @@ def console_plant(*, approved: bool = True) -> tuple[System, Plant]:
         Member(system.member),
         system.tenant.pk,
         system.region.pk,
-        PlantParameters(production_start=plant_today(), mounting_type="fixed", name="Plant"),
+        PlantParameters(production_start=plant_today(), name="Plant"),
         Values(100, 130),
     )
     return system, plant
@@ -969,13 +968,8 @@ def test_details_shown_at_full_precision_are_saved_back_without_a_new_revision()
         Member(system.member),
         system.tenant.pk,
         system.region.pk,
-        PlantParameters(
-            production_start=plant_today(),
-            mounting_type="fixed",
-            name="Plant",
-            inverter_capacity_mw=1.2345678901234567,
-        ),
-        Values(100, 130),
+        PlantParameters(production_start=plant_today(), name="Plant"),
+        Values(100, 130, inverter_capacity_mw=1.2345678901234567),
     )
     client, _ = verified_admin()
     url = f"/admin/plants/{system.region.pk}/details/"
@@ -991,7 +985,10 @@ def test_details_shown_at_full_precision_are_saved_back_without_a_new_revision()
     assert "Nothing changed." in client.get(unchanged["Location"]).content.decode()
     plant.refresh_from_db()
     assert plant.parameters_revision == 1
-    assert PlantSubmission.objects.get(plant=plant).inverter_capacity_mw == 1.2345678901234567
+    assert (
+        PlantCapacityRow.objects.get(capacity__plant=plant).inverter_capacity_mw
+        == 1.2345678901234567
+    )
 
 
 def shown_form(page: str) -> dict[str, str]:
@@ -1077,7 +1074,8 @@ def test_a_location_correction_returns_the_plant_to_review_with_both_audit_event
     )
     assert edited.status_code == 302
     submission = PlantSubmission.objects.get(plant=plant)
-    assert (submission.inverter_capacity_mw, submission.base_configuration_id) == (
+    latest_row = PlantCapacityRow.objects.filter(capacity__plant=plant).latest("capacity__revision")
+    assert (latest_row.inverter_capacity_mw, submission.base_configuration_id) == (
         150,
         plant.current_configuration_id,
     )
@@ -1132,7 +1130,7 @@ def test_a_refused_location_correction_saves_none_of_the_changed_details() -> No
         RegionStatus.PENDING,
     )
     assert Plant.objects.get(pk=plant.pk).name == "Plant"
-    assert PlantSubmission.objects.get(plant=plant).inverter_capacity_mw is None
+    assert PlantCapacityRow.objects.get(capacity__plant=plant).inverter_capacity_mw is None
     assert not RegionLocationChangeRequest.objects.exists()
     assert not AuditEvent.objects.filter(
         region=region, action=AuditAction.LOCATION_CHANGE_REQUESTED
@@ -1147,7 +1145,7 @@ def test_a_stale_details_page_asks_for_a_reload_and_a_plant_in_review_updates_it
         Member(system.member),
         system.tenant.pk,
         system.region.pk,
-        PlantParameters(production_start=plant_today(), mounting_type="fixed", name="Plant"),
+        PlantParameters(production_start=plant_today(), name="Plant"),
         Values(5, 5),
     )
     client, _ = verified_admin()
@@ -1170,9 +1168,10 @@ def test_a_stale_details_page_asks_for_a_reload_and_a_plant_in_review_updates_it
     )
     assert saved.status_code == 302
     submission = PlantSubmission.objects.get(plant=plant)
+    saved_row = PlantCapacityRow.objects.get(capacity__plant=plant, capacity__revision=2)
     assert (
-        PlantCapacityRow.objects.get(capacity__plant=plant, capacity__revision=2).dc_capacity_mw,
-        submission.inverter_capacity_mw,
+        saved_row.dc_capacity_mw,
+        saved_row.inverter_capacity_mw,
         submission.eic,
     ) == (
         7,
@@ -1227,7 +1226,7 @@ def test_a_details_page_saved_after_its_location_moved_to_the_trash_answers_not_
     response = client.post(f"/admin/plants/{system.region.pk}/details/", opened)
 
     assert response.status_code == 404
-    assert PlantSubmission.objects.get(plant=plant).inverter_capacity_mw is None
+    assert PlantCapacityRow.objects.get(capacity__plant=plant).inverter_capacity_mw is None
 
 
 def test_a_details_page_saved_after_its_workspace_was_removed_answers_not_found(
@@ -1251,7 +1250,7 @@ def test_a_details_page_saved_after_its_workspace_was_removed_answers_not_found(
     response = client.post(f"/admin/plants/{system.region.pk}/details/", opened)
 
     assert response.status_code == 404
-    assert PlantSubmission.objects.get(plant=plant).inverter_capacity_mw is None
+    assert PlantCapacityRow.objects.get(capacity__plant=plant).inverter_capacity_mw is None
 
 
 def test_a_details_page_opened_before_an_approval_cannot_save_onto_the_console_plant() -> None:
@@ -1260,7 +1259,7 @@ def test_a_details_page_opened_before_an_approval_cannot_save_onto_the_console_p
         Member(system.member),
         system.tenant.pk,
         system.region.pk,
-        PlantParameters(production_start=plant_today(), mounting_type="fixed", name="Plant"),
+        PlantParameters(production_start=plant_today(), name="Plant"),
         Values(100, 130),
     )
     client, _ = verified_admin()
@@ -1272,7 +1271,10 @@ def test_a_details_page_opened_before_an_approval_cannot_save_onto_the_console_p
 
     assert refused.status_code == 404
     configuration = PlantConfiguration.objects.get(plant=plant)
-    assert (configuration.revision, configuration.inverter_capacity_mw) == (1, None)
+    assert (
+        configuration.revision,
+        PlantCapacityRow.objects.get(capacity__plant=plant).inverter_capacity_mw,
+    ) == (1, None)
 
 
 def test_a_details_save_that_finds_the_plant_approved_under_its_lock_answers_not_found() -> None:
@@ -1281,7 +1283,7 @@ def test_a_details_save_that_finds_the_plant_approved_under_its_lock_answers_not
         Member(system.member),
         system.tenant.pk,
         system.region.pk,
-        PlantParameters(production_start=plant_today(), mounting_type="fixed", name="Plant"),
+        PlantParameters(production_start=plant_today(), name="Plant"),
         Values(100, 130),
     )
     client, operator = verified_admin()
@@ -1293,7 +1295,10 @@ def test_a_details_save_that_finds_the_plant_approved_under_its_lock_answers_not
         save_plant_details(operator, system.region.pk, form)
 
     configuration = PlantConfiguration.objects.get(plant=plant)
-    assert (configuration.revision, configuration.inverter_capacity_mw) == (1, None)
+    assert (
+        configuration.revision,
+        PlantCapacityRow.objects.get(capacity__plant=plant).inverter_capacity_mw,
+    ) == (1, None)
 
 
 CONSOLE_MISTYPED = "This code looks mistyped. Check each character."
@@ -1407,7 +1412,7 @@ def test_plant_details_offer_the_confirmation_only_for_a_new_mistyped_code() -> 
         Member(system.member),
         system.tenant.pk,
         system.region.pk,
-        PlantParameters(production_start=plant_today(), mounting_type="fixed", name="Plant"),
+        PlantParameters(production_start=plant_today(), name="Plant"),
         Values(5, 5),
     )
     PlantSubmission.objects.filter(plant=plant).update(eic="40W0000000000015")
@@ -1445,7 +1450,7 @@ def test_the_console_code_field_takes_a_code_as_it_is_typed() -> None:
         Member(system.member),
         system.tenant.pk,
         system.region.pk,
-        PlantParameters(production_start=plant_today(), mounting_type="fixed", name="Plant"),
+        PlantParameters(production_start=plant_today(), name="Plant"),
         Values(5, 5),
     )
     client, _ = verified_admin()

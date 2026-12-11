@@ -7,9 +7,10 @@ from django.core.exceptions import ObjectDoesNotExist, PermissionDenied, Validat
 from django.core.management.base import BaseCommand, CommandError, CommandParser
 
 from pyracast.accounts.authorization import Member
+from pyracast.method_forecasts.capacity_save import revise_plant_declaration
 from pyracast.plants.capacity import CAPACITY_FIELDS, Values
 from pyracast.plants.models import MountingType
-from pyracast.plants.operations import create_plant, revise_plant_outcome
+from pyracast.plants.operations import create_plant
 from pyracast.plants.parameters import PlantParameters
 from pyracast.regions.models import Region
 
@@ -79,17 +80,21 @@ class Command(BaseCommand):
                         options["export_limit_mw"],
                         options["dc_capacity_mw"],
                         options["capacities_from"],
+                        mounting_type=options["mounting_type"],
+                        inverter_capacity_mw=options["inverter_capacity_mw"],
                     ),
                 )
                 revisions = str(plant.parameters_revision)
             else:
-                outcome = revise_plant_outcome(
+                outcome = revise_plant_declaration(
                     Member(actor),
                     region.tenant_id,
                     region.pk,
                     options["plant_id"],
                     parameters,
                     expected_revision=expected,
+                    mounting_type=options["mounting_type"],
+                    inverter_capacity_mw=options["inverter_capacity_mw"],
                 )
                 plant = outcome.plant
                 revisions = (

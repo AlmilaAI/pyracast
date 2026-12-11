@@ -27,6 +27,7 @@ from pyracast.accounts.security import (
 from pyracast.errors import ErrorCode
 from pyracast.platform_admin import (
     access,
+    layout_views,
     pages,
     passkeys,
     plant_review,
@@ -148,6 +149,11 @@ class PlatformAdminSite(admin.AdminSite):
             (PLANT, partial(plant_review.plant, site=self), "workspace_plant"),
             (f"{PLANT}decision/", plant_review.decision, "workspace_decision"),
             (f"{PLANT}details/", partial(plant_details_page, site=self), "workspace_plant_details"),
+            (
+                f"{PLANT}capacity/<int:entry>/layout/",
+                partial(layout_views.plant_layout_page, site=self),
+                "workspace_plant_layout",
+            ),
             (
                 f"{PLANT}historical-import/",
                 partial(historical_import, site=self),

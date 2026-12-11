@@ -1,6 +1,6 @@
 import json
 import math
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -9,6 +9,7 @@ from astral import Observer, sun
 
 from pyracast.connections.models import SiteBinding
 from pyracast.plants import tracking
+from pyracast.plants.capacity import Row, assumed_array_for_mounting
 from pyracast.plants.models import CalibrationRun, PlantConfiguration
 from pyracast.plants.numerics import MODEL_VERSION
 from pyracast.plants.tracking import MODEL_V1, MODEL_V2, interval_gain, tracking_gain
@@ -139,7 +140,13 @@ def test_v2_interval_gain_equals_main() -> None:
     ] == []
 
 
-def _golden_configuration(name: str) -> PlantConfiguration:
+def _rows(mounting: str) -> tuple[Row, ...]:
+    if mounting == "unknown":
+        return (Row(1, date(2026, 1, 1), None, 130.0, arrays=()),)
+    return (Row(1, date(2026, 1, 1), None, 130.0, arrays=(assumed_array_for_mounting(mounting),)),)
+
+
+def _golden_configuration(name: str) -> tuple[PlantConfiguration, tuple[Row, ...]]:
     mounting = {"fixed": "fixed", "unknown": "unknown"}.get(name, "tracking")
     binding = SiteBinding(
         capacity_kw=1000.0,
@@ -149,23 +156,27 @@ def _golden_configuration(name: str) -> PlantConfiguration:
         longitude=LONGITUDE,
         timezone="Europe/Istanbul",
     )
-    return PlantConfiguration(
-        binding=binding,
-        latitude=LATITUDE,
-        longitude=LONGITUDE,
-        timezone="Europe/Istanbul",
-        mounting_type=mounting,
+    return (
+        PlantConfiguration(
+            binding=binding,
+            latitude=LATITUDE,
+            longitude=LONGITUDE,
+            timezone="Europe/Istanbul",
+        ),
+        _rows(mounting),
     )
 
 
 def _golden_power(row: list[Any], model: str) -> float:
+    configuration, rows = _golden_configuration(row[0])
     return reference_power_mw(
-        _golden_configuration(row[0]),
+        configuration,
         datetime.fromisoformat(row[1]),
         datetime.fromisoformat(row[2]),
         row[3],
         model_version=model,
         dc_capacity_mw=130.0,
+        rows=rows,
     )
 
 
@@ -313,7 +324,6 @@ def _configuration(**binding: object) -> PlantConfiguration:
         latitude=LATITUDE,
         longitude=LONGITUDE,
         timezone="Europe/Istanbul",
-        mounting_type="tracking",
     )
 
 
@@ -329,9 +339,10 @@ def test_geometry_requires_known_dc_capacity_and_bounded_losses(
     binding: dict[str, object],
 ) -> None:
     configuration = _configuration(**binding)
+    tracking_rows = _rows("tracking")
     start = datetime(2026, 6, 21, 5, 0, tzinfo=UTC)
-    assert not tracking_modeled(configuration)
-    assert transfer_model(configuration, None) == MODEL_VERSION
+    assert not tracking_modeled(configuration, tracking_rows)
+    assert transfer_model(configuration, None, tracking_rows) == MODEL_VERSION
     for model in (MODEL_V1, MODEL_V2):
         assert reference_power_mw(
             configuration,
@@ -340,14 +351,15 @@ def test_geometry_requires_known_dc_capacity_and_bounded_losses(
             473.8,
             model_version=model,
             dc_capacity_mw=130.0,
+            rows=tracking_rows,
         ) == pytest.approx(0.4738 * 130)
 
 
 def test_non_tracking_configurations_keep_the_direct_reference_transfer() -> None:
     configuration = _configuration()
-    configuration.mounting_type = "fixed"
+    fixed_rows = _rows("fixed")
     start = datetime(2026, 6, 21, 5, 0, tzinfo=UTC)
-    assert transfer_model(configuration, None) == MODEL_VERSION
+    assert transfer_model(configuration, None, fixed_rows) == MODEL_VERSION
     assert reference_power_mw(
         configuration,
         start,
@@ -355,13 +367,14 @@ def test_non_tracking_configurations_keep_the_direct_reference_transfer() -> Non
         473.8,
         model_version=MODEL_VERSION,
         dc_capacity_mw=130.0,
+        rows=fixed_rows,
     ) == pytest.approx(0.4738 * 130)
 
 
 @pytest.mark.parametrize("mounting", ["tracking", "fixed"])
 def test_an_unknown_recorded_transfer_model_is_refused(mounting: str) -> None:
     configuration = _configuration()
-    configuration.mounting_type = mounting
+    rows = _rows(mounting)
     start = datetime(2026, 6, 21, 5, 0, tzinfo=UTC)
     with pytest.raises(ValueError, match="transfer model"):
         reference_power_mw(
@@ -371,6 +384,7 @@ def test_an_unknown_recorded_transfer_model_is_refused(mounting: str) -> None:
             473.8,
             model_version="tracking-geometry-transfer-v3",
             dc_capacity_mw=130.0,
+            rows=rows,
         )
 
 
@@ -392,6 +406,7 @@ def test_satellite_irradiance_refuses_a_transfer_it_does_not_name(model: str) ->
 def test_a_configuration_without_a_provider_site_has_no_reference_power(model: str) -> None:
     configuration = _configuration()
     configuration.binding = None
+    tracking_rows = _rows("tracking")
     start = datetime(2026, 6, 21, 5, 0, tzinfo=UTC)
     with pytest.raises(ValueError, match="Missing reference site"):
         reference_power_mw(
@@ -401,6 +416,7 @@ def test_a_configuration_without_a_provider_site_has_no_reference_power(model: s
             473.8,
             model_version=model,
             dc_capacity_mw=130.0,
+            rows=tracking_rows,
         )
 
 
@@ -412,11 +428,18 @@ def test_tracking_transfer_applies_the_default_gain_to_loss_free_reference_power
     start = datetime(2026, 6, 21, 5, 0, tzinfo=UTC)
     end = start + timedelta(minutes=30)
     configuration = _configuration()
-    assert tracking_modeled(configuration)
-    model = transfer_model(configuration, None)
+    tracking_rows = _rows("tracking")
+    assert tracking_modeled(configuration, tracking_rows)
+    model = transfer_model(configuration, None, tracking_rows)
     assert model == default
     power = reference_power_mw(
-        configuration, start, end, 473.8, model_version=model, dc_capacity_mw=130.0
+        configuration,
+        start,
+        end,
+        473.8,
+        model_version=model,
+        dc_capacity_mw=130.0,
+        rows=tracking_rows,
     )
     assert power == pytest.approx(0.4738 * 130 * 1.7547, rel=0.01)
     assert power == 0.4738 * 130 * interval_gain(
@@ -424,10 +447,22 @@ def test_tracking_transfer_applies_the_default_gain_to_loss_free_reference_power
     )
     lossy = _configuration(losses_percent=10.0)
     assert reference_power_mw(
-        lossy, start, end, 473.8 * 0.9, model_version=model, dc_capacity_mw=130.0
+        lossy,
+        start,
+        end,
+        473.8 * 0.9,
+        model_version=model,
+        dc_capacity_mw=130.0,
+        rows=tracking_rows,
     ) == pytest.approx(power * 0.9)
     assert reference_power_mw(
-        configuration, start, end, 473.8, model_version=MODEL_VERSION, dc_capacity_mw=130.0
+        configuration,
+        start,
+        end,
+        473.8,
+        model_version=MODEL_VERSION,
+        dc_capacity_mw=130.0,
+        rows=tracking_rows,
     ) == pytest.approx(0.4738 * 130)
 
 
@@ -437,18 +472,22 @@ def test_calibrations_apply_under_the_transfer_family_that_fitted_them(
 ) -> None:
     monkeypatch.setattr(tracking, "DEFAULT_MODEL", default)
     tracker, fixed = _configuration(), _configuration()
-    fixed.mounting_type = "fixed"
+    tracking_rows, fixed_rows = _rows("tracking"), _rows("fixed")
     legacy = CalibrationRun(result={})
     v1 = CalibrationRun(result={"transfer_model": MODEL_V1})
     v2 = CalibrationRun(result={"transfer_model": MODEL_V2})
-    assert calibration_matches_transfer(legacy, fixed)
-    assert not calibration_matches_transfer(legacy, tracker)
+    assert calibration_matches_transfer(legacy, fixed, fixed_rows)
+    assert not calibration_matches_transfer(legacy, tracker, tracking_rows)
     for run in (v1, v2):
-        assert calibration_matches_transfer(run, tracker)
-        assert not calibration_matches_transfer(run, fixed)
-    assert not calibration_matches_transfer(CalibrationRun(result={"transfer_model": 1}), fixed)
+        assert calibration_matches_transfer(run, tracker, tracking_rows)
+        assert not calibration_matches_transfer(run, fixed, fixed_rows)
     assert not calibration_matches_transfer(
-        CalibrationRun(result={"transfer_model": "tracking-geometry-transfer-v3"}), tracker
+        CalibrationRun(result={"transfer_model": 1}), fixed, fixed_rows
+    )
+    assert not calibration_matches_transfer(
+        CalibrationRun(result={"transfer_model": "tracking-geometry-transfer-v3"}),
+        tracker,
+        tracking_rows,
     )
 
 
@@ -458,12 +497,12 @@ def test_a_tracker_plant_keeps_the_version_of_its_calibration_and_takes_the_defa
 ) -> None:
     monkeypatch.setattr(tracking, "DEFAULT_MODEL", default)
     tracker, fixed = _configuration(), _configuration()
-    fixed.mounting_type = "fixed"
+    tracking_rows, fixed_rows = _rows("tracking"), _rows("fixed")
     for recorded in (MODEL_V1, MODEL_V2):
         run = CalibrationRun(result={"transfer_model": recorded})
-        assert transfer_model(tracker, run) == recorded
-        assert transfer_model(fixed, run) == MODEL_VERSION
-    assert transfer_model(tracker, None) == default
-    assert transfer_model(tracker, CalibrationRun(result={})) == default
-    assert transfer_model(fixed, CalibrationRun(result={})) == MODEL_VERSION
+        assert transfer_model(tracker, run, tracking_rows) == recorded
+        assert transfer_model(fixed, run, fixed_rows) == MODEL_VERSION
+    assert transfer_model(tracker, None, tracking_rows) == default
+    assert transfer_model(tracker, CalibrationRun(result={}), tracking_rows) == default
+    assert transfer_model(fixed, CalibrationRun(result={}), fixed_rows) == MODEL_VERSION
     assert tracking.DEFAULT_MODEL in tracking.MODELS

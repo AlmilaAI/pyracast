@@ -37,9 +37,8 @@ VERSIONS = [MODEL_V1, MODEL_V2]
 
 
 def _tracking_plant(monkeypatch: pytest.MonkeyPatch) -> tuple[System, Plant, PlantConfiguration]:
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_plant(monkeypatch, mounting_type="tracking")
     SiteBinding.objects.filter(pk=system.binding.pk).update(dc_capacity_kw=1)
-    PlantConfiguration.objects.filter(plant=plant).update(mounting_type="tracking")
     return system, plant, _configuration(plant)
 
 
@@ -71,14 +70,15 @@ def _new_payload(
     day: date,
     resolution: int,
 ) -> dict[str, object]:
+    rows = rows_at(configuration.plant_id, snapshot.collected_at)
     return forecast_payload(
         configuration,
         snapshot,
         calibration,
         day,
         resolution,
-        model_version=transfer_model(configuration, calibration),
-        rows=rows_at(configuration.plant_id, snapshot.collected_at),
+        model_version=transfer_model(configuration, calibration, rows),
+        rows=rows,
     )
 
 
@@ -98,6 +98,7 @@ def test_new_forecasts_and_calibrations_record_and_use_the_default_version(
     assert issuance.model_version == payload["model_version"] == default
     limit = power_limit(configuration, Row(1, DAY, 100.0, 130.0))
     assert limit is not None
+    rows = rows_at(configuration.plant_id, snapshot.collected_at)
     assert _powers(payload) == [
         min(
             limit,
@@ -108,6 +109,7 @@ def test_new_forecasts_and_calibrations_record_and_use_the_default_version(
                 row["power_kw"],
                 model_version=default,
                 dc_capacity_mw=130.0,
+                rows=rows,
             ),
         )
         for row in snapshot.normalized_intervals
@@ -131,6 +133,7 @@ def test_new_forecasts_and_calibrations_record_and_use_the_default_version(
             0.4,
             model_version=default,
             dc_capacity_mw=130.0,
+            rows=rows,
         )
         for piece in pieces
     ]

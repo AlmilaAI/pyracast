@@ -14,6 +14,7 @@ from django.utils import timezone
 from pyracast.forecast_method import method
 from pyracast.forecast_method.contract import DatedFacts, MeterHour, MethodInput, MethodOutput
 from pyracast.incidents.capacity_in_service import (
+    DatedInService,
     PartialOutage,
     capacity_in_service,
     dc_in_service_on,
@@ -407,7 +408,7 @@ def test_stations_a_row_does_not_count_are_never_scaled_silently(
 def test_a_panel_total_stays_absolute_under_a_later_larger_row() -> None:
     larger = Row(2, TODAY - 5 * DAY, EXPORT, 150, STATIONS)
     facts = capacity_in_service((ROW, larger), (outage(DAY_ONE, panels=120),), ZONE)
-    assert facts == (DatedFacts(FIRST_ROW, DC, EXPORT), DatedFacts(DAY_ONE, 120, EXPORT))
+    assert facts == (DatedInService(FIRST_ROW, DC, EXPORT), DatedInService(DAY_ONE, 120, EXPORT))
 
 
 def test_staggered_reports_of_one_station_count_it_once() -> None:
@@ -420,17 +421,17 @@ def test_staggered_reports_of_one_station_count_it_once() -> None:
         ZONE,
     )
     assert facts == (
-        DatedFacts(FIRST_ROW, DC, EXPORT),
-        DatedFacts(TODAY - 10 * DAY, DC * 27 / 28, EXPORT),
-        DatedFacts(TODAY - 5 * DAY, DC * 26 / 28, EXPORT),
-        DatedFacts(TODAY - 2 * DAY, DC * 27 / 28, EXPORT),
+        DatedInService(FIRST_ROW, DC, EXPORT),
+        DatedInService(TODAY - 10 * DAY, DC * 27 / 28, EXPORT),
+        DatedInService(TODAY - 5 * DAY, DC * 26 / 28, EXPORT),
+        DatedInService(TODAY - 2 * DAY, DC * 27 / 28, EXPORT),
     )
 
 
 def test_without_partial_outages_the_facts_are_the_dated_limits() -> None:
     counted = Row(2, TODAY - 30 * DAY, EXPORT, DC, STATIONS)
     assert capacity_in_service((Row(1, FIRST_ROW, EXPORT, DC), counted), (), ZONE) == (
-        DatedFacts(FIRST_ROW, DC, EXPORT),
+        DatedInService(FIRST_ROW, DC, EXPORT),
     )
 
 
@@ -457,7 +458,7 @@ def test_a_notes_edit_after_a_capacity_correction_keeps_the_panels_in_service(
     assert edited.status_code == 200, edited.content
     rows = capacity_rows(current_capacity(site.plant.pk))
     facts = capacity_in_service(rows, live_partial_outages(site.plant.pk), ZONE)
-    assert facts == (DatedFacts(FIRST_ROW, 126, EXPORT), DatedFacts(DAY_ONE, 120, EXPORT))
+    assert facts == (DatedInService(FIRST_ROW, 126, EXPORT), DatedInService(DAY_ONE, 120, EXPORT))
 
 
 def test_a_capacity_correction_keeps_a_panel_total_below_its_first_days_panels(

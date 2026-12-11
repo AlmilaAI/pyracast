@@ -370,6 +370,9 @@ def test_layout_migration_backfills_shapes_and_reverses() -> None:
             for item in migrated_rows:
                 by_plant.setdefault(item[0], []).append(item)
 
+            def _jsonb(value: Any) -> Any:
+                return json.loads(value) if isinstance(value, str) else value
+
             for tracker_id, expected_entries in (
                 (live_one.pk, [1, 2]),
                 (live_two.pk, [1]),
@@ -378,8 +381,8 @@ def test_layout_migration_backfills_shapes_and_reverses() -> None:
                 rows_for_plant = by_plant[tracker_id]
                 assert [row[1] for row in rows_for_plant] == expected_entries
                 for row in rows_for_plant:
-                    assert row[2:6] == (None, None, None, {})
-                    assert row[6:] == (
+                    assert (*row[2:5], _jsonb(row[5])) == (None, None, None, {})
+                    assert (*row[6:18], _jsonb(row[18])) == (
                         1,
                         Decimal("1.000000"),
                         "ground",
@@ -397,8 +400,8 @@ def test_layout_migration_backfills_shapes_and_reverses() -> None:
 
             for fixed_id, expected_ac in ((fixed_plant.pk, 5.0), (pending_plant.pk, 4.5)):
                 (row,) = by_plant[fixed_id]
-                assert row[2:6] == (expected_ac, None, None, {})
-                assert row[6:] == (
+                assert (*row[2:5], _jsonb(row[5])) == (expected_ac, None, None, {})
+                assert (*row[6:18], _jsonb(row[18])) == (
                     1,
                     Decimal("1.000000"),
                     "ground",
@@ -424,7 +427,7 @@ def test_layout_migration_backfills_shapes_and_reverses() -> None:
                  ORDER BY cap.plant_id, s.number
                 """
             )
-            assert cursor.fetchall() == [
+            assert [(*item[:5], _jsonb(item[5])) for item in cursor.fetchall()] == [
                 (fixed_plant.pk, number, "", None, "", {}) for number in (1, 2, 3)
             ]
 
@@ -726,7 +729,7 @@ def test_migrated_tracker_plant_produces_identical_forecasts_outage_caps_and_ema
                     "mode": row.mode,
                     "facts_sha256": row.inputs["facts_sha256"],
                     "payload_60": {
-                        key: val
+                        key: ({**val, "id": 1} if key == "configuration" else val)
                         for key, val in cast(dict[str, Any], row.payloads)["60"].items()
                         if key != "provenance"
                     },

@@ -114,7 +114,7 @@ from tests.support.outage_scan import (
 )
 from tests.support.plant_capacity import FIRST, MORNING, CapacitySite
 from tests.support.plant_capacity import capacity_site as capacity_site
-from tests.support.plant_operations import make_plant, snapshot_for
+from tests.support.plant_operations import make_plant, set_plant_inverter, snapshot_for
 from tests.support.plant_training import actual_snapshot_for
 from tests.support.provisional_measurements import DAY as SNAPSHOT_DAY
 from tests.support.provisional_measurements import hourly_readings
@@ -592,7 +592,6 @@ def test_a_verified_reconnect_continues_the_meter_and_queues_only_what_it_missed
             site.plant_url,
             {
                 "name": plant.name,
-                "mounting_type": configuration.mounting_type,
                 "production_start": (configuration.production_start - DAY).isoformat(),
                 "expected_revision": plant.parameters_revision,
             },
@@ -940,7 +939,6 @@ def test_a_new_configuration_during_a_disconnect_is_collected_whole_and_once(
         site.plant_url,
         {
             "name": plant.name,
-            "mounting_type": previous.mounting_type,
             "production_start": (previous.production_start - DAY).isoformat(),
             "expected_revision": plant.parameters_revision,
         },
@@ -1968,9 +1966,8 @@ def test_a_plant_measured_by_hand_is_not_held_by_an_open_meter_job(
 ) -> None:
     system, plant, _ = measured_plant(monkeypatch, settings)
     configuration = configuration_of_plant(plant)
-    PlantConfiguration.objects.filter(pk=configuration.pk).update(
-        measurement_basis="ac_generation", inverter_capacity_mw=100
-    )
+    PlantConfiguration.objects.filter(pk=configuration.pk).update(measurement_basis="ac_generation")
+    set_plant_inverter(plant, 100)
     gap = local_day_bounds(HELD_DAY, "Europe/Istanbul")[0] + 12 * HOUR
     ProductionObservation.objects.bulk_create(
         ProductionObservation(

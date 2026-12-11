@@ -378,7 +378,9 @@ for (const language of ["en", "tr"] as const) {
                 ).toHaveCount(0);
                 await expect(
                     detailsPanel.getByText(
-                        tr ? "İnverter gücü (MW AC)" : "Inverter capacity (MW AC)",
+                        tr
+                            ? "İnverter gücü (MW AC)"
+                            : "Inverter capacity (MW AC)",
                         { exact: true },
                     ),
                 ).toHaveCount(0);
@@ -424,11 +426,11 @@ for (const language of ["en", "tr"] as const) {
                     : "Shade avoidance (backtracking)",
             );
             await expect(disclosure).toContainText(
-                tr ? "Modül sıcaklık katsayısı" : "Module temperature coefficient",
+                tr
+                    ? "Modül sıcaklık katsayısı"
+                    : "Module temperature coefficient",
             );
-            await expect(disclosure).toContainText(
-                tr ? "-0,35" : "-0.35",
-            );
+            await expect(disclosure).toContainText(tr ? "-0,35" : "-0.35");
             await expect(disclosure).toContainText("%/°C");
             await expect(disclosure).toContainText(
                 tr ? "Açık raf" : "Open rack",
@@ -512,10 +514,7 @@ for (const language of ["en", "tr"] as const) {
             language,
         });
         await page.goto(settingsPath);
-        const capacity = sectionByHeading(
-            page,
-            tr ? "Kurulu güç" : "Capacity",
-        );
+        const capacity = sectionByHeading(page, tr ? "Kurulu güç" : "Capacity");
         await expect(
             capacity.getByText(tr ? "Henüz belirlenmedi" : "Not set yet"),
         ).toBeVisible();
@@ -726,10 +725,7 @@ for (const language of ["en", "tr"] as const) {
         });
 
         await page.goto(settingsPath);
-        const capacity = sectionByHeading(
-            page,
-            tr ? "Kurulu güç" : "Capacity",
-        );
+        const capacity = sectionByHeading(page, tr ? "Kurulu güç" : "Capacity");
         const detailsPanel = sectionByHeading(
             page,
             tr ? "Teknik bilgiler" : "Technical details",
@@ -838,9 +834,9 @@ test("CapacityEditor shows console-set 0 MW read-only and refuses clearing or ze
     await page.goto(settingsPath);
     const capacity = sectionByHeading(page, "Capacity");
     await capacity.getByRole("button", { name: /MWp/ }).click();
-    await expect(
-        capacity.locator('input[name="export_limit_mw"]'),
-    ).toHaveCount(0);
+    await expect(capacity.locator('input[name="export_limit_mw"]')).toHaveCount(
+        0,
+    );
     await expect(capacity).toContainText("0 MW");
     await capacity
         .getByLabel("Panel capacity (MWp)", { exact: true })

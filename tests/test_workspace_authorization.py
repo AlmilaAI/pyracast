@@ -56,7 +56,7 @@ def test_viewer_cannot_mutate_any_workspace_endpoint(method: str, suffix: str) -
         Member(system.member),
         system.tenant.pk,
         system.region.pk,
-        PlantParameters(production_start=plant_today(), mounting_type="fixed", name="PV"),
+        PlantParameters(production_start=plant_today(), name="PV"),
         Values(1, 1),
     )
     viewer = User.objects.create_user(username="viewer")
@@ -96,7 +96,7 @@ def mutation_calls(system: System, actor: User, plant: Plant) -> list[Callable[[
         lambda: submit_site(
             Member(actor),
             tenant_id,
-            PlantParameters(production_start=plant_today(), mounting_type="fixed", name="New"),
+            PlantParameters(production_start=plant_today(), name="New"),
             Values(1, 1),
             latitude=41,
             longitude=30,
@@ -105,7 +105,7 @@ def mutation_calls(system: System, actor: User, plant: Plant) -> list[Callable[[
             Member(actor),
             tenant_id,
             region_id,
-            PlantParameters(production_start=plant_today(), mounting_type="fixed", name="New"),
+            PlantParameters(production_start=plant_today(), name="New"),
             Values(1, 1),
         ),
         lambda: operations.revise_plant(
@@ -113,7 +113,7 @@ def mutation_calls(system: System, actor: User, plant: Plant) -> list[Callable[[
             tenant_id,
             region_id,
             plant_id,
-            PlantParameters(production_start=plant_today(), mounting_type="fixed", name="Changed"),
+            PlantParameters(production_start=plant_today(), name="Changed"),
         ),
         lambda: import_observations(
             Member(actor),
@@ -157,7 +157,7 @@ def test_application_mutations_require_current_workspace_administrator(identity:
         Member(system.member),
         system.tenant.pk,
         system.region.pk,
-        PlantParameters(production_start=plant_today(), mounting_type="fixed", name="PV"),
+        PlantParameters(production_start=plant_today(), name="PV"),
         Values(1, 1),
     )
     if identity in {"demoted", "inactive"}:

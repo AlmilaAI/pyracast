@@ -1,8 +1,7 @@
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import date
-from math import isfinite
-from typing import TYPE_CHECKING, NoReturn, Self, TypeIs
+from typing import TYPE_CHECKING, NoReturn, Self
 
 from django.utils.translation import gettext_lazy as _
 
@@ -11,7 +10,6 @@ from pyracast.errors import DomainError, ErrorCode
 from pyracast.plants.models import (
     CONFIGURATION_PARAMETERS,
     MeasurementBasis,
-    MountingType,
     Plant,
     PlantConfiguration,
     PlantSubmission,
@@ -55,30 +53,18 @@ def without_negative_zero[T](value: T) -> T | float:
     return value
 
 
-def _finite(value: object) -> TypeIs[float]:
-    return isinstance(value, int | float) and not isinstance(value, bool) and isfinite(value)
-
-
 @dataclass(frozen=True)
 class PlantParameters:
     name: str
     production_start: date
-    mounting_type: str
     eic: str = ""
-    inverter_capacity_mw: float | None = None
     measurement_basis: str = MeasurementBasis.NET_EXPORT
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "name", require_name(self.name))
-        inverter = self.inverter_capacity_mw
-        if inverter is not None and not (_finite(inverter) and inverter > 0):
-            _refuse("inverter_capacity_mw", CAPACITY_REFUSED)
         if self.measurement_basis not in MeasurementBasis.values:
             _refuse("measurement_basis", _("Choose a meter point."))
-        if self.mounting_type not in MountingType.values:
-            _refuse("mounting_type", MOUNTING_REQUIRED)
         object.__setattr__(self, "eic", require_eic_format(self.eic))
-        object.__setattr__(self, "inverter_capacity_mw", without_negative_zero(inverter))
 
     def declared(self) -> dict[str, object]:
         return {field: getattr(self, field) for field in CONFIGURATION_PARAMETERS}

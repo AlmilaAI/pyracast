@@ -323,7 +323,10 @@
             "net_export": "Şebekeye verilen enerji",
             "ac_generation": "İnverter çıkışındaki üretim",
             "fixed": "Sabit",
-            "tracking": "Tek eksenli takip"
+            "tracking": "Tek eksenli takip",
+            "dual_axis": "Çift eksenli takip",
+            "other": "Diğer",
+            "multiple_arrays": "Çoklu dizi"
         },
         "files": {
             "outages": "kesintiler",

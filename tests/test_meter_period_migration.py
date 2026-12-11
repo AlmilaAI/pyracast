@@ -281,7 +281,6 @@ def held_with_earlier_facts(
             plant.pk,
             PlantParameters(
                 production_start=date(2025, 10, 22),
-                mounting_type="fixed",
                 name=plant.name,
                 eic="",
             ),

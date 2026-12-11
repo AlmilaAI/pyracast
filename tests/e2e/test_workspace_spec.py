@@ -64,11 +64,11 @@ def test_a_member_configures_plants_production_and_forecast_mail(
     )
     configuration = plant.current_configuration
     assert configuration is not None
-    assert capacity_of(plant).rows.get().dc_capacity_mw == 130
-    assert configuration.inverter_capacity_mw == 100
-    assert capacity_of(plant).rows.get().export_limit_mw == 100
+    row = capacity_of(plant).rows.get()
+    assert row.dc_capacity_mw == 130
+    assert row.export_limit_mw == 100
     assert configuration.revision == 2
-    assert configuration.mounting_type == "fixed"
+    assert row.arrays.get().mount == "fixed"
     system.region.refresh_from_db()
     assert system.region.deleted_at is None
     revisions = list(ProductionObservation.objects.filter(plant=plant).order_by("id"))

@@ -554,6 +554,7 @@ def test_site_free_outage_scan_uses_its_approved_configuration_location(
         return 45.0
 
     monkeypatch.setattr("pyracast.method_forecasts.outage_sources.elevation", above_horizon)
+    rows = capacity_rows(capacity_of(configuration.plant))
     hours = comparable_day(
         configuration,
         FORECAST_DAY,
@@ -561,6 +562,7 @@ def test_site_free_outage_scan_uses_its_approved_configuration_location(
         ReferenceHours({}, None),
         source=OutageReferenceSource.SATELLITE,
         dc_capacity_mw=130.0,
+        rows=rows,
     )
     assert len(hours) == 24
     assert (hours[0].starts_at, hours[-1].ends_at) == (local_start, local_end)
@@ -570,9 +572,8 @@ def test_site_free_outage_scan_uses_its_approved_configuration_location(
             local_start,
             local_end,
             OUTAGE_TICK,
-            capacity_in_service(
-                capacity_rows(capacity_of(configuration.plant)), (), configuration.timezone
-            ),
+            capacity_in_service(rows, (), configuration.timezone),
+            rows,
         )
         == {}
     )

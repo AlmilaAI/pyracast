@@ -3,7 +3,7 @@
     "firstLoad": {
         "/app": 672528,
         "/app/w/[tenantId]": 714682,
-        "/app/w/[tenantId]/plants/[siteId]/[section]": 796579
+        "/app/w/[tenantId]/plants/[siteId]/[section]": 814047
     },
     "onDemand": {
         "Outages": 19200,

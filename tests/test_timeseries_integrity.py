@@ -45,7 +45,6 @@ def owners() -> tuple[System, PlantConfiguration, PlantConfiguration]:
     )
     first = PlantConfiguration.objects.create(
         production_start=plant_today(),
-        mounting_type="fixed",
         region_id=plant.region_id,
         plant=plant,
         binding=system.binding,
@@ -58,7 +57,6 @@ def owners() -> tuple[System, PlantConfiguration, PlantConfiguration]:
     )
     second = PlantConfiguration.objects.create(
         production_start=plant_today(),
-        mounting_type="fixed",
         region_id=other.region_id,
         plant=other,
         binding=other_binding,
@@ -114,7 +112,6 @@ def test_configuration_creation_requires_one_region_owner(
         "timezone": first.timezone,
         "revision": 2,
         "production_start": first.production_start,
-        "mounting_type": first.mounting_type,
         "created_by": system.member,
     }
     values[field] = getattr(second, field)

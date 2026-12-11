@@ -24,7 +24,7 @@ from pyracast.metering.models import (
 )
 from pyracast.openmeteo.series import Point
 from pyracast.plants.capacity import check_rows, plant_capacity
-from pyracast.plants.layout import method_served_declaration
+from pyracast.plants.layout import method_serves_rows
 from pyracast.plants.measurements import select_plant_meter
 from pyracast.plants.models import (
     Plant,
@@ -82,7 +82,7 @@ def history_site(
     if approval is None and not method_served_at_approved_location(plant, region):
         return None
     record = approval if approval is not None else plant.current_configuration
-    if record is None or not method_served_declaration(record):
+    if record is None:
         return None
     if isinstance(record, PlantConfiguration) and record.timezone != region.timezone:
         return None
@@ -92,6 +92,8 @@ def history_site(
         revision, rows = plant_capacity(plant)
         check_rows(rows, today, record.production_start)
     except PlantCapacity.DoesNotExist, DomainError:
+        return None
+    if not method_serves_rows(rows):
         return None
     horizon_day = through.astimezone(zone).date() if through is not None else today
     first = max(horizon_day - ANNUAL_WINDOW, record.production_start, rows[0].first_day)

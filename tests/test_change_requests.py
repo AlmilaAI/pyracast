@@ -402,10 +402,8 @@ def test_incident_overlap_and_configuration_change_are_derived_conflicts(
     revise_plant(
         *case.scope(case.system.member),
         PlantParameters(
-            production_start=declared_start(case.plant),
-            mounting_type="fixed",
+            production_start=declared_start(case.plant) - timedelta(days=1),
             name="Plant",
-            inverter_capacity_mw=150,
         ),
     )
     with pytest.raises(ConflictError, match="changed after this change request was sent"):

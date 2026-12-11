@@ -54,8 +54,8 @@ from pyracast.plants.approval import (
     fingerprint_of,
 )
 from pyracast.plants.capacity import in_force, local_day, plant_capacity, row_state
-from pyracast.plants.layout import method_served_declaration
-from pyracast.plants.models import Plant, PlantSubmission
+from pyracast.plants.layout import is_single_fixed_array, layout_refusal
+from pyracast.plants.models import MethodIssueStatus, Plant, PlantSubmission
 from pyracast.plants.parameters import declaration
 from pyracast.platform_admin.forms import (
     BindingActionForm,
@@ -488,7 +488,6 @@ def _render(request: HttpRequest, site: PlatformAdminSite, page: PlantPage) -> T
         and page.region.approved_revision == page.region.revision
     )
     configuration = primary_plant.current_configuration if primary_plant is not None else None
-    served = method_served_declaration(configuration)
     stale_review = page.setup_form.has_error(NON_FIELD_ERRORS, RELOAD_PLANT) or (
         page.action_form.has_error(NON_FIELD_ERRORS, RELOAD_PLANT)
     )
@@ -500,11 +499,17 @@ def _render(request: HttpRequest, site: PlatformAdminSite, page: PlantPage) -> T
     now = timezone.now()
     today = local_day(now, page.region.timezone)
     current = in_force(rows, today)
+    effective_row = current or (rows[-1] if rows else None)
+    refusal = layout_refusal(rows) if rows else None
+    served = configuration is not None and bool(rows) and refusal is None
+    fixed_panels = (
+        refusal == MethodIssueStatus.UNSUPPORTED_MOUNTING
+        and effective_row is not None
+        and is_single_fixed_array((effective_row,))
+    )
+    layout_not_forecast_yet = bool(rows) and refusal is not None and not fixed_panels
     approvable = (page.region.status, RegionStatus.APPROVED) in TRANSITIONS
     can_approve = not blockers if binding else any(record is not None for _plant, record in shown)
-    fixed_panels = any(
-        record is not None and not method_served_declaration(record) for _plant, record in shown
-    )
     quote = (
         approval_estimate(shown, now)
         if approvable and not stale_review and (binding or can_approve)
@@ -514,6 +519,7 @@ def _render(request: HttpRequest, site: PlatformAdminSite, page: PlantPage) -> T
         identifier
         for enabled, identifier in (
             (fixed_panels, "fixed-panel-forecast-hint"),
+            (layout_not_forecast_yet, "layout-forecast-hint"),
             (bool(blockers), "approve-hint"),
             (quote is not None, "weather-approval-estimate"),
         )
@@ -544,6 +550,7 @@ def _render(request: HttpRequest, site: PlatformAdminSite, page: PlantPage) -> T
                 shown_plant.current_configuration_id is None for shown_plant, _record in shown
             ),
             "fixed_panels": fixed_panels,
+            "layout_not_forecast_yet": layout_not_forecast_yet,
             "weather_approval": quote,
             "approval_descriptions": approval_descriptions,
             "binding": binding,
@@ -553,7 +560,10 @@ def _render(request: HttpRequest, site: PlatformAdminSite, page: PlantPage) -> T
             "official_schedules_available": primary_plant is not None
             and approved
             and page.region.timezone == TIMEZONE.key,
-            "fixed_forecasts_unavailable": approved and configuration is not None and not served,
+            "fixed_forecasts_unavailable": approved and configuration is not None and fixed_panels,
+            "layout_forecasts_unavailable": (
+                approved and configuration is not None and layout_not_forecast_yet
+            ),
             "forecast_details_missing": approved
             and served
             and not Plant.objects.forecast_enrollment(page.region.pk),

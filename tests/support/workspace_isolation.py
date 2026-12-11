@@ -817,7 +817,6 @@ def _plant_parameters(objects: WorkspaceObjects, name: str) -> dict[str, Any]:
     assert configuration is not None
     return {
         "name": name,
-        "mounting_type": configuration.mounting_type,
         "production_start": configuration.production_start.isoformat(),
     }
 
@@ -1101,8 +1100,26 @@ CASES: Mapping[tuple[str, str], IsolationCase] = {
                 ),
                 Outcome(
                     200,
-                    stored=lambda objects: capacity_rows(capacity_of(objects.plant)),
-                    stored_as=lambda _objects: (*ROWS[:-1], CORRECTED_ROW),
+                    stored=lambda objects: tuple(
+                        (
+                            row.entry,
+                            row.first_day,
+                            row.export_limit_mw,
+                            row.dc_capacity_mw,
+                            row.inverter_station_count,
+                        )
+                        for row in capacity_rows(capacity_of(objects.plant))
+                    ),
+                    stored_as=lambda _objects: tuple(
+                        (
+                            row.entry,
+                            row.first_day,
+                            row.export_limit_mw,
+                            row.dc_capacity_mw,
+                            row.inverter_station_count,
+                        )
+                        for row in (*ROWS[:-1], CORRECTED_ROW)
+                    ),
                 ),
                 unknown=INVALID,
                 name="correct",

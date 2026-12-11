@@ -77,7 +77,6 @@ def plant_system(*, language: str | None = None, approved: bool = False) -> Syst
     plant = Plant.objects.create(region=system.region, name="Kayseri solar park")
     PlantSubmission.objects.create(
         production_start=plant_today(),
-        mounting_type="fixed",
         plant=plant,
         submitted_by=system.member,
     )

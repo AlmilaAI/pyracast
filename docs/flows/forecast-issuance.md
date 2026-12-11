@@ -4,8 +4,15 @@ Each morning `src/pyracast/method_forecasts/` issues the customer forecast per p
 the day after; the method itself is in [FORECAST_METHOD.md](../FORECAST_METHOD.md#weather-to-power-chain).
 
 ## When a morning runs
-- A tracking plant is forecast once a platform administrator has saved its forecast details for its current
-  weather grid cell and its approved location is in a supported time zone.
+- One predicate (`pyracast.plants.layout.layout_refusal`) governs every undated forecast reader (morning
+  runtime, retrospective calculations, forecast-details enrollment, weather-history eligibility and
+  reconciliation, and plant review): a plant is forecast once every capacity row holds one `OPEN_BLEND_V2_TRACKER`
+  array with a positive export limit and neither storage nor other generation declared present, its forecast
+  details are saved for the current weather grid cell, and its approved location is in a supported time zone.
+- Rows with zero or unknown export limit are refused with `UNSUPPORTED_EXPORT_LIMIT`; rows with storage or
+  other generation declared present are refused with `UNSUPPORTED_SITE_EQUIPMENT` (unknown/migrated presence
+  stays served); every other unmodelled array layout is refused with `UNSUPPORTED_MOUNTING`. Approved plants
+  that fail the predicate appear under the non-alarm `plants_not_forecast_yet` review check in the console.
 - Each morning has one job at a fixed UTC reference (`src/pyracast/update_clock.py`): window checks, then
   catch-up checks that can still issue a missing day. A location change ends the job; committed issues stay.
 - A morning missed in downtime still runs: the dispatcher opens its job until the reference's local midnight,
@@ -31,8 +38,9 @@ the day after; the method itself is in [FORECAST_METHOD.md](../FORECAST_METHOD.m
 - A refused weather key stops requests for the rest of the morning and days are computed from stored weather;
   a provider wait is never shortened.
 - Issues are immutable and pin the facts, capacity and weather digests they used, a digest of the dated facts
-  (one per change of panel capacity in service or export limit: a row that changes only the station count
-  adds none)
+  (`facts_sha256`, one per change of panel capacity in service or export limit: a row that changes only the
+  station count adds none), a digest of the canonical dated layout (`layout_sha256`, checked on replay when
+  present on the recorded issue so pre-layout issues stay valid),
   and the outage revisions they read as known at the meter's cutoff (the slot, or a past-day estimate's own
   time). A replay reads those revisions, never a time filter, so a later edit of a record changes no past
   issue; an issue made before outage pinning replays with the records known at its cutoff.

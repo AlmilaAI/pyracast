@@ -42,7 +42,7 @@ def test_outage_rules_answer_their_own_codes_and_fields() -> None:
         Member(system.member),
         system.tenant.pk,
         system.region.pk,
-        PlantParameters(production_start=plant_today(), mounting_type="fixed", name="PV"),
+        PlantParameters(production_start=plant_today(), name="PV"),
         Values(1, 1),
     )
     client = signed_in(system.member)
@@ -260,7 +260,7 @@ def test_outage_operations_key_each_invalid_value_by_field() -> None:
         Member(system.member),
         system.tenant.pk,
         system.region.pk,
-        PlantParameters(production_start=plant_today(), mounting_type="fixed", name="PV"),
+        PlantParameters(production_start=plant_today(), name="PV"),
         Values(1, 1),
     )
     scope = (Member(system.member), system.tenant.pk, system.region.pk, plant.pk)

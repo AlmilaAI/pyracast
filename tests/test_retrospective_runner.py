@@ -43,7 +43,7 @@ from pyracast.orchestration.kinds import (
     WORKER_QUEUES,
     register_actors,
 )
-from pyracast.plants.models import CalibrationRun, MethodIssue, MountingType, PlantConfiguration
+from pyracast.plants.models import CalibrationRun, MethodIssue, MountingType
 from pyracast.regions.models import Region, RegionStatus
 from pyracast.trash import trash_region
 from pyracast.update_clock import morning_of, update_windows
@@ -57,6 +57,7 @@ from tests.support.method_issues import (
     pending_slot,
     recorded_access,
 )
+from tests.support.plant_operations import set_plant_mounting
 from tests.support.rabbitmq import install_fake_rabbitmq
 from tests.support.retrospective import (
     DAY,
@@ -532,9 +533,7 @@ def newer_request_facts(system: System, monkeypatch: pytest.MonkeyPatch) -> Plan
         available_at=NOW - timedelta(days=1),
         status="succeeded",
     )
-    PlantConfiguration.objects.filter(pk=configuration_id).update(
-        mounting_type=MountingType.TRACKING
-    )
+    set_plant_mounting(other, MountingType.TRACKING)
     other.refresh_from_db()
     other_facts = enroll(system, other, monkeypatch, at=NOW)
     return other_facts

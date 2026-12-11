@@ -7,13 +7,20 @@ from django.core.management import CommandError, call_command
 from django.test import Client
 from django.utils import timezone
 
-from pyracast.accounts.authorization import Member
+from pyracast.accounts.authorization import Member, Platform
 from pyracast.errors import DomainError, ErrorCode, ForbiddenError
 from pyracast.hosted_weather.models import HostedRun
+from pyracast.method_forecasts.capacity_save import save_capacity
 from pyracast.plants.approval import approve_region
-from pyracast.plants.capacity import Values
-from pyracast.plants.models import Plant, PlantMethodFacts
-from pyracast.plants.operations import create_plant, revise_plant
+from pyracast.plants.capacity import (
+    DeclareLayout,
+    OtherGenerationSpec,
+    StorageSpec,
+    Values,
+    assumed_array_for_mounting,
+)
+from pyracast.plants.models import MountingType, Plant, PlantMethodFacts
+from pyracast.plants.operations import create_plant
 from pyracast.plants.parameters import PlantParameters
 from pyracast.regions.operations import approve_location_change, request_location_change
 from tests.support.admin_setup import form_fields, plant_without_declaration
@@ -44,10 +51,8 @@ def approved_plant(
         Member(system.member),
         system.tenant.pk,
         system.region.pk,
-        PlantParameters(
-            production_start=first_day, name="Approved plant", mounting_type=mounting_type
-        ),
-        Values(80, 100, first_day),
+        PlantParameters(production_start=first_day, name="Approved plant"),
+        Values(80, 100, first_day, mounting_type=mounting_type),
     )
     return system, plant
 
@@ -329,13 +334,21 @@ def test_a_forecast_details_save_asks_for_reload_after_settings_switch_to_fixed_
     client, _ = verified_admin()
     path = f"/admin/plants/{system.region.pk}/"
     opened = shown_fields(client, path) | save_values()
-    revise_plant(
-        Member(system.member),
+    save_capacity(
+        Platform(system.admin),
         system.tenant.pk,
         system.region.pk,
         plant.pk,
-        PlantParameters(name=plant.name, production_start=START, mounting_type="fixed"),
-        expected_revision=plant.parameters_revision,
+        1,
+        DeclareLayout(
+            entry=1,
+            export_limit_mw=80.0,
+            inverter_capacity_mw=None,
+            arrays=(assumed_array_for_mounting(MountingType.FIXED),),
+            stations=(),
+            storage=StorageSpec(),
+            other_generation=OtherGenerationSpec(),
+        ),
     )
 
     refused = client.post(path, opened)

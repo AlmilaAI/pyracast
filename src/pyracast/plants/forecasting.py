@@ -37,11 +37,19 @@ SUMMARY_FIGURES = ("energy_mwh", "partial_energy_mwh", "coverage_fraction")
 
 
 def power_limit(configuration: PlantConfiguration, capacity: Row) -> float | None:
-    limits = [configuration.inverter_capacity_mw]
+    limits = [capacity.inverter_capacity_mw]
     if configuration.measurement_basis == "net_export":
         limits.append(capacity.export_limit_mw)
     known = [value for value in limits if value is not None]
     return min(known) if known else None
+
+
+def physical_power_ceiling_mw(capacity: Row) -> float:
+    return (
+        min(capacity.dc_capacity_mw, capacity.inverter_capacity_mw)
+        if capacity.inverter_capacity_mw is not None
+        else capacity.dc_capacity_mw
+    )
 
 
 def power_ceiling_mw(configuration: PlantConfiguration, capacity: Row) -> float:
@@ -78,6 +86,7 @@ def power_intervals(
                     power,
                     model_version=model_version,
                     dc_capacity_mw=installed.dc_capacity_mw,
+                    rows=rows,
                 ),
             )
         )
@@ -102,7 +111,12 @@ def _source_row(row: object) -> tuple[datetime, datetime, float | None]:
     return datetime.fromisoformat(start), datetime.fromisoformat(end), power
 
 
-def _fits(run: CalibrationRun, configuration: PlantConfiguration, as_of: datetime) -> bool:
+def _fits(
+    run: CalibrationRun,
+    configuration: PlantConfiguration,
+    as_of: datetime,
+    rows: tuple[Row, ...],
+) -> bool:
     return (
         run.configuration_id == configuration.pk
         and run.binding_id == configuration.binding_id
@@ -113,11 +127,16 @@ def _fits(run: CalibrationRun, configuration: PlantConfiguration, as_of: datetim
         and run.completed_at <= as_of
         and run.cutoff_at <= as_of
         and run.created_at <= as_of
-        and calibration_matches_transfer(run, configuration)
+        and calibration_matches_transfer(run, configuration, rows)
     )
 
 
-def calibration_at(configuration: PlantConfiguration, as_of: datetime) -> CalibrationRun | None:
+def calibration_at(
+    configuration: PlantConfiguration,
+    as_of: datetime,
+    *,
+    rows: tuple[Row, ...],
+) -> CalibrationRun | None:
     activation = (
         CalibrationActivation.objects.select_related(
             "calibration__binding", "calibration__configuration"
@@ -129,7 +148,7 @@ def calibration_at(configuration: PlantConfiguration, as_of: datetime) -> Calibr
     if activation is None or activation.calibration is None:
         return None
     run = activation.calibration
-    return run if _fits(run, configuration, as_of) else None
+    return run if _fits(run, configuration, as_of, rows) else None
 
 
 def forecast_daylight(
@@ -158,7 +177,7 @@ def configuration_payload(configuration: PlantConfiguration, capacity: Row) -> d
         "id": configuration.pk,
         "revision": configuration.revision,
         "dc_capacity_mw": capacity.dc_capacity_mw,
-        "inverter_capacity_mw": configuration.inverter_capacity_mw,
+        "inverter_capacity_mw": capacity.inverter_capacity_mw,
         "export_limit_mw": capacity.export_limit_mw,
         "measurement_basis": configuration.measurement_basis,
     }
@@ -200,7 +219,7 @@ def forecast_payload(
         (
             "unvalidated_reference_transfer",
             "assumed_tracker_geometry"
-            if tracking_modeled(configuration)
+            if tracking_modeled(configuration, rows)
             else "geometry_not_modeled",
         )
     )
