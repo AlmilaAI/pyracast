@@ -10,6 +10,7 @@ from pyracast.db import choices_check
 from pyracast.eic import EIC_PATTERN
 from pyracast.metering.market_calls import MarketCall
 from pyracast.plants.events import DisconnectCause
+from pyracast.plants.models import active_plant
 
 EIC_LOCK_SPACE = 0x50594549
 
@@ -90,11 +91,11 @@ class PlantCodeProposalQuerySet[M: PlantCodeProposal = PlantCodeProposal, Row = 
         )
         competing = Exists(
             PlantCodeProposal.objects.filter(
+                active_plant("plant__"),
                 retired_at__isnull=True,
                 manual_only=False,
                 outcome=LookupOutcome.MATCHED,
                 eic=OuterRef("eic"),
-                plant__region__deleted_at__isnull=True,
             ).exclude(plant_id=OuterRef("plant_id"))
         )
         last_tenant = Subquery(
