@@ -1,21 +1,14 @@
 "use client";
-import { useTranslations } from "next-intl";
+import { useLocale, useTranslations } from "next-intl";
 import { useFormat } from "@/lib/format/use-format";
+import { contactEmail } from "@/lib/public-metadata";
 import type { components } from "@/lib/schema";
 import type { CapacityRow } from "./capacity-rows";
+import { formatLayoutDirection } from "./layout-direction";
 
 type LayoutArray = components["schemas"]["CapacityArrayOutput"];
 type LayoutStation = components["schemas"]["CapacityStationOutput"];
 type FieldSource = "assumed" | "derived";
-
-const cardinalDirections: Record<number, "north" | "east" | "south" | "west"> =
-    {
-        0: "north",
-        90: "east",
-        180: "south",
-        270: "west",
-        360: "north",
-    };
 
 function hasAssumedSource(row: CapacityRow): boolean {
     const maps = [
@@ -41,55 +34,65 @@ function arrayHasDetails(array: LayoutArray): boolean {
     );
 }
 
-export function InForceLayout({ row }: { row: CapacityRow | undefined }) {
+export function InForceLayout({
+    row,
+    forecastAvailable,
+}: {
+    row: CapacityRow | undefined;
+    forecastAvailable: boolean;
+}) {
     const t = useTranslations("PlantLayout");
+    const locale = useLocale();
     const format = useFormat();
 
     if (!row) {
         return (
             <div className="capacity-layout">
+                {!forecastAvailable && (
+                    <p className="fine field-warning capacity-layout-forecast-notice">
+                        {t("forecastsNotYetAvailable")}
+                    </p>
+                )}
                 <p className="capacity-layout-empty">{t("notSetYet")}</p>
             </div>
         );
     }
 
     const badge = (source: FieldSource | undefined): string =>
-        source ? ` ${t(`badge.${source}`)}` : "";
-
-    const directionText = (azimuth: number): string => {
-        const deg = format.recorded(azimuth);
-        const cardinal = cardinalDirections[azimuth];
-        return cardinal
-            ? t(`direction.${cardinal}`, { deg })
-            : t("direction.other", { deg });
-    };
+        source === "assumed" ? ` ${t("assumedBadge")}` : "";
 
     const arrayLine = (array: LayoutArray): string => {
         const parts: string[] = [];
-        if (row.arrays.length > 1)
+        const multiGroup = row.arrays.length > 1;
+        if (multiGroup)
             parts.push(t("arrayNumber", { number: array.position }));
-        parts.push(
-            `${t(`placement.${array.placement}`)}${badge(array.field_sources.placement)}`,
-        );
         const mountLabel =
             array.mount === "other" && array.other_description
                 ? `${t("mount.other")}: ${array.other_description}`
                 : t(`mount.${array.mount}`);
         parts.push(`${mountLabel}${badge(array.field_sources.mount)}`);
+        parts.push(
+            `${t(`placement.${array.placement}`)}${badge(array.field_sources.placement)}`,
+        );
         const shareValue = Number(array.dc_share);
-        if (Number.isFinite(shareValue)) {
+        if (multiGroup && Number.isFinite(shareValue)) {
+            if (Number.isFinite(row.dc_capacity_mw) && row.dc_capacity_mw > 0) {
+                parts.push(
+                    `${format.computed(row.dc_capacity_mw * shareValue)}\u00a0MWp`,
+                );
+            }
             parts.push(
                 `${format.percent(shareValue, 2)}${badge(array.field_sources.dc_share)}`,
             );
         }
         if (array.tilt !== null) {
             parts.push(
-                `${format.recorded(array.tilt)}°${badge(array.field_sources.tilt)}`,
+                `${t("tilt", { deg: format.recorded(array.tilt) })}${badge(array.field_sources.tilt)}`,
             );
         }
         if (array.azimuth !== null) {
             parts.push(
-                `${directionText(array.azimuth)}${badge(array.field_sources.azimuth)}`,
+                `${formatLayoutDirection({ kind: "facing", azimuth: array.azimuth }, locale, t)}${badge(array.field_sources.azimuth)}`,
             );
         }
         return parts.join(" · ");
@@ -171,9 +174,16 @@ export function InForceLayout({ row }: { row: CapacityRow | undefined }) {
 
     const arraysWithDetails = row.arrays.filter(arrayHasDetails);
     const assumedNote = hasAssumedSource(row);
+    const singleFixed =
+        row.arrays.length === 1 && row.arrays[0]?.mount === "fixed";
 
     return (
         <div className="capacity-layout">
+            {!forecastAvailable && !singleFixed && (
+                <p className="fine field-warning capacity-layout-forecast-notice">
+                    {t("layoutForecastNotice")}
+                </p>
+            )}
             <div className="capacity-layout-group">
                 <p className="capacity-layout-heading">{t("panelArrays")}</p>
                 <ul className="capacity-layout-list">
@@ -185,7 +195,7 @@ export function InForceLayout({ row }: { row: CapacityRow | undefined }) {
 
             <dl className="capacity-layout-facts">
                 <div>
-                    <dt>{t("declaredInverterCapacity")}</dt>
+                    <dt>{t("inverterCapacity")}</dt>
                     <dd>
                         {row.inverter_capacity_mw === null
                             ? t("notKnown")
@@ -246,17 +256,17 @@ export function InForceLayout({ row }: { row: CapacityRow | undefined }) {
                                 <dl className="capacity-layout-facts">
                                     {array.axis_azimuth !== null && (
                                         <div>
-                                            <dt>{t("axisDirection")}</dt>
+                                            <dt>{t("axis")}</dt>
                                             <dd>
-                                                {`${format.recorded(array.axis_azimuth)}°${badge(array.field_sources.axis_azimuth)}`}
+                                                {`${formatLayoutDirection({ kind: "axis", azimuth: array.axis_azimuth }, locale, t)}${badge(array.field_sources.axis_azimuth)}`}
                                             </dd>
                                         </div>
                                     )}
                                     {array.gcr !== null && (
                                         <div>
-                                            <dt>{t("rowSpacing")}</dt>
+                                            <dt>{t("groundCoverageRatio")}</dt>
                                             <dd>
-                                                {`${format.recorded(array.gcr)}${badge(array.field_sources.gcr)}`}
+                                                {`${format.percent(array.gcr, 2)}${badge(array.field_sources.gcr)}`}
                                             </dd>
                                         </div>
                                     )}
@@ -330,7 +340,7 @@ export function InForceLayout({ row }: { row: CapacityRow | undefined }) {
 
             {assumedNote && (
                 <p className="fine capacity-layout-note">
-                    {t("assumedSupportNote")}
+                    {t("assumedSupportNote", { contact: contactEmail })}
                 </p>
             )}
         </div>

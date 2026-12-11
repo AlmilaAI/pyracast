@@ -1,6 +1,7 @@
 "use client";
 import { useTranslations } from "next-intl";
 import { useLayoutEffect, useRef, useState } from "react";
+import { contactEmail } from "@/lib/public-metadata";
 import { Field } from "@/ui/form";
 
 export function decimalValue(text: string): number | undefined {
@@ -83,6 +84,11 @@ export function CapacityValueFields({
                 <div key={field} className="field">
                     <span className="field-label">{t("exportLimitLabel")}</span>
                     <p className="field-static">{exportLimitReadOnly}</p>
+                    <span className="field-hint">
+                        {t("exportLimitSetByPyracast", {
+                            contact: contactEmail,
+                        })}
+                    </span>
                 </div>
             );
         }
