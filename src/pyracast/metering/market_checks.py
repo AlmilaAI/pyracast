@@ -490,7 +490,7 @@ def shape_only_reads(
     day: date,
     linked: Callable[[], bool],
     lines: list[Line],
-    exercised: frozenset[EpiasCall] = frozenset(),
+    exercised: frozenset[EpiasCall],
 ) -> None:
     """Resolution calls not already exercised by the link's own read, using its own identities."""
     organizations = tuple(sorted({unit.organization_id for unit in mapping_units(mapping)}))

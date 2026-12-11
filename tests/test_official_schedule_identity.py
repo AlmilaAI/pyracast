@@ -1,6 +1,5 @@
 import json
 from collections.abc import Callable
-from contextlib import suppress
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
@@ -1594,21 +1593,26 @@ def test_marked_manual_link_keeps_failing_on_later_days_and_concurrent_publish(
     )
     monkeypatch.setattr(official_schedules, "get_epias_client", lambda: provider)
 
+    d2_contradicted = False
     if d3_case == "concurrent_publish":
-        d2_marked = False
+        d2_started = False
 
         def mark_on_d2_during_d3_read() -> None:
-            nonlocal d2_marked
-            if not d2_marked:
-                d2_marked = True
-                with suppress(EpiasError):
+            nonlocal d2_started, d2_contradicted
+            if not d2_started:
+                d2_started = True
+                with pytest.raises(official_schedules.CatalogueContradictionError):
                     collect_official_schedule(mapping.pk, d2, client=provider)
+                d2_contradicted = True
 
         provider.before_plan = mark_on_d2_during_d3_read
     else:
         _run_plan_job(mapping, d2)
 
     succeeded, job = _run_plan_job(mapping, d3)
+
+    if d3_case == "concurrent_publish":
+        assert d2_contradicted
 
     assert succeeded is False
     assert job.last_error == EpiasJobError.PROVIDER_FAILURE
