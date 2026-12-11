@@ -10,7 +10,7 @@ from allauth.socialaccount.providers.oauth2.views import OAuth2CallbackView
 # pyracast.accounts.social_views.ProviderCallbackView re-implements the first of these up to the
 # adapter's complete_login and takes its state through the others: the state is taken once and
 # saved at once, before the session's serialization ends, and the store swapped in after the save
-# is left unsaved. Digests of allauth 65.23.0; a changed source fails here until the view is read
+# is left unsaved. Digests of allauth 65.23.1; a changed source fails here until the view is read
 # against it.
 SEQUENCE: dict[str, tuple[Callable[..., Any], str]] = {
     "OAuth2CallbackView.dispatch": (
@@ -27,7 +27,7 @@ SEQUENCE: dict[str, tuple[Callable[..., Any], str]] = {
     ),
     "statekit._save_session": (
         statekit._save_session,
-        "7d370458c72f85044195852de1d93097c13b6a9a668d3d79e304a58c9c1cb84d",
+        "6083d879a44c9d1d6d2f251b7bcad2899abfd8e3800ca6a3c7aca08d72e18863",
     ),
 }
 
