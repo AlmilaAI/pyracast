@@ -25,10 +25,9 @@ A landing on `main` reaches production through `.github/workflows/release.yml` a
   command withdrew that run's claim before its first change. Stop a release unit with `systemctl stop`,
   never SIGKILL: a migration that outlives its killed client keeps its lock, and the second try ends 1 at
   `migrate --plan`.
-- A release under a marker that stood before it starts the existing PostgreSQL container before its checks,
-  because a clean shutdown leaves it stopped.
-- Each Release is named after the CI run, attempt and commit it judges (`run-name`); landing tools read the
-  commit there; a `workflow_run` head can be newer.
+- A release under an earlier marker first starts the PostgreSQL container, which a clean shutdown stopped.
+- A Release's `run-name` names the commit it judges; landing tools read it there, because a `workflow_run`
+  head can be newer.
 - A change only to unshipped paths (`ALLOWLIST` in `deploy/release_scope.py`) does not release on its own. A
   dispatch of Release always releases; a dispatch of CI alone does not.
 - Checks that refuse a release run before maintenance, leaving the live release untouched; each release has
@@ -37,6 +36,8 @@ A landing on `main` reaches production through `.github/workflows/release.yml` a
   operator ([DEPLOYMENT.md](../DEPLOYMENT.md#a-release-that-fails-during-maintenance)); one after promotion
   keeps it serving and the marker in place: the host finishes units and service under the installer's
   marker. Rerunning the live release ends 0 once its units, service and readiness check out.
+- With `PYRACAST_PUBLIC_ORIGIN` set, Release then probes the public origin (`deploy/probe_origin.py`); a failed
+  probe fails `deploy` after the new release serves, without a marker, and records no successful deployment.
 - Under a release's marker, the recovery timer restarts `current` only while no session or upgrade checkpoint
   records a database change and readable broker evidence shows `current`'s service container, no other-image
   container, and no record for this marker naming `current` (or no release) of another image possibly
@@ -58,7 +59,6 @@ A landing on `main` reaches production through `.github/workflows/release.yml` a
   forward retry continues there. It must never end its own transaction (no `COMMIT` or `ROLLBACK` in
   `RunSQL`) and writes only through the migration's connection, or its ledger row is no longer part of its
   commit. A non-atomic migration must be written to repeat; a guard test names each one.
-- `check_secrets` treats a secret table whose creating migrations are all unrecorded as not created yet.
 - `migrate` refuses a ledger that names a project migration no longer on disk, because Django would treat
   replaced history as migrated; recover with [DEPLOYMENT.md](../DEPLOYMENT.md#database-reset-and-restore).
 - Only the owner role runs DDL and writes the ledger. Neither role may create at database level, so an
