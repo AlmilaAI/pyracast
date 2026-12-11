@@ -54,7 +54,7 @@ def test_historical_health_reasons_are_visible_and_link_to_the_matching_records(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(timezone, "now", lambda: NOW)
-    system, plant, _ = connected(monkeypatch)
+    system, plant, _ = connected(monkeypatch, mounting_type="tracking")
     recent_forecast(system)
     for phase in DispatcherPhase.values:
         record_dispatch_phase(phase, NOW)

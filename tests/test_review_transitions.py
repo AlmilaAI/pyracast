@@ -17,7 +17,7 @@ from pyracast.connections.models import BindingHealth, ProviderAccount, SiteBind
 from pyracast.errors import ConflictError, ErrorCode
 from pyracast.forecasts.models import CollectionJob
 from pyracast.forecasts.validation import validate_binding
-from pyracast.method_forecasts.capacity_save import save_capacity
+from pyracast.method_forecasts.capacity_save import revise_plant_declaration, save_capacity
 from pyracast.plants.approval import (
     DECLARED_FIELDS,
     UNDECLARED_FIELDS,
@@ -29,6 +29,7 @@ from pyracast.plants.approval import (
 )
 from pyracast.plants.capacity import Correct, Row
 from pyracast.plants.models import PlantConfiguration, PlantSubmission
+from pyracast.plants.parameters import declared_parameters
 from pyracast.regions.models import AuditAction, AuditEvent, Region, RegionStatus
 from pyracast.regions.review import TRANSITIONS, set_review_status
 from tests.support.admin_setup import review_snapshot, submitted_plant
@@ -50,9 +51,7 @@ ALLOWED = {
 }
 KEEP_BINDING = {S.APPROVED, S.SUSPENDED}
 CHANGED_VALUES: dict[str, object] = {
-    "inverter_capacity_mw": 3.9,
     "measurement_basis": "ac_generation",
-    "mounting_type": "tracking",
     "production_start": date(2025, 10, 23),
     "eic": "48W0000000001234",
 }
@@ -133,6 +132,34 @@ def test_a_change_of_either_dated_capacity_changes_the_declaration(
         capacity.revision,
         Correct(Row(row.entry, row.first_day, export_limit_mw, dc_capacity_mw)),
     )
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        pytest.param({"inverter_capacity_mw": 3.9}, id="inverter_capacity_mw"),
+        pytest.param({"mounting_type": "tracking"}, id="mounting_type"),
+    ],
+)
+def test_a_change_of_layout_ac_or_mounting_changes_the_declaration(
+    change: dict[str, object],
+) -> None:
+    system = make_system()
+    plant = submitted_plant(system)
+    before = declaration_fingerprint(system.region.pk)
+    parameters = declared_parameters(plant)
+    assert parameters is not None
+
+    revise_plant_declaration(
+        Member(system.member),
+        system.tenant.pk,
+        system.region.pk,
+        plant.pk,
+        parameters,
+        **change,
+    )
+
+    assert declaration_fingerprint(system.region.pk) != before
 
     assert declaration_fingerprint(system.region.pk) != before
 

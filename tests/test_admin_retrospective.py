@@ -62,6 +62,14 @@ REASONS = {
     "facts_incomplete": ("Plant details missing", "Santral bilgisi eksik"),
     "no_configuration": ("No technical details", "Teknik bilgi yok"),
     "unsupported_mounting": ("Mounting type not supported", "Montaj türü desteklenmiyor"),
+    "unsupported_export_limit": (
+        "Export limit not supported",
+        "Şebekeye veriş sınırı desteklenmiyor",
+    ),
+    "unsupported_site_equipment": (
+        "Storage or other generation on site not supported",
+        "Sahada depolama veya başka üretim desteklenmiyor",
+    ),
     "method_error": ("Calculation error", "Hesaplama hatas\u0131"),
     "attempts_exhausted": ("Failed after 3 tries", "3 denemede hesaplanamad\u0131"),
 }

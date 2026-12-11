@@ -183,7 +183,7 @@ test("viewer reads shared settings without write controls or requests", async ({
             .locator("dt")
             .filter({ hasText: /^Declared inverter capacity$/ }),
     });
-    await expect(inverter.locator("dt + dd")).toContainText("4");
+    await expect(inverter.locator("dt + dd")).toHaveText("4\u00a0MW AC");
     await expect(
         page.getByRole("button", { name: "Download technical details (CSV)" }),
     ).toBeVisible();

@@ -23,18 +23,26 @@ from pyracast.plants.approval import (
     fingerprint_of,
     resubmit_region,
 )
-from pyracast.plants.capacity import Values, capacity_rows, current_capacity
+from pyracast.plants.capacity import (
+    Values,
+    assumed_array_for_mounting,
+    capacity_rows,
+    current_capacity,
+)
 from pyracast.plants.management.commands.configure_plant import Command as ConfigurePlant
 from pyracast.plants.models import (
     Plant,
     PlantCapacity,
+    PlantCapacityArray,
+    PlantCapacityRow,
     PlantConfiguration,
     PlantEvent,
     PlantSubmission,
 )
 from pyracast.plants.operations import create_plant, revise_plant
 from pyracast.plants.parameters import PlantParameters
-from pyracast.plants.serializers import PlantParametersInput
+from pyracast.plants.serializers import PlantInput, PlantParametersInput, PlantRevisionInput
+from pyracast.plants.site_api import SiteInput
 from pyracast.plants.sites import submit_site
 from pyracast.platform_admin.read_models import recent_activity_context
 from pyracast.regions.models import AuditEvent, Region
@@ -583,6 +591,187 @@ def test_stored_checks_the_input_and_the_operation_accept_the_same_plant_values(
             data={"name": "P", "mounting_type": "fixed", **values}
         ).is_valid(),
         "operation": _accepted_by_the_operation(system, plant, values),
+    }
+    assert len(set(accepted.values())) == 1, accepted
+
+
+def _accepted_by_values(kwargs: dict[str, Any]) -> bool:
+    try:
+        Values(100, 130, **kwargs)
+    except DomainError:
+        return False
+    return True
+
+
+def _accepted_by_declaration_revision(
+    system: System, plant: Plant, kwargs: dict[str, Any]
+) -> bool:
+    try:
+        with transaction.atomic():
+            revise_plant_declaration(
+                Member(system.member),
+                system.tenant.pk,
+                system.region.pk,
+                plant.pk,
+                PlantParameters(name="P", **DECLARED),
+                **kwargs,
+            )
+            raise _UndoneError
+    except _UndoneError:
+        return True
+    except ValidationError:
+        return False
+
+
+@pytest.mark.parametrize(
+    "value",
+    [None, 0, 1e-9, 4, 4.0, float("inf")],
+    ids=repr,
+)
+def test_stored_checks_inputs_values_and_operation_accept_the_same_inverter_ac(
+    value: float | None,
+) -> None:
+    system, plant = declared_plant(approved=True)
+    capacity = current_capacity(plant.pk)
+
+    def store_row() -> None:
+        row = PlantCapacityRow.objects.create(
+            capacity=capacity,
+            entry=99,
+            first_day=date(2026, 6, 1),
+            dc_capacity_mw=130,
+            export_limit_mw=100,
+            inverter_capacity_mw=value,
+        )
+        array = assumed_array_for_mounting("fixed")
+        PlantCapacityArray.objects.create(
+            row=row,
+            position=1,
+            dc_share=array.dc_share,
+            placement=array.placement,
+            mount=array.mount,
+            tilt=array.tilt,
+            azimuth=array.azimuth,
+            gamma_pdc=array.gamma_pdc,
+            thermal_class=array.thermal_class,
+            provenance=dict(array.provenance),
+        )
+
+    accepted = {
+        "capacity_row": _stored(store_row),
+        "values": _accepted_by_values({"mounting_type": "fixed", "inverter_capacity_mw": value}),
+        "plant_input": PlantInput(
+            data={
+                "name": "P",
+                "mounting_type": "fixed",
+                "dc_capacity_mw": 130,
+                "export_limit_mw": 100,
+                "inverter_capacity_mw": value,
+                **DECLARED,
+            }
+        ).is_valid(),
+        "site_input": SiteInput(
+            data={
+                "name": "P",
+                "latitude": 41.0,
+                "longitude": 33.0,
+                "mounting_type": "fixed",
+                "dc_capacity_mw": 130,
+                "export_limit_mw": 100,
+                "inverter_capacity_mw": value,
+                **DECLARED,
+            }
+        ).is_valid(),
+        "revision_input": PlantRevisionInput(
+            data={
+                "name": "P",
+                "expected_revision": 1,
+                "inverter_capacity_mw": value,
+                **DECLARED,
+            }
+        ).is_valid(),
+        "operation": _accepted_by_declaration_revision(
+            system, plant, {"inverter_capacity_mw": value}
+        ),
+    }
+    assert len(set(accepted.values())) == 1, accepted
+
+
+@pytest.mark.parametrize(
+    "mounting_type",
+    ["unknown", "fixed", "tracking", "dual_axis"],
+    ids=repr,
+)
+def test_stored_checks_inputs_values_and_operation_accept_the_same_mounting_type(
+    mounting_type: str,
+) -> None:
+    system, plant = declared_plant(approved=True)
+    capacity = current_capacity(plant.pk)
+
+    def store_array() -> bool:
+        try:
+            array = assumed_array_for_mounting(mounting_type)
+        except DomainError:
+            return False
+        return _stored(
+            lambda: PlantCapacityArray.objects.create(
+                row=PlantCapacityRow.objects.create(
+                    capacity=capacity,
+                    entry=99,
+                    first_day=date(2026, 6, 1),
+                    dc_capacity_mw=130,
+                    export_limit_mw=100,
+                ),
+                position=1,
+                dc_share=array.dc_share,
+                placement=array.placement,
+                mount=array.mount,
+                tilt=array.tilt,
+                azimuth=array.azimuth,
+                axis_azimuth=array.axis_azimuth,
+                gcr=array.gcr,
+                max_angle=array.max_angle,
+                backtrack=array.backtrack,
+                gamma_pdc=array.gamma_pdc,
+                thermal_class=array.thermal_class,
+                provenance=dict(array.provenance),
+            )
+        )
+
+    accepted = {
+        "capacity_array": store_array(),
+        "values": _accepted_by_values({"mounting_type": mounting_type}),
+        "plant_input": PlantInput(
+            data={
+                "name": "P",
+                "mounting_type": mounting_type,
+                "dc_capacity_mw": 130,
+                "export_limit_mw": 100,
+                **DECLARED,
+            }
+        ).is_valid(),
+        "site_input": SiteInput(
+            data={
+                "name": "P",
+                "latitude": 41.0,
+                "longitude": 33.0,
+                "mounting_type": mounting_type,
+                "dc_capacity_mw": 130,
+                "export_limit_mw": 100,
+                **DECLARED,
+            }
+        ).is_valid(),
+        "revision_input": PlantRevisionInput(
+            data={
+                "name": "P",
+                "expected_revision": 1,
+                "mounting_type": mounting_type,
+                **DECLARED,
+            }
+        ).is_valid(),
+        "operation": _accepted_by_declaration_revision(
+            system, plant, {"mounting_type": mounting_type}
+        ),
     }
     assert len(set(accepted.values())) == 1, accepted
 

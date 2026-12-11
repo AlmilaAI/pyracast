@@ -1,3 +1,5 @@
+from datetime import date
+
 import pytest
 
 from pyracast.accounts.authorization import WorkspaceAccess
@@ -64,10 +66,14 @@ def test_a_member_configures_plants_production_and_forecast_mail(
     )
     configuration = plant.current_configuration
     assert configuration is not None
-    row = capacity_of(plant).rows.get()
+    capacity = capacity_of(plant)
+    row = capacity.rows.get()
+    assert capacity.revision == 2
     assert row.dc_capacity_mw == 130
     assert row.export_limit_mw == 100
+    assert row.inverter_capacity_mw == 100
     assert configuration.revision == 2
+    assert configuration.production_start == date(2024, 12, 31)
     assert row.arrays.get().mount == "fixed"
     system.region.refresh_from_db()
     assert system.region.deleted_at is None

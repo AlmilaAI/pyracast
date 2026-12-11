@@ -134,7 +134,7 @@ def failed_calibration(system: System, plant: Plant) -> CalibrationRun:
 def test_operations_lists_calibrations_behind_their_health_check(
     monkeypatch: pytest.MonkeyPatch, language: str
 ) -> None:
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_plant(monkeypatch, mounting_type="tracking")
     monkeypatch.setattr(timezone, "now", lambda: NOW)
     broker(monkeypatch, reachable=False)
     recent_forecast(system)
@@ -632,7 +632,7 @@ def test_a_healthy_panel_says_when_it_was_checked(
 
 
 def test_running_calibrations_are_not_a_health_problem(monkeypatch: pytest.MonkeyPatch) -> None:
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_plant(monkeypatch, mounting_type="tracking")
     monkeypatch.setattr(timezone, "now", lambda: NOW)
     recent_forecast(system)
     dispatched()

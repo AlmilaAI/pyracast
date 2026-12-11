@@ -53,7 +53,8 @@ def test_an_approved_plant_can_save_details_with_a_disabled_provider_account(
         system.region.pk,
         plant.pk,
         PlantParameters(
-            production_start=declared_start(plant) - timedelta(days=1),
+            production_start=declared_start(plant),
+            measurement_basis="ac_generation",
             name=plant.name,
         ),
     )
@@ -61,6 +62,7 @@ def test_an_approved_plant_can_save_details_with_a_disabled_provider_account(
     configuration = updated.current_configuration
     assert configuration is not None
     assert configuration.revision == 2
+    assert configuration.measurement_basis == "ac_generation"
     assert configuration.production_start == declared_start(plant)
     assert configuration.binding_id == system.binding.pk
     assert (configuration.latitude, configuration.longitude, configuration.timezone) == (

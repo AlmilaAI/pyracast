@@ -138,26 +138,63 @@ def test_site_declaration_records_capacity_from_the_plant_local_day(
     )
     assert response.status_code == 201, response.content
     plant = response.json()["plant"]
-    assert plant["capacity"]["revision"] == 1
-    assert len(plant["capacity"]["rows"]) == 1
-    row = plant["capacity"]["rows"][0]
-    assert {
-        key: row[key]
-        for key in (
-            "entry",
-            "first_day",
-            "dc_capacity_mw",
-            "export_limit_mw",
-            "inverter_station_count",
-            "state",
-        )
-    } == {
-        "entry": 1,
-        "first_day": "2026-12-10",
-        "dc_capacity_mw": 50,
-        "export_limit_mw": 40,
-        "inverter_station_count": None,
-        "state": "current",
+    assert plant["capacity"] == {
+        "revision": 1,
+        "rows": [
+            {
+                "entry": 1,
+                "first_day": "2026-12-10",
+                "dc_capacity_mw": 50,
+                "export_limit_mw": 40,
+                "inverter_capacity_mw": None,
+                "inverter_station_count": None,
+                "state": "current",
+                "arrays": [
+                    {
+                        "position": 1,
+                        "dc_share": "1.000000",
+                        "placement": "ground",
+                        "mount": "fixed",
+                        "tilt": 30.0,
+                        "azimuth": 180.0,
+                        "axis_azimuth": None,
+                        "gcr": None,
+                        "max_angle": None,
+                        "backtrack": None,
+                        "other_description": "",
+                        "bifacial": None,
+                        "bifaciality": None,
+                        "gamma_pdc": -0.0035,
+                        "thermal_class": "freestanding",
+                        "field_sources": {
+                            "azimuth": "assumed",
+                            "gamma_pdc": "assumed",
+                            "placement": "assumed",
+                            "thermal_class": "assumed",
+                            "tilt": "assumed",
+                        },
+                    }
+                ],
+                "stations": [],
+                "storage": {
+                    "present": None,
+                    "power_mw": None,
+                    "energy_mwh": None,
+                    "coupling": None,
+                    "charges_from_grid": None,
+                    "in_licence": None,
+                    "in_market_unit": None,
+                },
+                "other_generation": {
+                    "present": None,
+                    "kind": "",
+                    "power_mw": None,
+                    "in_licence": None,
+                    "in_market_unit": None,
+                },
+                "field_sources": {},
+            }
+        ],
     }
     from django.apps import apps
 

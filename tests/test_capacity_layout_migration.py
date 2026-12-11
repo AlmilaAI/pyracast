@@ -343,6 +343,10 @@ def test_layout_migration_backfills_shapes_and_reverses() -> None:
             inverter_station_count=None,
         )
 
+        # (e) Bare plant without any capacity revision (skipped forward, defaulted on reverse).
+        bare_region = _region(apps, system.tenant.pk, "Bare site", 36.5, 30.5)
+        _historical(apps, "plants", "Plant").create(region_id=bare_region.pk, name="Bare plant")
+
         migrate(TARGET)
 
         assert "mounting_type" not in table_columns("plants_plantconfiguration")

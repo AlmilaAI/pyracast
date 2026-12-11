@@ -32,7 +32,8 @@ pytestmark = pytest.mark.django_db(transaction=True)
 def test_the_plant_declaration_is_validated_and_versioned_in_api() -> None:
     client, base, plant = setup_plant()
     configuration = plant["current_configuration"]
-    assert configuration["mounting_type"] == "fixed"
+    assert plant["parameters"]["mounting_type"] == "fixed"
+    assert plant["capacity"]["rows"][0]["arrays"][0]["mount"] == "fixed"
     assert configuration["eic"] == ""
     values = {
         "name": "Fixed PV",
@@ -44,12 +45,15 @@ def test_the_plant_declaration_is_validated_and_versioned_in_api() -> None:
     detail = f"{base}{plant['id']}/"
     response = client.put(detail, values, content_type="application/json")
     assert response.status_code == 200, response.content
-    values["expected_revision"] = response.json()["parameters_revision"]
-    fixed = response.json()["current_configuration"]
-    assert fixed["mounting_type"] == "fixed"
+    fixed_body = response.json()
+    values["expected_revision"] = fixed_body["parameters_revision"]
+    fixed = fixed_body["current_configuration"]
+    assert fixed_body["parameters"]["mounting_type"] == "fixed"
+    assert fixed_body["capacity"]["rows"][0]["arrays"][0]["mount"] == "fixed"
     assert fixed["eic"] == "40W0000000000014"
-    assert response.json()["capacity"] == plant["capacity"]
-    assert fixed["inverter_capacity_mw"] is None
+    assert fixed_body["capacity"] == plant["capacity"]
+    assert fixed_body["parameters"]["inverter_capacity_mw"] is None
+    assert fixed_body["capacity"]["rows"][0]["inverter_capacity_mw"] is None
     for invalid in (
         {"mounting_type": "unknown"},
         {"mounting_type": "dual_axis"},
@@ -64,10 +68,13 @@ def test_the_plant_declaration_is_validated_and_versioned_in_api() -> None:
         detail, values | {"mounting_type": "tracking", "eic": ""}, content_type="application/json"
     )
     assert response.status_code == 200, response.content
-    tracking = response.json()["current_configuration"]
-    assert tracking["mounting_type"] == "tracking"
+    tracking_body = response.json()
+    tracking = tracking_body["current_configuration"]
+    assert tracking_body["parameters"]["mounting_type"] == "tracking"
+    assert tracking_body["capacity"]["rows"][0]["arrays"][0]["mount"] == "single_axis"
     assert tracking["eic"] == ""
     assert tracking["revision"] == fixed["revision"] + 1
+    assert tracking_body["capacity"]["revision"] == plant["capacity"]["revision"] + 1
 
 
 def test_new_plant_forecast_reports_unavailable_history_without_rejecting_capacities(
@@ -96,7 +103,8 @@ def test_new_plant_forecast_reports_unavailable_history_without_rejecting_capaci
     plant = created.json()
     configuration = plant["current_configuration"]
     assert plant["capacity"]["rows"][0]["dc_capacity_mw"] == 130
-    assert configuration["inverter_capacity_mw"] == 100
+    assert plant["parameters"]["inverter_capacity_mw"] == 100
+    assert plant["capacity"]["rows"][0]["inverter_capacity_mw"] == 100
     assert plant["capacity"]["rows"][0]["export_limit_mw"] == 100
     detail = f"{base}{plant['id']}/forecast/"
     today = client.get(detail, {"date": "2026-11-10", "resolution_minutes": "30"})

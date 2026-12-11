@@ -359,7 +359,7 @@ def test_start_date_readiness_uses_the_configuration_visible_at_the_slot(
         system.tenant.pk,
         system.region.pk,
         old.plant_id,
-        PlantParameters(name=old.plant.name, production_start=today - timedelta(days=1)),
+        PlantParameters(name=old.plant.name, production_start=today),
     )
     assert revised.current_configuration_id != old.pk
     replay = prepare_recorded_issue(issue)
