@@ -526,7 +526,7 @@ def test_historical_archive_rejects_ambiguous_membership_across_organizations(
     assert all(not url.endswith("dpp-first-version") for url, _ in server.calls)
 
 
-def test_unusable_meter_eic_stops_before_any_provider_request(
+def test_untrusted_meter_revision_stops_before_any_provider_request(
     trusted: tuple[System, Plant, EpiasConnectionRevision],
 ) -> None:
     _, _, verified = trusted

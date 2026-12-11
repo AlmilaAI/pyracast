@@ -466,8 +466,6 @@ def discover_official_schedule_mapping(
     )
     if source is None:
         return None
-    if not is_eic(source.eic):
-        raise EpiasError("epias_schedule_discovery_unmatched", retryable=False)
     plant = source.connection.plant
     current = preferred_schedule_mappings(_mappings().filter(plant=plant), day).first()
     if current is not None and current.source == OfficialScheduleSource.MANUAL:

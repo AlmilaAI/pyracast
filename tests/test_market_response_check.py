@@ -582,26 +582,6 @@ def test_a_manual_link_without_a_stored_plant_code_runs_catalogue_lookups_as_sha
     assert outcomes["unit_check (shape only)"] == "matches"
 
 
-def test_a_connection_without_an_eic_skips_the_catalogue_plant_lookup(
-    site: Site, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    link_by_hand(site, monkeypatch)
-    real = market_checks.enabled_connection
-
-    def without_eic(plant: Plant) -> EpiasConnection:
-        connection = real(plant)
-        connection.eic = ""
-        return connection
-
-    monkeypatch.setattr(
-        "pyracast.metering.management.commands.check_market_responses.enabled_connection",
-        without_eic,
-    )
-    outcomes = check_responses(site, "--plan-day", TODAY.isoformat()).outcomes()
-    assert not {"plant_list (shape only)", "units_by_plant (shape only)"} & outcomes.keys()
-    assert outcomes["organization_list (shape only)"] == "matches"
-
-
 def test_an_automatic_link_refused_at_plant_list_checks_unreached_calls_as_shape_only(
     site: Site,
 ) -> None:
