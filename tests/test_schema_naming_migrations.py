@@ -696,7 +696,10 @@ def test_upgrade_keeps_every_row_and_builds_the_fresh_catalog(
             [],
         )
     for row in after["plants_calibrationrun"]:
-        assert row.pop("capacity_id") is None
+        capacity_id = row.pop("capacity_id")
+        code_run = row.pop("code_run")
+        assert capacity_id is None
+        assert code_run is None
     expected = renamed(before)
     for table in ("incidents_plantincident", "change_requests_incidentchange"):
         for row in expected[table]:
