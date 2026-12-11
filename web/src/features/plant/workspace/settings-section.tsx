@@ -8,7 +8,6 @@ import { plantDay } from "@/lib/format/time";
 import { useFormat } from "@/lib/format/use-format";
 import { plantExport } from "@/lib/exports";
 import { plantViews, type PlantAddress, type PlantView } from "@/lib/routes";
-import { useSessionState } from "@/lib/session-client";
 import {
     EicField,
     MountingField,
@@ -23,7 +22,7 @@ import { CsvDownload } from "@/ui/csv-download";
 import { ActionForm, Field, Select, formText } from "@/ui/form";
 import { Notice } from "@/ui/ui";
 import { useLabel } from "@/ui/vocabulary";
-import { useCanManageWorkspace } from "@/ui/workspace-access";
+import { useWorkspaceCapabilities } from "@/ui/workspace-access";
 import { RegionSettings } from "../region-settings";
 import { Reminders } from "../reminders";
 import { CapacityList } from "./capacity-list";
@@ -55,15 +54,8 @@ export function SettingsSection({
 }) {
     const t = useTranslations("PlantWorkspace");
     const csvFile = useTranslations("CsvFile");
-    const canManage = useCanManageWorkspace();
-    const { session, supportVisit } = useSessionState();
-    const readOnlySupportVisit =
-        supportVisit !== undefined &&
-        !(
-            session?.support?.visit_id === supportVisit.visit_id &&
-            session.support.editing
-        );
-    const canEnterInverterCapacity = canManage && !readOnlySupportVisit;
+    const { manage: canManage, write: canEnterInverterCapacity } =
+        useWorkspaceCapabilities();
     const editable = canManage && !region.edit_blocked_reason;
     const labels = {
         configuration: t("technicalDetails"),

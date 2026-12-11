@@ -90,14 +90,22 @@ export function WorkspaceShell({
 }) {
     const { session, supportVisit } = useSessionState();
     const user = session?.user;
-    if (supportVisit && user)
+    if (supportVisit && user) {
+        const visitEditing =
+            session?.support?.visit_id === supportVisit.visit_id &&
+            session.support.editing;
         return (
             <SupportWorkspace visit={supportVisit}>
-                <Shell tenantId={supportVisit.tenant_id} visit>
+                <Shell
+                    tenantId={supportVisit.tenant_id}
+                    visit
+                    visitEditing={visitEditing}
+                >
                     {children}
                 </Shell>
             </SupportWorkspace>
         );
+    }
     if (
         user?.is_platform_account &&
         (workspaceIndex || tenantId !== undefined)
@@ -152,10 +160,12 @@ function DeviceWorkspace({
 function Shell({
     tenantId,
     visit = false,
+    visitEditing = false,
     children,
 }: {
     tenantId?: number;
     visit?: boolean;
+    visitEditing?: boolean;
     children: ReactNode;
 }) {
     const t = useTranslations("Dashboard");
@@ -385,6 +395,7 @@ function Shell({
                         value={capabilities(
                             screen === "account" ? "admin" : tenant?.role,
                             visit,
+                            visitEditing,
                         )}
                     >
                         <Workspace
