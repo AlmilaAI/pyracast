@@ -2191,3 +2191,165 @@ def test_automatic_daily_job_fails_response_changed_on_wrong_typed_eic_in_target
     assert job.last_error == EpiasJobError.RESPONSE_CHANGED
     assert job.response_changed_at is not None
     assert not OfficialScheduleSnapshot.objects.exists()
+
+
+@pytest.mark.parametrize(
+    "blank_eic",
+    [pytest.param("", id="empty"), pytest.param("   ", id="whitespace")],
+)
+def test_manual_save_accepts_blank_catalogue_unit_eic_via_real_client(
+    monkeypatch: pytest.MonkeyPatch, blank_eic: str
+) -> None:
+    system, plant = make_plant(monkeypatch, eic=PLANT_CODE)
+    server = ManualCatalogueServer(
+        default_plant_units=[{"id": UNIT.id, "eic": blank_eic, "name": UNIT.name}],
+        default_org_units=[{"id": UNIT.id, "eic": UNIT.eic, "name": UNIT.name}],
+    )
+    mapping = configure_official_schedule(
+        plant.pk,
+        actor=system.admin,
+        starts_on=TODAY,
+        ends_before=None,
+        units=(UNIT_INPUT,),
+        client=server.client(),
+    )
+    assert mapping.plant_eic == PLANT_CODE
+    assert mapping.catalogue_contradicted_on is None
+    assert server.paths == [
+        "uevcb-list",
+        "power-plant-list-by-organization-id",
+        "uevcb-list-by-power-plant-id",
+    ]
+
+
+@pytest.mark.parametrize(
+    "blank_eic",
+    [pytest.param("", id="empty"), pytest.param("   ", id="whitespace")],
+)
+def test_manual_daily_collection_accepts_blank_catalogue_unit_eic_via_real_client(
+    monkeypatch: pytest.MonkeyPatch, blank_eic: str
+) -> None:
+    system, plant = make_plant(monkeypatch, eic=PLANT_CODE)
+    server = ManualCatalogueServer(
+        plant_units_by_day={
+            PAST: [{"id": UNIT.id, "eic": UNIT.eic, "name": UNIT.name}],
+            TODAY: [{"id": UNIT.id, "eic": blank_eic, "name": UNIT.name}],
+        },
+        default_org_units=[{"id": UNIT.id, "eic": UNIT.eic, "name": UNIT.name}],
+    )
+    mapping = configure_official_schedule(
+        plant.pk,
+        actor=system.admin,
+        starts_on=PAST,
+        ends_before=None,
+        units=(UNIT_INPUT,),
+        client=server.client(),
+    )
+    server.paths.clear()
+    monkeypatch.setattr(official_schedules, "get_epias_client", server.client)
+
+    succeeded, job = _run_plan_job(mapping, TODAY)
+    mapping.refresh_from_db()
+
+    assert succeeded is True
+    assert job.status == EpiasJobStatus.SUCCEEDED
+    assert job.response_changed_at is None
+    assert mapping.catalogue_contradicted_on is None
+    assert OfficialScheduleSnapshot.objects.filter(mapping=mapping, target_date=TODAY).exists()
+    assert (
+        OfficialScheduleHour.objects.filter(
+            snapshot__mapping=mapping, snapshot__target_date=TODAY
+        ).count()
+        == 24
+    )
+    assert server.paths == [
+        "power-plant-list-by-organization-id",
+        "uevcb-list-by-power-plant-id",
+        "uevcb-list",
+        "dpp-first-version",
+    ]
+
+
+def test_manual_save_and_daily_collection_refuse_numeric_catalogue_unit_eic_via_real_client(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system, plant = make_plant(monkeypatch, eic=PLANT_CODE)
+    server = ManualCatalogueServer(
+        plant_units_by_day={
+            PAST: [{"id": UNIT.id, "eic": UNIT.eic, "name": UNIT.name}],
+            TODAY: [{"id": UNIT.id, "eic": 123, "name": UNIT.name}],
+        },
+        default_org_units=[{"id": UNIT.id, "eic": UNIT.eic, "name": UNIT.name}],
+    )
+    with pytest.raises(EpiasError, match="invalid_epias_schema") as save_error:
+        configure_official_schedule(
+            plant.pk,
+            actor=system.admin,
+            starts_on=TODAY,
+            ends_before=None,
+            units=(UNIT_INPUT,),
+            client=server.client(),
+        )
+    assert save_error.value.call == EpiasCall.UNITS_BY_PLANT
+    assert response_changed(save_error.value)
+    assert not OfficialScheduleMapping.objects.exists()
+
+    mapping = configure_official_schedule(
+        plant.pk,
+        actor=system.admin,
+        starts_on=PAST,
+        ends_before=None,
+        units=(UNIT_INPUT,),
+        client=server.client(),
+    )
+    monkeypatch.setattr(official_schedules, "get_epias_client", server.client)
+
+    succeeded, job = _run_plan_job(mapping, TODAY)
+    mapping.refresh_from_db()
+
+    assert succeeded is False
+    assert job.last_error == EpiasJobError.RESPONSE_CHANGED
+    assert job.response_changed_at is not None
+    assert mapping.catalogue_contradicted_on is None
+    assert not OfficialScheduleSnapshot.objects.exists()
+
+
+@pytest.mark.parametrize(
+    "blank_eic",
+    [
+        pytest.param("", id="empty"),
+        pytest.param("   ", id="whitespace"),
+        pytest.param(None, id="null"),
+    ],
+)
+def test_automatic_daily_job_treats_blank_unit_eic_beside_matching_unit_as_ambiguous(
+    monkeypatch: pytest.MonkeyPatch, blank_eic: str | None
+) -> None:
+    system, plant = make_plant(monkeypatch)
+    mapping = automatic_mapping(system, plant, TODAY, NOW, plant_eic=PLANT_CODE, unit=UNIT_INPUT)
+    server = ManualCatalogueServer(
+        default_plant_units=[
+            {"id": UNIT.id, "eic": UNIT.eic, "name": UNIT.name},
+            {"id": 999, "eic": blank_eic, "name": "Uncoded unit"},
+        ]
+    )
+    with pytest.raises(EpiasError, match="epias_schedule_discovery_ambiguous") as read_error:
+        official_schedules.read_official_schedule(mapping, TODAY, server.client(), None)
+    assert read_error.value.retryable is False
+    assert not response_changed(read_error.value)
+
+    server.paths.clear()
+    monkeypatch.setattr(official_schedules, "get_epias_client", server.client)
+    succeeded, job = _run_plan_job(mapping, TODAY)
+
+    assert succeeded is False
+    assert job.status == EpiasJobStatus.PENDING
+    assert job.automatic_returns == 1
+    assert job.last_error == EpiasJobError.PROVIDER_FAILURE
+    assert job.response_changed_at is None
+    assert not OfficialScheduleSnapshot.objects.exists()
+    assert not ScheduleDiscoveryJob.objects.exists()
+    assert server.paths == [
+        "power-plant-list-by-organization-id",
+        "uevcb-list-by-power-plant-id",
+    ]

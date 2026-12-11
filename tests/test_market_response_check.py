@@ -622,6 +622,42 @@ def test_an_automatic_link_refused_at_plant_list_checks_unreached_calls_as_shape
     }
 
 
+def test_an_unsafe_plant_list_answer_reports_plant_list_once_without_units_lookup(
+    site: Site,
+) -> None:
+    stored(site)
+    site.market.overrides["power-plant-list-by-organization-id"] = lambda _: httpx.Response(
+        200,
+        json={"items": [{"id": PMS_ID, "eic": PLANT_EIC, "name": USERNAME}]},
+    )
+    result = check_responses(site, "--plan-day", TODAY.isoformat())
+    lines = result.lines()
+    outcomes = result.outcomes()
+    assert result.returncode == 1
+    assert len(result.output.splitlines()) == len(outcomes)
+    assert outcomes == {
+        "sign_in": "matches",
+        "realtime_directory": "matches",
+        "settlement_directory": "matches",
+        "realtime_generation": "not exercised no period",
+        "settlement_injection": "not exercised no period",
+        "plant_list": "failed unsafe_epias_response",
+        "units_by_org (shape only)": "matches",
+        "organization_list (shape only)": "matches",
+        "unit_check (shape only)": "matches",
+    }
+    assert lines["plant_list"] == "failed unsafe_epias_response"
+    assert Counter(site.market.paths()) == {
+        "powerplant-list": 1,
+        "injection-quantity-powerplant-list": 1,
+        "power-plant-list-by-organization-id": 1,
+        "uevcb-list": 1,
+        "organization-list": 1,
+        "uevcb-list-bulk": 1,
+    }
+    assert all(sentinel not in result.text() for sentinel in SENTINELS)
+
+
 def test_an_automatic_link_failing_plan_identity_checks_unreached_calls_as_shape_only(
     site: Site,
 ) -> None:
