@@ -211,14 +211,14 @@ def not_forecast_yet_plants(now: datetime) -> dict[int, NotForecastYet]:
         region_revision=OuterRef("region__revision"),
         status__in=OPEN_WEATHER_HISTORY_STATUSES,
     )
-    plants = cast(
-        "QuerySet[WithAnnotations[Plant, _NotForecastYetAnnotations]]",
+    plants: QuerySet[WithAnnotations[Plant, _NotForecastYetAnnotations]] = (
         with_latest_capacity(
-            Plant.objects.filter(region_id__in=not_forecast_yet_region_ids(now))
-            .select_related("current_configuration")
-            .annotate(has_open_history=Exists(open_history))
-            .order_by("pk")
-        ),
+            Plant.objects.filter(region_id__in=not_forecast_yet_region_ids(now)).select_related(
+                "current_configuration"
+            )
+        )
+        .annotate(has_open_history=Exists(open_history))
+        .order_by("pk")
     )
     result: dict[int, NotForecastYet] = {}
     for plant in plants:
