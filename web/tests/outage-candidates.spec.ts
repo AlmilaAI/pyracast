@@ -1701,9 +1701,13 @@ for (const language of ["en", "tr"] as const) {
         await expect(panel.getByRole("alert")).toContainText(
             "Outage detection is temporarily unavailable.",
         );
-        await page
-            .getByRole("button", { name: outageCopy.forecastTab, exact: true })
-            .click();
+        const forecastTab = page.getByRole("button", {
+            name: outageCopy.forecastTab,
+            exact: true,
+        });
+        await forecastTab.click();
+        await expect(forecastTab).toHaveAttribute("aria-current", "page");
+        await expect(panel).toHaveCount(0);
         phase = "return";
         await page.getByRole("button", { name: copy.tab, exact: true }).click();
         await returnRequested.wait;
