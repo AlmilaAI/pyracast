@@ -322,7 +322,7 @@
             "insufficient_support": "Kesinti kontrolü için karşılaştırılabilir veri aralığı yetersiz.",
             "unsupported_configuration": "Otomatik kesinti tespiti için uyumlu tesis teknik bilgileri gerekiyor."
         },
-        "lastUsable": "Kullanılabilir en son veri {time} tarihine ait.",
+        "lastUsable": "{time} tarihine kadar kontrol edildi.",
         "comparisonHelp": "Enerji toplamları karşılaştırılabilir aralıklara aittir. Kesinti kaydetmeden önce ölçümleri beklenen üretimle karşılaştırın.",
         "actions": {
             "confirm": "Kesinti olarak onayla",

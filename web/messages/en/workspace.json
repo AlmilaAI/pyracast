@@ -322,7 +322,7 @@
             "insufficient_support": "There are too few comparable intervals to check for outages.",
             "unsupported_configuration": "Automatic outage detection needs compatible plant technical details."
         },
-        "lastUsable": "Usable evidence through {time}.",
+        "lastUsable": "Checked up to {time}.",
         "comparisonHelp": "Energy totals cover comparable intervals. Compare the readings and expected production before recording an outage.",
         "actions": {
             "confirm": "Confirm as outage",
