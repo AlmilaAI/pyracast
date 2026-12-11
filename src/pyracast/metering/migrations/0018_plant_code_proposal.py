@@ -59,7 +59,7 @@ REFUSAL_KEYS = (
     "refused_non_canonical_declared_code",
 )
 
-# Read-only classification of the pre-migration schema (plants 0026, metering 0016).
+# Read-only classification of the pre-migration schema (plants 0026, metering 0017).
 # Assigns every stored row in connection revisions, configurations, observations, connections,
 # lookups, verifications and active plants with declared codes to exactly one outcome.
 CLASSIFICATION_SQL = """
@@ -768,7 +768,7 @@ def restore_parameters_revision(apps: Apps, schema_editor: BaseDatabaseSchemaEdi
         manual_matched = int(cursor.fetchone()[0])
         if multi > 0 or manual_matched > 0:
             raise ValueError(
-                "Cannot reverse metering 0017: "
+                "Cannot reverse metering 0018: "
                 f"plants_with_multiple_proposals={multi}, "
                 f"manual_only_with_realtime_id={manual_matched}"
             )
@@ -793,7 +793,7 @@ def restore_parameters_revision(apps: Apps, schema_editor: BaseDatabaseSchemaEdi
 
 class Migration(migrations.Migration):
     dependencies: ClassVar = [
-        ("metering", "0016_market_response_changed"),
+        ("metering", "0017_manual_plan_catalogue_contradiction"),
         ("plants", "0026_capacity_row_station_count"),
         migrations.swappable_dependency(settings.AUTH_USER_MODEL),
     ]
@@ -829,7 +829,7 @@ class Migration(migrations.Migration):
                 name="epiasconnectionrevision_code_run_start_chk",
             ),
         ),
-        *schema_objects.operations("metering", "0017_plant_code_proposal"),
+        *schema_objects.operations("metering", "0018_plant_code_proposal"),
         migrations.RemoveIndex(model_name="eiclookup", name="eiclookup_due_idx"),
         migrations.RemoveConstraint(model_name="eiclookup", name="eiclookup_declaration_uniq"),
         migrations.RemoveConstraint(model_name="eiclookup", name="eiclookup_outcome_chk"),

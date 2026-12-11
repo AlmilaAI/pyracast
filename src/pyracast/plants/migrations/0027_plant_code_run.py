@@ -157,7 +157,7 @@ def forget_plant_code_events(apps: Apps, schema_editor: BaseDatabaseSchemaEditor
 class Migration(migrations.Migration):
     dependencies: ClassVar = [
         ("plants", "0026_capacity_row_station_count"),
-        ("metering", "0017_plant_code_proposal"),
+        ("metering", "0018_plant_code_proposal"),
     ]
 
     operations: ClassVar[list[Operation]] = [

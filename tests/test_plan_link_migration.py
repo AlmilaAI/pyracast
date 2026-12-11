@@ -1,14 +1,20 @@
+import json
 from datetime import date, timedelta
+from hashlib import sha256
 from typing import Any
 
 import pytest
 from django.db import IntegrityError, connection, transaction
+from django.db.migrations.operations import RunSQL
 
+from pyracast import schema_objects
 from pyracast.metering.models import (
     EpiasConnectionRevision,
     OfficialScheduleBasis,
     OfficialScheduleJob,
     OfficialScheduleMapping,
+    OfficialScheduleSource,
+    PlantCodeProposal,
     ScheduleDiscoveryJob,
 )
 from pyracast.metering.official_schedules import revoke_official_schedule
@@ -100,6 +106,8 @@ def test_the_migration_records_each_automatic_link_as_checked_by_its_first_revis
         LAST_DAY,
     ]
     world.meter_readings(tuple(window))
+    # Stepping back through metering 0018 requires no reconnect proposal history on the plant.
+    PlantCodeProposal.objects.filter(plant=world.plant).delete()
     plant_id, operator = world.plant.pk, world.operator.pk
     try:
         apps = migrate_schema(*PREVIOUS)
@@ -190,6 +198,7 @@ def test_reversing_the_migration_leaves_only_rows_the_earlier_checks_accept(
     world.operator_reconnect(8, FIRST_DAY)
     world.operator_reconnect()
     first, second, third = EpiasConnectionRevision.objects.order_by("revision")
+    PlantCodeProposal.objects.filter(plant=world.plant).delete()
     plant_id, operator = world.plant.pk, world.operator.pk
     try:
         apps = migrate_schema(LINK, LINK_EVENTS)
@@ -259,5 +268,173 @@ def test_reversing_the_migration_leaves_only_rows_the_earlier_checks_accept(
         events = apps.get_model("plants", "PlantEvent")._default_manager
         assert not events.filter(action__in=PLAN_LINK_ACTIONS).exists()
         assert events.filter(pk=control.pk).exists()
+    finally:
+        forward()
+
+
+def test_manual_plan_links_accept_null_blank_and_valid_plant_eic_values(
+    plan_link_world: PlanLinkWorld,
+) -> None:
+    world = plan_link_world
+    first = OfficialScheduleMapping.objects.create(
+        plant=world.plant, starts_on=FIRST_DAY, ends_before=RECONNECT_DAY, plant_eic=None
+    )
+    second = OfficialScheduleMapping.objects.create(
+        plant=world.plant, starts_on=RECONNECT_DAY, ends_before=LAST_DAY, plant_eic=""
+    )
+    third = OfficialScheduleMapping.objects.create(
+        plant=world.plant, starts_on=LAST_DAY, plant_eic=PLANT_CODE
+    )
+    assert (first.plant_eic, second.plant_eic, third.plant_eic) == (None, "", PLANT_CODE)
+
+
+@pytest.mark.parametrize("bad_eic", ["not-an-eic", "40w000000000841z"])
+@pytest.mark.parametrize("revoked", [False, True], ids=["active", "revoked"])
+def test_manual_plan_links_reject_malformed_plant_eic_even_when_revoked(
+    plan_link_world: PlanLinkWorld, bad_eic: str, revoked: bool
+) -> None:
+    world = plan_link_world
+    with pytest.raises(IntegrityError) as refusal, transaction.atomic():
+        OfficialScheduleMapping.objects.create(
+            plant=world.plant,
+            starts_on=FIRST_DAY,
+            plant_eic=bad_eic,
+            revoked_at=market_time(FIRST_DAY, 12) if revoked else None,
+        )
+    assert getattr(refusal.value.__cause__, "sqlstate", None) == "23514"
+
+
+def test_provenance_check_forbids_manual_connection_revision_and_automatic_contradiction(
+    plan_link_world: PlanLinkWorld,
+) -> None:
+    world = plan_link_world
+    world.connect()
+    revision = EpiasConnectionRevision.objects.get()
+    with pytest.raises(IntegrityError) as manual_refusal, transaction.atomic():
+        OfficialScheduleMapping.objects.create(
+            plant=world.plant,
+            starts_on=FIRST_DAY,
+            source=OfficialScheduleSource.MANUAL,
+            connection_revision=revision,
+            plant_eic=PLANT_CODE,
+        )
+    assert getattr(manual_refusal.value.__cause__, "sqlstate", None) == "23514"
+
+    with pytest.raises(IntegrityError) as automatic_refusal, transaction.atomic():
+        OfficialScheduleMapping.objects.create(
+            plant=world.plant,
+            starts_on=FIRST_DAY,
+            source=OfficialScheduleSource.EPIAS_PMS,
+            connection_revision=revision,
+            verified_revision=revision,
+            plant_eic=PLANT_CODE,
+            pms_plant_id=71,
+            catalogue_contradicted_on=FIRST_DAY,
+        )
+    assert getattr(automatic_refusal.value.__cause__, "sqlstate", None) == "23514"
+
+
+def test_catalogue_contradiction_date_is_write_once_while_allowing_close_and_revoke(
+    plan_link_world: PlanLinkWorld,
+) -> None:
+    world = plan_link_world
+    mapping = OfficialScheduleMapping.objects.create(
+        plant=world.plant, starts_on=FIRST_DAY, plant_eic=PLANT_CODE
+    )
+    mapping.catalogue_contradicted_on = FIRST_DAY
+    mapping.save(update_fields=("catalogue_contradicted_on",))
+
+    for replacement in (LAST_DAY, None):
+        with pytest.raises(IntegrityError) as refusal, transaction.atomic():
+            OfficialScheduleMapping.objects.filter(pk=mapping.pk).update(
+                catalogue_contradicted_on=replacement
+            )
+        assert getattr(refusal.value.__cause__, "sqlstate", None) == "23514"
+
+    mapping.ends_before = RECONNECT_DAY
+    mapping.save(update_fields=("ends_before",))
+    mapping.revoked_at = market_time(RECONNECT_DAY, 12)
+    mapping.revoked_by = world.operator
+    mapping.save(update_fields=("revoked_at", "revoked_by"))
+    mapping.refresh_from_db()
+    assert (
+        mapping.catalogue_contradicted_on,
+        mapping.ends_before,
+        mapping.revoked_by_id,
+    ) == (FIRST_DAY, RECONNECT_DAY, world.operator.pk)
+
+
+@pytest.mark.parametrize(
+    ("app_label", "migration", "expected_digest"),
+    [
+        (
+            "metering",
+            "0006_official_plant_schedules",
+            "f0600228ef16698485e4b40b37641fd6dfd7853cda54f15dc56ff99147faaa74",
+        ),
+        (
+            "metering",
+            "0014_plan_link_continuity",
+            "8ec196ca69613281613b7c5827de769b001b478eed03b360f1b63515fe943035",
+        ),
+        (
+            "forecasts",
+            "0003_lease_import_and_archive_checks",
+            "34553f317cc6626dc22924c82b32293d9a59133f2ff02475c93c0087feb1d1de",
+        ),
+        (
+            "forecasts",
+            "0007_remove_weather_reference",
+            "dc1e498bb8a8b68c03a75c296e90e56fba809aa203d8aad6f5e3cf058ba7646e",
+        ),
+    ],
+)
+def test_earlier_trigger_migrations_keep_identical_forward_and_reverse_sql(
+    app_label: str, migration: str, expected_digest: str
+) -> None:
+    ops = schema_objects.operations(app_label, migration)
+    assert len(ops) == 1
+    (operation,) = ops
+    assert isinstance(operation, RunSQL)
+    digest = sha256(json.dumps([(operation.sql, operation.reverse_sql)]).encode()).hexdigest()
+    assert digest == expected_digest
+
+
+def test_reversing_the_manual_catalogue_contradiction_migration_restores_the_earlier_guard(
+    plan_link_world: PlanLinkWorld,
+) -> None:
+    world = plan_link_world
+    mapping = OfficialScheduleMapping.objects.create(
+        plant=world.plant,
+        starts_on=FIRST_DAY,
+        plant_eic=PLANT_CODE,
+        catalogue_contradicted_on=FIRST_DAY,
+    )
+    frozen_0014_guard = "77a34b1930c8a1a0af474a69b66acaabfd11c447708451da00c1b153092b5c76"
+    try:
+        for target in (
+            ("metering", "0016_market_response_changed"),
+            ("metering", "0014_plan_link_continuity"),
+        ):
+            migrate_schema(target)
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "SELECT column_name FROM information_schema.columns "
+                    "WHERE table_schema = current_schema() "
+                    "AND table_name = 'metering_officialschedulemapping'"
+                )
+                columns = {row[0] for row in cursor.fetchall()}
+                assert "catalogue_contradicted_on" not in columns
+                cursor.execute(
+                    "SELECT id FROM metering_officialschedulemapping WHERE id = %s",
+                    [mapping.pk],
+                )
+                assert cursor.fetchone() == (mapping.pk,)
+                cursor.execute(
+                    "SELECT prosrc FROM pg_proc "
+                    "WHERE proname = 'guard_officialschedulemapping_identity'"
+                )
+                (prosrc,) = cursor.fetchone()
+                assert sha256(prosrc.encode()).hexdigest() == frozen_0014_guard
     finally:
         forward()

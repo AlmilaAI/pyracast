@@ -48,6 +48,7 @@ class OfficialScheduleMapping(models.Model):
     # The plant code the link was set for; a plan of a link without one is never compared.
     plant_eic = models.CharField(max_length=16, null=True)
     pms_plant_id = models.PositiveBigIntegerField(null=True)
+    catalogue_contradicted_on = models.DateField(null=True)
 
     class Meta:
         constraints = (
@@ -59,6 +60,9 @@ class OfficialScheduleMapping(models.Model):
             choices_check("source", OfficialScheduleSource),
             models.CheckConstraint(
                 condition=Q(
+                    Q(plant_eic__isnull=True)
+                    | Q(plant_eic="")
+                    | Q(plant_eic__regex=rf"^{EIC_PATTERN}$"),
                     source=OfficialScheduleSource.MANUAL,
                     connection_revision__isnull=True,
                     verified_revision__isnull=True,
@@ -74,6 +78,7 @@ class OfficialScheduleMapping(models.Model):
                     plant_eic__regex=rf"^{EIC_PATTERN}$",
                     pms_plant_id__isnull=False,
                     pms_plant_id__gte=1,
+                    catalogue_contradicted_on__isnull=True,
                 ),
                 name="%(class)s_provenance_chk",
             ),

@@ -166,19 +166,17 @@ class VerifyEmailView(StepUpAnswers, views.VerifyEmailView):
 
 class ResendEmailVerificationCodeView(views.ResendEmailVerificationCodeView):
     def post(self, request: HttpRequest, *args: Any, **kwargs: Any) -> HttpResponse:
-        with transaction.atomic():
-            response = super().post(request, *args, **kwargs)
-            try:
+        try:
+            with transaction.atomic():
+                response = super().post(request, *args, **kwargs)
                 require_authority(request, EMAIL_VERIFICATION_CODE_SESSION_KEY)
-            except AuthorityChangedError:
-                # Rolling back drops the code mail, which waits for the commit.
-                transaction.set_rollback(True)
-                if (process := EmailVerificationProcess.resume(request)) is not None:
-                    process.abort()
-                return ConflictResponse(request)
-            # The rotated code is saved before the commit, so the mail never names a code the
-            # session lost.
-            persist(request)
+                # The rotated code is saved before the commit, so the mail never names a code the
+                # session lost.
+                persist(request)
+        except AuthorityChangedError:
+            if (process := EmailVerificationProcess.resume(request)) is not None:
+                process.abort()
+            return ConflictResponse(request)
         return response
 
 

@@ -30,13 +30,11 @@ import { CapacityList } from "./capacity-list";
 import { ParameterConflict } from "./parameter-conflict";
 import { conflictDraft, loadedDraft } from "./parameters-draft";
 
-const PlantCode = dynamic(
-    () =>
-        import("./plant-code").then(
-            (module) => module.PlantCode,
-            sectionUnavailable,
-        ),
-    { loading: () => null },
+const PlantCode = dynamic(() =>
+    import("./plant-code").then(
+        (module) => module.PlantCode,
+        sectionUnavailable,
+    ),
 );
 
 export function SettingsSection({
@@ -173,18 +171,14 @@ export function SettingsSection({
 function conflictPlant(error: unknown, id: number): Plant | null {
     if (
         !(error instanceof ApiError) ||
-        error.code !== "plant_parameters_changed" ||
-        !error.body ||
-        typeof error.body !== "object" ||
-        !("current" in error.body)
+        error.code !== "plant_parameters_changed"
     )
         return null;
-    const current = error.body.current;
-    return !!current &&
+    const current = (error.body as { current?: Partial<Plant> } | null)
+        ?.current;
+    return current &&
         typeof current === "object" &&
-        "id" in current &&
         current.id === id &&
-        "parameters_revision" in current &&
         typeof current.parameters_revision === "number"
         ? (current as Plant)
         : null;
@@ -323,23 +317,25 @@ function RecordedDetails({
 }) {
     const t = useTranslations("PlantConfiguration");
     const format = useFormat();
-    const { market_code: marketCode } = plant;
+    const code = plant.market_code;
     const {
         mounting_type: mounting,
         production_start: start,
         inverter_capacity_mw: inverter,
         measurement_basis: basis,
     } = parameters;
-    const formattedCode = marketCode
-        ? marketCode.registered_name
-            ? `${marketCode.registered_name} · ${marketCode.code}`
-            : marketCode.code
-        : t("notSet");
     const rows = [
         [t("plantName"), plant.name],
         [t("mountingType"), t(mounting)],
         [t("productionStart"), format.longDay(start)],
-        [t("eicCode"), formattedCode],
+        [
+            t("eicCode"),
+            code
+                ? code.registered_name
+                    ? `${code.registered_name} · ${code.code}`
+                    : code.code
+                : t("notSet"),
+        ],
         [
             t("inverterCapacity"),
             inverter === null ? t("notSet") : format.recorded(inverter),

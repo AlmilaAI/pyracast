@@ -117,6 +117,9 @@
             · {% translate "Verified from the EPİAŞ production connection" %}
             <p>{% translate "Plant EIC" %} {{ mapping.plant_eic }} · {% translate "Market catalog plant ID" %} {{ mapping.pms_plant_id|unlocalize }}</p>
           {% else %}· {% translate "Manually verified mapping" %}{% endif %}
+          {% if mapping.catalogue_contradicted_on %}
+            <p class="notice notice--error">{% translate "The organization, UEVÇB ID and EIC do not match the catalog on the effective date." %}</p>
+          {% endif %}
           <ul>
             {% for unit in mapping.units.all %}
               <li>{% if unit.name %}{{ unit.name }} · {% endif %}{{ unit.organization_id|unlocalize }} / {{ unit.uevcb_id|unlocalize }} / {{ unit.uevcb_eic }}</li>

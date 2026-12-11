@@ -7,8 +7,9 @@ from django.utils import timezone
 
 from pyracast.accounts.authorization import Member
 from pyracast.background.clock import Clock
-from pyracast.epias import AUTH_URL, EpiasClient, EpiasError
+from pyracast.epias import AUTH_URL, EpiasClient, EpiasError, EpiasPlant
 from pyracast.metering import market_admission, official_schedules
+from pyracast.metering.code_state import plant_code_state
 from pyracast.metering.jobs import claim_epias_job, run_epias_job
 from pyracast.metering.lookup import run_eic_lookup
 from pyracast.metering.market_admission import reserve
@@ -27,11 +28,12 @@ from pyracast.metering.official_schedule_discovery import (
 )
 from pyracast.metering.official_schedule_runtime import run_official_schedule_job
 from pyracast.metering.official_schedules import configure_official_schedule
+from pyracast.metering.plant_codes import propose_code
 from pyracast.trash import RETENTION, purge_expired, trash_region
 from tests.support.concurrency import paused_in
 from tests.support.domain import NOW
 from tests.support.epias import PASSWORD, TICKET, USERNAME
-from tests.support.metering import connect
+from tests.support.metering import FixtureClient, connect
 from tests.support.official_schedule_jobs import MIDNIGHT, TODAY, UNIT, JobProvider, manual_mapping
 from tests.support.plant_operations import make_plant
 from tests.support.trash_operations import sibling_plant
@@ -106,7 +108,22 @@ def test_a_schedule_job_observes_its_own_pause_on_dispatch_and_worker_delivery(
 def test_repeated_throttling_bounds_all_market_requests(
     monkeypatch: pytest.MonkeyPatch, header: str | None, seconds: int
 ) -> None:
-    system, plant = make_plant(monkeypatch, eic="40W0000000008310")
+    system, plant = make_plant(monkeypatch)
+    connected_plant = EpiasPlant(22, "40W0000000008310", "Throttled solar plant", "Solar")
+
+    class PlantDirectory(FixtureClient):
+        def list_plants(self, *, deadline: float | None = None) -> tuple[EpiasPlant, ...]:
+            return (connected_plant,)
+
+    connect(plant, system.admin, PlantDirectory(), identity=connected_plant)
+    propose_code(
+        Member(system.member),
+        system.tenant.pk,
+        system.region.pk,
+        plant.pk,
+        code="40W0000000000014",
+        expected_version=plant_code_state(plant).version,
+    )
     monkeypatch.setattr(official_schedules, "get_epias_client", JobProvider)
     mapping = manual_mapping(system, plant)
     current = MIDNIGHT + timedelta(hours=1)
@@ -125,6 +142,14 @@ def test_repeated_throttling_bounds_all_market_requests(
         if str(request.url) == AUTH_URL:
             return httpx.Response(201, text=TICKET)
         if len(requests) == 2:
+            assert request.url.path.endswith("/power-plant-list-by-organization-id")
+            return httpx.Response(200, json={"items": [{"id": 22, "eic": "40W0000000008310"}]})
+        if len(requests) == 3:
+            assert request.url.path.endswith("/uevcb-list-by-power-plant-id")
+            return httpx.Response(
+                200, json={"items": [{"id": UNIT.uevcb_id, "eic": UNIT.uevcb_eic}]}
+            )
+        if len(requests) == 4:
             assert request.url.path.endswith("/uevcb-list")
             return httpx.Response(
                 200, json={"items": [{"id": UNIT.uevcb_id, "eic": UNIT.uevcb_eic}]}
@@ -140,7 +165,7 @@ def test_repeated_throttling_bounds_all_market_requests(
         client = EpiasClient(transport, username=USERNAME, password=PASSWORD)
         monkeypatch.setattr(official_schedules, "get_epias_client", lambda: client)
         assert not run_official_schedule_job(plan.pk, now=current)
-        assert len(requests) == 3
+        assert len(requests) == 5
         assert requests[-1].endswith("/dpp-first-version")
         plan.refresh_from_db()
         assert plan.attempts == 0

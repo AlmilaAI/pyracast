@@ -589,8 +589,11 @@ def test_an_override_covering_the_reconnect_day_defers_the_check_until_it_ends(
     rounds = len(world.server.catalogue_calls())
     world.operator_reconnect()
     world.clock.at(market_time(RECONNECT_DAY, 12))
-    world.settle()
-    assert len(world.server.catalogue_calls()) == rounds
+    assert DISCOVERY not in world.settle()
+    assert world.server.catalogue_calls()[rounds:] == [
+        "power-plant-list-by-organization-id",
+        "uevcb-list-by-power-plant-id",
+    ]
     assert (
         not OfficialScheduleSnapshot.objects.filter(mapping=mapping)
         .exclude(target_date=FIRST_DAY)
@@ -605,10 +608,11 @@ def test_an_override_covering_the_reconnect_day_defers_the_check_until_it_ends(
     else:
         resumed = LAST_DAY
     world.clock.at(market_time(resumed, 11))
+    after_override = len(world.server.catalogue_calls())
     world.discover()
     world.collect(resumed)
 
-    assert world.server.catalogue_calls()[rounds : rounds + 4] == CATALOGUE_ROUND
+    assert world.server.catalogue_calls()[after_override : after_override + 4] == CATALOGUE_ROUND
     assert list(OfficialScheduleMapping.objects.filter(source="epias_pms")) == [mapping]
     mapping.refresh_from_db()
     assert (

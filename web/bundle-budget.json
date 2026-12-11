@@ -1,7 +1,7 @@
 {
     "tolerancePercent": 1,
     "firstLoad": {
-        "/app": 665846,
+        "/app": 672528,
         "/app/w/[tenantId]": 714682,
         "/app/w/[tenantId]/plants/[siteId]/[section]": 796579
     },

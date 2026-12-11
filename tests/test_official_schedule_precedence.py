@@ -65,6 +65,18 @@ class ManualCatalog(EpiasClient):
     def __init__(self) -> None:
         pass
 
+    def pms_plant_id(
+        self, plant_eic: str, target_date: date, *, deadline: float | None = None
+    ) -> int:
+        assert plant_eic == PLANT_EIC
+        return 921
+
+    def pms_schedule_units(
+        self, pms_plant_id: int, target_date: date, *, deadline: float | None = None
+    ) -> tuple[EpiasScheduleUnit, ...]:
+        assert pms_plant_id == 921
+        return (EpiasScheduleUnit(MANUAL.uevcb_id, MANUAL.uevcb_eic, "Selected unit"),)
+
     def schedule_units(
         self, organization_id: int, target_date: date, *, deadline: float | None = None
     ) -> tuple[EpiasScheduleUnit, ...]:

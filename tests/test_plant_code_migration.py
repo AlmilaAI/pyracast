@@ -1027,9 +1027,8 @@ def test_p13_classification_migration_plan_parity_and_production_parity(
         for row in official_schedule_hours(p11_live, d3_start, d3_end, known_by=NOW)
         if row.interval_start == d3_noon
     )
-    match_attr = "matches_meter" if hasattr(h1, "matches_meter") else "same_plant_code"
-    assert _attr(h1, match_attr) is pre_plan_match_p1
-    assert _attr(h11, match_attr) is pre_plan_match_p11
+    assert h1.matches_meter is pre_plan_match_p1
+    assert h11.matches_meter is pre_plan_match_p11
 
     # E3: Pre/post Production totals equal on every hour EXCEPT the exact union of read-7 hours.
     p13_live = Plant.objects.select_related("current_configuration", "region").get(pk=p13.pk)

@@ -23,12 +23,11 @@ Meter readings and first-version production plans (KGÜP) from EPİAŞ; `src/pyr
 ## Meter readings
 - Market days and hour labels are Istanbul time ([IRRADIANCE.md](../IRRADIANCE.md)), while the nightly window
   is region-local. Settlement injection arrives the next month: an empty answer is unpublished, never zero.
-- The nightly window ends at 09:00 region-local. Its jobs retry every half hour, and a claim whose worker died
-  is taken again half an hour later. A time that would reach 09:00 is brought forward to one lease before it
-  (08:55), or to the end of a provider pause or of the lost claim's lease when later, so the job gets one more
-  attempt; a lease that ends within a dispatcher cycle of 09:00 can leave none. The dispatcher publishes one
-  market job per cycle, so about ten jobs can start in the last five minutes before 09:00, in the order they
-  fall due. A job still open at 09:00 fails; an answer whose request started before then is still stored.
+- The nightly window ends at 09:00 region-local. Jobs retry every half hour, and a lost claim is retaken
+  half an hour later; any retry reaching 09:00 moves forward to 08:55, or to the end of a provider pause
+  or lost lease if later, for one final attempt (none if the lease ends within a cycle of 09:00). Dispatch
+  publishes one market job per cycle (about ten in the final five minutes, in due order). Open jobs fail
+  at 09:00; in-flight requests still store.
 - A job pins connection revision, provider identity and configuration; any change supersedes it before it
   writes.
 - A **meter period** (`src/pyracast/metering/meter_periods.py`) is an unbroken run of revisions measuring one
@@ -49,16 +48,22 @@ Meter readings and first-version production plans (KGÜP) from EPİAŞ; `src/pyr
 ## Production plans
 - A plan link is the plant, its EIC and its units' EICs, without the market's own numbers, which it renumbers;
   a reconnect keeps the link only while that identity holds. A manual mapping wins on its dates.
+- A manual link is checked against the dated plant catalogue at save and on each read: missing evidence
+  allows it, an ambiguous or failed check refuses it, and a contradiction refuses the save or marks the
+  link contradicted so covered days keep failing, supply no official plan hours, and keep masking
+  shadowed automatic links until revoked.
 - A saved hour sums the verified units' solar plan; a partial or non-solar reply is refused, an empty one
   ignored.
-- A changed market response, judged as for meter readings on the plant's hourly total, stores nothing; the job
-  records it, keeps its automatic returns and stays counted in `market_response_changed`, also while a retry,
-  backfill or recheck is queued or running, until that day is stored, another link takes the day over, or a
-  day has passed since its last changed answer.
+- A changed market response (including a wrong-typed plant-list EIC) stores nothing; the job records it,
+  keeps its automatic returns and stays counted in `market_response_changed` — even while a retry, backfill
+  or recheck runs — until that day stores, another link takes over, or a day passes.
 
 ## Checks
-- `check_market_responses` and `check_settlement_corrections` are read-only host commands using the console
-  permit (one call per permit, waiting while collection is due) and printing counts and fixed outcomes only.
-  `check_market_responses` compares stored realtime, plan and settlement data (or `--stored-before DAY`) for the
-  current meter period and plan link; `check_settlement_corrections` bounds settlement changes over the three
-  months nightly collection no longer revisits.
+- `check_market_responses` and `check_settlement_corrections` are read-only host commands for platform
+  administrators. They read through the collection path under the console permit, one logical call per
+  permit, wait while collection work is due, and print counts and fixed outcomes only.
+- `check_market_responses` compares the given realtime day, plan day and settlement month against what
+  the current meter period and plan link stored (newest copy, or newest before `--stored-before DAY`, so
+  a change the nightly re-read already stored is still seen). `check_settlement_corrections` bounds
+  changes in stored settlement hours between reads and re-reads the three months nightly collection no
+  longer revisits; a month without stored hours is not re-read and leaves the run incomplete.

@@ -300,6 +300,14 @@ def _text(value: object) -> str:
     return value
 
 
+def _optional_text(value: object) -> str | None:
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        raise EpiasError("invalid_epias_schema")
+    return value if value.strip() else None
+
+
 def _energy(value: object) -> Decimal | None:
     if value is None:
         return None
@@ -366,11 +374,10 @@ def _catalog_rows(payload: dict[str, object]) -> list[object]:
 
 
 def _catalog_unit(row: dict[str, object]) -> EpiasScheduleUnit:
-    eic, name = row.get("eic"), row.get("name")
     return EpiasScheduleUnit(
         _schedule_id(row.get("id")),
-        None if eic is None else _text(eic),
-        None if name is None else _text(name),
+        _optional_text(row.get("eic")),
+        _optional_text(row.get("name")),
     )
 
 
@@ -617,7 +624,7 @@ class EpiasClient:
         except ValueError, UnicodeDecodeError:
             raise EpiasError("invalid_epias_json", call=call) from None
         if _has_secret(payload, (self._username, self._password, ticket)):
-            raise EpiasError("unsafe_epias_response")
+            raise EpiasError("unsafe_epias_response", call=call)
         if self._observer is not None:
             self._observer.answered(call, payload)
         with _answer(call):
@@ -653,8 +660,11 @@ class EpiasClient:
             pms=True,
         )
         with _answer(EpiasCall.PLANT_LIST):
-            rows = (_object(item) for item in _catalog_rows(payload))
-            matches = [row for row in rows if row.get("eic") == plant_eic]
+            matches = []
+            for item in _catalog_rows(payload):
+                row = _object(item)
+                if _optional_text(row.get("eic")) == plant_eic:
+                    matches.append(row)
             if not matches:
                 raise EpiasError("epias_schedule_discovery_unmatched", retryable=False)
             if len(matches) != 1:

@@ -234,6 +234,7 @@ class SeriesReads:
             ProductionObservation(
                 plant=self.plant,
                 configuration=configuration,
+                code_run=configuration.code_run,
                 starts_at=start + hour * HOUR,
                 ends_at=start + (hour + 1) * HOUR,
                 energy_mwh=by_hour.get(hour, energy_mwh) if by_hour is not None else energy_mwh,

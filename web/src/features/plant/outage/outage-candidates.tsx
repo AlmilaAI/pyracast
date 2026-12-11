@@ -190,11 +190,12 @@ export function OutageCandidates({
         (row) => row.review_status === "pending" || row.id === reviewId,
     );
     const canHide =
-        page?.data_status === "available" &&
-        !visible?.length &&
         reviewId === null &&
         !receipt &&
-        !resource.error;
+        ((resource.loading && !resource.answered) ||
+            ((page?.data_status === "available" ||
+                page?.data_status === "recorded_outage") &&
+                !visible?.length));
     useEffect(() => {
         const closed = previouslyOpened.current;
         previouslyOpened.current = reviewId;

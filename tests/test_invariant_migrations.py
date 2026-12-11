@@ -107,7 +107,7 @@ REVISIONS = "metering_epiasconnectionrevision"
 BEFORE_METER_PERIODS = ("metering", "0014_plan_link_continuity")
 METER_PERIODS = ("metering", "0015_meter_periods")
 METER_PERIOD_GUARD = "epiasconnectionrevision_meter_period_guard"
-CODE_RUNS = ("metering", "0017_plant_code_proposal")
+CODE_RUNS = ("metering", "0018_plant_code_proposal")
 OBSERVATION_CODE_RUNS = ("plants", "0027_plant_code_run")
 # A stored rule over a column a later migration adds holds from that migration on.
 RULE_MIGRATIONS = {
