@@ -12,7 +12,7 @@ from django.utils.translation import ngettext
 from pyracast.errors import MESSAGES, ErrorCode
 from pyracast.metering.lookup import current_eic_lookup
 from pyracast.metering.models import EicLookup, EpiasConnection, EpiasJobError
-from pyracast.metering.operations import eic_ownership, verification_is_current
+from pyracast.metering.operations import EicOwnership, eic_ownership, verification_is_current
 from pyracast.metering.status import connection_reading_days
 from pyracast.plants.models import Plant, PlantEvent, PlantEventAction, ProductionObservation
 from pyracast.plants.operations import configuration_is_current
@@ -216,26 +216,33 @@ def _disconnected_review(
     )
 
 
-def _state(
+def _connection_review(
     plant: Plant,
     connection: EpiasConnection | None,
     lookup: EicLookup | None,
     eic: str,
     now: datetime,
-) -> ProductionReview:
-    if lookup is not None:
-        intent = getattr(lookup, "verification", None)
-        if intent is not None and verification_is_current(intent, lookup, plant, connection):
-            return ProductionReview(_("Checking EIC"))
+) -> tuple[ProductionReview | None, EicOwnership | None]:
     if connection is not None and connection.enabled:
-        return _connected_review(connection, lookup, eic, now)
+        return _connected_review(connection, lookup, eic, now), None
     held = connection if connection is not None and connection.reconnect_required else None
     ownership_eic = eic or (held.eic if held is not None else "")
     ownership = eic_ownership(plant, ownership_eic) if ownership_eic else None
     if ownership is not None and ownership.owner is not None:
-        return ProductionReview(_("EIC connected to another plant:"), related=(ownership.owner,))
+        return (
+            ProductionReview(_("EIC connected to another plant:"), related=(ownership.owner,)),
+            ownership,
+        )
     if held is not None and eic in ("", held.eic):
-        return _disconnected_review(held, lookup, eic)
+        return _disconnected_review(held, lookup, eic), ownership
+    return None, ownership
+
+
+def _proposal_review(
+    lookup: EicLookup | None,
+    eic: str,
+    ownership: EicOwnership | None,
+) -> ProductionReview:
     if ownership is not None and ownership.competing:
         return ProductionReview(
             _("EIC also declared for:"),
@@ -266,6 +273,23 @@ def _state(
             _("EIC matches several plants"), recovery=_choices(lookup, "epias_connect")
         )
     return ProductionReview(_("EIC check failed"), recovery=(Recovery("epias_retry"),))
+
+
+def _state(
+    plant: Plant,
+    connection: EpiasConnection | None,
+    lookup: EicLookup | None,
+    eic: str,
+    now: datetime,
+) -> ProductionReview:
+    if lookup is not None:
+        intent = getattr(lookup, "verification", None)
+        if intent is not None and verification_is_current(intent, lookup, plant, connection):
+            return ProductionReview(_("Checking EIC"))
+    review, ownership = _connection_review(plant, connection, lookup, eic, now)
+    if review is not None:
+        return review
+    return _proposal_review(lookup, eic, ownership)
 
 
 def production_review(

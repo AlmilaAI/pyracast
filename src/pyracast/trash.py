@@ -258,15 +258,7 @@ def restore_region(access: WorkspaceAccess, tenant_id: int, region_id: int) -> R
 
 def _disable_plant_meter(plant: Plant, by: ActedBy) -> None:
     held = EpiasConnection.objects.filter(plant=plant).values_list("eic", flat=True).first()
-    declared = (
-        EicLookup.objects.filter(
-            plant=plant,
-            parameters_revision=plant.parameters_revision,
-            retired_at__isnull=True,
-        )
-        .values_list("eic", flat=True)
-        .first()
-    )
+    declared = EicLookup.objects.current().filter(plant=plant).values_list("eic", flat=True).first()
     EicLookup.lock_codes(held or "", declared or "")
     if held is not None:
         meter = EpiasConnection.objects.select_for_update().get(plant=plant)

@@ -1,10 +1,12 @@
 from dataclasses import dataclass
 from datetime import datetime
+from enum import StrEnum
+from typing import Literal, overload
 
 from django.contrib.auth.models import User
 from django.core.exceptions import PermissionDenied
 from django.db import transaction
-from django.db.models import F, Q
+from django.db.models import Q
 from django.utils import timezone
 
 from pyracast.accounts.acting import ActingRole
@@ -113,13 +115,11 @@ def eic_ownership(plant: Plant, eic: str) -> EicOwnership:
         .order_by("name", "pk")
         .first()
     )
-    claimants = EicLookup.objects.filter(
-        eic=eic,
-        outcome=LookupOutcome.MATCHED,
-        manual_only=False,
-        retired_at__isnull=True,
-        parameters_revision=F("plant__parameters_revision"),
-    ).values("plant_id")
+    claimants = (
+        EicLookup.objects.current()
+        .filter(eic=eic, outcome=LookupOutcome.MATCHED, manual_only=False)
+        .values("plant_id")
+    )
     competing = tuple(
         Plant.objects.active().filter(pk__in=claimants).exclude(pk=plant.pk).order_by("name", "pk")
     )
@@ -138,6 +138,39 @@ class VerifiedMeter:
     provider_plant_id: int
     settlement_plant_id: int | None
     name: str
+
+
+class ConnectionWriteKind(StrEnum):
+    NONE = "none"
+    ENRICH_SETTLEMENT = "enrich_settlement"
+    NEW_REVISION = "new_revision"
+
+
+@dataclass(frozen=True)
+class NoConnectionWrite:
+    revision: int
+    settlement_plant_id: int | None
+    meter_period_start: None = None
+    kind: Literal[ConnectionWriteKind.NONE] = ConnectionWriteKind.NONE
+
+
+@dataclass(frozen=True)
+class SettlementEnrichmentWrite:
+    revision: int
+    settlement_plant_id: int
+    meter_period_start: None = None
+    kind: Literal[ConnectionWriteKind.ENRICH_SETTLEMENT] = ConnectionWriteKind.ENRICH_SETTLEMENT
+
+
+@dataclass(frozen=True)
+class NewRevisionWrite:
+    revision: int
+    settlement_plant_id: int | None
+    meter_period_start: int
+    kind: Literal[ConnectionWriteKind.NEW_REVISION] = ConnectionWriteKind.NEW_REVISION
+
+
+type ConnectionWrite = NoConnectionWrite | SettlementEnrichmentWrite | NewRevisionWrite
 
 
 def connect_epias(
@@ -179,12 +212,8 @@ def _reviewed_realtime_replacement(
     plant: Plant, connection: EpiasConnection, provider_plant_id: int
 ) -> bool:
     return provider_plant_id != connection.provider_plant_id and (
-        EicLookup.objects.filter(
-            plant=plant,
-            parameters_revision=plant.parameters_revision,
-            eic=connection.eic,
-            retired_at__isnull=True,
-        )
+        EicLookup.objects.current()
+        .filter(plant=plant, eic=connection.eic)
         .filter(
             Q(
                 manual_error=ErrorCode.EPIAS_PLANT_IDENTITY_MISMATCH,
@@ -306,14 +335,14 @@ def retry_eic_lookup(plant_id: int, *, access: Platform, parameters_revision: in
             actor, plant_id, parameters_revision, needs_configuration=False
         )
         return bool(
-            EicLookup.objects.filter(
+            EicLookup.objects.current()
+            .filter(
                 plant=plant,
-                parameters_revision=parameters_revision,
-                retired_at__isnull=True,
                 manual_only=False,
                 outcome=LookupOutcome.FAILED,
                 verification__isnull=True,
-            ).update(outcome=LookupOutcome.PENDING, attempts=0, available_at=timezone.now())
+            )
+            .update(outcome=LookupOutcome.PENDING, attempts=0, available_at=timezone.now())
         )
 
 
@@ -361,14 +390,9 @@ def connect_matched_eic(lookup_id: int) -> bool:
     lock_metering_codes(plant, entry["eic"])
     connection = locked_connection(plant)
     lookup = (
-        EicLookup.objects.select_for_update()
-        .filter(
-            pk=lookup_id,
-            parameters_revision=plant.parameters_revision,
-            retired_at__isnull=True,
-            manual_only=False,
-            outcome=LookupOutcome.MATCHED,
-        )
+        EicLookup.objects.current()
+        .select_for_update(of=("self",))
+        .filter(pk=lookup_id, manual_only=False, outcome=LookupOutcome.MATCHED)
         .first()
     )
     if (
@@ -401,6 +425,62 @@ def connect_matched_eic(lookup_id: int) -> bool:
     return written
 
 
+@overload
+def plan_connection_write(
+    connection: None, meter: VerifiedMeter, *, replace: bool
+) -> NewRevisionWrite: ...
+
+
+@overload
+def plan_connection_write(
+    connection: EpiasConnection, meter: VerifiedMeter, *, replace: bool
+) -> ConnectionWrite: ...
+
+
+@overload
+def plan_connection_write(
+    connection: EpiasConnection | None, meter: VerifiedMeter, *, replace: bool
+) -> ConnectionWrite: ...
+
+
+def plan_connection_write(
+    connection: EpiasConnection | None,
+    meter: VerifiedMeter,
+    *,
+    replace: bool,
+) -> ConnectionWrite:
+    """Decides what a connection write will do without writing; read under the code lock."""
+    settlement_id = meter.settlement_plant_id
+    if connection is not None and connection.eic == meter.eic:
+        settlement_id = settlement_id or connection.settlement_plant_id
+    if connection is not None and connection.enabled:
+        same_meter = (connection.eic, connection.provider_plant_id) == (
+            meter.eic,
+            meter.provider_plant_id,
+        )
+        if same_meter and connection.settlement_plant_id is None and settlement_id is not None:
+            return SettlementEnrichmentWrite(connection.revision, settlement_id)
+        if not replace or (same_meter and connection.settlement_plant_id == settlement_id):
+            return NoConnectionWrite(connection.revision, connection.settlement_plant_id)
+    previous = None
+    previous_settlement_id = None
+    if connection is None:
+        revision = 1
+    else:
+        previous = (
+            EpiasConnectionRevision.objects.filter(connection=connection)
+            .order_by("-revision")
+            .first()
+        )
+        previous_settlement_id = connection.settlement_plant_id
+        revision = connection.revision + 1
+    return NewRevisionWrite(
+        revision,
+        settlement_id,
+        next_meter_period_start(previous, previous_settlement_id, meter, settlement_id, revision),
+    )
+
+
 def _write_connection(
     plant: Plant,
     connection: EpiasConnection | None,
@@ -409,34 +489,21 @@ def _write_connection(
     *,
     replace: bool,
 ) -> bool:
-    settlement_id = identity.settlement_plant_id
-    if connection is not None and connection.eic == identity.eic:
-        settlement_id = settlement_id or connection.settlement_plant_id
-    if connection is not None and connection.enabled:
-        same_meter = (connection.eic, connection.provider_plant_id) == (
-            identity.eic,
-            identity.provider_plant_id,
-        )
-        if same_meter and connection.settlement_plant_id is None and settlement_id is not None:
-            _enrich_settlement(connection, settlement_id)
-            return True
-        if not replace or (same_meter and connection.settlement_plant_id == settlement_id):
-            return False
-    previous = None
-    previous_settlement_id = None
     if connection is None:
+        plan: NewRevisionWrite = plan_connection_write(None, identity, replace=replace)
         connection = EpiasConnection(plant=plant, connected_by=by.user)
     else:
-        previous = (
-            EpiasConnectionRevision.objects.filter(connection=connection)
-            .order_by("-revision")
-            .first()
-        )
-        previous_settlement_id = connection.settlement_plant_id
-        connection.revision += 1
+        planned = plan_connection_write(connection, identity, replace=replace)
+        if planned.kind == ConnectionWriteKind.NONE:
+            return False
+        if planned.kind == ConnectionWriteKind.ENRICH_SETTLEMENT:
+            _enrich_settlement(connection, planned.settlement_plant_id)
+            return True
+        plan = planned
         connection.supersede_open_jobs()
+    connection.revision = plan.revision
     connection.provider_plant_id = identity.provider_plant_id
-    connection.settlement_plant_id = settlement_id
+    connection.settlement_plant_id = plan.settlement_plant_id
     connection.settlement_checked_at = timezone.now()
     connection.settlement_candidates = []
     connection.eic = identity.eic
@@ -449,13 +516,11 @@ def _write_connection(
     at = connection.record_event(PlantEventAction.EPIAS_CONNECTED, by)
     EpiasConnectionRevision.objects.create(
         connection=connection,
-        revision=connection.revision,
+        revision=plan.revision,
         provider_plant_id=connection.provider_plant_id,
         eic=connection.eic,
         connected_at=at,
-        meter_period_start=next_meter_period_start(
-            previous, previous_settlement_id, identity, settlement_id, connection.revision
-        ),
+        meter_period_start=plan.meter_period_start,
     )
     from pyracast.metering.scheduler import enqueue_initial_backfill
 

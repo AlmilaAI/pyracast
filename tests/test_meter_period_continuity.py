@@ -212,6 +212,196 @@ def test_a_code_held_by_another_plant_in_between_starts_a_new_meter_period(
         assert len(set(EpiasConnectionRevision.objects.values_list("connected_at", flat=True))) == 1
 
 
+def test_plan_connection_write_matches_what_the_writer_records(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from pyracast.accounts.acting import ActingRole
+    from pyracast.accounts.authorization import ActedBy
+    from pyracast.metering.operations import (
+        ConnectionWrite,
+        ConnectionWriteKind,
+        VerifiedMeter,
+        _write_connection,
+        lock_metering_codes,
+        locked_connection,
+        locked_metering_plant,
+        plan_connection_write,
+    )
+
+    system, plant = unconnected(monkeypatch)
+    neighbour = second_plant(system, monkeypatch)
+    admin = system.admin
+    moment = NOW
+
+    def snapshot(
+        target: Plant,
+    ) -> tuple[tuple[object, ...] | None, list[tuple[int, int]], int, int]:
+        row = (
+            EpiasConnection.objects.filter(plant=target)
+            .values_list(
+                "revision",
+                "eic",
+                "provider_plant_id",
+                "settlement_plant_id",
+                "enabled",
+                "reconnect_required",
+            )
+            .first()
+        )
+        revisions = list(
+            EpiasConnectionRevision.objects.filter(connection__plant=target)
+            .order_by("revision")
+            .values_list("revision", "meter_period_start")
+        )
+        events = PlantEvent.objects.filter(plant=target).count()
+        jobs = EpiasCollectionJob.objects.filter(plant=target).count()
+        return row, revisions, events, jobs
+
+    def apply(
+        target: Plant,
+        meter: Meter,
+        *,
+        replace: bool = True,
+        reconnect: bool = False,
+    ) -> ConnectionWrite:
+        nonlocal moment
+        moment += HOUR
+        if reconnect:
+            detach(monkeypatch, target, admin, moment)
+            moment += HOUR
+        assert meter.identity.eic is not None
+        verified = VerifiedMeter(
+            meter.identity.eic, meter.identity.id, meter.settlement, meter.identity.name
+        )
+        with monkeypatch.context() as clock, transaction.atomic():
+            clock.setattr(timezone, "now", lambda: moment)
+            locked = locked_metering_plant(target.pk)
+            assert locked is not None
+            lock_metering_codes(locked, verified.eic)
+            existing = locked_connection(locked)
+            before = snapshot(target)
+            plan = plan_connection_write(existing, verified, replace=replace)
+            assert snapshot(target) == before
+            written = _write_connection(
+                locked, existing, verified, ActedBy(admin, ActingRole.PLATFORM), replace=replace
+            )
+        after_row, after_revisions, after_events, after_jobs = snapshot(target)
+        assert after_row is not None
+        if plan.kind == ConnectionWriteKind.NONE:
+            assert not written
+            assert (after_row, after_revisions, after_events, after_jobs) == before
+            assert (plan.revision, plan.settlement_plant_id, plan.meter_period_start) == (
+                after_row[0],
+                after_row[3],
+                None,
+            )
+        elif plan.kind == ConnectionWriteKind.ENRICH_SETTLEMENT:
+            assert written
+            assert after_revisions == before[1]
+            assert (plan.revision, plan.settlement_plant_id, plan.meter_period_start) == (
+                after_row[0],
+                after_row[3],
+                None,
+            )
+        else:
+            assert written
+            assert len(after_revisions) == len(before[1]) + 1
+            assert (plan.revision, plan.settlement_plant_id, plan.meter_period_start) == (
+                after_row[0],
+                after_row[3],
+                after_revisions[-1][1],
+            )
+            assert after_revisions[-1] == (plan.revision, plan.meter_period_start)
+        return plan
+
+    first = apply(plant, Meter())
+    assert (first.kind, first.revision, first.settlement_plant_id, first.meter_period_start) == (
+        ConnectionWriteKind.NEW_REVISION,
+        1,
+        None,
+        1,
+    )
+    for replace_flag, candidate in (
+        (True, Meter()),
+        (False, Meter()),
+        (False, Meter(realtime=8)),
+        (False, Meter(code=OTHER_CODE)),
+    ):
+        noop = apply(plant, candidate, replace=replace_flag)
+        assert (noop.kind, noop.revision, noop.settlement_plant_id, noop.meter_period_start) == (
+            ConnectionWriteKind.NONE,
+            1,
+            None,
+            None,
+        )
+
+    assert apply(plant, Meter(), reconnect=True).meter_period_start == 1
+    learned = apply(plant, Meter(settlement=17), reconnect=True)
+    assert (
+        learned.kind,
+        learned.revision,
+        learned.settlement_plant_id,
+        learned.meter_period_start,
+    ) == (
+        ConnectionWriteKind.NEW_REVISION,
+        3,
+        17,
+        1,
+    )
+    for replace_flag, candidate in (
+        (True, Meter(settlement=17)),
+        (True, Meter()),
+        (False, Meter(settlement=29)),
+        (False, Meter(realtime=8, settlement=29)),
+    ):
+        skipped = apply(plant, candidate, replace=replace_flag)
+        assert (
+            skipped.kind,
+            skipped.revision,
+            skipped.settlement_plant_id,
+            skipped.meter_period_start,
+        ) == (ConnectionWriteKind.NONE, 3, 17, None)
+
+    assert apply(plant, Meter(settlement=29)).meter_period_start == 4
+    assert apply(plant, Meter(realtime=8, settlement=29), reconnect=True).meter_period_start == 5
+    assert apply(plant, Meter(settlement=29), reconnect=True).meter_period_start == 6
+    assert apply(plant, Meter(code=OTHER_CODE), reconnect=True).meter_period_start == 7
+    assert apply(plant, Meter(), reconnect=True).meter_period_start == 8
+    enriched = apply(plant, Meter(settlement=17), replace=False)
+    assert (
+        enriched.kind,
+        enriched.revision,
+        enriched.settlement_plant_id,
+        enriched.meter_period_start,
+    ) == (ConnectionWriteKind.ENRICH_SETTLEMENT, 8, 17, None)
+    EpiasConnection.objects.filter(plant=plant).update(revision=F("revision") + 1)
+    assert apply(plant, Meter(), reconnect=True).meter_period_start == 10
+
+    moment += HOUR
+    detach(monkeypatch, plant, admin, moment)
+    neighbour_write = apply(neighbour, Meter())
+    assert (
+        neighbour_write.kind,
+        neighbour_write.revision,
+        neighbour_write.settlement_plant_id,
+        neighbour_write.meter_period_start,
+    ) == (ConnectionWriteKind.NEW_REVISION, 1, None, 1)
+    moment += HOUR
+    detach(monkeypatch, neighbour, admin, moment)
+    broken = apply(plant, Meter())
+    assert (
+        broken.kind,
+        broken.revision,
+        broken.settlement_plant_id,
+        broken.meter_period_start,
+    ) == (
+        ConnectionWriteKind.NEW_REVISION,
+        11,
+        17,
+        11,
+    )
+
+
 def bare_connection(plant_id: int, actor: User, code: str = CODE) -> EpiasConnection:
     return EpiasConnection.objects.create(
         plant_id=plant_id, provider_plant_id=7, eic=code, name="Plant", connected_by=actor
