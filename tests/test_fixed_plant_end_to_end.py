@@ -201,7 +201,7 @@ def test_fixed_roof_plant_reaches_first_issue_through_automatic_backfill(
         production_start=start_day,
         mounting="fixed",
     )
-    assert plant.current_configuration is not None
+    assert plant.current_configuration_id is not None
     PlantConfiguration.objects.filter(pk=plant.current_configuration_id).update(
         measurement_basis=MeasurementBasis.AC_GENERATION
     )

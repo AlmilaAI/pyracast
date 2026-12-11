@@ -124,7 +124,7 @@ def test_one_cap_function_serves_net_export_and_inverter_output_across_all_paths
 
     assert tuple(f.name for f in fields(DatedFacts)) == ("first_day", "dc_mw", "export_limit_mw")
 
-    assert morning.plant.current_configuration is not None
+    assert morning.plant.current_configuration_id is not None
     PlantConfiguration.objects.filter(pk=morning.plant.current_configuration_id).update(
         measurement_basis=basis
     )
@@ -275,6 +275,7 @@ def test_one_cap_function_serves_net_export_and_inverter_output_across_all_paths
     morning.now = shadow_at
     morning.meter_day(TOMORROW, 20.0)
     shadow = evaluate_outage_shadow(morning.plant, TOMORROW, TOMORROW, shadow_at)
-    assert shadow["summary"]["status"] == "paired"
+    summary = cast(dict[str, Any], shadow["summary"])
+    assert summary["status"] == "paired"
     days = cast(list[dict[str, Any]], shadow["days"])
     assert days[0]["status"] == "paired"

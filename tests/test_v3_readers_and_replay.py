@@ -194,7 +194,7 @@ def test_all_readers_retrospective_and_replay_follow_plant_series(morning: Morni
         target_date=TOMORROW,
         decision_at=REFERENCE + 2 * HOUR,
         measurement_basis=MeasurementBasis.NET_EXPORT,
-        source=ProductionPlanSource.MANUAL,
+        source=ProductionPlanSource.COMPANY,
         source_version="v1",
         recorded_by=morning.system.member,
     )
@@ -311,7 +311,8 @@ def test_all_readers_retrospective_and_replay_follow_plant_series(morning: Morni
     morning.now = replay_at
     morning.meter_day(TOMORROW, 20.0)
     shadow = evaluate_outage_shadow(morning.plant, TOMORROW, TOMORROW, replay_at)
-    assert shadow["summary"]["status"] == "paired"
+    summary = cast(dict[str, Any], shadow["summary"])
+    assert summary["status"] == "paired"
 
     # replay_forecast_method on v3 plant: --records-known-at works; --candidate v3 alone refused.
     v3_replay = _run_replay_json(
