@@ -54,7 +54,6 @@ CHANGED_VALUES: dict[str, object] = {
     "measurement_basis": "ac_generation",
     "mounting_type": "tracking",
     "production_start": date(2025, 10, 23),
-    "eic": "48W0000000001234",
 }
 
 

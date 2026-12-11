@@ -515,7 +515,7 @@ def unevaluated_derating(
         [row] = record(site, derating(built(configuration, SOLCAST, meter_of(configuration))))
         connection.revision += 1
         connection.provider_plant_id += 1
-        connection.eic = "CORRECTED"
+        connection.eic = "40X000000000002P"
         record_identity(monkeypatch, connection, MORNING)
         assert meter_of(configuration) != row.evidence["meter_identity_revision_id"]
         return row, steering_scan(site)

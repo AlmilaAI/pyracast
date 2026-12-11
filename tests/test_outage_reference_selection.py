@@ -238,7 +238,7 @@ def test_verified_meter_identity_limits_the_decision_and_respects_plant_purge(
 
     connection.revision += 1
     connection.provider_plant_id += 1
-    connection.eic = "CORRECTED"
+    connection.eic = "40X000000000002P"
     zone = ZoneInfo(system.binding.timezone)
     cutover_day = (NOW + DAY).astimezone(zone).date()
     later = datetime.combine(cutover_day, datetime.min.time(), zone) if at_midnight else NOW + DAY
@@ -1017,7 +1017,7 @@ def test_recording_the_series_a_waiting_plant_holds_on_a_replacement_meter_resta
     connection = connect(plant, system.admin)
     connection.revision += 1
     connection.provider_plant_id += 1
-    connection.eic = "CORRECTED"
+    connection.eic = "40X000000000002P"
     connected_at = datetime(2026, 10, 1, 9, tzinfo=UTC)
     record_identity(monkeypatch, connection, connected_at)
     meter = EpiasConnectionRevision.objects.get(connection=connection, revision=connection.revision)
