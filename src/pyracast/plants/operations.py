@@ -1,5 +1,6 @@
 from dataclasses import dataclass
 from datetime import date
+from typing import TYPE_CHECKING
 from zoneinfo import ZoneInfo
 
 from django.contrib.auth.models import User
@@ -58,6 +59,9 @@ from pyracast.plants.parameters import (
     declaration,
     declared_parameters,
 )
+
+if TYPE_CHECKING:
+    from pyracast.metering.models import EpiasConnection
 from pyracast.regions.audit import record_audit
 from pyracast.regions.models import AuditAction, Region, RegionStatus, approved_at_current_revision
 
@@ -313,8 +317,6 @@ def save_locked_plant_parameters(
 ) -> bool:
     """`eic_confirmed_as_registered` is the platform administrator's word that a new code whose
     last character does not match is exactly as registered; it waives nothing else."""
-    from pyracast.metering.models import EicLookup, EpiasConnection
-
     if eic_confirmed_as_registered and by.role is not ActingRole.PLATFORM:
         raise ValueError("Only the platform administrator confirms a plant code as registered.")
     if block := plant_edit_block(region):
@@ -348,12 +350,7 @@ def save_locked_plant_parameters(
     previous_revision = plant.parameters_revision
     changed = current != parameters
     manages_lookup = changed and (current is not None or bool(parameters.eic))
-    held = None
-    if manages_lookup:
-        held_eic = EpiasConnection.objects.filter(plant=plant).values_list("eic", flat=True).first()
-        EicLookup.lock_codes(previous_eic, parameters.eic, held_eic or "")
-        if held_eic is not None:
-            held = EpiasConnection.objects.select_for_update().get(plant=plant)
+    held = _lock_code_change(plant, previous_eic, parameters.eic) if manages_lookup else None
     _rename(actor, plant, region, parameters.name)
     activated = False
     if current is None or current.declared() != parameters.declared() or rebound:
@@ -366,21 +363,38 @@ def save_locked_plant_parameters(
         plant.parameters_revision += 1
         plant.save(update_fields=("parameters_revision",))
     if manages_lookup:
-        if held is not None and previous_eic != parameters.eic and held.eic != parameters.eic:
-            held.release_declaration(
-                by=by,
-                cause=(
-                    DisconnectCause.PLANT_CODE_CHANGED
-                    if parameters.eic
-                    else DisconnectCause.CODE_REMOVED
-                ),
-            )
-        EicLookup.record_declaration(
-            plant.pk, previous_revision, plant.parameters_revision, parameters.eic
-        )
+        _record_code_change(by, plant, held, previous_eic, parameters.eic, previous_revision)
     if activated:
         _enqueue_initial_metering(plant, configuration.pk if configuration is not None else None)
     return True
+
+
+def _lock_code_change(plant: Plant, previous_eic: str, new_eic: str) -> EpiasConnection | None:
+    from pyracast.metering.models import EicLookup, EpiasConnection
+
+    held_eic = EpiasConnection.objects.filter(plant=plant).values_list("eic", flat=True).first()
+    EicLookup.lock_codes(previous_eic, new_eic, held_eic or "")
+    if held_eic is not None:
+        return EpiasConnection.objects.select_for_update().get(plant=plant)
+    return None
+
+
+def _record_code_change(
+    by: ActedBy,
+    plant: Plant,
+    held: EpiasConnection | None,
+    previous_eic: str,
+    new_eic: str,
+    previous_revision: int,
+) -> None:
+    from pyracast.metering.models import EicLookup
+
+    if held is not None and previous_eic != new_eic and held.eic != new_eic:
+        held.release_declaration(
+            by=by,
+            cause=(DisconnectCause.PLANT_CODE_CHANGED if new_eic else DisconnectCause.CODE_REMOVED),
+        )
+    EicLookup.record_declaration(plant.pk, previous_revision, plant.parameters_revision, new_eic)
 
 
 def _require_acceptable_new_eic(previous: str, eic: str, *, confirmed_as_registered: bool) -> bool:
