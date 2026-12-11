@@ -524,13 +524,22 @@ def test_a_manual_link_reads_its_plan_by_organization_and_the_catalogue_by_plant
     site: Site, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     link_by_hand(site, monkeypatch)
+    site.market.requests.clear()
     result = check_responses(site, "--plan-day", TODAY.isoformat())
     outcomes = result.outcomes()
-    assert (outcomes["units_by_org"], outcomes["plan"]) == ("matches", "not compared")
-    assert [
-        outcomes[f"{call} (shape only)"]
-        for call in ("plant_list", "units_by_plant", "organization_list", "unit_check")
-    ] == ["matches"] * 4
+    assert (
+        outcomes["plant_list"],
+        outcomes["units_by_plant"],
+        outcomes["units_by_org"],
+        outcomes["plan"],
+    ) == ("matches", "matches", "matches", "not compared")
+    assert [outcomes[f"{call} (shape only)"] for call in ("organization_list", "unit_check")] == [
+        "matches"
+    ] * 2
+    assert not {"plant_list (shape only)", "units_by_plant (shape only)"} & outcomes.keys()
+    paths = site.market.paths()
+    assert paths.count("power-plant-list-by-organization-id") == 1
+    assert paths.count("uevcb-list-by-power-plant-id") == 1
     assert result.returncode == 1
 
 
@@ -538,10 +547,37 @@ def test_a_refused_catalogue_plant_lookup_skips_its_unit_lookup(
     site: Site, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     link_by_hand(site, monkeypatch)
+    site.market.requests.clear()
     site.market.overrides["power-plant-list-by-organization-id"] = lambda _: httpx.Response(404)
     outcomes = check_responses(site, "--plan-day", TODAY.isoformat()).outcomes()
-    assert outcomes["plant_list (shape only)"] == "refused 404"
-    assert "units_by_plant (shape only)" not in outcomes
+    assert outcomes["plant_list"] == "refused 404"
+    assert "units_by_plant" not in outcomes
+    assert not {"plant_list (shape only)", "units_by_plant (shape only)"} & outcomes.keys()
+    assert outcomes["unit_check (shape only)"] == "matches"
+    assert site.market.paths().count("power-plant-list-by-organization-id") == 1
+
+
+@pytest.mark.parametrize("refused", [False, True], ids=["matches", "refused"])
+def test_a_manual_link_without_a_stored_plant_code_runs_catalogue_lookups_as_shape_only(
+    site: Site, monkeypatch: pytest.MonkeyPatch, refused: bool
+) -> None:
+    EpiasConnection.objects.filter(pk=site.connection.pk).update(eic="")
+    link_by_hand(site, monkeypatch)
+    EpiasConnection.objects.filter(pk=site.connection.pk).update(eic=PLANT_EIC)
+    site.market.requests.clear()
+    if refused:
+        site.market.overrides["power-plant-list-by-organization-id"] = lambda _: httpx.Response(404)
+    outcomes = check_responses(site, "--plan-day", TODAY.isoformat()).outcomes()
+    assert (outcomes["units_by_org"], outcomes["plan"]) == ("matches", "not compared")
+    if refused:
+        assert outcomes["plant_list (shape only)"] == "refused 404"
+        assert "units_by_plant (shape only)" not in outcomes
+    else:
+        assert (
+            outcomes["plant_list (shape only)"],
+            outcomes["units_by_plant (shape only)"],
+        ) == ("matches", "matches")
+    assert outcomes["organization_list (shape only)"] == "matches"
     assert outcomes["unit_check (shape only)"] == "matches"
 
 

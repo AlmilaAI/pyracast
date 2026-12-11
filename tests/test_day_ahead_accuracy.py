@@ -74,7 +74,7 @@ def meter_connection(read: SeriesReads) -> tuple[PlantConfiguration, EpiasConnec
         plant=read.plant,
         provider_plant_id=2,
         settlement_plant_id=77,
-        eic="EIC",
+        eic="40W0000000000002",
         name="Plant",
         connected_by=read.system.member,
     )

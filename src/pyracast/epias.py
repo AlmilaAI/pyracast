@@ -300,6 +300,14 @@ def _text(value: object) -> str:
     return value
 
 
+def _optional_plant_eic(value: object) -> str | None:
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        raise EpiasError("invalid_epias_schema")
+    return value if value.strip() else None
+
+
 def _energy(value: object) -> Decimal | None:
     if value is None:
         return None
@@ -653,8 +661,11 @@ class EpiasClient:
             pms=True,
         )
         with _answer(EpiasCall.PLANT_LIST):
-            rows = (_object(item) for item in _catalog_rows(payload))
-            matches = [row for row in rows if row.get("eic") == plant_eic]
+            matches = []
+            for item in _catalog_rows(payload):
+                row = _object(item)
+                if _optional_plant_eic(row.get("eic")) == plant_eic:
+                    matches.append(row)
             if not matches:
                 raise EpiasError("epias_schedule_discovery_unmatched", retryable=False)
             if len(matches) != 1:

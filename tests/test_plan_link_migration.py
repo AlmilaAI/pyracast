@@ -394,3 +394,43 @@ def test_earlier_trigger_migrations_keep_identical_forward_and_reverse_sql(
     assert isinstance(operation, RunSQL)
     digest = sha256(json.dumps([(operation.sql, operation.reverse_sql)]).encode()).hexdigest()
     assert digest == expected_digest
+
+
+def test_reversing_the_manual_catalogue_contradiction_migration_restores_the_earlier_guard(
+    plan_link_world: PlanLinkWorld,
+) -> None:
+    world = plan_link_world
+    mapping = OfficialScheduleMapping.objects.create(
+        plant=world.plant,
+        starts_on=FIRST_DAY,
+        plant_eic=PLANT_CODE,
+        catalogue_contradicted_on=FIRST_DAY,
+    )
+    frozen_0014_guard = "77a34b1930c8a1a0af474a69b66acaabfd11c447708451da00c1b153092b5c76"
+    try:
+        for target in (
+            ("metering", "0016_market_response_changed"),
+            ("metering", "0014_plan_link_continuity"),
+        ):
+            migrate_schema(target)
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "SELECT column_name FROM information_schema.columns "
+                    "WHERE table_schema = current_schema() "
+                    "AND table_name = 'metering_officialschedulemapping'"
+                )
+                columns = {row[0] for row in cursor.fetchall()}
+                assert "catalogue_contradicted_on" not in columns
+                cursor.execute(
+                    "SELECT id FROM metering_officialschedulemapping WHERE id = %s",
+                    [mapping.pk],
+                )
+                assert cursor.fetchone() == (mapping.pk,)
+                cursor.execute(
+                    "SELECT prosrc FROM pg_proc "
+                    "WHERE proname = 'guard_officialschedulemapping_identity'"
+                )
+                (prosrc,) = cursor.fetchone()
+                assert sha256(prosrc.encode()).hexdigest() == frozen_0014_guard
+    finally:
+        forward()
