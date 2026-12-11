@@ -200,7 +200,6 @@ test("stationsHoldAc reports true only when a row has a station with AC capacity
     ).toBe(true);
 });
 
-
 test("layout and inverter capacity changes count as different row values", async () => {
     const { sameCapacity, capacityDeleteResult, sameDeletion } =
         await import("../src/features/plant/workspace/capacity-rows");
