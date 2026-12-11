@@ -45,6 +45,7 @@ from pyracast.method_forecasts.grid_cells import grid_cell_changes
 from pyracast.method_forecasts.scheduler import (
     late_mornings,
     missing_tomorrow_reference,
+    not_forecast_yet_plants,
     unreadable_weather,
 )
 from pyracast.method_forecasts.weather_history_progress import stopped_history_reasons
@@ -74,16 +75,13 @@ from pyracast.orchestration.waiting_steps import (
     waiting_steps,
 )
 from pyracast.plants.calibration_runs import OPEN_STATUSES as OPEN_CALIBRATIONS
-from pyracast.plants.capacity import plant_capacity, with_latest_capacity
 from pyracast.plants.events import DisconnectCause
 from pyracast.plants.issued_forecasts import latest_current_issue_at
-from pyracast.plants.layout import layout_refusal
+from pyracast.plants.layout import layout_refusal_reasons
 from pyracast.plants.models import (
     AUTOMATIC_CALIBRATION_ACTIONS,
     CalibrationError,
     CalibrationStatus,
-    MethodIssueStatus,
-    MountKind,
     Plant,
     PlantConfiguration,
     PlantEvent,
@@ -159,9 +157,7 @@ LISTED_BECAUSE = {
     "overdue_method_jobs": gettext_lazy("The morning update is waiting past its time."),
     "interrupted_method_jobs": gettext_lazy("The morning update was interrupted."),
     "failed_method_jobs": gettext_lazy("The morning update failed."),
-    "plants_not_forecast_yet": gettext_lazy(
-        "Layout, export limit or site equipment is not forecast yet."
-    ),
+    "plants_not_forecast_yet": PRESENTATION["plants_not_forecast_yet"].help,
 }
 
 
@@ -317,39 +313,16 @@ def stopped_weather_reasons(_: Window) -> dict[int, tuple[str, ...]]:
     }
 
 
-def not_forecast_yet_reasons(_window: Window) -> dict[int, tuple[str, ...]]:
-    plants = with_latest_capacity(
-        Plant.objects.select_related("current_configuration").filter(
-            active_plant(),
-            current_configuration__isnull=False,
-            region__status=RegionStatus.APPROVED,
-            region__approved_revision=F("region__revision"),
-        )
-    )
+def not_forecast_yet_reasons(window: Window) -> dict[int, tuple[str, ...]]:
     result: dict[int, tuple[str, ...]] = {}
-    for plant in plants:
-        configuration = plant.current_configuration
-        if configuration is None:
-            continue
-        _revision, rows = plant_capacity(plant)
-        refusal = layout_refusal(rows, configuration.measurement_basis)
-        if refusal is None:
-            continue
-        reasons: list[str] = []
-        for row in rows:
-            for array in row.arrays:
-                if array.mount == MountKind.OTHER and array.other_description:
-                    reasons.append(
-                        _("Mount not modelled: %(description)s")
-                        % {"description": array.other_description}
-                    )
-        if refusal == MethodIssueStatus.UNSUPPORTED_EXPORT_LIMIT:
-            reasons.append(_("Export limit is zero or not known."))
-        elif refusal == MethodIssueStatus.UNSUPPORTED_SITE_EQUIPMENT:
-            reasons.append(_("Storage or other generation is present on site."))
-        elif not reasons:
-            reasons.append(_("Layout is not forecast yet."))
-        result[plant.region_id] = tuple(dict.fromkeys(reasons))
+    for region_id, state in not_forecast_yet_plants(window.now).items():
+        if state.kind == "layout_refusal":
+            reasons = layout_refusal_reasons(state.rows, state.measurement_basis)
+            result[region_id] = reasons or (_("Layout is not forecast yet."),)
+        elif state.kind == "weather_history":
+            result[region_id] = (_("Downloading weather history."),)
+        else:
+            result[region_id] = (_("Gathering initial history before first forecast."),)
     return result
 
 

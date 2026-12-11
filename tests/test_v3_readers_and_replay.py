@@ -238,6 +238,7 @@ def test_all_readers_retrospective_and_replay_follow_plant_series(morning: Morni
             assert forbidden not in text
 
     # Retrospective follows open-blend-v3.
+    CollectionJob.objects.filter(binding=morning.system.binding).update(status="succeeded")
     retro_now = REFERENCE + 4 * HOUR
     morning.now = retro_now
     morning.plant.refresh_from_db()
@@ -271,6 +272,7 @@ def test_all_readers_retrospective_and_replay_follow_plant_series(morning: Morni
     # Outage shadow pairs and replays open-blend-v3 issue.
     configuration = morning.plant.current_configuration
     assert configuration is not None
+    morning.now = REFERENCE - 2 * DAY
     OutageReferenceDecision.objects.create(
         configuration=configuration,
         source=OutageReferenceSource.SOLCAST,
@@ -425,3 +427,50 @@ def test_all_readers_retrospective_and_replay_follow_plant_series(morning: Morni
     assert v2_vs_v3["arms"]["a"]["version"] == "open-blend-v2"
     assert v2_vs_v3["arms"]["b"]["version"] == "open-blend-v3"
     assert mixed_facts.pk is not None
+
+    # Replay over the mixed-version plant reports combined arm A versions.
+    mixed_replay = _run_replay_json(
+        mixed_system.admin.username,
+        mixed_plant.pk,
+        yesterday.isoformat(),
+        TOMORROW.isoformat(),
+        "--records-known-at",
+        (REFERENCE + HOUR).isoformat(),
+    )
+    assert mixed_replay["arms"]["a"]["version"] == "open-blend-v2/open-blend-v3"
+
+    # Replay before any capacity revision exists defaults arm A version to open-blend-v2,
+    # and _day_output rejects a WeatherSite without a measurement basis.
+    from pyracast.forecast_method.contract import DayDiagnostics, DayForecast, PlantFacts, Site
+    from pyracast.method_forecasts.inputs import WeatherSite
+    from pyracast.method_forecasts.replay_reads import _day_output
+    from pyracast.openmeteo.access import Mode
+    from pyracast.plants.models import PlantCapacity
+
+    earliest_cap = PlantCapacity.objects.filter(plant=v2_plant).order_by("recorded_at").first()
+    assert earliest_cap is not None
+    before_cap = earliest_cap.recorded_at - DAY
+    morning.now = before_cap
+    no_cap_replay = _run_replay_json(
+        v2_system.admin.username,
+        v2_plant.pk,
+        (before_cap - 2 * DAY).date().isoformat(),
+        (before_cap - 2 * DAY).date().isoformat(),
+        "--candidate",
+        "open-blend-v3",
+    )
+    assert no_cap_replay["arms"]["a"]["version"] == "open-blend-v2"
+    site_no_basis = WeatherSite(
+        PlantFacts(Site(39.0, 35.0, 1000), "Europe/Istanbul", (), ()),
+        morning.facts,
+        capacity_of(morning.plant),
+        REFERENCE,
+        Mode.PAID,
+        None,
+    )
+    with pytest.raises(ValueError, match="measurement basis"):
+        _day_output(
+            DayForecast(TOMORROW, "issued", (), (), DayDiagnostics({}, {}, None, 0, 0), None),
+            site_no_basis,
+            (),
+        )

@@ -362,7 +362,7 @@ def test_fixed_panels_show_forecast_availability_before_approval(with_site: bool
     client, _ = verified_admin()
     page = client.get(f"/admin/plants/{system.region.pk}/")
 
-    notice = b"Forecasts are not yet available for fixed panels."
+    notice = b"Fixed array direction is assumed. Declare the direction the panels face."
     button = b'value="approve"'
     assert notice in page.content
     assert page.content.index(notice) < page.content.index(button)
@@ -606,13 +606,13 @@ def test_a_database_failure_while_building_the_approval_page_returns_an_error(
     [
         (
             "fixed",
-            b"Forecasts are not yet available for fixed panels.",
+            b"Fixed array direction is assumed. Declare the direction the panels face.",
             b"Forecast details missing.",
         ),
         (
             "tracking",
             b"Forecast details missing.",
-            b"Forecasts are not yet available for fixed panels.",
+            b"Fixed array direction is assumed. Declare the direction the panels face.",
         ),
     ],
 )
@@ -1542,7 +1542,7 @@ def test_console_shows_named_refusal_reasons_instead_of_fixed_panel_notice() -> 
     )
 
     # 2. Approved declared fixed roof: no refusal warning, assumed absent shown, API reason null.
-    system = make_system(approved=True)
+    system = make_system(approved=True, label="approved")
     plant = create_plant(
         Member(system.member),
         system.tenant.pk,

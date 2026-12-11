@@ -111,7 +111,7 @@ export function InForceLayout({ row }: { row: CapacityRow | undefined }) {
 
     const storageText = (): string => {
         const { storage } = row;
-        if (storage.present === null) return t("notKnown");
+        if (storage.present === null) return t("notKnownAssumedAbsent");
         if (!storage.present) return t("none");
         const parts: string[] = [t("present")];
         if (storage.power_mw !== null) {
@@ -147,7 +147,7 @@ export function InForceLayout({ row }: { row: CapacityRow | undefined }) {
 
     const otherGenerationText = (): string => {
         const other = row.other_generation;
-        if (other.present === null) return t("notKnown");
+        if (other.present === null) return t("notKnownAssumedAbsent");
         if (!other.present) return t("none");
         const parts: string[] = [t("present")];
         if (other.kind) parts.push(`${t("type")}: ${other.kind}`);

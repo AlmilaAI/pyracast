@@ -264,12 +264,14 @@ def open_blend_v3(inputs: MethodInput) -> MethodOutput:
 
 
 VERSIONS: Mapping[str, Callable[[MethodInput], MethodOutput]] = MappingProxyType(
-    {OPEN_BLEND_V2: open_blend_v2}
+    {OPEN_BLEND_V2: open_blend_v2, OPEN_BLEND_V3: open_blend_v3}
 )
 
 
 def choose_version(layouts: Sequence[DatedLayout]) -> str:
-    return OPEN_BLEND_V2
+    if layouts and all(layout.arrays == (OPEN_BLEND_V2_TRACKER,) for layout in layouts):
+        return OPEN_BLEND_V2
+    return OPEN_BLEND_V3
 
 
 def forecast(version: str, inputs: MethodInput) -> MethodOutput:

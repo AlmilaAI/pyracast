@@ -2,9 +2,9 @@ import logging
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from functools import partial
-from typing import TypedDict
+from typing import TYPE_CHECKING, Literal, TypedDict, cast
 
-from django.db.models import Count, Exists, OuterRef, Q, QuerySet
+from django.db.models import Count, Exists, OuterRef, Q, QuerySet, Subquery
 from dramatiq import Actor
 
 from pyracast.background.deadlines import PUBLISH_BATCH
@@ -19,13 +19,23 @@ from pyracast.background.failures import (
 from pyracast.background.lease import claimable, holding
 from pyracast.forecast_method.contract import Member
 from pyracast.forecasts.jobs.ready import slot_bound_jobs
+from pyracast.hosted_weather.models import OPEN_WEATHER_HISTORY_STATUSES, WeatherHistoryLoad
+from pyracast.hosted_weather.points import coordinate_decimal_sql
+from pyracast.plants.capacity import Row, plant_capacity, with_latest_capacity
 from pyracast.plants.issued_forecasts import issue_at_current_location
+from pyracast.plants.layout import (
+    LAYOUT_REFUSALS,
+    layout_filters,
+    layout_refusal,
+    with_latest_capacity_id,
+)
 from pyracast.plants.models import (
     METHOD_SERIES,
     MethodIssue,
     MethodIssueOrigin,
     MethodIssueStatus,
     Plant,
+    PlantConfiguration,
     PlantMethodFacts,
     active_plant,
 )
@@ -43,6 +53,9 @@ from .fetching import LATE, RunOutcome
 from .gate import gate_run
 from .models import MethodCheck, MethodSlotJob, SlotPhase, SlotStatus
 from .slots import WAITING, claimable_slots, issuable, morning_to_open
+
+if TYPE_CHECKING:
+    from django_stubs_ext import WithAnnotations
 
 logger = logging.getLogger(__name__)
 DEFERRED = Deferrals(BACK_OFF)
@@ -112,33 +125,114 @@ def missing_tomorrow_reference(now: datetime) -> datetime:
     return morning_of(now - TOMORROW_DUE_AFTER)
 
 
-def regions_missing_tomorrow(now: datetime) -> QuerySet[Plant, int]:
-    reference = missing_tomorrow_reference(now)
-    enrolled = PlantMethodFacts.objects.filter(plant_id=OuterRef("pk"), recorded_at__lte=reference)
-    saved = MethodIssue.objects.filter(
+def _ever_issued_live_paid(now: datetime) -> QuerySet[MethodIssue]:
+    return MethodIssue.objects.filter(
         issue_at_current_location(),
         plant_id=OuterRef("pk"),
         origin=MethodIssueOrigin.LIVE,
         status=MethodIssueStatus.ISSUED,
         version__in=METHOD_SERIES,
         mode="paid",
-        reference_at__gte=reference,
         issued_at__lte=now,
     )
+
+
+def regions_missing_tomorrow(now: datetime) -> QuerySet[Plant, int]:
+    reference = missing_tomorrow_reference(now)
+    enrolled = PlantMethodFacts.objects.filter(plant_id=OuterRef("pk"), recorded_at__lte=reference)
+    ever_issued = _ever_issued_live_paid(now)
+    saved = ever_issued.filter(reference_at__gte=reference)
     missing = Q()
     for zone in QUALIFIED_ZONES:
         day = slot_day(reference, zone) + timedelta(days=1)
         missing |= Q(~Exists(saved.filter(target_date=day)), region__timezone=zone)
+    filters = layout_filters()
     return (
-        Plant.objects.active()
+        with_latest_capacity_id(Plant.objects.active())
         .filter(
             approved_at_current_revision("region__"),
             Exists(enrolled),
+            Exists(ever_issued),
             missing,
+            filters.computable,
             region__approved_at__lte=reference,
         )
         .values_list("region_id", flat=True)
     )
+
+
+def not_forecast_yet_region_ids(now: datetime) -> QuerySet[Plant, int]:
+    open_history = WeatherHistoryLoad.objects.filter(
+        plant_id=OuterRef("pk"),
+        region_revision=OuterRef("region__revision"),
+        status__in=OPEN_WEATHER_HISTORY_STATUSES,
+    )
+    ever_issued = _ever_issued_live_paid(now)
+    latest_facts = (
+        PlantMethodFacts.objects.filter(plant_id=OuterRef("pk"), recorded_at__lte=now)
+        .order_by("-revision")
+        .annotate(
+            lat_d=coordinate_decimal_sql("latitude"),
+            lon_d=coordinate_decimal_sql("longitude"),
+        )
+    )
+    filters = layout_filters()
+    facts_in_cell = Q(
+        latest_facts_lat=coordinate_decimal_sql("region__latitude"),
+        latest_facts_lon=coordinate_decimal_sql("region__longitude"),
+    )
+    warming_up = filters.computable & ~Exists(ever_issued) & (Exists(open_history) | facts_in_cell)
+    return (
+        with_latest_capacity_id(Plant.objects.active())
+        .alias(
+            latest_facts_lat=Subquery(latest_facts.values("lat_d")[:1]),
+            latest_facts_lon=Subquery(latest_facts.values("lon_d")[:1]),
+        )
+        .filter(region__status=RegionStatus.APPROVED)
+        .filter(filters.refusal | warming_up)
+        .values_list("region_id", flat=True)
+    )
+
+
+@dataclass(frozen=True)
+class NotForecastYet:
+    kind: Literal["layout_refusal", "weather_history", "gathering_history"]
+    rows: tuple[Row, ...]
+    measurement_basis: str
+
+
+class _NotForecastYetAnnotations(TypedDict):
+    has_open_history: bool
+
+
+def not_forecast_yet_plants(now: datetime) -> dict[int, NotForecastYet]:
+    open_history = WeatherHistoryLoad.objects.filter(
+        plant_id=OuterRef("pk"),
+        region_revision=OuterRef("region__revision"),
+        status__in=OPEN_WEATHER_HISTORY_STATUSES,
+    )
+    plants = cast(
+        "QuerySet[WithAnnotations[Plant, _NotForecastYetAnnotations]]",
+        with_latest_capacity(
+            Plant.objects.filter(region_id__in=not_forecast_yet_region_ids(now))
+            .select_related("current_configuration")
+            .annotate(has_open_history=Exists(open_history))
+            .order_by("pk")
+        ),
+    )
+    result: dict[int, NotForecastYet] = {}
+    for plant in plants:
+        configuration = cast(PlantConfiguration, plant.current_configuration)
+        _, rows = plant_capacity(plant)
+        kind: Literal["layout_refusal", "weather_history", "gathering_history"]
+        if layout_refusal(rows, configuration.measurement_basis) in LAYOUT_REFUSALS:
+            kind = "layout_refusal"
+        elif plant.has_open_history:
+            kind = "weather_history"
+        else:
+            kind = "gathering_history"
+        result[plant.region_id] = NotForecastYet(kind, rows, configuration.measurement_basis)
+    return result
 
 
 class LateMorningCount(TypedDict):

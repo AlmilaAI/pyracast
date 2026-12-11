@@ -873,10 +873,10 @@ erDiagram
 - `methodissue_reference_chk`: `CHECK ("reference_at" <= ("slot_at"))`
 - `methodissue_reference_idx`: `INDEX ("plant_id", "reference_at")`
 - `methodissue_retrospective_chk`: `CHECK (("origin" = 'live' OR ("issued_at" >= ("cutoff_at") AND "status" = 'issued')))`
-- `methodissue_slot_day_uniq`: `UNIQUE ("plant_id", "version", "slot_at", "target_date")`
+- `methodissue_slot_day_uniq`: `UNIQUE ("plant_id", "slot_at", "target_date")`
 - `methodissue_stages_chk`: `CHECK (("stages" IS NULL OR ("status" = 'issued' AND jsonb_typeof("stages") = 'object')))`
-- `methodissue_status_chk`: `CHECK ("status" IN ('issued', 'too_few_members', 'short_meter_history', 'short_analog_history', 'missing_hours', 'no_configuration', 'unsupported_mounting', 'unsupported_export_limit', 'unsupported_site_equipment', 'facts_incomplete', 'method_error', 'attempts_exhausted'))`
-- `methodissue_version_chk`: `CHECK ("version" IN ('open-blend-v2'))`
+- `methodissue_status_chk`: `CHECK ("status" IN ('issued', 'too_few_members', 'short_meter_history', 'short_analog_history', 'missing_hours', 'no_configuration', 'unsupported_mounting', 'undeclared_array_direction', 'unsupported_export_limit', 'missing_inverter_capacity', 'unsupported_site_equipment', 'facts_incomplete', 'method_error', 'attempts_exhausted'))`
+- `methodissue_version_chk`: `CHECK ("version" IN ('open-blend-v2', 'open-blend-v3'))`
 
 #### `plants_plant`
 
@@ -999,7 +999,7 @@ erDiagram
 #### `plants_publishedseries`
 
 - `publishedseries_immutable`: `TRIGGER BEFORE UPDATE FOR EACH ROW EXECUTE FUNCTION refuse_publishedseries_update()`
-- `publishedseries_series_chk`: `CHECK ("series" IN ('solcast', 'open-blend-v2'))`
+- `publishedseries_series_chk`: `CHECK ("series" IN ('solcast', 'open-blend-v2', 'open-blend-v3'))`
 
 ## incidents (`pyracast.incidents`)
 
@@ -2002,7 +2002,7 @@ erDiagram
 - `retrospectiveunit_finished_chk`: `CHECK ((("finished_at" IS NOT NULL AND "status" = 'done' AND NOT ("outcome" = '')) OR (NOT ("status" = 'done') AND "finished_at" IS NULL AND "outcome" = '')))`
 - `retrospectiveunit_lease_chk`: `CHECK ((("lease_expires_at" IS NOT NULL AND "lease_token" IS NOT NULL AND "status" IN ('running')) OR ("lease_expires_at" IS NULL AND "lease_token" IS NULL AND NOT ("status" IN ('running')))))`
 - `retrospectiveunit_outcome_chk`: `CHECK ("outcome" IN ('', 'computed', 'already_there', 'not_computed'))`
-- `retrospectiveunit_reason_chk`: `CHECK ("reason" IN ('', 'too_few_members', 'short_meter_history', 'short_analog_history', 'missing_hours', 'no_configuration', 'unsupported_mounting', 'unsupported_export_limit', 'unsupported_site_equipment', 'facts_incomplete', 'method_error', 'attempts_exhausted'))`
+- `retrospectiveunit_reason_chk`: `CHECK ("reason" IN ('', 'too_few_members', 'short_meter_history', 'short_analog_history', 'missing_hours', 'no_configuration', 'unsupported_mounting', 'undeclared_array_direction', 'unsupported_export_limit', 'missing_inverter_capacity', 'unsupported_site_equipment', 'facts_incomplete', 'method_error', 'attempts_exhausted'))`
 - `retrospectiveunit_refusal_chk`: `CHECK ((("outcome" = 'not_computed' AND NOT ("reason" = '')) OR (NOT ("outcome" = 'not_computed') AND "reason" = '')))`
 - `retrospectiveunit_request_slot_uniq`: `UNIQUE ("request_id", "slot_at")`
 - `retrospectiveunit_status_chk`: `CHECK ("status" IN ('pending', 'running', 'retry', 'done'))`

@@ -296,3 +296,44 @@ def test_one_cap_function_serves_net_export_and_inverter_output_across_all_paths
     assert summary["status"] == "paired"
     days = cast(list[dict[str, Any]], shadow["days"])
     assert days[0]["status"] == "paired"
+
+
+def test_method_cap_and_dated_facts_reject_invalid_capacities() -> None:
+    from pyracast.incidents.capacity_in_service import (
+        CapacityInServiceError,
+        PartialOutage,
+        dated_facts_in_service,
+    )
+    from pyracast.plants.layout import method_cap_mw
+
+    bad_net_inv = Row(1, HISTORY_FROM, 50.0, 60.0, inverter_capacity_mw=0.0, arrays=TRACKING_ARRAYS)
+    with pytest.raises(ValueError, match="positive inverter capacity"):
+        method_cap_mw(bad_net_inv, MeasurementBasis.NET_EXPORT)
+
+    missing_ac_inv = Row(
+        1, HISTORY_FROM, 50.0, 60.0, inverter_capacity_mw=None, arrays=TRACKING_ARRAYS
+    )
+    with pytest.raises(ValueError, match="positive inverter capacity"):
+        method_cap_mw(missing_ac_inv, MeasurementBasis.AC_GENERATION)
+
+    export_below_inv = Row(
+        1, HISTORY_FROM, 40.0, 60.0, inverter_capacity_mw=50.0, arrays=TRACKING_ARRAYS
+    )
+    with pytest.raises(ValueError, match="below inverter capacity"):
+        method_cap_mw(export_below_inv, MeasurementBasis.AC_GENERATION)
+
+    row_with_stations = Row(
+        1,
+        HISTORY_FROM,
+        50.0,
+        60.0,
+        inverter_station_count=2,
+        inverter_capacity_mw=50.0,
+        arrays=TRACKING_ARRAYS,
+    )
+    day_start, day_end = local_day_bounds(TODAY, "Europe/Istanbul")
+    all_out = (PartialOutage(day_start, day_end, frozenset({1, 2}), None),)
+    with pytest.raises(CapacityInServiceError):
+        dated_facts_in_service(
+            (row_with_stations,), all_out, "Europe/Istanbul", MeasurementBasis.NET_EXPORT
+        )

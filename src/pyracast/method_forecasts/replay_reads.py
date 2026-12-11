@@ -5,6 +5,7 @@ from typing import Any, cast
 
 from pyracast.forecast_method.candidates import replay_forecast
 from pyracast.forecast_method.contract import DayForecast
+from pyracast.forecast_method.method import OPEN_BLEND_V2, choose_version
 from pyracast.forecasts.faults import DamagedStoredDataError, decoding
 from pyracast.incidents.evidence import IncidentEvidence, pinned_incidents
 from pyracast.openmeteo.access import Mode
@@ -16,8 +17,8 @@ from pyracast.plants.comparison_figure import (
 )
 from pyracast.plants.incident_policy import excludes_meter_hours
 from pyracast.plants.issued_forecasts import day_ahead_issues
+from pyracast.plants.layout import plant_version
 from pyracast.plants.models import (
-    ForecastSeries,
     MethodIssue,
     MethodIssueStatus,
     Plant,
@@ -57,7 +58,6 @@ from .replay_scores import (
 from .retrospective import day_ahead_slot, first_morning_at, latest_facts
 from .retrospective_runtime import PastConfiguration, past_configuration, past_weather_site
 
-ISSUED_VERSION = ForecastSeries.OPEN_BLEND_V2
 RECORDS_UNAVAILABLE = "records_unavailable"
 _CONTEXT = "replay_forecast_method"
 _ISSUED = MethodIssueStatus.ISSUED
@@ -68,7 +68,7 @@ type HourlyFigure = Mapping[tuple[datetime, datetime], float]
 
 @dataclass(frozen=True)
 class ReplayArms:
-    candidate: str
+    candidate: str | None
     records_known_at: datetime | None
 
 
@@ -226,6 +226,14 @@ def _stops_at_slot(row: MethodIssue, call: RecordedCall) -> tuple[IncidentEviden
     return _stops(records)
 
 
+def _candidate_version(span: _Span, prepared: Prepared) -> str:
+    return (
+        span.arms.candidate
+        if span.arms.candidate is not None
+        else choose_version(prepared.inputs.plant.layouts_by_date)
+    )
+
+
 def _recorded_counterfactual(
     span: _Span, row: MethodIssue, call: RecordedCall, day: date, known_at: datetime
 ) -> _Arm:
@@ -246,7 +254,7 @@ def _recorded_counterfactual(
         prepared = changed.prepare(incident_revision_ids=_ids(records))
     except ValueError as error:
         return _Arm(_METHOD_ERROR, type(error).__name__, capacity, known_at, known_at)
-    output = run_arm(span.arms.candidate, prepared, changed.site)
+    output = run_arm(_candidate_version(span, prepared), prepared, changed.site)
     return _from_output(output, day, capacity, known_at, known_at)
 
 
@@ -256,7 +264,7 @@ def _recorded_b(
     known_at = span.arms.records_known_at
     if known_at is not None:
         return _recorded_counterfactual(span, row, call, day, known_at)
-    output = run_arm(span.arms.candidate, prepared, call.site)
+    output = run_arm(_candidate_version(span, prepared), prepared, call.site)
     return _from_output(output, day, row.capacity, row.reference_at, call.window.cutoff)
 
 
@@ -316,7 +324,7 @@ def _recorded_day(
         return _damaged_day(span, day, counted, row, damaged.fault)
     issue = counted_issue(counted)
     stored = issued_hourly_forecast(counted, context=_CONTEXT)
-    output = run_arm(ISSUED_VERSION, prepared, call.site)
+    output = run_arm(row.version, prepared, call.site)
     produced = output.days.get(day)
     output_equal = produced is not None and output_reproduced(row.steps, stored, produced)
     replayed = _from_output(output, day, row.capacity, row.reference_at, call.window.cutoff)
@@ -338,7 +346,7 @@ def _stand_in_arm(
     span: _Span,
     site: WeatherSite,
     day: date,
-    version: str,
+    version: str | None,
     *,
     capacity_known_at: datetime,
     outages_known_at: datetime,
@@ -360,7 +368,8 @@ def _stand_in_arm(
             _METHOD_ERROR, type(error).__name__, site.capacity, capacity_known_at, outages_known_at
         )
         return failed, None
-    output = run_arm(version, prepared, site)
+    selected = choose_version(prepared.inputs.plant.layouts_by_date) if version is None else version
+    output = run_arm(selected, prepared, site)
     arm = _from_output(output, day, site.capacity, capacity_known_at, outages_known_at)
     return arm, prepared
 
@@ -372,7 +381,7 @@ def _stand_in_b(
     if known_at is None:
         if prepared is None:
             return _b_not_run(span, a)
-        output = run_arm(span.arms.candidate, prepared, site)
+        output = run_arm(_candidate_version(span, prepared), prepared, site)
         return _from_output(output, day, site.capacity, span.now, slot)
     capacity = span.records_capacity
     if capacity is None:
@@ -417,7 +426,7 @@ def _stand_in_day(span: _Span, day: date) -> DayReplay:
         span.plant, facts, capacity, slot, Mode.PAID, chosen.configuration.measurement_basis
     )
     arm, prepared = _stand_in_arm(
-        span, site, day, ISSUED_VERSION, capacity_known_at=span.now, outages_known_at=slot
+        span, site, day, None, capacity_known_at=span.now, outages_known_at=slot
     )
     a = _arm_day(span, day, None, arm)
     b = _arm_day(span, day, None, _stand_in_b(span, site, day, slot, arm, prepared))
@@ -486,6 +495,16 @@ def replay_report(
         if mismatch is not None:
             mismatches.append(mismatch)
     recorded = len(span.counted)
+    recorded_versions = {row.version for row in span.recorded.values()}
+    if len(recorded_versions) > 1:
+        arm_a_version = "/".join(sorted(recorded_versions))
+    elif recorded_versions:
+        arm_a_version = next(iter(recorded_versions))
+    elif span.capacity is not None:
+        arm_a_version = plant_version(capacity_rows(span.capacity))
+    else:
+        arm_a_version = OPEN_BLEND_V2
+    arm_b_version = arms.candidate if arms.candidate is not None else arm_a_version
     return ReplayReport(
         plant_id=plant.pk,
         first_day=first,
@@ -493,8 +512,8 @@ def replay_report(
         read_at=now,
         decision_rule=DAY_AHEAD_DECISION_RULE,
         arms={
-            "a": ReplayArm(ISSUED_VERSION, None),
-            "b": ReplayArm(arms.candidate, arms.records_known_at),
+            "a": ReplayArm(arm_a_version, None),
+            "b": ReplayArm(arm_b_version, arms.records_known_at),
         },
         days=tuple(replays),
         replay_check=ReplayCheck(recorded, recorded - len(mismatches), tuple(mismatches)),

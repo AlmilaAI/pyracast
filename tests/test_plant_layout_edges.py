@@ -442,7 +442,7 @@ def test_layout_form_and_view_edge_branches_and_provenance_preservation(
     bad_total = client.post(url, _base_post(**{"arrays-TOTAL_FORMS": "bad"}))
     assert bad_total.status_code == 400
 
-    # Non-v2 single-axis draft and storage=yes draft both warn not_forecast_yet.
+    # Custom single-axis draft is served; storage=yes draft on net_export warns not_forecast_yet.
     non_v2_tracker = client.post(
         url,
         _base_post(
@@ -459,7 +459,7 @@ def test_layout_form_and_view_edge_branches_and_provenance_preservation(
         ),
     )
     assert non_v2_tracker.status_code == 400
-    assert non_v2_tracker.context["not_forecast_yet"] is True
+    assert non_v2_tracker.context["not_forecast_yet"] is False
 
     storage_draft = client.post(
         url,
@@ -853,9 +853,9 @@ def test_not_forecast_yet_reasons_plausibility_and_method_export_limit_guard(
     assert listing.status_code == 200
     body = listing.content.decode()
     assert served_sys.region.name not in body
-    assert "Layout is not forecast yet." in body
+    assert "Fixed array direction is assumed. Declare the direction the panels face." in body
     assert "Export limit is zero or not known." in body
-    assert "Storage or other generation is present on site." in body
+    assert "Storage is behind the measured meter." in body
 
     # Plausibility falls back to physical ceiling (DC or min(DC, AC)) when export_limit_mw == 0.
     zero_cfg = zero_plant.current_configuration

@@ -934,7 +934,7 @@ def test_customer_onboarding_and_put_write_assumed_layout_and_propagate_ac() -> 
     body = updated.json()
     assert body["parameters"]["mounting_type"] == "tracking"
     assert body["parameters"]["inverter_capacity_mw"] == 110.0
-    assert body["parameters"]["forecast_available"] is True
+    assert body["parameters"]["forecast_unavailable_reason"] is None
     # Both past/current and planned rows received propagated mount and AC.
     rows = body["capacity"]["rows"]
     assert len(rows) == 2
@@ -1008,7 +1008,7 @@ def test_customer_put_and_capacity_never_clobber_declared_layout(
     assert put_ok.status_code == 200, put_ok.content
     body = put_ok.json()
     assert body["parameters"]["mounting_type"] is None
-    assert body["parameters"]["forecast_available"] is False
+    assert body["parameters"]["forecast_unavailable_reason"] == "unsupported_export_limit"
     row = body["capacity"]["rows"][0]
     assert len(row["arrays"]) == 2
     assert row["export_limit_mw"] == 0.0

@@ -145,7 +145,7 @@ def test_reference_main_checks_every_section_of_the_golden_fixture(
         __version__ = "0.0-test"
 
     fake_pvlib = FakePvlib("pvlib")
-    seen: dict[str, int] = {"position": 0, "daylight": 0, "chain": 0}
+    seen: dict[str, int] = {"position": 0, "daylight": 0, "chain": 0, "layout_golden": 0}
 
     def check_position(pvlib: ModuleType, case: dict[str, object]) -> None:
         assert pvlib is fake_pvlib
@@ -160,10 +160,19 @@ def test_reference_main_checks_every_section_of_the_golden_fixture(
         seen["chain"] += 1
         return {"backtracking": 0, "without backtracking": 1}
 
+    def check_layout_golden(
+        pvlib: ModuleType, chain_cases: list[dict[str, object]], layout_golden: dict[str, object]
+    ) -> None:
+        assert pvlib is fake_pvlib
+        assert len(chain_cases) == len(golden["chain"])
+        assert "layouts" in layout_golden
+        seen["layout_golden"] += 1
+
     monkeypatch.setattr(forecast_method_reference, "import_module", lambda name: fake_pvlib)
     monkeypatch.setattr(forecast_method_reference, "_check_position", check_position)
     monkeypatch.setattr(forecast_method_reference, "_check_daylight", check_daylight)
     monkeypatch.setattr(forecast_method_reference, "_check_chain", check_chain)
+    monkeypatch.setattr(forecast_method_reference, "_check_layout_golden", check_layout_golden)
 
     forecast_method_reference.main()
 
@@ -171,6 +180,7 @@ def test_reference_main_checks_every_section_of_the_golden_fixture(
         "position": len(golden["solar_position"]),
         "daylight": len(golden["daylight"]),
         "chain": len(golden["chain"]),
+        "layout_golden": 1,
     }
     assert "pvlib 0.0-test" in capsys.readouterr().out
 

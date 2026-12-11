@@ -11,6 +11,7 @@ from pyracast.hosted_weather.models import HostedRun
 from pyracast.hosted_weather.plan import HistoryItem
 from pyracast.hosted_weather.points import coordinate_decimal
 from pyracast.irradiance import local_day_bounds
+from pyracast.method_forecasts.models import MethodSlotJob, SlotStatus
 from pyracast.method_forecasts.runtime import deliver_method_issue
 from pyracast.method_forecasts.weather_history_planning import quote_weather_history
 from pyracast.openmeteo.series import VARIABLES, Model
@@ -91,7 +92,7 @@ def _solar_weather_answer(request: httpx.Request) -> httpx.Response:
             "hourly": {
                 "time": [ts.replace(tzinfo=None).isoformat(timespec="minutes") for ts in times],
                 **{
-                    name: by_var[variable.value]
+                    name: by_var.get(variable.value, [0.0] * hours)
                     for name, variable in zip(names, VARIABLES, strict=True)
                 },
             },
@@ -178,7 +179,13 @@ def _run_morning_slot(weather: WeatherScenario, slot_time: datetime) -> None:
     queue = weather.actors[METHOD_ISSUE.actor].queue_name
     messages = weather.messages(queue)
     assert len(messages) == 1
-    deliver_method_issue(messages[0].args[0])
+    job_id = messages[0].args[0]
+    deliver_method_issue(job_id)
+    job = MethodSlotJob.objects.get(pk=job_id)
+    while job.status == SlotStatus.RETRY:
+        weather.clock.now = job.available_at
+        deliver_method_issue(job.pk)
+        job.refresh_from_db()
 
 
 def test_fixed_roof_plant_reaches_first_issue_through_automatic_backfill(
@@ -298,7 +305,7 @@ def test_fixed_roof_plant_reaches_first_issue_through_automatic_backfill(
     assert all(0 < row.diagnostics["method"]["analog_history_hours"] < 400 for row in rows_a2)
 
     # (b) Backfill covers the full year -> automatic load finishes and morning issues open-blend-v3.
-    weather.clock.now = day_b - timedelta(minutes=10)
+    weather.clock.now = day_b - timedelta(hours=1)
     remaining = list(quote_weather_history(plant, weather.clock.now).keys)
     assert len(remaining) > 5
     _seed_solar_items(plant, remaining[:-5], weather.clock.now - timedelta(minutes=5))

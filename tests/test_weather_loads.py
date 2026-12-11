@@ -386,8 +386,10 @@ def test_manual_days_leave_gaps_and_paid_held_runs_are_shared(weather: WeatherSc
 def test_reapproval_quotes_production_at_the_reviewed_point(weather: WeatherScenario) -> None:
     from pyracast.method_forecasts.weather_history_planning import quote_weather_history
     from pyracast.plants.parameters import declaration
+    from tests.support.plant_operations import set_plant_inverter
 
     plant = _annual_plant(weather)
+    set_plant_inverter(plant, 100.0)
     seed_held(plant, complete_horizon(ANNUAL_FLOOR))
     assert _quote(plant, AS_OF).planned == 0
     correct_location(
@@ -3147,7 +3149,8 @@ def test_weather_backfill_follows_widened_serving_predicate_and_buys_nothing_for
     )
     weather.connect(custom)
 
-    weather.reconcile()
+    for _ in range(3):
+        weather.reconcile()
     for served in (fixed_net, fixed_ac, custom):
         load = weather.loads(served).get()
         assert load.status == "queued"

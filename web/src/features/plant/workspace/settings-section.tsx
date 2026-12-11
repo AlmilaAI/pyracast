@@ -8,6 +8,7 @@ import { plantDay } from "@/lib/format/time";
 import { useFormat } from "@/lib/format/use-format";
 import { plantExport } from "@/lib/exports";
 import { plantViews, type PlantAddress, type PlantView } from "@/lib/routes";
+import { useSessionState } from "@/lib/session-client";
 import {
     EicField,
     MountingField,
@@ -55,6 +56,14 @@ export function SettingsSection({
     const t = useTranslations("PlantWorkspace");
     const csvFile = useTranslations("CsvFile");
     const canManage = useCanManageWorkspace();
+    const { session, supportVisit } = useSessionState();
+    const readOnlySupportVisit =
+        supportVisit !== undefined &&
+        !(
+            session?.support?.visit_id === supportVisit.visit_id &&
+            session.support.editing
+        );
+    const canEnterInverterCapacity = canManage && !readOnlySupportVisit;
     const editable = canManage && !region.edit_blocked_reason;
     const labels = {
         configuration: t("technicalDetails"),
@@ -83,6 +92,7 @@ export function SettingsSection({
                                 canManage ? region.edit_blocked_reason : null
                             }
                             editable={editable}
+                            canEnterInverterCapacity={canEnterInverterCapacity}
                             timezone={timezone}
                             onSaved={onSaved}
                             onChanged={onChanged}
@@ -169,21 +179,22 @@ function conflictPlant(error: unknown, id: number): Plant | null {
     return isPlant(current) && current.id === id ? current : null;
 }
 
+type ForecastUnavailableReason = NonNullable<
+    Configuration["forecast_unavailable_reason"]
+>;
+type ForecastNoticeKey =
+    | `forecastNotice.${ForecastUnavailableReason}`
+    | "forecastNotice.missing_inverter_capacity_readonly";
+
 function forecastNoticeKey(
-    plant: Plant,
-): "fixedForecastNotice" | "layoutForecastNotice" | null {
-    if (!plant.parameters || plant.parameters.forecast_available) return null;
-    const currentRow = plant.capacity.rows.find(
-        (row) => row.state === "current",
-    );
-    if (
-        currentRow &&
-        currentRow.arrays.length === 1 &&
-        currentRow.arrays[0]?.mount === "fixed"
-    ) {
-        return "fixedForecastNotice";
+    reason: Configuration["forecast_unavailable_reason"],
+    canEnterInverterCapacity: boolean,
+): ForecastNoticeKey | null {
+    if (reason === null) return null;
+    if (reason === "missing_inverter_capacity" && !canEnterInverterCapacity) {
+        return "forecastNotice.missing_inverter_capacity_readonly";
     }
-    return "layoutForecastNotice";
+    return `forecastNotice.${reason}`;
 }
 
 function PlantConfiguration({
@@ -191,6 +202,7 @@ function PlantConfiguration({
     scope,
     blocked,
     editable,
+    canEnterInverterCapacity,
     timezone,
     onSaved,
     onChanged,
@@ -199,12 +211,19 @@ function PlantConfiguration({
     scope: PlantScope;
     blocked: Site["edit_blocked_reason"];
     editable: boolean;
+    canEnterInverterCapacity: boolean;
     timezone: string;
     onSaved: (plant: Plant) => void;
     onChanged: () => Promise<unknown>;
 }) {
     const t = useTranslations("PlantWorkspace");
     const label = useLabel();
+    const forecastNotice = plant.parameters
+        ? forecastNoticeKey(
+              plant.parameters.forecast_unavailable_reason,
+              canEnterInverterCapacity,
+          )
+        : null;
     return (
         <section className="panel">
             <h2>{t("technicalDetails")}</h2>
@@ -214,6 +233,7 @@ function PlantConfiguration({
                     <TechnicalDetails
                         plant={plant}
                         parameters={plant.parameters}
+                        forecastNotice={forecastNotice}
                         scope={scope}
                         timezone={timezone}
                         onSaved={onSaved}
@@ -223,7 +243,7 @@ function PlantConfiguration({
                     <RecordedDetails
                         name={plant.name}
                         parameters={plant.parameters}
-                        forecastNotice={forecastNoticeKey(plant)}
+                        forecastNotice={forecastNotice}
                     />
                 )
             ) : (
@@ -236,6 +256,7 @@ function PlantConfiguration({
 function TechnicalDetails({
     plant,
     parameters,
+    forecastNotice,
     scope,
     timezone,
     onSaved,
@@ -243,6 +264,7 @@ function TechnicalDetails({
 }: {
     plant: Plant;
     parameters: Configuration;
+    forecastNotice: ForecastNoticeKey | null;
     scope: PlantScope;
     timezone: string;
     onSaved: (plant: Plant) => void;
@@ -254,7 +276,6 @@ function TechnicalDetails({
     const [draft, setDraft] = useState(() => loadedDraft(plant, parameters, 0));
     if (!draft.edited && draft.base !== plant.parameters_revision)
         setDraft(loadedDraft(plant, parameters, draft.key + 1));
-    const forecastNotice = forecastNoticeKey(plant);
     return (
         <ActionForm
             submit={t("saveConfiguration")}
@@ -373,13 +394,9 @@ function TechnicalDetails({
                     </option>
                 </Select>
             </div>
-            {forecastNotice &&
-                (draft.values.mounting_type === null ||
-                    forecastNotice === "layoutForecastNotice") && (
-                    <p className="fine field-warning">
-                        {labels(forecastNotice)}
-                    </p>
-                )}
+            {forecastNotice && (
+                <p className="fine field-warning">{labels(forecastNotice)}</p>
+            )}
         </ActionForm>
     );
 }
@@ -391,7 +408,7 @@ function RecordedDetails({
 }: {
     name: string;
     parameters: Configuration;
-    forecastNotice: "fixedForecastNotice" | "layoutForecastNotice" | null;
+    forecastNotice: ForecastNoticeKey | null;
 }) {
     const t = useTranslations("PlantConfiguration");
     const format = useFormat();

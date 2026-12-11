@@ -583,7 +583,7 @@ function DeclarationFields({ name }: { name?: string }) {
                     required
                 />
             )}
-            <MountingField />
+            <MountingField showFixedDirectionHint />
             <CapacityValueFields
                 values={values}
                 onChange={(field, value) =>

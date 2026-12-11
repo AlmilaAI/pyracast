@@ -867,7 +867,7 @@ test("the technical details file names the location and technical details as the
             inverter_capacity_mw: 4,
             measurement_basis: "net_export",
             mounting_type: "fixed",
-            forecast_available: false,
+            forecast_unavailable_reason: "undeclared_array_direction",
             production_start: "2025-10-01",
             eic: "48W0000000001234",
         },

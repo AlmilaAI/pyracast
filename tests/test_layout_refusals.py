@@ -429,11 +429,21 @@ def test_served_controls_and_actionable_failures_keep_alarming(
     for fault in (MethodIssueStatus.FACTS_INCOMPLETE, MethodIssueStatus.NO_CONFIGURATION):
         MethodSlotJob.objects.all().delete()
         MethodIssue.objects.all().delete()
-        system, plant = neutral_plant(monkeypatch)
+        system, plant = neutral_plant(monkeypatch, label=fault)
         facts = enroll(system, plant, monkeypatch, at=REFERENCE - timedelta(days=4))
         monkeypatch.setattr(timezone, "now", lambda: REFERENCE + timedelta(seconds=5))
         if fault == MethodIssueStatus.FACTS_INCOMPLETE:
-            PlantMethodFacts.objects.filter(pk=facts.pk).update(latitude=37.0, longitude=31.0)
+            PlantMethodFacts.objects.create(
+                plant=plant,
+                revision=facts.revision + 1,
+                altitude_m=facts.altitude_m,
+                latitude=37.0,
+                longitude=31.0,
+                history_from=facts.history_from,
+                recorded_at=REFERENCE - timedelta(days=3),
+                actor=system.admin,
+                reason="Stale weather grid cell",
+            )
         else:
             PlantConfiguration.objects.filter(plant=plant).update(
                 created_at=REFERENCE + timedelta(days=1)
@@ -457,3 +467,112 @@ def test_served_controls_and_actionable_failures_keep_alarming(
         # Clean up this plant so the second loop iteration sees only its own fault.
         system.region.deleted_at = DUE
         system.region.save(update_fields=("deleted_at",))
+
+
+def test_dated_layouts_and_refusal_edge_guards(monkeypatch: pytest.MonkeyPatch) -> None:
+    from pyracast.forecast_method.contract import PlantFacts, Site
+    from pyracast.method_forecasts.inputs import WeatherSite, _plant_in_service
+    from pyracast.openmeteo.access import Mode
+    from pyracast.plants.layout import (
+        dated_layouts,
+        dated_layouts_if_computable,
+        layout_refusal,
+        layout_refusal_reasons,
+        method_serves_plant,
+        plant_layout_refusal,
+    )
+    from pyracast.plants.models import PlantCapacity, PlantCapacityArray, PlantCapacityRow
+
+    with pytest.raises(ValueError, match="at least one capacity row"):
+        dated_layouts(())
+    assert dated_layouts_if_computable(()) == ()
+
+    incomplete_arrays = (
+        CapacityArray(
+            dc_share=Decimal("1.000000"),
+            placement=ArrayPlacement.ROOF,
+            mount=MountKind.FIXED,
+            tilt=None,
+            azimuth=180.0,
+            gamma_pdc=-0.0035,
+            thermal_class=ThermalClass.SEMI_INTEGRATED,
+        ),
+        CapacityArray(
+            dc_share=Decimal("1.000000"),
+            placement=ArrayPlacement.GROUND,
+            mount=MountKind.SINGLE_AXIS,
+            axis_azimuth=180.0,
+            gcr=None,
+            max_angle=55.0,
+            backtrack=True,
+            gamma_pdc=-0.0035,
+            thermal_class=ThermalClass.FREESTANDING,
+        ),
+        CapacityArray(
+            dc_share=Decimal("1.000000"),
+            placement=ArrayPlacement.ROOF,
+            mount=MountKind.FIXED,
+            tilt=15.0,
+            azimuth=180.0,
+            gamma_pdc=None,
+            thermal_class=ThermalClass.SEMI_INTEGRATED,
+        ),
+        CapacityArray(
+            dc_share=Decimal("1.000000"),
+            placement=ArrayPlacement.ROOF,
+            mount=MountKind.FIXED,
+            tilt=15.0,
+            azimuth=180.0,
+            gamma_pdc=-0.0035,
+            thermal_class=None,
+        ),
+    )
+    for bad_array in incomplete_arrays:
+        with pytest.raises(ValueError, match="requires"):
+            dated_layouts((Row(1, HISTORY_FROM, 50.0, 60.0, arrays=(bad_array,)),))
+
+    bad_net_row = Row(1, HISTORY_FROM, 50.0, 60.0, inverter_capacity_mw=0.0, arrays=TRACKING_ARRAYS)
+    assert (
+        layout_refusal((bad_net_row,), MeasurementBasis.NET_EXPORT)
+        == MethodIssueStatus.FACTS_INCOMPLETE
+    )
+
+    undescribed_other = Row(
+        1,
+        HISTORY_FROM,
+        50.0,
+        60.0,
+        arrays=(
+            CapacityArray(
+                dc_share=Decimal("1.000000"),
+                placement=ArrayPlacement.GROUND,
+                mount=MountKind.OTHER,
+                other_description="",
+                gamma_pdc=-0.0035,
+                thermal_class=ThermalClass.FREESTANDING,
+            ),
+        ),
+    )
+    assert layout_refusal_reasons((undescribed_other,), MeasurementBasis.NET_EXPORT) == (
+        "Mounting type not supported.",
+    )
+
+    system, plant = neutral_plant(monkeypatch, label="no-cap-edge")
+    facts = enroll(system, plant, monkeypatch, at=REFERENCE - timedelta(days=4))
+    cap = capacity_of(plant)
+    site_without_basis = WeatherSite(
+        PlantFacts(Site(39.0, 35.0, 1000), "Europe/Istanbul", (), ()),
+        facts,
+        cap,
+        REFERENCE,
+        Mode.PAID,
+        None,
+    )
+    with pytest.raises(ValueError, match="measurement basis"):
+        _plant_in_service(site_without_basis, ())
+
+    PlantCapacityArray.objects.filter(row__capacity__plant=plant).delete()
+    PlantCapacityRow.objects.filter(capacity__plant=plant).delete()
+    PlantCapacity.objects.filter(plant=plant).delete()
+    assert method_serves_plant(plant) is False
+    assert plant_layout_refusal(plant) is None

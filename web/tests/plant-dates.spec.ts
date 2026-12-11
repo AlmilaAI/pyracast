@@ -82,7 +82,7 @@ test("mounting starts unselected and fixed panels can be sent with a forecast no
     const form = await declaration(page);
     const tracking = page.getByRole("radio", { name: "Single-axis tracking" });
     const notice = page.getByText(
-        "Forecasts are not yet available for fixed panels.",
+        "Forecasts start once Pyracast records the direction your fixed panels face.",
     );
     await expect(
         page.getByRole("group", { name: "Panel mounting" }).getByRole("radio"),

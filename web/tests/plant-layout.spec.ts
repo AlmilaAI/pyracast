@@ -89,7 +89,13 @@ type LayoutPlant = {
         inverter_capacity_mw: number | null;
         measurement_basis: "net_export" | "ac_generation";
         mounting_type: "fixed" | "tracking" | null;
-        forecast_available: boolean;
+        forecast_unavailable_reason:
+            | "unsupported_mounting"
+            | "undeclared_array_direction"
+            | "unsupported_export_limit"
+            | "missing_inverter_capacity"
+            | "unsupported_site_equipment"
+            | null;
         production_start: string;
         eic: string;
     };
@@ -229,12 +235,12 @@ const multiFaceStations: LayoutStation[] = [
 function makePlant({
     rows,
     mountingType,
-    forecastAvailable,
+    forecastUnavailableReason = null,
     inverterCapacityMw = null,
 }: {
     rows: LayoutRow[];
     mountingType: "fixed" | "tracking" | null;
-    forecastAvailable: boolean;
+    forecastUnavailableReason?: LayoutPlant["parameters"]["forecast_unavailable_reason"];
     inverterCapacityMw?: number | null;
 }): LayoutPlant {
     return {
@@ -254,7 +260,7 @@ function makePlant({
             inverter_capacity_mw: inverterCapacityMw,
             measurement_basis: "net_export",
             mounting_type: mountingType,
-            forecast_available: forecastAvailable,
+            forecast_unavailable_reason: forecastUnavailableReason,
             production_start: "2025-10-01",
             eic: "48W0000000001234",
         },
@@ -350,7 +356,7 @@ for (const language of ["en", "tr"] as const) {
                 plantData: makePlant({
                     rows: [trackerRow],
                     mountingType: "tracking",
-                    forecastAvailable: true,
+                    forecastUnavailableReason: null,
                 }),
                 role,
                 language,
@@ -481,7 +487,7 @@ for (const language of ["en", "tr"] as const) {
             plantData: makePlant({
                 rows: [fixedRow],
                 mountingType: "fixed",
-                forecastAvailable: false,
+                forecastUnavailableReason: "undeclared_array_direction",
                 inverterCapacityMw: 10,
             }),
             role: "viewer",
@@ -491,8 +497,8 @@ for (const language of ["en", "tr"] as const) {
         await expect(
             page.getByText(
                 tr
-                    ? "Sabit paneller için henüz tahmin yapılmıyor."
-                    : "Forecasts are not yet available for fixed panels.",
+                    ? "Sabit panellerinizin baktığı yön Pyracast tarafından kaydedildiğinde tahminler başlar."
+                    : "Forecasts start once Pyracast records the direction your fixed panels face.",
                 { exact: true },
             ),
         ).toBeVisible();
@@ -507,7 +513,7 @@ for (const language of ["en", "tr"] as const) {
             plantData: makePlant({
                 rows: [plannedOnlyRow],
                 mountingType: "fixed",
-                forecastAvailable: false,
+                forecastUnavailableReason: "undeclared_array_direction",
                 inverterCapacityMw: 10,
             }),
             role: "viewer",
@@ -559,7 +565,7 @@ for (const language of ["en", "tr"] as const) {
                 plantData: makePlant({
                     rows: [zeroExportRow],
                     mountingType: null,
-                    forecastAvailable: false,
+                    forecastUnavailableReason: "unsupported_export_limit",
                     inverterCapacityMw: 2.5,
                 }),
                 role,
@@ -594,8 +600,8 @@ for (const language of ["en", "tr"] as const) {
             await expect(
                 detailsPanel.getByText(
                     tr
-                        ? "Bu düzen için henüz tahmin yapılmıyor."
-                        : "Forecasts are not yet available for this layout.",
+                        ? "Bu şebekeye veriş sınırı için henüz tahmin yapılmıyor."
+                        : "Forecasts are not yet available for this export limit.",
                     { exact: true },
                 ),
             ).toBeVisible();
@@ -671,7 +677,7 @@ for (const language of ["en", "tr"] as const) {
         const plantData = makePlant({
             rows: [unknownLimitRow],
             mountingType: null,
-            forecastAvailable: false,
+            forecastUnavailableReason: "unsupported_export_limit",
             inverterCapacityMw: 2.5,
         });
         await mockLayoutSettings(page, { plantData, role: "admin", language });
@@ -821,7 +827,7 @@ test("CapacityEditor shows console-set 0 MW read-only and refuses clearing or ze
     const zeroPlant = makePlant({
         rows: [zeroRow],
         mountingType: null,
-        forecastAvailable: false,
+        forecastUnavailableReason: "unsupported_export_limit",
         inverterCapacityMw: 2.5,
     });
     await mockLayoutSettings(page, { plantData: zeroPlant, role: "admin" });
@@ -865,7 +871,7 @@ test("CapacityEditor shows console-set 0 MW read-only and refuses clearing or ze
         plantData: makePlant({
             rows: [positiveRow],
             mountingType: "tracking",
-            forecastAvailable: true,
+            forecastUnavailableReason: null,
         }),
         role: "admin",
     });
@@ -972,8 +978,7 @@ async function mockForecastNoticeSettings(
             eic: "48W0000000001234",
         },
         parameters: {
-            inverter_capacity_mw:
-                rows[0]?.inverter_capacity_mw ?? null,
+            inverter_capacity_mw: rows[0]?.inverter_capacity_mw ?? null,
             measurement_basis: measurementBasis,
             mounting_type:
                 rows[0]?.arrays.length === 1 &&

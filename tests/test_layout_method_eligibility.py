@@ -92,7 +92,7 @@ def test_single_predicate_governs_all_undated_method_readers(
     review_ok = admin_client.get(f"/admin/plants/{system.region.pk}/").content.decode()
     assert "not yet available" not in review_ok.lower()
 
-    unserved_layouts: list[tuple[str, list[dict[str, str]]]] = [
+    served_layouts: list[tuple[str, list[dict[str, str]]]] = [
         (
             "fixed",
             [
@@ -125,6 +125,26 @@ def test_single_predicate_governs_all_undated_method_readers(
             ],
         ),
         (
+            "custom_single_axis",
+            [{**_open_blend_v2_array(), "gcr": "0.4"}],
+        ),
+    ]
+    for label, arrays in served_layouts:
+        cap = current_capacity(plant.pk)
+        first_entry = cap.rows.order_by("first_day").first()
+        assert first_entry is not None
+        _declare(admin_client, system.region.pk, first_entry.entry, cap.revision, arrays=arrays)
+        updated_cap = current_capacity(plant.pk)
+        assert refusal(plant.current_configuration, updated_cap, facts, system.region) is None, (
+            label
+        )
+        assert computable_period(plant, CHECK_AT) is not None, label
+        assert served_fn(plant, system.region) is True, label
+        assert history_site(plant, CHECK_AT) is not None, label
+        assert plant.pk in set(_eligible_plants().values_list("pk", flat=True)), label
+
+    unserved_layouts: list[tuple[str, list[dict[str, str]]]] = [
+        (
             "dual_axis",
             [{"dc_share": "1", "placement": "ground", "mount": "dual_axis"}],
         ),
@@ -138,10 +158,6 @@ def test_single_predicate_governs_all_undated_method_readers(
                     "other_description": "Seasonal manual tilt.",
                 }
             ],
-        ),
-        (
-            "custom_single_axis",
-            [{**_open_blend_v2_array(), "gcr": "0.4"}],
         ),
     ]
     for label, arrays in unserved_layouts:
@@ -158,9 +174,6 @@ def test_single_predicate_governs_all_undated_method_readers(
         assert served_fn(plant, system.region) is False, label
         assert history_site(plant, CHECK_AT) is None, label
         assert plant.pk not in set(_eligible_plants().values_list("pk", flat=True)), label
-        review = admin_client.get(f"/admin/plants/{system.region.pk}/").content.decode()
-        if label == "fixed":
-            assert "Forecasts are not yet available for fixed panels." in review
 
 
 def test_zero_and_unknown_export_limit_refused_by_name(
@@ -233,7 +246,10 @@ def test_storage_and_other_generation_refused_by_name(
     )
 
     # Storage present or other generation present is refused by name and listed.
-    for storage, other_gen in (("yes", "no"), ("no", "yes")):
+    for storage, other_gen, expected_reason in (
+        ("yes", "no", "Storage is behind the measured meter."),
+        ("no", "yes", "Other generation shares the net-export meter."),
+    ):
         cap = current_capacity(plant.pk)
         first_entry = cap.rows.order_by("first_day").first()
         assert first_entry is not None
@@ -257,4 +273,4 @@ def test_storage_and_other_generation_refused_by_name(
         assert plant.pk not in set(_eligible_plants().values_list("pk", flat=True))
         assert delivery_health(NOW).counts["plants_not_forecast_yet"] == 1
         listing = admin_client.get("/admin/plants/?issue=plants_not_forecast_yet").content.decode()
-        assert "Storage or other generation is present on site." in listing
+        assert expected_reason in listing

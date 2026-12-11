@@ -250,7 +250,7 @@ def test_the_morning_alarm_reads_eligible_live_issues_after_the_deadline(
             monkeypatch,
             at=DUE if case == "late-enrolment" else REFERENCE - timedelta(days=4),
         )
-        if case == "before":
+        if case != "late-enrolment":
             issue_yesterday(facts)
         if case in ("missing", "failure", "catch-up"):
             job = pending_slot(plant, REFERENCE)
@@ -304,7 +304,8 @@ def test_the_morning_alarm_excludes_plants_approved_after_the_reference(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     system, plant = neutral_plant(monkeypatch)
-    enroll(system, plant, monkeypatch, at=REFERENCE - timedelta(days=4))
+    facts = enroll(system, plant, monkeypatch, at=REFERENCE - timedelta(days=4))
+    issue_yesterday(facts)
     assert list(regions_missing_tomorrow(DUE)) == [plant.region_id]
     CollectionJob.objects.filter(binding=system.binding).update(
         scheduled_for=REFERENCE + timedelta(seconds=1)
@@ -606,7 +607,8 @@ def test_an_attention_card_tags_only_its_review_heading(
     monkeypatch: pytest.MonkeyPatch, language: str, missing: str, late: str, tag: str
 ) -> None:
     system, plant = neutral_plant(monkeypatch)
-    enroll(system, plant, monkeypatch, at=REFERENCE - timedelta(days=4))
+    facts = enroll(system, plant, monkeypatch, at=REFERENCE - timedelta(days=4))
+    issue_yesterday(facts)
     healthy_at(system, DUE)
     monkeypatch.setattr(timezone, "now", lambda: DUE)
     for days in range(3):
@@ -1017,7 +1019,9 @@ def test_warmup_and_refused_plants_do_not_alarm_while_issued_plants_alarm_when_m
             reference_at=slot,
             target_date=day,
             cutoff_at=slot + timedelta(days=1),
-            issued_at=slot,
+            issued_at=slot + timedelta(days=1)
+            if origin == MethodIssueOrigin.RETROSPECTIVE
+            else slot,
             mode=mode,
             origin=origin,
             status=status,
@@ -1205,8 +1209,13 @@ def test_warmup_and_refused_plants_do_not_alarm_while_issued_plants_alarm_when_m
         recorded_at=later,
         revision=capacity_of(plant).revision + 1,
     )
+
+    def refresh_health(at: datetime) -> None:
+        for phase in DispatcherPhase.values:
+            record_dispatch_phase(phase, at)
+
     monkeypatch.setattr(timezone, "now", lambda: later)
-    healthy_at(system, later)
+    refresh_health(later)
     broker = StubBroker()
     actors = register_actors(broker)
     try:
@@ -1240,6 +1249,9 @@ def test_warmup_and_refused_plants_do_not_alarm_while_issued_plants_alarm_when_m
     finally:
         broker.close()
 
+    MethodSlotJob.objects.filter(pk=messages[0]).update(
+        status=SlotStatus.SUCCEEDED, finished_at=NEXT_MORNING + timedelta(minutes=1)
+    )
     create_issue(
         facts,
         version=series,
@@ -1250,7 +1262,7 @@ def test_warmup_and_refused_plants_do_not_alarm_while_issued_plants_alarm_when_m
         mode="paid",
     )
     monkeypatch.setattr(timezone, "now", lambda: next_due)
-    healthy_at(system, next_due)
+    refresh_health(next_due)
     report = delivery_health(next_due)
     assert report.counts["tomorrow_missing"] == 0
     assert report.counts["failed_method_jobs"] == 0

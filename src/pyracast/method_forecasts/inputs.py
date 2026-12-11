@@ -6,8 +6,6 @@ from typing import Literal, TypedDict, cast
 from django.db.models import QuerySet
 
 from pyracast.forecast_method.contract import (
-    DatedFacts,
-    DatedLayout,
     Member,
     MeterHour,
     MethodInput,
@@ -15,19 +13,17 @@ from pyracast.forecast_method.contract import (
     Site,
     WeatherHour,
 )
-from pyracast.forecast_method.method import OPEN_BLEND_V2_TRACKER
 from pyracast.hosted_weather.models import HostedRun
 from pyracast.hosted_weather.points import coordinate_decimal, rounded_point
-from pyracast.incidents.capacity_in_service import capacity_in_service, partial_outages
+from pyracast.incidents.capacity_in_service import dated_facts_in_service, partial_outages
 from pyracast.incidents.evidence import IncidentEvidence, pinned_incidents, select_incidents
 from pyracast.irradiance import local_day_bounds
 from pyracast.openmeteo.access import Mode
 from pyracast.openmeteo.series import Point
-from pyracast.plants.capacity import capacity_rows, covering, history_start
-from pyracast.plants.layout import canonical_layout_rows, method_cap_mw
+from pyracast.plants.capacity import capacity_rows, history_start
+from pyracast.plants.layout import canonical_layout_rows, dated_layouts
 from pyracast.plants.measurements import MeterHourPolicy, select_plant_meter
 from pyracast.plants.models import (
-    MeasurementBasis,
     MethodIssue,
     PlantCapacity,
     PlantMethodFacts,
@@ -180,16 +176,14 @@ def _outages_read(
 
 
 def _plant_in_service(site: WeatherSite, outages: Iterable[IncidentEvidence]) -> PlantFacts:
+    if site.measurement_basis is None:
+        raise ValueError("Forecast method requires a measurement basis.")
     rows = capacity_rows(site.capacity)
-    in_service = capacity_in_service(rows, partial_outages(outages), site.plant.timezone)
-    basis = site.measurement_basis or MeasurementBasis.NET_EXPORT
-    facts: list[DatedFacts] = [
-        DatedFacts(fact.first_day, fact.dc_mw, method_cap_mw(covering(rows, fact.first_day), basis))
-        for fact in in_service
-    ]
-    # Every plant served by open_blend_v2 holds OPEN_BLEND_V2_TRACKER across all rows.
-    layouts = (DatedLayout(rows[0].first_day, (OPEN_BLEND_V2_TRACKER,)),)
-    return replace(site.plant, facts_by_date=tuple(facts), layouts_by_date=layouts)
+    facts = dated_facts_in_service(
+        rows, partial_outages(outages), site.plant.timezone, site.measurement_basis
+    )
+    layouts = dated_layouts(rows)
+    return replace(site.plant, facts_by_date=facts, layouts_by_date=layouts)
 
 
 def prepare(

@@ -7347,6 +7347,17 @@
                 },
                 "required": ["forecast_id", "mode", "options", "rule"]
             },
+            "ForecastUnavailableReasonEnum": {
+                "enum": [
+                    "unsupported_mounting",
+                    "undeclared_array_direction",
+                    "unsupported_export_limit",
+                    "missing_inverter_capacity",
+                    "unsupported_site_equipment"
+                ],
+                "type": "string",
+                "description": "* `unsupported_mounting` - Unsupported mounting\n* `undeclared_array_direction` - Array direction not declared\n* `unsupported_export_limit` - Unsupported export limit\n* `missing_inverter_capacity` - Inverter capacity not known\n* `unsupported_site_equipment` - Unsupported site equipment"
+            },
             "FreshnessEnum": {
                 "enum": ["fresh", "stale", "missing", "archived"],
                 "type": "string",
@@ -9996,8 +10007,16 @@
                             }
                         ]
                     },
-                    "forecast_available": {
-                        "type": "boolean"
+                    "forecast_unavailable_reason": {
+                        "nullable": true,
+                        "oneOf": [
+                            {
+                                "$ref": "#/components/schemas/ForecastUnavailableReasonEnum"
+                            },
+                            {
+                                "$ref": "#/components/schemas/NullEnum"
+                            }
+                        ]
                     },
                     "production_start": {
                         "type": "string",
@@ -10010,7 +10029,7 @@
                 },
                 "required": [
                     "eic",
-                    "forecast_available",
+                    "forecast_unavailable_reason",
                     "inverter_capacity_mw",
                     "measurement_basis",
                     "mounting_type",

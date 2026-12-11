@@ -126,7 +126,7 @@ export const plant = {
         inverter_capacity_mw: 4,
         measurement_basis: "net_export",
         mounting_type: "tracking",
-        forecast_available: true,
+        forecast_unavailable_reason: null,
         production_start: "2026-01-01",
         eic: "",
     },
@@ -343,8 +343,10 @@ export async function mockApi(
                             measurement_basis:
                                 body.measurement_basis ?? "net_export",
                             mounting_type: body.mounting_type,
-                            forecast_available:
-                                body.mounting_type === "tracking",
+                            forecast_unavailable_reason:
+                                body.mounting_type === "tracking"
+                                    ? null
+                                    : "undeclared_array_direction",
                             production_start: body.production_start,
                             eic: body.eic ?? "",
                         },

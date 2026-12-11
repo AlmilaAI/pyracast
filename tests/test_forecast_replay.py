@@ -871,7 +871,7 @@ def test_an_arm_b_that_cannot_run_names_the_records_it_would_have_read(
     known_at = RECORDS_AT.isoformat()
     first, missed = day_of(document, FIRST), day_of(document, MISSED)
     assert (first["b"]["status"], first["b"]["error"]) == ("method_error", "KeyError")
-    assert missed["a"]["status"] == missed["b"]["status"] == "unsupported_mounting"
+    assert missed["a"]["status"] == missed["b"]["status"] == "undeclared_array_direction"
     assert missed["a"]["capacity_revision"] == current
     for day in (first, missed):
         assert day["b"]["capacity_revision"] == records
@@ -902,7 +902,7 @@ def before_the_facts(replay: ReplayPlant) -> datetime:
 
 @pytest.mark.parametrize(
     ("refuse", "status"),
-    [(fixed_mounting, "unsupported_mounting"), (before_the_facts, "facts_incomplete")],
+    [(fixed_mounting, "undeclared_array_direction"), (before_the_facts, "facts_incomplete")],
     ids=["fixed-mounting", "no-facts-yet"],
 )
 def test_a_stand_in_the_past_day_estimate_would_refuse_carries_its_refusal(
