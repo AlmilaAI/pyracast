@@ -61,6 +61,7 @@ API_ROUTES = sorted(
         (PLANT + "capacity/", ("POST",)),
         (PLANT + "change-requests/incidents/", ("POST",)),
         (PLANT + "change-requests/production/", ("POST",)),
+        (PLANT + "code/", ("GET", "POST")),
         (PLANT + "days/", ("GET",)),
         (PLANT + "forecast/", ("GET",)),
         (PLANT + "outage-candidates/", ("GET",)),
