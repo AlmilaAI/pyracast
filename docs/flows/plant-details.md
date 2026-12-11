@@ -8,11 +8,12 @@ How technical details, dated capacity and location change (`src/pyracast/plants/
 - While the location awaits approval, edits wait in the plant's submission and apply at approval.
 - A new configuration starts uncalibrated and supersedes open calibration runs and the previous
   configuration's meter jobs ([calibration](calibration.md)).
-- A new plant code must pass the code's own rules (characters, length, shape, check character) in the web
-  field and again on the server (`src/pyracast/eic.py`), so a mistyped code never reaches the EPİAŞ lookup.
-  A blank or unchanged code is not checked, nor a submitted one at approval, so a stored code never blocks
-  a save. A code not starting with 40W draws only a warning, since no evidence shows that every Turkish
-  plant code does.
+- The plant's EPİAŞ EIC code is not a technical detail: workspace administrators manage it in the Settings EIC
+  code panel, separate from technical details saves ([epias-collection](epias-collection.md)). A proposed code
+  must pass the code's own rules (characters, length, shape, check character) in the web field and again on the
+  server (`src/pyracast/eic.py`), so a mistyped code never reaches the EPİAŞ lookup; a code previously connected
+  on that plant skips the check-character refusal when proposed again. A code not starting with 40W draws only a
+  warning, since no evidence shows that every Turkish plant code does.
 
 ## Capacity
 - Panel capacity, export limit and the optional number of inverter stations (1 to 100) form one dated

@@ -6,6 +6,7 @@ from django.core.exceptions import PermissionDenied
 from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
+from django.utils.translation import gettext_lazy as _
 
 from pyracast.accounts.acting import ActingRole
 from pyracast.accounts.authorization import (
@@ -14,25 +15,61 @@ from pyracast.accounts.authorization import (
     lock_platform_operator,
     platform_actor,
 )
-from pyracast.eic import is_eic
 from pyracast.epias import MAX_MARKET_ID
 from pyracast.errors import DomainError, ErrorCode
-from pyracast.metering.lookup_models import (
-    EicLookup,
-    EicVerification,
-    LookupOutcome,
-    VerificationAction,
+from pyracast.metering.code_runs import code_run_start, next_code_run_start
+from pyracast.metering.code_state import (
+    EicOwnership,
+    StalePlantCodeError,
+    eic_ownership,
+    plant_code_state,
 )
-from pyracast.metering.meter_periods import meter_period_start, next_meter_period_start
+from pyracast.metering.meter_periods import next_meter_period_start
 from pyracast.metering.models import (
     EpiasConnection,
     EpiasConnectionRevision,
 )
+from pyracast.metering.plant_code_models import (
+    EicVerification,
+    LookupOutcome,
+    PlantCodeProposal,
+    ProposalResolution,
+    VerificationAction,
+)
 from pyracast.plants.events import DisconnectCause
 from pyracast.plants.models import Plant, PlantEventAction
 from pyracast.plants.operations import configuration_is_current
-from pyracast.plants.parameters import declaration
 from pyracast.regions.models import Region
+
+__all__ = [
+    "RECHECK_BLOCKED_BY_PROPOSAL",
+    "ConnectionWrite",
+    "EicOwnership",
+    "NewRevisionWrite",
+    "NoConnectionWrite",
+    "SettlementEnrichmentWrite",
+    "VerifiedMeter",
+    "_apply_connection_write",
+    "_enrich_settlement",
+    "code_held_continuously",
+    "connect_epias",
+    "disconnect_epias",
+    "eic_ownership",
+    "lock_metering_codes",
+    "locked_connection",
+    "locked_metering_plant",
+    "metering_configuration_is_current",
+    "plan_connection_write",
+    "planned_run",
+    "reconnect_epias",
+    "retry_eic_lookup",
+    "verification_is_current",
+]
+
+RECHECK_BLOCKED_BY_PROPOSAL = _(
+    "Withdraw the open proposal for another code in a support visit "
+    "before checking this connection again."
+)
 
 
 def _held_eic(plant_id: int) -> str:
@@ -42,22 +79,31 @@ def _held_eic(plant_id: int) -> str:
     )
 
 
-def declaration_eic(plant: Plant) -> str:
-    record = declaration(plant)
-    return record.eic if record is not None else ""
+def _open_proposal_eic(plant_id: int) -> str:
+    return (
+        PlantCodeProposal.objects.open()
+        .filter(plant_id=plant_id)
+        .values_list("eic", flat=True)
+        .first()
+        or ""
+    )
 
 
 def lock_metering_codes(plant: Plant, *codes: str) -> None:
-    EicLookup.lock_codes(*codes, _held_eic(plant.pk))
+    PlantCodeProposal.lock_codes(*codes, _held_eic(plant.pk), _open_proposal_eic(plant.pk))
 
 
-def locked_metering_plant(plant_id: int, *, region_id: int | None = None) -> Plant | None:
+def locked_metering_plant(
+    plant_id: int, *, region_id: int | None = None, tenant_id: int | None = None
+) -> Plant | None:
     if region_id is None:
         region_id = Plant.objects.filter(pk=plant_id).values_list("region_id", flat=True).first()
-    if (
-        region_id is None
-        or not Region.objects.active().select_for_update().filter(pk=region_id).exists()
-    ):
+    if region_id is None:
+        return None
+    regions = Region.objects.active().select_for_update().filter(pk=region_id)
+    if tenant_id is not None:
+        regions = regions.filter(tenant_id=tenant_id)
+    if not regions.exists():
         return None
     return (
         Plant.objects.select_for_update(of=("self",))
@@ -71,16 +117,19 @@ def locked_connection(plant: Plant) -> EpiasConnection | None:
     return EpiasConnection.objects.select_for_update().filter(plant=plant).first()
 
 
+def locked_open_proposal(plant: Plant) -> PlantCodeProposal | None:
+    return (
+        PlantCodeProposal.objects.open()
+        .select_for_update(of=("self",))
+        .select_related("verification")
+        .filter(plant=plant)
+        .first()
+    )
+
+
 def metering_configuration_is_current(plant: Plant) -> bool:
     configuration = plant.current_configuration
     return configuration is not None and configuration_is_current(configuration)
-
-
-@dataclass(frozen=True)
-class EicOwnership:
-    owner: Plant | None
-    competing: tuple[Plant, ...]
-    previous_workspace: bool
 
 
 def code_held_continuously(
@@ -105,31 +154,6 @@ def code_held_continuously(
     return not other_code_here and not code_elsewhere
 
 
-def eic_ownership(plant: Plant, eic: str) -> EicOwnership:
-    owner = (
-        Plant.objects.active()
-        .filter(epiasconnection__eic=eic, epiasconnection__enabled=True)
-        .exclude(pk=plant.pk)
-        .order_by("name", "pk")
-        .first()
-    )
-    claimants = (
-        EicLookup.objects.current()
-        .filter(eic=eic, outcome=LookupOutcome.MATCHED, manual_only=False)
-        .values("plant_id")
-    )
-    competing = tuple(
-        Plant.objects.active().filter(pk__in=claimants).exclude(pk=plant.pk).order_by("name", "pk")
-    )
-    last_workspace = (
-        EpiasConnectionRevision.objects.filter(eic=eic)
-        .order_by("-connected_at", "-pk")
-        .values_list("connection__plant__region__tenant_id", flat=True)
-        .first()
-    )
-    return EicOwnership(owner, competing, last_workspace not in (None, plant.region.tenant_id))
-
-
 @dataclass(frozen=True)
 class VerifiedMeter:
     eic: str
@@ -143,6 +167,7 @@ class NoConnectionWrite:
     revision: int
     settlement_plant_id: int | None
     meter_period_start: None = None
+    code_run_start: None = None
 
 
 @dataclass(frozen=True)
@@ -150,6 +175,7 @@ class SettlementEnrichmentWrite:
     revision: int
     settlement_plant_id: int
     meter_period_start: None = None
+    code_run_start: None = None
 
 
 @dataclass(frozen=True)
@@ -157,6 +183,7 @@ class NewRevisionWrite:
     revision: int
     settlement_plant_id: int | None
     meter_period_start: int
+    code_run_start: int
 
 
 type ConnectionWrite = NoConnectionWrite | SettlementEnrichmentWrite | NewRevisionWrite
@@ -164,55 +191,111 @@ type ConnectionWrite = NoConnectionWrite | SettlementEnrichmentWrite | NewRevisi
 
 def planned_run(connection: EpiasConnection | None, plan: ConnectionWrite) -> int:
     match plan:
-        case NewRevisionWrite(meter_period_start=start):
+        case NewRevisionWrite(code_run_start=start):
             return start
         case _:
             if connection is None:
                 raise ValueError("A connection is required when no new revision is planned.")
-            return meter_period_start(connection)
+            return code_run_start(connection)
 
 
-def connect_epias(
-    plant_id: int,
-    *,
-    access: Platform,
-    provider_plant_id: int,
-    expected_eic: str,
-    parameters_revision: int,
-    connection_revision: int | None,
-    settlement_plant_id: int | None = None,
-) -> bool:
-    actor = platform_actor(access)
-    eic = expected_eic.strip().upper()
-    if not _valid_market_id(provider_plant_id) or not is_eic(eic):
-        raise DomainError(ErrorCode.INVALID_EPIAS_PLANT)
-    with transaction.atomic():
-        operator, plant, connection = _lock_operator_target(actor, plant_id, parameters_revision)
-        if declaration_eic(plant) != eic:
-            raise DomainError(ErrorCode.EPIAS_PLANT_IDENTITY_MISMATCH)
-        _check_revision(connection, connection_revision)
-        if (
-            connection is not None
-            and connection.reconnect_required
-            and connection.eic == eic
-            and not _reviewed_realtime_replacement(plant, connection, provider_plant_id)
-        ):
-            raise DomainError(ErrorCode.CONFIGURATION_UNAVAILABLE)
-        return _queue_verification(
-            plant,
-            operator,
-            VerificationAction.CONNECT,
-            VerifiedMeter(eic, provider_plant_id, settlement_plant_id, ""),
-            connection_revision,
+def _valid_market_id(value: int) -> bool:
+    return type(value) is int and 1 <= value <= MAX_MARKET_ID
+
+
+def _require_expected_version(expected_version: str) -> str:
+    if not expected_version or not expected_version.strip():
+        raise DomainError(ErrorCode.INVALID_REQUEST, field="expected_version")
+    return expected_version
+
+
+def _lock_operator_plant(
+    actor: User, plant_id: int, *, needs_configuration: bool = True
+) -> tuple[User, Plant, EpiasConnection | None, PlantCodeProposal | None]:
+    operator = lock_platform_operator(actor.pk)
+    if operator is None:
+        raise PermissionDenied
+    plant = locked_metering_plant(plant_id)
+    if plant is None:
+        raise Plant.DoesNotExist
+    if needs_configuration and not metering_configuration_is_current(plant):
+        raise DomainError(
+            ErrorCode.CONFIGURATION_CHANGED
+            if plant.current_configuration_id is not None
+            else ErrorCode.CONFIGURATION_UNAVAILABLE
         )
+    lock_metering_codes(plant)
+    return operator, plant, locked_connection(plant), locked_open_proposal(plant)
+
+
+def _retire_proposal(
+    proposal: PlantCodeProposal, resolution: ProposalResolution, now: datetime
+) -> None:
+    EicVerification.objects.filter(lookup=proposal).delete()
+    proposal.retired_at = now
+    proposal.resolution = resolution
+    proposal.lease_token = None
+    proposal.lease_expires_at = None
+    proposal.manual_error = ""
+    proposal.manual_candidates = []
+    proposal.manual_last_call = ""
+    proposal.manual_last_call_status = ""
+    proposal.operator_verified = False
+    proposal.save(
+        update_fields=(
+            "retired_at",
+            "resolution",
+            "lease_token",
+            "lease_expires_at",
+            "manual_error",
+            "manual_candidates",
+            "manual_last_call",
+            "manual_last_call_status",
+            "operator_verified",
+        )
+    )
+
+
+def _queue_verification(
+    plant: Plant,
+    proposal: PlantCodeProposal,
+    operator: User,
+    action: VerificationAction,
+    identity: VerifiedMeter,
+    connection_revision: int | None,
+) -> bool:
+    if identity.settlement_plant_id is not None and not _valid_market_id(
+        identity.settlement_plant_id
+    ):
+        raise DomainError(ErrorCode.INVALID_EPIAS_PLANT)
+    if eic_ownership(plant, identity.eic).owner is not None:
+        raise DomainError(ErrorCode.EIC_CONNECTED_ELSEWHERE)
+    values = {
+        "operator_id": operator.pk,
+        "action": action,
+        "connection_revision": connection_revision,
+        "expected_eic": identity.eic,
+        "provider_plant_id": identity.provider_plant_id,
+        "settlement_plant_id": identity.settlement_plant_id,
+    }
+    if EicVerification.objects.filter(lookup=proposal, **values).exists():
+        return False
+    EicVerification.objects.filter(lookup=proposal).delete()
+    EicVerification.objects.create(lookup=proposal, available_at=timezone.now(), **values)
+    PlantCodeProposal.objects.filter(pk=proposal.pk).update(
+        manual_error="",
+        manual_candidates=[],
+        operator_verified=False,
+    )
+    return True
 
 
 def _reviewed_realtime_replacement(
-    plant: Plant, connection: EpiasConnection, provider_plant_id: int
+    proposal: PlantCodeProposal, connection: EpiasConnection, provider_plant_id: int
 ) -> bool:
     return provider_plant_id != connection.provider_plant_id and (
-        EicLookup.objects.current()
-        .filter(plant=plant, eic=connection.eic)
+        PlantCodeProposal.objects.open()
+        .filter(pk=proposal.pk, eic=connection.eic)
         .filter(
             Q(
                 manual_error=ErrorCode.EPIAS_PLANT_IDENTITY_MISMATCH,
@@ -228,197 +311,189 @@ def _reviewed_realtime_replacement(
     )
 
 
+def connect_epias(
+    plant_id: int,
+    *,
+    access: Platform,
+    provider_plant_id: int,
+    expected_version: str,
+    proposal_id: int | None = None,
+    settlement_plant_id: int | None = None,
+) -> bool:
+    actor = platform_actor(access)
+    version = _require_expected_version(expected_version)
+    if not _valid_market_id(provider_plant_id):
+        raise DomainError(ErrorCode.INVALID_EPIAS_PLANT)
+    if settlement_plant_id is not None and not _valid_market_id(settlement_plant_id):
+        raise DomainError(ErrorCode.INVALID_EPIAS_PLANT)
+    with transaction.atomic():
+        operator, plant, connection, proposal = _lock_operator_plant(actor, plant_id)
+        state = plant_code_state(plant)
+        if version != state.version:
+            raise StalePlantCodeError(state)
+        if proposal_id is not None:
+            if proposal is None or proposal.pk != proposal_id:
+                raise StalePlantCodeError(state)
+            eic = proposal.eic
+            if (
+                connection is not None
+                and connection.reconnect_required
+                and connection.eic == eic
+                and not _reviewed_realtime_replacement(proposal, connection, provider_plant_id)
+            ):
+                raise DomainError(ErrorCode.CONFIGURATION_UNAVAILABLE)
+        else:
+            if proposal is not None:
+                raise StalePlantCodeError(state)
+            if connection is None or not connection.enabled:
+                raise DomainError(ErrorCode.CONFIGURATION_UNAVAILABLE)
+            now = timezone.now()
+            eic = connection.eic
+            proposal = PlantCodeProposal.objects.create(
+                plant=plant,
+                eic=eic,
+                proposed_by=operator,
+                proposed_at=now,
+                origin=ActingRole.PLATFORM,
+                manual_only=True,
+                available_at=now,
+            )
+        return _queue_verification(
+            plant,
+            proposal,
+            operator,
+            VerificationAction.CONNECT,
+            VerifiedMeter(eic, provider_plant_id, settlement_plant_id, ""),
+            connection.revision if connection is not None else None,
+        )
+
+
 def reconnect_epias(
     plant_id: int,
     *,
     access: Platform,
-    parameters_revision: int,
-    connection_revision: int,
+    expected_version: str,
     settlement_plant_id: int | None = None,
 ) -> bool:
     actor = platform_actor(access)
+    version = _require_expected_version(expected_version)
+    if settlement_plant_id is not None and not _valid_market_id(settlement_plant_id):
+        raise DomainError(ErrorCode.INVALID_EPIAS_PLANT)
     with transaction.atomic():
-        operator, plant, connection = _lock_operator_target(actor, plant_id, parameters_revision)
-        _check_revision(connection, connection_revision)
-        if connection is None or not _can_reconnect(plant, connection):
+        operator, plant, connection, proposal = _lock_operator_plant(actor, plant_id)
+        state = plant_code_state(plant)
+        if version != state.version:
+            raise StalePlantCodeError(state)
+        if connection is None or not (connection.enabled or connection.reconnect_required):
             raise DomainError(ErrorCode.CONFIGURATION_UNAVAILABLE)
+        if eic_ownership(plant, connection.eic).owner is not None:
+            raise DomainError(ErrorCode.EIC_CONNECTED_ELSEWHERE)
+        now = timezone.now()
+        if proposal is not None:
+            if proposal.eic != connection.eic:
+                # E2 & confirm ruling 2: enabled connection refuses Check again while a
+                # non-platform open proposal of another code exists; a platform-origin
+                # proposal or any proposal on a held connection is retired replaced.
+                if connection.enabled and proposal.origin != ActingRole.PLATFORM:
+                    raise DomainError(ErrorCode.CONFLICT, RECHECK_BLOCKED_BY_PROPOSAL)
+                _retire_proposal(proposal, ProposalResolution.REPLACED, now)
+                proposal = None
+            elif not proposal.manual_only:
+                _retire_proposal(proposal, ProposalResolution.REPLACED, now)
+                proposal = None
+        if proposal is None:
+            proposal = PlantCodeProposal.objects.create(
+                plant=plant,
+                eic=connection.eic,
+                proposed_by=operator,
+                proposed_at=now,
+                origin=ActingRole.PLATFORM,
+                manual_only=True,
+                available_at=now,
+            )
         return _queue_verification(
             plant,
+            proposal,
             operator,
             VerificationAction.RECONNECT,
             VerifiedMeter(connection.eic, connection.provider_plant_id, settlement_plant_id, ""),
-            connection_revision,
+            connection.revision,
         )
 
 
-def _can_reconnect(plant: Plant, connection: EpiasConnection) -> bool:
-    eic = declaration_eic(plant)
-    return eic == connection.eic or (
-        not eic and (connection.enabled or connection.reconnect_required)
-    )
-
-
-def _valid_market_id(value: int) -> bool:
-    return type(value) is int and 1 <= value <= MAX_MARKET_ID
-
-
-def _lock_operator_target(
-    actor: User, plant_id: int, revision: int, *, needs_configuration: bool = True
-) -> tuple[User, Plant, EpiasConnection | None]:
-    operator = lock_platform_operator(actor.pk)
-    if operator is None:
-        raise PermissionDenied
-    plant = locked_metering_plant(plant_id)
-    if plant is None:
-        raise Plant.DoesNotExist
-    if revision != plant.parameters_revision:
-        raise DomainError(ErrorCode.CONFIGURATION_CHANGED)
-    if needs_configuration and not metering_configuration_is_current(plant):
-        raise DomainError(
-            ErrorCode.CONFIGURATION_CHANGED
-            if plant.current_configuration_id is not None
-            else ErrorCode.CONFIGURATION_UNAVAILABLE
-        )
-    lock_metering_codes(plant, declaration_eic(plant))
-    return operator, plant, locked_connection(plant)
-
-
-def _check_revision(connection: EpiasConnection | None, revision: int | None) -> None:
-    if (connection.revision if connection is not None else None) != revision:
-        raise DomainError(ErrorCode.CONFIGURATION_CHANGED)
-
-
-def _queue_verification(
-    plant: Plant,
-    operator: User,
-    action: VerificationAction,
-    identity: VerifiedMeter,
-    connection_revision: int | None,
+def retry_eic_lookup(
+    plant_id: int,
+    *,
+    access: Platform,
+    proposal_id: int,
+    expected_version: str,
 ) -> bool:
-    if identity.settlement_plant_id is not None and not _valid_market_id(
-        identity.settlement_plant_id
-    ):
-        raise DomainError(ErrorCode.INVALID_EPIAS_PLANT)
-    if eic_ownership(plant, identity.eic).owner is not None:
-        raise DomainError(ErrorCode.EIC_CONNECTED_ELSEWHERE)
-    lookup, _ = EicLookup.objects.get_or_create(
-        plant=plant,
-        parameters_revision=plant.parameters_revision,
-        defaults={
-            "eic": identity.eic,
-            "manual_only": not declaration_eic(plant),
-            "available_at": timezone.now(),
-        },
-    )
-    values = {
-        "operator_id": operator.pk,
-        "action": action,
-        "parameters_revision": plant.parameters_revision,
-        "connection_revision": connection_revision,
-        "expected_eic": identity.eic,
-        "provider_plant_id": identity.provider_plant_id,
-        "settlement_plant_id": identity.settlement_plant_id,
-    }
-    if EicVerification.objects.filter(lookup=lookup, **values).exists():
-        return False
-    EicVerification.objects.filter(lookup=lookup).delete()
-    EicVerification.objects.create(lookup=lookup, available_at=timezone.now(), **values)
-    EicLookup.objects.filter(pk=lookup.pk).update(manual_error="", manual_candidates=[])
-    return True
-
-
-def retry_eic_lookup(plant_id: int, *, access: Platform, parameters_revision: int) -> bool:
     actor = platform_actor(access)
+    version = _require_expected_version(expected_version)
     with transaction.atomic():
-        _, plant, _ = _lock_operator_target(
-            actor, plant_id, parameters_revision, needs_configuration=False
+        operator, plant, connection, proposal = _lock_operator_plant(
+            actor, plant_id, needs_configuration=False
         )
-        return bool(
-            EicLookup.objects.current()
-            .filter(
-                plant=plant,
-                manual_only=False,
-                outcome=LookupOutcome.FAILED,
-                verification__isnull=True,
+        state = plant_code_state(plant)
+        if version != state.version:
+            raise StalePlantCodeError(state)
+        if proposal is None or proposal.pk != proposal_id:
+            raise StalePlantCodeError(state)
+        if EicVerification.objects.filter(lookup=proposal).exists():
+            return False
+        if proposal.manual_only:
+            if (
+                connection is None
+                or not (connection.enabled or connection.reconnect_required)
+                or connection.eic != proposal.eic
+                or not metering_configuration_is_current(plant)
+            ):
+                return False
+            return _queue_verification(
+                plant,
+                proposal,
+                operator,
+                VerificationAction.RECONNECT,
+                VerifiedMeter(connection.eic, connection.provider_plant_id, None, ""),
+                connection.revision,
             )
-            .update(outcome=LookupOutcome.PENDING, attempts=0, available_at=timezone.now())
+        if proposal.outcome == LookupOutcome.PENDING and not proposal.manual_error:
+            return False
+        return bool(
+            PlantCodeProposal.objects.open()
+            .filter(pk=proposal.pk, manual_only=False, verification__isnull=True)
+            .update(
+                outcome=LookupOutcome.PENDING,
+                attempts=0,
+                available_at=timezone.now(),
+                lease_token=None,
+                lease_expires_at=None,
+                operator_verified=False,
+            )
         )
 
 
 def verification_is_current(
     intent: EicVerification,
-    lookup: EicLookup,
+    proposal: PlantCodeProposal,
     plant: Plant,
     connection: EpiasConnection | None,
 ) -> bool:
     if (
-        intent.parameters_revision != plant.parameters_revision
-        or lookup.eic != intent.expected_eic
+        proposal.retired_at is not None
+        or proposal.eic != intent.expected_eic
         or (connection.revision if connection is not None else None) != intent.connection_revision
         or not metering_configuration_is_current(plant)
     ):
         return False
     if intent.action == VerificationAction.CONNECT:
-        return declaration_eic(plant) == intent.expected_eic
+        return True
     return (
         connection is not None
-        and _can_reconnect(plant, connection)
+        and (connection.enabled or connection.reconnect_required)
         and (connection.eic, connection.provider_plant_id)
         == (intent.expected_eic, intent.provider_plant_id)
     )
-
-
-def _apply_verified_connection(
-    plant: Plant,
-    connection: EpiasConnection | None,
-    identity: VerifiedMeter,
-    by: ActedBy,
-) -> bool:
-    if eic_ownership(plant, identity.eic).owner is not None:
-        raise DomainError(ErrorCode.EIC_CONNECTED_ELSEWHERE)
-    plan = plan_connection_write(connection, identity, replace=True)
-    return _apply_connection_write(plant, connection, identity, plan, by)
-
-
-@transaction.atomic
-def connect_matched_eic(lookup_id: int) -> bool:
-    entry = EicLookup.objects.filter(pk=lookup_id).values("plant_id", "eic").first()
-    if entry is None or (plant := locked_metering_plant(entry["plant_id"])) is None:
-        return False
-    if not metering_configuration_is_current(plant) or declaration_eic(plant) != entry["eic"]:
-        return False
-    lock_metering_codes(plant, entry["eic"])
-    connection = locked_connection(plant)
-    lookup = (
-        EicLookup.objects.current()
-        .select_for_update(of=("self",))
-        .filter(pk=lookup_id, manual_only=False, outcome=LookupOutcome.MATCHED)
-        .first()
-    )
-    if (
-        lookup is None
-        or lookup.provider_plant_id is None
-        or EicVerification.objects.filter(lookup=lookup).exists()
-    ):
-        return False
-    if connection is not None and connection.reconnect_required and connection.eic == lookup.eic:
-        return False
-    ownership = eic_ownership(plant, lookup.eic)
-    owns_enabled = connection is not None and connection.enabled and connection.eic == lookup.eic
-    if ownership.owner is not None or (
-        not owns_enabled and (ownership.competing or ownership.previous_workspace)
-    ):
-        return False
-    meter = VerifiedMeter(
-        lookup.eic, lookup.provider_plant_id, lookup.settlement_plant_id, lookup.epias_name
-    )
-    plan = plan_connection_write(connection, meter, replace=False)
-    written = _apply_connection_write(plant, connection, meter, plan, ActedBy.system())
-    if written and not owns_enabled and lookup.manual_error:
-        EicLookup.objects.filter(pk=lookup.pk).update(
-            manual_error="", manual_candidates=[], manual_last_call="", manual_last_call_status=""
-        )
-    return written
 
 
 def plan_connection_write(
@@ -456,6 +531,7 @@ def plan_connection_write(
         revision,
         settlement_id,
         next_meter_period_start(previous, previous_settlement_id, meter, settlement_id, revision),
+        next_code_run_start(previous, meter.eic, revision),
     )
 
 
@@ -488,6 +564,7 @@ def _apply_connection_write(
             connection.name = identity.name
             connection.connected_by = by.user
             connection.disconnected_by = None
+            connection.disconnect_cause = ""
             connection.reconnect_required = False
             connection.enabled = True
             connection.save()
@@ -499,6 +576,7 @@ def _apply_connection_write(
                 eic=connection.eic,
                 connected_at=at,
                 meter_period_start=plan.meter_period_start,
+                code_run_start=plan.code_run_start,
             )
             from pyracast.metering.scheduler import enqueue_initial_backfill
 
@@ -519,24 +597,32 @@ def disconnect_epias(
     plant_id: int,
     *,
     access: Platform,
-    parameters_revision: int,
-    connection_revision: int,
+    expected_version: str,
 ) -> bool:
     actor = platform_actor(access)
+    version = _require_expected_version(expected_version)
     with transaction.atomic():
-        operator, plant, connection = _lock_operator_target(
-            actor, plant_id, parameters_revision, needs_configuration=False
+        operator, plant, connection, proposal = _lock_operator_plant(
+            actor, plant_id, needs_configuration=False
         )
-        _check_revision(connection, connection_revision)
-        lookup = EicLookup.objects.filter(plant=plant, parameters_revision=parameters_revision)
-        EicVerification.objects.filter(lookup__in=lookup).delete()
-        lookup.update(
-            manual_error="", manual_candidates=[], manual_last_call="", manual_last_call_status=""
-        )
-        return (
-            connection is not None
-            and (connection.enabled or _can_reconnect(plant, connection))
-            and connection.disable(
-                by=ActedBy(operator, ActingRole.PLATFORM), cause=DisconnectCause.OPERATOR
-            )
+        state = plant_code_state(plant)
+        if version != state.version:
+            raise StalePlantCodeError(state)
+        if connection is None or not connection.enabled:
+            return False
+        now = timezone.now()
+        if proposal is not None:
+            if proposal.manual_only and proposal.eic == connection.eic:
+                _retire_proposal(proposal, ProposalResolution.SUPERSEDED, now)
+            else:
+                EicVerification.objects.filter(lookup=proposal).delete()
+                PlantCodeProposal.objects.filter(pk=proposal.pk).update(
+                    manual_error="",
+                    manual_candidates=[],
+                    manual_last_call="",
+                    manual_last_call_status="",
+                    operator_verified=False,
+                )
+        return connection.disable(
+            by=ActedBy(operator, ActingRole.PLATFORM), cause=DisconnectCause.OPERATOR
         )

@@ -299,7 +299,7 @@ def replay_plant(monkeypatch: pytest.MonkeyPatch, settings: LazySettings) -> Rep
         plant=plant,
         provider_plant_id=2,
         settlement_plant_id=77,
-        eic="EIC",
+        eic="40X000000000001R",
         name="Meter",
         connected_by=system.member,
     )

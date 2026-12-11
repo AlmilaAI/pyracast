@@ -51,16 +51,13 @@ def test_connection_operations_require_admin_before_lookup_or_provider_access(
                 plant_id,
                 access=Platform(actor),
                 provider_plant_id=PROVIDER_PLANT.id,
-                expected_eic=PROVIDER_PLANT.eic,
-                parameters_revision=plant.parameters_revision,
-                connection_revision=linked.revision,
+                expected_version="stale",
             )
         with pytest.raises(PermissionDenied):
             operations.disconnect_epias(
                 plant_id,
                 access=Platform(actor),
-                parameters_revision=plant.parameters_revision,
-                connection_revision=linked.revision,
+                expected_version="stale",
             )
     linked.refresh_from_db()
     assert linked.enabled

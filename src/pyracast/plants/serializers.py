@@ -26,6 +26,8 @@ from pyracast.change_requests.models import ProductionChangeAction
 from pyracast.errors import ENTER_A_VALUE, UNEXPECTED, UNKNOWN_FORECAST_TIME, DomainError, ErrorCode
 from pyracast.forecasts.selection import REQUESTED_MODES, SELECTION_RULES
 from pyracast.local_time import CLOCK_PATTERN
+from pyracast.metering.models import EpiasConnection
+from pyracast.metering.plant_codes import require_eic_format
 from pyracast.plants.capacity import (
     POSITIVE_CAPACITY,
     STATION_COUNT_RANGE,
@@ -58,7 +60,6 @@ from pyracast.plants.parameters import (
     PRODUCTION_START_REQUIRED,
     PlantParameters,
     declaration,
-    require_eic_format,
 )
 from pyracast.plants.plan_comparison import (
     PLAN_AVAILABILITIES,
@@ -97,7 +98,7 @@ class AwareDateTime(serializers.DateTimeField):
 class DeclaredEicField(serializers.CharField):
     def to_internal_value(self, data: Any) -> str:
         try:
-            return require_eic_format(super().to_internal_value(data))
+            return require_eic_format(super().to_internal_value(data), field="eic")
         except DomainError as error:
             raise serializers.ValidationError(error.messages) from error
 
@@ -117,7 +118,6 @@ class PlantParametersInput(InputSerializer):
     production_start = serializers.DateField(
         error_messages=dict.fromkeys(("required", "null"), PRODUCTION_START_REQUIRED)
     )
-    eic = DeclaredEicField(required=False, allow_blank=True)
 
     def parameters(self) -> PlantParameters:
         return PlantParameters(
@@ -147,6 +147,7 @@ class CapacityValueField(FiniteFloat):
 
 
 class PlantInput(PlantParametersInput):
+    eic = DeclaredEicField(required=False, allow_blank=True)
     dc_capacity_mw = CapacityValueField()
     export_limit_mw = CapacityValueField()
     capacities_from = serializers.DateField(required=False)
@@ -220,7 +221,6 @@ class PlantParametersOutput(serializers.Serializer[PlantSubmission | PlantConfig
     measurement_basis = serializers.ChoiceField(choices=MeasurementBasis.choices)
     mounting_type = serializers.ChoiceField(choices=MountingType.choices)
     production_start = serializers.DateField()
-    eic = serializers.CharField(max_length=16, allow_blank=True)
 
 
 class ConfigurationOutput(serializers.ModelSerializer[PlantConfiguration]):
@@ -233,10 +233,14 @@ class ConfigurationOutput(serializers.ModelSerializer[PlantConfiguration]):
             "measurement_basis",
             "mounting_type",
             "production_start",
-            "eic",
             "created_at",
         )
         read_only_fields = fields
+
+
+class MarketCodeOutput(serializers.Serializer[dict[str, Any]]):
+    code = serializers.CharField()
+    registered_name = serializers.CharField(allow_blank=True)
 
 
 class CapacityRowOutput(serializers.Serializer[dict[str, Any]]):
@@ -274,11 +278,24 @@ class PlantOutput(serializers.ModelSerializer[Plant]):
     parameters = serializers.SerializerMethodField(
         help_text="The declared values: those awaiting approval, else the current configuration."
     )
+    market_code = serializers.SerializerMethodField(
+        help_text="The plant's live or held market code and registered name; null when none."
+    )
 
     @extend_schema_field(PlantParametersOutput(allow_null=True))
     def get_parameters(self, plant: Plant) -> dict[str, Any] | None:
         record = declaration(plant)
         return None if record is None else dict(PlantParametersOutput(record).data)
+
+    @extend_schema_field(MarketCodeOutput(allow_null=True))
+    def get_market_code(self, plant: Plant) -> dict[str, str] | None:
+        try:
+            connection = plant.epiasconnection
+        except EpiasConnection.DoesNotExist:
+            return None
+        if not connection.enabled and not connection.reconnect_required:
+            return None
+        return {"code": connection.eic, "registered_name": connection.name}
 
     class Meta:
         model = Plant
@@ -288,6 +305,7 @@ class PlantOutput(serializers.ModelSerializer[Plant]):
             "region_id",
             "current_configuration",
             "parameters",
+            "market_code",
             "parameters_revision",
             "capacity",
             "created_at",

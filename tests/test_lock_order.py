@@ -23,10 +23,12 @@ from pyracast.accounts.operations import remove_workspace_member
 from pyracast.accounts.retention import reclaim_signup
 from pyracast.epias import EpiasClient
 from pyracast.erasure import erase_account
-from pyracast.metering.lookup import current_eic_lookup, run_eic_lookup
-from pyracast.metering.lookup_models import EicLookup, LookupOutcome
+from pyracast.metering.code_state import plant_code_state
+from pyracast.metering.lookup import run_eic_lookup
 from pyracast.metering.market_admission import reserve
-from pyracast.metering.operations import connect_epias, connect_matched_eic
+from pyracast.metering.models import LookupOutcome, PlantCodeProposal
+from pyracast.metering.operations import connect_epias
+from pyracast.metering.plant_codes import connect_accepted_proposal, connect_proposal
 from pyracast.notifications.jobs import process_notification
 from pyracast.notifications.models import RecipientRole, ReminderRecipient, ReminderSchedule
 from pyracast.notifications.operations import MemberChoice, configure_reminders
@@ -307,21 +309,28 @@ def test_connection_writers_lock_the_operator_before_the_workspace(
 ) -> None:
     assert PROVIDER_PLANT.eic is not None
     system, plant = make_plant(monkeypatch, eic=PROVIDER_PLANT.eic)
+    lookup = PlantCodeProposal.objects.open().get(plant=plant)
     with lock_order() as queued:
         assert connect_epias(
             plant.pk,
             access=Platform(system.admin),
-            expected_eic=PROVIDER_PLANT.eic,
-            parameters_revision=plant.parameters_revision,
-            connection_revision=None,
+            proposal_id=lookup.pk,
+            expected_version=plant_code_state(plant).version,
             provider_plant_id=PROVIDER_PLANT.id,
         )
-    lookup = current_eic_lookup(plant)
-    assert lookup is not None
     assert reserve(NOW) == ("look_up_eic", lookup.pk)
     with lock_order() as verified:
         run_eic_lookup(lookup.pk, client=cast(EpiasClient, FixtureClient()))
-    for order in (queued, verified):
+    with lock_order() as connected_order:
+        connect_proposal(
+            Platform(system.admin),
+            system.tenant.pk,
+            system.region.pk,
+            plant.pk,
+            proposal_id=lookup.pk,
+            expected_version=plant_code_state(plant).version,
+        )
+    for order in (queued, verified, connected_order):
         assert PERSON in order.locked
         assert order.locked & WORKSPACE
         assert order.late == []
@@ -332,14 +341,23 @@ def test_automatic_connection_locks_the_workspace_without_a_person(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     assert PROVIDER_PLANT.eic is not None
-    _, plant = make_plant(monkeypatch, eic=PROVIDER_PLANT.eic)
-    lookup = current_eic_lookup(plant)
-    assert lookup is not None
-    EicLookup.objects.filter(pk=lookup.pk).update(
-        outcome=LookupOutcome.MATCHED, provider_plant_id=PROVIDER_PLANT.id
+    system, plant = make_plant(monkeypatch, eic=PROVIDER_PLANT.eic)
+    lookup = PlantCodeProposal.objects.open().get(plant=plant)
+    PlantCodeProposal.objects.filter(pk=lookup.pk).update(
+        outcome=LookupOutcome.MATCHED,
+        provider_plant_id=PROVIDER_PLANT.id,
+        epias_name=PROVIDER_PLANT.name,
+        looked_up_at=NOW,
+    )
+    version = plant_code_state(plant).version
+    PlantCodeProposal.objects.filter(pk=lookup.pk).update(
+        accepted_by=system.member,
+        accepted_at=NOW,
+        accepted_origin="workspace",
+        accepted_version=version,
     )
     with lock_order() as order:
-        assert connect_matched_eic(lookup.pk)
+        assert connect_accepted_proposal(lookup.pk)
     assert PERSON not in order.locked
     assert order.locked & WORKSPACE
     assert order.late == []

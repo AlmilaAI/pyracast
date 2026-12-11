@@ -23,6 +23,10 @@ _CONSOLE_ONLY_CHOICES = {
         {
             PlantEventAction.EPIAS_CONNECTED,
             PlantEventAction.EPIAS_DISCONNECTED,
+            PlantEventAction.PLANT_CODE_PROPOSED,
+            PlantEventAction.PLANT_CODE_PROPOSAL_WITHDRAWN,
+            PlantEventAction.PLANT_CODE_CHANGED,
+            PlantEventAction.PLANT_CODE_REMOVED,
             PlantEventAction.PLAN_LINK_STARTED,
             PlantEventAction.PLAN_LINK_REVERIFIED,
             PlantEventAction.PLAN_LINK_ENDED,

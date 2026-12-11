@@ -28,10 +28,12 @@ from tests.support.domain import NOW, System, make_system
 from tests.support.invariants import (
     BINDING_REVISION_RULE,
     CALIBRATION_RUN_RULE,
+    CODE_RUN_RULE,
     IMPORT_SHAPE_RULE,
     LEASE_RULES,
     METER_PERIOD_RULE,
     NORMALIZATION_FACTOR_RULE,
+    OBSERVATION_CODE_RUN_LINEAGE_RULE,
     OBSERVATION_LINEAGE_RULE,
     PLANT_AUTOMATION_RULE,
     PROVIDER_ACCOUNT_RULE,
@@ -49,6 +51,7 @@ from tests.support.migrations import (
     forward,
     historical_create,
     historical_rows,
+    historical_state,
     legacy_configuration,
     legacy_epias_job,
     legacy_system,
@@ -104,8 +107,14 @@ REVISIONS = "metering_epiasconnectionrevision"
 BEFORE_METER_PERIODS = ("metering", "0014_plan_link_continuity")
 METER_PERIODS = ("metering", "0015_meter_periods")
 METER_PERIOD_GUARD = "epiasconnectionrevision_meter_period_guard"
+CODE_RUNS = ("metering", "0017_plant_code_proposal")
+OBSERVATION_CODE_RUNS = ("plants", "0027_plant_code_run")
 # A stored rule over a column a later migration adds holds from that migration on.
-RULE_MIGRATIONS = {(REVISIONS, METER_PERIOD_RULE): METER_PERIODS}
+RULE_MIGRATIONS = {
+    (REVISIONS, METER_PERIOD_RULE): METER_PERIODS,
+    (REVISIONS, CODE_RUN_RULE): CODE_RUNS,
+    ("plants_productionobservation", OBSERVATION_CODE_RUN_LINEAGE_RULE): OBSERVATION_CODE_RUNS,
+}
 NEW_TRIGGERS = {
     "forecastsnapshot_publication_guard",
     "historicalreferenceimport_immutable",
@@ -776,8 +785,10 @@ def test_the_meter_period_rule_is_audited_from_the_migration_that_adds_its_colum
     with transaction.atomic():
         with connection.cursor() as cursor:
             cursor.execute(f"ALTER TABLE {REVISIONS} DISABLE TRIGGER {METER_PERIOD_GUARD}")
-        EpiasConnectionRevision.objects.create(
-            connection=linked,
+        historical_create(
+            historical_state(METER_PERIODS),
+            EpiasConnectionRevision,
+            connection_id=linked.pk,
             revision=first.revision + 1,
             provider_plant_id=first.provider_plant_id + 1,
             eic=first.eic,

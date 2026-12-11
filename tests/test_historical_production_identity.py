@@ -22,6 +22,10 @@ from tests.support.provisional_measurements import acquisition
 pytestmark = pytest.mark.django_db(transaction=True)
 
 
+SAMPLE_EIC = "40X000000000001R"
+OTHER_EIC = "40X000000000002P"
+
+
 def historical_source(
     monkeypatch: pytest.MonkeyPatch, kind: str = "realtime_generation"
 ) -> tuple[CalibrationRun, EpiasConnection, EpiasSnapshot, datetime]:
@@ -32,7 +36,7 @@ def historical_source(
         plant=plant,
         provider_plant_id=2,
         settlement_plant_id=77,
-        eic="EIC",
+        eic=SAMPLE_EIC,
         name="Plant",
         connected_by=system.member,
     )
@@ -55,7 +59,7 @@ def test_day_end_identity_is_frozen_before_later_connection_changes(
     assert production_identity_at(run, cutoff)
     connection.provider_plant_id = 3
     connection.settlement_plant_id = 88
-    connection.eic = "OTHER"
+    connection.eic = OTHER_EIC
     connection.revision += 1
     stamp = cutoff + timedelta(minutes=30) if after_cutoff else cutoff - timedelta(minutes=30)
     record_identity(monkeypatch, connection, stamp)
@@ -68,31 +72,42 @@ def test_later_identity_restoration_cannot_validate_an_invalid_day_end(
 ) -> None:
     run, connection, _, cutoff = historical_source(monkeypatch)
     connection.provider_plant_id = 3
+    connection.eic = OTHER_EIC
     connection.revision += 1
     record_identity(monkeypatch, connection, cutoff - timedelta(minutes=30))
     connection.provider_plant_id = 2
+    connection.eic = SAMPLE_EIC
     connection.revision += 1
     record_identity(monkeypatch, connection, cutoff + timedelta(minutes=30))
-    assert production_identity_current(run)
+    assert not production_identity_current(run)
     assert not production_identity_at(run, cutoff)
 
 
-def test_settlement_evidence_counts_only_in_the_meter_period_that_collected_it(
+def test_settlement_evidence_counts_only_in_the_code_run_that_collected_it(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     run, connection, snapshot, cutoff = historical_source(monkeypatch, "settlement_injection")
+    # Renumbering realtime id under the same code keeps calibration evidence current (Ruling 1).
     connection.provider_plant_id = 3
     connection.revision += 1
     record_identity(monkeypatch, connection, cutoff - timedelta(minutes=30))
+    assert production_identity_current(run)
+    assert production_identity_at(run, cutoff)
+    # Switching to another code starts a new code run and takes earlier evidence out of force.
+    connection.eic = OTHER_EIC
+    connection.revision += 1
+    record_identity(monkeypatch, connection, cutoff - timedelta(minutes=15))
     assert not production_identity_current(run)
     assert not production_identity_at(run, cutoff)
     job = snapshot.job
     job.pk = None
     job.connection_revision = connection.revision
+    job.provider_plant = {"id": 77, "eic": OTHER_EIC, "name": "Plant"}
     job.save()
     collected = EpiasSnapshot.objects.get(pk=snapshot.pk)
     collected.pk = None
     collected.job = job
+    collected.provider_plant = {"id": 77, "eic": OTHER_EIC, "name": "Plant"}
     collected.save()
     recollected = CalibrationRun(
         plant=run.plant, configuration=run.configuration, production_snapshot_ids=[collected.pk]
@@ -109,12 +124,11 @@ def test_conflicting_settlement_job_identity_is_not_silently_selected(
 ) -> None:
     run, _, snapshot, cutoff = historical_source(monkeypatch, "settlement_injection")
     job = snapshot.job
-    job.pk = None
-    job.scheduled_for += timedelta(seconds=1)
-    job.provider_plant = {"id": 88, "eic": "EIC"}
-    job.save()
-    assert not production_identity_at(run, cutoff)
-    for provider in ({"id": False, "eic": "EIC"}, {"id": 77, "eic": "OTHER"}):
+    for provider in (
+        {"id": 88, "eic": SAMPLE_EIC},
+        {"id": False, "eic": SAMPLE_EIC},
+        {"id": 77, "eic": OTHER_EIC},
+    ):
         job.provider_plant = provider
         job.save(update_fields=("provider_plant",))
         assert not production_identity_at(run, cutoff)
@@ -125,9 +139,9 @@ def test_pinned_source_identity_and_service_must_be_valid(
 ) -> None:
     run, _, snapshot, cutoff = historical_source(monkeypatch)
     for identifier in (None, True, 0):
-        snapshot = stored_again(snapshot, provider_plant={"id": identifier, "eic": "EIC"})
+        snapshot = stored_again(snapshot, provider_plant={"id": identifier, "eic": SAMPLE_EIC})
         assert not production_identity_at(run, cutoff)
-    snapshot = stored_again(snapshot, provider_plant={"id": 2, "eic": "EIC"})
+    snapshot = stored_again(snapshot, provider_plant={"id": 2, "eic": SAMPLE_EIC})
     snapshot.job.source_kind = "settlement_injection"
     snapshot.job.save(update_fields=("source_kind",))
     assert not production_identity_at(run, cutoff)
@@ -161,6 +175,7 @@ def test_historical_identity_cannot_use_another_tenants_matching_provider(
         timezone="Europe/Istanbul",
     )
     other_plant = Plant.objects.create(region=other_region, name="Other plant")
+    EpiasConnection.objects.filter(pk=connection.pk).update(enabled=False, reconnect_required=False)
     other_connection = EpiasConnection.objects.create(
         plant=other_plant,
         provider_plant_id=connection.provider_plant_id,

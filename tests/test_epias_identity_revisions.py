@@ -9,10 +9,15 @@ from django.utils import timezone
 
 from pyracast.epias import EpiasPlant
 from pyracast.irradiance import local_day_bounds
-from pyracast.metering.lookup import current_eic_lookup
-from pyracast.metering.lookup_models import EicLookup, EicVerification, LookupOutcome
-from pyracast.metering.models import EpiasCollectionJob, EpiasConnection
-from pyracast.metering.operations import connect_matched_eic
+from pyracast.metering.code_state import plant_code_state
+from pyracast.metering.models import (
+    EicVerification,
+    EpiasCollectionJob,
+    EpiasConnection,
+    LookupOutcome,
+    PlantCodeProposal,
+)
+from pyracast.metering.plant_codes import connect_accepted_proposal
 from pyracast.plants.measurements import production_identity_at
 from pyracast.plants.models import CalibrationRun, Plant, PlantEvent
 from tests.support.domain import NOW
@@ -68,11 +73,20 @@ def test_a_failed_event_write_leaves_no_revision(
 ) -> None:
     assert PROVIDER_PLANT.eic is not None
     system, plant = make_plant(monkeypatch, eic=PROVIDER_PLANT.eic)
-    lookup = current_eic_lookup(plant)
-    assert lookup is not None
+    lookup = PlantCodeProposal.objects.open().get(plant=plant)
     if automatic:
-        EicLookup.objects.filter(pk=lookup.pk).update(
-            outcome=LookupOutcome.MATCHED, provider_plant_id=PROVIDER_PLANT.id
+        PlantCodeProposal.objects.filter(pk=lookup.pk).update(
+            outcome=LookupOutcome.MATCHED,
+            provider_plant_id=PROVIDER_PLANT.id,
+            epias_name=PROVIDER_PLANT.name,
+            looked_up_at=NOW,
+        )
+        version = plant_code_state(plant).version
+        PlantCodeProposal.objects.filter(pk=lookup.pk).update(
+            accepted_by=system.member,
+            accepted_at=NOW,
+            accepted_origin="workspace",
+            accepted_version=version,
         )
 
     def fail(*_args: object, **_kwargs: object) -> None:
@@ -80,15 +94,15 @@ def test_a_failed_event_write_leaves_no_revision(
 
     monkeypatch.setattr("pyracast.metering.models.record_plant_event", fail)
     write_connection = (
-        partial(connect_matched_eic, lookup.pk)
+        partial(connect_accepted_proposal, lookup.pk)
         if automatic
         else partial(verify_queued_meter, plant, system.admin, FixtureClient())
     )
     with pytest.raises(RuntimeError, match="event store unavailable"):
         write_connection()
 
-    assert EicLookup.objects.filter(pk=lookup.pk).exists()
-    assert EicVerification.objects.filter(lookup=lookup).exists() is (not automatic)
+    assert PlantCodeProposal.objects.open().filter(pk=lookup.pk).exists()
+    assert EicVerification.objects.filter(lookup=lookup).exists() is False
     assert not PlantEvent.objects.filter(plant=plant, action="epias_connected").exists()
     assert not revisions().exists()
     assert not EpiasConnection.objects.exists()
@@ -135,17 +149,18 @@ def test_a_revision_holds_only_a_usable_identity(monkeypatch: pytest.MonkeyPatch
     _, _, linked = connected(monkeypatch)
     for values, sqlstate, constraints in (
         (
-            {"revision": 0, "meter_period_start": 0},
+            {"revision": 0, "meter_period_start": 0, "code_run_start": 0},
             "23514",
             {
                 "epiasconnectionrevision_revision_chk",
                 "epiasconnectionrevision_meter_period_start_chk",
+                "epiasconnectionrevision_code_run_start_chk",
             },
         ),
         ({"provider_plant_id": 0}, "23514", {"epiasconnectionrevision_provider_plant_id_chk"}),
         ({"eic": ""}, "23514", {"epiasconnectionrevision_eic_chk"}),
         (
-            {"revision": 1, "meter_period_start": 1},
+            {"revision": 1, "meter_period_start": 1, "code_run_start": 1},
             "23505",
             {"epiasconnectionrevision_connection_revision_uniq"},
         ),
@@ -156,6 +171,7 @@ def test_a_revision_holds_only_a_usable_identity(monkeypatch: pytest.MonkeyPatch
                 **{
                     "revision": 2,
                     "meter_period_start": 2,
+                    "code_run_start": 2,
                     "provider_plant_id": 7,
                     "eic": "EIC",
                     "connected_at": NOW,
@@ -184,7 +200,7 @@ def test_historical_identity_is_read_from_the_connection_revisions(
         plant=plant,
         provider_plant_id=2,
         settlement_plant_id=77,
-        eic="EIC",
+        eic="40X000000000001R",
         name="Plant",
         connected_by=system.member,
     )
@@ -192,8 +208,9 @@ def test_historical_identity_is_read_from_the_connection_revisions(
         connection=connection,
         revision=1,
         meter_period_start=1,
+        code_run_start=1,
         provider_plant_id=2,
-        eic="EIC",
+        eic="40X000000000001R",
         connected_at=NOW,
     )
     snapshot = acquisition((configuration, connection))
@@ -208,8 +225,9 @@ def test_historical_identity_is_read_from_the_connection_revisions(
         connection=connection,
         revision=2,
         meter_period_start=2,
+        code_run_start=2,
         provider_plant_id=3,
-        eic="EIC",
+        eic="40X000000000002P",
         connected_at=cutoff + timedelta(minutes=30),
     )
     assert production_identity_at(run, cutoff)

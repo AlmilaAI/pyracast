@@ -8,7 +8,6 @@ const VALUE_FIELDS = [
     "name",
     "mounting_type",
     "production_start",
-    "eic",
     "inverter_capacity_mw",
     "measurement_basis",
 ] as const satisfies readonly ValueField[];

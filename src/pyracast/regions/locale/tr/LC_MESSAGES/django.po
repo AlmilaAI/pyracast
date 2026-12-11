@@ -570,6 +570,9 @@ msgstr ""
 msgid "Check a JSON or CSV export before saving."
 msgstr "JSON veya CSV dosyasını kaydetmeden önce kontrol edin."
 
+msgid "Check again"
+msgstr "Yeniden kontrol et"
+
 msgid ""
 "Check and import an authorized historical JSON or CSV export for this plant."
 msgstr ""
@@ -990,6 +993,9 @@ msgstr "Dosyada aynı sütun birden fazla kez tanımlanmış."
 msgid "Duration"
 msgstr "Süre"
 
+msgid "EIC accepted: %(name)s"
+msgstr "EIC kabul edildi: %(name)s"
+
 msgid "EIC also declared for:"
 msgstr "EIC başka santralde de bildirildi:"
 
@@ -1014,12 +1020,18 @@ msgstr "EIC başka santrale bağlı."
 msgid "EIC connected to another plant:"
 msgstr "EIC başka santrale bağlı:"
 
+msgid "EIC matched without a registered name"
+msgstr "EIC kayıtlı ad olmadan eşleşti"
+
 #, python-format
 msgid "EIC matched: %(name)s"
 msgstr "EIC eşleşti: %(name)s"
 
 msgid "EIC matches several plants"
 msgstr "EIC birden çok santralle eşleşti"
+
+msgid "EIC needs review"
+msgstr "EIC inceleme bekliyor"
 
 msgid "EIC not found"
 msgstr "EIC bulunamadı"
@@ -1054,6 +1066,9 @@ msgstr "EPİAŞ bağlantısı"
 
 msgid "EPİAŞ connection disconnected. Saved production remains available."
 msgstr "EPİAŞ bağlantısı kesildi. Kayıtlı üretim verileri erişilebilir kalır."
+
+msgid "EPİAŞ connection updated."
+msgstr "EPİAŞ bağlantısı güncellendi."
 
 msgid "EPİAŞ did not publish a complete plan: %(days)s"
 msgstr "EPİAŞ eksiksiz bir plan yayımlamadı: %(days)s"
@@ -1424,6 +1439,9 @@ msgstr "Sağlık denetimleri"
 
 msgid "Healthy"
 msgstr "Sağlıklı"
+
+msgid "Held EIC code removed."
+msgstr "Durdurulan EIC kodu silindi."
 
 msgid "Hide list"
 msgstr "Listeyi kapat"
@@ -2597,6 +2615,9 @@ msgstr "İlerleme yenilenmiyor."
 msgid "Progress is updating again."
 msgstr "İlerleme yeniden güncelleniyor."
 
+msgid "Propose code (EF1)"
+msgstr "Kodu öner (EF1)"
+
 msgid "Protect the console with a passkey."
 msgstr "Konsolu bir geçiş anahtarıyla koruyun."
 
@@ -2709,6 +2730,13 @@ msgstr ""
 "Pyracast güncelleniyor. Bir dakika sonra yeniden deneyin; verileriniz "
 "güvende."
 
+msgid ""
+"Pyracast stopped this code's connection. To connect it again, write to "
+"Pyracast: %(contact)s"
+msgstr ""
+"Bu kodun bağlantısını Pyracast durdurdu. Yeniden bağlamak için Pyracast'e "
+"yazın: %(contact)s"
+
 msgid "Pyracast support"
 msgstr "Pyracast destek ekibi"
 
@@ -2800,9 +2828,6 @@ msgstr "Alıcılar bilinmiyor"
 msgid "Recipients per plant"
 msgstr "Santral başına alıcı"
 
-msgid "Reconnect"
-msgstr "Yeniden bağla"
-
 msgid ""
 "Record the authorization permitting this account to be used by this service."
 msgstr ""
@@ -2879,6 +2904,9 @@ msgstr "Hatırlatıcı saatleri SS:DD biçiminde olmalıdır."
 
 msgid "Remove"
 msgstr "Kaldır"
+
+msgid "Remove code (held)"
+msgstr "Kodu sil (durdurulmuş)"
 
 msgid "Remove from workspace"
 msgstr "Çalışma alanından çıkar"
@@ -3472,6 +3500,9 @@ msgstr "Askıya alındı"
 msgid "Suspending withdraws approval."
 msgstr "Askıya almak onayı kaldırır."
 
+msgid "Switch connection"
+msgstr "Bağlantıyı değiştir"
+
 msgid "Technical details"
 msgstr "Teknik bilgiler"
 
@@ -3494,6 +3525,9 @@ msgstr "30 günlük geri yükleme süresi doldu."
 
 msgid "The DC to AC ratio differs between the connections."
 msgstr "DC/AC oranı bağlantılar arasında farklı."
+
+msgid "The EIC code details changed. Check them before continuing."
+msgstr "EIC kodu bilgileri değişti. Devam etmeden önce kontrol edin."
 
 msgid "The EPİAŞ plant ID and EIC did not match. Check both identifiers."
 msgstr "EPİAŞ santral kimliği ile EIC eşleşmedi. Her iki kimliği denetleyin."
@@ -4081,6 +4115,9 @@ msgid ""
 "This change request no longer matches the plant and cannot be approved."
 msgstr "Bu değişiklik talebi artık santralle uyuşmuyor ve onaylanamaz."
 
+msgid "This code change is made in an editing support visit."
+msgstr "Bu kod değişikliği düzenleme yetkili destek ziyaretinde yapılır."
+
 msgid "This code is exactly as registered with EPİAŞ"
 msgstr "Bu kod EPİAŞ'ta kayıtlı haliyle aynı"
 
@@ -4334,9 +4371,6 @@ msgstr "Verilerin kullanılacağı ilk gün"
 msgid "Use each address once."
 msgstr "Her adresi bir kez kullanın."
 
-msgid "Use exactly 16 letters, digits or hyphens."
-msgstr "Tam olarak 16 harf, rakam veya kısa çizgi kullanın."
-
 msgid "Use one power product and one interval period per upload."
 msgstr "Her dosyada tek bir güç ürünü ve periyot kullanılmalıdır."
 
@@ -4509,6 +4543,13 @@ msgstr "Yeniden denenecek"
 
 msgid "Withdraw"
 msgstr "Geri çek"
+
+msgid ""
+"Withdraw the open proposal for another code in a support visit before "
+"checking this connection again."
+msgstr ""
+"Bu bağlantıyı yeniden kontrol etmeden önce başka bir kod için açık olan "
+"öneriyi destek ziyaretinde geri alın."
 
 msgid "Withdrawn"
 msgstr "Geri çekildi"

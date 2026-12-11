@@ -802,7 +802,8 @@ def official_schedule_configured(plant: Plant) -> bool:
 
 
 def _production_plant_code(plant: str = "") -> Coalesce:
-    # Compared readings come from the enabled connection, else from entries under the configuration.
+    # A configuration's code is the code its readings and entries were measured under because a new
+    # code run makes a new configuration.
     path = f"{plant}__" if plant else ""
     enabled = EpiasConnection.objects.filter(plant_id=OuterRef(f"{path}pk"), enabled=True)
     return Coalesce(Subquery(enabled.values("eic")[:1]), F(f"{path}current_configuration__eic"))

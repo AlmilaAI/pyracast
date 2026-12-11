@@ -10,15 +10,15 @@ from pyracast.background.clock import Clock
 from pyracast.epias import AUTH_URL, EpiasClient, EpiasError
 from pyracast.metering import market_admission, official_schedules
 from pyracast.metering.jobs import claim_epias_job, run_epias_job
-from pyracast.metering.lookup import run_eic_lookup, seed_eic_lookups
+from pyracast.metering.lookup import run_eic_lookup
 from pyracast.metering.market_admission import reserve
 from pyracast.metering.market_priority import DISCOVERY, PLAN
 from pyracast.metering.models import (
-    EicLookup,
     EpiasCollectionJob,
     MarketAccount,
     OfficialScheduleJob,
     OfficialScheduleMapping,
+    PlantCodeProposal,
     ScheduleDiscoveryJob,
 )
 from pyracast.metering.official_schedule_discovery import (
@@ -153,8 +153,7 @@ def test_repeated_throttling_bounds_all_market_requests(
         )
         enqueue_discovery(current)
         discovery = ScheduleDiscoveryJob.objects.get(connection_revision__connection=feed)
-        seed_eic_lookups()
-        lookup = EicLookup.objects.get(plant=plant)
+        lookup = PlantCodeProposal.objects.open().get(plant=plant)
 
         for _ in range(2):
             deadline = current + timedelta(seconds=seconds)

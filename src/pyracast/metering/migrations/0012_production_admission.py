@@ -101,7 +101,7 @@ def preserve_and_seed_meter_identities(apps: Apps, editor: BaseDatabaseSchemaEdi
         )
 
     plants = apps.get_model("plants", "Plant")._default_manager.using(alias)
-    lookups = apps.get_model("metering", "EicLookup")._default_manager.using(alias)
+    lookups = apps.get_app_config("metering").get_model("EicLookup")._default_manager.using(alias)
     now = timezone.now()
     for plant in (
         plants.filter(region__deleted_at__isnull=True)

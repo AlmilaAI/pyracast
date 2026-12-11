@@ -18,15 +18,15 @@ from pyracast.incidents.detection_state import (
     OutageReferenceSource,
 )
 from pyracast.metering import official_schedules
-from pyracast.metering.lookup_models import LookupOutcome
 from pyracast.metering.models import (
-    EicLookup,
     EicVerification,
     EpiasConnection,
     EpiasConnectionRevision,
     EpiasJobStatus,
+    LookupOutcome,
     OfficialScheduleDiscoveryError,
     OfficialScheduleMapping,
+    PlantCodeProposal,
     ScheduleDiscoveryJob,
 )
 from pyracast.metering.official_schedules import confirm_official_schedule_basis
@@ -109,6 +109,7 @@ def schedule_connection(plant: Plant, system: System) -> EpiasConnectionRevision
         connection=connection,
         revision=connection.revision,
         meter_period_start=connection.revision,
+        code_run_start=connection.revision,
         provider_plant_id=connection.provider_plant_id,
         eic=connection.eic,
         connected_at=NOW,
@@ -214,17 +215,16 @@ def outage_reference_missing(system: System, plant: Plant) -> Callable[[], None]
 
 
 def plant_code_unresolved(system: System, plant: Plant) -> Callable[[], None]:
-    lookup = EicLookup.objects.create(
+    lookup = PlantCodeProposal.objects.create(
         plant=plant,
-        parameters_revision=plant.parameters_revision,
         eic="48W0000000001234",
         available_at=NOW,
         outcome=LookupOutcome.NOT_FOUND,
     )
 
     def match() -> None:
-        EicLookup.objects.filter(pk=lookup.pk).update(
-            outcome=LookupOutcome.MATCHED, provider_plant_id=7
+        PlantCodeProposal.objects.filter(pk=lookup.pk).update(
+            outcome=LookupOutcome.MATCHED, provider_plant_id=7, epias_name="Solar plant"
         )
 
     return match
@@ -528,6 +528,7 @@ def test_a_replacement_meter_counts_only_hours_from_its_first_full_day(
         connection=connection,
         revision=2,
         meter_period_start=2,
+        code_run_start=1,
         provider_plant_id=connection.provider_plant_id,
         eic=connection.eic,
         connected_at=datetime(2026, 10, 13, 10, tzinfo=UTC),

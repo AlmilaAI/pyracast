@@ -16,6 +16,7 @@ from pyracast.connections.models import ProviderAccount, SiteBinding
 from pyracast.errors import MESSAGES, ConflictError, ErrorCode
 from pyracast.forecasts.models import CollectionJob
 from pyracast.metering.models import EpiasCollectionJob, EpiasConnection
+from pyracast.metering.plant_codes import propose_code
 from pyracast.method_forecasts.models import MethodSlotJob, SlotStatus
 from pyracast.method_forecasts.runtime import deliver_method_issue
 from pyracast.method_forecasts.scheduler import pending_method_job_ids
@@ -418,8 +419,15 @@ def test_approved_plant_can_save_technical_details_and_connect_metering(
             mounting_type="fixed",
             name=site_free.plant.name,
             inverter_capacity_mw=110,
-            eic=PROVIDER_PLANT.eic,
         ),
+    )
+    propose_code(
+        Member(site_free.member),
+        site_free.tenant.pk,
+        site_free.region.pk,
+        plant.pk,
+        code=PROVIDER_PLANT.eic,
+        from_creation=True,
     )
     configuration = plant.configurations.get(revision=2)
     assert (

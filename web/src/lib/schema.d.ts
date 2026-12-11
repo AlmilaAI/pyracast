@@ -436,6 +436,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/tenants/{tenant_id}/regions/{region_id}/plants/{plant_id}/code/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["tenants_regions_plants_code_retrieve"];
+        put?: never;
+        post: operations["tenants_regions_plants_code_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/tenants/{tenant_id}/regions/{region_id}/plants/{plant_id}/days/": {
         parameters: {
             query?: never;
@@ -824,6 +840,17 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        AcceptedPlantCodeProposalOutput: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            state: "accepted";
+            id: number;
+            code: string;
+            registered_name: string;
+            awaits_approval: boolean;
+        };
         AddedAddressOutput: {
             /** Format: email */
             address: string;
@@ -939,7 +966,7 @@ export interface components {
         /** @enum {unknown} */
         BlankEnum: "";
         CapacityOperationInput: {
-            operation: components["schemas"]["OperationEnum"];
+            operation: components["schemas"]["CapacityOperationInputOperationEnum"];
             revision: number;
             entry?: number;
             /** Format: date */
@@ -951,6 +978,13 @@ export interface components {
             /** @description Null: not declared. Optional on add; required on correct, where null clears it. */
             inverter_station_count?: number | null;
         };
+        /**
+         * @description * `add` - add
+         *     * `correct` - correct
+         *     * `delete` - delete
+         * @enum {string}
+         */
+        CapacityOperationInputOperationEnum: "add" | "correct" | "delete";
         CapacityOutput: {
             revision: number;
             rows: components["schemas"]["CapacityRowOutput"][];
@@ -1060,6 +1094,15 @@ export interface components {
                 | null;
             incident_title: string | null;
         };
+        CheckingPlantCodeProposalOutput: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            state: "checking";
+            id: number;
+            code: string;
+        };
         /**
          * @description * `forecasts` - Forecasts
          *     * `estimated_actuals` - Estimated actuals
@@ -1161,8 +1204,6 @@ export interface components {
              * Format: date
              */
             readonly production_start: string;
-            /** EIC code */
-            readonly eic: string;
             /** Format: date-time */
             readonly created_at: string;
         };
@@ -1380,6 +1421,7 @@ export interface components {
          *     * `calibration_not_activatable` - Calibration Not Activatable
          *     * `review_reason_required` - Review Reason Required
          *     * `plant_parameters_changed` - Plant Parameters Changed
+         *     * `plant_code_changed` - Plant Code Changed
          *     * `capacity_entry_changed` - Capacity Entry Changed
          *     * `plant_edit_blocked` - Plant Edit Blocked
          * @enum {string}
@@ -1471,6 +1513,7 @@ export interface components {
             | "calibration_not_activatable"
             | "review_reason_required"
             | "plant_parameters_changed"
+            | "plant_code_changed"
             | "capacity_entry_changed"
             | "plant_edit_blocked";
         ForecastDayOutput: {
@@ -1534,6 +1577,16 @@ export interface components {
                 | null;
             forecast_id: number | null;
             options: components["schemas"]["ForecastOptionOutput"][];
+        };
+        FoundPlantCodeProposalOutput: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            state: "found";
+            id: number;
+            code: string;
+            registered_name: string;
         };
         /**
          * @description * `fresh` - Fresh
@@ -1774,6 +1827,16 @@ export interface components {
         LanguageInput: {
             language: components["schemas"]["LanguageEnum"];
         };
+        LivePlantCodeConnectionOutput: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            state: "connected" | "held";
+            code: string;
+            registered_name: string;
+            revision: number;
+        };
         LocationChangeInput: {
             /** Format: double */
             latitude: number;
@@ -1819,6 +1882,10 @@ export interface components {
             /** @description With location_already_exists: the workspace's plant that holds the location. */
             region_id?: number;
         };
+        MarketCodeOutput: {
+            code: string;
+            registered_name: string;
+        };
         /**
          * @description * `net_export` - Energy delivered to the grid
          *     * `ac_generation` - Inverter output
@@ -1855,6 +1922,38 @@ export interface components {
          * @enum {string}
          */
         MountingTypeEnum: "fixed" | "tracking";
+        NeedsReviewPlantCodeProposalOutput: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            state: "needs_review";
+            id: number;
+            code: string;
+        };
+        NoPlantCodeConnectionOutput: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            state: "none";
+        };
+        NoPlantCodeProposalOutput: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            state: "none";
+        };
+        NotFoundPlantCodeProposalOutput: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            state: "not_found";
+            id: number;
+            code: string;
+        };
         /**
          * @description * `missed_schedule` - Missed schedule
          *     * `delivery_deadline_exceeded` - Delivery deadline exceeded
@@ -1967,13 +2066,6 @@ export interface components {
             quality?: components["schemas"]["ObservationQualityEnum"];
             source: string;
         };
-        /**
-         * @description * `add` - add
-         *     * `correct` - correct
-         *     * `delete` - delete
-         * @enum {string}
-         */
-        OperationEnum: "add" | "correct" | "delete";
         /**
          * @description * `editor` - editor
          *     * `csv_import` - csv_import
@@ -2414,6 +2506,42 @@ export interface components {
          * @enum {string}
          */
         PlanFinancialScenarioOutputStatusEnum: "available" | "unavailable";
+        PlantCodeConflict: {
+            code: components["schemas"]["ErrorCode"];
+            message: string;
+            current: components["schemas"]["PlantCodeOutput"];
+        };
+        PlantCodeConnection:
+            | components["schemas"]["NoPlantCodeConnectionOutput"]
+            | components["schemas"]["LivePlantCodeConnectionOutput"];
+        PlantCodeOperationInput: {
+            operation: components["schemas"]["PlantCodeOperationInputOperationEnum"];
+            expected_version: string;
+            /** @description 16 characters once spaces and invisible characters are removed; letters are upper-cased. */
+            code?: string;
+            proposal_id?: number;
+        };
+        /**
+         * @description * `propose` - propose
+         *     * `withdraw` - withdraw
+         *     * `connect` - connect
+         *     * `remove` - remove
+         * @enum {string}
+         */
+        PlantCodeOperationInputOperationEnum:
+            "propose" | "withdraw" | "connect" | "remove";
+        PlantCodeOutput: {
+            connection: components["schemas"]["PlantCodeConnection"];
+            proposal: components["schemas"]["PlantCodeProposal"];
+            version: string;
+        };
+        PlantCodeProposal:
+            | components["schemas"]["NoPlantCodeProposalOutput"]
+            | components["schemas"]["CheckingPlantCodeProposalOutput"]
+            | components["schemas"]["NotFoundPlantCodeProposalOutput"]
+            | components["schemas"]["NeedsReviewPlantCodeProposalOutput"]
+            | components["schemas"]["FoundPlantCodeProposalOutput"]
+            | components["schemas"]["AcceptedPlantCodeProposalOutput"];
         PlantConflict: {
             code: components["schemas"]["ErrorCode"];
             message: string;
@@ -2545,6 +2673,9 @@ export interface components {
             /** @description The declared values: those awaiting approval, else the current configuration. */
             readonly parameters:
                 components["schemas"]["PlantParametersOutput"] | null;
+            /** @description The plant's live or held market code and registered name; null when none. */
+            readonly market_code:
+                components["schemas"]["MarketCodeOutput"] | null;
             readonly parameters_revision: number;
             readonly capacity: components["schemas"]["CapacityOutput"];
             /** Format: date-time */
@@ -2557,7 +2688,6 @@ export interface components {
             mounting_type: components["schemas"]["MountingTypeEnum"];
             /** Format: date */
             production_start: string;
-            eic: string;
         };
         PlantResultConfigurationOutput: {
             id: number;
@@ -2579,8 +2709,6 @@ export interface components {
             mounting_type: components["schemas"]["MountingTypeEnum"];
             /** Format: date */
             production_start: string;
-            /** @description 16 characters once spaces and invisible characters are removed; letters are upper-cased. */
-            eic?: string;
             /** @description The parameters_revision the change was made from. */
             expected_revision: number;
         };
@@ -5321,6 +5449,154 @@ export interface operations {
             };
             /** @description Too many requests; Retry-After gives the seconds to wait. */
             429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description API failure. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    tenants_regions_plants_code_retrieve: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                plant_id: number;
+                region_id: number;
+                tenant_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlantCodeOutput"];
+                };
+            };
+            /** @description Sign-in is required. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Access was refused. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The addressed item or page does not exist. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description API failure. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    tenants_regions_plants_code_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                plant_id: number;
+                region_id: number;
+                tenant_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PlantCodeOperationInput"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlantCodeOutput"];
+                };
+            };
+            /** @description The request input was refused. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Sign-in is required. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Access was refused. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The addressed item or page does not exist. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlantCodeConflict"];
+                };
+            };
+            /** @description Send the request as JSON. */
+            415: {
                 headers: {
                     [name: string]: unknown;
                 };

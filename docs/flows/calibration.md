@@ -12,9 +12,11 @@ never reads it. `src/pyracast/plants/` owns it; what a fit claims is in [IRRADIA
 - Preparation creates no run while an earlier run with equal inputs stands
   (`src/pyracast/plants/preparation.py`); that run counts only when its pins pass the current production
   identity, and a run without meter pins always passes.
-- A pinned settlement snapshot is meter evidence only when a job of the meter period in force collected it,
-  because a settlement ID may have named another meter before ([epias-collection.md](epias-collection.md));
-  inputs take settlement readings only of the current meter period, other hours realtime readings.
+- New calibration inputs read provider snapshots (realtime and settlement) of the current meter period and
+  entered values of the current code run (plus run 0 where the run has none). Pinned calibration evidence stays
+  current across the current code run for both realtime and settlement, so a renumbered ID of the same code
+  keeps an active calibration in force while another code, returning to a previous code or a handover takes it
+  out of force ([epias-collection.md](epias-collection.md)).
 
 ## Selection and promotion
 - Only a platform administrator selects a run or restores the baseline (commands in

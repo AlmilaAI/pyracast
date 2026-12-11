@@ -154,7 +154,7 @@ def test_a_stored_epias_snapshot_is_never_rewritten(
     connection = EpiasConnection.objects.create(
         plant=plant,
         provider_plant_id=2,
-        eic="EIC",
+        eic="40X000000000001R",
         name="Plant",
         connected_by=_member(configuration),
     )

@@ -25,7 +25,8 @@ from pyracast.connections.models import ProviderAccount, SiteBinding
 from pyracast.epias import EpiasClient
 from pyracast.forecasts.models import HistoricalReferenceImport, RequestAttempt
 from pyracast.forecasts.validation import validate_binding
-from pyracast.metering.lookup import current_eic_lookup, run_eic_lookup
+from pyracast.metering.code_state import plant_code_state
+from pyracast.metering.lookup import run_eic_lookup
 from pyracast.metering.market_admission import reserve
 from pyracast.metering.models import (
     EpiasCollectionJob,
@@ -34,6 +35,7 @@ from pyracast.metering.models import (
     EpiasJobStatus,
     EpiasSourceKind,
     MarketAccount,
+    PlantCodeProposal,
 )
 from pyracast.method_forecasts.models import RetrospectiveRequest
 from pyracast.notifications.models import NotificationSettings
@@ -181,13 +183,14 @@ def test_connecting_and_disconnecting_epias_store_the_connection_and_return_to_t
     client, _ = verified_admin()
     url = plant_url(system.region)
 
+    lookup = PlantCodeProposal.objects.open().get(plant=plant)
     connected = client.post(
         url,
         {
             "action": "epias_connect",
+            "epias-proposal_id": lookup.pk,
             "epias-provider_plant_id": 7,
-            "epias-expected_eic": PROVIDER_PLANT.eic,
-            "epias-parameters_revision": plant.parameters_revision,
+            "epias-expected_version": plant_code_state(plant).version,
         },
     )
     assert (connected.status_code, connected["Location"]) == (302, f"{url}#production-data-title")
@@ -195,10 +198,18 @@ def test_connecting_and_disconnecting_epias_store_the_connection_and_return_to_t
     assert b"Checking EIC" in pending.content
     assert b'id="production-data-title" tabindex="-1"' in pending.content
     assert not EpiasConnection.objects.filter(plant=plant).exists()
-    lookup = current_eic_lookup(plant)
-    assert lookup is not None
     assert reserve(timezone.now(), "look_up_eic") == ("look_up_eic", lookup.pk)
     run_eic_lookup(lookup.pk, client=cast(EpiasClient, FixtureClient()))
+    assert not EpiasConnection.objects.filter(plant=plant).exists()
+    confirm = client.post(
+        url,
+        {
+            "action": "epias_connect_proposal",
+            "epias-proposal_id": lookup.pk,
+            "epias-expected_version": plant_code_state(plant).version,
+        },
+    )
+    assert (confirm.status_code, confirm["Location"]) == (302, f"{url}#production-data-title")
     connection = EpiasConnection.objects.get(plant=plant)
     assert connection.enabled
     panel = client.get(url).content.split(b'id="epias-title"', 1)[1].split(b"</section>", 1)[0]
@@ -209,8 +220,7 @@ def test_connecting_and_disconnecting_epias_store_the_connection_and_return_to_t
         url,
         {
             "action": "epias_disconnect",
-            "epias-parameters_revision": plant.parameters_revision,
-            "epias-connection_revision": connection.revision,
+            "epias-expected_version": plant_code_state(plant).version,
         },
     )
     assert (disconnected.status_code, disconnected["Location"]) == (302, url)
@@ -218,19 +228,18 @@ def test_connecting_and_disconnecting_epias_store_the_connection_and_return_to_t
 
 
 @pytest.mark.parametrize(
-    ("revision", "error"),
+    ("version", "error"),
     [
-        (999, b"The plant&#x27;s technical details changed. Reload the page and try again."),
-        ("invalid", b"Enter a whole number."),
+        ("stale-version", b"The EIC code details changed. Check them before continuing."),
+        ("", b"This field is required."),
     ],
 )
 def test_rejected_production_retry_shows_only_operator_facing_errors(
-    monkeypatch: pytest.MonkeyPatch, revision: int | str, error: bytes
+    monkeypatch: pytest.MonkeyPatch, version: str, error: bytes
 ) -> None:
     assert PROVIDER_PLANT.eic is not None
     system, plant = make_plant(monkeypatch, eic=PROVIDER_PLANT.eic)
-    lookup = current_eic_lookup(plant)
-    assert lookup is not None
+    lookup = PlantCodeProposal.objects.open().get(plant=plant)
     lookup.outcome = "failed"
     lookup.save(update_fields=("outcome",))
     client, _ = verified_admin()
@@ -239,14 +248,14 @@ def test_rejected_production_retry_shows_only_operator_facing_errors(
     errors = client.post(
         url,
         form_fields(client.get(url).content, action)
-        | {"action": action, "epias-parameters_revision": revision},
+        | {"action": action, "epias-expected_version": version},
     )
     assert errors.status_code == 400
     assert b'href="#production-data-title">' in errors.content
     panel = errors.content.split(b'id="production-data-title"', 1)[1].split(b"</section>", 1)[0]
     assert error in panel
     assert b"__all__" not in panel
-    assert b"<li>parameters_revision" not in panel
+    assert b"<li>expected_version" not in panel
     lookup.refresh_from_db()
     assert lookup.outcome == "failed"
 
@@ -256,8 +265,7 @@ def test_the_overview_names_market_pause_and_production_checks_needing_attention
 ) -> None:
     assert PROVIDER_PLANT.eic is not None
     system, plant = make_plant(monkeypatch, eic=PROVIDER_PLANT.eic)
-    lookup = current_eic_lookup(plant)
-    assert lookup is not None
+    lookup = PlantCodeProposal.objects.open().get(plant=plant)
     lookup.outcome = "failed"
     lookup.save(update_fields=("outcome",))
     pause_until = timezone.now() + timedelta(minutes=15)
@@ -622,8 +630,7 @@ def test_the_overview_identifies_the_current_market_request(
 ) -> None:
     assert PROVIDER_PLANT.eic is not None
     system, plant = make_plant(monkeypatch, eic=PROVIDER_PLANT.eic)
-    lookup = current_eic_lookup(plant)
-    assert lookup is not None
+    lookup = PlantCodeProposal.objects.open().get(plant=plant)
     expiry = NOW if expired else NOW + timedelta(minutes=1)
     MarketAccount.objects.update_or_create(
         pk=1,

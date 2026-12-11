@@ -129,6 +129,7 @@ def trusted(monkeypatch: pytest.MonkeyPatch) -> tuple[System, Plant, EpiasConnec
         connection=connected,
         revision=1,
         meter_period_start=1,
+        code_run_start=1,
         provider_plant_id=788,
         eic=PLANT_EIC,
         connected_at=NOW - timedelta(days=30),
@@ -451,6 +452,7 @@ def test_a_new_verified_meter_revision_keeps_or_ends_the_automatic_scope_by_plan
             connection_id=revision.connection_id,
             revision=2,
             meter_period_start=2,
+            code_run_start=1,
             provider_plant_id=revision.provider_plant_id,
             eic=revision.eic,
             connected_at=NOW,
@@ -528,11 +530,12 @@ def test_unusable_meter_eic_stops_before_any_provider_request(
     trusted: tuple[System, Plant, EpiasConnectionRevision],
 ) -> None:
     _, _, verified = trusted
-    EpiasConnection.objects.filter(pk=verified.connection_id).update(eic="unverified", revision=2)
+    EpiasConnection.objects.filter(pk=verified.connection_id).update(revision=2)
     revision = EpiasConnectionRevision.objects.create(
         connection_id=verified.connection_id,
         revision=2,
         meter_period_start=2,
+        code_run_start=2,
         provider_plant_id=verified.provider_plant_id,
         eic="unverified",
         connected_at=NOW,
@@ -540,10 +543,12 @@ def test_unusable_meter_eic_stops_before_any_provider_request(
     server = CatalogServer()
     with httpx.Client(transport=httpx.MockTransport(server.respond)) as http:
         provider = EpiasClient(http, username=USERNAME, password=PASSWORD)
-        with pytest.raises(EpiasError, match="epias_schedule_discovery_unmatched"):
+        assert (
             discover_official_schedule_mapping(
                 revision.connection_id, revision.revision, now=NOW, client=provider
             )
+            is None
+        )
     assert server.calls == []
 
 

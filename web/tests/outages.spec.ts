@@ -71,7 +71,6 @@ async function workspace(
         measurement_basis: "net_export",
         mounting_type: "tracking",
         production_start: "2026-01-01",
-        eic: "",
     };
     const region = {
         id: 11,

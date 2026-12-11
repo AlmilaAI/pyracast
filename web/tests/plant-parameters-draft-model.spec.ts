@@ -12,7 +12,6 @@ const parameters = {
     measurement_basis: "net_export",
     mounting_type: "fixed",
     production_start: "2025-10-01",
-    eic: "",
 } satisfies NonNullable<Plant["parameters"]>;
 
 type Parameters = NonNullable<Plant["parameters"]>;
@@ -43,13 +42,13 @@ const opened = () => loadedDraft(...server(1), 0);
 test("conflicts in a row keep every edit the person made", () => {
     const first = conflictDraft(
         opened(),
-        typed(opened(), { eic: "48W0000000001234" }),
+        typed(opened(), { mounting_type: "tracking" }),
         ...server(2, { production_start: "2025-10-02" }),
     );
     expect(first.base).toBe(2);
     expect(first.values).toMatchObject({
         production_start: "2025-10-02",
-        eic: "48W0000000001234",
+        mounting_type: "tracking",
     });
 
     const second = conflictDraft(
@@ -60,7 +59,7 @@ test("conflicts in a row keep every edit the person made", () => {
     expect(second.base).toBe(3);
     expect(second.values).toMatchObject({
         production_start: "2025-10-04",
-        eic: "48W0000000001234",
+        mounting_type: "tracking",
     });
 
     const third = conflictDraft(
@@ -76,7 +75,7 @@ test("conflicts in a row keep every edit the person made", () => {
         name: "West array",
         production_start: "2025-10-04",
         inverter_capacity_mw: 3,
-        eic: "48W0000000001234",
+        mounting_type: "tracking",
     });
     expect(third.conflict).toMatchObject({
         changed: ["production_start", "inverter_capacity_mw"],
@@ -105,12 +104,12 @@ test("a field both sides changed keeps the typed value and names the server's", 
         typed(next, {}),
         ...server(3, {
             production_start: "2025-10-02",
-            eic: "48W0000000000002",
+            mounting_type: "tracking",
         }),
     );
     expect(again.values).toMatchObject({
         production_start: "2025-10-03",
-        eic: "48W0000000000002",
+        mounting_type: "tracking",
     });
     expect(again.conflict?.contested).toEqual(["production_start"]);
 });

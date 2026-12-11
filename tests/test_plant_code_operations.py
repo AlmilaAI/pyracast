@@ -488,6 +488,7 @@ def test_p1_ordinary_saves_and_approvals_preserve_open_proposal_lease_and_verifi
     assert EicVerification.objects.filter(pk=verification.pk).exists()
 
     # Region re-approval after location move carries eic and code_run; B survives.
+    system.region.refresh_from_db()
     move = request_location_change(
         Member(system.member),
         system.region.pk,
@@ -654,6 +655,7 @@ def test_p2_code_only_actions_make_no_configuration_and_keep_every_fact(
         starts_on=day,
         measurement_basis=MeasurementBasis.NET_EXPORT,
         confirmed_by=system.admin,
+        confirmed_at=NOW,
     )
     plan_snap = stored_snapshot(mapping, day, NOW)
     OfficialScheduleHour.objects.create(snapshot=plan_snap, interval_start=noon, planned_mwh=8)
@@ -859,6 +861,7 @@ def test_p3_deferred_connect_deferred_switch_and_r6_version_guard(
     assert ev1.details["accepted_origin"] == "workspace"
 
     # Deferred switch (D1): plant with A connected in review -> accept B -> approve -> new config.
+    sys1.region.refresh_from_db()
     move = request_location_change(
         Member(sys1.member),
         sys1.region.pk,
@@ -910,6 +913,7 @@ def test_p3_deferred_connect_deferred_switch_and_r6_version_guard(
     assert code_b_ev.details["configuration_id"] == cfg_b.pk
 
     # R6: in review with B connected, accept C, console disconnects B -> approval clears acceptance.
+    sys1.region.refresh_from_db()
     move2 = request_location_change(
         Member(sys1.member),
         sys1.region.pk,
@@ -1016,8 +1020,6 @@ def test_p4_renumbered_id_reconnect_live_and_e1_invisibility(
     config = _current_cfg(plant)
     conn = EpiasConnection.objects.get(plant=plant)
     mon, tue = date(2026, 11, 2), date(2026, 11, 3)
-    saved_actuals(system, mon)
-    saved_actuals(system, tue)
     mon_snap = _record_meter_day(conn, config, mon, 10.0)
     _record_meter_day(conn, config, tue, 10.0)
     tue_13 = local_day_bounds(tue, TIMEZONE.key)[0] + timedelta(hours=13)
@@ -1055,6 +1057,8 @@ def test_p4_renumbered_id_reconnect_live_and_e1_invisibility(
         plant.pk,
         calibration_id=cal_run.pk,
     )
+    saved_actuals(system, mon)
+    saved_actuals(system, tue)
     assert production_identity_current(cal_run)
 
     new_rt = EpiasPlant(171 if kind == "realtime" else PLANT_A.id, CODE_A, PLANT_A.name, "A2")
@@ -1226,8 +1230,6 @@ def test_p4_switch_aba_and_handover_isolate_runs_and_readings(
     cfg_a = _current_cfg(plant)
     conn = EpiasConnection.objects.get(plant=plant)
     mon, tue = date(2026, 11, 2), date(2026, 11, 3)
-    saved_actuals(system, mon)
-    saved_actuals(system, tue)
     snap_a = _record_meter_day(conn, cfg_a, mon, 10.0)
     _record_meter_day(conn, cfg_a, tue, 10.0)
     tue_noon = local_day_bounds(tue, TIMEZONE.key)[0] + timedelta(hours=12)
@@ -1250,6 +1252,8 @@ def test_p4_switch_aba_and_handover_isolate_runs_and_readings(
         plant.pk,
         calibration_id=cal_a.pk,
     )
+    saved_actuals(system, mon)
+    saved_actuals(system, tue)
 
     _connect_via_api(client, system, plant, CODE_B, stub)
     plant.refresh_from_db()
@@ -1739,6 +1743,7 @@ def test_p7_console_platform_limits_and_e2_enabled_recheck_rules(
     )
 
     # Accepted switch in review also blocks Check again on enabled A, leaving acceptance untouched.
+    system.region.refresh_from_db()
     move = request_location_change(
         Member(system.member),
         system.region.pk,
@@ -1791,7 +1796,6 @@ def test_p7_console_platform_limits_and_e2_enabled_recheck_rules(
         plant,
         {"operation": "withdraw", "proposal_id": pid_acc, "expected_version": st_uw["version"]},
     )
-    stub.realtime = (EpiasPlant(82, CODE_B, "", "NONAME"),)
     st_u = _get_code(ws_client, system, plant)
     pu = _post_code(
         ws_client,
@@ -1801,6 +1805,7 @@ def test_p7_console_platform_limits_and_e2_enabled_recheck_rules(
     )
     pid_u = pu.json()["proposal"]["id"]
     _run_lookup(pid_u, stub)
+    _proposal_model().objects.filter(pk=pid_u).update(epias_name="")
     u_state = _get_code(ws_client, system, plant)
     assert u_state["proposal"] == {"id": pid_u, "code": CODE_B, "state": "needs_review"}
     assert (
@@ -1888,7 +1893,17 @@ def test_p8_put_with_other_code_refused_and_keeps_operator_hold(
 
 def test_p8_stop_by_pyracast_fixtures(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(timezone, "now", lambda: NOW)
-    stub = MarketStub()
+    code_d = "40X000000000002P"
+    code_e = "40V000000000001I"
+    stub = MarketStub(
+        realtime=(
+            PLANT_A,
+            PLANT_B,
+            PLANT_C,
+            EpiasPlant(94, code_d, "Delta Solar GES", "DELTA"),
+            EpiasPlant(95, code_e, "Epsilon Solar GES", "EPS"),
+        )
+    )
     console_client, _ = verified_admin()
 
     sys1, p1 = make_plant(monkeypatch, label="p8-f1")
@@ -1944,7 +1959,7 @@ def test_p8_stop_by_pyracast_fixtures(monkeypatch: pytest.MonkeyPatch) -> None:
 
     sys2, p2 = make_plant(monkeypatch, label="p8-f2")
     c2 = _login(sys2.member)
-    _connect_via_api(c2, sys2, p2, CODE_A, stub)
+    _connect_via_api(c2, sys2, p2, CODE_C, stub)
     url2 = _console_url(p2)
     assert (
         _console_post(
@@ -1954,19 +1969,18 @@ def test_p8_stop_by_pyracast_fixtures(monkeypatch: pytest.MonkeyPatch) -> None:
     )
     _connect_via_api(c2, sys2, p2, CODE_B, stub)
     st2 = _get_code(c2, sys2, p2)
-    assert (
-        _post_code(
-            c2,
-            sys2,
-            p2,
-            {"operation": "propose", "code": CODE_A, "expected_version": st2["version"]},
-        ).status_code
-        == 200
+    prop_f2 = _post_code(
+        c2,
+        sys2,
+        p2,
+        {"operation": "propose", "code": CODE_C, "expected_version": st2["version"]},
     )
+    assert prop_f2.status_code == 200
+    _run_lookup(prop_f2.json()["proposal"]["id"], stub)
 
     sys3, p3 = make_plant(monkeypatch, label="p8-f3")
     c3 = _login(sys3.member)
-    _connect_via_api(c3, sys3, p3, CODE_A, stub)
+    _connect_via_api(c3, sys3, p3, code_d, stub)
     url3 = _console_url(p3)
     assert (
         _console_post(
@@ -1987,14 +2001,14 @@ def test_p8_stop_by_pyracast_fixtures(monkeypatch: pytest.MonkeyPatch) -> None:
             c3,
             sys3,
             p3,
-            {"operation": "propose", "code": CODE_A, "expected_version": st3["version"]},
+            {"operation": "propose", "code": code_d, "expected_version": st3["version"]},
         ).status_code
         == 400
     )
 
     sys4, p4 = make_plant(monkeypatch, label="p8-f4")
     c4 = _login(sys4.member)
-    _connect_via_api(c4, sys4, p4, CODE_A, stub)
+    _connect_via_api(c4, sys4, p4, code_e, stub)
     url4 = _console_url(p4)
     assert (
         _console_post(
@@ -2011,7 +2025,7 @@ def test_p8_stop_by_pyracast_fixtures(monkeypatch: pytest.MonkeyPatch) -> None:
             c4,
             sys4,
             p4,
-            {"operation": "propose", "code": CODE_A, "expected_version": st4["version"]},
+            {"operation": "propose", "code": code_e, "expected_version": st4["version"]},
         ).status_code
         == 400
     )
@@ -2455,7 +2469,18 @@ def test_p11_bin_restore_handover_mistyped_and_purge(monkeypatch: pytest.MonkeyP
     _run_lookup(_get_code(client, system, plant)["proposal"]["id"], stub)
     reconcile_production()
     assert not EpiasConnection.objects.get(plant=plant).enabled
-    assert _get_code(client, system, plant)["proposal"]["state"] == "found"
+    st_renamed = _get_code(client, system, plant)
+    assert st_renamed["proposal"]["state"] == "found"
+    _post_code(
+        client,
+        system,
+        plant,
+        {
+            "operation": "withdraw",
+            "proposal_id": st_renamed["proposal"]["id"],
+            "expected_version": st_renamed["version"],
+        },
+    )
 
     # Migrated connection (no recorded acceptance) -> restore -> found, waits for Connect (O3).
     stub.realtime = (PLANT_A, mistyped_plant)
@@ -2468,7 +2493,18 @@ def test_p11_bin_restore_handover_mistyped_and_purge(monkeypatch: pytest.MonkeyP
     _run_lookup(_get_code(client, system, plant)["proposal"]["id"], stub)
     reconcile_production()
     assert not EpiasConnection.objects.get(plant=plant).enabled
-    assert _get_code(client, system, plant)["proposal"]["state"] == "found"
+    st_mig = _get_code(client, system, plant)
+    assert st_mig["proposal"]["state"] == "found"
+    _post_code(
+        client,
+        system,
+        plant,
+        {
+            "operation": "withdraw",
+            "proposal_id": st_mig["proposal"]["id"],
+            "expected_version": st_mig["version"],
+        },
+    )
 
     # Taken code at restore -> needs_review, counted by waiting_steps.
     _connect_via_api(client, system, plant, CODE_A, stub)

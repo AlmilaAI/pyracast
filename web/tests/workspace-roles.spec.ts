@@ -232,7 +232,6 @@ test("a Turkish viewer sees a missing inverter capacity and a recorded EIC code"
     );
     const parameters = {
         ...plant.parameters,
-        eic: "40W000000001234A",
         inverter_capacity_mw: null,
     };
     await page.route("**/api/tenants/1/sites/", (route) =>
@@ -243,6 +242,10 @@ test("a Turkish viewer sees a missing inverter capacity and a recorded EIC code"
                     plant: {
                         ...plant,
                         parameters,
+                        market_code: {
+                            code: "40W000000001234A",
+                            registered_name: "",
+                        },
                         current_configuration: {
                             ...plant.current_configuration,
                             ...parameters,

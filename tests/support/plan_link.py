@@ -20,21 +20,25 @@ from pyracast.accounts.authorization import Member, Platform
 from pyracast.accounts.models import Membership, WorkspaceRole
 from pyracast.epias import AUTH_URL, EpiasClient
 from pyracast.metering import client as market_client
-from pyracast.metering.lookup import current_eic_lookup
+from pyracast.metering.code_state import FoundProposal, plant_code_state
+from pyracast.metering.market_admission import reserve
 from pyracast.metering.models import (
     EpiasConnection,
+    LookupOutcome,
     MarketAccount,
     OfficialScheduleMapping,
+    PlantCodeProposal,
 )
 from pyracast.metering.official_schedules import confirm_official_schedule_basis
 from pyracast.metering.operations import connect_epias, disconnect_epias, reconnect_epias
+from pyracast.metering.plant_codes import connect_proposal, propose_code, remove_code
 from pyracast.orchestration.dispatcher import phases
 from pyracast.orchestration.kinds import register_actors
 from pyracast.orchestration.onboarding import reconcile_production
 from pyracast.plants.capacity import Values
 from pyracast.plants.models import MeasurementBasis, Plant
 from pyracast.plants.operations import create_plant
-from pyracast.plants.parameters import PlantParameters, declaration
+from pyracast.plants.parameters import PlantParameters
 from tests.support.domain import NOW, System
 from tests.support.epias import PASSWORD, TICKET, USERNAME
 from tests.support.method_issues import enroll, neutral_plant
@@ -265,8 +269,24 @@ class PlanLinkWorld:
         raise AssertionError(f"Market work kept arriving: {delivered}")
 
     def look_up(self) -> None:
-        self.run(LOOKUP)
+        open_proposal = PlantCodeProposal.objects.open().filter(plant=self.plant).first()
+        if open_proposal is not None:
+            reserved = reserve(self.clock.now, LOOKUP)
+            assert reserved == (LOOKUP, open_proposal.pk), reserved
+            self.actors[LOOKUP](open_proposal.pk)
         reconcile_production()
+        self.plant.refresh_from_db()
+        state = plant_code_state(self.plant)
+        if isinstance(state.proposal, FoundProposal):
+            connect_proposal(
+                Member(self.system.member),
+                self.system.tenant.pk,
+                self.system.region.pk,
+                self.plant.pk,
+                proposal_id=state.proposal.id,
+                expected_version=state.version,
+            )
+            self.plant.refresh_from_db()
 
     def connect(self) -> EpiasConnection:
         self.look_up()
@@ -284,8 +304,25 @@ class PlanLinkWorld:
         assert disconnect_epias(
             target.pk,
             access=Platform(self.operator),
-            parameters_revision=target.parameters_revision,
-            connection_revision=self.connection(target).revision,
+            expected_version=plant_code_state(target).version,
+        )
+
+    def remove_code(self, plant: Plant | None = None) -> None:
+        target = Plant.objects.select_related("region").get(pk=(plant or self.plant).pk)
+        owner = (
+            self.system.member
+            if target.region.tenant_id == self.system.tenant.pk
+            else Membership.objects.get(
+                tenant_id=target.region.tenant_id, role=WorkspaceRole.ADMIN
+            ).user
+        )
+        remove_code(
+            Member(owner),
+            target.region.tenant_id,
+            target.region_id,
+            target.pk,
+            code=self.connection(target).eic,
+            expected_version=plant_code_state(target).version,
         )
 
     def operator_reconnect(self, hour: int = 11, day: date = RECONNECT_DAY) -> None:
@@ -298,45 +335,63 @@ class PlanLinkWorld:
         assert reconnect_epias(
             self.plant.pk,
             access=Platform(self.operator),
-            parameters_revision=self.plant.parameters_revision,
-            connection_revision=self.connection().revision,
+            expected_version=plant_code_state(self.plant).version,
         )
         self.run(LOOKUP)
+        proposal = PlantCodeProposal.objects.open().filter(plant=self.plant).first()
+        if (
+            proposal is not None
+            and proposal.manual_error == ""
+            and proposal.outcome == LookupOutcome.MATCHED
+        ):
+            connect_proposal(
+                Platform(self.operator),
+                self.system.tenant.pk,
+                self.system.region.pk,
+                self.plant.pk,
+                proposal_id=proposal.pk,
+                expected_version=plant_code_state(self.plant).version,
+            )
 
     def connect_verified(self, plant: Plant, realtime_id: int, code: str) -> None:
-        plant.refresh_from_db()
-        current = EpiasConnection.objects.filter(plant=plant).values_list("revision", flat=True)
+        plant = Plant.objects.select_related("region").get(pk=plant.pk)
+        open_proposal = PlantCodeProposal.objects.open().filter(plant=plant).first()
         assert connect_epias(
             plant.pk,
             access=Platform(self.operator),
             provider_plant_id=realtime_id,
-            expected_eic=code,
-            parameters_revision=plant.parameters_revision,
-            connection_revision=current.first(),
+            proposal_id=open_proposal.pk if open_proposal is not None else None,
+            expected_version=plant_code_state(plant).version,
         )
         self.run(LOOKUP)
+        proposal = PlantCodeProposal.objects.open().filter(plant=plant).first()
+        assert proposal is not None
+        assert proposal.eic == code
+        connect_proposal(
+            Platform(self.operator),
+            plant.region.tenant_id,
+            plant.region_id,
+            plant.pk,
+            proposal_id=proposal.pk,
+            expected_version=plant_code_state(plant).version,
+        )
 
     def save_code(self, code: str) -> None:
         self.plant.refresh_from_db()
-        record = declaration(self.plant)
-        assert record is not None
         client = Client()
         client.force_login(self.system.member)
-        response = client.put(
+        url = (
             f"/api/tenants/{self.system.tenant.pk}/regions/{self.system.region.pk}"
-            f"/plants/{self.plant.pk}/",
-            {
-                "name": self.plant.name,
-                "expected_revision": self.plant.parameters_revision,
-                "production_start": record.production_start,
-                "mounting_type": record.mounting_type,
-                "eic": code,
-            },
+            f"/plants/{self.plant.pk}/code/"
+        )
+        version = client.get(url).json()["version"]
+        response = client.post(
+            url,
+            {"operation": "propose", "code": code, "expected_version": version},
             content_type="application/json",
         )
         assert response.status_code == 200, response.content
         self.plant.refresh_from_db()
-        assert current_eic_lookup(self.plant) is not None
 
     def confirm_basis(self, mapping: OfficialScheduleMapping) -> None:
         confirm_official_schedule_basis(
@@ -450,7 +505,7 @@ class PlanLinkWorld:
 
     def other_workspace_plant(self, code: str) -> Plant:
         other = second_workspace(self.system)
-        return create_plant(
+        plant = create_plant(
             Member(other.member),
             other.tenant.pk,
             other.region.pk,
@@ -458,10 +513,18 @@ class PlanLinkWorld:
                 production_start=date(2025, 10, 23),
                 mounting_type="fixed",
                 name="Other plant",
-                eic=code,
             ),
             Values(100, 130, date(2025, 10, 23)),
         )
+        propose_code(
+            Member(other.member),
+            other.tenant.pk,
+            other.region.pk,
+            plant.pk,
+            code=code,
+            from_creation=True,
+        )
+        return plant
 
 
 def _signed_in(member: User) -> Client:

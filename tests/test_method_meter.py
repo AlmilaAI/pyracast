@@ -268,7 +268,7 @@ def test_a_newer_configuration_replaces_overlapping_meter_even_without_valid_hou
         plant=plant,
         provider_plant_id=2,
         settlement_plant_id=77,
-        eic="EIC",
+        eic="40X000000000001R",
         name="Plant",
         connected_by=system.member,
     )
@@ -418,7 +418,7 @@ def test_meter_selection_uses_the_production_and_outages_known_at_the_slot(
         plant=plant,
         provider_plant_id=2,
         settlement_plant_id=77,
-        eic="EIC",
+        eic="40X000000000001R",
         name="Plant",
         connected_by=system.member,
     )
@@ -504,7 +504,7 @@ def meter_day(
         plant=plant,
         provider_plant_id=2,
         settlement_plant_id=77,
-        eic="EIC",
+        eic="40X000000000001R",
         name="Plant",
         connected_by=system.member,
     )

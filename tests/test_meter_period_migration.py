@@ -283,7 +283,6 @@ def held_with_earlier_facts(
                 production_start=date(2025, 10, 22),
                 mounting_type="fixed",
                 name=plant.name,
-                eic="",
             ),
         )
     attach(monkeypatch, plant, system.admin, NOW - 3 * HOUR, meter)

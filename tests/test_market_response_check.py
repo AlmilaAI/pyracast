@@ -549,7 +549,17 @@ def test_a_connection_without_an_eic_skips_the_catalogue_plant_lookup(
     site: Site, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     link_by_hand(site, monkeypatch)
-    EpiasConnection.objects.update(eic="")
+    real = market_checks.enabled_connection
+
+    def without_eic(plant: Plant) -> EpiasConnection:
+        connection = real(plant)
+        connection.eic = ""
+        return connection
+
+    monkeypatch.setattr(
+        "pyracast.metering.management.commands.check_market_responses.enabled_connection",
+        without_eic,
+    )
     outcomes = check_responses(site, "--plan-day", TODAY.isoformat()).outcomes()
     assert not {"plant_list (shape only)", "units_by_plant (shape only)"} & outcomes.keys()
     assert outcomes["organization_list (shape only)"] == "matches"
@@ -773,6 +783,7 @@ def test_only_readings_of_the_current_meter_period_are_compared(
         connection=site.connection,
         revision=first + 1,
         meter_period_start=first if same_meter else first + 1,
+        code_run_start=first,
         provider_plant_id=PROVIDER_ID,
         eic=PLANT_EIC,
         connected_at=NOW,

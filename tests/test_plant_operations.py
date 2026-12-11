@@ -8,7 +8,7 @@ from zoneinfo import ZoneInfo
 import pytest
 from django.contrib.auth.models import User
 from django.core.exceptions import PermissionDenied, ValidationError
-from django.db import close_old_connections, connection, transaction
+from django.db import close_old_connections, connection
 from django.test import Client
 from django.utils import timezone
 
@@ -18,7 +18,9 @@ from pyracast.accounts.models import Membership, Tenant, WorkspaceRole
 from pyracast.errors import DomainError
 from pyracast.forecasts.history import HISTORY_SELECTION_POLICY
 from pyracast.forecasts.validation import validate_binding
-from pyracast.metering.models import EicLookup, EpiasConnection
+from pyracast.metering.code_state import plant_code_state
+from pyracast.metering.models import EpiasConnection, PlantCodeProposal
+from pyracast.metering.plant_codes import propose_code, remove_code
 from pyracast.plants.activation import activate_calibration, reset_calibration
 from pyracast.plants.approval import approve_region
 from pyracast.plants.capacity import Values
@@ -34,19 +36,16 @@ from pyracast.plants.models import (
 )
 from pyracast.plants.operations import (
     create_plant,
-    lock_plant_for_parameter_edit,
     request_calibration,
     revise_plant,
-    save_locked_plant_parameters,
 )
-from pyracast.plants.parameters import PlantParameters, declared_parameters
+from pyracast.plants.parameters import PlantParameters
 from pyracast.plants.production_changes import (
     ObservationImportResult,
     ObservationInput,
     import_observations,
 )
 from pyracast.regions.models import AuditEvent, Region
-from pyracast.regions.operations import submit_region
 from tests.support.domain import (
     NOW,
     FakeAdapter,
@@ -216,8 +215,6 @@ def test_configuration_revision_and_activation_history(monkeypatch: pytest.Monke
         {"measurement_basis": "dc"},
         {"mounting_type": "dual_axis"},
         {"mounting_type": "unknown"},
-        {"eic": "48W"},
-        {"eic": "48W00000000012_4"},
     ],
 )
 def test_invalid_configuration_is_atomic(
@@ -263,14 +260,17 @@ def test_declaration_revisions_keep_the_previously_saved_values(
         system.region.pk,
         plant.pk,
         PlantParameters(
-            name="Fixed", production_start=start, mounting_type="fixed", eic="40W0000000000014"
+            name="Fixed",
+            production_start=start,
+            mounting_type="fixed",
+            inverter_capacity_mw=90,
         ),
     ).current_configuration
     assert fixed is not None
-    assert (fixed.production_start, fixed.mounting_type, fixed.eic) == (
+    assert (fixed.production_start, fixed.mounting_type, fixed.inverter_capacity_mw) == (
         start,
         "fixed",
-        "40W0000000000014",
+        90,
     )
     tracking = revise_plant(
         Member(system.member),
@@ -293,7 +293,7 @@ def test_declaration_revisions_keep_the_previously_saved_values(
     assert (fixed.production_start, fixed.mounting_type, fixed.eic) == (
         start,
         "fixed",
-        "40W0000000000014",
+        "",
     )
 
 
@@ -735,6 +735,8 @@ CONFIGURATION_FIELDS_OUTSIDE_SAVE = {
     "timezone",
     "binding",
     "revision",
+    "eic",
+    "code_run",
     "created_by",
     "created_at",
 }
@@ -745,7 +747,6 @@ CONFIGURATION_FIELD_CHANGES: dict[str, Callable[[System, Plant], dict[str, Any]]
     "production_start": lambda system, plant: {
         "production_start": declared_start(plant) - timedelta(days=1)
     },
-    "eic": lambda system, plant: {"eic": "40W0000000000014"},
     "measurement_basis": lambda system, plant: {"measurement_basis": "ac_generation"},
 }
 
@@ -961,48 +962,55 @@ def test_each_configuration_event_names_the_fields_its_save_changed(
     ]
 
 
-@pytest.mark.parametrize(
-    ("eic", "cause"), [("", "code_removed"), ("40W0000000000014", "plant_code_changed")]
-)
-def test_a_workspace_code_change_disconnects_the_meter_with_its_cause_and_person(
-    monkeypatch: pytest.MonkeyPatch, eic: str, cause: str
+def test_a_workspace_code_removal_disconnects_the_meter_with_its_cause_and_person(
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from pyracast.metering.models import EicLookup, EpiasConnection
     from tests.support.metering import PROVIDER_PLANT, connect
 
     system, plant = make_plant(monkeypatch, eic=PROVIDER_PLANT.eic or "")
     connect(plant, system.admin)
-    parameters = PlantParameters(
-        production_start=declared_start(plant), mounting_type="fixed", name="Plant", eic=eic
-    )
-    recorded = EicLookup.record_declaration
+    version = plant_code_state(plant).version
 
-    def fail_later(*arguments: Any) -> None:
+    def fail_later(*_arguments: Any, **_kwargs: Any) -> None:
         raise RuntimeError("after the events")
 
-    monkeypatch.setattr(EicLookup, "record_declaration", fail_later)
+    monkeypatch.setattr("pyracast.metering.plant_codes.record_plant_event", fail_later)
     with pytest.raises(RuntimeError):
-        save_as_member(system, plant, parameters)
+        remove_code(
+            Member(system.member),
+            system.tenant.pk,
+            system.region.pk,
+            plant.pk,
+            code=PROVIDER_PLANT.eic or "",
+            expected_version=version,
+        )
     assert not PlantEvent.objects.filter(
-        action__in=("epias_disconnected", "plant_renamed"), plant=plant
+        action__in=("epias_disconnected", "plant_code_removed"), plant=plant
     ).exists()
     assert len(configuration_events(plant)) == 1
     assert EpiasConnection.objects.get(plant=plant).enabled
 
-    monkeypatch.setattr(EicLookup, "record_declaration", recorded)
-    save_as_member(system, plant, parameters)
+    monkeypatch.undo()
+    remove_code(
+        Member(system.member),
+        system.tenant.pk,
+        system.region.pk,
+        plant.pk,
+        code=PROVIDER_PLANT.eic or "",
+        expected_version=version,
+    )
 
     event = PlantEvent.objects.get(plant=plant, action="epias_disconnected")
     assert (event.actor_id, event.details["origin"], event.details["cause"]) == (
         system.member.pk,
         "workspace",
-        cause,
+        "code_removed",
     )
     assert not EpiasConnection.objects.get(plant=plant).reconnect_required
 
 
 def test_every_access_names_who_acted_and_in_which_role(monkeypatch: pytest.MonkeyPatch) -> None:
-    from pyracast.accounts.authorization import ActedBy, Support, VisitAct
+    from pyracast.accounts.authorization import Support, VisitAct
     from pyracast.accounts.models import SupportVisit
 
     system, _ = make_plant(monkeypatch)
@@ -1030,10 +1038,9 @@ STORED_MISTYPED = "40W0000000000015"
 
 def stored_code(monkeypatch: pytest.MonkeyPatch) -> tuple[System, Plant, Client, str]:
     system, plant = make_plant(monkeypatch)
-    PlantConfiguration.objects.filter(plant=plant).update(eic=STORED_MISTYPED)
-    EicLookup.objects.create(
+    PlantConfiguration.objects.filter(plant=plant).update(eic=STORED_MISTYPED, code_run=1)
+    PlantCodeProposal.objects.create(
         plant=plant,
-        parameters_revision=plant.parameters_revision,
         eic=STORED_MISTYPED,
         available_at=NOW,
     )
@@ -1056,7 +1063,6 @@ def settings_save(client: Client, path: str, plant: Plant, **changes: object) ->
         "name": plant.name,
         "mounting_type": "fixed",
         "production_start": declared_start(plant).isoformat(),
-        "eic": STORED_MISTYPED,
         "expected_revision": plant.parameters_revision,
         **changes,
     }
@@ -1066,7 +1072,7 @@ def settings_save(client: Client, path: str, plant: Plant, **changes: object) ->
 def lookups_and_connection(plant: Plant) -> tuple[list[tuple[str, bool]], tuple[str, bool, int]]:
     lookups = [
         (lookup.eic, lookup.retired_at is None)
-        for lookup in EicLookup.objects.filter(plant=plant).order_by("pk")
+        for lookup in PlantCodeProposal.objects.filter(plant=plant).order_by("pk")
     ]
     connection = EpiasConnection.objects.get(plant=plant)
     return lookups, (connection.eic, connection.enabled, connection.revision)
@@ -1082,7 +1088,10 @@ def test_a_save_that_keeps_a_stored_plant_code_never_checks_it(
     response = settings_save(client, path, plant, **change)
 
     assert response.status_code == 200, response.content
-    assert response.json()["current_configuration"]["eic"] == STORED_MISTYPED
+    assert response.json()["market_code"] == {"code": STORED_MISTYPED, "registered_name": "Plant"}
+    plant.refresh_from_db()
+    assert plant.current_configuration is not None
+    assert plant.current_configuration.eic == STORED_MISTYPED
     assert lookups_and_connection(plant) == before
 
 
@@ -1091,22 +1100,30 @@ def test_a_new_plant_code_is_checked_even_when_it_was_stored_before(
 ) -> None:
     _, plant, client, path = stored_code(monkeypatch)
     before = lookups_and_connection(plant)
-    revision = plant.parameters_revision
+    code_path = f"{path}code/"
+    version = client.get(code_path).json()["version"]
 
-    refused = settings_save(client, path, plant, eic="40W0000000000025")
+    refused = client.post(
+        code_path,
+        {"operation": "propose", "code": "40W0000000000025", "expected_version": version},
+        content_type="application/json",
+    )
 
     assert refused.status_code == 400, refused.content
-    assert refused.json()["fields"] == {"eic": MISTYPED}
-    plant.refresh_from_db()
-    assert plant.parameters_revision == revision
+    assert refused.json()["fields"] == {"code": MISTYPED}
     assert lookups_and_connection(plant) == before
-    assert settings_save(client, path, plant, eic="40W0000000000014").status_code == 200
-    returned = settings_save(client, path, plant, eic=STORED_MISTYPED)
+    EpiasConnection.objects.filter(plant=plant).update(eic="40W0000000000014")
+    version2 = client.get(code_path).json()["version"]
+    returned = client.post(
+        code_path,
+        {"operation": "propose", "code": STORED_MISTYPED, "expected_version": version2},
+        content_type="application/json",
+    )
     assert returned.status_code == 400, returned.content
-    assert returned.json()["fields"] == {"eic": MISTYPED}
+    assert returned.json()["fields"] == {"code": MISTYPED}
 
 
-def test_approval_keeps_a_submitted_plant_code_without_checking_it(
+def test_approval_keeps_a_proposed_plant_code_without_checking_it(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(timezone, "now", lambda: NOW)
@@ -1118,14 +1135,15 @@ def test_approval_keeps_a_submitted_plant_code_without_checking_it(
         PlantParameters(production_start=date(2025, 10, 23), mounting_type="fixed", name="Plant"),
         Values(100, 130, date(2025, 10, 23)),
     )
-    PlantSubmission.objects.filter(plant=plant).update(eic=STORED_MISTYPED)
+    proposal = PlantCodeProposal.objects.create(plant=plant, eic=STORED_MISTYPED, available_at=NOW)
     validate_binding(system.admin, system.binding.pk, FakeAdapter(), NOW - timedelta(hours=1))
 
     approve_region(system.admin, system.region.pk, system.binding.pk, NOW)
 
     plant.refresh_from_db()
     assert plant.current_configuration is not None
-    assert plant.current_configuration.eic == STORED_MISTYPED
+    assert plant.current_configuration.eic == ""
+    assert PlantCodeProposal.objects.open().filter(pk=proposal.pk, eic=STORED_MISTYPED).exists()
 
 
 def refuse_any_code_lock(*codes: str) -> None:
@@ -1136,57 +1154,54 @@ def test_the_writer_refuses_a_mistyped_new_code_before_it_locks_any_code(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     system, plant = make_plant(monkeypatch)
-    other = submit_region(
-        Member(system.member), system.tenant.pk, name="Second", latitude=41, longitude=30
-    )
-    mistyped = PlantParameters(
-        production_start=declared_start(plant),
-        mounting_type="fixed",
-        name="Plant",
-        eic=STORED_MISTYPED,
-    )
-    monkeypatch.setattr(EicLookup, "lock_codes", refuse_any_code_lock)
+    version = plant_code_state(plant).version
+    monkeypatch.setattr("pyracast.metering.plant_codes.lock_metering_codes", refuse_any_code_lock)
 
-    with pytest.raises(DomainError) as created:
-        create_plant(Member(system.member), system.tenant.pk, other.pk, mistyped, Values(100, 130))
-    with pytest.raises(DomainError) as revised:
-        save_as_member(system, plant, mistyped)
+    with pytest.raises(DomainError) as refused:
+        propose_code(
+            Member(system.member),
+            system.tenant.pk,
+            system.region.pk,
+            plant.pk,
+            code=STORED_MISTYPED,
+            expected_version=version,
+        )
 
-    assert [(error.value.field, error.value.messages) for error in (created, revised)] == [
-        ("eic", [MISTYPED]),
-        ("eic", [MISTYPED]),
-    ]
-    assert list(Plant.objects.values_list("pk", flat=True)) == [plant.pk]
-    assert not EicLookup.objects.exists()
+    assert (refused.value.field, refused.value.messages) == ("code", [MISTYPED])
+    assert not PlantCodeProposal.objects.exists()
 
 
-@pytest.mark.parametrize("code_changes", [True, False])
 @pytest.mark.parametrize("role", [ActingRole.WORKSPACE, ActingRole.SUPPORT_VISIT])
 def test_only_the_platform_administrator_confirms_a_plant_code_as_registered(
-    monkeypatch: pytest.MonkeyPatch, role: ActingRole, code_changes: bool
+    monkeypatch: pytest.MonkeyPatch, role: ActingRole
 ) -> None:
+    from pyracast.accounts.authorization import Support, VisitAct
+    from pyracast.accounts.models import SupportVisit
+    from pyracast.errors import ForbiddenError
+
     system, plant = make_plant(monkeypatch)
-    mistyped = PlantParameters(
-        production_start=declared_start(plant),
-        mounting_type="fixed",
-        name="Plant",
-        eic=STORED_MISTYPED,
-    )
-    with transaction.atomic():
-        region = Region.objects.select_for_update().get(pk=system.region.pk)
-        locked = lock_plant_for_parameter_edit(plant.pk, region)
-        saved = mistyped if code_changes else declared_parameters(locked)
-        assert saved is not None
-        with pytest.raises(ValueError, match="platform administrator"):
-            save_locked_plant_parameters(
-                ActedBy(system.member, role),
-                locked,
-                region,
-                saved,
-                None,
-                earliest_day=None,
-                eic_confirmed_as_registered=True,
-            )
-    plant.refresh_from_db()
-    assert plant.current_configuration is not None
-    assert plant.current_configuration.eic == ""
+    version = plant_code_state(plant).version
+    if role == ActingRole.WORKSPACE:
+        access: Member | Support = Member(system.member)
+    else:
+        visit = SupportVisit.objects.create(
+            user=system.admin,
+            tenant_id=system.tenant.pk,
+            workspace=system.tenant.name,
+            reason="Test",
+            session_digest="a" * 64,
+            started_at=NOW,
+            ends_at=NOW + timedelta(minutes=30),
+        )
+        access = Support(visit, VisitAct("POST", "plant_code", system.region.pk))
+    with pytest.raises(ForbiddenError):
+        propose_code(
+            access,
+            system.tenant.pk,
+            system.region.pk,
+            plant.pk,
+            code=STORED_MISTYPED,
+            expected_version=version,
+            confirmed_as_registered=True,
+        )
+    assert not PlantCodeProposal.objects.exists()

@@ -1,6 +1,7 @@
 from threading import Lock
 from typing import Any, cast
 
+from django.db import transaction
 from django.db.models import Model, QuerySet
 from django.http import HttpResponse
 from django.shortcuts import get_object_or_404
@@ -20,6 +21,7 @@ from pyracast.metering.official_schedules import (
     official_schedule_configured,
     official_schedule_hours,
 )
+from pyracast.metering.plant_codes import propose_code, workspace_code_state
 from pyracast.method_forecasts.capacity_save import save_capacity
 from pyracast.method_forecasts.plan_replay import verified_plan_replays
 from pyracast.plants import operations
@@ -108,13 +110,27 @@ class PlantsView(ScopedView[Plant]):
         self.get_queryset()
         data = PlantInput(data=request.data)
         data.is_valid(raise_exception=True)
-        plant = operations.create_plant(
-            access_of(request._request),
-            kwargs["tenant_id"],
-            kwargs["region_id"],
-            data.parameters(),
-            data.capacity_values(),
-        )
+        eic = data.validated_data.get("eic", "")
+        access = access_of(request._request)
+        with transaction.atomic():
+            plant = operations.create_plant(
+                access,
+                kwargs["tenant_id"],
+                kwargs["region_id"],
+                data.parameters(),
+                data.capacity_values(),
+            )
+            if eic:
+                propose_code(
+                    access,
+                    kwargs["tenant_id"],
+                    kwargs["region_id"],
+                    plant.pk,
+                    eic,
+                    workspace_code_state(plant).version,
+                    from_creation=True,
+                    field="eic",
+                )
         return Response(PlantOutput(plant).data, status=201)
 
 

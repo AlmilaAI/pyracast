@@ -2712,6 +2712,222 @@
                 }
             }
         },
+        "/api/tenants/{tenant_id}/regions/{region_id}/plants/{plant_id}/code/": {
+            "get": {
+                "operationId": "tenants_regions_plants_code_retrieve",
+                "parameters": [
+                    {
+                        "in": "path",
+                        "name": "plant_id",
+                        "schema": {
+                            "type": "integer"
+                        },
+                        "required": true
+                    },
+                    {
+                        "in": "path",
+                        "name": "region_id",
+                        "schema": {
+                            "type": "integer"
+                        },
+                        "required": true
+                    },
+                    {
+                        "in": "path",
+                        "name": "tenant_id",
+                        "schema": {
+                            "type": "integer"
+                        },
+                        "required": true
+                    }
+                ],
+                "tags": ["tenants"],
+                "security": [
+                    {
+                        "cookieAuth": []
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/PlantCodeOutput"
+                                }
+                            }
+                        },
+                        "description": ""
+                    },
+                    "401": {
+                        "description": "Sign-in is required.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Access was refused.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "The addressed item or page does not exist.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "default": {
+                        "description": "API failure.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            "post": {
+                "operationId": "tenants_regions_plants_code_create",
+                "parameters": [
+                    {
+                        "in": "path",
+                        "name": "plant_id",
+                        "schema": {
+                            "type": "integer"
+                        },
+                        "required": true
+                    },
+                    {
+                        "in": "path",
+                        "name": "region_id",
+                        "schema": {
+                            "type": "integer"
+                        },
+                        "required": true
+                    },
+                    {
+                        "in": "path",
+                        "name": "tenant_id",
+                        "schema": {
+                            "type": "integer"
+                        },
+                        "required": true
+                    }
+                ],
+                "tags": ["tenants"],
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/PlantCodeOperationInput"
+                            }
+                        }
+                    },
+                    "required": true
+                },
+                "security": [
+                    {
+                        "cookieAuth": []
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/PlantCodeOutput"
+                                }
+                            }
+                        },
+                        "description": ""
+                    },
+                    "409": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/PlantCodeConflict"
+                                }
+                            }
+                        },
+                        "description": ""
+                    },
+                    "400": {
+                        "description": "The request input was refused.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Sign-in is required.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Access was refused.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "The addressed item or page does not exist.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "415": {
+                        "description": "Send the request as JSON.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "default": {
+                        "description": "API failure.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
         "/api/tenants/{tenant_id}/regions/{region_id}/plants/{plant_id}/days/": {
             "get": {
                 "operationId": "tenants_regions_plants_days_retrieve",
@@ -5945,6 +6161,35 @@
     },
     "components": {
         "schemas": {
+            "AcceptedPlantCodeProposalOutput": {
+                "type": "object",
+                "properties": {
+                    "state": {
+                        "type": "string",
+                        "readOnly": true
+                    },
+                    "id": {
+                        "type": "integer",
+                        "minimum": 1
+                    },
+                    "code": {
+                        "type": "string"
+                    },
+                    "registered_name": {
+                        "type": "string"
+                    },
+                    "awaits_approval": {
+                        "type": "boolean"
+                    }
+                },
+                "required": [
+                    "awaits_approval",
+                    "code",
+                    "id",
+                    "registered_name",
+                    "state"
+                ]
+            },
             "AddedAddressOutput": {
                 "type": "object",
                 "properties": {
@@ -6114,7 +6359,7 @@
                 "type": "object",
                 "properties": {
                     "operation": {
-                        "$ref": "#/components/schemas/OperationEnum"
+                        "$ref": "#/components/schemas/CapacityOperationInputOperationEnum"
                     },
                     "revision": {
                         "type": "integer",
@@ -6147,6 +6392,11 @@
                     }
                 },
                 "required": ["operation", "revision"]
+            },
+            "CapacityOperationInputOperationEnum": {
+                "enum": ["add", "correct", "delete"],
+                "type": "string",
+                "description": "* `add` - add\n* `correct` - correct\n* `delete` - delete"
             },
             "CapacityOutput": {
                 "type": "object",
@@ -6481,6 +6731,23 @@
                     "unread"
                 ]
             },
+            "CheckingPlantCodeProposalOutput": {
+                "type": "object",
+                "properties": {
+                    "state": {
+                        "type": "string",
+                        "readOnly": true
+                    },
+                    "id": {
+                        "type": "integer",
+                        "minimum": 1
+                    },
+                    "code": {
+                        "type": "string"
+                    }
+                },
+                "required": ["code", "id", "state"]
+            },
             "CollectionEndpointEnum": {
                 "enum": [
                     "forecasts",
@@ -6580,11 +6847,6 @@
                         "readOnly": true,
                         "title": "Production start date"
                     },
-                    "eic": {
-                        "type": "string",
-                        "readOnly": true,
-                        "title": "EIC code"
-                    },
                     "created_at": {
                         "type": "string",
                         "format": "date-time",
@@ -6593,7 +6855,6 @@
                 },
                 "required": [
                     "created_at",
-                    "eic",
                     "id",
                     "inverter_capacity_mw",
                     "measurement_basis",
@@ -6926,11 +7187,12 @@
                     "calibration_not_activatable",
                     "review_reason_required",
                     "plant_parameters_changed",
+                    "plant_code_changed",
                     "capacity_entry_changed",
                     "plant_edit_blocked"
                 ],
                 "type": "string",
-                "description": "* `invalid_request` - Invalid Request\n* `bad_request` - Bad Request\n* `session_ended` - Session Ended\n* `session_changed` - Session Changed\n* `not_authenticated` - Not Authenticated\n* `csrf_failed` - Csrf Failed\n* `permission_denied` - Permission Denied\n* `invalid_proxy_headers` - Invalid Proxy Headers\n* `membership_required` - Membership Required\n* `support_ended` - Support Ended\n* `support_read_only` - Support Read Only\n* `passkey_required` - Passkey Required\n* `workspace_admin_required` - Workspace Admin Required\n* `admin_edits_directly` - Admin Edits Directly\n* `platform_admin_required` - Platform Admin Required\n* `invitation_email_unverified` - Invitation Email Unverified\n* `not_found` - Not Found\n* `method_not_allowed` - Method Not Allowed\n* `not_acceptable` - Not Acceptable\n* `unsupported_media_type` - Unsupported Media Type\n* `conflict` - Conflict\n* `throttled` - Throttled\n* `session_busy` - Session Busy\n* `invitation_rate_limited` - Invitation Rate Limited\n* `provider_throttled` - Provider Throttled\n* `quota_exhausted` - Quota Exhausted\n* `server_error` - Server Error\n* `provider_unavailable` - Provider Unavailable\n* `busy` - Busy\n* `database_conflict` - Database Conflict\n* `request_timeout` - Request Timeout\n* `provider_authentication_failed` - Provider Authentication Failed\n* `maintenance` - Maintenance\n* `request_too_large` - Request Too Large\n* `forecast_sources_changed` - Forecast Sources Changed\n* `configuration_unavailable` - Configuration Unavailable\n* `location_already_has_plant` - Location Already Has Plant\n* `plant_submission_required` - Plant Submission Required\n* `estimated_actuals_unavailable` - Estimated Actuals Unavailable\n* `location_unchanged` - Location Unchanged\n* `location_already_exists` - Location Already Exists\n* `calculation_out_of_range` - Calculation Out Of Range\n* `trash_retention_expired` - Trash Retention Expired\n* `date_out_of_range` - Date Out Of Range\n* `incident_closed` - Incident Closed\n* `incident_overlap` - Incident Overlap\n* `incident_starts_in_future` - Incident Starts In Future\n* `incident_ends_before_start` - Incident Ends Before Start\n* `incident_ends_in_future` - Incident Ends In Future\n* `incident_capacity_exceeded` - Incident Capacity Exceeded\n* `production_implausible` - Production Implausible\n* `invitation_unavailable` - Invitation Unavailable\n* `platform_account_cannot_join` - Platform Account Cannot Join\n* `invitation_member_exists` - Invitation Member Exists\n* `workspace_admin_not_removable` - Workspace Admin Not Removable\n* `member_unavailable` - Member Unavailable\n* `region_revision_changed` - Region Revision Changed\n* `location_change_already_pending` - Location Change Already Pending\n* `location_change_already_reviewed` - Location Change Already Reviewed\n* `incident_revision_changed` - Incident Revision Changed\n* `outage_candidate_changed` - Outage Candidate Changed\n* `outage_candidate_unrelated` - Outage Candidate Unrelated\n* `idempotency_key_reused` - Idempotency Key Reused\n* `pending_request_limit` - Pending Request Limit\n* `production_revision_changed` - Production Revision Changed\n* `production_plan_conflict` - Production Plan Conflict\n* `request_already_closed` - Request Already Closed\n* `request_conflict` - Request Conflict\n* `review_context_changed` - Review Context Changed\n* `workspace_admin_changed` - Workspace Admin Changed\n* `reminder_time_required` - Reminder Time Required\n* `duplicate_reminder_times` - Duplicate Reminder Times\n* `too_many_reminder_times` - Too Many Reminder Times\n* `recipient_required` - Recipient Required\n* `duplicate_recipients` - Duplicate Recipients\n* `recipient_limit_exceeded` - Recipient Limit Exceeded\n* `reminder_schedule_changed` - Reminder Schedule Changed\n* `reminder_disclosure_changed` - Reminder Disclosure Changed\n* `plant_not_approved` - Plant Not Approved\n* `configuration_changed` - Configuration Changed\n* `production_source_changed` - Production Source Changed\n* `outage_history_changed` - Outage History Changed\n* `incumbent_changed` - Incumbent Changed\n* `calibration_not_activatable` - Calibration Not Activatable\n* `review_reason_required` - Review Reason Required\n* `plant_parameters_changed` - Plant Parameters Changed\n* `capacity_entry_changed` - Capacity Entry Changed\n* `plant_edit_blocked` - Plant Edit Blocked"
+                "description": "* `invalid_request` - Invalid Request\n* `bad_request` - Bad Request\n* `session_ended` - Session Ended\n* `session_changed` - Session Changed\n* `not_authenticated` - Not Authenticated\n* `csrf_failed` - Csrf Failed\n* `permission_denied` - Permission Denied\n* `invalid_proxy_headers` - Invalid Proxy Headers\n* `membership_required` - Membership Required\n* `support_ended` - Support Ended\n* `support_read_only` - Support Read Only\n* `passkey_required` - Passkey Required\n* `workspace_admin_required` - Workspace Admin Required\n* `admin_edits_directly` - Admin Edits Directly\n* `platform_admin_required` - Platform Admin Required\n* `invitation_email_unverified` - Invitation Email Unverified\n* `not_found` - Not Found\n* `method_not_allowed` - Method Not Allowed\n* `not_acceptable` - Not Acceptable\n* `unsupported_media_type` - Unsupported Media Type\n* `conflict` - Conflict\n* `throttled` - Throttled\n* `session_busy` - Session Busy\n* `invitation_rate_limited` - Invitation Rate Limited\n* `provider_throttled` - Provider Throttled\n* `quota_exhausted` - Quota Exhausted\n* `server_error` - Server Error\n* `provider_unavailable` - Provider Unavailable\n* `busy` - Busy\n* `database_conflict` - Database Conflict\n* `request_timeout` - Request Timeout\n* `provider_authentication_failed` - Provider Authentication Failed\n* `maintenance` - Maintenance\n* `request_too_large` - Request Too Large\n* `forecast_sources_changed` - Forecast Sources Changed\n* `configuration_unavailable` - Configuration Unavailable\n* `location_already_has_plant` - Location Already Has Plant\n* `plant_submission_required` - Plant Submission Required\n* `estimated_actuals_unavailable` - Estimated Actuals Unavailable\n* `location_unchanged` - Location Unchanged\n* `location_already_exists` - Location Already Exists\n* `calculation_out_of_range` - Calculation Out Of Range\n* `trash_retention_expired` - Trash Retention Expired\n* `date_out_of_range` - Date Out Of Range\n* `incident_closed` - Incident Closed\n* `incident_overlap` - Incident Overlap\n* `incident_starts_in_future` - Incident Starts In Future\n* `incident_ends_before_start` - Incident Ends Before Start\n* `incident_ends_in_future` - Incident Ends In Future\n* `incident_capacity_exceeded` - Incident Capacity Exceeded\n* `production_implausible` - Production Implausible\n* `invitation_unavailable` - Invitation Unavailable\n* `platform_account_cannot_join` - Platform Account Cannot Join\n* `invitation_member_exists` - Invitation Member Exists\n* `workspace_admin_not_removable` - Workspace Admin Not Removable\n* `member_unavailable` - Member Unavailable\n* `region_revision_changed` - Region Revision Changed\n* `location_change_already_pending` - Location Change Already Pending\n* `location_change_already_reviewed` - Location Change Already Reviewed\n* `incident_revision_changed` - Incident Revision Changed\n* `outage_candidate_changed` - Outage Candidate Changed\n* `outage_candidate_unrelated` - Outage Candidate Unrelated\n* `idempotency_key_reused` - Idempotency Key Reused\n* `pending_request_limit` - Pending Request Limit\n* `production_revision_changed` - Production Revision Changed\n* `production_plan_conflict` - Production Plan Conflict\n* `request_already_closed` - Request Already Closed\n* `request_conflict` - Request Conflict\n* `review_context_changed` - Review Context Changed\n* `workspace_admin_changed` - Workspace Admin Changed\n* `reminder_time_required` - Reminder Time Required\n* `duplicate_reminder_times` - Duplicate Reminder Times\n* `too_many_reminder_times` - Too Many Reminder Times\n* `recipient_required` - Recipient Required\n* `duplicate_recipients` - Duplicate Recipients\n* `recipient_limit_exceeded` - Recipient Limit Exceeded\n* `reminder_schedule_changed` - Reminder Schedule Changed\n* `reminder_disclosure_changed` - Reminder Disclosure Changed\n* `plant_not_approved` - Plant Not Approved\n* `configuration_changed` - Configuration Changed\n* `production_source_changed` - Production Source Changed\n* `outage_history_changed` - Outage History Changed\n* `incumbent_changed` - Incumbent Changed\n* `calibration_not_activatable` - Calibration Not Activatable\n* `review_reason_required` - Review Reason Required\n* `plant_parameters_changed` - Plant Parameters Changed\n* `plant_code_changed` - Plant Code Changed\n* `capacity_entry_changed` - Capacity Entry Changed\n* `plant_edit_blocked` - Plant Edit Blocked"
             },
             "ForecastDayOutput": {
                 "type": "object",
@@ -7103,6 +7365,26 @@
                     }
                 },
                 "required": ["forecast_id", "mode", "options", "rule"]
+            },
+            "FoundPlantCodeProposalOutput": {
+                "type": "object",
+                "properties": {
+                    "state": {
+                        "type": "string",
+                        "readOnly": true
+                    },
+                    "id": {
+                        "type": "integer",
+                        "minimum": 1
+                    },
+                    "code": {
+                        "type": "string"
+                    },
+                    "registered_name": {
+                        "type": "string"
+                    }
+                },
+                "required": ["code", "id", "registered_name", "state"]
             },
             "FreshnessEnum": {
                 "enum": ["fresh", "stale", "missing", "archived"],
@@ -7838,6 +8120,26 @@
                 },
                 "required": ["language"]
             },
+            "LivePlantCodeConnectionOutput": {
+                "type": "object",
+                "properties": {
+                    "state": {
+                        "type": "string",
+                        "readOnly": true
+                    },
+                    "code": {
+                        "type": "string"
+                    },
+                    "registered_name": {
+                        "type": "string"
+                    },
+                    "revision": {
+                        "type": "integer",
+                        "minimum": 1
+                    }
+                },
+                "required": ["code", "registered_name", "revision", "state"]
+            },
             "LocationChangeInput": {
                 "type": "object",
                 "properties": {
@@ -7971,6 +8273,18 @@
                     }
                 ]
             },
+            "MarketCodeOutput": {
+                "type": "object",
+                "properties": {
+                    "code": {
+                        "type": "string"
+                    },
+                    "registered_name": {
+                        "type": "string"
+                    }
+                },
+                "required": ["code", "registered_name"]
+            },
             "MeasurementBasisEnum": {
                 "enum": ["net_export", "ac_generation"],
                 "type": "string",
@@ -8049,6 +8363,60 @@
                 "enum": ["fixed", "tracking"],
                 "type": "string",
                 "description": "* `fixed` - Fixed\n* `tracking` - Single-axis tracking"
+            },
+            "NeedsReviewPlantCodeProposalOutput": {
+                "type": "object",
+                "properties": {
+                    "state": {
+                        "type": "string",
+                        "readOnly": true
+                    },
+                    "id": {
+                        "type": "integer",
+                        "minimum": 1
+                    },
+                    "code": {
+                        "type": "string"
+                    }
+                },
+                "required": ["code", "id", "state"]
+            },
+            "NoPlantCodeConnectionOutput": {
+                "type": "object",
+                "properties": {
+                    "state": {
+                        "type": "string",
+                        "readOnly": true
+                    }
+                },
+                "required": ["state"]
+            },
+            "NoPlantCodeProposalOutput": {
+                "type": "object",
+                "properties": {
+                    "state": {
+                        "type": "string",
+                        "readOnly": true
+                    }
+                },
+                "required": ["state"]
+            },
+            "NotFoundPlantCodeProposalOutput": {
+                "type": "object",
+                "properties": {
+                    "state": {
+                        "type": "string",
+                        "readOnly": true
+                    },
+                    "id": {
+                        "type": "integer",
+                        "minimum": 1
+                    },
+                    "code": {
+                        "type": "string"
+                    }
+                },
+                "required": ["code", "id", "state"]
             },
             "NotificationDeliveryErrorEnum": {
                 "enum": [
@@ -8232,11 +8600,6 @@
                     }
                 },
                 "required": ["ends_at", "energy", "source", "starts_at"]
-            },
-            "OperationEnum": {
-                "enum": ["add", "correct", "delete"],
-                "type": "string",
-                "description": "* `add` - add\n* `correct` - correct\n* `delete` - delete"
             },
             "OriginEnum": {
                 "enum": ["editor", "csv_import"],
@@ -9372,6 +9735,113 @@
                 "type": "string",
                 "description": "* `available` - available\n* `unavailable` - unavailable"
             },
+            "PlantCodeConflict": {
+                "type": "object",
+                "properties": {
+                    "code": {
+                        "$ref": "#/components/schemas/ErrorCode"
+                    },
+                    "message": {
+                        "type": "string"
+                    },
+                    "current": {
+                        "$ref": "#/components/schemas/PlantCodeOutput"
+                    }
+                },
+                "required": ["code", "current", "message"]
+            },
+            "PlantCodeConnection": {
+                "oneOf": [
+                    {
+                        "$ref": "#/components/schemas/NoPlantCodeConnectionOutput"
+                    },
+                    {
+                        "$ref": "#/components/schemas/LivePlantCodeConnectionOutput"
+                    }
+                ],
+                "discriminator": {
+                    "propertyName": "state",
+                    "mapping": {
+                        "none": "#/components/schemas/NoPlantCodeConnectionOutput",
+                        "connected": "#/components/schemas/LivePlantCodeConnectionOutput",
+                        "held": "#/components/schemas/LivePlantCodeConnectionOutput"
+                    }
+                }
+            },
+            "PlantCodeOperationInput": {
+                "type": "object",
+                "properties": {
+                    "operation": {
+                        "$ref": "#/components/schemas/PlantCodeOperationInputOperationEnum"
+                    },
+                    "expected_version": {
+                        "type": "string",
+                        "maxLength": 64
+                    },
+                    "code": {
+                        "type": "string",
+                        "description": "16 characters once spaces and invisible characters are removed; letters are upper-cased."
+                    },
+                    "proposal_id": {
+                        "type": "integer",
+                        "minimum": 1
+                    }
+                },
+                "required": ["expected_version", "operation"]
+            },
+            "PlantCodeOperationInputOperationEnum": {
+                "enum": ["propose", "withdraw", "connect", "remove"],
+                "type": "string",
+                "description": "* `propose` - propose\n* `withdraw` - withdraw\n* `connect` - connect\n* `remove` - remove"
+            },
+            "PlantCodeOutput": {
+                "type": "object",
+                "properties": {
+                    "connection": {
+                        "$ref": "#/components/schemas/PlantCodeConnection"
+                    },
+                    "proposal": {
+                        "$ref": "#/components/schemas/PlantCodeProposal"
+                    },
+                    "version": {
+                        "type": "string"
+                    }
+                },
+                "required": ["connection", "proposal", "version"]
+            },
+            "PlantCodeProposal": {
+                "oneOf": [
+                    {
+                        "$ref": "#/components/schemas/NoPlantCodeProposalOutput"
+                    },
+                    {
+                        "$ref": "#/components/schemas/CheckingPlantCodeProposalOutput"
+                    },
+                    {
+                        "$ref": "#/components/schemas/NotFoundPlantCodeProposalOutput"
+                    },
+                    {
+                        "$ref": "#/components/schemas/NeedsReviewPlantCodeProposalOutput"
+                    },
+                    {
+                        "$ref": "#/components/schemas/FoundPlantCodeProposalOutput"
+                    },
+                    {
+                        "$ref": "#/components/schemas/AcceptedPlantCodeProposalOutput"
+                    }
+                ],
+                "discriminator": {
+                    "propertyName": "state",
+                    "mapping": {
+                        "none": "#/components/schemas/NoPlantCodeProposalOutput",
+                        "checking": "#/components/schemas/CheckingPlantCodeProposalOutput",
+                        "not_found": "#/components/schemas/NotFoundPlantCodeProposalOutput",
+                        "needs_review": "#/components/schemas/NeedsReviewPlantCodeProposalOutput",
+                        "found": "#/components/schemas/FoundPlantCodeProposalOutput",
+                        "accepted": "#/components/schemas/AcceptedPlantCodeProposalOutput"
+                    }
+                }
+            },
             "PlantConflict": {
                 "type": "object",
                 "properties": {
@@ -9697,6 +10167,16 @@
                         "readOnly": true,
                         "description": "The declared values: those awaiting approval, else the current configuration."
                     },
+                    "market_code": {
+                        "allOf": [
+                            {
+                                "$ref": "#/components/schemas/MarketCodeOutput"
+                            }
+                        ],
+                        "nullable": true,
+                        "readOnly": true,
+                        "description": "The plant's live or held market code and registered name; null when none."
+                    },
                     "parameters_revision": {
                         "type": "integer",
                         "readOnly": true
@@ -9720,6 +10200,7 @@
                     "created_at",
                     "current_configuration",
                     "id",
+                    "market_code",
                     "name",
                     "parameters",
                     "parameters_revision",
@@ -9743,14 +10224,9 @@
                     "production_start": {
                         "type": "string",
                         "format": "date"
-                    },
-                    "eic": {
-                        "type": "string",
-                        "maxLength": 16
                     }
                 },
                 "required": [
-                    "eic",
                     "inverter_capacity_mw",
                     "measurement_basis",
                     "mounting_type",
@@ -9821,10 +10297,6 @@
                     "production_start": {
                         "type": "string",
                         "format": "date"
-                    },
-                    "eic": {
-                        "type": "string",
-                        "description": "16 characters once spaces and invisible characters are removed; letters are upper-cased."
                     },
                     "expected_revision": {
                         "type": "integer",

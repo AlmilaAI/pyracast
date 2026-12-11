@@ -23,7 +23,7 @@ from pyracast.connections.contracts import ProviderError
 from pyracast.connections.models import SiteBinding
 from pyracast.connections.setup import SetupOutcome, save_provider_setup
 from pyracast.epias import TIMEZONE
-from pyracast.errors import ConflictError, DomainError, ErrorCode
+from pyracast.errors import ConflictError, DomainError, ErrorCode, ForbiddenError
 from pyracast.forecasts.models import HistoricalReferenceImport
 from pyracast.forecasts.quota import QuotaExceededError, RequestDeferredError
 from pyracast.forecasts.validation import validate_binding
@@ -33,6 +33,12 @@ from pyracast.metering.operations import (
     disconnect_epias,
     reconnect_epias,
     retry_eic_lookup,
+)
+from pyracast.metering.plant_codes import (
+    connect_proposal,
+    plant_code_state,
+    propose_code,
+    remove_code,
 )
 from pyracast.method_forecasts.operator import (
     ProposedFacts,
@@ -55,11 +61,11 @@ from pyracast.plants.approval import (
 )
 from pyracast.plants.capacity import in_force, local_day, plant_capacity, row_state
 from pyracast.plants.models import MountingType, Plant, PlantSubmission
-from pyracast.plants.parameters import declaration
 from pyracast.platform_admin.forms import (
     BindingActionForm,
     EpiasConnectionForm,
-    EpiasRevisionForm,
+    EpiasProposeForm,
+    EpiasVersionForm,
     ProviderSetupForm,
     ReviewDecisionForm,
     WeatherHistoryRetryForm,
@@ -97,8 +103,19 @@ SETUP_REFUSED = gettext_lazy(
 )
 RELOAD_PLANT = "reload_plant"
 DECLARATION_CHANGED_CODE = "declaration_changed"
-QUEUED_PRODUCTION_ACTIONS = ("epias_connect", "epias_reconnect", "epias_retry")
-PRODUCTION_ACTIONS = (*QUEUED_PRODUCTION_ACTIONS, "epias_disconnect")
+QUEUED_PRODUCTION_ACTIONS = (
+    "epias_connect",
+    "epias_connect_proposal",
+    "epias_reconnect",
+    "epias_retry",
+    "epias_propose",
+)
+PRODUCTION_ACTIONS = (
+    *QUEUED_PRODUCTION_ACTIONS,
+    "epias_connect_proposal",
+    "epias_disconnect",
+    "epias_remove_code",
+)
 
 
 @dataclass(frozen=True)
@@ -111,7 +128,8 @@ class PlantPage:
     setup_form: ProviderSetupForm
     action_form: BindingActionForm
     epias_form: EpiasConnectionForm
-    epias_revision_form: EpiasRevisionForm
+    epias_version_form: EpiasVersionForm
+    epias_propose_form: EpiasProposeForm
     forecast_details: ProposedFacts | None
     facts_form: ForecastDetailsForm | None
 
@@ -166,8 +184,8 @@ def _page(request: HttpRequest, region_id: int, action: str | None) -> PlantPage
     )
     if connection is not None and primary_plant is not None:
         connection.plant = primary_plant
-    record = declaration(primary_plant) if primary_plant is not None else None
     data = form_data(request)
+    code_version = plant_code_state(primary_plant).version if primary_plant is not None else ""
     facts = None
     facts_form = None
     saves_facts = action == "save_forecast_details"
@@ -216,15 +234,19 @@ def _page(request: HttpRequest, region_id: int, action: str | None) -> PlantPage
         epias_form=EpiasConnectionForm(
             data if action == "epias_connect" else None,
             prefix="epias",
-            initial={
-                "expected_eic": record.eic if record else "",
-                "parameters_revision": primary_plant.parameters_revision if primary_plant else None,
-                "connection_revision": connection.revision if connection else None,
-            },
+            initial={"expected_version": code_version},
         ),
-        epias_revision_form=EpiasRevisionForm(
-            data if action in PRODUCTION_ACTIONS and action != "epias_connect" else None,
+        epias_version_form=EpiasVersionForm(
+            data
+            if action in PRODUCTION_ACTIONS and action not in ("epias_connect", "epias_propose")
+            else None,
             prefix="epias",
+            initial={"expected_version": code_version},
+        ),
+        epias_propose_form=EpiasProposeForm(
+            data if action == "epias_propose" else None,
+            prefix="epias_propose",
+            initial={"expected_version": code_version},
         ),
         forecast_details=facts,
         facts_form=facts_form,
@@ -370,7 +392,15 @@ def _epias(
             raise DomainError(ErrorCode.CONFIGURATION_UNAVAILABLE)
         return operation(page.plant)
     except DomainError as error:
-        form.add_error(None, " ".join(error.messages))
+        target = error.field if error.field in form.fields else None
+        form.add_error(target, " ".join(error.messages))
+    except ForbiddenError as error:
+        if error.code != ErrorCode.PERMISSION_DENIED:
+            raise
+        form.add_error(
+            None,
+            _("This code change is made in an editing support visit."),
+        )
     except ObjectDoesNotExist, ValidationError:
         form.add_error(
             None,
@@ -382,37 +412,89 @@ def _epias(
     return None
 
 
+def epias_propose(request: HttpRequest, page: PlantPage) -> Notice | None:
+    form = page.epias_propose_form
+
+    def propose(target_plant: Plant) -> Notice:
+        propose_code(
+            Platform(_actor(request)),
+            page.region.tenant_id,
+            page.region.pk,
+            target_plant.pk,
+            form.cleaned_data["eic"],
+            form.cleaned_data["expected_version"],
+            confirmed_as_registered=form.cleaned_data["eic_confirmed_as_registered"],
+            field="eic",
+        )
+        return messages.INFO, ""
+
+    return _epias(page, form, propose)
+
+
+def epias_connect_proposal(request: HttpRequest, page: PlantPage) -> Notice | None:
+    form = page.epias_version_form
+
+    def connect(target_plant: Plant) -> Notice:
+        proposal_id = form.cleaned_data["proposal_id"]
+        if proposal_id is None:
+            raise DomainError(ErrorCode.INVALID_REQUEST)
+        connect_proposal(
+            Platform(_actor(request)),
+            page.region.tenant_id,
+            page.region.pk,
+            target_plant.pk,
+            proposal_id,
+            form.cleaned_data["expected_version"],
+        )
+        return messages.SUCCESS, _("EPİAŞ connection updated.")
+
+    return _epias(page, form, connect)
+
+
 def epias_connect(request: HttpRequest, page: PlantPage) -> Notice | None:
     form = page.epias_form
 
     def connect(target_plant: Plant) -> Notice:
-        connect_epias(target_plant.pk, access=Platform(_actor(request)), **form.cleaned_data)
+        connect_epias(
+            target_plant.pk,
+            access=Platform(_actor(request)),
+            provider_plant_id=form.cleaned_data["provider_plant_id"],
+            expected_version=form.cleaned_data["expected_version"],
+            proposal_id=form.cleaned_data["proposal_id"],
+            settlement_plant_id=form.cleaned_data["settlement_plant_id"],
+        )
         return messages.INFO, ""
 
     return _epias(page, form, connect)
 
 
 def epias_reconnect(request: HttpRequest, page: PlantPage) -> Notice | None:
-    form = page.epias_revision_form
+    form = page.epias_version_form
 
     def reconnect(target_plant: Plant) -> Notice:
-        revision = form.cleaned_data["connection_revision"]
-        if revision is None:
-            raise DomainError(ErrorCode.CONFIGURATION_UNAVAILABLE)
-        reconnect_epias(target_plant.pk, access=Platform(_actor(request)), **form.cleaned_data)
+        reconnect_epias(
+            target_plant.pk,
+            access=Platform(_actor(request)),
+            expected_version=form.cleaned_data["expected_version"],
+            settlement_plant_id=form.cleaned_data["settlement_plant_id"],
+        )
         return messages.INFO, ""
 
     return _epias(page, form, reconnect)
 
 
 def epias_retry(request: HttpRequest, page: PlantPage) -> Notice | None:
-    form = page.epias_revision_form
+    form = page.epias_version_form
 
     def retry(target_plant: Plant) -> Notice:
+        proposal_id = form.cleaned_data["proposal_id"]
+        if proposal_id is None:
+            raise DomainError(ErrorCode.INVALID_REQUEST)
         retry_eic_lookup(
             target_plant.pk,
             access=Platform(_actor(request)),
-            parameters_revision=form.cleaned_data["parameters_revision"],
+            proposal_id=proposal_id,
+            expected_version=form.cleaned_data["expected_version"],
         )
         return messages.INFO, ""
 
@@ -420,14 +502,13 @@ def epias_retry(request: HttpRequest, page: PlantPage) -> Notice | None:
 
 
 def epias_disconnect(request: HttpRequest, page: PlantPage) -> Notice | None:
-    form = page.epias_revision_form
+    form = page.epias_version_form
 
     def disconnect(target_plant: Plant) -> Notice:
         if disconnect_epias(
             target_plant.pk,
             access=Platform(_actor(request)),
-            parameters_revision=form.cleaned_data["parameters_revision"],
-            connection_revision=form.cleaned_data["connection_revision"],
+            expected_version=form.cleaned_data["expected_version"],
         ):
             return messages.SUCCESS, _(
                 "EPİAŞ connection disconnected. Saved production remains available."
@@ -435,6 +516,26 @@ def epias_disconnect(request: HttpRequest, page: PlantPage) -> Notice | None:
         return messages.INFO, _("This plant is not connected to EPİAŞ.")
 
     return _epias(page, form, disconnect)
+
+
+def epias_remove_code(request: HttpRequest, page: PlantPage) -> Notice | None:
+    form = page.epias_version_form
+
+    def remove(target_plant: Plant) -> Notice:
+        code = form.cleaned_data["code"]
+        if not code:
+            raise DomainError(ErrorCode.INVALID_REQUEST)
+        remove_code(
+            Platform(_actor(request)),
+            page.region.tenant_id,
+            page.region.pk,
+            target_plant.pk,
+            code,
+            form.cleaned_data["expected_version"],
+        )
+        return messages.SUCCESS, _("Held EIC code removed.")
+
+    return _epias(page, form, remove)
 
 
 def save_forecast_details(request: HttpRequest, page: PlantPage) -> Notice | None:
@@ -456,10 +557,13 @@ ACTIONS: dict[str, Action] = {
     "configure": configure,
     "validate": validate,
     "approve": approve,
+    "epias_propose": epias_propose,
+    "epias_connect_proposal": epias_connect_proposal,
     "epias_connect": epias_connect,
     "epias_disconnect": epias_disconnect,
     "epias_reconnect": epias_reconnect,
     "epias_retry": epias_retry,
+    "epias_remove_code": epias_remove_code,
     "save_forecast_details": save_forecast_details,
 }
 
@@ -577,7 +681,8 @@ def _render(request: HttpRequest, site: PlatformAdminSite, page: PlantPage) -> T
             or page.action_form.has_error(NON_FIELD_ERRORS, DECLARATION_CHANGED_CODE)
             or stale_facts,
             "epias_form": page.epias_form,
-            "epias_revision_form": page.epias_revision_form,
+            "epias_version_form": page.epias_version_form,
+            "epias_propose_form": page.epias_propose_form,
             "epias_connection": page.epias_connection,
             "production": production_review(primary_plant, page.epias_connection, now),
             "plant": primary_plant,

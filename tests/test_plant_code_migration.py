@@ -1,3 +1,4 @@
+import json
 from datetime import UTC, date, datetime, timedelta
 from importlib import import_module
 from typing import Any
@@ -275,7 +276,8 @@ def _baseline_hourly_totals(
                     )
                     snap = cursor.fetchone()
                     if snap:
-                        for entry in snap[0]:
+                        readings = json.loads(snap[0]) if isinstance(snap[0], str) else snap[0]
+                        for entry in readings:
                             ps = datetime.fromisoformat(entry["period_start"])
                             hour = int((ps - day_start).total_seconds() // 3600)
                             if entry.get("total_mwh") is not None:
@@ -309,10 +311,10 @@ def test_p13_classification_migration_plan_parity_and_production_parity(
 
     conn_mgr = hist_apps.get_model("metering", "EpiasConnection")._default_manager
     rev_mgr = hist_apps.get_model("metering", "EpiasConnectionRevision")._default_manager
-    lookup_mgr = hist_apps.get_model("metering", "EicLookup")._default_manager
-    verif_mgr = hist_apps.get_model("metering", "EicVerification")._default_manager
+    lookup_mgr = hist_apps.get_app_config("metering").get_model("EicLookup")._default_manager
+    verif_mgr = hist_apps.get_app_config("metering").get_model("EicVerification")._default_manager
     cfg_mgr = hist_apps.get_model("plants", "PlantConfiguration")._default_manager
-    sub_mgr = hist_apps.get_model("plants", "PlantSubmission")._default_manager
+    sub_mgr = hist_apps.get_app_config("plants").get_model("PlantSubmission")._default_manager
     obs_mgr = hist_apps.get_model("plants", "ProductionObservation")._default_manager
     map_mgr = hist_apps.get_model("metering", "OfficialScheduleMapping")._default_manager
     basis_mgr = hist_apps.get_model("metering", "OfficialScheduleBasis")._default_manager
@@ -371,6 +373,7 @@ def test_p13_classification_migration_plan_parity_and_production_parity(
     _seed_snapshot(hist_apps, c1, c1_cfg, 1, day2, EpiasSourceKind.SETTLEMENT_INJECTION, 501, 12.0)
     _seed_snapshot(hist_apps, c1, c1_cfg, 2, day3, EpiasSourceKind.REALTIME_GENERATION, 102, 15.0)
     d4_start = local_day_bounds(day4, TIMEZONE.key)[0] + timedelta(hours=12)
+    monkeypatch.setattr(timezone, "now", lambda: t1 - timedelta(days=1))
     obs_pre = obs_mgr.create(
         plant_id=p1.pk,
         configuration_id=c1_cfg.pk,
@@ -381,7 +384,7 @@ def test_p13_classification_migration_plan_parity_and_production_parity(
         recorded_by_id=member.pk,
         is_current=False,
     )
-    obs_mgr.filter(pk=obs_pre.pk).update(created_at=t1 - timedelta(days=1))
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
     obs_post = obs_mgr.create(
         plant_id=p1.pk,
         configuration_id=c1_cfg.pk,
@@ -398,15 +401,17 @@ def test_p13_classification_migration_plan_parity_and_production_parity(
         starts_on=day1,
         source="epias_pms",
         connection_revision_id=c1_rev1.pk,
-        verified_revision_id=c1_rev2.pk,
+        verified_revision_id=c1_rev1.pk,
         plant_eic=VALID_CODES[0],
         pms_plant_id=102,
     )
+    map_mgr.filter(pk=m1.pk).update(verified_revision_id=c1_rev2.pk)
     basis_mgr.create(
         mapping_id=m1.pk,
         starts_on=day1,
         measurement_basis=MeasurementBasis.NET_EXPORT,
         confirmed_by_id=admin.pk,
+        confirmed_at=NOW,
     )
     os1 = osnap_mgr.create(
         mapping_id=m1.pk, target_date=day3, retrieved_at=NOW, content_sha256="b" * 64
@@ -773,6 +778,7 @@ def test_p13_classification_migration_plan_parity_and_production_parity(
         starts_on=day1,
         measurement_basis=MeasurementBasis.NET_EXPORT,
         confirmed_by_id=admin.pk,
+        confirmed_at=NOW,
     )
     os11 = osnap_mgr.create(
         mapping_id=m11.pk, target_date=day3, retrieved_at=NOW, content_sha256="c" * 64
@@ -852,12 +858,23 @@ def test_p13_classification_migration_plan_parity_and_production_parity(
         source="operator",
         recorded_by_id=member.pk,
     )
+    obs_d6_13_base = obs_mgr.create(
+        plant_id=p13.pk,
+        configuration_id=c13_cfg1.pk,
+        starts_at=d6_13,
+        ends_at=d6_13 + timedelta(hours=1),
+        energy_mwh=1.0,
+        is_current=False,
+        source="operator",
+        recorded_by_id=member.pk,
+    )
     obs_mgr.create(
         plant_id=p13.pk,
         configuration_id=c13_cfg1.pk,
         starts_at=d6_13,
         ends_at=d6_13 + timedelta(hours=1),
         energy_mwh=0.0,
+        supersedes_id=obs_d6_13_base.pk,
         is_reverted=True,
         source="operator",
         recorded_by_id=member.pk,
@@ -1085,8 +1102,8 @@ def test_p13_migration_refuses_invalid_shapes_naming_counts_only(
     )
     conn_mgr = hist_apps.get_model("metering", "EpiasConnection")._default_manager
     rev_mgr = hist_apps.get_model("metering", "EpiasConnectionRevision")._default_manager
-    lookup_mgr = hist_apps.get_model("metering", "EicLookup")._default_manager
-    sub_mgr = hist_apps.get_model("plants", "PlantSubmission")._default_manager
+    lookup_mgr = hist_apps.get_app_config("metering").get_model("EicLookup")._default_manager
+    sub_mgr = hist_apps.get_app_config("plants").get_model("PlantSubmission")._default_manager
 
     sentinel_code = VALID_CODES[0]
     if case in {"enabled_on_binned", "held_on_binned"}:
@@ -1223,7 +1240,7 @@ def test_p13_test_only_reverse_migrations(monkeypatch: pytest.MonkeyPatch) -> No
 
     # 2. Single connected plant steps back cleanly to metering 0014 (invariant migration pattern).
     connected(monkeypatch)
-    migrate(("metering", "0014_epiasconnectionrevision_meter_period_start"))
+    migrate(("metering", "0014_plan_link_continuity"))
     forward()
 
     # 3. Two proposal rows on one plant refuse metering reverse with ValueError.

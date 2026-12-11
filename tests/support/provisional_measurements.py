@@ -4,11 +4,18 @@ from typing import Any
 import pytest
 
 from pyracast.irradiance import local_day_bounds
-from pyracast.metering.models import EpiasCollectionJob, EpiasConnection, EpiasSnapshot
+from pyracast.metering.models import (
+    EpiasCollectionJob,
+    EpiasConnection,
+    EpiasConnectionRevision,
+    EpiasSnapshot,
+)
 from pyracast.plants.models import PlantConfiguration
+from tests.support.domain import NOW
 from tests.support.plant_operations import make_plant
 
 DAY = date(2026, 11, 1)
+SAMPLE_EIC = "40X000000000001R"
 
 
 @pytest.fixture
@@ -20,9 +27,18 @@ def source(monkeypatch: pytest.MonkeyPatch) -> tuple[PlantConfiguration, EpiasCo
         plant=plant,
         provider_plant_id=2,
         settlement_plant_id=77,
-        eic="EIC",
+        eic=SAMPLE_EIC,
         name="Plant",
         connected_by=system.member,
+    )
+    EpiasConnectionRevision.objects.create(
+        connection=connection,
+        revision=1,
+        meter_period_start=1,
+        code_run_start=1,
+        provider_plant_id=connection.provider_plant_id,
+        eic=connection.eic,
+        connected_at=NOW,
     )
     return configuration, connection
 
@@ -41,7 +57,7 @@ def acquisition(
     stamp = end + timedelta(hours=2, minutes=minute)
     identity = {
         "id": 77 if kind == "settlement_injection" else 2,
-        "eic": "EIC",
+        "eic": connection.eic,
         "name": "Plant",
     }
     job = EpiasCollectionJob.objects.create(

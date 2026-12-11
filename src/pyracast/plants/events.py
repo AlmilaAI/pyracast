@@ -60,7 +60,30 @@ ACTIVATION: DetailShape = {
     "enabled_by_id": OPTIONAL_INTEGER,
 }
 AUTOMATION: DetailShape = {"configuration_id": OPTIONAL_INTEGER, "cause": TEXT}
-SUBMISSION: DetailShape = {"eic_confirmed_as_registered": BOOLEAN}
+SUBMISSION: DetailShape = {}
+OPTIONAL_ORIGIN = Kind("optional acting origin", lambda value: value == "" or value in ActingRole)
+PLANT_CODE_PROPOSED: DetailShape = {
+    "proposal_id": INTEGER,
+    "code": TEXT,
+    "origin": EPIAS_ORIGIN,
+    "eic_confirmed_as_registered": BOOLEAN,
+}
+PLANT_CODE_PROPOSAL_WITHDRAWN: DetailShape = {
+    "proposal_id": INTEGER,
+    "code": TEXT,
+    "origin": EPIAS_ORIGIN,
+}
+PLANT_CODE_CHANGED: DetailShape = {
+    "proposal_id": INTEGER,
+    "previous_code": TEXT,
+    "code": TEXT,
+    "configuration_id": OPTIONAL_INTEGER,
+    "origin": EPIAS_ORIGIN,
+    "accepted_by": OPTIONAL_INTEGER,
+    "accepted_origin": OPTIONAL_ORIGIN,
+    "restored_from": OPTIONAL_INTEGER,
+}
+PLANT_CODE_REMOVED: DetailShape = {"code": TEXT, "origin": EPIAS_ORIGIN}
 
 
 def _capacity_rows(value: object) -> bool:
@@ -133,6 +156,10 @@ PLANT_EVENT_DETAILS: Mapping[str, DetailShape] = {
     PlantEventAction.PLAN_LINK_ENDED: PLAN_LINK,
     PlantEventAction.PLAN_LINK_REVOKED: PLAN_LINK,
     PlantEventAction.PLAN_BASIS_CONFIRMED: PLAN_BASIS,
+    PlantEventAction.PLANT_CODE_PROPOSED: PLANT_CODE_PROPOSED,
+    PlantEventAction.PLANT_CODE_PROPOSAL_WITHDRAWN: PLANT_CODE_PROPOSAL_WITHDRAWN,
+    PlantEventAction.PLANT_CODE_CHANGED: PLANT_CODE_CHANGED,
+    PlantEventAction.PLANT_CODE_REMOVED: PLANT_CODE_REMOVED,
 }
 
 CONSOLE_PLANT_EVENT_DETAILS: Mapping[str, frozenset[str]] = {
@@ -173,6 +200,10 @@ CONSOLE_PLANT_EVENT_DETAILS: Mapping[str, frozenset[str]] = {
     PlantEventAction.PLAN_LINK_ENDED: frozenset(PLAN_LINK),
     PlantEventAction.PLAN_LINK_REVOKED: frozenset(PLAN_LINK),
     PlantEventAction.PLAN_BASIS_CONFIRMED: frozenset(PLAN_BASIS),
+    PlantEventAction.PLANT_CODE_PROPOSED: frozenset(PLANT_CODE_PROPOSED),
+    PlantEventAction.PLANT_CODE_PROPOSAL_WITHDRAWN: frozenset(PLANT_CODE_PROPOSAL_WITHDRAWN),
+    PlantEventAction.PLANT_CODE_CHANGED: frozenset(PLANT_CODE_CHANGED),
+    PlantEventAction.PLANT_CODE_REMOVED: frozenset(PLANT_CODE_REMOVED),
 }
 
 

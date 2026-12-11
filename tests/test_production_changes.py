@@ -51,6 +51,7 @@ from tests.support.metering import PROVIDER_PLANT, FixtureClient, connect, disco
 from tests.support.plant_operations import make_plant, ready_run, saved_actuals
 from tests.support.production_changes import edit, provider, write
 from tests.support.provisional_measurements import DAY, acquisition, hourly_readings
+from tests.support.settlement_calibration import settlement
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -692,12 +693,20 @@ def test_p21_run0_override_import_observations_and_earlier_period_exclusion(
     assert _attr(obs0_11, "code_run") == 0
 
     EpiasConnection.objects.filter(plant=plant).update(enabled=False, reconnect_required=False)
-    connect(plant2, sys2.admin)
+    conn2 = connect(plant2, sys2.admin)
     plant2.refresh_from_db()
     cfg2 = _current_cfg(plant2)
     assert _attr(cfg2, "code_run") == 1
     assert PROVIDER_PLANT.eic is not None
     assert cfg2.eic == PROVIDER_PLANT.eic
+    settlement(
+        conn2,
+        cfg2,
+        DAY,
+        source_kind="realtime_generation",
+        value=0,
+        identity={"id": conn2.provider_plant_id, "eic": conn2.eic, "name": conn2.name},
+    )
 
     # Both run-0 entries still count after first connect.
     hist_before = production_history(plant2, start_date=DAY, end_date=DAY)
@@ -714,7 +723,9 @@ def test_p21_run0_override_import_observations_and_earlier_period_exclusion(
     )
     assert comp_before["days"][0]["measured_energy_mwh"] == 6.0
     meter_before, _ = select_plant_meter(plant2, start, end, NOW)
-    assert {r.starts_at: r.energy_mwh for r in meter_before} == {slot10: 2.0, slot11: 4.0}
+    before_by_slot = {r.starts_at: r.energy_mwh for r in meter_before}
+    assert (before_by_slot[slot10], before_by_slot[slot11]) == (2.0, 4.0)
+    assert all(v == 0.0 for k, v in before_by_slot.items() if k not in (slot10, slot11))
 
     # Editing the run-0 observation by its id is refused with the earlier-technical-details text.
     with pytest.raises(ValidationError, match="earlier technical details"):
@@ -739,7 +750,9 @@ def test_p21_run0_override_import_observations_and_earlier_period_exclusion(
     )
     assert comp_override["days"][0]["measured_energy_mwh"] == 11.0
     meter_override, _ = select_plant_meter(plant2, start, end, NOW)
-    assert {r.starts_at: r.energy_mwh for r in meter_override} == {slot10: 7.0, slot11: 4.0}
+    override_by_slot = {r.starts_at: r.energy_mwh for r in meter_override}
+    assert (override_by_slot[slot10], override_by_slot[slot11]) == (7.0, 4.0)
+    assert all(v == 0.0 for k, v in override_by_slot.items() if k not in (slot10, slot11))
 
     # import_observations accepts a value at slot11 even though run 0 holds it.
     imported = import_observations(
@@ -755,4 +768,6 @@ def test_p21_run0_override_import_observations_and_earlier_period_exclusion(
     imp_obs = ProductionObservation.objects.get(pk=imported["ids"][0])
     assert _attr(imp_obs, "code_run") == 1
     meter_imported, _ = select_plant_meter(plant2, start, end, NOW)
-    assert {r.starts_at: r.energy_mwh for r in meter_imported} == {slot10: 7.0, slot11: 9.0}
+    imported_by_slot = {r.starts_at: r.energy_mwh for r in meter_imported}
+    assert (imported_by_slot[slot10], imported_by_slot[slot11]) == (7.0, 9.0)
+    assert all(v == 0.0 for k, v in imported_by_slot.items() if k not in (slot10, slot11))

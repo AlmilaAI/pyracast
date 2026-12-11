@@ -234,7 +234,7 @@ def test_declaration_upgrade_uses_the_latest_capacity_list_and_the_only_location
         .order_by("revision")
         .values_list("latitude", "longitude", "production_start")
     ) == [(39, 35, FIRST), (*MOVED, FIRST)]
-    submissions = migrated.get_model("plants", "PlantSubmission")._default_manager
+    submissions = migrated.get_app_config("plants").get_model("PlantSubmission")._default_manager
     assert submissions.values_list("production_start", "eic").get(plant_id=pending_id) == (
         PENDING,
         "",
@@ -743,7 +743,7 @@ def test_upgrade_keeps_legacy_connections_and_history_and_seeds_existing_declara
     assert PlantConfiguration.objects.values_list("production_start", "eic").get(
         pk=enabled_configuration.pk
     ) == (METER_START, "")
-    lookups = live_apps.get_model("metering", "EicLookup")._default_manager
-    assert not lookups.filter(plant_id=enabled_plant.pk).exists()
-    queued = lookups.get(plant_id=pending.pk, parameters_revision=pending.parameters_revision)
+    proposals = live_apps.get_model("metering", "PlantCodeProposal")._default_manager
+    assert not proposals.filter(plant_id=enabled_plant.pk).exists()
+    queued = proposals.get(plant_id=pending.pk, retired_at__isnull=True)
     assert (queued.eic, queued.outcome) == ("48W0000000001237", "pending")

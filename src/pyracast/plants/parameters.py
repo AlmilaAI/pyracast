@@ -1,4 +1,3 @@
-from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import date
 from math import isfinite
@@ -6,7 +5,6 @@ from typing import TYPE_CHECKING, NoReturn, Self, TypeIs
 
 from django.utils.translation import gettext_lazy as _
 
-from pyracast.eic import AcceptedEic, EicRefusal, check_eic_format, normalize_eic
 from pyracast.errors import DomainError, ErrorCode
 from pyracast.plants.models import (
     CONFIGURATION_PARAMETERS,
@@ -24,27 +22,10 @@ if TYPE_CHECKING:
 CAPACITY_REFUSED = _("Enter a number greater than zero.")
 MOUNTING_REQUIRED = _("Choose the panel mounting.")
 PRODUCTION_START_REQUIRED = _("Choose the production start date.")
-EIC_MISTYPED = _("This code looks mistyped. Check each character.")
-EIC_REFUSALS: Mapping[EicRefusal, StrOrPromise] = {
-    EicRefusal.LENGTH: _("Enter 16 characters."),
-    EicRefusal.CHARACTERS: _("Use only letters A-Z, digits or hyphens."),
-    EicRefusal.SHAPE: EIC_MISTYPED,
-    EicRefusal.MISTYPED: EIC_MISTYPED,
-}
 
 
 def _refuse(field: str, message: StrOrPromise) -> NoReturn:
     raise DomainError(ErrorCode.INVALID_REQUEST, message, field=field)
-
-
-def require_eic_format(value: str) -> str:
-    if not normalize_eic(value):
-        return ""
-    match check_eic_format(value):
-        case AcceptedEic(code=code):
-            return code
-        case refused:
-            _refuse("eic", EIC_REFUSALS[refused.reason])
 
 
 def without_negative_zero[T](value: T) -> T | float:
@@ -64,7 +45,6 @@ class PlantParameters:
     name: str
     production_start: date
     mounting_type: str
-    eic: str = ""
     inverter_capacity_mw: float | None = None
     measurement_basis: str = MeasurementBasis.NET_EXPORT
 
@@ -77,7 +57,6 @@ class PlantParameters:
             _refuse("measurement_basis", _("Choose a meter point."))
         if self.mounting_type not in MountingType.values:
             _refuse("mounting_type", MOUNTING_REQUIRED)
-        object.__setattr__(self, "eic", require_eic_format(self.eic))
         object.__setattr__(self, "inverter_capacity_mw", without_negative_zero(inverter))
 
     def declared(self) -> dict[str, object]:

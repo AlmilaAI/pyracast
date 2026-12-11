@@ -75,6 +75,18 @@ msgstr "Eksik ve fazla üretim maliyetleri için şebekeye veriş planı gerekir
 msgid "Disconnected by hand"
 msgstr "Elle kesildi"
 
+msgid "EIC code changed"
+msgstr "EIC kodu değişti"
+
+msgid "EIC code proposal withdrawn"
+msgstr "EIC kodu önerisi geri alındı"
+
+msgid "EIC code proposed"
+msgstr "EIC kodu önerildi"
+
+msgid "EIC code removed"
+msgstr "EIC kodu silindi"
+
 msgid "EPIAS connected"
 msgstr "EPİAŞ bağlandı"
 

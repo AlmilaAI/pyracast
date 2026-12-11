@@ -12,7 +12,7 @@ from django.utils import timezone
 from pyracast.accounts.authorization import Member
 from pyracast.accounts.models import Membership, WorkspaceRole
 from pyracast.errors import DomainError, ErrorCode
-from pyracast.metering.models import EicLookup
+from pyracast.metering.models import PlantCodeProposal
 from pyracast.method_forecasts.capacity_save import save_capacity
 from pyracast.plants.capacity import Correct, Values, capacity_rows
 from pyracast.plants.models import Plant, PlantSubmission
@@ -107,7 +107,7 @@ def test_site_names_the_rejected_declaration_field(
     assert Region.objects.count() == regions
     assert not Plant.objects.exists()
     assert not PlantSubmission.objects.exists()
-    assert not EicLookup.objects.exists()
+    assert not PlantCodeProposal.objects.exists()
 
 
 @pytest.mark.parametrize("mounting", [{}, {"mounting_type": "unknown"}])
@@ -154,9 +154,11 @@ def test_a_declared_eic_ignores_spaces_and_invisible_characters(
 
     assert response.status_code == 201, response.content
     plant = response.json()["plant"]
-    assert plant["parameters"]["eic"] == stored
-    assert PlantSubmission.objects.values("eic").get(plant_id=plant["id"])["eic"] == stored
-    assert list(EicLookup.objects.values_list("eic", flat=True)) == ([stored] if stored else [])
+    assert "eic" not in plant["parameters"]
+    assert plant["market_code"] is None
+    assert list(PlantCodeProposal.objects.values_list("eic", flat=True)) == (
+        [stored] if stored else []
+    )
 
 
 def test_the_customer_api_cannot_confirm_a_plant_code_as_registered(
@@ -173,9 +175,12 @@ def test_the_customer_api_cannot_confirm_a_plant_code_as_registered(
     assert not Plant.objects.exists()
 
 
-@pytest.mark.parametrize("component", ["SiteInput", "PlantInput", "PlantRevisionInput"])
-def test_the_api_describes_the_plant_code_without_a_length_cap(component: str) -> None:
-    assert components()[component]["properties"]["eic"] == {
+@pytest.mark.parametrize(
+    ("component", "prop"),
+    [("SiteInput", "eic"), ("PlantInput", "eic"), ("PlantCodeOperationInput", "code")],
+)
+def test_the_api_describes_the_plant_code_without_a_length_cap(component: str, prop: str) -> None:
+    assert components()[component]["properties"][prop] == {
         "type": "string",
         "description": EIC_DESCRIPTION,
     }
@@ -358,12 +363,8 @@ def test_approval_accepts_an_unchanged_declaration(site_free: SiteFree) -> None:
     assert site_free.plant.current_configuration_id is not None
 
 
-@pytest.mark.parametrize(
-    ("start", "changes"),
-    [("2025-08-12", {}), ("2026-12-09", {"eic": "40W0000000000014"})],
-)
-def test_approval_refuses_a_change_to_the_production_start_or_eic(
-    site_free: SiteFree, start: str, changes: dict[str, str]
+def test_approval_refuses_a_change_to_the_production_start(
+    site_free: SiteFree,
 ) -> None:
     snapshot = site_free_approval(site_free.region)
     client = Client()
@@ -373,7 +374,7 @@ def test_approval_refuses_a_change_to_the_production_start_or_eic(
         f"plants/{site_free.plant.pk}/"
     )
     saved = client.put(
-        path, production_edit(site_free.plant, start, **changes), content_type="application/json"
+        path, production_edit(site_free.plant, "2025-08-12"), content_type="application/json"
     )
     assert saved.status_code == 200, saved.content
 

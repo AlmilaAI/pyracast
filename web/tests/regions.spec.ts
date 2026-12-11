@@ -18,11 +18,12 @@ test("renames a plant without changing its location", async ({ page }) => {
             expect(route.request().headers()["x-csrftoken"]).toBe(
                 "signed-token",
             );
-            expect(route.request().postDataJSON()).toMatchObject({
+            const payload = route.request().postDataJSON();
+            expect(payload).toMatchObject({
                 name: "New name",
                 production_start: "2026-01-01",
-                eic: "",
             });
+            expect(payload).not.toHaveProperty("eic");
             current = { ...plant, name: "New name", parameters_revision: 2 };
             await route.fulfill({ json: current });
         },

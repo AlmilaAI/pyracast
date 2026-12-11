@@ -109,6 +109,7 @@ ROUTE_POLICIES: Mapping[str, Mapping[str, Policy]] = {
     REGION + "resubmit/": {"POST": Policy(Access.ADMIN, Throttle.SUBMISSION)},
     PLANT: {"PUT": ADMIN},
     PLANT + "capacity/": {"POST": ADMIN},
+    PLANT + "code/": {"GET": ADMIN, "POST": ADMIN},
     PLANT + "change-requests/incidents/": {"POST": Policy(Access.PERSONAL, Throttle.SUBMISSION)},
     PLANT + "change-requests/production/": {
         "POST": Policy(Access.PERSONAL, Throttle.PRODUCTION_IMPORT)

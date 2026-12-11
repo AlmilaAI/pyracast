@@ -10,6 +10,7 @@ from django.db import connection
 from django.test import Client
 from psycopg import sql
 
+from pyracast.accounts.acting import ActingRole
 from pyracast.accounts.authorization import Member
 from pyracast.accounts.invitations import RESEND
 from pyracast.accounts.models import (
@@ -24,6 +25,8 @@ from pyracast.change_requests.models import ChangeRequest
 from pyracast.change_requests.queries import request_detail
 from pyracast.incidents.models import OutageCandidateEvidence, PlantIncident
 from pyracast.incidents.operations import create_incident
+from pyracast.metering.code_state import workspace_code_state
+from pyracast.metering.models import PlantCodeProposal
 from pyracast.notifications.models import ReminderMemberRole, ReminderRecipient
 from pyracast.plants.approval import decide_review
 from pyracast.plants.capacity import Row, capacity_rows
@@ -60,6 +63,7 @@ class WorkspaceObjects:
     issue: MethodIssue
     observation: ProductionObservation
     hourly_meter_mwh: float
+    code_proposal: PlantCodeProposal
 
     @property
     def tenant_id(self) -> int:
@@ -194,6 +198,14 @@ def workspace_objects(monkeypatch: pytest.MonkeyPatch, *, canary: str = "") -> W
     hourly_meter_mwh = 3.0 if canary else 2.0
     series.meter(METERED_DAY, hourly_meter_mwh)
     series.retrospective(METERED_DAY, time(8, 50))
+    code_proposal = PlantCodeProposal.objects.create(
+        plant=plant,
+        eic="40W000000000123R" if canary else "40W000000000788C",
+        proposed_by=system.member,
+        proposed_at=NOW,
+        origin=ActingRole.WORKSPACE,
+        available_at=NOW,
+    )
     return WorkspaceObjects(
         screens,
         canary,
@@ -203,6 +215,7 @@ def workspace_objects(monkeypatch: pytest.MonkeyPatch, *, canary: str = "") -> W
         issue,
         observation,
         hourly_meter_mwh,
+        code_proposal,
     )
 
 
@@ -1080,6 +1093,17 @@ CASES: Mapping[tuple[str, str], IsolationCase] = {
             )
         ),
     ),
+    (PLANT + "code/", "GET"): read(PLANT_SLOTS),
+    (PLANT + "code/", "POST"): write(
+        {**PLANT_SLOTS, "body:/proposal_id": lambda objects: objects.code_proposal.pk},
+        body(
+            lambda pair, values: {
+                "operation": "withdraw",
+                "proposal_id": values["body:/proposal_id"],
+                "expected_version": workspace_code_state(pair.b.plant).version,
+            }
+        ),
+    ),
     (PLANT + "capacity/", "POST"): IsolationCase(
         (
             form(
@@ -1411,10 +1435,12 @@ NOT_REFERENCES: Mapping[tuple[str, str, str], str] = {
     **_noted(
         PLANT,
         "PUT",
-        _body(
-            {"/name": TEXT, "/production_start": TIME, "/eic": MARKET_CODE}
-            | {"/expected_revision": VERSION}
-        ),
+        _body({"/name": TEXT, "/production_start": TIME} | {"/expected_revision": VERSION}),
+    ),
+    **_noted(
+        PLANT + "code/",
+        "POST",
+        _body({"/code": MARKET_CODE, "/expected_version": VERSION}),
     ),
     **_noted(
         PLANT + "capacity/",

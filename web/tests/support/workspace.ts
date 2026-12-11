@@ -73,15 +73,14 @@ export const plant = {
         measurement_basis: "net_export",
         mounting_type: "tracking",
         production_start: "2026-01-01",
-        eic: "",
     },
     parameters: {
         inverter_capacity_mw: 4,
         measurement_basis: "net_export",
         mounting_type: "tracking",
         production_start: "2026-01-01",
-        eic: "",
     },
+    market_code: null,
     capacity: {
         revision: 1,
         rows: [
@@ -295,7 +294,6 @@ export async function mockApi(
                                 body.measurement_basis ?? "net_export",
                             mounting_type: body.mounting_type,
                             production_start: body.production_start,
-                            eic: body.eic ?? "",
                         },
                         capacity: {
                             revision: 1,

@@ -192,6 +192,7 @@ INVARIANT_AUDIT = frozenset(
         "test_notification_transmission",
         "test_notifications",
         "test_outbound_mail",
+        "test_plant_code_operations",
         "test_plant_operations",
         "test_plant_training",
         "test_platform_workspace_authority",

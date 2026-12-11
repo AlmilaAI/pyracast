@@ -20,7 +20,7 @@
   </dl>
 {% endblock %}
 {% block content %}
-  {% if setup_form.errors or action_form.errors or epias_form.errors or epias_revision_form.errors or facts_form.errors %}
+  {% if setup_form.errors or action_form.errors or epias_form.errors or epias_version_form.errors or epias_propose_form.errors or facts_form.errors %}
     <section class="notice notice--error" role="alert" tabindex="-1" data-error-summary aria-labelledby="errors-title">
       <h2 id="errors-title">{% translate "Review the changes" %}</h2>
       {% if setup_form.errors %}
@@ -40,7 +40,7 @@
         </dl>
       {% endif %}
       {% if review_reload %}<p><a href="{% url 'admin:workspace_plant' region.pk %}">{% translate "Reload plant" %}</a></p>{% endif %}
-      {% if epias_form.errors or epias_revision_form.errors %}<p><a href="#production-data-title">{% translate "Check the EPİAŞ identifiers and message below." %}</a></p>{% endif %}
+      {% if epias_form.errors or epias_version_form.errors or epias_propose_form.errors %}<p><a href="#production-data-title">{% translate "Check the EPİAŞ identifiers and message below." %}</a></p>{% endif %}
     </section>
   {% endif %}
   {% with decision=review_history.decision %}{% if decision.reason or review_history.resubmitted_at %}
@@ -82,7 +82,6 @@
           <div><dt>{% translate "Meter point" %}</dt><dd>{{ record.get_measurement_basis_display }}</dd></div>
           <div><dt>{% translate "Mounting" %}</dt><dd>{{ record.get_mounting_type_display }}</dd></div>
           <div><dt>{% translate "Production start date" %}</dt><dd>{{ record.production_start|date:"j F Y" }}</dd></div>
-          {% if record.eic %}<div><dt>{% translate "EIC code" %}</dt><dd>{{ record.eic }}</dd></div>{% endif %}
           {% if submitted %}
             <div><dt>{% translate "Submitted by" %}</dt><dd>{{ record.submitted_by.username }} · <time datetime="{{ record.created_at|date:'c' }}">{{ record.created_at|date:"j M Y, H:i T" }}</time></dd></div>
             <div><dt>{% translate "Last changed" %}</dt><dd><time datetime="{{ record.updated_at|date:'c' }}">{{ record.updated_at|date:"j M Y, H:i T" }}</time></dd></div>
@@ -328,22 +327,29 @@
     <div class="panel-head"><h2 id="production-data-title" tabindex="-1">{% translate "Production data" %}</h2></div>
   {% endif %}
     {% include "admin/regions/region/production_state.html" %}
+    {% if production.eic %}<p class="row-meta">{% translate "EIC code" %}: {{ production.eic }}</p>{% endif %}
     {% if production.detail %}<p class="row-meta">{{ production.detail }}</p>{% endif %}
     {% if production.imported %}<p class="row-meta">{{ production.imported }}</p>{% endif %}
     {% if production.error %}<p class="callout callout--warn">{{ production.error }}</p>{% endif %}
+    {% if production.recheck_blocked_message %}<p class="callout callout--warn">{{ production.recheck_blocked_message }}</p>{% endif %}
     {{ epias_form.non_field_errors }}
     {% for field in epias_form.hidden_fields %}{{ field.errors }}{% endfor %}
-    {{ epias_revision_form.non_field_errors }}
-    {% for field in epias_revision_form.hidden_fields %}{{ field.errors }}{% endfor %}
+    {{ epias_version_form.non_field_errors }}
+    {% for field in epias_version_form.hidden_fields %}{{ field.errors }}{% endfor %}
+    {{ epias_propose_form.non_field_errors }}
+    {% for field in epias_propose_form.hidden_fields %}{{ field.errors }}{% endfor %}
     {% for option in production.recovery %}
       <form method="post" class="form">
         {% csrf_token %}
         <input type="hidden" name="action" value="{{ option.action }}">
-        <input type="hidden" name="epias-parameters_revision" value="{{ plant.parameters_revision|unlocalize }}">
-        {% if epias_connection %}<input type="hidden" name="epias-connection_revision" value="{{ epias_connection.revision|unlocalize }}">{% endif %}
+        <input type="hidden" name="epias-expected_version" value="{{ production.version }}">
+        {% if option.proposal_id %}<input type="hidden" name="epias-proposal_id" value="{{ option.proposal_id|unlocalize }}">{% endif %}
         {% if option.directory %}
           <div id="production-candidate-{{ forloop.counter }}">
-            {% if production.reviews_connection %}
+            {% if option.action == "epias_connect_proposal" %}
+              <p>{{ option.candidate_name }} · {{ option.code }}</p>
+              <p><span class="row-meta">{% translate "Real-time" %}</span> · {{ option.realtime_id|unlocalize }}{% if option.settlement_id %} · <span class="row-meta">{% translate "Settlement" %}</span> · {{ option.settlement_id|unlocalize }}{% endif %}</p>
+            {% elif production.reviews_connection %}
               {% if option.candidate_name %}<p>{{ option.candidate_name }}</p>{% endif %}
               <p><span class="row-meta">{% translate "Real-time" %}</span> · {% blocktranslate with current=epias_connection.provider_plant_id|unlocalize candidate=option.realtime_id|unlocalize %}Now: {{ current }} · Found: {{ candidate }}{% endblocktranslate %}</p>
               {% if option.settlement_id %}<p><span class="row-meta">{% translate "Settlement" %}</span> · {% blocktranslate with current=epias_connection.settlement_plant_id|default_if_none:"—"|unlocalize candidate=option.settlement_id|unlocalize %}Now: {{ current }} · Found: {{ candidate }}{% endblocktranslate %}</p>{% endif %}
@@ -357,17 +363,31 @@
         {% endif %}
         {% if option.settlement_id %}<input type="hidden" name="epias-settlement_plant_id" value="{{ option.settlement_id|unlocalize }}">{% endif %}
         {% if option.action == "epias_connect" %}
-          <input type="hidden" name="{{ epias_form.expected_eic.html_name }}" value="{{ production.eic }}"{% if not option.realtime_id %} id="{{ epias_form.expected_eic.auto_id }}"{% endif %}>
           {% if option.realtime_id %}
             <input type="hidden" name="epias-provider_plant_id" value="{{ option.realtime_id|unlocalize }}">
           {% else %}
-            <p>{{ epias_form.expected_eic.label }}: {{ production.eic }}</p>
+            <p>EIC: {{ option.code|default:production.eic }}</p>
             <div class="field">{{ epias_form.provider_plant_id.as_field_group }}</div>
           {% endif %}
         {% endif %}
-        <button type="submit" class="btn btn--quiet"{% if option.directory %} aria-describedby="production-candidate-{{ forloop.counter }}"{% endif %}>{% if production.reviews_connection %}{% translate "Use this match" %}{% elif option.action == "epias_retry" %}{% translate "Retry" context "production lookup" %}{% elif option.action == "epias_reconnect" %}{% translate "Reconnect" %}{% else %}{% translate "Connect" %}{% endif %}</button>
+        <button type="submit" class="btn btn--quiet"{% if option.directory %} aria-describedby="production-candidate-{{ forloop.counter }}"{% endif %}>{% if option.action == "epias_connect_proposal" %}{% if option.is_switch %}{% translate "Switch connection" %}{% else %}{% translate "Connect" %}{% endif %}{% elif production.reviews_connection %}{% translate "Use this match" %}{% elif option.action == "epias_retry" %}{% translate "Retry" context "production lookup" %}{% elif option.action == "epias_reconnect" %}{% translate "Check again" %}{% else %}{% translate "Connect" %}{% endif %}</button>
       </form>
     {% endfor %}
+    {% if plant %}
+      <form method="post" class="form">
+        {% csrf_token %}
+        <input type="hidden" name="action" value="epias_propose">
+        <input type="hidden" name="epias_propose-expected_version" value="{{ production.version }}">
+        <div class="field">{{ epias_propose_form.eic.as_field_group }}</div>
+        {% if epias_propose_form.offers_eic_confirmation %}
+          <div class="field field--check">
+            {{ epias_propose_form.eic_confirmed_as_registered }}
+            {{ epias_propose_form.eic_confirmed_as_registered.label_tag }}
+          </div>
+        {% endif %}
+        <button type="submit" class="btn btn--quiet">{% translate "Propose code (EF1)" %}</button>
+      </form>
+    {% endif %}
   </section>
   {% if weather_progress %}</section>{% endif %}
 
@@ -380,15 +400,33 @@
         {% if epias_connection.settlement_plant_id %}<div><dt>{% translate "Settlement" %}</dt><dd>{{ epias_connection.settlement_plant_id|unlocalize }}</dd></div>{% endif %}
         <div><dt>EIC</dt><dd>{{ epias_connection.eic }}</dd></div>
       </dl>
-      {% if epias_connection.enabled %}
-        <form method="post" class="form-actions">
-          {% csrf_token %}
-          <input type="hidden" name="action" value="epias_disconnect">
-          <input type="hidden" name="epias-parameters_revision" value="{{ plant.parameters_revision|unlocalize }}">
-          <input type="hidden" name="epias-connection_revision" value="{{ epias_connection.revision|unlocalize }}">
-          <button type="submit" class="btn btn--quiet">{% translate "Disconnect" %}</button>
-        </form>
-      {% endif %}
+      <div class="form-actions">
+        {% if production.can_recheck %}
+          <form method="post">
+            {% csrf_token %}
+            <input type="hidden" name="action" value="epias_reconnect">
+            <input type="hidden" name="epias-expected_version" value="{{ production.version }}">
+            <button type="submit" class="btn btn--quiet">{% translate "Check again" %}</button>
+          </form>
+        {% endif %}
+        {% if epias_connection.enabled %}
+          <form method="post">
+            {% csrf_token %}
+            <input type="hidden" name="action" value="epias_disconnect">
+            <input type="hidden" name="epias-expected_version" value="{{ production.version }}">
+            <button type="submit" class="btn btn--quiet">{% translate "Disconnect" %}</button>
+          </form>
+        {% endif %}
+        {% if production.can_remove_held %}
+          <form method="post">
+            {% csrf_token %}
+            <input type="hidden" name="action" value="epias_remove_code">
+            <input type="hidden" name="epias-expected_version" value="{{ production.version }}">
+            <input type="hidden" name="epias-code" value="{{ production.held_code }}">
+            <button type="submit" class="btn btn--quiet">{% translate "Remove code (held)" %}</button>
+          </form>
+        {% endif %}
+      </div>
     </section>
   {% endif %}
 

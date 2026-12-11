@@ -9,7 +9,6 @@ import { useFormat } from "@/lib/format/use-format";
 import { plantExport } from "@/lib/exports";
 import { plantViews, type PlantAddress, type PlantView } from "@/lib/routes";
 import {
-    EicField,
     MountingField,
     mountingInput,
     meterPointInput,
@@ -108,6 +107,7 @@ export function SettingsSection({
                                         id: plant.id,
                                         name: plant.name,
                                         timezone,
+                                        market_code: plant.market_code,
                                     },
                                     region,
                                     plant.parameters,
@@ -206,6 +206,7 @@ function PlantConfiguration({
                     <RecordedDetails
                         name={plant.name}
                         parameters={plant.parameters}
+                        marketCode={plant.market_code}
                     />
                 )
             ) : (
@@ -253,7 +254,6 @@ function TechnicalDetails({
                     name: formText(data, "name"),
                     mounting_type: mountingInput(data),
                     production_start: formText(data, "production_start"),
-                    eic: formText(data, "eic"),
                     inverter_capacity_mw: inverter ?? null,
                     measurement_basis: meterPointInput(data),
                 };
@@ -309,7 +309,6 @@ function TechnicalDetails({
                     max={plantDay(timezone)}
                     required
                 />
-                <EicField initial={draft.values.eic} />
                 <Field
                     label={labels("inverterCapacityLabel")}
                     name="inverter_capacity_mw"
@@ -344,17 +343,24 @@ function TechnicalDetails({
 function RecordedDetails({
     name,
     parameters,
+    marketCode,
 }: {
     name: string;
     parameters: Configuration;
+    marketCode: Plant["market_code"];
 }) {
     const t = useTranslations("PlantConfiguration");
     const format = useFormat();
+    const formattedCode = marketCode
+        ? marketCode.registered_name
+            ? `${marketCode.registered_name} · ${marketCode.code}`
+            : marketCode.code
+        : t("notSet");
     const rows = [
         [t("plantName"), name],
         [t("mountingType"), t(parameters.mounting_type)],
         [t("productionStart"), format.longDay(parameters.production_start)],
-        [t("eicCode"), parameters.eic || t("notSet")],
+        [t("eicCode"), formattedCode],
         [
             t("inverterCapacity"),
             parameters.inverter_capacity_mw === null

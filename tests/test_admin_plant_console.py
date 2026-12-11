@@ -207,11 +207,11 @@ def test_pending_plant_edit_shows_the_declaration_and_first_capacity_row(
     fields = page.context["form"].fields
     assert {
         "production_start",
-        "eic",
         "dc_capacity_mw",
         "export_limit_mw",
         "capacities_from",
     } <= fields.keys()
+    assert "eic" not in fields
     assert fields["capacities_from"].label == "These values apply from"
     assert {"timezone", "surface_tilt_degrees", "surface_azimuth_degrees"}.isdisjoint(fields)
     assert "unknown" not in dict(fields["mounting_type"].choices)
@@ -711,27 +711,22 @@ def test_location_requests_follow_the_plant_section_and_show_coordinates_only() 
 def test_epias_form_prefills_the_declared_eic(site_free: SiteFree) -> None:
     client = Client()
     client.force_login(site_free.member)
-    path = (
+    code_url = (
         f"/api/tenants/{site_free.tenant.pk}/regions/{site_free.region.pk}/"
-        f"plants/{site_free.plant.pk}/"
+        f"plants/{site_free.plant.pk}/code/"
     )
     eic = "40W0000000000014"
-    saved = client.put(
-        path,
-        {
-            "name": site_free.plant.name,
-            "expected_revision": site_free.plant.parameters_revision,
-            "mounting_type": "tracking",
-            "production_start": "2025-10-23",
-            "eic": eic,
-        },
+    version = client.get(code_url).json()["version"]
+    saved = client.post(
+        code_url,
+        {"operation": "propose", "code": eic, "expected_version": version},
         content_type="application/json",
     )
     assert saved.status_code == 200, saved.content
     approved = site_free.client.post(
         f"/admin/plants/{site_free.region.pk}/", site_free_approval(site_free.region), follow=True
     )
-    assert approved.context["epias_form"]["expected_eic"].value() == eic
+    assert eic.encode() in approved.content
 
 
 def site_values(**changes: str) -> dict[str, str]:
@@ -1165,7 +1160,6 @@ def test_a_stale_details_page_asks_for_a_reload_and_a_plant_in_review_updates_it
             dc_capacity_mw="7",
             export_limit_mw="5",
             mounting_type="fixed",
-            eic="40W0000000000014",
             inverter_capacity_mw="30",
         ),
     )
@@ -1174,11 +1168,9 @@ def test_a_stale_details_page_asks_for_a_reload_and_a_plant_in_review_updates_it
     assert (
         PlantCapacityRow.objects.get(capacity__plant=plant, capacity__revision=2).dc_capacity_mw,
         submission.inverter_capacity_mw,
-        submission.eic,
     ) == (
         7,
         30,
-        "40W0000000000014",
     )
     assert not PlantConfiguration.objects.filter(plant=plant).exists()
     invalid = client.post(url, details(client, system.region, latitude="-91"))
@@ -1352,15 +1344,18 @@ def test_the_platform_administrator_adds_a_plant_whose_registered_code_looks_mis
 
     assert saved.status_code == 302, saved.content
     plant = Plant.objects.get(region__tenant=tenant)
-    assert PlantSubmission.objects.get(plant=plant).eic == "40W0000000000015"
-    assert submission_saved(plant) == (operator.pk, {"eic_confirmed_as_registered": True})
+    from pyracast.metering.models import PlantCodeProposal
+
+    assert PlantCodeProposal.objects.open().get(plant=plant).eic == "40W0000000000015"
+    proposed_event = PlantEvent.objects.get(plant=plant, action="plant_code_proposed")
+    assert proposed_event.actor_id == operator.pk
+    assert proposed_event.details["eic_confirmed_as_registered"] is True
     for language, detail in CONFIRMED_DETAIL.items():
         with translation.override(language):
             activity = recent_activity_context(plant.region_id)
         assert detail in [row.detail for row in activity]
-    event = PlantEvent.objects.get(plant=plant, action="submission_saved")
-    record = client.get(reverse("admin:plants_plantevent_change", args=(event.pk,)))
-    assert '{"eic_confirmed_as_registered": true}' in html.unescape(record.content.decode())
+    record = client.get(reverse("admin:plants_plantevent_change", args=(proposed_event.pk,)))
+    assert '"eic_confirmed_as_registered": true' in html.unescape(record.content.decode())
 
 
 def test_a_mistyped_code_keeps_its_ticked_box_when_another_field_is_refused() -> None:
@@ -1399,10 +1394,14 @@ def test_a_ticked_box_waives_nothing_but_a_mistyped_code_and_records_only_a_waiv
 
     assert correct.status_code == 302, correct.content
     plant = Plant.objects.get(region__tenant=tenant)
-    assert submission_saved(plant)[1] == {"eic_confirmed_as_registered": False}
+    proposed = PlantEvent.objects.get(plant=plant, action="plant_code_proposed")
+    assert proposed.details["eic_confirmed_as_registered"] is False
 
 
-def test_plant_details_offer_the_confirmation_only_for_a_new_mistyped_code() -> None:
+def test_console_propose_offers_the_confirmation_only_for_a_new_mistyped_code() -> None:
+    from pyracast.metering.code_state import plant_code_state
+    from pyracast.metering.models import PlantCodeProposal
+
     system = make_system()
     plant = create_plant(
         Member(system.member),
@@ -1411,33 +1410,41 @@ def test_plant_details_offer_the_confirmation_only_for_a_new_mistyped_code() -> 
         PlantParameters(production_start=plant_today(), mounting_type="fixed", name="Plant"),
         Values(5, 5),
     )
-    PlantSubmission.objects.filter(plant=plant).update(eic="40W0000000000015")
     client, operator = verified_admin()
-    url = f"/admin/plants/{system.region.pk}/details/"
+    url = f"/admin/plants/{system.region.pk}/"
+    version = plant_code_state(plant).version
 
-    unchanged = client.post(
-        url, details(client, system.region, latitude="-91", eic_confirmed_as_registered="on")
+    refused = client.post(
+        url,
+        {
+            "action": "epias_propose",
+            "epias_propose-eic": "40W0000000000025",
+            "epias_propose-expected_version": version,
+        },
     )
-
-    assert unchanged.status_code == 400
-    assert confirmation_box(unchanged.content.decode()) is None
-
-    refused = client.post(url, details(client, system.region, eic="40W0000000000025"))
 
     assert refused.status_code == 400
     page = refused.content.decode()
     assert CONSOLE_MISTYPED in page
-    assert 'aria-invalid="true"' in code_input(page)
-    assert confirmation_box(page) is not None
+    assert not PlantCodeProposal.objects.filter(plant=plant).exists()
 
     saved = client.post(
         url,
-        details(client, system.region, eic="40W0000000000025", eic_confirmed_as_registered="on"),
+        {
+            "action": "epias_propose",
+            "epias_propose-eic": "40W0000000000025",
+            "epias_propose-eic_confirmed_as_registered": "on",
+            "epias_propose-expected_version": version,
+        },
     )
 
     assert saved.status_code == 302, saved.content
-    assert PlantSubmission.objects.get(plant=plant).eic == "40W0000000000025"
-    assert submission_saved(plant) == (operator.pk, {"eic_confirmed_as_registered": True})
+    assert PlantCodeProposal.objects.open().get(plant=plant).eic == "40W0000000000025"
+    proposed = PlantEvent.objects.get(plant=plant, action="plant_code_proposed")
+    assert (proposed.actor_id, proposed.details["eic_confirmed_as_registered"]) == (
+        operator.pk,
+        True,
+    )
 
 
 def test_the_console_code_field_takes_a_code_as_it_is_typed() -> None:
@@ -1451,13 +1458,11 @@ def test_the_console_code_field_takes_a_code_as_it_is_typed() -> None:
     )
     client, _ = verified_admin()
 
-    for url in (
-        f"/admin/workspaces/{system.tenant.pk}/plants/new/",
-        f"/admin/plants/{system.region.pk}/details/",
-    ):
-        field = code_input(client.get(url).content.decode())
-        assert [attribute for attribute in CODE_FIELD_ATTRIBUTES if attribute not in field] == []
-        assert "maxlength" not in field
+    field = code_input(
+        client.get(f"/admin/workspaces/{system.tenant.pk}/plants/new/").content.decode()
+    )
+    assert [attribute for attribute in CODE_FIELD_ATTRIBUTES if attribute not in field] == []
+    assert "maxlength" not in field
 
 
 def test_p14_stored_eic_history_renders_in_both_languages() -> None:

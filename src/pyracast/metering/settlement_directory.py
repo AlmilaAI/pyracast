@@ -12,7 +12,6 @@ from pyracast.background.failures import log_failure
 from pyracast.epias import EpiasError, EpiasPlant
 from pyracast.metering.client import get_epias_client
 from pyracast.metering.eic_directory import matching_plants
-from pyracast.metering.lookup_models import DirectoryCandidate
 from pyracast.metering.market_admission import (
     finish_permit,
     grant,
@@ -23,6 +22,7 @@ from pyracast.metering.market_admission import (
 from pyracast.metering.market_priority import SETTLEMENT
 from pyracast.metering.models import EpiasConnection
 from pyracast.metering.operations import locked_metering_plant
+from pyracast.metering.plant_code_models import DirectoryCandidate
 from pyracast.metering.scheduler import (
     SETTLEMENT_RECHECK,
     due_settlement_connections,

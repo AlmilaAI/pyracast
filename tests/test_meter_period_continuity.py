@@ -2,7 +2,7 @@ from collections.abc import Collection
 from dataclasses import replace
 from datetime import UTC, date, datetime, time, timedelta
 from types import SimpleNamespace
-from typing import Any, cast
+from typing import Any
 
 import httpx
 import pytest
@@ -26,9 +26,9 @@ from pyracast.incidents.detection_state import (
 )
 from pyracast.incidents.models import OutageCandidate, OutageCandidateEvidence
 from pyracast.irradiance import local_day_bounds
+from pyracast.metering.code_state import plant_code_state
 from pyracast.metering.jobs import claim_epias_job
-from pyracast.metering.lookup import current_eic_lookup, run_eic_lookup
-from pyracast.metering.lookup_models import EIC_LOCK_SPACE
+from pyracast.metering.lookup import run_eic_lookup
 from pyracast.metering.market_admission import reserve
 from pyracast.metering.models import (
     EpiasCollectionJob,
@@ -37,10 +37,14 @@ from pyracast.metering.models import (
     EpiasJobStatus,
     EpiasSnapshot,
     EpiasSourceKind,
+    LookupOutcome,
     OfficialScheduleJob,
+    PlantCodeProposal,
     ScheduleDiscoveryJob,
 )
 from pyracast.metering.operations import disconnect_epias, reconnect_epias
+from pyracast.metering.plant_code_models import EIC_LOCK_SPACE
+from pyracast.metering.plant_codes import connect_proposal
 from pyracast.metering.scheduler import (
     enqueue_due_epias_jobs,
     enqueue_settlement_backfill,
@@ -84,13 +88,13 @@ from tests.support.meter_periods import (
     collected,
     detach,
     job_for,
+    release,
     revision_rows,
     second_plant,
     snapshot_of,
 )
 from tests.support.metering import (
     NEXT_NIGHT,
-    FixtureClient,
     connected,
     day_data,
     run_admitted_epias_job,
@@ -202,9 +206,9 @@ def test_a_code_held_by_another_plant_in_between_starts_a_new_meter_period(
     system, plant, _linked = connected(monkeypatch)
     neighbour = second_plant(system, monkeypatch)
     moments = iter([NOW] * 5 if frozen else [NOW + offset * HOUR for offset in range(1, 6)])
-    detach(monkeypatch, plant, system.admin, next(moments))
+    release(monkeypatch, plant, system.admin, next(moments))
     attach(monkeypatch, neighbour, system.admin, next(moments))
-    detach(monkeypatch, neighbour, system.admin, next(moments))
+    release(monkeypatch, neighbour, system.admin, next(moments))
     current = attach(monkeypatch, plant, system.admin, next(moments))
 
     assert starts(current) == [(1, 1), (2, 2)]
@@ -238,7 +242,7 @@ def test_plan_connection_write_matches_what_the_writer_records(
 
     def snapshot(
         target: Plant,
-    ) -> tuple[tuple[object, ...] | None, list[tuple[int, int]], int, int]:
+    ) -> tuple[tuple[object, ...] | None, list[tuple[int, int, int]], int, int]:
         row = (
             EpiasConnection.objects.filter(plant=target)
             .values_list(
@@ -254,7 +258,7 @@ def test_plan_connection_write_matches_what_the_writer_records(
         revisions = list(
             EpiasConnectionRevision.objects.filter(connection__plant=target)
             .order_by("revision")
-            .values_list("revision", "meter_period_start")
+            .values_list("revision", "meter_period_start", "code_run_start")
         )
         events = PlantEvent.objects.filter(plant=target).count()
         jobs = EpiasCollectionJob.objects.filter(plant=target).count()
@@ -300,7 +304,7 @@ def test_plan_connection_write_matches_what_the_writer_records(
                     after_row[3],
                     None,
                 )
-                assert run == after_revisions[-1][1]
+                assert run == after_revisions[-1][2]
             case SettlementEnrichmentWrite():
                 assert written
                 assert after_revisions == before[1]
@@ -309,7 +313,7 @@ def test_plan_connection_write_matches_what_the_writer_records(
                     after_row[3],
                     None,
                 )
-                assert run == after_revisions[-1][1]
+                assert run == after_revisions[-1][2]
             case NewRevisionWrite():
                 assert written
                 assert len(after_revisions) == len(before[1]) + 1
@@ -318,12 +322,16 @@ def test_plan_connection_write_matches_what_the_writer_records(
                     after_row[3],
                     after_revisions[-1][1],
                 )
-                assert after_revisions[-1] == (plan.revision, plan.meter_period_start)
-                assert run == plan.meter_period_start
+                assert after_revisions[-1] == (
+                    plan.revision,
+                    plan.meter_period_start,
+                    plan.code_run_start,
+                )
+                assert run == plan.code_run_start
         return plan
 
     first = apply(plant, Meter())
-    assert first == NewRevisionWrite(1, None, 1)
+    assert first == NewRevisionWrite(1, None, 1, 1)
     for replace_flag, candidate in (
         (True, Meter()),
         (False, Meter()),
@@ -335,7 +343,7 @@ def test_plan_connection_write_matches_what_the_writer_records(
 
     assert apply(plant, Meter(), reconnect=True).meter_period_start == 1
     learned = apply(plant, Meter(settlement=17), reconnect=True)
-    assert learned == NewRevisionWrite(3, 17, 1)
+    assert learned == NewRevisionWrite(3, 17, 1, 1)
     for replace_flag, candidate in (
         (True, Meter(settlement=17)),
         (True, Meter()),
@@ -356,18 +364,25 @@ def test_plan_connection_write_matches_what_the_writer_records(
     assert apply(plant, Meter(), reconnect=True).meter_period_start == 10
 
     moment += HOUR
-    detach(monkeypatch, plant, admin, moment)
+    release(monkeypatch, plant, admin, moment)
     neighbour_write = apply(neighbour, Meter())
-    assert neighbour_write == NewRevisionWrite(1, None, 1)
+    assert neighbour_write == NewRevisionWrite(1, None, 1, 1)
     moment += HOUR
-    detach(monkeypatch, neighbour, admin, moment)
+    release(monkeypatch, neighbour, admin, moment)
     broken = apply(plant, Meter())
-    assert broken == NewRevisionWrite(11, 17, 11)
+    assert broken == NewRevisionWrite(11, 17, 11, 11)
 
 
-def bare_connection(plant_id: int, actor: User, code: str = CODE) -> EpiasConnection:
+def bare_connection(
+    plant_id: int, actor: User, code: str = CODE, *, enabled: bool = True
+) -> EpiasConnection:
     return EpiasConnection.objects.create(
-        plant_id=plant_id, provider_plant_id=7, eic=code, name="Plant", connected_by=actor
+        plant_id=plant_id,
+        provider_plant_id=7,
+        eic=code,
+        name="Plant",
+        enabled=enabled,
+        connected_by=actor,
     )
 
 
@@ -380,6 +395,7 @@ def stored(connection: EpiasConnection, revision: int, start: int, **values: Any
             "eic": connection.eic,
             "connected_at": NOW,
             "meter_period_start": start,
+            "code_run_start": start,
         }
         | values
     )
@@ -391,7 +407,9 @@ def test_the_database_refuses_a_meter_period_the_stored_revisions_do_not_support
     system, _, _ = connected(monkeypatch)
     code, replacement = "40X0000000000005", "40X0000000000006"
     own = bare_connection(second_plant(system, monkeypatch).pk, system.admin, code)
-    other = bare_connection(second_plant(system, monkeypatch, name="Third").pk, system.admin, code)
+    other = bare_connection(
+        second_plant(system, monkeypatch, name="Third").pk, system.admin, code, enabled=False
+    )
     first = stored(own, 1, 1)
 
     def refusal(**values: Any) -> str | None:
@@ -436,7 +454,7 @@ def test_an_insert_that_skips_the_code_lock_waits_and_cannot_land_before_a_later
 ) -> None:
     system, plant, linked = connected(monkeypatch)
     neighbour = second_plant(system, monkeypatch)
-    other = bare_connection(neighbour.pk, system.admin)
+    other = bare_connection(neighbour.pk, system.admin, enabled=False)
     stored(other, 1, 1)
     detach(monkeypatch, plant, system.admin, NOW + HOUR)
 
@@ -446,8 +464,8 @@ def test_an_insert_that_skips_the_code_lock_waits_and_cannot_land_before_a_later
                 cursor.execute(
                     "INSERT INTO metering_epiasconnectionrevision "
                     "(connection_id, revision, provider_plant_id, eic, connected_at, "
-                    "meter_period_start) VALUES (%s, 2, 7, %s, %s, %s)",
-                    [other.pk, CODE, NOW, start],
+                    "meter_period_start, code_run_start) VALUES (%s, 2, 7, %s, %s, %s, %s)",
+                    [other.pk, CODE, NOW, start, start],
                 )
         except IntegrityError as error:
             return getattr(error.__cause__, "sqlstate", None)
@@ -470,20 +488,18 @@ def test_an_insert_that_skips_the_code_lock_waits_and_cannot_land_before_a_later
 def test_two_identical_reconnect_requests_queue_one_verification(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    system, plant, linked = connected(monkeypatch)
+    system, plant, _linked = connected(monkeypatch)
     access = Platform(system.admin)
     assert disconnect_epias(
         plant.pk,
         access=access,
-        parameters_revision=plant.parameters_revision,
-        connection_revision=linked.revision,
+        expected_version=plant_code_state(plant).version,
     )
     requests = [
         reconnect_epias(
             plant.pk,
             access=access,
-            parameters_revision=plant.parameters_revision,
-            connection_revision=linked.revision,
+            expected_version=plant_code_state(plant).version,
         )
         for _ in range(2)
     ]
@@ -503,10 +519,17 @@ def test_two_verified_reconnects_applied_together_write_one_revision(
     assert starts(first) == [(1, 1), (2, 1)]
 
 
-def verify_reconnect(monkeypatch: pytest.MonkeyPatch, plant_id: int, client: FixtureClient) -> None:
-    """Run the queued verification in the afternoon, when the market directories are read."""
-    plant = EpiasConnection.objects.get(plant_id=plant_id).plant
-    lookup = current_eic_lookup(plant)
+def verify_reconnect(
+    monkeypatch: pytest.MonkeyPatch, plant_id: int, actor: User, meter: Meter
+) -> None:
+    """Run the queued verification in the afternoon via stubbed market HTTP transport."""
+    import httpx
+
+    from pyracast.epias import AUTH_URL
+    from tests.support.epias import PASSWORD, TICKET, USERNAME
+
+    plant = EpiasConnection.objects.select_related("plant__region").get(plant_id=plant_id).plant
+    lookup = PlantCodeProposal.objects.open().filter(plant=plant, manual_only=True).first()
     if lookup is None:
         return
     afternoon = timezone.now() + 8 * HOUR
@@ -514,15 +537,54 @@ def verify_reconnect(monkeypatch: pytest.MonkeyPatch, plant_id: int, client: Fix
     for waiting in (ScheduleDiscoveryJob, OfficialScheduleJob):
         waiting.objects.update(available_at=later)
     EpiasCollectionJob.objects.filter(status="pending").update(available_at=later)
-    with monkeypatch.context() as clock:
+    realtime_item = {
+        "id": meter.identity.id,
+        "eic": meter.identity.eic,
+        "name": meter.identity.name,
+        "shortName": meter.identity.short_name,
+    }
+    settlement_items = (
+        [{"id": meter.settlement, "eic": meter.identity.eic, "name": meter.identity.name}]
+        if meter.settlement is not None
+        else []
+    )
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        if str(request.url) == AUTH_URL:
+            return httpx.Response(201, text=TICKET)
+        if request.url.path.endswith("/powerplant-list"):
+            return httpx.Response(200, json={"items": [realtime_item]})
+        if request.url.path.endswith("/injection-quantity-powerplant-list"):
+            return httpx.Response(200, json={"items": settlement_items})
+        raise AssertionError(f"Unexpected market URL: {request.url}")
+
+    with (
+        monkeypatch.context() as clock,
+        httpx.Client(transport=httpx.MockTransport(respond)) as transport,
+    ):
+        client = EpiasClient(transport, username=USERNAME, password=PASSWORD)
         clock.setattr(timezone, "now", lambda: afternoon)
         assert reserve(afternoon, "look_up_eic") == ("look_up_eic", lookup.pk)
-        run_eic_lookup(lookup.pk, client=cast(EpiasClient, client))
+        run_eic_lookup(lookup.pk, client=client)
+        lookup.refresh_from_db()
+        if (
+            lookup.retired_at is None
+            and lookup.manual_error == ""
+            and lookup.outcome == LookupOutcome.MATCHED
+        ):
+            connect_proposal(
+                Platform(actor),
+                plant.region.tenant_id,
+                plant.region_id,
+                plant.pk,
+                proposal_id=lookup.pk,
+                expected_version=plant_code_state(plant).version,
+            )
 
 
-@pytest.mark.parametrize("declaration_changes", [False, True])
+@pytest.mark.parametrize("other_code_proposed", [False, True])
 def test_a_verified_reconnect_continues_the_meter_and_queues_only_what_it_missed(
-    capacity_site: CapacitySite, monkeypatch: pytest.MonkeyPatch, declaration_changes: bool
+    capacity_site: CapacitySite, monkeypatch: pytest.MonkeyPatch, other_code_proposed: bool
 ) -> None:
     site = capacity_site
     plant, admin = site.plant, site.system.admin
@@ -537,35 +599,29 @@ def test_a_verified_reconnect_continues_the_meter_and_queues_only_what_it_missed
     assert disconnect_epias(
         plant.pk,
         access=access,
-        parameters_revision=plant.parameters_revision,
-        connection_revision=1,
+        expected_version=plant_code_state(plant).version,
     )
     plant.refresh_from_db()
     assert reconnect_epias(
         plant.pk,
         access=access,
-        parameters_revision=plant.parameters_revision,
-        connection_revision=1,
+        expected_version=plant_code_state(plant).version,
     )
     events = PlantEvent.objects.filter(plant=plant, action="epias_connected")
     before = (events.count(), EpiasCollectionJob.objects.count())
-    if declaration_changes:
-        configuration = configuration_of(site)
-        response = site.client.put(
-            site.plant_url,
-            {
-                "name": plant.name,
-                "mounting_type": configuration.mounting_type,
-                "production_start": (configuration.production_start - DAY).isoformat(),
-                "expected_revision": plant.parameters_revision,
-            },
+    if other_code_proposed:
+        code_url = f"{site.plant_url}code/"
+        version = site.client.get(code_url).json()["version"]
+        response = site.client.post(
+            code_url,
+            {"operation": "propose", "code": OTHER_CODE, "expected_version": version},
             content_type="application/json",
         )
         assert response.status_code == 200, response.content
-    verify_reconnect(monkeypatch, plant.pk, Meter())
+    verify_reconnect(monkeypatch, plant.pk, admin, Meter())
 
     linked.refresh_from_db()
-    if declaration_changes:
+    if other_code_proposed:
         assert (linked.revision, linked.enabled) == (1, False)
         assert (events.count(), EpiasCollectionJob.objects.count()) == before
         return
@@ -995,9 +1051,9 @@ def test_a_different_meter_needs_its_own_decision_and_history(
     else:
         steps = moment if change == "handover_same_instant" else None
         neighbour = second_plant(site.system, monkeypatch)
-        detach(monkeypatch, plant, admin, steps or moment)
+        release(monkeypatch, plant, admin, steps or moment)
         attach(monkeypatch, neighbour, admin, steps or moment + HOUR)
-        detach(monkeypatch, neighbour, admin, steps or moment + 2 * HOUR)
+        release(monkeypatch, neighbour, admin, steps or moment + 2 * HOUR)
         attach(monkeypatch, plant, admin, steps or moment + 3 * HOUR, Meter(settlement=17))
 
     current = EpiasConnectionRevision.objects.get(
@@ -1425,15 +1481,19 @@ def test_settlement_evidence_carries_across_a_same_meter_reconnect(
     assert production_identity_current(run)
 
 
-def test_settlement_evidence_of_an_earlier_period_of_the_same_id_does_not_count(
+def test_settlement_evidence_of_an_earlier_code_run_of_the_same_id_does_not_count(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     system, plant = unconnected(monkeypatch)
     admin = system.admin
     attach(monkeypatch, plant, admin, NOW - 4 * HOUR, Meter(settlement=17))
     first, _ = settlement_evidence(plant, NOW - 230 * MINUTE)
+    # Renumbering settlement id under the same code keeps the code run and calibration evidence.
     attach(monkeypatch, plant, admin, NOW - 3 * HOUR, Meter(settlement=29))
-    replaced, _ = settlement_evidence(plant, NOW - 170 * MINUTE)
+    assert production_identity_current(first)
+    # Switching to another code and back starts a new code run and invalidates earlier evidence.
+    attach(monkeypatch, plant, admin, NOW - 150 * MINUTE, Meter(code=OTHER_CODE, settlement=29))
+    replaced, _ = settlement_evidence(plant, NOW - 140 * MINUTE)
     attach(monkeypatch, plant, admin, NOW - 2 * HOUR, Meter(settlement=17))
     third, _ = settlement_evidence(plant, NOW - 110 * MINUTE)
     assert not production_identity_at(first, NOW - 100 * MINUTE)
@@ -1442,7 +1502,7 @@ def test_settlement_evidence_of_an_earlier_period_of_the_same_id_does_not_count(
     without_settlement_jobs(plant)
 
     linked = EpiasConnection.objects.get(plant=plant)
-    assert starts(linked)[-1] == (4, 3)
+    assert starts(linked)[-1] == (5, 4)
     assert not production_identity_at(first, NOW)
     assert not production_identity_at(replaced, NOW)
     assert production_identity_at(third, NOW)
@@ -1475,7 +1535,7 @@ def replacement_meter(monkeypatch: pytest.MonkeyPatch) -> tuple[System, Plant, E
         plant=plant,
         provider_plant_id=2,
         settlement_plant_id=77,
-        eic="EIC",
+        eic=CODE,
         name="Plant",
         connected_by=system.member,
     )
@@ -1491,7 +1551,7 @@ def replace_meter(monkeypatch: pytest.MonkeyPatch, connection: EpiasConnection) 
     monkeypatch.setattr(timezone, "now", lambda: NOW)
 
 
-NEW_METER = {"id": 3, "eic": "EIC", "name": "Plant"}
+NEW_METER = {"id": 3, "eic": CODE, "name": "Plant"}
 TRAINING_DAYS = [date(2026, 9, 1) + offset * DAY for offset in range(7)]
 
 
@@ -1550,7 +1610,17 @@ def test_a_run_on_the_earlier_meter_period_does_not_hold_back_its_recollected_re
     assert earlier is not None
     assert training.run_calibration(earlier.pk, NOW)
     assert CalibrationRun.objects.get(pk=earlier.pk).status == CalibrationStatus.READY
+    # Under Ruling 1, renumbering realtime id under the same code keeps `earlier` current;
+    # a code switch and return starts a new code run so recollected data trains a replacement.
     replace_meter(monkeypatch, connection)
+    assert production_identity_current(CalibrationRun.objects.get(pk=earlier.pk))
+    connection.eic = OTHER_CODE
+    connection.revision += 1
+    record_identity(monkeypatch, connection, NOW - 9 * DAY)
+    connection.eic = CODE
+    connection.revision += 1
+    record_identity(monkeypatch, connection, NOW - 8 * DAY)
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
     recollected = [settlement(connection, configuration, day, minute=1) for day in TRAINING_DAYS]
 
     replacement = prepare_calibration(plant.pk)

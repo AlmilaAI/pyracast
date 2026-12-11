@@ -23,7 +23,10 @@ platform settings and read records; it lives in `src/pyracast/platform_admin`.
 - A form carries the value it was built from; the save is refused when someone changed it meanwhile.
 - Creating or renaming a workspace, changing a platform limit and retrying a weather-history load write the
   admin history; plant changes leave [audit events](audit-trail.md).
-- Only the platform administrator, adding a plant or editing one before its first approval, may confirm a
-  new plant code whose only fault is its check character, because a few codes in the official registry
-  fail that check; it waives no other rule and the plant's history records it. An approved plant has no
-  form for its code here, so such a code cannot be stored for it.
+- Only the platform administrator may confirm a new plant code whose only fault is its check character, because a
+  few codes in the official registry fail that check; it waives no other rule and the plant's history records it.
+  The console offers that confirmation and the platform-only code resolutions (resolving review reasons, choosing
+  ambiguous candidates, checking a held code again — or an enabled code while no other code's proposal is open —
+  retrying failed lookups, disconnecting and removing a held code) for any plant, pending or approved. Ordinary
+  code changes and withdrawing another code's proposal on an approved plant go through an editing support visit
+  ([support-visit](support-visit.md)).
