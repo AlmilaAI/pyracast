@@ -63,7 +63,6 @@ from pyracast.plants.parameters import (
     MOUNTING_REQUIRED,
     PlantParameters,
     declaration,
-    declared_parameters,
     without_negative_zero,
 )
 from pyracast.regions.models import Region
@@ -328,12 +327,7 @@ def revise_plant_declaration(
         updated_rows = collapsed_rows
 
         layout_changed = tuple(updated_rows) != before_rows
-        current_params = declared_parameters(plant)
-        params_changed = current_params != parameters
-        if (params_changed or layout_changed) and expected_revision not in (
-            None,
-            plant.parameters_revision,
-        ):
+        if layout_changed and expected_revision not in (None, plant.parameters_revision):
             raise StaleParametersError(plant)
 
         saved_params = save_locked_plant_parameters(
