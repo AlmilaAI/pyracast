@@ -68,7 +68,7 @@ from pyracast.metering.plant_codes import (
 )
 from pyracast.plants.approval import approve_region
 from pyracast.plants.capacity import Values
-from pyracast.plants.models import Plant, PlantConfiguration
+from pyracast.plants.models import Plant, PlantConfiguration, PlantEvent, PlantEventAction
 from pyracast.plants.operations import create_plant
 from pyracast.plants.parameters import PlantParameters
 from pyracast.plants.serializers import PlantOutput
@@ -1230,3 +1230,59 @@ def test_trash_restore_without_connection_and_with_open_proposal_only() -> None:
     assert not PlantCodeProposal.objects.open().filter(plant=plant).exists()
     restore_region(Member(member), plant.region.tenant_id, plant.region.pk)
     assert not PlantCodeProposal.objects.open().filter(plant=plant).exists()
+
+
+def test_proposing_connected_code_withdraws_visible_open_proposal_only() -> None:
+    member, plant, op = _make_approved_plant("ProposeConnectedWithdraws")
+    conn = connect(plant, op, identity=EpiasPlant(7, "40X000000000001R", "Solar plant", "Solar"))
+    plant.refresh_from_db()
+    initial_configuration_id = plant.current_configuration_id
+    tenant_id = plant.region.tenant_id
+    region_id = plant.region.pk
+
+    with_other = propose_code(
+        Member(member),
+        tenant_id,
+        region_id,
+        plant.pk,
+        CODE_B,
+        workspace_code_state(plant).version,
+    )
+    assert not isinstance(with_other.proposal, NoProposal)
+    proposal_id = with_other.proposal.id
+
+    reverted = propose_code(
+        Member(member),
+        tenant_id,
+        region_id,
+        plant.pk,
+        conn.eic,
+        with_other.version,
+    )
+    assert isinstance(reverted.proposal, NoProposal)
+    assert reverted.connection.state == "connected"
+    assert PlantCodeProposal.objects.get(pk=proposal_id).resolution == ProposalResolution.WITHDRAWN
+    assert Plant.objects.get(pk=plant.pk).current_configuration_id == initial_configuration_id
+    assert EpiasConnection.objects.get(pk=conn.pk).revision == conn.revision
+    assert PlantEvent.objects.filter(
+        plant=plant, action=PlantEventAction.PLANT_CODE_PROPOSAL_WITHDRAWN
+    ).values_list("actor_id", "details").get() == (
+        member.pk,
+        {"proposal_id": proposal_id, "code": CODE_B, "origin": "workspace"},
+    )
+
+    noop = propose_code(
+        Member(member),
+        tenant_id,
+        region_id,
+        plant.pk,
+        conn.eic,
+        reverted.version,
+    )
+    assert noop == reverted
+    assert (
+        PlantEvent.objects.filter(
+            plant=plant, action=PlantEventAction.PLANT_CODE_PROPOSAL_WITHDRAWN
+        ).count()
+        == 1
+    )
