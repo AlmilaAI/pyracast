@@ -27,14 +27,14 @@ class OfficialPlanHour:
     measurement_basis: MeasurementBasis | None
     snapshot_id: int
     mapping_id: int
-    same_plant_code: bool
+    matches_meter: bool
 
     def matches_plant(self, basis: str | None, zone: str) -> bool:
         return (
             basis is not None
             and zone == MARKET_ZONE.key
             and self.measurement_basis == basis
-            and self.same_plant_code
+            and self.matches_meter
         )
 
 
