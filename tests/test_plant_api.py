@@ -1,5 +1,5 @@
 import json
-from datetime import UTC, datetime, time, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from io import StringIO
 from zoneinfo import ZoneInfo
 
@@ -15,14 +15,18 @@ from pyracast.api.serializers import FiniteFloat
 from pyracast.connections.models import SiteBinding
 from pyracast.forecasts.models import CollectionJob, ForecastSnapshot
 from pyracast.plants.models import (
+    CapacityOrigin,
     ForecastIssuance,
     Plant,
+    PlantCapacity,
     PlantConfiguration,
     ProductionObservation,
 )
 from pyracast.plants.serializers import AwareDateTime
 from pyracast.regions.models import Region
+from tests.support.browser import issue_forecast_days, seed_forecast_days
 from tests.support.domain import make_system, plant_today
+from tests.support.method_issues import capacity_of
 from tests.support.plant_api import setup_plant
 from tests.support.plant_operations import publish_snapshot
 
@@ -75,6 +79,67 @@ def test_the_plant_declaration_is_validated_and_versioned_in_api() -> None:
     assert tracking["eic"] == ""
     assert tracking["revision"] == fixed["revision"] + 1
     assert tracking_body["capacity"]["revision"] == plant["capacity"]["revision"] + 1
+
+
+def test_settings_save_after_forecast_enrollment_adds_one_capacity_revision() -> None:
+    system = make_system()
+    days = seed_forecast_days(system)
+    client = Client()
+    client.force_login(system.member)
+    base = f"/api/tenants/{system.tenant.pk}/regions/{system.region.pk}/plants/"
+    created = client.post(
+        base,
+        {
+            "name": "Browser plant",
+            "dc_capacity_mw": 130,
+            "export_limit_mw": 100,
+            "measurement_basis": "net_export",
+            "mounting_type": "tracking",
+            "production_start": "2025-01-01",
+        },
+        content_type="application/json",
+    )
+    assert created.status_code == 201, created.content
+    created_body = created.json()
+    plant = Plant.objects.select_related("current_configuration").get(pk=created_body["id"])
+    issue_forecast_days(plant, days, system.admin)
+
+    saved = client.put(
+        f"{base}{plant.pk}/",
+        {
+            "name": "Browser plant",
+            "mounting_type": "fixed",
+            "production_start": "2024-12-31",
+            "eic": "",
+            "inverter_capacity_mw": 100,
+            "measurement_basis": "net_export",
+            "expected_revision": created_body["parameters_revision"],
+        },
+        content_type="application/json",
+    )
+    assert saved.status_code == 200, saved.content
+
+    plant.refresh_from_db()
+    configuration = plant.current_configuration
+    assert configuration is not None
+    capacity = capacity_of(plant)
+    row = capacity.rows.get()
+    assert list(
+        PlantCapacity.objects.filter(plant=plant)
+        .order_by("revision")
+        .values_list("revision", "origin")
+    ) == [
+        (1, CapacityOrigin.WORKSPACE),
+        (2, CapacityOrigin.SYSTEM),
+        (3, CapacityOrigin.WORKSPACE),
+    ]
+    assert capacity.revision == 3
+    assert row.dc_capacity_mw == 130
+    assert row.export_limit_mw == 100
+    assert row.inverter_capacity_mw == 100
+    assert row.arrays.get().mount == "fixed"
+    assert configuration.revision == 2
+    assert configuration.production_start == date(2024, 12, 31)
 
 
 def test_new_plant_forecast_reports_unavailable_history_without_rejecting_capacities(

@@ -8,7 +8,9 @@ from pyracast.plants import operations
 from pyracast.plants.capacity import Values
 from pyracast.plants.models import (
     CalibrationRun,
+    CapacityOrigin,
     Plant,
+    PlantCapacity,
     ProductionObservation,
 )
 from pyracast.plants.parameters import PlantParameters
@@ -68,7 +70,18 @@ def test_a_member_configures_plants_production_and_forecast_mail(
     assert configuration is not None
     capacity = capacity_of(plant)
     row = capacity.rows.get()
-    assert capacity.revision == 2
+    # Revision 1 is onboarding, revision 2 is issue_forecast_days enrolling capacity,
+    # and revision 3 is the single settings save changing mount and inverter AC.
+    assert list(
+        PlantCapacity.objects.filter(plant=plant)
+        .order_by("revision")
+        .values_list("revision", "origin")
+    ) == [
+        (1, CapacityOrigin.WORKSPACE),
+        (2, CapacityOrigin.SYSTEM),
+        (3, CapacityOrigin.WORKSPACE),
+    ]
+    assert capacity.revision == 3
     assert row.dc_capacity_mw == 130
     assert row.export_limit_mw == 100
     assert row.inverter_capacity_mw == 100
