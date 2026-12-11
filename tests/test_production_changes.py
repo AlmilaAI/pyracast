@@ -769,3 +769,160 @@ def test_p21_run0_override_import_observations_and_earlier_period_exclusion(
     imported_by_slot = {r.starts_at: r.energy_mwh for r in meter_imported}
     assert (imported_by_slot[slot10], imported_by_slot[slot11]) == (7.0, 9.0)
     assert all(v == 0.0 for k, v in imported_by_slot.items() if k not in (slot10, slot11))
+
+
+def test_reverting_a_correction_over_a_pre_meter_entry_falls_back_to_the_shown_meter_or_empty(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
+    system, plant = make_plant(monkeypatch, label="s1-revert")
+    start, end = local_day_bounds(DAY, system.binding.timezone)
+    slot10 = start + timedelta(hours=10)
+    slot11 = start + timedelta(hours=11)
+
+    # Pre-meter run-0 entries on two hours: slot10 will have a meter reading, slot11 will not.
+    write(system, plant, [edit(slot10, 2.0), edit(slot11, 2.5)])
+
+    conn = connect(plant, system.admin)
+    plant.refresh_from_db()
+    cfg = _current_cfg(plant)
+    assert cfg.code_run == 1
+
+    # Meter reports 3.0 MWh for slot10 only; slot11 has no meter reading.
+    readings = hourly_readings(["3.0" if hour != 11 else None for hour in range(24)], DAY)
+    job = EpiasCollectionJob.objects.create(
+        plant=plant,
+        connection=conn,
+        configuration=cfg,
+        connection_revision=conn.revision,
+        source_kind=EpiasSourceKind.REALTIME_GENERATION,
+        target_date=DAY,
+        provider_plant={"id": conn.provider_plant_id, "eic": conn.eic, "name": conn.name},
+        status=EpiasJobStatus.SUCCEEDED,
+        scheduled_for=NOW + timedelta(minutes=1),
+        available_at=NOW,
+    )
+    EpiasSnapshot.objects.create(
+        job=job,
+        connection=conn,
+        configuration=cfg,
+        attempt=1,
+        source_kind=EpiasSourceKind.REALTIME_GENERATION,
+        target_date=DAY,
+        provider_plant=job.provider_plant,
+        raw_payload={"items": []},
+        readings=readings,
+        content_sha256="s" * 64,
+        collected_at=NOW,
+        available_at=NOW,
+    )
+
+    # Operator enters 4.0 MWh (slot10) and 4.5 MWh (slot11) corrections under run 1.
+    saved = write(system, plant, [edit(slot10, 4.0), edit(slot11, 4.5)])["ids"]
+    before = production_history(plant, start_date=DAY, end_date=DAY)
+    row10 = before["intervals"][10]
+    row11 = before["intervals"][11]
+    assert row10["can_revert"] is True
+    assert [orig["energy_mwh"] for orig in row10["provider_originals"]] == [3.0]
+    assert row11["can_revert"] is True
+    assert row11["provider_originals"] == []
+
+    # Direct revert matches what the editor offered: 3.0 MWh meter on slot10, empty on slot11.
+    write(
+        system,
+        plant,
+        [
+            edit(slot10, revision_id=saved[0], action="revert"),
+            edit(slot11, revision_id=saved[1], action="revert"),
+        ],
+    )
+    after = production_history(plant, start_date=DAY, end_date=DAY)
+    assert after["intervals"][10]["effective"]["energy_mwh"] == 3.0
+    assert after["intervals"][10]["effective"]["source_kind"] == "realtime_generation"
+    assert after["intervals"][11]["effective"] is None
+
+    selected, _ = select_measurements(cfg, start, end, NOW)
+    by_slot = {row.starts_at: row for row in selected}
+    assert by_slot[slot10].energy_mwh == 3.0
+    assert by_slot[slot10].snapshot is not None
+    assert slot11 not in by_slot
+
+    meter_rows, _ = select_plant_meter(plant, start, end, NOW)
+    meter_by_slot = {row.starts_at: row for row in meter_rows}
+    assert meter_by_slot[slot10].energy_mwh == 3.0
+    assert slot11 not in meter_by_slot
+
+    # On a day with only a pre-meter entry reverted in run 1, latest_measurement_day skips it.
+    other_day = DAY - timedelta(days=1)
+    other_start, _ = local_day_bounds(other_day, system.binding.timezone)
+    other_slot = other_start + timedelta(hours=10)
+    ProductionObservation.objects.create(
+        plant=plant,
+        configuration=cfg,
+        code_run=0,
+        starts_at=other_slot,
+        ends_at=other_slot + timedelta(hours=1),
+        energy_mwh=2.0,
+        source="operator",
+        recorded_by=system.member,
+    )
+    day_end = local_day_bounds(other_day + timedelta(days=1), system.binding.timezone)[0]
+    watermark_before = ProductionObservation.objects.latest("pk").pk
+    assert latest_measurement_day(cfg, day_end, NOW, watermark_before) == other_day
+    rev_id = write(system, plant, [edit(other_slot, 5.0)])["ids"][0]
+    write(system, plant, [edit(other_slot, revision_id=rev_id, action="revert")])
+    watermark_after = ProductionObservation.objects.latest("pk").pk
+    assert latest_measurement_day(cfg, day_end, NOW, watermark_after) is None
+
+
+def test_preview_counts_eligible_pre_meter_half_hours_for_provider_hour_coverage(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
+    system, plant = make_plant(monkeypatch, label="s5-preview")
+    start, _ = local_day_bounds(DAY, system.binding.timezone)
+    h10 = start + timedelta(hours=10)
+    h10_30 = h10 + timedelta(minutes=30)
+    h11 = h10 + timedelta(hours=1)
+    h12 = start + timedelta(hours=12)
+    h12_30 = h12 + timedelta(minutes=30)
+    h13 = h12 + timedelta(hours=1)
+
+    # Pre-meter entry covers 10:00-10:30 only; 12:00-12:30 has no pre-meter entry.
+    write(system, plant, [edit(h10, 1.5, minutes=30)])
+
+    conn = connect(plant, system.admin)
+    plant.refresh_from_db()
+    cfg = _current_cfg(plant)
+    settlement(
+        conn,
+        cfg,
+        DAY,
+        source_kind="realtime_generation",
+        value=3,
+        identity={"id": conn.provider_plant_id, "eic": conn.eic, "name": conn.name},
+    )
+
+    # File supplies 10:30-11:00 (adjacent to run-0 10:00-10:30) and 12:30-13:00 (empty half).
+    preview = preview_production(
+        Member(system.member),
+        system.tenant.pk,
+        system.region.pk,
+        plant.pk,
+        configuration_id=cfg.pk,
+        unit="MWh",
+        observations=[
+            ObservationInput(h10_30, h11, 2.0, source="csv"),
+            ObservationInput(h12_30, h13, 2.0, source="csv"),
+        ],
+    )
+    assert preview["warnings"] == [
+        {"code": "provider_hour_incomplete", "starts_at": h12, "ends_at": h13}
+    ]
+
+    # After saving 10:30-11:00, both half hours of 10:00-11:00 have effective values.
+    write(system, plant, [edit(h10_30, 2.0, minutes=30)])
+    hist = production_history(plant, start_date=DAY, end_date=DAY, native_intervals=True)
+    slots = {(row["starts_at"], row["ends_at"]): row["effective"] for row in hist["intervals"]}
+    assert slots[(h10, h10_30)]["energy_mwh"] == 1.5
+    assert slots[(h10_30, h11)]["energy_mwh"] == 2.0

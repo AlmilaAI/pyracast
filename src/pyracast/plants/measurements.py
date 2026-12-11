@@ -11,7 +11,7 @@ from operator import or_
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from django.db.models import F, Func, JSONField, Q, QuerySet
+from django.db.models import Exists, F, Func, JSONField, OuterRef, Q, QuerySet
 from django.db.models.functions import Coalesce
 
 from pyracast.epias import TIMEZONE
@@ -137,17 +137,22 @@ def latest_measurement_day(
     policy: str = MEASUREMENT_POLICY,
 ) -> date | None:
     zone = ZoneInfo(configuration.timezone)
-    last_manual = (
-        observation_heads(cutoff=cutoff, observation_id_cutoff=observation_id_cutoff)
-        .filter(
-            _manual_scope(configuration),
-            ends_at__lte=completed_before,
-            is_reverted=False,
-        )
-        .order_by("-ends_at")
-        .values_list("ends_at", flat=True)
-        .first()
+    heads = observation_heads(cutoff=cutoff, observation_id_cutoff=observation_id_cutoff)
+    manual_heads = heads.filter(
+        _manual_scope(configuration),
+        ends_at__lte=completed_before,
+        is_reverted=False,
     )
+    if configuration.code_run > 0:
+        run_heads = heads.filter(
+            configuration=configuration,
+            code_run=configuration.code_run,
+            ends_at__lte=cutoff,
+            starts_at__lt=OuterRef("ends_at"),
+            ends_at__gt=OuterRef("starts_at"),
+        )
+        manual_heads = manual_heads.exclude(Q(code_run=0) & Exists(run_heads))
+    last_manual = manual_heads.order_by("-ends_at").values_list("ends_at", flat=True).first()
     manual_day = (
         (last_manual - timedelta(microseconds=1)).astimezone(zone).date()
         if last_manual is not None
@@ -236,13 +241,13 @@ def select_production_measurements(
     eligible_manual = [
         row
         for row in all_heads
-        if not row.is_reverted
-        and row.ends_at <= cutoff
+        if row.ends_at <= cutoff
         and (
             (row.configuration_id == configuration.pk and row.code_run == run)
             or (
                 run > 0
                 and row.code_run == 0
+                and not row.is_reverted
                 and row.configuration.measurement_basis == configuration.measurement_basis
             )
         )
@@ -273,14 +278,18 @@ def _select_sources(
     manual: dict[int, list[ProductionObservation]] = {row.pk: [] for row in configurations}
     scope = Q(configuration_id__in=active_ids, code_run=active_run)
     if active_run > 0:
-        scope |= Q(plant_id=plant_id, code_run=0, configuration__measurement_basis=active_basis)
+        scope |= Q(
+            plant_id=plant_id,
+            code_run=0,
+            is_reverted=False,
+            configuration__measurement_basis=active_basis,
+        )
     eligible = list(
         observation_heads(cutoff=cutoff, observation_id_cutoff=observation_id_cutoff)
         .filter(
             scope,
             starts_at__lt=end,
             ends_at__gt=start,
-            is_reverted=False,
             ends_at__lte=cutoff,
         )
         .order_by("starts_at", "id")

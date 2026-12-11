@@ -36,8 +36,10 @@ from tests.support.change_request_boundaries import (
     production_request,
 )
 from tests.support.domain import NOW
+from tests.support.metering import connect
 from tests.support.production_changes import provider
 from tests.support.provisional_measurements import DAY, acquisition
+from tests.support.settlement_calibration import settlement
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -326,6 +328,123 @@ def test_reverting_the_only_manual_half_hour_restores_a_complete_provider_hour(
             [ProductionChange(start, start + timedelta(minutes=30), saved["ids"][0], "revert")],
         )
         assert production_change_warnings(configuration, prepared) == []
+
+
+def test_approved_member_revert_over_pre_meter_entry_produces_the_shown_meter_reading(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    case = make_request_case(monkeypatch)
+    start, end = local_day_bounds(DAY, case.system.binding.timezone)
+    slot10 = start + timedelta(hours=10)
+    slot11 = start + timedelta(hours=11)
+    configuration = case.plant.current_configuration
+    assert configuration is not None
+
+    # Pre-meter run-0 entry of 2 MWh before first meter connects.
+    change_production(
+        *case.scope(case.system.member),
+        configuration_id=configuration.pk,
+        unit="MWh",
+        changes=[ProductionChange(slot10, slot11, None, "set", 2.0)],
+    )
+    conn = connect(case.plant, case.system.admin)
+    case.plant.refresh_from_db()
+    configuration = case.plant.current_configuration
+    assert configuration is not None
+    assert configuration.code_run == 1
+
+    # Meter reports 3 MWh for the hour, then an operator enters a 4 MWh correction.
+    settlement(
+        conn,
+        configuration,
+        DAY,
+        source_kind="realtime_generation",
+        value=3,
+        identity={"id": conn.provider_plant_id, "eic": conn.eic, "name": conn.name},
+    )
+    saved = change_production(
+        *case.scope(case.system.member),
+        configuration_id=configuration.pk,
+        unit="MWh",
+        changes=[ProductionChange(slot10, slot11, None, "set", 4.0)],
+    )
+    request = submit_production(
+        *case.scope(case.proposer),
+        configuration_id=configuration.pk,
+        unit="MWh",
+        idempotency_key=uuid4(),
+        reason="Use meter reading",
+        changes=[ProductionChange(slot10, slot11, saved["ids"][0], "revert")],
+    )
+    detail = request_detail(Member(case.system.member), case.system.tenant.pk, request.pk)
+    shown = detail["production_items"][0]["proposed"]
+    assert shown["energy_mwh"] == 3.0
+    assert shown["source_kind"] == "realtime_generation"
+
+    approve_request(
+        Member(case.system.member),
+        case.system.tenant.pk,
+        request.pk,
+        review_fingerprint=detail["review_fingerprint"],
+    )
+    selected, _ = select_measurements(configuration, start, end, NOW)
+    hour10 = next(row for row in selected if row.starts_at == slot10)
+    assert hour10.energy_mwh == shown["energy_mwh"]
+    assert hour10.snapshot is not None
+    assert hour10.snapshot.source_kind == shown["source_kind"]
+
+
+def test_member_request_review_counts_pre_meter_half_hour_coverage(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    case = make_request_case(monkeypatch)
+    start, _ = local_day_bounds(DAY, case.system.binding.timezone)
+    h10 = start + timedelta(hours=10)
+    h10_30 = h10 + timedelta(minutes=30)
+    h11 = h10 + timedelta(hours=1)
+    h12 = start + timedelta(hours=12)
+    h12_30 = h12 + timedelta(minutes=30)
+    h13 = h12 + timedelta(hours=1)
+    configuration = case.plant.current_configuration
+    assert configuration is not None
+
+    # Pre-meter entry covers 10:00-10:30.
+    change_production(
+        *case.scope(case.system.member),
+        configuration_id=configuration.pk,
+        unit="MWh",
+        changes=[ProductionChange(h10, h10_30, None, "set", 1.5)],
+    )
+    conn = connect(case.plant, case.system.admin)
+    case.plant.refresh_from_db()
+    configuration = case.plant.current_configuration
+    assert configuration is not None
+    assert configuration.code_run == 1
+    settlement(
+        conn,
+        configuration,
+        DAY,
+        source_kind="realtime_generation",
+        value=3,
+        identity={"id": conn.provider_plant_id, "eic": conn.eic, "name": conn.name},
+    )
+
+    request = submit_production(
+        *case.scope(case.proposer),
+        configuration_id=configuration.pk,
+        unit="MWh",
+        idempotency_key=uuid4(),
+        reason="Fill second half",
+        changes=[
+            ProductionChange(h10_30, h11, None, "set", 2.0),
+            ProductionChange(h12_30, h13, None, "set", 2.0),
+        ],
+    )
+    items = production_context(request)
+    assert items[0]["warnings"] == []
+    assert items[1]["warnings"] == [
+        {"code": "provider_hour_incomplete", "starts_at": h12, "ends_at": h13}
+    ]
 
 
 def test_completed_incident_proposal_preserves_its_bounded_period(

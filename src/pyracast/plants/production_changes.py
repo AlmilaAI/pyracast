@@ -10,6 +10,7 @@ from zoneinfo import ZoneInfo
 from django.contrib.auth.models import User
 from django.core.exceptions import ValidationError
 from django.db import transaction
+from django.db.models import Q
 from django.utils import timezone
 from django.utils.translation import gettext, gettext_lazy
 
@@ -34,7 +35,7 @@ from pyracast.plants.models import (
     ProductionObservation,
 )
 from pyracast.plants.numerics import PowerInterval
-from pyracast.plants.observations import observation_heads
+from pyracast.plants.observations import observation_heads, run_values
 from pyracast.plants.operations import configuration_is_current
 from pyracast.plants.preparation import request_preparation
 from pyracast.regions.models import Region
@@ -416,20 +417,38 @@ def _hour_span(rows: list[PreparedChange]) -> tuple[datetime, datetime]:
 def production_change_warnings(
     configuration: PlantConfiguration, prepared: list[PreparedChange]
 ) -> list[dict[str, Any]]:
+    now = timezone.now()
     start, end = _hour_span(prepared)
-    providers = select_provider_measurements(configuration, start, end, timezone.now())[0]
+    providers = select_provider_measurements(configuration, start, end, now)[0]
     replaced = {row.previous.pk for row in prepared if row.previous is not None}
-    active = observation_heads(cutoff=timezone.now()).filter(
-        configuration=configuration,
-        code_run=configuration.code_run,
-        is_reverted=False,
-        starts_at__lt=end,
-        ends_at__gt=start,
-    )
-    manual_spans = sorted(
-        [(row.starts_at, row.ends_at) for row in active if row.pk not in replaced]
-        + [(row.starts_at, row.ends_at) for row in prepared if not row.reverted]
-    )
+    scope = Q(configuration=configuration, code_run=configuration.code_run)
+    if configuration.code_run > 0:
+        scope |= Q(
+            plant_id=configuration.plant_id,
+            code_run=0,
+            is_reverted=False,
+            configuration__measurement_basis=configuration.measurement_basis,
+        )
+    existing = [
+        row
+        for row in observation_heads(cutoff=now).filter(
+            scope,
+            starts_at__lt=end,
+            ends_at__gt=start,
+        )
+        if row.pk not in replaced
+    ]
+    pending = [
+        ProductionObservation(
+            code_run=configuration.code_run,
+            starts_at=row.starts_at,
+            ends_at=row.ends_at,
+            is_reverted=row.reverted,
+        )
+        for row in prepared
+    ]
+    effective = run_values([*existing, *pending], configuration.code_run)
+    manual_spans = sorted((row.starts_at, row.ends_at) for row in effective)
     changed = sorted((row.starts_at, row.ends_at) for row in prepared)
     return [
         {"code": "provider_hour_incomplete", "starts_at": row.starts_at, "ends_at": row.ends_at}

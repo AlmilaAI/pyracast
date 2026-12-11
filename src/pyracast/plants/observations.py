@@ -18,18 +18,20 @@ def observation_heads(
 
 
 def run_values(heads: Sequence[ProductionObservation], run: int) -> list[ProductionObservation]:
-    """Heads of `run`, plus (when `run > 0`) run-0 heads at intervals not overlapped by any
-    non-reverted head of `run`."""
+    """Non-reverted heads of `run`, plus (when `run > 0`) non-reverted run-0 heads at intervals
+    not overlapped by any head of `run` (including reverted heads, so reverting falls back to the
+    meter reading or to missing)."""
     active = [row for row in heads if row.code_run == run]
-    if run == 0:
-        return active
     live = [row for row in active if not row.is_reverted]
+    if run == 0:
+        return live
     fallback = [
         row
         for row in heads
         if row.code_run == 0
+        and not row.is_reverted
         and not any(
-            other.starts_at < row.ends_at and other.ends_at > row.starts_at for other in live
+            other.starts_at < row.ends_at and other.ends_at > row.starts_at for other in active
         )
     ]
-    return sorted([*active, *fallback], key=lambda row: (row.starts_at, row.pk))
+    return sorted([*live, *fallback], key=lambda row: (row.starts_at, row.pk or 0))

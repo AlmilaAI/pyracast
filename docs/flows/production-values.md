@@ -5,8 +5,8 @@ Measured production and its CSV files: `src/pyracast/plants/` owns the values, `
 ## Which value counts
 - Entered values belong to their code run (`PlantConfiguration.code_run`): a current entered value of the active
   code run wins and hides the whole meter hour it overlaps; pre-meter entries (`code_run == 0`) count where the
-  active run has none and are overridden by new corrections under the run (never superseded across runs, which
-  the database refuses). Values of another code run never count or block edits.
+  active run has no head (including reverted ones) and are overridden by new corrections under the run (never
+  superseded across runs, which the database refuses). Values of another code run never count or block edits.
 - Otherwise, only for a `net_export` meter basis with an enabled EPİAŞ connection, provider readings (both
   realtime and settlement) come only from the current meter period, with settlement (UEVM) winning over
   real-time; a renumbered ID of the same code hides older provider readings until backfill completes while
