@@ -4,6 +4,7 @@ from datetime import UTC, date, datetime, timedelta
 from functools import partial, reduce
 from operator import or_
 from threading import Lock
+from typing import cast
 from zoneinfo import ZoneInfo
 
 from django.db import transaction
@@ -79,11 +80,12 @@ def history_site(
     region = plant.region
     if region.deleted_at is not None or not qualified_zone(region.timezone):
         return None
-    if approval is None and not method_served_at_approved_location(plant, region):
-        return None
-    record = approval if approval is not None else plant.current_configuration
-    if record is None:
-        return None
+    if approval is not None:
+        record: PlantSubmission | PlantConfiguration = approval
+    else:
+        if not method_served_at_approved_location(plant, region):
+            return None
+        record = cast(PlantConfiguration, plant.current_configuration)
     if isinstance(record, PlantConfiguration) and record.timezone != region.timezone:
         return None
     zone = ZoneInfo(region.timezone)
