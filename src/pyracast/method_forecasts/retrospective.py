@@ -16,12 +16,12 @@ from pyracast.errors import ConflictError, DomainError, ErrorCode
 from pyracast.forecasts.timing import update_start
 from pyracast.hosted_weather.plan import SINGLE_RUNS_FROM
 from pyracast.plants.capacity import history_start, latest_capacity
+from pyracast.plants.layout import method_served_declaration
 from pyracast.plants.models import (
     ForecastSeries,
     MethodIssue,
     MethodIssueOrigin,
     MethodIssueStatus,
-    MountingType,
     Plant,
     PlantCapacity,
     PlantMethodFacts,
@@ -96,7 +96,7 @@ def _period(
     plant: Plant, now: datetime, facts: PlantMethodFacts, capacity: PlantCapacity
 ) -> Period | None:
     configuration = plant.current_configuration
-    if configuration is None or configuration.mounting_type != MountingType.TRACKING:
+    if not method_served_declaration(configuration):
         return None
     region = plant.region
     if update_start(region) is None:

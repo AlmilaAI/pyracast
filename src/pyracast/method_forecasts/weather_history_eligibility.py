@@ -24,9 +24,9 @@ from pyracast.metering.models import (
 )
 from pyracast.openmeteo.series import Point
 from pyracast.plants.capacity import check_rows, plant_capacity
+from pyracast.plants.layout import method_served_declaration
 from pyracast.plants.measurements import select_plant_meter
 from pyracast.plants.models import (
-    MountingType,
     Plant,
     PlantCapacity,
     PlantConfiguration,
@@ -36,7 +36,7 @@ from pyracast.plants.observations import observation_heads
 from pyracast.update_clock import qualified_zone
 
 from .inputs import recorded_in_cell
-from .operator import latest_recorded_facts, tracking_at_approved_location
+from .operator import latest_recorded_facts, method_served_at_approved_location
 
 DAY = timedelta(days=1)
 ANNUAL_WINDOW = 365 * DAY
@@ -79,10 +79,10 @@ def history_site(
     region = plant.region
     if region.deleted_at is not None or not qualified_zone(region.timezone):
         return None
-    if approval is None and not tracking_at_approved_location(plant, region):
+    if approval is None and not method_served_at_approved_location(plant, region):
         return None
     record = approval if approval is not None else plant.current_configuration
-    if record is None or record.mounting_type != MountingType.TRACKING:
+    if record is None or not method_served_declaration(record):
         return None
     if isinstance(record, PlantConfiguration) and record.timezone != region.timezone:
         return None

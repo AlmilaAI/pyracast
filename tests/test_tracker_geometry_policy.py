@@ -10,6 +10,7 @@ from pyracast.irradiance import local_day_bounds
 from pyracast.plants import tracking
 from pyracast.plants.activation import activate_calibration
 from pyracast.plants.calibration_data import build_calibration_dataset
+from pyracast.plants.capacity import Row
 from pyracast.plants.forecasting import forecast_payload, power_limit
 from pyracast.plants.incident_forecasts import incident_scenario
 from pyracast.plants.models import CalibrationRun, ForecastIssuance, Plant, PlantConfiguration
@@ -95,7 +96,7 @@ def test_new_forecasts_and_calibrations_record_and_use_the_default_version(
     issuance = ForecastIssuance.objects.get()
     payload = issuance.payloads["30"]
     assert issuance.model_version == payload["model_version"] == default
-    limit = power_limit(configuration, 100)
+    limit = power_limit(configuration, Row(1, DAY, 100.0, 130.0))
     assert limit is not None
     assert _powers(payload) == [
         min(

@@ -178,7 +178,7 @@ def prepare_calibration(plant_id: int, now: datetime | None = None) -> Calibrati
         equal_capacity = Q(capacity=revision) | Q(
             capacity=None,
             dataset_manifest__dc_capacity_mw=capacity.dc_capacity_mw,
-            dataset_manifest__limit_mw=power_limit(configuration, capacity.export_limit_mw),
+            dataset_manifest__limit_mw=power_limit(configuration, capacity),
         )
         previous = CalibrationRun.objects.filter(
             compared,

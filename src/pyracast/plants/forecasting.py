@@ -36,16 +36,16 @@ SCENARIO_STATUSES = ("estimated", "unknown_impact")
 SUMMARY_FIGURES = ("energy_mwh", "partial_energy_mwh", "coverage_fraction")
 
 
-def power_limit(configuration: PlantConfiguration, export_limit_mw: float) -> float | None:
+def power_limit(configuration: PlantConfiguration, capacity: Row) -> float | None:
     limits = [configuration.inverter_capacity_mw]
     if configuration.measurement_basis == "net_export":
-        limits.append(export_limit_mw)
+        limits.append(capacity.export_limit_mw)
     known = [value for value in limits if value is not None]
     return min(known) if known else None
 
 
 def power_ceiling_mw(configuration: PlantConfiguration, capacity: Row) -> float:
-    limit = power_limit(configuration, capacity.export_limit_mw)
+    limit = power_limit(configuration, capacity)
     return min(capacity.dc_capacity_mw, limit) if limit is not None else capacity.dc_capacity_mw
 
 
@@ -175,7 +175,7 @@ def forecast_payload(
     rows: tuple[Row, ...],
 ) -> dict[str, object]:
     capacity = covering(rows, target_date)
-    limit = power_limit(configuration, capacity.export_limit_mw)
+    limit = power_limit(configuration, capacity)
     start, end = local_day_bounds(target_date, configuration.timezone)
     selected = snapshot_rows(snapshot)
     intervals = power_intervals(

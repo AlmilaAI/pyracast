@@ -819,7 +819,7 @@ def _open_short_stops(claim: ScanClaim, scope: CandidateScope) -> list[OutageSig
 def evaluate_claim(claim: ScanClaim, now: datetime) -> ScanResult:
     configuration = claim.configuration
     current = in_force(claim.capacity_rows, claim.today)
-    cap = power_limit(configuration, current.export_limit_mw) if current is not None else None
+    cap = power_limit(configuration, current) if current is not None else None
     if cap is None or current is None:
         return ScanResult(
             [],
@@ -879,7 +879,7 @@ def evaluate_claim(claim: ScanClaim, now: datetime) -> ScanResult:
         for day in _day_iterator(claim.start_day, claim.end_day):
             in_service = covering(claim.capacity_in_service, day)
             # Known once today's cap is: a missing cap depends on the configuration, not the row.
-            day_cap = cast(float, power_limit(configuration, in_service.export_limit_mw))
+            day_cap = cast(float, power_limit(configuration, covering(claim.capacity_rows, day)))
             hours = comparable_day(
                 configuration,
                 day,

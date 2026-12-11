@@ -19,7 +19,8 @@ from pyracast.hosted_weather.plan import history_horizon, publication_boundary
 from pyracast.hosted_weather.points import coordinate_decimal
 from pyracast.irradiance import local_day_bounds
 from pyracast.openmeteo.access import Mode
-from pyracast.plants.models import MountingType, Plant
+from pyracast.plants.layout import method_served_configuration_filter
+from pyracast.plants.models import Plant
 from pyracast.regions.models import approved_at_current_revision
 from pyracast.update_clock import QUALIFIED_ZONES, update_windows
 
@@ -186,9 +187,9 @@ def _inherit_trial_state(load: WeatherHistoryLoad) -> None:
 def _eligible_plants() -> QuerySet[Plant]:
     return Plant.objects.active().filter(
         approved_at_current_revision("region__"),
+        method_served_configuration_filter(),
         region__timezone__in=QUALIFIED_ZONES,
         current_configuration__region_revision=F("region__revision"),
-        current_configuration__mounting_type=MountingType.TRACKING,
     )
 
 

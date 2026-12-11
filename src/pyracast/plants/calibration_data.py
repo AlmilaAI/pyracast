@@ -331,7 +331,7 @@ def build_calibration_dataset(
     run: CalibrationRun, configuration: PlantConfiguration
 ) -> CalibrationDataset:
     capacity = calibration_capacity(run, configuration)
-    limit = power_limit(configuration, capacity.export_limit_mw)
+    limit = power_limit(configuration, capacity)
     required_windows = _daylight_windows(run, configuration)
     model = transfer_model(configuration, None)
     comparison = _comparison_calibration(run, model)

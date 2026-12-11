@@ -36,9 +36,9 @@ from pyracast.metering.operations import (
 )
 from pyracast.method_forecasts.operator import (
     ProposedFacts,
+    method_served_at_approved_location,
     proposed_facts,
     store_facts,
-    tracking_at_approved_location,
 )
 from pyracast.method_forecasts.retrospective import computable_period, has_requests
 from pyracast.method_forecasts.weather_history_operations import retry_weather_history
@@ -54,7 +54,8 @@ from pyracast.plants.approval import (
     fingerprint_of,
 )
 from pyracast.plants.capacity import in_force, local_day, plant_capacity, row_state
-from pyracast.plants.models import MountingType, Plant, PlantSubmission
+from pyracast.plants.layout import method_served_declaration
+from pyracast.plants.models import Plant, PlantSubmission
 from pyracast.plants.parameters import declaration
 from pyracast.platform_admin.forms import (
     BindingActionForm,
@@ -175,7 +176,7 @@ def _page(request: HttpRequest, region_id: int, action: str | None) -> PlantPage
     if (
         primary_plant is not None
         and configuration is not None
-        and tracking_at_approved_location(primary_plant, region)
+        and method_served_at_approved_location(primary_plant, region)
     ):
         primary_plant.region = region
         today = local_day(timezone.now(), region.timezone)
@@ -487,7 +488,7 @@ def _render(request: HttpRequest, site: PlatformAdminSite, page: PlantPage) -> T
         and page.region.approved_revision == page.region.revision
     )
     configuration = primary_plant.current_configuration if primary_plant is not None else None
-    mounting = configuration.mounting_type if configuration is not None else None
+    served = method_served_declaration(configuration)
     stale_review = page.setup_form.has_error(NON_FIELD_ERRORS, RELOAD_PLANT) or (
         page.action_form.has_error(NON_FIELD_ERRORS, RELOAD_PLANT)
     )
@@ -502,8 +503,7 @@ def _render(request: HttpRequest, site: PlatformAdminSite, page: PlantPage) -> T
     approvable = (page.region.status, RegionStatus.APPROVED) in TRANSITIONS
     can_approve = not blockers if binding else any(record is not None for _plant, record in shown)
     fixed_panels = any(
-        record is not None and record.mounting_type == MountingType.FIXED
-        for _plant, record in shown
+        record is not None and not method_served_declaration(record) for _plant, record in shown
     )
     quote = (
         approval_estimate(shown, now)
@@ -553,16 +553,16 @@ def _render(request: HttpRequest, site: PlatformAdminSite, page: PlantPage) -> T
             "official_schedules_available": primary_plant is not None
             and approved
             and page.region.timezone == TIMEZONE.key,
-            "fixed_forecasts_unavailable": approved and mounting == MountingType.FIXED,
+            "fixed_forecasts_unavailable": approved and configuration is not None and not served,
             "forecast_details_missing": approved
-            and mounting == MountingType.TRACKING
+            and served
             and not Plant.objects.forecast_enrollment(page.region.pk),
             "forecast_details": page.forecast_details,
             "forecast_altitude": format_plain_decimal_value(page.forecast_details.altitude_m)
             if page.forecast_details is not None and page.forecast_details.altitude_recorded_here
             else "",
             "facts_form": page.facts_form,
-            "show_stale_facts_values": stale_facts and mounting == MountingType.TRACKING,
+            "show_stale_facts_values": stale_facts and served,
             "retrospective_available": primary_plant is not None
             and (computable_period(primary_plant, now) is not None or has_requests(primary_plant)),
             "active_provider_delay": bool(
