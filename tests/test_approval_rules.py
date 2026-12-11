@@ -549,3 +549,87 @@ def test_layout_change_after_review_opens_refuses_approval() -> None:
     assert response.status_code == 400
     assert DECLARATION_CHANGED in response.content.decode()
     assert status_of(system.region) == RegionStatus.PENDING
+
+
+def test_regime_edit_refuses_console_approval_while_recording_evidence_preserves_hash() -> None:
+    from datetime import timedelta
+
+    system = validated(admin_system())
+    plant = submitted_plant(system)
+    member_client = Client()
+    member_client.force_login(system.member)
+    day = (plant_today() - timedelta(days=10)).isoformat()
+    regime_url = (
+        f"/api/tenants/{system.tenant.pk}/regions/{system.region.pk}/plants/{plant.pk}/regime/"
+    )
+    created = member_client.post(
+        regime_url,
+        {
+            "operation": "add",
+            "revision": None,
+            "first_day": day,
+            "licence_kind": "licensed",
+            "seller": "self",
+        },
+        content_type="application/json",
+    )
+    assert created.status_code == 200, created.content
+
+    admin_client, _ = verified_admin()
+    seen_before_evidence = page_actions(admin_client, system.region)
+
+    # Recording evidence does NOT invalidate the declaration hash.
+    recorded = admin_client.post(
+        plant_url(system.region),
+        {
+            "action": "record_regime_evidence",
+            "regime_evidence-kind": "epdk_licence",
+            "regime_evidence-reference": "EÜ/555-1/001",
+            "regime_evidence-note": "",
+        },
+    )
+    assert recorded.status_code == 302
+    seen_after_evidence = page_actions(admin_client, system.region)
+    assert seen_after_evidence["declaration"] == seen_before_evidence["declaration"]
+
+    # Editing regime after the review page opened refuses approval with DECLARATION_CHANGED.
+    edited = member_client.post(
+        regime_url,
+        {
+            "operation": "correct",
+            "revision": 1,
+            "entry": 1,
+            "first_day": day,
+            "licence_kind": "licensed",
+            "seller": "aggregator",
+            "aggregator_name": "Sun Agg",
+        },
+        content_type="application/json",
+    )
+    assert edited.status_code == 200, edited.content
+    refused = admin_client.post(
+        plant_url(system.region), {**seen_before_evidence, "action": "approve"}
+    )
+    assert refused.status_code == 400
+    assert DECLARATION_CHANGED in refused.content.decode()
+    assert status_of(system.region) == RegionStatus.PENDING
+
+    # Editing back restores exact hash and approves with the original pre-evidence snapshot.
+    reverted = member_client.post(
+        regime_url,
+        {
+            "operation": "correct",
+            "revision": 2,
+            "entry": 1,
+            "first_day": day,
+            "licence_kind": "licensed",
+            "seller": "self",
+        },
+        content_type="application/json",
+    )
+    assert reverted.status_code == 200, reverted.content
+    approved = admin_client.post(
+        plant_url(system.region), {**seen_before_evidence, "action": "approve"}
+    )
+    assert approved.status_code == 302
+    assert status_of(system.region) == RegionStatus.APPROVED

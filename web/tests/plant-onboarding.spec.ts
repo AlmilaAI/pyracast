@@ -596,3 +596,190 @@ test("Settings technical details save carries no EIC even when a stored code loo
     expect(bodies[0]).toMatchObject({ name: "Renamed array" });
     expect(bodies[0]).not.toHaveProperty("eic");
 });
+
+for (const [language, copy] of [
+    [
+        "en",
+        {
+            addPlant: "Add plant",
+            plantName: "Plant name",
+            latitude: "Latitude",
+            longitude: "Longitude",
+            continueBtn: "Continue",
+            tracking: "Single-axis tracking",
+            panelCap: "Panel capacity (MWp)",
+            exportLimit: "Grid export limit (MW)",
+            prodStart: "Production start date",
+            licensed: "Licensed",
+            unlicensed: "Unlicensed",
+            selfSeller: "The plant's own company",
+            incumbent: "Incumbent supplier",
+            aggregator: "Aggregator",
+            nobody: "Nobody — all used on site",
+            other: "Other",
+            submit: "Send for approval",
+        },
+    ],
+    [
+        "tr",
+        {
+            addPlant: "Santral ekle",
+            plantName: "Santral adı",
+            latitude: "Enlem",
+            longitude: "Boylam",
+            continueBtn: "Devam et",
+            tracking: "Tek eksenli takip",
+            panelCap: "Panel kurulu gücü (MWp)",
+            exportLimit: "Şebekeye veriş sınırı (MW)",
+            prodStart: "Üretime başlama tarihi",
+            licensed: "Lisanslı",
+            unlicensed: "Lisanssız",
+            selfSeller: "Santralin kendi şirketi",
+            incumbent: "Görevli tedarik şirketi",
+            aggregator: "Toplayıcı",
+            nobody: "Kimse — tamamı tesiste tüketiliyor",
+            other: "Diğer",
+            submit: "Onaya gönder",
+        },
+    ],
+] as const) {
+    test(`first registration asks licence kind and filtered seller at 390px in ${language}`, async ({
+        page,
+    }) => {
+        await page.setViewportSize({ width: 390, height: 844 });
+        const account = await mockApi(page, { empty: true });
+        await page.route("**/api/session/", (route) =>
+            route.fulfill({
+                json: {
+                    user: account.current?.user ?? null,
+                    csrf_token: "signed-token",
+                    language,
+                    expires_at: null,
+                    idle_seconds: null,
+                    session_tag: account.current?.tag ?? null,
+                },
+            }),
+        );
+        const submitted: Record<string, unknown>[] = [];
+        let refuseSellerOnce = true;
+        await page.route("**/api/tenants/1/sites/", (route) => {
+            if (route.request().method() !== "POST") return route.fallback();
+            const body = route.request().postDataJSON() as Record<
+                string,
+                unknown
+            >;
+            submitted.push(body);
+            if (refuseSellerOnce) {
+                refuseSellerOnce = false;
+                return route.fulfill({
+                    status: 400,
+                    json: errorBody(
+                        "invalid_request",
+                        "Check the highlighted values and try again.",
+                        {
+                            fields: {
+                                seller: "Choose who sells the electricity.",
+                            },
+                        },
+                    ),
+                });
+            }
+            return route.fulfill({
+                status: 201,
+                json: { ...region, status: "pending", plant },
+            });
+        });
+
+        await page.goto("/app/");
+        await page
+            .getByRole("button", { name: copy.addPlant, exact: true })
+            .click();
+        await page
+            .getByLabel(copy.plantName, { exact: true })
+            .fill("Konya Solar");
+        await page.getByLabel(copy.latitude).fill("37.8");
+        await page.getByLabel(copy.longitude).fill("32.5");
+        await page
+            .getByRole("button", { name: copy.continueBtn, exact: true })
+            .click();
+
+        // Seller is hidden before licence_kind is chosen.
+        await expect(
+            page.getByRole("radio", { name: copy.licensed, exact: true }),
+        ).toBeVisible();
+        await expect(
+            page.getByRole("radio", { name: copy.selfSeller, exact: true }),
+        ).toHaveCount(0);
+        await expect(
+            page.getByRole("radio", { name: copy.incumbent, exact: true }),
+        ).toHaveCount(0);
+
+        // Licensed reveals self, aggregator, other — never incumbent or nobody.
+        await page
+            .getByRole("radio", { name: copy.licensed, exact: true })
+            .check();
+        await expect(
+            page.getByRole("radio", { name: copy.selfSeller, exact: true }),
+        ).toBeVisible();
+        await expect(
+            page.getByRole("radio", { name: copy.aggregator, exact: true }),
+        ).toBeVisible();
+        await expect(
+            page.getByRole("radio", { name: copy.other, exact: true }),
+        ).toBeVisible();
+        await expect(
+            page.getByRole("radio", { name: copy.incumbent, exact: true }),
+        ).toHaveCount(0);
+        await expect(
+            page.getByRole("radio", { name: copy.nobody, exact: true }),
+        ).toHaveCount(0);
+        if (language === "tr") {
+            await expect(page.getByText("Şirketimiz")).toHaveCount(0);
+        }
+
+        // Unlicensed reveals incumbent, aggregator, nobody, other — never self.
+        await page
+            .getByRole("radio", { name: copy.unlicensed, exact: true })
+            .check();
+        await expect(
+            page.getByRole("radio", { name: copy.incumbent, exact: true }),
+        ).toBeVisible();
+        await expect(
+            page.getByRole("radio", { name: copy.nobody, exact: true }),
+        ).toBeVisible();
+        await expect(
+            page.getByRole("radio", { name: copy.selfSeller, exact: true }),
+        ).toHaveCount(0);
+
+        // Fill remaining fields, select licensed + self, verify 390px overflow=false and server refusal focus.
+        await page
+            .getByRole("radio", { name: copy.licensed, exact: true })
+            .check();
+        await page
+            .getByRole("radio", { name: copy.selfSeller, exact: true })
+            .check();
+        await page.getByRole("radio", { name: copy.tracking }).check();
+        await page.getByLabel(copy.panelCap).fill("10");
+        await page.getByLabel(copy.exportLimit, { exact: true }).fill("8");
+        await page.getByLabel(copy.prodStart).fill("2025-10-01");
+        const overflow = await page.evaluate(
+            () => document.documentElement.scrollWidth > window.innerWidth,
+        );
+        expect(overflow).toBe(false);
+
+        await page.getByRole("button", { name: copy.submit }).click();
+        await expect(
+            page.getByText("Choose who sells the electricity."),
+        ).toBeVisible();
+        await expect(
+            page.getByRole("radio", { name: copy.selfSeller, exact: true }),
+        ).toBeFocused();
+
+        await page.getByRole("button", { name: copy.submit }).click();
+        await expect.poll(() => submitted.length).toBe(2);
+        expect(submitted[1]).toMatchObject({
+            licence_kind: "licensed",
+            seller: "self",
+        });
+    });
+}

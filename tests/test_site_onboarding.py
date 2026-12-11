@@ -474,3 +474,68 @@ def test_pending_submission_is_purged_with_its_plant() -> None:
 
     assert purge_expired(timezone.now() + RETENTION) == {"regions": 1, "plants": 1}
     assert not PlantSubmission.objects.filter(plant_id=plant.pk).exists()
+
+
+def test_site_creation_requires_regime_answers_and_accepts_optional_feeds_consumer() -> None:
+    system = make_system()
+    client = Client()
+    client.force_login(system.member)
+    base = f"/api/tenants/{system.tenant.pk}/sites/"
+    payload = {
+        "name": "Regime Site",
+        "latitude": 40.5,
+        "longitude": 31.5,
+        "dc_capacity_mw": 10.0,
+        "export_limit_mw": 8.0,
+        "measurement_basis": "net_export",
+        "mounting_type": "fixed",
+        "production_start": plant_today().isoformat(),
+    }
+
+    missing = client.post(base, payload, content_type="application/json")
+    assert missing.status_code == 400
+    assert "licence_kind" in missing.json()["fields"]
+    assert "seller" in missing.json()["fields"]
+
+    mismatched = client.post(
+        base,
+        {**payload, "licence_kind": "unlicensed", "seller": "self"},
+        content_type="application/json",
+    )
+    assert mismatched.status_code == 400
+    assert "seller" in mismatched.json()["fields"]
+
+    licensed_with_consumer = client.post(
+        base,
+        {
+            **payload,
+            "licence_kind": "licensed",
+            "seller": "self",
+            "feeds_consumer_at_connection_point": True,
+        },
+        content_type="application/json",
+    )
+    assert licensed_with_consumer.status_code == 400
+    assert "feeds_consumer_at_connection_point" in licensed_with_consumer.json()["fields"]
+
+    created = client.post(
+        base,
+        {
+            **payload,
+            "licence_kind": "unlicensed",
+            "seller": "incumbent_supplier",
+            "feeds_consumer_at_connection_point": True,
+        },
+        content_type="application/json",
+    )
+    assert created.status_code == 201, created.content
+    regime = created.json()["plant"]["regime"]
+    assert regime["revision"] == 1
+    row = regime["rows"][0]
+    assert row["first_day"] == plant_today().isoformat()
+    assert row["licence_kind"] == "unlicensed"
+    assert row["seller"] == "incumbent_supplier"
+    assert row["grid_level"] == "distribution"
+    assert row["field_sources"]["grid_level"] == "assumed"
+    assert row["feeds_consumer_at_connection_point"] is True
+    assert row["field_sources"]["feeds_consumer_at_connection_point"] == "declared"

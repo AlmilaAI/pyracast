@@ -530,3 +530,64 @@ def test_page_opened_without_a_site_refuses_approval_after_a_replacement_is_save
     assert replacement.region_revision == region.revision
 
     assert_stale_approval_refused(client, region, post, SETUP_CHANGED)
+
+
+def test_site_free_declared_plant_held_by_missing_evidence_shows_hint_and_weather_estimate(
+    site_free: SiteFree,
+) -> None:
+    member_client = Client()
+    member_client.force_login(site_free.member)
+    day = (site_free.plant.submission.production_start - timedelta(days=5)).isoformat()
+    created = member_client.post(
+        f"/api/tenants/{site_free.tenant.pk}/regions/{site_free.region.pk}"
+        f"/plants/{site_free.plant.pk}/regime/",
+        {
+            "operation": "add",
+            "revision": None,
+            "first_day": day,
+            "licence_kind": "unlicensed",
+            "seller": "incumbent_supplier",
+        },
+        content_type="application/json",
+    )
+    assert created.status_code == 200, created.content
+
+    url = plant_url(site_free.region)
+    html = get_html(site_free.client, url, "en")
+    assert 'id="approve-hint"' in html
+    assert (
+        "Record the licence or connection evidence you checked, "
+        "or verify the plant's market code before approval."
+    ) in unescape(html)
+    assert 'value="approve" class="btn btn--primary" disabled' in html
+    assert 'id="weather-approval-estimate"' in html
+
+    # Direct POST to approve is refused while evidence is missing.
+    blocked = approve_without_site(site_free)
+    assert blocked.status_code == 400
+    assert Region.objects.get(pk=site_free.region.pk).status == "pending"
+
+    # Recording evidence via console enables Approve and allows approval with the same snapshot.
+    approve_data = {**form_fields(html.encode(), "approve"), "action": "approve"}
+    recorded = site_free.client.post(
+        url,
+        {
+            "action": "record_regime_evidence",
+            "regime_evidence-kind": "call_letter_or_connection",
+            "regime_evidence-reference": "CM-2026-42",
+            "regime_evidence-note": "",
+        },
+    )
+    assert recorded.status_code == 302
+    after_html = get_html(site_free.client, url, "en")
+    assert 'id="approve-hint"' not in after_html
+    assert 'value="approve" class="btn btn--primary" disabled' not in after_html
+    approved = site_free.client.post(url, approve_data)
+    assert approved.status_code == 302
+    assert Region.objects.get(pk=site_free.region.pk).status == "approved"
+
+
+def test_site_free_undeclared_plant_approves_without_evidence_guard(site_free: SiteFree) -> None:
+    response = approve_without_site(site_free)
+    assert response.status_code == 302
+    assert Region.objects.get(pk=site_free.region.pk).status == "approved"

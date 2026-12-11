@@ -1615,3 +1615,316 @@ def test_old_configuration_event_labels_survive_field_removal(
         tr_body = tr_page.content.decode()
         assert "Montaj" in tr_body
         assert "İnverter gücü (MW AC)" in tr_body
+
+
+def test_console_review_renders_regime_warnings_phase_and_turkish_self_label() -> None:
+    system = make_system()
+    member_client = Client()
+    member_client.force_login(system.member)
+    today = plant_today()
+    day1 = (today - timedelta(days=30)).isoformat()
+    day2 = (today - timedelta(days=10)).isoformat()
+
+    # Create a workspace balance group so aggregator_with_balance_group triggers.
+    bg = member_client.post(
+        f"/api/tenants/{system.tenant.pk}/market-participant/balance-groups/",
+        {
+            "operation": "add",
+            "expected_revision": 0,
+            "starts_on": (today - timedelta(days=60)).isoformat(),
+            "group_name": "Console DSG",
+        },
+        content_type="application/json",
+    )
+    assert bg.status_code == 200, bg.content
+
+    # Plant 1: licensed > 100 MWe with aggregator, plus an earlier self row.
+    plant1 = create_plant(
+        Member(system.member),
+        system.tenant.pk,
+        system.region.pk,
+        PlantParameters(name="Big Plant", production_start=today - timedelta(days=30)),
+        Values(100.0, 130.0),
+    )
+    url1 = f"/api/tenants/{system.tenant.pk}/regions/{system.region.pk}/plants/{plant1.pk}/regime/"
+    r1 = member_client.post(
+        url1,
+        {
+            "operation": "add",
+            "revision": None,
+            "first_day": day1,
+            "licence_kind": "licensed",
+            "seller": "self",
+        },
+        content_type="application/json",
+    )
+    assert r1.status_code == 200, r1.content
+    r2 = member_client.post(
+        url1,
+        {
+            "operation": "add",
+            "revision": 1,
+            "first_day": day2,
+            "licence_kind": "licensed",
+            "licence_power_mwe": 120.0,
+            "seller": "aggregator",
+            "aggregator_name": "Sun Agg",
+        },
+        content_type="application/json",
+    )
+    assert r2.status_code == 200, r2.content
+
+    admin_client, _ = verified_admin()
+    en1 = html.unescape(
+        admin_client.get(
+            f"/admin/plants/{system.region.pk}/", headers={"Accept-Language": "en"}
+        ).content.decode()
+    )
+    tr1 = html.unescape(
+        admin_client.get(
+            f"/admin/plants/{system.region.pk}/", headers={"Accept-Language": "tr"}
+        ).content.decode()
+    )
+    assert (
+        "If more than 100 MW of electrical installed power is in operation, "
+        "a licensed plant cannot join an aggregator's portfolio."
+    ) in en1
+    assert (
+        "This plant's imbalance is carried by the aggregator, not by your company's balance group."
+    ) in en1
+    assert "The plant's own company" in en1
+    assert (
+        "İşletmedeki elektriksel kurulu gücü 100 MW'\u0131n üzerindeyse lisansl\u0131 bir santral "
+        "toplay\u0131c\u0131 portföyüne giremez."
+    ) in tr1
+    assert (
+        "Bu santralin dengesizliği şirketinizin dengeden sorumlu grubunda değil, "
+        "toplay\u0131c\u0131 taraf\u0131ndan taş\u0131n\u0131r."
+    ) in tr1
+    assert "Santralin kendi şirketi" in tr1
+    assert "Şirketimiz" not in tr1
+
+    # Plant 2: unlicensed with aggregator before 10 years, and later row after 10 years.
+    site2 = member_client.post(
+        f"/api/tenants/{system.tenant.pk}/sites/",
+        {
+            "name": "Roof Plant",
+            "latitude": 38.9,
+            "longitude": 30.9,
+            "dc_capacity_mw": 2.0,
+            "export_limit_mw": 1.5,
+            "mounting_type": "fixed",
+            "production_start": day1,
+            "licence_kind": "unlicensed",
+            "seller": "aggregator",
+        },
+        content_type="application/json",
+    )
+    assert site2.status_code == 201, site2.content
+    region2_id = site2.json()["id"]
+    plant2_id = site2.json()["plant"]["id"]
+    url2 = f"/api/tenants/{system.tenant.pk}/regions/{region2_id}/plants/{plant2_id}/regime/"
+    within_start = date(today.year - 3, 6, 1)
+    u1 = member_client.post(
+        url2,
+        {
+            "operation": "correct",
+            "revision": 1,
+            "entry": 1,
+            "first_day": day1,
+            "licence_kind": "unlicensed",
+            "seller": "aggregator",
+            "scheme": "unlicensed_purchase",
+            "purchase_start": within_start.isoformat(),
+        },
+        content_type="application/json",
+    )
+    assert u1.status_code == 200, u1.content
+    en2_within = html.unescape(
+        admin_client.get(
+            f"/admin/plants/{region2_id}/", headers={"Accept-Language": "en"}
+        ).content.decode()
+    )
+    tr2_within = html.unescape(
+        admin_client.get(
+            f"/admin/plants/{region2_id}/", headers={"Accept-Language": "tr"}
+        ).content.decode()
+    )
+    assert (
+        "An unlicensed plant can join an aggregator's portfolio only after "
+        "its ten-year purchase period ends."
+    ) in en2_within
+    assert "Within 10-year purchase period" in en2_within
+    assert (
+        "Lisanss\u0131z bir santral, yaln\u0131zca 10 y\u0131ll\u0131k al\u0131m süresi "
+        "bittikten sonra toplay\u0131c\u0131 portföyüne girebilir."
+    ) in tr2_within
+    assert "10 y\u0131ll\u0131k al\u0131m dönemi içinde" in tr2_within
+
+    after_start = date(today.year - 12, 6, 1)
+    u2 = member_client.post(
+        url2,
+        {
+            "operation": "correct",
+            "revision": 2,
+            "entry": 1,
+            "first_day": day1,
+            "licence_kind": "unlicensed",
+            "seller": "incumbent_supplier",
+            "scheme": "unlicensed_purchase",
+            "purchase_start": after_start.isoformat(),
+        },
+        content_type="application/json",
+    )
+    assert u2.status_code == 200, u2.content
+    en2_after = admin_client.get(
+        f"/admin/plants/{region2_id}/", headers={"Accept-Language": "en"}
+    ).content.decode()
+    tr2_after = admin_client.get(
+        f"/admin/plants/{region2_id}/", headers={"Accept-Language": "tr"}
+    ).content.decode()
+    assert "After 10-year purchase period" in en2_after
+    assert "10 y\u0131ll\u0131k al\u0131m dönemi sonras\u0131" in tr2_after
+
+
+def test_console_corrects_unlicensed_grid_level_before_and_after_approval() -> None:
+    system = make_system()
+    member_client = Client()
+    member_client.force_login(system.member)
+    day = (plant_today() - timedelta(days=5)).isoformat()
+    plant = create_plant(
+        Member(system.member),
+        system.tenant.pk,
+        system.region.pk,
+        PlantParameters(
+            name="Unlicensed Console Plant",
+            production_start=plant_today() - timedelta(days=5),
+        ),
+        Values(2.0, 2.5),
+    )
+    created = member_client.post(
+        f"/api/tenants/{system.tenant.pk}/regions/{system.region.pk}/plants/{plant.pk}/regime/",
+        {
+            "operation": "add",
+            "revision": None,
+            "first_day": day,
+            "licence_kind": "unlicensed",
+            "seller": "incumbent_supplier",
+        },
+        content_type="application/json",
+    )
+    assert created.status_code == 200, created.content
+
+    review_url = f"/admin/plants/{system.region.pk}/"
+    # Non-platform user cannot invoke console grid-level action.
+    non_platform = member_client.post(
+        review_url,
+        {
+            "action": "correct_unlicensed_grid_level",
+            "grid_level-expected_revision": "1",
+            "grid_level-entry": "1",
+            "grid_level-grid_level": "transmission",
+        },
+    )
+    assert non_platform.status_code in (302, 403)
+
+    admin_client, _ = verified_admin()
+    events_before = PlantEvent.objects.filter(plant=plant).count()
+    before_approval = admin_client.post(
+        review_url,
+        {
+            "action": "correct_unlicensed_grid_level",
+            "grid_level-expected_revision": "1",
+            "grid_level-entry": "1",
+            "grid_level-grid_level": "transmission",
+        },
+    )
+    assert before_approval.status_code == 302
+    assert PlantEvent.objects.filter(plant=plant).count() == events_before + 1
+
+    # Record evidence and approve, then verify grid-level correction still works after approval.
+    validate_binding(system.admin, system.binding.pk, FakeAdapter(), NOW)
+    rec = admin_client.post(
+        review_url,
+        {
+            "action": "record_regime_evidence",
+            "regime_evidence-kind": "call_letter_or_connection",
+            "regime_evidence-reference": "CL-1",
+            "regime_evidence-note": "",
+        },
+    )
+    assert rec.status_code == 302
+    approve_region(
+        system.admin, system.region.pk, system.binding.pk, NOW, verified_market_code=False
+    )
+
+    after_approval = admin_client.post(
+        review_url,
+        {
+            "action": "correct_unlicensed_grid_level",
+            "grid_level-expected_revision": "2",
+            "grid_level-entry": "1",
+            "grid_level-grid_level": "distribution",
+        },
+    )
+    assert after_approval.status_code == 302
+    plants_resp = member_client.get(
+        f"/api/tenants/{system.tenant.pk}/regions/{system.region.pk}/plants/"
+    ).json()["results"][0]
+    row = plants_resp["regime"]["rows"][0]
+    assert row["grid_level"] == "distribution"
+    assert row["field_sources"]["grid_level"] == "declared"
+
+
+def test_console_add_plant_requires_regime_answers_and_edit_keeps_undeclared_editable() -> None:
+    tenant = Tenant.objects.create(name="Console Regime Co")
+    admin_client, _ = verified_admin()
+    add_url = f"/admin/workspaces/{tenant.pk}/plants/new/"
+    base_form = {
+        "name": "Console Solar",
+        "latitude": "39.1",
+        "longitude": "32.1",
+        "export_limit_mw": "10",
+        "dc_capacity_mw": "12",
+        "production_start": plant_today().isoformat(),
+        "mounting_type": "fixed",
+    }
+
+    # Missing licence_kind and seller refused with 400.
+    missing = admin_client.post(add_url, base_form)
+    assert missing.status_code == 400
+    assert not Region.objects.filter(tenant=tenant).exists()
+
+    # Mismatched licence_kind / seller refused with 400.
+    mismatched = admin_client.post(
+        add_url, {**base_form, "licence_kind": "licensed", "seller": "incumbent_supplier"}
+    )
+    assert mismatched.status_code == 400
+    assert not Region.objects.filter(tenant=tenant).exists()
+
+    # Valid licensed + self succeeds and creates regime revision 1 on production_start.
+    created = admin_client.post(
+        add_url, {**base_form, "licence_kind": "licensed", "seller": "self"}
+    )
+    assert created.status_code == 302, created.content
+    region = Region.objects.get(tenant=tenant)
+    plant = Plant.objects.get(region=region)
+    from pyracast.plants.regime import plant_regime
+
+    loaded = plant_regime(plant)
+    assert loaded is not None
+    assert loaded[0] == 1
+    assert loaded[1][0].first_day == plant_today()
+    assert loaded[1][0].licence_kind == "licensed"
+    assert loaded[1][0].seller == "self"
+
+
+def test_console_edit_plant_keeps_undeclared_pending_plant_editable_guard(
+    site_free: SiteFree,
+) -> None:
+    url = f"/admin/plants/{site_free.region.pk}/details/"
+    get_res = site_free.client.get(url)
+    assert get_res.status_code == 200
+    saved = site_free.client.post(url, details(site_free.client, site_free.region, name="Renamed"))
+    assert saved.status_code == 302, saved.content
+    assert Plant.objects.get(pk=site_free.plant.pk).name == "Renamed"

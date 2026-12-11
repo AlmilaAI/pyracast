@@ -410,3 +410,64 @@ def test_openapi_exposes_only_the_plant_forecast_component() -> None:
     assert "ForecastOutput" not in components
     assert "regional_irradiance" not in components["PlantForecastOutput"]["properties"]
     assert "binding_id" not in components["PlantForecastOutput"]["properties"]
+
+
+def test_plant_creation_requires_regime_answers_and_accepts_optional_feeds_consumer() -> None:
+    system = make_system()
+    client = Client()
+    client.force_login(system.member)
+    base = f"/api/tenants/{system.tenant.pk}/regions/{system.region.pk}/plants/"
+    payload = {
+        "name": "Direct Regime Plant",
+        "dc_capacity_mw": 10.0,
+        "export_limit_mw": 8.0,
+        "measurement_basis": "net_export",
+        "mounting_type": "fixed",
+        "production_start": plant_today().isoformat(),
+    }
+
+    missing = client.post(base, payload, content_type="application/json")
+    assert missing.status_code == 400
+    assert "licence_kind" in missing.json()["fields"]
+    assert "seller" in missing.json()["fields"]
+
+    mismatched = client.post(
+        base,
+        {**payload, "licence_kind": "licensed", "seller": "none"},
+        content_type="application/json",
+    )
+    assert mismatched.status_code == 400
+    assert "seller" in mismatched.json()["fields"]
+
+    licensed_consumer = client.post(
+        base,
+        {
+            **payload,
+            "licence_kind": "licensed",
+            "seller": "self",
+            "feeds_consumer_at_connection_point": False,
+        },
+        content_type="application/json",
+    )
+    assert licensed_consumer.status_code == 400
+    assert "feeds_consumer_at_connection_point" in licensed_consumer.json()["fields"]
+
+    created = client.post(
+        base,
+        {
+            **payload,
+            "licence_kind": "unlicensed",
+            "seller": "incumbent_supplier",
+            "feeds_consumer_at_connection_point": False,
+        },
+        content_type="application/json",
+    )
+    assert created.status_code == 201, created.content
+    regime = created.json()["regime"]
+    assert regime["revision"] == 1
+    row = regime["rows"][0]
+    assert row["first_day"] == plant_today().isoformat()
+    assert row["licence_kind"] == "unlicensed"
+    assert row["seller"] == "incumbent_supplier"
+    assert row["feeds_consumer_at_connection_point"] is False
+    assert row["field_sources"]["feeds_consumer_at_connection_point"] == "declared"

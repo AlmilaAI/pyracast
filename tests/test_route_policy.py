@@ -86,6 +86,8 @@ POLICIES: dict[str, dict[str, tuple[str, str | None]]] = {
     TENANT + "invitations/<int:invitation_id>/resend/": {"POST": (ADMIN, None)},
     TENANT + "members/": {"GET": (ADMIN, None)},
     TENANT + "members/<int:user_id>/": {"DELETE": (ADMIN, None)},
+    TENANT + "market-participant/": {"GET": (MEMBER, None), "PUT": (ADMIN, None)},
+    TENANT + "market-participant/balance-groups/": {"POST": (ADMIN, None)},
     TENANT + "sites/": {"GET": (MEMBER, None), "POST": (ADMIN, SUBMISSION)},
     TENANT + "sites/location-check/": {"POST": (ADMIN, SUBMISSION)},
     TENANT + "trash/regions/": {"GET": (ADMIN, None)},
@@ -122,6 +124,7 @@ POLICIES: dict[str, dict[str, tuple[str, str | None]]] = {
     PLANT + "production/": {"GET": (MEMBER, None)},
     PLANT + "production/changes/": {"POST": (ADMIN, IMPORT)},
     PLANT + "production/preview/": {"POST": (ADMIN, IMPORT)},
+    PLANT + "regime/": {"POST": (ADMIN, None)},
 }
 ROLES = ("anonymous", "outsider", "platform_admin", "viewer", "workspace_admin")
 SIGNED_OUT = {"anonymous": (401, "not_authenticated")}
@@ -161,6 +164,8 @@ ANSWERS: dict[str, dict[str, tuple[int, str | None]]] = {
     TENANT + "invitations/<int:invitation_id>/resend/": {"POST": (400, "invitation_unavailable")},
     TENANT + "members/": {"GET": OK},
     TENANT + "members/<int:user_id>/": {"DELETE": NO_CONTENT},
+    TENANT + "market-participant/": {"GET": OK, "PUT": INVALID},
+    TENANT + "market-participant/balance-groups/": {"POST": INVALID},
     TENANT + "sites/": {"GET": OK, "POST": INVALID},
     TENANT + "sites/location-check/": {"POST": INVALID},
     TENANT + "trash/regions/": {"GET": OK},
@@ -194,6 +199,7 @@ ANSWERS: dict[str, dict[str, tuple[int, str | None]]] = {
     PLANT + "production/": {"GET": OK},
     PLANT + "production/changes/": {"POST": INVALID},
     PLANT + "production/preview/": {"POST": INVALID},
+    PLANT + "regime/": {"POST": INVALID},
 }
 
 

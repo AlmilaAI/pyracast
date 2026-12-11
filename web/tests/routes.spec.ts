@@ -52,6 +52,11 @@ test("every application screen has one address built in one place", () => {
             view: "reminders",
         }),
     ).toBe("/app/w/5/plants/11/settings/?view=reminders");
+    expect(
+        routes.plant(5, 11, "settings", {
+            view: "sales",
+        }),
+    ).toBe("/app/w/5/plants/11/settings/?view=sales");
 });
 
 test("the screen of an address names the active navigation entry", () => {
@@ -94,6 +99,9 @@ test("a plant address keeps only a valid date and a view of its section", () => 
     expect(
         plantAddress("settings", query("date=2026-11-18&view=reminders")),
     ).toEqual({ view: "reminders" });
+    expect(plantAddress("settings", query("view=sales"))).toEqual({
+        view: "sales",
+    });
     expect(plantAddress("settings", query("view=collection"))).toEqual({});
 });
 
