@@ -721,6 +721,7 @@ class CalibrationRun(models.Model):
     window_start = models.DateField()
     window_end = models.DateField()
     cutoff_at = models.DateTimeField()
+    code_run = models.PositiveIntegerField(null=True)
     observation_id_cutoff = models.PositiveBigIntegerField(null=True)
     production_snapshot_ids = models.JSONField(default=list)
     measurement_selection_policy = models.CharField(max_length=80, default=MEASUREMENT_POLICY)

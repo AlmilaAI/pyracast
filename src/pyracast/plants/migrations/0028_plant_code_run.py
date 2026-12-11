@@ -171,6 +171,11 @@ class Migration(migrations.Migration):
             name="code_run",
             field=models.PositiveIntegerField(default=0),
         ),
+        migrations.AddField(
+            model_name="calibrationrun",
+            name="code_run",
+            field=models.PositiveIntegerField(null=True),
+        ),
         migrations.RunPython(backfill_code_runs, migrations.RunPython.noop),
         migrations.AddConstraint(
             model_name="plantconfiguration",

@@ -117,9 +117,24 @@ def _current_meter_snapshots(
     )
 
 
-def _manual_scope(configuration: PlantConfiguration) -> Q:
-    own = Q(configuration=configuration, code_run=configuration.code_run)
+def _code_run_at(configuration: PlantConfiguration, cutoff: datetime) -> int:
     if configuration.code_run == 0:
+        return 0
+    started = (
+        EpiasConnectionRevision.objects.filter(
+            connection__plant_id=configuration.plant_id,
+            code_run_start=configuration.code_run,
+        )
+        .order_by("revision")
+        .values_list("connected_at", flat=True)
+        .first()
+    )
+    return 0 if started is not None and started > cutoff else configuration.code_run
+
+
+def _manual_scope(configuration: PlantConfiguration, run: int) -> Q:
+    own = Q(configuration=configuration, code_run=run)
+    if run == 0:
         return own
     return own | Q(
         plant_id=configuration.plant_id,
@@ -137,16 +152,17 @@ def latest_measurement_day(
     policy: str = MEASUREMENT_POLICY,
 ) -> date | None:
     zone = ZoneInfo(configuration.timezone)
+    run = _code_run_at(configuration, cutoff)
     heads = observation_heads(cutoff=cutoff, observation_id_cutoff=observation_id_cutoff)
     manual_heads = heads.filter(
-        _manual_scope(configuration),
+        _manual_scope(configuration, run),
         ends_at__lte=completed_before,
         is_reverted=False,
     )
-    if configuration.code_run > 0:
+    if run > 0:
         run_heads = heads.filter(
             configuration=configuration,
-            code_run=configuration.code_run,
+            code_run=run,
             ends_at__lte=cutoff,
             starts_at__lt=OuterRef("ends_at"),
             ends_at__gt=OuterRef("starts_at"),
@@ -202,6 +218,7 @@ def select_measurements(
     cutoff: datetime,
     *,
     observation_id_cutoff: int | None = None,
+    code_run: int | None = None,
     production_snapshot_ids: list[int] | None = None,
     incident_revision_ids: list[int] | None = None,
     policy: str = MEASUREMENT_POLICY,
@@ -213,6 +230,7 @@ def select_measurements(
         end,
         cutoff,
         observation_id_cutoff=observation_id_cutoff,
+        code_run=code_run,
         production_snapshot_ids=production_snapshot_ids,
         incident_revision_ids=incident_revision_ids,
         policy=policy,
@@ -265,14 +283,19 @@ def _select_sources(
     cutoff: datetime,
     *,
     observation_id_cutoff: int | None = None,
+    code_run: int | None = None,
     production_snapshot_ids: list[int] | None = None,
     incident_revision_ids: list[int] | None = None,
     policy: str = MEASUREMENT_POLICY,
     marks_outage: Callable[[IncidentEvidence], bool] | None = None,
 ) -> dict[int, MeasurementSelection]:
-    active_run = configurations[-1].code_run
+    active_run = code_run if code_run is not None else _code_run_at(configurations[-1], cutoff)
     active_basis = configurations[-1].measurement_basis
-    active_configs = [row for row in configurations if row.code_run == active_run]
+    active_configs = (
+        list(configurations)
+        if code_run is not None
+        else [row for row in configurations if _code_run_at(row, cutoff) == active_run]
+    )
     active_ids = {row.pk for row in active_configs}
     plant_id = configurations[0].plant_id
     manual: dict[int, list[ProductionObservation]] = {row.pk: [] for row in configurations}

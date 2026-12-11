@@ -42,6 +42,7 @@ class RunInputs:
     window_start: date
     window_end: date
     cutoff_at: datetime
+    code_run: int
     observation_id_cutoff: int
     production_snapshot_ids: list[int]
     reference_snapshot_ids: dict[str, object]
@@ -78,6 +79,7 @@ def pin_inputs(
         window_start=first,
         window_end=last,
         cutoff_at=cutoff,
+        code_run=configuration.code_run,
         observation_id_cutoff=watermark,
         production_snapshot_ids=snapshot_ids,
         reference_snapshot_ids=references,
@@ -123,6 +125,7 @@ def create_run(
         window_start=inputs.window_start,
         window_end=inputs.window_end,
         cutoff_at=inputs.cutoff_at,
+        code_run=inputs.code_run,
         observation_id_cutoff=inputs.observation_id_cutoff,
         production_snapshot_ids=inputs.production_snapshot_ids,
         reference_snapshot_ids=inputs.reference_snapshot_ids,
