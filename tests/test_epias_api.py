@@ -11,6 +11,7 @@ from pyracast.accounts import support
 from pyracast.accounts.authorization import Platform, platform_accounts
 from pyracast.accounts.models import Membership, SupportClosing, Tenant
 from pyracast.epias import EpiasClient
+from pyracast.metering.code_state import plant_code_state
 from pyracast.metering.models import (
     EpiasCollectionJob,
     EpiasConnection,
@@ -56,8 +57,7 @@ def test_production_source_reports_connection_without_exposing_the_saved_archive
         reverse("admin:workspace_plant", args=(plant.region_id,)),
         {
             "action": "epias_disconnect",
-            "epias-parameters_revision": plant.parameters_revision,
-            "epias-connection_revision": connection.revision,
+            "epias-expected_version": plant_code_state(plant).version,
         },
     )
     assert response.status_code == 302, response.content

@@ -27,7 +27,8 @@ class Command(BaseCommand):
         "Create a tenant plant, or revise one with --plant-id. A revision replaces technical "
         "values: an omitted option takes its default, except --eic which leaves the plant's "
         "market code untouched when omitted. With --eic, proposes the code in the same "
-        "transaction."
+        "transaction. Without --expected-revision it overwrites the plant whatever changed "
+        "meanwhile; with it, a plant at another parameters revision refuses the change."
     )
 
     def add_arguments(self, parser: CommandParser) -> None:

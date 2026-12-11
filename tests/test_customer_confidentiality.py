@@ -103,6 +103,7 @@ CUSTOMER_FIELDS = {
     "available_dc_mw",
     "available_end_date",
     "available_start_date",
+    "awaits_approval",
     "base_revision",
     "baseline_energy_mwh",
     "baseline_source_kind",
@@ -132,6 +133,7 @@ CUSTOMER_FIELDS = {
     "confirm_implausible",
     "conflict",
     "connected",
+    "connection",
     "content_sha256",
     "corrected",
     "count",
@@ -187,6 +189,7 @@ CUSTOMER_FIELDS = {
     "expected_member_set",
     "expected_revision",
     "expected_revision_id",
+    "expected_version",
     "expires_at",
     "export_limit_mw",
     "fetched_at",
@@ -252,6 +255,7 @@ CUSTOMER_FIELDS = {
     "live_forecast_days",
     "longitude",
     "marked",
+    "market_code",
     "matched_days",
     "matched_hours",
     "mean_power_mw",
@@ -318,6 +322,8 @@ CUSTOMER_FIELDS = {
     "production",
     "production_items",
     "production_start",
+    "proposal",
+    "proposal_id",
     "proposal_unavailable_reason",
     "proposed",
     "proposed_by",
@@ -348,6 +354,7 @@ CUSTOMER_FIELDS = {
     "recipients",
     "recorded_count",
     "region_id",
+    "registered_name",
     "reminder",
     "request_id",
     "requested_days",
@@ -414,6 +421,7 @@ CUSTOMER_FIELDS = {
     "username",
     "valid_coverage_seconds",
     "values",
+    "version",
     "warnings",
     "windows",
     "workspace",
@@ -841,7 +849,7 @@ def test_customer_surfaces_never_name_a_provider(series_reads: SeriesReads) -> N
         "request_id": request.pk,
     }
     routes = sorted(_get_routes(get_resolver().url_patterns))
-    assert len(routes) == 19
+    assert len(routes) == 20
     hits: dict[str, list[str]] = {}
     for language in ("en", "tr"):
         for route in routes:

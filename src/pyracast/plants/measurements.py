@@ -288,7 +288,7 @@ def _select_sources(
     for observation in run_values(eligible, active_run):
         if observation.code_run == active_run and observation.configuration_id in manual:
             manual[observation.configuration_id].append(observation)
-        elif active_run > 0 and observation.code_run == 0:
+        else:
             for row in active_configs:
                 manual[row.pk].append(observation)
     providers = _provider_selection(

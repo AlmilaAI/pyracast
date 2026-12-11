@@ -107,6 +107,7 @@ class WorkspaceScreens:
             REGION + "location-change-requests/": (paths["location"],),
             REGION + "plants/": (self.region_path(self.plant) + "plants/",),
             REGION + "reminders/": (paths["email"], paths["hidden_email"]),
+            PLANT + "code/": (plant + "code/",),
             PLANT + "days/": (plant + "days/",),
             PLANT + "forecast/": (paths["forecast"],),
             PLANT + "outage-candidates/": (paths["candidates"],),

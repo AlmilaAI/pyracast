@@ -215,8 +215,8 @@ def _proposal_review(
                 eic=proposal.code,
                 recovery=(Recovery("epias_connect", proposal_id=proposal.id, code=proposal.code),),
             )
-        case NeedsReviewProposal():
-            return _needs_review(code_state, proposal, ownership)
+        case needs_review:
+            return _needs_review(code_state, needs_review, ownership)
 
 
 def _needs_review(

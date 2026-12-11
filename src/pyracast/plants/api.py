@@ -77,7 +77,7 @@ class ScopedView[ModelT: Model](GenericAPIView[ModelT]):
         )
         return (
             Plant.objects.filter(region=region)
-            .select_related("current_configuration", "submission", "region")
+            .select_related("current_configuration", "submission", "region", "epiasconnection")
             .order_by("id")
         )
 

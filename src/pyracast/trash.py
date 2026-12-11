@@ -261,7 +261,7 @@ def _restore_plant_code(plant: Plant, by: ActedBy) -> None:
     if not held:
         return
     PlantCodeProposal.lock_codes(held)
-    # R7: consume BIN once under the plant lock; only the restore that clears it proposes the code.
+    # Consume BIN once under the plant lock; only the restore that clears it proposes the code.
     if not EpiasConnection.objects.filter(plant=plant, disconnect_cause=DisconnectCause.BIN).update(
         disconnect_cause=""
     ):

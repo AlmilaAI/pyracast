@@ -419,6 +419,7 @@ VISIT_ACTIVITY = (
     ),
     ("GET", "regions/plants", "Plant technical details", "Santral teknik bilgileri"),
     ("GET", "regions/reminders", "Forecast email settings", "Tahmin e-postas\u0131 ayarlar\u0131"),
+    ("GET", "regions/plants/code", "Plant EIC code", "Santral EIC kodu"),
     ("GET", "regions/plants/days", "Available days", "Verisi olan günler"),
     ("GET", "regions/plants/forecast", "Forecast", "Tahmin"),
     ("GET", "regions/plants/outage-candidates", "Possible outages", "Olas\u0131 kesintiler"),
@@ -476,6 +477,12 @@ VISIT_ACTIVITY = (
         "regions/plants/capacity",
         "Capacity details saved",
         "Kapasite bilgileri kaydedildi",
+    ),
+    (
+        "POST",
+        "regions/plants/code",
+        "Plant EIC code updated",
+        "Santral EIC kodu güncellendi",
     ),
     (
         "PUT",

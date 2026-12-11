@@ -390,15 +390,15 @@ def _state_version(connection: ConnectionState, proposal: ProposalState) -> str:
     match connection:
         case NoConnection():
             conn_payload: dict[str, object] = {"state": "none"}
-        case LiveConnection():
+        case live:
             conn_payload = {
-                "state": connection.state,
-                "code": connection.code,
-                "revision": connection.revision,
-                "realtime_id": connection.realtime_id,
-                "settlement_id": connection.settlement_id,
-                "registered_name": connection.registered_name,
-                "settlement_candidates": _canonical_candidates(connection.settlement_candidates),
+                "state": live.state,
+                "code": live.code,
+                "revision": live.revision,
+                "realtime_id": live.realtime_id,
+                "settlement_id": live.settlement_id,
+                "registered_name": live.registered_name,
+                "settlement_candidates": _canonical_candidates(live.settlement_candidates),
             }
     match proposal:
         case NoProposal():
@@ -455,18 +455,18 @@ def _state_version(connection: ConnectionState, proposal: ProposalState) -> str:
                 "accepted": False,
                 "review_reason": "",
             }
-        case NeedsReviewProposal():
+        case needs_review:
             prop_payload = {
                 "state": "needs_review",
-                "id": proposal.id,
-                "code": proposal.code,
-                "realtime_id": proposal.realtime_id,
-                "settlement_id": proposal.settlement_id,
-                "registered_name": proposal.registered_name,
-                "candidates": _canonical_candidates(proposal.candidates),
-                "manual_error": proposal.manual_error,
+                "id": needs_review.id,
+                "code": needs_review.code,
+                "realtime_id": needs_review.realtime_id,
+                "settlement_id": needs_review.settlement_id,
+                "registered_name": needs_review.registered_name,
+                "candidates": _canonical_candidates(needs_review.candidates),
+                "manual_error": needs_review.manual_error,
                 "accepted": False,
-                "review_reason": proposal.review_reason,
+                "review_reason": needs_review.review_reason,
             }
     encoded = json.dumps(
         {"connection": conn_payload, "proposal": prop_payload},

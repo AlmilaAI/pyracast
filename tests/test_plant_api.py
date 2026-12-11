@@ -33,12 +33,13 @@ def test_the_plant_declaration_is_validated_and_versioned_in_api() -> None:
     client, base, plant = setup_plant()
     configuration = plant["current_configuration"]
     assert configuration["mounting_type"] == "fixed"
-    assert configuration["eic"] == ""
+    assert "eic" not in configuration
+    assert plant["market_code"] is None
     values = {
         "name": "Fixed PV",
         "mounting_type": "fixed",
         "production_start": configuration["production_start"],
-        "eic": "40W0000000000014",
+        "inverter_capacity_mw": 95,
         "expected_revision": plant["parameters_revision"],
     }
     detail = f"{base}{plant['id']}/"
@@ -47,12 +48,13 @@ def test_the_plant_declaration_is_validated_and_versioned_in_api() -> None:
     values["expected_revision"] = response.json()["parameters_revision"]
     fixed = response.json()["current_configuration"]
     assert fixed["mounting_type"] == "fixed"
-    assert fixed["eic"] == "40W0000000000014"
+    assert "eic" not in fixed
     assert response.json()["capacity"] == plant["capacity"]
-    assert fixed["inverter_capacity_mw"] is None
+    assert fixed["inverter_capacity_mw"] == 95
     for invalid in (
         {"mounting_type": "unknown"},
         {"mounting_type": "dual_axis"},
+        {"eic": "40W0000000000014"},
         {"eic": "123"},
         {"surface_tilt_degrees": 91},
         {"surface_azimuth_degrees": 360},
@@ -61,12 +63,14 @@ def test_the_plant_declaration_is_validated_and_versioned_in_api() -> None:
         assert response.status_code == 400, response.content
         assert client.get(base).json()["results"][0]["current_configuration"]["id"] == fixed["id"]
     response = client.put(
-        detail, values | {"mounting_type": "tracking", "eic": ""}, content_type="application/json"
+        detail,
+        values | {"mounting_type": "tracking", "inverter_capacity_mw": None},
+        content_type="application/json",
     )
     assert response.status_code == 200, response.content
     tracking = response.json()["current_configuration"]
     assert tracking["mounting_type"] == "tracking"
-    assert tracking["eic"] == ""
+    assert tracking["inverter_capacity_mw"] is None
     assert tracking["revision"] == fixed["revision"] + 1
 
 

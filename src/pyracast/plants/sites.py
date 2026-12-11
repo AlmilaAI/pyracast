@@ -48,7 +48,7 @@ def sites(regions: Sequence[Region]) -> list[Site]:
     plants: dict[int, Plant] = {}
     for plant in (
         with_latest_capacity(Plant.objects.filter(region__in=regions))
-        .select_related("current_configuration", "submission", "region")
+        .select_related("current_configuration", "submission", "region", "epiasconnection")
         .order_by("id")
     ):
         plants.setdefault(plant.region_id, plant)

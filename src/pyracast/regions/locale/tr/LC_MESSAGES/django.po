@@ -2410,6 +2410,12 @@ msgstr "%(name)s santrali oluşturuldu."
 msgid "Plant EIC"
 msgstr "Santral EIC kodu"
 
+msgid "Plant EIC code"
+msgstr "Santral EIC kodu"
+
+msgid "Plant EIC code updated"
+msgstr "Santral EIC kodu güncellendi"
+
 msgid "Plant approved"
 msgstr "Santral onaylandı"
 

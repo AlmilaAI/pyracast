@@ -368,7 +368,6 @@
        "created_at": "2026-08-01T13:00:00Z",
        "current_configuration": {
         "created_at": "2026-08-01T13:00:00Z",
-        "eic": "",
         "id": 1,
         "inverter_capacity_mw": null,
         "measurement_basis": "net_export",
@@ -377,9 +376,12 @@
         "revision": 1
        },
        "id": 1,
+       "market_code": {
+        "code": "40W000000000001A",
+        "registered_name": "EPİAŞ"
+       },
        "name": "Plant",
        "parameters": {
-        "eic": "",
         "inverter_capacity_mw": null,
         "measurement_basis": "net_export",
         "mounting_type": "fixed",
@@ -389,6 +391,21 @@
        "region_id": 1
       }
      ]
+    }
+   ],
+   "/api/tenants/1/regions/1/plants/1/code/": [
+    200,
+    {
+     "connection": {
+      "code": "40W000000000001A",
+      "registered_name": "EPİAŞ",
+      "revision": 1,
+      "state": "connected"
+     },
+     "proposal": {
+      "state": "none"
+     },
+     "version": "2b5dac702404c4d5294695b42a71f607f5666073083b512eb7dd27394369f6c3"
     }
    ],
    "/api/tenants/1/regions/1/plants/1/days/": [
@@ -1727,7 +1744,6 @@
         "created_at": "2026-08-01T13:00:00Z",
         "current_configuration": {
          "created_at": "2026-08-01T13:00:00Z",
-         "eic": "",
          "id": 1,
          "inverter_capacity_mw": null,
          "measurement_basis": "net_export",
@@ -1736,9 +1752,12 @@
          "revision": 1
         },
         "id": 1,
+        "market_code": {
+         "code": "40W000000000001A",
+         "registered_name": "EPİAŞ"
+        },
         "name": "Plant",
         "parameters": {
-         "eic": "",
          "inverter_capacity_mw": null,
          "measurement_basis": "net_export",
          "mounting_type": "fixed",
@@ -1785,9 +1804,9 @@
         "created_at": "2026-11-09T13:00:00Z",
         "current_configuration": null,
         "id": 2,
+        "market_code": null,
         "name": "Second plant",
         "parameters": {
-         "eic": "",
          "inverter_capacity_mw": null,
          "measurement_basis": "net_export",
          "mounting_type": "fixed",
@@ -2185,7 +2204,6 @@
        "created_at": "2026-08-01T13:00:00Z",
        "current_configuration": {
         "created_at": "2026-08-01T13:00:00Z",
-        "eic": "",
         "id": 1,
         "inverter_capacity_mw": null,
         "measurement_basis": "net_export",
@@ -2194,9 +2212,12 @@
         "revision": 1
        },
        "id": 1,
+       "market_code": {
+        "code": "40W000000000001A",
+        "registered_name": "EPİAŞ"
+       },
        "name": "Plant",
        "parameters": {
-        "eic": "",
         "inverter_capacity_mw": null,
         "measurement_basis": "net_export",
         "mounting_type": "fixed",
@@ -2206,6 +2227,13 @@
        "region_id": 1
       }
      ]
+    }
+   ],
+   "/api/tenants/1/regions/1/plants/1/code/": [
+    403,
+    {
+     "code": "workspace_admin_required",
+     "message": "Only the workspace administrator can do this."
     }
    ],
    "/api/tenants/1/regions/1/plants/1/days/": [
@@ -3474,7 +3502,6 @@
         "created_at": "2026-08-01T13:00:00Z",
         "current_configuration": {
          "created_at": "2026-08-01T13:00:00Z",
-         "eic": "",
          "id": 1,
          "inverter_capacity_mw": null,
          "measurement_basis": "net_export",
@@ -3483,9 +3510,12 @@
          "revision": 1
         },
         "id": 1,
+        "market_code": {
+         "code": "40W000000000001A",
+         "registered_name": "EPİAŞ"
+        },
         "name": "Plant",
         "parameters": {
-         "eic": "",
          "inverter_capacity_mw": null,
          "measurement_basis": "net_export",
          "mounting_type": "fixed",
@@ -3532,9 +3562,9 @@
         "created_at": "2026-11-09T13:00:00Z",
         "current_configuration": null,
         "id": 2,
+        "market_code": null,
         "name": "Second plant",
         "parameters": {
-         "eic": "",
          "inverter_capacity_mw": null,
          "measurement_basis": "net_export",
          "mounting_type": "fixed",
@@ -3689,6 +3719,17 @@
       "idempotency_key": "This field is required.",
       "reason": "This field is required.",
       "unit": "This field is required."
+     },
+     "message": "Check the highlighted values and try again."
+    }
+   ],
+   "POST api/tenants/<int:tenant_id>/regions/<int:region_id>/plants/<int:plant_id>/code/": [
+    400,
+    {
+     "code": "invalid_request",
+     "fields": {
+      "expected_version": "This field is required.",
+      "operation": "This field is required."
      },
      "message": "Check the highlighted values and try again."
     }
@@ -4072,6 +4113,13 @@
       "unit": "This field is required."
      },
      "message": "Check the highlighted values and try again."
+    }
+   ],
+   "POST api/tenants/<int:tenant_id>/regions/<int:region_id>/plants/<int:plant_id>/code/": [
+    403,
+    {
+     "code": "workspace_admin_required",
+     "message": "Only the workspace administrator can do this."
     }
    ],
    "POST api/tenants/<int:tenant_id>/regions/<int:region_id>/plants/<int:plant_id>/outage-candidates/<int:candidate_id>/confirm/": [

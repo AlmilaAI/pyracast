@@ -45,7 +45,6 @@ from pyracast.metering.code_state import (
 )
 from pyracast.metering.models import EpiasCollectionJob, EpiasConnection
 from pyracast.metering.operations import (
-    NewRevisionWrite,
     NoConnectionWrite,
     SettlementEnrichmentWrite,
     VerifiedMeter,
@@ -73,6 +72,7 @@ from pyracast.plants.models import Plant, PlantConfiguration, PlantEventAction
 from pyracast.plants.operations import (
     EDIT_BLOCK_MESSAGES,
     activate_configuration,
+    configuration_is_current,
     plant_edit_block,
 )
 from pyracast.plants.parameters import PlantParameters
@@ -181,8 +181,6 @@ def require_acceptable_new_code(
             return code, False
         case refused:
             if refused.reason == EicRefusal.MISTYPED:
-                # D9: a canonical code equal to the plant's own stored connection code passes EF1
-                # without requiring a fresh check-character confirmation.
                 if own_connection_code and normalized == own_connection_code:
                     return normalized, False
                 if confirmed_as_registered and allow_confirmation:
@@ -205,14 +203,12 @@ def _state_for(
     return workspace_code_state(plant, as_unaccepted=as_unaccepted)
 
 
-def _lock_code_target(
+def _lock_plant_target(
     access: WorkspaceAccess,
     tenant_id: int,
     region_id: int,
     plant_id: int,
-    *extra_codes: str,
-    lock_codes: bool = True,
-) -> tuple[Authority, Plant, EpiasConnection | None, PlantCodeProposal | None]:
+) -> tuple[Authority, Plant]:
     if isinstance(access, Platform):
         operator = lock_platform_operator(access.user.pk)
         if operator is None:
@@ -236,8 +232,18 @@ def _lock_code_target(
         raise Plant.DoesNotExist
     if (block := plant_edit_block(region)) is not None:
         raise DomainError(ErrorCode.PLANT_EDIT_BLOCKED, EDIT_BLOCK_MESSAGES[block])
-    if lock_codes:
-        lock_metering_codes(plant, *extra_codes)
+    return authority, plant
+
+
+def _lock_code_target(
+    access: WorkspaceAccess,
+    tenant_id: int,
+    region_id: int,
+    plant_id: int,
+    *extra_codes: str,
+) -> tuple[Authority, Plant, EpiasConnection | None, PlantCodeProposal | None]:
+    authority, plant = _lock_plant_target(access, tenant_id, region_id, plant_id)
+    lock_metering_codes(plant, *extra_codes)
     return authority, plant, locked_connection(plant), locked_open_proposal(plant)
 
 
@@ -261,10 +267,11 @@ def propose_code(
     if confirmed_as_registered and not is_platform:
         raise ForbiddenError(ErrorCode.PLATFORM_ADMIN_REQUIRED)
     with transaction.atomic():
-        _, plant, connection, open_proposal = _lock_code_target(
-            access, tenant_id, region_id, plant_id, lock_codes=False
-        )
-        own_code = connection.eic if connection is not None else ""
+        _, plant = _lock_plant_target(access, tenant_id, region_id, plant_id)
+        # Under the plant lock, read the current connection code before taking code locks so
+        # the global lock order (plant -> code locks -> connection -> proposal) holds.
+        existing_connection = EpiasConnection.objects.filter(plant=plant).first()
+        own_code = existing_connection.eic if existing_connection is not None else ""
         canonical, used_confirmation = require_acceptable_new_code(
             code,
             own_connection_code=own_code,
@@ -272,10 +279,10 @@ def propose_code(
             allow_confirmation=is_platform,
             field=field,
         )
-        # D11: outside plant creation, platform console proposals are strictly for EF1 confirmation.
+        # Outside plant creation, platform console proposals confirm a mistyped-looking code only.
         if is_platform and not from_creation and not used_confirmation:
             raise ForbiddenError(ErrorCode.PERMISSION_DENIED)
-        if not is_platform and stopped_by_pyracast(connection, canonical):
+        if not is_platform and stopped_by_pyracast(existing_connection, canonical):
             _refuse(field, STOPPED_BY_PYRACAST_MESSAGE % {"contact": CONTACT_EMAIL})
         lock_metering_codes(plant, canonical)
         connection = locked_connection(plant)
@@ -516,8 +523,6 @@ def remove_code(
         if is_platform:
             if connection.enabled:
                 raise ForbiddenError(ErrorCode.PERMISSION_DENIED)
-            if not connection.reconnect_required:
-                raise StalePlantCodeError(state)
         else:
             if not connection.enabled:
                 raise StalePlantCodeError(state)
@@ -545,7 +550,8 @@ def _connect_proposal(
     accepted_version: str,
 ) -> None:
     now = timezone.now()
-    if not metering_configuration_is_current(plant):
+    config = plant.current_configuration
+    if config is None or not configuration_is_current(config):
         proposal.accepted_by = by.person
         proposal.accepted_at = now
         proposal.accepted_origin = by.role
@@ -558,9 +564,6 @@ def _connect_proposal(
         raise ValueError(
             "Connecting a proposal requires a matched realtime plant and registered name."
         )
-    config = plant.current_configuration
-    if config is None:
-        raise ValueError("An approved plant must have a current configuration.")
     previous_code = (
         connection.eic
         if connection is not None and (connection.enabled or connection.reconnect_required)
@@ -890,7 +893,7 @@ def _record_reconnect_verification(
                 connection.save(update_fields=("settlement_checked_at",))
                 _retire_proposal(proposal, ProposalResolution.SUPERSEDED, now)
                 return
-            case NewRevisionWrite():
+            case _:
                 pass
     proposal.outcome = LookupOutcome.MATCHED
     proposal.provider_plant_id = realtime.id
@@ -919,10 +922,7 @@ def _record_reconnect_verification(
         )
     )
     verification.delete()
-    if proposal.accepted_at is not None:
-        current = plant_code_state(plant, as_unaccepted=True)
-        if current.version != proposal.accepted_version:
-            _clear_acceptance(proposal)
+    _clear_acceptance(proposal)
 
 
 def _record_connect_verification(
@@ -985,7 +985,4 @@ def _record_connect_verification(
             )
         )
     verification.delete()
-    if proposal.accepted_at is not None:
-        current = plant_code_state(plant, as_unaccepted=True)
-        if current.version != proposal.accepted_version:
-            _clear_acceptance(proposal)
+    _clear_acceptance(proposal)

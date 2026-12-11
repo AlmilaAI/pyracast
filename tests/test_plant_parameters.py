@@ -180,7 +180,6 @@ CHANGES: dict[str, dict[str, Any]] = {
     "measurement_basis": {"measurement_basis": "ac_generation"},
     "mounting_type": {"mounting_type": "tracking"},
     "production_start": {"production_start": date(2025, 10, 24)},
-    "eic": {"eic": "40W0000000000014"},
 }
 
 
@@ -243,8 +242,6 @@ FIELD_ERRORS: list[tuple[dict[str, Any], str]] = [
     ({"measurement_basis": "dc"}, "measurement_basis"),
     ({"mounting_type": "dual_axis"}, "mounting_type"),
     ({"mounting_type": "unknown"}, "mounting_type"),
-    ({"eic": "48W"}, "eic"),
-    ({"eic": "48W00000000012_4"}, "eic"),
 ]
 
 
@@ -281,7 +278,7 @@ def test_the_plant_command_reports_why_a_value_was_refused() -> None:
 def test_the_plant_command_help_says_a_revision_replaces_every_value_without_a_check() -> None:
     parser = ConfigurePlant().create_parser("manage.py", "configure_plant")
     text = " ".join(parser.format_help().split())
-    assert "replaces every value" in text
+    assert "replaces technical values" in text
     assert "Without --expected-revision it overwrites" in text
 
 

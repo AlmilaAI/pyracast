@@ -93,17 +93,13 @@ def lock_metering_codes(plant: Plant, *codes: str) -> None:
     PlantCodeProposal.lock_codes(*codes, _held_eic(plant.pk), _open_proposal_eic(plant.pk))
 
 
-def locked_metering_plant(
-    plant_id: int, *, region_id: int | None = None, tenant_id: int | None = None
-) -> Plant | None:
+def locked_metering_plant(plant_id: int, *, region_id: int | None = None) -> Plant | None:
     if region_id is None:
         region_id = Plant.objects.filter(pk=plant_id).values_list("region_id", flat=True).first()
-    if region_id is None:
-        return None
-    regions = Region.objects.active().select_for_update().filter(pk=region_id)
-    if tenant_id is not None:
-        regions = regions.filter(tenant_id=tenant_id)
-    if not regions.exists():
+    if (
+        region_id is None
+        or not Region.objects.active().select_for_update().filter(pk=region_id).exists()
+    ):
         return None
     return (
         Plant.objects.select_for_update(of=("self",))
@@ -264,10 +260,6 @@ def _queue_verification(
     identity: VerifiedMeter,
     connection_revision: int | None,
 ) -> bool:
-    if identity.settlement_plant_id is not None and not _valid_market_id(
-        identity.settlement_plant_id
-    ):
-        raise DomainError(ErrorCode.INVALID_EPIAS_PLANT)
     if eic_ownership(plant, identity.eic).owner is not None:
         raise DomainError(ErrorCode.EIC_CONNECTED_ELSEWHERE)
     values = {
@@ -386,14 +378,12 @@ def reconnect_epias(
             raise StalePlantCodeError(state)
         if connection is None or not (connection.enabled or connection.reconnect_required):
             raise DomainError(ErrorCode.CONFIGURATION_UNAVAILABLE)
-        if eic_ownership(plant, connection.eic).owner is not None:
-            raise DomainError(ErrorCode.EIC_CONNECTED_ELSEWHERE)
         now = timezone.now()
         if proposal is not None:
             if proposal.eic != connection.eic:
-                # E2 & confirm ruling 2: enabled connection refuses Check again while a
-                # non-platform open proposal of another code exists; a platform-origin
-                # proposal or any proposal on a held connection is retired replaced.
+                # An enabled connection refuses Check again while a non-platform open proposal
+                # of another code exists; a platform-origin proposal or any proposal on a held
+                # connection is retired replaced.
                 if connection.enabled and proposal.origin != ActingRole.PLATFORM:
                     raise DomainError(ErrorCode.CONFLICT, RECHECK_BLOCKED_BY_PROPOSAL)
                 _retire_proposal(proposal, ProposalResolution.REPLACED, now)
@@ -550,14 +540,14 @@ def _apply_connection_write(
                 raise ValueError("Settlement enrichment requires an existing connection.")
             _enrich_settlement(connection, settlement_id)
             return True
-        case NewRevisionWrite():
+        case new_revision:
             if connection is None:
                 connection = EpiasConnection(plant=plant, connected_by=by.user)
             else:
                 connection.supersede_open_jobs()
-            connection.revision = plan.revision
+            connection.revision = new_revision.revision
             connection.provider_plant_id = identity.provider_plant_id
-            connection.settlement_plant_id = plan.settlement_plant_id
+            connection.settlement_plant_id = new_revision.settlement_plant_id
             connection.settlement_checked_at = timezone.now()
             connection.settlement_candidates = []
             connection.eic = identity.eic
@@ -571,12 +561,12 @@ def _apply_connection_write(
             at = connection.record_event(PlantEventAction.EPIAS_CONNECTED, by)
             EpiasConnectionRevision.objects.create(
                 connection=connection,
-                revision=plan.revision,
+                revision=new_revision.revision,
                 provider_plant_id=connection.provider_plant_id,
                 eic=connection.eic,
                 connected_at=at,
-                meter_period_start=plan.meter_period_start,
-                code_run_start=plan.code_run_start,
+                meter_period_start=new_revision.meter_period_start,
+                code_run_start=new_revision.code_run_start,
             )
             from pyracast.metering.scheduler import enqueue_initial_backfill
 

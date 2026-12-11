@@ -11,10 +11,8 @@ from pyracast.api.serializers import InputSerializer
 from pyracast.db import read_snapshot
 from pyracast.errors import ENTER_A_VALUE, UNEXPECTED, ErrorCode
 from pyracast.metering.plant_codes import (
-    AcceptedProposal,
     CheckingProposal,
     FoundProposal,
-    LiveConnection,
     NeedsReviewProposal,
     NoConnection,
     NoProposal,
@@ -144,12 +142,12 @@ def serialize_workspace_code(state: PlantCodeState) -> dict[str, Any]:
     match state.connection:
         case NoConnection():
             connection: dict[str, Any] = {"state": "none"}
-        case LiveConnection():
+        case live:
             connection = {
-                "state": state.connection.state,
-                "code": state.connection.code,
-                "registered_name": state.connection.registered_name,
-                "revision": state.connection.revision,
+                "state": live.state,
+                "code": live.code,
+                "registered_name": live.registered_name,
+                "revision": live.revision,
             }
     match state.proposal:
         case NoProposal():
@@ -163,7 +161,7 @@ def serialize_workspace_code(state: PlantCodeState) -> dict[str, Any]:
                 "state": "not_found",
             }
         case NeedsReviewProposal():
-            # D4: workspace roles receive no result, owner, candidate or error detail.
+            # Workspace roles receive no result, owner, candidate or error detail on review.
             proposal = {
                 "id": state.proposal.id,
                 "code": state.proposal.code,
@@ -176,13 +174,13 @@ def serialize_workspace_code(state: PlantCodeState) -> dict[str, Any]:
                 "state": "found",
                 "registered_name": state.proposal.registered_name,
             }
-        case AcceptedProposal():
+        case accepted:
             proposal = {
-                "id": state.proposal.id,
-                "code": state.proposal.code,
+                "id": accepted.id,
+                "code": accepted.code,
                 "state": "accepted",
-                "registered_name": state.proposal.registered_name,
-                "awaits_approval": state.proposal.awaits_approval,
+                "registered_name": accepted.registered_name,
+                "awaits_approval": accepted.awaits_approval,
             }
     return {
         "connection": connection,
@@ -242,7 +240,7 @@ class PlantCodeView(ScopedView[Plant]):
                         validated["proposal_id"],
                         expected_version,
                     )
-                case "remove":
+                case _:
                     state = remove_code(
                         access,
                         tenant_id,
