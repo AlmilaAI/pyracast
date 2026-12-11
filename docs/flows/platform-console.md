@@ -25,8 +25,8 @@ platform settings and read records; it lives in `src/pyracast/platform_admin`.
   admin history; plant changes leave [audit events](audit-trail.md).
 - Only the platform administrator may confirm a new plant code whose only fault is its check character, because a
   few codes in the official registry fail that check; it waives no other rule and the plant's history records it.
-  The console offers that confirmation and the platform-only code resolutions (resolving review reasons, choosing
-  ambiguous candidates, checking a held code again — or an enabled code while no other code's proposal is open —
-  retrying failed lookups, disconnecting and removing a held code) for any plant, pending or approved. Ordinary
+  The console offers that confirmation, retrying failed lookups, disconnecting and removing a held code for any
+  plant, pending or approved; resolving review reasons, choosing ambiguous candidates and checking a held or
+  enabled code again (while no other code's proposal is open) require a current approved configuration. Ordinary
   code changes and withdrawing another code's proposal on an approved plant go through an editing support visit
   ([support-visit](support-visit.md)).

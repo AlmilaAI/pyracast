@@ -1282,3 +1282,171 @@ def test_p13_test_only_reverse_migrations(monkeypatch: pytest.MonkeyPatch) -> No
     with pytest.raises(ValueError, match=r".+"):
         migrate(PLANTS_BEFORE)
     forward()
+
+
+@pytest.mark.usefixtures("leaf")
+def test_classify_counts_distinct_plant_hour_buckets_for_run0_fallback(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
+    metering_before, metering_target, _ = _find_migrations()
+    clear_migration_rows()
+    hist_apps = migrate_schema(PLANTS_BEFORE, metering_before)
+    classify = import_module(f"pyracast.metering.migrations.{metering_target[1]}").classify
+
+    tenant = hist_apps.get_model("accounts", "Tenant")._default_manager.create(name="Bucket Co")
+    member = hist_apps.get_model("auth", "User")._default_manager.create(username="bucket-member")
+    admin = hist_apps.get_model("auth", "User")._default_manager.create(
+        username="bucket-admin", is_staff=True, is_superuser=True
+    )
+    region, plant, cfg1 = _seed_plant(hist_apps, tenant, member, 1, eic="")
+    cfg_mgr = hist_apps.get_model("plants", "PlantConfiguration")._default_manager
+    cfg2 = cfg_mgr.create(
+        plant_id=plant.pk,
+        region_id=region.pk,
+        region_revision=1,
+        latitude=region.latitude,
+        longitude=region.longitude,
+        timezone=region.timezone,
+        created_by_id=member.pk,
+        revision=2,
+        production_start=date(2025, 10, 23),
+        measurement_basis=MeasurementBasis.NET_EXPORT,
+        eic=VALID_CODES[0],
+    )
+    hist_apps.get_model("plants", "Plant")._default_manager.filter(pk=plant.pk).update(
+        current_configuration_id=cfg2.pk
+    )
+    conn = hist_apps.get_model("metering", "EpiasConnection")._default_manager.create(
+        plant_id=plant.pk,
+        provider_plant_id=101,
+        eic=VALID_CODES[0],
+        name="Bucket Plant",
+        enabled=True,
+        revision=1,
+        connected_by_id=admin.pk,
+    )
+    hist_apps.get_model("metering", "EpiasConnectionRevision")._default_manager.create(
+        connection_id=conn.pk,
+        revision=1,
+        meter_period_start=1,
+        provider_plant_id=101,
+        eic=VALID_CODES[0],
+        connected_at=datetime(2026, 10, 20, 8, 0, tzinfo=UTC),
+    )
+
+    obs_mgr = hist_apps.get_model("plants", "ProductionObservation")._default_manager
+    day_start = local_day_bounds(date(2026, 11, 2), TIMEZONE.key)[0]
+    h10 = day_start + timedelta(hours=10)
+    h10_30 = h10 + timedelta(minutes=30)
+    h11 = h10 + timedelta(hours=1)
+    h12_30 = day_start + timedelta(hours=12, minutes=30)
+    h13_30 = h12_30 + timedelta(hours=1)
+    h15 = day_start + timedelta(hours=15)
+    h16 = h15 + timedelta(hours=1)
+
+    # 1. Two adjacent half hours in one plant-hour report 2 values and 1 affected hour.
+    first_half = obs_mgr.create(
+        plant_id=plant.pk,
+        configuration_id=cfg1.pk,
+        starts_at=h10,
+        ends_at=h10_30,
+        energy_mwh=1.0,
+        source="operator",
+        recorded_by_id=member.pk,
+    )
+    second_half = obs_mgr.create(
+        plant_id=plant.pk,
+        configuration_id=cfg1.pk,
+        starts_at=h10_30,
+        ends_at=h11,
+        energy_mwh=1.2,
+        source="operator",
+        recorded_by_id=member.pk,
+    )
+    with connection.cursor() as cursor:
+        adjacent = classify(cursor)
+    assert (
+        adjacent["run0_fallback_entering_figures_values"],
+        adjacent["run0_fallback_entering_figures_hours"],
+        adjacent["run0_fallback_entering_figures_days"],
+    ) == (2, 1, 1)
+
+    # 2. A valid hour starting at half past (12:30-13:30) touches two hourly figures.
+    obs_mgr.filter(pk__in=(first_half.pk, second_half.pk)).delete()
+    obs_mgr.create(
+        plant_id=plant.pk,
+        configuration_id=cfg1.pk,
+        starts_at=h12_30,
+        ends_at=h13_30,
+        energy_mwh=2.0,
+        source="operator",
+        recorded_by_id=member.pk,
+    )
+    with connection.cursor() as cursor:
+        half_past = classify(cursor)
+    assert (
+        half_past["run0_fallback_entering_figures_values"],
+        half_past["run0_fallback_entering_figures_hours"],
+        half_past["run0_fallback_entering_figures_days"],
+    ) == (1, 2, 1)
+
+    # 3. Combined with a reverted current-config head shadowing 15:00-16:00.
+    obs_mgr.create(
+        plant_id=plant.pk,
+        configuration_id=cfg1.pk,
+        starts_at=h10,
+        ends_at=h10_30,
+        energy_mwh=1.0,
+        source="operator",
+        recorded_by_id=member.pk,
+    )
+    obs_mgr.create(
+        plant_id=plant.pk,
+        configuration_id=cfg1.pk,
+        starts_at=h10_30,
+        ends_at=h11,
+        energy_mwh=1.2,
+        source="operator",
+        recorded_by_id=member.pk,
+    )
+    obs_mgr.create(
+        plant_id=plant.pk,
+        configuration_id=cfg1.pk,
+        starts_at=h15,
+        ends_at=h16,
+        energy_mwh=3.0,
+        source="operator",
+        recorded_by_id=member.pk,
+    )
+    h15_30 = h15 + timedelta(minutes=30)
+    rev_base = obs_mgr.create(
+        plant_id=plant.pk,
+        configuration_id=cfg2.pk,
+        starts_at=h15,
+        ends_at=h15_30,
+        energy_mwh=4.0,
+        is_current=False,
+        source="operator",
+        recorded_by_id=member.pk,
+    )
+    obs_mgr.create(
+        plant_id=plant.pk,
+        configuration_id=cfg2.pk,
+        starts_at=h15,
+        ends_at=h15_30,
+        energy_mwh=4.0,
+        supersedes_id=rev_base.pk,
+        is_reverted=True,
+        source="operator",
+        recorded_by_id=member.pk,
+    )
+    with connection.cursor() as cursor:
+        combined = classify(cursor)
+    assert (
+        combined["run0_fallback_entering_figures_values"],
+        combined["run0_fallback_entering_figures_hours"],
+        combined["run0_fallback_entering_figures_days"],
+    ) == (3, 3, 1)
+
+    forward()

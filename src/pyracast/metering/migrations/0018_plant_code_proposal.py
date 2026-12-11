@@ -400,11 +400,13 @@ SELECT
     )::int AS entered_values_before_first_connect,
     (SELECT COUNT(*) FROM run0_fallback)::int AS run0_fallback_entering_figures_values,
     (
-        SELECT COALESCE(
-            SUM(CEIL(EXTRACT(EPOCH FROM (ends_at - starts_at)) / 3600.0)),
-            0
-        )::int
-        FROM run0_fallback
+        SELECT COUNT(DISTINCT (rf.plant_id, bucket))::int
+        FROM run0_fallback AS rf
+        CROSS JOIN LATERAL generate_series(
+            date_trunc('hour', rf.starts_at, rf.current_timezone),
+            date_trunc('hour', rf.ends_at - interval '1 microsecond', rf.current_timezone),
+            interval '1 hour'
+        ) AS bucket
     ) AS run0_fallback_entering_figures_hours,
     (
         SELECT COUNT(DISTINCT (plant_id, (starts_at AT TIME ZONE current_timezone)::date))::int
