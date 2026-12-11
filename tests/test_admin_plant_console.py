@@ -30,6 +30,7 @@ from pyracast.plants.models import (
     PlantCapacityRow,
     PlantConfiguration,
     PlantEvent,
+    PlantEventAction,
     PlantSubmission,
     ProductionObservation,
 )
@@ -1457,3 +1458,111 @@ def test_the_console_code_field_takes_a_code_as_it_is_typed() -> None:
         field = code_input(client.get(url).content.decode())
         assert [attribute for attribute in CODE_FIELD_ATTRIBUTES if attribute not in field] == []
         assert "maxlength" not in field
+
+
+def test_p14_stored_eic_history_renders_in_both_languages() -> None:
+    system = make_system(approved=True)
+    plant = create_plant(
+        Member(system.member),
+        system.tenant.pk,
+        system.region.pk,
+        PlantParameters(production_start=plant_today(), mounting_type="fixed", name="History"),
+        Values(5, 5),
+    )
+    PlantEvent.objects.create(
+        plant=plant,
+        actor=system.member,
+        action=PlantEventAction.CONFIGURATION_CREATED,
+        details={"changed_fields": ["eic"], "revision": 2},
+    )
+    PlantEvent.objects.create(
+        plant=plant,
+        actor=system.admin,
+        action=PlantEventAction.SUBMISSION_SAVED,
+        details={"eic_confirmed_as_registered": True},
+    )
+    for language, expected_field, expected_confirmed in (
+        ("en", "EIC code", CONFIRMED_DETAIL["en"]),
+        ("tr", "EIC kodu", CONFIRMED_DETAIL["tr"]),
+    ):
+        with translation.override(language):
+            rows = recent_activity_context(plant.region_id)
+        details_text = [row.detail for row in rows]
+        assert any(expected_field in text for text in details_text), details_text
+        assert expected_confirmed in details_text
+
+
+def test_p14_plant_code_events_render_in_both_languages() -> None:
+    expected_actions = {
+        "plant_code_proposed",
+        "plant_code_proposal_withdrawn",
+        "plant_code_changed",
+        "plant_code_removed",
+    }
+    assert expected_actions <= set(PlantEventAction.values)
+    system = make_system(approved=True)
+    plant = create_plant(
+        Member(system.member),
+        system.tenant.pk,
+        system.region.pk,
+        PlantParameters(production_start=plant_today(), mounting_type="fixed", name="Events"),
+        Values(5, 5),
+    )
+    PlantEvent.objects.create(
+        plant=plant,
+        actor=system.admin,
+        action="plant_code_proposed",
+        details={
+            "proposal_id": 1,
+            "code": "40W0000000000015",
+            "origin": "platform",
+            "eic_confirmed_as_registered": True,
+        },
+    )
+    PlantEvent.objects.create(
+        plant=plant,
+        actor=system.member,
+        action="plant_code_proposal_withdrawn",
+        details={"proposal_id": 1, "code": "40W0000000000015", "origin": "workspace"},
+    )
+    PlantEvent.objects.create(
+        plant=plant,
+        actor=system.member,
+        action="plant_code_changed",
+        details={
+            "proposal_id": 2,
+            "previous_code": "",
+            "code": "40W0000000000014",
+            "configuration_id": None,
+            "origin": "workspace",
+            "accepted_by": None,
+            "accepted_origin": "",
+            "restored_from": None,
+        },
+    )
+    PlantEvent.objects.create(
+        plant=plant,
+        actor=system.member,
+        action="plant_code_removed",
+        details={"code": "40W0000000000014", "origin": "workspace"},
+    )
+    expected_labels = {
+        "en": {
+            "EIC code proposed",
+            "EIC code proposal withdrawn",
+            "EIC code changed",
+            "EIC code removed",
+        },
+        "tr": {
+            "EIC kodu \u00f6nerildi",
+            "EIC kodu \u00f6nerisi geri al\u0131nd\u0131",
+            "EIC kodu de\u011fi\u015fti",
+            "EIC kodu silindi",
+        },
+    }
+    for language, labels in expected_labels.items():
+        with translation.override(language):
+            rows = recent_activity_context(plant.region_id)
+        seen_actions = {row.label for row in rows}
+        assert labels <= seen_actions, seen_actions
+        assert CONFIRMED_DETAIL[language] in [row.detail for row in rows]

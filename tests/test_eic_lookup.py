@@ -2,6 +2,7 @@ import logging
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
+from html.parser import HTMLParser
 from importlib import import_module
 from io import StringIO
 from typing import Any, cast
@@ -71,6 +72,7 @@ from pyracast.plants.operations import create_plant
 from pyracast.plants.parameters import PlantParameters, declaration
 from pyracast.plants.preparation import prepare_calibration
 from pyracast.trash import restore_region, trash_region
+from tests.support.admin_setup import form_fields
 from tests.support.api import verified_admin
 from tests.support.calibration_preparation import add_days
 from tests.support.concurrency import (
@@ -2023,3 +2025,208 @@ def test_a_refusal_without_a_transport_or_status_keeps_the_directory_diagnostic_
     assert (lookup.outcome, lookup.last_call, lookup.last_call_status) == ("failed", "", "")
     account = MarketAccount.objects.get()
     assert (account.lease_token, account.last_call, account.last_call_status) == (None, "", "")
+
+
+def _p6_proposals() -> Any:
+    for name in ("PlantCodeProposal", "EicLookup"):
+        try:
+            return apps.get_model("metering", name)._default_manager
+        except LookupError:
+            continue
+    raise AssertionError("No proposal model found")
+
+
+def _p6_open_proposal(plant: Plant) -> Any:
+    return _p6_proposals().get(plant_id=plant.pk, retired_at__isnull=True)
+
+
+def _p6_matching_form(content: bytes, **wanted: str) -> dict[str, str]:
+    class _Parser(HTMLParser):
+        def __init__(self) -> None:
+            super().__init__()
+            self.forms: list[dict[str, str]] = []
+            self._inside = False
+
+        def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+            if tag == "form":
+                self.forms.append({})
+                self._inside = True
+                return
+            if not self._inside:
+                return
+            values = dict(attrs)
+            name, value = values.get("name"), values.get("value") or ""
+            if (
+                tag == "input"
+                and values.get("type") == "hidden"
+                and name is not None
+                and name != "csrfmiddlewaretoken"
+            ):
+                self.forms[-1][name] = value
+
+        def handle_endtag(self, tag: str) -> None:
+            if tag == "form":
+                self._inside = False
+
+    parser = _Parser()
+    parser.feed(content.decode())
+    matches = [form for form in parser.forms if all(form.get(k) == v for k, v in wanted.items())]
+    assert len(matches) == 1, (wanted, parser.forms)
+    return matches[0]
+
+
+def test_p6_late_answer_cannot_revive_withdrawn_or_replaced_proposal(
+    monkeypatch: pytest.MonkeyPatch, directories: Directories
+) -> None:
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
+    space = workspace("p6-late")
+    plant = submit(space, eic="")
+    admin, _ = verified_admin()
+    approve(plant, admin)
+    code_url = f"{space.plant_url(plant)}code/"
+
+    # Withdrawn while worker holds lease.
+    st0 = space.client.get(code_url)
+    assert st0.status_code == 200, st0.content
+    prop_b = space.client.post(
+        code_url,
+        {"operation": "propose", "code": EIC, "expected_version": st0.json()["version"]},
+        content_type="application/json",
+    )
+    assert prop_b.status_code == 200, prop_b.content
+    pid_b = prop_b.json()["proposal"]["id"]
+    ver_b = prop_b.json()["version"]
+
+    cycle = MeteringCycle()
+    cycle.dispatch()
+    (msg_b,) = cycle.messages()
+
+    def withdraw_b() -> None:
+        def do_withdraw() -> None:
+            resp = space.client.post(
+                code_url,
+                {"operation": "withdraw", "proposal_id": pid_b, "expected_version": ver_b},
+                content_type="application/json",
+            )
+            assert resp.status_code == 200, resp.content
+
+        committed_elsewhere(do_withdraw)
+
+    directories.on_realtime = withdraw_b
+    cycle.deliver(msg_b)
+    row_b = _p6_proposals().get(pk=pid_b)
+    assert row_b.retired_at is not None
+    assert row_b.resolution == "withdrawn"
+    assert not EpiasConnection.objects.filter(plant=plant).exists()
+
+    # Replaced while worker holds lease.
+    directories.on_realtime = None
+    st1 = space.client.get(code_url).json()
+    prop_b2 = space.client.post(
+        code_url,
+        {"operation": "propose", "code": EIC, "expected_version": st1["version"]},
+        content_type="application/json",
+    )
+    assert prop_b2.status_code == 200, prop_b2.content
+    pid_b2 = prop_b2.json()["proposal"]["id"]
+    ver_b2 = prop_b2.json()["version"]
+    before_msgs = len(cycle.messages())
+    cycle.dispatch()
+    (msg_b2,) = cycle.messages()[before_msgs:]
+    replaced_ids: list[int] = []
+
+    def replace_b2() -> None:
+        def do_replace() -> None:
+            resp = space.client.post(
+                code_url,
+                {"operation": "propose", "code": OTHER_EIC, "expected_version": ver_b2},
+                content_type="application/json",
+            )
+            assert resp.status_code == 200, resp.content
+            replaced_ids.append(resp.json()["proposal"]["id"])
+
+        committed_elsewhere(do_replace)
+
+    directories.on_realtime = replace_b2
+    cycle.deliver(msg_b2)
+    row_b2 = _p6_proposals().get(pk=pid_b2)
+    assert row_b2.retired_at is not None
+    assert row_b2.resolution == "replaced"
+    row_c = _p6_proposals().get(pk=replaced_ids[0])
+    assert (row_c.eic, row_c.outcome, row_c.retired_at) == (OTHER_EIC, "pending", None)
+    assert not EpiasConnection.objects.filter(plant=plant).exists()
+
+
+def test_p6_verification_records_result_without_connecting_and_requires_bound_connect(
+    monkeypatch: pytest.MonkeyPatch, directories: Directories
+) -> None:
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
+    directories.realtime = (REALTIME, OTHER_REALTIME)
+    directories.settlement = (SETTLEMENT,)
+    space = workspace("p6-verify")
+    plant = submit(space, eic=EIC)
+    admin, _ = verified_admin()
+    approve(plant, admin)
+    proposal = _p6_open_proposal(plant)
+    cycle = MeteringCycle()
+    cycle.check(proposal.pk)
+
+    url = plant_review(plant)
+    page_ambig = admin.get(url)
+    choose_fields = _p6_matching_form(
+        page_ambig.content,
+        action="epias_connect",
+        **{"epias-provider_plant_id": str(REALTIME.id)},
+    )
+    assert admin.post(url, choose_fields).status_code == 302
+    version_before_verify = choose_fields.get("epias-expected_version", "")
+
+    cycle.check(proposal.pk)
+    assert not EpiasConnection.objects.filter(plant=plant).exists()
+
+    page_verified = admin.get(url)
+    html_text = page_verified.content.decode()
+    assert REALTIME.name in html_text
+    assert EIC in html_text
+    assert str(REALTIME.id) in html_text
+    assert str(SETTLEMENT.id) in html_text
+
+    connect_fields = form_fields(page_verified.content, "epias_connect_proposal")
+    stale_fields = {**connect_fields, "epias-expected_version": version_before_verify}
+    assert admin.post(url, stale_fields).status_code == 400
+    assert not EpiasConnection.objects.filter(plant=plant).exists()
+
+    assert admin.post(url, connect_fields).status_code == 302
+    conn = EpiasConnection.objects.get(plant=plant)
+    assert (conn.enabled, conn.provider_plant_id, conn.settlement_plant_id, conn.name) == (
+        True,
+        REALTIME.id,
+        SETTLEMENT.id,
+        REALTIME.name,
+    )
+
+    # Same verification-only rule for console check of a held code on its manual_only proposal.
+    directories.realtime = (REALTIME,)
+    disc_page = admin.get(url)
+    assert admin.post(url, form_fields(disc_page.content, "epias_disconnect")).status_code == 302
+    held_page = admin.get(url)
+    recheck_fields = form_fields(held_page.content, "epias_reconnect")
+    version_before_held_verify = recheck_fields["epias-expected_version"]
+    assert admin.post(url, recheck_fields).status_code == 302
+    held_prop = _p6_open_proposal(plant)
+    cycle.check(held_prop.pk)
+    conn.refresh_from_db()
+    assert conn.enabled is False
+
+    held_ready = admin.get(url)
+    assert REALTIME.name in held_ready.content.decode()
+    held_connect = form_fields(held_ready.content, "epias_connect_proposal")
+    assert (
+        admin.post(
+            url, {**held_connect, "epias-expected_version": version_before_held_verify}
+        ).status_code
+        == 400
+    )
+    assert not EpiasConnection.objects.get(plant=plant).enabled
+    assert admin.post(url, held_connect).status_code == 302
+    assert EpiasConnection.objects.get(plant=plant).enabled is True

@@ -7,6 +7,7 @@ from django.db import IntegrityError, transaction
 from django.test import Client
 from django.urls import reverse
 
+from pyracast.accounts.authorization import Member
 from pyracast.accounts.models import Membership, WorkspaceRole
 from pyracast.epias import EpiasError
 from pyracast.metering.models import (
@@ -14,6 +15,7 @@ from pyracast.metering.models import (
     EpiasJobStatus,
     OfficialScheduleBasis,
     OfficialScheduleDiscoveryError,
+    OfficialScheduleHour,
     OfficialScheduleJob,
     OfficialScheduleMapping,
     OfficialScheduleSnapshot,
@@ -29,10 +31,14 @@ from pyracast.metering.official_schedules import (
     discover_official_schedule_mapping,
     revoke_official_schedule,
 )
+from pyracast.plants.capacity import Values
 from pyracast.plants.models import MeasurementBasis, PlantEvent, ProductionObservation
+from pyracast.plants.operations import create_plant
+from pyracast.plants.parameters import PlantParameters
+from pyracast.plants.production_changes import ProductionChange, change_production
 from tests.support.api import verified_admin
-from tests.support.domain import NOW
-from tests.support.official_schedule import verified_schedule
+from tests.support.domain import NOW, make_system
+from tests.support.official_schedule import stored_snapshot, verified_schedule
 from tests.support.plan_link import (
     DAYS,
     DISCOVERY,
@@ -1007,3 +1013,116 @@ def test_the_plan_link_identity_guard_allows_only_a_later_check_of_the_same_plan
     _refused(lambda: rows.update(revoked_by=world.system.member))
     _refused(lambda: rows.update(revoked_by=None))
     assert OfficialScheduleMapping.objects.get(pk=mapping.pk).verified_revision_id == second.pk
+
+
+def test_p16_removed_code_keeps_plan_comparison_and_unconnected_manual_link_compares(
+    plan_link_world: PlanLinkWorld,
+) -> None:
+    world = plan_link_world
+    world.confirmed_link()
+    world.clock.at(NOW)
+    world.plant.refresh_from_db()
+    assert world.plant.current_configuration_id is not None
+    noon = market_time(FIRST_DAY, 12)
+    change_production(
+        Member(world.system.member),
+        world.system.tenant.pk,
+        world.system.region.pk,
+        world.plant.pk,
+        configuration_id=world.plant.current_configuration_id,
+        unit="MWh",
+        changes=[ProductionChange(noon, noon + timedelta(hours=1), None, "set", 5.0)],
+    )
+    expected_diff = float(planned_noon(FIRST_DAY)) - 5.0
+    client = Client()
+    client.force_login(world.system.member)
+    plant_url = (
+        f"/api/tenants/{world.system.tenant.pk}/regions/{world.system.region.pk}"
+        f"/plants/{world.plant.pk}/"
+    )
+
+    # Companion baseline defect check: old PUT with eic="" cleared config.eic and blanked plan.
+    put_blank = client.put(
+        plant_url,
+        {
+            "name": world.plant.name,
+            "expected_revision": world.plant.parameters_revision,
+            "production_start": date(2025, 10, 23).isoformat(),
+            "mounting_type": "fixed",
+            "eic": "",
+        },
+        content_type="application/json",
+    )
+    assert world.plan_differences(world.system.member)[FIRST_DAY] == expected_diff
+    assert put_blank.status_code == 400
+
+    # Dedicated remove keeps configuration.eic=PLANT_CODE so entries still compare with A's plan.
+    code_url = f"{plant_url}code/"
+    state = client.get(code_url)
+    assert state.status_code == 200, state.content
+    removed = client.post(
+        code_url,
+        {
+            "operation": "remove",
+            "code": PLANT_CODE,
+            "expected_version": state.json()["version"],
+        },
+        content_type="application/json",
+    )
+    assert removed.status_code == 200, removed.content
+    assert not world.connection().enabled
+    world.plant.refresh_from_db()
+    assert world.plant.current_configuration is not None
+    assert world.plant.current_configuration.eic == PLANT_CODE
+    for member in (world.system.member, world.viewer):
+        assert world.plan_differences(member)[FIRST_DAY] == expected_diff
+
+    # Unconnected plant with a manual schedule compares its entries with its manual plan.
+    manual_sys = make_system(approved=True, label="p16-manual")
+    manual_plant = create_plant(
+        Member(manual_sys.member),
+        manual_sys.tenant.pk,
+        manual_sys.region.pk,
+        PlantParameters(production_start=date(2025, 10, 23), mounting_type="fixed", name="Manual"),
+        Values(100, 130, date(2025, 10, 23)),
+    )
+    assert manual_plant.current_configuration_id is not None
+    manual_link = configure_official_schedule(
+        manual_plant.pk,
+        actor=manual_sys.admin,
+        starts_on=FIRST_DAY,
+        ends_before=None,
+        units=(OfficialScheduleUnitInput(ORGANIZATION, *UNIT),),
+    )
+    confirm_official_schedule_basis(
+        manual_link.pk,
+        actor=manual_sys.admin,
+        starts_on=FIRST_DAY,
+        measurement_basis=MeasurementBasis.NET_EXPORT,
+    )
+    snap = stored_snapshot(manual_link, FIRST_DAY, NOW)
+    OfficialScheduleHour.objects.create(
+        snapshot=snap, interval_start=noon, planned_mwh=planned_noon(FIRST_DAY)
+    )
+    change_production(
+        Member(manual_sys.member),
+        manual_sys.tenant.pk,
+        manual_sys.region.pk,
+        manual_plant.pk,
+        configuration_id=manual_plant.current_configuration_id,
+        unit="MWh",
+        changes=[ProductionChange(noon, noon + timedelta(hours=1), None, "set", 5.0)],
+    )
+    manual_client = Client()
+    manual_client.force_login(manual_sys.member)
+    perf = manual_client.get(
+        f"/api/tenants/{manual_sys.tenant.pk}/regions/{manual_sys.region.pk}"
+        f"/plants/{manual_plant.pk}/performance/",
+        {
+            "plan_source": "first_kgup",
+            "start_date": FIRST_DAY.isoformat(),
+            "end_date": FIRST_DAY.isoformat(),
+        },
+    )
+    assert perf.status_code == 200, perf.content
+    assert perf.json()["days"][0]["plan_comparison"]["plan_error_mwh"] == expected_diff

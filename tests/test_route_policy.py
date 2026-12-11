@@ -104,6 +104,7 @@ POLICIES: dict[str, dict[str, tuple[str, str | None]]] = {
     PLANT + "capacity/": {"POST": (ADMIN, None)},
     PLANT + "change-requests/incidents/": {"POST": (PERSONAL, SUBMISSION)},
     PLANT + "change-requests/production/": {"POST": (PERSONAL, IMPORT)},
+    PLANT + "code/": {"GET": (ADMIN, None), "POST": (ADMIN, None)},
     PLANT + "days/": {"GET": (MEMBER, DAYS)},
     PLANT + "forecast/": {"GET": (MEMBER, FORECAST)},
     PLANT + "outage-candidates/": {"GET": (MEMBER, None)},
@@ -175,6 +176,7 @@ ANSWERS: dict[str, dict[str, tuple[int, str | None]]] = {
     PLANT + "capacity/": {"POST": INVALID},
     PLANT + "change-requests/incidents/": {"POST": INVALID},
     PLANT + "change-requests/production/": {"POST": INVALID},
+    PLANT + "code/": {"GET": OK, "POST": INVALID},
     PLANT + "days/": {"GET": OK},
     PLANT + "forecast/": {"GET": OK},
     PLANT + "outage-candidates/": {"GET": OK},
@@ -326,7 +328,7 @@ def test_operations_document_the_refusals_their_policy_allows() -> None:
     error = {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
     conflicts = [
         {"application/json": {"schema": {"$ref": f"#/components/schemas/{name}"}}}
-        for name in ("IncidentConflict", "PlantConflict")
+        for name in ("IncidentConflict", "PlantCodeConflict", "PlantConflict")
     ]
     candidate_conflict = {
         "application/json": {"schema": {"$ref": "#/components/schemas/OutageCandidateConflict"}}
@@ -353,7 +355,12 @@ def test_operations_document_the_refusals_their_policy_allows() -> None:
     assert schema["components"]["schemas"]["LocationRefusal"]["allOf"][0] == {
         "$ref": "#/components/schemas/Error"
     }
-    for name in ("IncidentConflict", "OutageCandidateConflict", "PlantConflict"):
+    for name in (
+        "IncidentConflict",
+        "OutageCandidateConflict",
+        "PlantCodeConflict",
+        "PlantConflict",
+    ):
         assert schema["components"]["schemas"][name]["properties"].keys() == {
             "code",
             "message",

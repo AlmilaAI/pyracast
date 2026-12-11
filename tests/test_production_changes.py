@@ -1,6 +1,6 @@
 import math
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from threading import Barrier
 from typing import Any, cast
 
@@ -11,28 +11,46 @@ from django.db import IntegrityError, close_old_connections, connection, transac
 from django.test import Client
 from django.utils import timezone
 
-from pyracast.accounts.authorization import Member
+from pyracast.accounts.authorization import Member, Platform
 from pyracast.accounts.models import Membership, Tenant, WorkspaceRole
+from pyracast.epias import EpiasPlant
 from pyracast.errors import ConflictError
 from pyracast.incidents.operations import finish_incident
 from pyracast.irradiance import local_day_bounds
-from pyracast.plants.measurements import latest_measurement_day, select_measurements
-from pyracast.plants.models import Plant, ProductionObservation
+from pyracast.metering.models import (
+    EpiasCollectionJob,
+    EpiasConnection,
+    EpiasJobStatus,
+    EpiasSnapshot,
+    EpiasSourceKind,
+)
+from pyracast.method_forecasts.plan_replay import verified_plan_replays
+from pyracast.plants.activation import activate_calibration
+from pyracast.plants.measurements import (
+    latest_measurement_day,
+    production_identity_current,
+    select_measurements,
+    select_plant_meter,
+)
+from pyracast.plants.models import Plant, PlantConfiguration, ProductionObservation
 from pyracast.plants.operations import revise_plant
 from pyracast.plants.parameters import PlantParameters
+from pyracast.plants.performance import plant_production_comparison
 from pyracast.plants.production import production_history
 from pyracast.plants.production_changes import (
     ObservationInput,
     ProductionChange,
     change_production,
+    import_observations,
     preview_production,
 )
 from tests.support.domain import NOW, System, declared_start
 from tests.support.errors import raises_code
 from tests.support.incident_calibration import incident
-from tests.support.plant_operations import make_plant
+from tests.support.metering import PROVIDER_PLANT, FixtureClient, connect, disconnect
+from tests.support.plant_operations import make_plant, ready_run, saved_actuals
 from tests.support.production_changes import edit, provider, write
-from tests.support.provisional_measurements import DAY, acquisition
+from tests.support.provisional_measurements import DAY, acquisition, hourly_readings
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -554,3 +572,187 @@ def test_database_current_overlap_and_revision_purge(monkeypatch: pytest.MonkeyP
             recorded_by=system.member,
         )
     assert ProductionObservation.objects.filter(plant=plant).delete()[0] == 2
+
+
+def _p21_snapshot(
+    conn: EpiasConnection,
+    cfg: PlantConfiguration,
+    day: date,
+    kind: str,
+    *,
+    minute: int = 0,
+) -> EpiasSnapshot:
+    _, end = local_day_bounds(day, "Europe/Istanbul")
+    stamp = end + timedelta(hours=2, minutes=minute)
+    pid = (
+        conn.settlement_plant_id
+        if kind == EpiasSourceKind.SETTLEMENT_INJECTION
+        else conn.provider_plant_id
+    )
+    assert pid is not None
+    identity = {"id": pid, "eic": conn.eic, "name": conn.name}
+    job = EpiasCollectionJob.objects.create(
+        plant_id=conn.plant_id,
+        connection=conn,
+        configuration=cfg,
+        connection_revision=conn.revision,
+        provider_plant=identity,
+        source_kind=kind,
+        target_date=day,
+        scheduled_for=stamp,
+        available_at=stamp,
+        status=EpiasJobStatus.SUCCEEDED,
+    )
+    return EpiasSnapshot.objects.create(
+        job=job,
+        attempt=1,
+        connection=conn,
+        configuration=cfg,
+        target_date=day,
+        source_kind=kind,
+        provider_plant=identity,
+        collected_at=stamp,
+        available_at=stamp,
+        readings=hourly_readings(["26"] * 24, day),
+        raw_payload={},
+        content_sha256="a" * 64,
+        complete=True,
+    )
+
+
+class _SettledClient(FixtureClient):
+    def resolve_settlement_plant(self, eic: str) -> EpiasPlant | None:
+        return EpiasPlant(77, eic, PROVIDER_PLANT.name, PROVIDER_PLANT.short_name)
+
+    def list_settlement_plants(self, *, deadline: float | None = None) -> tuple[EpiasPlant, ...]:
+        assert PROVIDER_PLANT.eic is not None
+        return (EpiasPlant(77, PROVIDER_PLANT.eic, PROVIDER_PLANT.name, PROVIDER_PLANT.short_name),)
+
+
+def _attr(obj: Any, name: str) -> Any:
+    return getattr(obj, name)
+
+
+def _current_cfg(plant: Plant) -> PlantConfiguration:
+    cfg_id = plant.current_configuration_id
+    assert cfg_id is not None
+    return PlantConfiguration.objects.get(pk=cfg_id)
+
+
+def test_p21_run0_override_import_observations_and_earlier_period_exclusion(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
+    system, plant = make_plant(monkeypatch, label="p21-period")
+    client = _SettledClient()
+    conn = connect(plant, system.admin, client=client)
+    plant.refresh_from_db()
+    cfg1 = _current_cfg(plant)
+    saved_actuals(system, DAY)
+    rt_snap = _p21_snapshot(conn, cfg1, DAY, EpiasSourceKind.REALTIME_GENERATION)
+    _p21_snapshot(conn, cfg1, DAY, EpiasSourceKind.SETTLEMENT_INJECTION, minute=2)
+    cal_run = ready_run(system, plant)
+    cal_run.production_snapshot_ids = [rt_snap.pk]
+    cal_run.save(update_fields=("production_snapshot_ids",))
+    activate_calibration(
+        Platform(system.admin),
+        system.tenant.pk,
+        system.region.pk,
+        plant.pk,
+        calibration_id=cal_run.pk,
+    )
+    assert production_identity_current(cal_run)
+
+    # Handover through another plant starts a new meter period and new code run for the same ids.
+    disconnect(plant, system.admin)
+    EpiasConnection.objects.filter(pk=conn.pk).update(reconnect_required=False)
+    other_sys, other_plant = make_plant(monkeypatch, label="p21-other")
+    other_conn = connect(other_plant, other_sys.admin, client=client)
+    disconnect(other_plant, other_sys.admin)
+    EpiasConnection.objects.filter(pk=other_conn.pk).update(reconnect_required=False)
+    connect(plant, system.admin, client=client)
+
+    start, end = local_day_bounds(DAY, system.binding.timezone)
+    assert select_plant_meter(plant, start, end, NOW)[0] == []
+    hist_after = production_history(plant, start_date=DAY, end_date=DAY)
+    assert hist_after["intervals"][10]["effective"] is None
+    assert not production_identity_current(cal_run)
+
+    # Run-0 entry stays after first connect, cannot be edited via expected_revision_id,
+    # and a new run-1 entry overrides it cleanly across Production, Comparison and morning reader.
+    sys2, plant2 = make_plant(monkeypatch, label="p21-run0")
+    saved_actuals(sys2, DAY)
+    slot10 = start + timedelta(hours=10)
+    slot11 = start + timedelta(hours=11)
+    obs0_10_id = write(sys2, plant2, [edit(slot10, 2.0)])["ids"][0]
+    obs0_11_id = write(sys2, plant2, [edit(slot11, 4.0)])["ids"][0]
+    obs0_10 = ProductionObservation.objects.get(pk=obs0_10_id)
+    obs0_11 = ProductionObservation.objects.get(pk=obs0_11_id)
+    assert _attr(obs0_10, "code_run") == 0
+    assert _attr(obs0_11, "code_run") == 0
+
+    EpiasConnection.objects.filter(plant=plant).update(enabled=False, reconnect_required=False)
+    connect(plant2, sys2.admin)
+    plant2.refresh_from_db()
+    cfg2 = _current_cfg(plant2)
+    assert _attr(cfg2, "code_run") == 1
+    assert PROVIDER_PLANT.eic is not None
+    assert cfg2.eic == PROVIDER_PLANT.eic
+
+    # Both run-0 entries still count after first connect.
+    hist_before = production_history(plant2, start_date=DAY, end_date=DAY)
+    assert hist_before["intervals"][10]["effective"]["energy_mwh"] == 2.0
+    assert hist_before["intervals"][11]["effective"]["energy_mwh"] == 4.0
+    comp_before = plant_production_comparison(
+        Member(sys2.member),
+        sys2.tenant.pk,
+        sys2.region.pk,
+        plant2.pk,
+        start_date=DAY,
+        end_date=DAY,
+        verify_plan_replays=verified_plan_replays,
+    )
+    assert comp_before["days"][0]["measured_energy_mwh"] == 6.0
+    meter_before, _ = select_plant_meter(plant2, start, end, NOW)
+    assert {r.starts_at: r.energy_mwh for r in meter_before} == {slot10: 2.0, slot11: 4.0}
+
+    # Editing the run-0 observation by its id is refused with the earlier-technical-details text.
+    with pytest.raises(ValidationError, match="earlier technical details"):
+        write(sys2, plant2, [edit(slot10, 7.0, revision_id=obs0_10.pk)])
+
+    # New run-1 correction (expected_revision_id=None) is accepted and overrides slot10.
+    new_id = write(sys2, plant2, [edit(slot10, 7.0)])["ids"][0]
+    new_obs = ProductionObservation.objects.get(pk=new_id)
+    assert new_obs.supersedes_id is None
+    assert _attr(new_obs, "code_run") == 1
+    hist_override = production_history(plant2, start_date=DAY, end_date=DAY)
+    assert hist_override["intervals"][10]["effective"]["energy_mwh"] == 7.0
+    assert hist_override["intervals"][11]["effective"]["energy_mwh"] == 4.0
+    comp_override = plant_production_comparison(
+        Member(sys2.member),
+        sys2.tenant.pk,
+        sys2.region.pk,
+        plant2.pk,
+        start_date=DAY,
+        end_date=DAY,
+        verify_plan_replays=verified_plan_replays,
+    )
+    assert comp_override["days"][0]["measured_energy_mwh"] == 11.0
+    meter_override, _ = select_plant_meter(plant2, start, end, NOW)
+    assert {r.starts_at: r.energy_mwh for r in meter_override} == {slot10: 7.0, slot11: 4.0}
+
+    # import_observations accepts a value at slot11 even though run 0 holds it.
+    imported = import_observations(
+        Member(sys2.member),
+        sys2.tenant.pk,
+        sys2.region.pk,
+        plant2.pk,
+        configuration_id=cfg2.pk,
+        unit="MWh",
+        observations=[ObservationInput(slot11, slot11 + timedelta(hours=1), 9.0, source="csv")],
+    )
+    assert imported["created"] == 1
+    imp_obs = ProductionObservation.objects.get(pk=imported["ids"][0])
+    assert _attr(imp_obs, "code_run") == 1
+    meter_imported, _ = select_plant_meter(plant2, start, end, NOW)
+    assert {r.starts_at: r.energy_mwh for r in meter_imported} == {slot10: 7.0, slot11: 9.0}
