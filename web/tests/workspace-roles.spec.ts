@@ -179,9 +179,7 @@ test("viewer reads shared settings without write controls or requests", async ({
     });
     await expect(eic.locator("dt + dd")).toHaveText("Not set");
     const inverter = page.locator("dl div").filter({
-        has: page
-            .locator("dt")
-            .filter({ hasText: /^Declared inverter capacity$/ }),
+        has: page.locator("dt").filter({ hasText: /^Inverter capacity$/ }),
     });
     await expect(inverter.locator("dt + dd")).toHaveText("4\u00a0MW AC");
     await expect(
@@ -280,9 +278,7 @@ test("a Turkish viewer sees a missing inverter capacity and a recorded EIC code"
             .locator("dt + dd"),
     ).toHaveText("40W000000001234A");
     const inverter = page.locator("dl div").filter({
-        has: page
-            .locator("dt")
-            .filter({ hasText: /^Beyan edilen inverter gücü$/ }),
+        has: page.locator("dt").filter({ hasText: /^İnverter gücü$/ }),
     });
     await expect(inverter.locator("dt + dd")).toHaveText("Bilinmiyor");
     await expect(details.locator("form")).toHaveCount(0);

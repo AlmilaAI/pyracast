@@ -1594,6 +1594,6 @@ test("read-only technical details use the Turkish inverter wording", async ({
     await mockCapacity(page, { role: "viewer", language: "tr" });
     await page.goto(settings);
     await expect(
-        page.getByText("Beyan edilen inverter gücü", { exact: true }),
+        page.getByText("İnverter gücü", { exact: true }),
     ).toBeVisible();
 });
