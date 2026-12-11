@@ -44,11 +44,7 @@ def plan_linked_plants() -> QuerySet[Plant]:
 
 
 def _candidates() -> QuerySet[WithAnnotations[Plant, _Candidate]]:
-    unresolved = EicLookup.objects.filter(
-        plant_id=OuterRef("pk"),
-        parameters_revision=OuterRef("parameters_revision"),
-        retired_at__isnull=True,
-    )
+    unresolved = EicLookup.objects.current().filter(plant_id=OuterRef("pk"))
     return (
         Plant.objects.active()
         .filter(region__status=RegionStatus.APPROVED)

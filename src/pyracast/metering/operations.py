@@ -4,7 +4,7 @@ from datetime import datetime
 from django.contrib.auth.models import User
 from django.core.exceptions import PermissionDenied
 from django.db import transaction
-from django.db.models import F, Q
+from django.db.models import Q
 from django.utils import timezone
 
 from pyracast.accounts.acting import ActingRole
@@ -113,13 +113,11 @@ def eic_ownership(plant: Plant, eic: str) -> EicOwnership:
         .order_by("name", "pk")
         .first()
     )
-    claimants = EicLookup.objects.filter(
-        eic=eic,
-        outcome=LookupOutcome.MATCHED,
-        manual_only=False,
-        retired_at__isnull=True,
-        parameters_revision=F("plant__parameters_revision"),
-    ).values("plant_id")
+    claimants = (
+        EicLookup.objects.current()
+        .filter(eic=eic, outcome=LookupOutcome.MATCHED, manual_only=False)
+        .values("plant_id")
+    )
     competing = tuple(
         Plant.objects.active().filter(pk__in=claimants).exclude(pk=plant.pk).order_by("name", "pk")
     )
@@ -179,12 +177,8 @@ def _reviewed_realtime_replacement(
     plant: Plant, connection: EpiasConnection, provider_plant_id: int
 ) -> bool:
     return provider_plant_id != connection.provider_plant_id and (
-        EicLookup.objects.filter(
-            plant=plant,
-            parameters_revision=plant.parameters_revision,
-            eic=connection.eic,
-            retired_at__isnull=True,
-        )
+        EicLookup.objects.current()
+        .filter(plant=plant, eic=connection.eic)
         .filter(
             Q(
                 manual_error=ErrorCode.EPIAS_PLANT_IDENTITY_MISMATCH,
@@ -306,14 +300,14 @@ def retry_eic_lookup(plant_id: int, *, access: Platform, parameters_revision: in
             actor, plant_id, parameters_revision, needs_configuration=False
         )
         return bool(
-            EicLookup.objects.filter(
+            EicLookup.objects.current()
+            .filter(
                 plant=plant,
-                parameters_revision=parameters_revision,
-                retired_at__isnull=True,
                 manual_only=False,
                 outcome=LookupOutcome.FAILED,
                 verification__isnull=True,
-            ).update(outcome=LookupOutcome.PENDING, attempts=0, available_at=timezone.now())
+            )
+            .update(outcome=LookupOutcome.PENDING, attempts=0, available_at=timezone.now())
         )
 
 
@@ -361,14 +355,9 @@ def connect_matched_eic(lookup_id: int) -> bool:
     lock_metering_codes(plant, entry["eic"])
     connection = locked_connection(plant)
     lookup = (
-        EicLookup.objects.select_for_update()
-        .filter(
-            pk=lookup_id,
-            parameters_revision=plant.parameters_revision,
-            retired_at__isnull=True,
-            manual_only=False,
-            outcome=LookupOutcome.MATCHED,
-        )
+        EicLookup.objects.current()
+        .select_for_update(of=("self",))
+        .filter(pk=lookup_id, manual_only=False, outcome=LookupOutcome.MATCHED)
         .first()
     )
     if (

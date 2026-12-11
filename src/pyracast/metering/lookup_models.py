@@ -1,8 +1,8 @@
-from typing import Literal, TypedDict
+from typing import Literal, Self, TypedDict
 
 from django.conf import settings
 from django.db import connection, models
-from django.db.models import Q
+from django.db.models import F, Q
 from django.utils import timezone
 
 from pyracast.db import choices_check
@@ -52,6 +52,14 @@ def _directory_work_checks() -> tuple[models.CheckConstraint, ...]:
     )
 
 
+class EicLookupQuerySet[M: EicLookup = EicLookup, Row = M](models.QuerySet[M, Row]):
+    def current(self) -> Self:
+        return self.filter(
+            retired_at__isnull=True,
+            parameters_revision=F("plant__parameters_revision"),
+        )
+
+
 class EicLookup(models.Model):
     plant = models.ForeignKey("plants.Plant", on_delete=models.PROTECT)
     parameters_revision = models.PositiveIntegerField()
@@ -74,6 +82,8 @@ class EicLookup(models.Model):
     manual_candidates = models.JSONField(default=list)
     manual_last_call = models.CharField(max_length=24, choices=MarketCall, blank=True)
     manual_last_call_status = models.CharField(max_length=12, blank=True)
+
+    objects = EicLookupQuerySet.as_manager()
 
     @staticmethod
     def lock_codes(*codes: str) -> None:

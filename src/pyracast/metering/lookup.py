@@ -130,13 +130,7 @@ def _lock_lookup(lookup_id: int) -> tuple[Plant, EpiasConnection | None, EicLook
     lock_metering_codes(plant, reference[1], declaration_eic(plant))
     connection = locked_connection(plant)
     lookup = (
-        EicLookup.objects.select_for_update()
-        .filter(
-            pk=lookup_id,
-            retired_at__isnull=True,
-            parameters_revision=plant.parameters_revision,
-        )
-        .first()
+        EicLookup.objects.current().select_for_update(of=("self",)).filter(pk=lookup_id).first()
     )
     return (plant, connection, lookup) if lookup is not None else None
 
@@ -204,13 +198,9 @@ def _automatic_current(lookup: EicLookup, plant: Plant) -> bool:
 
 def _request_is_current(claim: Claim) -> bool:
     lookup = (
-        EicLookup.objects.select_related("plant__current_configuration", "plant__submission")
-        .filter(
-            active_plant("plant__"),
-            pk=claim.lookup_id,
-            retired_at__isnull=True,
-            parameters_revision=F("plant__parameters_revision"),
-        )
+        EicLookup.objects.current()
+        .select_related("plant__current_configuration", "plant__submission")
+        .filter(active_plant("plant__"), pk=claim.lookup_id)
         .first()
     )
     if lookup is None:

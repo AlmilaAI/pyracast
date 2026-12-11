@@ -613,11 +613,7 @@ def _market_production_overview(now: datetime) -> MarketProductionOverview:
             | Q(status=EpiasJobStatus.RUNNING, lease_expires_at__lte=now),
         ),
     )
-    lookups = EicLookup.objects.filter(
-        active_plant("plant__"),
-        parameters_revision=F("plant__parameters_revision"),
-        retired_at__isnull=True,
-    )
+    lookups = EicLookup.objects.current().filter(active_plant("plant__"))
     live = Q(outcome=LookupOutcome.PENDING, manual_only=False) | Q(verification__isnull=False)
     running = Q(lease_expires_at__gt=now) | Q(verification__lease_expires_at__gt=now)
     check_counts = lookups.filter(live).aggregate(

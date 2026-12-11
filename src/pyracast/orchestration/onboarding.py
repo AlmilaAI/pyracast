@@ -22,12 +22,10 @@ def reconcile_eic_lookup(lookup_id: int) -> bool:
 def reconcile_production() -> list[int]:
     seed_eic_lookups()
     now = timezone.now()
-    current = EicLookup.objects.filter(
+    current = EicLookup.objects.current().filter(
         active_plant("plant__"),
         outcome=LookupOutcome.MATCHED,
         manual_only=False,
-        retired_at__isnull=True,
-        parameters_revision=F("plant__parameters_revision"),
     )
     owner = EpiasConnection.objects.filter(
         active_plant("plant__"),
