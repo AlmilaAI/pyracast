@@ -3,7 +3,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace as dc_replace
 from datetime import date, datetime, timedelta
 from threading import Barrier
-from typing import Any, cast
+from typing import Any, Self, cast
 
 import pytest
 from django.contrib.auth.models import User
@@ -1562,7 +1562,9 @@ def test_revert_effective_preserves_actual_bounds_for_half_hour_offset_and_parti
             effective["provisional"],
         )
 
-    assert [post_write_tuple((h09, h10)), post_write_tuple((h10, h11))] == restored((h09_30, h10_30))
+    assert [post_write_tuple((h09, h10)), post_write_tuple((h10, h11))] == restored(
+        (h09_30, h10_30)
+    )
     assert [post_write_tuple((h11, h12))] == restored((h11_30, h12))
     assert [post_write_tuple((h12, h12_30))] == restored((h12, h13))
     assert [post_write_tuple((h13, h14))] == restored((h13, h13_30))
@@ -1700,13 +1702,13 @@ def test_production_history_31_day_revert_preview_preserves_boundary_and_half_ho
     assert len(last_outcome["intervals"]) == 1
     assert last_outcome["intervals"][0]["energy_mwh"] == pytest.approx(1.0 + 743 * 0.001)
 
-    # Deterministic work-growth check: 8x larger window (3 days -> 24 days) must scale sub-quadratically
+    # Deterministic work-growth check: 8x larger window (3 -> 24 days) must scale sub-quadratically
     # rather than O(N^2) or O(N^3) per correction across production_history and RevertPreviewIndex.
     class _CountedDatetime(datetime):
         counter: list[int]
 
         @classmethod
-        def wrap(cls, value: datetime, counter: list[int]) -> "_CountedDatetime":
+        def wrap(cls, value: datetime, counter: list[int]) -> Self:
             wrapped = cls(
                 value.year,
                 value.month,
@@ -1721,19 +1723,27 @@ def test_production_history_31_day_revert_preview_preserves_boundary_and_half_ho
             wrapped.counter = counter
             return wrapped
 
-        def __lt__(self, other: datetime) -> bool:
+        def __lt__(self, other: date) -> bool:
+            if not isinstance(other, datetime):
+                return NotImplemented
             self.counter[0] += 1
             return super().__lt__(other)
 
-        def __le__(self, other: datetime) -> bool:
+        def __le__(self, other: date) -> bool:
+            if not isinstance(other, datetime):
+                return NotImplemented
             self.counter[0] += 1
             return super().__le__(other)
 
-        def __gt__(self, other: datetime) -> bool:
+        def __gt__(self, other: date) -> bool:
+            if not isinstance(other, datetime):
+                return NotImplemented
             self.counter[0] += 1
             return super().__gt__(other)
 
-        def __ge__(self, other: datetime) -> bool:
+        def __ge__(self, other: date) -> bool:
+            if not isinstance(other, datetime):
+                return NotImplemented
             self.counter[0] += 1
             return super().__ge__(other)
 

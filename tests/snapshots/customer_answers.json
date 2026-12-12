@@ -4149,6 +4149,18 @@
      "message": "Check the highlighted values and try again."
     }
    ],
+   "POST api/tenants/<int:tenant_id>/regions/<int:region_id>/plants/<int:plant_id>/production/changes/preview/": [
+    400,
+    {
+     "code": "invalid_request",
+     "fields": {
+      "changes": "This field is required.",
+      "configuration_id": "This field is required.",
+      "unit": "This field is required."
+     },
+     "message": "Check the highlighted values and try again."
+    }
+   ],
    "POST api/tenants/<int:tenant_id>/regions/<int:region_id>/plants/<int:plant_id>/production/preview/": [
     400,
     {
@@ -4499,6 +4511,18 @@
     {
      "code": "workspace_admin_required",
      "message": "Only the workspace administrator can do this."
+    }
+   ],
+   "POST api/tenants/<int:tenant_id>/regions/<int:region_id>/plants/<int:plant_id>/production/changes/preview/": [
+    400,
+    {
+     "code": "invalid_request",
+     "fields": {
+      "changes": "This field is required.",
+      "configuration_id": "This field is required.",
+      "unit": "This field is required."
+     },
+     "message": "Check the highlighted values and try again."
     }
    ],
    "POST api/tenants/<int:tenant_id>/regions/<int:region_id>/plants/<int:plant_id>/production/preview/": [

@@ -1389,7 +1389,7 @@ def test_batch_revert_preview_enables_sibling_removals_meter_update_check_and_ad
         f"/plants/{case.plant.pk}/change-requests/production/"
     )
 
-    # Previewing both sibling half-hour removals returns the restored 14:00-15:00 5.0 MWh meter hour.
+    # Previewing both sibling half-hour removals returns the restored 14:00-15:00 5.0 MWh hour.
     pair_preview = member_client.post(
         preview_url,
         {
@@ -1429,7 +1429,7 @@ def test_batch_revert_preview_enables_sibling_removals_meter_update_check_and_ad
     prov5_tokens = [row["revert_effective"]["token"] for row in preview_items]
     assert prov5_tokens[0] == prov5_tokens[1]
 
-    # A settlement update (5.0 -> 6.0 MWh) between batch preview and submission refuses the old tokens.
+    # A settlement update (5.0 -> 6.0 MWh) between preview and submit refuses the old tokens.
     settlement_job = EpiasCollectionJob.objects.create(
         plant=case.plant,
         connection=conn,
@@ -1510,9 +1510,7 @@ def test_batch_revert_preview_enables_sibling_removals_meter_update_check_and_ad
         content_type="application/json",
     )
     assert refreshed_preview.status_code == 200, refreshed_preview.content
-    sett6_tokens = [
-        row["revert_effective"]["token"] for row in refreshed_preview.json()["changes"]
-    ]
+    sett6_tokens = [row["revert_effective"]["token"] for row in refreshed_preview.json()["changes"]]
     assert sett6_tokens[0] == sett6_tokens[1] != prov5_tokens[0]
     created_pair = member_client.post(
         req_url,
@@ -1562,9 +1560,9 @@ def test_batch_revert_preview_enables_sibling_removals_meter_update_check_and_ad
         review_fingerprint=pair_detail["review_fingerprint"],
     )
     restored_14, _ = select_measurements(cfg, h14, h15, NOW)
-    assert [(r.starts_at, r.ends_at, r.energy_mwh, r.snapshot is not None) for r in restored_14] == [
-        (h14, h15, 6.0, True)
-    ]
+    assert [
+        (r.starts_at, r.ends_at, r.energy_mwh, r.snapshot is not None) for r in restored_14
+    ] == [(h14, h15, 6.0, True)]
 
     # A revert beside a new set in the same meter hour previews as empty and submits cleanly.
     mixed_preview = member_client.post(
@@ -1667,11 +1665,7 @@ def test_intervening_admin_removal_refuses_new_revert_proposal_while_retry_repla
         *case.scope(case.system.member),
         configuration_id=cfg.pk,
         unit="MWh",
-        changes=[
-            ProductionChange(
-                h10, h11, saved[0], "revert", expected_revert_token=token_h10
-            )
-        ],
+        changes=[ProductionChange(h10, h11, saved[0], "revert", expected_revert_token=token_h10)],
     )["ids"][0]
 
     member_client = Client()
@@ -1749,11 +1743,7 @@ def test_intervening_admin_removal_refuses_new_revert_proposal_while_retry_repla
         *case.scope(case.system.member),
         configuration_id=cfg.pk,
         unit="MWh",
-        changes=[
-            ProductionChange(
-                h12, h13, saved[1], "revert", expected_revert_token=token_h12
-            )
-        ],
+        changes=[ProductionChange(h12, h13, saved[1], "revert", expected_revert_token=token_h12)],
     )
     replayed = member_client.post(req_url, valid_body, content_type="application/json")
     assert replayed.status_code == 201, replayed.content
