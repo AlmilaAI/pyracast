@@ -1011,7 +1011,7 @@
             "name": "Plant",
             "parameters": {
               "eic": "",
-              "forecast_available": false,
+              "forecast_unavailable_reason": "undeclared_array_direction",
               "inverter_capacity_mw": null,
               "measurement_basis": "net_export",
               "mounting_type": "fixed",
@@ -1106,7 +1106,7 @@
             "name": "Second plant",
             "parameters": {
               "eic": "",
-              "forecast_available": false,
+              "forecast_unavailable_reason": "undeclared_array_direction",
               "inverter_capacity_mw": null,
               "measurement_basis": "net_export",
               "mounting_type": "fixed",
@@ -2128,7 +2128,7 @@
             "name": "Plant",
             "parameters": {
               "eic": "",
-              "forecast_available": false,
+              "forecast_unavailable_reason": "undeclared_array_direction",
               "inverter_capacity_mw": null,
               "measurement_basis": "net_export",
               "mounting_type": "fixed",
@@ -2223,7 +2223,7 @@
             "name": "Second plant",
             "parameters": {
               "eic": "",
-              "forecast_available": false,
+              "forecast_unavailable_reason": "undeclared_array_direction",
               "inverter_capacity_mw": null,
               "measurement_basis": "net_export",
               "mounting_type": "fixed",

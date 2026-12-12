@@ -22,7 +22,7 @@ import { CsvDownload } from "@/ui/csv-download";
 import { ActionForm, Field, Select, formText } from "@/ui/form";
 import { Notice } from "@/ui/ui";
 import { useLabel } from "@/ui/vocabulary";
-import { useCanManageWorkspace } from "@/ui/workspace-access";
+import { useWorkspaceCapabilities } from "@/ui/workspace-access";
 import { RegionSettings } from "../region-settings";
 import { Reminders } from "../reminders";
 import { CapacityList } from "./capacity-list";
@@ -55,7 +55,8 @@ export function SettingsSection({
 }) {
     const t = useTranslations("PlantWorkspace");
     const csvFile = useTranslations("CsvFile");
-    const canManage = useCanManageWorkspace();
+    const { manage: canManage, write: canEnterInverterCapacity } =
+        useWorkspaceCapabilities();
     const editable = canManage && !region.edit_blocked_reason;
     const labels = {
         configuration: t("technicalDetails"),
@@ -96,6 +97,9 @@ export function SettingsSection({
                                 }
                                 timezone={timezone}
                                 permitted={editable}
+                                canEnterInverterCapacity={
+                                    canEnterInverterCapacity
+                                }
                                 scope={scope}
                                 onSaved={onSaved}
                                 onChanged={onChanged}
@@ -170,18 +174,6 @@ function conflictPlant(error: unknown, id: number): Plant | null {
     return isPlant(current) && current.id === id ? current : null;
 }
 
-function showsFixedForecastNotice(plant: Plant): boolean {
-    if (!plant.parameters || plant.parameters.forecast_available) return false;
-    const currentRow = plant.capacity.rows.find(
-        (row) => row.state === "current",
-    );
-    return (
-        currentRow !== undefined &&
-        currentRow.arrays.length === 1 &&
-        currentRow.arrays[0]?.mount === "fixed"
-    );
-}
-
 function PlantConfiguration({
     plant,
     scope,
@@ -219,7 +211,6 @@ function PlantConfiguration({
                     <RecordedDetails
                         name={plant.name}
                         parameters={plant.parameters}
-                        fixedForecastNotice={showsFixedForecastNotice(plant)}
                     />
                 )
             ) : (
@@ -250,7 +241,6 @@ function TechnicalDetails({
     const [draft, setDraft] = useState(() => loadedDraft(plant, parameters, 0));
     if (!draft.edited && draft.base !== plant.parameters_revision)
         setDraft(loadedDraft(plant, parameters, draft.key + 1));
-    const fixedForecastNotice = showsFixedForecastNotice(plant);
     const acTargetRow =
         plant.capacity.rows.find((row) => row.state === "current") ??
         plant.capacity.rows[0];
@@ -384,11 +374,6 @@ function TechnicalDetails({
                     </option>
                 </Select>
             </div>
-            {fixedForecastNotice && draft.values.mounting_type === null && (
-                <p className="fine field-warning">
-                    {labels("fixedForecastNotice")}
-                </p>
-            )}
         </ActionForm>
     );
 }
@@ -396,11 +381,9 @@ function TechnicalDetails({
 function RecordedDetails({
     name,
     parameters,
-    fixedForecastNotice,
 }: {
     name: string;
     parameters: Configuration;
-    fixedForecastNotice: boolean;
 }) {
     const t = useTranslations("PlantConfiguration");
     const format = useFormat();
@@ -418,18 +401,13 @@ function RecordedDetails({
         ],
     ];
     return (
-        <>
-            <dl className="review-grid">
-                {rows.map(([label, value]) => (
-                    <div key={label}>
-                        <dt>{label}</dt>
-                        <dd>{value}</dd>
-                    </div>
-                ))}
-            </dl>
-            {fixedForecastNotice && (
-                <p className="fine field-warning">{t("fixedForecastNotice")}</p>
-            )}
-        </>
+        <dl className="review-grid">
+            {rows.map(([label, value]) => (
+                <div key={label}>
+                    <dt>{label}</dt>
+                    <dd>{value}</dd>
+                </div>
+            ))}
+        </dl>
     );
 }

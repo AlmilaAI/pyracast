@@ -255,6 +255,7 @@ def test_prepare_reads_every_held_version_at_the_cutoff_and_replays_recorded_row
         capacity_of(facts.plant),
         SLOT,
         Mode.FREE,
+        "net_export",
     )
     model = Model.ICON_GLOBAL
     run = SLOT.replace(hour=0, minute=0)
@@ -347,3 +348,198 @@ def test_prepare_declares_the_tracker_from_the_first_capacity_row_and_keeps_the_
     }
     for key in ("history_sha256", "meter_sha256", "facts_sha256", "layout_sha256"):
         assert prepared.manifest[key] == issue.inputs[key]
+
+
+@pytest.mark.django_db(transaction=True)
+def test_prepare_builds_dated_layouts_from_stored_arrays_and_merges_equal_runs(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from decimal import Decimal
+
+    from pyracast.forecast_method.contract import (
+        DatedLayout,
+        FixedMount,
+        PanelArray,
+        SingleAxisMount,
+    )
+    from pyracast.forecast_method.method import OPEN_BLEND_V2_TRACKER
+    from pyracast.method_forecasts.inputs import WeatherSite, prepare
+    from pyracast.method_forecasts.runtime import plant_facts
+    from pyracast.openmeteo.access import Mode
+    from pyracast.plants.capacity import CapacityArray, Row, record_capacity
+    from pyracast.plants.models import (
+        ArrayPlacement,
+        CapacityOrigin,
+        MountKind,
+        ThermalClass,
+    )
+    from tests.support.method_issues import HISTORY_FROM, TRACKING_ARRAYS, enroll, neutral_plant
+
+    system, plant = neutral_plant(monkeypatch)
+    facts = enroll(system, plant, monkeypatch)
+
+    # (a) 3-row v2 tracker merges to one DatedLayout.
+    v2_rows = (
+        Row(1, HISTORY_FROM, 70.0, 90.0, arrays=TRACKING_ARRAYS),
+        Row(2, date(2026, 4, 1), 74.0, 96.0, arrays=TRACKING_ARRAYS),
+        Row(3, date(2026, 10, 1), 76.0, 100.0, arrays=TRACKING_ARRAYS),
+    )
+    v2_cap = record_capacity(
+        plant,
+        v2_rows,
+        actor=system.admin,
+        origin=CapacityOrigin.PLATFORM,
+        recorded_at=SLOT - timedelta(days=3),
+        revision=capacity_of(plant).revision + 1,
+    )
+    prepared_v2 = prepare(
+        WeatherSite(
+            plant_facts(system.region, facts),
+            facts,
+            v2_cap,
+            SLOT,
+            Mode.FREE,
+            measurement_basis="net_export",
+        ),
+        SLOT,
+        {},
+    )
+    assert prepared_v2.inputs.plant.layouts_by_date == (
+        DatedLayout(HISTORY_FROM, (OPEN_BLEND_V2_TRACKER,)),
+    )
+
+    # (b) 2 consecutive equal semi_integrated east-west roof rows + 3-face insulated/freestanding.
+    ew_arrays = (
+        CapacityArray(
+            dc_share=Decimal("0.500000"),
+            placement=ArrayPlacement.ROOF,
+            mount=MountKind.FIXED,
+            tilt=10.0,
+            azimuth=90.0,
+            gamma_pdc=-0.0035,
+            thermal_class=ThermalClass.SEMI_INTEGRATED,
+        ),
+        CapacityArray(
+            dc_share=Decimal("0.500000"),
+            placement=ArrayPlacement.ROOF,
+            mount=MountKind.FIXED,
+            tilt=10.0,
+            azimuth=270.0,
+            gamma_pdc=-0.0035,
+            thermal_class=ThermalClass.SEMI_INTEGRATED,
+        ),
+    )
+    three_face_arrays = (
+        CapacityArray(
+            dc_share=Decimal("0.333334"),
+            placement=ArrayPlacement.ROOF,
+            mount=MountKind.FIXED,
+            tilt=12.0,
+            azimuth=90.0,
+            gamma_pdc=-0.0038,
+            thermal_class=ThermalClass.INSULATED,
+        ),
+        CapacityArray(
+            dc_share=Decimal("0.333333"),
+            placement=ArrayPlacement.ROOF,
+            mount=MountKind.FIXED,
+            tilt=12.0,
+            azimuth=270.0,
+            gamma_pdc=-0.0038,
+            thermal_class=ThermalClass.INSULATED,
+        ),
+        CapacityArray(
+            dc_share=Decimal("0.333333"),
+            placement=ArrayPlacement.GROUND,
+            mount=MountKind.FIXED,
+            tilt=25.0,
+            azimuth=180.0,
+            gamma_pdc=-0.0035,
+            thermal_class=ThermalClass.FREESTANDING,
+        ),
+    )
+    roof_rows = (
+        Row(1, HISTORY_FROM, 12.0, 14.0, arrays=ew_arrays),
+        Row(2, date(2026, 5, 1), 13.0, 15.0, arrays=ew_arrays),
+        Row(3, date(2026, 9, 1), 18.0, 21.0, arrays=three_face_arrays),
+    )
+    roof_cap = record_capacity(
+        plant,
+        roof_rows,
+        actor=system.admin,
+        origin=CapacityOrigin.PLATFORM,
+        recorded_at=SLOT - timedelta(days=2),
+        revision=capacity_of(plant).revision + 1,
+    )
+    prepared_roof = prepare(
+        WeatherSite(
+            plant_facts(system.region, facts),
+            facts,
+            roof_cap,
+            SLOT,
+            Mode.FREE,
+            measurement_basis="net_export",
+        ),
+        SLOT,
+        {},
+    )
+    expected_roof = (
+        DatedLayout(
+            HISTORY_FROM,
+            (
+                PanelArray(0.5, FixedMount(10.0, 90.0), -0.0035, 20.0, 0.0),
+                PanelArray(0.5, FixedMount(10.0, 270.0), -0.0035, 20.0, 0.0),
+            ),
+        ),
+        DatedLayout(
+            date(2026, 9, 1),
+            (
+                PanelArray(0.333334, FixedMount(12.0, 90.0), -0.0038, 15.0, 0.0),
+                PanelArray(0.333333, FixedMount(12.0, 270.0), -0.0038, 15.0, 0.0),
+                PanelArray(0.333333, FixedMount(25.0, 180.0), -0.0035, 29.0, 0.0),
+            ),
+        ),
+    )
+    assert prepared_roof.inputs.plant.layouts_by_date == expected_roof
+    assert sum(
+        array.dc_share for array in prepared_roof.inputs.plant.layouts_by_date[1].arrays
+    ) == pytest.approx(1.0, abs=1e-12)
+
+    # (c) Custom single-axis tracker preserves declared tracker geometry.
+    custom_tracker = CapacityArray(
+        dc_share=Decimal("1.000000"),
+        placement=ArrayPlacement.GROUND,
+        mount=MountKind.SINGLE_AXIS,
+        axis_azimuth=200.0,
+        gcr=0.40,
+        max_angle=60.0,
+        backtrack=False,
+        gamma_pdc=-0.0038,
+        thermal_class=ThermalClass.FREESTANDING,
+    )
+    custom_cap = record_capacity(
+        plant,
+        (Row(1, HISTORY_FROM, 50.0, 60.0, arrays=(custom_tracker,)),),
+        actor=system.admin,
+        origin=CapacityOrigin.PLATFORM,
+        recorded_at=SLOT - timedelta(days=1),
+        revision=capacity_of(plant).revision + 1,
+    )
+    prepared_custom = prepare(
+        WeatherSite(
+            plant_facts(system.region, facts),
+            facts,
+            custom_cap,
+            SLOT,
+            Mode.FREE,
+            measurement_basis="net_export",
+        ),
+        SLOT,
+        {},
+    )
+    assert prepared_custom.inputs.plant.layouts_by_date == (
+        DatedLayout(
+            HISTORY_FROM,
+            (PanelArray(1.0, SingleAxisMount(200.0, 0.40, 60.0, False), -0.0038, 29.0, 0.0),),
+        ),
+    )

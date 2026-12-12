@@ -170,7 +170,7 @@ CUSTOMER_FIELDS = {
     "declared_configuration_id",
     "energy_mwh",
     "field_sources",
-    "forecast_available",
+    "forecast_unavailable_reason",
     "gamma_pdc",
     "gcr",
     "in_licence",
@@ -1200,7 +1200,7 @@ def test_customer_layout_payload_uses_field_sources_and_hides_provenance(
     assert response.status_code == 200, response.content
     payload = response.json()
     plant_data = payload["results"][0]
-    assert "forecast_available" in plant_data["parameters"]
+    assert "forecast_unavailable_reason" in plant_data["parameters"]
     assert "mounting_type" not in plant_data["current_configuration"]
     assert "inverter_capacity_mw" not in plant_data["current_configuration"]
     row = plant_data["capacity"]["rows"][0]

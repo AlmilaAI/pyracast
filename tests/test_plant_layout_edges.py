@@ -187,7 +187,7 @@ def test_layout_page_handles_missing_entry_and_formset_additions(
 def test_layout_form_rejects_invalid_array_station_and_equipment_inputs(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    system, _plant = make_plant(monkeypatch)
+    system, _ = make_plant(monkeypatch)
     client, _ = verified_admin()
     url = reverse("admin:workspace_plant_layout", args=(system.region.pk, 1))
 
@@ -300,7 +300,7 @@ def test_check_rows_rejects_zero_dc_share_array() -> None:
 def test_layout_predicates_and_summary_template_filter(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    assert layout_refusal(()) == MethodIssueStatus.FACTS_INCOMPLETE
+    assert layout_refusal((), "net_export") == MethodIssueStatus.FACTS_INCOMPLETE
     assert simple_assumed_mounting(()) is None
 
     bare_system = make_system(approved=True, label="bare")
@@ -403,7 +403,7 @@ def test_layout_predicates_and_summary_template_filter(
 
     tracker_array = (assumed_array_for_mounting("tracking"),)
     assert (
-        layout_refusal((Row(1, date(2026, 1, 1), 0.0, 12.0, arrays=tracker_array),))
+        layout_refusal((Row(1, date(2026, 1, 1), 0.0, 12.0, arrays=tracker_array),), "net_export")
         == MethodIssueStatus.UNSUPPORTED_EXPORT_LIMIT
     )
     assert (
@@ -417,7 +417,8 @@ def test_layout_predicates_and_summary_template_filter(
                     arrays=tracker_array,
                     storage=StorageSpec(present=True),
                 ),
-            )
+            ),
+            "net_export",
         )
         == MethodIssueStatus.UNSUPPORTED_SITE_EQUIPMENT
     )
@@ -443,7 +444,7 @@ def test_layout_form_and_view_edge_branches_and_provenance_preservation(
     bad_total = client.post(url, _base_post(**{"arrays-TOTAL_FORMS": "bad"}))
     assert bad_total.status_code == 400
 
-    # Non-v2 single-axis draft and storage=yes draft both warn not_forecast_yet.
+    # Custom single-axis draft is served; storage=yes draft on net_export warns not_forecast_yet.
     non_v2_tracker = client.post(
         url,
         _base_post(
@@ -460,7 +461,7 @@ def test_layout_form_and_view_edge_branches_and_provenance_preservation(
         ),
     )
     assert non_v2_tracker.status_code == 400
-    assert non_v2_tracker.context["not_forecast_yet"] is True
+    assert non_v2_tracker.context["not_forecast_yet"] is False
 
     storage_draft = client.post(
         url,
@@ -808,10 +809,8 @@ def test_capacity_save_and_check_edge_branches(monkeypatch: pytest.MonkeyPatch) 
 def test_not_forecast_yet_reasons_plausibility_and_method_export_limit_guard(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    served_sys, _served_plant = make_plant(monkeypatch, mounting_type="tracking", label="served")
-    _fixed_sys, _fixed_plant = make_plant(
-        monkeypatch, mounting_type="fixed", label="fixed-unserved"
-    )
+    served_sys, _ = make_plant(monkeypatch, mounting_type="tracking", label="served")
+    make_plant(monkeypatch, mounting_type="fixed", label="fixed-unserved")
     zero_sys, zero_plant = make_plant(monkeypatch, mounting_type="tracking", label="zero-export")
     equip_sys, equip_plant = make_plant(monkeypatch, mounting_type="tracking", label="with-storage")
 
@@ -854,9 +853,9 @@ def test_not_forecast_yet_reasons_plausibility_and_method_export_limit_guard(
     assert listing.status_code == 200
     body = listing.content.decode()
     assert served_sys.region.name not in body
-    assert "Layout is not forecast yet." in body
+    assert "Fixed array direction is assumed. Declare the direction the panels face." in body
     assert "Export limit is zero or not known." in body
-    assert "Storage or other generation is present on site." in body
+    assert "Storage is behind the measured meter." in body
 
     # Plausibility falls back to physical ceiling (DC or min(DC, AC)) when export_limit_mw == 0.
     zero_cfg = zero_plant.current_configuration
@@ -904,6 +903,7 @@ def test_not_forecast_yet_reasons_plausibility_and_method_export_limit_guard(
         capacity=zero_cap,
         slot=NOW,
         mode=Mode.PAID,
+        measurement_basis="net_export",
     )
     with pytest.raises(ValueError, match="positive export limit"):
         _plant_in_service(site, ())

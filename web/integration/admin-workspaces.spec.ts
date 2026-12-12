@@ -106,7 +106,9 @@ test("a platform administrator creates a workspace, adds a plant and manages mem
     await page.setViewportSize({ width: 390, height: 844 });
     await expect(approve).toBeEnabled();
     await expect(
-        page.getByText("Forecasts are not yet available for fixed panels."),
+        page.getByText(
+            "Fixed array direction is assumed. Declare the direction the panels face.",
+        ),
     ).toBeVisible();
     expect((await approve.boundingBox())?.height).toBeGreaterThanOrEqual(44);
     await expect(progress.getByRole("listitem")).toHaveCount(2);

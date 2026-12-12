@@ -38,7 +38,14 @@
         "inverterCapacityLabel": "İnverter gücü (MW AC, isteğe bağlı)",
         "exportLimitLabel": "Şebekeye veriş sınırı (MW)",
         "acGeneration": "İnverter çıkışındaki üretim",
-        "fixedForecastNotice": "Sabit paneller için henüz tahmin yapılmıyor.",
+        "forecastNotice": {
+            "unsupported_mounting": "Bu panel montajı için henüz tahmin yapılmıyor.",
+            "undeclared_array_direction": "Sabit panellerinizin baktığı yön Pyracast tarafından kaydedildiğinde tahminler başlar.",
+            "unsupported_export_limit": "Bu şebekeye veriş sınırı için henüz tahmin yapılmıyor.",
+            "missing_inverter_capacity": "Bu ölçüm noktasında tahmin almak için inverter gücünü girin.",
+            "missing_inverter_capacity_readonly": "Çalışma alanı yöneticisi inverter gücünü girdiğinde tahminler başlar.",
+            "unsupported_site_equipment": "Bu ölçüm noktasında depolama veya başka üretim bulunurken henüz tahmin yapılmıyor."
+        },
         "exportLimitSetByPyracast": "Pyracast belirledi. Değişmesi gerekiyorsa Pyracast'e yazın: {contact}",
         "stationAcClearedHint": "Bu değeri değiştirirseniz istasyonların AC değerleri silinir.",
         "productionStart": "Üretime başlama tarihi",
@@ -572,8 +579,6 @@
     },
     "PlantLayout": {
         "notSetYet": "Panel düzeni: henüz belirlenmedi",
-        "layoutForecastNotice": "Bu düzen için henüz tahmin yapılmıyor.",
-        "forecastsNotYetAvailable": "Henüz tahmin yapılmıyor.",
         "details": "Ayrıntılar",
         "assumedSupportNote": "Varsayılan diye işaretli değerler bizim tahminimizdir. Sizinkiler farklıysa Pyracast'e yazın: {contact}",
         "assumedBadge": "(varsayılan)",
@@ -633,6 +638,7 @@
         "present": "Var",
         "none": "Yok",
         "notKnown": "Bilinmiyor",
+        "notKnownAssumedAbsent": "Bilinmiyor (yok varsayılır)",
         "yes": "Evet",
         "no": "Hayır",
         "power": "Güç",

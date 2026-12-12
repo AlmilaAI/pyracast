@@ -820,6 +820,10 @@ class ForecastIssuance(models.Model):
 class ForecastSeries(models.TextChoices):
     SOLCAST = "solcast", "Solcast"
     OPEN_BLEND_V2 = "open-blend-v2", "Open Blend v2"
+    OPEN_BLEND_V3 = "open-blend-v3", "Open Blend v3"
+
+
+METHOD_SERIES = (ForecastSeries.OPEN_BLEND_V2, ForecastSeries.OPEN_BLEND_V3)
 
 
 class PublishedSeries(models.Model):
@@ -847,7 +851,9 @@ class MethodIssueStatus(models.TextChoices):
     MISSING_HOURS = "missing_hours", "Missing hours"
     NO_CONFIGURATION = "no_configuration", "No configuration"
     UNSUPPORTED_MOUNTING = "unsupported_mounting", "Unsupported mounting"
+    UNDECLARED_ARRAY_DIRECTION = "undeclared_array_direction", "Array direction not declared"
     UNSUPPORTED_EXPORT_LIMIT = "unsupported_export_limit", "Unsupported export limit"
+    MISSING_INVERTER_CAPACITY = "missing_inverter_capacity", "Inverter capacity not known"
     UNSUPPORTED_SITE_EQUIPMENT = "unsupported_site_equipment", "Unsupported site equipment"
     FACTS_INCOMPLETE = "facts_incomplete", "Incomplete plant facts"
     METHOD_ERROR = "method_error", "Method error"
@@ -881,7 +887,7 @@ class MethodIssue(models.Model):
     facts = models.ForeignKey(PlantMethodFacts, on_delete=models.PROTECT)
     version = models.CharField(
         max_length=30,
-        choices=((ForecastSeries.OPEN_BLEND_V2.value, ForecastSeries.OPEN_BLEND_V2.label),),
+        choices=[(series.value, series.label) for series in METHOD_SERIES],
     )
     slot_at = models.DateTimeField()
     reference_at = models.DateTimeField()
@@ -912,12 +918,12 @@ class MethodIssue(models.Model):
                 condition=Q(reference_at__lte=F("slot_at")), name="methodissue_reference_chk"
             ),
             models.UniqueConstraint(
-                fields=("plant", "version", "slot_at", "target_date"),
+                fields=("plant", "slot_at", "target_date"),
                 name="methodissue_slot_day_uniq",
             ),
             choices_check("status", MethodIssueStatus),
             models.CheckConstraint(
-                condition=Q(version__in=[ForecastSeries.OPEN_BLEND_V2]),
+                condition=Q(version__in=[series.value for series in METHOD_SERIES]),
                 name="methodissue_version_chk",
             ),
             models.CheckConstraint(

@@ -1,5 +1,9 @@
+import argparse
+import hashlib
 import json
+import platform
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from importlib import import_module
 from pathlib import Path
 from types import ModuleType
@@ -21,7 +25,16 @@ from pyracast.forecast_method.contract import (
 )
 from pyracast.forecast_method.irradiance import Components
 
-GOLDEN = Path(__file__).resolve().parents[1] / "tests/fixtures/forecast_method/chain_golden.json"
+REPO_ROOT = Path(__file__).resolve().parents[1]
+GOLDEN = REPO_ROOT / "tests/fixtures/forecast_method/chain_golden.json"
+LAYOUT_GOLDEN = REPO_ROOT / "tests/fixtures/forecast_method/layout_golden.json"
+LAYOUT_GOLDEN_MANIFEST = REPO_ROOT / "tests/fixtures/forecast_method/layout_golden.manifest.json"
+LAYOUT_GOLDEN_NAMES = (
+    "fixed semi-integrated roof",
+    "east-west pair",
+    "three-face roof",
+    "custom single-axis tracker",
+)
 REFERENCE_ATOL = 1e-9
 PORT_ATOL = 1e-6
 SOLAR_FIELDS = ("zenith", "apparent_zenith", "azimuth", "apparent_elevation")
@@ -368,9 +381,20 @@ def _layouts(case: dict[str, Any]) -> dict[str, tuple[PanelArray, ...]]:
 
     return {
         "fixed tilt 30 facing the equator": (fixed(30, equator),),
+        "fixed semi-integrated roof": (
+            PanelArray(1.0, FixedMount(10.0, 180.0), -0.0035, 20.0, 0.0),
+        ),
         "fixed horizontal": (fixed(0, 180),),
         "fixed vertical facing east": (fixed(90, 90),),
         "east-west pair": (fixed(10, 90, 0.5, 15), fixed(10, 270, 0.5, 15)),
+        "three-face roof": (
+            PanelArray(0.333334, FixedMount(10.0, 90.0), -0.0035, 20.0, 0.0),
+            PanelArray(0.333333, FixedMount(10.0, 270.0), -0.0035, 20.0, 0.0),
+            PanelArray(0.333333, FixedMount(15.0, 180.0), -0.0035, 20.0, 0.0),
+        ),
+        "custom single-axis tracker": (
+            PanelArray(1.0, SingleAxisMount(200.0, 0.40, 60.0, True), -0.0035, 29.0, 0.0),
+        ),
         "mixed plant": (
             PanelArray(0.6, SingleAxisMount(180, 0.45, 55, False), -0.0035, 29, 0),
             fixed(15, 200, 0.4, 25, 1.2),
@@ -417,9 +441,130 @@ def _check_chain(pvlib: ModuleType, case: dict[str, Any]) -> dict[str, int]:
     return stops
 
 
-def main() -> None:
+def _serialize_matrix(values: FloatArray) -> list[list[float | None]]:
+    return [[None if np.isnan(cell) else float(cell) for cell in row] for row in values]
+
+
+def _serialize_array(array: PanelArray) -> dict[str, object]:
+    if isinstance(array.mount, FixedMount):
+        mount_fields: dict[str, object] = {
+            "mount": "fixed",
+            "tilt": array.mount.tilt,
+            "azimuth": array.mount.azimuth,
+        }
+    else:
+        mount_fields = {
+            "mount": "single_axis",
+            "axis_azimuth": array.mount.axis_azimuth,
+            "gcr": array.mount.gcr,
+            "max_angle": array.mount.max_angle,
+            "backtrack": array.mount.backtrack,
+        }
+    return {
+        "dc_share": array.dc_share,
+        **mount_fields,
+        "gamma_pdc": array.gamma_pdc,
+        "u_c": array.u_c,
+        "u_v": array.u_v,
+    }
+
+
+def _deserialize_arrays(specs: list[dict[str, Any]]) -> tuple[PanelArray, ...]:
+    built: list[PanelArray] = []
+    for spec in specs:
+        mount: FixedMount | SingleAxisMount
+        if spec["mount"] == "fixed":
+            mount = FixedMount(spec["tilt"], spec["azimuth"])
+        else:
+            mount = SingleAxisMount(
+                spec["axis_azimuth"], spec["gcr"], spec["max_angle"], spec["backtrack"]
+            )
+        built.append(
+            PanelArray(spec["dc_share"], mount, spec["gamma_pdc"], spec["u_c"], spec["u_v"])
+        )
+    return tuple(built)
+
+
+def _check_layout_golden(
+    pvlib: ModuleType, chain_cases: list[dict[str, Any]], layout_golden: dict[str, Any]
+) -> None:
+    by_name = {case["name"]: case for case in chain_cases}
+    seen: set[tuple[str, str]] = set()
+    for entry in layout_golden["layouts"]:
+        day_name = entry["day"]
+        layout_name = entry["layout"]
+        seen.add((day_name, layout_name))
+        case = by_name[day_name]
+        arrays = _deserialize_arrays(entry["arrays"])
+        checked = _check_layout(pvlib, case, f"golden {layout_name}", arrays)
+        for field in PLANT_FIELDS:
+            label = f"layout golden {day_name} {layout_name} {field}"
+            _compare(checked.reference[field], entry[field], REFERENCE_ATOL, label)
+            _compare(checked.port[field], entry[field], PORT_ATOL, label)
+    expected = {(name, layout) for name in by_name for layout in LAYOUT_GOLDEN_NAMES}
+    if seen != expected:
+        raise AssertionError(f"Layout golden pairs {sorted(seen)} != {sorted(expected)}")
+
+
+def _write_layout_golden(pvlib: ModuleType, chain_cases: list[dict[str, Any]]) -> None:
+    pandas = import_module("pandas")
+    scipy = import_module("scipy")
+    entries: list[dict[str, object]] = []
+    for case in chain_cases:
+        site, weather, dc, available = _golden_weather(case)
+        layouts = _layouts(case)
+        for name in LAYOUT_GOLDEN_NAMES:
+            arrays = layouts[name]
+            reference, _, _ = _pvlib_chain(pvlib, site, arrays, weather, dc, available)
+            entries.append(
+                {
+                    "day": case["name"],
+                    "layout": name,
+                    "arrays": [_serialize_array(array) for array in arrays],
+                    "power_mw": _serialize_matrix(reference["power_mw"]),
+                    "clear_mw": _serialize_matrix(reference["clear_mw"]),
+                }
+            )
+    payload = {"pvlib": pvlib.__version__, "layouts": entries}
+    raw = (json.dumps(payload, separators=(",", ":"), allow_nan=False) + "\n").encode("utf-8")
+    LAYOUT_GOLDEN.write_bytes(raw)
+    script_path = Path(__file__).resolve()
+    manifest = {
+        "file": LAYOUT_GOLDEN.name,
+        "sha256": hashlib.sha256(raw).hexdigest(),
+        "bytes": len(raw),
+        "generator": {
+            "path": script_path.relative_to(REPO_ROOT).as_posix(),
+            "sha256": hashlib.sha256(script_path.read_bytes()).hexdigest(),
+        },
+        "inputs": {
+            GOLDEN.relative_to(REPO_ROOT).as_posix(): hashlib.sha256(
+                GOLDEN.read_bytes()
+            ).hexdigest(),
+        },
+        "versions": {
+            "python": platform.python_version(),
+            "pvlib": pvlib.__version__,
+            "numpy": np.__version__,
+            "pandas": pandas.__version__,
+            "scipy": scipy.__version__,
+        },
+        "written_at": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
+    }
+    LAYOUT_GOLDEN_MANIFEST.write_text(
+        json.dumps(manifest, separators=(",", ":"), allow_nan=False) + "\n",
+        encoding="utf-8",
+    )
+
+
+def main(argv: list[str] | None = None) -> None:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--write-layout-golden", action="store_true")
+    args = parser.parse_args(argv if argv is not None else [])
     pvlib = import_module("pvlib")
     golden = json.loads(GOLDEN.read_text("utf-8"))
+    if args.write_layout_golden:
+        _write_layout_golden(pvlib, golden["chain"])
     for case in golden["solar_position"]:
         _check_position(pvlib, case)
     for case in golden["daylight"]:
@@ -427,6 +572,7 @@ def main() -> None:
     for case in golden["chain"]:
         stops = _check_chain(pvlib, case)
         print(f"{case['name']}: daylight sub-steps at the 30 degree stop {stops}")
+    _check_layout_golden(pvlib, golden["chain"], json.loads(LAYOUT_GOLDEN.read_text("utf-8")))
     print(
         f"Forecast chain matches the fixture and pvlib {pvlib.__version__} "
         f"for fixed and single-axis arrays"
@@ -434,4 +580,6 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    import sys
+
+    main(sys.argv[1:])

@@ -112,7 +112,9 @@ test("one plant request saves location and technical details before approval", a
     await page.getByLabel("Production start date").fill("2025-10-01");
     expect(writes).toBe(0);
     await expect(
-        page.getByText("Forecasts are not yet available for fixed panels."),
+        page.getByText(
+            "Forecasts start once Pyracast records the direction your fixed panels face.",
+        ),
     ).toBeVisible();
     await page.getByRole("button", { name: "Back", exact: true }).click();
     await expect(page.getByLabel("Plant name", { exact: true })).toHaveValue(

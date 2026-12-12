@@ -11,6 +11,7 @@ from pyracast.forecast_method.contract import MethodInput, MethodOutput, PlantFa
 from pyracast.irradiance import local_day_bounds
 from pyracast.plants.capacity import capacity_rows, covering
 from pyracast.plants.forecast_archive import forecast_cutoff
+from pyracast.plants.layout import plant_version
 from pyracast.plants.models import MethodIssue, MethodIssueStatus, PlantConfiguration
 from pyracast.solar import daylight_window
 
@@ -22,6 +23,7 @@ logger = logging.getLogger(__name__)
 
 
 VERSIONS = method.VERSIONS
+choose_version = method.choose_version
 
 
 def forecast(version: str, inputs: MethodInput) -> MethodOutput:
@@ -102,7 +104,9 @@ def failure_rows(
             {} if prepared is None else _diagnostics(site, prepared, day),
             label,
         )
-        for version in (tuple(VERSIONS) if versions is None else versions)
+        for version in (
+            (plant_version(capacity_rows(site.capacity)),) if versions is None else versions
+        )
         for day in days
     ]
 
@@ -197,29 +201,25 @@ def compute_rows(
     label: datetime | None = None,
 ) -> list[MethodIssue]:
     label = site.slot if label is None else label
-    rows: list[MethodIssue] = []
-    for version in VERSIONS:
-        try:
-            rows.extend(_version_rows(site, configuration, prepared, version, elapsed, label))
-        except Exception as error:
-            if retry_database_errors and isinstance(error, OperationalError):
-                raise
-            log_failure(
-                logger,
-                "method_version_failed",
-                error,
-                plant_id=site.facts.plant_id,
-                version=version,
-            )
-            rows.extend(
-                failure_rows(
-                    site,
-                    configuration,
-                    MethodIssueStatus.METHOD_ERROR,
-                    {},
-                    versions=(version,),
-                    prepared=prepared,
-                    label=label,
-                )
-            )
-    return rows
+    version = choose_version(prepared.inputs.plant.layouts_by_date)
+    try:
+        return _version_rows(site, configuration, prepared, version, elapsed, label)
+    except Exception as error:
+        if retry_database_errors and isinstance(error, OperationalError):
+            raise
+        log_failure(
+            logger,
+            "method_version_failed",
+            error,
+            plant_id=site.facts.plant_id,
+            version=version,
+        )
+        return failure_rows(
+            site,
+            configuration,
+            MethodIssueStatus.METHOD_ERROR,
+            {},
+            versions=(version,),
+            prepared=prepared,
+            label=label,
+        )

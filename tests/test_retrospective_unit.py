@@ -20,7 +20,6 @@ from pyracast.plants.capacity import Row, latest_capacity
 from pyracast.plants.forecast_archive import forecast_cutoff
 from pyracast.plants.models import (
     MethodIssue,
-    MountingType,
     PlantConfiguration,
     ProductionObservation,
 )
@@ -37,7 +36,6 @@ from tests.support.method_issues import (
     recorded_access,
     weather_transport,
 )
-from tests.support.plant_operations import set_plant_mounting
 from tests.support.provider_snapshot_restore import replacement_binding
 from tests.support.retrospective import (
     DAY,
@@ -125,6 +123,7 @@ def test_a_retrospective_day_matches_the_real_live_method_for_tomorrow(
         capacity_of(facts.plant),
         SLOT,
         Mode.PAID,
+        "net_export",
     )
     live = issue.compute_rows(site, configuration, prepare(site, NOW, {}), lambda: 0)[0]
     result = compute_retrospective(plant, facts, capacity_of(facts.plant), SLOT, NOW, lambda: 0)
@@ -253,8 +252,35 @@ def test_refused_units_keep_the_reason_without_saving_an_issue(
     if reason == "facts_incomplete":
         Region.objects.filter(pk=system.region.pk).update(latitude=39.5, longitude=35.5)
     if reason == "unsupported_mounting":
+        from dataclasses import replace
+        from decimal import Decimal
+
+        from pyracast.plants.capacity import CapacityArray, capacity_rows, record_capacity
+        from pyracast.plants.models import (
+            ArrayPlacement,
+            CapacityOrigin,
+            MountKind,
+            ThermalClass,
+        )
+
         assert plant.current_configuration_id is not None
-        set_plant_mounting(plant, MountingType.FIXED)
+        latest = latest_capacity(plant.pk)
+        assert latest is not None
+        dual = CapacityArray(
+            dc_share=Decimal("1.000000"),
+            placement=ArrayPlacement.GROUND,
+            mount=MountKind.DUAL_AXIS,
+            gamma_pdc=-0.0035,
+            thermal_class=ThermalClass.FREESTANDING,
+        )
+        record_capacity(
+            plant,
+            tuple(replace(row, arrays=(dual,)) for row in capacity_rows(latest)),
+            actor=latest.actor,
+            origin=CapacityOrigin.SYSTEM,
+            revision=latest.revision + 1,
+            recorded_at=latest.recorded_at,
+        )
         RetrospectiveRequest.objects.filter(pk=request.pk).update(
             capacity=latest_capacity(plant.pk)
         )

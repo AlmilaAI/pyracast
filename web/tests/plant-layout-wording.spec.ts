@@ -138,12 +138,12 @@ const stationsWithoutAc: LayoutStation[] = [
 function makePlant({
     rows,
     mountingType,
-    forecastAvailable,
+    forecastUnavailableReason = null,
     inverterCapacityMw = null,
 }: {
     rows: LayoutRow[];
     mountingType: "fixed" | "tracking" | null;
-    forecastAvailable: boolean;
+    forecastUnavailableReason?: Schemas["PlantParametersOutput"]["forecast_unavailable_reason"];
     inverterCapacityMw?: number | null;
 }) {
     return {
@@ -152,7 +152,7 @@ function makePlant({
             inverter_capacity_mw: inverterCapacityMw,
             measurement_basis: "net_export" as const,
             mounting_type: mountingType,
-            forecast_available: forecastAvailable,
+            forecast_unavailable_reason: forecastUnavailableReason,
             production_start: "2025-10-01",
             eic: "48W0000000001234",
         },
@@ -225,7 +225,7 @@ for (const language of ["en", "tr"] as const) {
             plantData: makePlant({
                 rows: [trackerRow],
                 mountingType: "tracking",
-                forecastAvailable: true,
+                forecastUnavailableReason: null,
                 inverterCapacityMw: 100,
             }),
             role: "viewer",
@@ -312,7 +312,7 @@ for (const language of ["en", "tr"] as const) {
             plantData: makePlant({
                 rows: [multiRow],
                 mountingType: null,
-                forecastAvailable: false,
+                forecastUnavailableReason: "unsupported_export_limit",
                 inverterCapacityMw: 2.5,
             }),
             role: "admin",
@@ -327,8 +327,8 @@ for (const language of ["en", "tr"] as const) {
         const capacity = sectionByHeading(page, tr ? "Kurulu güç" : "Capacity");
         const layout = capacity.locator(".capacity-layout");
         const noticeText = tr
-            ? "Bu düzen için henüz tahmin yapılmıyor."
-            : "Forecasts are not yet available for this layout.";
+            ? "Bu şebekeye veriş sınırı için henüz tahmin yapılmıyor."
+            : "Forecasts are not yet available for this export limit.";
 
         await expect(layout).toBeVisible();
         await expect(
@@ -384,7 +384,7 @@ for (const language of ["en", "tr"] as const) {
             plantData: makePlant({
                 rows: [zeroExportRow],
                 mountingType: null,
-                forecastAvailable: false,
+                forecastUnavailableReason: "unsupported_export_limit",
                 inverterCapacityMw: 2.5,
             }),
             role: "admin",
@@ -429,7 +429,7 @@ for (const language of ["en", "tr"] as const) {
             plantData: makePlant({
                 rows: [withAcRow],
                 mountingType: null,
-                forecastAvailable: false,
+                forecastUnavailableReason: null,
                 inverterCapacityMw: 2.5,
             }),
             role: "admin",
@@ -481,7 +481,7 @@ for (const language of ["en", "tr"] as const) {
             plantData: makePlant({
                 rows: [withoutAcRow],
                 mountingType: null,
-                forecastAvailable: false,
+                forecastUnavailableReason: null,
                 inverterCapacityMw: 2.5,
             }),
             role: "admin",
@@ -501,7 +501,7 @@ for (const language of ["en", "tr"] as const) {
         const plannedOnlyRow: LayoutRow = {
             entry: 2,
             first_day: "2027-01-01",
-            export_limit_mw: 10,
+            export_limit_mw: 0,
             dc_capacity_mw: 12,
             inverter_capacity_mw: 10,
             inverter_station_count: null,
@@ -516,7 +516,7 @@ for (const language of ["en", "tr"] as const) {
             plantData: makePlant({
                 rows: [plannedOnlyRow],
                 mountingType: null,
-                forecastAvailable: false,
+                forecastUnavailableReason: "unsupported_export_limit",
                 inverterCapacityMw: 10,
             }),
             role: "viewer",
@@ -526,22 +526,30 @@ for (const language of ["en", "tr"] as const) {
 
         const capacity = sectionByHeading(page, tr ? "Kurulu güç" : "Capacity");
         const layout = capacity.locator(".capacity-layout");
-        await expect(
-            layout.getByText(
-                tr
-                    ? "Panel düzeni: henüz belirlenmedi"
-                    : "Panel layout: not set yet",
-                { exact: true },
-            ),
-        ).toBeVisible();
-        await expect(
-            layout.getByText(
-                tr
-                    ? "Henüz tahmin yapılmıyor."
-                    : "Forecasts are not yet available.",
-                { exact: true },
-            ),
-        ).toBeVisible();
+        const emptyLine = layout.getByText(
+            tr
+                ? "Panel düzeni: henüz belirlenmedi"
+                : "Panel layout: not set yet",
+            { exact: true },
+        );
+        const notice = layout.getByText(
+            tr
+                ? "Bu şebekeye veriş sınırı için henüz tahmin yapılmıyor."
+                : "Forecasts are not yet available for this export limit.",
+            { exact: true },
+        );
+        await expect(emptyLine).toBeVisible();
+        await expect(notice).toBeVisible();
+        const noticeBeforeEmpty = await notice.evaluate(
+            (noticeNode, emptyNode) =>
+                Boolean(
+                    emptyNode &&
+                    noticeNode.compareDocumentPosition(emptyNode) &
+                        Node.DOCUMENT_POSITION_FOLLOWING,
+                ),
+            await emptyLine.elementHandle(),
+        );
+        expect(noticeBeforeEmpty).toBe(true);
         const mainText = (await page.locator("main").textContent()) ?? "";
         expect(mainText).not.toContain(tr ? "Bu düzen" : "this layout");
     });

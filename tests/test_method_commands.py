@@ -697,5 +697,5 @@ def test_the_registry_is_the_method_package_and_forecast_delegates_to_it(
 
     monkeypatch.setattr(method, "forecast", forecast)
     assert issue.VERSIONS is method.VERSIONS
-    assert tuple(issue.VERSIONS) == ("open-blend-v2",)
+    assert tuple(issue.VERSIONS) == ("open-blend-v2", "open-blend-v3")
     assert issue.forecast("open-blend-v2", inputs) == MethodOutput("open-blend-v2", ())

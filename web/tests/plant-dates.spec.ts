@@ -82,7 +82,7 @@ test("mounting starts unselected and fixed panels can be sent with a forecast no
     const form = await declaration(page);
     const tracking = page.getByRole("radio", { name: "Single-axis tracking" });
     const notice = page.getByText(
-        "Forecasts are not yet available for fixed panels.",
+        "Forecasts start once Pyracast records the direction your fixed panels face.",
     );
     await expect(
         page.getByRole("group", { name: "Panel mounting" }).getByRole("radio"),
@@ -311,3 +311,28 @@ test("the plant code field speaks Turkish", async ({ page }) => {
     await eic.fill("40X000000000001R");
     await expect(page.getByText(texts.outside, { exact: true })).toBeVisible();
 });
+
+for (const [language, expectedHint] of [
+    [
+        "en",
+        "Forecasts start once Pyracast records the direction your fixed panels face.",
+    ],
+    [
+        "tr",
+        "Sabit panellerinizin baktığı yön Pyracast tarafından kaydedildiğinde tahminler başlar.",
+    ],
+] as const) {
+    test(`choosing fixed mounting during onboarding shows the direction notice (${language})`, async ({
+        page,
+    }) => {
+        const form = await declaration(page, language);
+        const hint = page.getByText(expectedHint, { exact: true });
+        await form.fixed.check();
+        await expect(hint).toHaveClass(/\bfield-warning\b/);
+        await expect(hint).toBeVisible();
+        await expect(
+            page.getByText("Forecasts are not yet available for fixed panels."),
+        ).toHaveCount(0);
+        await expect(form.send).toBeEnabled();
+    });
+}

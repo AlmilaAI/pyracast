@@ -41,6 +41,7 @@ def test_the_same_held_inputs_make_the_same_forecasts_at_either_time(morning: Mo
         capacity_of(morning.facts.plant),
         REFERENCE,
         Mode.PAID,
+        "net_export",
     )
     as_of = REFERENCE
     yesterday = as_of.replace(hour=9, minute=0) - DAY

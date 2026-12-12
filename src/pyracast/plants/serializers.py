@@ -43,7 +43,7 @@ from pyracast.plants.capacity import (
 )
 from pyracast.plants.compared_hours import ComparedHour
 from pyracast.plants.day_reason import DayReason
-from pyracast.plants.layout import layout_refusal, simple_assumed_mounting
+from pyracast.plants.layout import LAYOUT_REFUSALS, layout_refusal, simple_assumed_mounting
 from pyracast.plants.models import (
     MOST_INVERTER_STATIONS,
     ArrayPlacement,
@@ -248,11 +248,21 @@ class PlantRevisionInput(PlantParametersInput):
     )
 
 
+class ForecastUnavailableReason(models.TextChoices):
+    UNSUPPORTED_MOUNTING = "unsupported_mounting", "Unsupported mounting"
+    UNDECLARED_ARRAY_DIRECTION = "undeclared_array_direction", "Array direction not declared"
+    UNSUPPORTED_EXPORT_LIMIT = "unsupported_export_limit", "Unsupported export limit"
+    MISSING_INVERTER_CAPACITY = "missing_inverter_capacity", "Inverter capacity not known"
+    UNSUPPORTED_SITE_EQUIPMENT = "unsupported_site_equipment", "Unsupported site equipment"
+
+
 class PlantParametersOutput(serializers.Serializer[dict[str, Any]]):
     inverter_capacity_mw = serializers.FloatField(allow_null=True)
     measurement_basis = serializers.ChoiceField(choices=MeasurementBasis.choices)
     mounting_type = serializers.ChoiceField(choices=MountingType.choices, allow_null=True)
-    forecast_available = serializers.BooleanField()
+    forecast_unavailable_reason = serializers.ChoiceField(
+        choices=ForecastUnavailableReason.choices, allow_null=True
+    )
     production_start = serializers.DateField()
     eic = serializers.CharField(max_length=16, allow_blank=True)
 
@@ -398,11 +408,12 @@ class PlantOutput(serializers.ModelSerializer[Plant]):
         _, rows = plant_capacity(plant)
         today = local_day(timezone.now(), plant.region.timezone)
         current = in_force(rows, today) or (rows[-1] if rows else None)
+        refused = layout_refusal(rows, record.measurement_basis)
         payload = {
             "inverter_capacity_mw": current.inverter_capacity_mw if current is not None else None,
             "measurement_basis": record.measurement_basis,
             "mounting_type": simple_assumed_mounting(rows),
-            "forecast_available": layout_refusal(rows) is None,
+            "forecast_unavailable_reason": refused.value if refused in LAYOUT_REFUSALS else None,
             "production_start": record.production_start,
             "eic": record.eic,
         }

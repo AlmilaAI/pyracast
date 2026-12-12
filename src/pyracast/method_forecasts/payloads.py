@@ -12,6 +12,7 @@ from pyracast.irradiance import local_day_bounds
 from pyracast.plants.capacity import Row
 from pyracast.plants.forecasting import configuration_payload
 from pyracast.plants.incident_forecasts import MethodDayPower, incident_scenario
+from pyracast.plants.layout import method_cap_mw
 from pyracast.plants.models import PlantConfiguration
 from pyracast.plants.numerics import PowerInterval, forecast
 from pyracast.solar import Daylight, daylight_window
@@ -33,6 +34,7 @@ def power_payload(
     plant: PlantFacts,
     capacity: Row,
     resolution: int,
+    measurement_basis: str,
 ) -> dict[str, object]:
     start, end = local_day_bounds(day, plant.timezone)
     payload = forecast(
@@ -40,7 +42,7 @@ def power_payload(
         start=start,
         end=end,
         resolution_minutes=resolution,
-        limit_mw=capacity.export_limit_mw,
+        limit_mw=method_cap_mw(capacity, measurement_basis),
         daylight=_daylight(day, plant),
     )
     if payload["complete"] is not True:
@@ -90,7 +92,9 @@ def figures(
     payloads = {}
     scenarios = {}
     for resolution in (30, 60):
-        payload = power_payload(steps, day.day, plant, capacity, resolution)
+        payload = power_payload(
+            steps, day.day, plant, capacity, resolution, configuration.measurement_basis
+        )
         payload.update(common)
         payload["quality_flags"] = [
             flag
