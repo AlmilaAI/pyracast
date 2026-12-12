@@ -21,6 +21,7 @@ import {
     useSubmissionGuard,
     type Submission,
 } from "@/lib/leave-guard";
+import { contactEmail } from "@/lib/public-metadata";
 import type { components } from "@/lib/schema";
 import { useSessionState } from "@/lib/session-client";
 import {
@@ -47,7 +48,9 @@ import {
 } from "./onboarding-steps";
 import { EicField } from "./plant-configuration-fields";
 import { NumberWithUnit, PowerAnswer, PowerUnitSwitch } from "./power-answer";
+import { rememberPlantPowerUnit } from "./power-unit-memory";
 import {
+    canKeepDraft,
     clearDraft,
     readDraft,
     writeDraft,
@@ -264,6 +267,7 @@ function Wizard({
     const t = useTranslations("PlantOnboarding");
     const offerHeadingId = useId();
     const config = useTranslations("PlantConfiguration");
+    const coord = useTranslations("CoordinateField");
     const decision = useTranslations("PlantWorkspace");
     const locale = useLocale();
     const decimal = useMemo(() => decimalMark(locale), [locale]);
@@ -546,7 +550,10 @@ function Wizard({
               ? offer.submission
               : null,
     );
-    useLeaveGuard(!busy && entered);
+    const draftStored = Boolean(
+        entered && draftScope && sessionTag && canKeepDraft(draftPolicy),
+    );
+    useLeaveGuard(!busy && entered && !draftStored);
 
     const serverFields = status.kind === "error" ? status.fields : {};
     const fieldErrors =
@@ -662,8 +669,8 @@ function Wizard({
         const errors: FieldErrorMap = {};
         const lat = coordinateValue("latitude", answers.latitude);
         const lon = coordinateValue("longitude", answers.longitude);
-        if (Number.isNaN(lat)) errors.latitude = t("invalidLatitude");
-        if (Number.isNaN(lon)) errors.longitude = t("invalidLongitude");
+        if (Number.isNaN(lat)) errors.latitude = coord("latitude");
+        if (Number.isNaN(lon)) errors.longitude = coord("longitude");
         if (!answers.name.trim()) errors.name = t("enterPlantName");
         if (Object.keys(errors).length > 0) {
             setLocalErrors(errors);
@@ -784,7 +791,14 @@ function Wizard({
             if (trimmedEic) {
                 const checked = checkEic(answers.eic);
                 if (checked.kind === "refused") {
-                    errors.eic = config("eicLength");
+                    errors.eic =
+                        checked.reason === "characters"
+                            ? config("eicCharacters")
+                            : checked.reason === "length"
+                              ? config("eicLength")
+                              : config("eicMistyped", {
+                                    contact: contactEmail,
+                                });
                 }
             }
         }
@@ -911,6 +925,9 @@ function Wizard({
             }
             if (!open.current) return;
             own.confirm();
+            if (created.plant) {
+                rememberPlantPowerUnit(created.plant.id, powerUnit);
+            }
             if (draftScope) clearDraft(draftScope);
             setStatus({ kind: "saved" });
             onCreated(created);
@@ -936,14 +953,9 @@ function Wizard({
                     path: { tenant_id: tenant, region_id: row.id },
                 },
             );
-            if (!open.current) return;
             own.confirm();
-            if (draftScope) clearDraft(draftScope);
-            forget(row.id);
-            await refresh.workspace(tenant);
-            if (!open.current) return;
-            onOpen(row.id);
         } catch (error) {
+            running.current = false;
             if (!open.current) return;
             setOffer({
                 kind: "failed",
@@ -953,9 +965,14 @@ function Wizard({
                     fallback: t("unableToRestore"),
                 }),
             });
-        } finally {
-            running.current = false;
+            return;
         }
+        if (draftScope) clearDraft(draftScope);
+        forget(row.id);
+        setStatus({ kind: "saved" });
+        await refresh.workspace(tenant);
+        running.current = false;
+        if (open.current) onOpen(row.id);
     }
 
     const dcMw = powerToMw(answers.dc_capacity_text, powerUnit);
@@ -1195,6 +1212,7 @@ function Wizard({
                                 <Field
                                     name="name"
                                     label={t("plantName")}
+                                    hint={t("plantNameHint")}
                                     maxLength={200}
                                     value={answers.name}
                                     onChange={(event) =>
@@ -1212,6 +1230,7 @@ function Wizard({
                                     <Field
                                         name="name"
                                         label={t("plantName")}
+                                        hint={t("plantNameHint")}
                                         maxLength={200}
                                         value={answers.name}
                                         onChange={(event) =>
@@ -1223,7 +1242,7 @@ function Wizard({
                                 )}
                                 <ChoiceCards
                                     name="mount_card"
-                                    legend={t("mountQuestion")}
+                                    legend={t("stepHeading.mount")}
                                     hideLegend
                                     value={answers.mount_card}
                                     onChange={changeMountCard}
@@ -1273,7 +1292,8 @@ function Wizard({
                             <div className="onboarding-fields">
                                 <ChoiceCards
                                     name="licence_choice"
-                                    legend={t("licenceQuestion")}
+                                    legend={t("stepHeading.licence")}
+                                    hideLegend
                                     value={answers.licence_choice}
                                     onChange={changeLicenceChoice}
                                     error={fieldErrors.licence_choice}
@@ -1330,6 +1350,7 @@ function Wizard({
                                         <EicField
                                             key={eicResetKey}
                                             initial={answers.eic}
+                                            validateInitial
                                             onValueChange={(eic) =>
                                                 updateAnswers({ eic })
                                             }

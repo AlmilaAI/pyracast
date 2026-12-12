@@ -14,7 +14,7 @@ import {
     type Session,
 } from "@/lib/session-client";
 import { useWorkspaceCapabilities } from "@/ui/workspace-access";
-import { clearUserPlantDrafts } from "@/features/portfolio/registration-draft";
+import { clearUserPlantDrafts } from "@/features/portfolio/registration-draft-clear";
 
 type ShownPlant = {
     tenant: number;

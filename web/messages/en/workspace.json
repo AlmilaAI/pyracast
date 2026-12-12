@@ -8,6 +8,7 @@
         "location": "Location",
         "unableToSaveThisPlant": "The plant could not be saved.",
         "plantName": "Plant name",
+        "plantNameHint": "The name your team uses.",
         "latitude": "Latitude (°)",
         "longitude": "Longitude (°)",
         "back": "Back",
@@ -28,15 +29,14 @@
         "unableToCheck": "The location could not be checked.",
         "stepOf": "Step {step} of {total}",
         "stepHeading": {
-            "where": "Location",
+            "where": "Where is the plant?",
             "mount": "How is the plant built?",
-            "licence": "Licence and sales",
-            "size": "Size",
+            "licence": "Does the plant hold a generation licence?",
+            "size": "How big is the plant?",
             "review": "Check and send"
         },
         "draftBannerNamed": "You started adding a plant: {name}.",
         "draftBannerUnnamed": "You started adding a plant.",
-        "mountQuestion": "How is the plant built?",
         "mountCard": {
             "roof": "On a roof",
             "ground_fixed": "On land, fixed",
@@ -63,7 +63,6 @@
             "several_directions": "Several directions",
             "not_sure": "Not sure"
         },
-        "licenceQuestion": "Does the plant hold a generation licence?",
         "licenceCard": {
             "licensed": "Licensed",
             "unlicensed_own_site": "Unlicensed, its own site uses the energy first",
@@ -83,7 +82,6 @@
         "enterPowerInUnit": "Enter power ({unit})",
         "notSure": "Not sure",
         "surplusQuestion": "Does the surplus go to the grid?",
-        "surplusShort": "Surplus",
         "surplusOption": {
             "yes": "Yes",
             "no": "No",
@@ -99,8 +97,10 @@
             "both": "Both"
         },
         "equipmentOtherHelp": "For example wind or cogeneration.",
-        "invalidLatitude": "Enter a latitude from -90 to 90, such as 41.0082.",
-        "invalidLongitude": "Enter a longitude from -180 to 180, such as 28.9784.",
+        "equipmentLabel": "Storage or other generation",
+        "equipmentNoneSummary": "No battery or other generation",
+        "exportLimitLabel": "Grid export limit",
+        "marketCodeLabel": "Market (EIC) code",
         "enterPlantName": "Enter the plant name.",
         "chooseOne": "Choose one.",
         "writeOneSentence": "Write one sentence.",
@@ -124,21 +124,34 @@
         "changeSubject": "Change: {subject}",
         "tiltLabel": "Tilt",
         "directionLabel": "Direction",
+        "eastSide": "East side",
+        "westSide": "West side",
+        "sideTilt": "{side} · Tilt",
+        "sideDirection": "{side} · Direction",
         "eastWestShareLabel": "East / west share",
         "eastSharePercentLabel": "East share (%)",
         "technicalAssumptions": "Technical assumptions",
         "trackerGcr": "Ground coverage ratio {percent} %",
         "trackerAxisNorthSouth": "Axis: north-south",
         "trackerAxisFromNorth": "Axis: {deg}° from north",
+        "heatLoss": "Heat loss: {value} % per °C",
+        "airFlowLabel": "Air flow behind panels",
+        "airFlow": {
+            "freestanding": "Open frame",
+            "semi_integrated": "Roof with air gap",
+            "insulated": "Flush or insulated"
+        },
         "trackerWriteToPyracast": "If yours differ, write to Pyracast: {contact}",
+        "setDirectionNotice": "Choose the panel direction below to receive forecasts.",
+        "setDirectionAction": "Set direction",
         "notKnown": {
             "inverter_capacity": "Inverter power (AC): not known; Settings → Technical details",
             "export_limit": "Grid export limit: not known; Settings → Technical details",
             "market_code": "Market (EIC) code: needed for meter readings; Settings → Technical details"
         },
-        "otherMountForecastNotice": "Not forecast yet — this mounting is not modelled yet. Pyracast will review your description.",
+        "otherMountForecastNotice": "No forecast for this mounting yet. Pyracast will read your description.",
         "unknownExportLimitForecastNotice": "Forecasts are not yet available until the grid export limit is entered in Settings → Technical details.",
-        "zeroExportLimitForecastNotice": "Not forecast yet — forecasts are not yet available when no surplus goes to the grid.",
+        "zeroExportLimitForecastNotice": "No forecast yet when no surplus goes to the grid.",
         "reviewFooter": "Forecasts start once Pyracast approves the plant and has its production data."
     },
     "PendingPlant": {

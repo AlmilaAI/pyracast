@@ -1,3 +1,15 @@
+import {
+    DRAFT_PREFIX,
+    browserStorage,
+    type StorageLike,
+} from "./registration-draft-clear";
+
+export {
+    clearAllPlantDrafts,
+    clearUserPlantDrafts,
+} from "./registration-draft-clear";
+export type { StorageLike } from "./registration-draft-clear";
+
 type DraftStep = "where" | "mount" | "licence" | "size" | "review";
 export type PowerUnit = "kW" | "MW";
 
@@ -31,14 +43,6 @@ export type DraftScope = {
     userId: number;
     tenantId: number;
     siteId?: number;
-};
-
-export type StorageLike = {
-    readonly length: number;
-    key(index: number): string | null;
-    getItem(key: string): string | null;
-    setItem(key: string, value: string): void;
-    removeItem(key: string): void;
 };
 
 export type DraftAnswers = {
@@ -84,7 +88,6 @@ export type StoredDraft = DraftPayload & {
     version: 1;
 };
 
-const DRAFT_PREFIX = "pyracast.plantDraft.v1.";
 const DRAFT_VERSION = 1;
 const VALID_STEPS: ReadonlySet<string> = new Set<DraftStep>([
     "where",
@@ -94,15 +97,6 @@ const VALID_STEPS: ReadonlySet<string> = new Set<DraftStep>([
     "review",
 ]);
 const VALID_UNITS: ReadonlySet<string> = new Set<PowerUnit>(["kW", "MW"]);
-
-function browserStorage(): StorageLike | null {
-    if (typeof window === "undefined") return null;
-    try {
-        return window.localStorage;
-    } catch {
-        return null;
-    }
-}
 
 export function canKeepDraft(policy: DraftPolicy): boolean {
     return (
@@ -244,40 +238,4 @@ export function clearDraft(
     storage: StorageLike | null = browserStorage(),
 ): void {
     safeRemove(storage, draftKey(scope));
-}
-
-function matchingKeys(storage: StorageLike, prefix: string): readonly string[] {
-    const keys: string[] = [];
-    for (let index = 0; index < storage.length; index += 1) {
-        const name = storage.key(index);
-        if (name && name.startsWith(prefix)) keys.push(name);
-    }
-    return keys;
-}
-
-export function clearUserPlantDrafts(
-    userId: number,
-    storage: StorageLike | null = browserStorage(),
-): void {
-    if (!storage) return;
-    try {
-        for (const key of matchingKeys(storage, `${DRAFT_PREFIX}${userId}.`)) {
-            storage.removeItem(key);
-        }
-    } catch {
-        // Storage unavailable; degrade cleanly.
-    }
-}
-
-export function clearAllPlantDrafts(
-    storage: StorageLike | null = browserStorage(),
-): void {
-    if (!storage) return;
-    try {
-        for (const key of matchingKeys(storage, DRAFT_PREFIX)) {
-            storage.removeItem(key);
-        }
-    } catch {
-        // Storage unavailable; degrade cleanly.
-    }
 }

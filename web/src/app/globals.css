@@ -1948,10 +1948,6 @@ details details {
     outline-offset: 0;
     box-shadow: 0 0 0 6px var(--cream);
 }
-.onboarding {
-    max-width: 900px;
-    margin-inline: auto;
-}
 .onboarding-panel,
 .onboarding-fields,
 .review-summary,
@@ -2141,10 +2137,20 @@ details details {
     gap: var(--space-2);
     min-width: 0;
 }
+.review-inline-edit .field {
+    margin: 0;
+}
 .review-inline-edit input,
 .review-inline-edit select {
     max-width: 100%;
     min-width: 0;
+    min-height: 44px;
+}
+.review-notice-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: var(--space-2);
 }
 .assumed-badge {
     display: inline-block;

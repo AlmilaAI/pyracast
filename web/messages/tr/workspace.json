@@ -8,6 +8,7 @@
         "location": "Konum",
         "unableToSaveThisPlant": "Santral kaydedilemedi.",
         "plantName": "Santral adı",
+        "plantNameHint": "Ekibinizin kullandığı ad.",
         "latitude": "Enlem (°)",
         "longitude": "Boylam (°)",
         "back": "Geri",
@@ -28,15 +29,14 @@
         "unableToCheck": "Konum kontrol edilemedi.",
         "stepOf": "Adım {step}/{total}",
         "stepHeading": {
-            "where": "Konum",
+            "where": "Santral nerede?",
             "mount": "Santral nasıl kurulu?",
-            "licence": "Lisans ve satış",
-            "size": "Büyüklük",
-            "review": "Kontrol et ve gönder"
+            "licence": "Santralin üretim lisansı var mı?",
+            "size": "Santral ne kadar büyük?",
+            "review": "Kontrol edin ve gönderin"
         },
         "draftBannerNamed": "Bir santral eklemeye başladınız: {name}.",
         "draftBannerUnnamed": "Bir santral eklemeye başladınız.",
-        "mountQuestion": "Santral nasıl kurulu?",
         "mountCard": {
             "roof": "Çatıda",
             "ground_fixed": "Arazide, sabit",
@@ -63,7 +63,6 @@
             "several_directions": "Birkaç yöne",
             "not_sure": "Bilmiyorum"
         },
-        "licenceQuestion": "Santralin üretim lisansı var mı?",
         "licenceCard": {
             "licensed": "Lisanslı",
             "unlicensed_own_site": "Lisanssız, enerjiyi önce kendi tesisi kullanıyor",
@@ -83,7 +82,6 @@
         "enterPowerInUnit": "Güç girin ({unit})",
         "notSure": "Bilmiyorum",
         "surplusQuestion": "Fazla enerji şebekeye veriliyor mu?",
-        "surplusShort": "Fazla enerji",
         "surplusOption": {
             "yes": "Evet",
             "no": "Hayır",
@@ -99,8 +97,10 @@
             "both": "İkisi de"
         },
         "equipmentOtherHelp": "Ör. rüzgâr veya kojenerasyon.",
-        "invalidLatitude": "-90 ile 90 arasında bir enlem girin. Örnek: 41,0082.",
-        "invalidLongitude": "-180 ile 180 arasında bir boylam girin. Örnek: 28,9784.",
+        "equipmentLabel": "Depolama veya başka üretim",
+        "equipmentNoneSummary": "Batarya veya başka üretim yok",
+        "exportLimitLabel": "Şebekeye veriş sınırı",
+        "marketCodeLabel": "Piyasa (EIC) kodu",
         "enterPlantName": "Santral adını girin.",
         "chooseOne": "Birini seçin.",
         "writeOneSentence": "Bir cümle yazın.",
@@ -124,21 +124,34 @@
         "changeSubject": "Değiştir: {subject}",
         "tiltLabel": "Eğim",
         "directionLabel": "Yön",
+        "eastSide": "Doğu tarafı",
+        "westSide": "Batı tarafı",
+        "sideTilt": "{side} · Eğim",
+        "sideDirection": "{side} · Yön",
         "eastWestShareLabel": "Doğu / batı payı",
         "eastSharePercentLabel": "Doğu payı (%)",
         "technicalAssumptions": "Teknik varsayımlar",
         "trackerGcr": "Zemin kaplama oranı %{percent}",
         "trackerAxisNorthSouth": "Eksen: kuzey-güney",
         "trackerAxisFromNorth": "Eksen: kuzeyden {deg}°",
+        "heatLoss": "Sıcaklık kaybı: °C başına %{value}",
+        "airFlowLabel": "Panel arkası hava akışı",
+        "airFlow": {
+            "freestanding": "Açık taşıyıcı",
+            "semi_integrated": "Hava boşluklu çatı",
+            "insulated": "Yapışık veya yalıtımlı"
+        },
         "trackerWriteToPyracast": "Sizinkiler farklıysa Pyracast'e yazın: {contact}",
+        "setDirectionNotice": "Tahmin almak için aşağıda panellerin baktığı yönü seçin.",
+        "setDirectionAction": "Yönü seçin",
         "notKnown": {
             "inverter_capacity": "İnverter gücü (AC): bilinmiyor; Ayarlar → Teknik bilgiler",
             "export_limit": "Şebekeye veriş sınırı: bilinmiyor; Ayarlar → Teknik bilgiler",
             "market_code": "Piyasa (EIC) kodu: sayaç verileri için gerekir; Ayarlar → Teknik bilgiler"
         },
-        "otherMountForecastNotice": "Henüz tahmin edilmiyor — bu montaj türü henüz modellenmedi. Pyracast açıklamanızı inceleyecektir.",
+        "otherMountForecastNotice": "Bu montaj için henüz tahmin yapılmıyor. Pyracast açıklamanızı okuyacaktır.",
         "unknownExportLimitForecastNotice": "Şebekeye veriş sınırı Ayarlar → Teknik bilgiler bölümünden girilene kadar henüz tahmin yapılmıyor.",
-        "zeroExportLimitForecastNotice": "Henüz tahmin edilmiyor — şebekeye fazla enerji verilmediğinde henüz tahmin yapılmıyor.",
+        "zeroExportLimitForecastNotice": "Şebekeye fazla enerji verilmediğinde henüz tahmin yapılmıyor.",
         "reviewFooter": "Pyracast santrali onaylayıp üretim verisini aldığında tahminler başlar."
     },
     "PendingPlant": {
@@ -146,7 +159,7 @@
         "completeRecordTitle": "Kaydı tamamlayın",
         "completeRecordBody": "Lisans, satış ve piyasa bilgilerini şimdi veya daha sonra ekleyebilirsiniz.",
         "forecastsDoNotWait": "Tahminler bunları beklemez.",
-        "openSales": "Lisans ve satışı aç",
+        "openSales": "Lisans ve satış bilgilerini aç",
         "openTechnicalDetails": "Teknik bilgileri aç"
     },
     "PlantConfiguration": {

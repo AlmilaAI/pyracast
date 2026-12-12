@@ -1,13 +1,16 @@
 "use client";
 import { useLocale, useTranslations } from "next-intl";
-import { Fragment, useState } from "react";
+import { Fragment, useRef, useState } from "react";
 import { displayMessage } from "@/lib/api/errors";
 import { useFormat } from "@/lib/format/use-format";
 import { contactEmail } from "@/lib/public-metadata";
 import type { components } from "@/lib/schema";
 import { Notice } from "@/ui/ui";
 import { useLabel } from "@/ui/vocabulary";
-import { resolveForecastNotice } from "@/features/plant/forecast-notice";
+import {
+    resolveForecastNotice,
+    type ForecastUnavailableReason,
+} from "@/features/plant/forecast-notice";
 import { formatLayoutDirection } from "@/features/plant/layout-direction";
 import { decimalValue } from "./decimal";
 import type {
@@ -122,6 +125,7 @@ export function ReviewSummary({
     const format = useFormat();
     const label = useLabel();
     const [editor, setEditor] = useState<InlineEditor>({ kind: "none" });
+    const directionRowRef = useRef<HTMLDivElement>(null);
 
     const mountTitle = (card: DraftAnswers["mount_card"]): string => {
         if (card === "roof") return t("mountCard.roof");
@@ -141,12 +145,22 @@ export function ReviewSummary({
         return t(`licenceCard.${choice}`);
     };
 
-    const equipmentTitle = (equip: DraftAnswers["site_equipment"]): string =>
-        t(`equipmentOption.${equip}`);
+    const equipmentSummary = (equip: DraftAnswers["site_equipment"]): string =>
+        equip === "none"
+            ? t("equipmentNoneSummary")
+            : t(`equipmentOption.${equip}`);
 
     const surplusTitle = (surplus: DraftAnswers["surplus_to_grid"]): string => {
         if (!surplus) return "";
         return t(`surplusOption.${surplus}`);
+    };
+
+    const formatPower = (mw: number, suffix: "" | " AC"): string => {
+        if (powerUnit === "kW") {
+            const kw = Number((mw * 1000).toPrecision(12));
+            return `${format.recorded(kw)}\u00a0kW${suffix}`;
+        }
+        return `${format.recorded(mw)}\u00a0MW${suffix}`;
     };
 
     function saveTilt(position: number, text: string) {
@@ -229,26 +243,116 @@ export function ReviewSummary({
         setEditor({ kind: "none" });
     }
 
-    const dcUnit = powerUnit === "kW" ? "kWp" : "MWp";
-    const acUnit = powerUnit === "kW" ? "kW" : "MW";
-
-    const renderNotice = (data: PreviewOutput) => {
-        const resolved = resolveForecastNotice({
-            reason: data.forecast_unavailable_reason,
-            exportLimitMw: data.export_limit_mw,
-            mount: data.arrays[0]?.mount ?? null,
-            canWrite: true,
-            context: "registration",
+    const openDirectionFromNotice = (array: PreviewArray) => {
+        setEditor({
+            kind: "direction",
+            position: array.position,
+            word: azimuthToCompassWord(array.azimuth),
         });
-        if (!resolved) return null;
-        const message =
-            resolved.namespace === "PlantOnboarding"
-                ? t(resolved.key)
-                : config(resolved.key);
-        return <Notice>{message}</Notice>;
+        directionRowRef.current?.scrollIntoView({
+            behavior: "smooth",
+            block: "center",
+        });
     };
 
-    const renderTrackerAssumptions = (array: PreviewArray) => {
+    const dcUnit = powerUnit === "kW" ? "kWp" : "MWp";
+    const acUnit = powerUnit === "kW" ? "kW" : "MW";
+    const powerQuestionLabel =
+        answers.licence_choice === "licensed"
+            ? t("licensedPowerQuestion")
+            : t("unlicensedPowerQuestion");
+
+    const answeredDirection = (): string => {
+        if (
+            answers.mount_card !== "roof" &&
+            answers.mount_card !== "ground_fixed"
+        ) {
+            return "";
+        }
+        if (
+            preview.kind === "ready" &&
+            preview.data.arrays.length === 1 &&
+            (answers.direction === "not_sure" ||
+                answers.direction === "several_directions")
+        ) {
+            const single = preview.data.arrays[0];
+            if (
+                single &&
+                single.azimuth !== null &&
+                single.field_sources.azimuth !== "assumed"
+            ) {
+                return t(
+                    `directionOption.${azimuthToCompassWord(single.azimuth)}`,
+                );
+            }
+        }
+        return directionTitle(answers.direction);
+    };
+
+    const renderNotices = (data: PreviewOutput) => {
+        const list: readonly ForecastUnavailableReason[] = data
+            .forecast_unavailable_reasons?.length
+            ? data.forecast_unavailable_reasons
+            : data.forecast_unavailable_reason
+              ? [data.forecast_unavailable_reason]
+              : [];
+        if (list.length === 0) return null;
+        const undeclaredArray = data.arrays.find(
+            (array) =>
+                array.mount === "fixed" &&
+                (array.azimuth === null ||
+                    array.field_sources.azimuth === "assumed"),
+        );
+        return (
+            <Notice>
+                {list.map((reason) => {
+                    if (reason === "undeclared_array_direction") {
+                        return (
+                            <p key={reason} className="review-notice-row">
+                                <span>{t("setDirectionNotice")}</span>
+                                {undeclaredArray && (
+                                    <button
+                                        type="button"
+                                        className="text-button"
+                                        onClick={() =>
+                                            openDirectionFromNotice(
+                                                undeclaredArray,
+                                            )
+                                        }
+                                    >
+                                        {t("setDirectionAction")}
+                                    </button>
+                                )}
+                            </p>
+                        );
+                    }
+                    const resolved = resolveForecastNotice({
+                        reason,
+                        exportLimitMw: data.export_limit_mw,
+                        mount: data.arrays[0]?.mount ?? null,
+                        canWrite: true,
+                        context: "registration",
+                    });
+                    if (!resolved) return null;
+                    const message =
+                        resolved.namespace === "PlantOnboarding"
+                            ? t(resolved.key)
+                            : config(resolved.key);
+                    return <p key={reason}>{message}</p>;
+                })}
+            </Notice>
+        );
+    };
+
+    const renderTechnicalAssumptions = (array: PreviewArray) => {
+        const isTracker = array.mount === "single_axis";
+        if (
+            !isTracker &&
+            array.gamma_pdc === null &&
+            array.thermal_class === null
+        ) {
+            return null;
+        }
         const axisText =
             array.axis_azimuth === 0 || array.axis_azimuth === 180
                 ? t("trackerAxisNorthSouth")
@@ -264,45 +368,43 @@ export function ReviewSummary({
                 <summary>{t("technicalAssumptions")}</summary>
                 <div className="review-technical-body">
                     <ul className="review-assumptions-list">
-                        <li>
-                            {t("trackerGcr", { percent: gcrPercent })}{" "}
-                            <AssumedBadge label={t("assumed")} />
-                        </li>
-                        <li>
-                            {axisText} <AssumedBadge label={t("assumed")} />
-                        </li>
-                        {array.max_angle !== null && (
-                            <li>
-                                {layout("rotationLimit")}:{" "}
-                                {format.recorded(array.max_angle)}°{" "}
-                                <AssumedBadge label={t("assumed")} />
-                            </li>
-                        )}
-                        {array.backtrack !== null && (
-                            <li>
-                                {layout("shadeAvoidance")}:{" "}
-                                {array.backtrack ? layout("on") : layout("off")}{" "}
-                                <AssumedBadge label={t("assumed")} />
-                            </li>
+                        {isTracker && (
+                            <>
+                                <li>
+                                    {t("trackerGcr", { percent: gcrPercent })}
+                                </li>
+                                <li>{axisText}</li>
+                                {array.max_angle !== null && (
+                                    <li>
+                                        {layout("rotationLimit")}:{" "}
+                                        {format.recorded(array.max_angle)}°
+                                    </li>
+                                )}
+                                {array.backtrack !== null && (
+                                    <li>
+                                        {layout("shadeAvoidance")}:{" "}
+                                        {array.backtrack
+                                            ? layout("on")
+                                            : layout("off")}
+                                    </li>
+                                )}
+                            </>
                         )}
                         {array.gamma_pdc !== null && (
                             <li>
-                                {layout("moduleTemperatureCoefficient")}:{" "}
-                                {layout("percentPerDegreeC", {
+                                {t("heatLoss", {
                                     value: format.recorded(
                                         Number(
                                             (array.gamma_pdc * 100).toFixed(6),
                                         ),
                                     ),
-                                })}{" "}
-                                <AssumedBadge label={t("assumed")} />
+                                })}
                             </li>
                         )}
                         {array.thermal_class !== null && (
                             <li>
-                                {layout("mountingVentilation")}:{" "}
-                                {layout(`ventilation.${array.thermal_class}`)}{" "}
-                                <AssumedBadge label={t("assumed")} />
+                                {t("airFlowLabel")}:{" "}
+                                {t(`airFlow.${array.thermal_class}`)}
                             </li>
                         )}
                     </ul>
@@ -320,48 +422,71 @@ export function ReviewSummary({
 
     const renderFixedAssumptions = (arrays: readonly PreviewArray[]) => {
         const isEastWest = arrays.length === 2;
+        const directionWasAssumed =
+            answers.direction === "not_sure" ||
+            answers.direction === "several_directions";
+        const sideLabel = (array: PreviewArray): string => {
+            if (array.azimuth === 90 || array.position === 1)
+                return t("eastSide");
+            return t("westSide");
+        };
         return (
             <>
                 {arrays.map((array) => {
                     const tiltAssumed = array.field_sources.tilt === "assumed";
                     const azimuthAssumed =
                         array.field_sources.azimuth === "assumed";
+                    const showDirectionRow =
+                        array.azimuth !== null &&
+                        (azimuthAssumed || directionWasAssumed);
                     const editingTilt =
                         editor.kind === "tilt" &&
                         editor.position === array.position;
                     const editingDirection =
                         editor.kind === "direction" &&
                         editor.position === array.position;
-                    const prefix = isEastWest
-                        ? `${layout("arrayNumber", { number: array.position })} · `
-                        : "";
+                    const tiltSubject = isEastWest
+                        ? t("sideTilt", { side: sideLabel(array) })
+                        : t("tiltLabel");
+                    const dirSubject = isEastWest
+                        ? t("sideDirection", { side: sideLabel(array) })
+                        : t("directionLabel");
                     return (
                         <Fragment key={array.position}>
                             {array.tilt !== null && (
                                 <div className="review-row">
-                                    <dt>
-                                        {prefix}
-                                        {t("tiltLabel")}
-                                    </dt>
+                                    <dt>{tiltSubject}</dt>
                                     <dd>
                                         {editingTilt ? (
                                             <div className="review-inline-edit">
-                                                <input
-                                                    type="text"
-                                                    inputMode="decimal"
-                                                    name="override_tilt"
-                                                    aria-label={t("tiltLabel")}
-                                                    value={editor.text}
-                                                    onChange={(event) =>
-                                                        setEditor({
-                                                            ...editor,
-                                                            text: event
-                                                                .currentTarget
-                                                                .value,
-                                                            error: undefined,
-                                                        })
-                                                    }
-                                                />
+                                                <div className="field">
+                                                    <div className="input-with-unit">
+                                                        <input
+                                                            type="text"
+                                                            inputMode="decimal"
+                                                            name="override_tilt"
+                                                            aria-label={
+                                                                tiltSubject
+                                                            }
+                                                            value={editor.text}
+                                                            onChange={(event) =>
+                                                                setEditor({
+                                                                    ...editor,
+                                                                    text: event
+                                                                        .currentTarget
+                                                                        .value,
+                                                                    error: undefined,
+                                                                })
+                                                            }
+                                                        />
+                                                        <span
+                                                            className="input-unit"
+                                                            aria-hidden="true"
+                                                        >
+                                                            °
+                                                        </span>
+                                                    </div>
+                                                </div>
                                                 <div className="button-group">
                                                     <button
                                                         type="button"
@@ -416,7 +541,7 @@ export function ReviewSummary({
                                                         "changeSubject",
                                                         {
                                                             subject:
-                                                                t("tiltLabel"),
+                                                                tiltSubject,
                                                         },
                                                     )}
                                                     onClick={() =>
@@ -437,43 +562,47 @@ export function ReviewSummary({
                                     </dd>
                                 </div>
                             )}
-                            {array.azimuth !== null && (
-                                <div className="review-row">
-                                    <dt>
-                                        {prefix}
-                                        {t("directionLabel")}
-                                    </dt>
+                            {showDirectionRow && (
+                                <div
+                                    className="review-row"
+                                    ref={
+                                        array.position === 1
+                                            ? directionRowRef
+                                            : undefined
+                                    }
+                                >
+                                    <dt>{dirSubject}</dt>
                                     <dd>
                                         {editingDirection ? (
                                             <div className="review-inline-edit">
-                                                <select
-                                                    name="override_direction"
-                                                    aria-label={t(
-                                                        "directionLabel",
-                                                    )}
-                                                    value={editor.word}
-                                                    onChange={(event) =>
-                                                        setEditor({
-                                                            ...editor,
-                                                            word: event
-                                                                .currentTarget
-                                                                .value as CompassWord,
-                                                        })
-                                                    }
-                                                >
-                                                    {COMPASS_OPTIONS.map(
-                                                        (word) => (
-                                                            <option
-                                                                key={word}
-                                                                value={word}
-                                                            >
-                                                                {t(
-                                                                    `directionOption.${word}`,
-                                                                )}
-                                                            </option>
-                                                        ),
-                                                    )}
-                                                </select>
+                                                <div className="field">
+                                                    <select
+                                                        name="override_direction"
+                                                        aria-label={dirSubject}
+                                                        value={editor.word}
+                                                        onChange={(event) =>
+                                                            setEditor({
+                                                                ...editor,
+                                                                word: event
+                                                                    .currentTarget
+                                                                    .value as CompassWord,
+                                                            })
+                                                        }
+                                                    >
+                                                        {COMPASS_OPTIONS.map(
+                                                            (word) => (
+                                                                <option
+                                                                    key={word}
+                                                                    value={word}
+                                                                >
+                                                                    {t(
+                                                                        `directionOption.${word}`,
+                                                                    )}
+                                                                </option>
+                                                            ),
+                                                        )}
+                                                    </select>
+                                                </div>
                                                 <div className="button-group">
                                                     <button
                                                         type="button"
@@ -507,7 +636,7 @@ export function ReviewSummary({
                                                         {
                                                             kind: "facing",
                                                             azimuth:
-                                                                array.azimuth,
+                                                                array.azimuth!,
                                                         },
                                                         locale,
                                                         layout,
@@ -524,10 +653,7 @@ export function ReviewSummary({
                                                     aria-label={t(
                                                         "changeSubject",
                                                         {
-                                                            subject:
-                                                                t(
-                                                                    "directionLabel",
-                                                                ),
+                                                            subject: dirSubject,
                                                         },
                                                     )}
                                                     onClick={() =>
@@ -557,21 +683,34 @@ export function ReviewSummary({
                         <dd>
                             {editor.kind === "share" ? (
                                 <div className="review-inline-edit">
-                                    <input
-                                        type="text"
-                                        inputMode="decimal"
-                                        name="override_share"
-                                        aria-label={t("eastSharePercentLabel")}
-                                        value={editor.firstPercent}
-                                        onChange={(event) =>
-                                            setEditor({
-                                                ...editor,
-                                                firstPercent:
-                                                    event.currentTarget.value,
-                                                error: undefined,
-                                            })
-                                        }
-                                    />
+                                    <div className="field">
+                                        <div className="input-with-unit">
+                                            <input
+                                                type="text"
+                                                inputMode="decimal"
+                                                name="override_share"
+                                                aria-label={t(
+                                                    "eastSharePercentLabel",
+                                                )}
+                                                value={editor.firstPercent}
+                                                onChange={(event) =>
+                                                    setEditor({
+                                                        ...editor,
+                                                        firstPercent:
+                                                            event.currentTarget
+                                                                .value,
+                                                        error: undefined,
+                                                    })
+                                                }
+                                            />
+                                            <span
+                                                className="input-unit"
+                                                aria-hidden="true"
+                                            >
+                                                %
+                                            </span>
+                                        </div>
+                                    </div>
                                     <div className="button-group">
                                         <button
                                             type="button"
@@ -662,6 +801,8 @@ export function ReviewSummary({
             ? t("warningDcHigh")
             : t("warningPermittedAbovePanels");
 
+    const shownDirection = answeredDirection();
+
     return (
         <div className="review-summary">
             {preview.kind === "loading" && (
@@ -684,7 +825,7 @@ export function ReviewSummary({
 
             {preview.kind === "ready" && (
                 <>
-                    {renderNotice(preview.data)}
+                    {renderNotices(preview.data)}
                     {preview.data.warnings.map((warning) => (
                         <Notice key={warning}>{warningLine(warning)}</Notice>
                     ))}
@@ -695,7 +836,7 @@ export function ReviewSummary({
                 <h3>{t("yourAnswers")}</h3>
                 <dl className="review-grid">
                     <div className="review-row">
-                        <dt>{t("stepHeading.where")}</dt>
+                        <dt>{t("location")}</dt>
                         <dd>
                             <span className="review-value-row">
                                 <span>
@@ -707,7 +848,7 @@ export function ReviewSummary({
                                         type="button"
                                         className="text-button"
                                         aria-label={t("changeSubject", {
-                                            subject: t("stepHeading.where"),
+                                            subject: t("location"),
                                         })}
                                         onClick={() => onEditStep("where")}
                                     >
@@ -723,8 +864,8 @@ export function ReviewSummary({
                             <span className="review-value-row">
                                 <span>
                                     {mountTitle(answers.mount_card)}
-                                    {answers.direction
-                                        ? ` · ${directionTitle(answers.direction)}`
+                                    {shownDirection
+                                        ? ` · ${shownDirection}`
                                         : ""}
                                     {answers.mount_card === "other" &&
                                     answers.mount_other
@@ -761,7 +902,7 @@ export function ReviewSummary({
                                         : ""}
                                     {answers.licence_choice === "licensed" &&
                                     answers.eic
-                                        ? ` · EIC: ${answers.eic}`
+                                        ? ` · ${t("marketCodeLabel")}: ${answers.eic}`
                                         : ""}
                                 </span>
                                 <button
@@ -778,30 +919,108 @@ export function ReviewSummary({
                         </dd>
                     </div>
                     <div className="review-row">
-                        <dt>{t("stepHeading.size")}</dt>
+                        <dt>{t("dcPowerLabel")}</dt>
                         <dd>
                             <span className="review-value-row">
                                 <span>
                                     {answers.dc_capacity_text} {dcUnit}
-                                    {" · "}
-                                    {answers.permitted_power_mode === "enter"
-                                        ? `${answers.permitted_power_text} ${acUnit}`
-                                        : t("notSure")}
-                                    {answers.licence_choice ===
-                                        "unlicensed_own_site" &&
-                                    answers.surplus_to_grid
-                                        ? ` · ${t("surplusShort")}: ${surplusTitle(answers.surplus_to_grid)}`
-                                        : ""}
-                                    {" · "}
-                                    {answers.production_start}
-                                    {" · "}
-                                    {equipmentTitle(answers.site_equipment)}
                                 </span>
                                 <button
                                     type="button"
                                     className="text-button"
                                     aria-label={t("changeSubject", {
-                                        subject: t("stepHeading.size"),
+                                        subject: t("dcPowerLabel"),
+                                    })}
+                                    onClick={() => onEditStep("size")}
+                                >
+                                    {t("change")}
+                                </button>
+                            </span>
+                        </dd>
+                    </div>
+                    <div className="review-row">
+                        <dt>{powerQuestionLabel}</dt>
+                        <dd>
+                            <span className="review-value-row">
+                                <span>
+                                    {answers.permitted_power_mode === "enter"
+                                        ? `${answers.permitted_power_text} ${acUnit}`
+                                        : t("notSure")}
+                                </span>
+                                <button
+                                    type="button"
+                                    className="text-button"
+                                    aria-label={t("changeSubject", {
+                                        subject: powerQuestionLabel,
+                                    })}
+                                    onClick={() => onEditStep("size")}
+                                >
+                                    {t("change")}
+                                </button>
+                            </span>
+                        </dd>
+                    </div>
+                    {answers.licence_choice === "unlicensed_own_site" &&
+                        answers.surplus_to_grid && (
+                            <div className="review-row">
+                                <dt>{t("surplusQuestion")}</dt>
+                                <dd>
+                                    <span className="review-value-row">
+                                        <span>
+                                            {surplusTitle(
+                                                answers.surplus_to_grid,
+                                            )}
+                                        </span>
+                                        <button
+                                            type="button"
+                                            className="text-button"
+                                            aria-label={t("changeSubject", {
+                                                subject: t("surplusQuestion"),
+                                            })}
+                                            onClick={() => onEditStep("size")}
+                                        >
+                                            {t("change")}
+                                        </button>
+                                    </span>
+                                </dd>
+                            </div>
+                        )}
+                    <div className="review-row">
+                        <dt>{t("productionStartLabel")}</dt>
+                        <dd>
+                            <span className="review-value-row">
+                                <span>
+                                    {answers.production_start
+                                        ? format.longDay(
+                                              answers.production_start,
+                                          )
+                                        : ""}
+                                </span>
+                                <button
+                                    type="button"
+                                    className="text-button"
+                                    aria-label={t("changeSubject", {
+                                        subject: t("productionStartLabel"),
+                                    })}
+                                    onClick={() => onEditStep("size")}
+                                >
+                                    {t("change")}
+                                </button>
+                            </span>
+                        </dd>
+                    </div>
+                    <div className="review-row">
+                        <dt>{t("equipmentLabel")}</dt>
+                        <dd>
+                            <span className="review-value-row">
+                                <span>
+                                    {equipmentSummary(answers.site_equipment)}
+                                </span>
+                                <button
+                                    type="button"
+                                    className="text-button"
+                                    aria-label={t("changeSubject", {
+                                        subject: t("equipmentLabel"),
                                     })}
                                     onClick={() => onEditStep("size")}
                                 >
@@ -858,11 +1077,11 @@ export function ReviewSummary({
                                     <div className="review-row">
                                         <dt>{layout("inverterCapacity")}</dt>
                                         <dd>
-                                            {format.recorded(
+                                            {formatPower(
                                                 preview.data
                                                     .inverter_capacity_mw,
-                                            )}
-                                            {"\u00a0MW AC"}{" "}
+                                                " AC",
+                                            )}{" "}
                                             <AssumedBadge
                                                 label={t("assumed")}
                                             />
@@ -872,12 +1091,12 @@ export function ReviewSummary({
                             {preview.data.export_limit_source === "assumed" &&
                                 preview.data.export_limit_mw !== null && (
                                     <div className="review-row">
-                                        <dt>{config("exportLimitLabel")}</dt>
+                                        <dt>{t("exportLimitLabel")}</dt>
                                         <dd>
-                                            {format.recorded(
+                                            {formatPower(
                                                 preview.data.export_limit_mw,
-                                            )}
-                                            {"\u00a0MW"}{" "}
+                                                "",
+                                            )}{" "}
                                             <AssumedBadge
                                                 label={t("assumed")}
                                             />
@@ -888,9 +1107,8 @@ export function ReviewSummary({
                                 answers.mount_card === "ground_fixed") &&
                                 renderFixedAssumptions(preview.data.arrays)}
                         </dl>
-                        {answers.mount_card === "tracker" &&
-                            preview.data.arrays[0] &&
-                            renderTrackerAssumptions(preview.data.arrays[0])}
+                        {preview.data.arrays[0] &&
+                            renderTechnicalAssumptions(preview.data.arrays[0])}
                     </section>
 
                     {preview.data.not_known.length > 0 && (
@@ -903,10 +1121,14 @@ export function ReviewSummary({
                             </ul>
                         </section>
                     )}
+
+                    {preview.data.forecast_unavailable_reason === null && (
+                        <p className="fine review-footer">
+                            {t("reviewFooter")}
+                        </p>
+                    )}
                 </>
             )}
-
-            <p className="fine review-footer">{t("reviewFooter")}</p>
         </div>
     );
 }

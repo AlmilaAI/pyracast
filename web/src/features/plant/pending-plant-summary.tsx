@@ -7,6 +7,7 @@ import { routes } from "@/lib/routes";
 import { Notice } from "@/ui/ui";
 import { useLabel } from "@/ui/vocabulary";
 import { useWorkspaceCapabilities } from "@/ui/workspace-access";
+import { plantPowerUnit } from "@/features/portfolio/power-unit-memory";
 import { resolveForecastNotice } from "./forecast-notice";
 import { formatLayoutDirection } from "./workspace/layout-direction";
 
@@ -49,40 +50,75 @@ export function PendingPlantSummary({
             : config(resolvedNotice.key)
         : null;
 
+    const unit = plantPowerUnit(
+        plant.id,
+        currentRow?.arrays[0]?.placement === "roof" ? "kW" : "MW",
+    );
+    const formatPower = (mw: number, suffix: "p" | "" | " AC"): string => {
+        if (unit === "kW") {
+            const kw = Number((mw * 1000).toPrecision(12));
+            return `${format.recorded(kw)}\u00a0kW${suffix}`;
+        }
+        return `${format.recorded(mw)}\u00a0MW${suffix}`;
+    };
+
     const mountDescription = () => {
-        if (!currentRow?.arrays.length) return layout("notSetYet");
-        return currentRow.arrays
-            .map((array) => {
-                const parts: string[] = [];
-                if (currentRow.arrays.length > 1) {
-                    parts.push(
-                        layout("arrayNumber", { number: array.position }),
-                    );
-                }
-                parts.push(
-                    array.mount === "other" && array.other_description
-                        ? `${layout("mount.other")}: ${array.other_description}`
-                        : layout(`mount.${array.mount}`),
+        const arrays = currentRow?.arrays ?? [];
+        if (!arrays.length) return layout("notSetYet");
+        const first = arrays[0]!;
+        const cardOf = (a: (typeof arrays)[number]) =>
+            a.mount === "single_axis"
+                ? onboarding("mountCard.tracker")
+                : a.mount === "fixed"
+                  ? onboarding(
+                        a.placement === "roof"
+                            ? "mountCard.roof"
+                            : "mountCard.ground_fixed",
+                    )
+                  : layout(`mount.${a.mount}`);
+        if (first.mount === "other") {
+            return first.other_description
+                ? `${onboarding("mountCard.other")}: ${first.other_description}`
+                : onboarding("mountCard.other");
+        }
+        if (
+            arrays.length === 2 &&
+            first.mount === "fixed" &&
+            arrays[1]?.mount === "fixed"
+        ) {
+            const sides = arrays.map((a) => {
+                const side = onboarding(
+                    a.azimuth === 90 || a.position === 1
+                        ? "eastSide"
+                        : "westSide",
                 );
-                if (array.mount !== "other") {
-                    parts.push(layout(`placement.${array.placement}`));
-                }
-                if (array.tilt !== null) {
-                    parts.push(
-                        layout("tilt", { deg: format.recorded(array.tilt) }),
-                    );
-                }
-                if (array.azimuth !== null) {
-                    parts.push(
-                        formatLayoutDirection(
-                            { kind: "facing", azimuth: array.azimuth },
-                            locale,
-                            layout,
-                        ),
-                    );
-                }
-                return parts.join(" · ");
-            })
+                return a.tilt !== null
+                    ? `${side}: ${layout("tilt", { deg: format.recorded(a.tilt) })}`
+                    : side;
+            });
+            return `${cardOf(first)} · ${sides.join(", ")}`;
+        }
+        return arrays
+            .map((a) =>
+                [
+                    arrays.length > 1
+                        ? layout("arrayNumber", { number: a.position })
+                        : "",
+                    cardOf(a),
+                    a.tilt !== null
+                        ? layout("tilt", { deg: format.recorded(a.tilt) })
+                        : "",
+                    a.azimuth !== null
+                        ? formatLayoutDirection(
+                              { kind: "facing", azimuth: a.azimuth },
+                              locale,
+                              layout,
+                          )
+                        : "",
+                ]
+                    .filter(Boolean)
+                    .join(" · "),
+            )
             .join("; ");
     };
 
@@ -107,22 +143,22 @@ export function PendingPlantSummary({
                     {currentRow && (
                         <>
                             <div className="review-row">
-                                <dt>{config("dcCapacityLabel")}</dt>
+                                <dt>{onboarding("dcPowerLabel")}</dt>
                                 <dd>
-                                    {format.recordedQuantity(
+                                    {formatPower(
                                         currentRow.dc_capacity_mw,
-                                        "MWp",
+                                        "p",
                                     )}
                                 </dd>
                             </div>
                             <div className="review-row">
-                                <dt>{config("exportLimitLabel")}</dt>
+                                <dt>{onboarding("exportLimitLabel")}</dt>
                                 <dd>
                                     {currentRow.export_limit_mw === null
                                         ? layout("notKnown")
-                                        : format.recordedQuantity(
+                                        : formatPower(
                                               currentRow.export_limit_mw,
-                                              "MW",
+                                              "",
                                           )}
                                 </dd>
                             </div>
@@ -130,10 +166,10 @@ export function PendingPlantSummary({
                                 <div className="review-row">
                                     <dt>{layout("inverterCapacity")}</dt>
                                     <dd>
-                                        {format.recorded(
+                                        {formatPower(
                                             currentRow.inverter_capacity_mw,
+                                            " AC",
                                         )}
-                                        {"\u00a0MW AC"}
                                     </dd>
                                 </div>
                             )}
@@ -161,19 +197,16 @@ export function PendingPlantSummary({
                         </>
                     )}
                     {currentRegime && (
-                        <>
-                            <div className="review-row">
-                                <dt>{onboarding("stepHeading.licence")}</dt>
-                                <dd>
-                                    {label(
-                                        "LicenceKind",
-                                        currentRegime.licence_kind,
-                                    )}{" "}
-                                    ·{" "}
-                                    {label("SellerKind", currentRegime.seller)}
-                                </dd>
-                            </div>
-                        </>
+                        <div className="review-row">
+                            <dt>{onboarding("stepHeading.licence")}</dt>
+                            <dd>
+                                {label(
+                                    "LicenceKind",
+                                    currentRegime.licence_kind,
+                                )}{" "}
+                                · {label("SellerKind", currentRegime.seller)}
+                            </dd>
+                        </div>
                     )}
                 </dl>
             </section>

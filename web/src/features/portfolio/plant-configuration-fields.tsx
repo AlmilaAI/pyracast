@@ -99,12 +99,14 @@ export function EicField({
     initial = "",
     name = "eic",
     required = false,
+    validateInitial = false,
     inputRef,
     onValueChange,
 }: {
     initial?: string;
     name?: string;
     required?: boolean;
+    validateInitial?: boolean;
     inputRef?: RefObject<HTMLInputElement | null>;
     onValueChange?: (value: string) => void;
 }) {
@@ -113,7 +115,8 @@ export function EicField({
     const ref = useRef<HTMLInputElement>(null);
     const entered = normalizeEic(field.value);
     const result =
-        entered === "" || entered === normalizeEic(initial)
+        entered === "" ||
+        (!validateInitial && entered === normalizeEic(initial))
             ? null
             : checkEic(field.value);
     const refusal =

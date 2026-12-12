@@ -181,6 +181,23 @@ export function PowerAnswer({
                                 {unit}
                             </span>
                         </div>
+                        {warning && (
+                            <span
+                                className="field-hint field-warning"
+                                id={`${id}-warning`}
+                            >
+                                {warning}
+                            </span>
+                        )}
+                        {error && (
+                            <span
+                                className="field-error"
+                                id={`${id}-error`}
+                                role="alert"
+                            >
+                                {error}
+                            </span>
+                        )}
                     </div>
                 )}
                 <label
@@ -202,12 +219,7 @@ export function PowerAnswer({
                     <span className="choice-card-title">{t("notSure")}</span>
                 </label>
             </div>
-            {warning && (
-                <span className="field-hint field-warning" id={`${id}-warning`}>
-                    {warning}
-                </span>
-            )}
-            {error && (
+            {mode !== "enter" && error && (
                 <span className="field-error" id={`${id}-error`} role="alert">
                     {error}
                 </span>
