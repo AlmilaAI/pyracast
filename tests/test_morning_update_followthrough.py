@@ -250,7 +250,7 @@ def test_the_morning_alarm_reads_eligible_live_issues_after_the_deadline(
             monkeypatch,
             at=DUE if case == "late-enrolment" else REFERENCE - timedelta(days=4),
         )
-        if case == "before":
+        if case != "late-enrolment":
             issue_yesterday(facts)
         if case in ("missing", "failure", "catch-up"):
             job = pending_slot(plant, REFERENCE)
@@ -304,7 +304,8 @@ def test_the_morning_alarm_excludes_plants_approved_after_the_reference(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     system, plant = neutral_plant(monkeypatch)
-    enroll(system, plant, monkeypatch, at=REFERENCE - timedelta(days=4))
+    facts = enroll(system, plant, monkeypatch, at=REFERENCE - timedelta(days=4))
+    issue_yesterday(facts)
     assert list(regions_missing_tomorrow(DUE)) == [plant.region_id]
     CollectionJob.objects.filter(binding=system.binding).update(
         scheduled_for=REFERENCE + timedelta(seconds=1)
@@ -606,7 +607,8 @@ def test_an_attention_card_tags_only_its_review_heading(
     monkeypatch: pytest.MonkeyPatch, language: str, missing: str, late: str, tag: str
 ) -> None:
     system, plant = neutral_plant(monkeypatch)
-    enroll(system, plant, monkeypatch, at=REFERENCE - timedelta(days=4))
+    facts = enroll(system, plant, monkeypatch, at=REFERENCE - timedelta(days=4))
+    issue_yesterday(facts)
     healthy_at(system, DUE)
     monkeypatch.setattr(timezone, "now", lambda: DUE)
     for days in range(3):
@@ -965,3 +967,303 @@ def test_console_plant_pages_label_the_latest_forecast(
     assert f'<th scope="col">{label}</th>' in plants
     assert f'<td data-label="{label}">' in plants
     assert f"<dt>{label}</dt>" in review
+
+
+@pytest.mark.parametrize("series", ["open-blend-v2", "open-blend-v3"])
+def test_warmup_and_refused_plants_do_not_alarm_while_issued_plants_alarm_when_missing(
+    monkeypatch: pytest.MonkeyPatch, series: str
+) -> None:
+    from decimal import Decimal
+
+    from dramatiq import Message
+    from dramatiq.brokers.stub import StubBroker
+
+    from pyracast.hosted_weather.models import WeatherHistoryLoad, WeatherHistoryStatus
+    from pyracast.method_forecasts.runtime import deliver_method_issue
+    from pyracast.orchestration.dispatcher import phases
+    from pyracast.orchestration.kinds import METHOD_ISSUE, register_actors
+    from pyracast.plants.capacity import (
+        CapacityArray,
+        Row,
+        StorageSpec,
+        record_capacity,
+    )
+    from pyracast.plants.models import (
+        ArrayPlacement,
+        CapacityOrigin,
+        MethodIssue,
+        MethodIssueStatus,
+        MountKind,
+        StorageCoupling,
+        ThermalClass,
+    )
+    from tests.support.method_issues import HISTORY_FROM, TRACKING_ARRAYS
+
+    def create_issue(
+        facts: PlantMethodFacts,
+        *,
+        version: str,
+        day: date,
+        slot: datetime,
+        origin: MethodIssueOrigin = MethodIssueOrigin.LIVE,
+        status: MethodIssueStatus = MethodIssueStatus.ISSUED,
+        mode: str = "paid",
+    ) -> MethodIssue:
+        return MethodIssue.objects.create(
+            plant=facts.plant,
+            capacity=capacity_of(facts.plant),
+            configuration=facts.plant.current_configuration,
+            facts=facts,
+            version=version,
+            slot_at=slot,
+            reference_at=slot,
+            target_date=day,
+            cutoff_at=slot + timedelta(days=1),
+            issued_at=slot + timedelta(days=1)
+            if origin == MethodIssueOrigin.RETROSPECTIVE
+            else slot,
+            mode=mode,
+            origin=origin,
+            status=status,
+            inputs={},
+            payloads={"30": {}, "60": {}} if status == MethodIssueStatus.ISSUED else None,
+            outage_scenarios={"30": {}, "60": {}} if status == MethodIssueStatus.ISSUED else None,
+            steps=[{}] if status == MethodIssueStatus.ISSUED else None,
+            diagnostics={},
+        )
+
+    system, plant = neutral_plant(monkeypatch)
+    if series == "open-blend-v3":
+        served_arrays = (
+            CapacityArray(
+                dc_share=Decimal("1.000000"),
+                placement=ArrayPlacement.ROOF,
+                mount=MountKind.FIXED,
+                tilt=15.0,
+                azimuth=180.0,
+                gamma_pdc=-0.0035,
+                thermal_class=ThermalClass.SEMI_INTEGRATED,
+            ),
+        )
+    else:
+        served_arrays = TRACKING_ARRAYS
+    facts = enroll(
+        system,
+        plant,
+        monkeypatch,
+        at=REFERENCE - timedelta(days=4),
+        rows=(Row(1, HISTORY_FROM, 70.0, 92.0, arrays=served_arrays),),
+    )
+
+    monkeypatch.setattr(timezone, "now", lambda: DUE)
+    healthy_at(system, DUE)
+    answering_broker(monkeypatch)
+    client, admin = verified_admin()
+    UserLanguagePreference.objects.create(user=admin, language="en")
+
+    # (1a) Open WeatherHistoryLoad -> warming up, no tomorrow_missing alarm.
+    load = WeatherHistoryLoad.objects.create(
+        plant=plant,
+        region_revision=system.region.revision,
+        latitude=system.region.latitude,
+        longitude=system.region.longitude,
+        mode="paid",
+        first_day=HISTORY_FROM,
+        until=DUE,
+        planned=100,
+        calls=10,
+        status=WeatherHistoryStatus.QUEUED,
+        created_at=REFERENCE - timedelta(days=2),
+    )
+    assert list(regions_missing_tomorrow(DUE)) == []
+    report = delivery_health(DUE)
+    assert report.counts["tomorrow_missing"] == 0
+    assert report.counts["plants_not_forecast_yet"] == 1
+    assert report.healthy is True
+    html = client.get("/admin/plants/", {"issue": "plants_not_forecast_yet"}).content.decode()
+    assert "Downloading weather history." in html
+
+    # (1b) Load finished; live rows are still short_meter_history / short_analog_history.
+    load.status = WeatherHistoryStatus.FINISHED
+    load.save(update_fields=("status",))
+    create_issue(
+        facts,
+        version=series,
+        day=DAY,
+        slot=REFERENCE - timedelta(days=2),
+        status=MethodIssueStatus.SHORT_METER_HISTORY,
+    )
+    create_issue(
+        facts,
+        version=series,
+        day=TOMORROW,
+        slot=REFERENCE - timedelta(days=1),
+        status=MethodIssueStatus.SHORT_ANALOG_HISTORY,
+    )
+    assert list(regions_missing_tomorrow(DUE)) == []
+    report = delivery_health(DUE)
+    assert report.counts["tomorrow_missing"] == 0
+    assert report.counts["plants_not_forecast_yet"] == 1
+    assert report.healthy is True
+    html = client.get("/admin/plants/", {"issue": "plants_not_forecast_yet"}).content.decode()
+    assert "Gathering initial history before first forecast." in html
+
+    # (1c) Retrospective ISSUED row and mode="free" live ISSUED row do NOT arm tomorrow_missing.
+    create_issue(
+        facts,
+        version=series,
+        day=DAY - timedelta(days=2),
+        slot=REFERENCE - timedelta(days=3),
+        origin=MethodIssueOrigin.RETROSPECTIVE,
+        status=MethodIssueStatus.ISSUED,
+        mode="paid",
+    )
+    create_issue(
+        facts,
+        version=series,
+        day=DAY,
+        slot=REFERENCE - timedelta(days=1, minutes=30),
+        origin=MethodIssueOrigin.LIVE,
+        status=MethodIssueStatus.ISSUED,
+        mode="free",
+    )
+    assert list(regions_missing_tomorrow(DUE)) == []
+    report = delivery_health(DUE)
+    assert report.counts["tomorrow_missing"] == 0
+    assert report.counts["plants_not_forecast_yet"] == 1
+    assert report.healthy is True
+
+    # First paid live ISSUED row yesterday arms tomorrow_missing and clears warm-up listing.
+    create_issue(
+        facts,
+        version=series,
+        day=DAY,
+        slot=REFERENCE - timedelta(days=1),
+        origin=MethodIssueOrigin.LIVE,
+        status=MethodIssueStatus.ISSUED,
+        mode="paid",
+    )
+    assert list(regions_missing_tomorrow(DUE)) == [plant.region_id]
+    report = delivery_health(DUE)
+    assert report.counts["plants_not_forecast_yet"] == 0
+    assert report.counts["tomorrow_missing"] == 1
+    assert report.healthy is False
+
+    # Saving today's tomorrow paid live ISSUED row clears tomorrow_missing.
+    today_tomorrow_issue = create_issue(
+        facts,
+        version=series,
+        day=TOMORROW,
+        slot=REFERENCE,
+        origin=MethodIssueOrigin.LIVE,
+        status=MethodIssueStatus.ISSUED,
+        mode="paid",
+    )
+    assert list(regions_missing_tomorrow(DUE)) == []
+    report = delivery_health(DUE)
+    assert report.counts["tomorrow_missing"] == 0
+    assert report.healthy is True
+
+    # (2) Previously issued plant edited to a Ruling 3 refusal and later repaired same day.
+    today_tomorrow_issue.delete()
+    record_capacity(
+        plant,
+        (
+            Row(
+                1,
+                HISTORY_FROM,
+                70.0,
+                92.0,
+                arrays=served_arrays,
+                storage=StorageSpec(present=True, coupling=StorageCoupling.AC),
+            ),
+        ),
+        actor=system.admin,
+        origin=CapacityOrigin.PLATFORM,
+        recorded_at=REFERENCE - timedelta(hours=1),
+        revision=capacity_of(plant).revision + 1,
+    )
+    monkeypatch.setattr(timezone, "now", lambda: REFERENCE + timedelta(seconds=5))
+    job = pending_slot(plant, REFERENCE)
+    deliver_method_issue(job.pk)
+    job.refresh_from_db()
+    assert job.status == SlotStatus.FAILED
+    assert job.last_error == MethodIssueStatus.UNSUPPORTED_SITE_EQUIPMENT
+
+    monkeypatch.setattr(timezone, "now", lambda: DUE)
+    report = delivery_health(DUE)
+    assert report.counts["failed_method_jobs"] == 0
+    assert report.counts["tomorrow_missing"] == 0
+    assert report.counts["plants_not_forecast_yet"] == 1
+    assert report.healthy is True
+    html = client.get("/admin/plants/", {"issue": "plants_not_forecast_yet"}).content.decode()
+    assert "Storage is behind the measured meter." in html
+
+    # Same-day repair: no second morning job opens today; tomorrow_missing alarms until next day.
+    later = DUE + timedelta(hours=1)
+    record_capacity(
+        plant,
+        (Row(1, HISTORY_FROM, 70.0, 92.0, arrays=served_arrays),),
+        actor=system.admin,
+        origin=CapacityOrigin.PLATFORM,
+        recorded_at=later,
+        revision=capacity_of(plant).revision + 1,
+    )
+
+    def refresh_health(at: datetime) -> None:
+        for phase in DispatcherPhase.values:
+            record_dispatch_phase(phase, at)
+
+    monkeypatch.setattr(timezone, "now", lambda: later)
+    refresh_health(later)
+    broker = StubBroker()
+    actors = register_actors(broker)
+    try:
+        for name, operation in phases(actors, later):
+            if name == "method":
+                assert not operation().error
+        queue = broker.queues[actors[METHOD_ISSUE.actor].queue_name]
+        assert queue.qsize() == 0
+    finally:
+        broker.close()
+
+    assert MethodSlotJob.objects.filter(plant=plant, slot_at=REFERENCE).count() == 1
+    report = delivery_health(later)
+    assert report.counts["failed_method_jobs"] == 0
+    assert report.counts["plants_not_forecast_yet"] == 0
+    assert report.counts["tomorrow_missing"] == 1
+    assert report.healthy is False
+
+    # Next morning opens a new job and issuing live clears tomorrow_missing.
+    next_due = NEXT_MORNING + timedelta(minutes=20)
+    monkeypatch.setattr(timezone, "now", lambda: NEXT_MORNING + timedelta(seconds=5))
+    broker = StubBroker()
+    actors = register_actors(broker)
+    try:
+        for name, operation in phases(actors, NEXT_MORNING + timedelta(seconds=5)):
+            if name == "method":
+                assert not operation().error
+        queue = broker.queues[actors[METHOD_ISSUE.actor].queue_name]
+        messages = [Message.decode(queue.get_nowait()).args[0] for _ in range(queue.qsize())]
+        assert len(messages) == 1
+    finally:
+        broker.close()
+
+    MethodSlotJob.objects.filter(pk=messages[0]).update(
+        status=SlotStatus.SUCCEEDED, finished_at=NEXT_MORNING + timedelta(minutes=1)
+    )
+    create_issue(
+        facts,
+        version=series,
+        day=TOMORROW + timedelta(days=1),
+        slot=NEXT_MORNING,
+        origin=MethodIssueOrigin.LIVE,
+        status=MethodIssueStatus.ISSUED,
+        mode="paid",
+    )
+    monkeypatch.setattr(timezone, "now", lambda: next_due)
+    refresh_health(next_due)
+    report = delivery_health(next_due)
+    assert report.counts["tomorrow_missing"] == 0
+    assert report.counts["failed_method_jobs"] == 0
+    assert report.healthy is True

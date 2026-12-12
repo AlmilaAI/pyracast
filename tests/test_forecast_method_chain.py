@@ -664,9 +664,67 @@ def test_an_unsupported_mount_never_reaches_a_plane(daytime_weather: HourlyWeath
     from pyracast.forecast_method.chain import hourly_chain
     from pyracast.forecast_method.contract import Mount, Site
 
-    unsupported = replace(_live_tracker(), mount=cast("Mount", object()))
+    unsupported = replace(_live_tracker(), mount=cast(Mount, object()))
 
     with pytest.raises(AssertionError):
         hourly_chain(
             Site(39, 35, 1000), one_layout((unsupported, np.full(2, 100.0))), daytime_weather
         )
+
+
+def test_chain_matches_pvlib_golden_for_fixed_and_multi_array_layouts() -> None:
+    from pyracast.forecast_method.chain import hourly_chain
+    from pyracast.forecast_method.contract import FixedMount, PanelArray, SingleAxisMount, Site
+
+    fixture = Path(__file__).parent / "fixtures" / "forecast_method" / "layout_golden.json"
+    golden = json.loads(fixture.read_text(encoding="utf-8"))
+    assert golden["pvlib"] == "0.16.1"
+
+    days_by_name = {case["name"]: case for case in GOLDEN["chain"]}
+    entries = golden["layouts"]
+    expected_layouts = {
+        "fixed semi-integrated roof",
+        "east-west pair",
+        "three-face roof",
+        "custom single-axis tracker",
+    }
+    seen: set[tuple[str, str]] = set()
+
+    for entry in entries:
+        day_name = entry["day"]
+        layout_name = entry["layout"]
+        seen.add((day_name, layout_name))
+        day_case = days_by_name[day_name]
+        site = Site(**day_case["site"])
+        weather = _weather(day_case["hours"])
+        dc_mw = np.array(day_case["dc_mw"], dtype=float)
+        arrays: list[tuple[PanelArray, FloatArray]] = []
+        for spec in entry["arrays"]:
+            mount: FixedMount | SingleAxisMount
+            if spec["mount"] == "fixed":
+                mount = FixedMount(spec["tilt"], spec["azimuth"])
+            else:
+                mount = SingleAxisMount(
+                    spec["axis_azimuth"], spec["gcr"], spec["max_angle"], spec["backtrack"]
+                )
+            panel = PanelArray(spec["dc_share"], mount, spec["gamma_pdc"], spec["u_c"], spec["u_v"])
+            arrays.append((panel, dc_mw * panel.dc_share))
+        actual = hourly_chain(site, one_layout(*arrays), weather)
+        np.testing.assert_allclose(
+            actual.power_mw,
+            np.array(entry["power_mw"], dtype=float),
+            rtol=0,
+            atol=1e-6,
+            equal_nan=True,
+        )
+        np.testing.assert_allclose(
+            actual.clear_mw,
+            np.array(entry["clear_mw"], dtype=float),
+            rtol=0,
+            atol=1e-6,
+            equal_nan=True,
+        )
+
+    assert seen == {
+        (day_name, layout_name) for day_name in days_by_name for layout_name in expected_layouts
+    }

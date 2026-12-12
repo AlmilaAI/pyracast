@@ -748,6 +748,7 @@ def test_a_single_window_check_keeps_the_reference_and_uses_held_weather(
             capacity_of(morning.facts.plant),
             WINDOW[2],
             Mode.PAID,
+            "net_export",
         )
         configuration = morning.plant.current_configuration
         assert configuration is not None
@@ -770,6 +771,7 @@ def test_each_day_reads_the_newest_run_version_that_covers_it(morning: Morning) 
         capacity_of(morning.facts.plant),
         REFERENCE,
         Mode.PAID,
+        "net_export",
     )
     first = hold_run(ICON, GATE_ICON, REFERENCE, missing=9)
     second = hold_run(ICON, GATE_ICON, WINDOW[1], version=2, missing=33)

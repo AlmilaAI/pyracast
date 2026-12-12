@@ -286,11 +286,6 @@ def _queue_verification(
         return False
     EicVerification.objects.filter(lookup=proposal).delete()
     EicVerification.objects.create(lookup=proposal, available_at=timezone.now(), **values)
-    PlantCodeProposal.objects.filter(pk=proposal.pk).update(
-        manual_error="",
-        manual_candidates=[],
-        operator_verified=False,
-    )
     return True
 
 
@@ -474,7 +469,7 @@ def retry_eic_lookup(
                 VerifiedMeter(connection.eic, connection.provider_plant_id, None, ""),
                 connection.revision,
             )
-        if proposal.outcome == LookupOutcome.PENDING and not proposal.manual_error:
+        if proposal.outcome == LookupOutcome.PENDING:
             return False
         return bool(
             PlantCodeProposal.objects.open()

@@ -131,8 +131,8 @@ def export_inputs(
         MethodIssue.objects.filter(
             plant=plant, slot_at=slot, origin=origin, inputs__has_key="as_of"
         )
-        .select_related("facts", "capacity")
-        .prefetch_related("capacity__rows")
+        .select_related("configuration", "facts", "capacity")
+        .prefetch_related("capacity__rows__arrays", "capacity__rows__stations")
         .order_by("target_date", "version")
     )
     groups: dict[tuple[str, ...], list[MethodIssue]] = {}
@@ -178,8 +178,8 @@ def _stored_lines(plant: Plant, slots: Sequence[Slot]) -> Iterator[dict[str, obj
         Slot(row.target_date, row.slot_at): row
         for row in issue_keys(plant)
         .filter(origin=MethodIssueOrigin.RETROSPECTIVE, slot_at__in=updates)
-        .select_related("facts", "capacity")
-        .prefetch_related("capacity__rows")
+        .select_related("configuration", "facts", "capacity")
+        .prefetch_related("capacity__rows__arrays", "capacity__rows__stations")
     }
     reasons: dict[Slot, str | None] = {}
     for day, update, reason in (

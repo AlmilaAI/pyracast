@@ -30,10 +30,14 @@ and `src/pyracast/plants/`.
   an interval mean into invented day and night parts.
 
 ## Reference power transfer
-- Normalized reference power scales to the plant's DC capacity and clips at the row's inverter capacity, and for
-  a `net_export` meter basis also at the row's export limit: a positive limit clips at that value, `0` clips to
-  zero output (refused on the forecast method path), and `None` (not known) leaves the export limit out, never
+- Normalized reference power scales to the plant's DC capacity and clips at `pyracast.plants.forecasting.power_limit`:
+  the row's inverter capacity, and for a `net_export` meter basis also the row's export limit — a positive limit
+  clips at that value, `0` clips to zero output, and `None` (not known) leaves the export limit out, never
   invented.
+- The forecast method uses its own single cap function (`pyracast.plants.layout.method_cap_mw`): on `net_export`
+  it caps at `min(export_limit_mw, inverter_capacity_mw)` (using `export_limit_mw` when inverter capacity is
+  unknown) and refuses `0` or `None`; on `ac_generation` it caps at `inverter_capacity_mw` and refuses unknown
+  inverter capacity or any declared export limit below inverter capacity (including `0`).
 - Clipping applies to each native interval before hourly aggregation: a mean cannot recover finer clipping.
 
 ## Tracking geometry transfer

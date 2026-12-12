@@ -7,7 +7,7 @@ from .contract import MethodInput, MethodOutput
 type Version = Callable[[MethodInput], MethodOutput]
 
 # Versions under evaluation: the replay may run them; the morning never imports or issues them.
-CANDIDATES: Mapping[str, Version] = MappingProxyType({"open-blend-v3": method.open_blend_v3})
+CANDIDATES: Mapping[str, Version] = MappingProxyType({})
 
 
 def replayable_versions() -> dict[str, Version]:

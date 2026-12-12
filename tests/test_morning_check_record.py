@@ -23,6 +23,7 @@ def test_the_final_window_check_reports_late_weather_after_the_clock_steps_back(
         PlantCapacity(),
         reference,
         Mode.PAID,
+        "net_export",
     )
     run = RunCheck(member, gate_run(member, reference), day, RunOutcome.REFUSED, None, True)
     check = MorningCheck(
@@ -50,6 +51,7 @@ def test_the_previous_cycle_cannot_replace_the_gate_in_the_check_record(
         PlantCapacity(),
         reference,
         Mode.PAID,
+        "net_export",
     )
     gate = RunCheck(member, gate_run(member, reference), day, RunOutcome.EMPTY, None, True)
     extra = RunCheck(member, evening, day, substitute, 1, True)

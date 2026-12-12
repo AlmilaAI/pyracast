@@ -99,8 +99,8 @@ PRESENTATION: Mapping[str, Presentation] = {
     "plants_not_forecast_yet": Presentation(
         gettext_lazy("Plants not forecast yet"),
         gettext_lazy(
-            "The layout, export limit or site equipment is not forecast yet. "
-            "Open the plant to review its layout."
+            "The plant's layout, limit or equipment is not forecast yet, or it is still "
+            "gathering initial history. Open the plant to review it."
         ),
         PLANTS,
         "review",

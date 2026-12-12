@@ -901,6 +901,7 @@ test("a staged change keeps the revision its editor opened on", () => {
         day: DAY,
         reason: "",
         send: { status: "idle" },
+        batchPreview: { status: "idle" },
         items: [
             {
                 key: EIGHT,
@@ -1010,6 +1011,7 @@ test("rows of a day reconcile the editor by the viewer's access", () => {
         quality: "valid",
         opened: { energy: "2", quality: "valid" },
         expectedRevision: null,
+        revertEffective: null,
     };
     const closed: Editor = { status: "closed" };
     const rows = [row(DAY, 8)];
@@ -1168,10 +1170,24 @@ test("an answer to a repeat decides the write whose answer was lost unless it is
 });
 
 test("a revert whose answer was lost can be sent again after the rows show it applied", () => {
+    const initialOutcome = {
+        intervals: [
+            {
+                starts_at: adminRows(DAY)[1]!.starts_at,
+                ends_at: adminRows(DAY)[1]!.ends_at,
+                energy_mwh: 2,
+                quality: "valid" as const,
+                source_kind: "meter" as const,
+                provisional: false,
+            },
+        ],
+        token: "v1:meter-2",
+    };
     const rows = adminRows(DAY).map((row) => ({
         ...row,
         revision_id: 3,
         can_revert: true,
+        revert_effective: initialOutcome,
     }));
     const opened = apply(
         { screen: initialScreen(DAY, "direct"), rows },
@@ -1183,6 +1199,7 @@ test("a revert whose answer was lost can be sent again after the rows show it ap
         ...row,
         revision_id: 4,
         can_revert: false,
+        revert_effective: null,
     }));
     const again = apply(
         {
@@ -1198,7 +1215,11 @@ test("a revert whose answer was lost can be sent again after the rows show it ap
     expect(again.screen.editor).toMatchObject({
         status: "saving",
         expectedRevision: 3,
-        write: { action: "revert" },
+        revertEffective: initialOutcome,
+        write: {
+            action: "revert",
+            change: { expected_revert_token: "v1:meter-2" },
+        },
     });
     const fresh = apply(
         { screen: initialScreen(DAY, "direct"), rows: reverted },
@@ -1206,6 +1227,86 @@ test("a revert whose answer was lost can be sent again after the rows show it ap
         { type: "save", row: reverted[1]!, action: "revert" },
     );
     expect(fresh.screen.editor.status).toBe("editing");
+});
+
+test("reloading after a revert refusal refreshes the displayed post-undo outcome and token", () => {
+    const firstRow = adminRows(DAY)[1]!;
+    const before = {
+        intervals: [
+            {
+                starts_at: firstRow.starts_at,
+                ends_at: firstRow.ends_at,
+                energy_mwh: 2,
+                quality: "valid" as const,
+                source_kind: "meter" as const,
+                provisional: true,
+            },
+        ],
+        token: "v1:provisional-2",
+    };
+    const after = {
+        intervals: [
+            {
+                starts_at: firstRow.starts_at,
+                ends_at: firstRow.ends_at,
+                energy_mwh: 3,
+                quality: "valid" as const,
+                source_kind: "meter" as const,
+                provisional: false,
+            },
+        ],
+        token: "v1:settlement-3",
+    };
+    const rowsBefore = adminRows(DAY).map((row) => ({
+        ...row,
+        revision_id: 3,
+        can_revert: true,
+        revert_effective: before,
+    }));
+    const refused = apply(
+        { screen: initialScreen(DAY, "direct"), rows: rowsBefore },
+        { type: "open", row: rowsBefore[1]! },
+        { type: "save", row: rowsBefore[1]!, action: "revert" },
+        {
+            type: "saveFailed",
+            error: new ApiError("Production changed.", { status: 409 }),
+            implausible: false,
+        },
+    );
+    const rowsAfter = rowsBefore.map((row) => ({
+        ...row,
+        revert_effective: after,
+    }));
+    const reloaded = apply(refused, { type: "reload" });
+    const read: Step = {
+        rows: rowsAfter,
+        screen: reduceScreen(reloaded.screen, {
+            type: "rowsLoaded",
+            day: DAY,
+            history: history(rowsAfter),
+        }),
+    };
+    expect(read.screen.editor).toMatchObject({
+        status: "editing",
+        reloaded: true,
+        expectedRevision: 3,
+        revertEffective: after,
+    });
+    const confirmed = apply(read, {
+        type: "save",
+        row: rowsAfter[1]!,
+        action: "revert",
+    });
+    expect(confirmed.screen.editor).toMatchObject({
+        status: "saving",
+        write: {
+            action: "revert",
+            change: {
+                expected_revision_id: 3,
+                expected_revert_token: "v1:settlement-3",
+            },
+        },
+    });
 });
 
 const lostSet = (revision: number) => {
@@ -1525,4 +1626,90 @@ test("input counts as unsent while a staged proposal is not on its way or lost, 
         });
     expect(unsentInput(failed(lostAnswer()))).toBe(false);
     expect(unsentInput(failed(new ApiError("Refused.")))).toBe(true);
+});
+
+test("staging multiple items with a removal gates send on batch preview until ready or unstaged to one", () => {
+    const first = row(DAY, 14, {
+        starts_at: `${DAY}T14:00:00Z`,
+        ends_at: `${DAY}T14:30:00Z`,
+        revision_id: 11,
+        can_propose_revert: true,
+        revert_effective: { intervals: [], token: "v1:empty" },
+    });
+    const second = row(DAY, 14, {
+        starts_at: `${DAY}T14:30:00Z`,
+        ends_at: `${DAY}T15:00:00Z`,
+        revision_id: 12,
+        can_propose_revert: true,
+        revert_effective: { intervals: [], token: "v1:empty" },
+    });
+    const rows = [first, second];
+    const oneStaged = [
+        { type: "open", row: first } as const,
+        { type: "stage", row: first, action: "revert" } as const,
+    ].reduce(reduceScreen, initialScreen(DAY, "propose"));
+    expect(oneStaged.draft?.batchPreview).toEqual({ status: "idle" });
+    expect(controls(oneStaged, rows).send).toBe(true);
+
+    const bothStaged = [
+        { type: "open", row: second } as const,
+        { type: "stage", row: second, action: "revert" } as const,
+    ].reduce(reduceScreen, oneStaged);
+    expect(bothStaged.draft?.batchPreview.status).toBe("loading");
+    expect(controls(bothStaged, rows).send).toBe(false);
+    const sig =
+        bothStaged.draft?.batchPreview.status === "loading"
+            ? bothStaged.draft.batchPreview.signature
+            : "";
+
+    // Stale preview response for an older signature is ignored.
+    const ignored = reduceScreen(bothStaged, {
+        type: "previewLoaded",
+        signature: "stale-signature",
+        outcomes: {},
+    });
+    expect(ignored).toBe(bothStaged);
+
+    const restored = {
+        intervals: [
+            {
+                starts_at: `${DAY}T14:00:00Z`,
+                ends_at: `${DAY}T15:00:00Z`,
+                energy_mwh: 5,
+                quality: "valid" as const,
+                source_kind: "meter" as const,
+                provisional: false,
+            },
+        ],
+        token: "v1:meter-5",
+    };
+    const ready = reduceScreen(bothStaged, {
+        type: "previewLoaded",
+        signature: sig,
+        outcomes: {
+            [intervalKey(first)]: restored,
+            [intervalKey(second)]: restored,
+        },
+    });
+    expect(ready.draft?.batchPreview.status).toBe("ready");
+    expect(controls(ready, rows).send).toBe(true);
+
+    const reloading = reduceScreen(ready, { type: "reloadPreview" });
+    expect(reloading.draft?.batchPreview.status).toBe("loading");
+    expect(controls(reloading, rows).send).toBe(false);
+
+    const failed = reduceScreen(reloading, {
+        type: "previewFailed",
+        signature: sig,
+        error: new ApiError("Changed."),
+    });
+    expect(failed.draft?.batchPreview.status).toBe("failed");
+    expect(controls(failed, rows).send).toBe(false);
+
+    const backToOne = reduceScreen(failed, {
+        type: "remove",
+        key: intervalKey(second),
+    });
+    expect(backToOne.draft?.batchPreview).toEqual({ status: "idle" });
+    expect(controls(backToOne, rows).send).toBe(true);
 });

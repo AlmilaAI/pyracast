@@ -5392,6 +5392,125 @@
                 }
             }
         },
+        "/api/tenants/{tenant_id}/regions/{region_id}/plants/{plant_id}/production/changes/preview/": {
+            "post": {
+                "operationId": "tenants_regions_plants_production_changes_preview_create",
+                "parameters": [
+                    {
+                        "in": "path",
+                        "name": "plant_id",
+                        "schema": {
+                            "type": "integer"
+                        },
+                        "required": true
+                    },
+                    {
+                        "in": "path",
+                        "name": "region_id",
+                        "schema": {
+                            "type": "integer"
+                        },
+                        "required": true
+                    },
+                    {
+                        "in": "path",
+                        "name": "tenant_id",
+                        "schema": {
+                            "type": "integer"
+                        },
+                        "required": true
+                    }
+                ],
+                "tags": ["tenants"],
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/ProductionChangesPreviewInput"
+                            }
+                        }
+                    },
+                    "required": true
+                },
+                "security": [
+                    {
+                        "cookieAuth": []
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ProductionChangesPreviewOutput"
+                                }
+                            }
+                        },
+                        "description": ""
+                    },
+                    "400": {
+                        "description": "The request input was refused.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Sign-in is required.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Access was refused.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "The addressed item or page does not exist.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "415": {
+                        "description": "Send the request as JSON.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "default": {
+                        "description": "API failure.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
         "/api/tenants/{tenant_id}/regions/{region_id}/plants/{plant_id}/production/preview/": {
             "post": {
                 "operationId": "tenants_regions_plants_production_preview_create",
@@ -8107,6 +8226,17 @@
                     }
                 },
                 "required": ["forecast_id", "mode", "options", "rule"]
+            },
+            "ForecastUnavailableReasonEnum": {
+                "enum": [
+                    "unsupported_mounting",
+                    "undeclared_array_direction",
+                    "unsupported_export_limit",
+                    "missing_inverter_capacity",
+                    "unsupported_site_equipment"
+                ],
+                "type": "string",
+                "description": "* `unsupported_mounting` - Unsupported mounting\n* `undeclared_array_direction` - Array direction not declared\n* `unsupported_export_limit` - Unsupported export limit\n* `missing_inverter_capacity` - Inverter capacity not known\n* `unsupported_site_equipment` - Unsupported site equipment"
             },
             "FoundPlantCodeProposalOutput": {
                 "type": "object",
@@ -11164,8 +11294,16 @@
                             }
                         ]
                     },
-                    "forecast_available": {
-                        "type": "boolean"
+                    "forecast_unavailable_reason": {
+                        "nullable": true,
+                        "oneOf": [
+                            {
+                                "$ref": "#/components/schemas/ForecastUnavailableReasonEnum"
+                            },
+                            {
+                                "$ref": "#/components/schemas/NullEnum"
+                            }
+                        ]
                     },
                     "production_start": {
                         "type": "string",
@@ -11173,7 +11311,7 @@
                     }
                 },
                 "required": [
-                    "forecast_available",
+                    "forecast_unavailable_reason",
                     "inverter_capacity_mw",
                     "measurement_basis",
                     "mounting_type",
@@ -11329,7 +11467,29 @@
                 "type": "string",
                 "description": "* `set` - Set\n* `revert` - Revert"
             },
-            "ProductionChangeRow": {
+            "ProductionChangePreviewOutput": {
+                "type": "object",
+                "properties": {
+                    "starts_at": {
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    "ends_at": {
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    "revert_effective": {
+                        "allOf": [
+                            {
+                                "$ref": "#/components/schemas/RevertOutcomeOutput"
+                            }
+                        ],
+                        "nullable": true
+                    }
+                },
+                "required": ["ends_at", "revert_effective", "starts_at"]
+            },
+            "ProductionChangePreviewRow": {
                 "type": "object",
                 "properties": {
                     "starts_at": {
@@ -11373,6 +11533,86 @@
                     "expected_revision_id",
                     "starts_at"
                 ]
+            },
+            "ProductionChangeRow": {
+                "type": "object",
+                "properties": {
+                    "starts_at": {
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    "ends_at": {
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    "expected_revision_id": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "nullable": true
+                    },
+                    "action": {
+                        "$ref": "#/components/schemas/ProductionChangeActionEnum"
+                    },
+                    "energy": {
+                        "type": "number",
+                        "format": "double",
+                        "minimum": 0
+                    },
+                    "quality": {
+                        "allOf": [
+                            {
+                                "$ref": "#/components/schemas/ObservationQualityEnum"
+                            }
+                        ],
+                        "default": "valid"
+                    },
+                    "source": {
+                        "type": "string",
+                        "default": "operator",
+                        "maxLength": 200
+                    },
+                    "expected_revert_token": {
+                        "type": "string",
+                        "maxLength": 100
+                    }
+                },
+                "required": [
+                    "action",
+                    "ends_at",
+                    "expected_revision_id",
+                    "starts_at"
+                ]
+            },
+            "ProductionChangesPreviewInput": {
+                "type": "object",
+                "properties": {
+                    "configuration_id": {
+                        "type": "integer",
+                        "minimum": 1
+                    },
+                    "unit": {
+                        "$ref": "#/components/schemas/UnitEnum"
+                    },
+                    "changes": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/ProductionChangePreviewRow"
+                        }
+                    }
+                },
+                "required": ["changes", "configuration_id", "unit"]
+            },
+            "ProductionChangesPreviewOutput": {
+                "type": "object",
+                "properties": {
+                    "changes": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/ProductionChangePreviewOutput"
+                        }
+                    }
+                },
+                "required": ["changes"]
             },
             "ProductionCommitInput": {
                 "type": "object",
@@ -11615,7 +11855,7 @@
                     "revert_effective": {
                         "allOf": [
                             {
-                                "$ref": "#/components/schemas/ProductionValueOutput"
+                                "$ref": "#/components/schemas/RevertOutcomeOutput"
                             }
                         ],
                         "nullable": true
@@ -11737,6 +11977,14 @@
                         "allOf": [
                             {
                                 "$ref": "#/components/schemas/ProductionValueOutput"
+                            }
+                        ],
+                        "nullable": true
+                    },
+                    "revert_effective": {
+                        "allOf": [
+                            {
+                                "$ref": "#/components/schemas/RevertOutcomeOutput"
                             }
                         ],
                         "nullable": true
@@ -13297,6 +13545,55 @@
                     }
                 }
             },
+            "RevertIntervalOutput": {
+                "type": "object",
+                "properties": {
+                    "starts_at": {
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    "ends_at": {
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    "energy_mwh": {
+                        "type": "number",
+                        "format": "double"
+                    },
+                    "quality": {
+                        "$ref": "#/components/schemas/ObservationQualityEnum"
+                    },
+                    "source_kind": {
+                        "$ref": "#/components/schemas/SourceKindEnum"
+                    },
+                    "provisional": {
+                        "type": "boolean"
+                    }
+                },
+                "required": [
+                    "ends_at",
+                    "energy_mwh",
+                    "provisional",
+                    "quality",
+                    "source_kind",
+                    "starts_at"
+                ]
+            },
+            "RevertOutcomeOutput": {
+                "type": "object",
+                "properties": {
+                    "intervals": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/RevertIntervalOutput"
+                        }
+                    },
+                    "token": {
+                        "type": "string"
+                    }
+                },
+                "required": ["intervals", "token"]
+            },
             "RevisionInput": {
                 "type": "object",
                 "properties": {
@@ -13649,6 +13946,11 @@
                 "enum": ["first_kgup", "company"],
                 "type": "string",
                 "description": "* `first_kgup` - first_kgup\n* `company` - company"
+            },
+            "SourceKindEnum": {
+                "enum": ["earlier_entered", "meter"],
+                "type": "string",
+                "description": "* `earlier_entered` - earlier_entered\n* `meter` - meter"
             },
             "StaleReasonEnum": {
                 "enum": ["collection_overdue"],

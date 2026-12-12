@@ -7,6 +7,8 @@
 | `open_blend_parity.manifest.json` | SHA-256 and byte counts for both data files, hashes of the generating code, library versions, and the time written. |
 | `chain_golden.json` | Reference solar positions, daylight flags and plant chain matrices at synthetic sites; `FORECAST_METHOD.md`, "Weather-to-power chain", describes them. |
 | `chain_golden.manifest.json` | SHA-256 and byte count of `chain_golden.json` and hashes of the generating code. |
+| `layout_golden.json` | Reference `pvlib 0.16.1` `power_mw` and `clear_mw` matrices for fixed semi-integrated roof, east-west pair, three-face roof and custom single-axis tracker on the `chain_golden.json` weather days. |
+| `layout_golden.manifest.json` | SHA-256 and byte count of `layout_golden.json`, generator and input hashes, and locked library versions. |
 
 The tests check each data file's SHA-256 hash and byte count against its manifest and enforce the size limits.
 

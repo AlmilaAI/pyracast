@@ -82,6 +82,12 @@ def test_replayed_production_change_answers_exactly_as_the_first_call(
     assert replay.json() == first.json()
     assert first.json()["created"] == 1
     head = first.json()["ids"][0]
+    history = client.get(
+        production_url(system, plant),
+        {"start_date": DAY.isoformat(), "end_date": DAY.isoformat(), "native_intervals": "true"},
+    )
+    assert history.status_code == 200
+    token = history.json()["intervals"][0]["revert_effective"]["token"]
     revert = {
         "configuration_id": plant.current_configuration_id,
         "unit": "MWh",
@@ -91,6 +97,7 @@ def test_replayed_production_change_answers_exactly_as_the_first_call(
                 "ends_at": (start + timedelta(hours=1)).isoformat(),
                 "expected_revision_id": head,
                 "action": "revert",
+                "expected_revert_token": token,
             }
         ],
     }

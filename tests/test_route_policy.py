@@ -123,6 +123,7 @@ POLICIES: dict[str, dict[str, tuple[str, str | None]]] = {
     PLANT + "production-source/": {"GET": (MEMBER, None)},
     PLANT + "production/": {"GET": (MEMBER, None)},
     PLANT + "production/changes/": {"POST": (ADMIN, IMPORT)},
+    PLANT + "production/changes/preview/": {"POST": (MEMBER, None)},
     PLANT + "production/preview/": {"POST": (ADMIN, IMPORT)},
     PLANT + "regime/": {"POST": (ADMIN, None)},
 }
@@ -198,6 +199,7 @@ ANSWERS: dict[str, dict[str, tuple[int, str | None]]] = {
     PLANT + "production-source/": {"GET": OK},
     PLANT + "production/": {"GET": OK},
     PLANT + "production/changes/": {"POST": INVALID},
+    PLANT + "production/changes/preview/": {"POST": INVALID},
     PLANT + "production/preview/": {"POST": INVALID},
     PLANT + "regime/": {"POST": INVALID},
 }

@@ -63,6 +63,7 @@ export function CapacityList({
     timezone,
     productionStart,
     permitted,
+    canEnterInverterCapacity,
     onSaved,
     onChanged,
 }: {
@@ -71,6 +72,7 @@ export function CapacityList({
     timezone: string;
     productionStart: string;
     permitted: boolean;
+    canEnterInverterCapacity: boolean;
     onSaved: SavePlant;
     onChanged: () => Promise<unknown>;
 }) {
@@ -136,7 +138,8 @@ export function CapacityList({
     const replacesRow =
         active?.row && rows.some((row) => row.entry === active.row?.entry);
     const hasCurrent = rows.some((row) => row.state === "current");
-    const forecastAvailable = plant.parameters?.forecast_available ?? true;
+    const forecastUnavailableReason =
+        plant.parameters?.forecast_unavailable_reason ?? null;
 
     return (
         <section className="panel capacity-panel" ref={panel}>
@@ -181,7 +184,12 @@ export function CapacityList({
                                 {row.state === "current" && (
                                     <InForceLayout
                                         row={row}
-                                        forecastAvailable={forecastAvailable}
+                                        forecastUnavailableReason={
+                                            forecastUnavailableReason
+                                        }
+                                        canEnterInverterCapacity={
+                                            canEnterInverterCapacity
+                                        }
                                     />
                                 )}
                             </Fragment>
@@ -192,7 +200,12 @@ export function CapacityList({
                               <InForceLayout
                                   key="in-force-empty"
                                   row={undefined}
-                                  forecastAvailable={forecastAvailable}
+                                  forecastUnavailableReason={
+                                      forecastUnavailableReason
+                                  }
+                                  canEnterInverterCapacity={
+                                      canEnterInverterCapacity
+                                  }
                               />,
                           ]
                         : []),

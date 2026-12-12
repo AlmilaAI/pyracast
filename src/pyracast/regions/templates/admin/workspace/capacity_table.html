@@ -22,7 +22,14 @@
         <td data-label="{% translate "Panel capacity (MWp)" %}">{{ row.dc_capacity_mw|capacity_number }}</td>
         <td data-label="{% translate "Inverter capacity (MW AC)" %}">{{ row.inverter_capacity_mw|capacity_number }}</td>
         <td data-label="{% translate "Inverter stations" %}">{{ row.inverter_station_count|default_if_none:"—" }}</td>
-        <td data-label="{% translate "Layout" %}">{{ row|layout_summary }}</td>
+        <td data-label="{% translate "Layout" %}">
+          {{ row|layout_summary }}
+          {% if row.storage.present is None or row.other_generation.present is None %}
+            <div class="row-meta">
+              {% if row.storage.present is None %}{% translate "Storage" %}: {% translate "Not known (assumed absent)" %}{% endif %}{% if row.storage.present is None and row.other_generation.present is None %} · {% endif %}{% if row.other_generation.present is None %}{% translate "Other generation" %}: {% translate "Not known (assumed absent)" %}{% endif %}
+            </div>
+          {% endif %}
+        </td>
         {% if region and not in_capacity_form %}<td data-label="{% translate "Actions" %}"><a class="btn btn--quiet" href="{% url 'admin:workspace_plant_layout' region.pk row.entry %}">{% translate "Edit layout" %}</a></td>{% endif %}
       </tr>{% endfor %}</tbody>
     </table>

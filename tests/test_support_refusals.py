@@ -156,6 +156,7 @@ def test_a_visit_refuses_writes_while_editing_is_off_without_changing_customer_d
         ("POST", screens.paths()["decided"] + "seen/", {}),
         ("POST", tenant_url + "change-requests/seen/", {}),
         ("POST", plant_url + "production/changes/", changes),
+        ("POST", plant_url + "production/changes/preview/", changes),
         (
             "POST",
             plant_url + "production/preview/",

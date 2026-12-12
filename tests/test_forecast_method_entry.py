@@ -365,17 +365,16 @@ def test_forecast_returns_each_utc_hour_of_a_daylight_saving_transition_once(
     assert all(hour.start.tzinfo is UTC for hour in actual.hours)
 
 
-def test_open_blend_v3_is_a_replayable_candidate_and_only_open_blend_v2_is_issued(
+def test_open_blend_v2_and_v3_are_issued_and_replayable_versions(
     full_inputs: MethodInput,
 ) -> None:
     from pyracast.forecast_method.candidates import CANDIDATES, replayable_versions
     from pyracast.forecast_method.method import VERSIONS
 
-    assert set(VERSIONS) == {VERSION}
-    assert set(CANDIDATES) == {CANDIDATE}
+    assert set(VERSIONS) == {VERSION, CANDIDATE}
+    assert set(CANDIDATES) == set()
     assert set(replayable_versions()) == {VERSION, CANDIDATE}
-    with pytest.raises(ValueError, match=f"Unknown forecast version: {CANDIDATE}"):
-        method.forecast(CANDIDATE, full_inputs)
+    assert method.forecast(CANDIDATE, full_inputs).version == CANDIDATE
 
 
 def _parity_inputs(parity: ParityFixture, name: str) -> MethodInput:
@@ -447,7 +446,7 @@ def test_a_candidate_version_is_replayable_and_never_issued(
     with pytest.raises(ValueError, match="Unknown forecast version: candidate-v0"):
         method.forecast("candidate-v0", inputs)
     assert candidates.replay_forecast("candidate-v0", inputs) is output
-    assert set(candidates.replayable_versions()) == {VERSION, "candidate-v0"}
+    assert set(candidates.replayable_versions()) == {VERSION, CANDIDATE, "candidate-v0"}
     with pytest.raises(ValueError, match="Unknown forecast version: elsewhere"):
         candidates.replay_forecast("elsewhere", inputs)
 

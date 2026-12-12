@@ -1238,7 +1238,7 @@ SCHEMA_OBJECTS: tuple[SchemaObject, ...] = (
         "guard_productionobservation_revision",
         _OBSERVATION_GUARD,
         ("plants", "0003_lease_check_and_observation_trigger"),
-        (BodyRevision(_OBSERVATION_GUARD_BEFORE_CODE_RUN, ("plants", "0028_plant_code_run")),),
+        (BodyRevision(_OBSERVATION_GUARD_BEFORE_CODE_RUN, ("plants", "0029_plant_code_run")),),
     ),
     RowTrigger(
         "remindermemberrole_workspace_guard",
@@ -1254,7 +1254,7 @@ SCHEMA_OBJECTS: tuple[SchemaObject, ...] = (
         ("regime_id", "plant_id"),
         "plants_plantregime",
         ("id", "plant_id"),
-        ("plants", "0029_plant_regime"),
+        ("plants", "0030_plant_regime"),
     ),
     CompositeForeignKey(
         "plantconsumptionsite_row_plant_fk",
@@ -1262,7 +1262,7 @@ SCHEMA_OBJECTS: tuple[SchemaObject, ...] = (
         ("regime_row_id", "plant_id"),
         "plants_plantregimerow",
         ("id", "plant_id"),
-        ("plants", "0029_plant_regime"),
+        ("plants", "0030_plant_regime"),
     ),
     CompositeForeignKey(
         "balancegroupmembership_participant_tenant_fk",
@@ -1270,19 +1270,19 @@ SCHEMA_OBJECTS: tuple[SchemaObject, ...] = (
         ("participant_id", "tenant_id"),
         "plants_marketparticipant",
         ("id", "tenant_id"),
-        ("plants", "0029_plant_regime"),
+        ("plants", "0030_plant_regime"),
     ),
-    _immutable("plants_plantregime", "Plant regime revisions", ("plants", "0029_plant_regime")),
-    _immutable("plants_plantregimerow", "Plant regime rows", ("plants", "0029_plant_regime")),
+    _immutable("plants_plantregime", "Plant regime revisions", ("plants", "0030_plant_regime")),
+    _immutable("plants_plantregimerow", "Plant regime rows", ("plants", "0030_plant_regime")),
     _immutable(
         "plants_plantconsumptionsite",
         "Plant consumption sites",
-        ("plants", "0029_plant_regime"),
+        ("plants", "0030_plant_regime"),
     ),
     _immutable(
         "plants_plantregimeevidence",
         "Plant regime evidence records",
-        ("plants", "0029_plant_regime"),
+        ("plants", "0030_plant_regime"),
     ),
     RowTrigger(
         "plantconsumptionsite_unlicensed_guard",
@@ -1290,7 +1290,7 @@ SCHEMA_OBJECTS: tuple[SchemaObject, ...] = (
         "BEFORE INSERT",
         "guard_plantconsumptionsite_unlicensed",
         _CONSUMPTION_SITE_UNLICENSED_GUARD,
-        ("plants", "0029_plant_regime"),
+        ("plants", "0030_plant_regime"),
     ),
     RowTrigger(
         "balancegroupmembership_identity_guard",
@@ -1298,7 +1298,7 @@ SCHEMA_OBJECTS: tuple[SchemaObject, ...] = (
         "BEFORE INSERT OR UPDATE",
         "guard_balancegroupmembership_identity",
         _BALANCE_GROUP_IDENTITY_GUARD,
-        ("plants", "0029_plant_regime"),
+        ("plants", "0030_plant_regime"),
     ),
 )
 

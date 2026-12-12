@@ -1046,6 +1046,9 @@ msgstr "Tamamlandı"
 msgid "Done: %(done)s of %(total)s"
 msgstr "Biten: %(done)s / %(total)s"
 
+msgid "Downloading weather history."
+msgstr "Hava durumu geçmişi indiriliyor."
+
 msgid "Drop a Solcast file here or choose a file"
 msgstr "Solcast dosyasını buraya bırakın veya dosya seçin"
 
@@ -1514,20 +1517,17 @@ msgstr ""
 "Tahmin güncellemeleri kayıtlı hava verisiyle sürüyor. Hava verisi anahtarını"
 " sistem sorumlusu değiştirmelidir."
 
-msgid "Forecasts are not yet available for fixed panels."
-msgstr "Sabit paneller için henüz tahmin yapılmıyor."
-
 msgid "Forecasts are not yet available for plants at this location."
 msgstr "Bu konumdaki santraller için henüz tahmin yapılmıyor."
-
-msgid "Forecasts are not yet available for this layout."
-msgstr "Bu düzen için henüz tahmin yapılmıyor."
 
 msgid "From"
 msgstr "Başlangıç"
 
 msgid "From %(first)s · %(basis)s"
 msgstr "%(first)s tarihinden itibaren · %(basis)s"
+
+msgid "Gathering initial history before first forecast."
+msgstr "İlk tahmin için başlangıç geçmişi toplanıyor."
 
 msgid "Generation estimates for past days"
 msgstr "Geçmiş günler için üretim tahmini"
@@ -1809,10 +1809,6 @@ msgstr "Düzen henüz tahmin edilmiyor."
 
 msgid "Layout saved."
 msgstr "Düzen kaydedildi."
-
-msgid "Layout, export limit or site equipment is not forecast yet."
-msgstr ""
-"Düzen, şebekeye veriş sınırı veya saha donanımı henüz tahmin edilmiyor."
 
 msgid "Leave empty to list market units for this organization."
 msgstr "Bu kuruluşun piyasa birimlerini listelemek için boş bırakın."
@@ -2309,6 +2305,9 @@ msgstr "Tanımlanmamış"
 
 msgid "Not known"
 msgstr "Bilinmiyor"
+
+msgid "Not known (assumed absent)"
+msgstr "Bilinmiyor (yok varsayılır)"
 
 msgid "Not known whether sent"
 msgstr "Gönderildiği belli değil"
@@ -3688,9 +3687,6 @@ msgstr "Depolama"
 msgid "Storage on site"
 msgstr "Sahada depolama"
 
-msgid "Storage or other generation is present on site."
-msgstr "Sahada depolama veya başka üretim bulunuyor."
-
 msgid "Submitted"
 msgstr "Başvuru tarihi:"
 
@@ -3865,13 +3861,6 @@ msgid "The latest market answer did not match what the collection reads."
 msgstr "Son piyasa yanıtı toplamanın okuduğu biçimle uyuşmadı."
 
 msgid ""
-"The layout, export limit or site equipment is not forecast yet. Open the "
-"plant to review its layout."
-msgstr ""
-"Düzen, şebekeye veriş sınırı veya saha donanımı henüz tahmin edilmiyor. "
-"Düzeni incelemek için santrali açın."
-
-msgid ""
 "The mail server's acceptance is unknown. Confirm with the mail provider "
 "before a manual resend."
 msgstr ""
@@ -3998,6 +3987,13 @@ msgstr "Santral incelemede başlar."
 
 msgid "The plant will need approval again at its new location."
 msgstr "Santralin yeni konumunda yeniden onaylanması gerekir."
+
+msgid ""
+"The plant's layout, limit or equipment is not forecast yet, or it is still "
+"gathering initial history. Open the plant to review it."
+msgstr ""
+"Santralin düzeni, sınırı veya donanımı henüz tahmin edilmiyor ya da ilk "
+"geçmişini topluyor. İncelemek için santrali açın."
 
 msgid ""
 "The plant's location changed in the meantime. Check the current location and"

@@ -36,6 +36,7 @@ from pyracast.method_forecasts.grid_cells import grid_cell_changes
 from pyracast.method_forecasts.models import MethodSlotJob, SlotStatus
 from pyracast.method_forecasts.scheduler import (
     late_morning_counts,
+    not_forecast_yet_region_ids,
     regions_missing_tomorrow,
     unreadable_weather,
 )
@@ -61,7 +62,7 @@ from pyracast.orchestration import waiting_steps as waiting
 from pyracast.orchestration.kinds import QUEUES
 from pyracast.orchestration.restore_hold import standing_hold
 from pyracast.plants import training
-from pyracast.plants.layout import unserved_plants
+from pyracast.plants.layout import LAYOUT_REFUSALS
 from pyracast.plants.models import CalibrationRun, CalibrationStatus, Plant, active_plant
 from pyracast.regions.models import Region, RegionStatus, active_region
 
@@ -158,12 +159,8 @@ def _steps_waiting(window: Window) -> Q:
     return _regions(waiting.waiting_steps(window.now).keys())
 
 
-def _not_forecast_yet(_: Window) -> Q:
-    return Q(
-        pk__in=unserved_plants(
-            Plant.objects.active().filter(region__status=RegionStatus.APPROVED)
-        ).values("region_id")
-    )
+def _not_forecast_yet(window: Window) -> Q:
+    return Q(pk__in=not_forecast_yet_region_ids(window.now))
 
 
 def _calibration_claimable_at() -> Greatest:
@@ -205,7 +202,7 @@ def _failed_method_jobs(window: Window) -> Q:
     return _method_job_regions(
         MethodSlotJob.objects.filter(
             issuable(), status=SlotStatus.FAILED, slot_at__gte=window.recent
-        )
+        ).exclude(last_error__in=LAYOUT_REFUSALS)
     )
 
 

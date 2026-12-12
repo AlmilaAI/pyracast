@@ -9,7 +9,11 @@ import { serverTrim, useAttempt } from "@/lib/idempotency";
 import { MISSING } from "@/lib/format/number";
 import { isPartial, type Effect } from "@/lib/outages";
 import { useFormat } from "@/lib/format/use-format";
-import { qualityOf, revertOutcome } from "@/lib/production";
+import {
+    qualityOf,
+    revertOutcome,
+    type RevertInterval,
+} from "@/lib/production";
 import type { components } from "@/lib/schema";
 import {
     ActionForm,
@@ -670,6 +674,29 @@ function ProductionProposal({
     const revertText = useRevertOutcomeText();
     const ValueHeading = Heading === "h3" ? "h4" : "h5";
     const evidenceTime = (value: string) => format.zonedTime(value, timezone);
+    const time = format.intervals(
+        timezone,
+        [
+            row,
+            ...(row.provider_intervals ?? []),
+            ...(row.revert_effective?.intervals ?? []),
+        ].map((bounds) => [bounds.starts_at, bounds.ends_at] as const),
+    );
+    const intervalLabel = (bounds: { starts_at: string; ends_at: string }) =>
+        `${time(bounds.starts_at)}–${time(bounds.ends_at)}`;
+    const outcome =
+        row.action === "revert"
+            ? revertOutcome(row.revert_effective, row, row.proposed)
+            : null;
+    const singleExactRevert =
+        row.action === "revert" &&
+        row.revert_effective?.intervals.length === 1 &&
+        Date.parse(row.revert_effective.intervals[0]!.starts_at) ===
+            Date.parse(row.starts_at) &&
+        Date.parse(row.revert_effective.intervals[0]!.ends_at) ===
+            Date.parse(row.ends_at)
+            ? row.revert_effective.intervals[0]!
+            : null;
     return (
         <section className="proposal-comparison">
             <Heading>
@@ -679,9 +706,11 @@ function ProductionProposal({
             {row.action === "revert" && (
                 <>
                     <p>{t("revert")}</p>
-                    <p className="fine">
-                        {revertText(revertOutcome(row.proposed))}
-                    </p>
+                    {outcome && (
+                        <p className="fine">
+                            {revertText(outcome, intervalLabel)}
+                        </p>
+                    )}
                 </>
             )}
             <div className="proposal-values">
@@ -693,7 +722,30 @@ function ProductionProposal({
                 </div>
                 <div>
                     <ValueHeading>{t("proposed")}</ValueHeading>
-                    <ReadingValue value={row.proposed} />
+                    {row.action === "revert" && row.revert_effective ? (
+                        singleExactRevert ? (
+                            <ReadingValue
+                                value={{
+                                    energy_mwh: singleExactRevert.energy_mwh,
+                                    quality: singleExactRevert.quality,
+                                    source_kind:
+                                        singleExactRevert.source_kind ===
+                                        "earlier_entered"
+                                            ? "manual"
+                                            : "settlement_injection",
+                                }}
+                            />
+                        ) : row.revert_effective.intervals.length > 0 ? (
+                            <RevertReadings
+                                intervals={row.revert_effective.intervals}
+                                intervalLabel={intervalLabel}
+                            />
+                        ) : (
+                            <ReadingValue value={null} />
+                        )
+                    ) : (
+                        <ReadingValue value={row.proposed} />
+                    )}
                 </div>
             </div>
             <p className="fine">
@@ -738,8 +790,44 @@ function ProductionProposal({
     );
 }
 
-function ReadingValue({ value }: { value: Reading | null }) {
+function RevertReadings({
+    intervals,
+    intervalLabel,
+}: {
+    intervals: readonly RevertInterval[];
+    intervalLabel: (bounds: { starts_at: string; ends_at: string }) => string;
+}) {
     const t = useTranslations("ChangeRequests");
+    const format = useFormat();
+    const label = useLabel();
+    return (
+        <>
+            {intervals.map((entry) => (
+                <div key={`${entry.starts_at}:${entry.ends_at}`}>
+                    <p className="fine">{intervalLabel(entry)}</p>
+                    <p className="proposal-energy">
+                        {format.recordedQuantity(entry.energy_mwh, "MWh")}
+                    </p>
+                    <p>
+                        {label("ObservationQuality", qualityOf(entry.quality))}{" "}
+                        ·{" "}
+                        {entry.source_kind === "earlier_entered"
+                            ? t("manual")
+                            : t("provider")}
+                    </p>
+                </div>
+            ))}
+        </>
+    );
+}
+
+function ReadingValue({
+    value,
+}: {
+    value: Pick<Reading, "energy_mwh" | "quality" | "source_kind"> | null;
+}) {
+    const t = useTranslations("ChangeRequests");
+    const words = useTranslations("CsvFile.words");
     const format = useFormat();
     const label = useLabel();
     return value ? (
@@ -748,8 +836,13 @@ function ReadingValue({ value }: { value: Reading | null }) {
                 {format.recordedQuantity(value.energy_mwh, "MWh")}
             </p>
             <p>
-                {label("ObservationQuality", qualityOf(value.quality))} ·{" "}
-                {value.source_kind === "manual" ? t("manual") : t("provider")}
+                {value.quality === "mixed"
+                    ? words("mixed")
+                    : label(
+                          "ObservationQuality",
+                          qualityOf(value.quality),
+                      )}{" "}
+                · {value.source_kind === "manual" ? t("manual") : t("provider")}
             </p>
         </>
     ) : (

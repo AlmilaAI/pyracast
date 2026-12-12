@@ -686,7 +686,7 @@ function DeclarationFields({ name }: { name?: string }) {
                 />
             )}
             <OnboardingRegimeFields />
-            <MountingField />
+            <MountingField showFixedDirectionHint />
             <CapacityValueFields
                 values={values}
                 onChange={(field, value) =>

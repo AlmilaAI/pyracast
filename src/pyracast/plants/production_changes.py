@@ -24,6 +24,8 @@ from pyracast.plants.events import record_plant_event
 from pyracast.plants.forecasting import power_ceiling_mw
 from pyracast.plants.measurements import (
     Measurement,
+    combine_with_incidents,
+    revert_outcome,
     select_measurements,
     select_provider_measurements,
 )
@@ -84,6 +86,7 @@ class ProductionChange:
     energy: float = 0
     quality: str = ObservationQuality.VALID
     source: str = "operator"
+    expected_revert_token: str | None = None
 
 
 @dataclass(frozen=True)
@@ -199,10 +202,11 @@ def prepare_production_changes(
     changes: list[ProductionChange],
     *,
     capture_revisions: bool = False,
+    allow_replay: bool = True,
 ) -> list[PreparedChange]:
-    """Validate a batch against the current heads. A change whose token was already superseded
-    by the identical value it asks for is a replay of an applied change, not a conflict; a batch
-    is replayed whole or not at all."""
+    """Validate a batch against the current heads. When `allow_replay` holds, a change whose
+    token was already superseded by the identical value it asks for is a replay of an applied
+    change, not a conflict; a batch is replayed whole or not at all."""
     validate_batch(unit, len(changes))
     if any(change.action not in {"set", "revert"} for change in changes):
         raise ValidationError(UNEXPECTED)
@@ -266,7 +270,9 @@ def prepare_production_changes(
         if not capture_revisions and (previous.pk if previous else None) != (
             change.expected_revision_id
         ):
-            if not _replays(change, previous, configuration, (value, quality, source)):
+            if not allow_replay or not _replays(
+                change, previous, configuration, (value, quality, source)
+            ):
                 raise ConflictError(ErrorCode.PRODUCTION_REVISION_CHANGED)
             replayed = True
         if previous is not None and previous.configuration_id != configuration.pk:
@@ -275,7 +281,9 @@ def prepare_production_changes(
                     "This value was saved with earlier technical details and cannot be changed."
                 )
             )
-        if change.action == "revert" and previous is None:
+        if change.action == "revert" and (
+            previous is None or (not allow_replay and previous.is_reverted)
+        ):
             raise ValidationError(gettext("There is no entered value to remove."))
         overlapping = live[bisect_right(live_ends, start) : bisect_left(live_starts, end)]
         if any(row is not previous for row in overlapping):
@@ -358,6 +366,81 @@ def _audit(
     }
 
 
+def batch_revert_outcomes(
+    configuration: PlantConfiguration,
+    prepared: list[PreparedChange],
+) -> dict[tuple[datetime, datetime], dict[str, Any]]:
+    """Post-undo outcome for every writing revert under the whole submitted batch."""
+    reverts = [row for row in prepared if row.reverted and row.writes]
+    if not reverts:
+        return {}
+    now = timezone.now()
+    start, end = _hour_span(prepared)
+    manual_after = effective_manual_after_changes(configuration, start, end, now, prepared)
+    providers = select_provider_measurements(configuration, start, end, now)[0]
+    effective_after = combine_with_incidents(
+        configuration, start, end, now, manual_after, providers
+    )
+    return {
+        (row.starts_at, row.ends_at): revert_outcome(
+            [
+                value
+                for value in effective_after
+                if value.starts_at < row.ends_at and value.ends_at > row.starts_at
+            ]
+        )
+        for row in reverts
+    }
+
+
+def verify_revert_outcomes(
+    configuration: PlantConfiguration,
+    prepared: list[PreparedChange],
+    changes: list[ProductionChange],
+) -> None:
+    """Confirm each writing revert matches the current post-undo outcome for the submitted batch."""
+    outcomes = batch_revert_outcomes(configuration, prepared)
+    for change, row in zip(changes, prepared, strict=True):
+        if not (row.reverted and row.writes):
+            continue
+        if change.expected_revert_token is None:
+            raise ValidationError(UNEXPECTED)
+        if change.expected_revert_token != outcomes[(row.starts_at, row.ends_at)]["token"]:
+            raise ConflictError(ErrorCode.PRODUCTION_REVISION_CHANGED)
+
+
+def preview_production_changes(
+    access: WorkspaceAccess,
+    tenant_id: int,
+    region_id: int,
+    plant_id: int,
+    *,
+    configuration_id: int,
+    unit: str,
+    changes: list[ProductionChange],
+) -> dict[str, Any]:
+    """Read-only batch preview: computes post-undo outcomes and tokens for the whole batch."""
+    with read_snapshot():
+        authorize(access, tenant_id)
+        configuration = lock_production_configuration(
+            tenant_id, region_id, plant_id, configuration_id, lock=False
+        )
+        prepared = prepare_production_changes(configuration, unit, changes, allow_replay=False)
+        outcomes = batch_revert_outcomes(configuration, prepared)
+        return {
+            "changes": [
+                {
+                    "starts_at": row.starts_at,
+                    "ends_at": row.ends_at,
+                    "revert_effective": outcomes[(row.starts_at, row.ends_at)]
+                    if row.reverted
+                    else None,
+                }
+                for row in prepared
+            ]
+        }
+
+
 def change_production(
     access: WorkspaceAccess,
     tenant_id: int,
@@ -378,6 +461,7 @@ def change_production(
             tenant_id, region_id, plant_id, configuration_id
         )
         prepared = prepare_production_changes(configuration, unit, changes)
+        verify_revert_outcomes(configuration, prepared, changes)
         writes = [row for row in prepared if row.writes]
         if not confirm_implausible and capacity_warnings(configuration, writes):
             raise DomainError(ErrorCode.PRODUCTION_IMPLAUSIBLE, field="changes")

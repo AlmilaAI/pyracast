@@ -15,7 +15,7 @@ export type DraftChange = Partial<Pick<Draft, "energy" | "quality">>;
 export function IntervalEditor({
     row,
     editor,
-    interval,
+    intervalLabel,
     canManage,
     staged,
     saving,
@@ -26,7 +26,7 @@ export function IntervalEditor({
 }: {
     row: Interval;
     editor: Exclude<Editor, { status: "closed" }>;
-    interval: string;
+    intervalLabel: (bounds: Pick<Interval, "starts_at" | "ends_at">) => string;
     canManage: boolean;
     staged: boolean;
     saving: boolean;
@@ -44,7 +44,8 @@ export function IntervalEditor({
     // A failure ends the editor's writes until an edit or a reload, unless a write is still outstanding.
     const blocked =
         saving || (canManage && editor.status === "failed" && !editor.attempt);
-    const outcome = revertOutcome(row.revert_effective);
+    const interval = intervalLabel(row);
+    const outcome = revertOutcome(editor.revertEffective, row);
     const consequenceId = useId();
     return (
         <form
@@ -110,14 +111,16 @@ export function IntervalEditor({
                         aria-label={t("remove_correction_interval", {
                             interval,
                         })}
-                        aria-describedby={consequenceId}
+                        aria-describedby={outcome ? consequenceId : undefined}
                         onClick={() => onSave("revert")}
                     >
                         {t("remove_correction")}
                     </button>
-                    <p className="fine" id={consequenceId}>
-                        {revertText(outcome)}
-                    </p>
+                    {outcome && (
+                        <p className="fine" id={consequenceId}>
+                            {revertText(outcome, intervalLabel)}
+                        </p>
+                    )}
                 </>
             )}
             {editor.attempt && (

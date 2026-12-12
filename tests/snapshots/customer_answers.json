@@ -133,6 +133,7 @@
        },
        "provider_intervals": [],
        "quality": "valid",
+       "revert_effective": null,
        "source": "operator",
        "starts_at": "2026-11-09T12:00:00Z",
        "warnings": []
@@ -143,7 +144,7 @@
      },
      "reason": "Verified meter reading",
      "region_id": 1,
-     "review_fingerprint": "v1:50cf6150801e6059204c3a45d65da85fd765b5a6645164747611217980f97f4b",
+     "review_fingerprint": "v1:24951a7574ac64efa59f2fbef9e39c5d3cf98beb6b4b7c81a06aef8e78705a94",
      "reviewed_by": null,
      "status": "pending",
      "timezone": "Europe/Istanbul",
@@ -435,7 +436,7 @@
        },
        "name": "Plant",
        "parameters": {
-        "forecast_available": false,
+        "forecast_unavailable_reason": "undeclared_array_direction",
         "inverter_capacity_mw": null,
         "measurement_basis": "net_export",
         "mounting_type": "fixed",
@@ -1467,7 +1468,10 @@
        "previous_configuration_observations": [],
        "proposal_unavailable_reason": null,
        "provider_originals": [],
-       "revert_effective": null,
+       "revert_effective": {
+        "intervals": [],
+        "token": "v1:4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+       },
        "revision_id": 1,
        "starts_at": "2026-11-09T09:00:00Z"
       },
@@ -1880,7 +1884,7 @@
         },
         "name": "Plant",
         "parameters": {
-         "forecast_available": false,
+         "forecast_unavailable_reason": "undeclared_array_direction",
          "inverter_capacity_mw": null,
          "measurement_basis": "net_export",
          "mounting_type": "fixed",
@@ -1976,7 +1980,7 @@
         "market_code": null,
         "name": "Second plant",
         "parameters": {
-         "forecast_available": false,
+         "forecast_unavailable_reason": "undeclared_array_direction",
          "inverter_capacity_mw": null,
          "measurement_basis": "net_export",
          "mounting_type": "fixed",
@@ -2103,6 +2107,7 @@
        },
        "provider_intervals": [],
        "quality": "valid",
+       "revert_effective": null,
        "source": "operator",
        "starts_at": "2026-11-09T12:00:00Z",
        "warnings": []
@@ -2442,7 +2447,7 @@
        },
        "name": "Plant",
        "parameters": {
-        "forecast_available": false,
+        "forecast_unavailable_reason": "undeclared_array_direction",
         "inverter_capacity_mw": null,
         "measurement_basis": "net_export",
         "mounting_type": "fixed",
@@ -3457,7 +3462,10 @@
        "previous_configuration_observations": [],
        "proposal_unavailable_reason": null,
        "provider_originals": [],
-       "revert_effective": null,
+       "revert_effective": {
+        "intervals": [],
+        "token": "v1:4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+       },
        "revision_id": 1,
        "starts_at": "2026-11-09T09:00:00Z"
       },
@@ -3809,7 +3817,7 @@
         },
         "name": "Plant",
         "parameters": {
-         "forecast_available": false,
+         "forecast_unavailable_reason": "undeclared_array_direction",
          "inverter_capacity_mw": null,
          "measurement_basis": "net_export",
          "mounting_type": "fixed",
@@ -3905,7 +3913,7 @@
         "market_code": null,
         "name": "Second plant",
         "parameters": {
-         "forecast_available": false,
+         "forecast_unavailable_reason": "undeclared_array_direction",
          "inverter_capacity_mw": null,
          "measurement_basis": "net_export",
          "mounting_type": "fixed",
@@ -4167,6 +4175,18 @@
     }
    ],
    "POST api/tenants/<int:tenant_id>/regions/<int:region_id>/plants/<int:plant_id>/production/changes/": [
+    400,
+    {
+     "code": "invalid_request",
+     "fields": {
+      "changes": "This field is required.",
+      "configuration_id": "This field is required.",
+      "unit": "This field is required."
+     },
+     "message": "Check the highlighted values and try again."
+    }
+   ],
+   "POST api/tenants/<int:tenant_id>/regions/<int:region_id>/plants/<int:plant_id>/production/changes/preview/": [
     400,
     {
      "code": "invalid_request",
@@ -4557,6 +4577,18 @@
     {
      "code": "workspace_admin_required",
      "message": "Only the workspace administrator can do this."
+    }
+   ],
+   "POST api/tenants/<int:tenant_id>/regions/<int:region_id>/plants/<int:plant_id>/production/changes/preview/": [
+    400,
+    {
+     "code": "invalid_request",
+     "fields": {
+      "changes": "This field is required.",
+      "configuration_id": "This field is required.",
+      "unit": "This field is required."
+     },
+     "message": "Check the highlighted values and try again."
     }
    ],
    "POST api/tenants/<int:tenant_id>/regions/<int:region_id>/plants/<int:plant_id>/production/preview/": [

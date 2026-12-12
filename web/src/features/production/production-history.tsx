@@ -1,4 +1,5 @@
 "use client";
+import dynamic from "next/dynamic";
 import { useTranslations } from "next-intl";
 import { useEffect, useRef, useState } from "react";
 import type { PlantScope } from "@/lib/api";
@@ -6,6 +7,7 @@ import { api } from "@/lib/api/client";
 import { UnconfirmedError } from "@/lib/api/errors";
 import { cadence, useApiQuery } from "@/lib/api/query";
 import { productionExport } from "@/lib/exports";
+import { sectionUnavailable } from "@/lib/on-demand";
 import { qualityOf } from "@/lib/production";
 import { plantDay } from "@/lib/format/time";
 import { useFormat } from "@/lib/format/use-format";
@@ -33,6 +35,7 @@ import {
     type Write,
 } from "./history/model";
 import { ProposalDraft } from "./history/proposal-draft";
+import { effectiveRevertFor } from "./history/proposal";
 import { ProductionTable } from "./history/production-table";
 import {
     canAct,
@@ -49,7 +52,13 @@ import {
     type ScreenEvent,
 } from "./history/screen";
 import { ProductionSourceDetails } from "./history/source-details";
-import { ProductionImport } from "./production-import";
+
+const ProductionImport = dynamic(() =>
+    import("./production-import").then(
+        (module) => module.ProductionImport,
+        sectionUnavailable,
+    ),
+);
 
 type Bounds = Pick<Interval, "starts_at" | "ends_at">;
 
@@ -186,13 +195,29 @@ export function ProductionHistory({
     const hasValues = rows.some((row) => row.effective != null);
     const time = format.intervals(
         history?.timezone ?? timezone,
-        rows.flatMap((row) =>
-            [
+        [
+            ...rows.flatMap((row) => [
                 row,
                 ...row.provider_originals,
                 ...row.previous_configuration_observations,
-            ].map((bounds) => [bounds.starts_at, bounds.ends_at] as const),
-        ),
+                ...(row.revert_effective?.intervals ?? []),
+            ]),
+            ...(editor.status !== "closed"
+                ? (editor.revertEffective?.intervals ?? [])
+                : []),
+            ...(draft?.items.flatMap<Bounds>((item) =>
+                item.action === "revert"
+                    ? [
+                          item,
+                          ...(effectiveRevertFor(
+                              item,
+                              draft.items,
+                              draft.batchPreview,
+                          )?.intervals ?? []),
+                      ]
+                    : [item],
+            ) ?? []),
+        ].map((bounds) => [bounds.starts_at, bounds.ends_at] as const),
     );
     const intervalLabel = (row: Bounds) =>
         `${time(row.starts_at)}–${time(row.ends_at)}`;
@@ -535,7 +560,7 @@ export function ProductionHistory({
                                     <IntervalEditor
                                         row={row}
                                         editor={editor}
-                                        interval={intervalLabel(row)}
+                                        intervalLabel={intervalLabel}
                                         canManage={canManage}
                                         staged={staged.has(intervalKey(row))}
                                         saving={saving}

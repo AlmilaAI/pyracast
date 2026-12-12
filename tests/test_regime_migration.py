@@ -18,8 +18,8 @@ from tests.support.migrations import (
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
-PREVIOUS = ("plants", "0028_plant_code_run")
-TARGET = ("plants", "0029_plant_regime")
+PREVIOUS = ("plants", "0029_plant_code_run")
+TARGET = ("plants", "0030_plant_regime")
 NEW_TABLES = (
     "plants_plantregime",
     "plants_plantregimerow",

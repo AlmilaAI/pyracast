@@ -47,7 +47,9 @@ REASONS = {
     "facts_incomplete": gettext_lazy("Plant details missing"),
     "no_configuration": gettext_lazy("No technical details"),
     "unsupported_mounting": gettext_lazy("Mounting type not supported"),
+    "undeclared_array_direction": gettext_lazy("Array direction not declared"),
     "unsupported_export_limit": gettext_lazy("Export limit not supported"),
+    "missing_inverter_capacity": gettext_lazy("Inverter capacity not known"),
     "unsupported_site_equipment": gettext_lazy("Storage or other generation on site not supported"),
     "method_error": gettext_lazy("Calculation error"),
 }

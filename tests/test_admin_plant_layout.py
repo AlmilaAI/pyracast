@@ -638,3 +638,104 @@ def test_console_rejects_sub_ppm_array_power_that_rounds_to_zero_share(
     assert response.status_code == 400
     assert response.context["array_formset"].non_form_errors()
     assert PlantCapacity.objects.filter(plant=plant).count() == 1
+
+
+def test_draft_not_forecast_yet_covers_ac_generation_and_fixed_assumed_azimuth() -> None:
+    from django.http import QueryDict
+
+    from pyracast.plants.capacity import CapacityArray, Row
+    from pyracast.plants.models import (
+        ArrayPlacement,
+        MeasurementBasis,
+        MountKind,
+        StorageCoupling,
+        ThermalClass,
+    )
+    from pyracast.platform_admin.layout_views import _draft_not_forecast_yet
+
+    assumed_fixed = CapacityArray(
+        dc_share=Decimal("1.000000"),
+        placement=ArrayPlacement.ROOF,
+        mount=MountKind.FIXED,
+        tilt=15.0,
+        azimuth=180.0,
+        gamma_pdc=-0.0035,
+        thermal_class=ThermalClass.SEMI_INTEGRATED,
+        provenance={"azimuth": "assumed"},
+    )
+    target = Row(
+        1, date(2025, 1, 1), 50.0, 60.0, inverter_capacity_mw=50.0, arrays=(assumed_fixed,)
+    )
+
+    def draft(**overrides: str) -> QueryDict:
+        qd = QueryDict("", mutable=True)
+        base = {
+            "export_limit_mode": "unknown",
+            "export_limit_mw": "",
+            "inverter_capacity_mw": "50",
+            "storage_present": "no",
+            "storage_coupling": "",
+            "other_generation_present": "no",
+            "arrays-TOTAL_FORMS": "1",
+            "arrays-0-mount": MountKind.FIXED,
+            "arrays-0-tilt": "15",
+            "arrays-0-azimuth": "180",
+            "arrays-0-assumed_fields": "",
+        }
+        base.update(overrides)
+        for key, value in base.items():
+            qd[key] = value
+        return qd
+
+    # ac_generation: missing or non-numeric inverter -> not forecast yet
+    assert (
+        _draft_not_forecast_yet(
+            draft(inverter_capacity_mw="abc"), (target,), target, MeasurementBasis.AC_GENERATION
+        )
+        is True
+    )
+    # ac_generation: export limit below inverter capacity -> not forecast yet
+    assert (
+        _draft_not_forecast_yet(
+            draft(export_limit_mode="value", export_limit_mw="40", inverter_capacity_mw="50"),
+            (target,),
+            target,
+            MeasurementBasis.AC_GENERATION,
+        )
+        is True
+    )
+    # ac_generation: DC-coupled storage -> not forecast yet; AC-coupled storage -> computable
+    assert (
+        _draft_not_forecast_yet(
+            draft(storage_present="yes", storage_coupling=StorageCoupling.DC),
+            (target,),
+            target,
+            MeasurementBasis.AC_GENERATION,
+        )
+        is True
+    )
+    assert (
+        _draft_not_forecast_yet(
+            draft(storage_present="yes", storage_coupling=StorageCoupling.AC),
+            (target,),
+            target,
+            MeasurementBasis.AC_GENERATION,
+        )
+        is False
+    )
+    # fixed array missing tilt or keeping assumed azimuth -> not forecast yet
+    assert (
+        _draft_not_forecast_yet(
+            draft(**{"arrays-0-tilt": ""}), (target,), target, MeasurementBasis.AC_GENERATION
+        )
+        is True
+    )
+    assert (
+        _draft_not_forecast_yet(
+            draft(**{"arrays-0-assumed_fields": "azimuth"}),
+            (target,),
+            target,
+            MeasurementBasis.AC_GENERATION,
+        )
+        is True
+    )

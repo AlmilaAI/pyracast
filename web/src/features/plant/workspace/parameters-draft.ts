@@ -1,7 +1,10 @@
 import type { Plant } from "@/lib/api";
 import type { Configuration } from "@/features/portfolio/plant-configuration-fields";
 
-export type EditableParameters = Omit<Configuration, "forecast_available">;
+export type EditableParameters = Omit<
+    Configuration,
+    "forecast_unavailable_reason"
+>;
 export type Values = EditableParameters & { name: string };
 export type ValueField = keyof Values;
 

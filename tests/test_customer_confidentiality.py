@@ -7,6 +7,7 @@ from email.message import Message
 from io import BytesIO, StringIO
 from pathlib import Path
 from typing import Any
+from uuid import uuid4
 
 import pytest
 from allauth.mfa.models import Authenticator
@@ -24,7 +25,7 @@ from pyracast.accounts.authorization import Member as WorkspaceMember
 from pyracast.accounts.invitations import compose_invitation, invitation_digest
 from pyracast.accounts.models import Membership, SupportVisit, WorkspaceInvitation
 from pyracast.change_requests.models import ChangeRequest
-from pyracast.change_requests.operations import reject_request
+from pyracast.change_requests.operations import reject_request, submit_production
 from pyracast.connections.models import ProviderAccount, SiteBinding
 from pyracast.connections.secrets import encrypt_secret
 from pyracast.epias import EpiasPlant
@@ -191,7 +192,7 @@ CUSTOMER_FIELDS = {
     "declared_configuration_id",
     "energy_mwh",
     "field_sources",
-    "forecast_available",
+    "forecast_unavailable_reason",
     "gamma_pdc",
     "gcr",
     "grid_level",
@@ -244,6 +245,7 @@ CUSTOMER_FIELDS = {
     "expected_member_set",
     "expected_revision",
     "expected_revision_id",
+    "expected_revert_token",
     "expected_version",
     "expires_at",
     "export_limit_mw",
@@ -668,17 +670,23 @@ def test_customer_schema_fields_are_an_allowlist() -> None:
     assert sorted({name for value in _json_strings(schema) for name in provider_names(value)}) == []
     schemas = schema["components"]["schemas"]
     assert schemas["ProductionIntervalOutput"]["properties"]["revert_effective"] == {
-        "allOf": [{"$ref": "#/components/schemas/ProductionValueOutput"}],
+        "allOf": [{"$ref": "#/components/schemas/RevertOutcomeOutput"}],
         "nullable": True,
     }
-    assert set(schemas["ProductionValueOutput"]["properties"]) == {
-        "aggregated",
+    assert schemas["ProductionItemOutput"]["properties"]["revert_effective"] == {
+        "allOf": [{"$ref": "#/components/schemas/RevertOutcomeOutput"}],
+        "nullable": True,
+    }
+    assert set(schemas["RevertOutcomeOutput"]["properties"]) == {"intervals", "token"}
+    assert set(schemas["RevertIntervalOutput"]["properties"]) == {
+        "ends_at",
         "energy_mwh",
         "provisional",
         "quality",
-        "source",
         "source_kind",
+        "starts_at",
     }
+    assert "source" not in schemas["RevertIntervalOutput"]["properties"]
 
 
 def _stored_reference_manifest(binding_id: int, administrator_id: int) -> dict[str, Any]:
@@ -1271,7 +1279,7 @@ def test_customer_layout_payload_uses_field_sources_and_hides_provenance(
     assert response.status_code == 200, response.content
     payload = response.json()
     plant_data = payload["results"][0]
-    assert "forecast_available" in plant_data["parameters"]
+    assert "forecast_unavailable_reason" in plant_data["parameters"]
     assert "mounting_type" not in plant_data["current_configuration"]
     assert "inverter_capacity_mw" not in plant_data["current_configuration"]
     row = plant_data["capacity"]["rows"][0]
@@ -1313,8 +1321,10 @@ def test_revert_effective_carries_only_the_post_undo_value_and_source(
     slot13 = start + timedelta(hours=13)
     assert plant.current_configuration_id is not None
 
-    # Pre-meter run-0 entry recorded by a support operator on slot09.
+    # Pre-meter run-0 entry recorded by a support operator on slot09 with provider text and an
+    # internal identifier in its stored manual source; revert_effective must never copy it.
     support_client, visit = _operator_in_visit(system.tenant.pk)
+    sensitive_manual_source = "EPİAŞ Solcast private-site-k05 987654"
     support_saved = support_client.post(
         f"/api/tenants/{system.tenant.pk}/regions/{system.region.pk}/plants/{plant.pk}/production/changes/",
         {
@@ -1327,7 +1337,7 @@ def test_revert_effective_carries_only_the_post_undo_value_and_source(
                     "expected_revision_id": None,
                     "action": "set",
                     "energy": 2.25,
-                    "source": "Manual",
+                    "source": sensitive_manual_source,
                 }
             ],
         },
@@ -1401,7 +1411,7 @@ def test_revert_effective_carries_only_the_post_undo_value_and_source(
             available_at=NOW,
         )
 
-    change_production(
+    saved_revisions = change_production(
         WorkspaceMember(system.member),
         system.tenant.pk,
         system.region.pk,
@@ -1414,11 +1424,21 @@ def test_revert_effective_carries_only_the_post_undo_value_and_source(
             ProductionChange(slot11, slot12, None, "set", 5.5, source="Manual"),
             ProductionChange(slot12, slot13, None, "set", 5.75, source="Manual"),
         ],
-    )
+    )["ids"]
 
-    allowed_keys = {"energy_mwh", "quality", "source", "source_kind", "provisional", "aggregated"}
-    allowed_sources = {"manual", "settlement_injection", "realtime_generation"}
+    allowed_outcome_keys = {"intervals", "token"}
+    allowed_interval_keys = {
+        "starts_at",
+        "ends_at",
+        "energy_mwh",
+        "quality",
+        "source_kind",
+        "provisional",
+    }
+    allowed_sources = {"earlier_entered", "meter"}
     hidden_tokens = (
+        sensitive_manual_source,
+        "private-site-k05",
         str(realtime_identity.id),
         str(settlement_identity.id),
         eic,
@@ -1459,39 +1479,51 @@ def test_revert_effective_carries_only_the_post_undo_value_and_source(
                 ): row["revert_effective"]
                 for row in intervals
             }
-            assert by_slot[(slot09, slot10)] == {
-                "energy_mwh": 2.25,
-                "quality": "valid",
-                "source": "Manual",
-                "source_kind": "manual",
-                "provisional": False,
-                "aggregated": False,
-            }
-            assert by_slot[(slot10, slot11)] == {
-                "energy_mwh": 3.75,
-                "quality": "valid",
-                "source": "settlement_injection",
-                "source_kind": "settlement_injection",
-                "provisional": False,
-                "aggregated": False,
-            }
-            assert by_slot[(slot11, slot12)] == {
-                "energy_mwh": 3.25,
-                "quality": "valid",
-                "source": "realtime_generation",
-                "source_kind": "realtime_generation",
-                "provisional": True,
-                "aggregated": False,
-            }
-            assert by_slot[(slot12, slot13)] is None
+
+            def iso_z(stamp: datetime) -> str:
+                return stamp.isoformat().replace("+00:00", "Z")
+
+            assert by_slot[(slot09, slot10)]["intervals"] == [
+                {
+                    "starts_at": iso_z(slot09),
+                    "ends_at": iso_z(slot10),
+                    "energy_mwh": 2.25,
+                    "quality": "valid",
+                    "source_kind": "earlier_entered",
+                    "provisional": False,
+                }
+            ]
+            assert by_slot[(slot10, slot11)]["intervals"] == [
+                {
+                    "starts_at": iso_z(slot10),
+                    "ends_at": iso_z(slot11),
+                    "energy_mwh": 3.75,
+                    "quality": "valid",
+                    "source_kind": "meter",
+                    "provisional": False,
+                }
+            ]
+            assert by_slot[(slot11, slot12)]["intervals"] == [
+                {
+                    "starts_at": iso_z(slot11),
+                    "ends_at": iso_z(slot12),
+                    "energy_mwh": 3.25,
+                    "quality": "valid",
+                    "source_kind": "meter",
+                    "provisional": True,
+                }
+            ]
+            assert by_slot[(slot12, slot13)]["intervals"] == []
 
             for row in intervals:
                 revert_value = row["revert_effective"]
                 if revert_value is None:
                     continue
                 surface = f"{role} {language} {row['starts_at']}"
-                assert set(revert_value) == allowed_keys, surface
-                assert revert_value["source_kind"] in allowed_sources, surface
+                assert set(revert_value) == allowed_outcome_keys, surface
+                for entry in revert_value["intervals"]:
+                    assert set(entry) == allowed_interval_keys, surface
+                    assert entry["source_kind"] in allowed_sources, surface
                 encoded = _shown(revert_value)
                 disclosures = _confidentiality_hits(
                     encoded,
@@ -1502,3 +1534,42 @@ def test_revert_effective_carries_only_the_post_undo_value_and_source(
                 assert disclosures == [], surface
                 for hidden in hidden_tokens:
                     assert hidden not in encoded, (surface, hidden)
+
+    # A member revert proposal covering slot09 must likewise never expose the stored manual source.
+    proposal = submit_production(
+        WorkspaceMember(case.proposer),
+        system.tenant.pk,
+        system.region.pk,
+        plant.pk,
+        configuration_id=configuration.pk,
+        unit="MWh",
+        idempotency_key=uuid4(),
+        reason="Restore earlier value",
+        changes=[
+            ProductionChange(
+                slot09,
+                slot10,
+                saved_revisions[0],
+                "revert",
+                expected_revert_token=by_slot[(slot09, slot10)]["token"],
+            )
+        ],
+    )
+    inbox_path = f"/api/tenants/{system.tenant.pk}/change-requests/{proposal.pk}/"
+    for role, user in (("admin", system.member), ("viewer", case.proposer)):
+        client = Client()
+        client.force_login(user)
+        detail = client.get(inbox_path)
+        assert detail.status_code == 200
+        item = detail.json()["production_items"][0]
+        for field_name in ("revert_effective", "proposed"):
+            encoded = _shown(item[field_name])
+            disclosures = _confidentiality_hits(
+                encoded,
+                set(_keys(item[field_name])),
+                set(_json_strings(item[field_name])),
+                f"inbox {role} {field_name}",
+            )
+            assert disclosures == [], (role, field_name)
+            for hidden in hidden_tokens:
+                assert hidden not in encoded, (role, field_name, hidden)

@@ -1,3 +1,4 @@
+from math import isfinite
 from typing import TYPE_CHECKING, Any, cast
 
 from django.contrib import messages
@@ -18,7 +19,8 @@ from pyracast.plants.capacity import (
     with_latest_capacity,
 )
 from pyracast.plants.layout import layout_refusal, method_serves_rows
-from pyracast.plants.models import ArrayPlacement, MountKind, Plant
+from pyracast.plants.models import MeasurementBasis, MountKind, Plant, StorageCoupling
+from pyracast.plants.parameters import declaration
 from pyracast.platform_admin.forms import add_refusal
 from pyracast.platform_admin.layout_forms import (
     ArrayFormSet,
@@ -37,38 +39,89 @@ if TYPE_CHECKING:
 FORBIDDEN_FIELDS = frozenset({"first_day", "dc_capacity_mw"})
 
 
-def _draft_not_forecast_yet(data: QueryDict, all_rows: tuple[Row, ...], entry: int) -> bool:
-    if data.get("export_limit_mode") != "value":
-        return True
-    if data.get("storage_present") == "yes" or data.get("other_generation_present") == "yes":
-        return True
+def _parse_draft_float(raw: str) -> float | None:
+    text = raw.strip().replace(",", ".")
+    if not text:
+        return None
+    try:
+        value = float(text)
+    except ValueError:
+        return None
+    return value if isfinite(value) else None
+
+
+def _draft_not_forecast_yet(
+    data: QueryDict,
+    all_rows: tuple[Row, ...],
+    target: Row,
+    measurement_basis: str,
+) -> bool:
+    basis = MeasurementBasis(measurement_basis)
+    export_mode = data.get("export_limit_mode", "")
+    export_limit = (
+        _parse_draft_float(data.get("export_limit_mw", ""))
+        if export_mode == "value"
+        else (0.0 if export_mode == "zero" else None)
+    )
+    inverter_capacity = _parse_draft_float(data.get("inverter_capacity_mw", ""))
+    if basis == MeasurementBasis.NET_EXPORT:
+        if export_mode != "value" or export_limit is None or export_limit <= 0:
+            return True
+        if inverter_capacity is not None and inverter_capacity <= 0:
+            return True
+        if data.get("storage_present") == "yes" or data.get("other_generation_present") == "yes":
+            return True
+    else:
+        if inverter_capacity is None or inverter_capacity <= 0:
+            return True
+        if export_limit is not None and export_limit < inverter_capacity:
+            return True
+        if (
+            data.get("storage_present") == "yes"
+            and data.get("storage_coupling") != StorageCoupling.AC
+        ):
+            return True
     try:
         total = int(data.get("arrays-TOTAL_FORMS", "0"))
     except ValueError:
         return True
     active_indices = [index for index in range(total) if not data.get(f"arrays-{index}-DELETE")]
-    if len(active_indices) != 1:
+    if not active_indices:
         return True
-    index = active_indices[0]
-    if data.get(f"arrays-{index}-mount") != MountKind.SINGLE_AXIS:
-        return True
-    gamma = data.get(f"arrays-{index}-gamma_pdc", "")
-    thermal = data.get(f"arrays-{index}-thermal_class", "")
-    placement = data.get(f"arrays-{index}-placement", "")
-    thermal_served = thermal == "freestanding" or (
-        thermal == "" and placement != ArrayPlacement.ROOF
-    )
-    if (
-        data.get(f"arrays-{index}-axis_azimuth") not in ("180", "180.0", "180,0")
-        or data.get(f"arrays-{index}-gcr") not in ("0.45", "0,45")
-        or data.get(f"arrays-{index}-max_angle") not in ("55", "55.0", "55,0")
-        or data.get(f"arrays-{index}-backtrack") != "yes"
-        or gamma not in ("", "-0.0035", "-0,0035")
-        or not thermal_served
-    ):
-        return True
-    other_rows = [row for row in all_rows if row.entry != entry]
-    return bool(other_rows and layout_refusal(other_rows) is not None)
+    for index in active_indices:
+        mount = data.get(f"arrays-{index}-mount", "")
+        if mount == MountKind.FIXED:
+            tilt = _parse_draft_float(data.get(f"arrays-{index}-tilt", ""))
+            azimuth = _parse_draft_float(data.get(f"arrays-{index}-azimuth", ""))
+            if tilt is None or azimuth is None:
+                return True
+            assumed = {
+                item.strip()
+                for item in data.get(f"arrays-{index}-assumed_fields", "").split(",")
+                if item.strip()
+            }
+            if (
+                "azimuth" in assumed
+                and index < len(target.arrays)
+                and target.arrays[index].azimuth == azimuth
+            ):
+                return True
+        elif mount == MountKind.SINGLE_AXIS:
+            axis_azimuth = _parse_draft_float(data.get(f"arrays-{index}-axis_azimuth", ""))
+            gcr = _parse_draft_float(data.get(f"arrays-{index}-gcr", ""))
+            max_angle = _parse_draft_float(data.get(f"arrays-{index}-max_angle", ""))
+            backtrack = data.get(f"arrays-{index}-backtrack", "")
+            if (
+                axis_azimuth is None
+                or gcr is None
+                or max_angle is None
+                or backtrack not in ("yes", "no")
+            ):
+                return True
+        else:
+            return True
+    other_rows = [row for row in all_rows if row.entry != target.entry]
+    return bool(other_rows and layout_refusal(other_rows, measurement_basis) is not None)
 
 
 def _expand_formset(post: QueryDict, prefix: str, *, station_number: bool = False) -> QueryDict:
@@ -97,14 +150,18 @@ def plant_layout_page(
     if target is None:
         return HttpResponse(status=404)
 
+    record = declaration(plant)
+    measurement_basis = (
+        record.measurement_basis if record is not None else MeasurementBasis.NET_EXPORT
+    )
     currently_served = (
         region.status == RegionStatus.APPROVED
         and plant.current_configuration_id is not None
-        and method_serves_rows(rows)
+        and method_serves_rows(rows, measurement_basis)
     )
     stale = False
     status = 200
-    not_forecast_yet = layout_refusal(rows) is not None
+    not_forecast_yet = layout_refusal(rows, measurement_basis) is not None
 
     if request.method == "POST":
         if FORBIDDEN_FIELDS & set(request.POST.keys()):
@@ -116,14 +173,14 @@ def plant_layout_page(
             array_formset = ArrayFormSet(expanded, prefix="arrays")
             station_formset = StationFormSet(expanded, prefix="stations")
             row_form.errors.clear()
-            not_forecast_yet = _draft_not_forecast_yet(expanded, rows, entry)
+            not_forecast_yet = _draft_not_forecast_yet(expanded, rows, target, measurement_basis)
         elif action == "add_station":
             expanded = _expand_formset(request.POST, "stations", station_number=True)
             row_form = LayoutRowForm(expanded)
             array_formset = ArrayFormSet(expanded, prefix="arrays")
             station_formset = StationFormSet(expanded, prefix="stations")
             row_form.errors.clear()
-            not_forecast_yet = _draft_not_forecast_yet(expanded, rows, entry)
+            not_forecast_yet = _draft_not_forecast_yet(expanded, rows, target, measurement_basis)
         else:
             row_form = LayoutRowForm(request.POST)
             array_formset = ArrayFormSet(request.POST, prefix="arrays")
@@ -131,7 +188,9 @@ def plant_layout_page(
             array_formset.row_dc_capacity_mw = target.dc_capacity_mw
             array_formset.original_arrays = target.arrays
             station_formset.original_stations = target.stations
-            not_forecast_yet = _draft_not_forecast_yet(request.POST, rows, entry)
+            not_forecast_yet = _draft_not_forecast_yet(
+                request.POST, rows, target, measurement_basis
+            )
 
             operation = build_declare_layout(target, row_form, array_formset, station_formset)
             if operation is not None:

@@ -81,10 +81,17 @@ def past_configuration(
 
 
 def past_weather_site(
-    plant: Plant, facts: PlantMethodFacts, capacity: PlantCapacity, slot_at: datetime, mode: Mode
+    plant: Plant,
+    facts: PlantMethodFacts,
+    capacity: PlantCapacity,
+    slot_at: datetime,
+    mode: Mode,
+    measurement_basis: str | None,
 ) -> WeatherSite:
     facts.plant = plant
-    return WeatherSite(plant_facts(plant.region, facts), facts, capacity, slot_at, mode)
+    return WeatherSite(
+        plant_facts(plant.region, facts), facts, capacity, slot_at, mode, measurement_basis
+    )
 
 
 def compute_retrospective(
@@ -98,7 +105,14 @@ def compute_retrospective(
     chosen = past_configuration(plant, facts, capacity, slot_at, known_by)
     if isinstance(chosen, MethodIssueStatus):
         return RetrospectiveResult([], None, chosen)
-    site = past_weather_site(plant, facts, capacity, slot_at, configured_access().mode)
+    site = past_weather_site(
+        plant,
+        facts,
+        capacity,
+        slot_at,
+        configured_access().mode,
+        chosen.configuration.measurement_basis,
+    )
     day = horizons(slot_at, plant.region.timezone)[0]
     try:
         prepared = prepare(site, known_by, {}, meter_known_by=known_by, target_days=(day,))

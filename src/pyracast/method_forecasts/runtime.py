@@ -93,7 +93,9 @@ def refusal(
         return MethodIssueStatus.NO_CONFIGURATION
     if capacity is None:
         return MethodIssueStatus.FACTS_INCOMPLETE
-    if (reason := layout_refusal(capacity_rows(capacity))) is not None:
+    if (
+        reason := layout_refusal(capacity_rows(capacity), configuration.measurement_basis)
+    ) is not None:
         return reason
     if not recorded_in_cell(facts, region.latitude, region.longitude):
         return MethodIssueStatus.FACTS_INCOMPLETE
@@ -338,7 +340,7 @@ def _claim(scope: Scope) -> Lease | None:
             return None
         facts.plant = job.plant
         if METHOD_ISSUE.exhausted(job.attempts):
-            site = _site(job, facts, capacity, Mode.PAID)
+            site = _site(job, facts, capacity, Mode.PAID, configuration)
             days = checked_days(site, configuration, late_claim_at(job.slot_at, now))
             unwritten = Progress(_held_issues(job)).unwritten(days)
             outcomes = {"access": KEY_REFUSED} if job.key_refused else {}
@@ -598,16 +600,21 @@ def _fail(
 
 
 def _site(
-    job: MethodSlotJob, facts: PlantMethodFacts, capacity: PlantCapacity, mode: Mode
+    job: MethodSlotJob,
+    facts: PlantMethodFacts,
+    capacity: PlantCapacity,
+    mode: Mode,
+    configuration: PlantConfiguration | None,
 ) -> WeatherSite:
     plant = plant_facts(job.plant.region, facts)
-    return WeatherSite(plant, facts, capacity, job.slot_at, mode)
+    basis = configuration.measurement_basis if configuration is not None else None
+    return WeatherSite(plant, facts, capacity, job.slot_at, mode, basis)
 
 
 def _deliver(lease: Lease, elapsed: Callable[[], float]) -> None:
     job = lease.job
     progress = Progress(_held_issues(job))
-    site = _site(job, lease.facts, lease.capacity, Mode.PAID)
+    site = _site(job, lease.facts, lease.capacity, Mode.PAID, lease.configuration)
     days = checked_days(site, lease.configuration, late_claim_at(job.slot_at, lease.started_at))
     replay = None if job.check_retry is None else CheckAttempt.from_record(job.check_retry)
     label = (
@@ -633,7 +640,7 @@ def _deliver(lease: Lease, elapsed: Callable[[], float]) -> None:
             retry=True,
         )
         return
-    site = _site(job, lease.facts, lease.capacity, access.mode)
+    site = _site(job, lease.facts, lease.capacity, access.mode, lease.configuration)
     fetches = Fetches(
         access,
         site,

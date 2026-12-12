@@ -24,7 +24,7 @@ from pyracast.plants.forecast_archive import forecast_cutoff
 from pyracast.plants.forecasting import stored_figure
 
 from .models import (
-    ForecastSeries,
+    METHOD_SERIES,
     MethodIssue,
     MethodIssueOrigin,
     MethodIssueStatus,
@@ -105,7 +105,7 @@ def latest_current_issue_at(region_id: OuterRef) -> Subquery:
     issues = MethodIssue.objects.filter(
         issue_at_current_location(),
         plant__region_id=region_id,
-        version=ForecastSeries.OPEN_BLEND_V2,
+        version__in=METHOD_SERIES,
         origin=MethodIssueOrigin.LIVE,
         status=MethodIssueStatus.ISSUED,
         mode="paid",
@@ -126,7 +126,7 @@ def issued_days(
         .select_related("configuration")
         .filter(
             issue_at_current_location(),
-            version=ForecastSeries.OPEN_BLEND_V2,
+            version__in=METHOD_SERIES,
             target_date__range=(first, last),
         )
     )
@@ -146,7 +146,7 @@ def issue_options(
         .filter(
             (Q(target_date__gte=today) & issue_at_current_location())
             | Q(target_date__lt=today, issued_at__lt=F("cutoff_at")),
-            version=ForecastSeries.OPEN_BLEND_V2,
+            version__in=METHOD_SERIES,
             target_date__in=target_dates,
         )
         .only(
@@ -229,7 +229,7 @@ def day_ahead_issues(plant_id: int, cutoffs: Mapping[date, datetime]) -> dict[da
     )
     issues = (
         _eligible_issues(plant_id, max(cutoffs.values()))
-        .filter(made_by_cutoff, version=ForecastSeries.OPEN_BLEND_V2)
+        .filter(made_by_cutoff, version__in=METHOD_SERIES)
         .only(*_COMPARISON_FIGURE_FIELDS)
         .order_by("target_date", "-slot_at", "-issued_at", "-pk")
         .distinct("target_date")
@@ -240,7 +240,7 @@ def day_ahead_issues(plant_id: int, cutoffs: Mapping[date, datetime]) -> dict[da
 def _plan_candidates(known_by: datetime) -> QuerySet[MethodIssue]:
     return MethodIssue.objects.filter(
         status=MethodIssueStatus.ISSUED,
-        version=ForecastSeries.OPEN_BLEND_V2,
+        version__in=METHOD_SERIES,
         mode="paid",
         issued_at__lte=known_by,
     )
@@ -356,7 +356,7 @@ def _retrospective_issues(
         plant_id=plant_id,
         status=MethodIssueStatus.ISSUED,
         mode="paid",
-        version=ForecastSeries.OPEN_BLEND_V2,
+        version__in=METHOD_SERIES,
     )
     if known_by is not None:
         paid_issues = paid_issues.filter(issued_at__lte=known_by)

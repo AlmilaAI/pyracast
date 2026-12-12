@@ -3,6 +3,7 @@ import { createContext, useContext } from "react";
 
 type Capabilities = {
     manage: boolean;
+    write: boolean;
     propose: boolean;
     keep: boolean;
     download: boolean;
@@ -12,9 +13,12 @@ type Capabilities = {
 export function capabilities(
     role: "admin" | "viewer" | undefined,
     visit: boolean,
+    visitEditing = false,
 ): Capabilities {
+    const manage = role === "admin";
     return {
-        manage: role === "admin",
+        manage,
+        write: manage && (!visit || visitEditing),
         propose: role === "viewer",
         keep: !visit,
         download: true,

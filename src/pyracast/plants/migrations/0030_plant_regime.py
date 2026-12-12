@@ -82,7 +82,7 @@ BALANCE_GROUP_SOURCE_FIELDS = (
 class Migration(migrations.Migration):
     dependencies: ClassVar[list[tuple[str, str]]] = [
         ("accounts", "0014_support_editing_and_changes"),
-        ("plants", "0028_plant_code_run"),
+        ("plants", "0029_plant_code_run"),
         migrations.swappable_dependency(settings.AUTH_USER_MODEL),
     ]
 
@@ -1134,5 +1134,5 @@ class Migration(migrations.Migration):
                 "plantconsumptionsite_field_sources_chk", CONSUMPTION_SITE_SOURCE_FIELDS
             ),
         ),
-        *operations("plants", "0029_plant_regime"),
+        *operations("plants", "0030_plant_regime"),
     ]
