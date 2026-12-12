@@ -1477,7 +1477,11 @@ NOT_REFERENCES: Mapping[tuple[str, str, str], str] = {
         PLANT + "change-requests/production/",
         "POST",
         _body(
-            {"/changes/*/starts_at": TIME, "/changes/*/ends_at": TIME}
+            {
+                "/changes/*/starts_at": TIME,
+                "/changes/*/ends_at": TIME,
+                "/changes/*/expected_revert_token": VERSION,
+            }
             | {"/changes/*/source": TEXT, "/idempotency_key": KEY, "/reason": TEXT}
         ),
     ),
@@ -1523,7 +1527,11 @@ NOT_REFERENCES: Mapping[tuple[str, str, str], str] = {
         PLANT + "production/changes/",
         "POST",
         _body(
-            {"/changes/*/starts_at": TIME, "/changes/*/ends_at": TIME}
+            {
+                "/changes/*/starts_at": TIME,
+                "/changes/*/ends_at": TIME,
+                "/changes/*/expected_revert_token": VERSION,
+            }
             | {"/changes/*/source": TEXT, "/file_name": FILE, "/file_sha256": FILE}
         ),
     ),

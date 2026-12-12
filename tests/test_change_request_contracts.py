@@ -913,9 +913,7 @@ def test_member_revert_inbox_preserves_actual_bounds_for_half_hour_offset_and_pa
         configuration_id=configuration.pk,
         unit="MWh",
         changes=[
-            ProductionChange(
-                h12, h12_30, None, "set", 1.25, source="EPİAŞ Solcast site 987654"
-            )
+            ProductionChange(h12, h12_30, None, "set", 1.25, source="EPİAŞ Solcast site 987654")
         ],
     )
     conn = connect(case.plant, case.system.admin)
@@ -1055,7 +1053,9 @@ def test_member_revert_inbox_preserves_actual_bounds_for_half_hour_offset_and_pa
 
     refreshed = request_detail(Member(case.system.member), case.system.tenant.pk, request.pk)
     assert refreshed["production_items"][1]["proposed"] is None
-    assert intervals_of(refreshed["production_items"][1]) == [(h11, h12, 4.5, "valid", "meter", False)]
+    assert intervals_of(refreshed["production_items"][1]) == [
+        (h11, h12, 4.5, "valid", "meter", False)
+    ]
 
     # Approving with the refreshed fingerprint restores the exact promised native intervals.
     approve_request(

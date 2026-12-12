@@ -90,6 +90,12 @@ from tests.support.metering import connect
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
+
+@pytest.fixture(autouse=True)
+def _fixed_now(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
+
+
 CODE_A = "40W0000000000014"
 CODE_B = "40W000000000123R"
 CODE_C = "40W000000000788C"

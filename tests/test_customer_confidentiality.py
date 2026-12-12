@@ -1437,6 +1437,7 @@ def test_revert_effective_carries_only_the_post_undo_value_and_source(
                 ): row["revert_effective"]
                 for row in intervals
             }
+
             def iso_z(stamp: datetime) -> str:
                 return stamp.isoformat().replace("+00:00", "Z")
 

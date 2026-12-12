@@ -378,7 +378,9 @@ def verify_revert_outcomes(
     start, end = _hour_span(prepared)
     manual_after = effective_manual_after_changes(configuration, start, end, now, prepared)
     providers = select_provider_measurements(configuration, start, end, now)[0]
-    effective_after = combine_with_incidents(configuration, start, end, now, manual_after, providers)
+    effective_after = combine_with_incidents(
+        configuration, start, end, now, manual_after, providers
+    )
     for change, row in reverts:
         if change.expected_revert_token is None:
             raise ValidationError(UNEXPECTED)

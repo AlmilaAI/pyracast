@@ -514,8 +514,7 @@ class RevertPreviewIndex:
 
     def _run0_effective_without(self, row: ProductionObservation, reverted_id: int) -> bool:
         return all(
-            other.pk == reverted_id
-            for other in self._live_overlapping(row.starts_at, row.ends_at)
+            other.pk == reverted_id for other in self._live_overlapping(row.starts_at, row.ends_at)
         )
 
     def overlapping_after_revert(
