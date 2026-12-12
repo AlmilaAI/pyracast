@@ -1668,7 +1668,7 @@ def test_manual_provider_failure_requires_explicit_platform_resolution_after_ret
     assert prop.manual_error == EpiasJobError.PROVIDER_FAILURE
     assert WaitingStep.PLANT_CODE_UNRESOLVED in waiting_steps(now).get(plant.region.pk, ())
 
-    # Automatic lookup matches a DIFFERENT ID (99): manual_error stays set so workspace cannot connect.
+    # Automatic lookup matches another ID (99): manual_error stays set so workspace cannot connect.
     assert reserve(timezone.now(), "look_up_eic") == ("look_up_eic", prop.pk)
     run_eic_lookup(
         prop.pk,
@@ -1733,7 +1733,7 @@ def test_manual_provider_failure_requires_explicit_platform_resolution_after_ret
     assert WaitingStep.PLANT_CODE_UNRESOLVED not in waiting_steps(now).get(plant.region.pk, ())
     EpiasCollectionJob.objects.filter(plant=plant).update(available_at=now + timedelta(hours=1))
 
-    # Direct re-verification after a manual provider failure (without automatic retry) also recovers.
+    # Direct re-verification after a manual provider failure (without retry) also recovers.
     member2, plant2, op2 = _make_approved_plant("ManualProviderDirectReverify")
     propose_code(
         Member(member2),

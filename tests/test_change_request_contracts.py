@@ -403,8 +403,9 @@ def test_approved_member_revert_over_pre_meter_entry_shows_and_restores_the_pre_
     assert by_slot[slot10].energy_mwh == shown10["energy_mwh"]
     assert by_slot[slot10].snapshot is None
     assert by_slot[slot11].energy_mwh == shown11["energy_mwh"]
-    assert by_slot[slot11].snapshot is not None
-    assert by_slot[slot11].snapshot.source_kind == shown11["source_kind"]
+    slot11_snapshot = by_slot[slot11].snapshot
+    assert slot11_snapshot is not None
+    assert slot11_snapshot.source_kind == shown11["source_kind"]
 
 
 def test_member_request_review_counts_pre_meter_half_hour_coverage(

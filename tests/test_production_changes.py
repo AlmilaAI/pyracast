@@ -945,15 +945,13 @@ def test_preview_warns_when_boundary_active_correction_suppresses_straddling_pre
     h14 = start + timedelta(hours=14)
     h14_30 = h14 + timedelta(minutes=30)
     h15 = h14 + timedelta(hours=1)
-    h15_30 = h15 + timedelta(minutes=30)
-    h16 = h15 + timedelta(hours=1)
     h17 = start + timedelta(hours=17)
     h17_30 = h17 + timedelta(minutes=30)
     h18 = h17 + timedelta(hours=1)
     h18_30 = h18 + timedelta(minutes=30)
     h19 = h18 + timedelta(hours=1)
 
-    # Pre-meter entries straddling 11:00 (start boundary), 15:00 (end mirror), and 18:00 (reverted control).
+    # Pre-meter entries straddling 11:00 (start), 15:00 (end mirror), and 18:00 (reverted control).
     write(
         system,
         plant,
@@ -984,7 +982,7 @@ def test_preview_warns_when_boundary_active_correction_suppresses_straddling_pre
     )["ids"][2]
     write(system, plant, [edit(h17, revision_id=rev_id, action="revert")])
 
-    # Start boundary: previewing 11:30-12:00 must warn because 10:30-11:30 is suppressed by 10:00-11:00.
+    # Start boundary: previewing 11:30-12:00 warns because 10:00-11:00 suppresses 10:30-11:30.
     preview_start = preview_production(
         Member(system.member),
         system.tenant.pk,
@@ -998,7 +996,7 @@ def test_preview_warns_when_boundary_active_correction_suppresses_straddling_pre
         {"code": "provider_hour_incomplete", "starts_at": h11, "ends_at": h12}
     ]
 
-    # End boundary mirror: previewing 14:00-14:30 must warn because 14:30-15:30 is suppressed by 15:00-16:00.
+    # End mirror: previewing 14:00-14:30 warns because 15:00-16:00 suppresses 14:30-15:30.
     preview_end = preview_production(
         Member(system.member),
         system.tenant.pk,
@@ -1012,7 +1010,7 @@ def test_preview_warns_when_boundary_active_correction_suppresses_straddling_pre
         {"code": "provider_hour_incomplete", "starts_at": h14, "ends_at": h15}
     ]
 
-    # Control: reverted 17:00-18:00 leaves 17:30-18:30 eligible, so 18:30-19:00 completes 18:00-19:00.
+    # Control: reverted 17:00-18:00 leaves 17:30-18:30 eligible, completing 18:00-19:00.
     preview_control = preview_production(
         Member(system.member),
         system.tenant.pk,
@@ -1024,7 +1022,7 @@ def test_preview_warns_when_boundary_active_correction_suppresses_straddling_pre
     )
     assert preview_control["warnings"] == []
 
-    # After saving both warned half hours, full-day production history confirms the uncovered halves are empty.
+    # After saving both half hours, full-day history confirms the uncovered halves are empty.
     write(system, plant, [edit(h11_30, 2.0, minutes=30), edit(h14, 2.1, minutes=30)])
     hist = production_history(plant, start_date=DAY, end_date=DAY, native_intervals=True)
     slots = {(row["starts_at"], row["ends_at"]): row["effective"] for row in hist["intervals"]}

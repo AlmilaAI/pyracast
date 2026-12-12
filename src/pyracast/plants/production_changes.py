@@ -443,9 +443,7 @@ def effective_manual_after_changes(
     ]
     boundary_active: list[ProductionObservation] = []
     if configuration.code_run > 0:
-        bounds = boundary_overlap_filter(
-            [row for row in existing if row.code_run == 0], start, end
-        )
+        bounds = boundary_overlap_filter([row for row in existing if row.code_run == 0], start, end)
         if bounds is not None:
             boundary_active = list(
                 heads.filter(
@@ -461,7 +459,7 @@ def effective_manual_after_changes(
             code_run=configuration.code_run,
             starts_at=row.starts_at,
             ends_at=row.ends_at,
-            energy_mwh=cast(float, row.energy_mwh),
+            energy_mwh=row.energy_mwh,
             quality=row.quality,
             source=row.source,
             is_reverted=False,

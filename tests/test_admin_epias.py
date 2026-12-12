@@ -1069,6 +1069,7 @@ def test_recheck_confirmation_plan_and_version_use_the_same_connection_snapshot(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from pyracast.platform_admin import plant_review as plant_review_module
+    from pyracast.platform_admin.production_review import production_review as real_review
 
     monkeypatch.setattr(timezone, "now", lambda: NOW)
     _, plant = _console_plant(monkeypatch, approved=True, eic="")
@@ -1105,7 +1106,6 @@ def test_recheck_confirmation_plan_and_version_use_the_same_connection_snapshot(
         looked_up_at=NOW,
     )
 
-    real_review = plant_review_module.production_review
     enriched = False
 
     def enrich_between_reads(target: Any, moment: datetime) -> Any:

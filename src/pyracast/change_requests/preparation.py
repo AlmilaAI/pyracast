@@ -246,7 +246,7 @@ def production_context(request: ChangeRequest) -> list[dict[str, Any]]:
         }
         for row in items
     ]
-    for row in result:
+    for item, row in zip(items, result, strict=True):
         row["proposed"] = (
             {
                 "energy_mwh": row["energy_mwh"],
@@ -257,7 +257,7 @@ def production_context(request: ChangeRequest) -> list[dict[str, Any]]:
                 "aggregated": False,
             }
             if row["action"] == ProductionChangeAction.SET
-            else slot_value(after_revert, row["starts_at"], row["ends_at"])
+            else slot_value(after_revert, item.starts_at, item.ends_at)
         )
     return result
 

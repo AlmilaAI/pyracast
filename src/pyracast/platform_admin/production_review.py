@@ -293,13 +293,13 @@ def _needs_review(
         if candidate_choices:
             manual_choices = candidate_choices
         elif proposal.manual_only and proposal.manual_error == EpiasJobError.PROVIDER_FAILURE:
-            manual_choices = (
-                Recovery("epias_retry", proposal_id=proposal.id, code=proposal.code),
-            )
+            manual_choices = (Recovery("epias_retry", proposal_id=proposal.id, code=proposal.code),)
         elif proposal.manual_error == EpiasJobError.PROVIDER_FAILURE:
-            choices = [Recovery("epias_retry", proposal_id=proposal.id, code=proposal.code)]
+            provider_choices = [
+                Recovery("epias_retry", proposal_id=proposal.id, code=proposal.code)
+            ]
             if proposal.realtime_id is not None:
-                choices.append(
+                provider_choices.append(
                     Recovery(
                         "epias_connect",
                         proposal_id=proposal.id,
@@ -310,8 +310,10 @@ def _needs_review(
                         code=proposal.code,
                     )
                 )
-            choices.append(Recovery("epias_connect", proposal_id=proposal.id, code=proposal.code))
-            manual_choices = tuple(choices)
+            provider_choices.append(
+                Recovery("epias_connect", proposal_id=proposal.id, code=proposal.code)
+            )
+            manual_choices = tuple(provider_choices)
         else:
             manual_choices = (
                 Recovery("epias_connect", proposal_id=proposal.id, code=proposal.code),
