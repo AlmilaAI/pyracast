@@ -332,7 +332,7 @@ def test_three_plant_archetypes_round_trip_with_null_zero_false_and_provenance()
 
     saved_participant = client.put(
         _participant_url(system.tenant.pk),
-        {"expected_revision": 0, "organization_id": 4242, "name": "Anatolia Power AS"},
+        {"expected_revision": 0, "organization_id": "4242", "name": "Anatolia Power AS"},
         content_type="application/json",
     )
     assert saved_participant.status_code == 200, saved_participant.content
@@ -641,7 +641,7 @@ def test_unchanged_regime_and_participant_saves_create_no_revision_or_event() ->
 
     # 5. Identical PUT /market-participant/.
     p_url = _participant_url(system.tenant.pk)
-    put_body = {"expected_revision": 0, "organization_id": 555, "name": "Noop Co"}
+    put_body = {"expected_revision": 0, "organization_id": "555", "name": "Noop Co"}
     p1 = client.put(p_url, put_body, content_type="application/json")
     assert p1.status_code == 200, p1.content
     assert p1.json()["revision"] == 1
@@ -1541,3 +1541,464 @@ def test_regime_and_participant_routes_enforce_isolation_roles_visits_and_suspen
     )
     assert suspended_resp.status_code == 400
     assert suspended_resp.json()["code"] == "plant_edit_blocked"
+
+
+def test_participant_get_redacts_warnings_for_viewer_while_keeping_details() -> None:
+    system = make_system()
+    admin_client = _client_for(system.member)
+    viewer = User.objects.create_user(username="participant-viewer")
+    Membership.objects.create(user=viewer, tenant=system.tenant, role=WorkspaceRole.VIEWER)
+    viewer_client = _client_for(viewer)
+    day = (plant_today() - timedelta(days=5)).isoformat()
+
+    created = admin_client.post(
+        f"/api/tenants/{system.tenant.pk}/sites/",
+        _site_payload(licence_kind="licensed", seller="aggregator", production_start=day),
+        content_type="application/json",
+    )
+    assert created.status_code == 201, created.content
+    bg = admin_client.post(
+        _balance_groups_url(system.tenant.pk),
+        {
+            "operation": "add",
+            "expected_revision": 0,
+            "starts_on": day,
+            "ends_before": None,
+            "group_name": "Shared DSG",
+            "group_code": "DSG-7",
+            "damping_pct": "4.9000",
+        },
+        content_type="application/json",
+    )
+    assert bg.status_code == 200, bg.content
+
+    admin_data = admin_client.get(_participant_url(system.tenant.pk)).json()
+    assert admin_data["balance_groups"][0]["warnings"] == ["aggregator_with_balance_group"]
+    assert admin_data["balance_groups"][0]["group_name"] == "Shared DSG"
+    assert admin_data["balance_groups"][0]["group_code"] == "DSG-7"
+    assert admin_data["balance_groups"][0]["damping_pct"] == "4.9000"
+
+    viewer_data = viewer_client.get(_participant_url(system.tenant.pk)).json()
+    assert viewer_data["balance_groups"][0]["warnings"] == []
+    assert viewer_data["balance_groups"][0]["group_name"] == "Shared DSG"
+    assert viewer_data["balance_groups"][0]["group_code"] == "DSG-7"
+    assert viewer_data["balance_groups"][0]["damping_pct"] == "4.9000"
+
+    visit_client, visit = operator_in_visit(system.tenant)
+    visit_data = visit_client.get(
+        _participant_url(system.tenant.pk), headers=support_headers(visit_client, visit)
+    ).json()
+    assert visit_data["balance_groups"][0]["warnings"] == ["aggregator_with_balance_group"]
+
+
+def test_exact_retries_of_balance_group_and_console_grid_corrections_are_idempotent() -> None:
+    from pyracast.plants.models import BalanceGroupMembership, PlantRegime
+
+    system = make_system()
+    admin_client = _client_for(system.member)
+    bg_url = _balance_groups_url(system.tenant.pk)
+
+    added = admin_client.post(
+        bg_url,
+        {
+            "operation": "add",
+            "expected_revision": 0,
+            "starts_on": "2026-01-01",
+            "ends_before": "2026-06-01",
+            "group_name": "Alpha DSG",
+            "damping_pct": "3.0000",
+        },
+        content_type="application/json",
+    )
+    assert added.status_code == 200, added.content
+    orig_id = added.json()["balance_groups"][0]["id"]
+
+    # 1. Original balance-group correction commits (rev 1 -> 2, orig_id revoked, new_id inserted).
+    correct_payload = {
+        "operation": "correct",
+        "expected_revision": 1,
+        "membership_id": orig_id,
+        "starts_on": "2026-01-01",
+        "ends_before": "2026-07-01",
+        "group_name": "Alpha DSG",
+        "group_code": "DSG-1",
+        "damping_pct": "4.5000",
+    }
+    first = admin_client.post(bg_url, correct_payload, content_type="application/json")
+    assert first.status_code == 200, first.content
+    assert first.json()["revision"] == 2
+    new_id = first.json()["balance_groups"][0]["id"]
+    assert new_id != orig_id
+    rows_after_first = BalanceGroupMembership.objects.filter(tenant=system.tenant).count()
+
+    # Exact retry with original ID and revision returns 200 with no new revision or row.
+    retry = admin_client.post(bg_url, correct_payload, content_type="application/json")
+    assert retry.status_code == 200, retry.content
+    assert retry.json()["revision"] == 2
+    assert retry.json()["balance_groups"][0]["id"] == new_id
+    assert BalanceGroupMembership.objects.filter(tenant=system.tenant).count() == rows_after_first
+
+    # Retry with different values returns 409 conflict.
+    different = admin_client.post(
+        bg_url,
+        {**correct_payload, "damping_pct": "5.0000"},
+        content_type="application/json",
+    )
+    assert different.status_code == 409
+    assert different.json()["code"] == "participant_changed"
+
+    # Intervening genuine change makes the original retry return 409.
+    intervening = admin_client.post(
+        bg_url,
+        {
+            "operation": "correct",
+            "expected_revision": 2,
+            "membership_id": new_id,
+            "starts_on": "2026-01-01",
+            "ends_before": "2026-08-01",
+            "group_name": "Beta DSG",
+            "damping_pct": "4.5000",
+        },
+        content_type="application/json",
+    )
+    assert intervening.status_code == 200, intervening.content
+    stale_after_intervening = admin_client.post(
+        bg_url, correct_payload, content_type="application/json"
+    )
+    assert stale_after_intervening.status_code == 409
+
+    # Pre-existing sibling row is not mistaken for a correction replacement after revocation.
+    sibling = admin_client.post(
+        bg_url,
+        {
+            "operation": "add",
+            "expected_revision": 3,
+            "starts_on": "2026-10-01",
+            "ends_before": None,
+            "group_name": "Sibling DSG",
+            "damping_pct": "2.0000",
+        },
+        content_type="application/json",
+    )
+    assert sibling.status_code == 200, sibling.content
+    beta_id = intervening.json()["balance_groups"][0]["id"]
+    revoked = admin_client.post(
+        bg_url,
+        {"operation": "revoke", "expected_revision": 4, "membership_id": beta_id},
+        content_type="application/json",
+    )
+    assert revoked.status_code == 200, revoked.content
+    fake_retry = admin_client.post(
+        bg_url,
+        {
+            "operation": "correct",
+            "expected_revision": 4,
+            "membership_id": beta_id,
+            "starts_on": "2026-10-01",
+            "ends_before": None,
+            "group_name": "Sibling DSG",
+            "damping_pct": "2.0000",
+        },
+        content_type="application/json",
+    )
+    assert fake_retry.status_code == 409
+
+    # 2. Console grid-level correction exact retry with original revision succeeds idempotently.
+    day = (plant_today() - timedelta(days=5)).isoformat()
+    plant = _make_undeclared_plant(system, "Grid Retry Plant")
+    created_regime = admin_client.post(
+        _regime_url(system.tenant.pk, system.region.pk, plant.pk),
+        {
+            "operation": "add",
+            "revision": None,
+            "first_day": day,
+            "licence_kind": "unlicensed",
+            "seller": "incumbent_supplier",
+        },
+        content_type="application/json",
+    )
+    assert created_regime.status_code == 200, created_regime.content
+
+    console_client, _ = verified_admin()
+    review_url = f"/admin/plants/{system.region.pk}/"
+    grid_payload = {
+        "action": "correct_unlicensed_grid_level",
+        "grid_level-expected_revision": "1",
+        "grid_level-entry": "1",
+        "grid_level-grid_level": "transmission",
+    }
+    first_grid = console_client.post(review_url, grid_payload)
+    assert first_grid.status_code == 302
+    assert PlantRegime.objects.filter(plant=plant).count() == 2
+    events_after = PlantEvent.objects.filter(plant=plant).count()
+
+    retry_grid = console_client.post(review_url, grid_payload)
+    assert retry_grid.status_code == 302
+    assert PlantRegime.objects.filter(plant=plant).count() == 2
+    assert PlantEvent.objects.filter(plant=plant).count() == events_after
+
+    # Different grid level with stale revision still conflicts (400).
+    wrong_grid = console_client.post(
+        review_url,
+        {**grid_payload, "grid_level-grid_level": "distribution"},
+    )
+    assert wrong_grid.status_code == 400
+
+    # Workspace edit after grid correction makes retrying the old revision conflict (400).
+    ws_edit = admin_client.post(
+        _regime_url(system.tenant.pk, system.region.pk, plant.pk),
+        {
+            "operation": "correct",
+            "revision": 2,
+            "entry": 1,
+            "first_day": day,
+            "licence_kind": "unlicensed",
+            "seller": "none",
+        },
+        content_type="application/json",
+    )
+    assert ws_edit.status_code == 200, ws_edit.content
+    stale_grid = console_client.post(review_url, grid_payload)
+    assert stale_grid.status_code == 400
+
+
+def test_participant_snapshot_reads_revision_and_memberships_from_one_snapshot() -> None:
+    from django.db import connections
+
+    from pyracast.plants.participant import participant_snapshot, save_balance_group_membership
+
+    system = make_system()
+    initial = save_balance_group_membership(
+        Member(system.member),
+        system.tenant.pk,
+        expected_revision=0,
+        operation="add",
+        starts_on=date(2026, 1, 1),
+        ends_before=date(2026, 6, 1),
+        group_name="Alpha DSG",
+    )
+    assert initial.revision == 1
+    orig_id = initial.balance_groups[0].id
+    committed: list[int] = []
+
+    def commit_correction() -> None:
+        try:
+            updated = save_balance_group_membership(
+                Member(system.member),
+                system.tenant.pk,
+                expected_revision=1,
+                operation="correct",
+                membership_id=orig_id,
+                starts_on=date(2026, 1, 1),
+                ends_before=date(2026, 7, 1),
+                group_name="Beta DSG",
+            )
+            committed.append(updated.balance_groups[0].id)
+        finally:
+            connections.close_all()
+
+    interleaved = False
+
+    def interleave_after_participant_read(
+        execute: Any, sql: str, params: Any, many: bool, context: dict[str, Any]
+    ) -> Any:
+        nonlocal interleaved
+        result = execute(sql, params, many, context)
+        if not interleaved and "plants_marketparticipant" in sql:
+            interleaved = True
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                pool.submit(commit_correction).result(timeout=20)
+        return result
+
+    with connection.execute_wrapper(interleave_after_participant_read):
+        snap = participant_snapshot(system.tenant.pk)
+
+    assert interleaved
+    assert len(committed) == 1
+    new_id = committed[0]
+    assert new_id != orig_id
+    ids = tuple(group.id for group in snap.balance_groups)
+    assert (snap.revision, ids) in {(1, (orig_id,)), (2, (new_id,))}
+
+
+def test_unlicensed_inherited_grid_level_change_conflicts_while_unrelated_edit_passes() -> None:
+    system = make_system()
+    admin_client = Client()
+    admin_client.force_login(system.member)
+    console_client, _ = verified_admin()
+    today = plant_today()
+    jan = (today - timedelta(days=40)).isoformat()
+    mar = (today - timedelta(days=10)).isoformat()
+    may = (today + timedelta(days=10)).isoformat()
+
+    # 1. Platform admin corrects Jan from assumed distribution to declared transmission (rev 1->2).
+    # Workspace add for March submitted at rev 1 must 409 instead of silently storing transmission.
+    plant1 = _make_undeclared_plant(system, "Inherited Grid Conflict Plant")
+    url1 = _regime_url(system.tenant.pk, system.region.pk, plant1.pk)
+    review1 = f"/admin/plants/{system.region.pk}/"
+    r1 = admin_client.post(
+        url1,
+        {
+            "operation": "add",
+            "revision": None,
+            "first_day": jan,
+            "licence_kind": "unlicensed",
+            "seller": "incumbent_supplier",
+        },
+        content_type="application/json",
+    )
+    assert r1.status_code == 200, r1.content
+    assert r1.json()["regime"]["revision"] == 1
+    assert r1.json()["regime"]["rows"][0]["grid_level"] == "distribution"
+    assert r1.json()["regime"]["rows"][0]["field_sources"]["grid_level"] == "assumed"
+
+    grid_change = console_client.post(
+        review1,
+        {
+            "action": "correct_unlicensed_grid_level",
+            "grid_level-expected_revision": "1",
+            "grid_level-entry": "1",
+            "grid_level-grid_level": "transmission",
+        },
+    )
+    assert grid_change.status_code == 302
+
+    march_add = {
+        "operation": "add",
+        "revision": 1,
+        "first_day": mar,
+        "licence_kind": "unlicensed",
+        "seller": "incumbent_supplier",
+        "feeds_consumer_at_connection_point": True,
+        "consumption_sites": [{"name": "Factory"}],
+    }
+    stale_add = admin_client.post(url1, march_add, content_type="application/json")
+    assert stale_add.status_code == 409, stale_add.content
+    assert stale_add.json()["code"] == "regime_entry_changed"
+    assert stale_add.json()["current"]["regime"]["revision"] == 2
+    assert stale_add.json()["current"]["regime"]["rows"][0]["grid_level"] == "transmission"
+
+    # Re-submitting with refreshed rev 2 stores transmission/declared honestly.
+    confirmed_add = admin_client.post(
+        url1, {**march_add, "revision": 2}, content_type="application/json"
+    )
+    assert confirmed_add.status_code == 200, confirmed_add.content
+    mar_row = next(row for row in confirmed_add.json()["regime"]["rows"] if row["first_day"] == mar)
+    assert mar_row["grid_level"] == "transmission"
+    assert mar_row["field_sources"]["grid_level"] == "declared"
+
+    # 2. Same level (distribution) but provenance changed (assumed -> declared) must also 409.
+    site2 = admin_client.post(
+        f"/api/tenants/{system.tenant.pk}/sites/",
+        {
+            "name": "Provenance Conflict Plant",
+            "latitude": 38.7,
+            "longitude": 30.7,
+            "dc_capacity_mw": 2.0,
+            "export_limit_mw": 1.5,
+            "mounting_type": "fixed",
+            "production_start": jan,
+            "licence_kind": "unlicensed",
+            "seller": "incumbent_supplier",
+        },
+        content_type="application/json",
+    )
+    assert site2.status_code == 201, site2.content
+    r2_id = site2.json()["id"]
+    p2_id = site2.json()["plant"]["id"]
+    url2 = _regime_url(system.tenant.pk, r2_id, p2_id)
+    confirm_dist = console_client.post(
+        f"/admin/plants/{r2_id}/",
+        {
+            "action": "correct_unlicensed_grid_level",
+            "grid_level-expected_revision": "1",
+            "grid_level-entry": "1",
+            "grid_level-grid_level": "distribution",
+        },
+    )
+    assert confirm_dist.status_code == 302
+    stale_prov = admin_client.post(url2, march_add, content_type="application/json")
+    assert stale_prov.status_code == 409, stale_prov.content
+    assert stale_prov.json()["code"] == "regime_entry_changed"
+
+    # 3. Unrelated edit on Jan (leaving inherited grid level and provenance unchanged) still passes.
+    site3 = admin_client.post(
+        f"/api/tenants/{system.tenant.pk}/sites/",
+        {
+            "name": "Unrelated Edit Plant",
+            "latitude": 38.6,
+            "longitude": 30.6,
+            "dc_capacity_mw": 2.0,
+            "export_limit_mw": 1.5,
+            "mounting_type": "fixed",
+            "production_start": jan,
+            "licence_kind": "unlicensed",
+            "seller": "incumbent_supplier",
+        },
+        content_type="application/json",
+    )
+    assert site3.status_code == 201, site3.content
+    r3_id = site3.json()["id"]
+    p3_id = site3.json()["plant"]["id"]
+    url3 = _regime_url(system.tenant.pk, r3_id, p3_id)
+    unrelated = admin_client.post(
+        url3,
+        {
+            "operation": "correct",
+            "revision": 1,
+            "entry": 1,
+            "first_day": jan,
+            "licence_kind": "unlicensed",
+            "seller": "incumbent_supplier",
+            "call_letter_reference": "CL-99",
+        },
+        content_type="application/json",
+    )
+    assert unrelated.status_code == 200, unrelated.content
+    allowed_add = admin_client.post(url3, march_add, content_type="application/json")
+    assert allowed_add.status_code == 200, allowed_add.content
+    assert allowed_add.json()["regime"]["revision"] == 3
+
+    # 4. Correct switching a licensed row to unlicensed also conflicts when inherited level changed.
+    licensed_may = admin_client.post(
+        url3,
+        {
+            "operation": "add",
+            "revision": 3,
+            "first_day": may,
+            "licence_kind": "licensed",
+            "seller": "self",
+        },
+        content_type="application/json",
+    )
+    assert licensed_may.status_code == 200, licensed_may.content
+    may_entry = next(
+        row["entry"] for row in licensed_may.json()["regime"]["rows"] if row["first_day"] == may
+    )
+    mar_entry = next(
+        row["entry"] for row in licensed_may.json()["regime"]["rows"] if row["first_day"] == mar
+    )
+    grid_mar = console_client.post(
+        f"/admin/plants/{r3_id}/",
+        {
+            "action": "correct_unlicensed_grid_level",
+            "grid_level-expected_revision": "4",
+            "grid_level-entry": str(mar_entry),
+            "grid_level-grid_level": "transmission",
+        },
+    )
+    assert grid_mar.status_code == 302
+    stale_switch = admin_client.post(
+        url3,
+        {
+            "operation": "correct",
+            "revision": 4,
+            "entry": may_entry,
+            "first_day": may,
+            "licence_kind": "unlicensed",
+            "seller": "none",
+        },
+        content_type="application/json",
+    )
+    assert stale_switch.status_code == 409, stale_switch.content
+    assert stale_switch.json()["code"] == "regime_entry_changed"

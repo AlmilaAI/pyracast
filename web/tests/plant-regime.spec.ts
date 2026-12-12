@@ -74,7 +74,7 @@ type MockRegimeRow = {
 
 type MockParticipant = {
     revision: number;
-    organization_id: number | null;
+    organization_id: string | null;
     name: string | null;
     field_sources: Record<string, "declared" | "derived" | "assumed">;
     balance_groups: {
@@ -323,6 +323,86 @@ async function setupWorkspace(
     };
 }
 
+async function assertDoubledEditorLayout(page: Page) {
+    const doubled = await page.evaluate(() => {
+        const editor = document.querySelector(".capacity-editor");
+        if (!editor)
+            return {
+                missing: true,
+                ratios: [] as number[],
+                problems: ["missing editor"],
+            };
+        const sampleSelectors = [
+            "label",
+            "legend",
+            "input",
+            "select",
+            "button",
+        ] as const;
+        const samples = sampleSelectors.map((sel) => {
+            const el = Array.from(
+                editor.querySelectorAll<HTMLElement>(sel),
+            ).find((node) => {
+                const rect = node.getBoundingClientRect();
+                return rect.width > 0 && rect.height > 0;
+            });
+            return el
+                ? { sel, el, before: parseFloat(getComputedStyle(el).fontSize) }
+                : null;
+        });
+        const all = Array.from(
+            document.body.querySelectorAll<HTMLElement>("*"),
+        );
+        const sizes = all.map((el) =>
+            parseFloat(getComputedStyle(el).fontSize),
+        );
+        document.documentElement.style.fontSize = "200%";
+        all.forEach((el, idx) => {
+            const px = sizes[idx]!;
+            if (Number.isFinite(px) && px > 0)
+                el.style.fontSize = `${px * 2}px`;
+        });
+        const ratios = samples.map((sample) =>
+            sample
+                ? parseFloat(getComputedStyle(sample.el).fontSize) /
+                  sample.before
+                : 0,
+        );
+        const problems: string[] = [];
+        if (document.documentElement.scrollWidth > window.innerWidth) {
+            problems.push(
+                `document scrollWidth ${document.documentElement.scrollWidth} > ${window.innerWidth}`,
+            );
+        }
+        for (const el of editor.querySelectorAll<HTMLElement>(
+            "input, select, button, label, legend",
+        )) {
+            const rect = el.getBoundingClientRect();
+            if (rect.width === 0 && rect.height === 0) continue;
+            if (rect.right > window.innerWidth + 1) {
+                problems.push(
+                    `${el.tagName} (${el.getAttribute("name") ?? el.textContent?.trim().slice(0, 20)}) right=${rect.right} > ${window.innerWidth}`,
+                );
+            }
+            if (
+                (el.tagName === "BUTTON" ||
+                    el.tagName === "LEGEND" ||
+                    el.tagName === "LABEL") &&
+                el.scrollWidth > el.clientWidth + 1
+            ) {
+                problems.push(
+                    `${el.tagName} (${el.textContent?.trim().slice(0, 20)}) clipped ${el.scrollWidth} > ${el.clientWidth}`,
+                );
+            }
+        }
+        return { missing: samples.some((s) => s === null), ratios, problems };
+    });
+    expect(doubled.missing).toBe(false);
+    for (const ratio of doubled.ratios)
+        expect(ratio).toBeGreaterThanOrEqual(1.99);
+    expect(doubled.problems).toEqual([]);
+}
+
 for (const [language, copy] of [
     [
         "en",
@@ -473,7 +553,7 @@ test("unlicensed plant shows Assumed badge, derived 10-year phase, consumption s
         regime: { revision: 1, rows: [unlicensedRow] },
         participant: {
             revision: 1,
-            organization_id: 9001,
+            organization_id: "9001",
             name: "Factory Solar Co",
             field_sources: { organization_id: "declared", name: "declared" },
             balance_groups: [],
@@ -564,7 +644,7 @@ test("participant card recovers from 503 error and warnings survive technical de
             return route.fulfill({
                 json: {
                     revision: 1,
-                    organization_id: 1234,
+                    organization_id: "1234",
                     name: "Sunfield Energy AS",
                     field_sources: {
                         organization_id: "declared",
@@ -644,7 +724,7 @@ test("members page handles participant 409 conflict reload and balance-group sav
         regime: { revision: 1, rows: [licensedRow] },
         participant: {
             revision: 1,
-            organization_id: 1234,
+            organization_id: "1234",
             name: "Sunfield Energy AS",
             field_sources: {
                 organization_id: "declared",
@@ -669,7 +749,7 @@ test("members page handles participant 409 conflict reload and balance-group sav
                         "The company market registration changed while you were editing. Check it and save again.",
                     current: {
                         revision: 2,
-                        organization_id: 5678,
+                        organization_id: "5678",
                         name: "Updated Co",
                         field_sources: {
                             organization_id: "declared",
@@ -688,7 +768,7 @@ test("members page handles participant 409 conflict reload and balance-group sav
             route.fulfill({
                 json: {
                     revision: 3,
-                    organization_id: 5678,
+                    organization_id: "5678",
                     name: "Updated Co",
                     field_sources: {
                         organization_id: "declared",
@@ -739,9 +819,10 @@ test("members page handles participant 409 conflict reload and balance-group sav
         .click();
     await expect(
         page.getByText(
-            "This plant's imbalance is carried by the aggregator, not by your company's balance group.",
+            "During this period a plant in this workspace sells through an aggregator. That plant's imbalance is carried by the aggregator, not by this balance group. Check the plant's Licence and sales.",
         ),
     ).toBeVisible();
+    await expect(page.getByText(/This plant's imbalance/)).toHaveCount(0);
 });
 
 test("read-only support visit surfaces 403 on Settings regime save", async ({
@@ -772,10 +853,36 @@ test("read-only support visit surfaces 403 on Settings regime save", async ({
 test("Licence and sales passes axe, 320px reflow, 200% text scaling and keyboard reach", async ({
     page,
 }) => {
+    const richUnlicensed: MockRegimeRow = {
+        ...unlicensedRow,
+        consumption_sites: [
+            {
+                position: 1,
+                name: "Main Factory Cold Storage",
+                contract_power_kw: 2500,
+                same_metering_point: true,
+                subscriber_group: "other",
+                subscriber_group_other: "Cold storage facility",
+                voltage_level: "medium",
+                tariff_time_structure: "time_of_use",
+                meter_code: "MTR-9001",
+                field_sources: {
+                    name: "declared",
+                    contract_power_kw: "declared",
+                    same_metering_point: "declared",
+                    subscriber_group: "declared",
+                    subscriber_group_other: "declared",
+                    voltage_level: "declared",
+                    tariff_time_structure: "declared",
+                    meter_code: "declared",
+                },
+            },
+        ],
+    };
     await setupWorkspace(page, {
         language: "en",
         role: "admin",
-        regime: { revision: 1, rows: [unlicensedRow] },
+        regime: { revision: 1, rows: [richUnlicensed] },
     });
     await page.setViewportSize({ width: 320, height: 844 });
     await page.goto(SALES_URL);
@@ -787,26 +894,52 @@ test("Licence and sales passes axe, 320px reflow, 200% text scaling and keyboard
     expect(overflow).toBe(false);
     expect(await accessibilityViolations(page)).toEqual([]);
 
-    // Keyboard open and close editor.
+    // Restore Add -> Enter -> Cancel -> focus-on-Add check beside the populated-editor scenarios.
     const addBtn = page.getByRole("button", { name: "Add dated change" });
     await addBtn.focus();
     await expect(addBtn).toBeFocused();
     await page.keyboard.press("Enter");
     await expect(page.getByLabel("Applies from")).toBeVisible();
     expect(await accessibilityViolations(page)).toEqual([]);
-
-    // 200% text scale at 320px keeps zero panel overflow.
-    await page.evaluate(() => {
-        document.documentElement.style.fontSize = "200%";
-    });
-    const scaledOverflow = await page.evaluate(
-        () => document.documentElement.scrollWidth > window.innerWidth,
-    );
-    expect(scaledOverflow).toBe(false);
-
-    // Escape or Cancel returns focus cleanly.
-    await page.getByRole("button", { name: "Cancel" }).click();
+    await page.getByRole("button", { name: "Cancel", exact: true }).click();
     await expect(addBtn).toBeFocused();
+
+    // Keyboard open populated unlicensed consumer editor.
+    const editBtn = page.getByRole("button", { name: "Fix this entry" });
+    await editBtn.focus();
+    await expect(editBtn).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(page.getByLabel("Site name")).toBeVisible();
+    await expect(page.getByLabel("Subscriber group description")).toBeVisible();
+    await expect(page.getByLabel("Meter code")).toBeVisible();
+    expect(await accessibilityViolations(page)).toEqual([]);
+
+    // 200% text scale at 320px truly doubles controls/labels with zero overflow or clipped controls.
+    await assertDoubledEditorLayout(page);
+
+    // Keyboard traversal reaches conditional consumer-site controls and Save.
+    const reached = new Set<string>();
+    await page.getByLabel("Applies from").focus();
+    for (let step = 0; step < 80; step++) {
+        const active = await page.evaluate(() => {
+            const el = document.activeElement as HTMLElement | null;
+            return el?.getAttribute("name") || el?.textContent?.trim() || "";
+        });
+        reached.add(active);
+        if (active === "Save licence and sales") break;
+        await page.keyboard.press("Tab");
+    }
+    expect(reached.has("consumption_sites.0.name")).toBe(true);
+    expect(reached.has("consumption_sites.0.subscriber_group_other")).toBe(
+        true,
+    );
+    expect(reached.has("consumption_sites.0.meter_code")).toBe(true);
+    expect(reached.has("Remove site")).toBe(true);
+    expect(reached.has("Save licence and sales")).toBe(true);
+
+    // Escape closes by keyboard and returns focus cleanly to Fix this entry.
+    await page.keyboard.press("Escape");
+    await expect(editBtn).toBeFocused();
 });
 
 test("editor enforces locale decimals, currency select, scheme gating, required seller_other and 409 conflict reload", async ({
@@ -881,9 +1014,7 @@ test("editor enforces locale decimals, currency select, scheme gating, required 
     await page
         .getByLabel("Satış veya destek mekanizması")
         .selectOption("market");
-    await expect(page.getByLabel("Mekanizma sürümü veya tarife")).toHaveCount(
-        0,
-    );
+    await expect(page.getByLabel("Destek dönemi")).toHaveCount(0);
     await expect(page.getByLabel("Destek bitiş tarihi")).toHaveCount(0);
     await expect(
         page.getByLabel("Yerli katkı veya ek destek var mı?"),
@@ -891,7 +1022,7 @@ test("editor enforces locale decimals, currency select, scheme gating, required 
     await page
         .getByLabel("Satış veya destek mekanizması")
         .selectOption("yekdem");
-    await expect(page.getByLabel("Mekanizma sürümü veya tarife")).toBeVisible();
+    await expect(page.getByLabel("Destek dönemi")).toBeVisible();
     await expect(page.getByLabel("Destek bitiş tarihi")).toBeVisible();
     await expect(
         page.getByLabel("Yerli katkı veya ek destek var mı?"),
@@ -1013,7 +1144,7 @@ test("viewer on licensed aggregator redacts commercial terms and warnings with r
         },
         participant: {
             revision: 1,
-            organization_id: 9001,
+            organization_id: "9007199254740993",
             name: "Sunfield Energy AS",
             field_sources: { organization_id: "declared", name: "declared" },
             balance_groups: [
@@ -1031,6 +1162,7 @@ test("viewer on licensed aggregator redacts commercial terms and warnings with r
         },
     });
     await page.goto(SALES_URL);
+    await expect(page.getByText("9007199254740993")).toBeVisible();
     await expect(page.getByText("Sunfield Energy AS")).toBeVisible();
     await expect(page.getByText("Damping 4.9%")).toBeVisible();
     await expect(page.getByText("Imbalance cost share (%)")).toHaveCount(0);
@@ -1139,7 +1271,7 @@ test("unlicensed admin defaults, consumer auto-open, Derived tag, and scheme=oth
     );
 });
 
-test("market participant rejects unsafe organization ID, formats damping and closes replaced period on 409", async ({
+test("market participant rejects non-positive organization ID, carries 64-bit IDs as text, formats damping and closes replaced period on 409", async ({
     page,
 }) => {
     await setupWorkspace(page, {
@@ -1147,7 +1279,7 @@ test("market participant rejects unsafe organization ID, formats damping and clo
         role: "admin",
         participant: {
             revision: 1,
-            organization_id: 1234,
+            organization_id: "9007199254740993",
             name: "Sunfield AS",
             field_sources: { organization_id: "declared", name: "declared" },
             balance_groups: [
@@ -1170,11 +1302,38 @@ test("market participant rejects unsafe organization ID, formats damping and clo
     await page.route("**/api/tenants/1/invitations/", (route) =>
         route.fulfill({ json: { invitations: [] } }),
     );
-    let puts = 0;
+    const putBodies: Record<string, unknown>[] = [];
     await page.route("**/api/tenants/1/market-participant/", (route) => {
         if (route.request().method() === "PUT") {
-            puts++;
-            return route.fulfill({ status: 200, json: emptyParticipant });
+            const body = route.request().postDataJSON() as Record<
+                string,
+                unknown
+            >;
+            putBodies.push(body);
+            return route.fulfill({
+                status: 200,
+                json: {
+                    revision: 2,
+                    organization_id: body.organization_id,
+                    name: body.name,
+                    field_sources: {
+                        organization_id: "declared",
+                        name: "declared",
+                    },
+                    balance_groups: [
+                        {
+                            id: 10,
+                            starts_on: "2026-01-01",
+                            ends_before: null,
+                            group_name: "Anatolia DSG",
+                            group_code: "DSG-1",
+                            damping_pct: "4.9000",
+                            field_sources: { starts_on: "declared" },
+                            warnings: [],
+                        },
+                    ],
+                },
+            });
         }
         return route.fallback();
     });
@@ -1188,9 +1347,9 @@ test("market participant rejects unsafe organization ID, formats damping and clo
                     message:
                         "Şirket piyasa kaydı siz düzenlerken değişti. Kontrol edip yeniden kaydedin.",
                     current: {
-                        revision: 2,
-                        organization_id: 1234,
-                        name: "Sunfield AS",
+                        revision: 3,
+                        organization_id: "9007199254740993",
+                        name: "Sunfield Energy AS",
                         field_sources: {
                             organization_id: "declared",
                             name: "declared",
@@ -1214,17 +1373,41 @@ test("market participant rejects unsafe organization ID, formats damping and clo
 
     await page.goto(`${MEMBERS_URL}#market-participant`);
     await expect(page.getByText("Sönümleme %4,9")).toBeVisible();
+    await expect(page.getByLabel("Piyasa organizasyon numarası")).toHaveValue(
+        "9007199254740993",
+    );
 
-    // S4: unsafe integer > MAX_SAFE_INTEGER rejected client-side.
+    // Non-positive organization ID rejected client-side.
+    await page.getByLabel("Piyasa organizasyon numarası").fill("0");
     await page
-        .getByLabel("Piyasa organizasyon numarası")
-        .fill("9007199254740993");
-    await page.getByRole("button", { name: "Şirket kaydını kaydet" }).click();
+        .getByRole("button", { name: "Şirket bilgilerini kaydet" })
+        .click();
     await expect(page.locator("main").getByRole("alert")).toBeFocused();
     await expect(
         page.getByLabel("Piyasa organizasyon numarası"),
     ).toHaveAttribute("aria-invalid", "true");
-    expect(puts).toBe(0);
+    expect(putBodies).toHaveLength(0);
+    await expect(
+        page.getByRole("button", { name: "Değişikliklerden vazgeç" }),
+    ).toBeVisible();
+
+    // Organization ID above Number.MAX_SAFE_INTEGER round-trips intact when editing company name.
+    await page
+        .getByLabel("Piyasa organizasyon numarası")
+        .fill("9007199254740993");
+    await page.getByLabel("Kayıtlı şirket adı").fill("Sunfield Energy AS");
+    await page
+        .getByRole("button", { name: "Şirket bilgilerini kaydet" })
+        .click();
+    await expect.poll(() => putBodies.length).toBe(1);
+    expect(putBodies[0]).toEqual({
+        expected_revision: 1,
+        organization_id: "9007199254740993",
+        name: "Sunfield Energy AS",
+    });
+    await expect(page.getByLabel("Piyasa organizasyon numarası")).toHaveValue(
+        "9007199254740993",
+    );
 
     // R2/V7/V8 + S1: open period with "Bu dönemi düzelt", see "4,9", 409 with replaced membership_id closes stale form.
     await page
@@ -1296,7 +1479,7 @@ test("dated regime history supports deletion, conflict/error handling, and plann
         regime: { revision: 2, rows: [plannedRow, currentRow, pastRow] },
         participant: {
             revision: 1,
-            organization_id: 5511,
+            organization_id: "5511",
             name: "Horizon Solar AS",
             field_sources: { organization_id: "declared", name: "declared" },
             balance_groups: [
@@ -1389,9 +1572,9 @@ test("dated regime history supports deletion, conflict/error handling, and plann
     ).toBeVisible();
     await expect(page.getByText("Bounded DSG")).toBeVisible();
     await expect(
-        page.getByText("1 January 2026 – 31 December 2026"),
+        page.getByText("1 January 2026 – 30 December 2026"),
     ).toBeVisible();
-    await expect(page.getByText("From 1 January 2027 (Ongoing)")).toBeVisible();
+    await expect(page.getByText("Starts 1 January 2027")).toBeVisible();
 
     const plannedCard = page.locator("article.capacity-layout").first();
     await plannedCard
@@ -1403,7 +1586,7 @@ test("dated regime history supports deletion, conflict/error handling, and plann
         .click();
     await expect(page.getByText("Delete this dated entry?")).toHaveCount(0);
 
-    // 503 failure, 409 conflict while still present, then 200 delete success.
+    // 503 failure, 409 conflict closes confirmation for a fresh confirm, then 200 delete success.
     await plannedCard
         .getByRole("button", { name: "Delete", exact: true })
         .click();
@@ -1418,7 +1601,11 @@ test("dated regime history supports deletion, conflict/error handling, and plann
     await expect(
         page.getByText("This change changed while you were editing."),
     ).toBeVisible();
+    await expect(page.getByText("Delete this dated entry?")).toHaveCount(0);
 
+    await plannedCard
+        .getByRole("button", { name: "Delete", exact: true })
+        .click();
     await plannedCard
         .getByRole("button", { name: "Delete", exact: true })
         .click();
@@ -1505,6 +1692,28 @@ test("suspended region shows edit-blocked notice and hides regime edit controls"
         page.getByRole("button", { name: "Fix this entry" }),
     ).toHaveCount(0);
     await expect(page.locator(".notice").first()).toBeVisible();
+});
+
+test("suspended undeclared plant shows administrator help text and hides Add button", async ({
+    page,
+}) => {
+    await setupWorkspace(page, {
+        language: "en",
+        role: "admin",
+        regime: null,
+        editBlockedReason: "suspended",
+    });
+    await page.goto(SALES_URL);
+    await expect(page.locator(".notice").first()).toBeVisible();
+    await expect(
+        page.getByText(
+            "Record your plant's licence status, who sells its electricity and its support terms. Forecasts do not wait for this.",
+        ),
+    ).toBeVisible();
+    await expect(page.getByText(/An administrator records/)).toHaveCount(0);
+    await expect(
+        page.getByRole("button", { name: "Add licence and sales" }),
+    ).toHaveCount(0);
 });
 
 test("unlicensed editor edits consumption sites, tri-state consumer presence, Escape cancel, validation focus, 409 diff, and latestPlant revision", async ({
@@ -1807,11 +2016,11 @@ test("licensed editor covers radio error focus, decimal validation, custom curre
     await expect(page.getByLabel("Scheme description")).toHaveCount(0);
     await page.getByLabel("Sales or support scheme").selectOption("other");
     await page.getByLabel("Scheme description").fill("Bilateral");
-    await page.getByLabel("Scheme version or tariff").fill("v2");
+    await page.getByLabel("Scheme version").fill("v2");
     await page
-        .getByLabel("Additional domestic or local contribution?")
+        .getByLabel("Domestic parts or other addition")
         .selectOption("yes");
-    await page.getByLabel("Contribution detail").fill("Local inverter");
+    await page.getByLabel("Addition details").fill("Local inverter");
     await page.getByLabel("Scheme end date").fill("2032-12-31");
     await page.getByLabel("Grid connection level").selectOption("distribution");
 
@@ -1877,7 +2086,7 @@ test("market participant covers identity save, period editing, damping validatio
         if (putStep === 1) {
             const current: MockParticipant = {
                 revision: 2,
-                organization_id: 7788,
+                organization_id: "7788",
                 name: "Server Co",
                 field_sources: {
                     organization_id: "declared",
@@ -1921,7 +2130,7 @@ test("market participant covers identity save, period editing, damping validatio
         }
         const saved: MockParticipant = {
             revision: 4,
-            organization_id: 4455,
+            organization_id: "4455",
             name: "Solar Ops AS",
             field_sources: { organization_id: "declared", name: "declared" },
             balance_groups: [initialGroup],
@@ -1948,79 +2157,66 @@ test("market participant covers identity save, period editing, damping validatio
                 });
             }
             if (bgStep === 2) {
-                const cleared = {
-                    ...initialGroup,
-                    starts_on: "2026-01-15",
-                    ends_before: null,
-                    group_name: null,
-                    group_code: null,
-                    damping_pct: null,
-                };
+                // Real conflict 1: concurrent edit added Delta DSG while leaving membership id 10 intact.
                 const current: MockParticipant = {
                     revision: 5,
-                    organization_id: 4455,
-                    name: "Solar Ops AS",
+                    organization_id: "4455",
+                    name: "Solar Ops Energy AS",
                     field_sources: {
                         organization_id: "declared",
                         name: "declared",
                     },
-                    balance_groups: [cleared],
+                    balance_groups: [
+                        initialGroup,
+                        {
+                            id: 20,
+                            starts_on: "2026-10-01",
+                            ends_before: null,
+                            group_name: "Delta DSG",
+                            group_code: null,
+                            damping_pct: null,
+                            field_sources: { starts_on: "declared" },
+                            warnings: [],
+                        },
+                    ],
                 };
                 state.setParticipant(current);
                 return route.fulfill({
                     status: 409,
                     json: {
                         code: "participant_changed",
-                        message: "Balance group changed elsewhere.",
+                        message: "Participant changed elsewhere.",
                         current,
                     },
                 });
             }
             if (bgStep === 3) {
-                const filled = {
-                    ...initialGroup,
-                    starts_on: "2026-01-15",
-                    ends_before: "2026-09-01",
-                    group_name: "Gamma DSG",
-                    group_code: "DSG-G",
-                    damping_pct: "6.5000",
-                };
-                const current: MockParticipant = {
-                    revision: 6,
-                    organization_id: 4455,
-                    name: "Solar Ops AS",
-                    field_sources: {
-                        organization_id: "declared",
-                        name: "declared",
-                    },
-                    balance_groups: [filled],
-                };
-                state.setParticipant(current);
-                return route.fulfill({
-                    status: 409,
-                    json: {
-                        code: "participant_changed",
-                        message: "Balance group updated again.",
-                        current,
-                    },
-                });
-            }
-            if (bgStep === 4) {
+                // Correction succeeds by revoking id 10 and inserting replacement id 11 from submitted fields.
+                const submittedDamping =
+                    typeof body.damping_pct === "string"
+                        ? `${Number(body.damping_pct).toFixed(4)}`
+                        : null;
                 const saved: MockParticipant = {
-                    revision: 7,
-                    organization_id: 4455,
-                    name: "Solar Ops AS",
+                    revision: 6,
+                    organization_id: "4455",
+                    name: "Solar Ops Energy AS",
                     field_sources: {
                         organization_id: "declared",
                         name: "declared",
                     },
                     balance_groups: [
                         {
-                            ...initialGroup,
-                            ends_before: "2026-09-01",
-                            group_name: "Gamma DSG",
-                            group_code: "DSG-G",
-                            damping_pct: "4.5000",
+                            id: 11,
+                            starts_on: String(body.starts_on),
+                            ends_before:
+                                (body.ends_before as string | null) ?? null,
+                            group_name:
+                                (body.group_name as string | null) ?? null,
+                            group_code:
+                                (body.group_code as string | null) ?? null,
+                            damping_pct: submittedDamping,
+                            field_sources: { starts_on: "declared" },
+                            warnings: [],
                         },
                         {
                             id: 20,
@@ -2037,12 +2233,12 @@ test("market participant covers identity save, period editing, damping validatio
                 state.setParticipant(saved);
                 return route.fulfill({ json: saved });
             }
-            if (bgStep === 5) {
-                // Revoke 409 while id 10 still exists.
+            if (bgStep === 4) {
+                // Real conflict 2: edited membership id 11 was replaced elsewhere with new id 12.
                 const current: MockParticipant = {
-                    revision: 8,
-                    organization_id: 4455,
-                    name: "Solar Ops AS",
+                    revision: 7,
+                    organization_id: "4455",
+                    name: "Solar Ops Energy AS",
                     field_sources: {
                         organization_id: "declared",
                         name: "declared",
@@ -2050,10 +2246,52 @@ test("market participant covers identity save, period editing, damping validatio
                     balance_groups: [
                         {
                             ...initialGroup,
-                            ends_before: "2026-09-01",
-                            group_name: "Gamma DSG",
-                            group_code: "DSG-G",
-                            damping_pct: "4.5000",
+                            id: 12,
+                            ends_before: "2026-09-15",
+                            group_name: "Replaced DSG",
+                            group_code: "DSG-R",
+                            damping_pct: "6.5000",
+                        },
+                        {
+                            id: 20,
+                            starts_on: "2026-10-01",
+                            ends_before: null,
+                            group_name: "Delta DSG",
+                            group_code: null,
+                            damping_pct: null,
+                            field_sources: { starts_on: "declared" },
+                            warnings: [],
+                        },
+                    ],
+                };
+                state.setParticipant(current);
+                return route.fulfill({
+                    status: 409,
+                    json: {
+                        code: "participant_changed",
+                        message: "Balance group replaced elsewhere.",
+                        current,
+                    },
+                });
+            }
+            if (bgStep === 5) {
+                // Revoke 409 while id 12 still exists (unrelated participant change).
+                const current: MockParticipant = {
+                    revision: 8,
+                    organization_id: "4455",
+                    name: "Solar Ops Energy AS",
+                    field_sources: {
+                        organization_id: "declared",
+                        name: "declared",
+                    },
+                    balance_groups: [
+                        {
+                            ...initialGroup,
+                            id: 12,
+                            ends_before: "2026-09-15",
+                            group_name: "Replaced DSG",
+                            group_code: "DSG-R",
+                            damping_pct: "6.5000",
                         },
                         {
                             id: 20,
@@ -2078,11 +2316,11 @@ test("market participant covers identity save, period editing, damping validatio
                 });
             }
             if (bgStep === 6) {
-                // Revoke 200 success removing id 10.
+                // Revoke 200 success removing id 12.
                 const afterRevoke: MockParticipant = {
                     revision: 9,
-                    organization_id: 4455,
-                    name: "Solar Ops AS",
+                    organization_id: "4455",
+                    name: "Solar Ops Energy AS",
                     field_sources: {
                         organization_id: "declared",
                         name: "declared",
@@ -2103,11 +2341,11 @@ test("market participant covers identity save, period editing, damping validatio
                 state.setParticipant(afterRevoke);
                 return route.fulfill({ json: afterRevoke });
             }
-            // Revoke 409 where id 20 was already removed elsewhere.
+            // Revoke of an already-revoked membership returns idempotent 200 with the current snapshot.
             const alreadyGone: MockParticipant = {
                 revision: 10,
-                organization_id: 4455,
-                name: "Solar Ops AS",
+                organization_id: "4455",
+                name: "Solar Ops Energy AS",
                 field_sources: {
                     organization_id: "declared",
                     name: "declared",
@@ -2115,19 +2353,12 @@ test("market participant covers identity save, period editing, damping validatio
                 balance_groups: [],
             };
             state.setParticipant(alreadyGone);
-            return route.fulfill({
-                status: 409,
-                json: {
-                    code: "participant_changed",
-                    message: "Period was already removed.",
-                    current: alreadyGone,
-                },
-            });
+            return route.fulfill({ json: alreadyGone });
         },
     );
 
     await page.goto(`${MEMBERS_URL}#market-participant`);
-    await expect(page.getByText("1 January 2026 – 1 June 2026")).toBeVisible();
+    await expect(page.getByText("1 January 2026 – 31 May 2026")).toBeVisible();
 
     // Invalid organization_id + alert link focuses organization_id.
     const orgInput = page.getByLabel("Market organization ID");
@@ -2150,8 +2381,6 @@ test("market participant covers identity save, period editing, damping validatio
         .getByRole("button", { name: "Save company registration" })
         .click();
     await expect(section.getByRole("alert")).toContainText("7788 → Not set");
-    await orgInput.fill("4455");
-    await page.getByLabel("Registered company name").fill("Solar Ops AS");
     await page
         .getByRole("button", { name: "Save company registration" })
         .click();
@@ -2181,7 +2410,7 @@ test("market participant covers identity save, period editing, damping validatio
     await section.getByRole("button", { name: "Cancel", exact: true }).click();
     await expect(dampingInput).toHaveCount(0);
 
-    // Fix existing period: 503, 409 val->null diff, 409 null->val diff, then 200 save.
+    // Fix existing period: 503, unrelated 409 keeps draft intact, retry 200 returns replacement id 11, then replaced-membership 409 closes draft.
     await section
         .getByRole("button", { name: "Fix this period", exact: true })
         .click();
@@ -2196,21 +2425,45 @@ test("market participant covers identity save, period editing, damping validatio
         .getByRole("button", { name: "Save balance group period" })
         .click();
     await expect(section.getByRole("alert")).toContainText(
-        "Alpha DSG → Not set",
+        "Participant changed elsewhere.",
     );
-    await page
-        .getByRole("button", { name: "Save balance group period" })
-        .click();
-    await expect(section.getByRole("alert")).toContainText(
-        "Not set → Gamma DSG",
+    // Draft stays open with typed 4.5 because id 10 was untouched by the unrelated change.
+    await expect(page.getByLabel("Damping rate (%) (optional)")).toHaveValue(
+        "4.5",
     );
-    await page.getByLabel("Damping rate (%) (optional)").fill("4.5");
     await page
         .getByRole("button", { name: "Save balance group period" })
         .click();
     await expect(section.getByText("Delta DSG")).toBeVisible();
+    await expect(section.getByText(/Alpha DSG/)).toBeVisible();
+    await expect(section.getByText("Damping 4.5%")).toBeVisible();
+    expect(bgRequests[2]).toMatchObject({
+        operation: "correct",
+        expected_revision: 5,
+        membership_id: 10,
+        starts_on: "2026-01-01",
+        ends_before: "2026-06-01",
+        group_name: "Alpha DSG",
+        group_code: "DSG-A",
+        damping_pct: "4.5",
+    });
 
-    // Revoke period: cancel confirm, 409 still present, 200 success, then 409 already gone.
+    // Editing replacement id 11 gets 409 when replaced by id 12 -> closes stale draft and shows id 12.
+    await section
+        .getByRole("button", { name: "Fix this period", exact: true })
+        .first()
+        .click();
+    await page.getByLabel("Damping rate (%) (optional)").fill("5.0");
+    await page
+        .getByRole("button", { name: "Save balance group period" })
+        .click();
+    await expect(section.getByRole("alert")).toContainText(
+        "Balance group replaced elsewhere.",
+    );
+    await expect(page.getByLabel("Damping rate (%) (optional)")).toHaveCount(0);
+    await expect(section.getByText("Replaced DSG")).toBeVisible();
+
+    // Revoke period: cancel confirm, 409 closes confirmation for fresh confirm, 200 removes id 12, then 409 already gone.
     const firstItem = section.locator("li.capacity-layout").first();
     await firstItem
         .getByRole("button", { name: "Remove", exact: true })
@@ -2234,6 +2487,13 @@ test("market participant covers identity save, period editing, damping validatio
     await expect(section.getByRole("alert")).toContainText(
         "Participant changed before removal.",
     );
+    await expect(
+        section.getByText("Remove this balance group period?"),
+    ).toHaveCount(0);
+
+    await firstItem
+        .getByRole("button", { name: "Remove", exact: true })
+        .click();
     await firstItem
         .getByRole("button", { name: "Remove", exact: true })
         .click();
@@ -2242,7 +2502,7 @@ test("market participant covers identity save, period editing, damping validatio
     ).toBeVisible();
     expect(bgRequests[5]).toMatchObject({
         operation: "revoke",
-        membership_id: 10,
+        membership_id: 12,
     });
 
     const deltaItem = section.locator("li.capacity-layout").first();
@@ -2252,9 +2512,9 @@ test("market participant covers identity save, period editing, damping validatio
     await deltaItem
         .getByRole("button", { name: "Remove", exact: true })
         .click();
-    await expect(section.getByRole("alert")).toContainText(
-        "Period was already removed.",
-    );
+    await expect(
+        section.getByText("Balance group period removed."),
+    ).toBeVisible();
     await expect(
         section.getByText("No balance group periods recorded."),
     ).toBeVisible();
@@ -2277,7 +2537,7 @@ test("read-only support visit lifts 403 on market participant identity, period s
         language: "en",
         participant: {
             revision: 1,
-            organization_id: 100,
+            organization_id: "100",
             name: "Visit Co",
             field_sources: { organization_id: "declared", name: "declared" },
             balance_groups: [initialGroup],
@@ -2332,4 +2592,654 @@ test("read-only support visit lifts 403 on market participant identity, period s
     await expect(
         page.getByText("Editing is off. Turn it on, then try again."),
     ).toBeVisible();
+});
+
+test("members page preserves dirty company draft across membership saves and flags identity conflict", async ({
+    page,
+}) => {
+    const bg1 = {
+        id: 10,
+        starts_on: "2026-01-01",
+        ends_before: "2026-02-01",
+        group_name: "Jan DSG",
+        group_code: "DSG-1",
+        damping_pct: "3.0000",
+        field_sources: { starts_on: "declared" as const },
+        warnings: [] as "aggregator_with_balance_group"[],
+    };
+    const bg2 = {
+        id: 11,
+        starts_on: "2026-02-01",
+        ends_before: "2026-02-02",
+        group_name: "OneDay DSG",
+        group_code: null,
+        damping_pct: null,
+        field_sources: { starts_on: "declared" as const },
+        warnings: [] as "aggregator_with_balance_group"[],
+    };
+    const state = await setupWorkspace(page, {
+        language: "en",
+        role: "admin",
+        participant: {
+            revision: 1,
+            organization_id: "100",
+            name: "Alpha Co",
+            field_sources: { organization_id: "declared", name: "declared" },
+            balance_groups: [bg1],
+        },
+    });
+    await page.route("**/api/tenants/1/members/", (route) =>
+        route.fulfill({ json: { members: [] } }),
+    );
+    await page.route("**/api/tenants/1/invitations/", (route) =>
+        route.fulfill({ json: { invitations: [] } }),
+    );
+    const putReqs: Record<string, unknown>[] = [];
+    await page.route("**/api/tenants/1/market-participant/", (route) => {
+        if (route.request().method() !== "PUT") return route.fallback();
+        const body = route.request().postDataJSON() as Record<string, unknown>;
+        putReqs.push(body);
+        if (putReqs.length === 1) {
+            const saved: MockParticipant = {
+                revision: 3,
+                organization_id: "100",
+                name: String(body.name),
+                field_sources: {
+                    organization_id: "declared",
+                    name: "declared",
+                },
+                balance_groups: [bg1, bg2],
+            };
+            state.setParticipant(saved);
+            return route.fulfill({ json: saved });
+        }
+        return route.fulfill({
+            status: 409,
+            json: {
+                code: "participant_changed",
+                message: "Company identity changed elsewhere.",
+                current: {
+                    revision: 4,
+                    organization_id: "100",
+                    name: "Remote Co",
+                    field_sources: {
+                        organization_id: "declared",
+                        name: "declared",
+                    },
+                    balance_groups: [bg1, bg2],
+                },
+            },
+        });
+    });
+    let bgCalls = 0;
+    await page.route(
+        "**/api/tenants/1/market-participant/balance-groups/",
+        (route) => {
+            bgCalls++;
+            if (bgCalls === 1) {
+                const next: MockParticipant = {
+                    revision: 2,
+                    organization_id: "100",
+                    name: "Alpha Co",
+                    field_sources: {
+                        organization_id: "declared",
+                        name: "declared",
+                    },
+                    balance_groups: [bg1, bg2],
+                };
+                state.setParticipant(next);
+                return route.fulfill({ json: next });
+            }
+            const withIdentityChange: MockParticipant = {
+                revision: 4,
+                organization_id: "100",
+                name: "Remote Co",
+                field_sources: {
+                    organization_id: "declared",
+                    name: "declared",
+                },
+                balance_groups: [bg1, bg2],
+            };
+            state.setParticipant(withIdentityChange);
+            return route.fulfill({
+                status: 409,
+                json: {
+                    code: "participant_changed",
+                    message: "Participant changed elsewhere.",
+                    current: withIdentityChange,
+                },
+            });
+        },
+    );
+
+    await page.goto(`${MEMBERS_URL}#market-participant`);
+    await expect(
+        page.getByText("1 January 2026 – 31 January 2026"),
+    ).toBeVisible();
+    await expect(
+        page.getByText("1 January 2026 – 1 February 2026"),
+    ).toHaveCount(0);
+
+    const nameInput = page.getByLabel("Registered company name");
+    await nameInput.fill("Unsaved Co");
+    await page
+        .getByRole("button", { name: "Add balance group period" })
+        .click();
+    await page.getByLabel("Starts on").fill("2026-02-01");
+    await page.getByLabel("Ends before (optional)").fill("2026-02-02");
+    await page.getByLabel("Balance group name (optional)").fill("OneDay DSG");
+    await page
+        .getByRole("button", { name: "Save balance group period" })
+        .click();
+    await expect(page.getByText("OneDay DSG")).toBeVisible();
+    await expect(
+        page.getByText("1 February 2026", { exact: true }),
+    ).toBeVisible();
+    await expect(nameInput).toHaveValue("Unsaved Co");
+
+    await page
+        .getByRole("button", { name: "Save company registration" })
+        .click();
+    await expect.poll(() => putReqs.length).toBe(1);
+    expect(putReqs[0]).toMatchObject({
+        expected_revision: 2,
+        organization_id: "100",
+        name: "Unsaved Co",
+    });
+
+    await nameInput.fill("Local Draft Co");
+    await page
+        .getByRole("button", { name: "Add balance group period" })
+        .click();
+    await page.getByLabel("Starts on").fill("2026-05-01");
+    await page
+        .getByRole("button", { name: "Save balance group period" })
+        .click();
+    await expect(nameInput).toHaveValue("Local Draft Co");
+    await expect(page.locator("#market-participant")).toContainText(
+        "Unsaved Co → Remote Co",
+    );
+    await page
+        .getByRole("button", { name: "Save company registration" })
+        .click();
+    await expect.poll(() => putReqs.length).toBe(2);
+    expect(putReqs[1]).toMatchObject({ expected_revision: 3 });
+    await page.getByRole("button", { name: "Discard changes" }).click();
+    await expect(nameInput).toHaveValue("Remote Co");
+});
+
+test("dated editor previews effective-date unlicensed grid level on backdated add", async ({
+    page,
+}) => {
+    const janDist: MockRegimeRow = {
+        ...unlicensedRow,
+        entry: 1,
+        first_day: "2026-01-01",
+        state: "past",
+        grid_level: "distribution",
+        field_sources: {
+            ...unlicensedRow.field_sources,
+            grid_level: "assumed",
+        },
+    };
+    const julTrans: MockRegimeRow = {
+        ...unlicensedRow,
+        entry: 2,
+        first_day: "2026-07-01",
+        state: "current",
+        grid_level: "transmission",
+        field_sources: {
+            ...unlicensedRow.field_sources,
+            grid_level: "declared",
+        },
+    };
+    const state = await setupWorkspace(page, {
+        language: "en",
+        role: "admin",
+        regime: { revision: 2, rows: [julTrans, janDist] },
+    });
+    await page.route("**/plants/21/regime/", (route) => {
+        const saved: MockRegimeRow = {
+            ...unlicensedRow,
+            entry: 3,
+            first_day: "2026-03-01",
+            state: "past",
+            grid_level: "distribution",
+            field_sources: {
+                ...unlicensedRow.field_sources,
+                grid_level: "assumed",
+            },
+        };
+        const next = {
+            ...state.getPlant(),
+            regime: { revision: 3, rows: [julTrans, saved, janDist] },
+        };
+        state.setPlant(next);
+        return route.fulfill({ json: next });
+    });
+
+    await page.goto(SALES_URL);
+    await page.getByRole("button", { name: "Add dated change" }).click();
+    await page.getByRole("radio", { name: "Unlicensed", exact: true }).check();
+
+    await page.getByLabel("Applies from").fill("2026-03-01");
+    await expect(page.locator(".field-static")).toContainText("Distribution");
+    await expect(page.locator(".field-static")).toContainText("Assumed");
+
+    await page.getByLabel("Applies from").fill("2026-08-01");
+    await expect(page.locator(".field-static")).toContainText("Transmission");
+    await expect(page.locator(".field-static")).not.toContainText("Assumed");
+
+    await page.getByLabel("Applies from").fill("2026-03-01");
+    await expect(page.locator(".field-static")).toContainText("Distribution");
+    await page
+        .getByRole("radio", { name: "Incumbent supplier", exact: true })
+        .check();
+    await page.getByRole("button", { name: "Save licence and sales" }).click();
+    await expect(page.locator(".capacity-receipt")).toHaveText("Saved.");
+    const marchCard = page
+        .locator("article.capacity-layout")
+        .filter({ hasText: "1 March 2026" });
+    await expect(marchCard).toContainText("Distribution");
+    await expect(marchCard).toContainText("Assumed");
+});
+
+test("dated editor previews inherited unlicensed grid level when correcting licensed row to unlicensed", async ({
+    page,
+}) => {
+    const janUnlicensed: MockRegimeRow = {
+        ...unlicensedRow,
+        entry: 1,
+        first_day: "2026-01-01",
+        state: "past",
+        grid_level: "transmission",
+        field_sources: {
+            ...unlicensedRow.field_sources,
+            grid_level: "declared",
+        },
+    };
+    const marLicensed: MockRegimeRow = {
+        ...licensedRow,
+        entry: 2,
+        first_day: "2026-03-01",
+        state: "current",
+        grid_level: "distribution",
+        field_sources: {
+            ...licensedRow.field_sources,
+            grid_level: "declared",
+        },
+        warnings: [],
+    };
+    const state = await setupWorkspace(page, {
+        language: "en",
+        role: "admin",
+        regime: { revision: 2, rows: [marLicensed, janUnlicensed] },
+    });
+    await page.route("**/plants/21/regime/", (route) => {
+        const saved: MockRegimeRow = {
+            ...unlicensedRow,
+            entry: 2,
+            first_day: "2026-03-01",
+            state: "current",
+            grid_level: "transmission",
+            field_sources: {
+                ...unlicensedRow.field_sources,
+                grid_level: "declared",
+            },
+        };
+        const next = {
+            ...state.getPlant(),
+            regime: { revision: 3, rows: [saved, janUnlicensed] },
+        };
+        state.setPlant(next);
+        return route.fulfill({ json: next });
+    });
+
+    await page.goto(SALES_URL);
+    await page
+        .locator("article.capacity-layout")
+        .first()
+        .getByRole("button", { name: "Fix this entry" })
+        .click();
+    await page.getByRole("radio", { name: "Unlicensed", exact: true }).check();
+    await expect(page.locator(".field-static")).toContainText("Transmission");
+    await expect(page.locator(".field-static")).not.toContainText("Assumed");
+    await page
+        .getByRole("radio", { name: "Incumbent supplier", exact: true })
+        .check();
+    await page.getByRole("button", { name: "Save licence and sales" }).click();
+    await expect(page.locator(".capacity-receipt")).toHaveText("Saved.");
+    const savedCard = page.locator("article.capacity-layout").first();
+    await expect(savedCard).toContainText("Transmission");
+    await expect(savedCard).not.toContainText("Assumed");
+});
+
+test("settings distinguishes before, within and after 10-year purchase period boundaries", async ({
+    page,
+}) => {
+    await page.clock.setFixedTime(new Date("2026-06-01T09:00:00Z"));
+    const upcomingRow: MockRegimeRow = {
+        ...unlicensedRow,
+        entry: 3,
+        first_day: "2026-06-02",
+        state: "planned",
+        purchase_start: "2026-06-02",
+    };
+    const startDayRow: MockRegimeRow = {
+        ...unlicensedRow,
+        entry: 2,
+        first_day: "2026-06-01",
+        state: "current",
+        purchase_start: "2026-06-01",
+    };
+    const anniversaryRow: MockRegimeRow = {
+        ...unlicensedRow,
+        entry: 1,
+        first_day: "2016-06-01",
+        state: "past",
+        purchase_start: "2016-06-01",
+    };
+    await setupWorkspace(page, {
+        language: "en",
+        role: "viewer",
+        regime: {
+            revision: 3,
+            rows: [upcomingRow, startDayRow, anniversaryRow],
+        },
+    });
+    await page.goto(SALES_URL);
+    await expect(
+        page.getByText("Before 10-year purchase period (starts 2 June 2026)"),
+    ).toBeVisible();
+    await expect(
+        page.getByText("Within 10-year purchase period (until 1 June 2036)"),
+    ).toBeVisible();
+    await expect(
+        page.getByText("After 10-year purchase period (ended 1 June 2026)"),
+    ).toBeVisible();
+});
+
+test("delete confirmation sends captured revision across background poll and closes on 409", async ({
+    page,
+}) => {
+    await page.clock.install({ time: new Date("2026-06-01T09:00:00Z") });
+    const plannedRow: MockRegimeRow = {
+        ...licensedRow,
+        entry: 2,
+        first_day: "2026-08-01",
+        state: "planned",
+        warnings: [],
+    };
+    const currentRow: MockRegimeRow = {
+        ...unlicensedRow,
+        entry: 1,
+        first_day: "2026-01-01",
+        state: "current",
+    };
+    const state = await setupWorkspace(page, {
+        language: "en",
+        role: "admin",
+        regime: { revision: 1, rows: [plannedRow, currentRow] },
+    });
+    const deleteBodies: Record<string, unknown>[] = [];
+    await page.route("**/plants/21/regime/", (route) => {
+        const body = route.request().postDataJSON() as Record<string, unknown>;
+        deleteBodies.push(body);
+        if (deleteBodies.length === 1) {
+            return route.fulfill({
+                status: 409,
+                json: {
+                    code: "regime_entry_changed",
+                    message: "This change changed while you were editing.",
+                    current: state.getPlant(),
+                },
+            });
+        }
+        const next = {
+            ...state.getPlant(),
+            regime: { revision: 3, rows: [currentRow] },
+        };
+        state.setPlant(next);
+        return route.fulfill({ json: next });
+    });
+
+    await page.goto(SALES_URL);
+    const plannedCard = page.locator("article.capacity-layout").first();
+    await plannedCard
+        .getByRole("button", { name: "Delete", exact: true })
+        .click();
+    await expect(page.getByText("Delete this dated entry?")).toBeVisible();
+
+    state.setPlant({
+        ...state.getPlant(),
+        regime: {
+            revision: 2,
+            rows: [{ ...plannedRow, connection_power_mw: 99 }, currentRow],
+        },
+    });
+    const refreshed = page.waitForResponse("**/api/tenants/1/sites/");
+    await page.clock.fastForward(120_000);
+    await refreshed;
+
+    await plannedCard
+        .getByRole("button", { name: "Delete", exact: true })
+        .click();
+    await expect.poll(() => deleteBodies.length).toBe(1);
+    expect(deleteBodies[0]).toEqual({
+        operation: "delete",
+        revision: 1,
+        entry: 2,
+    });
+    await expect(page.getByText("Delete this dated entry?")).toHaveCount(0);
+
+    await plannedCard
+        .getByRole("button", { name: "Delete", exact: true })
+        .click();
+    await expect(page.getByText("Delete this dated entry?")).toBeVisible();
+    await plannedCard
+        .getByRole("button", { name: "Delete", exact: true })
+        .click();
+    await expect.poll(() => deleteBodies.length).toBe(2);
+    expect(deleteBodies[1]).toEqual({
+        operation: "delete",
+        revision: 2,
+        entry: 2,
+    });
+    await expect(page.locator(".capacity-receipt")).toHaveText(
+        "Entry deleted.",
+    );
+});
+
+test("320px and 200% text resize keep populated licensed commercial editor unclipped and keyboard navigable", async ({
+    page,
+}) => {
+    const richLicensed: MockRegimeRow = {
+        ...licensedRow,
+        aggregator_name: "Anatolia Aggregator Energy Trading",
+        aggregator_code: "AGG-2026-TR",
+        imbalance_cost_share_pct: "15.5000",
+        seller_fee_per_mwh: "12.500000",
+        seller_fee_currency: "TRY",
+        scheme: "yekdem",
+        scheme_version: "2021-v2",
+        has_scheme_addition: true,
+        scheme_addition: "Domestic inverter and mounting",
+        scheme_ends_on: "2031-12-31",
+    };
+    await setupWorkspace(page, {
+        language: "en",
+        role: "admin",
+        regime: { revision: 1, rows: [richLicensed] },
+    });
+    await page.setViewportSize({ width: 320, height: 844 });
+    await page.goto(SALES_URL);
+    await expect(page.getByText("YEKDEM")).toBeVisible();
+
+    const editBtn = page.getByRole("button", { name: "Fix this entry" });
+    await editBtn.focus();
+    await page.keyboard.press("Enter");
+    await expect(page.getByLabel("Aggregator name")).toBeVisible();
+    await expect(page.getByLabel("Fee per MWh")).toBeVisible();
+    await expect(page.getByLabel("Addition details")).toBeVisible();
+    expect(await accessibilityViolations(page)).toEqual([]);
+
+    await assertDoubledEditorLayout(page);
+
+    const reached = new Set<string>();
+    const firstInput = page.getByLabel("Applies from");
+    await firstInput.focus();
+    for (let step = 0; step < 80; step++) {
+        const active = await page.evaluate(() => {
+            const el = document.activeElement as HTMLElement | null;
+            return el?.getAttribute("name") || el?.textContent?.trim() || "";
+        });
+        reached.add(active);
+        if (active === "Save licence and sales") break;
+        await page.keyboard.press("Tab");
+    }
+    expect(reached.has("aggregator_name")).toBe(true);
+    expect(reached.has("seller_fee_per_mwh")).toBe(true);
+    expect(reached.has("seller_fee_currency")).toBe(true);
+    expect(reached.has("scheme_addition")).toBe(true);
+    expect(reached.has("Save licence and sales")).toBe(true);
+
+    await page.keyboard.press("Escape");
+    await expect(editBtn).toBeFocused();
+});
+
+test("poll removing an entry clears its open delete confirmation and disarms leave guard", async ({
+    page,
+}) => {
+    await page.clock.install({ time: new Date("2026-06-01T09:00:00Z") });
+    const plannedRow: MockRegimeRow = {
+        ...licensedRow,
+        entry: 2,
+        first_day: "2026-08-01",
+        state: "planned",
+        warnings: [],
+    };
+    const currentRow: MockRegimeRow = {
+        ...unlicensedRow,
+        entry: 1,
+        first_day: "2026-01-01",
+        state: "current",
+    };
+    const state = await setupWorkspace(page, {
+        language: "en",
+        role: "admin",
+        regime: { revision: 1, rows: [plannedRow, currentRow] },
+    });
+    const dialogs: string[] = [];
+    page.on("dialog", (dialog) => {
+        dialogs.push(dialog.type());
+        void dialog.dismiss();
+    });
+
+    await page.goto(SALES_URL);
+    const plannedCard = page.locator("article.capacity-layout").first();
+    await plannedCard
+        .getByRole("button", { name: "Delete", exact: true })
+        .click();
+    await expect(page.getByText("Delete this dated entry?")).toBeVisible();
+    const armedBeforePoll = await page.evaluate(() => {
+        const ev = new Event("beforeunload", { cancelable: true });
+        window.dispatchEvent(ev);
+        return ev.defaultPrevented;
+    });
+    expect(armedBeforePoll).toBe(true);
+
+    state.setPlant({
+        ...state.getPlant(),
+        regime: { revision: 2, rows: [currentRow] },
+    });
+    const refreshed = page.waitForResponse("**/api/tenants/1/sites/");
+    await page.clock.fastForward(120_000);
+    await refreshed;
+
+    await expect(page.getByText("Delete this dated entry?")).toHaveCount(0);
+    const armedAfterPoll = await page.evaluate(() => {
+        const ev = new Event("beforeunload", { cancelable: true });
+        window.dispatchEvent(ev);
+        return ev.defaultPrevented;
+    });
+    expect(armedAfterPoll).toBe(false);
+
+    await page
+        .getByRole("button", { name: "Technical details", exact: true })
+        .click();
+    await expect(page.getByLabel("Plant name", { exact: true })).toBeVisible();
+    expect(dialogs).toEqual([]);
+});
+
+test("Turkish period labels and Members balance group overlap warning use approved copy", async ({
+    page,
+}) => {
+    const pastRow: MockRegimeRow = {
+        ...unlicensedRow,
+        entry: 1,
+        first_day: "2025-01-01",
+        state: "past",
+    };
+    const currentRow: MockRegimeRow = {
+        ...licensedRow,
+        entry: 2,
+        first_day: "2026-01-01",
+        state: "current",
+    };
+    const plannedRow: MockRegimeRow = {
+        ...licensedRow,
+        entry: 3,
+        first_day: "2027-01-01",
+        state: "planned",
+        warnings: [],
+    };
+    await setupWorkspace(page, {
+        language: "tr",
+        role: "admin",
+        regime: { revision: 3, rows: [plannedRow, currentRow, pastRow] },
+        participant: {
+            revision: 1,
+            organization_id: "1234",
+            name: "Güneş Enerji AŞ",
+            field_sources: { organization_id: "declared", name: "declared" },
+            balance_groups: [
+                {
+                    id: 11,
+                    starts_on: "2026-01-01",
+                    ends_before: null,
+                    group_name: "Anadolu DSG",
+                    group_code: null,
+                    damping_pct: null,
+                    field_sources: { starts_on: "declared" },
+                    warnings: ["aggregator_with_balance_group"],
+                },
+            ],
+        },
+    });
+    await page.route("**/api/tenants/1/members/", (route) =>
+        route.fulfill({ json: { members: [] } }),
+    );
+    await page.route("**/api/tenants/1/invitations/", (route) =>
+        route.fulfill({ json: { invitations: [] } }),
+    );
+
+    await page.goto(SALES_URL);
+    await expect(
+        page.getByText("1 Ocak 2025 tarihinden itibaren", { exact: true }),
+    ).toBeVisible();
+    await expect(
+        page.getByText("1 Ocak 2026 tarihinden itibaren", { exact: true }),
+    ).toBeVisible();
+    await expect(
+        page.getByText("1 Ocak 2027 tarihinde başlar", { exact: true }),
+    ).toBeVisible();
+    await expect(page.getByText(/tarihinden beri/)).toHaveCount(0);
+
+    await page.goto(`${MEMBERS_URL}#market-participant`);
+    await expect(
+        page.getByText(
+            "Bu dönemde çalışma alanındaki bir santral elektriğini toplayıcı üzerinden satıyor. O santralin dengesizliğini bu dengeden sorumlu grup değil, toplayıcı üstlenir. Santralin Lisans ve satış bilgilerini kontrol edin.",
+        ),
+    ).toBeVisible();
+    await expect(page.getByText(/Bu santralin dengesizliği/)).toHaveCount(0);
 });

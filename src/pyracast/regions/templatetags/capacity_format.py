@@ -17,11 +17,12 @@ MOUNT_LABELS = {
 
 
 @register.filter
-def capacity_number(value: float | None) -> str:
+def capacity_number(value: float | Decimal | None) -> str:
     if value is None:
         return str(_("Not known"))
-    cleaned = 0.0 if value == 0 else value
-    return str(localize(Decimal(str(cleaned)).normalize()))
+    number = Decimal(str(value))
+    cleaned = Decimal("0") if number == 0 else number.normalize()
+    return str(localize(cleaned))
 
 
 @register.filter

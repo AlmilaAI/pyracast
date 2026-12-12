@@ -255,6 +255,23 @@ def test_regime_api_validation_conflicts_and_delete_edge_cases() -> None:
     r = client.post(url, {"operation": "correct"}, content_type="application/json")
     assert r.status_code == 400
     assert set(r.json()["fields"]) == {"revision", "entry", "first_day", "licence_kind", "seller"}
+    assert (
+        r.json()["fields"]["licence_kind"] == "Choose whether the plant is licensed or unlicensed."
+    )
+    assert r.json()["fields"]["seller"] == "Choose who sells the electricity."
+
+    r_tr = client.post(
+        url,
+        {"operation": "add"},
+        content_type="application/json",
+        headers={"Accept-Language": "tr"},
+    )
+    assert r_tr.status_code == 400
+    assert (
+        r_tr.json()["fields"]["licence_kind"]
+        == "Santralin lisansl\u0131 m\u0131 lisanss\u0131z m\u0131 olduğunu seçin."
+    )
+    assert r_tr.json()["fields"]["seller"] == "Elektriği kimin satt\u0131ğ\u0131n\u0131 seçin."
 
     # Missing regime with explicit revision -> 409 conflict.
     r = client.post(
@@ -635,7 +652,7 @@ def test_participant_and_balance_group_validation_conflicts_and_overlap(
     # Save with organization_id only (name=None) covers _participant_sources False branch.
     saved = client.put(
         part_url,
-        {"expected_revision": 0, "organization_id": 100, "name": None},
+        {"expected_revision": 0, "organization_id": "100", "name": None},
         content_type="application/json",
     )
     assert saved.status_code == 200
@@ -645,7 +662,7 @@ def test_participant_and_balance_group_validation_conflicts_and_overlap(
     # Update existing participant (revision 1 -> 2).
     updated = client.put(
         part_url,
-        {"expected_revision": 1, "organization_id": 100, "name": "Sunfield AS"},
+        {"expected_revision": 1, "organization_id": "100", "name": "Sunfield AS"},
         content_type="application/json",
     )
     assert updated.status_code == 200
@@ -654,7 +671,7 @@ def test_participant_and_balance_group_validation_conflicts_and_overlap(
     # Stale expected_revision on PUT -> 409 with current.
     stale_put = client.put(
         part_url,
-        {"expected_revision": 1, "organization_id": 200, "name": "Other Co"},
+        {"expected_revision": 1, "organization_id": "200", "name": "Other Co"},
         content_type="application/json",
     )
     assert stale_put.status_code == 409
@@ -1003,7 +1020,7 @@ def test_organization_id_enforces_max_market_id_bound() -> None:
     overflow = MAX_MARKET_ID + 1
     response = client.put(
         f"/api/tenants/{system.tenant.pk}/market-participant/",
-        {"expected_revision": 0, "organization_id": overflow, "name": "Too Big"},
+        {"expected_revision": 0, "organization_id": str(overflow), "name": "Too Big"},
         content_type="application/json",
     )
     assert response.status_code == 400, response.content
@@ -1018,6 +1035,56 @@ def test_organization_id_enforces_max_market_id_bound() -> None:
             name="Too Big",
         )
     assert exc.value.field == "organization_id"
+
+
+def test_organization_id_round_trips_above_js_safe_integer_as_decimal_text() -> None:
+    from pyracast.epias import MAX_MARKET_ID
+
+    system = make_system()
+    client = Client()
+    client.force_login(system.member)
+    url = f"/api/tenants/{system.tenant.pk}/market-participant/"
+    large_id = "9007199254740993"
+
+    saved = client.put(
+        url,
+        {"expected_revision": 0, "organization_id": large_id, "name": "Large ID Co"},
+        content_type="application/json",
+    )
+    assert saved.status_code == 200, saved.content
+    assert saved.json()["organization_id"] == large_id
+    assert isinstance(saved.json()["organization_id"], str)
+
+    loaded = client.get(url)
+    assert loaded.status_code == 200
+    assert loaded.json()["organization_id"] == large_id
+    assert isinstance(loaded.json()["organization_id"], str)
+
+    # Max 64-bit positive ID accepted as text; blank clears to null; bad text/numbers refused.
+    max_saved = client.put(
+        url,
+        {"expected_revision": 1, "organization_id": str(MAX_MARKET_ID), "name": "Max ID Co"},
+        content_type="application/json",
+    )
+    assert max_saved.status_code == 200, max_saved.content
+    assert max_saved.json()["organization_id"] == str(MAX_MARKET_ID)
+
+    cleared = client.put(
+        url,
+        {"expected_revision": 2, "organization_id": "   ", "name": "Cleared ID Co"},
+        content_type="application/json",
+    )
+    assert cleared.status_code == 200, cleared.content
+    assert cleared.json()["organization_id"] is None
+
+    for bad_value in ("0", "00123", "-5", "abc", str(MAX_MARKET_ID + 1), 1234, True):
+        bad = client.put(
+            url,
+            {"expected_revision": 3, "organization_id": bad_value, "name": "Bad ID"},
+            content_type="application/json",
+        )
+        assert bad.status_code == 400, (bad_value, bad.content)
+        assert "organization_id" in bad.json()["fields"]
 
 
 def test_seller_other_required_in_settings_without_blocking_initial_registration() -> None:
@@ -1433,3 +1500,129 @@ def test_model_hardening_invariants_and_viewer_redacts_commercial_terms() -> Non
         assert "seller_fee_per_mwh" not in viewer_row["field_sources"]
         assert "seller_fee_currency" not in viewer_row["field_sources"]
         assert viewer_row["warnings"] == []
+
+
+def test_db_rejects_zero_seller_fee_with_null_currency() -> None:
+    from django.db import transaction
+    from psycopg.errors import CheckViolation
+
+    from pyracast.plants.models import PlantRegime, PlantRegimeRow, RegimeOrigin
+    from tests.support.domain import NOW
+
+    system = make_system()
+    plant = submitted_plant(system)
+    regime = PlantRegime.objects.create(
+        plant=plant,
+        revision=1,
+        recorded_at=NOW,
+        actor=system.member,
+        origin=RegimeOrigin.WORKSPACE,
+    )
+    with pytest.raises(IntegrityError) as raised, transaction.atomic():
+        PlantRegimeRow.objects.create(
+            regime=regime,
+            plant=plant,
+            entry=1,
+            first_day=date(2026, 1, 1),
+            licence_kind=LicenceKind.LICENSED,
+            seller=SellerKind.AGGREGATOR,
+            seller_fee_per_mwh=Decimal("0"),
+            seller_fee_currency=None,
+            field_sources={
+                "licence_kind": "declared",
+                "seller": "declared",
+                "seller_fee_per_mwh": "declared",
+            },
+        )
+    assert isinstance(raised.value.__cause__, CheckViolation)
+    assert raised.value.__cause__.diag.constraint_name == "plantregimerow_fee_currency_chk"
+
+
+def test_purchase_start_year_bound_and_phase_boundaries() -> None:
+    from pyracast.plants.regime import unlicensed_purchase_phase
+
+    # Phase boundaries: day before start -> before, start -> within, tenth anniversary -> after.
+    row = _row(
+        licence_kind=LicenceKind.UNLICENSED,
+        seller=SellerKind.INCUMBENT_SUPPLIER,
+        scheme=SchemeKind.UNLICENSED_PURCHASE,
+        purchase_start=date(2026, 6, 1),
+    )
+    assert unlicensed_purchase_phase(row, date(2026, 5, 31)) == ("before", date(2026, 6, 1))
+    assert unlicensed_purchase_phase(row, date(2026, 6, 1)) == ("within", date(2036, 6, 1))
+    assert unlicensed_purchase_phase(row, date(2036, 5, 31)) == ("within", date(2036, 6, 1))
+    assert unlicensed_purchase_phase(row, date(2036, 6, 1)) == ("after", date(2036, 6, 1))
+
+    # Last supported purchase_start year (9989) saves and renders cleanly; 9990 is refused in EN/TR.
+    assert ten_years_after(date(9989, 12, 31)) == date(9999, 12, 31)
+    system = make_system()
+    plant = submitted_plant(system)
+    client = Client()
+    client.force_login(system.member)
+    day = (plant_today() - timedelta(days=1)).isoformat()
+    url = f"/api/tenants/{system.tenant.pk}/regions/{system.region.pk}/plants/{plant.pk}/regime/"
+
+    too_late_en = client.post(
+        url,
+        {
+            "operation": "add",
+            "revision": None,
+            "first_day": day,
+            "licence_kind": "unlicensed",
+            "seller": "aggregator",
+            "scheme": "unlicensed_purchase",
+            "purchase_start": "9990-01-01",
+        },
+        content_type="application/json",
+        headers={"Accept-Language": "en"},
+    )
+    assert too_late_en.status_code == 400
+    assert "purchase_start" in too_late_en.json()["fields"]
+    assert "9989" in too_late_en.json()["fields"]["purchase_start"]
+
+    too_late_tr = client.post(
+        url,
+        {
+            "operation": "add",
+            "revision": None,
+            "first_day": day,
+            "licence_kind": "unlicensed",
+            "seller": "aggregator",
+            "scheme": "unlicensed_purchase",
+            "purchase_start": "9990-01-01",
+        },
+        content_type="application/json",
+        headers={"Accept-Language": "tr"},
+    )
+    assert too_late_tr.status_code == 400
+    assert "9989" in too_late_tr.json()["fields"]["purchase_start"]
+    assert (
+        too_late_tr.json()["fields"]["purchase_start"]
+        != too_late_en.json()["fields"]["purchase_start"]
+    )
+
+    max_ok = client.post(
+        url,
+        {
+            "operation": "add",
+            "revision": None,
+            "first_day": day,
+            "licence_kind": "unlicensed",
+            "seller": "aggregator",
+            "scheme": "unlicensed_purchase",
+            "purchase_start": "9989-12-31",
+        },
+        content_type="application/json",
+    )
+    assert max_ok.status_code == 200, max_ok.content
+    plants_read = client.get(f"/api/tenants/{system.tenant.pk}/regions/{system.region.pk}/plants/")
+    assert plants_read.status_code == 200
+    assert (
+        "aggregator_before_ten_years"
+        in plants_read.json()["results"][0]["regime"]["rows"][0]["warnings"]
+    )
+
+    admin_client, _ = verified_admin()
+    console_read = admin_client.get(f"/admin/plants/{system.region.pk}/")
+    assert console_read.status_code == 200
+    assert "31 December 9989" in console_read.content.decode()

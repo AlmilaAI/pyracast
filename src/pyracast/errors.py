@@ -127,7 +127,7 @@ MESSAGES: Mapping[ErrorCode, StrPromise] = {
         "This change was edited while you were editing. Check it and save again."
     ),
     ErrorCode.REGIME_ENTRY_CHANGED: _(
-        "This change was edited while you were editing. Check it and save again."
+        "Licence and sales details changed while you were editing. Check them and try again."
     ),
     ErrorCode.PARTICIPANT_CHANGED: _(
         "The company market registration changed while you were editing. Check it and save again."

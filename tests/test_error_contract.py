@@ -863,8 +863,8 @@ CASES: dict[str, Case] = {
     ),
     "regime_entry_changed": Case(
         409,
-        "This change was edited while you were editing. Check it and save again.",
-        "Bu değişiklik siz düzenlerken değişti. Kontrol edip yeniden kaydedin.",
+        "Licence and sales details changed while you were editing. Check them and try again.",
+        "Lisans ve sat\u0131ş bilgileri siz düzenlerken değişti. Kontrol edip yeniden deneyin.",
         domain("ConflictError", "regime_entry_changed"),
     ),
     "participant_changed": Case(

@@ -4,9 +4,10 @@ Measured production and its CSV files: `src/pyracast/plants/` owns the values, `
 
 ## Which value counts
 - Entered values belong to their code run (`PlantConfiguration.code_run`): a current entered value of the active
-  code run wins and hides the whole meter hour it overlaps; pre-meter entries (`code_run == 0`) count where the
-  active run has no non-reverted entry and are overridden by new corrections under the run (never superseded
-  across runs, which the database refuses). Values of another code run never count or block edits.
+  code run hides overlapping provider meter hours of its own configuration; an eligible pre-meter entry
+  (`code_run == 0`) counts where the active run has no non-reverted entry, masks provider hours across
+  configurations and is overridden by new corrections under the run (never superseded across runs, which the
+  database refuses). Values of another code run never count or block edits.
 - Otherwise, only for a `net_export` meter basis with an enabled EPİAŞ connection, provider readings (both
   realtime and settlement) come only from the current meter period, with settlement (UEVM) winning over
   real-time; a renumbered ID of the same code hides older provider readings until backfill completes while
@@ -16,8 +17,8 @@ Measured production and its CSV files: `src/pyracast/plants/` owns the values, `
   with readings, zeros included, replaces it (`src/pyracast/plants/measurements.py`).
 - A recorded outage marks an overlapped valid value as an outage.
 - Production views and calibration read the current code run's configuration values (plus run 0 where the run
-  has none); the morning meter reader merges configurations of the current code run (plus run 0) with provider
-  readings of the current meter period (`src/pyracast/plants/measurements.py`).
+  has none); the morning meter reader merges configurations in revision order (so a newer configuration's reading
+  wins) with provider readings of the current meter period (`src/pyracast/plants/measurements.py`).
 
 ## Entering and correcting values
 - Every save appends a revision that records the acting user and never changes a stored one. Removing an

@@ -9,6 +9,7 @@ import {
     liftedInPlace,
 } from "@/lib/api/errors";
 import { useApiQuery, useRefresh } from "@/lib/api/query";
+import { plantDay } from "@/lib/format/time";
 import { useFormat } from "@/lib/format/use-format";
 import {
     submission,
@@ -30,8 +31,8 @@ import {
 } from "@/ui/form";
 import { Resource } from "@/ui/resource";
 import { Notice } from "@/ui/ui";
-import { useLabel } from "@/ui/vocabulary";
 import { useCanManageWorkspace } from "@/ui/workspace-access";
+import { balanceGroupPeriodLabel } from "../balance-group-period";
 
 type Schemas = components["schemas"];
 type MarketParticipant = Schemas["MarketParticipantOutput"];
@@ -44,13 +45,25 @@ const balanceGroupsPath =
 type PeriodDraft = {
     mode: "add" | "correct";
     membership_id?: number;
-    base?: BalanceGroup;
     starts_on: string;
     ends_before: string;
     group_name: string;
     group_code: string;
     damping_pct: string;
     dirty: boolean;
+};
+
+type IdentityValues = {
+    organization_id: string | null;
+    name: string | null;
+};
+
+type IdentityDraft = {
+    organization_id: string;
+    name: string;
+    baseRevision: number;
+    baseOrganizationId: string | null;
+    baseName: string | null;
 };
 
 type AlertState = {
@@ -130,29 +143,13 @@ function ParticipantBody({
     const common = useTranslations("Common");
     const canManage = useCanManageWorkspace();
     const format = useFormat();
-    const label = useLabel();
     const refresh = useRefresh();
     const writeErrorMessage = useWriteErrorMessage();
     const errorTitle = useErrorTitle();
 
-    const [identity, setIdentity] = useState(() => ({
-        base: data.revision,
-        organization_id:
-            data.organization_id === null ? "" : String(data.organization_id),
-        name: data.name ?? "",
-        dirty: false,
-    }));
-    if (identity.base !== data.revision) {
-        setIdentity({
-            base: data.revision,
-            organization_id:
-                data.organization_id === null
-                    ? ""
-                    : String(data.organization_id),
-            name: data.name ?? "",
-            dirty: false,
-        });
-    }
+    const [identityDraft, setIdentityDraft] = useState<IdentityDraft | null>(
+        null,
+    );
     const [identitySub, setIdentitySub] = useState<Submission | null>(null);
     const [identityAlert, setIdentityAlert] = useState<AlertState | null>(null);
     const [identitySaved, setIdentitySaved] = useState(false);
@@ -160,7 +157,10 @@ function ParticipantBody({
     const [periodDraft, setPeriodDraft] = useState<PeriodDraft | null>(null);
     const [periodSub, setPeriodSub] = useState<Submission | null>(null);
     const [periodAlert, setPeriodAlert] = useState<AlertState | null>(null);
-    const [revokingId, setRevokingId] = useState<number | null>(null);
+    const [revoking, setRevoking] = useState<{
+        id: number;
+        revision: number;
+    } | null>(null);
     const [periodNotice, setPeriodNotice] = useState<string>("");
 
     const identityFormRef = useRef<HTMLFormElement>(null);
@@ -169,15 +169,22 @@ function ParticipantBody({
     const periodAlertRef = useRef<HTMLDivElement>(null);
     const alertSeq = useRef(0);
 
+    const today = plantDay("Europe/Istanbul");
+    const orgIdValue = identityDraft
+        ? identityDraft.organization_id
+        : (data.organization_id ?? "");
+    const nameValue = identityDraft ? identityDraft.name : (data.name ?? "");
+    const identityDirty = identityDraft !== null;
+
     const savingIdentity = identitySub !== null;
     const savingPeriod = periodSub !== null;
     useSubmissionGuard(identitySub ?? periodSub);
     useLeaveGuard(
         !savingIdentity &&
             !savingPeriod &&
-            (identity.dirty ||
+            (identityDirty ||
                 periodDraft !== null ||
-                revokingId !== null ||
+                revoking !== null ||
                 identityAlert?.error instanceof UnconfirmedError ||
                 periodAlert?.error instanceof UnconfirmedError),
     );
@@ -197,7 +204,6 @@ function ParticipantBody({
         return {
             mode: "correct",
             membership_id: bg.id,
-            base: bg,
             starts_on: bg.starts_on,
             ends_before: bg.ends_before ?? "",
             group_name: bg.group_name ?? "",
@@ -207,23 +213,35 @@ function ParticipantBody({
         };
     }
 
+    function editIdentity(
+        patch: Partial<Pick<IdentityDraft, "organization_id" | "name">>,
+    ) {
+        setIdentitySaved(false);
+        setIdentityDraft((current) => ({
+            organization_id: current
+                ? current.organization_id
+                : (data.organization_id ?? ""),
+            name: current ? current.name : (data.name ?? ""),
+            baseRevision: current ? current.baseRevision : data.revision,
+            baseOrganizationId: current
+                ? current.baseOrganizationId
+                : data.organization_id,
+            baseName: current ? current.baseName : data.name,
+            ...patch,
+        }));
+    }
+
     function identityDiff(
-        prev: MarketParticipant,
-        next: MarketParticipant,
+        prev: IdentityValues,
+        next: IdentityValues,
     ): FieldChange[] {
         const changes: FieldChange[] = [];
         if (prev.organization_id !== next.organization_id) {
             changes.push({
                 field: "organization_id",
                 label: t("organizationId"),
-                before:
-                    prev.organization_id === null
-                        ? t("notSet")
-                        : String(prev.organization_id),
-                after:
-                    next.organization_id === null
-                        ? t("notSet")
-                        : String(next.organization_id),
+                before: prev.organization_id ?? t("notSet"),
+                after: next.organization_id ?? t("notSet"),
             });
         }
         if (prev.name !== next.name) {
@@ -237,56 +255,15 @@ function ParticipantBody({
         return changes;
     }
 
-    function periodDiff(prev: BalanceGroup, next: BalanceGroup): FieldChange[] {
-        const formatDamping = (value: string | null) =>
-            value === null
-                ? t("notSet")
-                : t("dampingValue", { value: format.recorded(Number(value)) });
-        const pairs: [string, string, string, string][] = [
-            [
-                "starts_on",
-                t("startsOn"),
-                format.longDay(prev.starts_on),
-                format.longDay(next.starts_on),
-            ],
-            [
-                "ends_before",
-                t("endsBefore"),
-                prev.ends_before
-                    ? format.longDay(prev.ends_before)
-                    : t("notSet"),
-                next.ends_before
-                    ? format.longDay(next.ends_before)
-                    : t("notSet"),
-            ],
-            [
-                "group_name",
-                t("groupName"),
-                prev.group_name ?? t("notSet"),
-                next.group_name ?? t("notSet"),
-            ],
-            [
-                "group_code",
-                t("groupCode"),
-                prev.group_code ?? t("notSet"),
-                next.group_code ?? t("notSet"),
-            ],
-            [
-                "damping_pct",
-                t("dampingPct"),
-                formatDamping(prev.damping_pct),
-                formatDamping(next.damping_pct),
-            ],
-        ];
-        return pairs
-            .filter(([, , before, after]) => before !== after)
-            .map(([field, fieldLabel, before, after]) => ({
-                field,
-                label: fieldLabel,
-                before,
-                after,
-            }));
-    }
+    const liveIdentityChanges = identityDraft
+        ? identityDiff(
+              {
+                  organization_id: identityDraft.baseOrganizationId,
+                  name: identityDraft.baseName,
+              },
+              data,
+          )
+        : [];
 
     function makeAlert(
         form: HTMLFormElement | null,
@@ -308,11 +285,10 @@ function ParticipantBody({
         if (savingIdentity) return;
         setIdentityAlert(null);
         setIdentitySaved(false);
-        const rawOrg = identity.organization_id.trim();
-        let orgId: number | null = null;
+        const rawOrg = orgIdValue.trim();
+        let orgId: string | null = null;
         if (rawOrg !== "") {
-            const parsed = Number(rawOrg);
-            if (!/^[1-9]\d*$/.test(rawOrg) || !Number.isSafeInteger(parsed)) {
+            if (!/^[1-9]\d*$/.test(rawOrg)) {
                 const message = t("invalidOrganizationId");
                 setIdentityAlert(
                     makeAlert(
@@ -323,29 +299,50 @@ function ParticipantBody({
                 );
                 return;
             }
-            orgId = parsed;
+            orgId = rawOrg;
         }
+        const expectedRevision =
+            liveIdentityChanges.length > 0 && identityDraft
+                ? identityDraft.baseRevision
+                : data.revision;
+        const baseForDiff: IdentityValues = identityDraft
+            ? {
+                  organization_id: identityDraft.baseOrganizationId,
+                  name: identityDraft.baseName,
+              }
+            : data;
         const own = submission();
         setIdentitySub(own);
         try {
             const next = await api.put(participantPath, {
                 path: { tenant_id: tenantId },
                 body: {
-                    expected_revision: data.revision,
+                    expected_revision: expectedRevision,
                     organization_id: orgId,
-                    name: optionalText(identity.name),
+                    name: optionalText(nameValue),
                 },
             });
             own.confirm();
             onUpdate(next);
+            setIdentityDraft(null);
             setIdentitySaved(true);
             void refresh.workspace(tenantId);
         } catch (caught) {
             if (liftedInPlace(caught)) return;
             const current = conflictParticipant(caught);
-            const changes = current ? identityDiff(data, current) : [];
+            const changes = current ? identityDiff(baseForDiff, current) : [];
             if (current) {
                 onUpdate(current);
+                setIdentityDraft((draft) =>
+                    draft
+                        ? {
+                              ...draft,
+                              baseRevision: current.revision,
+                              baseOrganizationId: current.organization_id,
+                              baseName: current.name,
+                          }
+                        : null,
+                );
                 void refresh.workspace(tenantId);
             }
             const fields = caught instanceof ApiError ? caught.fields : {};
@@ -412,38 +409,28 @@ function ParticipantBody({
         } catch (caught) {
             if (liftedInPlace(caught)) return;
             const current = conflictParticipant(caught);
-            let changes: FieldChange[] = [];
             if (current) {
                 onUpdate(current);
-                setIdentityAlert(null);
                 void refresh.workspace(tenantId);
                 if (
                     periodDraft.mode === "correct" &&
-                    periodDraft.membership_id !== undefined
-                ) {
-                    const serverBg = current.balance_groups.find(
+                    periodDraft.membership_id !== undefined &&
+                    !current.balance_groups.some(
                         (bg) => bg.id === periodDraft.membership_id,
-                    );
-                    if (!serverBg) {
-                        setPeriodDraft(null);
-                    } else {
-                        if (periodDraft.base)
-                            changes = periodDiff(periodDraft.base, serverBg);
-                        setPeriodDraft(periodFromGroup(serverBg));
-                    }
+                    )
+                ) {
+                    setPeriodDraft(null);
                 }
             }
             const fields = caught instanceof ApiError ? caught.fields : {};
-            setPeriodAlert(
-                makeAlert(periodFormRef.current, caught, fields, changes),
-            );
+            setPeriodAlert(makeAlert(periodFormRef.current, caught, fields));
         } finally {
             setPeriodSub(null);
         }
     }
 
-    async function revokePeriod(bg: BalanceGroup) {
-        if (savingPeriod) return;
+    async function revokePeriod() {
+        if (!revoking || savingPeriod) return;
         const own = submission();
         setPeriodSub(own);
         setPeriodAlert(null);
@@ -453,13 +440,13 @@ function ParticipantBody({
                 path: { tenant_id: tenantId },
                 body: {
                     operation: "revoke",
-                    expected_revision: data.revision,
-                    membership_id: bg.id,
+                    expected_revision: revoking.revision,
+                    membership_id: revoking.id,
                 },
             });
             own.confirm();
             onUpdate(next);
-            setRevokingId(null);
+            setRevoking(null);
             setPeriodNotice(t("revoked"));
             void refresh.workspace(tenantId);
         } catch (caught) {
@@ -467,9 +454,7 @@ function ParticipantBody({
             const current = conflictParticipant(caught);
             if (current) {
                 onUpdate(current);
-                setIdentityAlert(null);
-                if (!current.balance_groups.some((item) => item.id === bg.id))
-                    setRevokingId(null);
+                setRevoking(null);
                 void refresh.workspace(tenantId);
             }
             setPeriodAlert(makeAlert(null, caught, {}));
@@ -495,7 +480,7 @@ function ParticipantBody({
                     onSubmit={(event) => void saveIdentity(event)}
                     noValidate
                 >
-                    {identityAlert && (
+                    {identityAlert ? (
                         <FormAlert
                             alertRef={identityAlertRef}
                             title={errorTitle(
@@ -514,6 +499,13 @@ function ParticipantBody({
                                 />
                             )}
                         </FormAlert>
+                    ) : (
+                        liveIdentityChanges.length > 0 && (
+                            <div className="notice warning" role="alert">
+                                <p>{t("identityChanged")}</p>
+                                <ChangedFields changes={liveIdentityChanges} />
+                            </div>
+                        )
                     )}
                     <FieldErrors value={identityFields}>
                         <fieldset disabled={savingIdentity}>
@@ -522,13 +514,11 @@ function ParticipantBody({
                                     label={t("organizationId")}
                                     name="organization_id"
                                     inputMode="numeric"
-                                    value={identity.organization_id}
+                                    value={orgIdValue}
                                     onChange={(e) =>
-                                        setIdentity({
-                                            ...identity,
+                                        editIdentity({
                                             organization_id:
                                                 e.currentTarget.value,
-                                            dirty: true,
                                         })
                                     }
                                 />
@@ -536,12 +526,10 @@ function ParticipantBody({
                                     label={t("companyName")}
                                     name="name"
                                     maxLength={200}
-                                    value={identity.name}
+                                    value={nameValue}
                                     onChange={(e) =>
-                                        setIdentity({
-                                            ...identity,
+                                        editIdentity({
                                             name: e.currentTarget.value,
-                                            dirty: true,
                                         })
                                     }
                                 />
@@ -550,6 +538,19 @@ function ParticipantBody({
                                 <Notice>{common("saved")}</Notice>
                             )}
                             <div className="form-footer">
+                                {identityDirty && (
+                                    <button
+                                        type="button"
+                                        className="button secondary"
+                                        onClick={() => {
+                                            setIdentityDraft(null);
+                                            setIdentityAlert(null);
+                                            setIdentitySaved(false);
+                                        }}
+                                    >
+                                        {t("discard")}
+                                    </button>
+                                )}
                                 <button type="submit" className="button">
                                     {savingIdentity
                                         ? common("saving")
@@ -563,11 +564,7 @@ function ParticipantBody({
                 <dl className="capacity-layout-facts">
                     <div>
                         <dt>{t("organizationId")}</dt>
-                        <dd>
-                            {data.organization_id !== null
-                                ? String(data.organization_id)
-                                : t("notSet")}
-                        </dd>
+                        <dd>{data.organization_id ?? t("notSet")}</dd>
                     </div>
                     <div>
                         <dt>{t("companyName")}</dt>
@@ -741,20 +738,12 @@ function ParticipantBody({
                                 <div className="section-heading">
                                     <div>
                                         <strong>
-                                            {bg.ends_before
-                                                ? t("periodRange", {
-                                                      start: format.longDay(
-                                                          bg.starts_on,
-                                                      ),
-                                                      end: format.longDay(
-                                                          bg.ends_before,
-                                                      ),
-                                                  })
-                                                : t("periodOngoing", {
-                                                      start: format.longDay(
-                                                          bg.starts_on,
-                                                      ),
-                                                  })}
+                                            {balanceGroupPeriodLabel(
+                                                bg,
+                                                format.longDay,
+                                                today,
+                                                t,
+                                            )}
                                         </strong>
                                         {bg.group_name
                                             ? ` · ${bg.group_name}`
@@ -768,7 +757,7 @@ function ParticipantBody({
                                     </div>
                                     {canManage &&
                                         !periodDraft &&
-                                        revokingId !== bg.id && (
+                                        revoking?.id !== bg.id && (
                                             <div className="button-group">
                                                 <button
                                                     type="button"
@@ -788,7 +777,11 @@ function ParticipantBody({
                                                     className="button secondary"
                                                     onClick={() => {
                                                         setPeriodAlert(null);
-                                                        setRevokingId(bg.id);
+                                                        setRevoking({
+                                                            id: bg.id,
+                                                            revision:
+                                                                data.revision,
+                                                        });
                                                     }}
                                                 >
                                                     {t("revokePeriod")}
@@ -796,27 +789,26 @@ function ParticipantBody({
                                             </div>
                                         )}
                                 </div>
-                                {revokingId === bg.id && (
+                                {revoking?.id === bg.id && (
                                     <ConfirmAction
                                         label={t("confirmRevoke")}
                                         cancel={t("cancel")}
                                         confirm={t("revokePeriod")}
                                         confirming={t("revoking")}
                                         pending={savingPeriod}
-                                        onCancel={() => setRevokingId(null)}
-                                        onConfirm={() => void revokePeriod(bg)}
+                                        onCancel={() => setRevoking(null)}
+                                        onConfirm={() => void revokePeriod()}
                                     >
                                         <p>{t("confirmRevoke")}</p>
                                     </ConfirmAction>
                                 )}
-                                {bg.warnings.map((warning) => (
-                                    <div
-                                        key={warning}
-                                        className="notice warning"
-                                    >
-                                        {label("RegimeWarning", warning)}
+                                {bg.warnings.includes(
+                                    "aggregator_with_balance_group",
+                                ) && (
+                                    <div className="notice warning">
+                                        {t("aggregatorOverlapWarning")}
                                     </div>
-                                ))}
+                                )}
                             </li>
                         ))}
                     </ul>

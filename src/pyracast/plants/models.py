@@ -1217,6 +1217,7 @@ class PlantRegimeRow(models.Model):
                 condition=(Q(seller_fee_per_mwh__isnull=True) & Q(seller_fee_currency__isnull=True))
                 | (
                     Q(seller_fee_per_mwh__isnull=False)
+                    & Q(seller_fee_currency__isnull=False)
                     & Q(seller_fee_currency__regex=r"^[A-Z]{3}$")
                 ),
                 name="plantregimerow_fee_currency_chk",

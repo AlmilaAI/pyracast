@@ -1,5 +1,6 @@
 from collections.abc import Callable
 from dataclasses import dataclass, replace
+from datetime import date, timedelta
 from typing import TYPE_CHECKING, Any, cast
 
 from django import forms
@@ -679,6 +680,18 @@ ACTIONS: dict[str, Action] = {
 }
 
 
+def _console_balance_group_period(starts_on: date, ends_before: date | None, today: date) -> str:
+    start_text = date_format(starts_on, "j F Y")
+    if ends_before is not None:
+        last_day = ends_before - timedelta(days=1)
+        if last_day == starts_on:
+            return start_text
+        return f"{start_text} \u2013 {date_format(last_day, 'j F Y')}"
+    if starts_on > today:
+        return _("Starts %(date)s") % {"date": start_text}
+    return _("From %(date)s (Ongoing)") % {"date": start_text}
+
+
 def _console_regime_row(
     row: RegimeRow,
     current: RegimeRow | None,
@@ -690,13 +703,16 @@ def _console_regime_row(
     phase = unlicensed_purchase_phase(row, today)
     phase_label = ""
     if phase is not None:
-        kind, ends_on = phase
-        ends_text = date_format(ends_on, "j F Y")
-        phase_label = (
-            _("Within 10-year purchase period (until %(date)s)") % {"date": ends_text}
-            if kind == "within"
-            else _("After 10-year purchase period (ended %(date)s)") % {"date": ends_text}
-        )
+        kind, boundary = phase
+        date_text = date_format(boundary, "j F Y")
+        if kind == "before":
+            phase_label = _("Before 10-year purchase period (starts %(date)s)") % {
+                "date": date_text
+            }
+        elif kind == "within":
+            phase_label = _("Within 10-year purchase period (until %(date)s)") % {"date": date_text}
+        else:
+            phase_label = _("After 10-year purchase period (ended %(date)s)") % {"date": date_text}
     return {
         "entry": row.entry,
         "revision": revision,
@@ -712,14 +728,8 @@ def _console_regime_row(
         "aggregator_name": row.aggregator_name,
         "aggregator_code": row.aggregator_code,
         "seller_other": row.seller_other,
-        "imbalance_cost_share_pct": (
-            f"{row.imbalance_cost_share_pct:.4f}"
-            if row.imbalance_cost_share_pct is not None
-            else None
-        ),
-        "seller_fee_per_mwh": (
-            f"{row.seller_fee_per_mwh:.6f}" if row.seller_fee_per_mwh is not None else None
-        ),
+        "imbalance_cost_share_pct": row.imbalance_cost_share_pct,
+        "seller_fee_per_mwh": row.seller_fee_per_mwh,
         "seller_fee_currency": row.seller_fee_currency,
         "scheme": row.scheme,
         "scheme_label": str(SchemeKind(row.scheme).label) if row.scheme else None,
@@ -857,6 +867,17 @@ def _render(request: HttpRequest, site: PlatformAdminSite, page: PlantPage) -> T
         else []
     )
     participant = participant_snapshot(page.region.tenant_id)
+    market_participant_groups = [
+        {
+            "group_name": group.group_name,
+            "group_code": group.group_code,
+            "period_label": _console_balance_group_period(
+                group.starts_on, group.ends_before, today
+            ),
+            "damping_pct": group.damping_pct,
+        }
+        for group in participant.balance_groups
+    ]
     approval_descriptions = " ".join(
         identifier
         for enabled, identifier in (
@@ -941,6 +962,7 @@ def _render(request: HttpRequest, site: PlatformAdminSite, page: PlantPage) -> T
             "regime_evidence_form": page.regime_evidence_form,
             "grid_level_form": page.grid_level_form,
             "market_participant": participant,
+            "market_participant_groups": market_participant_groups,
         },
         status=400 if request.method == "POST" else 200,
     )

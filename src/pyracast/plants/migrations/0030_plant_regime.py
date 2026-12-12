@@ -821,6 +821,7 @@ class Migration(migrations.Migration):
                     ),
                     models.Q(
                         ("seller_fee_per_mwh__isnull", False),
+                        ("seller_fee_currency__isnull", False),
                         ("seller_fee_currency__regex", "^[A-Z]{3}$"),
                     ),
                     _connector="OR",

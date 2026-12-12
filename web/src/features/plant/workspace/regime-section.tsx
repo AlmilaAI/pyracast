@@ -40,6 +40,7 @@ import { Resource } from "@/ui/resource";
 import { Notice, Tag } from "@/ui/ui";
 import { useLabel } from "@/ui/vocabulary";
 import { useCanManageWorkspace } from "@/ui/workspace-access";
+import { balanceGroupPeriodLabel } from "@/features/workspace/balance-group-period";
 
 type Schemas = components["schemas"];
 type RegimeRow = Schemas["RegimeRowOutput"];
@@ -133,8 +134,6 @@ type RegimeDraft = Record<RegimeTextKey, string> & {
     scheme: SchemeKind | "";
     has_scheme_addition: TriState;
     grid_level: GridLevel | "";
-    unlicensed_grid_level: GridLevel | null;
-    unlicensed_grid_assumed: boolean;
     feeds_consumer_at_connection_point: TriState;
     consumption_sites: SiteDraft[];
 };
@@ -160,17 +159,59 @@ function tenYearsAfter(day: string): string {
 function purchasePhase(
     row: RegimeRow,
     today: string,
-): { key: "withinTenYears" | "afterTenYears"; endsOn: string } | null {
+): {
+    key: "beforeTenYears" | "withinTenYears" | "afterTenYears";
+    date: string;
+} | null {
     if (
         row.licence_kind !== "unlicensed" ||
         row.scheme !== "unlicensed_purchase" ||
         !row.purchase_start
     )
         return null;
+    if (today < row.purchase_start) {
+        return { key: "beforeTenYears", date: row.purchase_start };
+    }
     const endsOn = tenYearsAfter(row.purchase_start);
     return {
         key: today < endsOn ? "withinTenYears" : "afterTenYears",
-        endsOn,
+        date: endsOn,
+    };
+}
+
+function inheritUnlicensedGridLevel(
+    rows: readonly RegimeRow[],
+    firstDay: string,
+    currentRow: RegimeRow | null,
+): { gridLevel: GridLevel; assumed: boolean } {
+    if (
+        currentRow &&
+        currentRow.licence_kind === "unlicensed" &&
+        currentRow.grid_level
+    ) {
+        return {
+            gridLevel: currentRow.grid_level,
+            assumed:
+                (currentRow.field_sources.grid_level ?? "assumed") ===
+                "assumed",
+        };
+    }
+    const unlicensed = rows
+        .filter((row) => row.licence_kind === "unlicensed")
+        .sort((a, b) => a.first_day.localeCompare(b.first_day));
+    if (unlicensed.length === 0) {
+        return { gridLevel: "distribution", assumed: true };
+    }
+    let source: RegimeRow | undefined;
+    if (/^\d{4}-\d{2}-\d{2}$/.test(firstDay)) {
+        for (const row of unlicensed) {
+            if (row.first_day <= firstDay) source = row;
+        }
+    }
+    source ??= unlicensed[0]!;
+    return {
+        gridLevel: source.grid_level ?? "distribution",
+        assumed: (source.field_sources.grid_level ?? "assumed") === "assumed",
     };
 }
 
@@ -270,9 +311,6 @@ const blankTexts: Record<RegimeTextKey, string> = {
 };
 
 function newDraft(plant: Plant, timezone: string): RegimeDraft {
-    const existingUnlicensed = plant.regime?.rows.find(
-        (row) => row.licence_kind === "unlicensed",
-    );
     return {
         ...blankTexts,
         mode: "add",
@@ -285,10 +323,6 @@ function newDraft(plant: Plant, timezone: string): RegimeDraft {
         scheme: "",
         has_scheme_addition: "",
         grid_level: "",
-        unlicensed_grid_level: existingUnlicensed?.grid_level ?? "distribution",
-        unlicensed_grid_assumed: existingUnlicensed
-            ? existingUnlicensed.field_sources.grid_level === "assumed"
-            : true,
         feeds_consumer_at_connection_point: "",
         consumption_sites: [],
     };
@@ -323,12 +357,6 @@ function draftFromRow(row: RegimeRow, fmt: DecimalFmt): RegimeDraft {
         acceptance_date: row.acceptance_date ?? "",
         purchase_start: row.purchase_start ?? "",
         grid_level: unlicensed ? "" : (row.grid_level ?? ""),
-        unlicensed_grid_level: unlicensed
-            ? (row.grid_level ?? "distribution")
-            : "distribution",
-        unlicensed_grid_assumed: unlicensed
-            ? row.field_sources.grid_level === "assumed"
-            : true,
         feeds_consumer_at_connection_point: toTri(
             row.feeds_consumer_at_connection_point,
         ),
@@ -388,15 +416,26 @@ export function RegimeSection({
     const [receipt, setReceipt] = useState<
         "saved" | "savedWithWarnings" | "deleted"
     >();
-    const [deletingEntry, setDeletingEntry] = useState<number | null>(null);
+    const [deleting, setDeleting] = useState<{
+        entry: number;
+        revision: number;
+    } | null>(null);
     const [deleteSub, setDeleteSub] = useState<Submission | null>(null);
     const [deleteError, setDeleteError] = useState<unknown>(null);
 
+    const rows = plant.regime?.rows ?? [];
     const activeEdit = editable ? editing : null;
+    const activeDelete =
+        editable &&
+        deleting !== null &&
+        rows.some((row) => row.entry === deleting.entry)
+            ? deleting
+            : null;
+    if (!deleteSub && deleting !== null && !activeDelete) setDeleting(null);
     useSubmissionGuard(deleteSub);
     useLeaveGuard(
         !deleteSub &&
-            (deletingEntry !== null || deleteError instanceof UnconfirmedError),
+            (activeDelete !== null || deleteError instanceof UnconfirmedError),
     );
 
     useEffect(() => {
@@ -416,8 +455,8 @@ export function RegimeSection({
         setFocusTarget((c) => ({ id: target, seq: (c?.seq ?? 0) + 1 }));
     };
 
-    async function confirmDelete(row: RegimeRow) {
-        if (!plant.regime || deleteSub) return;
+    async function confirmDelete() {
+        if (!activeDelete || deleteSub) return;
         const own = submission();
         setDeleteSub(own);
         setDeleteError(null);
@@ -426,13 +465,13 @@ export function RegimeSection({
                 path: scope,
                 body: {
                     operation: "delete",
-                    revision: plant.regime.revision,
-                    entry: row.entry,
+                    revision: activeDelete.revision,
+                    entry: activeDelete.entry,
                 },
             });
             own.confirm();
             onSaved(saved);
-            setDeletingEntry(null);
+            setDeleting(null);
             setReceipt("deleted");
             setFocusTarget((c) => ({ id: "add", seq: (c?.seq ?? 0) + 1 }));
             void onChanged();
@@ -441,8 +480,7 @@ export function RegimeSection({
             const current = conflictPlant(error, plant.id);
             if (current) {
                 onSaved(current);
-                if (!current.regime?.rows.some((r) => r.entry === row.entry))
-                    setDeletingEntry(null);
+                setDeleting(null);
                 void onChanged();
             }
             setDeleteError(error);
@@ -451,7 +489,6 @@ export function RegimeSection({
         }
     }
 
-    const rows = plant.regime?.rows ?? [];
     const hasLicensedRow = rows.some((row) => row.licence_kind === "licensed");
 
     return (
@@ -491,6 +528,7 @@ export function RegimeSection({
                         initial={activeEdit.draft}
                         initialRow={activeEdit.row}
                         initialRevision={plant.regime?.revision ?? null}
+                        rows={rows}
                         plantId={plant.id}
                         scope={scope}
                         onCancel={() =>
@@ -521,7 +559,7 @@ export function RegimeSection({
                         <p>{t("notDeclared")}</p>
                         <p className="fine">
                             {t(
-                                editable
+                                canManage
                                     ? "notDeclaredHelp"
                                     : "notDeclaredViewer",
                             )}
@@ -552,7 +590,9 @@ export function RegimeSection({
                                 today={today}
                                 editable={editable}
                                 canDelete={canDeleteRegimeRow(rows, row, today)}
-                                confirmingDelete={deletingEntry === row.entry}
+                                confirmingDelete={
+                                    activeDelete?.entry === row.entry
+                                }
                                 deleteBusy={deleteSub !== null}
                                 onEdit={() => {
                                     setReceipt(undefined);
@@ -566,18 +606,25 @@ export function RegimeSection({
                                     });
                                 }}
                                 onAskDelete={() => {
+                                    if (!plant.regime) return;
                                     setDeleteError(null);
-                                    setDeletingEntry(row.entry);
+                                    setDeleting({
+                                        entry: row.entry,
+                                        revision: plant.regime.revision,
+                                    });
                                 }}
-                                onCancelDelete={() => setDeletingEntry(null)}
-                                onConfirmDelete={() => void confirmDelete(row)}
+                                onCancelDelete={() => setDeleting(null)}
+                                onConfirmDelete={() => void confirmDelete()}
                             />
                         ))}
                     </div>
                 )}
             </section>
             {hasLicensedRow && (
-                <ParticipantSummaryPanel tenantId={scope.tenant_id} />
+                <ParticipantSummaryPanel
+                    tenantId={scope.tenant_id}
+                    today={today}
+                />
             )}
         </>
     );
@@ -866,7 +913,7 @@ function RegimeRowCard({
                             >
                                 <span>
                                     {t(phase.key, {
-                                        date: format.longDay(phase.endsOn),
+                                        date: format.longDay(phase.date),
                                     })}
                                 </span>
                                 <Tag tone="neutral">
@@ -939,6 +986,7 @@ function RegimeEditor({
     initial,
     initialRow,
     initialRevision,
+    rows,
     plantId,
     scope,
     onCancel,
@@ -948,6 +996,7 @@ function RegimeEditor({
     initial: RegimeDraft;
     initialRow: RegimeRow | null;
     initialRevision: number | null;
+    rows: readonly RegimeRow[];
     plantId: number;
     scope: PlantScope;
     onCancel: () => void;
@@ -1419,6 +1468,11 @@ function RegimeEditor({
     const showSchemeDetails =
         form.scheme !== "" && schemeDetailSchemes.has(form.scheme);
     const showSchemeAddition = form.scheme !== "" && form.scheme !== "market";
+    const unlicensedGrid = inheritUnlicensedGridLevel(
+        rows,
+        form.first_day,
+        baseRow,
+    );
     const currencyOptions =
         form.seller_fee_currency &&
         !(currencies as readonly string[]).includes(form.seller_fee_currency)
@@ -1666,11 +1720,10 @@ function RegimeEditor({
                                             <span>
                                                 {label(
                                                     "GridLevel",
-                                                    form.unlicensed_grid_level ??
-                                                        "distribution",
+                                                    unlicensedGrid.gridLevel,
                                                 )}
                                             </span>
-                                            {form.unlicensed_grid_assumed && (
+                                            {unlicensedGrid.assumed && (
                                                 <Tag tone="neutral">
                                                     {label(
                                                         "ValueSource",
@@ -1900,7 +1953,13 @@ function RegimeEditor({
     );
 }
 
-function ParticipantSummaryPanel({ tenantId }: { tenantId: number }) {
+function ParticipantSummaryPanel({
+    tenantId,
+    today,
+}: {
+    tenantId: number;
+    today: string;
+}) {
     const t = useTranslations("MarketParticipant");
     const canManage = useCanManageWorkspace();
     const format = useFormat();
@@ -1930,9 +1989,7 @@ function ParticipantSummaryPanel({ tenantId }: { tenantId: number }) {
                     <>
                         <dl className="capacity-layout-facts">
                             <Fact label={t("organizationId")}>
-                                {data.organization_id !== null
-                                    ? String(data.organization_id)
-                                    : t("notSet")}
+                                {data.organization_id ?? t("notSet")}
                             </Fact>
                             <Fact label={t("companyName")}>
                                 {data.name ?? t("notSet")}
@@ -1947,20 +2004,12 @@ function ParticipantSummaryPanel({ tenantId }: { tenantId: number }) {
                                     {data.balance_groups.map((bg) => (
                                         <li key={bg.id}>
                                             <strong>
-                                                {bg.ends_before
-                                                    ? t("periodRange", {
-                                                          start: format.longDay(
-                                                              bg.starts_on,
-                                                          ),
-                                                          end: format.longDay(
-                                                              bg.ends_before,
-                                                          ),
-                                                      })
-                                                    : t("periodOngoing", {
-                                                          start: format.longDay(
-                                                              bg.starts_on,
-                                                          ),
-                                                      })}
+                                                {balanceGroupPeriodLabel(
+                                                    bg,
+                                                    format.longDay,
+                                                    today,
+                                                    t,
+                                                )}
                                             </strong>
                                             {bg.group_name
                                                 ? ` · ${bg.group_name}`
