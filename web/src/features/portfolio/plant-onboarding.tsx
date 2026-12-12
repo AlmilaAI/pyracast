@@ -1,6 +1,13 @@
 "use client";
 import { useLocale, useTranslations } from "next-intl";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+    useCallback,
+    useEffect,
+    useId,
+    useMemo,
+    useRef,
+    useState,
+} from "react";
 import type { Site } from "@/lib/api";
 import { api } from "@/lib/api/client";
 import { ApiError, displayMessage } from "@/lib/api/errors";
@@ -255,6 +262,7 @@ function Wizard({
     onOpen,
 }: WizardProps & { existing?: Site; readTrash?: () => Promise<Trashed[]> }) {
     const t = useTranslations("PlantOnboarding");
+    const offerHeadingId = useId();
     const config = useTranslations("PlantConfiguration");
     const decision = useTranslations("PlantWorkspace");
     const locale = useLocale();
@@ -337,6 +345,10 @@ function Wizard({
 
     const running = useRef(false);
     const open = useRef(true);
+    const answersRef = useRef(answers);
+    useEffect(() => {
+        answersRef.current = answers;
+    }, [answers]);
     const previewSeq = useRef(0);
     const stepHeadingRef = useRef<HTMLHeadingElement>(null);
     const formRef = useRef<HTMLFormElement>(null);
@@ -655,17 +667,37 @@ function Wizard({
         if (!answers.name.trim()) errors.name = t("enterPlantName");
         if (Object.keys(errors).length > 0) {
             setLocalErrors(errors);
+            const firstField = (
+                ["latitude", "longitude", "name"] as const
+            ).find((field) => field in errors);
+            if (firstField) {
+                const target = formRef.current?.elements.namedItem(firstField);
+                if (target instanceof HTMLElement) target.focus();
+            }
             return;
         }
         const place = {
             latitude: canonicalCoordinate(lat),
             longitude: canonicalCoordinate(lon),
         };
-        if (checkedLocation && sameLocation(checkedLocation, place)) {
-            setStatus({ kind: "idle" });
-            advanceFromStep();
-            return;
-        }
+        const stillSameCoords = () => {
+            const curLat = coordinateValue(
+                "latitude",
+                answersRef.current.latitude,
+            );
+            const curLon = coordinateValue(
+                "longitude",
+                answersRef.current.longitude,
+            );
+            if (Number.isNaN(curLat) || Number.isNaN(curLon)) return false;
+            return sameLocation(
+                {
+                    latitude: canonicalCoordinate(curLat),
+                    longitude: canonicalCoordinate(curLon),
+                },
+                place,
+            );
+        };
         if (running.current) return;
         running.current = true;
         setStatus({ kind: "checking" });
@@ -674,17 +706,30 @@ function Wizard({
             if (!declineRestore && readTrash) {
                 const binned = binnedAt(await readTrash(), place);
                 if (!open.current) return;
+                if (!stillSameCoords()) {
+                    setStatus({ kind: "idle" });
+                    return;
+                }
                 if (binned) {
                     setStatus({ kind: "idle" });
                     setOffer({ kind: "offered", ...binned });
                     return;
                 }
             }
+            if (checkedLocation && sameLocation(checkedLocation, place)) {
+                setStatus({ kind: "idle" });
+                advanceFromStep();
+                return;
+            }
             await api.post("/api/tenants/{tenant_id}/sites/location-check/", {
                 path: { tenant_id: tenant },
                 body: place,
             });
             if (!open.current) return;
+            if (!stillSameCoords()) {
+                setStatus({ kind: "idle" });
+                return;
+            }
             setCheckedLocation(place);
             setStatus({ kind: "idle" });
             advanceFromStep();
@@ -949,7 +994,7 @@ function Wizard({
         : { latitude: answers.latitude, longitude: answers.longitude };
 
     return (
-        <section className="panel onboarding-panel">
+        <section className="panel onboarding onboarding-panel">
             <div className="panel-heading">
                 <TitleHeading>
                     {existing ? t("completePlantSetup") : t("addASolarPlant")}
@@ -979,6 +1024,8 @@ function Wizard({
             {rejected && (
                 <Notice error>
                     <p>{decision("rejectedNotice")}</p>
+                    {existing?.review_reason && <p>{existing.review_reason}</p>}
+                    <p>{decision("resubmitHelp")}</p>
                     <p>{t("resubmitAfterSave")}</p>
                 </Notice>
             )}
@@ -1005,9 +1052,17 @@ function Wizard({
             )}
 
             {offer.kind !== "none" && (
-                <Notice>
-                    <p>
-                        <strong>{t("inBin", { name: offer.row.name })}</strong>
+                <div
+                    role="group"
+                    aria-labelledby={offerHeadingId}
+                    className="notice"
+                >
+                    <p id={offerHeadingId}>
+                        <strong>
+                            {t("inBin", {
+                                name: offer.row.plant_name ?? offer.row.name,
+                            })}
+                        </strong>
                     </p>
                     <p>{t("inBinHelp")}</p>
                     {offer.others > 0 && (
@@ -1026,7 +1081,11 @@ function Wizard({
                         >
                             {offer.kind === "restoring"
                                 ? t("restoring")
-                                : t("restore", { name: offer.row.name })}
+                                : t("restore", {
+                                      name:
+                                          offer.row.plant_name ??
+                                          offer.row.name,
+                                  })}
                         </button>
                         <button
                             type="button"
@@ -1037,28 +1096,31 @@ function Wizard({
                             {t("addNewPlant")}
                         </button>
                     </div>
-                </Notice>
+                </div>
             )}
 
             {status.kind === "error" && (failure || unplaced.length > 0) && (
-                <div ref={errorAlert} tabIndex={-1}>
-                    <Notice error>
-                        <UnconfirmedTitle error={status.error} />
-                        {failure && <p>{failure}</p>}
-                        {unplaced.map(([field, message]) => (
-                            <p key={field}>{message}</p>
-                        ))}
-                        {holder !== null && (
-                            <button
-                                ref={existingButton}
-                                type="button"
-                                className="button secondary"
-                                onClick={() => onOpen(holder)}
-                            >
-                                {t("openExisting")}
-                            </button>
-                        )}
-                    </Notice>
+                <div
+                    ref={errorAlert}
+                    role="alert"
+                    tabIndex={-1}
+                    className="notice error"
+                >
+                    <UnconfirmedTitle error={status.error} />
+                    {failure && <p>{failure}</p>}
+                    {unplaced.map(([field, message]) => (
+                        <p key={field}>{message}</p>
+                    ))}
+                    {holder !== null && (
+                        <button
+                            ref={existingButton}
+                            type="button"
+                            className="button secondary"
+                            onClick={() => onOpen(holder)}
+                        >
+                            {t("openExisting")}
+                        </button>
+                    )}
                 </div>
             )}
 
@@ -1075,77 +1137,61 @@ function Wizard({
                         }
                     }}
                 >
-                    {currentStep === "where" && (
-                        <div
-                            key={coordResetKey}
-                            className="onboarding-fields"
-                            onInput={(event) => {
-                                const target = event.target;
-                                if (!(target instanceof HTMLInputElement))
-                                    return;
-                                if (
-                                    target.name === "latitude" ||
-                                    target.name === "longitude"
-                                ) {
-                                    updateAnswers({
-                                        [target.name]: target.value,
-                                    });
-                                }
-                            }}
-                        >
-                            <div className="form-grid">
-                                <CoordinateField
-                                    axis="latitude"
-                                    label={t("latitude")}
-                                    defaultValue={
-                                        answers.latitude
-                                            ? (() => {
-                                                  const v = coordinateValue(
-                                                      "latitude",
-                                                      answers.latitude,
-                                                  );
-                                                  return Number.isNaN(v)
-                                                      ? undefined
-                                                      : v;
-                                              })()
-                                            : undefined
+                    <fieldset className="onboarding-fieldset" disabled={busy}>
+                        {currentStep === "where" && (
+                            <div
+                                key={coordResetKey}
+                                className="onboarding-fields"
+                                onInput={(event) => {
+                                    const target = event.target;
+                                    if (!(target instanceof HTMLInputElement))
+                                        return;
+                                    if (
+                                        target.name === "latitude" ||
+                                        target.name === "longitude"
+                                    ) {
+                                        updateAnswers({
+                                            [target.name]: target.value,
+                                        });
                                     }
-                                />
-                                <CoordinateField
-                                    axis="longitude"
-                                    label={t("longitude")}
-                                    defaultValue={
-                                        answers.longitude
-                                            ? (() => {
-                                                  const v = coordinateValue(
-                                                      "longitude",
-                                                      answers.longitude,
-                                                  );
-                                                  return Number.isNaN(v)
-                                                      ? undefined
-                                                      : v;
-                                              })()
-                                            : undefined
-                                    }
-                                />
-                            </div>
-                            <Field
-                                name="name"
-                                label={t("plantName")}
-                                maxLength={200}
-                                value={answers.name}
-                                onChange={(event) =>
-                                    updateAnswers({
-                                        name: event.currentTarget.value,
-                                    })
-                                }
-                            />
-                        </div>
-                    )}
-
-                    {currentStep === "mount" && (
-                        <div className="onboarding-fields">
-                            {existing && (
+                                }}
+                            >
+                                <div className="form-grid">
+                                    <CoordinateField
+                                        axis="latitude"
+                                        label={t("latitude")}
+                                        defaultValue={
+                                            answers.latitude
+                                                ? (() => {
+                                                      const v = coordinateValue(
+                                                          "latitude",
+                                                          answers.latitude,
+                                                      );
+                                                      return Number.isNaN(v)
+                                                          ? undefined
+                                                          : v;
+                                                  })()
+                                                : undefined
+                                        }
+                                    />
+                                    <CoordinateField
+                                        axis="longitude"
+                                        label={t("longitude")}
+                                        defaultValue={
+                                            answers.longitude
+                                                ? (() => {
+                                                      const v = coordinateValue(
+                                                          "longitude",
+                                                          answers.longitude,
+                                                      );
+                                                      return Number.isNaN(v)
+                                                          ? undefined
+                                                          : v;
+                                                  })()
+                                                : undefined
+                                        }
+                                    />
+                                </div>
                                 <Field
                                     name="name"
                                     label={t("plantName")}
@@ -1157,279 +1203,305 @@ function Wizard({
                                         })
                                     }
                                 />
-                            )}
-                            <ChoiceCards
-                                name="mount_card"
-                                legend={t("mountQuestion")}
-                                value={answers.mount_card}
-                                onChange={changeMountCard}
-                                error={fieldErrors.mount_card}
-                                options={MOUNT_CARDS.map((card) => ({
-                                    value: card,
-                                    label: t(`mountCard.${card}`),
-                                    description:
-                                        card === "other"
-                                            ? undefined
-                                            : t(`mountCardHelp.${card}`),
-                                }))}
-                            />
-                            {answers.mount_card === "other" && (
-                                <Field
-                                    name="mount_other"
-                                    label={t("mountOtherLabel")}
-                                    maxLength={300}
-                                    value={answers.mount_other}
-                                    onChange={(event) =>
-                                        updateAnswers({
-                                            mount_other:
-                                                event.currentTarget.value,
-                                        })
-                                    }
-                                />
-                            )}
-                            {(answers.mount_card === "roof" ||
-                                answers.mount_card === "ground_fixed") && (
-                                <ChoiceCards
-                                    name="direction"
-                                    legend={t("directionQuestion")}
-                                    value={answers.direction}
-                                    onChange={changeDirection}
-                                    error={fieldErrors.direction}
-                                    columns={2}
-                                    options={DIRECTIONS.map((dir) => ({
-                                        value: dir,
-                                        label: t(`directionOption.${dir}`),
-                                    }))}
-                                />
-                            )}
-                        </div>
-                    )}
+                            </div>
+                        )}
 
-                    {currentStep === "licence" && (
-                        <div className="onboarding-fields">
-                            <ChoiceCards
-                                name="licence_choice"
-                                legend={t("licenceQuestion")}
-                                value={answers.licence_choice}
-                                onChange={changeLicenceChoice}
-                                error={fieldErrors.licence_choice}
-                                options={LICENCE_CARDS.map((card) => ({
-                                    value: card,
-                                    label: t(`licenceCard.${card}`),
-                                    description:
-                                        card === "unlicensed_all_grid"
-                                            ? undefined
-                                            : t(`licenceCardHelp.${card}`),
-                                }))}
-                            />
-                            {answers.licence_choice === "licensed" && (
-                                <>
-                                    <ChoiceCards
-                                        name="seller"
-                                        legend={t("sellerQuestion")}
-                                        value={answers.seller}
-                                        onChange={(seller) =>
+                        {currentStep === "mount" && (
+                            <div className="onboarding-fields">
+                                {existing && (
+                                    <Field
+                                        name="name"
+                                        label={t("plantName")}
+                                        maxLength={200}
+                                        value={answers.name}
+                                        onChange={(event) =>
                                             updateAnswers({
-                                                seller,
-                                                seller_other:
-                                                    seller === "other"
-                                                        ? answers.seller_other
-                                                        : "",
+                                                name: event.currentTarget.value,
                                             })
                                         }
-                                        error={fieldErrors.seller}
-                                        options={LICENSED_SELLERS.map(
-                                            (seller) => ({
-                                                value: seller,
-                                                label: label(
-                                                    "SellerKind",
+                                    />
+                                )}
+                                <ChoiceCards
+                                    name="mount_card"
+                                    legend={t("mountQuestion")}
+                                    value={answers.mount_card}
+                                    onChange={changeMountCard}
+                                    error={fieldErrors.mount_card}
+                                    options={MOUNT_CARDS.map((card) => ({
+                                        value: card,
+                                        label: t(`mountCard.${card}`),
+                                        description:
+                                            card === "other"
+                                                ? undefined
+                                                : t(`mountCardHelp.${card}`),
+                                    }))}
+                                />
+                                {answers.mount_card === "other" && (
+                                    <Field
+                                        name="mount_other"
+                                        label={t("mountOtherLabel")}
+                                        maxLength={300}
+                                        value={answers.mount_other}
+                                        onChange={(event) =>
+                                            updateAnswers({
+                                                mount_other:
+                                                    event.currentTarget.value,
+                                            })
+                                        }
+                                    />
+                                )}
+                                {(answers.mount_card === "roof" ||
+                                    answers.mount_card === "ground_fixed") && (
+                                    <ChoiceCards
+                                        name="direction"
+                                        legend={t("directionQuestion")}
+                                        value={answers.direction}
+                                        onChange={changeDirection}
+                                        error={fieldErrors.direction}
+                                        columns={2}
+                                        options={DIRECTIONS.map((dir) => ({
+                                            value: dir,
+                                            label: t(`directionOption.${dir}`),
+                                        }))}
+                                    />
+                                )}
+                            </div>
+                        )}
+
+                        {currentStep === "licence" && (
+                            <div className="onboarding-fields">
+                                <ChoiceCards
+                                    name="licence_choice"
+                                    legend={t("licenceQuestion")}
+                                    value={answers.licence_choice}
+                                    onChange={changeLicenceChoice}
+                                    error={fieldErrors.licence_choice}
+                                    options={LICENCE_CARDS.map((card) => ({
+                                        value: card,
+                                        label: t(`licenceCard.${card}`),
+                                        description:
+                                            card === "unlicensed_all_grid"
+                                                ? undefined
+                                                : t(`licenceCardHelp.${card}`),
+                                    }))}
+                                />
+                                {answers.licence_choice === "licensed" && (
+                                    <>
+                                        <ChoiceCards
+                                            name="seller"
+                                            legend={t("sellerQuestion")}
+                                            value={answers.seller}
+                                            onChange={(seller) =>
+                                                updateAnswers({
                                                     seller,
+                                                    seller_other:
+                                                        seller === "other"
+                                                            ? answers.seller_other
+                                                            : "",
+                                                })
+                                            }
+                                            error={fieldErrors.seller}
+                                            options={LICENSED_SELLERS.map(
+                                                (seller) => ({
+                                                    value: seller,
+                                                    label: label(
+                                                        "SellerKind",
+                                                        seller,
+                                                    ),
+                                                }),
+                                            )}
+                                        />
+                                        {answers.seller === "other" && (
+                                            <Field
+                                                name="seller_other"
+                                                label={t("sellerOtherLabel")}
+                                                maxLength={300}
+                                                value={answers.seller_other}
+                                                onChange={(event) =>
+                                                    updateAnswers({
+                                                        seller_other:
+                                                            event.currentTarget
+                                                                .value,
+                                                    })
+                                                }
+                                            />
+                                        )}
+                                        <EicField
+                                            key={eicResetKey}
+                                            initial={answers.eic}
+                                            onValueChange={(eic) =>
+                                                updateAnswers({ eic })
+                                            }
+                                        />
+                                    </>
+                                )}
+                            </div>
+                        )}
+
+                        {currentStep === "size" && (
+                            <div className="onboarding-fields">
+                                <PowerUnitSwitch
+                                    unit={powerUnit}
+                                    onChange={changePowerUnit}
+                                />
+                                <NumberWithUnit
+                                    name="dc_capacity_mw"
+                                    label={t("dcPowerLabel")}
+                                    unit={powerUnit === "kW" ? "kWp" : "MWp"}
+                                    value={answers.dc_capacity_text}
+                                    onChange={(dc_capacity_text) =>
+                                        updateAnswers({ dc_capacity_text })
+                                    }
+                                    hint={t("dcPowerHint")}
+                                    warning={dcHighWarning}
+                                    error={fieldErrors.dc_capacity_mw}
+                                />
+                                <PowerAnswer
+                                    legend={
+                                        answers.licence_choice === "licensed"
+                                            ? t("licensedPowerQuestion")
+                                            : t("unlicensedPowerQuestion")
+                                    }
+                                    unit={powerUnit}
+                                    mode={answers.permitted_power_mode}
+                                    text={answers.permitted_power_text}
+                                    onModeChange={(permitted_power_mode) =>
+                                        updateAnswers({
+                                            permitted_power_mode,
+                                            permitted_power_text:
+                                                permitted_power_mode === "enter"
+                                                    ? answers.permitted_power_text
+                                                    : "",
+                                        })
+                                    }
+                                    onTextChange={(permitted_power_text) =>
+                                        updateAnswers({ permitted_power_text })
+                                    }
+                                    warning={permittedAboveWarning}
+                                    error={fieldErrors.permitted_power_mw}
+                                />
+                                {answers.licence_choice ===
+                                    "unlicensed_own_site" && (
+                                    <ChoiceCards
+                                        name="surplus_to_grid"
+                                        legend={t("surplusQuestion")}
+                                        value={answers.surplus_to_grid}
+                                        onChange={(surplus_to_grid) =>
+                                            updateAnswers({ surplus_to_grid })
+                                        }
+                                        error={fieldErrors.surplus_to_grid}
+                                        options={SURPLUS_OPTIONS.map(
+                                            (option) => ({
+                                                value: option,
+                                                label: t(
+                                                    `surplusOption.${option}`,
                                                 ),
                                             }),
                                         )}
                                     />
-                                    {answers.seller === "other" && (
-                                        <Field
-                                            name="seller_other"
-                                            label={t("sellerOtherLabel")}
-                                            maxLength={300}
-                                            value={answers.seller_other}
-                                            onChange={(event) =>
-                                                updateAnswers({
-                                                    seller_other:
-                                                        event.currentTarget
-                                                            .value,
-                                                })
-                                            }
-                                        />
-                                    )}
-                                    <EicField
-                                        key={eicResetKey}
-                                        initial={answers.eic}
-                                        onValueChange={(eic) =>
-                                            updateAnswers({ eic })
-                                        }
-                                    />
-                                </>
-                            )}
-                        </div>
-                    )}
-
-                    {currentStep === "size" && (
-                        <div className="onboarding-fields">
-                            <PowerUnitSwitch
-                                unit={powerUnit}
-                                onChange={changePowerUnit}
-                            />
-                            <NumberWithUnit
-                                name="dc_capacity_mw"
-                                label={t("dcPowerLabel")}
-                                unit={powerUnit === "kW" ? "kWp" : "MWp"}
-                                value={answers.dc_capacity_text}
-                                onChange={(dc_capacity_text) =>
-                                    updateAnswers({ dc_capacity_text })
-                                }
-                                hint={t("dcPowerHint")}
-                                warning={dcHighWarning}
-                                error={fieldErrors.dc_capacity_mw}
-                            />
-                            <PowerAnswer
-                                legend={
-                                    answers.licence_choice === "licensed"
-                                        ? t("licensedPowerQuestion")
-                                        : t("unlicensedPowerQuestion")
-                                }
-                                unit={powerUnit}
-                                mode={answers.permitted_power_mode}
-                                text={answers.permitted_power_text}
-                                onModeChange={(permitted_power_mode) =>
-                                    updateAnswers({
-                                        permitted_power_mode,
-                                        permitted_power_text:
-                                            permitted_power_mode === "enter"
-                                                ? answers.permitted_power_text
-                                                : "",
-                                    })
-                                }
-                                onTextChange={(permitted_power_text) =>
-                                    updateAnswers({ permitted_power_text })
-                                }
-                                warning={permittedAboveWarning}
-                                error={fieldErrors.permitted_power_mw}
-                            />
-                            {answers.licence_choice ===
-                                "unlicensed_own_site" && (
-                                <ChoiceCards
-                                    name="surplus_to_grid"
-                                    legend={t("surplusQuestion")}
-                                    value={answers.surplus_to_grid}
-                                    onChange={(surplus_to_grid) =>
-                                        updateAnswers({ surplus_to_grid })
+                                )}
+                                <Field
+                                    type="date"
+                                    name="production_start"
+                                    label={t("productionStartLabel")}
+                                    hint={t("productionStartHint")}
+                                    max={today}
+                                    value={answers.production_start}
+                                    onChange={(event) =>
+                                        updateAnswers({
+                                            production_start:
+                                                event.currentTarget.value,
+                                        })
                                     }
-                                    error={fieldErrors.surplus_to_grid}
-                                    options={SURPLUS_OPTIONS.map((option) => ({
-                                        value: option,
-                                        label: t(`surplusOption.${option}`),
-                                    }))}
                                 />
-                            )}
-                            <Field
-                                type="date"
-                                name="production_start"
-                                label={t("productionStartLabel")}
-                                hint={t("productionStartHint")}
-                                max={today}
-                                value={answers.production_start}
-                                onChange={(event) =>
-                                    updateAnswers({
-                                        production_start:
-                                            event.currentTarget.value,
-                                    })
-                                }
-                            />
-                            <ChoiceCards
-                                name="site_equipment"
-                                legend={t("equipmentQuestion")}
-                                value={answers.site_equipment}
-                                onChange={(site_equipment) =>
-                                    updateAnswers({ site_equipment })
-                                }
-                                error={fieldErrors.site_equipment}
-                                options={EQUIPMENT_OPTIONS.map((option) => ({
-                                    value: option,
-                                    label: t(`equipmentOption.${option}`),
-                                    description:
-                                        option === "other_generation"
-                                            ? t("equipmentOtherHelp")
-                                            : undefined,
-                                }))}
-                            />
-                        </div>
-                    )}
+                                <ChoiceCards
+                                    name="site_equipment"
+                                    legend={t("equipmentQuestion")}
+                                    value={answers.site_equipment}
+                                    onChange={(site_equipment) =>
+                                        updateAnswers({ site_equipment })
+                                    }
+                                    error={fieldErrors.site_equipment}
+                                    options={EQUIPMENT_OPTIONS.map(
+                                        (option) => ({
+                                            value: option,
+                                            label: t(
+                                                `equipmentOption.${option}`,
+                                            ),
+                                            description:
+                                                option === "other_generation"
+                                                    ? t("equipmentOtherHelp")
+                                                    : undefined,
+                                        }),
+                                    )}
+                                />
+                            </div>
+                        )}
 
-                    {currentStep === "review" && (
-                        <ReviewSummary
-                            preview={preview}
-                            answers={answers}
-                            existing={!!existing}
-                            locationDisplay={locationDisplay}
-                            powerUnit={powerUnit}
-                            onRetryPreview={() => {
-                                setPreviewResult(null);
-                                setPreviewAttempt((n) => n + 1);
-                            }}
-                            onEditStep={(targetStep) => {
-                                const index = steps.indexOf(targetStep);
-                                if (index >= 0) {
-                                    setReturnToReview(true);
-                                    move(index);
-                                }
-                            }}
-                            onApplyOverride={(updater) => {
-                                setEntered(true);
-                                setOverrides(updater);
-                            }}
-                        />
-                    )}
-
-                    <div className="button-group onboarding-actions">
-                        {step > 0 && (
-                            <button
-                                type="button"
-                                className="button secondary"
-                                disabled={busy || checking}
-                                onClick={() => {
-                                    setReturnToReview(false);
-                                    move(step - 1);
+                        {currentStep === "review" && (
+                            <ReviewSummary
+                                preview={preview}
+                                answers={answers}
+                                existing={!!existing}
+                                locationDisplay={locationDisplay}
+                                powerUnit={powerUnit}
+                                onRetryPreview={() => {
+                                    setPreviewResult(null);
+                                    setPreviewAttempt((n) => n + 1);
                                 }}
-                            >
-                                {t("back")}
-                            </button>
+                                onEditStep={(targetStep) => {
+                                    const index = steps.indexOf(targetStep);
+                                    if (index >= 0) {
+                                        setReturnToReview(true);
+                                        move(index);
+                                    }
+                                }}
+                                onApplyOverride={(updater) => {
+                                    setEntered(true);
+                                    setOverrides(updater);
+                                }}
+                            />
                         )}
-                        {currentStep === "review" ? (
-                            <button
-                                type="submit"
-                                className="button"
-                                disabled={!canSend}
-                            >
-                                {saving
-                                    ? t("submitting")
-                                    : savesDetails
-                                      ? t("saveDetails")
-                                      : t("submitPlantForApproval")}
-                            </button>
-                        ) : (
-                            <button
-                                type="submit"
-                                className="button"
-                                disabled={busy || checking}
-                            >
-                                {checking
-                                    ? t("checkingLocation")
-                                    : t("continue")}
-                            </button>
-                        )}
-                    </div>
+
+                        <div className="button-group onboarding-actions">
+                            {step > 0 && (
+                                <button
+                                    type="button"
+                                    className="button secondary"
+                                    disabled={busy || checking}
+                                    onClick={() => {
+                                        setReturnToReview(false);
+                                        move(step - 1);
+                                    }}
+                                >
+                                    {t("back")}
+                                </button>
+                            )}
+                            {currentStep === "review" ? (
+                                <button
+                                    type="submit"
+                                    className="button"
+                                    disabled={!canSend}
+                                >
+                                    {saving
+                                        ? t("submitting")
+                                        : savesDetails
+                                          ? decision("saveConfiguration")
+                                          : t("submitPlantForApproval")}
+                                </button>
+                            ) : (
+                                <button
+                                    type="submit"
+                                    className="button"
+                                    disabled={busy || checking}
+                                >
+                                    {checking
+                                        ? t("checkingLocation")
+                                        : t("continue")}
+                                </button>
+                            )}
+                        </div>
+                    </fieldset>
                 </form>
             </FieldErrors>
         </section>

@@ -393,6 +393,49 @@ export async function mockApi(
                               : [{ ...region, plant, reminder: null }],
                     ),
                 );
+        } else if (path.endsWith("/sites/preview/")) {
+            const body = route
+                .request()
+                .postDataJSON() as Schemas["SitePreviewInput"];
+            const isOwnSite = body.licence_choice === "unlicensed_own_site";
+            const isLicensed = body.licence_choice === "licensed";
+            const permitted = body.permitted_power_mw ?? null;
+            data = answer("RegistrationPreviewOutput", {
+                timezone: "Europe/Istanbul",
+                measurement_basis: isOwnSite ? "ac_generation" : "net_export",
+                measurement_basis_source: "assumed",
+                arrays: defaultRowLayout.arrays,
+                inverter_capacity_mw: isOwnSite ? permitted : null,
+                inverter_capacity_source:
+                    isOwnSite && permitted !== null ? "assumed" : null,
+                export_limit_mw: isOwnSite
+                    ? body.surplus_to_grid === "no"
+                        ? 0
+                        : body.surplus_to_grid === "yes"
+                          ? permitted
+                          : null
+                    : permitted,
+                export_limit_source: isOwnSite
+                    ? body.surplus_to_grid === "no"
+                        ? "declared"
+                        : body.surplus_to_grid === "yes" && permitted !== null
+                          ? "assumed"
+                          : null
+                    : permitted !== null
+                      ? "declared"
+                      : null,
+                seller: isLicensed
+                    ? (body.seller ?? "self")
+                    : isOwnSite && body.surplus_to_grid === "no"
+                      ? "none"
+                      : "incumbent_supplier",
+                seller_source: isLicensed ? "declared" : "assumed",
+                grid_level: isLicensed ? null : "distribution",
+                grid_level_source: isLicensed ? null : "assumed",
+                forecast_unavailable_reason: null,
+                not_known: [],
+                warnings: [],
+            });
         } else if (path.endsWith("/plants/"))
             data =
                 method === "POST"

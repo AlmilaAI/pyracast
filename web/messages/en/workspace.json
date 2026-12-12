@@ -13,7 +13,6 @@
         "back": "Back",
         "submitting": "Sending…",
         "submitPlantForApproval": "Send for approval",
-        "saveDetails": "Save details",
         "continue": "Continue",
         "resubmitAfterSave": "After saving, choose Send for approval again on the plant page.",
         "keptLocation": "Location: {latitude}°, {longitude}°",

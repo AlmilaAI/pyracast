@@ -3106,6 +3106,12 @@ details details {
     gap: var(--space-4);
     min-width: 0;
 }
+.onboarding-fieldset {
+    border: 0;
+    margin: 0;
+    padding: 0;
+    min-width: 0;
+}
 .onboarding-actions {
     margin-top: var(--space-5);
     display: flex;

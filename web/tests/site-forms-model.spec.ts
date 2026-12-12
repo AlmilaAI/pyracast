@@ -135,40 +135,6 @@ test("the bin offers the most recently deleted restorable plant at the place and
     expect(binnedAt([expired, elsewhere], place)).toBeNull();
 });
 
-test("a refused field opens the earliest step that holds one and focuses its first refused field", () => {
-    expect(onboardingSteps(false)).toEqual(["location", "plant"]);
-    expect(onboardingSteps(true)).toEqual(["plant"]);
-    expect(refusalTarget(["latitude"], false)).toEqual({
-        step: 0,
-        field: "latitude",
-    });
-    expect(refusalTarget(["dc_capacity_mw", "latitude"], false)).toEqual({
-        step: 0,
-        field: "latitude",
-    });
-    expect(refusalTarget(["longitude", "latitude"], false)).toEqual({
-        step: 0,
-        field: "latitude",
-    });
-    expect(refusalTarget(["name"], false)).toEqual({ step: 0, field: "name" });
-    expect(refusalTarget(["name"], true)).toEqual({ step: 0, field: "name" });
-    expect(refusalTarget(["export_limit_mw"], false)).toEqual({
-        step: 1,
-        field: "export_limit_mw",
-    });
-    expect(refusalTarget(["export_limit_mw"], true)).toEqual({
-        step: 0,
-        field: "export_limit_mw",
-    });
-    expect(refusalTarget(["plant.serial", "export_limit_mw"], false)).toEqual({
-        step: 1,
-        field: "export_limit_mw",
-    });
-    expect(refusalTarget(["plant.serial"], false)).toBeNull();
-    expect(refusalTarget(["latitude"], true)).toBeNull();
-    expect(refusalTarget([], false)).toBeNull();
-});
-
 test("a refused field no step holds is left for the general message", () => {
     expect(
         unplacedFields(

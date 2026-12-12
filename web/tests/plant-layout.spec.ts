@@ -790,11 +790,11 @@ for (const language of ["en", "tr"] as const) {
         expect(putBodies[0]?.name).toBe("Updated roof plant");
         expect(putBodies[0]?.measurement_basis).toBe("ac_generation");
 
-        // CapacityEditor displays console-set null limit read-only and submits it unchanged.
+        // CapacityEditor displays unknown limit as an empty positive-number input and submits null if left empty.
         await capacity.getByRole("button", { name: /MWp/ }).click();
         await expect(
             capacity.locator('input[name="export_limit_mw"]'),
-        ).toHaveCount(0);
+        ).toHaveValue("");
         await expect(capacity).toContainText(unknownWord);
         await capacity
             .getByLabel(

@@ -7,10 +7,20 @@ the console. Owned by `src/pyracast/regions/`, `src/pyracast/plants/` and `src/p
 - A location is the workspace plus coordinates rounded half away from zero to six decimals; plants in the
   recycle bin do not hold it. Another plant's pending move blocks only another move there, not a new site.
 - Site creation has no idempotency key: a retry after a lost answer fails as a duplicate location.
-- The location, its plant, its technical details and its initial licence-and-sales row (licence kind and
-  seller) are created in one transaction; an optional EIC code given at creation is proposed in the same
-  transaction without connecting until accepted ([epias-collection](epias-collection.md)). Points outside
-  `src/pyracast/regions/zone_outlines/` are refused, and the server derives the time zone.
+- Registration follows a five-screen flow (`where` → `mount` → `licence` → `size` → `review`; a stored site
+  without a plant starts on `mount` with `name` first). Server rules (`src/pyracast/plants/registration_rules.py`)
+  derive panel arrays, tilt/azimuth defaults, measurement basis, export/inverter capacities, unlicensed seller
+  and unlicensed distribution grid level; `POST /api/tenants/<id>/sites/preview/` previews those derived values
+  and forecast eligibility before submission (`array_overrides` apply only to roof and fixed-ground arrays;
+  tracker assumptions stay read-only and are corrected through support).
+- The location, its plant, its technical details, its initial capacity/layout/equipment rows and its initial
+  licence-and-sales row are created in one atomic transaction (`register_plant` → `create_plant`); an optional
+  licensed EIC code is proposed in the same transaction without connecting until accepted
+  ([epias-collection](epias-collection.md)). Points outside `src/pyracast/regions/zone_outlines/` are refused,
+  and the server derives the time zone.
+- While a newly submitted plant awaits first approval, the Forecast tab shows a read-only summary of the
+  submitted record, any forecast-eligibility notice, and (for workspace administrators) a link to complete
+  licence and sales details in Settings.
 
 ## Review
 - Only the console decides; the customer can only resubmit a rejected plant, which returns it to review.

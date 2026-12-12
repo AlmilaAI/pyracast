@@ -13,7 +13,6 @@
         "back": "Geri",
         "submitting": "Gönderiliyor…",
         "submitPlantForApproval": "Onaya gönder",
-        "saveDetails": "Bilgileri kaydet",
         "continue": "Devam et",
         "resubmitAfterSave": "Kaydettikten sonra santral sayfasındaki Yeniden onaya gönder düğmesini seçin.",
         "keptLocation": "Konum: {latitude}°, {longitude}°",
