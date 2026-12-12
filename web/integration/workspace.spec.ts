@@ -69,6 +69,10 @@ test("a customer manages one plant site through the real API", async ({
         .getByLabel("Grid export limit (MW)", { exact: true })
         .fill("100");
     await page.getByLabel("Production start date").fill("2025-01-01");
+    await page.getByRole("radio", { name: "Licensed", exact: true }).check();
+    await page
+        .getByRole("radio", { name: "The plant's own company", exact: true })
+        .check();
     const created = page.waitForResponse(
         (response) =>
             response.request().method() === "POST" &&

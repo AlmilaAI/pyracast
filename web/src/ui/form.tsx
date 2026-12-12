@@ -29,7 +29,11 @@ import { Notice } from "./ui";
 import { useCanManageWorkspace } from "./workspace-access";
 
 type Variant = "primary" | "secondary" | "danger";
-type FieldEntry = { name: string; message: string; label: string | null };
+export type FieldEntry = {
+    name: string;
+    message: string;
+    label: string | null;
+};
 
 const FormErrors = createContext<Record<string, string>>({});
 
@@ -70,7 +74,7 @@ export function useWriteErrorMessage() {
             : displayMessage(error, fallback);
 }
 
-function useErrorTitle() {
+export function useErrorTitle() {
     const t = useTranslations("Errors");
     return (error: unknown, title: string) =>
         error instanceof UnconfirmedError ? t("unconfirmedTitle") : title;
@@ -414,9 +418,12 @@ function labelText(control: unknown): string | null {
     return copy.textContent?.trim() || null;
 }
 
-// Checkboxes that share a name answer as one group, named by their fieldset's legend.
+// Checkboxes or radios that share a name answer as one group, named by their fieldset's legend.
 function groupLabel(control: Node | undefined): string | null {
-    if (!(control instanceof HTMLInputElement) || control.type !== "checkbox")
+    if (
+        !(control instanceof HTMLInputElement) ||
+        (control.type !== "checkbox" && control.type !== "radio")
+    )
         return null;
     const legend = control
         .closest("fieldset")
@@ -424,7 +431,7 @@ function groupLabel(control: Node | undefined): string | null {
     return legend?.textContent?.trim() || null;
 }
 
-function fieldEntries(
+export function fieldEntries(
     form: HTMLFormElement | null,
     fields: Record<string, string>,
 ): FieldEntry[] {
@@ -443,18 +450,20 @@ function fieldEntries(
         });
 }
 
-function FormAlert({
+export function FormAlert({
     alertRef,
     title,
     message,
     entries = [],
     onSelect,
+    children,
 }: {
     alertRef?: RefObject<HTMLDivElement | null>;
     title: string;
     message: string;
     entries?: FieldEntry[];
     onSelect?: (name: string) => void;
+    children?: ReactNode;
 }) {
     const repeated = entries.some((entry) => entry.message === message);
     return (
@@ -466,6 +475,7 @@ function FormAlert({
         >
             <strong>{title}</strong>
             {message && !repeated && <p>{message}</p>}
+            {children}
             {entries.length > 0 && (
                 <ul>
                     {entries.map((entry) => (

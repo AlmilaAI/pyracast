@@ -2,7 +2,7 @@ from decimal import Decimal
 
 from django.conf import settings
 from django.contrib.postgres.constraints import ExclusionConstraint
-from django.contrib.postgres.fields import DateRangeField, RangeBoundary, RangeOperators
+from django.contrib.postgres.fields import RangeBoundary, RangeOperators
 from django.db import models
 from django.db.models import F, Q
 from django.db.models.functions import Extract, Mod
@@ -10,12 +10,8 @@ from django.db.models.lookups import Exact
 
 from pyracast.db import choices_check
 from pyracast.eic import EIC_PATTERN
+from pyracast.plants.models import DateRange as DateRange
 from pyracast.plants.models import MeasurementBasis
-
-
-class DateRange(models.Func):
-    function = "DATERANGE"
-    output_field = DateRangeField()
 
 
 class OfficialScheduleSource(models.TextChoices):

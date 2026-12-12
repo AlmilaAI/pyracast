@@ -169,6 +169,11 @@ KEPT = {
     "plants.CalibrationActivation.actor": HISTORY,
     "plants.PlantEvent.actor": HISTORY,
     "plants.PlantCapacity.actor": HISTORY,
+    "plants.PlantRegime.actor": HISTORY,
+    "plants.PlantRegimeEvidence.checked_by": HISTORY,
+    "plants.MarketParticipant.updated_by": HISTORY,
+    "plants.BalanceGroupMembership.recorded_by": HISTORY,
+    "plants.BalanceGroupMembership.revoked_by": HISTORY,
     "plants.PlantMethodFacts.actor": HISTORY,
     "plants.PublishedSeries.actor": HISTORY,
     "incidents.PlantIncident.created_by": HISTORY,
@@ -1868,7 +1873,7 @@ def test_an_erased_provider_account_authorizer_is_shown_only_by_the_anonymized_n
         settings_verification_reference="Verified site settings",
     )
     validate_binding(person, binding.pk, FakeAdapter(), timezone.now())
-    approve_region(person, system.region.pk, binding.pk, timezone.now())
+    approve_region(person, system.region.pk, binding.pk, timezone.now(), verified_market_code=False)
     provider_operations.replace_api_key(
         person, account.pk, provider_key("REPLACEMENT"), expected_revision=1
     )

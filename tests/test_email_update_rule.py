@@ -199,7 +199,7 @@ def test_email_after_an_approved_move_uses_only_the_new_locations_forecasts(
         capacity_semantics_verified=True,
     )
     validate_binding(system.admin, binding.pk, FakeAdapter(), moved)
-    approve_region(system.admin, system.region.pk, binding.pk, moved)
+    approve_region(system.admin, system.region.pk, binding.pk, moved, verified_market_code=False)
     binding.refresh_from_db()
     plant.refresh_from_db()
     facts.refresh_from_db()

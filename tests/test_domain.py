@@ -116,7 +116,7 @@ def test_revision_invalidates_approval_and_preserves_previous_configuration() ->
     system.binding.refresh_from_db()
     assert (system.binding.latitude, system.binding.region_revision) == (40, 1)
     with pytest.raises(ConflictError) as refusal:
-        approve_region(system.admin, changed.pk, system.binding.pk, NOW)
+        approve_region(system.admin, changed.pk, system.binding.pk, NOW, verified_market_code=False)
     assert refusal.value.message == SETUP_CHANGED
 
 
@@ -185,7 +185,9 @@ def test_canonical_accounts_share_quota_and_rotation_invalidates_validation() ->
     system.account.refresh_from_db()
     assert system.account.credential_revision == 2
     with pytest.raises(ValidationError):
-        approve_region(system.admin, system.region.pk, system.binding.pk, NOW)
+        approve_region(
+            system.admin, system.region.pk, system.binding.pk, NOW, verified_market_code=False
+        )
     with pytest.raises(ValidationError):
         replace_key(system.admin, system.account.pk, "")
     with pytest.raises(ValidationError):
@@ -224,11 +226,19 @@ def test_validation_rechecks_configuration_after_network(change: str) -> None:
 def test_approval_is_atomic_idempotent_and_permissions_checked() -> None:
     system = make_system()
     with pytest.raises(ValidationError):
-        approve_region(system.admin, system.region.pk, system.binding.pk, NOW)
+        approve_region(
+            system.admin, system.region.pk, system.binding.pk, NOW, verified_market_code=False
+        )
     validate_binding(system.admin, system.binding.pk, FakeAdapter(), NOW)
-    first = approve_region(system.admin, system.region.pk, system.binding.pk, NOW).job
+    first = approve_region(
+        system.admin, system.region.pk, system.binding.pk, NOW, verified_market_code=False
+    ).job
     duplicate = approve_region(
-        system.admin, system.region.pk, system.binding.pk, NOW + timedelta(seconds=1)
+        system.admin,
+        system.region.pk,
+        system.binding.pk,
+        NOW + timedelta(seconds=1),
+        verified_market_code=False,
     ).job
     assert first is not None
     assert duplicate is not None
@@ -244,7 +254,13 @@ def test_approval_is_atomic_idempotent_and_permissions_checked() -> None:
     with pytest.raises(ValidationError):
         decide_review(system.admin, system.region.pk, "approved", reason="Approved.")
     with pytest.raises(ValidationError):
-        approve_region(system.admin, system.region.pk, system.binding.pk, NOW.replace(tzinfo=None))
+        approve_region(
+            system.admin,
+            system.region.pk,
+            system.binding.pk,
+            NOW.replace(tzinfo=None),
+            verified_market_code=False,
+        )
 
 
 @pytest.mark.parametrize("field", ["approved_revision", "approved_at"])
@@ -417,7 +433,7 @@ def test_live_binding_requires_explicit_operator_settings_attestation() -> None:
     assert not RequestAttempt.objects.exists()
     SiteBinding.objects.filter(pk=binding.pk).update(settings_verification_reference="restored")
     validate_binding(system.admin, binding.pk, FakeAdapter(), NOW)
-    approve_region(system.admin, system.region.pk, binding.pk, NOW)
+    approve_region(system.admin, system.region.pk, binding.pk, NOW, verified_market_code=False)
     SiteBinding.objects.filter(pk=binding.pk).update(settings_verification_reference="")
     with pytest.raises(ValidationError):
-        approve_region(system.admin, system.region.pk, binding.pk, NOW)
+        approve_region(system.admin, system.region.pk, binding.pk, NOW, verified_market_code=False)

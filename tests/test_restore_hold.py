@@ -565,7 +565,9 @@ def test_a_plant_suspended_and_reinstated_around_the_lift_never_sends_a_suppress
     now.at = local("10:50")
     lift(archive.plant.operator, archive.recovery, local("10:40"))
     now.at = local("10:55")
-    approve_region(system.admin, system.region.pk, system.binding.pk, now.at)
+    approve_region(
+        system.admin, system.region.pk, system.binding.pk, now.at, verified_market_code=False
+    )
 
     published = dispatch(monkeypatch)
 

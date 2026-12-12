@@ -57,7 +57,9 @@ def test_operator_recovers_market_catalog_and_queues_bounded_history(
     system = accounts.system
     now = timezone.now()
     validate_binding(system.admin, system.binding.pk, FakeAdapter(), now)
-    approve_region(system.admin, system.region.pk, system.binding.pk, now)
+    approve_region(
+        system.admin, system.region.pk, system.binding.pk, now, verified_market_code=False
+    )
     plant = create_plant(
         Member(system.member),
         system.tenant.pk,

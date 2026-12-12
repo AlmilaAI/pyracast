@@ -382,24 +382,32 @@ async function serveWorkspaceScreens(page: Page) {
                                         connection: { state: "none" },
                                         proposal: { state: "none" },
                                     }
-                                  : last === "outage-candidates"
-                                    ? snapshot.candidates
-                                    : last === "location-change-requests"
-                                      ? snapshot.location
-                                      : last === "change-requests"
-                                        ? url.searchParams.get("scope") ===
-                                          "history"
-                                            ? snapshot.history
-                                            : snapshot.pending
-                                        : rows.at(-2) === "change-requests"
-                                          ? {
-                                                ...(last ===
-                                                String(snapshot.decided.id)
-                                                    ? snapshot.decided
-                                                    : snapshot.proposal),
-                                                unread: true,
-                                            }
-                                          : undefined;
+                                  : last === "market-participant"
+                                    ? {
+                                          revision: 0,
+                                          organization_id: null,
+                                          name: null,
+                                          field_sources: {},
+                                          balance_groups: [],
+                                      }
+                                    : last === "outage-candidates"
+                                      ? snapshot.candidates
+                                      : last === "location-change-requests"
+                                        ? snapshot.location
+                                        : last === "change-requests"
+                                          ? url.searchParams.get("scope") ===
+                                            "history"
+                                              ? snapshot.history
+                                              : snapshot.pending
+                                          : rows.at(-2) === "change-requests"
+                                            ? {
+                                                  ...(last ===
+                                                  String(snapshot.decided.id)
+                                                      ? snapshot.decided
+                                                      : snapshot.proposal),
+                                                  unread: true,
+                                              }
+                                            : undefined;
         if (json === undefined || route.request().method() !== "GET")
             await route.fallback();
         else await route.fulfill({ json });
@@ -498,6 +506,12 @@ const parityScreens: ParityScreen[] = [
         path: `${site}settings/`,
         ready: (language) =>
             (language === "en" ? enWorkspace : trWorkspace).PlantCode.checkCode,
+    },
+    {
+        name: "Licence and sales",
+        path: `${site}settings/?view=sales`,
+        ready: (language) =>
+            language === "en" ? "Not declared yet." : "Henüz girilmedi.",
     },
     {
         name: "Location",

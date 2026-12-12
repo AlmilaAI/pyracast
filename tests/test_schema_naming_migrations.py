@@ -656,6 +656,12 @@ def test_upgrade_keeps_every_row_and_builds_the_fresh_catalog(
         "method_forecasts_outageshadowsample",
         "plants_plantproductionplan",
         "plants_plantproductionplanhour",
+        "plants_balancegroupmembership",
+        "plants_marketparticipant",
+        "plants_plantconsumptionsite",
+        "plants_plantregime",
+        "plants_plantregimeevidence",
+        "plants_plantregimerow",
     ):
         rows = after.pop(table)
         assert rows == [], table

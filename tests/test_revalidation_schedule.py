@@ -38,7 +38,9 @@ def test_revalidation_after_cutoff_recovers_tomorrows_job_without_duplicate_requ
         assert not collect(existing[0], FakeAdapter(), calculate, cutoff)
         assert CollectionJob.objects.get(pk=existing[0]).status == "stale"
     validate_binding(system.admin, system.binding.pk, FakeAdapter(), recovery_time)
-    approve_region(system.admin, system.region.pk, system.binding.pk, recovery_time)
+    approve_region(
+        system.admin, system.region.pk, system.binding.pk, recovery_time, verified_market_code=False
+    )
     reserved_before_dispatch = RequestAttempt.objects.count()
 
     recovered = enqueue_due(recovery_time)
@@ -63,7 +65,9 @@ def test_first_approval_after_cutoff_does_not_backfill_a_preapproval_slot() -> N
     system = make_system()
     validate_binding(system.admin, system.binding.pk, FakeAdapter(), NOW - timedelta(hours=1))
     approval_time = NOW + timedelta(hours=1)
-    initial = approve_region(system.admin, system.region.pk, system.binding.pk, approval_time).job
+    initial = approve_region(
+        system.admin, system.region.pk, system.binding.pk, approval_time, verified_market_code=False
+    ).job
     assert initial is not None
 
     assert enqueue_due(approval_time) == []
@@ -74,7 +78,9 @@ def test_first_approval_after_cutoff_does_not_backfill_a_preapproval_slot() -> N
 def test_approval_acquisition_runs_outside_the_morning_without_enabling_other_slots() -> None:
     system = make_system()
     validate_binding(system.admin, system.binding.pk, FakeAdapter(), NOW - timedelta(hours=1))
-    initial = approve_region(system.admin, system.region.pk, system.binding.pk, NOW).job
+    initial = approve_region(
+        system.admin, system.region.pk, system.binding.pk, NOW, verified_market_code=False
+    ).job
     assert initial is not None
 
     assert collect(initial.pk, FakeAdapter(), calculate, NOW)

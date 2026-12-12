@@ -21,6 +21,15 @@ export const vocabulary = {
     ReminderState: "ReminderStateEnum",
     WorkspaceRole: "WorkspaceRoleEnum",
     InvitationState: "InvitationStateEnum",
+    LicenceKind: "LicenceKindEnum",
+    SellerKind: "SellerKindEnum",
+    SchemeKind: "SchemeKindEnum",
+    GridLevel: "GridLevelEnum",
+    SubscriberGroup: "SubscriberGroupEnum",
+    VoltageLevel: "VoltageLevelEnum",
+    TariffTimeStructure: "TariffTimeStructureEnum",
+    ValueSource: "ValueSourceEnum",
+    RegimeWarning: "RegimeWarningEnum",
 } as const satisfies Record<string, keyof Schemas>;
 
 export type Vocabulary = {

@@ -117,9 +117,11 @@ def test_fixture_workflow_and_freshness(customer: tuple[Client, User, Tenant]) -
     )
     binding = setup_binding(operator, region.pk)
     with pytest.raises(ValidationError):
-        approve_region(operator, region.pk, binding.pk, timezone.now())
+        approve_region(operator, region.pk, binding.pk, timezone.now(), verified_market_code=False)
     validate_binding(operator, binding.pk, adapter_for(binding), timezone.now())
-    job = approve_region(operator, region.pk, binding.pk, timezone.now()).job
+    job = approve_region(
+        operator, region.pk, binding.pk, timezone.now(), verified_market_code=False
+    ).job
     assert job is not None
     path = (
         f"/api/tenants/{tenant.pk}/regions/{region.pk}/plants/{plant.pk}/"

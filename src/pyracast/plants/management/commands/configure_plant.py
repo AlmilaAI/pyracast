@@ -17,9 +17,10 @@ from pyracast.metering.plant_codes import (
 )
 from pyracast.method_forecasts.capacity_save import revise_plant_declaration
 from pyracast.plants.capacity import CAPACITY_FIELDS, Values
-from pyracast.plants.models import MountingType
+from pyracast.plants.models import LicenceKind, MountingType, SellerKind
 from pyracast.plants.operations import create_plant
 from pyracast.plants.parameters import PlantParameters
+from pyracast.plants.regime import InitialRegime, check_initial_regime
 from pyracast.regions.models import Region
 
 
@@ -49,6 +50,8 @@ class Command(BaseCommand):
             "--measurement-basis", choices=("net_export", "ac_generation"), default="net_export"
         )
         parser.add_argument("--plant-id", type=int)
+        parser.add_argument("--licence-kind", choices=LicenceKind.values, default=None)
+        parser.add_argument("--seller", choices=SellerKind.values, default=None)
         parser.add_argument(
             "--expected-revision",
             type=int,
@@ -79,6 +82,25 @@ class Command(BaseCommand):
                 "Plant configuration failed: --expected-revision must be at least 1."
             )
         creating = options["plant_id"] is None
+        licence_kind: str | None = options["licence_kind"]
+        seller: str | None = options["seller"]
+        if not creating and (licence_kind is not None or seller is not None):
+            raise CommandError(
+                "Plant configuration failed: --licence-kind and --seller apply only when creating."
+            )
+        if (licence_kind is None) != (seller is None):
+            raise CommandError(
+                "Plant configuration failed: pass both --licence-kind and --seller together."
+            )
+        initial_regime: InitialRegime | None = None
+        if licence_kind is not None and seller is not None:
+            initial_regime = InitialRegime(licence_kind=licence_kind, seller=seller)
+            try:
+                check_initial_regime(initial_regime)
+            except ValidationError as exc:
+                raise CommandError(
+                    f"Plant configuration failed: {'; '.join(exc.messages)}"
+                ) from exc
         if creating and any(options[name] is None for name in CAPACITY_FIELDS[:2]):
             raise CommandError(
                 "Plant configuration failed: supply panel capacity and grid export limit."
@@ -110,6 +132,7 @@ class Command(BaseCommand):
                             mounting_type=options["mounting_type"],
                             inverter_capacity_mw=options["inverter_capacity_mw"],
                         ),
+                        regime=initial_regime,
                     )
                     revisions = str(plant.parameters_revision)
                 else:

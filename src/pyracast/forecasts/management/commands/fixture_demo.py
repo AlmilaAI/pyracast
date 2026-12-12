@@ -17,10 +17,18 @@ from pyracast.forecasts.quota import QuotaExceededError
 from pyracast.forecasts.validation import validate_binding
 from pyracast.plants.approval import approve_region
 from pyracast.plants.capacity import Values, local_day
-from pyracast.plants.models import MountingType, Plant
+from pyracast.plants.models import (
+    LicenceKind,
+    MountingType,
+    Plant,
+    PlantRegimeEvidence,
+    RegimeEvidenceKind,
+    SellerKind,
+)
 from pyracast.plants.operations import create_plant
 from pyracast.plants.parameters import PlantParameters
 from pyracast.plants.publication import PUBLICATION
+from pyracast.plants.regime import InitialRegime, check_initial_regime, record_regime_evidence
 from pyracast.providers import FixtureProvider
 from pyracast.regions.audit import record_audit
 from pyracast.regions.models import AuditAction, Region
@@ -40,7 +48,7 @@ def _region(actor: User, tenant: Tenant) -> Region:
     )
 
 
-def _plant(actor: User, region: Region) -> Plant:
+def _plant(actor: User, region: Region, *, regime: InitialRegime | None = None) -> Plant:
     existing = Plant.objects.filter(region=region).first()
     return existing or create_plant(
         Platform(actor),
@@ -51,6 +59,7 @@ def _plant(actor: User, region: Region) -> Plant:
             production_start=local_day(timezone.now(), region.timezone),
         ),
         Values(1, 1, mounting_type=MountingType.TRACKING),
+        regime=regime,
     )
 
 
@@ -95,15 +104,24 @@ def _workspace(actor: User) -> Tenant:
     return Tenant.objects.create(name=name)
 
 
-def run_demo(actor: User) -> str:
+def run_demo(actor: User, *, regime: InitialRegime | None = None) -> str:
     with transaction.atomic():
         User.objects.select_for_update().get(pk=actor.pk)
         tenant = _workspace(actor)
         region = _region(actor, tenant)
-        _plant(actor, region)
+        plant = _plant(actor, region, regime=regime)
+        if regime is not None and not PlantRegimeEvidence.objects.filter(plant=plant).exists():
+            record_regime_evidence(
+                actor,
+                plant.pk,
+                kind=RegimeEvidenceKind.OTHER,
+                reference="fixture-development-only",
+            )
     binding = _binding(actor, region)
     # A plant issuance needs a configuration older than the snapshot, so each step reads the clock.
-    job = approve_region(actor, region.pk, binding.pk, timezone.now()).job
+    job = approve_region(
+        actor, region.pk, binding.pk, timezone.now(), verified_market_code=False
+    ).job
     if job is None:
         raise CommandError("The demo plant has no provider forecast job.")
     if job.status != "succeeded" and not collect(
@@ -120,14 +138,29 @@ class Command(BaseCommand):
 
     def add_arguments(self, parser: CommandParser) -> None:
         parser.add_argument("--username", required=True)
+        parser.add_argument("--licence-kind", choices=LicenceKind.values, default=None)
+        parser.add_argument("--seller", choices=SellerKind.values, default=None)
 
     def handle(self, *args: Any, **options: Any) -> str:
         if not settings.DEBUG:
             raise CommandError("Fixture demonstration requires PYRACAST_DEBUG=1.")
+        licence_kind: str | None = options["licence_kind"]
+        seller: str | None = options["seller"]
+        if (licence_kind is None) != (seller is None):
+            raise CommandError(
+                "Fixture demonstration stopped: pass both --licence-kind and --seller together."
+            )
+        regime: InitialRegime | None = None
+        if licence_kind is not None and seller is not None:
+            regime = InitialRegime(licence_kind=licence_kind, seller=seller)
+            try:
+                check_initial_regime(regime)
+            except ValidationError as error:
+                raise CommandError(f"Fixture demonstration stopped: {error}") from error
         actor = User.objects.filter(username=options["username"]).first()
         if actor is None or not is_platform_admin(actor):
             raise CommandError("Create an active staff superuser first.")
         try:
-            return run_demo(actor)
+            return run_demo(actor, regime=regime)
         except (ValidationError, PermissionDenied, QuotaExceededError) as error:
             raise CommandError(f"Fixture demonstration stopped: {error}") from error

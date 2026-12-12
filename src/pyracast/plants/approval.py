@@ -27,10 +27,13 @@ from pyracast.plants.models import (
     CONFIGURATION_PARAMETERS,
     Plant,
     PlantConfiguration,
+    PlantRegime,
+    PlantRegimeEvidence,
     PlantSubmission,
 )
 from pyracast.plants.operations import activate_submitted_plants
 from pyracast.plants.parameters import declaration, without_negative_zero
+from pyracast.plants.regime import plant_regime, regime_details, with_latest_regime
 from pyracast.regions.audit import record_audit
 from pyracast.regions.models import AuditAction, Region, RegionStatus
 from pyracast.regions.review import SETUP_CHANGED, require_seen_status, set_review_status
@@ -56,6 +59,7 @@ class ApprovalBlocker(StrEnum):
     KEY_REJECTED = "key_rejected"
     ACCOUNT_UNAVAILABLE = "account_unavailable"
     SETTINGS_UNCONFIRMED = "settings_unconfirmed"
+    REGIME_EVIDENCE_REQUIRED = "regime_evidence_required"
 
 
 BLOCKER_MESSAGES = {
@@ -73,6 +77,10 @@ BLOCKER_MESSAGES = {
     ),
     ApprovalBlocker.SETTINGS_UNCONFIRMED: gettext_lazy(
         "Confirm the provider site settings and installation date before approval."
+    ),
+    ApprovalBlocker.REGIME_EVIDENCE_REQUIRED: gettext_lazy(
+        "Record the licence or connection evidence you checked, "
+        "or verify the plant's market code before approval."
     ),
 }
 
@@ -120,12 +128,21 @@ type Declarations = list[tuple[Plant, PlantSubmission | PlantConfiguration | Non
 
 def declarations(region_id: int) -> Declarations:
     """Each plant of the region with the record its approval activates."""
-    plants = with_latest_capacity(
-        Plant.objects.filter(region_id=region_id)
-        .select_related("submission__submitted_by", "current_configuration")
-        .order_by("pk")
+    plants = with_latest_regime(
+        with_latest_capacity(
+            Plant.objects.filter(region_id=region_id)
+            .select_related("submission__submitted_by", "current_configuration")
+            .order_by("pk")
+        )
     )
     return [(plant, declaration(plant)) for plant in plants]
+
+
+def _regime_fingerprint(plant: Plant) -> list[dict[str, object]] | None:
+    loaded = plant_regime(plant)
+    if loaded is None:
+        return None
+    return [regime_details(row) for row in loaded[1]]
 
 
 def fingerprint_of(rows: Declarations) -> str:
@@ -138,6 +155,7 @@ def fingerprint_of(rows: Declarations) -> str:
                 {field: without_negative_zero(value) for field, value in details(row).items()}
                 for row in plant_capacity(plant)[1]
             ],
+            _regime_fingerprint(plant),
             *(
                 without_negative_zero(getattr(record, field, None))
                 for field in sorted(DECLARED_FIELDS)
@@ -160,6 +178,20 @@ def _require_seen(region: Region, seen: ReviewSnapshot | None) -> None:
         raise ConflictError(ErrorCode.CONFLICT, SETUP_CHANGED)
 
 
+def regime_evidence_missing(plant_ids: list[int], *, verified_market_code: bool) -> bool:
+    if verified_market_code or not plant_ids:
+        return False
+    declared = set(
+        PlantRegime.objects.filter(plant_id__in=plant_ids).values_list("plant_id", flat=True)
+    )
+    if not declared:
+        return False
+    evidenced = set(
+        PlantRegimeEvidence.objects.filter(plant_id__in=declared).values_list("plant_id", flat=True)
+    )
+    return bool(declared - evidenced)
+
+
 def approve_region(
     actor: User,
     region_id: int,
@@ -168,6 +200,7 @@ def approve_region(
     *,
     seen: ReviewSnapshot | None = None,
     credential_revision: int | None = None,
+    verified_market_code: bool,
 ) -> Approval:
     require_platform_admin(actor)
     if now.tzinfo is None:
@@ -207,6 +240,13 @@ def approve_region(
         records = declarations(region.pk)
         if seen is not None and seen.declaration != fingerprint_of(records):
             raise ConflictError(ErrorCode.CONFLICT, DECLARATION_CHANGED)
+        if regime_evidence_missing(
+            [plant.pk for plant, _ in records],
+            verified_market_code=verified_market_code,
+        ):
+            raise ConflictError(
+                ErrorCode.CONFLICT, BLOCKER_MESSAGES[ApprovalBlocker.REGIME_EVIDENCE_REQUIRED]
+            )
         if binding is None and not any(record is not None for _, record in records):
             raise DomainError(ErrorCode.PLANT_SUBMISSION_REQUIRED)
         set_review_status(region, RegionStatus.APPROVED, binding=binding, now=now)

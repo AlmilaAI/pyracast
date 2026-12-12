@@ -59,6 +59,8 @@ def declaration(**changes: object) -> dict[str, object]:
         "production_start": "2026-06-01",
         "dc_capacity_mw": 100,
         "export_limit_mw": 80,
+        "licence_kind": "licensed",
+        "seller": "self",
         **changes,
     }
 
@@ -177,7 +179,7 @@ def test_the_customer_api_cannot_confirm_a_plant_code_as_registered(
 
 @pytest.mark.parametrize(
     ("component", "prop"),
-    [("SiteInput", "eic"), ("PlantInput", "eic"), ("PlantCodeOperationInput", "code")],
+    [("NewSiteInput", "eic"), ("NewPlantInput", "eic"), ("PlantCodeOperationInput", "code")],
 )
 def test_the_api_describes_the_plant_code_without_a_length_cap(component: str, prop: str) -> None:
     assert components()[component]["properties"][prop] == {

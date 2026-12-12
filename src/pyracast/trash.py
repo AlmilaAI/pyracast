@@ -91,10 +91,14 @@ from pyracast.plants.models import (
     PlantCapacityRow,
     PlantCapacityStation,
     PlantConfiguration,
+    PlantConsumptionSite,
     PlantEvent,
     PlantMethodFacts,
     PlantProductionPlan,
     PlantProductionPlanHour,
+    PlantRegime,
+    PlantRegimeEvidence,
+    PlantRegimeRow,
     PlantSubmission,
     ProductionObservation,
     PublishedSeries,
@@ -403,6 +407,10 @@ def _purge_plant(plant: Plant, budget: _Budget) -> None:
     _delete(PlantCapacityStation.objects.filter(row__capacity__plant=plant), budget)
     _delete(PlantCapacityRow.objects.filter(capacity__plant=plant), budget)
     _delete(PlantCapacity.objects.filter(plant=plant), budget)
+    _delete(PlantConsumptionSite.objects.filter(plant=plant), budget)
+    _delete(PlantRegimeRow.objects.filter(plant=plant), budget)
+    _delete(PlantRegime.objects.filter(plant=plant), budget)
+    _delete(PlantRegimeEvidence.objects.filter(plant=plant), budget)
     _delete_leaves_first(ProductionObservation.objects.filter(plant=plant), "supersedes", budget)
     _delete(PlantProductionPlanHour.objects.filter(plan__plant=plant), budget)
     _delete(PlantProductionPlan.objects.filter(plant=plant), budget)

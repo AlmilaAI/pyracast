@@ -138,5 +138,5 @@ def make_system(*, approved: bool = False, label: str = "") -> System:
     )
     if approved:
         validate_binding(admin, binding.pk, FakeAdapter(), NOW - timedelta(hours=1))
-        approve_region(admin, region.pk, binding.pk, NOW)
+        approve_region(admin, region.pk, binding.pk, NOW, verified_market_code=False)
     return System(member, admin, tenant, region, account, binding)

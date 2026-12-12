@@ -55,6 +55,7 @@ from pyracast.plants.parameters import (
     declaration,
     declared_parameters,
 )
+from pyracast.plants.regime import InitialRegime, declare_initial_regime, regime_origin
 from pyracast.regions.audit import record_audit
 from pyracast.regions.models import AuditAction, Region, RegionStatus, approved_at_current_revision
 
@@ -240,6 +241,8 @@ def create_plant(
     region_id: int,
     parameters: PlantParameters,
     capacity: Values,
+    *,
+    regime: InitialRegime | None = None,
 ) -> Plant:
     with transaction.atomic():
         actor = authorize_change(access, tenant_id, role=WorkspaceRole.ADMIN).user
@@ -263,6 +266,15 @@ def create_plant(
             parameters.production_start,
             origin=capacity_origin(access),
         )
+        if regime is not None:
+            declare_initial_regime(
+                actor,
+                plant,
+                region,
+                regime,
+                parameters.production_start,
+                origin=regime_origin(access),
+            )
         return plant
 
 

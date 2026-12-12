@@ -509,7 +509,7 @@ def test_p1_ordinary_saves_and_approvals_preserve_open_proposal_lease_and_verifi
         expected_status=system.region.status,
     )
     system.region.refresh_from_db()
-    approve_region(system.admin, system.region.pk, None, NOW)
+    approve_region(system.admin, system.region.pk, None, NOW, verified_market_code=False)
     plant.refresh_from_db()
     cfg_reapproved = _current_cfg(plant)
     assert cfg_reapproved.pk != cfg.pk
@@ -543,7 +543,13 @@ def test_p1_ordinary_saves_and_approvals_preserve_open_proposal_lease_and_verifi
     validate_binding(
         pending_sys.admin, pending_sys.binding.pk, FakeAdapter(), NOW - timedelta(hours=1)
     )
-    approve_region(pending_sys.admin, pending_sys.region.pk, pending_sys.binding.pk, NOW)
+    approve_region(
+        pending_sys.admin,
+        pending_sys.region.pk,
+        pending_sys.binding.pk,
+        NOW,
+        verified_market_code=False,
+    )
     pending_plant.refresh_from_db()
     assert pending_plant.current_configuration is not None
     assert (
@@ -854,7 +860,7 @@ def test_p3_deferred_connect_deferred_switch_and_r6_version_guard(
     assert not EpiasConnection.objects.filter(plant=p1).exists()
 
     validate_binding(sys1.admin, sys1.binding.pk, FakeAdapter(), NOW - timedelta(hours=1))
-    approve_region(sys1.admin, sys1.region.pk, sys1.binding.pk, NOW)
+    approve_region(sys1.admin, sys1.region.pk, sys1.binding.pk, NOW, verified_market_code=False)
     reconcile_production()
     conn1 = EpiasConnection.objects.get(plant=p1)
     assert conn1.enabled
@@ -897,7 +903,7 @@ def test_p3_deferred_connect_deferred_switch_and_r6_version_guard(
     )
     assert acc_b.status_code == 200
     assert acc_b.json()["proposal"]["state"] == "accepted"
-    approve_region(sys1.admin, sys1.region.pk, None, NOW)
+    approve_region(sys1.admin, sys1.region.pk, None, NOW, verified_market_code=False)
     reconcile_production()
     p1.refresh_from_db()
     cfg_b = _current_cfg(p1)
@@ -956,7 +962,7 @@ def test_p3_deferred_connect_deferred_switch_and_r6_version_guard(
     )
     assert disc.status_code == 302
     epias_count_before = PlantEvent.objects.filter(plant=p1, action="epias_connected").count()
-    approve_region(sys1.admin, sys1.region.pk, None, NOW)
+    approve_region(sys1.admin, sys1.region.pk, None, NOW, verified_market_code=False)
     cfg_after_approve = Plant.objects.get(pk=p1.pk).current_configuration_id
     reconcile_production()
     assert PlantEvent.objects.filter(plant=p1, action="epias_connected").count() == (
@@ -1793,7 +1799,7 @@ def test_p7_console_platform_limits_and_e2_enabled_recheck_rules(
     assert _proposal_model().objects.get(pk=pid_acc).accepted_at is not None
 
     # Unnamed result: every Connect 409 / refused, console offers Retry only.
-    approve_region(system.admin, system.region.pk, None, NOW)
+    approve_region(system.admin, system.region.pk, None, NOW, verified_market_code=False)
     st_uw = _get_code(ws_client, system, plant)
     _post_code(
         ws_client,

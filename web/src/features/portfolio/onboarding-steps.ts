@@ -1,6 +1,8 @@
 export type OnboardingStep = "location" | "plant";
 
 const declarationFields = [
+    "licence_kind",
+    "seller",
     "mounting_type",
     "dc_capacity_mw",
     "export_limit_mw",

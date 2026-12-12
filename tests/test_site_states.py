@@ -215,6 +215,8 @@ def test_a_location_already_in_the_portfolio_names_the_plant_that_holds_it() -> 
             "export_limit_mw": 4,
             "production_start": "2025-10-23",
             "mounting_type": "fixed",
+            "licence_kind": "licensed",
+            "seller": "self",
         },
         content_type="application/json",
     )

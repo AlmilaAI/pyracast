@@ -29,6 +29,7 @@ from pyracast.errors import ConflictError, DomainError, ErrorCode
 from pyracast.method_forecasts.weather_history_operations import HISTORY_MAX_MONTHLY_CALLS
 from pyracast.notifications.models import MAX_RECIPIENT_LIMIT
 from pyracast.plants.approval import ReviewSnapshot
+from pyracast.plants.models import GridLevel, RegimeEvidenceKind
 from pyracast.regions.models import Region, RegionStatus
 from pyracast.regions.operations import SITE_ID_REFUSED
 from pyracast.regions.review import SETUP_CHANGED
@@ -445,3 +446,29 @@ class ReviewDecisionForm(forms.Form):
             status=self.cleaned_data["expected_status"],
             revision=self.cleaned_data["expected_revision"],
         )
+
+
+class RegimeEvidenceForm(forms.Form):
+    kind = forms.ChoiceField(
+        label=gettext_lazy("Evidence type"),
+        choices=RegimeEvidenceKind.choices,
+    )
+    reference = forms.CharField(
+        max_length=120,
+        label=gettext_lazy("Document or registry reference"),
+    )
+    note = forms.CharField(
+        required=False,
+        max_length=500,
+        label=gettext_lazy("Note (optional)"),
+        widget=forms.Textarea(attrs={"rows": 2, "maxlength": 500}),
+    )
+
+
+class UnlicensedGridLevelForm(forms.Form):
+    expected_revision = forms.IntegerField(min_value=1, widget=forms.HiddenInput)
+    entry = forms.IntegerField(min_value=1, widget=forms.HiddenInput)
+    grid_level = forms.ChoiceField(
+        label=gettext_lazy("Grid level"),
+        choices=GridLevel.choices,
+    )

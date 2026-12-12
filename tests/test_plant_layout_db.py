@@ -289,6 +289,8 @@ def test_every_production_capacity_writer_commits_cleanly(
             "dc_capacity_mw": 12.0,
             "export_limit_mw": 10.0,
             "inverter_capacity_mw": 11.0,
+            "licence_kind": "licensed",
+            "seller": "self",
         },
         content_type="application/json",
     )
@@ -307,6 +309,8 @@ def test_every_production_capacity_writer_commits_cleanly(
             "production_start": "2026-06-01",
             "dc_capacity_mw": "10",
             "export_limit_mw": "8",
+            "licence_kind": "licensed",
+            "seller": "self",
         },
     )
     assert added.status_code == 302, added.content

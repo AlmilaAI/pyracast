@@ -9,7 +9,7 @@ export const plantSections = [
 export type PlantSection = (typeof plantSections)[number];
 export const plantViews = {
     production: ["actuals", "comparison"],
-    settings: ["configuration", "location", "reminders"],
+    settings: ["configuration", "sales", "location", "reminders"],
 } as const;
 type ViewSection = keyof typeof plantViews;
 export type PlantView<S extends ViewSection> = (typeof plantViews)[S][number];

@@ -353,6 +353,13 @@
         }
       ]
     },
+    "market_participant": {
+      "balance_groups": [],
+      "field_sources": {},
+      "name": null,
+      "organization_id": null,
+      "revision": 0
+    },
     "members": {
       "members": [
         {
@@ -1048,6 +1055,7 @@
               "production_start": "2025-10-23"
             },
             "parameters_revision": 1,
+            "regime": null,
             "region_id": 1
           },
           "reminder": {
@@ -1143,6 +1151,7 @@
               "production_start": "2026-11-09"
             },
             "parameters_revision": 1,
+            "regime": null,
             "region_id": 2
           },
           "reminder": {
@@ -1453,6 +1462,13 @@
           "timezone": "Europe/Istanbul"
         }
       ]
+    },
+    "market_participant": {
+      "balance_groups": [],
+      "field_sources": {},
+      "name": null,
+      "organization_id": null,
+      "revision": 0
     },
     "members": {
       "code": "workspace_admin_required",
@@ -2195,6 +2211,7 @@
               "production_start": "2025-10-23"
             },
             "parameters_revision": 1,
+            "regime": null,
             "region_id": 1
           },
           "reminder": {
@@ -2290,6 +2307,7 @@
               "production_start": "2026-11-09"
             },
             "parameters_revision": 1,
+            "regime": null,
             "region_id": 2
           },
           "reminder": {

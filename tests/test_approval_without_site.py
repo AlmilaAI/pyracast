@@ -145,7 +145,9 @@ def test_an_earlier_location_page_cannot_approve_a_reapproved_plant(site_free: S
     before = Region.objects.filter(pk=region.pk).values().get()
 
     with pytest.raises(ConflictError) as refusal:
-        approve_region(site_free.operator, region.pk, None, APPROVED_AT, seen=seen)
+        approve_region(
+            site_free.operator, region.pk, None, APPROVED_AT, seen=seen, verified_market_code=False
+        )
 
     assert refusal.value.code == ErrorCode.CONFLICT
     assert refusal.value.messages == [str(SETUP_CHANGED)]
@@ -369,7 +371,9 @@ def test_a_replacement_site_reopens_a_plant_approved_after_a_move(
         latitude=41,
         longitude=29,
     )
-    approval = approve_region(system.admin, region.pk, None, timezone.now())
+    approval = approve_region(
+        system.admin, region.pk, None, timezone.now(), verified_market_code=False
+    )
     assert approval.changed
     assert approval.job is None
 

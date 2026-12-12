@@ -20,6 +20,7 @@ from pyracast.plants.api import (
     ProductionChangesView,
     ProductionPreviewView,
     ProductionView,
+    RegimeView,
 )
 from pyracast.plants.code_api import PlantCodeView
 from pyracast.plants.epias_api import EpiasConnectionView
@@ -29,6 +30,7 @@ urlpatterns = [
     path("", PlantsView.as_view()),
     path("<int:plant_id>/", PlantView.as_view()),
     path("<int:plant_id>/capacity/", CapacityView.as_view()),
+    path("<int:plant_id>/regime/", RegimeView.as_view()),
     path("<int:plant_id>/code/", PlantCodeView.as_view()),
     path("<int:plant_id>/change-requests/production/", ProductionRequestsView.as_view()),
     path("<int:plant_id>/change-requests/incidents/", IncidentRequestsView.as_view()),

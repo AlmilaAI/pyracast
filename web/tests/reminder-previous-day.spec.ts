@@ -14,7 +14,12 @@ const labels = {
     en: {
         line: "Sends the forecast made yesterday",
         email: "Forecast email",
-        views: ["Technical details", "Location", "Forecast email"],
+        views: [
+            "Technical details",
+            "Licence and sales",
+            "Location",
+            "Forecast email",
+        ],
         times: "Send times",
         enabled: "Send forecast email for this plant",
         time: "Send time ",
@@ -32,7 +37,12 @@ const labels = {
     tr: {
         line: "Dün hazırlanan tahmin gönderilir",
         email: "Tahmin e-postası",
-        views: ["Teknik bilgiler", "Konum", "Tahmin e-postası"],
+        views: [
+            "Teknik bilgiler",
+            "Lisans ve satış",
+            "Konum",
+            "Tahmin e-postası",
+        ],
         times: "Gönderim saatleri",
         enabled: "Bu santral için tahmin e-postası gönder",
         time: "Gönderim saati ",

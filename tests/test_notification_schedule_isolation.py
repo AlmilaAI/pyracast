@@ -60,7 +60,7 @@ def another_tenant_schedule(system: System) -> ReminderSchedule:
         capacity_semantics_verified=True,
     )
     validate_binding(system.admin, binding.pk, FakeAdapter(), NOW - timedelta(hours=1))
-    approve_region(system.admin, region.pk, binding.pk, NOW)
+    approve_region(system.admin, region.pk, binding.pk, NOW, verified_market_code=False)
     return configure_reminders(
         Member(user),
         tenant.pk,

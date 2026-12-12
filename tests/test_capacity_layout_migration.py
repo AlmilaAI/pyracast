@@ -651,6 +651,8 @@ def test_migrated_tracker_plant_produces_identical_forecasts_outage_caps_and_ema
                 "dc_capacity_mw": 130.48,
                 "export_limit_mw": 100.0,
                 "measurement_basis": "net_export",
+                "licence_kind": "licensed",
+                "seller": "self",
             },
             content_type="application/json",
         )
@@ -672,7 +674,9 @@ def test_migrated_tracker_plant_produces_identical_forecasts_outage_caps_and_ema
         validate_binding(
             admin_c, binding_c.pk, FakeAdapter(), REFERENCE - 4 * DAY - timedelta(hours=1)
         )
-        approve_region(admin_c, region_c.pk, binding_c.pk, REFERENCE - 4 * DAY)
+        approve_region(
+            admin_c, region_c.pk, binding_c.pk, REFERENCE - 4 * DAY, verified_market_code=True
+        )
         CollectionJob.objects.filter(binding=binding_c).update(status="succeeded")
         plant_c = Plant.objects.select_related("region__tenant", "current_configuration").get(
             region=region_c

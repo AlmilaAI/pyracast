@@ -9,6 +9,8 @@ const words = {
         latitude: "Latitude",
         longitude: "Longitude",
         next: "Continue",
+        licensed: "Licensed",
+        selfSeller: "The plant's own company",
         fixed: "Fixed",
         panels: "Panel capacity (MWp)",
         limit: "Grid export limit (MW)",
@@ -22,6 +24,8 @@ const words = {
         latitude: "Enlem",
         longitude: "Boylam",
         next: "Devam et",
+        licensed: "Lisanslı",
+        selfSeller: "Santralin kendi şirketi",
         fixed: "Sabit",
         panels: "Panel kurulu gücü (MWp)",
         limit: "Şebekeye veriş sınırı (MW)",
@@ -68,6 +72,14 @@ async function declaration(page: Page, language: keyof typeof words = "en") {
     return {
         bodies,
         refuse: (fields: Record<string, string>) => (refused = fields),
+        selectRegime: async () => {
+            await page
+                .getByRole("radio", { name: labels.licensed, exact: true })
+                .check();
+            await page
+                .getByRole("radio", { name: labels.selfSeller, exact: true })
+                .check();
+        },
         fixed: page.getByRole("radio", { name: labels.fixed, exact: true }),
         panels: page.getByLabel(labels.panels, { exact: true }),
         limit: page.getByLabel(labels.limit, { exact: true }),
@@ -104,6 +116,7 @@ test("production start and a declared change date are sent without a device-day 
     await expect(form.start).toBeVisible();
     await expect(form.start).toHaveValue("");
     expect(await form.start.getAttribute("max")).toBeNull();
+    await form.selectRegime();
     await form.fixed.check();
     await form.panels.fill("130.48");
     await form.limit.fill("100");
@@ -118,6 +131,8 @@ test("production start and a declared change date are sent without a device-day 
                 name: "West plant",
                 latitude: 37,
                 longitude: 31,
+                licence_kind: "licensed",
+                seller: "self",
                 mounting_type: "fixed",
                 dc_capacity_mw: 130.48,
                 export_limit_mw: 100,
@@ -153,6 +168,7 @@ for (const language of ["en", "tr"] as const) {
         await expect(form.panels).toHaveAttribute("inputmode", "decimal");
         await expect(form.limit).toHaveAttribute("inputmode", "decimal");
         await form.panels.fill(language === "tr" ? "130,48" : "130.48");
+        await form.selectRegime();
         await form.fixed.check();
         await form.start.fill("2025-10-01");
         await form.send.click();
@@ -267,6 +283,7 @@ test("nothing is sent while the plant code is refused and a code outside 40W is 
     const texts = codeTexts.en;
     const eic = page.getByLabel(texts.label);
     const mistyped = page.getByText(texts.mistyped, { exact: true });
+    await form.selectRegime();
     await form.fixed.check();
     await form.panels.fill("50");
     await form.limit.fill("40");

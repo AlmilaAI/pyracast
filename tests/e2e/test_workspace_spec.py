@@ -14,6 +14,7 @@ from pyracast.plants.models import (
     ProductionObservation,
 )
 from pyracast.plants.parameters import PlantParameters
+from pyracast.plants.regime import InitialRegime
 from tests.support.browser import (
     issue_forecast_days,
     run_spec,
@@ -43,8 +44,10 @@ def test_a_member_configures_plants_production_and_forecast_mail(
         region_id: int,
         parameters: PlantParameters,
         capacity: Values,
+        *,
+        regime: InitialRegime | None = None,
     ) -> Plant:
-        plant = create_plant(access, tenant_id, region_id, parameters, capacity)
+        plant = create_plant(access, tenant_id, region_id, parameters, capacity, regime=regime)
         issue_forecast_days(plant, days, system.admin)
         return plant
 

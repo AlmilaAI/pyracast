@@ -379,7 +379,9 @@ def test_concurrent_approvals_share_atomic_first_job() -> None:
         close_old_connections()
         try:
             barrier.wait(timeout=10)
-            job = approve_region(system.admin, system.region.pk, system.binding.pk, NOW).job
+            job = approve_region(
+                system.admin, system.region.pk, system.binding.pk, NOW, verified_market_code=False
+            ).job
             assert job is not None
             return job.pk
         finally:

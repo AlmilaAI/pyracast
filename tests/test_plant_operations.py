@@ -1117,7 +1117,9 @@ def test_approval_keeps_a_proposed_plant_code_without_checking_it(
     proposal = PlantCodeProposal.objects.create(plant=plant, eic=STORED_MISTYPED, available_at=NOW)
     validate_binding(system.admin, system.binding.pk, FakeAdapter(), NOW - timedelta(hours=1))
 
-    approve_region(system.admin, system.region.pk, system.binding.pk, NOW)
+    approve_region(
+        system.admin, system.region.pk, system.binding.pk, NOW, verified_market_code=False
+    )
 
     plant.refresh_from_db()
     assert plant.current_configuration is not None

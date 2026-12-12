@@ -247,7 +247,13 @@ def test_an_undecided_plant_has_no_review_and_an_approval_has_no_reason() -> Non
     )
     validated(system)
 
-    approve_region(system.admin, system.region.pk, system.binding.pk, timezone.now())
+    approve_region(
+        system.admin,
+        system.region.pk,
+        system.binding.pk,
+        timezone.now(),
+        verified_market_code=False,
+    )
 
     row = site_row(client, system)
     assert row["review_reason"] is None
@@ -407,7 +413,12 @@ def test_a_resubmission_racing_an_approval_from_the_rejected_page_never_approves
     def approve() -> str:
         try:
             approve_region(
-                system.admin, system.region.pk, system.binding.pk, timezone.now(), seen=seen
+                system.admin,
+                system.region.pk,
+                system.binding.pk,
+                timezone.now(),
+                seen=seen,
+                verified_market_code=False,
             )
         except ConflictError as refusal:
             return str(refusal.message)
@@ -544,6 +555,12 @@ def test_a_resubmitted_plant_whose_revision_moves_keeps_no_earlier_approved_bind
     assert (moved.revision, replacement.region_revision) == (resubmitted.revision + 1,) * 2
     assert (moved.status, moved.approved_binding_id) == (RegionStatus.PENDING, None)
     with pytest.raises(ConflictError) as refusal:
-        approve_region(system.admin, system.region.pk, system.binding.pk, timezone.now())
+        approve_region(
+            system.admin,
+            system.region.pk,
+            system.binding.pk,
+            timezone.now(),
+            verified_market_code=False,
+        )
     assert refusal.value.message == SETUP_CHANGED
     assert status_of(system.region) == RegionStatus.PENDING

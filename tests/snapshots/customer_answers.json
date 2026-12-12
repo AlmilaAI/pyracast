@@ -305,6 +305,16 @@
      ]
     }
    ],
+   "/api/tenants/1/market-participant/": [
+    200,
+    {
+     "balance_groups": [],
+     "field_sources": {},
+     "name": null,
+     "organization_id": null,
+     "revision": 0
+    }
+   ],
    "/api/tenants/1/members/": [
     200,
     {
@@ -433,6 +443,7 @@
         "production_start": "2025-10-23"
        },
        "parameters_revision": 1,
+       "regime": null,
        "region_id": 1
       }
      ]
@@ -1880,6 +1891,7 @@
          "production_start": "2025-10-23"
         },
         "parameters_revision": 1,
+        "regime": null,
         "region_id": 1
        },
        "reminder": {
@@ -1975,6 +1987,7 @@
          "production_start": "2026-11-09"
         },
         "parameters_revision": 1,
+        "regime": null,
         "region_id": 2
        },
        "reminder": {
@@ -2314,6 +2327,16 @@
      "message": "Only the workspace administrator can do this."
     }
    ],
+   "/api/tenants/1/market-participant/": [
+    200,
+    {
+     "balance_groups": [],
+     "field_sources": {},
+     "name": null,
+     "organization_id": null,
+     "revision": 0
+    }
+   ],
    "/api/tenants/1/members/": [
     403,
     {
@@ -2431,6 +2454,7 @@
         "production_start": "2025-10-23"
        },
        "parameters_revision": 1,
+       "regime": null,
        "region_id": 1
       }
      ]
@@ -3800,6 +3824,7 @@
          "production_start": "2025-10-23"
         },
         "parameters_revision": 1,
+        "regime": null,
         "region_id": 1
        },
        "reminder": {
@@ -3895,6 +3920,7 @@
          "production_start": "2026-11-09"
         },
         "parameters_revision": 1,
+        "regime": null,
         "region_id": 2
        },
        "reminder": {
@@ -3988,6 +4014,17 @@
     {
      "code": "invitation_unavailable",
      "message": "This invitation is no longer valid. Ask the workspace administrator for a new one."
+    }
+   ],
+   "POST api/tenants/<int:tenant_id>/market-participant/balance-groups/": [
+    400,
+    {
+     "code": "invalid_request",
+     "fields": {
+      "expected_revision": "This field is required.",
+      "operation": "This field is required."
+     },
+     "message": "Check the highlighted values and try again."
     }
    ],
    "POST api/tenants/<int:tenant_id>/regions/<int:region_id>/location-change-requests/": [
@@ -4173,6 +4210,16 @@
      "message": "Check the highlighted values and try again."
     }
    ],
+   "POST api/tenants/<int:tenant_id>/regions/<int:region_id>/plants/<int:plant_id>/regime/": [
+    400,
+    {
+     "code": "invalid_request",
+     "fields": {
+      "operation": "This field is required."
+     },
+     "message": "Check the highlighted values and try again."
+    }
+   ],
    "POST api/tenants/<int:tenant_id>/regions/<int:region_id>/reminders/preview/": [
     400,
     {
@@ -4220,10 +4267,12 @@
       "dc_capacity_mw": "Enter a value above 0.",
       "export_limit_mw": "Enter a value above 0.",
       "latitude": "Enter a value.",
+      "licence_kind": "Choose whether the plant is licensed or unlicensed.",
       "longitude": "Enter a value.",
       "mounting_type": "Choose the panel mounting.",
       "name": "This field is required.",
-      "production_start": "Choose the production start date."
+      "production_start": "Choose the production start date.",
+      "seller": "Choose who sells the electricity."
      },
      "message": "Check the highlighted values and try again."
     }
@@ -4235,6 +4284,16 @@
      "fields": {
       "latitude": "Enter a value.",
       "longitude": "Enter a value."
+     },
+     "message": "Check the highlighted values and try again."
+    }
+   ],
+   "PUT api/tenants/<int:tenant_id>/market-participant/": [
+    400,
+    {
+     "code": "invalid_request",
+     "fields": {
+      "expected_revision": "This field is required."
      },
      "message": "Check the highlighted values and try again."
     }
@@ -4397,6 +4456,13 @@
      "message": "Only the workspace administrator can do this."
     }
    ],
+   "POST api/tenants/<int:tenant_id>/market-participant/balance-groups/": [
+    403,
+    {
+     "code": "workspace_admin_required",
+     "message": "Only the workspace administrator can do this."
+    }
+   ],
    "POST api/tenants/<int:tenant_id>/regions/<int:region_id>/location-change-requests/": [
     403,
     {
@@ -4532,6 +4598,13 @@
      "message": "Only the workspace administrator can do this."
     }
    ],
+   "POST api/tenants/<int:tenant_id>/regions/<int:region_id>/plants/<int:plant_id>/regime/": [
+    403,
+    {
+     "code": "workspace_admin_required",
+     "message": "Only the workspace administrator can do this."
+    }
+   ],
    "POST api/tenants/<int:tenant_id>/regions/<int:region_id>/reminders/preview/": [
     403,
     {
@@ -4561,6 +4634,13 @@
     }
    ],
    "POST api/tenants/<int:tenant_id>/sites/location-check/": [
+    403,
+    {
+     "code": "workspace_admin_required",
+     "message": "Only the workspace administrator can do this."
+    }
+   ],
+   "PUT api/tenants/<int:tenant_id>/market-participant/": [
     403,
     {
      "code": "workspace_admin_required",

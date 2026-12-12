@@ -32,6 +32,7 @@ _CONSOLE_ONLY_CHOICES = {
             PlantEventAction.PLAN_LINK_ENDED,
             PlantEventAction.PLAN_LINK_REVOKED,
             PlantEventAction.PLAN_BASIS_CONFIRMED,
+            PlantEventAction.REGIME_EVIDENCE_RECORDED,
         }
     ),
 }
