@@ -7,6 +7,7 @@ import { contactEmail } from "@/lib/public-metadata";
 import type { components } from "@/lib/schema";
 import { Notice } from "@/ui/ui";
 import { useLabel } from "@/ui/vocabulary";
+import { ContactText } from "@/features/plant/contact-text";
 import {
     resolveForecastNotice,
     type ForecastUnavailableReason,
@@ -68,23 +69,6 @@ function azimuthToCompassWord(azimuth: number | null): CompassWord {
         (word) => COMPASS_AZIMUTH[word] === normalized,
     );
     return match ?? "south";
-}
-
-function ContactLine({ text }: { text: string }) {
-    const parts = text.split(contactEmail);
-    if (parts.length < 2) return <>{text}</>;
-    return (
-        <>
-            {parts.map((part, index) => (
-                <Fragment key={index}>
-                    {index > 0 && (
-                        <a href={`mailto:${contactEmail}`}>{contactEmail}</a>
-                    )}
-                    {part}
-                </Fragment>
-            ))}
-        </>
-    );
 }
 
 function AssumedBadge({ label }: { label: string }) {
@@ -436,7 +420,7 @@ export function ReviewSummary({
                         )}
                     </ul>
                     <p className="fine">
-                        <ContactLine
+                        <ContactText
                             text={t("trackerWriteToPyracast", {
                                 contact: contactEmail,
                             })}
@@ -833,6 +817,123 @@ export function ReviewSummary({
 
     const shownDirection = answeredDirection();
 
+    const answerRows: Array<{
+        term: string;
+        value: string;
+        step?: OnboardingStep;
+    }> = [
+        {
+            term: t("location"),
+            value: `${answers.name} · ${t("coordinatePair", locationDisplay)}`,
+            step: existing ? undefined : "where",
+        },
+        {
+            term: t("stepHeading.mount"),
+            value: [
+                mountTitle(answers.mount_card),
+                shownDirection,
+                answers.mount_card === "other" ? answers.mount_other : "",
+            ]
+                .filter(Boolean)
+                .join(" · "),
+            step: "mount",
+        },
+        {
+            term: t("stepHeading.licence"),
+            value: [
+                licenceTitle(answers.licence_choice),
+                answers.licence_choice === "licensed" && answers.seller
+                    ? `${label("SellerKind", answers.seller)}${
+                          answers.seller === "other" && answers.seller_other
+                              ? ` (${answers.seller_other})`
+                              : ""
+                      }`
+                    : "",
+                answers.licence_choice === "licensed" && answers.eic
+                    ? `${t("marketCodeLabel")}: ${answers.eic}`
+                    : "",
+            ]
+                .filter(Boolean)
+                .join(" · "),
+            step: "licence",
+        },
+        {
+            term: t("dcPowerLabel"),
+            value: formatEnteredPower(answers.dc_capacity_text, dcUnit),
+            step: "size",
+        },
+        {
+            term: powerQuestionLabel,
+            value:
+                answers.permitted_power_mode === "enter"
+                    ? formatEnteredPower(answers.permitted_power_text, acUnit)
+                    : t("notSure"),
+            step: "size",
+        },
+        ...(answers.licence_choice === "unlicensed_own_site" &&
+        answers.surplus_to_grid
+            ? [
+                  {
+                      term: t("surplusQuestion"),
+                      value: surplusTitle(answers.surplus_to_grid),
+                      step: "size" as const,
+                  },
+              ]
+            : []),
+        {
+            term: t("productionStartLabel"),
+            value: answers.production_start
+                ? format.longDay(answers.production_start)
+                : "",
+            step: "size",
+        },
+        {
+            term: t("equipmentLabel"),
+            value: equipmentSummary(answers.site_equipment),
+            step: "size",
+        },
+    ];
+
+    const assumedRows = (data: PreviewOutput): Array<[string, string]> => {
+        const rows: Array<[string, string]> = [
+            [
+                config("measurementPoint"),
+                config(
+                    data.measurement_basis === "ac_generation"
+                        ? "acGeneration"
+                        : "netExport",
+                ),
+            ],
+        ];
+        if (data.seller_source === "assumed")
+            rows.push([
+                t("assumedSellerLabel"),
+                label("SellerKind", data.seller),
+            ]);
+        if (data.grid_level)
+            rows.push([
+                t("gridLevelLabel"),
+                label("GridLevel", data.grid_level),
+            ]);
+        if (
+            data.inverter_capacity_source === "assumed" &&
+            data.inverter_capacity_mw !== null
+        )
+            rows.push([
+                layout("inverterCapacity"),
+                formatPower(data.inverter_capacity_mw, " AC"),
+            ]);
+        if (
+            data.export_limit_source === "assumed" &&
+            data.export_limit_mw !== null
+        )
+            rows.push([
+                t("exportLimitLabel"),
+                formatPower(data.export_limit_mw, ""),
+            ]);
+        return rows;
+    };
+
     return (
         <div className="review-summary">
             {preview.kind === "loading" && (
@@ -865,206 +966,28 @@ export function ReviewSummary({
             <section className="review-block">
                 <h3>{t("yourAnswers")}</h3>
                 <dl className="review-grid">
-                    <div className="review-row">
-                        <dt>{t("location")}</dt>
-                        <dd>
-                            <span className="review-value-row">
-                                <span>
-                                    {answers.name} ·{" "}
-                                    {t("coordinatePair", locationDisplay)}
-                                </span>
-                                {!existing && (
-                                    <button
-                                        type="button"
-                                        className="text-button"
-                                        aria-label={t("changeSubject", {
-                                            subject: t("location"),
-                                        })}
-                                        onClick={() => onEditStep("where")}
-                                    >
-                                        {t("change")}
-                                    </button>
-                                )}
-                            </span>
-                        </dd>
-                    </div>
-                    <div className="review-row">
-                        <dt>{t("stepHeading.mount")}</dt>
-                        <dd>
-                            <span className="review-value-row">
-                                <span>
-                                    {mountTitle(answers.mount_card)}
-                                    {shownDirection
-                                        ? ` · ${shownDirection}`
-                                        : ""}
-                                    {answers.mount_card === "other" &&
-                                    answers.mount_other
-                                        ? ` · ${answers.mount_other}`
-                                        : ""}
-                                </span>
-                                <button
-                                    type="button"
-                                    className="text-button"
-                                    aria-label={t("changeSubject", {
-                                        subject: t("stepHeading.mount"),
-                                    })}
-                                    onClick={() => onEditStep("mount")}
-                                >
-                                    {t("change")}
-                                </button>
-                            </span>
-                        </dd>
-                    </div>
-                    <div className="review-row">
-                        <dt>{t("stepHeading.licence")}</dt>
-                        <dd>
-                            <span className="review-value-row">
-                                <span>
-                                    {licenceTitle(answers.licence_choice)}
-                                    {answers.licence_choice === "licensed" &&
-                                    answers.seller
-                                        ? ` · ${label("SellerKind", answers.seller)}`
-                                        : ""}
-                                    {answers.licence_choice === "licensed" &&
-                                    answers.seller === "other" &&
-                                    answers.seller_other
-                                        ? ` (${answers.seller_other})`
-                                        : ""}
-                                    {answers.licence_choice === "licensed" &&
-                                    answers.eic
-                                        ? ` · ${t("marketCodeLabel")}: ${answers.eic}`
-                                        : ""}
-                                </span>
-                                <button
-                                    type="button"
-                                    className="text-button"
-                                    aria-label={t("changeSubject", {
-                                        subject: t("stepHeading.licence"),
-                                    })}
-                                    onClick={() => onEditStep("licence")}
-                                >
-                                    {t("change")}
-                                </button>
-                            </span>
-                        </dd>
-                    </div>
-                    <div className="review-row">
-                        <dt>{t("dcPowerLabel")}</dt>
-                        <dd>
-                            <span className="review-value-row">
-                                <span>
-                                    {formatEnteredPower(
-                                        answers.dc_capacity_text,
-                                        dcUnit,
-                                    )}
-                                </span>
-                                <button
-                                    type="button"
-                                    className="text-button"
-                                    aria-label={t("changeSubject", {
-                                        subject: t("dcPowerLabel"),
-                                    })}
-                                    onClick={() => onEditStep("size")}
-                                >
-                                    {t("change")}
-                                </button>
-                            </span>
-                        </dd>
-                    </div>
-                    <div className="review-row">
-                        <dt>{powerQuestionLabel}</dt>
-                        <dd>
-                            <span className="review-value-row">
-                                <span>
-                                    {answers.permitted_power_mode === "enter"
-                                        ? formatEnteredPower(
-                                              answers.permitted_power_text,
-                                              acUnit,
-                                          )
-                                        : t("notSure")}
-                                </span>
-                                <button
-                                    type="button"
-                                    className="text-button"
-                                    aria-label={t("changeSubject", {
-                                        subject: powerQuestionLabel,
-                                    })}
-                                    onClick={() => onEditStep("size")}
-                                >
-                                    {t("change")}
-                                </button>
-                            </span>
-                        </dd>
-                    </div>
-                    {answers.licence_choice === "unlicensed_own_site" &&
-                        answers.surplus_to_grid && (
-                            <div className="review-row">
-                                <dt>{t("surplusQuestion")}</dt>
-                                <dd>
-                                    <span className="review-value-row">
-                                        <span>
-                                            {surplusTitle(
-                                                answers.surplus_to_grid,
-                                            )}
-                                        </span>
+                    {answerRows.map(({ term, value, step }) => (
+                        <div key={term} className="review-row">
+                            <dt>{term}</dt>
+                            <dd>
+                                <span className="review-value-row">
+                                    <span>{value}</span>
+                                    {step && (
                                         <button
                                             type="button"
                                             className="text-button"
                                             aria-label={t("changeSubject", {
-                                                subject: t("surplusQuestion"),
+                                                subject: term,
                                             })}
-                                            onClick={() => onEditStep("size")}
+                                            onClick={() => onEditStep(step)}
                                         >
                                             {t("change")}
                                         </button>
-                                    </span>
-                                </dd>
-                            </div>
-                        )}
-                    <div className="review-row">
-                        <dt>{t("productionStartLabel")}</dt>
-                        <dd>
-                            <span className="review-value-row">
-                                <span>
-                                    {answers.production_start
-                                        ? format.longDay(
-                                              answers.production_start,
-                                          )
-                                        : ""}
+                                    )}
                                 </span>
-                                <button
-                                    type="button"
-                                    className="text-button"
-                                    aria-label={t("changeSubject", {
-                                        subject: t("productionStartLabel"),
-                                    })}
-                                    onClick={() => onEditStep("size")}
-                                >
-                                    {t("change")}
-                                </button>
-                            </span>
-                        </dd>
-                    </div>
-                    <div className="review-row">
-                        <dt>{t("equipmentLabel")}</dt>
-                        <dd>
-                            <span className="review-value-row">
-                                <span>
-                                    {equipmentSummary(answers.site_equipment)}
-                                </span>
-                                <button
-                                    type="button"
-                                    className="text-button"
-                                    aria-label={t("changeSubject", {
-                                        subject: t("equipmentLabel"),
-                                    })}
-                                    onClick={() => onEditStep("size")}
-                                >
-                                    {t("change")}
-                                </button>
-                            </span>
-                        </dd>
-                    </div>
+                            </dd>
+                        </div>
+                    ))}
                 </dl>
             </section>
 
@@ -1073,72 +996,15 @@ export function ReviewSummary({
                     <section className="review-block">
                         <h3>{t("whatWeAssumed")}</h3>
                         <dl className="review-grid">
-                            <div className="review-row">
-                                <dt>{config("measurementPoint")}</dt>
-                                <dd>
-                                    {preview.data.measurement_basis ===
-                                    "ac_generation"
-                                        ? config("acGeneration")
-                                        : config("netExport")}{" "}
-                                    <AssumedBadge label={t("assumed")} />
-                                </dd>
-                            </div>
-                            {preview.data.seller_source === "assumed" && (
-                                <div className="review-row">
-                                    <dt>{t("assumedSellerLabel")}</dt>
+                            {assumedRows(preview.data).map(([term, value]) => (
+                                <div key={term} className="review-row">
+                                    <dt>{term}</dt>
                                     <dd>
-                                        {label(
-                                            "SellerKind",
-                                            preview.data.seller,
-                                        )}{" "}
+                                        {value}{" "}
                                         <AssumedBadge label={t("assumed")} />
                                     </dd>
                                 </div>
-                            )}
-                            {preview.data.grid_level && (
-                                <div className="review-row">
-                                    <dt>{t("gridLevelLabel")}</dt>
-                                    <dd>
-                                        {label(
-                                            "GridLevel",
-                                            preview.data.grid_level,
-                                        )}{" "}
-                                        <AssumedBadge label={t("assumed")} />
-                                    </dd>
-                                </div>
-                            )}
-                            {preview.data.inverter_capacity_source ===
-                                "assumed" &&
-                                preview.data.inverter_capacity_mw !== null && (
-                                    <div className="review-row">
-                                        <dt>{layout("inverterCapacity")}</dt>
-                                        <dd>
-                                            {formatPower(
-                                                preview.data
-                                                    .inverter_capacity_mw,
-                                                " AC",
-                                            )}{" "}
-                                            <AssumedBadge
-                                                label={t("assumed")}
-                                            />
-                                        </dd>
-                                    </div>
-                                )}
-                            {preview.data.export_limit_source === "assumed" &&
-                                preview.data.export_limit_mw !== null && (
-                                    <div className="review-row">
-                                        <dt>{t("exportLimitLabel")}</dt>
-                                        <dd>
-                                            {formatPower(
-                                                preview.data.export_limit_mw,
-                                                "",
-                                            )}{" "}
-                                            <AssumedBadge
-                                                label={t("assumed")}
-                                            />
-                                        </dd>
-                                    </div>
-                                )}
+                            ))}
                             {(answers.mount_card === "roof" ||
                                 answers.mount_card === "ground_fixed") &&
                                 renderFixedAssumptions(preview.data.arrays)}

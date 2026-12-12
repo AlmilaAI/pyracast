@@ -1097,7 +1097,10 @@ test("Review preview gating, compass-word direction correction, tilt override an
     await expect(
         page.locator('select[name="override_direction"]'),
     ).toBeFocused();
-    await page.getByRole("button", { name: "Cancel", exact: true }).last().click();
+    await page
+        .getByRole("button", { name: "Cancel", exact: true })
+        .last()
+        .click();
 
     // Edit assumed direction with 8 compass words (no degree input!) and tilt with degree input.
     await page.getByRole("button", { name: /Change.*tilt/i }).click();

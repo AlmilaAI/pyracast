@@ -1,9 +1,9 @@
 "use client";
 import { useLocale, useTranslations } from "next-intl";
-import { Fragment } from "react";
 import { useFormat } from "@/lib/format/use-format";
 import { contactEmail } from "@/lib/public-metadata";
 import type { components } from "@/lib/schema";
+import { ContactText } from "../contact-text";
 import {
     resolveForecastNotice,
     type ForecastUnavailableReason,
@@ -14,23 +14,6 @@ import { formatLayoutDirection } from "./layout-direction";
 type LayoutArray = components["schemas"]["CapacityArrayOutput"];
 type LayoutStation = components["schemas"]["CapacityStationOutput"];
 type FieldSource = "assumed" | "derived";
-
-function ContactText({ text }: { text: string }) {
-    const parts = text.split(contactEmail);
-    if (parts.length < 2) return <>{text}</>;
-    return (
-        <>
-            {parts.map((part, index) => (
-                <Fragment key={index}>
-                    {index > 0 && (
-                        <a href={`mailto:${contactEmail}`}>{contactEmail}</a>
-                    )}
-                    {part}
-                </Fragment>
-            ))}
-        </>
-    );
-}
 
 function hasAssumedSource(row: CapacityRow): boolean {
     const maps = [
