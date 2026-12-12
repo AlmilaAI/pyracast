@@ -1,0 +1,955 @@
+import { cadence } from "../src/lib/api/query";
+import { errorBody } from "./support/errors";
+import { sessionAnswer } from "./support/session";
+import { expect, test, type Page } from "./support/test";
+import {
+    accountWith,
+    adminUser,
+    firstAccount,
+    mockApi,
+    paged,
+    plant,
+    region,
+    tenantRow,
+} from "./support/workspace";
+
+const CODE_A = "40W0000000000014";
+const CODE_B = "40W000000000123R";
+const NAME_A = "Alpha Solar GES";
+const NAME_B = "Beta Solar GES";
+const LONG_NAME =
+    "Anatolian Photovoltaic Generation And Grid Integration Facility Incorporated Company Limited";
+const CONTACT = "info@pyracast.app";
+const SETTINGS_URL = "/app/w/1/plants/11/settings/";
+const CODE_PATH = "/api/tenants/1/regions/11/plants/21/code/";
+
+type MockConnection =
+    | { state: "none" }
+    | {
+          state: "connected" | "held";
+          code: string;
+          registered_name: string;
+          revision: number;
+      };
+
+type MockProposal =
+    | { state: "none" }
+    | {
+          state: "checking" | "not_found" | "needs_review";
+          id: number;
+          code: string;
+      }
+    | { state: "found"; id: number; code: string; registered_name: string }
+    | {
+          state: "accepted";
+          id: number;
+          code: string;
+          registered_name: string;
+          awaits_approval: boolean;
+      };
+
+type MockCodeState = {
+    version: string;
+    connection: MockConnection;
+    proposal: MockProposal;
+};
+
+const TEXT = {
+    en: {
+        panelHeading: "EIC code",
+        eicLabel: "EIC code",
+        saveDetails: "Save technical details",
+        checkCode: "Check code",
+        changeCode: "Change code",
+        correctCode: "Correct code",
+        removeCode: "Remove code",
+        connect: "Connect",
+        switchConnection: "Switch connection",
+        cancel: "Cancel",
+        retry: "Try again",
+        readOnlyLabel: "Registered plant",
+        connected: (name: string, code: string) =>
+            `Registered plant: ${name} · ${code}`,
+        firstFound: (name: string, code: string) =>
+            `Registered plant found: ${name} · ${code}. Connect to start production data.`,
+        checkingConnected: (code: string) =>
+            `Checking the code: ${code}. The current connection stays on.`,
+        checkingEmpty: (code: string) => `Checking the code: ${code}`,
+        currentPlant: (name: string, code: string) =>
+            `Current plant: ${name} · ${code}`,
+        newPlant: (name: string, code: string) =>
+            `New plant: ${name} · ${code}`,
+        notFoundConnected: (code: string) =>
+            `No registered plant has this code: ${code}. The current connection stays on.`,
+        notFoundEmpty: (code: string) =>
+            `No registered plant has this code: ${code}.`,
+        needsReview: (code: string) =>
+            `Pyracast is checking this code by hand: ${code}. You need not do anything.`,
+        acceptedPending: "Connects once the plant is approved.",
+        acceptedApproved: "Connects shortly.",
+        held: `Pyracast stopped this code's connection. To connect it again, write to Pyracast: ${CONTACT}`,
+        removeConfirm: "Removing the code stops new production data.",
+        conflict: "The EIC code details changed. Check them before continuing.",
+    },
+    tr: {
+        panelHeading: "EIC kodu",
+        eicLabel: "EIC kodu",
+        saveDetails: "Teknik bilgileri kaydet",
+        checkCode: "Kodu kontrol et",
+        changeCode: "Kodu değiştir",
+        correctCode: "Kodu düzelt",
+        removeCode: "Kodu sil",
+        connect: "Bağla",
+        switchConnection: "Bağlantıyı değiştir",
+        cancel: "Vazgeç",
+        retry: "Tekrar dene",
+        readOnlyLabel: "Kayıtlı santral",
+        connected: (name: string, code: string) =>
+            `Kayıtlı santral: ${name} · ${code}`,
+        firstFound: (name: string, code: string) =>
+            `Kayıtlı santral bulundu: ${name} · ${code}. Üretim verisi için bağlayın.`,
+        checkingConnected: (code: string) =>
+            `Kod kontrol ediliyor: ${code}. Şimdiki bağlantı açık kalır.`,
+        checkingEmpty: (code: string) => `Kod kontrol ediliyor: ${code}`,
+        currentPlant: (name: string, code: string) =>
+            `Şimdiki santral: ${name} · ${code}`,
+        newPlant: (name: string, code: string) =>
+            `Yeni santral: ${name} · ${code}`,
+        notFoundConnected: (code: string) =>
+            `Bu kodla kayıtlı santral bulunamadı: ${code}. Şimdiki bağlantı açık kalır.`,
+        notFoundEmpty: (code: string) =>
+            `Bu kodla kayıtlı santral bulunamadı: ${code}.`,
+        needsReview: (code: string) =>
+            `Pyracast bu kodu elle kontrol ediyor: ${code}. Sizin bir şey yapmanız gerekmiyor.`,
+        acceptedPending: "Santral onaylanınca bağlanır.",
+        acceptedApproved: "Bağlantı birazdan açılır.",
+        held: `Bu kodun bağlantısını Pyracast durdurdu. Yeniden bağlamak için Pyracast'e yazın: ${CONTACT}`,
+        removeConfirm: "Kod silinince yeni üretim verisi gelmez.",
+        conflict:
+            "EIC kodu bilgileri değişti. Devam etmeden önce kontrol edin.",
+    },
+} as const;
+
+function codeState(
+    version: string,
+    connection: MockConnection = { state: "none" },
+    proposal: MockProposal = { state: "none" },
+): MockCodeState {
+    return { version, connection, proposal };
+}
+
+async function setupAdminSettings(
+    page: Page,
+    {
+        language = "en",
+        role = "admin",
+        marketCode = null,
+        initialState = codeState("v0"),
+        onPost,
+        onGet,
+    }: {
+        language?: "en" | "tr";
+        role?: "admin" | "viewer";
+        marketCode?: { code: string; registered_name: string } | null;
+        initialState?: MockCodeState;
+        onPost?: (body: Record<string, unknown>) => {
+            status: number;
+            json: unknown;
+        };
+        onGet?: (count: number) => { status: number; json: unknown } | null;
+    } = {},
+) {
+    await mockApi(page);
+    let current = initialState;
+    let getCount = 0;
+    const posts: Record<string, unknown>[] = [];
+    const puts: Record<string, unknown>[] = [];
+
+    await page.route("**/api/session/", (route) =>
+        route.fulfill({
+            json: { ...sessionAnswer(firstAccount, null), language },
+        }),
+    );
+    await page.route("**/api/tenants/", (route) =>
+        route.fulfill({
+            json: paged([tenantRow({ id: 1, name: "Sunfield Energy", role })]),
+        }),
+    );
+    const mockPlant = {
+        ...plant,
+        market_code: marketCode,
+    };
+    await page.route("**/api/tenants/1/sites/", (route) =>
+        route.fulfill({ json: paged([{ ...region, plant: mockPlant }]) }),
+    );
+    await page.route("**/api/tenants/1/regions/11/plants/21/", (route) => {
+        if (route.request().method() !== "PUT") return route.fallback();
+        const body = route.request().postDataJSON() as Record<string, unknown>;
+        puts.push(body);
+        return route.fulfill({
+            json: {
+                ...mockPlant,
+                name:
+                    typeof body.name === "string" ? body.name : mockPlant.name,
+                parameters_revision: 2,
+            },
+        });
+    });
+    await page.route(`**${CODE_PATH}`, async (route) => {
+        if (route.request().method() === "GET") {
+            getCount += 1;
+            const custom = onGet?.(getCount);
+            if (custom) {
+                await route.fulfill(custom);
+                return;
+            }
+            await route.fulfill({ json: current });
+            return;
+        }
+        if (route.request().method() === "POST") {
+            const body = route.request().postDataJSON() as Record<
+                string,
+                unknown
+            >;
+            posts.push(body);
+            if (onPost) {
+                const reply = onPost(body);
+                if (reply.status === 200) current = reply.json as MockCodeState;
+                await route.fulfill(reply);
+                return;
+            }
+            await route.fulfill({ json: current });
+            return;
+        }
+        await route.fallback();
+    });
+
+    return {
+        setState(next: MockCodeState) {
+            current = next;
+        },
+        getCount: () => getCount,
+        posts,
+        puts,
+    };
+}
+
+test("technical details carry no EIC code field and save in one tap", async ({
+    page,
+}) => {
+    const mock = await setupAdminSettings(page, {
+        initialState: codeState("v1", {
+            state: "connected",
+            code: CODE_A,
+            registered_name: NAME_A,
+            revision: 1,
+        }),
+        marketCode: { code: CODE_A, registered_name: NAME_A },
+    });
+
+    await page.goto(SETTINGS_URL);
+    const saveButton = page.getByRole("button", {
+        name: TEXT.en.saveDetails,
+        exact: true,
+    });
+    await expect(saveButton).toBeVisible();
+    const detailsForm = page.locator("form").filter({ has: saveButton });
+    await expect(detailsForm.getByLabel(/EIC/)).toHaveCount(0);
+
+    await detailsForm
+        .getByLabel("Plant name", { exact: true })
+        .fill("Renamed array");
+    await saveButton.click();
+    await expect.poll(() => mock.puts.length).toBe(1);
+    expect(mock.puts[0]).not.toHaveProperty("eic");
+});
+
+for (const language of ["en", "tr"] as const) {
+    test(`empty to first found, Connect, collapsed connected state and E1 payload (${language})`, async ({
+        page,
+    }) => {
+        const t = TEXT[language];
+        const checkingState = codeState(
+            "v2",
+            { state: "none" },
+            {
+                state: "checking",
+                id: 10,
+                code: CODE_A,
+            },
+        );
+        const foundState = codeState(
+            "v3",
+            { state: "none" },
+            {
+                state: "found",
+                id: 10,
+                code: CODE_A,
+                registered_name: NAME_A,
+            },
+        );
+        const connectedState = codeState("v4", {
+            state: "connected",
+            code: CODE_A,
+            registered_name: NAME_A,
+            revision: 1,
+        });
+
+        let pollTick = 0;
+        const mock = await setupAdminSettings(page, {
+            language,
+            initialState: codeState("v1"),
+            onGet: () => {
+                pollTick += 1;
+                if (pollTick === 2) return { status: 200, json: foundState };
+                return null;
+            },
+            onPost: (body) => {
+                if (body.operation === "propose") {
+                    return { status: 200, json: checkingState };
+                }
+                if (body.operation === "connect") {
+                    return { status: 200, json: connectedState };
+                }
+                return {
+                    status: 400,
+                    json: errorBody("invalid_request", "Unexpected"),
+                };
+            },
+        });
+
+        await page.goto(SETTINGS_URL);
+        const panel = page.locator("section").filter({
+            has: page.getByRole("heading", {
+                name: t.panelHeading,
+                exact: true,
+            }),
+        });
+        await expect(panel).toBeVisible();
+
+        const input = panel.getByLabel(t.eicLabel);
+        await expect(input).toBeVisible();
+        await input.fill(CODE_A);
+        await panel
+            .getByRole("button", { name: t.checkCode, exact: true })
+            .click();
+
+        await expect(
+            panel.getByText(t.checkingEmpty(CODE_A), { exact: true }),
+        ).toBeVisible();
+        await expect(
+            panel.getByRole("button", { name: t.cancel, exact: true }),
+        ).toBeVisible();
+        await expect(panel.getByLabel(t.eicLabel)).toHaveCount(0);
+
+        mock.setState(foundState);
+        await page.clock.fastForward(cadence.live);
+        await expect(
+            panel.getByText(t.firstFound(NAME_A, CODE_A), { exact: true }),
+        ).toBeVisible();
+        await expect(panel.getByLabel(t.eicLabel)).toHaveCount(0);
+
+        await panel
+            .getByRole("button", { name: t.connect, exact: true })
+            .click();
+        await expect(
+            panel.getByText(t.connected(NAME_A, CODE_A), { exact: true }),
+        ).toBeVisible();
+        await expect(
+            panel.getByRole("button", { name: t.changeCode, exact: true }),
+        ).toBeVisible();
+        await expect(
+            panel.getByRole("button", { name: t.removeCode, exact: true }),
+        ).toBeVisible();
+        await expect(panel.getByLabel(t.eicLabel)).toHaveCount(0);
+        await expect(panel.getByText(t.checkingConnected(CODE_A))).toHaveCount(
+            0,
+        );
+        await expect(panel.getByRole("button", { name: t.cancel })).toHaveCount(
+            0,
+        );
+        await expect(
+            panel.getByRole("button", { name: t.switchConnection }),
+        ).toHaveCount(0);
+
+        // E1 invariant: connected with proposal=none does not poll.
+        const readsBefore = mock.getCount();
+        await page.clock.fastForward(cadence.live * 2);
+        expect(mock.getCount()).toBe(readsBefore);
+
+        // Change code reveals input; Cancel collapses without POST.
+        const postsBefore = mock.posts.length;
+        await panel
+            .getByRole("button", { name: t.changeCode, exact: true })
+            .click();
+        await expect(panel.getByLabel(t.eicLabel)).toBeVisible();
+        await panel
+            .getByRole("button", { name: t.cancel, exact: true })
+            .click();
+        await expect(panel.getByLabel(t.eicLabel)).toHaveCount(0);
+        expect(mock.posts.length).toBe(postsBefore);
+    });
+
+    test(`replacement, not-found Cancel, needs review, accepted polling and held states (${language})`, async ({
+        page,
+    }) => {
+        const t = TEXT[language];
+        const connectedA = codeState("v1", {
+            state: "connected",
+            code: CODE_A,
+            registered_name: NAME_A,
+            revision: 1,
+        });
+        const checkingB = codeState("v2", connectedA.connection, {
+            state: "checking",
+            id: 20,
+            code: CODE_B,
+        });
+        const notFoundConnected = codeState("v3", connectedA.connection, {
+            state: "not_found",
+            id: 20,
+            code: CODE_B,
+        });
+        const foundB = codeState("v4", connectedA.connection, {
+            state: "found",
+            id: 21,
+            code: CODE_B,
+            registered_name: NAME_B,
+        });
+        const connectedB = codeState("v5", {
+            state: "connected",
+            code: CODE_B,
+            registered_name: NAME_B,
+            revision: 2,
+        });
+
+        let proposeCount = 0;
+        const mock = await setupAdminSettings(page, {
+            language,
+            initialState: connectedA,
+            onPost: (body) => {
+                if (body.operation === "propose") {
+                    proposeCount += 1;
+                    return {
+                        status: 200,
+                        json: proposeCount === 1 ? checkingB : foundB,
+                    };
+                }
+                if (body.operation === "withdraw") {
+                    return { status: 200, json: connectedA };
+                }
+                if (body.operation === "connect") {
+                    return { status: 200, json: connectedB };
+                }
+                return {
+                    status: 400,
+                    json: errorBody("invalid_request", "Bad"),
+                };
+            },
+        });
+
+        await page.goto(SETTINGS_URL);
+        const panel = page.locator("section").filter({
+            has: page.getByRole("heading", {
+                name: t.panelHeading,
+                exact: true,
+            }),
+        });
+
+        // Checking connected -> not_found -> Correct code reopens with tried code -> Cancel returns to not_found -> Cancel withdraws to connected view.
+        await panel
+            .getByRole("button", { name: t.changeCode, exact: true })
+            .click();
+        await expect(
+            panel.getByText(t.connected(NAME_A, CODE_A), { exact: true }),
+        ).toBeVisible();
+        await panel.getByLabel(t.eicLabel).fill(CODE_B);
+        await panel
+            .getByRole("button", { name: t.checkCode, exact: true })
+            .click();
+        await expect(
+            panel.getByText(t.connected(NAME_A, CODE_A), { exact: true }),
+        ).toBeVisible();
+        await expect(
+            panel.getByText(t.checkingConnected(CODE_B), { exact: true }),
+        ).toBeVisible();
+        await expect(panel.getByLabel(t.eicLabel)).toHaveCount(0);
+
+        mock.setState(notFoundConnected);
+        await page.clock.fastForward(cadence.live);
+        await expect(
+            panel.getByText(t.connected(NAME_A, CODE_A), { exact: true }),
+        ).toBeVisible();
+        await expect(
+            panel.getByText(t.notFoundConnected(CODE_B), { exact: true }),
+        ).toBeVisible();
+        await expect(panel.getByLabel(t.eicLabel)).toHaveCount(0);
+        const correctBtnConnected = panel.getByRole("button", {
+            name: t.correctCode,
+            exact: true,
+        });
+        await expect(correctBtnConnected).toBeVisible();
+        await correctBtnConnected.click();
+        await expect(
+            panel.getByText(t.connected(NAME_A, CODE_A), { exact: true }),
+        ).toBeVisible();
+        await expect(panel.getByLabel(t.eicLabel)).toHaveValue(CODE_B);
+        await expect(panel.getByLabel(t.eicLabel)).toBeFocused();
+        const postsBeforeCancelCorrect = mock.posts.length;
+        await panel
+            .getByRole("button", { name: t.cancel, exact: true })
+            .click();
+        expect(mock.posts.length).toBe(postsBeforeCancelCorrect);
+        await expect(correctBtnConnected).toBeFocused();
+        await panel
+            .getByRole("button", { name: t.cancel, exact: true })
+            .click();
+        await expect(
+            panel.getByText(t.connected(NAME_A, CODE_A), { exact: true }),
+        ).toBeVisible();
+
+        // Replacement found -> both plants shown -> Switch connection.
+        await panel
+            .getByRole("button", { name: t.changeCode, exact: true })
+            .click();
+        await panel.getByLabel(t.eicLabel).fill(CODE_B);
+        await panel
+            .getByRole("button", { name: t.checkCode, exact: true })
+            .click();
+        await expect(
+            panel.getByText(t.currentPlant(NAME_A, CODE_A), { exact: true }),
+        ).toBeVisible();
+        await expect(
+            panel.getByText(t.newPlant(NAME_B, CODE_B), { exact: true }),
+        ).toBeVisible();
+        await expect(panel.getByLabel(t.eicLabel)).toHaveCount(0);
+        await panel
+            .getByRole("button", { name: t.switchConnection, exact: true })
+            .click();
+        await expect(
+            panel.getByText(t.connected(NAME_B, CODE_B), { exact: true }),
+        ).toBeVisible();
+
+        // Needs review while connected: keeps registered plant line visible and names tried code.
+        mock.setState(
+            codeState("v5b", connectedB.connection, {
+                state: "needs_review",
+                id: 29,
+                code: CODE_A,
+            }),
+        );
+        await page.reload();
+        await expect(
+            panel.getByText(t.connected(NAME_B, CODE_B), { exact: true }),
+        ).toBeVisible();
+        await expect(
+            panel.getByText(t.needsReview(CODE_A), { exact: true }),
+        ).toBeVisible();
+        await expect(
+            panel.getByRole("button", { name: t.cancel, exact: true }),
+        ).toBeVisible();
+
+        // Not-found without connection -> names tried code, Correct code reopens with tried code and submits replacement.
+        mock.setState(
+            codeState(
+                "v6",
+                { state: "none" },
+                {
+                    state: "not_found",
+                    id: 30,
+                    code: CODE_A,
+                },
+            ),
+        );
+        await page.reload();
+        await expect(
+            panel.getByText(t.notFoundEmpty(CODE_A), { exact: true }),
+        ).toBeVisible();
+        await expect(
+            panel.getByRole("button", { name: t.correctCode, exact: true }),
+        ).toBeVisible();
+        await expect(
+            panel.getByRole("button", { name: t.cancel, exact: true }),
+        ).toBeVisible();
+        await panel
+            .getByRole("button", { name: t.correctCode, exact: true })
+            .click();
+        const correctedInput = panel.getByLabel(t.eicLabel);
+        await expect(correctedInput).toHaveValue(CODE_A);
+        await correctedInput.fill(CODE_B);
+        await panel
+            .getByRole("button", { name: t.checkCode, exact: true })
+            .click();
+        expect(mock.posts.at(-1)).toMatchObject({
+            operation: "propose",
+            expected_version: "v6",
+            code: CODE_B,
+        });
+
+        // Needs review without connection: plain wording naming the code and differing from checking.
+        mock.setState(
+            codeState(
+                "v7",
+                { state: "none" },
+                {
+                    state: "needs_review",
+                    id: 31,
+                    code: CODE_A,
+                },
+            ),
+        );
+        await page.reload();
+        await expect(
+            panel.getByText(t.needsReview(CODE_A), { exact: true }),
+        ).toBeVisible();
+        expect(t.needsReview(CODE_A)).not.toBe(t.checkingEmpty(CODE_A));
+        await expect(
+            panel.getByRole("button", { name: t.cancel, exact: true }),
+        ).toBeVisible();
+
+        // Accepted before approval.
+        mock.setState(
+            codeState(
+                "v8",
+                { state: "none" },
+                {
+                    state: "accepted",
+                    id: 32,
+                    code: CODE_A,
+                    registered_name: NAME_A,
+                    awaits_approval: true,
+                },
+            ),
+        );
+        await page.reload();
+        await expect(
+            panel.getByText(t.acceptedPending, { exact: true }),
+        ).toBeVisible();
+        await expect(
+            panel.getByRole("button", { name: t.cancel, exact: true }),
+        ).toBeVisible();
+
+        // Accepted on approved plant (restored) -> polls into connected line.
+        mock.setState(
+            codeState(
+                "v9",
+                { state: "none" },
+                {
+                    state: "accepted",
+                    id: 33,
+                    code: CODE_A,
+                    registered_name: NAME_A,
+                    awaits_approval: false,
+                },
+            ),
+        );
+        await page.reload();
+        await expect(
+            panel.getByText(t.acceptedApproved, { exact: true }),
+        ).toBeVisible();
+        mock.setState(connectedA);
+        await page.clock.fastForward(cadence.live);
+        await expect(
+            panel.getByText(t.connected(NAME_A, CODE_A), { exact: true }),
+        ).toBeVisible();
+
+        // Held state: held notice, no Remove, input ready for replacement.
+        mock.setState(
+            codeState("v10", {
+                state: "held",
+                code: CODE_A,
+                registered_name: NAME_A,
+                revision: 1,
+            }),
+        );
+        await page.reload();
+        await expect(panel.getByText(t.held, { exact: true })).toBeVisible();
+        await expect(
+            panel.getByRole("button", { name: t.removeCode }),
+        ).toHaveCount(0);
+        await expect(panel.getByLabel(t.eicLabel)).toBeVisible();
+    });
+}
+
+test("remove confirmation returns focus, 409 shows fresh state, failed write keeps code, read failure retries", async ({
+    page,
+}) => {
+    const t = TEXT.en;
+    const connectedA = codeState("v1", {
+        state: "connected",
+        code: CODE_A,
+        registered_name: NAME_A,
+        revision: 1,
+    });
+    const foundB = codeState("v2", connectedA.connection, {
+        state: "found",
+        id: 40,
+        code: CODE_B,
+        registered_name: NAME_B,
+    });
+    const freshAfterConflict = codeState("v3", {
+        state: "held",
+        code: CODE_A,
+        registered_name: NAME_A,
+        revision: 1,
+    });
+
+    let failFirstGet = true;
+    let failPropose = true;
+    const mock = await setupAdminSettings(page, {
+        initialState: connectedA,
+        onGet: () => {
+            if (failFirstGet) {
+                failFirstGet = false;
+                return {
+                    status: 503,
+                    json: errorBody("busy", "Code service unavailable."),
+                };
+            }
+            return null;
+        },
+        onPost: (body) => {
+            if (body.operation === "remove") {
+                return { status: 200, json: codeState("v4") };
+            }
+            if (body.operation === "propose" && failPropose) {
+                failPropose = false;
+                return {
+                    status: 503,
+                    json: errorBody("busy", "Could not check code right now."),
+                };
+            }
+            if (body.operation === "connect") {
+                return {
+                    status: 409,
+                    json: {
+                        code: "plant_code_changed",
+                        message: t.conflict,
+                        current: freshAfterConflict,
+                    },
+                };
+            }
+            return { status: 200, json: connectedA };
+        },
+    });
+
+    await page.goto(SETTINGS_URL);
+    const panel = page.locator("section").filter({
+        has: page.getByRole("heading", { name: t.panelHeading, exact: true }),
+    });
+
+    // Read failure offers Retry.
+    await expect(panel.getByText("Code service unavailable.")).toBeVisible();
+    await panel.getByRole("button", { name: t.retry, exact: true }).click();
+    await expect(
+        panel.getByText(t.connected(NAME_A, CODE_A), { exact: true }),
+    ).toBeVisible();
+
+    // Remove confirmation returns focus on Cancel, then removes on confirm.
+    const removeBtn = panel.getByRole("button", {
+        name: t.removeCode,
+        exact: true,
+    });
+    await removeBtn.click();
+    await expect(
+        panel.getByText(t.removeConfirm, { exact: true }),
+    ).toBeVisible();
+    await panel.getByRole("button", { name: t.cancel, exact: true }).click();
+    await expect(removeBtn).toBeFocused();
+    await removeBtn.click();
+    await panel
+        .getByRole("button", { name: t.removeCode, exact: true })
+        .last()
+        .click();
+    await expect(panel.getByLabel(t.eicLabel)).toBeVisible();
+
+    // Failed write keeps typed code.
+    const input = panel.getByLabel(t.eicLabel);
+    await input.fill(CODE_B);
+    await panel.getByRole("button", { name: t.checkCode, exact: true }).click();
+    await expect(
+        panel.getByText("Could not check code right now."),
+    ).toBeVisible();
+    await expect(input).toHaveValue(CODE_B);
+
+    // 409 conflict displays conflict text and fresh state from response.
+    mock.setState(foundB);
+    await page.reload();
+    await panel
+        .getByRole("button", { name: t.switchConnection, exact: true })
+        .click();
+    await expect(panel.getByText(t.conflict, { exact: true })).toBeVisible();
+    await expect(panel.getByText(t.held, { exact: true })).toBeVisible();
+});
+
+for (const width of [320, 390, 1280] as const) {
+    test(`long registered name wraps without sideways scrolling at ${width}px and 200% text with keyboard reach`, async ({
+        page,
+    }) => {
+        await page.setViewportSize({ width, height: 844 });
+        await setupAdminSettings(page, {
+            initialState: codeState("v1", {
+                state: "connected",
+                code: CODE_A,
+                registered_name: LONG_NAME,
+                revision: 1,
+            }),
+        });
+        await page.goto(SETTINGS_URL);
+        const panel = page.locator("section").filter({
+            has: page.getByRole("heading", {
+                name: TEXT.en.panelHeading,
+                exact: true,
+            }),
+        });
+        await expect(
+            panel.getByText(TEXT.en.connected(LONG_NAME, CODE_A), {
+                exact: true,
+            }),
+        ).toBeVisible();
+
+        const overflow = await page.evaluate(
+            () => document.documentElement.scrollWidth > window.innerWidth,
+        );
+        expect(overflow).toBe(false);
+
+        if (width === 320) {
+            await page.evaluate(() => {
+                document.documentElement.style.fontSize = "200%";
+            });
+            const panelOverflow = await panel.evaluate(
+                (element) => element.scrollWidth > element.clientWidth,
+            );
+            expect(panelOverflow).toBe(false);
+        }
+
+        const changeBtn = panel.getByRole("button", {
+            name: TEXT.en.changeCode,
+            exact: true,
+        });
+        await changeBtn.focus();
+        await expect(changeBtn).toBeFocused();
+        await page.keyboard.press("Enter");
+        await expect(panel.getByLabel(TEXT.en.eicLabel)).toBeVisible();
+    });
+}
+
+test("viewer sees read-only market code, read-only visit triggers support strip 403, editing visit acts as admin", async ({
+    page,
+}) => {
+    // 1. Viewer: read-only row label and value from market_code in EN and TR, zero requests to /code/.
+    for (const language of ["en", "tr"] as const) {
+        const viewerMock = await setupAdminSettings(page, {
+            language,
+            role: "viewer",
+            marketCode: { code: CODE_A, registered_name: NAME_A },
+        });
+        await page.goto(SETTINGS_URL);
+        const row = page.locator("dl div").filter({
+            has: page.locator("dt", { hasText: TEXT[language].readOnlyLabel }),
+        });
+        await expect(row.locator("dt")).toHaveText(
+            TEXT[language].readOnlyLabel,
+        );
+        await expect(row.locator("dd")).toHaveText(`${NAME_A} · ${CODE_A}`);
+        await expect(
+            page.getByRole("button", { name: TEXT[language].checkCode }),
+        ).toHaveCount(0);
+        await expect(
+            page.getByRole("button", { name: TEXT[language].changeCode }),
+        ).toHaveCount(0);
+        expect(viewerMock.getCount()).toBe(0);
+    }
+
+    // 2. Support visit (read-only then editing).
+    const account = accountWith({ ...adminUser, id: 71 });
+    await mockApi(page, { account: { current: account } });
+    let editing = false;
+    const visit = {
+        visit_id: 71,
+        tenant_id: 1,
+        workspace: "Sunfield Energy",
+        ends_at: "2026-11-10T12:30:00Z",
+    };
+    await page.route("**/api/session/", (route) =>
+        route.fulfill({
+            json: {
+                ...sessionAnswer(account, null),
+                language: "en",
+                support: { ...visit, editing },
+            },
+        }),
+    );
+    await page.route("**/api/tenants/", (route) =>
+        route.fulfill({
+            json: paged([
+                tenantRow({ id: 1, name: "Sunfield Energy", role: "admin" }),
+            ]),
+        }),
+    );
+    const connectedA = codeState("v1", {
+        state: "connected",
+        code: CODE_A,
+        registered_name: NAME_A,
+        revision: 1,
+    });
+    const checkingB = codeState("v2", connectedA.connection, {
+        state: "checking",
+        id: 50,
+        code: CODE_B,
+    });
+    await page.route(`**${CODE_PATH}`, async (route) => {
+        if (route.request().method() === "GET") {
+            await route.fulfill({ json: connectedA });
+            return;
+        }
+        if (!editing) {
+            await route.fulfill({
+                status: 403,
+                json: errorBody(
+                    "support_read_only",
+                    "Turn on editing to change this workspace.",
+                ),
+            });
+            return;
+        }
+        await route.fulfill({ json: checkingB });
+    });
+
+    await page.goto(SETTINGS_URL);
+    const panel = page.locator("section").filter({
+        has: page.getByRole("heading", {
+            name: TEXT.en.panelHeading,
+            exact: true,
+        }),
+    });
+    await expect(
+        panel.getByText(TEXT.en.connected(NAME_A, CODE_A), { exact: true }),
+    ).toBeVisible();
+    await panel
+        .getByRole("button", { name: TEXT.en.changeCode, exact: true })
+        .click();
+    await panel.getByLabel(TEXT.en.eicLabel).fill(CODE_B);
+    await panel
+        .getByRole("button", { name: TEXT.en.checkCode, exact: true })
+        .click();
+    await expect(
+        page.getByText("Turn on editing to change this workspace."),
+    ).toBeVisible();
+
+    editing = true;
+    await page.reload();
+    await panel
+        .getByRole("button", { name: TEXT.en.changeCode, exact: true })
+        .click();
+    await panel.getByLabel(TEXT.en.eicLabel).fill(CODE_B);
+    await panel
+        .getByRole("button", { name: TEXT.en.checkCode, exact: true })
+        .click();
+    await expect(
+        panel.getByText(TEXT.en.connected(NAME_A, CODE_A), { exact: true }),
+    ).toBeVisible();
+    await expect(
+        panel.getByText(TEXT.en.checkingConnected(CODE_B), { exact: true }),
+    ).toBeVisible();
+});

@@ -529,7 +529,7 @@ def test_provisional_production_follows_effective_measurements_in_api_and_excel(
         plant=read.plant,
         provider_plant_id=2,
         settlement_plant_id=77,
-        eic="EIC",
+        eic="40X000000000001R",
         name="Plant",
         connected_by=read.system.member,
     )
@@ -539,7 +539,7 @@ def test_provisional_production_follows_effective_measurements_in_api_and_excel(
             configuration,
             local_day(offset),
             source_kind="realtime_generation",
-            identity={"id": 2, "eic": "EIC", "name": "Plant"},
+            identity={"id": 2, "eic": "40X000000000001R", "name": "Plant"},
         )
     settlement(connection, configuration, local_day(-3), hours=range(12))
     settlement(connection, configuration, local_day(-2))

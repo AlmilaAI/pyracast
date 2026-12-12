@@ -1,21 +1,18 @@
 from dataclasses import dataclass
 from datetime import date
-from typing import TYPE_CHECKING
 from zoneinfo import ZoneInfo
 
 from django.contrib.auth.models import User
 from django.core.exceptions import ValidationError
 from django.db import models, transaction
-from django.db.models import Max
+from django.db.models import Max, Q
 from django.utils import timezone
 from django.utils.formats import date_format
 from django.utils.translation import gettext, gettext_lazy
 
-from pyracast.accounts.acting import ActingRole
 from pyracast.accounts.authorization import ActedBy, Platform, WorkspaceAccess, authorize_change
 from pyracast.accounts.models import WorkspaceRole
 from pyracast.connections.currency import binding_is_current, connection_is_authorized
-from pyracast.eic import AcceptedEic, EicRefusal, RefusedEic, check_eic
 from pyracast.errors import (
     NO_NEW_FORECAST_DATA,
     TECHNICAL_DETAILS_CHANGED,
@@ -43,7 +40,7 @@ from pyracast.plants.capacity import (
     limit_changes,
     local_day,
 )
-from pyracast.plants.events import DisconnectCause, record_plant_event
+from pyracast.plants.events import record_plant_event
 from pyracast.plants.models import (
     COMPARED_CONFIGURATION_FIELDS,
     CalibrationRun,
@@ -54,16 +51,20 @@ from pyracast.plants.models import (
     ProductionObservation,
 )
 from pyracast.plants.parameters import (
-    EIC_REFUSALS,
     PlantParameters,
     declaration,
     declared_parameters,
 )
-
-if TYPE_CHECKING:
-    from pyracast.metering.models import EpiasConnection
+from pyracast.plants.regime import InitialRegime, declare_initial_regime, regime_origin
 from pyracast.regions.audit import record_audit
 from pyracast.regions.models import AuditAction, Region, RegionStatus, approved_at_current_revision
+
+
+class _Unset:
+    pass
+
+
+_UNSET = _Unset()
 
 
 class StaleParametersError(ConflictError):
@@ -129,7 +130,7 @@ def _save_configuration(
     actor: User, plant: Plant, region: Region, parameters: PlantParameters
 ) -> None:
     previous_configuration = plant.current_configuration_id
-    _activate_configuration(actor, plant, region, parameters)
+    activate_configuration(actor, plant, region, parameters)
     _enqueue_initial_metering(plant, previous_configuration)
 
 
@@ -148,12 +149,23 @@ def _changed_fields(
     ]
 
 
-def _activate_configuration(
-    actor: User, plant: Plant, region: Region, parameters: PlantParameters
-) -> None:
+def activate_configuration(
+    actor: User,
+    plant: Plant,
+    region: Region,
+    parameters: PlantParameters,
+    *,
+    eic: str | None = None,
+    code_run: int | None = None,
+    event_actor: User | _Unset | None = _UNSET,
+) -> PlantConfiguration:
     previous = None
     if plant.current_configuration_id is not None:
         previous = PlantConfiguration.objects.get(pk=plant.current_configuration_id)
+    resolved_eic = eic if eic is not None else (previous.eic if previous is not None else "")
+    resolved_run = (
+        code_run if code_run is not None else (previous.code_run if previous is not None else 0)
+    )
     configuration = PlantConfiguration.objects.create(
         plant=plant,
         region=region,
@@ -164,21 +176,25 @@ def _activate_configuration(
         timezone=region.timezone,
         binding_id=region.approved_binding_id,
         created_by=actor,
+        eic=resolved_eic,
+        code_run=resolved_run,
         **parameters.declared(),
     )
     plant.current_configuration = configuration
     plant.save(update_fields=("current_configuration",))
     now = timezone.now()
     supersede_open_runs([plant.pk], SupersedeReason.CONFIGURATION_CHANGED, now)
+    recorded_actor = actor if isinstance(event_actor, _Unset) else event_actor
     record_plant_event(
         plant_id=plant.pk,
-        actor=actor,
+        actor=recorded_actor,
         action=PlantEventAction.CONFIGURATION_CREATED,
         details={
             "configuration_id": configuration.pk,
             "changed_fields": _changed_fields(previous, configuration),
         },
     )
+    return configuration
 
 
 def _enqueue_initial_metering(plant: Plant, previous_configuration: int | None) -> None:
@@ -226,7 +242,7 @@ def create_plant(
     parameters: PlantParameters,
     capacity: Values,
     *,
-    eic_confirmed_as_registered: bool = False,
+    regime: InitialRegime | None = None,
 ) -> Plant:
     with transaction.atomic():
         actor = authorize_change(access, tenant_id, role=WorkspaceRole.ADMIN).user
@@ -241,7 +257,6 @@ def create_plant(
             parameters,
             expected_revision=None,
             earliest_day=None,
-            eic_confirmed_as_registered=eic_confirmed_as_registered,
         )
         declare_capacity(
             actor,
@@ -251,6 +266,15 @@ def create_plant(
             parameters.production_start,
             origin=capacity_origin(access),
         )
+        if regime is not None:
+            declare_initial_regime(
+                actor,
+                plant,
+                region,
+                regime,
+                parameters.production_start,
+                origin=regime_origin(access),
+            )
         return plant
 
 
@@ -313,12 +337,7 @@ def save_locked_plant_parameters(
     expected_revision: int | None,
     *,
     earliest_day: date | None,
-    eic_confirmed_as_registered: bool = False,
 ) -> bool:
-    """`eic_confirmed_as_registered` is the platform administrator's word that a new code whose
-    last character does not match is exactly as registered; it waives nothing else."""
-    if eic_confirmed_as_registered and by.role is not ActingRole.PLATFORM:
-        raise ValueError("Only the platform administrator confirms a plant code as registered.")
     if block := plant_edit_block(region):
         raise DomainError(ErrorCode.PLANT_EDIT_BLOCKED, EDIT_BLOCK_MESSAGES[block])
     actor = by.person
@@ -334,10 +353,6 @@ def save_locked_plant_parameters(
         return False
     if current != parameters and expected_revision not in (None, plant.parameters_revision):
         raise StaleParametersError(plant)
-    previous_eic = current.eic if current is not None else ""
-    confirmed = _require_acceptable_new_eic(
-        previous_eic, parameters.eic, confirmed_as_registered=eic_confirmed_as_registered
-    )
     if parameters.production_start > local_day(timezone.now(), region.timezone):
         raise DomainError(ErrorCode.INVALID_REQUEST, EARLIER_DAY, field="production_start")
     if earliest_day is not None and parameters.production_start > earliest_day:
@@ -347,73 +362,24 @@ def save_locked_plant_parameters(
             % {"date": date_format(earliest_day, "j F Y")},
             field="production_start",
         )
-    previous_revision = plant.parameters_revision
     changed = current != parameters
-    manages_lookup = changed and (current is not None or bool(parameters.eic))
-    held = _lock_code_change(plant, previous_eic, parameters.eic) if manages_lookup else None
     _rename(actor, plant, region, parameters.name)
     activated = False
     if current is None or current.declared() != parameters.declared() or rebound:
         if approved:
-            _activate_configuration(actor, plant, region, parameters)
+            activate_configuration(actor, plant, region, parameters)
             activated = True
         else:
-            _submit(actor, plant, parameters, eic_confirmed_as_registered=confirmed)
+            _submit(actor, plant, parameters)
     if current is not None and changed:
         plant.parameters_revision += 1
         plant.save(update_fields=("parameters_revision",))
-    if manages_lookup:
-        _record_code_change(by, plant, held, previous_eic, parameters.eic, previous_revision)
     if activated:
         _enqueue_initial_metering(plant, configuration.pk if configuration is not None else None)
     return True
 
 
-def _lock_code_change(plant: Plant, previous_eic: str, new_eic: str) -> EpiasConnection | None:
-    from pyracast.metering.models import EicLookup, EpiasConnection
-
-    held_eic = EpiasConnection.objects.filter(plant=plant).values_list("eic", flat=True).first()
-    EicLookup.lock_codes(previous_eic, new_eic, held_eic or "")
-    if held_eic is not None:
-        return EpiasConnection.objects.select_for_update().get(plant=plant)
-    return None
-
-
-def _record_code_change(
-    by: ActedBy,
-    plant: Plant,
-    held: EpiasConnection | None,
-    previous_eic: str,
-    new_eic: str,
-    previous_revision: int,
-) -> None:
-    from pyracast.metering.models import EicLookup
-
-    if held is not None and previous_eic != new_eic and held.eic != new_eic:
-        held.release_declaration(
-            by=by,
-            cause=(DisconnectCause.PLANT_CODE_CHANGED if new_eic else DisconnectCause.CODE_REMOVED),
-        )
-    EicLookup.record_declaration(plant.pk, previous_revision, plant.parameters_revision, new_eic)
-
-
-def _require_acceptable_new_eic(previous: str, eic: str, *, confirmed_as_registered: bool) -> bool:
-    """True only when the platform administrator's confirmation let a mistyped-looking new code
-    through. A blank or unchanged code is never checked, so a stored code never blocks a save."""
-    if not eic or eic == previous:
-        return False
-    match check_eic(eic):
-        case AcceptedEic():
-            return False
-        case RefusedEic(reason=EicRefusal.MISTYPED) if confirmed_as_registered:
-            return True
-        case refused:
-            raise DomainError(ErrorCode.INVALID_REQUEST, EIC_REFUSALS[refused.reason], field="eic")
-
-
-def _submit(
-    actor: User, plant: Plant, parameters: PlantParameters, *, eic_confirmed_as_registered: bool
-) -> None:
+def _submit(actor: User, plant: Plant, parameters: PlantParameters) -> None:
     """Records the declaration for the plant's review; approval activates it."""
     plant.submission, _ = PlantSubmission.objects.update_or_create(
         plant=plant,
@@ -427,7 +393,7 @@ def _submit(
         plant_id=plant.pk,
         actor=actor,
         action=PlantEventAction.SUBMISSION_SAVED,
-        details={"eic_confirmed_as_registered": eic_confirmed_as_registered},
+        details={},
     )
 
 
@@ -494,10 +460,17 @@ def request_calibration(
             ):
                 return pending
             raise ValidationError(gettext("A calibration is already queued or being calculated."))
+        manual_scope = Q(configuration=configuration, code_run=configuration.code_run)
+        if configuration.code_run > 0:
+            manual_scope |= Q(
+                plant=plant,
+                code_run=0,
+                configuration__measurement_basis=configuration.measurement_basis,
+            )
         watermark = (
-            ProductionObservation.objects.filter(
-                configuration=configuration, created_at__lte=now
-            ).aggregate(last=Max("pk"))["last"]
+            ProductionObservation.objects.filter(manual_scope, created_at__lte=now).aggregate(
+                last=Max("pk")
+            )["last"]
             or 0
         )
         return create_run(

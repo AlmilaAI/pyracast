@@ -152,6 +152,8 @@ def test_site_input_errors_name_the_rejected_field(updates: dict[str, Any], fiel
         "export_limit_mw": 100,
         "mounting_type": "fixed",
         "production_start": "2025-10-23",
+        "licence_kind": "licensed",
+        "seller": "self",
     }
     response = post(
         signed_in(system.member), f"/api/tenants/{system.tenant.pk}/sites/", {**site, **updates}

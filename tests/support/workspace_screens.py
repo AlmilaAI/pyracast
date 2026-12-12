@@ -80,6 +80,7 @@ class WorkspaceScreens:
             "proposal": self.base + f"change-requests/{self.proposal.pk}/",
             "decided": self.base + f"change-requests/{self.decided.pk}/",
             "invitations": self.base + "invitations/",
+            "market_participant": self.base + "market-participant/",
             "members": self.base + "members/",
             "sites": self.base + "sites/",
             "trash": self.base + "trash/regions/",
@@ -101,12 +102,14 @@ class WorkspaceScreens:
             TENANT + "change-requests/": (paths["pending"], paths["history"], paths["mine"]),
             TENANT + "change-requests/<int:request_id>/": (paths["proposal"], paths["decided"]),
             TENANT + "invitations/": (paths["invitations"],),
+            TENANT + "market-participant/": (paths["market_participant"],),
             TENANT + "members/": (paths["members"],),
             TENANT + "sites/": (paths["sites"],),
             TENANT + "trash/regions/": (paths["trash"],),
             REGION + "location-change-requests/": (paths["location"],),
             REGION + "plants/": (self.region_path(self.plant) + "plants/",),
             REGION + "reminders/": (paths["email"], paths["hidden_email"]),
+            PLANT + "code/": (plant + "code/",),
             PLANT + "days/": (plant + "days/",),
             PLANT + "forecast/": (paths["forecast"],),
             PLANT + "outage-candidates/": (paths["candidates"],),
@@ -233,7 +236,11 @@ def workspace_screens(monkeypatch: pytest.MonkeyPatch, *, label: str = "") -> Wo
         recorded_by=system.member,
     )
     EpiasConnection.objects.create(
-        plant=plant, provider_plant_id=781, name="EPİAŞ", connected_by=system.admin
+        plant=plant,
+        provider_plant_id=781,
+        eic=f"40W{plant.pk:012d}A",
+        name="EPİAŞ",
+        connected_by=system.admin,
     )
     location = RegionLocationChangeRequest.objects.create(
         region=system.region,

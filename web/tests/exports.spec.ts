@@ -203,6 +203,7 @@ const interval = (
                       provisional: source_kind === "realtime_generation",
                       aggregated: false,
                   },
+        revert_effective: null,
         provider_originals: [
             {
                 starts_at,
@@ -861,7 +862,13 @@ test("forecast file names keep the date and kind for the longest plant name and 
 
 test("the technical details file names the location and technical details as the screens do", () => {
     const file = plantExport(
-        plant,
+        {
+            ...plant,
+            market_code: {
+                code: "48W0000000001234",
+                registered_name: "",
+            },
+        },
         { latitude: 36.9, longitude: 30.7 },
         {
             inverter_capacity_mw: 4,
@@ -869,7 +876,6 @@ test("the technical details file names the location and technical details as the
             mounting_type: "fixed",
             forecast_available: false,
             production_start: "2025-10-01",
-            eic: "48W0000000001234",
         },
         {
             revision: 1,

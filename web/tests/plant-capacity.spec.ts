@@ -72,7 +72,10 @@ function snapshot(rows: Row[] = [current, past], revision = 3) {
             mounting_type: "tracking",
             forecast_available: true,
             production_start: "2025-10-01",
-            eic: "48W0000000001234",
+        },
+        market_code: {
+            code: "48W0000000001234",
+            registered_name: "",
         },
         capacity: { revision, rows },
     } as const;
@@ -1056,7 +1059,7 @@ for (const role of ["viewer", "admin"] as const) {
     });
 }
 
-test("technical details revise the declaration and keep typed dates and market codes on a conflict", async ({
+test("technical details revise the declaration and keep typed dates and mounting on a conflict", async ({
     page,
 }) => {
     await page.clock.setFixedTime(new Date("2026-12-10T21:30:00Z"));
@@ -1097,7 +1100,7 @@ test("technical details revise the declaration and keep typed dates and market c
                           parameters: {
                               ...saved.parameters,
                               production_start: "2025-10-03",
-                              eic: "48W0000000000001",
+                              inverter_capacity_mw: 5,
                           },
                       },
                   },
@@ -1111,12 +1114,12 @@ test("technical details revise the declaration and keep typed dates and market c
         }),
     });
     const date = details.getByLabel("Production start date");
-    const eic = details.getByLabel("EIC code (optional)");
+    const fixed = details.getByLabel("Fixed", { exact: true });
     await expect(date).toHaveAttribute("max", "2026-12-11");
     await expect(details.getByLabel("Panel capacity (MWp)")).toHaveCount(0);
     await expect(details.getByLabel(/^Grid export limit/)).toHaveCount(0);
     await date.fill("2025-10-24");
-    await eic.fill("40w0000000000022");
+    await fixed.check();
     const save = details.getByRole("button", {
         name: "Save technical details",
     });
@@ -1130,14 +1133,13 @@ test("technical details revise the declaration and keep typed dates and market c
     await save.click();
     await expect(details.getByText(/Someone else changed these/)).toBeVisible();
     await expect(date).toHaveValue("2025-10-02");
-    await expect(eic).toHaveValue("40W0000000000022");
+    await expect(fixed).toBeChecked();
     expect(writes[1]).toEqual({
         name: "East array",
         inverter_capacity_mw: 4,
         measurement_basis: "net_export",
-        mounting_type: "tracking",
+        mounting_type: "fixed",
         production_start: "2025-10-02",
-        eic: "40W0000000000022",
         expected_revision: 1,
     });
     const inverter = details.getByLabel("Inverter capacity (MW AC, optional)");

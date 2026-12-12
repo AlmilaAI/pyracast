@@ -25,6 +25,7 @@ from pyracast.forecasts.models import CollectionJobStatus
 from pyracast.forecasts.validation import validate_binding
 from pyracast.hosted_weather.models import HostedRun
 from pyracast.metering.models import EpiasCollectionJob, EpiasConnection
+from pyracast.metering.plant_codes import propose_code
 from pyracast.openmeteo import fetch
 from pyracast.openmeteo.client import open_client
 from pyracast.openmeteo.series import VARIABLES, Model
@@ -250,9 +251,11 @@ class WeatherScenario:
             access,
             tenant.pk,
             region.pk,
-            PlantParameters(name=name, production_start=production_start, eic=eic),
+            PlantParameters(name=name, production_start=production_start),
             Values(100, 130, first, mounting_type=mounting),
         )
+        if eic:
+            propose_code(access, tenant.pk, region.pk, plant.pk, code=eic, from_creation=True)
         binding = None
         if reference_days:
             account = create_account(
@@ -267,7 +270,11 @@ class WeatherScenario:
                 saved_actuals(system, day)
         if approved:
             approval = approve_region(
-                self.admin, region.pk, binding.pk if binding else None, self.clock.now
+                self.admin,
+                region.pk,
+                binding.pk if binding else None,
+                self.clock.now,
+                verified_market_code=False,
             )
             if approval.job is not None:
                 approval.job.status = CollectionJobStatus.SUCCEEDED

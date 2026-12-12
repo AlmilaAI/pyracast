@@ -27,6 +27,7 @@ from pyracast.api.session import SessionView
 from pyracast.connections.contracts import ProviderError
 from pyracast.forecasts.quota import QuotaExceededError, RequestDeferredError
 from tests.support.auth_lifecycle import PASSWORD
+from tests.support.plant_operations import make_plant
 from tests.support.step_up import with_proof
 
 pytestmark = pytest.mark.django_db(databases=["default", "auth_cache"])
@@ -848,11 +849,37 @@ CASES: dict[str, Case] = {
         "De\u011ferleri kontrol edip yeniden kaydedin.",
         domain("ConflictError", "plant_parameters_changed"),
     ),
+    "plant_code_changed": Case(
+        409,
+        "The EIC code details changed. Check them before continuing.",
+        "EIC kodu bilgileri değişti. Devam etmeden önce kontrol edin.",
+        domain("ConflictError", "plant_code_changed"),
+    ),
     "capacity_entry_changed": Case(
         409,
         "This change was edited while you were editing. Check it and save again.",
         "Bu değişiklik siz düzenlerken değişti. Kontrol edip yeniden kaydedin.",
         domain("ConflictError", "capacity_entry_changed"),
+    ),
+    "regime_entry_changed": Case(
+        409,
+        "This change was edited while you were editing. Check it and save again.",
+        "Bu değişiklik siz düzenlerken değişti. Kontrol edip yeniden kaydedin.",
+        domain("ConflictError", "regime_entry_changed"),
+    ),
+    "participant_changed": Case(
+        409,
+        "The company market registration changed while you were editing. Check it and save again.",
+        "Şirket piyasa kayd\u0131 siz düzenlerken değişti. Kontrol edip yeniden kaydedin.",
+        domain("ConflictError", "participant_changed"),
+    ),
+    "balance_group_overlap": Case(
+        400,
+        "Another balance group period already covers part of these dates. "
+        "Change the start or end date.",
+        "Başka bir dengeden sorumlu grup dönemi bu tarihlerin bir k\u0131sm\u0131n\u0131 "
+        "zaten kaps\u0131yor. Başlang\u0131ç veya bitiş tarihini değiştirin.",
+        domain("DomainError", "balance_group_overlap"),
     ),
     "plant_edit_blocked": Case(
         400,
@@ -1414,3 +1441,34 @@ def test_error_vocabulary_and_body_are_exported_to_openapi() -> None:
     assert error["required"] == ["code", "message"]
     assert error["properties"]["code"] == {"$ref": "#/components/schemas/ErrorCode"}
     assert set(error["properties"]) == {"code", "message", "fields", "retry_after", "request_id"}
+
+
+@pytest.mark.django_db(transaction=True, databases=["default", "auth_cache"])
+@pytest.mark.parametrize("accept", ["en", "tr"])
+def test_stale_plant_code_operation_returns_localized_conflict_with_current_state(
+    accept: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    system, plant = make_plant(monkeypatch)
+    client = Client()
+    client.force_login(system.member)
+    path = f"/api/tenants/{system.tenant.pk}/regions/{system.region.pk}/plants/{plant.pk}/code/"
+    current = client.get(path, headers=language(accept)).json()
+    response = client.post(
+        path,
+        {
+            "operation": "propose",
+            "code": "40W0000000000014",
+            "expected_version": "stale-version",
+        },
+        content_type="application/json",
+        headers=language(accept),
+    )
+    assert response.status_code == 409
+    assert response["Content-Type"] == "application/json"
+    assert "no-store" in response["Cache-Control"]
+    case = CASES["plant_code_changed"]
+    assert response.json() == {
+        "code": "plant_code_changed",
+        "message": case.en if accept == "en" else case.tr,
+        "current": current,
+    }

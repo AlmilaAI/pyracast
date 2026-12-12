@@ -87,6 +87,8 @@ ROUTE_POLICIES: Mapping[str, Mapping[str, Policy]] = {
     TENANT + "invitations/<int:invitation_id>/resend/": {"POST": ADMIN},
     TENANT + "members/": {"GET": ADMIN},
     TENANT + "members/<int:user_id>/": {"DELETE": ADMIN},
+    TENANT + "market-participant/": {"GET": MEMBER, "PUT": ADMIN},
+    TENANT + "market-participant/balance-groups/": {"POST": ADMIN},
     TENANT + "sites/": {
         "GET": MEMBER,
         "POST": Policy(Access.ADMIN, Throttle.SUBMISSION),
@@ -109,6 +111,7 @@ ROUTE_POLICIES: Mapping[str, Mapping[str, Policy]] = {
     REGION + "resubmit/": {"POST": Policy(Access.ADMIN, Throttle.SUBMISSION)},
     PLANT: {"PUT": ADMIN},
     PLANT + "capacity/": {"POST": ADMIN},
+    PLANT + "code/": {"GET": ADMIN, "POST": ADMIN},
     PLANT + "change-requests/incidents/": {"POST": Policy(Access.PERSONAL, Throttle.SUBMISSION)},
     PLANT + "change-requests/production/": {
         "POST": Policy(Access.PERSONAL, Throttle.PRODUCTION_IMPORT)
@@ -137,6 +140,7 @@ ROUTE_POLICIES: Mapping[str, Mapping[str, Policy]] = {
     PLANT + "production/": {"GET": MEMBER},
     PLANT + "production/changes/": {"POST": Policy(Access.ADMIN, Throttle.PRODUCTION_IMPORT)},
     PLANT + "production/preview/": {"POST": Policy(Access.ADMIN, Throttle.PRODUCTION_IMPORT)},
+    PLANT + "regime/": {"POST": ADMIN},
 }
 
 
@@ -182,17 +186,19 @@ def _admit_visit(request: Request, policy: Policy, access: Support) -> None:
         raise ForbiddenError(ErrorCode.SUPPORT_READ_ONLY)
 
 
-def _workspace_access(request: Request, policy: Policy, view: APIView) -> WorkspaceAccess:
+def _workspace_access(
+    request: Request, policy: Policy, view: APIView
+) -> tuple[WorkspaceAccess, bool]:
     tenant_id = view.kwargs["tenant_id"]
     if support.VISIT_HEADER in request.headers:
         visit = _visit(request, tenant_id, view.kwargs.get("region_id"))
         _admit_visit(request, policy, visit)
-        return visit
+        return visit, True
     member = Member(cast(User, request.user))
-    authorize(
+    authority = authorize(
         member, tenant_id, role=WorkspaceRole.ADMIN if policy.access == Access.ADMIN else None
     )
-    return member
+    return member, authority.administrator
 
 
 class RoutePolicy(BasePermission):
@@ -202,7 +208,8 @@ class RoutePolicy(BasePermission):
             return False
         if policy.access in {Access.PUBLIC, Access.ACCOUNT}:
             return True
-        cast(WorkspaceRequest, request._request).workspace_access = _workspace_access(
-            request, policy, view
-        )
+        access, administrator = _workspace_access(request, policy, view)
+        workspace_request = cast(WorkspaceRequest, request._request)
+        workspace_request.workspace_access = access
+        workspace_request.workspace_administrator = administrator
         return True

@@ -473,6 +473,8 @@ def test_tenant_api_treats_a_platform_administrator_without_membership_as_an_out
         "production_start": "2025-10-23",
         "dc_capacity_mw": 1,
         "export_limit_mw": 1,
+        "licence_kind": "licensed",
+        "seller": "self",
     }
     requests = [
         ("get", f"{base}members/", None),

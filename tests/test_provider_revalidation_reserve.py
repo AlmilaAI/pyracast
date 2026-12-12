@@ -72,7 +72,7 @@ def another_plant(system: System, name: str, *, approved: bool) -> SiteBinding:
     )
     if approved:
         validate_binding(system.admin, binding.pk, FakeAdapter(), NOW - timedelta(hours=1))
-        approve_region(system.admin, region.pk, binding.pk, NOW)
+        approve_region(system.admin, region.pk, binding.pk, NOW, verified_market_code=False)
     return binding
 
 

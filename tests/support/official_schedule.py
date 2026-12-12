@@ -56,6 +56,7 @@ def automatic_mapping(
         connection=connection,
         revision=connection.revision,
         meter_period_start=connection.revision,
+        code_run_start=connection.revision,
         provider_plant_id=connection.provider_plant_id,
         eic=connection.eic,
         connected_at=now,
@@ -115,7 +116,7 @@ def verified_schedule(
         capacity_semantics_verified=True,
     )
     validate_binding(system.admin, binding.pk, FakeAdapter(), now)
-    approve_region(system.admin, region.pk, binding.pk, now)
+    approve_region(system.admin, region.pk, binding.pk, now, verified_market_code=False)
     return automatic_mapping(
         system,
         Plant.objects.get(region=region),

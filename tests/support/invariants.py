@@ -70,6 +70,11 @@ OBSERVATION_LINEAGE_RULE = (
     " AND previous.starts_at = plants_productionobservation.starts_at"
     " AND previous.ends_at = plants_productionobservation.ends_at)"
 )
+OBSERVATION_CODE_RUN_LINEAGE_RULE = (
+    "supersedes_id IS NULL OR EXISTS (SELECT 1 FROM plants_productionobservation AS previous"
+    " WHERE previous.id = plants_productionobservation.supersedes_id"
+    " AND previous.code_run = plants_productionobservation.code_run)"
+)
 IMPORT_SHAPE_RULE = (
     "(endpoint = 'historical_import') = (reference_import_id IS NOT NULL)"
     " AND (reference_import_id IS NULL OR status = 'succeeded')"
@@ -180,6 +185,20 @@ METER_PERIOD_RULE = """meter_period_start BETWEEN 1 AND revision AND (
                 AND other.connection_id <> metering_epiasconnectionrevision.connection_id
                 AND other.id > previous.id
                 AND other.id < metering_epiasconnectionrevision.id)))"""
+CODE_RUN_RULE = """code_run_start BETWEEN 1 AND revision AND (
+    code_run_start = revision OR EXISTS (
+        SELECT 1 FROM metering_epiasconnectionrevision AS previous
+        WHERE previous.connection_id = metering_epiasconnectionrevision.connection_id
+          AND previous.revision = metering_epiasconnectionrevision.revision - 1
+          AND previous.eic = metering_epiasconnectionrevision.eic
+          AND previous.code_run_start = metering_epiasconnectionrevision.code_run_start
+          AND previous.id < metering_epiasconnectionrevision.id
+          AND NOT EXISTS (
+              SELECT 1 FROM metering_epiasconnectionrevision AS other
+              WHERE other.eic = metering_epiasconnectionrevision.eic
+                AND other.connection_id <> metering_epiasconnectionrevision.connection_id
+                AND other.id > previous.id
+                AND other.id < metering_epiasconnectionrevision.id)))"""
 # Every row invariant the database enforces on the constrained tables; archive immutability is
 # a before/after property and is audited by `rewritten_archive_rows`.
 STORED_RULES: tuple[tuple[str, str], ...] = (
@@ -199,12 +218,14 @@ STORED_RULES: tuple[tuple[str, str], ...] = (
     ("forecasts_collectionjob", NATIVE_SLOT_RULE),
     ("forecasts_referencecapacitynormalization", NORMALIZATION_FACTOR_RULE),
     ("metering_epiasconnectionrevision", METER_PERIOD_RULE),
+    ("metering_epiasconnectionrevision", CODE_RUN_RULE),
     ("connections_provideraccount", PROVIDER_ACCOUNT_RULE),
     ("connections_sitebinding", SITE_BINDING_RULE),
     ("connections_sitebinding", BINDING_REVISION_RULE),
     ("plants_calibrationrun", CALIBRATION_RUN_RULE),
     ("plants_plant", PLANT_AUTOMATION_RULE),
     ("plants_productionobservation", OBSERVATION_LINEAGE_RULE),
+    ("plants_productionobservation", OBSERVATION_CODE_RUN_LINEAGE_RULE),
 )
 OBSERVATIONS = "plants_productionobservation"
 FORECAST_SNAPSHOTS = "forecasts_forecastsnapshot"

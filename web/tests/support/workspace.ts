@@ -120,7 +120,6 @@ export const plant = {
         created_at: "2026-01-01T00:00:00Z",
         measurement_basis: "net_export",
         production_start: "2026-01-01",
-        eic: "",
     },
     parameters: {
         inverter_capacity_mw: 4,
@@ -128,8 +127,9 @@ export const plant = {
         mounting_type: "tracking",
         forecast_available: true,
         production_start: "2026-01-01",
-        eic: "",
     },
+    market_code: null,
+    regime: null,
     capacity: {
         revision: 1,
         rows: [
@@ -324,7 +324,7 @@ export async function mockApi(
             if (method === "POST") {
                 const body = route
                     .request()
-                    .postDataJSON() as Schemas["SiteInput"];
+                    .postDataJSON() as Schemas["NewSiteInput"];
                 const { name, latitude, longitude } = body;
                 const created = {
                     ...region,
@@ -346,7 +346,6 @@ export async function mockApi(
                             forecast_available:
                                 body.mounting_type === "tracking",
                             production_start: body.production_start,
-                            eic: body.eic ?? "",
                         },
                         capacity: {
                             revision: 1,
@@ -470,6 +469,20 @@ export async function mockApi(
                 result: null,
                 configuration_id: 31,
                 unavailable_reason: "forecast_unavailable",
+            });
+        else if (path.endsWith("/code/"))
+            data = answer("PlantCodeOutput", {
+                version: "v0",
+                connection: { state: "none" },
+                proposal: { state: "none" },
+            });
+        else if (path.endsWith("/market-participant/"))
+            data = answer("MarketParticipantOutput", {
+                revision: 1,
+                organization_id: null,
+                name: null,
+                field_sources: {},
+                balance_groups: [],
             });
         else if (path.endsWith("/trash/regions/"))
             data = answer("PaginatedTrashedRegionOutputList", paged([]));

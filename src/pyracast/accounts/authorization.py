@@ -95,10 +95,15 @@ class Authority:
 
 class WorkspaceRequest(HttpRequest):
     workspace_access: WorkspaceAccess
+    workspace_administrator: bool
 
 
 def access_of(request: HttpRequest) -> WorkspaceAccess:
     return cast(WorkspaceRequest, request).workspace_access
+
+
+def is_workspace_administrator(request: HttpRequest) -> bool:
+    return cast(WorkspaceRequest, request).workspace_administrator
 
 
 def member_of(request: HttpRequest) -> Member:

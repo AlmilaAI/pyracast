@@ -1,6 +1,6 @@
 from dataclasses import dataclass, replace
 from datetime import datetime
-from typing import Literal
+from typing import Literal, cast
 from zoneinfo import ZoneInfo
 
 from django.db.models import Exists, Func, JSONField, OuterRef, Q
@@ -9,30 +9,58 @@ from django.utils.formats import date_format
 from django.utils.translation import gettext as _
 from django.utils.translation import ngettext
 
+from pyracast.accounts.acting import ActingRole
 from pyracast.errors import MESSAGES, ErrorCode
-from pyracast.metering.lookup import current_eic_lookup
-from pyracast.metering.models import EicLookup, EpiasConnection, EpiasJobError
-from pyracast.metering.operations import EicOwnership, eic_ownership, verification_is_current
+from pyracast.metering.models import (
+    EpiasConnection,
+    EpiasJobError,
+    PlantCodeProposal,
+)
+from pyracast.metering.operations import (
+    RECHECK_BLOCKED_BY_PROPOSAL,
+    VerifiedMeter,
+    plan_connection_write,
+)
+from pyracast.metering.plant_codes import (
+    AcceptedProposal,
+    CheckingProposal,
+    EicOwnership,
+    FoundProposal,
+    LiveConnection,
+    NeedsReviewProposal,
+    NoProposal,
+    NotFoundProposal,
+    PlantCodeState,
+    code_review,
+)
 from pyracast.metering.status import connection_reading_days
 from pyracast.plants.models import Plant, PlantEvent, PlantEventAction, ProductionObservation
 from pyracast.plants.operations import configuration_is_current
-from pyracast.plants.parameters import declaration
 
-type RecoveryAction = Literal["epias_connect", "epias_reconnect", "epias_retry"]
+type RecoveryAction = Literal[
+    "epias_connect",
+    "epias_connect_proposal",
+    "epias_reconnect",
+    "epias_retry",
+]
 
 
 @dataclass(frozen=True, slots=True)
 class Recovery:
     action: RecoveryAction
+    proposal_id: int | None = None
     realtime_id: int | None = None
     settlement_id: int | None = None
     candidate_name: str = ""
     directory: str = ""
+    code: str = ""
+    is_switch: bool = False
 
 
 @dataclass(frozen=True, slots=True)
 class ProductionReview:
     state: str
+    version: str = ""
     eic: str = ""
     detail: str = ""
     related: tuple[Plant, ...] = ()
@@ -41,6 +69,11 @@ class ProductionReview:
     error: str = ""
     reviews_connection: bool = False
     shows_connection_status: bool = False
+    can_recheck: bool = False
+    recheck_blocked_message: str = ""
+    can_remove_held: bool = False
+    held_code: str = ""
+    connection: EpiasConnection | None = None
 
 
 def _imported_days(plant: Plant) -> int:
@@ -80,230 +113,356 @@ def _connected_detail(connection: EpiasConnection, now: datetime) -> str:
     }
 
 
-def _choices(lookup: EicLookup, action: RecoveryAction) -> tuple[Recovery, ...]:
-    return tuple(
-        Recovery(
-            action,
-            realtime_id=(
-                candidate["id"]
-                if candidate["directory"] == "realtime"
-                else lookup.provider_plant_id
-            ),
-            settlement_id=candidate["id"] if candidate["directory"] == "settlement" else None,
-            candidate_name=candidate["name"],
-            directory=candidate["directory"],
-        )
-        for candidate in lookup.candidates
-    )
+def _manual_error_text(code: str) -> str:
+    if not code:
+        return ""
+    if code == EpiasJobError.PROVIDER_FAILURE:
+        return _("EPİAŞ is currently unavailable. Try connecting again later.")
+    return str(MESSAGES[ErrorCode(code)]) if code in MESSAGES else ""
 
 
-def _review_manual_candidates(lookup: EicLookup) -> ProductionReview:
-    realtime = [
-        candidate for candidate in lookup.manual_candidates if candidate["directory"] == "realtime"
-    ]
-    settlement = [
-        candidate
-        for candidate in lookup.manual_candidates
-        if candidate["directory"] == "settlement"
-    ]
-    if not realtime:
-        return ProductionReview(_("EIC not found"), recovery=(Recovery("epias_connect"),))
-    if len(realtime) == 1 and len(settlement) <= 1:
-        [candidate] = realtime
-        return ProductionReview(
-            _("EIC matched: %(name)s") % {"name": candidate["name"]},
-            recovery=(
-                Recovery(
-                    "epias_connect",
-                    candidate["id"],
-                    settlement[0]["id"] if settlement else None,
-                    candidate["name"],
-                    "realtime",
-                ),
-            ),
-        )
-    if len(realtime) == 1:
-        choices = tuple(
-            Recovery(
-                "epias_connect", realtime[0]["id"], candidate["id"], candidate["name"], "settlement"
-            )
-            for candidate in settlement
-        )
-    else:
-        choices = tuple(
+def _candidate_choices(proposal: NeedsReviewProposal) -> tuple[Recovery, ...]:
+    realtime = [row for row in proposal.candidates if row["directory"] == "realtime"]
+    settlement = [row for row in proposal.candidates if row["directory"] == "settlement"]
+    if len(realtime) > 1:
+        return tuple(
             Recovery(
                 "epias_connect",
-                candidate["id"],
-                candidate_name=candidate["name"],
+                proposal_id=proposal.id,
+                realtime_id=row["id"],
+                candidate_name=row["name"],
                 directory="realtime",
+                code=proposal.code,
             )
-            for candidate in realtime
+            for row in realtime
         )
-    return ProductionReview(_("EIC matches several plants"), recovery=choices)
-
-
-def _manual_error(lookup: EicLookup | None) -> str:
-    if lookup is None or not lookup.manual_error:
-        return ""
-    if lookup.manual_error == EpiasJobError.PROVIDER_FAILURE:
-        return _("EPİAŞ is currently unavailable. Try connecting again later.")
-    return str(MESSAGES[ErrorCode(lookup.manual_error)]) if lookup.manual_error in MESSAGES else ""
-
-
-def _connected_review(
-    connection: EpiasConnection, lookup: EicLookup | None, eic: str, now: datetime
-) -> ProductionReview:
-    review = ProductionReview(
-        _("Connected"), detail=_connected_detail(connection, now), shows_connection_status=True
-    )
-    if connection.settlement_candidates:
-        return replace(
-            review,
-            state=_("Connected · Review EIC match"),
-            reviews_connection=True,
-            recovery=tuple(
-                Recovery(
-                    "epias_connect" if eic else "epias_reconnect",
-                    connection.provider_plant_id,
-                    entry["id"],
-                    entry["name"],
-                    "settlement",
-                )
-                for entry in connection.settlement_candidates
+    if len(realtime) == 1 and len(settlement) > 1:
+        return tuple(
+            Recovery(
+                "epias_connect",
+                proposal_id=proposal.id,
+                realtime_id=realtime[0]["id"],
+                settlement_id=row["id"],
+                candidate_name=row["name"],
+                directory="settlement",
+                code=proposal.code,
+            )
+            for row in settlement
+        )
+    if len(realtime) == 1:
+        return (
+            Recovery(
+                "epias_connect",
+                proposal_id=proposal.id,
+                realtime_id=realtime[0]["id"],
+                settlement_id=settlement[0]["id"] if settlement else None,
+                candidate_name=realtime[0]["name"],
+                directory="realtime",
+                code=proposal.code,
             ),
         )
-    if lookup is None or lookup.eic != connection.eic or not eic:
-        return review
-    realtime_id, settlement_id = lookup.provider_plant_id, lookup.settlement_plant_id
-    realtime_conflict = realtime_id is not None and realtime_id != connection.provider_plant_id
-    settlement_conflict = settlement_id is not None and connection.settlement_plant_id not in {
-        None,
-        settlement_id,
-    }
-    settlement_choices = tuple(
-        choice for choice in _choices(lookup, "epias_connect") if choice.directory == "settlement"
-    )
-    if realtime_conflict or settlement_conflict or settlement_choices:
-        choices = settlement_choices or (
-            Recovery("epias_connect", realtime_id, settlement_id, lookup.epias_name, "realtime"),
+    if settlement and proposal.realtime_id is not None:
+        return tuple(
+            Recovery(
+                "epias_connect",
+                proposal_id=proposal.id,
+                realtime_id=proposal.realtime_id,
+                settlement_id=row["id"],
+                candidate_name=row["name"],
+                directory="settlement",
+                code=proposal.code,
+            )
+            for row in settlement
         )
-        return replace(
-            review,
-            state=_("Connected · Review EIC match"),
-            recovery=choices,
-            reviews_connection=True,
-        )
-    return review
+    return ()
 
 
-def _disconnected_review(
-    connection: EpiasConnection, lookup: EicLookup | None, eic: str
-) -> ProductionReview:
-    choices: tuple[Recovery, ...] = ()
-    if lookup is not None and lookup.manual_error == ErrorCode.EPIAS_PLANT_IDENTITY_MISMATCH:
-        choices = tuple(
-            replace(option, action="epias_reconnect")
-            if option.realtime_id == connection.provider_plant_id
-            else option
-            for option in _review_manual_candidates(lookup).recovery
-            if option.realtime_id is not None
-            and (eic or option.realtime_id == connection.provider_plant_id)
-        )
-    return ProductionReview(
-        _("Disconnected"),
-        recovery=choices or (Recovery("epias_reconnect"),),
-        shows_connection_status=True,
-    )
-
-
-def _connection_review(
-    plant: Plant,
+def _connect_proposal_option(
+    code_state: PlantCodeState,
+    proposal: NeedsReviewProposal,
     connection: EpiasConnection | None,
-    lookup: EicLookup | None,
-    eic: str,
-    now: datetime,
-) -> tuple[ProductionReview | None, EicOwnership | None]:
-    if connection is not None and connection.enabled:
-        return _connected_review(connection, lookup, eic, now), None
-    held = connection if connection is not None and connection.reconnect_required else None
-    ownership_eic = eic or (held.eic if held is not None else "")
-    ownership = eic_ownership(plant, ownership_eic) if ownership_eic else None
-    if ownership is not None and ownership.owner is not None:
-        return (
-            ProductionReview(_("EIC connected to another plant:"), related=(ownership.owner,)),
-            ownership,
-        )
-    if held is not None and eic in ("", held.eic):
-        return _disconnected_review(held, lookup, eic), ownership
-    return None, ownership
+) -> Recovery:
+    is_switch = (
+        isinstance(code_state.connection, LiveConnection)
+        and code_state.connection.code != proposal.code
+    )
+    plan = plan_connection_write(
+        connection,
+        VerifiedMeter(
+            proposal.code,
+            cast(int, proposal.realtime_id),
+            proposal.settlement_id,
+            proposal.registered_name,
+        ),
+        replace=True,
+    )
+    return Recovery(
+        "epias_connect_proposal",
+        proposal_id=proposal.id,
+        realtime_id=proposal.realtime_id,
+        settlement_id=plan.settlement_plant_id,
+        candidate_name=proposal.registered_name,
+        directory="realtime",
+        code=proposal.code,
+        is_switch=is_switch,
+    )
 
 
 def _proposal_review(
-    lookup: EicLookup | None,
-    eic: str,
+    code_state: PlantCodeState,
     ownership: EicOwnership | None,
+    connection: EpiasConnection | None,
+) -> ProductionReview | None:
+    proposal = code_state.proposal
+    match proposal:
+        case NoProposal():
+            return None
+        case CheckingProposal():
+            return ProductionReview(_("Checking EIC"), eic=proposal.code)
+        case FoundProposal():
+            return ProductionReview(
+                _("EIC matched: %(name)s") % {"name": proposal.registered_name},
+                eic=proposal.code,
+            )
+        case AcceptedProposal():
+            return ProductionReview(
+                _("EIC accepted: %(name)s") % {"name": proposal.registered_name},
+                eic=proposal.code,
+            )
+        case NotFoundProposal():
+            return ProductionReview(
+                _("EIC not found"),
+                eic=proposal.code,
+                recovery=(Recovery("epias_connect", proposal_id=proposal.id, code=proposal.code),),
+            )
+        case needs_review:
+            return _needs_review(code_state, needs_review, ownership, connection)
+
+
+def _needs_review(
+    code_state: PlantCodeState,
+    proposal: NeedsReviewProposal,
+    ownership: EicOwnership | None,
+    connection: EpiasConnection | None,
 ) -> ProductionReview:
-    if ownership is not None and ownership.competing:
+    reason = proposal.review_reason
+    if reason == "owner":
+        related: tuple[Plant, ...] = (
+            (ownership.owner,) if ownership is not None and ownership.owner is not None else ()
+        )
+        return ProductionReview(
+            _("EIC connected to another plant:"), eic=proposal.code, related=related
+        )
+    if reason == "unnamed":
+        return ProductionReview(
+            _("EIC matched without a registered name"),
+            eic=proposal.code,
+            recovery=(Recovery("epias_retry", proposal_id=proposal.id, code=proposal.code),),
+        )
+    if reason == "failed":
+        return ProductionReview(
+            _("EIC check failed"),
+            eic=proposal.code,
+            recovery=(Recovery("epias_retry", proposal_id=proposal.id, code=proposal.code),),
+        )
+    if reason == "not_found":
+        return ProductionReview(
+            _("EIC not found"),
+            eic=proposal.code,
+            recovery=(Recovery("epias_connect", proposal_id=proposal.id, code=proposal.code),),
+        )
+    if reason == "ambiguous":
+        choices = _candidate_choices(proposal) or (
+            Recovery("epias_connect", proposal_id=proposal.id, code=proposal.code),
+        )
+        same_connected = (
+            isinstance(code_state.connection, LiveConnection)
+            and code_state.connection.state == "connected"
+            and code_state.connection.code == proposal.code
+        )
+        return ProductionReview(
+            _("Connected · Review EIC match")
+            if same_connected
+            else _("EIC matches several plants"),
+            eic=proposal.code,
+            recovery=choices,
+            reviews_connection=same_connected,
+        )
+    if reason == "manual_error":
+        candidate_choices = _candidate_choices(proposal)
+        if candidate_choices:
+            manual_choices = candidate_choices
+        elif proposal.manual_only and proposal.manual_error == EpiasJobError.PROVIDER_FAILURE:
+            manual_choices = (Recovery("epias_retry", proposal_id=proposal.id, code=proposal.code),)
+        elif proposal.manual_error == EpiasJobError.PROVIDER_FAILURE:
+            provider_choices = [
+                Recovery("epias_retry", proposal_id=proposal.id, code=proposal.code)
+            ]
+            if proposal.realtime_id is not None:
+                provider_choices.append(
+                    Recovery(
+                        "epias_connect",
+                        proposal_id=proposal.id,
+                        realtime_id=proposal.realtime_id,
+                        settlement_id=proposal.settlement_id,
+                        candidate_name=proposal.registered_name,
+                        directory="realtime",
+                        code=proposal.code,
+                    )
+                )
+            provider_choices.append(
+                Recovery("epias_connect", proposal_id=proposal.id, code=proposal.code)
+            )
+            manual_choices = tuple(provider_choices)
+        else:
+            manual_choices = (
+                Recovery("epias_connect", proposal_id=proposal.id, code=proposal.code),
+            )
+        state = (
+            _("EIC matches several plants")
+            if len(candidate_choices) > 1
+            else (
+                _("EIC not found")
+                if proposal.manual_error == ErrorCode.EPIAS_PLANT_IDENTITY_MISMATCH
+                and not proposal.candidates
+                else _("EIC verification failed")
+            )
+        )
+        return ProductionReview(
+            state,
+            eic=proposal.code,
+            recovery=manual_choices,
+            error=_manual_error_text(proposal.manual_error),
+        )
+    option = _connect_proposal_option(code_state, proposal, connection)
+    if reason == "competing":
+        related = ownership.competing if ownership is not None else ()
         return ProductionReview(
             _("EIC also declared for:"),
-            related=ownership.competing,
-            recovery=(Recovery("epias_connect", lookup.provider_plant_id if lookup else None),),
+            eic=proposal.code,
+            related=related,
+            recovery=(option,),
         )
-    if not eic:
-        return ProductionReview(_("Not connected"))
-    if lookup is None:
-        return ProductionReview(_("Checking EIC"))
-    if lookup.manual_error == ErrorCode.EPIAS_PLANT_IDENTITY_MISMATCH:
-        return _review_manual_candidates(lookup)
-    if lookup.outcome == "pending":
-        return ProductionReview(_("Checking EIC"))
-    if lookup.outcome == "matched":
-        if ownership is not None and ownership.previous_workspace:
-            return ProductionReview(
-                _("Review previous connection"),
-                recovery=(
-                    Recovery("epias_connect", lookup.provider_plant_id, lookup.settlement_plant_id),
-                ),
-            )
-        return ProductionReview(_("EIC matched: %(name)s") % {"name": lookup.epias_name})
-    if lookup.outcome == "not_found":
-        return ProductionReview(_("EIC not found"), recovery=(Recovery("epias_connect"),))
-    if lookup.outcome == "ambiguous":
+    if reason == "previous_workspace":
         return ProductionReview(
-            _("EIC matches several plants"), recovery=_choices(lookup, "epias_connect")
+            _("Review previous connection"),
+            eic=proposal.code,
+            recovery=(option,),
         )
-    return ProductionReview(_("EIC check failed"), recovery=(Recovery("epias_retry"),))
+    if reason == "identity_differs":
+        return ProductionReview(
+            _("Connected · Review EIC match"),
+            eic=proposal.code,
+            recovery=(option,),
+            reviews_connection=True,
+        )
+    if reason == "stopped_by_pyracast":
+        return ProductionReview(
+            _("EIC matched: %(name)s") % {"name": proposal.registered_name},
+            eic=proposal.code,
+            recovery=(option,),
+        )
+    return ProductionReview(
+        _("EIC matched: %(name)s") % {"name": proposal.registered_name},
+        eic=proposal.code,
+        recovery=(option,),
+    )
 
 
-def _state(
-    plant: Plant,
-    connection: EpiasConnection | None,
-    lookup: EicLookup | None,
-    eic: str,
-    now: datetime,
-) -> ProductionReview:
-    if lookup is not None:
-        intent = getattr(lookup, "verification", None)
-        if intent is not None and verification_is_current(intent, lookup, plant, connection):
-            return ProductionReview(_("Checking EIC"))
-    review, ownership = _connection_review(plant, connection, lookup, eic, now)
-    if review is not None:
-        return review
-    return _proposal_review(lookup, eic, ownership)
+def _open_proposal_origin(plant: Plant) -> tuple[str, str]:
+    row = PlantCodeProposal.objects.open().filter(plant=plant).values_list("eic", "origin").first()
+    return (row[0], row[1]) if row is not None else ("", "")
 
 
-def production_review(
-    plant: Plant | None, connection: EpiasConnection | None, now: datetime
-) -> ProductionReview:
+def production_review(plant: Plant | None, now: datetime) -> ProductionReview:
     if plant is None:
         return ProductionReview(_("Not connected"))
-    record = declaration(plant)
-    eic = record.eic if record else ""
-    lookup = current_eic_lookup(plant)
-    review = _state(plant, connection, lookup, eic, now)
-    configuration = plant.current_configuration
+    reviewed = code_review(plant)
+    code_state, ownership, connection = reviewed.state, reviewed.ownership, reviewed.connection
+    approved = plant.current_configuration is not None and configuration_is_current(
+        plant.current_configuration
+    )
+    detail = ""
+    shows_connection_status = False
+    connection_recovery: tuple[Recovery, ...] = ()
+    reviews_connection = False
+    can_recheck = False
+    recheck_blocked_message = ""
+    can_remove_held = False
+    held_code = ""
+
+    match code_state.connection:
+        case LiveConnection(state="connected") as live:
+            detail = _connected_detail(cast(EpiasConnection, connection), now)
+            shows_connection_status = True
+            if live.settlement_candidates and isinstance(code_state.proposal, NoProposal):
+                reviews_connection = True
+                connection_recovery = tuple(
+                    Recovery(
+                        "epias_connect",
+                        realtime_id=live.realtime_id,
+                        settlement_id=entry["id"],
+                        candidate_name=entry["name"],
+                        directory="settlement",
+                        code=live.code,
+                    )
+                    for entry in live.settlement_candidates
+                )
+            if approved:
+                open_eic, open_origin = _open_proposal_origin(plant)
+                if open_eic and open_eic != live.code and open_origin != ActingRole.PLATFORM:
+                    recheck_blocked_message = str(RECHECK_BLOCKED_BY_PROPOSAL)
+                elif not (
+                    isinstance(code_state.proposal, CheckingProposal)
+                    and code_state.proposal.manual_only
+                    and code_state.proposal.code == live.code
+                ):
+                    can_recheck = True
+        case LiveConnection(state="held") as live:
+            shows_connection_status = True
+            can_remove_held = True
+            held_code = live.code
+            if approved and not (
+                isinstance(code_state.proposal, CheckingProposal)
+                and code_state.proposal.manual_only
+                and code_state.proposal.code == live.code
+            ):
+                can_recheck = True
+        case _:
+            pass
+
+    proposal_part = _proposal_review(code_state, ownership, connection)
+    if proposal_part is not None:
+        review = replace(
+            proposal_part,
+            detail=detail,
+            shows_connection_status=shows_connection_status,
+            reviews_connection=proposal_part.reviews_connection or reviews_connection,
+        )
+    elif isinstance(code_state.connection, LiveConnection):
+        if code_state.connection.state == "connected":
+            state_label = (
+                _("Connected · Review EIC match") if reviews_connection else _("Connected")
+            )
+            review = ProductionReview(
+                state_label,
+                eic=code_state.connection.code,
+                detail=detail,
+                recovery=connection_recovery,
+                reviews_connection=reviews_connection,
+                shows_connection_status=True,
+            )
+        else:
+            review = ProductionReview(
+                _("Disconnected"),
+                eic=code_state.connection.code,
+                shows_connection_status=True,
+            )
+    else:
+        review = ProductionReview(_("Not connected"))
+
     recovery = review.recovery
-    if configuration is None or not configuration_is_current(configuration):
+    if not approved:
         recovery = tuple(choice for choice in recovery if choice.action == "epias_retry")
     days = _imported_days(plant)
     imported = (
@@ -313,8 +472,12 @@ def production_review(
     )
     return replace(
         review,
-        eic=eic,
+        version=code_state.version,
         recovery=recovery,
         imported=imported,
-        error=_manual_error(lookup) if recovery else "",
+        can_recheck=can_recheck,
+        recheck_blocked_message=recheck_blocked_message,
+        can_remove_held=can_remove_held,
+        held_code=held_code,
+        connection=connection,
     )

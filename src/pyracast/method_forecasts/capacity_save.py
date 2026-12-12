@@ -363,8 +363,6 @@ def revise_pending_declaration(
     parameters: PlantParameters,
     capacity: tuple[int, tuple[Row, ...]],
     first_row: Row,
-    *,
-    eic_confirmed_as_registered: bool = False,
 ) -> bool:
     """Saves a declaration awaiting its first approval and its first capacity row together; the
     caller holds the tenant, region and plant locks."""
@@ -386,7 +384,6 @@ def revise_pending_declaration(
         parameters,
         expected_revision=plant.parameters_revision,
         earliest_day=(after or before)[0].first_day,
-        eic_confirmed_as_registered=eic_confirmed_as_registered,
     )
     if after is not None:
         record_capacity_change(

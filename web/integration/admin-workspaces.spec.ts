@@ -85,6 +85,8 @@ test("a platform administrator creates a workspace, adds a plant and manages mem
     await expect(mounting).toHaveValue("");
     await mounting.selectOption("fixed");
     await page.getByLabel(/^Production start date/).fill("2025-10-23");
+    await page.getByLabel(/^Licence status/).selectOption("licensed");
+    await page.getByLabel(/^Who sells the electricity/).selectOption("self");
     await page.getByLabel(/^EIC code/).fill("40W0000000000014");
     await expect(
         page.getByLabel(/^Panel tilt|^Panel azimuth|^Time zone/),
@@ -104,6 +106,19 @@ test("a platform administrator creates a workspace, adds a plant and manages mem
         .getByRole("region", { name: "Plant", exact: true })
         .getByRole("button", { name: "Approve plant", exact: true });
     await page.setViewportSize({ width: 390, height: 844 });
+    await expect(approve).toBeDisabled();
+    await expect(page.locator("#approve-hint")).toContainText(
+        "Record the licence or connection evidence",
+    );
+    await page.getByText("Record evidence", { exact: true }).click();
+    await page.getByLabel(/^Evidence type/).selectOption("epdk_licence");
+    await page
+        .getByLabel(/^Document or registry reference/)
+        .fill("EÜ/12345-6/09876");
+    await page
+        .getByRole("button", { name: "Save evidence", exact: true })
+        .click();
+    await expect(page.getByText("Evidence recorded.")).toBeVisible();
     await expect(approve).toBeEnabled();
     await expect(
         page.getByText("Forecasts are not yet available for fixed panels."),

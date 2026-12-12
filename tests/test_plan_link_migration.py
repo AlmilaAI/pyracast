@@ -14,6 +14,7 @@ from pyracast.metering.models import (
     OfficialScheduleJob,
     OfficialScheduleMapping,
     OfficialScheduleSource,
+    PlantCodeProposal,
     ScheduleDiscoveryJob,
 )
 from pyracast.metering.official_schedules import revoke_official_schedule
@@ -105,6 +106,8 @@ def test_the_migration_records_each_automatic_link_as_checked_by_its_first_revis
         LAST_DAY,
     ]
     world.meter_readings(tuple(window))
+    # Stepping back through metering 0018 requires no reconnect proposal history on the plant.
+    PlantCodeProposal.objects.filter(plant=world.plant).delete()
     plant_id, operator = world.plant.pk, world.operator.pk
     try:
         apps = migrate_schema(*PREVIOUS)
@@ -195,6 +198,7 @@ def test_reversing_the_migration_leaves_only_rows_the_earlier_checks_accept(
     world.operator_reconnect(8, FIRST_DAY)
     world.operator_reconnect()
     first, second, third = EpiasConnectionRevision.objects.order_by("revision")
+    PlantCodeProposal.objects.filter(plant=world.plant).delete()
     plant_id, operator = world.plant.pk, world.operator.pk
     try:
         apps = migrate_schema(LINK, LINK_EVENTS)

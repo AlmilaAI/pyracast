@@ -155,7 +155,11 @@ def test_epias_job_requires_connection_and_configuration_to_share_plant(
 ) -> None:
     system, first, second = owners
     linked = EpiasConnection.objects.create(
-        plant=first.plant, provider_plant_id=1, eic="EIC", name="First", connected_by=system.member
+        plant=first.plant,
+        provider_plant_id=1,
+        eic="40X000000000001R",
+        name="First",
+        connected_by=system.member,
     )
     values = {
         "plant": first.plant,
@@ -361,12 +365,16 @@ def test_epias_archive_keeps_job_configuration_and_connection_lineage(
 ) -> None:
     system, first, second = owners
     linked = EpiasConnection.objects.create(
-        plant=first.plant, provider_plant_id=1, eic="EIC", name="First", connected_by=system.member
+        plant=first.plant,
+        provider_plant_id=1,
+        eic="40X000000000001R",
+        name="First",
+        connected_by=system.member,
     )
     other_linked = EpiasConnection.objects.create(
         plant=second.plant,
         provider_plant_id=2,
-        eic="OTHER",
+        eic="40X000000000002P",
         name="Other",
         connected_by=system.member,
     )
@@ -433,7 +441,11 @@ def test_authorized_retention_purge_removes_epias_archive_explicitly(
 
     system, first, second = owners
     linked = EpiasConnection.objects.create(
-        plant=first.plant, provider_plant_id=1, eic="EIC", name="First", connected_by=system.member
+        plant=first.plant,
+        provider_plant_id=1,
+        eic="40X000000000001R",
+        name="First",
+        connected_by=system.member,
     )
     job = EpiasCollectionJob.objects.create(
         plant_id=linked.plant_id,

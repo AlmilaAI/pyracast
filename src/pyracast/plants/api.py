@@ -1,6 +1,7 @@
 from threading import Lock
 from typing import Any, cast
 
+from django.db import transaction
 from django.db.models import Model, QuerySet
 from django.http import HttpResponse
 from django.shortcuts import get_object_or_404
@@ -13,13 +14,19 @@ from rest_framework.negotiation import DefaultContentNegotiation
 from rest_framework.request import Request
 from rest_framework.response import Response
 
-from pyracast.accounts.authorization import WorkspaceAccess, access_of, authorize
+from pyracast.accounts.authorization import (
+    WorkspaceAccess,
+    access_of,
+    authorize,
+    is_workspace_administrator,
+)
 from pyracast.api.errors import current_on_conflict
 from pyracast.change_requests.queries import with_own_pending_requests
 from pyracast.metering.official_schedules import (
     official_schedule_configured,
     official_schedule_hours,
 )
+from pyracast.metering.plant_codes import propose_code, workspace_code_state
 from pyracast.method_forecasts.capacity_save import (
     UNSET,
     revise_plant_declaration,
@@ -47,8 +54,11 @@ from pyracast.plants.production_changes import (
     change_production,
     preview_production,
 )
+from pyracast.plants.regime import RegimeConflictError, save_regime, with_latest_regime
+from pyracast.plants.regime_api import RegimeOperationInput
 from pyracast.plants.serializers import (
     CapacityOperationInput,
+    NewPlantInput,
     ObservationImport,
     ObservationImportOutput,
     PerformanceOutput,
@@ -57,7 +67,6 @@ from pyracast.plants.serializers import (
     PlantDaysOutput,
     PlantForecastOutput,
     PlantForecastQuery,
-    PlantInput,
     PlantOutput,
     PlantRevisionInput,
     ProductionCommitInput,
@@ -79,7 +88,7 @@ class ScopedView[ModelT: Model](GenericAPIView[ModelT]):
         )
         return (
             Plant.objects.filter(region=region)
-            .select_related("current_configuration", "submission", "region")
+            .select_related("current_configuration", "submission", "region", "epiasconnection")
             .order_by("id")
         )
 
@@ -100,25 +109,46 @@ class PlantsView(ScopedView[Plant]):
     serializer_class = PlantOutput
 
     def get_queryset(self) -> QuerySet[Plant]:
-        return with_latest_capacity(self.plant_queryset())
+        return with_latest_regime(with_latest_capacity(self.plant_queryset()))
 
     @extend_schema(responses=PlantOutput(many=True))
-    def get(self, _request: Request, **_kwargs: Any) -> Response:
+    def get(self, request: Request, **_kwargs: Any) -> Response:
         page = self.paginate_queryset(self.get_queryset())
-        return self.get_paginated_response(PlantOutput(page, many=True).data)
+        return self.get_paginated_response(
+            PlantOutput(
+                page,
+                many=True,
+                context={"include_commercial_terms": is_workspace_administrator(request._request)},
+            ).data
+        )
 
-    @extend_schema(request=PlantInput, responses={201: PlantOutput})
+    @extend_schema(request=NewPlantInput, responses={201: PlantOutput})
     def post(self, request: Request, **kwargs: Any) -> Response:
         self.get_queryset()
-        data = PlantInput(data=request.data)
+        data = NewPlantInput(data=request.data)
         data.is_valid(raise_exception=True)
-        plant = operations.create_plant(
-            access_of(request._request),
-            kwargs["tenant_id"],
-            kwargs["region_id"],
-            data.parameters(),
-            data.capacity_values(),
-        )
+        eic = data.validated_data.get("eic", "")
+        access = access_of(request._request)
+        with transaction.atomic():
+            plant = operations.create_plant(
+                access,
+                kwargs["tenant_id"],
+                kwargs["region_id"],
+                data.parameters(),
+                data.capacity_values(),
+                regime=data.initial_regime(),
+            )
+            if eic:
+                propose_code(
+                    access,
+                    kwargs["tenant_id"],
+                    kwargs["region_id"],
+                    plant.pk,
+                    eic,
+                    workspace_code_state(plant).version,
+                    from_creation=True,
+                    field="eic",
+                )
         return Response(PlantOutput(plant).data, status=201)
 
 
@@ -156,6 +186,21 @@ class CapacityView(ScopedView[Plant]):
             CapacityConflictError, lambda stale: PlantOutput(stale.current).data
         ):
             plant = save_capacity(*scope, data.validated_data["revision"], data.change())
+        return Response(PlantOutput(plant).data)
+
+
+class RegimeView(ScopedView[Plant]):
+    serializer_class = PlantOutput
+
+    @extend_schema(request=RegimeOperationInput, responses={200: PlantOutput, 409: PlantConflict})
+    def post(self, request: Request, **_kwargs: Any) -> Response:
+        scope = self.scope()
+        data = RegimeOperationInput(data=request.data)
+        data.is_valid(raise_exception=True)
+        with current_on_conflict(
+            RegimeConflictError, lambda stale: PlantOutput(stale.current).data
+        ):
+            plant = save_regime(*scope, data.validated_data["revision"], data.change())
         return Response(PlantOutput(plant).data)
 
 

@@ -1,11 +1,10 @@
 import { UnconfirmedError } from "@/lib/api/errors";
 import { outstandingAfter, serverTrim } from "@/lib/idempotency";
 import type { Quality } from "@/lib/production";
-import { qualityOf } from "@/lib/production";
+import { qualityOf, revertOutcome } from "@/lib/production";
 import {
     energyValue,
     intervalKey,
-    revertOutcome,
     type Draft,
     type Editor,
     type History,
@@ -50,7 +49,6 @@ export type ScreenEvent =
           type: "stage";
           row: Interval;
           action: "set" | "revert";
-          rows: readonly Interval[];
       }
     | { type: "remove"; key: string }
     | { type: "discard" }
@@ -413,7 +411,7 @@ export function reduceScreen(screen: Screen, event: ScreenEvent): Screen {
                     : {
                           ...bounds,
                           action: "revert",
-                          outcome: revertOutcome(event.row, event.rows),
+                          outcome: revertOutcome(event.row.revert_effective),
                       };
             const base = draft ?? {
                 day: screen.day,

@@ -4,11 +4,15 @@ Meter readings and first-version production plans (KGÜP) from EPİAŞ; `src/pyr
 [production-values.md](production-values.md) says which reading counts.
 
 ## Connecting a plant
-- A plant connects by itself only with one real-time match, at most one settlement match, no other plant
-  claiming its EIC and no last connection of that EIC in another workspace; otherwise a platform administrator
-  decides.
-- A manual disconnect holds the feed until a verified Reconnect or another declared EIC. Clearing or changing
-  the EIC disables the old feed before the new configuration queues work.
+- A code connects only after a person accepts the shown registered plant name with Connect or Switch; no lookup,
+  approval, verification, restore or technical-details save connects on its own. One code belongs to at most one
+  live or held plant in PostgreSQL.
+- Only one real-time match, at most one settlement match, a non-empty registered name, no competing plant and no
+  prior connection in another workspace let a workspace administrator connect directly; otherwise a platform
+  administrator decides.
+- A platform disconnect holds the code until platform resolution or another code connects. Console "Check again"
+  verifies a held connection, or an enabled connection while no other code's proposal is open — without stopping
+  collection and without appearing in the customer workspace panel.
 
 ## The shared market account
 - One credential pair serves every workspace, and one account row admits every EPİAŞ request, one at a time. A
@@ -26,20 +30,20 @@ Meter readings and first-version production plans (KGÜP) from EPİAŞ; `src/pyr
   at 09:00; in-flight requests still store.
 - A job pins connection revision, provider identity and configuration; any change supersedes it before it
   writes.
-- A meter period is the unbroken run of a connection's revisions that measure one meter
-  (`src/pyracast/metering/meter_periods.py`): collection, repair, outage scope and settlement evidence carry
-  across a same-meter reconnect, while each activation keeps its own fence. A revision gap, another EIC or
-  realtime ID, a replaced settlement ID or the EIC recorded by another connection in between starts a new
-  period. Only the writer checks the settlement ID; the database refuses the other breaks and keeps the
-  revisions of one EIC in append order.
-- A reconnect's initial batch skips each day and month an earlier activation of the meter period collected
-  whole under the current IDs and EIC, so a same-meter reconnect queues only what the meter missed.
-- A decoded answer the reader cannot use is a changed market response: an energy key missing from every row,
-  a broken type, interval or page rule, or an hour above ten times the plant's power ceiling
-  (`src/pyracast/metering/plausibility.py`). Nothing of it is stored; the job records it and ends failed, and
-  delivery health raises `market_response_changed` until the same period succeeds or for a day after its last
-  failed attempt. Refusals, empty answers and a body that is not JSON keep their outcomes. A settlement plant
-  once resolved is never looked up again, so a directory answer cannot erase it.
+- A **meter period** (`src/pyracast/metering/meter_periods.py`) is an unbroken run of revisions measuring one
+  meter identity: collection, repair, provider reading selection and outage scope follow it, while a revision
+  gap, another EIC or realtime ID, a changed settlement ID or an intervening plant starts a new period whose
+  initial batch re-collects up to 90 days realtime and 12 settlement months and hides earlier-period readings.
+- A **code run** (`src/pyracast/metering/code_runs.py`) breaks only on a revision gap, another EIC or another
+  plant holding the EIC in between: configurations, entered values and calibration evidence follow it. A new
+  code run appends a configuration; a renumbered ID of the same code starts a new meter period while keeping the
+  configuration, entered values and calibration.
+- An initial batch skips days and months an earlier activation of the same meter period already collected whole
+  under the current IDs and EIC.
+- Unusable decoded answers (missing energy key, broken type/interval/page rule, or >10x power ceiling in
+  `src/pyracast/metering/plausibility.py`) store nothing, fail the job and raise `market_response_changed` until
+  the period succeeds or for a day after the last failure; refusals, empty and non-JSON answers keep their own
+  outcomes. A resolved settlement ID is never cleared by a directory lookup.
 
 ## Production plans
 - A plan link is the plant, its EIC and its units' EICs, without the market's own numbers, which it renumbers;

@@ -12,7 +12,18 @@ export function latestPlant(server: Plant, saved?: Plant): Plant {
             : server.capacity.revision > saved.capacity.revision
               ? server
               : saved;
-    return details === capacity
-        ? details
-        : { ...details, capacity: capacity.capacity };
+    const serverRegimeRev = server.regime?.revision ?? 0;
+    const savedRegimeRev = saved.regime?.revision ?? 0;
+    const regime =
+        serverRegimeRev === savedRegimeRev
+            ? details.regime
+            : serverRegimeRev > savedRegimeRev
+              ? server.regime
+              : saved.regime;
+    if (details === capacity && details.regime === regime) return details;
+    return {
+        ...details,
+        capacity: capacity.capacity,
+        regime,
+    };
 }

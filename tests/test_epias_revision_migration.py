@@ -9,7 +9,12 @@ from django.apps.registry import Apps
 from django.db import connection
 from django.utils import timezone
 
-from pyracast.metering.models import EpiasCollectionJob, EpiasConnection, EpiasSnapshot
+from pyracast.metering.models import (
+    EpiasCollectionJob,
+    EpiasConnection,
+    EpiasConnectionRevision,
+    EpiasSnapshot,
+)
 from pyracast.plants.measurements import production_identity_at
 from pyracast.plants.models import CalibrationRun, Plant, PlantEvent, PlantSubmission
 from pyracast.regions.models import Region
@@ -29,6 +34,7 @@ pytestmark = pytest.mark.django_db(transaction=True)
 
 RECONNECTED_EIC = "40W000000000841Z"
 OTHER_EIC = "40W000000000842Z"
+SWITCHED_EIC = "40W000000000843Z"
 MIGRATION = "pyracast.metering.migrations.0005_epias_connection_revisions"
 
 
@@ -236,9 +242,20 @@ def test_the_revision_table_replays_every_connection_event_once(
         production_snapshot_ids=[snapshot.pk],
     )
     assert production_identity_at(run, NOW + timedelta(hours=1))
-    assert not production_identity_at(run, NOW + timedelta(hours=3))
+    assert production_identity_at(run, NOW + timedelta(hours=3))
 
     backfill: Any = importlib.import_module(MIGRATION).copy_connection_events
     backfill(apps, SimpleNamespace(connection=connection))
     assert stored() == expected
     assert "EPIAS connection revisions: 0 written, 8 skipped." in capsys.readouterr().out
+
+    EpiasConnectionRevision.objects.create(
+        connection_id=first.pk,
+        revision=4,
+        meter_period_start=4,
+        code_run_start=4,
+        provider_plant_id=4,
+        eic=SWITCHED_EIC,
+        connected_at=NOW + timedelta(hours=4),
+    )
+    assert not production_identity_at(run, NOW + timedelta(hours=5))

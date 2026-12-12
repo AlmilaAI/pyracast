@@ -22,6 +22,7 @@ from pyracast.accounts.authorization import Platform, require_platform_admin
 from pyracast.accounts.models import Tenant
 from pyracast.eic import EicRefusal, RefusedEic, check_eic, normalize_eic
 from pyracast.errors import ConflictError, DomainError, ErrorCode
+from pyracast.metering.plant_codes import plant_code_state, propose_code
 from pyracast.method_forecasts.capacity_save import revise_pending_declaration
 from pyracast.method_forecasts.operator import ALTITUDE_REQUIRED, FORECAST_DETAILS_CHANGED
 from pyracast.plants.capacity import (
@@ -38,12 +39,15 @@ from pyracast.plants.capacity import (
 from pyracast.plants.layout import simple_assumed_mounting
 from pyracast.plants.models import (
     CONFIGURATION_PARAMETERS,
+    LicenceKind,
     MeasurementBasis,
     MountingType,
     Plant,
+    SellerKind,
 )
 from pyracast.plants.parameters import MOUNTING_REQUIRED, PRODUCTION_START_REQUIRED, declaration
-from pyracast.plants.site_api import SiteInput
+from pyracast.plants.regime_api import LICENCE_KIND_REQUIRED, SELLER_REQUIRED
+from pyracast.plants.site_api import NewSiteInput, SiteInput
 from pyracast.plants.sites import submit_site
 from pyracast.platform_admin.forms import add_refusal, form_data, form_page, submitted
 from pyracast.regions.models import LocationChangeStatus, Region, RegionLocationChangeRequest
@@ -54,8 +58,6 @@ if TYPE_CHECKING:
     from django_stubs_ext import StrOrPromise
 
     from pyracast.platform_admin.site import PlatformAdminSite
-
-SITE_FIELDS = frozenset(SiteInput().fields)
 
 
 # The web's coordinateValue in site-location.ts mirrors the Python number rule for coordinates.
@@ -162,6 +164,7 @@ class SiteForm(forms.Form):
         required=False,
         initial=False,
     )
+    site_serializer: ClassVar[type[SiteInput]] = SiteInput
     site: SiteInput
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
@@ -179,15 +182,16 @@ class SiteForm(forms.Form):
         return entered != stored and check_eic(entered) == RefusedEic(EicRefusal.MISTYPED)
 
     def _site_payload(self, data: dict[str, Any]) -> dict[str, Any]:
+        allowed = self.site_serializer().fields
         return {
             name: value
             for name, value in data.items()
-            if name in SITE_FIELDS and value not in (None, "")
+            if name in allowed and value not in (None, "")
         }
 
     def clean(self) -> dict[str, Any]:
         data = super().clean() or {}
-        site = SiteInput(data=self._site_payload(data))
+        site = self.site_serializer(data=self._site_payload(data))
         if site.is_valid():
             self.site = site
         else:
@@ -196,6 +200,22 @@ class SiteForm(forms.Form):
                 if field not in self.errors:
                     self.add_error(field, errors)
         return data
+
+
+class NewSiteForm(SiteForm):
+    site_serializer: ClassVar[type[SiteInput]] = NewSiteInput
+    site: NewSiteInput
+
+    licence_kind = forms.ChoiceField(
+        label=gettext_lazy("Licence status"),
+        choices=[("", gettext_lazy("Choose licensed or unlicensed.")), *LicenceKind.choices],
+        error_messages=dict.fromkeys(("required", "invalid_choice"), LICENCE_KIND_REQUIRED),
+    )
+    seller = forms.ChoiceField(
+        label=gettext_lazy("Who sells the electricity?"),
+        choices=[("", gettext_lazy("Choose who sells the electricity.")), *SellerKind.choices],
+        error_messages=dict.fromkeys(("required", "invalid_choice"), SELLER_REQUIRED),
+    )
 
 
 class PlantDetailsForm(SiteForm):
@@ -218,6 +238,8 @@ class PlantDetailsForm(SiteForm):
         self._custom_layout = bool(kwargs.pop("custom_layout", False))
         self._preserved_export_limit = bool(kwargs.pop("preserved_export_limit", False))
         super().__init__(*args, **kwargs)
+        self.fields.pop("eic", None)
+        self.fields.pop("eic_confirmed_as_registered", None)
         day = self.fields["capacities_from"]
         day.required = True
         day.label = gettext_lazy("These values apply from")
@@ -344,7 +366,6 @@ def save_plant_details(
             site.parameters(),
             capacity,
             row,
-            eic_confirmed_as_registered=form.cleaned_data["eic_confirmed_as_registered"],
         )
         if location_changed:
             correct_location(
@@ -360,7 +381,7 @@ def save_plant_details(
 @require_http_methods(["GET", "POST"])
 def new_plant(request: HttpRequest, tenant_id: int, *, site: PlatformAdminSite) -> HttpResponse:
     tenant = get_object_or_404(Tenant, pk=tenant_id)
-    form = SiteForm(form_data(request))
+    form = NewSiteForm(form_data(request))
 
     def create() -> HttpResponse:
         try:
@@ -373,9 +394,22 @@ def new_plant(request: HttpRequest, tenant_id: int, *, site: PlatformAdminSite) 
                     tenant.pk,
                     form.site.parameters(),
                     form.site.capacity_values(),
+                    regime=form.site.initial_regime(),
                     **form.site.location(),
-                    eic_confirmed_as_registered=form.cleaned_data["eic_confirmed_as_registered"],
                 )
+                if eic := form.site.validated_data.get("eic", ""):
+                    plant = Plant.objects.get(region=region)
+                    propose_code(
+                        Platform(actor),
+                        tenant.pk,
+                        region.pk,
+                        plant.pk,
+                        eic,
+                        plant_code_state(plant).version,
+                        confirmed_as_registered=form.cleaned_data["eic_confirmed_as_registered"],
+                        from_creation=True,
+                        field="eic",
+                    )
         except Tenant.DoesNotExist as missing:
             raise Http404 from missing
         messages.success(

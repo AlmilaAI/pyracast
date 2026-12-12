@@ -3,20 +3,26 @@
 Measured production and its CSV files: `src/pyracast/plants/` owns the values, `web/src/lib/csv.ts` the files.
 
 ## Which value counts
-- An entered value of the current configuration wins and hides the whole meter hour it overlaps. Otherwise,
-  only for a `net_export` meter basis with an enabled EPİAŞ connection, the settlement (UEVM) hour wins over
-  real-time.
+- Entered values belong to their code run (`PlantConfiguration.code_run`): a current entered value of the active
+  code run wins and hides the whole meter hour it overlaps; pre-meter entries (`code_run == 0`) count where the
+  active run has no non-reverted entry and are overridden by new corrections under the run (never superseded
+  across runs, which the database refuses). Values of another code run never count or block edits.
+- Otherwise, only for a `net_export` meter basis with an enabled EPİAŞ connection, provider readings (both
+  realtime and settlement) come only from the current meter period, with settlement (UEVM) winning over
+  real-time; a renumbered ID of the same code hides older provider readings until backfill completes while
+  keeping entered values.
 - Of the answers stored for one meter day and kind, the newest that carries a reading counts; an answer
   without one is kept as a record of the attempt and never hides an earlier reading, while a later answer
   with readings, zeros included, replaces it (`src/pyracast/plants/measurements.py`).
 - A recorded outage marks an overlapped valid value as an outage.
-- Production views and calibration count only the current configuration's values; the meter history of the
-  forecast method merges every configuration, a newer one winning per hour
-  (`src/pyracast/plants/measurements.py`).
+- Production views and calibration read the current code run's configuration values (plus run 0 where the run
+  has none); the morning meter reader merges configurations of the current code run (plus run 0) with provider
+  readings of the current meter period (`src/pyracast/plants/measurements.py`).
 
 ## Entering and correcting values
 - Every save appends a revision that records the acting user and never changes a stored one. Removing an
-  entered value writes a reverted revision, so the interval falls back to the meter reading or to missing.
+  entered value writes a reverted revision, so the interval falls back to any eligible pre-meter entry, the meter
+  reading or missing.
 - A change names the revision it was made from; any other current revision refuses the whole batch. A retry of
   an applied batch answers as the first call did, and a batch mixing applied and new changes is refused.
 - Mean power above `pyracast.plants.production_changes.PLAUSIBLE_CAPACITY_FACTOR` times the power ceiling

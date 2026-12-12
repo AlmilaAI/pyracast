@@ -39,6 +39,7 @@ from tests.support.invariants import (
     AUDIT_DETAILS_RULE,
     BINDING_REVISION_RULE,
     CALIBRATION_RUN_RULE,
+    CODE_RUN_RULE,
     IMPORT_SHAPE_RULE,
     INCIDENT_INTERVAL_RULE,
     INVITATION_ACCEPTOR_RULE,
@@ -49,6 +50,7 @@ from tests.support.invariants import (
     METER_PERIOD_RULE,
     NATIVE_SLOT_RULE,
     NORMALIZATION_FACTOR_RULE,
+    OBSERVATION_CODE_RUN_LINEAGE_RULE,
     OBSERVATION_LINEAGE_RULE,
     OPEN_INVITATION_RULE,
     PLANT_AUTOMATION_RULE,
@@ -113,10 +115,19 @@ class Breach:
     stage: Stage
     guard: Guard
     rows: int = 1
+    extra_rules: tuple[Rule, ...] = ()
 
 
-def breach(name: str, rule: Rule, stage: Stage, guard: Guard, rows: int = 1) -> ParameterSet:
-    return pytest.param(Breach(rule, stage, guard, rows), id=f"{rule[0]}-{name}")
+def breach(
+    name: str,
+    rule: Rule,
+    stage: Stage,
+    guard: Guard,
+    rows: int = 1,
+    *,
+    extra_rules: tuple[Rule, ...] = (),
+) -> ParameterSet:
+    return pytest.param(Breach(rule, stage, guard, rows, extra_rules), id=f"{rule[0]}-{name}")
 
 
 def changing(stored: Callable[[pytest.MonkeyPatch], Rows], **values: object) -> Stage:
@@ -174,6 +185,7 @@ def meter_period_continued_over(**identity: object) -> Stage:
             "eic": first.eic,
             "connected_at": first.connected_at,
             "meter_period_start": first.meter_period_start,
+            "code_run_start": first.code_run_start,
         }
         return lambda: EpiasConnectionRevision.objects.create(**(values | identity))
 
@@ -385,14 +397,18 @@ def observation(
     )
 
 
-def revision_of_another(*, start: timedelta, length: timedelta, plant: bool = False) -> Stage:
+def revision_of_another(
+    *, start: timedelta, length: timedelta, plant: bool = False, code_run: int = 0
+) -> Stage:
     def stage(monkeypatch: pytest.MonkeyPatch) -> Write:
         system, own = make_plant(monkeypatch)
         begins = NOW - timedelta(days=2)
         previous = observation(system, own, begins, timedelta(hours=1))
         ProductionObservation.objects.filter(pk=previous.pk).update(is_current=False)
         target = sibling_plant(system) if plant else own
-        return lambda: observation(system, target, begins + start, length, supersedes=previous)
+        return lambda: observation(
+            system, target, begins + start, length, supersedes=previous, code_run=code_run
+        )
 
     return stage
 
@@ -448,11 +464,21 @@ LINEAGE = row_trigger(
     "productionobservation_revision_guard",
     "A production revision supersedes the same plant and interval",
 )
+CODE_RUN_LINEAGE = row_trigger(
+    OBSERVATIONS,
+    "productionobservation_revision_guard",
+    "A production revision supersedes the same code run",
+)
 REVISIONS = "metering_epiasconnectionrevision"
 METER_PERIOD_GUARD = row_trigger(
     REVISIONS,
     "epiasconnectionrevision_meter_period_guard",
     "A meter period continues only the same meter without a break",
+)
+CODE_RUN_GUARD = row_trigger(
+    REVISIONS,
+    "epiasconnectionrevision_meter_period_guard",
+    "A new code run starts at its revision",
 )
 BREACHES = [
     *lease_breaches(
@@ -636,11 +662,31 @@ BREACHES = [
             (REVISIONS, METER_PERIOD_RULE),
             meter_period_continued_over(**identity),
             METER_PERIOD_GUARD,
+            extra_rules=extra,
+        )
+        for name, identity, extra in (
+            ("period-across-another-realtime-id", {"provider_plant_id": 8}, ()),
+            (
+                "period-across-another-plant-code",
+                {"eic": "40X0000000000009"},
+                ((REVISIONS, CODE_RUN_RULE),),
+            ),
+            ("period-across-a-revision-gap", {"revision": 3}, ((REVISIONS, CODE_RUN_RULE),)),
+        )
+    ),
+    *(
+        breach(
+            name,
+            (REVISIONS, CODE_RUN_RULE),
+            meter_period_continued_over(**identity),
+            CODE_RUN_GUARD,
         )
         for name, identity in (
-            ("period-across-another-realtime-id", {"provider_plant_id": 8}),
-            ("period-across-another-plant-code", {"eic": "40X0000000000009"}),
-            ("period-across-a-revision-gap", {"revision": 3}),
+            (
+                "code-run-across-another-plant-code",
+                {"eic": "40X0000000000009", "meter_period_start": 2},
+            ),
+            ("code-run-across-a-revision-gap", {"revision": 3, "meter_period_start": 3}),
         )
     ),
     *(
@@ -740,6 +786,12 @@ BREACHES = [
         revision_of_another(start=timedelta(), length=timedelta(hours=1), plant=True),
         LINEAGE,
     ),
+    breach(
+        "revision-of-another-code-run",
+        (OBSERVATIONS, OBSERVATION_CODE_RUN_LINEAGE_RULE),
+        revision_of_another(start=timedelta(), length=timedelta(hours=1), code_run=1),
+        CODE_RUN_LINEAGE,
+    ),
 ]
 
 
@@ -774,8 +826,9 @@ def test_the_audit_reports_a_breach_once_the_guard_is_lifted(
         write()
         reported = stored_violations()
 
-    table, rule = case.rule
-    assert reported == {f"{table}: {rule}": case.rows}
+    assert reported == {
+        f"{table}: {rule}": case.rows for table, rule in (case.rule, *case.extra_rules)
+    }
 
 
 def test_every_stored_rule_has_a_breach() -> None:

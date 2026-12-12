@@ -44,6 +44,8 @@ API_ROUTES = sorted(
         (TENANT + "invitations/", ("GET", "POST")),
         (TENANT + "invitations/<int:invitation_id>/", ("DELETE",)),
         (TENANT + "invitations/<int:invitation_id>/resend/", ("POST",)),
+        (TENANT + "market-participant/", ("GET", "PUT")),
+        (TENANT + "market-participant/balance-groups/", ("POST",)),
         (TENANT + "members/", ("GET",)),
         (TENANT + "members/<int:user_id>/", ("DELETE",)),
         (TENANT + "sites/", ("GET", "POST")),
@@ -61,6 +63,7 @@ API_ROUTES = sorted(
         (PLANT + "capacity/", ("POST",)),
         (PLANT + "change-requests/incidents/", ("POST",)),
         (PLANT + "change-requests/production/", ("POST",)),
+        (PLANT + "code/", ("GET", "POST")),
         (PLANT + "days/", ("GET",)),
         (PLANT + "forecast/", ("GET",)),
         (PLANT + "outage-candidates/", ("GET",)),
@@ -78,6 +81,7 @@ API_ROUTES = sorted(
         (PLANT + "production/", ("GET",)),
         (PLANT + "production/changes/", ("POST",)),
         (PLANT + "production/preview/", ("POST",)),
+        (PLANT + "regime/", ("POST",)),
     ]
 )
 AUTH = "api/auth/browser/v1/"

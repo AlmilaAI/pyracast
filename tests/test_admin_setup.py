@@ -1,5 +1,6 @@
 import re
 from datetime import date, timedelta
+from typing import Any
 
 import httpx
 import pytest
@@ -20,6 +21,7 @@ from pyracast.forecasts.models import CollectionJob, RequestAttempt
 from pyracast.plants.capacity import Values
 from pyracast.plants.models import Plant, PlantCapacityRow, PlantConfiguration
 from pyracast.plants.parameters import PlantParameters
+from pyracast.platform_admin import plant_review
 from pyracast.platform_admin.forms import BindingActionForm, ProviderSetupForm
 from pyracast.provider_retry import retryable_status
 from pyracast.providers import SolcastProvider
@@ -320,6 +322,32 @@ def test_setup_rechecks_selected_account_provider_under_lock() -> None:
     with pytest.raises(ProviderAccount.DoesNotExist):
         save_setup(form, system)
     assert SiteBinding.objects.count() == 1
+
+
+def test_setup_refuses_when_selected_account_becomes_unavailable_under_lock(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system = admin_system()
+    client, _ = verified_admin()
+
+    def disable_before_lock(*args: Any, **kwargs: Any) -> SetupOutcome:
+        ProviderAccount.objects.filter(pk=system.account.pk).update(enabled=False)
+        return save_provider_setup(*args, **kwargs)
+
+    monkeypatch.setattr(plant_review, "save_provider_setup", disable_before_lock)
+
+    response = client.post(setup_url(system), setup_input(system, site_id="moved-site"))
+
+    assert response.status_code == 400
+    assert response.context["setup_form"].non_field_errors() == [
+        "The setup could not be applied. "
+        "Check the values or reload if the plant or account changed."
+    ]
+    assert b"The setup could not be applied." in response.content
+    assert b"ProviderAccount" not in response.content
+    assert b"matching query does not exist" not in response.content
+    assert SiteBinding.objects.count() == 1
+    assert Region.objects.get(pk=system.region.pk).revision == 1
 
 
 def test_invalid_new_account_key_is_rejected_without_being_rendered() -> None:

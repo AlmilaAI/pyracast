@@ -45,12 +45,16 @@ def site_values(**updates: Any) -> dict[str, Any]:
         "measurement_basis": "net_export",
         "mounting_type": "fixed",
         "production_start": plant_today(),
+        "licence_kind": "licensed",
+        "seller": "self",
         **updates,
     }
 
 
 def submitted(actor: User, tenant_id: int, **updates: Any) -> Region:
     values = site_values(**updates)
+    values.pop("licence_kind", None)
+    values.pop("seller", None)
     location = {name: values.pop(name) for name in ("latitude", "longitude")}
     capacity = Values(
         values.pop("export_limit_mw"),
@@ -277,24 +281,26 @@ def test_approval_materializes_submission_once_and_preserves_customer_declaratio
         PlantParameters(
             production_start=declared_start(plant),
             name="Declared",
-            eic="40W0000000000014",
             measurement_basis="ac_generation",
         ),
     )
     validate_binding(system.admin, system.binding.pk, FakeAdapter(), NOW)
-    job = approve_region(system.admin, system.region.pk, system.binding.pk, NOW).job
-    repeated_job = approve_region(system.admin, system.region.pk, system.binding.pk, NOW).job
+    job = approve_region(
+        system.admin, system.region.pk, system.binding.pk, NOW, verified_market_code=False
+    ).job
+    repeated_job = approve_region(
+        system.admin, system.region.pk, system.binding.pk, NOW, verified_market_code=False
+    ).job
     assert job is not None
     assert repeated_job is not None
     assert repeated_job.pk == job.pk
     plant.refresh_from_db()
     assert plant.current_configuration is not None
-    assert plant.current_configuration.eic == "40W0000000000014"
     assert plant.current_configuration.measurement_basis == "ac_generation"
     assert plant.current_configuration.binding_id == system.binding.pk
     assert PlantConfiguration.objects.count() == 1
     submission.refresh_from_db()
-    assert submission.eic == "40W0000000000014"
+    assert submission.measurement_basis == "ac_generation"
     revise_plant(
         Member(system.member),
         system.tenant.pk,
@@ -303,12 +309,11 @@ def test_approval_materializes_submission_once_and_preserves_customer_declaratio
         PlantParameters(
             production_start=declared_start(plant),
             name="Later",
-            eic="40W0000000000022",
             measurement_basis="net_export",
         ),
     )
     submission.refresh_from_db()
-    assert submission.eic == "40W0000000000014"
+    assert submission.measurement_basis == "ac_generation"
     assert PlantConfiguration.objects.count() == 2
 
 
@@ -316,7 +321,9 @@ def test_invalid_approval_keeps_submission_and_creates_no_configuration() -> Non
     system = make_system()
     plant = pending_plant(system)
     with pytest.raises(ValidationError, match="Validate the current setup"):
-        approve_region(system.admin, system.region.pk, system.binding.pk, NOW)
+        approve_region(
+            system.admin, system.region.pk, system.binding.pk, NOW, verified_market_code=False
+        )
     plant.refresh_from_db()
     assert plant.current_configuration_id is None
     assert not PlantConfiguration.objects.exists()
@@ -327,7 +334,9 @@ def test_reapproval_rebinds_current_technical_parameters_without_rewriting_histo
     system = make_system()
     plant = pending_plant(system)
     validate_binding(system.admin, system.binding.pk, FakeAdapter(), NOW)
-    approve_region(system.admin, system.region.pk, system.binding.pk, NOW)
+    approve_region(
+        system.admin, system.region.pk, system.binding.pk, NOW, verified_market_code=False
+    )
     plant = revise_plant(
         Member(system.member),
         system.tenant.pk,
@@ -350,7 +359,7 @@ def test_reapproval_rebinds_current_technical_parameters_without_rewriting_histo
         capacity_semantics_verified=True,
     )
     validate_binding(system.admin, replacement.pk, FakeAdapter(), NOW)
-    approve_region(system.admin, system.region.pk, replacement.pk, NOW)
+    approve_region(system.admin, system.region.pk, replacement.pk, NOW, verified_market_code=False)
     plant.refresh_from_db()
     previous.refresh_from_db()
     assert plant.current_configuration is not None
@@ -362,7 +371,7 @@ def test_reapproval_rebinds_current_technical_parameters_without_rewriting_histo
     system.region.refresh_from_db()
     system.region.status = "suspended"
     system.region.save(update_fields=("status",))
-    approve_region(system.admin, system.region.pk, replacement.pk, NOW)
+    approve_region(system.admin, system.region.pk, replacement.pk, NOW, verified_market_code=False)
     assert PlantConfiguration.objects.count() == 3
 
 
@@ -371,7 +380,9 @@ def test_approval_rejects_missing_technical_declaration_atomically() -> None:
     Plant.objects.create(region=system.region, name="Incomplete legacy plant")
     validate_binding(system.admin, system.binding.pk, FakeAdapter(), NOW)
     with raises_code("plant_submission_required"):
-        approve_region(system.admin, system.region.pk, system.binding.pk, NOW)
+        approve_region(
+            system.admin, system.region.pk, system.binding.pk, NOW, verified_market_code=False
+        )
     system.region.refresh_from_db()
     assert system.region.status == "pending"
     assert system.region.approved_binding_id is None
@@ -477,3 +488,68 @@ def test_pending_submission_is_purged_with_its_plant() -> None:
 
     assert purge_expired(timezone.now() + RETENTION) == {"regions": 1, "plants": 1}
     assert not PlantSubmission.objects.filter(plant_id=plant.pk).exists()
+
+
+def test_site_creation_requires_regime_answers_and_accepts_optional_feeds_consumer() -> None:
+    system = make_system()
+    client = Client()
+    client.force_login(system.member)
+    base = f"/api/tenants/{system.tenant.pk}/sites/"
+    payload = {
+        "name": "Regime Site",
+        "latitude": 40.5,
+        "longitude": 31.5,
+        "dc_capacity_mw": 10.0,
+        "export_limit_mw": 8.0,
+        "measurement_basis": "net_export",
+        "mounting_type": "fixed",
+        "production_start": plant_today().isoformat(),
+    }
+
+    missing = client.post(base, payload, content_type="application/json")
+    assert missing.status_code == 400
+    assert "licence_kind" in missing.json()["fields"]
+    assert "seller" in missing.json()["fields"]
+
+    mismatched = client.post(
+        base,
+        {**payload, "licence_kind": "unlicensed", "seller": "self"},
+        content_type="application/json",
+    )
+    assert mismatched.status_code == 400
+    assert "seller" in mismatched.json()["fields"]
+
+    licensed_with_consumer = client.post(
+        base,
+        {
+            **payload,
+            "licence_kind": "licensed",
+            "seller": "self",
+            "feeds_consumer_at_connection_point": True,
+        },
+        content_type="application/json",
+    )
+    assert licensed_with_consumer.status_code == 400
+    assert "feeds_consumer_at_connection_point" in licensed_with_consumer.json()["fields"]
+
+    created = client.post(
+        base,
+        {
+            **payload,
+            "licence_kind": "unlicensed",
+            "seller": "incumbent_supplier",
+            "feeds_consumer_at_connection_point": True,
+        },
+        content_type="application/json",
+    )
+    assert created.status_code == 201, created.content
+    regime = created.json()["plant"]["regime"]
+    assert regime["revision"] == 1
+    row = regime["rows"][0]
+    assert row["first_day"] == plant_today().isoformat()
+    assert row["licence_kind"] == "unlicensed"
+    assert row["seller"] == "incumbent_supplier"
+    assert row["grid_level"] == "distribution"
+    assert row["field_sources"]["grid_level"] == "assumed"
+    assert row["feeds_consumer_at_connection_point"] is True
+    assert row["field_sources"]["feeds_consumer_at_connection_point"] == "declared"

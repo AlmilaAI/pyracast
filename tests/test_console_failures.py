@@ -33,7 +33,8 @@ from pyracast.accounts.models import (
 from pyracast.connections.models import ProviderAccount
 from pyracast.forecasts.models import CollectionJob, HistoricalReferenceImport, RequestAttempt
 from pyracast.forecasts.validation import validate_binding
-from pyracast.metering.models import EicVerification, EpiasConnection
+from pyracast.metering.code_state import plant_code_state
+from pyracast.metering.models import EicVerification, EpiasConnection, PlantCodeProposal
 from pyracast.notifications.models import NotificationSettings
 from pyracast.plants.models import Plant
 from pyracast.providers import SolcastProvider
@@ -198,6 +199,7 @@ def key_replacement(monkeypatch: pytest.MonkeyPatch, client: Client, operator: U
 def epias_connect(monkeypatch: pytest.MonkeyPatch, client: Client, operator: User) -> Form:
     assert PROVIDER_PLANT.eic is not None
     system, plant = make_plant(monkeypatch, eic=PROVIDER_PLANT.eic)
+    proposal = PlantCodeProposal.objects.open().get(plant=plant)
     url = plant_url(system.region)
     return Form(
         url,
@@ -205,8 +207,8 @@ def epias_connect(monkeypatch: pytest.MonkeyPatch, client: Client, operator: Use
         {
             "action": "epias_connect",
             "epias-provider_plant_id": 7,
-            "epias-expected_eic": PROVIDER_PLANT.eic,
-            "epias-parameters_revision": plant.parameters_revision,
+            "epias-proposal_id": proposal.pk,
+            "epias-expected_version": plant_code_state(plant).version,
         },
         system.region,
         lambda: (
@@ -231,8 +233,7 @@ def epias_disconnect(monkeypatch: pytest.MonkeyPatch, client: Client, operator: 
         url,
         {
             "action": "epias_disconnect",
-            "epias-parameters_revision": plant.parameters_revision,
-            "epias-connection_revision": saved.revision,
+            "epias-expected_version": plant_code_state(plant).version,
         },
         system.region,
         lambda: EpiasConnection.objects.get(pk=saved.pk).enabled,
@@ -407,6 +408,8 @@ def new_plant(monkeypatch: pytest.MonkeyPatch, client: Client, operator: User) -
             "export_limit_mw": "1.5",
             "mounting_type": "fixed",
             "production_start": "2025-10-23",
+            "licence_kind": "licensed",
+            "seller": "self",
         },
         tenant,
         lambda: not Region.objects.filter(tenant=tenant).exists(),

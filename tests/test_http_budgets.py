@@ -9,6 +9,7 @@ from django.urls import URLPattern, URLResolver, get_resolver
 
 from pyracast.accounts.authorization import Member
 from pyracast.incidents.candidates import sync_signals
+from pyracast.metering.plant_codes import propose_code
 from pyracast.notifications.models import NotificationDelivery, ReminderSchedule
 from pyracast.plants.models import Plant
 from pyracast.plants.outage_signals import OutageSignal
@@ -35,6 +36,7 @@ POLLED = {
     "api/tenants/<int:tenant_id>/sites/": ("", 19),
     "api/tenants/<int:tenant_id>/change-requests/": ("scope=pending&plant_id={plant}", 19),
     f"{REGION}plants/": ("", 19),
+    f"{PLANT}code/": ("", 19),
     f"{PLANT}forecast/": (f"date={DAY}&resolution_minutes=60", 19),
     f"{PLANT}outage-candidates/": ("", 22),
     f"{PLANT}production/": (f"start_date={DAY}&end_date={DAY}&native_intervals=true", 31),
@@ -43,6 +45,7 @@ NOT_POLLED = frozenset(
     {
         "api/tenants/<int:tenant_id>/change-requests/<int:request_id>/",
         "api/tenants/<int:tenant_id>/members/",
+        "api/tenants/<int:tenant_id>/market-participant/",
         "api/tenants/<int:tenant_id>/invitations/",
         "api/tenants/<int:tenant_id>/trash/regions/",
         f"{REGION}location-change-requests/",
@@ -108,6 +111,15 @@ def workspace(monkeypatch: pytest.MonkeyPatch) -> Workspace:
 @pytest.mark.parametrize("route", sorted(POLLED))
 def test_polled_reads_stay_within_their_statement_budget(workspace: Workspace, route: str) -> None:
     query, ceiling = POLLED[route]
+    if route == f"{PLANT}code/":
+        propose_code(
+            Member(workspace.system.member),
+            workspace.system.tenant.pk,
+            workspace.system.region.pk,
+            workspace.plant_id,
+            code="40W0000000000014",
+            from_creation=True,
+        )
     if route == f"{PLANT}outage-candidates/":
         begin = NOW - timedelta(hours=3)
         end = NOW - timedelta(hours=1)
@@ -230,3 +242,105 @@ def test_reminder_settings_add_only_the_enrollment_read(
     without_clock = read(None)
     Region.objects.filter(pk=system.region.pk).update(timezone="Europe/Istanbul")
     assert read("08:40") == without_clock + 1
+
+
+def test_sites_and_plants_with_regimes_sites_and_balance_groups_stay_within_budget(
+    workspace: Workspace,
+) -> None:
+    system = workspace.system
+    day = (NOW.date() - timedelta(days=10)).isoformat()
+    bg = workspace.client.post(
+        f"/api/tenants/{system.tenant.pk}/market-participant/balance-groups/",
+        {
+            "operation": "add",
+            "expected_revision": 0,
+            "starts_on": day,
+            "group_name": "Budget DSG",
+        },
+        content_type="application/json",
+    )
+    assert bg.status_code == 200, bg.content
+
+    added = 0
+
+    def seed(count: int) -> None:
+        nonlocal added
+        for _ in range(count):
+            added += 1
+            if added % 2 == 1:
+                # Declared unlicensed plant with consumption sites + aggregator warning.
+                created = workspace.client.post(
+                    f"/api/tenants/{system.tenant.pk}/sites/",
+                    {
+                        "name": f"Regime Site {added}",
+                        "latitude": 39.5 + added / 100,
+                        "longitude": 32.5,
+                        "dc_capacity_mw": 5.0,
+                        "export_limit_mw": 4.0,
+                        "mounting_type": "fixed",
+                        "production_start": day,
+                        "licence_kind": "unlicensed",
+                        "seller": "aggregator",
+                        "feeds_consumer_at_connection_point": True,
+                    },
+                    content_type="application/json",
+                )
+                assert created.status_code == 201, created.content
+                site_id = created.json()["id"]
+                plant_id = created.json()["plant"]["id"]
+                saved = workspace.client.post(
+                    f"/api/tenants/{system.tenant.pk}/regions/{site_id}/plants/{plant_id}/regime/",
+                    {
+                        "operation": "correct",
+                        "revision": 1,
+                        "entry": 1,
+                        "first_day": day,
+                        "licence_kind": "unlicensed",
+                        "seller": "aggregator",
+                        "feeds_consumer_at_connection_point": True,
+                        "consumption_sites": [
+                            {"name": f"Consumer {added}A", "same_metering_point": True},
+                            {"name": f"Consumer {added}B", "same_metering_point": False},
+                        ],
+                    },
+                    content_type="application/json",
+                )
+                assert saved.status_code == 200, saved.content
+            else:
+                # Undeclared plant (ensuring hasattr avoids fallback queries on None).
+                region = submit_region(
+                    Member(system.member),
+                    system.tenant.pk,
+                    name=f"Undeclared Site {added}",
+                    latitude=39.5 + added / 100,
+                    longitude=32.5,
+                )
+                from pyracast.plants.capacity import Values
+                from pyracast.plants.operations import create_plant
+                from pyracast.plants.parameters import PlantParameters
+
+                create_plant(
+                    Member(system.member),
+                    system.tenant.pk,
+                    region.pk,
+                    PlantParameters(
+                        name=region.name,
+                        production_start=NOW.date() - timedelta(days=10),
+                    ),
+                    Values(4.0, 5.0),
+                )
+
+    sites_url = workspace.url("api/tenants/<int:tenant_id>/sites/", "")
+
+    def read_sites() -> object:
+        with query_budget(POLLED["api/tenants/<int:tenant_id>/sites/"][1]):
+            response = workspace.client.get(sites_url)
+        assert response.status_code == 200, response.content
+        return response
+
+    assert_scale_invariant(seed, read_sites, small=1, large=4)
+
+    plants_url = workspace.url(f"{REGION}plants/", "")
+    with query_budget(POLLED[f"{REGION}plants/"][1]):
+        plants_response = workspace.client.get(plants_url)
+    assert plants_response.status_code == 200, plants_response.content

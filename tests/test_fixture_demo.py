@@ -72,7 +72,7 @@ def test_fixture_demo_keeps_approval_without_a_provider_site(demo_user: User) ->
     workspace = fixture_demo._workspace(demo_user)
     region = fixture_demo._region(demo_user, workspace)
     fixture_demo._plant(demo_user, region)
-    approve_region(demo_user, region.pk, None, NOW)
+    approve_region(demo_user, region.pk, None, NOW, verified_market_code=False)
 
     with pytest.raises(CommandError, match="already approved without a provider site"):
         call_command("fixture_demo", "--username", "demo")

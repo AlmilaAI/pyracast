@@ -227,7 +227,7 @@ def test_pinned_sources_replay_their_selection(
     )
 
 
-@pytest.mark.parametrize("change", ["eic", "provider_plant_id", "job_kind", "normalization"])
+@pytest.mark.parametrize("change", ["eic", "job_kind", "normalization"])
 def test_provisional_identity_guard_checks_service_specific_identity(
     source: tuple[PlantConfiguration, EpiasConnection], change: str
 ) -> None:
@@ -243,9 +243,13 @@ def test_provisional_identity_guard_checks_service_specific_identity(
     connection.enabled = False
     connection.save(update_fields=("enabled",))
     assert production_identity_current(run)
-    if change in {"eic", "provider_plant_id"}:
-        setattr(connection, change, "OTHER" if change == "eic" else 3)
-        connection.save(update_fields=(change,))
+    # Renumbering provider_plant_id under the same code keeps calibration current (Ruling 1).
+    connection.provider_plant_id = 3
+    connection.save(update_fields=("provider_plant_id",))
+    assert production_identity_current(run)
+    if change == "eic":
+        connection.eic = "40X000000000002P"
+        connection.save(update_fields=("eic",))
     elif change == "job_kind":
         snapshot.job.source_kind = "settlement_injection"
         snapshot.job.save(update_fields=("source_kind",))

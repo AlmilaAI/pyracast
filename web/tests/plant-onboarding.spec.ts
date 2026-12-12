@@ -211,10 +211,7 @@ test("saves from older revisions in a row keep every edit and name what changed"
             : route.fulfill({
                   json: {
                       ...elsewhere(4, 8),
-                      parameters: {
-                          ...elsewhere(4, 8).parameters,
-                          eic: "40W0000000000014",
-                      },
+                      name: "East array renamed",
                   },
               });
     });
@@ -223,8 +220,8 @@ test("saves from older revisions in a row keep every edit and name what changed"
     await page.getByRole("button", { name: "Settings", exact: true }).click();
     const save = page.getByRole("button", { name: "Save technical details" });
     const capacity = page.getByLabel("Inverter capacity (MW AC, optional)");
-    const eic = page.getByLabel("EIC code (optional)");
-    await eic.fill("40W0000000000014");
+    const name = page.getByLabel("Plant name", { exact: true });
+    await name.fill("East array renamed");
     await save.click();
     await expect(page.locator("main").getByRole("alert")).toContainText(
         conflictMessage,
@@ -240,17 +237,17 @@ test("saves from older revisions in a row keep every edit and name what changed"
     );
     await expect(first).toBeVisible();
     await expect(capacity).toHaveValue("6");
-    await expect(eic).toHaveValue("40W0000000000014");
+    await expect(name).toHaveValue("East array renamed");
     await save.click();
     await expect(second).toBeVisible();
     await expect(capacity).toHaveValue("8");
-    await expect(eic).toHaveValue("40W0000000000014");
+    await expect(name).toHaveValue("East array renamed");
     await save.click();
     await expect.poll(() => bodies.length).toBe(3);
     expect(bodies.map((body) => body.expected_revision)).toEqual([1, 2, 3]);
     expect(bodies[2]).toMatchObject({
         inverter_capacity_mw: 8,
-        eic: "40W0000000000014",
+        name: "East array renamed",
     });
     await expect(page.locator("main").getByRole("alert")).toHaveCount(0);
     await expect(first).toHaveCount(0);
@@ -365,6 +362,15 @@ for (const section of ["Forecast", "Settings"] as const) {
         await page
             .getByRole("button", { name: "Continue", exact: true })
             .click();
+        await page
+            .getByRole("radio", { name: "Licensed", exact: true })
+            .check();
+        await page
+            .getByRole("radio", {
+                name: "The plant's own company",
+                exact: true,
+            })
+            .check();
         await page.getByRole("radio", { name: "Single-axis tracking" }).check();
         await page.getByLabel("Panel capacity (MWp)").fill("5");
         await page
@@ -455,6 +461,10 @@ test("plant submission errors preserve the declaration for retry", async ({
     await page.getByLabel("Latitude").fill("37");
     await page.getByLabel("Longitude").fill("31");
     await page.getByRole("button", { name: "Continue", exact: true }).click();
+    await page.getByRole("radio", { name: "Licensed", exact: true }).check();
+    await page
+        .getByRole("radio", { name: "The plant's own company", exact: true })
+        .check();
     await page.getByRole("radio", { name: "Single-axis tracking" }).check();
     await page.getByLabel("Panel capacity (MWp)").fill("5");
     await page.getByLabel("Grid export limit (MW)", { exact: true }).fill("4");
@@ -496,6 +506,10 @@ test("an existing location without a plant offers complete setup", async ({
     await expect(
         page.getByRole("heading", { name: "Finish adding plant" }),
     ).toBeVisible();
+    await page.getByRole("radio", { name: "Licensed", exact: true }).check();
+    await page
+        .getByRole("radio", { name: "The plant's own company", exact: true })
+        .check();
     await page.getByRole("radio", { name: "Single-axis tracking" }).check();
     await page.getByLabel("Panel capacity (MWp)").fill("5");
     await page.getByLabel("Grid export limit (MW)", { exact: true }).fill("4");
@@ -547,29 +561,40 @@ test("portfolio filters span all pages and a plant section survives refresh", as
     await expect(page.getByText(/Panel capacity 5\u00a0MWp/)).toBeVisible();
 });
 
-const mistypedCode =
-    "This code looks mistyped. Check each character. If it matches your documents, write to Pyracast: info@pyracast.app";
-
 async function openSettings(page: Parameters<typeof mockApi>[0]) {
     await page.goto("/app/");
     await page.getByRole("button", { name: /East array/ }).click();
     await page.getByRole("button", { name: "Settings", exact: true }).click();
     return {
-        eic: page.getByLabel("EIC code (optional)"),
         save: page.getByRole("button", { name: "Save technical details" }),
     };
 }
 
-test("Settings never checks the plant code it has stored", async ({ page }) => {
+test("Settings technical details save carries no EIC even when a stored code looks mistyped", async ({
+    page,
+}) => {
     await mockApi(page);
     const stored = "40W0000000000015";
     const saved = {
         ...plant,
-        current_configuration: { ...plant.current_configuration, eic: stored },
-        parameters: { ...plant.parameters, eic: stored },
+        market_code: { code: stored, registered_name: "" },
     };
     await page.route("**/sites/", (route) =>
         route.fulfill({ json: paged([{ ...region, plant: saved }]) }),
+    );
+    await page.route("**/plants/21/code/", (route) =>
+        route.fulfill({
+            json: {
+                version: "v1",
+                connection: {
+                    state: "connected",
+                    code: stored,
+                    registered_name: "",
+                    revision: 1,
+                },
+                proposal: { state: "none" },
+            },
+        }),
     );
     const bodies: Record<string, unknown>[] = [];
     await page.route("**/plants/21/", (route) => {
@@ -579,47 +604,242 @@ test("Settings never checks the plant code it has stored", async ({ page }) => {
             json: { ...saved, name: "Renamed array", parameters_revision: 2 },
         });
     });
-    const { eic, save } = await openSettings(page);
-    await expect(eic).toHaveValue(stored);
-    await eic.focus();
-    await eic.blur();
-    await expect(page.getByText(mistypedCode, { exact: true })).toHaveCount(0);
-    await expect(eic).not.toHaveAttribute("aria-invalid", "true");
+    const { save } = await openSettings(page);
+    const detailsForm = page.locator("form").filter({ has: save });
+    await expect(detailsForm.getByLabel(/EIC code/)).toHaveCount(0);
     await page.getByLabel("Plant name", { exact: true }).fill("Renamed array");
     await save.click();
     await expect.poll(() => bodies.length).toBe(1);
-    expect(bodies[0]).toMatchObject({ name: "Renamed array", eic: stored });
+    expect(bodies[0]).toMatchObject({ name: "Renamed array" });
+    expect(bodies[0]).not.toHaveProperty("eic");
 });
 
-test("Settings sends nothing while a new plant code is refused", async ({
-    page,
-}) => {
-    await mockApi(page);
-    const bodies: Record<string, unknown>[] = [];
-    await page.route("**/plants/21/", (route) => {
-        if (route.request().method() !== "PUT") return route.fallback();
-        bodies.push(route.request().postDataJSON());
-        return route.fulfill({
-            json: {
-                ...plant,
-                parameters: { ...plant.parameters, eic: "40W0000000000014" },
-                parameters_revision: 2,
-            },
+for (const [language, copy] of [
+    [
+        "en",
+        {
+            addPlant: "Add plant",
+            plantName: "Plant name",
+            latitude: "Latitude",
+            longitude: "Longitude",
+            continueBtn: "Continue",
+            tracking: "Single-axis tracking",
+            panelCap: "Panel capacity (MWp)",
+            exportLimit: "Grid export limit (MW)",
+            prodStart: "Production start date",
+            licensed: "Licensed",
+            unlicensed: "Unlicensed",
+            selfSeller: "The plant's own company",
+            incumbent: "Incumbent supplier",
+            aggregator: "Aggregator",
+            nobody: "Nobody — all used on site",
+            other: "Other",
+            submit: "Send for approval",
+        },
+    ],
+    [
+        "tr",
+        {
+            addPlant: "Santral ekle",
+            plantName: "Santral adı",
+            latitude: "Enlem",
+            longitude: "Boylam",
+            continueBtn: "Devam et",
+            tracking: "Tek eksenli takip",
+            panelCap: "Panel kurulu gücü (MWp)",
+            exportLimit: "Şebekeye veriş sınırı (MW)",
+            prodStart: "Üretime başlama tarihi",
+            licensed: "Lisanslı",
+            unlicensed: "Lisanssız",
+            selfSeller: "Santralin kendi şirketi",
+            incumbent: "Görevli tedarik şirketi",
+            aggregator: "Toplayıcı",
+            nobody: "Kimse — tamamı tesiste tüketiliyor",
+            other: "Diğer",
+            submit: "Onaya gönder",
+        },
+    ],
+] as const) {
+    test(`first registration asks licence kind and filtered seller at 390px in ${language}`, async ({
+        page,
+    }) => {
+        await page.setViewportSize({ width: 390, height: 844 });
+        const account = await mockApi(page, { empty: true });
+        await page.route("**/api/session/", (route) =>
+            route.fulfill({
+                json: {
+                    user: account.current?.user ?? null,
+                    csrf_token: "signed-token",
+                    language,
+                    expires_at: null,
+                    idle_seconds: null,
+                    session_tag: account.current?.tag ?? null,
+                },
+            }),
+        );
+        const submitted: Record<string, unknown>[] = [];
+        let refusalStep = 0;
+        await page.route("**/api/tenants/1/sites/", (route) => {
+            if (route.request().method() !== "POST") return route.fallback();
+            const body = route.request().postDataJSON() as Record<
+                string,
+                unknown
+            >;
+            submitted.push(body);
+            refusalStep++;
+            if (refusalStep === 1) {
+                return route.fulfill({
+                    status: 400,
+                    json: errorBody(
+                        "invalid_request",
+                        "Check the highlighted values and try again.",
+                        {
+                            fields: {
+                                licence_kind:
+                                    "Choose whether the plant is licensed or unlicensed.",
+                            },
+                        },
+                    ),
+                });
+            }
+            if (refusalStep === 2) {
+                return route.fulfill({
+                    status: 400,
+                    json: errorBody(
+                        "invalid_request",
+                        "Check the highlighted values and try again.",
+                        {
+                            fields: {
+                                seller: "Choose who sells the electricity.",
+                            },
+                        },
+                    ),
+                });
+            }
+            return route.fulfill({
+                status: 201,
+                json: { ...region, status: "pending", plant },
+            });
+        });
+
+        await page.goto("/app/");
+        await page
+            .getByRole("button", { name: copy.addPlant, exact: true })
+            .click();
+        await page
+            .getByLabel(copy.plantName, { exact: true })
+            .fill("Konya Solar");
+        await page.getByLabel(copy.latitude).fill("37.8");
+        await page.getByLabel(copy.longitude).fill("32.5");
+        await page
+            .getByRole("button", { name: copy.continueBtn, exact: true })
+            .click();
+
+        // Seller is hidden before licence_kind is chosen.
+        await expect(
+            page.getByRole("radio", { name: copy.licensed, exact: true }),
+        ).toBeVisible();
+        await expect(
+            page.getByRole("radio", { name: copy.selfSeller, exact: true }),
+        ).toHaveCount(0);
+        await expect(
+            page.getByRole("radio", { name: copy.incumbent, exact: true }),
+        ).toHaveCount(0);
+
+        // Licensed reveals self, aggregator, other — never incumbent or nobody.
+        const licensedRadio = page.getByRole("radio", {
+            name: copy.licensed,
+            exact: true,
+        });
+        await licensedRadio.check();
+        await expect(
+            page.getByRole("radio", { name: copy.selfSeller, exact: true }),
+        ).toBeVisible();
+        await expect(
+            page.getByRole("radio", { name: copy.aggregator, exact: true }),
+        ).toBeVisible();
+        await expect(
+            page.getByRole("radio", { name: copy.other, exact: true }),
+        ).toBeVisible();
+        await expect(
+            page.getByRole("radio", { name: copy.incumbent, exact: true }),
+        ).toHaveCount(0);
+        await expect(
+            page.getByRole("radio", { name: copy.nobody, exact: true }),
+        ).toHaveCount(0);
+        if (language === "tr") {
+            await expect(page.getByText("Şirketimiz")).toHaveCount(0);
+        }
+
+        // Choosing self then switching to unlicensed clears the incompatible seller.
+        await page
+            .getByRole("radio", { name: copy.selfSeller, exact: true })
+            .check();
+        await page
+            .getByRole("radio", { name: copy.unlicensed, exact: true })
+            .check();
+        await expect(
+            page.getByRole("radio", { name: copy.incumbent, exact: true }),
+        ).toBeVisible();
+        await expect(
+            page.getByRole("radio", { name: copy.incumbent, exact: true }),
+        ).not.toBeChecked();
+        await expect(
+            page.getByRole("radio", { name: copy.nobody, exact: true }),
+        ).toBeVisible();
+        await expect(
+            page.getByRole("radio", { name: copy.selfSeller, exact: true }),
+        ).toHaveCount(0);
+
+        // Fill remaining fields, select licensed + self, verify 390px overflow=false and server refusal focus.
+        await licensedRadio.check();
+        await page
+            .getByRole("radio", { name: copy.selfSeller, exact: true })
+            .check();
+        await page.getByRole("radio", { name: copy.tracking }).check();
+        await page.getByLabel(copy.panelCap).fill("10");
+        await page.getByLabel(copy.exportLimit, { exact: true }).fill("8");
+        await page.getByLabel(copy.prodStart).fill("2025-10-01");
+        const overflow = await page.evaluate(
+            () => document.documentElement.scrollWidth > window.innerWidth,
+        );
+        expect(overflow).toBe(false);
+
+        // First server refusal targets licence_kind and links its field error via aria-describedby.
+        await page.getByRole("button", { name: copy.submit }).click();
+        await expect(
+            page.getByText(
+                "Choose whether the plant is licensed or unlicensed.",
+            ),
+        ).toBeVisible();
+        await expect(licensedRadio).toBeFocused();
+        const licenceDescribedId =
+            await licensedRadio.getAttribute("aria-describedby");
+        expect(licenceDescribedId).toBeTruthy();
+        await expect(page.locator(`#${licenceDescribedId}`)).toHaveText(
+            "Choose whether the plant is licensed or unlicensed.",
+        );
+
+        await page.getByRole("button", { name: copy.submit }).click();
+        await expect(
+            page.getByText("Choose who sells the electricity."),
+        ).toBeVisible();
+        const sellerRadio = page.getByRole("radio", {
+            name: copy.selfSeller,
+            exact: true,
+        });
+        await expect(sellerRadio).toBeFocused();
+        const describedId = await sellerRadio.getAttribute("aria-describedby");
+        expect(describedId).toBeTruthy();
+        await expect(page.locator(`#${describedId}`)).toHaveText(
+            "Choose who sells the electricity.",
+        );
+
+        await page.getByRole("button", { name: copy.submit }).click();
+        await expect.poll(() => submitted.length).toBe(3);
+        expect(submitted[2]).toMatchObject({
+            licence_kind: "licensed",
+            seller: "self",
         });
     });
-    const { eic, save } = await openSettings(page);
-    const mistyped = page.getByText(mistypedCode, { exact: true });
-    await eic.fill("40W0000000000025");
-    await expect(mistyped).toHaveCount(0);
-    await save.click();
-    await expect(eic).toBeFocused();
-    await expect(mistyped).toBeVisible();
-    await expect(eic).toHaveAttribute("aria-invalid", "true");
-    await eic.press("Enter");
-    await expect(mistyped).toBeVisible();
-    await eic.fill("40W0000000000014");
-    await expect(mistyped).toHaveCount(0);
-    await save.click();
-    await expect.poll(() => bodies.length).toBe(1);
-    expect(bodies[0]).toMatchObject({ eic: "40W0000000000014" });
-});
+}

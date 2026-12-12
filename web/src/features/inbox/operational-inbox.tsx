@@ -9,7 +9,7 @@ import { serverTrim, useAttempt } from "@/lib/idempotency";
 import { MISSING } from "@/lib/format/number";
 import { isPartial, type Effect } from "@/lib/outages";
 import { useFormat } from "@/lib/format/use-format";
-import { qualityOf } from "@/lib/production";
+import { qualityOf, revertOutcome } from "@/lib/production";
 import type { components } from "@/lib/schema";
 import {
     ActionForm,
@@ -20,6 +20,7 @@ import {
     formText,
 } from "@/ui/form";
 import { usePageTitle } from "@/ui/page-title";
+import { useRevertOutcomeText } from "@/ui/revert-outcome";
 import { Notice, ReadFailed, RefreshFailed } from "@/ui/ui";
 import { StatusTag, useLabel } from "@/ui/vocabulary";
 import { useWorkspaceMembership } from "@/features/workspace/workspace-shell";
@@ -666,6 +667,7 @@ function ProductionProposal({
 }) {
     const t = useTranslations("ChangeRequests");
     const format = useFormat();
+    const revertText = useRevertOutcomeText();
     const ValueHeading = Heading === "h3" ? "h4" : "h5";
     const evidenceTime = (value: string) => format.zonedTime(value, timezone);
     return (
@@ -674,22 +676,14 @@ function ProductionProposal({
                 {evidenceTime(row.starts_at)} –{" "}
                 {format.zonedClock(row.ends_at, timezone)}
             </Heading>
-            {row.action === "revert" &&
-                (row.proposed ? (
-                    <p>
-                        {t("revertToProvider", {
-                            value: format.recordedQuantity(
-                                row.proposed.energy_mwh,
-                                "MWh",
-                            ),
-                        })}
+            {row.action === "revert" && (
+                <>
+                    <p>{t("revert")}</p>
+                    <p className="fine">
+                        {revertText(revertOutcome(row.proposed))}
                     </p>
-                ) : (
-                    <>
-                        <p>{t("revert")}</p>
-                        <p className="fine">{t("revertLeavesEmpty")}</p>
-                    </>
-                ))}
+                </>
+            )}
             <div className="proposal-values">
                 <div>
                     <ValueHeading>

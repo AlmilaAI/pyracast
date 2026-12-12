@@ -494,6 +494,55 @@
         },
         "PlantEditBlock": {
             "suspended": "The plant is suspended, so its technical details cannot be changed. Write to Pyracast: {contact}"
+        },
+        "LicenceKind": {
+            "licensed": "Licensed",
+            "unlicensed": "Unlicensed"
+        },
+        "SellerKind": {
+            "self": "The plant's own company",
+            "incumbent_supplier": "Incumbent supplier",
+            "aggregator": "Aggregator",
+            "none": "Nobody — all used on site",
+            "other": "Other"
+        },
+        "SchemeKind": {
+            "market": "Free market",
+            "yekdem": "YEKDEM",
+            "yeka": "YEKA",
+            "unlicensed_purchase": "Unlicensed surplus purchase",
+            "other": "Other"
+        },
+        "GridLevel": {
+            "transmission": "Transmission (TEİAŞ)",
+            "distribution": "Distribution"
+        },
+        "SubscriberGroup": {
+            "industrial": "Industrial",
+            "public_private_services": "Public & private services (commercial)",
+            "agricultural": "Agricultural",
+            "residential": "Residential",
+            "lighting": "Lighting",
+            "other": "Other"
+        },
+        "VoltageLevel": {
+            "low": "Low voltage (LV)",
+            "medium": "Medium voltage (MV)",
+            "high": "High voltage (HV)"
+        },
+        "TariffTimeStructure": {
+            "single_rate": "Single-rate",
+            "time_of_use": "Three-rate (time-of-use)"
+        },
+        "ValueSource": {
+            "declared": "Declared",
+            "derived": "Derived",
+            "assumed": "Assumed"
+        },
+        "RegimeWarning": {
+            "aggregator_before_ten_years": "An unlicensed plant can join an aggregator's portfolio only after its ten-year purchase period ends.",
+            "aggregator_over_100_mw": "If more than 100 MW of electrical installed power is in operation, a licensed plant cannot join an aggregator's portfolio.",
+            "aggregator_with_balance_group": "This plant's imbalance is carried by the aggregator, not by your company's balance group."
         }
     }
 }

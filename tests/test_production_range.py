@@ -104,7 +104,9 @@ def enabled_feed(
     system.member.save(update_fields=("email",))
     EmailAddress.objects.create(user=system.member, email=system.member.email, verified=True)
     validate_binding(system.admin, system.binding.pk, FakeAdapter(), NOW - timedelta(hours=1))
-    approve_region(system.admin, system.region.pk, system.binding.pk, NOW)
+    approve_region(
+        system.admin, system.region.pk, system.binding.pk, NOW, verified_market_code=False
+    )
     plant = create_plant(
         Member(system.member),
         system.tenant.pk,
@@ -126,6 +128,7 @@ def enabled_feed(
         connection=connection,
         revision=connection.revision,
         meter_period_start=connection.revision,
+        code_run_start=connection.revision,
         provider_plant_id=connection.provider_plant_id,
         eic=connection.eic,
         connected_at=now,
@@ -256,7 +259,7 @@ def test_one_settlement_directory_read_enriches_only_current_eligible_feeds(
         PlantParameters(production_start=date(2026, 11, 20), name="Other"),
         Values(100, 130, MARKET_DAY),
     )
-    approve_region(system.admin, region.pk, None, AFTERNOON)
+    approve_region(system.admin, region.pk, None, AFTERNOON, verified_market_code=False)
     plant.refresh_from_db()
     assert plant.current_configuration_id is not None
     second = EpiasConnection.objects.create(
@@ -270,6 +273,7 @@ def test_one_settlement_directory_read_enriches_only_current_eligible_feeds(
         connection=second,
         revision=second.revision,
         meter_period_start=second.revision,
+        code_run_start=second.revision,
         provider_plant_id=second.provider_plant_id,
         eic=second.eic,
         connected_at=AFTERNOON,

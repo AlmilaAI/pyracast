@@ -8,6 +8,7 @@ import type { Vocabulary } from "@/lib/vocabulary";
 import { useFormat } from "@/lib/format/use-format";
 import { serverTrim, useAttempt } from "@/lib/idempotency";
 import { ControlField, UnconfirmedNotice, WriteFailure } from "@/ui/form";
+import { useRevertOutcomeText } from "@/ui/revert-outcome";
 import { Notice } from "@/ui/ui";
 import { useLabel } from "@/ui/vocabulary";
 import type { Interval } from "./model";
@@ -64,6 +65,7 @@ export function ProposalDraft({
     const format = useFormat();
     const draftDay = format.day(draft.day);
     const label = useLabel();
+    const revertText = useRevertOutcomeText();
     const attempt = useAttempt<ProposalBody>();
     const headingId = useId();
     const heldId = useId();
@@ -158,14 +160,13 @@ export function ProposalDraft({
                                 <strong>{interval}</strong>{" "}
                                 {item.action === "set"
                                     ? `${format.recordedQuantity(item.energy, "MWh")} · ${label("ObservationQuality", item.quality)}`
-                                    : item.outcome.kind === "restore"
-                                      ? t("stagedProviderReading", {
-                                            energy: format.recorded(
-                                                item.outcome.energy,
-                                            ),
-                                        })
-                                      : history("remove_correction")}
+                                    : history("remove_correction")}
                             </span>
+                            {item.action === "revert" && (
+                                <span className="fine">
+                                    {revertText(item.outcome)}
+                                </span>
+                            )}
                             {controls.stale.has(item.key) && (
                                 <span className="field-error">
                                     {controls.held.has(item.key)

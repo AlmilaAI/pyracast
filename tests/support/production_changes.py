@@ -52,7 +52,7 @@ def provider(system: System, plant: Plant) -> EpiasConnection:
         plant=plant,
         provider_plant_id=2,
         settlement_plant_id=77,
-        eic="EIC",
+        eic="40X000000000001R",
         name="Plant",
         connected_by=system.member,
     )

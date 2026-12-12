@@ -38,12 +38,13 @@ def test_the_plant_declaration_is_validated_and_versioned_in_api() -> None:
     configuration = plant["current_configuration"]
     assert plant["parameters"]["mounting_type"] == "fixed"
     assert plant["capacity"]["rows"][0]["arrays"][0]["mount"] == "fixed"
-    assert configuration["eic"] == ""
+    assert "eic" not in configuration
+    assert plant["market_code"] is None
     values = {
         "name": "Fixed PV",
         "mounting_type": "fixed",
         "production_start": configuration["production_start"],
-        "eic": "40W0000000000014",
+        "inverter_capacity_mw": 95,
         "expected_revision": plant["parameters_revision"],
     }
     detail = f"{base}{plant['id']}/"
@@ -54,13 +55,14 @@ def test_the_plant_declaration_is_validated_and_versioned_in_api() -> None:
     fixed = fixed_body["current_configuration"]
     assert fixed_body["parameters"]["mounting_type"] == "fixed"
     assert fixed_body["capacity"]["rows"][0]["arrays"][0]["mount"] == "fixed"
-    assert fixed["eic"] == "40W0000000000014"
-    assert fixed_body["capacity"] == plant["capacity"]
-    assert fixed_body["parameters"]["inverter_capacity_mw"] is None
-    assert fixed_body["capacity"]["rows"][0]["inverter_capacity_mw"] is None
+    assert "eic" not in fixed
+    assert fixed_body["capacity"]["revision"] == plant["capacity"]["revision"] + 1
+    assert fixed_body["parameters"]["inverter_capacity_mw"] == 95
+    assert fixed_body["capacity"]["rows"][0]["inverter_capacity_mw"] == 95
     for invalid in (
         {"mounting_type": "unknown"},
         {"mounting_type": "dual_axis"},
+        {"eic": "40W0000000000014"},
         {"eic": "123"},
         {"surface_tilt_degrees": 91},
         {"surface_azimuth_degrees": 360},
@@ -69,16 +71,24 @@ def test_the_plant_declaration_is_validated_and_versioned_in_api() -> None:
         assert response.status_code == 400, response.content
         assert client.get(base).json()["results"][0]["current_configuration"]["id"] == fixed["id"]
     response = client.put(
-        detail, values | {"mounting_type": "tracking", "eic": ""}, content_type="application/json"
+        detail,
+        values
+        | {
+            "mounting_type": "tracking",
+            "inverter_capacity_mw": None,
+            "measurement_basis": "ac_generation",
+        },
+        content_type="application/json",
     )
     assert response.status_code == 200, response.content
     tracking_body = response.json()
     tracking = tracking_body["current_configuration"]
     assert tracking_body["parameters"]["mounting_type"] == "tracking"
     assert tracking_body["capacity"]["rows"][0]["arrays"][0]["mount"] == "single_axis"
-    assert tracking["eic"] == ""
+    assert tracking_body["parameters"]["inverter_capacity_mw"] is None
+    assert tracking["measurement_basis"] == "ac_generation"
     assert tracking["revision"] == fixed["revision"] + 1
-    assert tracking_body["capacity"]["revision"] == plant["capacity"]["revision"] + 1
+    assert tracking_body["capacity"]["revision"] == fixed_body["capacity"]["revision"] + 1
 
 
 def test_settings_save_after_forecast_enrollment_adds_one_capacity_revision() -> None:
@@ -96,6 +106,8 @@ def test_settings_save_after_forecast_enrollment_adds_one_capacity_revision() ->
             "measurement_basis": "net_export",
             "mounting_type": "tracking",
             "production_start": "2025-01-01",
+            "licence_kind": "licensed",
+            "seller": "self",
         },
         content_type="application/json",
     )
@@ -110,7 +122,6 @@ def test_settings_save_after_forecast_enrollment_adds_one_capacity_revision() ->
             "name": "Browser plant",
             "mounting_type": "fixed",
             "production_start": "2024-12-31",
-            "eic": "",
             "inverter_capacity_mw": 100,
             "measurement_basis": "net_export",
             "expected_revision": created_body["parameters_revision"],
@@ -161,6 +172,8 @@ def test_new_plant_forecast_reports_unavailable_history_without_rejecting_capaci
             "measurement_basis": "net_export",
             "mounting_type": "fixed",
             "production_start": plant_today(),
+            "licence_kind": "licensed",
+            "seller": "self",
         },
         content_type="application/json",
     )
@@ -401,3 +414,64 @@ def test_openapi_exposes_only_the_plant_forecast_component() -> None:
     assert "ForecastOutput" not in components
     assert "regional_irradiance" not in components["PlantForecastOutput"]["properties"]
     assert "binding_id" not in components["PlantForecastOutput"]["properties"]
+
+
+def test_plant_creation_requires_regime_answers_and_accepts_optional_feeds_consumer() -> None:
+    system = make_system()
+    client = Client()
+    client.force_login(system.member)
+    base = f"/api/tenants/{system.tenant.pk}/regions/{system.region.pk}/plants/"
+    payload = {
+        "name": "Direct Regime Plant",
+        "dc_capacity_mw": 10.0,
+        "export_limit_mw": 8.0,
+        "measurement_basis": "net_export",
+        "mounting_type": "fixed",
+        "production_start": plant_today().isoformat(),
+    }
+
+    missing = client.post(base, payload, content_type="application/json")
+    assert missing.status_code == 400
+    assert "licence_kind" in missing.json()["fields"]
+    assert "seller" in missing.json()["fields"]
+
+    mismatched = client.post(
+        base,
+        {**payload, "licence_kind": "licensed", "seller": "none"},
+        content_type="application/json",
+    )
+    assert mismatched.status_code == 400
+    assert "seller" in mismatched.json()["fields"]
+
+    licensed_consumer = client.post(
+        base,
+        {
+            **payload,
+            "licence_kind": "licensed",
+            "seller": "self",
+            "feeds_consumer_at_connection_point": False,
+        },
+        content_type="application/json",
+    )
+    assert licensed_consumer.status_code == 400
+    assert "feeds_consumer_at_connection_point" in licensed_consumer.json()["fields"]
+
+    created = client.post(
+        base,
+        {
+            **payload,
+            "licence_kind": "unlicensed",
+            "seller": "incumbent_supplier",
+            "feeds_consumer_at_connection_point": False,
+        },
+        content_type="application/json",
+    )
+    assert created.status_code == 201, created.content
+    regime = created.json()["regime"]
+    assert regime["revision"] == 1
+    row = regime["rows"][0]
+    assert row["first_day"] == plant_today().isoformat()
+    assert row["licence_kind"] == "unlicensed"
+    assert row["seller"] == "incumbent_supplier"
+    assert row["feeds_consumer_at_connection_point"] is False
+    assert row["field_sources"]["feeds_consumer_at_connection_point"] == "declared"

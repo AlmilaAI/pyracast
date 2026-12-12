@@ -182,7 +182,9 @@ class ForecastDays:
 def seed_forecast_days(system: System) -> ForecastDays:
     now = timezone.now()
     validate_binding(system.admin, system.binding.pk, FakeAdapter(), now)
-    job = approve_region(system.admin, system.region.pk, system.binding.pk, now).job
+    job = approve_region(
+        system.admin, system.region.pk, system.binding.pk, now, verified_market_code=False
+    ).job
     assert job is not None
     assert collect(job.pk, FixtureProvider(), calculate, timezone.now())
     today = job.target_date - timedelta(days=1)

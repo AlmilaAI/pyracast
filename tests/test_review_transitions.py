@@ -53,7 +53,6 @@ KEEP_BINDING = {S.APPROVED, S.SUSPENDED}
 CHANGED_VALUES: dict[str, object] = {
     "measurement_basis": "ac_generation",
     "production_start": date(2025, 10, 23),
-    "eic": "48W0000000001234",
 }
 
 
@@ -186,8 +185,12 @@ def test_a_repeated_approval_reports_that_nothing_changed() -> None:
     submitted_plant(system)
     validate_binding(system.admin, system.binding.pk, FakeAdapter(), NOW)
 
-    first = approve_region(system.admin, system.region.pk, system.binding.pk, NOW)
-    second = approve_region(system.admin, system.region.pk, system.binding.pk, NOW)
+    first = approve_region(
+        system.admin, system.region.pk, system.binding.pk, NOW, verified_market_code=False
+    )
+    second = approve_region(
+        system.admin, system.region.pk, system.binding.pk, NOW, verified_market_code=False
+    )
 
     assert (first.changed, second.changed) == (True, False)
     assert first.job is not None
@@ -201,7 +204,9 @@ def test_a_rejected_plant_is_not_approved_by_a_program_caller() -> None:
     decide_review(system.admin, system.region.pk, ReviewDecision.REJECT, reason=REASON)
 
     with pytest.raises(ConflictError):
-        approve_region(system.admin, system.region.pk, system.binding.pk, NOW)
+        approve_region(
+            system.admin, system.region.pk, system.binding.pk, NOW, verified_market_code=False
+        )
 
     assert Region.objects.get(pk=system.region.pk).status == S.REJECTED
 
@@ -231,7 +236,14 @@ def test_an_edit_committed_while_approval_waits_for_the_plant_lock_refuses_the_a
             with connection.cursor() as cursor:
                 cursor.execute("SELECT pg_backend_pid()")
                 approver_pid.extend(cursor.fetchone() or ())
-            return approve_region(system.admin, system.region.pk, system.binding.pk, NOW, seen=seen)
+            return approve_region(
+                system.admin,
+                system.region.pk,
+                system.binding.pk,
+                NOW,
+                seen=seen,
+                verified_market_code=False,
+            )
         except ConflictError as error:
             return error
         finally:
@@ -241,7 +253,7 @@ def test_an_edit_committed_while_approval_waits_for_the_plant_lock_refuses_the_a
     try:
         with transaction.atomic():
             Region.objects.select_for_update().get(pk=system.region.pk)
-            PlantSubmission.objects.filter(plant=plant).update(eic="40W0000000000014")
+            PlantSubmission.objects.filter(plant=plant).update(measurement_basis="ac_generation")
             outcome = pool.submit(approve)
             for _ in range(1000):
                 if approver_pid and _blocked(approver_pid[0]):
@@ -288,7 +300,14 @@ def test_approval_observes_a_validation_refusal_committed_while_it_waits() -> No
                 row = cursor.fetchone()
                 assert row is not None
                 worker_pid.put(int(row[0]))
-            approve_region(system.admin, system.region.pk, system.binding.pk, NOW, seen=seen)
+            approve_region(
+                system.admin,
+                system.region.pk,
+                system.binding.pk,
+                NOW,
+                seen=seen,
+                verified_market_code=False,
+            )
         finally:
             connections.close_all()
 
@@ -349,3 +368,238 @@ def test_an_unknown_review_decision_is_refused() -> None:
 
     with pytest.raises(ValidationError, match=r"Choose a review decision\."):
         decide_review(system.admin, system.region.pk, "approve", reason=REASON)
+
+
+def test_regime_and_site_changes_alter_declaration_fingerprint_and_refuse_approval() -> None:
+    from datetime import timedelta
+
+    from django.test import Client
+
+    from pyracast.plants.approval import DECLARATION_CHANGED
+    from tests.support.domain import plant_today
+
+    system = make_system()
+    plant = submitted_plant(system)
+    validate_binding(system.admin, system.binding.pk, FakeAdapter(), NOW)
+    client = Client()
+    client.force_login(system.member)
+    url = f"/api/tenants/{system.tenant.pk}/regions/{system.region.pk}/plants/{plant.pk}/regime/"
+    day1 = (plant_today() - timedelta(days=20)).isoformat()
+    day2 = (plant_today() - timedelta(days=15)).isoformat()
+
+    base_payload: dict[str, object] = {
+        "operation": "add",
+        "revision": None,
+        "first_day": day1,
+        "licence_kind": "unlicensed",
+        "seller": "incumbent_supplier",
+        "connection_power_mw": None,
+        "scheme": "unlicensed_purchase",
+        "has_scheme_addition": None,
+        "feeds_consumer_at_connection_point": None,
+        "consumption_sites": [],
+    }
+    created = client.post(url, base_payload, content_type="application/json")
+    assert created.status_code == 200, created.content
+    baseline = declaration_fingerprint(system.region.pk)
+    seen = review_snapshot(system.region.pk)
+
+    # Cover null -> 0.0, null -> False, first_day, feeds_consumer, and site same_metering_point.
+    mutations: list[dict[str, object]] = [
+        {"connection_power_mw": 0.0},
+        {"has_scheme_addition": False},
+        {"first_day": day2},
+        {"feeds_consumer_at_connection_point": False},
+        {
+            "feeds_consumer_at_connection_point": True,
+            "consumption_sites": [{"name": "Factory", "same_metering_point": None}],
+        },
+        {
+            "feeds_consumer_at_connection_point": True,
+            "consumption_sites": [{"name": "Factory", "same_metering_point": False}],
+        },
+    ]
+    revision = 1
+    previous_hash = baseline
+    for mutation in mutations:
+        updated = client.post(
+            url,
+            {
+                **base_payload,
+                "operation": "correct",
+                "revision": revision,
+                "entry": 1,
+                **mutation,
+            },
+            content_type="application/json",
+        )
+        assert updated.status_code == 200, updated.content
+        revision = updated.json()["regime"]["revision"]
+        changed_hash = declaration_fingerprint(system.region.pk)
+        assert changed_hash != previous_hash, mutation
+        assert changed_hash != baseline, mutation
+        with pytest.raises(ConflictError) as raised:
+            approve_region(
+                system.admin,
+                system.region.pk,
+                system.binding.pk,
+                NOW,
+                seen=seen,
+                verified_market_code=True,
+            )
+        assert raised.value.message == DECLARATION_CHANGED
+        previous_hash = changed_hash
+
+    # Console grid_level correction also changes fingerprint and refuses approval.
+    from pyracast.plants.regime import correct_unlicensed_grid_level
+
+    changed_grid = correct_unlicensed_grid_level(
+        system.admin,
+        plant.pk,
+        expected_revision=revision,
+        entry=1,
+        grid_level="transmission",
+    )
+    assert changed_grid is True
+    revision += 1
+    assert declaration_fingerprint(system.region.pk) != previous_hash
+    with pytest.raises(ConflictError) as raised:
+        approve_region(
+            system.admin,
+            system.region.pk,
+            system.binding.pk,
+            NOW,
+            seen=seen,
+            verified_market_code=True,
+        )
+    assert raised.value.message == DECLARATION_CHANGED
+
+    # Re-snapshot after grid_level correction; editing seller away and back restores the hash.
+    mid_seen = review_snapshot(system.region.pk)
+    away = client.post(
+        url,
+        {
+            **base_payload,
+            "operation": "correct",
+            "revision": revision,
+            "entry": 1,
+            "seller": "none",
+            "scheme": None,
+            "feeds_consumer_at_connection_point": True,
+            "consumption_sites": [{"name": "Factory", "same_metering_point": False}],
+        },
+        content_type="application/json",
+    )
+    assert away.status_code == 200, away.content
+    revision = away.json()["regime"]["revision"]
+    assert declaration_fingerprint(system.region.pk) != mid_seen.declaration
+
+    back = client.post(
+        url,
+        {
+            **base_payload,
+            "operation": "correct",
+            "revision": revision,
+            "entry": 1,
+            "feeds_consumer_at_connection_point": True,
+            "consumption_sites": [{"name": "Factory", "same_metering_point": False}],
+        },
+        content_type="application/json",
+    )
+    assert back.status_code == 200, back.content
+    assert declaration_fingerprint(system.region.pk) == mid_seen.declaration
+    approval = approve_region(
+        system.admin,
+        system.region.pk,
+        system.binding.pk,
+        NOW,
+        seen=mid_seen,
+        verified_market_code=True,
+    )
+    assert approval.changed is True
+
+
+def test_concurrent_regime_edit_behind_region_lock_refuses_approval() -> None:
+    from datetime import timedelta
+
+    from django.test import Client
+
+    from pyracast.plants.approval import DECLARATION_CHANGED
+    from tests.support.domain import plant_today
+
+    system = make_system()
+    plant = submitted_plant(system)
+    validate_binding(system.admin, system.binding.pk, FakeAdapter(), NOW)
+    client = Client()
+    client.force_login(system.member)
+    url = f"/api/tenants/{system.tenant.pk}/regions/{system.region.pk}/plants/{plant.pk}/regime/"
+    day = (plant_today() - timedelta(days=10)).isoformat()
+    created = client.post(
+        url,
+        {
+            "operation": "add",
+            "revision": None,
+            "first_day": day,
+            "licence_kind": "licensed",
+            "seller": "self",
+        },
+        content_type="application/json",
+    )
+    assert created.status_code == 200, created.content
+    seen = review_snapshot(system.region.pk)
+    approver_pid: list[int] = []
+
+    def approve() -> object:
+        try:
+            with connection.cursor() as cursor:
+                cursor.execute("SELECT pg_backend_pid()")
+                approver_pid.extend(cursor.fetchone() or ())
+            return approve_region(
+                system.admin,
+                system.region.pk,
+                system.binding.pk,
+                NOW,
+                seen=seen,
+                verified_market_code=True,
+            )
+        except ConflictError as error:
+            return error
+        finally:
+            connections.close_all()
+
+    pool = ThreadPoolExecutor(1)
+    try:
+        with transaction.atomic():
+            Region.objects.select_for_update().get(pk=system.region.pk)
+            outcome = pool.submit(approve)
+            for _ in range(1000):
+                if approver_pid and _blocked(approver_pid[0]):
+                    break
+                time.sleep(0.01)
+            assert approver_pid
+            assert _blocked(approver_pid[0])
+            from pyracast.plants.models import PlantRegime, PlantRegimeRow, RegimeOrigin
+
+            rev2 = PlantRegime.objects.create(
+                plant=plant,
+                revision=2,
+                recorded_at=NOW,
+                actor=system.member,
+                origin=RegimeOrigin.WORKSPACE,
+            )
+            PlantRegimeRow.objects.create(
+                regime=rev2,
+                plant=plant,
+                entry=1,
+                first_day=date.fromisoformat(day),
+                licence_kind="licensed",
+                seller="aggregator",
+                field_sources={"licence_kind": "declared", "seller": "declared"},
+            )
+        result = outcome.result(timeout=10)
+    finally:
+        pool.shutdown()
+
+    assert isinstance(result, ConflictError)
+    assert result.message == DECLARATION_CHANGED
+    assert Region.objects.get(pk=system.region.pk).status == S.PENDING

@@ -11,6 +11,7 @@ from pyracast.accounts.authorization import Member, Platform
 from pyracast.forecasts.history import HISTORY_SELECTION_POLICY
 from pyracast.forecasts.models import CollectionJob, ForecastResult, ForecastSnapshot
 from pyracast.irradiance import local_day_bounds
+from pyracast.metering.plant_codes import propose_code
 from pyracast.plants.capacity import (
     Values,
     assumed_array_for_mounting,
@@ -51,10 +52,18 @@ def make_plant(
             PlantParameters(
                 production_start=date(2025, 10, 23),
                 name=labelled("Plant", label),
-                eic=eic,
             ),
             Values(100, 130, date(2025, 10, 23), mounting_type=mounting_type),
         )
+        if eic:
+            propose_code(
+                Member(system.member),
+                system.tenant.pk,
+                system.region.pk,
+                plant.pk,
+                code=eic,
+                from_creation=True,
+            )
     return system, plant
 
 

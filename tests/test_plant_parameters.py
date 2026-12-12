@@ -6,6 +6,7 @@ from threading import Barrier
 from typing import Any
 
 import pytest
+from django.conf import LazySettings
 from django.contrib.auth.models import User
 from django.core.exceptions import ValidationError
 from django.core.management import call_command
@@ -70,6 +71,8 @@ SITE: dict[str, Any] = {
     "name": "New plant",
     "latitude": 41.5,
     "longitude": 33.5,
+    "licence_kind": "licensed",
+    "seller": "self",
 }
 INF, NAN = float("inf"), float("nan")
 
@@ -197,7 +200,6 @@ CHANGES: dict[str, dict[str, Any]] = {
     "measurement_basis": {"measurement_basis": "ac_generation"},
     "mounting_type": {"mounting_type": "tracking"},
     "production_start": {"production_start": date(2025, 10, 24)},
-    "eic": {"eic": "40W0000000000014"},
 }
 
 
@@ -246,7 +248,7 @@ def test_a_plant_rejected_after_returning_to_review_keeps_an_edit_for_its_next_a
         Member(system.member), system.tenant.pk, region.pk, expected_revision=region.revision
     )
     validate_binding(system.admin, replacement.pk, FakeAdapter(), NOW)
-    approve_region(system.admin, region.pk, replacement.pk, NOW)
+    approve_region(system.admin, region.pk, replacement.pk, NOW, verified_market_code=False)
     plant.refresh_from_db()
     configuration = plant.current_configuration
     assert configuration is not None
@@ -266,8 +268,6 @@ FIELD_ERRORS: list[tuple[dict[str, Any], str]] = [
     ({"measurement_basis": "dc"}, "measurement_basis"),
     ({"mounting_type": "dual_axis"}, "mounting_type"),
     ({"mounting_type": "unknown"}, "mounting_type"),
-    ({"eic": "48W"}, "eic"),
-    ({"eic": "48W00000000012_4"}, "eic"),
 ]
 
 
@@ -314,7 +314,7 @@ def test_the_plant_command_reports_why_a_value_was_refused() -> None:
 def test_the_plant_command_help_says_a_revision_replaces_every_value_without_a_check() -> None:
     parser = ConfigurePlant().create_parser("manage.py", "configure_plant")
     text = " ".join(parser.format_help().split())
-    assert "replaces every value" in text
+    assert "replaces technical values" in text
     assert "Without --expected-revision it overwrites" in text
 
 
@@ -879,6 +879,8 @@ def test_customer_onboarding_and_put_write_assumed_layout_and_propagate_ac() -> 
             "production_start": START.isoformat(),
             "dc_capacity_mw": 120.0,
             "export_limit_mw": 90.0,
+            "licence_kind": "licensed",
+            "seller": "self",
         },
         content_type="application/json",
     )
@@ -897,6 +899,8 @@ def test_customer_onboarding_and_put_write_assumed_layout_and_propagate_ac() -> 
             "production_start": START.isoformat(),
             "dc_capacity_mw": 120.0,
             "export_limit_mw": 90.0,
+            "licence_kind": "licensed",
+            "seller": "self",
         },
         content_type="application/json",
     )
@@ -1245,3 +1249,111 @@ def test_customer_put_ac_propagation_collapses_adjacent_equal_rows(
     assert rows[0]["entry"] == 1
     assert rows[0]["first_day"] == START.isoformat()
     assert rows[0]["inverter_capacity_mw"] == 130.0
+
+
+def test_configure_plant_and_fixture_demo_take_optional_regime_flags(
+    settings: LazySettings,
+) -> None:
+    from pyracast.plants.models import PlantRegime, PlantRegimeEvidence
+
+    # 1. configure_plant without regime flags creates an undeclared plant.
+    system_undeclared = make_system()
+    call_command(
+        "configure_plant",
+        username=system_undeclared.member.username,
+        region_id=system_undeclared.region.pk,
+        name="CLI Undeclared",
+        dc_capacity_mw=10.0,
+        export_limit_mw=8.0,
+        mounting_type="fixed",
+        production_start=START,
+    )
+    plant_undeclared = Plant.objects.get(region=system_undeclared.region)
+    assert not PlantRegime.objects.filter(plant=plant_undeclared).exists()
+
+    # Half-specified pair or passing regime flags with --plant-id raises CommandError.
+    with pytest.raises(CommandError):
+        call_command(
+            "configure_plant",
+            username=system_undeclared.member.username,
+            region_id=system_undeclared.region.pk,
+            plant_id=plant_undeclared.pk,
+            name="CLI Undeclared",
+            mounting_type="fixed",
+            production_start=START,
+            licence_kind="licensed",
+            seller="self",
+        )
+
+    system_half = make_system(label="half")
+    with pytest.raises(CommandError):
+        call_command(
+            "configure_plant",
+            username=system_half.member.username,
+            region_id=system_half.region.pk,
+            name="CLI Half",
+            dc_capacity_mw=10.0,
+            export_limit_mw=8.0,
+            mounting_type="fixed",
+            production_start=START,
+            licence_kind="licensed",
+        )
+    assert not Plant.objects.filter(region=system_half.region).exists()
+
+    # Both flags create regime revision 1 starting on production_start.
+    call_command(
+        "configure_plant",
+        username=system_half.member.username,
+        region_id=system_half.region.pk,
+        name="CLI Declared",
+        dc_capacity_mw=10.0,
+        export_limit_mw=8.0,
+        mounting_type="fixed",
+        production_start=START,
+        licence_kind="licensed",
+        seller="self",
+    )
+    plant_declared = Plant.objects.get(region=system_half.region)
+    regime = PlantRegime.objects.get(plant=plant_declared, revision=1)
+    row = regime.rows.get()
+    assert row.first_day == START
+    assert row.licence_kind == "licensed"
+    assert row.seller == "self"
+
+    # 2. fixture_demo without flags creates no regime; with both flags creates revision 1,
+    # records development evidence and approves cleanly.
+    settings.DEBUG = True
+    op_undeclared = User.objects.create_user(
+        username="fixture-op-undeclared",
+        email="fixture-u@example.com",
+        is_superuser=True,
+        is_staff=True,
+    )
+    call_command("fixture_demo", username=op_undeclared.username)
+    undeclared_demo = Plant.objects.get(
+        region__tenant__name=f"Fixture demonstration (user {op_undeclared.pk})"
+    )
+    assert not PlantRegime.objects.filter(plant=undeclared_demo).exists()
+
+    operator = User.objects.create_user(
+        username="fixture-op",
+        email="fixture@example.com",
+        is_superuser=True,
+        is_staff=True,
+    )
+    with pytest.raises(CommandError):
+        call_command("fixture_demo", username=operator.username, licence_kind="licensed")
+    call_command(
+        "fixture_demo",
+        username=operator.username,
+        licence_kind="licensed",
+        seller="self",
+    )
+    demo_plant = Plant.objects.get(
+        region__tenant__name=f"Fixture demonstration (user {operator.pk})"
+    )
+    assert PlantRegime.objects.filter(plant=demo_plant, revision=1).exists()
+    assert PlantRegimeEvidence.objects.filter(
+        plant=demo_plant, reference="fixture-development-only"
+    ).exists()
+    assert demo_plant.region.status == "approved"

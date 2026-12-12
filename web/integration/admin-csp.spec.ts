@@ -95,30 +95,37 @@ test("an MFA administrator reviews plants and operations on desktop and mobile u
     await expect(
         production.getByText("Not connected", { exact: true }),
     ).toBeVisible();
-    await expect(production.getByRole("button")).toHaveCount(0);
+    await expect(production.getByRole("button")).toHaveText([
+        "Propose code (EF1)",
+    ]);
     await expect(page.getByLabel("EPİAŞ plant ID")).toHaveCount(0);
     await checkPage(page, testInfo, "admin-plant-desktop");
 
-    await test.step("reconnect is reachable at phone and desktop widths in both languages", async () => {
+    await test.step("check again is reachable at phone and desktop widths in both languages", async () => {
         const recovery = `/admin/plants/${process.env.BROWSER_PRODUCTION_REGION!}/`;
         await page.goto(recovery);
         for (const labels of [
             {
                 row: "Production data",
+                connection: "EPİAŞ production connection",
                 state: "Disconnected",
-                action: "Reconnect",
+                action: "Check again",
                 switchTo: "Türkçe",
             },
             {
                 row: "Üretim verisi",
+                connection: "EPİAŞ üretim bağlantısı",
                 state: "Bağlantı kesildi",
-                action: "Yeniden bağla",
+                action: "Yeniden kontrol et",
                 switchTo: "English",
             },
         ]) {
             const row = page.getByRole("region", { name: labels.row });
+            const connection = page.getByRole("region", {
+                name: labels.connection,
+            });
             const state = row.getByText(labels.state, { exact: true });
-            const action = row.getByRole("button", {
+            const action = connection.getByRole("button", {
                 name: labels.action,
                 exact: true,
             });
@@ -156,15 +163,20 @@ test("an MFA administrator reviews plants and operations on desktop and mobile u
             await page.keyboard.press("Tab");
             await page.keyboard.press("Shift+Tab");
             await expect(action).toBeFocused();
-            await expect(row.locator("button:focus-visible")).toHaveCount(1);
+            await expect(
+                connection.locator("button:focus-visible"),
+            ).toHaveCount(1);
             await page
                 .getByRole("button", { name: labels.switchTo, exact: true })
                 .click();
         }
         await page.setViewportSize({ width: 390, height: 850 });
         const row = page.getByRole("region", { name: "Production data" });
-        await row
-            .getByRole("button", { name: "Reconnect", exact: true })
+        const connection = page.getByRole("region", {
+            name: "EPİAŞ production connection",
+        });
+        await connection
+            .getByRole("button", { name: "Check again", exact: true })
             .click();
         await expect(page).toHaveURL(`${recovery}#production-data-title`);
         await expect(
@@ -174,7 +186,10 @@ test("an MFA administrator reviews plants and operations on desktop and mobile u
             row.getByText("Checking EIC", { exact: true }),
         ).toBeInViewport();
         await expect(
-            row.getByRole("button", { name: "Reconnect", exact: true }),
+            connection.getByRole("button", {
+                name: "Check again",
+                exact: true,
+            }),
         ).toHaveCount(0);
         await page.goto(`/admin/plants/${process.env.BROWSER_REVIEW_REGION!}/`);
         await page.setViewportSize({ width: 1440, height: 1000 });
@@ -248,7 +263,9 @@ test("an MFA administrator reviews plants and operations on desktop and mobile u
     await expect(
         production.getByText("Not connected", { exact: true }),
     ).toBeVisible();
-    await expect(production.getByRole("button")).toHaveCount(0);
+    await expect(production.getByRole("button")).toHaveText([
+        "Propose code (EF1)",
+    ]);
     await expect(
         page.getByRole("region", {
             name: "EPİAŞ production connection",

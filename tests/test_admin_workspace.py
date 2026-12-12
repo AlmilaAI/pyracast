@@ -796,13 +796,13 @@ def test_setup_page_shows_the_values_approval_activates_and_marks_a_waiting_subm
         production_start=plant_today(),
         plant=plant,
         submitted_by=system.member,
-        eic="40W0000000000014",
+        measurement_basis="ac_generation",
     )
     client, _ = verified_admin()
     url = reverse("admin:workspace_plant", args=(system.region.pk,))
     page = client.get(url).content
     assert b'<td data-label="Panel capacity (MWp)">130</td>' in page
-    assert b"40W0000000000014" not in page
+    assert b"Inverter output" not in page
     assert b'<span class="badge">In review</span>' not in page
     set_review_status(Region.objects.get(pk=system.region.pk), RegionStatus.PENDING)
     revise_plant(
@@ -813,11 +813,11 @@ def test_setup_page_shows_the_values_approval_activates_and_marks_a_waiting_subm
         PlantParameters(
             production_start=declared_start(plant),
             name=plant.name,
-            eic="40W0000000000022",
+            measurement_basis="ac_generation",
         ),
     )
     page = client.get(url).content
-    assert b"<dt>EIC code</dt><dd>40W0000000000022</dd>" in page
+    assert b"<dt>Meter point</dt><dd>Inverter output</dd>" in page
     assert b'<td data-label="Panel capacity (MWp)">130</td>' in page
     assert b'<span class="badge">In review</span>' in page
 

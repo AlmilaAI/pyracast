@@ -45,13 +45,15 @@ from pyracast.incidents.detection_state import (
 from pyracast.incidents.models import OutageCandidate, PlantIncident
 from pyracast.incidents.operations import save_incident
 from pyracast.metering.models import (
-    EicLookup,
     EicVerification,
     EpiasCollectionJob,
+    EpiasConnection,
     EpiasConnectionRevision,
     EpiasSnapshot,
     MarketAccount,
     OfficialScheduleJob,
+    PlantCodeProposal,
+    ProposalResolution,
     ScheduleDiscoveryJob,
 )
 from pyracast.metering.official_schedule_models import (
@@ -82,8 +84,12 @@ from pyracast.plants.models import (
     PlantCapacityArray,
     PlantCapacityRow,
     PlantConfiguration,
+    PlantConsumptionSite,
     PlantEvent,
     PlantProductionPlan,
+    PlantRegime,
+    PlantRegimeEvidence,
+    PlantRegimeRow,
     PlantSubmission,
     ProductionObservation,
     ProductionPlanSource,
@@ -335,25 +341,41 @@ def _epias_snapshot(monkeypatch: pytest.MonkeyPatch) -> EpiasSnapshot:
     return archive_source(connected(monkeypatch)[2], "realtime_generation", {0: "1"})
 
 
-def _eic_lookup(monkeypatch: pytest.MonkeyPatch) -> EicLookup:
+def _plant_code_proposal(monkeypatch: pytest.MonkeyPatch) -> PlantCodeProposal:
     _, plant = make_plant(monkeypatch)
-    return EicLookup.objects.create(
+    return PlantCodeProposal.objects.create(
         plant=plant,
-        parameters_revision=plant.parameters_revision,
         eic="48W0000000001234",
         available_at=NOW,
     )
 
 
+def _retired_plant_code_proposal(monkeypatch: pytest.MonkeyPatch) -> PlantCodeProposal:
+    _, plant = make_plant(monkeypatch)
+    return PlantCodeProposal.objects.create(
+        plant=plant,
+        eic="48W0000000001234",
+        available_at=NOW,
+        retired_at=NOW,
+        resolution=ProposalResolution.WITHDRAWN,
+    )
+
+
+def _epias_connection_disabled(monkeypatch: pytest.MonkeyPatch) -> EpiasConnection:
+    _, _, linked = connected(monkeypatch)
+    EpiasConnection.objects.filter(pk=linked.pk).update(enabled=False)
+    linked.refresh_from_db()
+    return linked
+
+
 def _eic_verification(monkeypatch: pytest.MonkeyPatch) -> EicVerification:
-    lookup = _eic_lookup(monkeypatch)
+    proposal = _plant_code_proposal(monkeypatch)
     return EicVerification.objects.create(
-        lookup=lookup,
+        lookup=proposal,
         operator=User.objects.create(username="operator", is_staff=True, is_superuser=True),
         action="connect",
-        expected_eic=lookup.eic,
+        expected_eic=proposal.eic,
         provider_plant_id=1,
-        parameters_revision=lookup.parameters_revision,
         available_at=NOW,
     )
 
@@ -475,6 +497,60 @@ def _plant_capacity_array(monkeypatch: pytest.MonkeyPatch) -> models.Model:
     return PlantCapacityArray.objects.filter(
         row__capacity=capacity_of(make_plant(monkeypatch)[1])
     ).earliest("pk")
+
+
+def _plant_regime(monkeypatch: pytest.MonkeyPatch) -> PlantRegime:
+    system, plant = make_plant(monkeypatch)
+    return PlantRegime.objects.create(
+        plant=plant,
+        revision=1,
+        recorded_at=NOW,
+        actor=system.member,
+        origin="workspace",
+    )
+
+
+def _plant_regime_row(monkeypatch: pytest.MonkeyPatch) -> PlantRegimeRow:
+    regime = _plant_regime(monkeypatch)
+    return PlantRegimeRow.objects.create(
+        regime=regime,
+        plant=regime.plant,
+        entry=1,
+        first_day=NOW.date(),
+        licence_kind="unlicensed",
+        seller="incumbent_supplier",
+        grid_level="distribution",
+        feeds_consumer_at_connection_point=True,
+        field_sources={
+            "licence_kind": "declared",
+            "seller": "declared",
+            "grid_level": "assumed",
+            "feeds_consumer_at_connection_point": "declared",
+        },
+    )
+
+
+def _plant_consumption_site(monkeypatch: pytest.MonkeyPatch) -> PlantConsumptionSite:
+    row = _plant_regime_row(monkeypatch)
+    return PlantConsumptionSite.objects.create(
+        regime_row=row,
+        plant=row.plant,
+        position=1,
+        name="Main Factory",
+        field_sources={"name": "declared"},
+    )
+
+
+def _plant_regime_evidence(monkeypatch: pytest.MonkeyPatch) -> PlantRegimeEvidence:
+    system, plant = make_plant(monkeypatch)
+    return PlantRegimeEvidence.objects.create(
+        plant=plant,
+        kind="epdk_licence",
+        reference="EU-1",
+        note="",
+        checked_by=system.admin,
+        checked_at=NOW,
+    )
 
 
 def _method_issue(monkeypatch: pytest.MonkeyPatch) -> models.Model:
@@ -631,9 +707,17 @@ STORED_VOCABULARIES = (
     StoredVocabulary(RequestAttempt, "purpose", _request_attempt, retired=("operator",)),
     StoredVocabulary(RequestAttempt, "outcome", _request_attempt),
     StoredVocabulary(ForecastSnapshot, "source_kind", _forecast_snapshot),
-    StoredVocabulary(EicLookup, "outcome", _eic_lookup, published=False),
-    StoredVocabulary(EicLookup, "last_call", _eic_lookup, published=False),
-    StoredVocabulary(EicLookup, "manual_last_call", _eic_lookup, published=False),
+    StoredVocabulary(PlantCodeProposal, "outcome", _plant_code_proposal, published=False),
+    StoredVocabulary(PlantCodeProposal, "last_call", _plant_code_proposal, published=False),
+    StoredVocabulary(PlantCodeProposal, "manual_last_call", _plant_code_proposal, published=False),
+    StoredVocabulary(PlantCodeProposal, "origin", _plant_code_proposal, published=False),
+    StoredVocabulary(PlantCodeProposal, "accepted_origin", _plant_code_proposal, published=False),
+    StoredVocabulary(
+        PlantCodeProposal, "resolution", _retired_plant_code_proposal, published=False
+    ),
+    StoredVocabulary(
+        EpiasConnection, "disconnect_cause", _epias_connection_disabled, published=False
+    ),
     StoredVocabulary(EicVerification, "action", _eic_verification, published=False),
     StoredVocabulary(EicVerification, "last_call", _eic_verification, published=False),
     StoredVocabulary(EpiasCollectionJob, "last_call", _epias_job, published=False),
@@ -680,6 +764,15 @@ STORED_VOCABULARIES = (
     StoredVocabulary(CalibrationRun, "assessment", _calibration_run, published=False),
     StoredVocabulary(PlantEvent, "action", _plant_event),
     StoredVocabulary(PlantCapacity, "origin", _plant_capacity, published=False),
+    StoredVocabulary(PlantRegime, "origin", _plant_regime, published=False),
+    StoredVocabulary(PlantRegimeRow, "licence_kind", _plant_regime_row),
+    StoredVocabulary(PlantRegimeRow, "seller", _plant_regime_row),
+    StoredVocabulary(PlantRegimeRow, "scheme", _plant_regime_row),
+    StoredVocabulary(PlantRegimeRow, "grid_level", _plant_regime_row),
+    StoredVocabulary(PlantConsumptionSite, "subscriber_group", _plant_consumption_site),
+    StoredVocabulary(PlantConsumptionSite, "voltage_level", _plant_consumption_site),
+    StoredVocabulary(PlantConsumptionSite, "tariff_time_structure", _plant_consumption_site),
+    StoredVocabulary(PlantRegimeEvidence, "kind", _plant_regime_evidence, published=False),
     StoredVocabulary(MethodIssue, "version", _method_issue, published=False),
     StoredVocabulary(MethodIssue, "mode", _method_issue, published=False),
     StoredVocabulary(MethodIssue, "origin", _method_issue, published=False),
@@ -1088,10 +1181,11 @@ FREE_TEXT = frozenset(
         ("forecasts.HistoricalReferenceImport", "content_sha256"),
         ("forecasts.HistoricalReferenceImport", "source_name"),
         ("forecasts.ReferenceCapacityNormalization", "authorization_reference"),
-        ("metering.EicLookup", "eic"),
-        ("metering.EicLookup", "epias_name"),
-        ("metering.EicLookup", "last_call_status"),
-        ("metering.EicLookup", "manual_last_call_status"),
+        ("metering.PlantCodeProposal", "eic"),
+        ("metering.PlantCodeProposal", "epias_name"),
+        ("metering.PlantCodeProposal", "accepted_version"),
+        ("metering.PlantCodeProposal", "last_call_status"),
+        ("metering.PlantCodeProposal", "manual_last_call_status"),
         ("metering.EicVerification", "expected_eic"),
         ("metering.EicVerification", "last_call_status"),
         ("metering.EpiasCollectionJob", "last_call_status"),
@@ -1116,9 +1210,24 @@ FREE_TEXT = frozenset(
         ("plants.PlantCapacityStation", "inverter_make"),
         ("plants.PlantConfiguration", "eic"),
         ("plants.PlantConfiguration", "timezone"),
-        ("plants.PlantSubmission", "eic"),
         ("plants.PlantProductionPlan", "source_version"),
         ("plants.PlantProductionPlanHour", "currency"),
+        ("plants.PlantRegimeRow", "aggregator_name"),
+        ("plants.PlantRegimeRow", "aggregator_code"),
+        ("plants.PlantRegimeRow", "seller_other"),
+        ("plants.PlantRegimeRow", "seller_fee_currency"),
+        ("plants.PlantRegimeRow", "scheme_other"),
+        ("plants.PlantRegimeRow", "scheme_version"),
+        ("plants.PlantRegimeRow", "scheme_addition"),
+        ("plants.PlantRegimeRow", "call_letter_reference"),
+        ("plants.PlantConsumptionSite", "name"),
+        ("plants.PlantConsumptionSite", "subscriber_group_other"),
+        ("plants.PlantConsumptionSite", "meter_code"),
+        ("plants.PlantRegimeEvidence", "reference"),
+        ("plants.PlantRegimeEvidence", "note"),
+        ("plants.MarketParticipant", "name"),
+        ("plants.BalanceGroupMembership", "group_name"),
+        ("plants.BalanceGroupMembership", "group_code"),
         ("plants.ProductionObservation", "source"),
         ("plants.CalibrationRun", "measurement_selection_policy"),
         ("plants.CalibrationRun", "input_sha256"),
@@ -1133,5 +1242,5 @@ FREE_TEXT = frozenset(
 )
 # Exception class names and counted region failures written by the dispatcher: an open set.
 FAILURE_CODES = frozenset(
-    {("forecasts.DispatcherStatus", "last_error"), ("metering.EicLookup", "manual_error")}
+    {("forecasts.DispatcherStatus", "last_error"), ("metering.PlantCodeProposal", "manual_error")}
 )

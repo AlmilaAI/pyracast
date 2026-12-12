@@ -30,6 +30,7 @@ from pyracast.plants.models import (
     PlantCapacityRow,
     PlantConfiguration,
     PlantEvent,
+    PlantEventAction,
     PlantSubmission,
     ProductionObservation,
 )
@@ -206,11 +207,11 @@ def test_pending_plant_edit_shows_the_declaration_and_first_capacity_row(
     fields = page.context["form"].fields
     assert {
         "production_start",
-        "eic",
         "dc_capacity_mw",
         "export_limit_mw",
         "capacities_from",
     } <= fields.keys()
+    assert "eic" not in fields
     assert fields["capacities_from"].label == "These values apply from"
     assert {"timezone", "surface_tilt_degrees", "surface_azimuth_degrees"}.isdisjoint(fields)
     assert "unknown" not in dict(fields["mounting_type"].choices)
@@ -336,6 +337,8 @@ def test_console_add_asks_for_production_start_and_the_mounting_without_defaults
             "capacities_from": "2026-09-01",
             "dc_capacity_mw": "100",
             "export_limit_mw": "80",
+            "licence_kind": "licensed",
+            "seller": "self",
         },
         follow=True,
     )
@@ -709,27 +712,22 @@ def test_location_requests_follow_the_plant_section_and_show_coordinates_only() 
 def test_epias_form_prefills_the_declared_eic(site_free: SiteFree) -> None:
     client = Client()
     client.force_login(site_free.member)
-    path = (
+    code_url = (
         f"/api/tenants/{site_free.tenant.pk}/regions/{site_free.region.pk}/"
-        f"plants/{site_free.plant.pk}/"
+        f"plants/{site_free.plant.pk}/code/"
     )
     eic = "40W0000000000014"
-    saved = client.put(
-        path,
-        {
-            "name": site_free.plant.name,
-            "expected_revision": site_free.plant.parameters_revision,
-            "mounting_type": "tracking",
-            "production_start": "2025-10-23",
-            "eic": eic,
-        },
+    version = client.get(code_url).json()["version"]
+    saved = client.post(
+        code_url,
+        {"operation": "propose", "code": eic, "expected_version": version},
         content_type="application/json",
     )
     assert saved.status_code == 200, saved.content
     approved = site_free.client.post(
         f"/admin/plants/{site_free.region.pk}/", site_free_approval(site_free.region), follow=True
     )
-    assert approved.context["epias_form"]["expected_eic"].value() == eic
+    assert eic.encode() in approved.content
 
 
 def site_values(**changes: str) -> dict[str, str]:
@@ -741,6 +739,8 @@ def site_values(**changes: str) -> dict[str, str]:
         "export_limit_mw": "10",
         "mounting_type": "fixed",
         "production_start": "2025-01-01",
+        "licence_kind": "licensed",
+        "seller": "self",
         **changes,
     }
 
@@ -1162,21 +1162,17 @@ def test_a_stale_details_page_asks_for_a_reload_and_a_plant_in_review_updates_it
             dc_capacity_mw="7",
             export_limit_mw="5",
             mounting_type="fixed",
-            eic="40W0000000000014",
             inverter_capacity_mw="30",
         ),
     )
     assert saved.status_code == 302
-    submission = PlantSubmission.objects.get(plant=plant)
     saved_row = PlantCapacityRow.objects.get(capacity__plant=plant, capacity__revision=2)
     assert (
         saved_row.dc_capacity_mw,
         saved_row.inverter_capacity_mw,
-        submission.eic,
     ) == (
         7,
         30,
-        "40W0000000000014",
     )
     assert not PlantConfiguration.objects.filter(plant=plant).exists()
     invalid = client.post(url, details(client, system.region, latitude="-91"))
@@ -1265,7 +1261,9 @@ def test_a_details_page_opened_before_an_approval_cannot_save_onto_the_console_p
     client, _ = verified_admin()
     opened = details(client, system.region, inverter_capacity_mw="140")
     validate_binding(system.admin, system.binding.pk, FakeAdapter(), NOW)
-    approve_region(system.admin, system.region.pk, system.binding.pk, NOW)
+    approve_region(
+        system.admin, system.region.pk, system.binding.pk, NOW, verified_market_code=False
+    )
 
     refused = client.post(f"/admin/plants/{system.region.pk}/details/", opened)
 
@@ -1289,7 +1287,9 @@ def test_a_details_save_that_finds_the_plant_approved_under_its_lock_answers_not
     client, operator = verified_admin()
     form = PlantDetailsForm(details(client, system.region, inverter_capacity_mw="140"))
     validate_binding(system.admin, system.binding.pk, FakeAdapter(), NOW)
-    approve_region(system.admin, system.region.pk, system.binding.pk, NOW)
+    approve_region(
+        system.admin, system.region.pk, system.binding.pk, NOW, verified_market_code=False
+    )
 
     with pytest.raises(Http404):
         save_plant_details(operator, system.region.pk, form)
@@ -1356,15 +1356,19 @@ def test_the_platform_administrator_adds_a_plant_whose_registered_code_looks_mis
 
     assert saved.status_code == 302, saved.content
     plant = Plant.objects.get(region__tenant=tenant)
-    assert PlantSubmission.objects.get(plant=plant).eic == "40W0000000000015"
-    assert submission_saved(plant) == (operator.pk, {"eic_confirmed_as_registered": True})
+    from pyracast.metering.models import PlantCodeProposal
+
+    proposal = PlantCodeProposal.objects.open().get(plant=plant)
+    assert proposal.eic == "40W0000000000015"
+    proposed_event = PlantEvent.objects.get(plant=plant, action="plant_code_proposed")
+    assert proposed_event.actor_id == operator.pk
+    assert proposed_event.details["eic_confirmed_as_registered"] is True
     for language, detail in CONFIRMED_DETAIL.items():
         with translation.override(language):
             activity = recent_activity_context(plant.region_id)
         assert detail in [row.detail for row in activity]
-    event = PlantEvent.objects.get(plant=plant, action="submission_saved")
-    record = client.get(reverse("admin:plants_plantevent_change", args=(event.pk,)))
-    assert '{"eic_confirmed_as_registered": true}' in html.unescape(record.content.decode())
+    record = client.get(reverse("admin:plants_plantevent_change", args=(proposed_event.pk,)))
+    assert '"eic_confirmed_as_registered": true' in html.unescape(record.content.decode())
 
 
 def test_a_mistyped_code_keeps_its_ticked_box_when_another_field_is_refused() -> None:
@@ -1403,10 +1407,14 @@ def test_a_ticked_box_waives_nothing_but_a_mistyped_code_and_records_only_a_waiv
 
     assert correct.status_code == 302, correct.content
     plant = Plant.objects.get(region__tenant=tenant)
-    assert submission_saved(plant)[1] == {"eic_confirmed_as_registered": False}
+    proposed = PlantEvent.objects.get(plant=plant, action="plant_code_proposed")
+    assert proposed.details["eic_confirmed_as_registered"] is False
 
 
-def test_plant_details_offer_the_confirmation_only_for_a_new_mistyped_code() -> None:
+def test_console_propose_offers_the_confirmation_only_for_a_new_mistyped_code() -> None:
+    from pyracast.metering.code_state import plant_code_state
+    from pyracast.metering.models import PlantCodeProposal
+
     system = make_system()
     plant = create_plant(
         Member(system.member),
@@ -1415,33 +1423,42 @@ def test_plant_details_offer_the_confirmation_only_for_a_new_mistyped_code() -> 
         PlantParameters(production_start=plant_today(), name="Plant"),
         Values(5, 5),
     )
-    PlantSubmission.objects.filter(plant=plant).update(eic="40W0000000000015")
     client, operator = verified_admin()
-    url = f"/admin/plants/{system.region.pk}/details/"
+    url = f"/admin/plants/{system.region.pk}/"
+    version = plant_code_state(plant).version
 
-    unchanged = client.post(
-        url, details(client, system.region, latitude="-91", eic_confirmed_as_registered="on")
+    refused = client.post(
+        url,
+        {
+            "action": "epias_propose",
+            "epias_propose-eic": "40W0000000000025",
+            "epias_propose-expected_version": version,
+        },
     )
-
-    assert unchanged.status_code == 400
-    assert confirmation_box(unchanged.content.decode()) is None
-
-    refused = client.post(url, details(client, system.region, eic="40W0000000000025"))
 
     assert refused.status_code == 400
     page = refused.content.decode()
     assert CONSOLE_MISTYPED in page
-    assert 'aria-invalid="true"' in code_input(page)
-    assert confirmation_box(page) is not None
+    assert not PlantCodeProposal.objects.filter(plant=plant).exists()
 
     saved = client.post(
         url,
-        details(client, system.region, eic="40W0000000000025", eic_confirmed_as_registered="on"),
+        {
+            "action": "epias_propose",
+            "epias_propose-eic": "40W0000000000025",
+            "epias_propose-eic_confirmed_as_registered": "on",
+            "epias_propose-expected_version": version,
+        },
     )
 
     assert saved.status_code == 302, saved.content
-    assert PlantSubmission.objects.get(plant=plant).eic == "40W0000000000025"
-    assert submission_saved(plant) == (operator.pk, {"eic_confirmed_as_registered": True})
+    proposal = PlantCodeProposal.objects.open().get(plant=plant)
+    assert proposal.eic == "40W0000000000025"
+    proposed = PlantEvent.objects.get(plant=plant, action="plant_code_proposed")
+    assert (proposed.actor_id, proposed.details["eic_confirmed_as_registered"]) == (
+        operator.pk,
+        True,
+    )
 
 
 def test_the_console_code_field_takes_a_code_as_it_is_typed() -> None:
@@ -1455,13 +1472,119 @@ def test_the_console_code_field_takes_a_code_as_it_is_typed() -> None:
     )
     client, _ = verified_admin()
 
-    for url in (
-        f"/admin/workspaces/{system.tenant.pk}/plants/new/",
-        f"/admin/plants/{system.region.pk}/details/",
+    field = code_input(
+        client.get(f"/admin/workspaces/{system.tenant.pk}/plants/new/").content.decode()
+    )
+    assert [attribute for attribute in CODE_FIELD_ATTRIBUTES if attribute not in field] == []
+    assert "maxlength" not in field
+
+
+def test_p14_stored_eic_history_renders_in_both_languages() -> None:
+    system = make_system(approved=True)
+    plant = create_plant(
+        Member(system.member),
+        system.tenant.pk,
+        system.region.pk,
+        PlantParameters(production_start=plant_today(), name="History"),
+        Values(5, 5),
+    )
+    PlantEvent.objects.create(
+        plant=plant,
+        actor=system.member,
+        action=PlantEventAction.CONFIGURATION_CREATED,
+        details={"changed_fields": ["eic"], "revision": 2},
+    )
+    PlantEvent.objects.create(
+        plant=plant,
+        actor=system.admin,
+        action=PlantEventAction.SUBMISSION_SAVED,
+        details={"eic_confirmed_as_registered": True},
+    )
+    for language, expected_field, expected_confirmed in (
+        ("en", "EIC code", CONFIRMED_DETAIL["en"]),
+        ("tr", "EIC kodu", CONFIRMED_DETAIL["tr"]),
     ):
-        field = code_input(client.get(url).content.decode())
-        assert [attribute for attribute in CODE_FIELD_ATTRIBUTES if attribute not in field] == []
-        assert "maxlength" not in field
+        with translation.override(language):
+            rows = recent_activity_context(plant.region_id)
+        details_text = [row.detail for row in rows]
+        assert any(expected_field in text for text in details_text), details_text
+        assert expected_confirmed in details_text
+
+
+def test_p14_plant_code_events_render_in_both_languages() -> None:
+    expected_actions = {
+        "plant_code_proposed",
+        "plant_code_proposal_withdrawn",
+        "plant_code_changed",
+        "plant_code_removed",
+    }
+    assert expected_actions <= set(PlantEventAction.values)
+    system = make_system(approved=True)
+    plant = create_plant(
+        Member(system.member),
+        system.tenant.pk,
+        system.region.pk,
+        PlantParameters(production_start=plant_today(), name="Events"),
+        Values(5, 5),
+    )
+    PlantEvent.objects.create(
+        plant=plant,
+        actor=system.admin,
+        action="plant_code_proposed",
+        details={
+            "proposal_id": 1,
+            "code": "40W0000000000015",
+            "origin": "platform",
+            "eic_confirmed_as_registered": True,
+        },
+    )
+    PlantEvent.objects.create(
+        plant=plant,
+        actor=system.member,
+        action="plant_code_proposal_withdrawn",
+        details={"proposal_id": 1, "code": "40W0000000000015", "origin": "workspace"},
+    )
+    PlantEvent.objects.create(
+        plant=plant,
+        actor=system.member,
+        action="plant_code_changed",
+        details={
+            "proposal_id": 2,
+            "previous_code": "",
+            "code": "40W0000000000014",
+            "configuration_id": None,
+            "origin": "workspace",
+            "accepted_by": None,
+            "accepted_origin": "",
+            "restored_from": None,
+        },
+    )
+    PlantEvent.objects.create(
+        plant=plant,
+        actor=system.member,
+        action="plant_code_removed",
+        details={"code": "40W0000000000014", "origin": "workspace"},
+    )
+    expected_labels = {
+        "en": {
+            "EIC code proposed",
+            "EIC code proposal withdrawn",
+            "EIC code changed",
+            "EIC code removed",
+        },
+        "tr": {
+            "EIC kodu \u00f6nerildi",
+            "EIC kodu \u00f6nerisi geri al\u0131nd\u0131",
+            "EIC kodu de\u011fi\u015fti",
+            "EIC kodu silindi",
+        },
+    }
+    for language, labels in expected_labels.items():
+        with translation.override(language):
+            rows = recent_activity_context(plant.region_id)
+        seen_actions = {row.label for row in rows}
+        assert labels <= seen_actions, seen_actions
+        assert CONFIRMED_DETAIL[language] in [row.detail for row in rows]
 
 
 def test_old_configuration_event_labels_survive_field_removal(
@@ -1500,3 +1623,316 @@ def test_old_configuration_event_labels_survive_field_removal(
         tr_body = tr_page.content.decode()
         assert "Montaj" in tr_body
         assert "İnverter gücü (MW AC)" in tr_body
+
+
+def test_console_review_renders_regime_warnings_phase_and_turkish_self_label() -> None:
+    system = make_system()
+    member_client = Client()
+    member_client.force_login(system.member)
+    today = plant_today()
+    day1 = (today - timedelta(days=30)).isoformat()
+    day2 = (today - timedelta(days=10)).isoformat()
+
+    # Create a workspace balance group so aggregator_with_balance_group triggers.
+    bg = member_client.post(
+        f"/api/tenants/{system.tenant.pk}/market-participant/balance-groups/",
+        {
+            "operation": "add",
+            "expected_revision": 0,
+            "starts_on": (today - timedelta(days=60)).isoformat(),
+            "group_name": "Console DSG",
+        },
+        content_type="application/json",
+    )
+    assert bg.status_code == 200, bg.content
+
+    # Plant 1: licensed > 100 MWe with aggregator, plus an earlier self row.
+    plant1 = create_plant(
+        Member(system.member),
+        system.tenant.pk,
+        system.region.pk,
+        PlantParameters(name="Big Plant", production_start=today - timedelta(days=30)),
+        Values(100.0, 130.0),
+    )
+    url1 = f"/api/tenants/{system.tenant.pk}/regions/{system.region.pk}/plants/{plant1.pk}/regime/"
+    r1 = member_client.post(
+        url1,
+        {
+            "operation": "add",
+            "revision": None,
+            "first_day": day1,
+            "licence_kind": "licensed",
+            "seller": "self",
+        },
+        content_type="application/json",
+    )
+    assert r1.status_code == 200, r1.content
+    r2 = member_client.post(
+        url1,
+        {
+            "operation": "add",
+            "revision": 1,
+            "first_day": day2,
+            "licence_kind": "licensed",
+            "licence_power_mwe": 120.0,
+            "seller": "aggregator",
+            "aggregator_name": "Sun Agg",
+        },
+        content_type="application/json",
+    )
+    assert r2.status_code == 200, r2.content
+
+    admin_client, _ = verified_admin()
+    en1 = html.unescape(
+        admin_client.get(
+            f"/admin/plants/{system.region.pk}/", headers={"Accept-Language": "en"}
+        ).content.decode()
+    )
+    tr1 = html.unescape(
+        admin_client.get(
+            f"/admin/plants/{system.region.pk}/", headers={"Accept-Language": "tr"}
+        ).content.decode()
+    )
+    assert (
+        "If more than 100 MW of electrical installed power is in operation, "
+        "a licensed plant cannot join an aggregator's portfolio."
+    ) in en1
+    assert (
+        "This plant's imbalance is carried by the aggregator, not by your company's balance group."
+    ) in en1
+    assert "The plant's own company" in en1
+    assert (
+        "İşletmedeki elektriksel kurulu gücü 100 MW'\u0131n üzerindeyse lisansl\u0131 bir santral "
+        "toplay\u0131c\u0131 portföyüne giremez."
+    ) in tr1
+    assert (
+        "Bu santralin dengesizliği şirketinizin dengeden sorumlu grubunda değil, "
+        "toplay\u0131c\u0131 taraf\u0131ndan taş\u0131n\u0131r."
+    ) in tr1
+    assert "Santralin kendi şirketi" in tr1
+    assert "Şirketimiz" not in tr1
+
+    # Plant 2: unlicensed with aggregator before 10 years, and later row after 10 years.
+    site2 = member_client.post(
+        f"/api/tenants/{system.tenant.pk}/sites/",
+        {
+            "name": "Roof Plant",
+            "latitude": 38.9,
+            "longitude": 30.9,
+            "dc_capacity_mw": 2.0,
+            "export_limit_mw": 1.5,
+            "mounting_type": "fixed",
+            "production_start": day1,
+            "licence_kind": "unlicensed",
+            "seller": "aggregator",
+        },
+        content_type="application/json",
+    )
+    assert site2.status_code == 201, site2.content
+    region2_id = site2.json()["id"]
+    plant2_id = site2.json()["plant"]["id"]
+    url2 = f"/api/tenants/{system.tenant.pk}/regions/{region2_id}/plants/{plant2_id}/regime/"
+    within_start = date(today.year - 3, 6, 1)
+    u1 = member_client.post(
+        url2,
+        {
+            "operation": "correct",
+            "revision": 1,
+            "entry": 1,
+            "first_day": day1,
+            "licence_kind": "unlicensed",
+            "seller": "aggregator",
+            "scheme": "unlicensed_purchase",
+            "purchase_start": within_start.isoformat(),
+        },
+        content_type="application/json",
+    )
+    assert u1.status_code == 200, u1.content
+    en2_within = html.unescape(
+        admin_client.get(
+            f"/admin/plants/{region2_id}/", headers={"Accept-Language": "en"}
+        ).content.decode()
+    )
+    tr2_within = html.unescape(
+        admin_client.get(
+            f"/admin/plants/{region2_id}/", headers={"Accept-Language": "tr"}
+        ).content.decode()
+    )
+    assert (
+        "An unlicensed plant can join an aggregator's portfolio only after "
+        "its ten-year purchase period ends."
+    ) in en2_within
+    assert "Within 10-year purchase period" in en2_within
+    assert (
+        "Lisanss\u0131z bir santral, yaln\u0131zca 10 y\u0131ll\u0131k al\u0131m süresi "
+        "bittikten sonra toplay\u0131c\u0131 portföyüne girebilir."
+    ) in tr2_within
+    assert "10 y\u0131ll\u0131k al\u0131m dönemi içinde" in tr2_within
+
+    after_start = date(today.year - 12, 6, 1)
+    u2 = member_client.post(
+        url2,
+        {
+            "operation": "correct",
+            "revision": 2,
+            "entry": 1,
+            "first_day": day1,
+            "licence_kind": "unlicensed",
+            "seller": "incumbent_supplier",
+            "scheme": "unlicensed_purchase",
+            "purchase_start": after_start.isoformat(),
+        },
+        content_type="application/json",
+    )
+    assert u2.status_code == 200, u2.content
+    en2_after = admin_client.get(
+        f"/admin/plants/{region2_id}/", headers={"Accept-Language": "en"}
+    ).content.decode()
+    tr2_after = admin_client.get(
+        f"/admin/plants/{region2_id}/", headers={"Accept-Language": "tr"}
+    ).content.decode()
+    assert "After 10-year purchase period" in en2_after
+    assert "10 y\u0131ll\u0131k al\u0131m dönemi sonras\u0131" in tr2_after
+
+
+def test_console_corrects_unlicensed_grid_level_before_and_after_approval() -> None:
+    system = make_system()
+    member_client = Client()
+    member_client.force_login(system.member)
+    day = (plant_today() - timedelta(days=5)).isoformat()
+    plant = create_plant(
+        Member(system.member),
+        system.tenant.pk,
+        system.region.pk,
+        PlantParameters(
+            name="Unlicensed Console Plant",
+            production_start=plant_today() - timedelta(days=5),
+        ),
+        Values(2.0, 2.5),
+    )
+    created = member_client.post(
+        f"/api/tenants/{system.tenant.pk}/regions/{system.region.pk}/plants/{plant.pk}/regime/",
+        {
+            "operation": "add",
+            "revision": None,
+            "first_day": day,
+            "licence_kind": "unlicensed",
+            "seller": "incumbent_supplier",
+        },
+        content_type="application/json",
+    )
+    assert created.status_code == 200, created.content
+
+    review_url = f"/admin/plants/{system.region.pk}/"
+    # Non-platform user cannot invoke console grid-level action.
+    non_platform = member_client.post(
+        review_url,
+        {
+            "action": "correct_unlicensed_grid_level",
+            "grid_level-expected_revision": "1",
+            "grid_level-entry": "1",
+            "grid_level-grid_level": "transmission",
+        },
+    )
+    assert non_platform.status_code in (302, 403)
+
+    admin_client, _ = verified_admin()
+    events_before = PlantEvent.objects.filter(plant=plant).count()
+    before_approval = admin_client.post(
+        review_url,
+        {
+            "action": "correct_unlicensed_grid_level",
+            "grid_level-expected_revision": "1",
+            "grid_level-entry": "1",
+            "grid_level-grid_level": "transmission",
+        },
+    )
+    assert before_approval.status_code == 302
+    assert PlantEvent.objects.filter(plant=plant).count() == events_before + 1
+
+    # Record evidence and approve, then verify grid-level correction still works after approval.
+    validate_binding(system.admin, system.binding.pk, FakeAdapter(), NOW)
+    rec = admin_client.post(
+        review_url,
+        {
+            "action": "record_regime_evidence",
+            "regime_evidence-kind": "call_letter_or_connection",
+            "regime_evidence-reference": "CL-1",
+            "regime_evidence-note": "",
+        },
+    )
+    assert rec.status_code == 302
+    approve_region(
+        system.admin, system.region.pk, system.binding.pk, NOW, verified_market_code=False
+    )
+
+    after_approval = admin_client.post(
+        review_url,
+        {
+            "action": "correct_unlicensed_grid_level",
+            "grid_level-expected_revision": "2",
+            "grid_level-entry": "1",
+            "grid_level-grid_level": "distribution",
+        },
+    )
+    assert after_approval.status_code == 302
+    plants_resp = member_client.get(
+        f"/api/tenants/{system.tenant.pk}/regions/{system.region.pk}/plants/"
+    ).json()["results"][0]
+    row = plants_resp["regime"]["rows"][0]
+    assert row["grid_level"] == "distribution"
+    assert row["field_sources"]["grid_level"] == "declared"
+
+
+def test_console_add_plant_requires_regime_answers_and_edit_keeps_undeclared_editable() -> None:
+    tenant = Tenant.objects.create(name="Console Regime Co")
+    admin_client, _ = verified_admin()
+    add_url = f"/admin/workspaces/{tenant.pk}/plants/new/"
+    base_form = {
+        "name": "Console Solar",
+        "latitude": "39.1",
+        "longitude": "32.1",
+        "export_limit_mw": "10",
+        "dc_capacity_mw": "12",
+        "production_start": plant_today().isoformat(),
+        "mounting_type": "fixed",
+    }
+
+    # Missing licence_kind and seller refused with 400.
+    missing = admin_client.post(add_url, base_form)
+    assert missing.status_code == 400
+    assert not Region.objects.filter(tenant=tenant).exists()
+
+    # Mismatched licence_kind / seller refused with 400.
+    mismatched = admin_client.post(
+        add_url, {**base_form, "licence_kind": "licensed", "seller": "incumbent_supplier"}
+    )
+    assert mismatched.status_code == 400
+    assert not Region.objects.filter(tenant=tenant).exists()
+
+    # Valid licensed + self succeeds and creates regime revision 1 on production_start.
+    created = admin_client.post(
+        add_url, {**base_form, "licence_kind": "licensed", "seller": "self"}
+    )
+    assert created.status_code == 302, created.content
+    region = Region.objects.get(tenant=tenant)
+    plant = Plant.objects.get(region=region)
+    from pyracast.plants.regime import plant_regime
+
+    loaded = plant_regime(plant)
+    assert loaded is not None
+    assert loaded[0] == 1
+    assert loaded[1][0].first_day == plant_today()
+    assert loaded[1][0].licence_kind == "licensed"
+    assert loaded[1][0].seller == "self"
+
+
+def test_console_edit_plant_keeps_undeclared_pending_plant_editable_guard(
+    site_free: SiteFree,
+) -> None:
+    url = f"/admin/plants/{site_free.region.pk}/details/"
+    get_res = site_free.client.get(url)
+    assert get_res.status_code == 200
+    saved = site_free.client.post(url, details(site_free.client, site_free.region, name="Renamed"))
+    assert saved.status_code == 302, saved.content
+    assert Plant.objects.get(pk=site_free.plant.pk).name == "Renamed"

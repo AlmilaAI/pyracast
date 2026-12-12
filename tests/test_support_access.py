@@ -44,7 +44,16 @@ from pyracast.notifications.models import (
     ReminderSchedule,
 )
 from pyracast.plants.capacity import Values
-from pyracast.plants.models import Plant, ProductionObservation
+from pyracast.plants.models import (
+    BalanceGroupMembership,
+    MarketParticipant,
+    Plant,
+    PlantConsumptionSite,
+    PlantRegime,
+    PlantRegimeEvidence,
+    PlantRegimeRow,
+    ProductionObservation,
+)
 from pyracast.plants.operations import create_plant
 from pyracast.plants.parameters import PlantParameters
 from pyracast.regions.models import Region, RegionLocationChangeRequest
@@ -417,6 +426,12 @@ def customer_state() -> dict[str, list[dict[str, Any]]]:
         DeliveryRecipient,
         ReminderSchedule,
         Plant,
+        PlantConsumptionSite,
+        PlantRegime,
+        PlantRegimeEvidence,
+        PlantRegimeRow,
+        MarketParticipant,
+        BalanceGroupMembership,
         ProductionObservation,
         Region,
         RegionLocationChangeRequest,
@@ -486,6 +501,8 @@ FOREIGN_WRITES: dict[tuple[str, str], tuple[int, str | None]] = {
     (TENANT + "invitations/<int:invitation_id>/", "DELETE"): (400, "invitation_unavailable"),
     (TENANT + "invitations/<int:invitation_id>/resend/", "POST"): (400, "invitation_unavailable"),
     (TENANT + "members/<int:user_id>/", "DELETE"): (204, None),
+    (TENANT + "market-participant/", "PUT"): INVALID,
+    (TENANT + "market-participant/balance-groups/", "POST"): INVALID,
     (TENANT + "sites/", "POST"): INVALID,
     (TENANT + "sites/location-check/", "POST"): INVALID,
     (REGION, "DELETE"): NOT_FOUND,
@@ -498,6 +515,7 @@ FOREIGN_WRITES: dict[tuple[str, str], tuple[int, str | None]] = {
     (REGION + "resubmit/", "POST"): NOT_FOUND,
     (PLANT, "PUT"): NOT_FOUND,
     (PLANT + "capacity/", "POST"): NOT_FOUND,
+    (PLANT + "code/", "POST"): INVALID,
     (PLANT + "change-requests/incidents/", "POST"): INVALID,
     (PLANT + "change-requests/production/", "POST"): INVALID,
     (PLANT + "outage-candidates/<int:candidate_id>/confirm/", "POST"): INVALID,
@@ -510,6 +528,7 @@ FOREIGN_WRITES: dict[tuple[str, str], tuple[int, str | None]] = {
     (PLANT + "production-plan/", "POST"): NOT_FOUND,
     (PLANT + "production/changes/", "POST"): NOT_FOUND,
     (PLANT + "production/preview/", "POST"): NOT_FOUND,
+    (PLANT + "regime/", "POST"): NOT_FOUND,
 }
 
 

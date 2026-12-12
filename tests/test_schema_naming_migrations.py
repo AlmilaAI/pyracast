@@ -110,10 +110,13 @@ ADDED: dict[str, dict[str, object]] = {
         "attempt_ended_at": None,
     },
     "metering_epiasconnection": {
+        "disconnect_cause": "",
         "disconnected_by_id": None,
         "reconnect_required": False,
         "settlement_candidates": [],
     },
+    "plants_plantconfiguration": {"code_run": 0},
+    "plants_productionobservation": {"code_run": 0},
 }
 # notifications.0007 moves the address lists into recipient rows.
 RECIPIENT_LISTS = {
@@ -641,6 +644,15 @@ def test_upgrade_keeps_every_row_and_builds_the_fresh_catalog(
     assert after.pop("method_forecasts_outageshadowsample") == []
     assert after.pop("plants_plantproductionplan") == []
     assert after.pop("plants_plantproductionplanhour") == []
+    for table in (
+        "balancegroupmembership",
+        "marketparticipant",
+        "plantconsumptionsite",
+        "plantregime",
+        "plantregimeevidence",
+        "plantregimerow",
+    ):
+        assert after.pop(f"plants_{table}") == []
     assert after.pop("hosted_weather_weatherhistorysettings") == [
         {"key": 1, "calls_per_load": 2500, "calls_per_month": 10000}
     ]
@@ -662,7 +674,8 @@ def test_upgrade_keeps_every_row_and_builds_the_fresh_catalog(
             "last_call_status": "",
         }
     ]
-    assert after.pop("metering_eiclookup") == []
+    plant_code_proposals = after.pop("metering_plantcodeproposal")
+    assert plant_code_proposals == []
     assert after.pop("metering_eicverification") == []
     assert after.pop("metering_officialschedulehour") == []
     assert after.pop("metering_officialschedulebasis") == []
@@ -692,7 +705,10 @@ def test_upgrade_keeps_every_row_and_builds_the_fresh_catalog(
             [],
         )
     for row in after["plants_calibrationrun"]:
-        assert row.pop("capacity_id") is None
+        capacity_id = row.pop("capacity_id")
+        code_run = row.pop("code_run")
+        assert capacity_id is None
+        assert code_run is None
     expected = renamed(before)
     for table in ("incidents_plantincident", "change_requests_incidentchange"):
         for row in expected[table]:
@@ -710,7 +726,8 @@ def test_upgrade_keeps_every_row_and_builds_the_fresh_catalog(
             for column in dropped_columns:
                 del row[column]
             row["production_start"] = pairs[row["plant_id"]][0]
-            row["eic"] = ""
+            if table == "plants_plantconfiguration":
+                row["eic"] = ""
     bindings = {row["id"]: row for row in expected["connections_sitebinding"]}
     first_forecasts: dict[int, str] = {}
     for row in sorted(

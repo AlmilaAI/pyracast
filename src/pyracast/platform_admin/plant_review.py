@@ -6,12 +6,14 @@ from django import forms
 from django.contrib import messages
 from django.contrib.auth.models import User
 from django.core.exceptions import NON_FIELD_ERRORS, ObjectDoesNotExist, ValidationError
+from django.db import transaction
 from django.db.models import QuerySet
 from django.http import Http404, HttpRequest, HttpResponse, HttpResponseBadRequest
 from django.shortcuts import get_object_or_404, redirect
 from django.template.response import TemplateResponse
 from django.urls import reverse
 from django.utils import timezone
+from django.utils.formats import date_format
 from django.utils.translation import gettext as _
 from django.utils.translation import gettext_lazy
 from django.views.decorators.debug import sensitive_post_parameters, sensitive_variables
@@ -20,19 +22,26 @@ from rest_framework.exceptions import ValidationError as APIValidationError
 
 from pyracast.accounts.authorization import Platform
 from pyracast.connections.contracts import ProviderError
-from pyracast.connections.models import SiteBinding
+from pyracast.connections.models import ProviderAccount, SiteBinding
 from pyracast.connections.setup import SetupOutcome, save_provider_setup
 from pyracast.epias import TIMEZONE
-from pyracast.errors import ConflictError, DomainError, ErrorCode
+from pyracast.errors import ConflictError, DomainError, ErrorCode, ForbiddenError
 from pyracast.forecasts.models import HistoricalReferenceImport
 from pyracast.forecasts.quota import QuotaExceededError, RequestDeferredError
 from pyracast.forecasts.validation import validate_binding
-from pyracast.metering.models import EpiasConnection
+from pyracast.metering.code_state import AcceptedProposal, FoundProposal, LiveConnection
 from pyracast.metering.operations import (
     connect_epias,
     disconnect_epias,
+    lock_metering_codes,
     reconnect_epias,
     retry_eic_lookup,
+)
+from pyracast.metering.plant_codes import (
+    connect_proposal,
+    plant_code_state,
+    propose_code,
+    remove_code,
 )
 from pyracast.method_forecasts.operator import (
     ProposedFacts,
@@ -45,6 +54,7 @@ from pyracast.method_forecasts.weather_history_operations import retry_weather_h
 from pyracast.plants.approval import (
     BLOCKER_MESSAGES,
     DECLARATION_CHANGED,
+    ApprovalBlocker,
     ReviewDecision,
     ReviewSnapshot,
     approval_blockers,
@@ -52,17 +62,43 @@ from pyracast.plants.approval import (
     decide_review,
     declarations,
     fingerprint_of,
+    regime_evidence_missing,
 )
 from pyracast.plants.capacity import in_force, local_day, plant_capacity, row_state
 from pyracast.plants.layout import is_single_fixed_array, layout_refusal
-from pyracast.plants.models import MethodIssueStatus, Plant, PlantSubmission
-from pyracast.plants.parameters import declaration
+from pyracast.plants.models import (
+    GridLevel,
+    LicenceKind,
+    MethodIssueStatus,
+    Plant,
+    PlantRegimeEvidence,
+    PlantSubmission,
+    SchemeKind,
+    SellerKind,
+    SubscriberGroup,
+    TariffTimeStructure,
+    ValueSource,
+    VoltageLevel,
+)
+from pyracast.plants.participant import participant_snapshot
+from pyracast.plants.regime import (
+    RegimeRow,
+    correct_unlicensed_grid_level,
+    plant_balance_groups,
+    plant_regime,
+    record_regime_evidence,
+    regime_warnings,
+    unlicensed_purchase_phase,
+)
 from pyracast.platform_admin.forms import (
     BindingActionForm,
     EpiasConnectionForm,
-    EpiasRevisionForm,
+    EpiasProposeForm,
+    EpiasVersionForm,
     ProviderSetupForm,
+    RegimeEvidenceForm,
     ReviewDecisionForm,
+    UnlicensedGridLevelForm,
     WeatherHistoryRetryForm,
     add_refusal,
     form_data,
@@ -98,8 +134,19 @@ SETUP_REFUSED = gettext_lazy(
 )
 RELOAD_PLANT = "reload_plant"
 DECLARATION_CHANGED_CODE = "declaration_changed"
-QUEUED_PRODUCTION_ACTIONS = ("epias_connect", "epias_reconnect", "epias_retry")
-PRODUCTION_ACTIONS = (*QUEUED_PRODUCTION_ACTIONS, "epias_disconnect")
+QUEUED_PRODUCTION_ACTIONS = (
+    "epias_connect",
+    "epias_connect_proposal",
+    "epias_reconnect",
+    "epias_retry",
+    "epias_propose",
+)
+PRODUCTION_ACTIONS = (
+    *QUEUED_PRODUCTION_ACTIONS,
+    "epias_connect_proposal",
+    "epias_disconnect",
+    "epias_remove_code",
+)
 
 
 @dataclass(frozen=True)
@@ -108,13 +155,26 @@ class PlantPage:
     binding: SiteBinding | None
     plants: QuerySet[Plant]
     plant: Plant | None
-    epias_connection: EpiasConnection | None
     setup_form: ProviderSetupForm
     action_form: BindingActionForm
     epias_form: EpiasConnectionForm
-    epias_revision_form: EpiasRevisionForm
+    epias_version_form: EpiasVersionForm
+    epias_propose_form: EpiasProposeForm
     forecast_details: ProposedFacts | None
     facts_form: ForecastDetailsForm | None
+    regime_evidence_form: RegimeEvidenceForm
+    grid_level_form: UnlicensedGridLevelForm
+
+
+def _has_verified_market_code(plant: Plant | None) -> bool:
+    if plant is None:
+        return False
+    state = plant_code_state(plant)
+    if isinstance(state.connection, LiveConnection) and state.connection.state == "connected":
+        return True
+    return plant.current_configuration_id is None and isinstance(
+        state.proposal, (FoundProposal, AcceptedProposal)
+    )
 
 
 def _actor(request: HttpRequest) -> User:
@@ -162,13 +222,8 @@ def _page(request: HttpRequest, region_id: int, action: str | None) -> PlantPage
         "current_configuration", "submission"
     )
     primary_plant = plants.first()
-    connection = (
-        EpiasConnection.objects.filter(plant=primary_plant).first() if primary_plant else None
-    )
-    if connection is not None and primary_plant is not None:
-        connection.plant = primary_plant
-    record = declaration(primary_plant) if primary_plant is not None else None
     data = form_data(request)
+    code_version = plant_code_state(primary_plant).version if primary_plant is not None else ""
     facts = None
     facts_form = None
     saves_facts = action == "save_forecast_details"
@@ -198,15 +253,17 @@ def _page(request: HttpRequest, region_id: int, action: str | None) -> PlantPage
             )
     if saves_facts and facts_form is None and primary_plant is not None:
         facts_form = ForecastDetailsForm(data, prefix="facts")
-    use_review_form = action not in (*PRODUCTION_ACTIONS, "configure") and not (
-        saves_facts and facts_form is not None
-    )
+    use_review_form = action not in (
+        *PRODUCTION_ACTIONS,
+        "configure",
+        "record_regime_evidence",
+        "correct_unlicensed_grid_level",
+    ) and not (saves_facts and facts_form is not None)
     return PlantPage(
         region=region,
         binding=binding,
         plants=plants,
         plant=primary_plant,
-        epias_connection=connection,
         setup_form=ProviderSetupForm(
             data if action == "configure" else None, initial=_setup_initial(region, binding)
         ),
@@ -217,18 +274,30 @@ def _page(request: HttpRequest, region_id: int, action: str | None) -> PlantPage
         epias_form=EpiasConnectionForm(
             data if action == "epias_connect" else None,
             prefix="epias",
-            initial={
-                "expected_eic": record.eic if record else "",
-                "parameters_revision": primary_plant.parameters_revision if primary_plant else None,
-                "connection_revision": connection.revision if connection else None,
-            },
+            initial={"expected_version": code_version},
         ),
-        epias_revision_form=EpiasRevisionForm(
-            data if action in PRODUCTION_ACTIONS and action != "epias_connect" else None,
+        epias_version_form=EpiasVersionForm(
+            data
+            if action in PRODUCTION_ACTIONS and action not in ("epias_connect", "epias_propose")
+            else None,
             prefix="epias",
+            initial={"expected_version": code_version},
+        ),
+        epias_propose_form=EpiasProposeForm(
+            data if action == "epias_propose" else None,
+            prefix="epias_propose",
+            initial={"expected_version": code_version},
         ),
         forecast_details=facts,
         facts_form=facts_form,
+        regime_evidence_form=RegimeEvidenceForm(
+            data if action == "record_regime_evidence" else None,
+            prefix="regime_evidence",
+        ),
+        grid_level_form=UnlicensedGridLevelForm(
+            data if action == "correct_unlicensed_grid_level" else None,
+            prefix="grid_level",
+        ),
     )
 
 
@@ -341,14 +410,35 @@ def approve(request: HttpRequest, page: PlantPage) -> Notice | None:
             form.cleaned_data["expected_revision"],
             form.cleaned_data["declaration"],
         )
-        approval = approve_region(
-            _actor(request),
-            page.region.pk,
-            current.pk if current else None,
-            timezone.now(),
-            seen=seen,
-            credential_revision=form.cleaned_data["credential_revision"],
-        )
+        try:
+            with transaction.atomic():
+                locked_region = Region.objects.active().select_for_update().get(pk=page.region.pk)
+                locked_binding = SiteBinding.objects.filter(
+                    region=locked_region, region_revision=locked_region.revision
+                ).first()
+                if locked_binding is not None:
+                    ProviderAccount.objects.select_for_update().get(
+                        pk=locked_binding.provider_account_id
+                    )
+                locked_plant = (
+                    Plant.objects.select_for_update(of=("self",))
+                    .filter(region=locked_region)
+                    .first()
+                )
+                if locked_plant is not None:
+                    lock_metering_codes(locked_plant)
+                verified = _has_verified_market_code(locked_plant)
+                approval = approve_region(
+                    _actor(request),
+                    locked_region.pk,
+                    current.pk if current else None,
+                    timezone.now(),
+                    seen=seen,
+                    credential_revision=form.cleaned_data["credential_revision"],
+                    verified_market_code=verified,
+                )
+        except Region.DoesNotExist as missing:
+            raise Http404 from missing
         if approval.changed:
             return messages.SUCCESS, _("Plant approved.")
         return messages.INFO, _("This plant is already approved.")
@@ -371,7 +461,15 @@ def _epias(
             raise DomainError(ErrorCode.CONFIGURATION_UNAVAILABLE)
         return operation(page.plant)
     except DomainError as error:
-        form.add_error(None, " ".join(error.messages))
+        target = error.field if error.field in form.fields else None
+        form.add_error(target, " ".join(error.messages))
+    except ForbiddenError as error:
+        if error.code != ErrorCode.PERMISSION_DENIED:
+            raise
+        form.add_error(
+            None,
+            _("This code change is made in an editing support visit."),
+        )
     except ObjectDoesNotExist, ValidationError:
         form.add_error(
             None,
@@ -383,37 +481,89 @@ def _epias(
     return None
 
 
+def epias_propose(request: HttpRequest, page: PlantPage) -> Notice | None:
+    form = page.epias_propose_form
+
+    def propose(target_plant: Plant) -> Notice:
+        propose_code(
+            Platform(_actor(request)),
+            page.region.tenant_id,
+            page.region.pk,
+            target_plant.pk,
+            form.cleaned_data["eic"],
+            form.cleaned_data["expected_version"],
+            confirmed_as_registered=form.cleaned_data["eic_confirmed_as_registered"],
+            field="eic",
+        )
+        return messages.INFO, ""
+
+    return _epias(page, form, propose)
+
+
+def epias_connect_proposal(request: HttpRequest, page: PlantPage) -> Notice | None:
+    form = page.epias_version_form
+
+    def connect(target_plant: Plant) -> Notice:
+        proposal_id = form.cleaned_data["proposal_id"]
+        if proposal_id is None:
+            raise DomainError(ErrorCode.INVALID_REQUEST)
+        connect_proposal(
+            Platform(_actor(request)),
+            page.region.tenant_id,
+            page.region.pk,
+            target_plant.pk,
+            proposal_id,
+            form.cleaned_data["expected_version"],
+        )
+        return messages.SUCCESS, _("EPİAŞ connection updated.")
+
+    return _epias(page, form, connect)
+
+
 def epias_connect(request: HttpRequest, page: PlantPage) -> Notice | None:
     form = page.epias_form
 
     def connect(target_plant: Plant) -> Notice:
-        connect_epias(target_plant.pk, access=Platform(_actor(request)), **form.cleaned_data)
+        connect_epias(
+            target_plant.pk,
+            access=Platform(_actor(request)),
+            provider_plant_id=form.cleaned_data["provider_plant_id"],
+            expected_version=form.cleaned_data["expected_version"],
+            proposal_id=form.cleaned_data["proposal_id"],
+            settlement_plant_id=form.cleaned_data["settlement_plant_id"],
+        )
         return messages.INFO, ""
 
     return _epias(page, form, connect)
 
 
 def epias_reconnect(request: HttpRequest, page: PlantPage) -> Notice | None:
-    form = page.epias_revision_form
+    form = page.epias_version_form
 
     def reconnect(target_plant: Plant) -> Notice:
-        revision = form.cleaned_data["connection_revision"]
-        if revision is None:
-            raise DomainError(ErrorCode.CONFIGURATION_UNAVAILABLE)
-        reconnect_epias(target_plant.pk, access=Platform(_actor(request)), **form.cleaned_data)
+        reconnect_epias(
+            target_plant.pk,
+            access=Platform(_actor(request)),
+            expected_version=form.cleaned_data["expected_version"],
+            settlement_plant_id=form.cleaned_data["settlement_plant_id"],
+        )
         return messages.INFO, ""
 
     return _epias(page, form, reconnect)
 
 
 def epias_retry(request: HttpRequest, page: PlantPage) -> Notice | None:
-    form = page.epias_revision_form
+    form = page.epias_version_form
 
     def retry(target_plant: Plant) -> Notice:
+        proposal_id = form.cleaned_data["proposal_id"]
+        if proposal_id is None:
+            raise DomainError(ErrorCode.INVALID_REQUEST)
         retry_eic_lookup(
             target_plant.pk,
             access=Platform(_actor(request)),
-            parameters_revision=form.cleaned_data["parameters_revision"],
+            proposal_id=proposal_id,
+            expected_version=form.cleaned_data["expected_version"],
         )
         return messages.INFO, ""
 
@@ -421,14 +571,13 @@ def epias_retry(request: HttpRequest, page: PlantPage) -> Notice | None:
 
 
 def epias_disconnect(request: HttpRequest, page: PlantPage) -> Notice | None:
-    form = page.epias_revision_form
+    form = page.epias_version_form
 
     def disconnect(target_plant: Plant) -> Notice:
         if disconnect_epias(
             target_plant.pk,
             access=Platform(_actor(request)),
-            parameters_revision=form.cleaned_data["parameters_revision"],
-            connection_revision=form.cleaned_data["connection_revision"],
+            expected_version=form.cleaned_data["expected_version"],
         ):
             return messages.SUCCESS, _(
                 "EPİAŞ connection disconnected. Saved production remains available."
@@ -436,6 +585,26 @@ def epias_disconnect(request: HttpRequest, page: PlantPage) -> Notice | None:
         return messages.INFO, _("This plant is not connected to EPİAŞ.")
 
     return _epias(page, form, disconnect)
+
+
+def epias_remove_code(request: HttpRequest, page: PlantPage) -> Notice | None:
+    form = page.epias_version_form
+
+    def remove(target_plant: Plant) -> Notice:
+        code = form.cleaned_data["code"]
+        if not code:
+            raise DomainError(ErrorCode.INVALID_REQUEST)
+        remove_code(
+            Platform(_actor(request)),
+            page.region.tenant_id,
+            page.region.pk,
+            target_plant.pk,
+            code,
+            form.cleaned_data["expected_version"],
+        )
+        return messages.SUCCESS, _("Held EIC code removed.")
+
+    return _epias(page, form, remove)
 
 
 def save_forecast_details(request: HttpRequest, page: PlantPage) -> Notice | None:
@@ -453,16 +622,160 @@ def save_forecast_details(request: HttpRequest, page: PlantPage) -> Notice | Non
     return messages.SUCCESS, _("Forecast details saved.")
 
 
+def save_regime_evidence(request: HttpRequest, page: PlantPage) -> Notice | None:
+    form = page.regime_evidence_form
+    if page.plant is None:
+        unknown(request, page)
+        return None
+    if not form.is_valid():
+        return None
+    record_regime_evidence(
+        _actor(request),
+        page.plant.pk,
+        kind=form.cleaned_data["kind"],
+        reference=form.cleaned_data["reference"],
+        note=form.cleaned_data["note"],
+    )
+    return messages.SUCCESS, _("Evidence recorded.")
+
+
+def save_unlicensed_grid_level(request: HttpRequest, page: PlantPage) -> Notice | None:
+    form = page.grid_level_form
+    if page.plant is None:
+        unknown(request, page)
+        return None
+    if not form.is_valid():
+        return None
+    try:
+        changed = correct_unlicensed_grid_level(
+            _actor(request),
+            page.plant.pk,
+            expected_revision=form.cleaned_data["expected_revision"],
+            entry=form.cleaned_data["entry"],
+            grid_level=form.cleaned_data["grid_level"],
+        )
+    except ValidationError as refusal:
+        add_refusal(form, refusal)
+        return None
+    if changed:
+        return messages.SUCCESS, _("Grid level updated.")
+    return messages.INFO, _("Nothing changed.")
+
+
 ACTIONS: dict[str, Action] = {
     "configure": configure,
     "validate": validate,
     "approve": approve,
+    "epias_propose": epias_propose,
+    "epias_connect_proposal": epias_connect_proposal,
     "epias_connect": epias_connect,
     "epias_disconnect": epias_disconnect,
     "epias_reconnect": epias_reconnect,
     "epias_retry": epias_retry,
+    "epias_remove_code": epias_remove_code,
     "save_forecast_details": save_forecast_details,
+    "record_regime_evidence": save_regime_evidence,
+    "correct_unlicensed_grid_level": save_unlicensed_grid_level,
 }
+
+
+def _console_regime_row(
+    row: RegimeRow,
+    current: RegimeRow | None,
+    today: Any,
+    next_day: Any,
+    balance_groups: Any,
+    revision: int,
+) -> dict[str, Any]:
+    phase = unlicensed_purchase_phase(row, today)
+    phase_label = ""
+    if phase is not None:
+        kind, ends_on = phase
+        ends_text = date_format(ends_on, "j F Y")
+        phase_label = (
+            _("Within 10-year purchase period (until %(date)s)") % {"date": ends_text}
+            if kind == "within"
+            else _("After 10-year purchase period (ended %(date)s)") % {"date": ends_text}
+        )
+    return {
+        "entry": row.entry,
+        "revision": revision,
+        "first_day": row.first_day,
+        "state": row_state(row, current, today),
+        "licence_kind": row.licence_kind,
+        "licence_kind_label": str(LicenceKind(row.licence_kind).label),
+        "licence_power_mwe": row.licence_power_mwe,
+        "licence_power_mwm": row.licence_power_mwm,
+        "connection_power_mw": row.connection_power_mw,
+        "seller": row.seller,
+        "seller_label": str(SellerKind(row.seller).label),
+        "aggregator_name": row.aggregator_name,
+        "aggregator_code": row.aggregator_code,
+        "seller_other": row.seller_other,
+        "imbalance_cost_share_pct": (
+            f"{row.imbalance_cost_share_pct:.4f}"
+            if row.imbalance_cost_share_pct is not None
+            else None
+        ),
+        "seller_fee_per_mwh": (
+            f"{row.seller_fee_per_mwh:.6f}" if row.seller_fee_per_mwh is not None else None
+        ),
+        "seller_fee_currency": row.seller_fee_currency,
+        "scheme": row.scheme,
+        "scheme_label": str(SchemeKind(row.scheme).label) if row.scheme else None,
+        "scheme_other": row.scheme_other,
+        "scheme_version": row.scheme_version,
+        "has_scheme_addition": row.has_scheme_addition,
+        "scheme_addition": row.scheme_addition,
+        "scheme_ends_on": row.scheme_ends_on,
+        "call_letter_reference": row.call_letter_reference,
+        "call_letter_date": row.call_letter_date,
+        "connection_agreement_date": row.connection_agreement_date,
+        "acceptance_date": row.acceptance_date,
+        "purchase_start": row.purchase_start,
+        "purchase_phase_label": phase_label,
+        "grid_level": row.grid_level,
+        "grid_level_label": str(GridLevel(row.grid_level).label) if row.grid_level else None,
+        "grid_level_assumed": row.field_sources.get("grid_level") == ValueSource.ASSUMED,
+        "feeds_consumer_at_connection_point": row.feeds_consumer_at_connection_point,
+        "consumption_sites": [
+            {
+                "name": site.name,
+                "contract_power_kw": site.contract_power_kw,
+                "same_metering_point": site.same_metering_point,
+                "subscriber_group_label": (
+                    str(SubscriberGroup(site.subscriber_group).label)
+                    if site.subscriber_group
+                    else None
+                ),
+                "subscriber_group_other": site.subscriber_group_other,
+                "voltage_level_label": (
+                    str(VoltageLevel(site.voltage_level).label) if site.voltage_level else None
+                ),
+                "tariff_time_structure_label": (
+                    str(TariffTimeStructure(site.tariff_time_structure).label)
+                    if site.tariff_time_structure
+                    else None
+                ),
+                "meter_code": site.meter_code,
+            }
+            for site in row.consumption_sites
+        ],
+        "warnings": [str(w.label) for w in regime_warnings(row, next_day, balance_groups)],
+        "grid_form": (
+            UnlicensedGridLevelForm(
+                prefix="grid_level",
+                auto_id=f"id_grid_level_{row.entry}_%s",
+                initial={
+                    "expected_revision": revision,
+                    "entry": row.entry,
+                    "grid_level": row.grid_level or GridLevel.DISTRIBUTION,
+                },
+            )
+            if row.licence_kind == LicenceKind.UNLICENSED
+            else None
+        ),
+    }
 
 
 def _render(request: HttpRequest, site: PlatformAdminSite, page: PlantPage) -> TemplateResponse:
@@ -509,12 +822,41 @@ def _render(request: HttpRequest, site: PlatformAdminSite, page: PlantPage) -> T
     )
     layout_not_forecast_yet = bool(rows) and refusal is not None and not fixed_panels
     approvable = (page.region.status, RegionStatus.APPROVED) in TRANSITIONS
-    can_approve = not blockers if binding else any(record is not None for _plant, record in shown)
+    has_declaration = any(record is not None for _plant, record in shown)
+    verified_code = _has_verified_market_code(primary_plant)
+    if approvable and regime_evidence_missing(
+        [shown_plant.pk for shown_plant, _record in shown],
+        verified_market_code=verified_code,
+    ):
+        blockers.append(ApprovalBlocker.REGIME_EVIDENCE_REQUIRED)
+    can_approve = (not blockers) and (binding is not None or has_declaration)
     quote = (
         approval_estimate(shown, now)
-        if approvable and not stale_review and (binding or can_approve)
+        if approvable and not stale_review and (binding or has_declaration)
         else None
     )
+    loaded_regime = next((plant_regime(shown_plant) for shown_plant, _record in shown), None)
+    regime_view_rows: list[dict[str, Any]] = []
+    if loaded_regime is not None:
+        regime_rev, r_rows = loaded_regime
+        current_regime = in_force(r_rows, today)
+        bgs = plant_balance_groups(shown[0][0]) if shown else ()
+        for index, r_row in enumerate(r_rows):
+            next_day = r_rows[index + 1].first_day if index + 1 < len(r_rows) else None
+            regime_view_rows.append(
+                _console_regime_row(r_row, current_regime, today, next_day, bgs, regime_rev)
+            )
+        regime_view_rows.reverse()
+    regime_evidences = (
+        list(
+            PlantRegimeEvidence.objects.filter(plant=primary_plant)
+            .select_related("checked_by")
+            .order_by("-checked_at", "-pk")
+        )
+        if primary_plant is not None
+        else []
+    )
+    participant = participant_snapshot(page.region.tenant_id)
     approval_descriptions = " ".join(
         identifier
         for enabled, identifier in (
@@ -530,6 +872,7 @@ def _render(request: HttpRequest, site: PlatformAdminSite, page: PlantPage) -> T
         if approved
         else {}
     )
+    production = production_review(primary_plant, now)
     return TemplateResponse(
         request,
         "admin/regions/region/setup.html",
@@ -587,13 +930,20 @@ def _render(request: HttpRequest, site: PlatformAdminSite, page: PlantPage) -> T
             or page.action_form.has_error(NON_FIELD_ERRORS, DECLARATION_CHANGED_CODE)
             or stale_facts,
             "epias_form": page.epias_form,
-            "epias_revision_form": page.epias_revision_form,
-            "epias_connection": page.epias_connection,
-            "production": production_review(primary_plant, page.epias_connection, now),
+            "epias_version_form": page.epias_version_form,
+            "epias_propose_form": page.epias_propose_form,
+            "epias_connection": production.connection,
+            "production": production,
             "plant": primary_plant,
+            "has_declaration": has_declaration,
             "can_approve": can_approve,
             "approvable": approvable,
             "approval_blockers": [BLOCKER_MESSAGES[blocker] for blocker in blockers],
+            "regime_rows": regime_view_rows,
+            "regime_evidences": regime_evidences,
+            "regime_evidence_form": page.regime_evidence_form,
+            "grid_level_form": page.grid_level_form,
+            "market_participant": participant,
         },
         status=400 if request.method == "POST" else 200,
     )

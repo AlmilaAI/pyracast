@@ -359,6 +359,8 @@ def build_calibration_dataset(
         end,
         run.cutoff_at,
         observation_id_cutoff=run.observation_id_cutoff,
+        code_run=run.code_run,
+        configuration_only=run.code_run is None,
         production_snapshot_ids=run.production_snapshot_ids,
         policy=run.measurement_selection_policy,
         incident_revision_ids=run.incident_revision_ids,

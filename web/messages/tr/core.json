@@ -494,6 +494,55 @@
         },
         "PlantEditBlock": {
             "suspended": "Santral askıya alındığı için teknik bilgileri değiştirilemez. Pyracast'e yazın: {contact}"
+        },
+        "LicenceKind": {
+            "licensed": "Lisanslı",
+            "unlicensed": "Lisanssız"
+        },
+        "SellerKind": {
+            "self": "Santralin kendi şirketi",
+            "incumbent_supplier": "Görevli tedarik şirketi",
+            "aggregator": "Toplayıcı",
+            "none": "Kimse — tamamı tesiste tüketiliyor",
+            "other": "Diğer"
+        },
+        "SchemeKind": {
+            "market": "Serbest piyasa",
+            "yekdem": "YEKDEM",
+            "yeka": "YEKA",
+            "unlicensed_purchase": "Lisanssız ihtiyaç fazlası alımı",
+            "other": "Diğer"
+        },
+        "GridLevel": {
+            "transmission": "İletim (TEİAŞ)",
+            "distribution": "Dağıtım"
+        },
+        "SubscriberGroup": {
+            "industrial": "Sanayi",
+            "public_private_services": "Kamu ve özel hizmetler (ticarethane)",
+            "agricultural": "Tarımsal faaliyetler",
+            "residential": "Mesken",
+            "lighting": "Aydınlatma",
+            "other": "Diğer"
+        },
+        "VoltageLevel": {
+            "low": "Alçak gerilim (AG)",
+            "medium": "Orta gerilim (OG)",
+            "high": "Yüksek gerilim (YG)"
+        },
+        "TariffTimeStructure": {
+            "single_rate": "Tek zamanlı",
+            "time_of_use": "Üç zamanlı"
+        },
+        "ValueSource": {
+            "declared": "Beyan edildi",
+            "derived": "Türetildi",
+            "assumed": "Varsayılan"
+        },
+        "RegimeWarning": {
+            "aggregator_before_ten_years": "Lisanssız bir santral, yalnızca 10 yıllık alım süresi bittikten sonra toplayıcı portföyüne girebilir.",
+            "aggregator_over_100_mw": "İşletmedeki elektriksel kurulu gücü 100 MW'ın üzerindeyse lisanslı bir santral toplayıcı portföyüne giremez.",
+            "aggregator_with_balance_group": "Bu santralin dengesizliği şirketinizin dengeden sorumlu grubunda değil, toplayıcı tarafından taşınır."
         }
     }
 }

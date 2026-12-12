@@ -35,17 +35,21 @@ from pyracast.epias import (
     response_changed,
 )
 from pyracast.metering import market_checks, official_schedules
+from pyracast.metering.code_state import plant_code_state
 from pyracast.metering.models import (
     EpiasConnection,
     EpiasConnectionRevision,
     EpiasJobError,
     EpiasJobStatus,
+    LookupOutcome,
     MarketAccount,
     OfficialScheduleDiscoveryError,
     OfficialScheduleHour,
     OfficialScheduleJob,
     OfficialScheduleMapping,
     OfficialScheduleSnapshot,
+    PlantCodeProposal,
+    ProposalOrigin,
     ScheduleDiscoveryJob,
 )
 from pyracast.metering.official_schedule_discovery import run_official_schedule_discovery
@@ -59,6 +63,7 @@ from pyracast.metering.official_schedules import (
     official_schedule_hours,
     revoke_official_schedule,
 )
+from pyracast.metering.plant_codes import connect_proposal, remove_code
 from pyracast.method_forecasts.as_issued_reads import as_issued_report
 from pyracast.plants.models import MeasurementBasis, Plant, PlantConfiguration
 from pyracast.plants.operations import revise_plant_outcome
@@ -555,6 +560,93 @@ def _check_market_responses(plant: Plant, actor: User, day: date) -> tuple[int, 
     return returncode, outcomes
 
 
+def _connect_code(
+    plant: Plant,
+    actor: User,
+    plant_eic: str,
+    *,
+    provider_plant_id: int = 788,
+    settlement_plant_id: int | None = None,
+) -> EpiasConnection:
+    identity = EpiasPlant(provider_plant_id, plant_eic, "Solar station", "Solar")
+    settlement = (
+        EpiasPlant(settlement_plant_id, plant_eic, "Solar station", "Solar")
+        if settlement_plant_id is not None
+        else None
+    )
+
+    class SinglePlantDirectory(FixtureClient):
+        def list_plants(self, *, deadline: float | None = None) -> tuple[EpiasPlant, ...]:
+            return (identity,)
+
+        def resolve_settlement_plant(self, eic: str) -> EpiasPlant | None:
+            return settlement
+
+    connection = connect(plant, actor, SinglePlantDirectory(), identity=identity)
+    plant.refresh_from_db()
+    return connection
+
+
+def _plant_with_code(
+    monkeypatch: pytest.MonkeyPatch, plant_eic: str = PLANT_CODE, *, label: str = ""
+) -> tuple[System, Plant]:
+    system, plant = make_plant(monkeypatch, label=label)
+    if plant_eic:
+        _connect_code(plant, system.admin, plant_eic)
+    return system, plant
+
+
+def _disconnected_with_code(
+    monkeypatch: pytest.MonkeyPatch, plant_eic: str = PLANT_CODE
+) -> tuple[System, Plant]:
+    system, plant = _plant_with_code(monkeypatch, plant_eic)
+    if plant_eic:
+        remove_code(
+            WorkspaceMember(system.member),
+            system.tenant.pk,
+            system.region.pk,
+            plant.pk,
+            code=plant_eic,
+            expected_version=plant_code_state(plant).version,
+        )
+        plant.refresh_from_db()
+    return system, plant
+
+
+def _switch_code_via_proposal(
+    system: System, plant: Plant, new_eic: str, *, provider_plant_id: int = 799
+) -> None:
+    proposal = PlantCodeProposal.objects.create(
+        plant=plant,
+        eic=new_eic,
+        origin=ProposalOrigin.WORKSPACE,
+        proposed_by=system.member,
+        proposed_at=NOW,
+        outcome=LookupOutcome.MATCHED,
+        provider_plant_id=provider_plant_id,
+        epias_name="Switched solar plant",
+        available_at=NOW,
+        looked_up_at=NOW,
+    )
+    connect_proposal(
+        WorkspaceMember(system.member),
+        system.tenant.pk,
+        system.region.pk,
+        plant.pk,
+        proposal_id=proposal.pk,
+        expected_version=plant_code_state(plant).version,
+    )
+    remove_code(
+        WorkspaceMember(system.member),
+        system.tenant.pk,
+        system.region.pk,
+        plant.pk,
+        code=new_eic,
+        expected_version=plant_code_state(plant).version,
+    )
+    plant.refresh_from_db()
+
+
 def _connected_with_code(
     monkeypatch: pytest.MonkeyPatch, plant_eic: str = PLANT_CODE
 ) -> tuple[System, Plant, EpiasConnection]:
@@ -571,6 +663,7 @@ def _connected_with_code(
         connection=connection,
         revision=connection.revision,
         meter_period_start=connection.revision,
+        code_run_start=connection.revision,
         provider_plant_id=connection.provider_plant_id,
         eic=connection.eic,
         connected_at=NOW,
@@ -599,7 +692,9 @@ def _run_plan_job(
 def _comparison_plant(
     monkeypatch: pytest.MonkeyPatch, *, eic: str = PLANT_CODE
 ) -> tuple[SeriesReads, User]:
-    system, plant = neutral_plant(monkeypatch, eic=eic)
+    system, plant = neutral_plant(monkeypatch)
+    if eic:
+        _connect_code(plant, system.admin, eic, provider_plant_id=2, settlement_plant_id=77)
     facts = enroll(system, plant, monkeypatch, at=NOW - timedelta(days=10), rows=ROWS)
     admin_client = Client()
     admin_client.force_login(system.member)
@@ -697,7 +792,7 @@ def _seed_contradicted_manual_link(
 def test_manual_save_refuses_plant_catalogue_contradiction(
     monkeypatch: pytest.MonkeyPatch, listed: tuple[EpiasScheduleUnit, ...]
 ) -> None:
-    system, plant = make_plant(monkeypatch, eic=PLANT_CODE)
+    system, plant = _plant_with_code(monkeypatch, PLANT_CODE)
     provider = PlantCatalogueStub()
     provider.physical[TODAY] = listed
 
@@ -722,7 +817,7 @@ def test_manual_save_refuses_plant_catalogue_contradiction(
 def test_manual_save_console_shows_identity_mismatch_on_catalogue_contradiction(
     monkeypatch: pytest.MonkeyPatch, language: str
 ) -> None:
-    system, _plant = make_plant(monkeypatch, eic=PLANT_CODE)
+    system, _plant = _plant_with_code(monkeypatch, PLANT_CODE)
     provider = PlantCatalogueStub()
     provider.physical[TODAY] = (OTHER_UNIT,)
     monkeypatch.setattr(official_schedules, "get_epias_client", lambda: provider)
@@ -785,7 +880,7 @@ def test_manual_save_allows_missing_evidence_and_unrelated_or_identical_catalogu
     plant_id_result: int | Exception,
     listed: tuple[EpiasScheduleUnit, ...],
 ) -> None:
-    system, plant = make_plant(monkeypatch, eic=plant_eic)
+    system, plant = _plant_with_code(monkeypatch, plant_eic)
     provider = PlantCatalogueStub()
     provider.plant_ids[(plant_eic, TODAY)] = plant_id_result
     provider.physical[TODAY] = listed
@@ -807,7 +902,7 @@ def test_manual_save_allows_missing_evidence_and_unrelated_or_identical_catalogu
 def test_manual_save_allows_blank_or_absent_plant_list_eic_via_real_client(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    system, plant = make_plant(monkeypatch, eic=PLANT_CODE)
+    system, plant = _plant_with_code(monkeypatch, PLANT_CODE)
     server = ManualCatalogueServer(
         default_plant_list=[
             {"id": 11},
@@ -860,7 +955,7 @@ def test_manual_save_recovers_after_automatic_discovery_ends_ambiguous(
 def test_manual_save_refuses_null_production_code_without_spending_a_permit(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    system, plant = make_plant(monkeypatch, eic=PLANT_CODE)
+    system, plant = make_plant(monkeypatch)
     Plant.objects.filter(pk=plant.pk).update(current_configuration=None)
     provider = PlantCatalogueStub()
 
@@ -913,7 +1008,7 @@ def test_manual_save_refuses_null_production_code_without_spending_a_permit(
 def test_manual_save_refuses_failed_or_ambiguous_plant_catalogue_check(
     monkeypatch: pytest.MonkeyPatch, error: EpiasError, code: str
 ) -> None:
-    system, plant = make_plant(monkeypatch, eic=PLANT_CODE)
+    system, plant = _plant_with_code(monkeypatch, PLANT_CODE)
     provider = PlantCatalogueStub()
     provider.plant_ids[(PLANT_CODE, TODAY)] = error
 
@@ -965,7 +1060,7 @@ def test_manual_save_refuses_multiple_distinct_matches_in_plant_catalogue(
     org_units: tuple[EpiasScheduleUnit, ...],
     listed: tuple[EpiasScheduleUnit, ...],
 ) -> None:
-    system, plant = make_plant(monkeypatch, eic=PLANT_CODE)
+    system, plant = _plant_with_code(monkeypatch, PLANT_CODE)
     provider = PlantCatalogueStub()
     provider.units[TODAY] = {OWNER: org_units}
     provider.physical[TODAY] = listed
@@ -997,7 +1092,7 @@ def test_manual_save_refuses_multiple_distinct_matches_in_plant_catalogue(
 def test_pms_plant_id_and_manual_save_refuse_wrong_typed_plant_list_eic(
     monkeypatch: pytest.MonkeyPatch, bad_eic: object
 ) -> None:
-    system, plant = make_plant(monkeypatch, eic=PLANT_CODE)
+    system, plant = _plant_with_code(monkeypatch, PLANT_CODE)
     server = ManualCatalogueServer(default_plant_list=[{"id": 71, "eic": bad_eic}])
     client = server.client()
 
@@ -1058,26 +1153,12 @@ def test_manual_save_refuses_connection_eic_switch_during_verification(
 def test_manual_save_refuses_configuration_eic_switch_during_verification(
     monkeypatch: pytest.MonkeyPatch, initial_eic: str, switched_eic: str
 ) -> None:
-    system, plant = make_plant(monkeypatch, eic=initial_eic)
+    system, plant = _disconnected_with_code(monkeypatch, initial_eic)
     assert not EpiasConnection.objects.filter(plant=plant, enabled=True).exists()
 
     def switch_configuration() -> None:
         fresh = Plant.objects.select_related("current_configuration").get(pk=plant.pk)
-        record = declaration(fresh)
-        assert record is not None
-        revise_plant_outcome(
-            WorkspaceMember(system.member),
-            system.tenant.pk,
-            system.region.pk,
-            fresh.pk,
-            PlantParameters(
-                name=fresh.name,
-                production_start=record.production_start,
-                eic=switched_eic,
-                measurement_basis=record.measurement_basis,
-            ),
-            expected_revision=fresh.parameters_revision,
-        )
+        _switch_code_via_proposal(system, fresh, switched_eic)
 
     provider = PlantCatalogueStub()
     provider.before_org = switch_configuration
@@ -1099,7 +1180,7 @@ def test_manual_save_refuses_configuration_eic_switch_during_verification(
 def test_manual_save_refuses_same_code_configuration_change_during_verification(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    system, plant = make_plant(monkeypatch, eic=PLANT_CODE)
+    system, plant = _disconnected_with_code(monkeypatch, PLANT_CODE)
     assert not EpiasConnection.objects.filter(plant=plant, enabled=True).exists()
 
     def switch_basis() -> None:
@@ -1114,7 +1195,6 @@ def test_manual_save_refuses_same_code_configuration_change_during_verification(
             PlantParameters(
                 name=fresh.name,
                 production_start=record.production_start,
-                eic=PLANT_CODE,
                 measurement_basis=MeasurementBasis.AC_GENERATION,
             ),
             expected_revision=fresh.parameters_revision,
@@ -1142,9 +1222,9 @@ def test_plan_matches_meter_sql_truth_table_and_matches_meter_field(
 ) -> None:
     from pyracast.metering.official_schedules import plan_matches_meter
 
-    _, coded_plant = make_plant(monkeypatch, eic=PLANT_CODE, label="coded")
-    _, blank_plant = make_plant(monkeypatch, eic="", label="blank")
-    _, null_plant = make_plant(monkeypatch, eic=PLANT_CODE, label="null")
+    _, coded_plant = _plant_with_code(monkeypatch, PLANT_CODE, label="coded")
+    _, blank_plant = make_plant(monkeypatch, label="blank")
+    _, null_plant = make_plant(monkeypatch, label="null")
     Plant.objects.filter(pk=null_plant.pk).update(current_configuration=None)
 
     def evaluate(plant: Plant, checked: str | None) -> tuple[bool, bool, bool, bool]:
@@ -1276,7 +1356,7 @@ def test_manual_daily_collection_refuses_wrong_typed_plant_list_eic_as_response_
     monkeypatch: pytest.MonkeyPatch, bad_eic: object
 ) -> None:
     d1, d2 = local_day(-2), local_day(-1)
-    system, plant = make_plant(monkeypatch, eic=PLANT_CODE)
+    system, plant = _plant_with_code(monkeypatch, PLANT_CODE)
     server = ManualCatalogueServer(
         plant_list_by_day={
             d1: [{"id": 71, "eic": PLANT_CODE}],
@@ -1534,7 +1614,7 @@ def test_manual_organisation_only_mismatch_leaves_catalogue_contradiction_unset(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     d1, d2 = local_day(-2), local_day(-1)
-    system, plant = make_plant(monkeypatch, eic=PLANT_CODE)
+    system, plant = _plant_with_code(monkeypatch, PLANT_CODE)
     provider = PlantCatalogueStub()
     provider.physical = {d1: (UNIT,), d2: (UNIT,)}
     provider.units = {d1: {OWNER: (UNIT,)}, d2: {OWNER: ()}}
@@ -1569,7 +1649,7 @@ def test_marked_manual_link_keeps_failing_on_later_days_and_concurrent_publish(
     monkeypatch: pytest.MonkeyPatch, d3_case: str
 ) -> None:
     d1, d2, d3 = local_day(-3), local_day(-2), local_day(-1)
-    system, plant = make_plant(monkeypatch, eic=PLANT_CODE)
+    system, plant = _plant_with_code(monkeypatch, PLANT_CODE)
     provider = PlantCatalogueStub()
     provider.units = {d1: {OWNER: (UNIT,)}, d2: {OWNER: (UNIT,)}, d3: {OWNER: (UNIT,)}}
     provider.physical = {
@@ -1623,7 +1703,7 @@ def test_manual_exact_resubmission_of_contradicted_link_is_refused_as_overlappin
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     d1, d2 = local_day(-2), local_day(-1)
-    system, plant = make_plant(monkeypatch, eic=PLANT_CODE)
+    system, plant = _plant_with_code(monkeypatch, PLANT_CODE)
     provider = PlantCatalogueStub()
     provider.units = {d1: {OWNER: (UNIT,)}, d2: {OWNER: (UNIT,)}}
     provider.physical = {d1: (UNIT,), d2: (OTHER_UNIT,)}
@@ -1682,7 +1762,7 @@ def test_catalogue_contradiction_recording_respects_fences_and_preserves_first_d
     monkeypatch: pytest.MonkeyPatch, fence: str
 ) -> None:
     d1, d2, d3 = local_day(-3), local_day(-2), local_day(-1)
-    system, plant = make_plant(monkeypatch, eic=PLANT_CODE)
+    system, plant = _plant_with_code(monkeypatch, PLANT_CODE)
     provider = PlantCatalogueStub()
     provider.units = {d1: {OWNER: (UNIT,)}, d2: {OWNER: (UNIT,)}, d3: {OWNER: (UNIT,)}}
     provider.physical = {d1: (UNIT,), d2: (OTHER_UNIT,), d3: (OTHER_UNIT,)}
@@ -1901,14 +1981,7 @@ def test_contradicted_manual_link_without_company_plan_is_blank_across_api_workb
     _seed_day_forecast_and_meter(read, -2)
     assert read.plant.current_configuration_id is not None
     configuration = PlantConfiguration.objects.get(pk=read.plant.current_configuration_id)
-    connection = EpiasConnection.objects.create(
-        plant=read.plant,
-        provider_plant_id=788,
-        settlement_plant_id=789,
-        eic=PLANT_CODE,
-        name="Solar station",
-        connected_by=read.system.admin,
-    )
+    connection = EpiasConnection.objects.get(plant=read.plant)
     for day in (d0, d1):
         acquisition((configuration, connection), day=day, values=["8"] * 24)
         acquisition((configuration, connection), "settlement_injection", day=day, values=["8"] * 24)
@@ -1998,7 +2071,7 @@ def test_contradicted_manual_link_masks_shadowed_automatic_link_until_revoked(
 ) -> None:
     d1, d2 = local_day(-3), local_day(-2)
     d3 = local_day(-1)
-    system, plant = make_plant(monkeypatch, eic=PLANT_CODE)
+    system, plant = make_plant(monkeypatch)
     automatic = automatic_mapping(
         system, plant, d1, NOW, plant_eic=PLANT_CODE, unit=SECOND_UNIT_INPUT
     )
@@ -2084,7 +2157,7 @@ def test_uncontradicted_manual_link_with_mismatched_plant_code_keeps_plan_withou
 def test_manual_save_and_collection_follow_dated_plant_catalogue_reassignment(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    system, plant = make_plant(monkeypatch, eic=PLANT_CODE)
+    system, plant = _plant_with_code(monkeypatch, PLANT_CODE)
     provider = PlantCatalogueStub()
     provider.units = {PAST: {OWNER: (UNIT,)}, TODAY: {OWNER: (UNIT,)}}
     provider.physical = {PAST: (OTHER_UNIT,), TODAY: (UNIT,)}
@@ -2198,7 +2271,7 @@ def test_automatic_daily_job_fails_response_changed_on_wrong_typed_eic_in_target
 def test_manual_save_accepts_blank_catalogue_unit_eic_via_real_client(
     monkeypatch: pytest.MonkeyPatch, blank_eic: str
 ) -> None:
-    system, plant = make_plant(monkeypatch, eic=PLANT_CODE)
+    system, plant = _plant_with_code(monkeypatch, PLANT_CODE)
     server = ManualCatalogueServer(
         default_plant_units=[{"id": UNIT.id, "eic": blank_eic, "name": UNIT.name}],
         default_org_units=[{"id": UNIT.id, "eic": UNIT.eic, "name": UNIT.name}],
@@ -2227,7 +2300,7 @@ def test_manual_save_accepts_blank_catalogue_unit_eic_via_real_client(
 def test_manual_daily_collection_accepts_blank_catalogue_unit_eic_via_real_client(
     monkeypatch: pytest.MonkeyPatch, blank_eic: str
 ) -> None:
-    system, plant = make_plant(monkeypatch, eic=PLANT_CODE)
+    system, plant = _plant_with_code(monkeypatch, PLANT_CODE)
     server = ManualCatalogueServer(
         plant_units_by_day={
             PAST: [{"id": UNIT.id, "eic": UNIT.eic, "name": UNIT.name}],
@@ -2271,7 +2344,7 @@ def test_manual_daily_collection_accepts_blank_catalogue_unit_eic_via_real_clien
 def test_manual_save_and_daily_collection_refuse_numeric_catalogue_unit_eic_via_real_client(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    system, plant = make_plant(monkeypatch, eic=PLANT_CODE)
+    system, plant = _plant_with_code(monkeypatch, PLANT_CODE)
     server = ManualCatalogueServer(
         plant_units_by_day={
             PAST: [{"id": UNIT.id, "eic": UNIT.eic, "name": UNIT.name}],

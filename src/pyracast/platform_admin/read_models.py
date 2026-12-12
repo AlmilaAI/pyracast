@@ -30,17 +30,17 @@ from pyracast.forecasts.models import (
     SnapshotSourceKind,
 )
 from pyracast.json_transforms import KT
-from pyracast.metering.lookup import unresolved_plant_codes
-from pyracast.metering.lookup_models import LookupOutcome
 from pyracast.metering.market_priority import LOOKUP, METER
 from pyracast.metering.models import (
-    EicLookup,
     EpiasCollectionJob,
     EpiasJobError,
     EpiasJobStatus,
+    LookupOutcome,
     MarketAccount,
+    PlantCodeProposal,
 )
 from pyracast.metering.official_schedule_status import ScheduleSteps, schedule_steps
+from pyracast.metering.plant_code_models import PlantCodeProposalQuerySet
 from pyracast.method_forecasts.grid_cells import grid_cell_changes
 from pyracast.method_forecasts.scheduler import (
     late_mornings,
@@ -88,6 +88,7 @@ from pyracast.plants.models import (
     PlantConfiguration,
     PlantEvent,
     PlantEventAction,
+    RegimeEvidenceKind,
     active_plant,
 )
 from pyracast.platform_admin.forms import ReviewDecisionForm, WorkspaceSettingsForm
@@ -607,9 +608,9 @@ def _market_request(account: MarketAccount | None, now: datetime) -> tuple[str, 
         state = _("Market request waiting for a worker")
     else:
         return "", ""
-    work_by_kind: dict[str, QuerySet[EpiasCollectionJob] | QuerySet[EicLookup]] = {
+    work_by_kind: dict[str, QuerySet[EpiasCollectionJob] | QuerySet[PlantCodeProposal]] = {
         METER: EpiasCollectionJob.objects.all(),
-        LOOKUP: EicLookup.objects.all(),
+        LOOKUP: PlantCodeProposal.objects.all(),
     }
     work = work_by_kind.get(account.kind)
     if work is None:
@@ -622,14 +623,18 @@ def _market_request(account: MarketAccount | None, now: datetime) -> tuple[str, 
     return state, production_review_url(region_id) if region_id is not None else ""
 
 
-def _production_attention(lookups: QuerySet[EicLookup]) -> tuple[MarketProductionAttention, ...]:
+def _production_attention(
+    lookups: PlantCodeProposalQuerySet[PlantCodeProposal],
+) -> tuple[MarketProductionAttention, ...]:
     reasons: dict[str, str] = {
         LookupOutcome.FAILED: _("EIC check failed"),
         LookupOutcome.NOT_FOUND: _("EIC not found"),
         LookupOutcome.AMBIGUOUS: _("EIC matches several plants"),
+        LookupOutcome.MATCHED: _("EIC needs review"),
+        LookupOutcome.PENDING: _("EIC needs review"),
     }
     needs_attention = (
-        unresolved_plant_codes(lookups)
+        lookups.needs_review()
         .order_by("plant__name", "plant_id")
         .values_list("plant__name", "plant__region_id", "outcome", "manual_error")[:10]
     )
@@ -654,7 +659,7 @@ def _market_production_overview(now: datetime) -> MarketProductionOverview:
             | Q(status=EpiasJobStatus.RUNNING, lease_expires_at__lte=now),
         ),
     )
-    lookups = EicLookup.objects.current().filter(active_plant("plant__"))
+    lookups = PlantCodeProposal.objects.open().filter(active_plant("plant__"))
     live = Q(outcome=LookupOutcome.PENDING, manual_only=False) | Q(verification__isnull=False)
     running = Q(lease_expires_at__gt=now) | Q(verification__lease_expires_at__gt=now)
     check_counts = lookups.filter(live).aggregate(
@@ -752,8 +757,15 @@ def _plant_event_detail(action: str, details: Mapping[str, Any]) -> str:
         return ", ".join(str(names.get(name, name)) for name in details.get("changed_fields") or ())
     if action == PlantEventAction.EPIAS_DISCONNECTED and (cause := details.get("cause")):
         return str(DisconnectCause(cause).label)
-    if action == PlantEventAction.SUBMISSION_SAVED and details.get("eic_confirmed_as_registered"):
+    if action in (
+        PlantEventAction.SUBMISSION_SAVED,
+        PlantEventAction.PLANT_CODE_PROPOSED,
+    ) and details.get("eic_confirmed_as_registered"):
         return _("Code confirmed as registered")
+    if action == PlantEventAction.REGIME_EVIDENCE_RECORDED and (kind := details.get("kind")):
+        label = str(RegimeEvidenceKind(kind).label)
+        reference = details.get("reference") or ""
+        return f"{label}: {reference}" if reference else label
     return ""
 
 

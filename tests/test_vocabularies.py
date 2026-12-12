@@ -74,11 +74,16 @@ CONSOLE_PLANT_EVENT_ACTIONS = frozenset(
     {
         "epias_connected",
         "epias_disconnected",
+        "plant_code_proposed",
+        "plant_code_proposal_withdrawn",
+        "plant_code_changed",
+        "plant_code_removed",
         "plan_link_started",
         "plan_link_reverified",
         "plan_link_ended",
         "plan_link_revoked",
         "plan_basis_confirmed",
+        "regime_evidence_recorded",
     }
 )
 UNAVAILABLE_MESSAGE = {

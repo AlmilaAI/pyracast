@@ -23,12 +23,13 @@ from pyracast.connections.models import (
     SiteBinding,
 )
 from pyracast.connections.setup import BindingSpec, ExistingAccount, NewAccount
-from pyracast.eic import EIC_PATTERN
+from pyracast.eic import EicRefusal, RefusedEic, check_eic, normalize_eic
 from pyracast.epias import MAX_MARKET_ID
 from pyracast.errors import ConflictError, DomainError, ErrorCode
 from pyracast.method_forecasts.weather_history_operations import HISTORY_MAX_MONTHLY_CALLS
 from pyracast.notifications.models import MAX_RECIPIENT_LIMIT
 from pyracast.plants.approval import ReviewSnapshot
+from pyracast.plants.models import GridLevel, RegimeEvidenceKind
 from pyracast.regions.models import Region, RegionStatus
 from pyracast.regions.operations import SITE_ID_REFUSED
 from pyracast.regions.review import SETUP_CHANGED
@@ -156,30 +157,47 @@ def form_page(
     )
 
 
-class EpiasRevisionForm(forms.Form):
-    parameters_revision = forms.IntegerField(min_value=1, widget=forms.HiddenInput)
-    connection_revision = forms.IntegerField(min_value=1, required=False, widget=forms.HiddenInput)
+class EpiasVersionForm(forms.Form):
+    expected_version = forms.CharField(max_length=64, widget=forms.HiddenInput)
+    proposal_id = forms.IntegerField(min_value=1, required=False, widget=forms.HiddenInput)
     settlement_plant_id = forms.IntegerField(
         min_value=1, max_value=MAX_MARKET_ID, required=False, widget=forms.HiddenInput
     )
+    code = forms.CharField(max_length=16, required=False, widget=forms.HiddenInput)
 
 
-class EpiasConnectionForm(EpiasRevisionForm):
+class EpiasConnectionForm(EpiasVersionForm):
     provider_plant_id = forms.IntegerField(
         min_value=1, max_value=MAX_MARKET_ID, label=gettext_lazy("EPİAŞ plant ID")
     )
-    expected_eic = forms.RegexField(
-        rf"^(?ai:{EIC_PATTERN})$",
-        min_length=16,
-        max_length=16,
-        strip=True,
-        label="EIC",
-        widget=forms.HiddenInput,
-        error_messages={"invalid": gettext_lazy("Use exactly 16 letters, digits or hyphens.")},
+
+
+class EpiasProposeForm(forms.Form):
+    expected_version = forms.CharField(max_length=64, widget=forms.HiddenInput)
+    eic = forms.CharField(
+        label=gettext_lazy("EIC code"),
+        required=True,
+        widget=forms.TextInput(
+            attrs={
+                "autocapitalize": "characters",
+                "autocorrect": "off",
+                "spellcheck": "false",
+                "autocomplete": "off",
+            }
+        ),
+    )
+    eic_confirmed_as_registered = forms.BooleanField(
+        label=gettext_lazy("This code is exactly as registered with EPİAŞ"),
+        required=False,
+        initial=False,
     )
 
-    def clean_expected_eic(self) -> str:
-        return str(self.cleaned_data["expected_eic"]).upper()
+    @property
+    def offers_eic_confirmation(self) -> bool:
+        if not self.is_bound:
+            return False
+        entered = normalize_eic(self.data.get(self.add_prefix("eic"), ""))
+        return check_eic(entered) == RefusedEic(EicRefusal.MISTYPED)
 
 
 BINDING_FIELDS = tuple(field.name for field in fields(BindingSpec))
@@ -428,3 +446,29 @@ class ReviewDecisionForm(forms.Form):
             status=self.cleaned_data["expected_status"],
             revision=self.cleaned_data["expected_revision"],
         )
+
+
+class RegimeEvidenceForm(forms.Form):
+    kind = forms.ChoiceField(
+        label=gettext_lazy("Evidence type"),
+        choices=RegimeEvidenceKind.choices,
+    )
+    reference = forms.CharField(
+        max_length=120,
+        label=gettext_lazy("Document or registry reference"),
+    )
+    note = forms.CharField(
+        required=False,
+        max_length=500,
+        label=gettext_lazy("Note (optional)"),
+        widget=forms.Textarea(attrs={"rows": 2, "maxlength": 500}),
+    )
+
+
+class UnlicensedGridLevelForm(forms.Form):
+    expected_revision = forms.IntegerField(min_value=1, widget=forms.HiddenInput)
+    entry = forms.IntegerField(min_value=1, widget=forms.HiddenInput)
+    grid_level = forms.ChoiceField(
+        label=gettext_lazy("Grid level"),
+        choices=GridLevel.choices,
+    )

@@ -190,6 +190,29 @@ _ISSUANCE_GUARD = """
             """
 
 # DELETE stays unguarded on every archive table for the trash purge.
+_OBSERVATION_GUARD_BEFORE_CODE_RUN = """
+            BEGIN
+                IF TG_OP = 'UPDATE' THEN
+                    IF NOT (OLD.is_current AND NOT NEW.is_current)
+                        OR to_jsonb(NEW) - 'is_current' <> to_jsonb(OLD) - 'is_current' THEN
+                        RAISE EXCEPTION 'Production observation revisions are immutable'
+                            USING ERRCODE = '23514';
+                    END IF;
+                ELSIF NEW.supersedes_id IS NOT NULL AND NOT EXISTS (
+                    SELECT 1
+                    FROM plants_productionobservation AS previous
+                    WHERE previous.id = NEW.supersedes_id
+                      AND previous.plant_id = NEW.plant_id
+                      AND previous.starts_at = NEW.starts_at
+                      AND previous.ends_at = NEW.ends_at
+                ) THEN
+                    RAISE EXCEPTION 'A production revision supersedes the same plant and interval'
+                        USING ERRCODE = '23514';
+                END IF;
+                RETURN NEW;
+            END;
+            """
+
 _OBSERVATION_GUARD = """
             BEGIN
                 IF TG_OP = 'UPDATE' THEN
@@ -207,6 +230,14 @@ _OBSERVATION_GUARD = """
                       AND previous.ends_at = NEW.ends_at
                 ) THEN
                     RAISE EXCEPTION 'A production revision supersedes the same plant and interval'
+                        USING ERRCODE = '23514';
+                ELSIF NEW.supersedes_id IS NOT NULL AND NOT EXISTS (
+                    SELECT 1
+                    FROM plants_productionobservation AS previous
+                    WHERE previous.id = NEW.supersedes_id
+                      AND previous.code_run = NEW.code_run
+                ) THEN
+                    RAISE EXCEPTION 'A production revision supersedes the same code run'
                         USING ERRCODE = '23514';
                 END IF;
                 RETURN NEW;
@@ -262,9 +293,9 @@ _MAPPING_IDENTITY_GUARD_BEFORE_VERIFICATION = """
             END;
             """
 
-# Takes the plant-code lock EicLookup.lock_codes takes (EIC_LOCK_SPACE), so every inserter of a
-# code's revisions is serialized and a revision can never land before a later one of its code.
-_METER_PERIOD_GUARD = """
+# Takes the plant-code lock PlantCodeProposal.lock_codes takes (EIC_LOCK_SPACE), so every inserter
+# of a code's revisions is serialized and a revision can never land before a later one of its code.
+_METER_PERIOD_GUARD_BEFORE_CODE_RUN = """
             DECLARE
                 previous metering_epiasconnectionrevision%ROWTYPE;
             BEGIN
@@ -294,6 +325,56 @@ _METER_PERIOD_GUARD = """
                 THEN
                     RAISE EXCEPTION 'A meter period continues only the same meter without a break'
                         USING ERRCODE = '23514';
+                END IF;
+                RETURN NEW;
+            END;
+            """
+
+_METER_PERIOD_GUARD = """
+            DECLARE
+                previous metering_epiasconnectionrevision%ROWTYPE;
+                has_previous boolean;
+                other_holder boolean;
+                same_code_run boolean;
+            BEGIN
+                PERFORM pg_advisory_xact_lock(1348027721, hashtext(NEW.eic));
+                IF EXISTS (
+                    SELECT 1 FROM metering_epiasconnectionrevision
+                    WHERE eic = NEW.eic AND id >= NEW.id
+                ) THEN
+                    RAISE EXCEPTION 'EPIAS revisions of a plant code are stored in order'
+                        USING ERRCODE = '23514';
+                END IF;
+                SELECT * INTO previous FROM metering_epiasconnectionrevision
+                WHERE connection_id = NEW.connection_id AND revision = NEW.revision - 1;
+                has_previous := FOUND;
+                other_holder := has_previous AND EXISTS (
+                    SELECT 1 FROM metering_epiasconnectionrevision AS other
+                    WHERE other.eic = NEW.eic
+                        AND other.connection_id <> NEW.connection_id
+                        AND other.id > previous.id
+                );
+                same_code_run := has_previous
+                    AND previous.eic = NEW.eic
+                    AND NOT other_holder;
+                IF NEW.meter_period_start <> NEW.revision AND (
+                    NOT same_code_run
+                    OR previous.provider_plant_id <> NEW.provider_plant_id
+                    OR previous.meter_period_start <> NEW.meter_period_start
+                ) THEN
+                    RAISE EXCEPTION 'A meter period continues only the same meter without a break'
+                        USING ERRCODE = '23514';
+                END IF;
+                IF same_code_run THEN
+                    IF NEW.code_run_start <> previous.code_run_start THEN
+                        RAISE EXCEPTION 'A code run continues the same code without a break'
+                            USING ERRCODE = '23514';
+                    END IF;
+                ELSE
+                    IF NEW.code_run_start <> NEW.revision THEN
+                        RAISE EXCEPTION 'A new code run starts at its revision'
+                            USING ERRCODE = '23514';
+                    END IF;
                 END IF;
                 RETURN NEW;
             END;
@@ -461,6 +542,47 @@ _MEMBER_ROLE_GUARD = """
                         USING ERRCODE = '23514';
                 END IF;
                 RETURN NEW;
+            END;
+            """
+
+
+_CONSUMPTION_SITE_UNLICENSED_GUARD = """
+            BEGIN
+                IF NOT EXISTS (
+                    SELECT 1
+                    FROM plants_plantregimerow AS row
+                    WHERE row.id = NEW.regime_row_id
+                      AND row.licence_kind = 'unlicensed'
+                      AND row.feeds_consumer_at_connection_point IS TRUE
+                ) THEN
+                    RAISE EXCEPTION
+                        'Consumption sites require an unlicensed regime row feeding a consumer'
+                        USING ERRCODE = '23514';
+                END IF;
+                RETURN NEW;
+            END;
+            """
+
+_BALANCE_GROUP_IDENTITY_GUARD = """
+            BEGIN
+                IF TG_OP = 'INSERT' THEN
+                    PERFORM 1
+                    FROM plants_marketparticipant
+                    WHERE id = NEW.participant_id AND tenant_id = NEW.tenant_id
+                    FOR UPDATE;
+                    RETURN NEW;
+                END IF;
+                IF OLD.revoked_at IS NULL
+                   AND OLD.revoked_by_id IS NULL
+                   AND NEW.revoked_at IS NOT NULL
+                   AND NEW.revoked_by_id IS NOT NULL
+                   AND to_jsonb(NEW) - 'revoked_at' - 'revoked_by_id' =
+                       to_jsonb(OLD) - 'revoked_at' - 'revoked_by_id'
+                THEN
+                    RETURN NEW;
+                END IF;
+                RAISE EXCEPTION 'Balance group memberships are immutable once recorded'
+                    USING ERRCODE = '23514';
             END;
             """
 
@@ -944,6 +1066,11 @@ SCHEMA_OBJECTS: tuple[SchemaObject, ...] = (
         "guard_epiasconnectionrevision_meter_period",
         _METER_PERIOD_GUARD,
         ("metering", "0015_meter_periods"),
+        (
+            BodyRevision(
+                _METER_PERIOD_GUARD_BEFORE_CODE_RUN, ("metering", "0018_plant_code_proposal")
+            ),
+        ),
     ),
     _immutable(
         "metering_epiasconnectionrevision",
@@ -1111,6 +1238,7 @@ SCHEMA_OBJECTS: tuple[SchemaObject, ...] = (
         "guard_productionobservation_revision",
         _OBSERVATION_GUARD,
         ("plants", "0003_lease_check_and_observation_trigger"),
+        (BodyRevision(_OBSERVATION_GUARD_BEFORE_CODE_RUN, ("plants", "0028_plant_code_run")),),
     ),
     RowTrigger(
         "remindermemberrole_workspace_guard",
@@ -1119,6 +1247,58 @@ SCHEMA_OBJECTS: tuple[SchemaObject, ...] = (
         "guard_remindermemberrole_workspace",
         _MEMBER_ROLE_GUARD,
         ("notifications", "0011_recipient_roles"),
+    ),
+    CompositeForeignKey(
+        "plantregimerow_regime_plant_fk",
+        "plants_plantregimerow",
+        ("regime_id", "plant_id"),
+        "plants_plantregime",
+        ("id", "plant_id"),
+        ("plants", "0029_plant_regime"),
+    ),
+    CompositeForeignKey(
+        "plantconsumptionsite_row_plant_fk",
+        "plants_plantconsumptionsite",
+        ("regime_row_id", "plant_id"),
+        "plants_plantregimerow",
+        ("id", "plant_id"),
+        ("plants", "0029_plant_regime"),
+    ),
+    CompositeForeignKey(
+        "balancegroupmembership_participant_tenant_fk",
+        "plants_balancegroupmembership",
+        ("participant_id", "tenant_id"),
+        "plants_marketparticipant",
+        ("id", "tenant_id"),
+        ("plants", "0029_plant_regime"),
+    ),
+    _immutable("plants_plantregime", "Plant regime revisions", ("plants", "0029_plant_regime")),
+    _immutable("plants_plantregimerow", "Plant regime rows", ("plants", "0029_plant_regime")),
+    _immutable(
+        "plants_plantconsumptionsite",
+        "Plant consumption sites",
+        ("plants", "0029_plant_regime"),
+    ),
+    _immutable(
+        "plants_plantregimeevidence",
+        "Plant regime evidence records",
+        ("plants", "0029_plant_regime"),
+    ),
+    RowTrigger(
+        "plantconsumptionsite_unlicensed_guard",
+        "plants_plantconsumptionsite",
+        "BEFORE INSERT",
+        "guard_plantconsumptionsite_unlicensed",
+        _CONSUMPTION_SITE_UNLICENSED_GUARD,
+        ("plants", "0029_plant_regime"),
+    ),
+    RowTrigger(
+        "balancegroupmembership_identity_guard",
+        "plants_balancegroupmembership",
+        "BEFORE INSERT OR UPDATE",
+        "guard_balancegroupmembership_identity",
+        _BALANCE_GROUP_IDENTITY_GUARD,
+        ("plants", "0029_plant_regime"),
     ),
 )
 
