@@ -276,17 +276,17 @@ function Wizard({
     const label = useLabel();
     const refresh = useRefresh();
     const forget = useForgetDeletion();
-    const { session, supportVisit } = useSessionState();
+    const { session } = useSessionState();
     const { keep } = useWorkspaceCapabilities();
     const keptPref = useKeptFiguresPreference();
 
     const draftPolicy = useMemo<DraftPolicy>(
         () => ({
             isPlatformAccount: Boolean(session?.user?.is_platform_account),
-            supportVisit: Boolean(supportVisit) || !keep,
+            keepAllowed: keep,
             deviceStorageOff: keptPref !== undefined && !keptPref.kept,
         }),
-        [session?.user?.is_platform_account, supportVisit, keep, keptPref],
+        [session?.user?.is_platform_account, keep, keptPref],
     );
     const draftScope = useMemo<DraftScope | null>(
         () =>
@@ -404,30 +404,37 @@ function Wizard({
         overrides,
     ]);
 
+    const focusFormField = useCallback((field: string): boolean => {
+        const resolved =
+            field === "permitted_power_mw"
+                ? answersRef.current.permitted_power_mode === "enter"
+                    ? "permitted_power_text"
+                    : "permitted_power_mode"
+                : field;
+        const target = formRef.current?.elements.namedItem(resolved);
+        const control =
+            target instanceof RadioNodeList
+                ? (Array.from(target).find(
+                      (item): item is HTMLInputElement =>
+                          item instanceof HTMLInputElement && item.checked,
+                  ) ?? target[0])
+                : target;
+        if (control instanceof HTMLElement) {
+            control.focus();
+            return true;
+        }
+        return false;
+    }, []);
+
     const [focusRequest, setFocusRequest] = useState<{
         field?: string;
         seq: number;
     }>();
     useEffect(() => {
         if (!focusRequest) return;
-        if (focusRequest.field) {
-            const target = formRef.current?.elements.namedItem(
-                focusRequest.field,
-            );
-            const control =
-                target instanceof RadioNodeList
-                    ? (Array.from(target).find(
-                          (item): item is HTMLInputElement =>
-                              item instanceof HTMLInputElement && item.checked,
-                      ) ?? target[0])
-                    : target;
-            if (control instanceof HTMLElement) {
-                control.focus();
-                return;
-            }
-        }
+        if (focusRequest.field && focusFormField(focusRequest.field)) return;
         stepHeadingRef.current?.focus();
-    }, [focusRequest]);
+    }, [focusRequest, focusFormField]);
 
     useEffect(() => {
         if (offer.kind === "offered" || offer.kind === "failed")
@@ -677,10 +684,7 @@ function Wizard({
             const firstField = (
                 ["latitude", "longitude", "name"] as const
             ).find((field) => field in errors);
-            if (firstField) {
-                const target = formRef.current?.elements.namedItem(firstField);
-                if (target instanceof HTMLElement) target.focus();
-            }
+            if (firstField) focusFormField(firstField);
             return;
         }
         const place = {
@@ -769,6 +773,10 @@ function Wizard({
         }
         if (Object.keys(errors).length > 0) {
             setLocalErrors(errors);
+            const firstField = (
+                ["name", "mount_card", "direction", "mount_other"] as const
+            ).find((field) => field in errors);
+            if (firstField) focusFormField(firstField);
             return false;
         }
         return true;
@@ -804,6 +812,10 @@ function Wizard({
         }
         if (Object.keys(errors).length > 0) {
             setLocalErrors(errors);
+            const firstField = (
+                ["licence_choice", "seller", "seller_other", "eic"] as const
+            ).find((field) => field in errors);
+            if (firstField) focusFormField(firstField);
             return false;
         }
         return true;
@@ -836,6 +848,16 @@ function Wizard({
         }
         if (Object.keys(errors).length > 0) {
             setLocalErrors(errors);
+            const firstField = (
+                [
+                    "dc_capacity_mw",
+                    "permitted_power_mw",
+                    "surplus_to_grid",
+                    "production_start",
+                    "site_equipment",
+                ] as const
+            ).find((field) => field in errors);
+            if (firstField) focusFormField(firstField);
             return false;
         }
         return true;

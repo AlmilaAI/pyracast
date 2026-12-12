@@ -72,7 +72,7 @@ export function InForceLayout({
     const format = useFormat();
     const resolvedNotice = resolveForecastNotice({
         reason: forecastUnavailableReason,
-        exportLimitMw: row?.export_limit_mw ?? null,
+        exportLimitMw: row ? row.export_limit_mw : undefined,
         mount: row?.arrays[0]?.mount ?? null,
         canWrite: canEnterInverterCapacity,
         context: "settings",

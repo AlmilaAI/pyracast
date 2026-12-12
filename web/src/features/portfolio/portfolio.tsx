@@ -84,7 +84,7 @@ export function Portfolio() {
     const { tenant } = useWorkspace();
     usePageTitle(`${t("plants")} · ${tenant.name}`);
     const { manage: canManage, keep } = useWorkspaceCapabilities();
-    const { session, supportVisit } = useSessionState();
+    const { session } = useSessionState();
     const keptPref = useKeptFiguresPreference();
     const [creating, setCreating] = useState(false);
     const [draftVersion, setDraftVersion] = useState(0);
@@ -92,7 +92,7 @@ export function Portfolio() {
     const [status, setStatus] = useState("all");
     const draftPolicy: DraftPolicy = {
         isPlatformAccount: Boolean(session?.user?.is_platform_account),
-        supportVisit: Boolean(supportVisit) || !keep,
+        keepAllowed: keep,
         deviceStorageOff: keptPref !== undefined && !keptPref.kept,
     };
     const draftScope: DraftScope | null = session?.user

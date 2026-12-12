@@ -35,7 +35,7 @@ export type SiteEquipmentValue =
 
 export type DraftPolicy = {
     isPlatformAccount: boolean;
-    supportVisit: boolean;
+    keepAllowed: boolean;
     deviceStorageOff: boolean;
 };
 
@@ -101,7 +101,7 @@ const VALID_UNITS: ReadonlySet<string> = new Set<PowerUnit>(["kW", "MW"]);
 export function canKeepDraft(policy: DraftPolicy): boolean {
     return (
         !policy.isPlatformAccount &&
-        !policy.supportVisit &&
+        policy.keepAllowed &&
         !policy.deviceStorageOff
     );
 }

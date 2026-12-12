@@ -27,7 +27,7 @@ export function resolveForecastNotice({
     context,
 }: {
     reason: ForecastUnavailableReason | null;
-    exportLimitMw: number | null;
+    exportLimitMw?: number | null;
     mount?: string | null;
     canWrite: boolean;
     context: "registration" | "settings";

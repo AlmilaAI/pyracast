@@ -211,7 +211,7 @@ test("production start is sent and server refusal routes back to the size step",
     await expect(
         page.getByText("Choose today or an earlier day."),
     ).toBeVisible();
-    expect(form.bodies[0]).toMatchObject({
+    expect(form.bodies[0]).toEqual({
         name: "West plant",
         latitude: 37,
         longitude: 31,
@@ -377,11 +377,17 @@ test("nothing is sent while the plant code is refused and a code outside 40W is 
     await form.chooseLicensedSelf();
     const texts = codeTexts.en;
     const eic = page.getByLabel(texts.label);
+    const mistyped = page.getByText(texts.mistyped, { exact: true });
     await eic.fill("40W0000000000015");
+    await expect(mistyped).toHaveCount(0);
     await form.continueStep();
-    await expect(eic).toBeVisible();
+    await expect(eic).toBeFocused();
+    await expect(mistyped).toBeVisible();
+    await eic.press("Enter");
+    await expect(mistyped).toBeVisible();
     expect(form.bodies).toHaveLength(0);
     await eic.fill("40x000000000001r");
+    await expect(mistyped).toHaveCount(0);
     await eic.blur();
     await expect(page.getByText(texts.outside, { exact: true })).toHaveClass(
         /\bfield-warning\b/,
@@ -393,14 +399,20 @@ test("nothing is sent while the plant code is refused and a code outside 40W is 
     await form.permittedInput.fill("40");
     await form.start.fill("2025-10-01");
     await form.continueStep();
-    await form.send.click();
-    await expect.poll(() => form.bodies.length).toBe(1);
-    expect(form.bodies[0]).toMatchObject({ eic: "40X000000000001R" });
     const refusal = "This code looks mistyped. Check each character.";
     form.refuse({ eic: refusal });
     await form.send.click();
+    await expect.poll(() => form.bodies.length).toBe(1);
+    expect(form.bodies[0]).toMatchObject({ eic: "40X000000000001R" });
     await expect(eic).toBeFocused();
     await expect(page.getByText(refusal, { exact: true })).toBeVisible();
+    await eic.fill("40W0000000000014");
+    await form.continueStep();
+    await form.continueStep();
+    await form.send.click();
+    await expect.poll(() => form.bodies.length).toBe(2);
+    expect(form.bodies).toHaveLength(2);
+    expect(form.bodies[1]).toMatchObject({ eic: "40W0000000000014" });
 });
 
 test("the plant code field speaks Turkish", async ({ page }) => {

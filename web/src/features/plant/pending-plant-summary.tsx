@@ -39,7 +39,7 @@ export function PendingPlantSummary({
     const reason = plant.parameters?.forecast_unavailable_reason ?? null;
     const resolvedNotice = resolveForecastNotice({
         reason,
-        exportLimitMw: currentRow?.export_limit_mw ?? null,
+        exportLimitMw: currentRow ? currentRow.export_limit_mw : undefined,
         mount: currentRow?.arrays[0]?.mount ?? null,
         canWrite,
         context: "registration",

@@ -46,7 +46,7 @@ class MemoryStorage implements StorageLike {
 
 const allowed: DraftPolicy = {
     isPlatformAccount: false,
-    supportVisit: false,
+    keepAllowed: true,
     deviceStorageOff: false,
 };
 
@@ -165,10 +165,10 @@ test("browser draft store saves, restores, scopes and clears per device-storage 
     expect(storage.getItem(draftKey(otherUser))).toBeNull();
     expect(storage.getItem("unrelated.key")).toBe("keep");
 
-    // Policy guards: platform account, support visit, deviceStorageOff refuse reads and writes.
+    // Policy guards: platform account, disallowed keeping (support visit), deviceStorageOff refuse reads and writes.
     for (const denied of [
         { ...allowed, isPlatformAccount: true },
-        { ...allowed, supportVisit: true },
+        { ...allowed, keepAllowed: false },
         { ...allowed, deviceStorageOff: true },
     ]) {
         expect(canKeepDraft(denied)).toBe(false);
