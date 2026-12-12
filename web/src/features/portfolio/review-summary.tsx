@@ -1,6 +1,6 @@
 "use client";
 import { useLocale, useTranslations } from "next-intl";
-import { Fragment, useRef, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import { displayMessage } from "@/lib/api/errors";
 import { useFormat } from "@/lib/format/use-format";
 import { contactEmail } from "@/lib/public-metadata";
@@ -113,7 +113,7 @@ export function ReviewSummary({
     locationDisplay: { latitude: string; longitude: string };
     powerUnit: PowerUnit;
     onRetryPreview: () => void;
-    onEditStep: (step: OnboardingStep) => void;
+    onEditStep: (step: OnboardingStep, field?: string) => void;
     onApplyOverride: (
         updater: (current: DraftOverride[]) => DraftOverride[],
     ) => void;
@@ -126,6 +126,20 @@ export function ReviewSummary({
     const label = useLabel();
     const [editor, setEditor] = useState<InlineEditor>({ kind: "none" });
     const directionRowRef = useRef<HTMLDivElement>(null);
+    const tiltInputRef = useRef<HTMLInputElement>(null);
+    const directionSelectRef = useRef<HTMLSelectElement>(null);
+    const shareInputRef = useRef<HTMLInputElement>(null);
+
+    const editorPosition =
+        editor.kind === "tilt" || editor.kind === "direction"
+            ? editor.position
+            : null;
+    useEffect(() => {
+        if (editor.kind === "tilt") tiltInputRef.current?.focus();
+        else if (editor.kind === "direction")
+            directionSelectRef.current?.focus();
+        else if (editor.kind === "share") shareInputRef.current?.focus();
+    }, [editor.kind, editorPosition]);
 
     const mountTitle = (card: DraftAnswers["mount_card"]): string => {
         if (card === "roof") return t("mountCard.roof");
@@ -161,6 +175,13 @@ export function ReviewSummary({
             return `${format.recorded(kw)}\u00a0kW${suffix}`;
         }
         return `${format.recorded(mw)}\u00a0MW${suffix}`;
+    };
+
+    const formatEnteredPower = (text: string, unit: string): string => {
+        const parsed = decimalValue(text);
+        return parsed !== undefined && !Number.isNaN(parsed)
+            ? `${format.recorded(parsed)}\u00a0${unit}`
+            : `${text}\u00a0${unit}`;
     };
 
     function saveTilt(position: number, text: string) {
@@ -309,7 +330,11 @@ export function ReviewSummary({
                     if (reason === "undeclared_array_direction") {
                         return (
                             <p key={reason} className="review-notice-row">
-                                <span>{t("setDirectionNotice")}</span>
+                                <span>
+                                    {answers.direction === "several_directions"
+                                        ? t("setMainDirectionNotice")
+                                        : t("setDirectionNotice")}
+                                </span>
                                 {undeclaredArray && (
                                     <button
                                         type="button"
@@ -395,7 +420,9 @@ export function ReviewSummary({
                                 {t("heatLoss", {
                                     value: format.recorded(
                                         Number(
-                                            (array.gamma_pdc * 100).toFixed(6),
+                                            (
+                                                Math.abs(array.gamma_pdc) * 100
+                                            ).toFixed(6),
                                         ),
                                     ),
                                 })}
@@ -462,6 +489,7 @@ export function ReviewSummary({
                                                 <div className="field">
                                                     <div className="input-with-unit">
                                                         <input
+                                                            ref={tiltInputRef}
                                                             type="text"
                                                             inputMode="decimal"
                                                             name="override_tilt"
@@ -577,6 +605,7 @@ export function ReviewSummary({
                                             <div className="review-inline-edit">
                                                 <div className="field">
                                                     <select
+                                                        ref={directionSelectRef}
                                                         name="override_direction"
                                                         aria-label={dirSubject}
                                                         value={editor.word}
@@ -686,6 +715,7 @@ export function ReviewSummary({
                                     <div className="field">
                                         <div className="input-with-unit">
                                             <input
+                                                ref={shareInputRef}
                                                 type="text"
                                                 inputMode="decimal"
                                                 name="override_share"
@@ -840,8 +870,8 @@ export function ReviewSummary({
                         <dd>
                             <span className="review-value-row">
                                 <span>
-                                    {answers.name} · {locationDisplay.latitude}
-                                    °, {locationDisplay.longitude}°
+                                    {answers.name} ·{" "}
+                                    {t("coordinatePair", locationDisplay)}
                                 </span>
                                 {!existing && (
                                     <button
@@ -923,7 +953,10 @@ export function ReviewSummary({
                         <dd>
                             <span className="review-value-row">
                                 <span>
-                                    {answers.dc_capacity_text} {dcUnit}
+                                    {formatEnteredPower(
+                                        answers.dc_capacity_text,
+                                        dcUnit,
+                                    )}
                                 </span>
                                 <button
                                     type="button"
@@ -944,7 +977,10 @@ export function ReviewSummary({
                             <span className="review-value-row">
                                 <span>
                                     {answers.permitted_power_mode === "enter"
-                                        ? `${answers.permitted_power_text} ${acUnit}`
+                                        ? formatEnteredPower(
+                                              answers.permitted_power_text,
+                                              acUnit,
+                                          )
                                         : t("notSure")}
                                 </span>
                                 <button
@@ -1116,7 +1152,38 @@ export function ReviewSummary({
                             <h3>{t("notKnownYet")}</h3>
                             <ul className="review-not-known-list">
                                 {preview.data.not_known.map((item) => (
-                                    <li key={item}>{notKnownLine(item)}</li>
+                                    <li key={item}>
+                                        {item === "market_code" ? (
+                                            <span className="review-value-row">
+                                                <span>
+                                                    {notKnownLine(item)}
+                                                </span>
+                                                <button
+                                                    type="button"
+                                                    className="text-button"
+                                                    aria-label={t(
+                                                        "changeSubject",
+                                                        {
+                                                            subject:
+                                                                t(
+                                                                    "marketCodeLabel",
+                                                                ),
+                                                        },
+                                                    )}
+                                                    onClick={() =>
+                                                        onEditStep(
+                                                            "licence",
+                                                            "eic",
+                                                        )
+                                                    }
+                                                >
+                                                    {t("change")}
+                                                </button>
+                                            </span>
+                                        ) : (
+                                            notKnownLine(item)
+                                        )}
+                                    </li>
                                 ))}
                             </ul>
                         </section>

@@ -169,7 +169,7 @@ export function PowerAnswer({
                                 type="text"
                                 inputMode="decimal"
                                 autoComplete="off"
-                                aria-label={enterLabel}
+                                aria-label={`${legend} (${unit})`}
                                 value={text}
                                 aria-invalid={error ? true : undefined}
                                 aria-describedby={describedBy}

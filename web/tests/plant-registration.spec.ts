@@ -592,7 +592,13 @@ for (const language of ["en", "tr"] as const) {
         await page
             .getByLabel(tr ? "Güç girin (MW)" : "Enter power (MW)")
             .check();
-        await page.locator('input[name="permitted_power_text"]').fill("10");
+        await page
+            .getByLabel(
+                tr
+                    ? "Lisanstaki elektriksel güç (MW)"
+                    : "Electrical power in the licence (MW)",
+            )
+            .fill("10");
         await page
             .getByLabel(
                 tr
@@ -631,17 +637,38 @@ for (const language of ["en", "tr"] as const) {
                     : "If yours differ, write to Pyracast: info@pyracast.app",
             ),
         ).toBeVisible();
+        await expect(
+            page.getByText(
+                tr
+                    ? "Her °C için üretim %0,35 düşer"
+                    : "Output falls 0.35 % per °C",
+            ),
+        ).toBeVisible();
         // Tracker technical assumptions are permanently read-only (zero inputs inside Technical assumptions).
         await expect(page.locator("details input, details select")).toHaveCount(
             0,
         );
-        // Not known yet lists only Market (EIC) code.
+        // Not known yet lists only Market (EIC) code, with a Change button back to step 3's EIC field.
         await expect(
             page.getByText(
                 tr
                     ? "Piyasa (EIC) kodu: sayaç verileri için gerekir; Ayarlar → Teknik bilgiler"
                     : "Market (EIC) code: needed for meter readings; Settings → Technical details",
             ),
+        ).toBeVisible();
+        await page
+            .getByRole("button", {
+                name: tr
+                    ? "Değiştir: Piyasa (EIC) kodu"
+                    : "Change: Market (EIC) code",
+            })
+            .click();
+        await expect(page.locator('input[name="eic"]')).toBeFocused();
+        await page
+            .getByRole("button", { name: tr ? "Devam et" : "Continue" })
+            .click();
+        await expect(
+            page.getByText(tr ? "Adım 5/5" : "Step 5 of 5"),
         ).toBeVisible();
         // Single footer applies to every plant.
         await expect(
@@ -724,7 +751,13 @@ for (const language of ["en", "tr"] as const) {
         await page
             .getByLabel(tr ? "Güç girin (kW)" : "Enter power (kW)")
             .check();
-        await page.locator('input[name="permitted_power_text"]').fill("1000");
+        await page
+            .getByLabel(
+                tr
+                    ? "Bağlantı anlaşmasındaki güç (kW)"
+                    : "Power in the connection agreement (kW)",
+            )
+            .fill("1000");
         await page.getByLabel(tr ? /^Evet$/ : /^Yes$/).check();
         await page
             .getByLabel(
@@ -737,7 +770,16 @@ for (const language of ["en", "tr"] as const) {
             .getByRole("button", { name: tr ? "Devam et" : "Continue" })
             .click();
 
-        // Screen 5: Review — served plant (null reason) shows NO refusal notice, two 50% arrays, Inverter output, kW units, East/West sides.
+        // Screen 5: Review — served plant (null reason) shows NO refusal notice, formatted numbers, locale coordinates, two 50% arrays, Inverter output, kW units, East/West sides.
+        await expect(
+            page.getByText(tr ? "40,9°; 29,1°" : "40.9°, 29.1°"),
+        ).toBeVisible();
+        await expect(
+            page.getByText(tr ? "1.200\u00a0kWp" : "1,200\u00a0kWp"),
+        ).toBeVisible();
+        await expect(
+            page.getByText(tr ? "1.000\u00a0kW" : "1,000\u00a0kW").first(),
+        ).toBeVisible();
         await expect(
             page.getByText(
                 tr ? "İnverter çıkışındaki üretim" : "Inverter output",
@@ -780,7 +822,32 @@ for (const language of ["en", "tr"] as const) {
         expect(calls.createdPayloads[0]?.dc_capacity_mw).toBe(1.2);
         expect(calls.createdPayloads[0]?.permitted_power_mw).toBe(1);
 
-        // Pending plant page shows read-only record, no refusal notice, and Complete the record with served-only line.
+        // Pending plant page shows full read-only record (licence, seller row, surplus, share, locale coordinates), no refusal notice, and Complete the record with served-only line.
+        await expect(
+            page.getByText(tr ? "40,9°; 29,1°" : "40.9°, 29.1°"),
+        ).toBeVisible();
+        await expect(
+            page.getByText(
+                tr
+                    ? "Lisanssız, enerjiyi önce kendi tesisi kullanıyor"
+                    : "Unlicensed, its own site uses the energy first",
+            ),
+        ).toBeVisible();
+        await expect(
+            page.getByText(
+                tr ? "Görevli tedarik şirketi" : "Incumbent supplier",
+            ),
+        ).toBeVisible();
+        await expect(
+            page.getByText(
+                tr
+                    ? "Fazla enerji şebekeye veriliyor mu?"
+                    : "Does the surplus go to the grid?",
+            ),
+        ).toBeVisible();
+        await expect(
+            page.getByText(tr ? "Doğu / batı payı" : "East / west share"),
+        ).toBeVisible();
         await expect(
             page.getByRole("heading", {
                 name: tr ? "Kaydı tamamlayın" : "Complete the record",
@@ -838,7 +905,13 @@ for (const language of ["en", "tr"] as const) {
         await page
             .getByLabel(tr ? "Güç girin (kW)" : "Enter power (kW)")
             .check();
-        await page.locator('input[name="permitted_power_text"]').fill("1000");
+        await page
+            .getByLabel(
+                tr
+                    ? "Bağlantı anlaşmasındaki güç (kW)"
+                    : "Power in the connection agreement (kW)",
+            )
+            .fill("1000");
         await page.locator('input[name="surplus_to_grid"][value="no"]').check();
         await page
             .getByLabel(
@@ -1014,14 +1087,21 @@ test("Review preview gating, compass-word direction correction, tilt override an
     await page.getByRole("button", { name: "Try again" }).click();
     await expect(send).toBeEnabled();
 
-    // V2: Undeclared direction notice points directly to setting direction below.
+    // V2: Several-directions notice asks for main direction or send as-is, and Set direction focuses the select.
     await expect(
         page.getByText(
-            "Choose the panel direction below to receive forecasts.",
+            "This plant faces several directions. Choose the main direction below to receive forecasts now, or send as-is and Pyracast will record the layout.",
         ),
     ).toBeVisible();
+    await page.getByRole("button", { name: "Set direction" }).click();
+    await expect(
+        page.locator('select[name="override_direction"]'),
+    ).toBeFocused();
+    await page.getByRole("button", { name: "Cancel", exact: true }).last().click();
+
     // Edit assumed direction with 8 compass words (no degree input!) and tilt with degree input.
     await page.getByRole("button", { name: /Change.*tilt/i }).click();
+    await expect(page.locator('input[name="override_tilt"]')).toBeFocused();
     await page.locator('input[name="override_tilt"]').fill("18");
     await page.getByRole("button", { name: "Save", exact: true }).click();
 
@@ -1039,14 +1119,21 @@ test("Review preview gating, compass-word direction correction, tilt override an
         { position: 1, tilt: 18, azimuth: 135 },
     ]);
 
-    // Switching direction on Screen 2 clears array_overrides.
+    // Switching direction on Screen 2 clears array_overrides; submitting undeclared direction shows Pyracast support action and assumed direction mark on Pending page.
     await page
         .getByRole("button", { name: /Change.*How is the plant built/i })
         .click();
-    await page.getByLabel(/^South$/).check();
+    await page.getByLabel(/^Not sure$/).check();
     await page.getByRole("button", { name: "Continue" }).click();
     const afterSwitch = calls.previews.at(-1);
     expect(afterSwitch?.array_overrides ?? []).toEqual([]);
+    await send.click();
+    await expect(
+        page.getByText(
+            "Write to Pyracast (info@pyracast.app) with the direction your panels face.",
+        ),
+    ).toBeVisible();
+    await expect(page.getByText(/facing south \(assumed\)/i)).toBeVisible();
 });
 
 test("draft survives reload, clears on Start over and sign-out, and never writes during a support visit", async ({
@@ -1064,15 +1151,21 @@ test("draft survives reload, clears on Start over and sign-out, and never writes
     await page.getByLabel(/^South$/).check();
     await page.getByRole("button", { name: "Continue" }).click();
 
-    // Reload shows resume banner on portfolio and Continue restores answers.
+    // Reload shows resume banner with Discard + Undo, and Continue restores answers.
     await page.reload();
+    await expect(
+        page.getByText("You started adding a plant: Draft Plant."),
+    ).toBeVisible();
+    await page.getByRole("button", { name: "Discard" }).click();
+    await expect(page.getByText("Answers cleared.")).toBeVisible();
+    await page.getByRole("button", { name: "Undo" }).click();
     await expect(
         page.getByText("You started adding a plant: Draft Plant."),
     ).toBeVisible();
     await page.getByRole("button", { name: "Continue" }).click();
     await expect(page.getByText("Step 3 of 5")).toBeVisible();
 
-    // Start over clears the draft.
+    // Start over clears localStorage immediately and offers Undo.
     await page.getByRole("button", { name: "Start over" }).click();
     const keysAfterReset = await page.evaluate(() =>
         Object.keys(window.localStorage).filter((k) =>
@@ -1080,6 +1173,10 @@ test("draft survives reload, clears on Start over and sign-out, and never writes
         ),
     );
     expect(keysAfterReset).toEqual([]);
+    await expect(page.getByText("Answers cleared.")).toBeVisible();
+    await page.getByRole("button", { name: "Undo" }).click();
+    await expect(page.getByText("Step 3 of 5")).toBeVisible();
+    await page.getByRole("button", { name: "Start over" }).click();
 
     // Support visit writes zero plantDraft keys.
     await setupRegistrationMock(page, { supportVisit: true });

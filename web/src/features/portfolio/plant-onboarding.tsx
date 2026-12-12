@@ -346,6 +346,14 @@ function Wizard({
     } | null>(null);
     const [previewAttempt, setPreviewAttempt] = useState(0);
     const [returnToReview, setReturnToReview] = useState(false);
+    const [clearedSnapshot, setClearedSnapshot] = useState<{
+        step: number;
+        answers: DraftAnswers;
+        checkedLocation: { latitude: number; longitude: number } | null;
+        powerUnit: PowerUnit;
+        powerUnitExplicit: boolean;
+        overrides: DraftOverride[];
+    } | null>(null);
 
     const running = useRef(false);
     const open = useRef(true);
@@ -583,6 +591,7 @@ function Wizard({
 
     function updateAnswers(patch: Partial<DraftAnswers>) {
         setEntered(true);
+        setClearedSnapshot(null);
         setAnswers((current) => ({ ...current, ...patch }));
         setLocalErrors({});
         if (status.kind === "error") setStatus({ kind: "idle" });
@@ -590,6 +599,7 @@ function Wizard({
 
     function changeMountCard(next: MountCardValue) {
         setEntered(true);
+        setClearedSnapshot(null);
         setAnswers((current) => ({
             ...current,
             mount_card: next,
@@ -609,6 +619,7 @@ function Wizard({
 
     function changeDirection(next: PanelDirectionValue) {
         setEntered(true);
+        setClearedSnapshot(null);
         setAnswers((current) => ({ ...current, direction: next }));
         setOverrides([]);
         setLocalErrors({});
@@ -617,6 +628,7 @@ function Wizard({
 
     function changeLicenceChoice(next: RegistrationLicenceValue) {
         setEntered(true);
+        setClearedSnapshot(null);
         setAnswers((current) => ({
             ...current,
             licence_choice: next,
@@ -634,6 +646,7 @@ function Wizard({
     function changePowerUnit(next: PowerUnit) {
         if (next === powerUnit) return;
         setEntered(true);
+        setClearedSnapshot(null);
         setPowerUnitExplicit(true);
         setAnswers((current) => ({
             ...current,
@@ -655,6 +668,18 @@ function Wizard({
     }
 
     function startOver() {
+        setClearedSnapshot(
+            entered
+                ? {
+                      step,
+                      answers,
+                      checkedLocation,
+                      powerUnit,
+                      powerUnitExplicit,
+                      overrides,
+                  }
+                : null,
+        );
         if (draftScope) clearDraft(draftScope);
         setAnswers(emptyAnswers(existing));
         setCheckedLocation(null);
@@ -670,6 +695,20 @@ function Wizard({
         setCoordResetKey((key) => key + 1);
         setEicResetKey((key) => key + 1);
         move(0);
+    }
+
+    function undoStartOver() {
+        if (!clearedSnapshot) return;
+        setAnswers(clearedSnapshot.answers);
+        setCheckedLocation(clearedSnapshot.checkedLocation);
+        setPowerUnit(clearedSnapshot.powerUnit);
+        setPowerUnitExplicit(clearedSnapshot.powerUnitExplicit);
+        setOverrides(clearedSnapshot.overrides);
+        setEntered(true);
+        setCoordResetKey((key) => key + 1);
+        setEicResetKey((key) => key + 1);
+        setClearedSnapshot(null);
+        move(clearedSnapshot.step);
     }
 
     async function checkWhere(declineRestore = false) {
@@ -1059,6 +1098,21 @@ function Wizard({
                     </button>
                 </div>
             </div>
+
+            {clearedSnapshot && (
+                <Notice>
+                    <p>{t("draftCleared")}</p>
+                    <div className="button-group">
+                        <button
+                            type="button"
+                            className="button secondary"
+                            onClick={undoStartOver}
+                        >
+                            {t("undo")}
+                        </button>
+                    </div>
+                </Notice>
+            )}
 
             {rejected && (
                 <Notice error>
@@ -1493,15 +1547,16 @@ function Wizard({
                                     setPreviewResult(null);
                                     setPreviewAttempt((n) => n + 1);
                                 }}
-                                onEditStep={(targetStep) => {
+                                onEditStep={(targetStep, targetField) => {
                                     const index = steps.indexOf(targetStep);
                                     if (index >= 0) {
                                         setReturnToReview(true);
-                                        move(index);
+                                        move(index, targetField);
                                     }
                                 }}
                                 onApplyOverride={(updater) => {
                                     setEntered(true);
+                                    setClearedSnapshot(null);
                                     setOverrides(updater);
                                 }}
                             />

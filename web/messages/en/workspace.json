@@ -5,7 +5,11 @@
         "cancel": "Cancel",
         "save": "Save",
         "startOver": "Start over",
+        "discardDraft": "Discard",
+        "draftCleared": "Answers cleared.",
+        "undo": "Undo",
         "location": "Location",
+        "coordinatePair": "{latitude}°, {longitude}°",
         "unableToSaveThisPlant": "The plant could not be saved.",
         "plantName": "Plant name",
         "plantNameHint": "The name your team uses.",
@@ -134,7 +138,7 @@
         "trackerGcr": "Ground coverage ratio {percent} %",
         "trackerAxisNorthSouth": "Axis: north-south",
         "trackerAxisFromNorth": "Axis: {deg}° from north",
-        "heatLoss": "Heat loss: {value} % per °C",
+        "heatLoss": "Output falls {value} % per °C",
         "airFlowLabel": "Air flow behind panels",
         "airFlow": {
             "freestanding": "Open frame",
@@ -143,6 +147,7 @@
         },
         "trackerWriteToPyracast": "If yours differ, write to Pyracast: {contact}",
         "setDirectionNotice": "Choose the panel direction below to receive forecasts.",
+        "setMainDirectionNotice": "This plant faces several directions. Choose the main direction below to receive forecasts now, or send as-is and Pyracast will record the layout.",
         "setDirectionAction": "Set direction",
         "notKnown": {
             "inverter_capacity": "Inverter power (AC): not known; Settings → Technical details",
@@ -156,6 +161,7 @@
     },
     "PendingPlant": {
         "submittedRecord": "Submitted record",
+        "directionSupportAction": "Write to Pyracast ({contact}) with the direction your panels face.",
         "completeRecordTitle": "Complete the record",
         "completeRecordBody": "You can add licence, sales and market details now or later.",
         "forecastsDoNotWait": "Forecasts do not wait for them.",

@@ -15,8 +15,10 @@ import { matchesSearch, siteName } from "./portfolio-search";
 import {
     clearDraft,
     readDraft,
+    writeDraft,
     type DraftPolicy,
     type DraftScope,
+    type StoredDraft,
 } from "./registration-draft";
 
 const PlantOnboarding = dynamic(() =>
@@ -88,6 +90,9 @@ export function Portfolio() {
     const keptPref = useKeptFiguresPreference();
     const [creating, setCreating] = useState(false);
     const [draftVersion, setDraftVersion] = useState(0);
+    const [discardedDraft, setDiscardedDraft] = useState<StoredDraft | null>(
+        null,
+    );
     const [search, setSearch] = useState("");
     const [status, setStatus] = useState("all");
     const draftPolicy: DraftPolicy = {
@@ -141,13 +146,38 @@ export function Portfolio() {
                 {offerCreate && rows.length > 0 && (
                     <button
                         className="button"
-                        onClick={() => setCreating(true)}
+                        onClick={() => {
+                            setDiscardedDraft(null);
+                            setCreating(true);
+                        }}
                     >
                         {t("addPlant")}
                     </button>
                 )}
             </div>
             <DeletedNotice tenant={tenant.id} />
+            {!creating && !savedDraft && discardedDraft && (
+                <Notice>
+                    <p>{onboarding("draftCleared")}</p>
+                    <div className="button-group">
+                        <button
+                            type="button"
+                            className="button secondary"
+                            onClick={() => {
+                                if (draftScope) {
+                                    writeDraft(draftScope, discardedDraft, {
+                                        policy: draftPolicy,
+                                    });
+                                }
+                                setDiscardedDraft(null);
+                                setDraftVersion((n) => n + 1);
+                            }}
+                        >
+                            {onboarding("undo")}
+                        </button>
+                    </div>
+                </Notice>
+            )}
             {savedDraft && (
                 <Notice>
                     <p>
@@ -161,7 +191,10 @@ export function Portfolio() {
                         <button
                             type="button"
                             className="button"
-                            onClick={() => setCreating(true)}
+                            onClick={() => {
+                                setDiscardedDraft(null);
+                                setCreating(true);
+                            }}
                         >
                             {onboarding("continue")}
                         </button>
@@ -169,11 +202,12 @@ export function Portfolio() {
                             type="button"
                             className="button secondary"
                             onClick={() => {
+                                setDiscardedDraft(savedDraft);
                                 if (draftScope) clearDraft(draftScope);
                                 setDraftVersion((n) => n + 1);
                             }}
                         >
-                            {onboarding("startOver")}
+                            {onboarding("discardDraft")}
                         </button>
                     </div>
                 </Notice>
