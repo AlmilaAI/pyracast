@@ -185,8 +185,12 @@ def test_a_repeated_approval_reports_that_nothing_changed() -> None:
     submitted_plant(system)
     validate_binding(system.admin, system.binding.pk, FakeAdapter(), NOW)
 
-    first = approve_region(system.admin, system.region.pk, system.binding.pk, NOW)
-    second = approve_region(system.admin, system.region.pk, system.binding.pk, NOW)
+    first = approve_region(
+        system.admin, system.region.pk, system.binding.pk, NOW, verified_market_code=False
+    )
+    second = approve_region(
+        system.admin, system.region.pk, system.binding.pk, NOW, verified_market_code=False
+    )
 
     assert (first.changed, second.changed) == (True, False)
     assert first.job is not None
@@ -200,7 +204,9 @@ def test_a_rejected_plant_is_not_approved_by_a_program_caller() -> None:
     decide_review(system.admin, system.region.pk, ReviewDecision.REJECT, reason=REASON)
 
     with pytest.raises(ConflictError):
-        approve_region(system.admin, system.region.pk, system.binding.pk, NOW)
+        approve_region(
+            system.admin, system.region.pk, system.binding.pk, NOW, verified_market_code=False
+        )
 
     assert Region.objects.get(pk=system.region.pk).status == S.REJECTED
 
@@ -230,7 +236,14 @@ def test_an_edit_committed_while_approval_waits_for_the_plant_lock_refuses_the_a
             with connection.cursor() as cursor:
                 cursor.execute("SELECT pg_backend_pid()")
                 approver_pid.extend(cursor.fetchone() or ())
-            return approve_region(system.admin, system.region.pk, system.binding.pk, NOW, seen=seen)
+            return approve_region(
+                system.admin,
+                system.region.pk,
+                system.binding.pk,
+                NOW,
+                seen=seen,
+                verified_market_code=False,
+            )
         except ConflictError as error:
             return error
         finally:
@@ -287,7 +300,14 @@ def test_approval_observes_a_validation_refusal_committed_while_it_waits() -> No
                 row = cursor.fetchone()
                 assert row is not None
                 worker_pid.put(int(row[0]))
-            approve_region(system.admin, system.region.pk, system.binding.pk, NOW, seen=seen)
+            approve_region(
+                system.admin,
+                system.region.pk,
+                system.binding.pk,
+                NOW,
+                seen=seen,
+                verified_market_code=False,
+            )
         finally:
             connections.close_all()
 

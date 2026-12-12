@@ -825,7 +825,7 @@ def test_console_links_the_other_eic_claimant_and_limits_recovery(
         code=CONSOLE_EIC,
         from_creation=True,
     )
-    approve_region(operator, other_region.pk, None, NOW)
+    approve_region(operator, other_region.pk, None, NOW, verified_market_code=False)
     other = Plant.objects.get(region=other_region)
     for claimant in (plant, other):
         lookup = _lookup_for(claimant)

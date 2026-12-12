@@ -148,7 +148,9 @@ def test_a_morning_job_cannot_claim_the_previous_location_configuration(
         longitude=36,
         reason="Correct the plant location.",
     )
-    approve_region(site_free.operator, site_free.region.pk, None, approval_time)
+    approve_region(
+        site_free.operator, site_free.region.pk, None, approval_time, verified_market_code=False
+    )
     site_free.plant.refresh_from_db()
     site_free.region.refresh_from_db()
     assert site_free.region.approved_at == approval_time
@@ -340,7 +342,7 @@ def test_move_excludes_the_old_location_from_upcoming_forecasts(
         capacity_semantics_verified=True,
     )
     validate_binding(system.admin, binding.pk, FakeAdapter(), MORNING)
-    approve_region(system.admin, system.region.pk, binding.pk, MORNING)
+    approve_region(system.admin, system.region.pk, binding.pk, MORNING, verified_market_code=False)
     plant.refresh_from_db()
     facts.plant = plant
     _enable_forecast_reminder(system.member, plant, MORNING)

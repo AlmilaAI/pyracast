@@ -346,7 +346,9 @@ def test_moved_provider_plant_keeps_history_without_an_unusable_validation_actio
     provider_plant: System,
 ) -> None:
     system = provider_plant
-    approve_region(system.admin, system.region.pk, system.binding.pk, NOW)
+    approve_region(
+        system.admin, system.region.pk, system.binding.pk, NOW, verified_market_code=False
+    )
     correct_location(
         Platform(system.admin),
         system.region.pk,
@@ -505,7 +507,7 @@ def test_page_opened_without_a_site_refuses_approval_after_a_replacement_is_save
 ) -> None:
     system = provider_plant
     region = system.region
-    approve_region(system.admin, region.pk, system.binding.pk, NOW)
+    approve_region(system.admin, region.pk, system.binding.pk, NOW, verified_market_code=False)
     correct_location(
         Platform(system.admin),
         region.pk,
@@ -534,7 +536,16 @@ def test_page_opened_without_a_site_refuses_approval_after_a_replacement_is_save
 
 def test_site_free_declared_plant_held_by_missing_evidence_shows_hint_and_weather_estimate(
     site_free: SiteFree,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    from pyracast.platform_admin import plant_review
+    from pyracast.platform_admin.weather_history import ApprovalEstimate
+
+    monkeypatch.setattr(
+        plant_review,
+        "approval_estimate",
+        lambda _shown, _now: ApprovalEstimate("Approving starts 2 weather history calls."),
+    )
     member_client = Client()
     member_client.force_login(site_free.member)
     day = (site_free.plant.submission.production_start - timedelta(days=5)).isoformat()

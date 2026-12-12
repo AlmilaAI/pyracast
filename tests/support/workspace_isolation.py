@@ -30,7 +30,16 @@ from pyracast.metering.models import PlantCodeProposal
 from pyracast.notifications.models import ReminderMemberRole, ReminderRecipient
 from pyracast.plants.approval import decide_review
 from pyracast.plants.capacity import Row, capacity_rows
-from pyracast.plants.models import MethodIssue, Plant, ProductionObservation
+from pyracast.plants.models import (
+    BalanceGroupMembership,
+    MarketParticipant,
+    MethodIssue,
+    Plant,
+    PlantRegime,
+    PlantRegimeRow,
+    ProductionObservation,
+)
+from pyracast.plants.regime import latest_regime, regime_rows
 from pyracast.regions.models import Region, RegionLocationChangeRequest
 from pyracast.regions.operations import submit_region
 from tests.support.domain import NOW, address, labelled
@@ -64,6 +73,8 @@ class WorkspaceObjects:
     observation: ProductionObservation
     hourly_meter_mwh: float
     code_proposal: PlantCodeProposal
+    participant: MarketParticipant
+    balance_group: BalanceGroupMembership
 
     @property
     def tenant_id(self) -> int:
@@ -90,6 +101,18 @@ class WorkspaceObjects:
     @property
     def last_capacity_entry(self) -> int:
         return capacity_rows(capacity_of(self.plant))[-1].entry
+
+    @property
+    def regime_revision(self) -> int:
+        regime = latest_regime(self.plant.pk)
+        assert regime is not None
+        return regime.revision
+
+    @property
+    def last_regime_entry(self) -> int:
+        regime = latest_regime(self.plant.pk)
+        assert regime is not None
+        return regime_rows(regime)[-1].entry
 
     @property
     def proposal(self) -> ChangeRequest:
@@ -206,6 +229,81 @@ def workspace_objects(monkeypatch: pytest.MonkeyPatch, *, canary: str = "") -> W
         origin=ActingRole.WORKSPACE,
         available_at=NOW,
     )
+    regime = PlantRegime.objects.create(
+        plant=plant,
+        revision=1,
+        recorded_at=NOW,
+        actor=screens.admin,
+        origin="workspace",
+    )
+    PlantRegimeRow.objects.create(
+        regime=regime,
+        plant=plant,
+        entry=1,
+        first_day=date(2025, 1, 1),
+        licence_kind="licensed",
+        seller="self",
+        field_sources={"licence_kind": "declared", "seller": "declared"},
+    )
+    PlantRegimeRow.objects.create(
+        regime=regime,
+        plant=plant,
+        entry=2,
+        first_day=date(2026, 12, 1),
+        licence_kind="licensed",
+        seller="aggregator",
+        aggregator_name=labelled("Future Aggregator", canary),
+        field_sources={
+            "licence_kind": "declared",
+            "seller": "declared",
+            "aggregator_name": "declared",
+        },
+    )
+    if canary:
+        extra_regime = PlantRegime.objects.create(
+            plant=plant,
+            revision=2,
+            recorded_at=NOW,
+            actor=screens.admin,
+            origin="workspace",
+        )
+        for entry, day, seller in (
+            (1, date(2025, 1, 1), "self"),
+            (2, date(2026, 12, 1), "aggregator"),
+            (3, date(2026, 12, 31), "other"),
+        ):
+            PlantRegimeRow.objects.create(
+                regime=extra_regime,
+                plant=plant,
+                entry=entry,
+                first_day=day,
+                licence_kind="licensed",
+                seller=seller,
+                field_sources={"licence_kind": "declared", "seller": "declared"},
+            )
+    participant = MarketParticipant.objects.create(
+        tenant=screens.tenant,
+        organization_id=9101 if canary else 9102,
+        name=labelled("Workspace Energy Co", canary),
+        revision=2 if canary else 1,
+        field_sources={"organization_id": "declared", "name": "declared"},
+        updated_by=screens.admin,
+    )
+    balance_group = BalanceGroupMembership.objects.create(
+        participant=participant,
+        tenant=screens.tenant,
+        starts_on=date(2026, 1, 1),
+        ends_before=date(2026, 6, 1),
+        group_name=labelled("Workspace Balance Group", canary),
+        group_code="BG-A" if canary else "BG-B",
+        field_sources={
+            "starts_on": "declared",
+            "ends_before": "declared",
+            "group_name": "declared",
+            "group_code": "declared",
+        },
+        recorded_by=screens.admin,
+    )
     return WorkspaceObjects(
         screens,
         canary,
@@ -216,6 +314,8 @@ def workspace_objects(monkeypatch: pytest.MonkeyPatch, *, canary: str = "") -> W
         observation,
         hourly_meter_mwh,
         code_proposal,
+        participant,
+        balance_group,
     )
 
 
@@ -840,6 +940,8 @@ NEW_PLANT = {
     "export_limit_mw": 10,
     "production_start": "2026-10-01",
     "mounting_type": "fixed",
+    "licence_kind": "licensed",
+    "seller": "self",
 }
 CHANGE_REQUESTS = TENANT + "change-requests/"
 INVITATIONS = TENANT + "invitations/"
@@ -993,6 +1095,67 @@ CASES: Mapping[tuple[str, str], IsolationCase] = {
     (TENANT + "members/", "GET"): read(
         TENANT_SLOTS,
         listing(lambda objects: {objects.screens.admin.pk, objects.screens.viewer.pk}, "members"),
+    ),
+    (TENANT + "market-participant/", "GET"): read(
+        TENANT_SLOTS,
+        Outcome(
+            200,
+            shows=lambda body: body["organization_id"],
+            of=lambda objects: objects.participant.organization_id,
+        ),
+    ),
+    (TENANT + "market-participant/", "PUT"): write(
+        TENANT_SLOTS,
+        body(
+            lambda pair, _values: {
+                "expected_revision": MarketParticipant.objects.get(
+                    tenant_id=pair.b.tenant_id
+                ).revision,
+                "organization_id": 9202,
+                "name": "Updated Workspace Energy Co",
+            }
+        ),
+    ),
+    (TENANT + "market-participant/balance-groups/", "POST"): IsolationCase(
+        (
+            form(
+                {
+                    **TENANT_SLOTS,
+                    "body:/membership_id": lambda objects: objects.balance_group.pk,
+                },
+                body(
+                    lambda pair, values: {
+                        "operation": "correct",
+                        "expected_revision": MarketParticipant.objects.get(
+                            tenant_id=pair.b.tenant_id
+                        ).revision,
+                        "membership_id": values["body:/membership_id"],
+                        "starts_on": "2026-01-01",
+                        "ends_before": "2026-07-01",
+                        "group_name": "Updated Group",
+                    }
+                ),
+                unknown=INVALID,
+                name="correct",
+            ),
+            form(
+                {
+                    **TENANT_SLOTS,
+                    "body:/membership_id": lambda objects: objects.balance_group.pk,
+                },
+                body(
+                    lambda pair, values: {
+                        "operation": "revoke",
+                        "expected_revision": MarketParticipant.objects.get(
+                            tenant_id=pair.b.tenant_id
+                        ).revision,
+                        "membership_id": values["body:/membership_id"],
+                    }
+                ),
+                unknown=INVALID,
+                name="revoke",
+            ),
+        )
     ),
     (TENANT + "members/<int:user_id>/", "DELETE"): write(
         {**TENANT_SLOTS, "path:user_id": lambda objects: objects.screens.viewer.pk},
@@ -1366,6 +1529,46 @@ CASES: Mapping[tuple[str, str], IsolationCase] = {
             }
         ),
     ),
+    (PLANT + "regime/", "POST"): IsolationCase(
+        (
+            form(
+                {
+                    **PLANT_SLOTS,
+                    "body:/revision": lambda objects: objects.regime_revision,
+                    "body:/entry": lambda objects: objects.last_regime_entry,
+                },
+                body(
+                    lambda _pair, values: {
+                        "operation": "correct",
+                        "revision": values["body:/revision"],
+                        "entry": values["body:/entry"],
+                        "first_day": "2026-12-01",
+                        "licence_kind": "licensed",
+                        "seller": "other",
+                        "seller_other": "Bilateral buyer",
+                    }
+                ),
+                unknown=INVALID,
+                name="correct",
+            ),
+            form(
+                {
+                    **PLANT_SLOTS,
+                    "body:/revision": lambda objects: objects.regime_revision,
+                    "body:/entry": lambda objects: objects.last_regime_entry,
+                },
+                body(
+                    lambda _pair, values: {
+                        "operation": "delete",
+                        "revision": values["body:/revision"],
+                        "entry": values["body:/entry"],
+                    }
+                ),
+                unknown=INVALID,
+                name="delete",
+            ),
+        )
+    ),
 }
 
 PAGE = "A page of the caller's own listing."
@@ -1525,6 +1728,52 @@ NOT_REFERENCES: Mapping[tuple[str, str, str], str] = {
         _body(
             {"/changes/*/starts_at": TIME, "/changes/*/ends_at": TIME}
             | {"/changes/*/source": TEXT, "/file_name": FILE, "/file_sha256": FILE}
+        ),
+    ),
+    **_noted(
+        TENANT + "market-participant/",
+        "PUT",
+        _body({"/expected_revision": VERSION, "/organization_id": MARKET_CODE, "/name": TEXT}),
+    ),
+    **_noted(
+        TENANT + "market-participant/balance-groups/",
+        "POST",
+        _body(
+            {
+                "/expected_revision": VERSION,
+                "/starts_on": TIME,
+                "/ends_before": TIME,
+                "/group_name": TEXT,
+                "/group_code": MARKET_CODE,
+                "/damping_pct": AMOUNT,
+            }
+        ),
+    ),
+    **_noted(
+        PLANT + "regime/",
+        "POST",
+        _body(
+            {
+                "/first_day": TIME,
+                "/aggregator_name": TEXT,
+                "/aggregator_code": MARKET_CODE,
+                "/seller_other": TEXT,
+                "/imbalance_cost_share_pct": AMOUNT,
+                "/seller_fee_per_mwh": AMOUNT,
+                "/seller_fee_currency": AMOUNT,
+                "/scheme_other": TEXT,
+                "/scheme_version": TEXT,
+                "/scheme_addition": TEXT,
+                "/scheme_ends_on": TIME,
+                "/call_letter_reference": TEXT,
+                "/call_letter_date": TIME,
+                "/connection_agreement_date": TIME,
+                "/acceptance_date": TIME,
+                "/purchase_start": TIME,
+                "/consumption_sites/*/name": TEXT,
+                "/consumption_sites/*/subscriber_group_other": TEXT,
+                "/consumption_sites/*/meter_code": MARKET_CODE,
+            }
         ),
     ),
     **_noted(

@@ -88,6 +88,7 @@ from pyracast.plants.models import (
     PlantConfiguration,
     PlantEvent,
     PlantEventAction,
+    RegimeEvidenceKind,
     active_plant,
 )
 from pyracast.platform_admin.forms import ReviewDecisionForm, WorkspaceSettingsForm
@@ -761,6 +762,10 @@ def _plant_event_detail(action: str, details: Mapping[str, Any]) -> str:
         PlantEventAction.PLANT_CODE_PROPOSED,
     ) and details.get("eic_confirmed_as_registered"):
         return _("Code confirmed as registered")
+    if action == PlantEventAction.REGIME_EVIDENCE_RECORDED and (kind := details.get("kind")):
+        label = str(RegimeEvidenceKind(kind).label)
+        reference = details.get("reference") or ""
+        return f"{label}: {reference}" if reference else label
     return ""
 
 

@@ -60,6 +60,8 @@ const site = {
         production_start: "2025-10-01",
         measurement_basis: "net_export",
         mounting_type: "fixed",
+        licence_kind: "licensed",
+        seller: "self",
     },
 } as const;
 

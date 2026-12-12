@@ -126,6 +126,7 @@ HISTORY: tuple[tuple[str, str], ...] = (
     ("plants", "0026_capacity_row_station_count"),
     ("plants", "0027_capacity_layout"),
     ("plants", "0028_plant_code_run"),
+    ("plants", "0029_plant_regime"),
     ("regions", "0001_initial"),
     ("regions", "0002_audit_event_details"),
     ("regions", "0003_schema_naming_convention"),

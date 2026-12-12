@@ -71,6 +71,8 @@ SITE: dict[str, Any] = {
     "name": "New plant",
     "latitude": 41.5,
     "longitude": 33.5,
+    "licence_kind": "licensed",
+    "seller": "self",
 }
 INF, NAN = float("inf"), float("nan")
 
@@ -246,7 +248,7 @@ def test_a_plant_rejected_after_returning_to_review_keeps_an_edit_for_its_next_a
         Member(system.member), system.tenant.pk, region.pk, expected_revision=region.revision
     )
     validate_binding(system.admin, replacement.pk, FakeAdapter(), NOW)
-    approve_region(system.admin, region.pk, replacement.pk, NOW)
+    approve_region(system.admin, region.pk, replacement.pk, NOW, verified_market_code=False)
     plant.refresh_from_db()
     configuration = plant.current_configuration
     assert configuration is not None
@@ -877,6 +879,8 @@ def test_customer_onboarding_and_put_write_assumed_layout_and_propagate_ac() -> 
             "production_start": START.isoformat(),
             "dc_capacity_mw": 120.0,
             "export_limit_mw": 90.0,
+            "licence_kind": "licensed",
+            "seller": "self",
         },
         content_type="application/json",
     )
@@ -895,6 +899,8 @@ def test_customer_onboarding_and_put_write_assumed_layout_and_propagate_ac() -> 
             "production_start": START.isoformat(),
             "dc_capacity_mw": 120.0,
             "export_limit_mw": 90.0,
+            "licence_kind": "licensed",
+            "seller": "self",
         },
         content_type="application/json",
     )
@@ -1279,7 +1285,7 @@ def test_configure_plant_and_fixture_demo_take_optional_regime_flags(
             seller="self",
         )
 
-    system_half = make_system()
+    system_half = make_system(label="half")
     with pytest.raises(CommandError):
         call_command(
             "configure_plant",

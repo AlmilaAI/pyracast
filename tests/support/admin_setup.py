@@ -75,8 +75,8 @@ VALIDATION_FAILURES: tuple[tuple[str, int | None, str], ...] = (
 )
 
 
-def admin_system() -> System:
-    system = make_system()
+def admin_system(label: str = "") -> System:
+    system = make_system(label=label)
     system.account.provider = "solcast"
     system.account.encrypted_api_key = encrypt_secret("original-fixture-key")
     system.account.save(update_fields=("provider", "encrypted_api_key"))

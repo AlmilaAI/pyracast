@@ -9,6 +9,7 @@ from pyracast.plants.capacity import Values, with_latest_capacity
 from pyracast.plants.models import Plant
 from pyracast.plants.operations import PlantEditBlock, create_plant, plant_edit_block
 from pyracast.plants.parameters import PlantParameters
+from pyracast.plants.regime import InitialRegime, with_latest_regime
 from pyracast.regions.models import Region, RegionStatus
 from pyracast.regions.operations import submit_region
 from pyracast.regions.review import with_review_outcome
@@ -47,7 +48,7 @@ def site_queryset(tenant_id: int) -> QuerySet[Region]:
 def sites(regions: Sequence[Region]) -> list[Site]:
     plants: dict[int, Plant] = {}
     for plant in (
-        with_latest_capacity(Plant.objects.filter(region__in=regions))
+        with_latest_regime(with_latest_capacity(Plant.objects.filter(region__in=regions)))
         .select_related("current_configuration", "submission", "region", "epiasconnection")
         .order_by("id")
     ):
@@ -63,6 +64,7 @@ def submit_site(
     *,
     latitude: float,
     longitude: float,
+    regime: InitialRegime | None = None,
 ) -> Region:
     with transaction.atomic():
         region = submit_region(
@@ -72,5 +74,5 @@ def submit_site(
             latitude=latitude,
             longitude=longitude,
         )
-        create_plant(access, tenant_id, region.pk, parameters, capacity)
+        create_plant(access, tenant_id, region.pk, parameters, capacity, regime=regime)
         return site_queryset(tenant_id).get(pk=region.pk)

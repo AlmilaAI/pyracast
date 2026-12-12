@@ -408,6 +408,8 @@ def new_plant(monkeypatch: pytest.MonkeyPatch, client: Client, operator: User) -
             "export_limit_mw": "1.5",
             "mounting_type": "fixed",
             "production_start": "2025-10-23",
+            "licence_kind": "licensed",
+            "seller": "self",
         },
         tenant,
         lambda: not Region.objects.filter(tenant=tenant).exists(),

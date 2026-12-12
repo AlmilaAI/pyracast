@@ -55,7 +55,9 @@ def solcast_system(identity: str = "solar-owner") -> System:
         settings_verification_reference="Verified site settings",
     )
     validate_binding(system.admin, binding.pk, FakeAdapter(), timezone.now())
-    approve_region(system.admin, system.region.pk, binding.pk, timezone.now())
+    approve_region(
+        system.admin, system.region.pk, binding.pk, timezone.now(), verified_market_code=False
+    )
     system.region.refresh_from_db()
     return replace(system, account=account, binding=binding)
 

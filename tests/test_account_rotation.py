@@ -76,7 +76,9 @@ def test_rotation_is_write_only_invalidates_validation_and_preserves_account_quo
     assert event.revision == 2
     assert reference not in str(AuditEvent.objects.values().get(pk=event.pk))
     with pytest.raises(ValidationError):
-        approve_region(system.admin, system.region.pk, system.binding.pk, NOW)
+        approve_region(
+            system.admin, system.region.pk, system.binding.pk, NOW, verified_market_code=False
+        )
 
 
 @pytest.mark.parametrize("identity", ["member", "staff", "superuser"])

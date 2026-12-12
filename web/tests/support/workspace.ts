@@ -129,6 +129,7 @@ export const plant = {
         production_start: "2026-01-01",
     },
     market_code: null,
+    regime: null,
     capacity: {
         revision: 1,
         rows: [
@@ -323,7 +324,7 @@ export async function mockApi(
             if (method === "POST") {
                 const body = route
                     .request()
-                    .postDataJSON() as Schemas["SiteInput"];
+                    .postDataJSON() as Schemas["NewSiteInput"];
                 const { name, latitude, longitude } = body;
                 const created = {
                     ...region,
@@ -474,6 +475,14 @@ export async function mockApi(
                 version: "v0",
                 connection: { state: "none" },
                 proposal: { state: "none" },
+            });
+        else if (path.endsWith("/market-participant/"))
+            data = answer("MarketParticipantOutput", {
+                revision: 1,
+                organization_id: null,
+                name: null,
+                field_sources: {},
+                balance_groups: [],
             });
         else if (path.endsWith("/trash/regions/"))
             data = answer("PaginatedTrashedRegionOutputList", paged([]));

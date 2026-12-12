@@ -337,6 +337,8 @@ def test_console_add_asks_for_production_start_and_the_mounting_without_defaults
             "capacities_from": "2026-09-01",
             "dc_capacity_mw": "100",
             "export_limit_mw": "80",
+            "licence_kind": "licensed",
+            "seller": "self",
         },
         follow=True,
     )
@@ -737,6 +739,8 @@ def site_values(**changes: str) -> dict[str, str]:
         "export_limit_mw": "10",
         "mounting_type": "fixed",
         "production_start": "2025-01-01",
+        "licence_kind": "licensed",
+        "seller": "self",
         **changes,
     }
 
@@ -1257,7 +1261,9 @@ def test_a_details_page_opened_before_an_approval_cannot_save_onto_the_console_p
     client, _ = verified_admin()
     opened = details(client, system.region, inverter_capacity_mw="140")
     validate_binding(system.admin, system.binding.pk, FakeAdapter(), NOW)
-    approve_region(system.admin, system.region.pk, system.binding.pk, NOW)
+    approve_region(
+        system.admin, system.region.pk, system.binding.pk, NOW, verified_market_code=False
+    )
 
     refused = client.post(f"/admin/plants/{system.region.pk}/details/", opened)
 
@@ -1281,7 +1287,9 @@ def test_a_details_save_that_finds_the_plant_approved_under_its_lock_answers_not
     client, operator = verified_admin()
     form = PlantDetailsForm(details(client, system.region, inverter_capacity_mw="140"))
     validate_binding(system.admin, system.binding.pk, FakeAdapter(), NOW)
-    approve_region(system.admin, system.region.pk, system.binding.pk, NOW)
+    approve_region(
+        system.admin, system.region.pk, system.binding.pk, NOW, verified_market_code=False
+    )
 
     with pytest.raises(Http404):
         save_plant_details(operator, system.region.pk, form)

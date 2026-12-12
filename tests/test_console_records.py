@@ -410,6 +410,19 @@ VISIT_ACTIVITY = (
     ("GET", "change-requests", "Change requests", "Değişiklik talepleri"),
     ("GET", "invitations", "Invitations", "Davetler"),
     ("GET", "members", "Members", "Üyeler"),
+    ("GET", "market-participant", "Company market registration", "Şirket piyasa kayd\u0131"),
+    (
+        "PUT",
+        "market-participant",
+        "Company market registration saved",
+        "Şirket piyasa kayd\u0131 kaydedildi",
+    ),
+    (
+        "POST",
+        "market-participant/balance-groups",
+        "Balance group updated",
+        "Dengeden sorumlu grup güncellendi",
+    ),
     ("GET", "trash/regions", "Deleted plants", "Silinen santraller"),
     (
         "GET",
@@ -523,6 +536,12 @@ VISIT_ACTIVITY = (
         "regions/plants/production/changes",
         "Production records saved",
         "Üretim kay\u0131tlar\u0131 kaydedildi",
+    ),
+    (
+        "POST",
+        "regions/plants/regime",
+        "Licence and sales saved",
+        "Lisans ve sat\u0131ş bilgileri kaydedildi",
     ),
 )
 NON_RECORDING_POSTS = {

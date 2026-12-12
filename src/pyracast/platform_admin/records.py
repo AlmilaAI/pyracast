@@ -378,6 +378,9 @@ _VISIT_ACTIVITY_LABELS: dict[tuple[str, str], StrOrPromise] = {
     ("GET", "change-requests"): gettext_lazy("Change requests"),
     ("GET", "invitations"): gettext_lazy("Invitations"),
     ("GET", "members"): gettext_lazy("Members"),
+    ("GET", "market-participant"): gettext_lazy("Company market registration"),
+    ("PUT", "market-participant"): gettext_lazy("Company market registration saved"),
+    ("POST", "market-participant/balance-groups"): gettext_lazy("Balance group updated"),
     ("GET", "trash/regions"): gettext_lazy("Deleted plants"),
     ("GET", "regions/location-change-requests"): gettext_lazy("Location change requests"),
     ("GET", "regions/plants"): gettext_lazy("Plant technical details"),
@@ -421,6 +424,7 @@ _VISIT_ACTIVITY_LABELS: dict[tuple[str, str], StrOrPromise] = {
     ("POST", "regions/plants/outages/resolve"): gettext_lazy("Outage ended"),
     ("POST", "regions/plants/production-plan"): gettext_lazy("Production plan import processed"),
     ("POST", "regions/plants/production/changes"): gettext_lazy("Production records saved"),
+    ("POST", "regions/plants/regime"): gettext_lazy("Licence and sales saved"),
 }
 
 

@@ -1,0 +1,877 @@
+from datetime import date, timedelta
+from decimal import Decimal
+from typing import Any
+
+import pytest
+from django.core.management import call_command
+from django.core.management.base import CommandError
+from django.db import IntegrityError
+from django.test import Client
+from django.urls import reverse
+
+from pyracast.accounts.authorization import Member
+from pyracast.errors import DomainError, ErrorCode
+from pyracast.plants.models import (
+    BalanceGroupMembership,
+    GridLevel,
+    LicenceKind,
+    Plant,
+    PlantSubmission,
+    RegimeEvidenceKind,
+    SchemeKind,
+    SellerKind,
+    SubscriberGroup,
+)
+from pyracast.plants.participant import (
+    MarketParticipantConflictError,
+    save_balance_group_membership,
+    save_participant,
+)
+from pyracast.plants.regime import (
+    AddRegime,
+    ConsumptionSiteSpec,
+    DeleteRegime,
+    InitialRegime,
+    RegimeConflictError,
+    RegimeRow,
+    check_initial_regime,
+    check_regime_rows,
+    correct_unlicensed_grid_level,
+    record_regime_evidence,
+    save_regime,
+    ten_years_after,
+)
+from tests.support.admin_setup import admin_system, submitted_plant
+from tests.support.api import verified_admin
+from tests.support.domain import make_system, plant_today
+
+pytestmark = pytest.mark.django_db(transaction=True)
+
+
+def _row(**overrides: Any) -> RegimeRow:
+    base: dict[str, Any] = {
+        "entry": 1,
+        "first_day": date(2025, 1, 1),
+        "licence_kind": LicenceKind.LICENSED,
+        "seller": SellerKind.SELF,
+    }
+    base.update(overrides)
+    return RegimeRow(**base)
+
+
+def _site(**overrides: Any) -> ConsumptionSiteSpec:
+    base: dict[str, Any] = {"name": "Main Plant"}
+    base.update(overrides)
+    return ConsumptionSiteSpec(**base)
+
+
+def test_ten_years_after_handles_leap_day() -> None:
+    assert ten_years_after(date(2024, 2, 29)) == date(2034, 2, 28)
+    assert ten_years_after(date(2025, 3, 15)) == date(2035, 3, 15)
+
+
+def test_initial_regime_validation_rejects_unknown_licence_kind() -> None:
+    with pytest.raises(DomainError) as exc:
+        check_initial_regime(InitialRegime(licence_kind="unknown", seller=SellerKind.SELF))
+    assert exc.value.field == "licence_kind"
+
+
+@pytest.mark.parametrize(
+    ("row", "expected_field"),
+    [
+        (_row(licence_kind="unknown"), "licence_kind"),
+        (_row(consumption_sites=(_site(),)), "consumption_sites"),
+        (
+            _row(
+                licence_kind=LicenceKind.UNLICENSED,
+                seller=SellerKind.INCUMBENT_SUPPLIER,
+                licence_power_mwe=5.0,
+            ),
+            "licence_power_mwe",
+        ),
+        (
+            _row(
+                licence_kind=LicenceKind.UNLICENSED,
+                seller=SellerKind.INCUMBENT_SUPPLIER,
+                licence_power_mwm=5.0,
+            ),
+            "licence_power_mwm",
+        ),
+        (_row(licence_power_mwe=0.0), "licence_power_mwe"),
+        (_row(connection_power_mw=-1.0), "connection_power_mw"),
+        (_row(aggregator_name="Agg Co"), "aggregator_name"),
+        (_row(aggregator_code="AGG-1"), "aggregator_code"),
+        (_row(seller_other="Broker"), "seller_other"),
+        (_row(imbalance_cost_share_pct=Decimal("10")), "imbalance_cost_share_pct"),
+        (
+            _row(seller=SellerKind.AGGREGATOR, imbalance_cost_share_pct=Decimal("120")),
+            "imbalance_cost_share_pct",
+        ),
+        (
+            _row(
+                seller=SellerKind.AGGREGATOR,
+                seller_fee_per_mwh=Decimal("-1"),
+                seller_fee_currency="TRY",
+            ),
+            "seller_fee_per_mwh",
+        ),
+        (
+            _row(
+                seller=SellerKind.AGGREGATOR,
+                seller_fee_per_mwh=Decimal("5"),
+                seller_fee_currency="123",
+            ),
+            "seller_fee_currency",
+        ),
+        (
+            _row(
+                seller=SellerKind.AGGREGATOR,
+                seller_fee_per_mwh=None,
+                seller_fee_currency="TRY",
+            ),
+            "seller_fee_currency",
+        ),
+        (_row(scheme=SchemeKind.MARKET, scheme_other="Custom"), "scheme_other"),
+        (_row(has_scheme_addition=False, scheme_addition="Domestic"), "scheme_addition"),
+        (_row(grid_level="unknown"), "grid_level"),
+        (
+            _row(
+                licence_kind=LicenceKind.UNLICENSED,
+                seller=SellerKind.INCUMBENT_SUPPLIER,
+                feeds_consumer_at_connection_point=True,
+                consumption_sites=tuple(_site(name=f"Site {i}") for i in range(51)),
+            ),
+            "consumption_sites",
+        ),
+        (
+            _row(
+                licence_kind=LicenceKind.UNLICENSED,
+                seller=SellerKind.INCUMBENT_SUPPLIER,
+                feeds_consumer_at_connection_point=True,
+                consumption_sites=(_site(name=""),),
+            ),
+            "consumption_sites.0.name",
+        ),
+        (
+            _row(
+                licence_kind=LicenceKind.UNLICENSED,
+                seller=SellerKind.INCUMBENT_SUPPLIER,
+                feeds_consumer_at_connection_point=True,
+                consumption_sites=(_site(subscriber_group="unknown"),),
+            ),
+            "consumption_sites.0.subscriber_group",
+        ),
+        (
+            _row(
+                licence_kind=LicenceKind.UNLICENSED,
+                seller=SellerKind.INCUMBENT_SUPPLIER,
+                feeds_consumer_at_connection_point=True,
+                consumption_sites=(
+                    _site(
+                        subscriber_group=SubscriberGroup.INDUSTRIAL,
+                        subscriber_group_other="Extra",
+                    ),
+                ),
+            ),
+            "consumption_sites.0.subscriber_group_other",
+        ),
+        (
+            _row(
+                licence_kind=LicenceKind.UNLICENSED,
+                seller=SellerKind.INCUMBENT_SUPPLIER,
+                feeds_consumer_at_connection_point=True,
+                consumption_sites=(_site(voltage_level="unknown"),),
+            ),
+            "consumption_sites.0.voltage_level",
+        ),
+        (
+            _row(
+                licence_kind=LicenceKind.UNLICENSED,
+                seller=SellerKind.INCUMBENT_SUPPLIER,
+                feeds_consumer_at_connection_point=True,
+                consumption_sites=(_site(tariff_time_structure="unknown"),),
+            ),
+            "consumption_sites.0.tariff_time_structure",
+        ),
+    ],
+)
+def test_regime_row_validation_rejects_inconsistent_fields(
+    row: RegimeRow, expected_field: str
+) -> None:
+    with pytest.raises(DomainError) as exc:
+        check_regime_rows([row], date(2026, 1, 1))
+    assert exc.value.field == expected_field
+
+
+def test_check_regime_rows_rejects_future_only_duplicate_day_and_adjacent_equal() -> None:
+    today = date(2026, 1, 1)
+    with pytest.raises(DomainError) as exc:
+        check_regime_rows([_row(first_day=date(2026, 2, 1))], today)
+    assert exc.value.field == "first_day"
+
+    with pytest.raises(DomainError) as dup:
+        check_regime_rows(
+            [_row(entry=1, first_day=date(2025, 1, 1)), _row(entry=2, first_day=date(2025, 1, 1))],
+            today,
+            changed_entry=2,
+        )
+    assert dup.value.field == "first_day"
+    assert dup.value.details == {"entry": 1}
+
+    with pytest.raises(DomainError) as eq:
+        check_regime_rows(
+            [_row(entry=1, first_day=date(2025, 1, 1)), _row(entry=2, first_day=date(2025, 6, 1))],
+            today,
+            changed_entry=2,
+        )
+    assert eq.value.field == "seller"
+
+
+def test_regime_api_validation_conflicts_and_delete_edge_cases() -> None:
+    system = make_system()
+    plant = submitted_plant(system)
+    client = Client()
+    client.force_login(system.member)
+    url = f"/api/tenants/{system.tenant.pk}/regions/{system.region.pk}/plants/{plant.pk}/regime/"
+    today = plant_today()
+    day1 = (today - timedelta(days=30)).isoformat()
+    day2 = (today - timedelta(days=10)).isoformat()
+    day3 = (today + timedelta(days=10)).isoformat()
+
+    # Serializer validation errors for delete, add, correct.
+    r = client.post(
+        url,
+        {"operation": "delete", "revision": 1, "entry": 1, "seller": "self"},
+        content_type="application/json",
+    )
+    assert r.status_code == 400
+    r = client.post(url, {"operation": "delete"}, content_type="application/json")
+    assert r.status_code == 400
+    assert set(r.json()["fields"]) == {"revision", "entry"}
+
+    r = client.post(url, {"operation": "correct"}, content_type="application/json")
+    assert r.status_code == 400
+    assert set(r.json()["fields"]) == {"revision", "entry", "first_day", "licence_kind", "seller"}
+
+    # Missing regime with explicit revision -> 409 conflict.
+    r = client.post(
+        url,
+        {
+            "operation": "add",
+            "revision": 1,
+            "first_day": day1,
+            "licence_kind": "licensed",
+            "seller": "self",
+        },
+        content_type="application/json",
+    )
+    assert r.status_code == 409
+
+    # Direct operation call: non-Add with expected_revision=None.
+    with pytest.raises(DomainError) as exc:
+        save_regime(
+            Member(system.member),
+            system.tenant.pk,
+            system.region.pk,
+            plant.pk,
+            None,
+            DeleteRegime(1),
+        )
+    assert exc.value.field == "revision"
+
+    # First add (revision 1), then another add with revision=None -> conflict.
+    ok = client.post(
+        url,
+        {
+            "operation": "add",
+            "revision": None,
+            "first_day": day1,
+            "licence_kind": "licensed",
+            "seller": "self",
+        },
+        content_type="application/json",
+    )
+    assert ok.status_code == 200
+    assert ok.json()["regime"]["revision"] == 1
+
+    dup_null = client.post(
+        url,
+        {
+            "operation": "add",
+            "revision": None,
+            "first_day": day2,
+            "licence_kind": "licensed",
+            "seller": "aggregator",
+        },
+        content_type="application/json",
+    )
+    assert dup_null.status_code == 409
+
+    # Deleting the sole current row is refused (DELETE_CURRENT).
+    sole = client.post(
+        url,
+        {"operation": "delete", "revision": 1, "entry": 1},
+        content_type="application/json",
+    )
+    assert sole.status_code == 400
+    assert "entry" in sole.json()["fields"]
+
+    # Add row 2 (aggregator) and row 3 (self), then delete row 2 -> merges identical neighbours.
+    r2 = client.post(
+        url,
+        {
+            "operation": "add",
+            "revision": 1,
+            "first_day": day2,
+            "licence_kind": "licensed",
+            "seller": "aggregator",
+        },
+        content_type="application/json",
+    )
+    assert r2.status_code == 200
+    r3 = client.post(
+        url,
+        {
+            "operation": "add",
+            "revision": 2,
+            "first_day": day3,
+            "licence_kind": "licensed",
+            "seller": "self",
+        },
+        content_type="application/json",
+    )
+    assert r3.status_code == 200
+    assert len(r3.json()["regime"]["rows"]) == 3
+
+    # Correcting a deleted row from an old revision -> conflict; neighbour change -> conflict.
+    merged = client.post(
+        url,
+        {"operation": "delete", "revision": 3, "entry": 2},
+        content_type="application/json",
+    )
+    assert merged.status_code == 200
+    assert len(merged.json()["regime"]["rows"]) == 1
+
+    # Stale correct on entry 2 (removed in rev 4) -> 409.
+    stale_correct = client.post(
+        url,
+        {
+            "operation": "correct",
+            "revision": 3,
+            "entry": 2,
+            "first_day": day2,
+            "licence_kind": "licensed",
+            "seller": "other",
+        },
+        content_type="application/json",
+    )
+    assert stale_correct.status_code == 409
+
+    # Add row 4 at day2, modify row 4 -> stale delete on row 4 from rev 5 -> 409.
+    r4 = client.post(
+        url,
+        {
+            "operation": "add",
+            "revision": 4,
+            "first_day": day2,
+            "licence_kind": "licensed",
+            "seller": "aggregator",
+        },
+        content_type="application/json",
+    )
+    assert r4.status_code == 200
+    added_entry = next(
+        row["entry"] for row in r4.json()["regime"]["rows"] if row["first_day"] == day2
+    )
+    r5 = client.post(
+        url,
+        {
+            "operation": "correct",
+            "revision": 5,
+            "entry": added_entry,
+            "first_day": day2,
+            "licence_kind": "licensed",
+            "seller": "other",
+        },
+        content_type="application/json",
+    )
+    assert r5.status_code == 200
+    stale_del_changed = client.post(
+        url,
+        {"operation": "delete", "revision": 5, "entry": added_entry},
+        content_type="application/json",
+    )
+    assert stale_del_changed.status_code == 409
+
+    # Neighbour changed -> stale delete on row 1 from rev 4 (before row 4 existed) -> 409.
+    stale_del_neighbour = client.post(
+        url,
+        {"operation": "delete", "revision": 4, "entry": 1},
+        content_type="application/json",
+    )
+    assert stale_del_neighbour.status_code == 409
+
+    # Unknown revision, unknown entry on correct, unknown entry on delete -> 400.
+    bad_rev = client.post(
+        url,
+        {
+            "operation": "add",
+            "revision": 99,
+            "first_day": day3,
+            "licence_kind": "licensed",
+            "seller": "self",
+        },
+        content_type="application/json",
+    )
+    assert bad_rev.status_code == 400
+    assert "revision" in bad_rev.json()["fields"]
+
+    bad_correct_entry = client.post(
+        url,
+        {
+            "operation": "correct",
+            "revision": 6,
+            "entry": 99,
+            "first_day": day2,
+            "licence_kind": "licensed",
+            "seller": "self",
+        },
+        content_type="application/json",
+    )
+    assert bad_correct_entry.status_code == 400
+    assert "entry" in bad_correct_entry.json()["fields"]
+
+    bad_delete_entry = client.post(
+        url,
+        {"operation": "delete", "revision": 6, "entry": 99},
+        content_type="application/json",
+    )
+    assert bad_delete_entry.status_code == 400
+    assert "entry" in bad_delete_entry.json()["fields"]
+
+
+def test_regime_update_without_declaration_fails_with_configuration_unavailable() -> None:
+    system = make_system()
+    plant = Plant.objects.create(region=system.region, name="Bare plant")
+    assert not PlantSubmission.objects.filter(plant=plant).exists()
+    with pytest.raises(DomainError) as exc:
+        save_regime(
+            Member(system.member),
+            system.tenant.pk,
+            system.region.pk,
+            plant.pk,
+            None,
+            AddRegime(_row(first_day=plant_today())),
+        )
+    assert exc.value.code == ErrorCode.CONFIGURATION_UNAVAILABLE
+
+
+def test_console_regime_actions_and_operations_error_paths() -> None:
+    system = admin_system("console-errors")
+    admin_client, operator = verified_admin()
+    url = reverse("admin:workspace_plant", args=(system.region.pk,))
+
+    # Region with no plant yet: evidence & grid-level POSTs return 400.
+    no_plant_ev = admin_client.post(
+        url,
+        {
+            "action": "record_regime_evidence",
+            "regime_evidence-kind": RegimeEvidenceKind.OTHER,
+            "regime_evidence-reference": "REF-1",
+            "regime_evidence-note": "",
+        },
+    )
+    assert no_plant_ev.status_code == 400
+    no_plant_grid = admin_client.post(
+        url,
+        {
+            "action": "correct_unlicensed_grid_level",
+            "grid_level-expected_revision": "1",
+            "grid_level-entry": "1",
+            "grid_level-grid_level": GridLevel.TRANSMISSION,
+        },
+    )
+    assert no_plant_grid.status_code == 400
+
+    plant = submitted_plant(system)
+    # Invalid form payloads on console POSTs -> 400.
+    bad_ev = admin_client.post(
+        url,
+        {
+            "action": "record_regime_evidence",
+            "regime_evidence-kind": "invalid",
+            "regime_evidence-reference": "",
+        },
+    )
+    assert bad_ev.status_code == 400
+    bad_grid = admin_client.post(
+        url,
+        {
+            "action": "correct_unlicensed_grid_level",
+            "grid_level-expected_revision": "",
+            "grid_level-entry": "",
+            "grid_level-grid_level": "invalid",
+        },
+    )
+    assert bad_grid.status_code == 400
+
+    # Whitespace-only evidence reference raises DomainError inside operation -> console returns 400.
+    blank_ref_ev = admin_client.post(
+        url,
+        {
+            "action": "record_regime_evidence",
+            "regime_evidence-kind": RegimeEvidenceKind.OTHER,
+            "regime_evidence-reference": "   ",
+            "regime_evidence-note": "",
+        },
+    )
+    assert blank_ref_ev.status_code == 400
+
+    # Grid-level update when no regime exists -> RegimeConflictError caught -> console returns 400.
+    stale_grid = admin_client.post(
+        url,
+        {
+            "action": "correct_unlicensed_grid_level",
+            "grid_level-expected_revision": "1",
+            "grid_level-entry": "1",
+            "grid_level-grid_level": GridLevel.TRANSMISSION,
+        },
+    )
+    assert stale_grid.status_code == 400
+
+    # Direct operation validation errors on evidence and grid-level helpers.
+    with pytest.raises(DomainError) as bad_kind:
+        record_regime_evidence(operator, plant.pk, kind="unknown", reference="REF-1")
+    assert bad_kind.value.field == "kind"
+
+    with pytest.raises(DomainError) as bad_ref:
+        record_regime_evidence(operator, plant.pk, kind=RegimeEvidenceKind.OTHER, reference="   ")
+    assert bad_ref.value.field == "reference"
+
+    with pytest.raises(DomainError) as bad_gl:
+        correct_unlicensed_grid_level(
+            operator,
+            plant.pk,
+            expected_revision=1,
+            entry=1,
+            grid_level="unknown",
+        )
+    assert bad_gl.value.field == "grid_level"
+
+    with pytest.raises(RegimeConflictError):
+        correct_unlicensed_grid_level(
+            operator,
+            plant.pk,
+            expected_revision=1,
+            entry=1,
+            grid_level=GridLevel.TRANSMISSION,
+        )
+
+    # Declare a licensed row -> missing entry and licensed entry refused.
+    save_regime(
+        Member(system.member),
+        system.tenant.pk,
+        system.region.pk,
+        plant.pk,
+        None,
+        AddRegime(_row(first_day=plant_today())),
+    )
+    with pytest.raises(DomainError) as missing_entry:
+        correct_unlicensed_grid_level(
+            operator,
+            plant.pk,
+            expected_revision=1,
+            entry=99,
+            grid_level=GridLevel.TRANSMISSION,
+        )
+    assert missing_entry.value.field == "entry"
+
+    with pytest.raises(DomainError) as licensed_entry:
+        correct_unlicensed_grid_level(
+            operator,
+            plant.pk,
+            expected_revision=1,
+            entry=1,
+            grid_level=GridLevel.TRANSMISSION,
+        )
+    assert licensed_entry.value.field == "entry"
+
+
+def test_participant_and_balance_group_validation_conflicts_and_overlap(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system = make_system()
+    client = Client()
+    client.force_login(system.member)
+    part_url = f"/api/tenants/{system.tenant.pk}/market-participant/"
+    bg_url = f"/api/tenants/{system.tenant.pk}/market-participant/balance-groups/"
+
+    # Direct validation errors on save_participant.
+    with pytest.raises(DomainError) as bad_org:
+        save_participant(
+            Member(system.member),
+            system.tenant.pk,
+            expected_revision=0,
+            organization_id=0,
+            name=None,
+        )
+    assert bad_org.value.field == "organization_id"
+
+    with pytest.raises(DomainError) as bad_rev:
+        save_participant(
+            Member(system.member),
+            system.tenant.pk,
+            expected_revision=5,
+            organization_id=100,
+            name=None,
+        )
+    assert bad_rev.value.field == "expected_revision"
+
+    # Save with organization_id only (name=None) covers _participant_sources False branch.
+    saved = client.put(
+        part_url,
+        {"expected_revision": 0, "organization_id": 100, "name": None},
+        content_type="application/json",
+    )
+    assert saved.status_code == 200
+    assert saved.json()["revision"] == 1
+    assert saved.json()["field_sources"] == {"organization_id": "declared"}
+
+    # Update existing participant (revision 1 -> 2).
+    updated = client.put(
+        part_url,
+        {"expected_revision": 1, "organization_id": 100, "name": "Sunfield AS"},
+        content_type="application/json",
+    )
+    assert updated.status_code == 200
+    assert updated.json()["revision"] == 2
+
+    # Stale expected_revision on PUT -> 409 with current.
+    stale_put = client.put(
+        part_url,
+        {"expected_revision": 1, "organization_id": 200, "name": "Other Co"},
+        content_type="application/json",
+    )
+    assert stale_put.status_code == 409
+    assert stale_put.json()["code"] == ErrorCode.PARTICIPANT_CHANGED
+    assert stale_put.json()["current"]["revision"] == 2
+
+    # Balance group serializer validation errors.
+    r = client.post(
+        bg_url,
+        {"operation": "revoke", "expected_revision": 1, "membership_id": 1, "group_name": "X"},
+        content_type="application/json",
+    )
+    assert r.status_code == 400
+    r = client.post(
+        bg_url,
+        {"operation": "revoke", "expected_revision": 1},
+        content_type="application/json",
+    )
+    assert r.status_code == 400
+    assert "membership_id" in r.json()["fields"]
+    r = client.post(
+        bg_url,
+        {"operation": "add", "expected_revision": 1},
+        content_type="application/json",
+    )
+    assert r.status_code == 400
+    assert "starts_on" in r.json()["fields"]
+    r = client.post(
+        bg_url,
+        {"operation": "correct", "expected_revision": 1},
+        content_type="application/json",
+    )
+    assert r.status_code == 400
+    assert set(r.json()["fields"]) == {"starts_on", "membership_id"}
+
+    # Direct validation errors on save_balance_group_membership.
+    invalid_cases: list[tuple[dict[str, Any], str]] = [
+        (
+            {"expected_revision": 9, "operation": "add", "starts_on": date(2026, 1, 1)},
+            "expected_revision",
+        ),
+        ({"expected_revision": 1, "operation": "add", "starts_on": None}, "starts_on"),
+        (
+            {
+                "expected_revision": 1,
+                "operation": "add",
+                "starts_on": date(2026, 5, 1),
+                "ends_before": date(2026, 5, 1),
+            },
+            "ends_before",
+        ),
+        (
+            {
+                "expected_revision": 1,
+                "operation": "add",
+                "starts_on": date(2026, 5, 1),
+                "damping_pct": Decimal("101"),
+            },
+            "damping_pct",
+        ),
+        ({"expected_revision": 2, "operation": "correct", "membership_id": None}, "membership_id"),
+        (
+            {"expected_revision": 2, "operation": "correct", "membership_id": 1, "starts_on": None},
+            "starts_on",
+        ),
+        (
+            {
+                "expected_revision": 2,
+                "operation": "correct",
+                "membership_id": 999999,
+                "starts_on": date(2026, 2, 1),
+            },
+            "membership_id",
+        ),
+        ({"expected_revision": 2, "operation": "revoke", "membership_id": None}, "membership_id"),
+        ({"expected_revision": 2, "operation": "bogus"}, "operation"),
+    ]
+    for kwargs, field in invalid_cases:
+        with pytest.raises(DomainError) as exc:
+            save_balance_group_membership(Member(system.member), system.tenant.pk, **kwargs)
+        assert exc.value.field == field
+
+    # Stale add -> 409.
+    stale_add = client.post(
+        bg_url,
+        {"operation": "add", "expected_revision": 1, "starts_on": "2026-01-01"},
+        content_type="application/json",
+    )
+    assert stale_add.status_code == 409
+
+    # Add two non-overlapping periods, then trigger BALANCE_GROUP_OVERLAP on add and correct.
+    bg1 = client.post(
+        bg_url,
+        {
+            "operation": "add",
+            "expected_revision": 2,
+            "starts_on": "2026-01-01",
+            "ends_before": "2026-06-01",
+            "group_name": "First",
+        },
+        content_type="application/json",
+    )
+    assert bg1.status_code == 200
+    bg1_id = bg1.json()["balance_groups"][0]["id"]
+
+    bg2 = client.post(
+        bg_url,
+        {
+            "operation": "add",
+            "expected_revision": 3,
+            "starts_on": "2026-06-01",
+            "ends_before": "2026-12-01",
+            "group_name": "Second",
+        },
+        content_type="application/json",
+    )
+    assert bg2.status_code == 200
+    bg2_id = next(g["id"] for g in bg2.json()["balance_groups"] if g["group_name"] == "Second")
+
+    overlap_add = client.post(
+        bg_url,
+        {
+            "operation": "add",
+            "expected_revision": 4,
+            "starts_on": "2026-03-01",
+            "ends_before": "2026-04-01",
+        },
+        content_type="application/json",
+    )
+    assert overlap_add.status_code == 400
+    assert overlap_add.json()["code"] == ErrorCode.BALANCE_GROUP_OVERLAP
+
+    overlap_correct = client.post(
+        bg_url,
+        {
+            "operation": "correct",
+            "expected_revision": 4,
+            "membership_id": bg2_id,
+            "starts_on": "2026-05-01",
+            "ends_before": "2026-12-01",
+        },
+        content_type="application/json",
+    )
+    assert overlap_correct.status_code == 400
+    assert overlap_correct.json()["code"] == ErrorCode.BALANCE_GROUP_OVERLAP
+
+    # Stale correct and stale revoke -> 409.
+    stale_correct = client.post(
+        bg_url,
+        {
+            "operation": "correct",
+            "expected_revision": 2,
+            "membership_id": bg2_id,
+            "starts_on": "2026-07-01",
+            "ends_before": "2026-12-01",
+        },
+        content_type="application/json",
+    )
+    assert stale_correct.status_code == 409
+
+    stale_revoke = client.post(
+        bg_url,
+        {"operation": "revoke", "expected_revision": 2, "membership_id": bg1_id},
+        content_type="application/json",
+    )
+    assert stale_revoke.status_code == 409
+
+    # Revoke bg1, then attempting to correct the already-revoked bg1 -> 409.
+    revoked = client.post(
+        bg_url,
+        {"operation": "revoke", "expected_revision": 4, "membership_id": bg1_id},
+        content_type="application/json",
+    )
+    assert revoked.status_code == 200
+    with pytest.raises(MarketParticipantConflictError):
+        save_balance_group_membership(
+            Member(system.member),
+            system.tenant.pk,
+            expected_revision=5,
+            operation="correct",
+            membership_id=bg1_id,
+            starts_on=date(2026, 2, 1),
+        )
+
+    # Unrelated IntegrityError from create is re-raised, not misclassified as overlap.
+    def _boom(*_args: Any, **_kwargs: Any) -> Any:
+        raise IntegrityError("unexpected db constraint")
+
+    monkeypatch.setattr(BalanceGroupMembership.objects, "create", _boom)
+    with pytest.raises(IntegrityError):
+        save_balance_group_membership(
+            Member(system.member),
+            system.tenant.pk,
+            expected_revision=5,
+            operation="add",
+            starts_on=date(2027, 1, 1),
+        )
+
+
+def test_management_commands_reject_incompatible_licence_and_seller(
+    settings: Any,
+) -> None:
+    system = make_system()
+    with pytest.raises(CommandError):
+        call_command(
+            "configure_plant",
+            username=system.member.username,
+            region_id=system.region.pk,
+            name="Bad seller",
+            mounting_type="fixed",
+            production_start=plant_today().isoformat(),
+            dc_capacity_mw=10.0,
+            export_limit_mw=8.0,
+            licence_kind=LicenceKind.LICENSED,
+            seller=SellerKind.INCUMBENT_SUPPLIER,
+        )
+
+    settings.DEBUG = True
+    with pytest.raises(CommandError):
+        call_command(
+            "fixture_demo",
+            username=system.admin.username,
+            licence_kind=LicenceKind.UNLICENSED,
+            seller=SellerKind.SELF,
+        )

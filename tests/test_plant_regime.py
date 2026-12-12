@@ -6,7 +6,7 @@ from typing import Any
 
 import pytest
 from django.contrib.auth.models import User
-from django.db import IntegrityError, close_old_connections, connection, transaction
+from django.db import IntegrityError, connection, transaction
 from django.test import Client
 from django.urls import reverse
 from psycopg.errors import CheckViolation
@@ -275,7 +275,7 @@ def test_database_refuses_overlapping_balance_group_memberships() -> None:
             cname = getattr(getattr(error.__cause__, "diag", None), "constraint_name", None)
             return f"err:{cname}"
         finally:
-            close_old_connections()
+            connection.close()
 
     with ThreadPoolExecutor(max_workers=2) as pool:
         outcomes = sorted(pool.map(insert_concurrent, ("Race 1", "Race 2")))

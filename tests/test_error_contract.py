@@ -861,6 +861,26 @@ CASES: dict[str, Case] = {
         "Bu değişiklik siz düzenlerken değişti. Kontrol edip yeniden kaydedin.",
         domain("ConflictError", "capacity_entry_changed"),
     ),
+    "regime_entry_changed": Case(
+        409,
+        "This change was edited while you were editing. Check it and save again.",
+        "Bu değişiklik siz düzenlerken değişti. Kontrol edip yeniden kaydedin.",
+        domain("ConflictError", "regime_entry_changed"),
+    ),
+    "participant_changed": Case(
+        409,
+        "The company market registration changed while you were editing. Check it and save again.",
+        "Şirket piyasa kayd\u0131 siz düzenlerken değişti. Kontrol edip yeniden kaydedin.",
+        domain("ConflictError", "participant_changed"),
+    ),
+    "balance_group_overlap": Case(
+        400,
+        "Another balance group period already covers part of these dates. "
+        "Change the start or end date.",
+        "Başka bir dengeden sorumlu grup dönemi bu tarihlerin bir k\u0131sm\u0131n\u0131 "
+        "zaten kaps\u0131yor. Başlang\u0131ç veya bitiş tarihini değiştirin.",
+        domain("DomainError", "balance_group_overlap"),
+    ),
     "plant_edit_blocked": Case(
         400,
         "The plant's technical details cannot be changed now.",

@@ -187,6 +187,8 @@ def test_code_api_rejects_unexpected_field_and_plant_creation_and_release_market
             "mounting_type": "fixed",
             "production_start": "2024-01-01",
             "eic": CODE_A,
+            "licence_kind": "licensed",
+            "seller": "self",
         },
         content_type="application/json",
     )
@@ -388,7 +390,7 @@ def test_connect_and_remove_proposal_boundary_states() -> None:
     assert unapproved_err.value.code == ErrorCode.CONFIGURATION_UNAVAILABLE
 
     validate_binding(op, system.binding.pk, FakeAdapter(), NOW - timedelta(hours=1))
-    approve_region(op, system.region.pk, system.binding.pk, NOW)
+    approve_region(op, system.region.pk, system.binding.pk, NOW, verified_market_code=False)
     plant.refresh_from_db()
 
     # Retired proposal with current state version raises StalePlantCodeError.

@@ -608,10 +608,10 @@ test("warnings survive technical details save, participant handles loading/error
 
     // Members page #market-participant: balance-group save warning & 409 conflict reload.
     await page.route("**/api/tenants/1/members/", (route) =>
-        route.fulfill({ json: paged([]) }),
+        route.fulfill({ json: { members: [] } }),
     );
     await page.route("**/api/tenants/1/invitations/", (route) =>
-        route.fulfill({ json: paged([]) }),
+        route.fulfill({ json: { invitations: [] } }),
     );
     await page.route("**/api/tenants/1/market-participant/", (route) => {
         if (route.request().method() === "PUT") {
@@ -673,7 +673,7 @@ test("warnings survive technical details save, participant handles loading/error
             name: "Company market registration and balance group",
         }),
     ).toBeVisible();
-    await page.getByLabel("Company name in EPİAŞ").fill("Stale Edit");
+    await page.getByLabel("Registered company name").fill("Stale Edit");
     await page
         .getByRole("button", { name: "Save company registration" })
         .click();

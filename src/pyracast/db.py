@@ -272,6 +272,16 @@ def provenance_check(fields: tuple[str, ...]) -> models.CheckConstraint:
     return json_shape_check("provenance", "object", breach)
 
 
+def field_sources_check(fields: tuple[str, ...]) -> models.CheckConstraint:
+    allowed = " || ".join(f'@.key == "{field}"' for field in fields)
+    breach = (
+        f"strict $.keyvalue() ? (!({allowed}) "
+        '|| @.value.type() != "string" '
+        '|| (@.value != "declared" && @.value != "derived" && @.value != "assumed"))'
+    )
+    return json_shape_check("field_sources", "object", breach)
+
+
 def violated_constraint(error: IntegrityError) -> str | None:
     name = getattr(getattr(error.__cause__, "diag", None), "constraint_name", None)
     return name if isinstance(name, str) else None

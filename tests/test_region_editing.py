@@ -133,7 +133,9 @@ def test_location_review_requires_new_binding_and_follows_binding_revisions() ->
         1,
     )
     with pytest.raises(ConflictError) as refusal:
-        approve_region(system.admin, system.region.pk, system.binding.pk, NOW)
+        approve_region(
+            system.admin, system.region.pk, system.binding.pk, NOW, verified_market_code=False
+        )
     assert refusal.value.message == SETUP_CHANGED
     assert AuditEvent.objects.filter(action="location_change_approved").count() == 1
     second = request_location_change(
@@ -201,9 +203,13 @@ def test_approved_location_requires_validated_replacement_before_collection_resu
         "Europe/Istanbul",
     )
     with pytest.raises(ValidationError, match="Validate the current setup"):
-        approve_region(system.admin, system.region.pk, replacement.pk, NOW)
+        approve_region(
+            system.admin, system.region.pk, replacement.pk, NOW, verified_market_code=False
+        )
     validate_binding(system.admin, replacement.pk, FakeAdapter(), NOW)
-    job = approve_region(system.admin, system.region.pk, replacement.pk, NOW).job
+    job = approve_region(
+        system.admin, system.region.pk, replacement.pk, NOW, verified_market_code=False
+    ).job
     assert job is not None
     system.region.refresh_from_db()
     assert (system.region.status, system.region.approved_binding_id) == ("approved", replacement.pk)

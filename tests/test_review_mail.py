@@ -88,7 +88,13 @@ def plant_system(*, language: str | None = None, approved: bool = False) -> Syst
 
 
 def approve(system: System) -> bool:
-    return approve_region(system.admin, system.region.pk, system.binding.pk, timezone.now()).changed
+    return approve_region(
+        system.admin,
+        system.region.pk,
+        system.binding.pk,
+        timezone.now(),
+        verified_market_code=False,
+    ).changed
 
 
 def decide(system: System, decision: str, reason: str = REASON) -> bool:

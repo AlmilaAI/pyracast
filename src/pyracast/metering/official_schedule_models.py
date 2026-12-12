@@ -10,7 +10,8 @@ from django.db.models.lookups import Exact
 
 from pyracast.db import choices_check
 from pyracast.eic import EIC_PATTERN
-from pyracast.plants.models import DateRange, MeasurementBasis
+from pyracast.plants.models import DateRange as DateRange
+from pyracast.plants.models import MeasurementBasis
 
 
 class OfficialScheduleSource(models.TextChoices):

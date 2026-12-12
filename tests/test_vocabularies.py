@@ -83,6 +83,7 @@ CONSOLE_PLANT_EVENT_ACTIONS = frozenset(
         "plan_link_ended",
         "plan_link_revoked",
         "plan_basis_confirmed",
+        "regime_evidence_recorded",
     }
 )
 UNAVAILABLE_MESSAGE = {

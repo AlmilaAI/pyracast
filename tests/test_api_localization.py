@@ -28,6 +28,8 @@ def test_turkish_api_validation_preserves_field_names_and_error_code() -> None:
         "export_limit_mw": 1,
         "mounting_type": "fixed",
         "production_start": plant_today(),
+        "licence_kind": "licensed",
+        "seller": "self",
     }
     response = client.post(
         path,

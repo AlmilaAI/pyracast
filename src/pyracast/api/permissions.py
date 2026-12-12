@@ -87,6 +87,8 @@ ROUTE_POLICIES: Mapping[str, Mapping[str, Policy]] = {
     TENANT + "invitations/<int:invitation_id>/resend/": {"POST": ADMIN},
     TENANT + "members/": {"GET": ADMIN},
     TENANT + "members/<int:user_id>/": {"DELETE": ADMIN},
+    TENANT + "market-participant/": {"GET": MEMBER, "PUT": ADMIN},
+    TENANT + "market-participant/balance-groups/": {"POST": ADMIN},
     TENANT + "sites/": {
         "GET": MEMBER,
         "POST": Policy(Access.ADMIN, Throttle.SUBMISSION),
@@ -138,6 +140,7 @@ ROUTE_POLICIES: Mapping[str, Mapping[str, Policy]] = {
     PLANT + "production/": {"GET": MEMBER},
     PLANT + "production/changes/": {"POST": Policy(Access.ADMIN, Throttle.PRODUCTION_IMPORT)},
     PLANT + "production/preview/": {"POST": Policy(Access.ADMIN, Throttle.PRODUCTION_IMPORT)},
+    PLANT + "regime/": {"POST": ADMIN},
 }
 
 

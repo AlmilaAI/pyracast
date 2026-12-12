@@ -923,7 +923,9 @@ def details(row: Row) -> RowDetails:
     }
 
 
-def row_state(row: Row, current: Row | None, today: date) -> Literal["current", "planned", "past"]:
+def row_state[T: Dated](
+    row: T, current: T | None, today: date
+) -> Literal["current", "planned", "past"]:
     if row == current:
         return "current"
     return "planned" if row.first_day > today else "past"

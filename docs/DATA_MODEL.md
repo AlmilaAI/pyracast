@@ -534,6 +534,21 @@ erDiagram
 
 ```mermaid
 erDiagram
+    plants_balancegroupmembership {
+        bigint id PK
+        date starts_on
+        date ends_before "nullable"
+        varchar_200 group_name "nullable"
+        varchar_64 group_code "nullable"
+        numeric_7_4 damping_pct "nullable"
+        jsonb field_sources
+        timestamp_with_time_zone recorded_at
+        timestamp_with_time_zone revoked_at "nullable"
+        integer recorded_by_id FK "nullable; references auth_user.id"
+        integer revoked_by_id FK "nullable; references auth_user.id"
+        bigint tenant_id FK "references accounts_tenant.id"
+        bigint participant_id FK "references plants_marketparticipant.id"
+    }
     plants_calibrationactivation {
         bigint id PK
         timestamp_with_time_zone created_at
@@ -587,6 +602,16 @@ erDiagram
         bigint snapshot_id FK "references forecasts_forecastsnapshot.id"
         bigint plant_id FK "references plants_plant.id"
         bigint configuration_id FK "references plants_plantconfiguration.id"
+    }
+    plants_marketparticipant {
+        bigint id PK
+        bigint organization_id "nullable"
+        varchar_200 name "nullable"
+        integer revision
+        jsonb field_sources
+        timestamp_with_time_zone updated_at
+        bigint tenant_id FK, UK "references accounts_tenant.id"
+        integer updated_by_id FK "nullable; references auth_user.id"
     }
     plants_methodissue {
         bigint id PK
@@ -700,6 +725,21 @@ erDiagram
         varchar_16 eic
         integer code_run
     }
+    plants_plantconsumptionsite {
+        bigint id PK
+        smallint position
+        varchar_120 name
+        double_precision contract_power_kw "nullable"
+        boolean same_metering_point "nullable"
+        varchar_32 subscriber_group "nullable"
+        varchar_120 subscriber_group_other "nullable"
+        varchar_16 voltage_level "nullable"
+        varchar_16 tariff_time_structure "nullable"
+        varchar_64 meter_code "nullable"
+        jsonb field_sources
+        bigint plant_id FK "references plants_plant.id"
+        bigint regime_row_id FK "references plants_plantregimerow.id"
+    }
     plants_plantevent {
         bigint id PK
         varchar_50 action
@@ -742,6 +782,55 @@ erDiagram
         integer cost_recorded_by_id FK "nullable; references auth_user.id"
         bigint plan_id FK "references plants_plantproductionplan.id"
     }
+    plants_plantregime {
+        bigint id PK
+        integer revision
+        timestamp_with_time_zone recorded_at
+        varchar_9 origin
+        integer actor_id FK "references auth_user.id"
+        bigint plant_id FK "references plants_plant.id"
+    }
+    plants_plantregimeevidence {
+        bigint id PK
+        varchar_32 kind
+        varchar_120 reference
+        varchar_500 note
+        timestamp_with_time_zone checked_at
+        integer checked_by_id FK "references auth_user.id"
+        bigint plant_id FK "references plants_plant.id"
+    }
+    plants_plantregimerow {
+        bigint id PK
+        integer entry
+        date first_day
+        varchar_12 licence_kind
+        double_precision licence_power_mwe "nullable"
+        double_precision licence_power_mwm "nullable"
+        double_precision connection_power_mw "nullable"
+        varchar_20 seller
+        varchar_200 aggregator_name "nullable"
+        varchar_64 aggregator_code "nullable"
+        varchar_200 seller_other "nullable"
+        numeric_7_4 imbalance_cost_share_pct "nullable"
+        numeric_14_6 seller_fee_per_mwh "nullable"
+        varchar_3 seller_fee_currency "nullable"
+        varchar_24 scheme "nullable"
+        varchar_200 scheme_other "nullable"
+        varchar_64 scheme_version "nullable"
+        boolean has_scheme_addition "nullable"
+        varchar_200 scheme_addition "nullable"
+        date scheme_ends_on "nullable"
+        varchar_120 call_letter_reference "nullable"
+        date call_letter_date "nullable"
+        date connection_agreement_date "nullable"
+        date acceptance_date "nullable"
+        date purchase_start "nullable"
+        varchar_16 grid_level "nullable"
+        boolean feeds_consumer_at_connection_point "nullable"
+        jsonb field_sources
+        bigint plant_id FK "references plants_plant.id"
+        bigint regime_id FK "references plants_plantregime.id"
+    }
     plants_plantsubmission {
         bigint id PK
         varchar_20 measurement_basis
@@ -777,6 +866,10 @@ erDiagram
         integer actor_id FK "references auth_user.id"
         bigint plant_id FK "references plants_plant.id"
     }
+    auth_user |o--o{ plants_balancegroupmembership : "recorded_by_id"
+    auth_user |o--o{ plants_balancegroupmembership : "revoked_by_id"
+    accounts_tenant ||--o{ plants_balancegroupmembership : "tenant_id"
+    plants_marketparticipant ||--o{ plants_balancegroupmembership : "participant_id"
     auth_user |o--o{ plants_calibrationactivation : "actor_id"
     plants_calibrationrun |o--o{ plants_calibrationactivation : "calibration_id"
     plants_plant ||--o{ plants_calibrationactivation : "plant_id"
@@ -791,6 +884,8 @@ erDiagram
     forecasts_forecastsnapshot ||--o{ plants_forecastissuance : "snapshot_id"
     plants_plant ||--o{ plants_forecastissuance : "plant_id"
     plants_plantconfiguration ||--o{ plants_forecastissuance : "configuration_id"
+    accounts_tenant ||--o| plants_marketparticipant : "tenant_id"
+    auth_user |o--o{ plants_marketparticipant : "updated_by_id"
     plants_plantconfiguration |o--o{ plants_methodissue : "configuration_id"
     plants_plant ||--o{ plants_methodissue : "plant_id"
     plants_plantmethodfacts ||--o{ plants_methodissue : "facts_id"
@@ -807,6 +902,8 @@ erDiagram
     auth_user ||--o{ plants_plantconfiguration : "created_by_id"
     plants_plant ||--o{ plants_plantconfiguration : "plant_id"
     regions_region ||--o{ plants_plantconfiguration : "region_id"
+    plants_plant ||--o{ plants_plantconsumptionsite : "plant_id"
+    plants_plantregimerow ||--o{ plants_plantconsumptionsite : "regime_row_id"
     auth_user |o--o{ plants_plantevent : "actor_id"
     plants_plant ||--o{ plants_plantevent : "plant_id"
     auth_user ||--o{ plants_plantmethodfacts : "actor_id"
@@ -815,6 +912,12 @@ erDiagram
     auth_user |o--o{ plants_plantproductionplan : "recorded_by_id"
     auth_user |o--o{ plants_plantproductionplanhour : "cost_recorded_by_id"
     plants_plantproductionplan ||--o{ plants_plantproductionplanhour : "plan_id"
+    auth_user ||--o{ plants_plantregime : "actor_id"
+    plants_plant ||--o{ plants_plantregime : "plant_id"
+    auth_user ||--o{ plants_plantregimeevidence : "checked_by_id"
+    plants_plant ||--o{ plants_plantregimeevidence : "plant_id"
+    plants_plant ||--o{ plants_plantregimerow : "plant_id"
+    plants_plantregime ||--o{ plants_plantregimerow : "regime_id"
     plants_plant ||--o| plants_plantsubmission : "plant_id"
     auth_user ||--o{ plants_plantsubmission : "submitted_by_id"
     plants_plantconfiguration |o--o{ plants_plantsubmission : "base_configuration_id"
@@ -827,6 +930,16 @@ erDiagram
 ```
 
 ### Constraints and indexes
+
+#### `plants_balancegroupmembership`
+
+- `balancegroupmembership_damping_pct_chk`: `CHECK (("damping_pct" IS NULL OR ("damping_pct" >= 0 AND "damping_pct" <= 100)))`
+- `balancegroupmembership_ends_before_chk`: `CHECK (("ends_before" IS NULL OR "ends_before" > ("starts_on")))`
+- `balancegroupmembership_field_sources_chk`: `CHECK ((jsonb_typeof("field_sources") = 'object' AND NOT (jsonb_path_exists("field_sources", 'strict $.keyvalue() ? (!(@.key == "starts_on" || @.key == "ends_before" || @.key == "group_name" || @.key == "group_code" || @.key == "damping_pct") || @.value.type() != "string" || (@.value != "declared" && @.value != "derived" && @.value != "assumed"))'::jsonpath, '{}', true))))`
+- `balancegroupmembership_identity_guard`: `TRIGGER BEFORE INSERT OR UPDATE FOR EACH ROW EXECUTE FUNCTION guard_balancegroupmembership_identity()`
+- `balancegroupmembership_participant_tenant_fk`: `FOREIGN KEY (participant_id, tenant_id) REFERENCES plants_marketparticipant (id, tenant_id) DEFERRABLE INITIALLY DEFERRED`
+- `balancegroupmembership_period_excl`: `EXCLUDE USING GIST ("tenant_id" WITH =, (DATERANGE("starts_on", "ends_before", '[)')) WITH &&) WHERE ("revoked_at" IS NULL)`
+- `balancegroupmembership_revocation_chk`: `CHECK ((("revoked_at" IS NULL AND "revoked_by_id" IS NULL) OR ("revoked_at" IS NOT NULL AND "revoked_by_id" IS NOT NULL)))`
 
 #### `plants_calibrationactivation`
 
@@ -862,6 +975,16 @@ erDiagram
 - `forecastissuance_plant_snapshot_target_date_uniq`: `UNIQUE ("plant_id", "snapshot_id", "target_date")`
 - `forecastissuance_published_at_chk`: `CHECK ("published_at" < ("cutoff_at"))`
 - `immutable_forecast_issuance`: `TRIGGER BEFORE INSERT OR UPDATE FOR EACH ROW EXECUTE FUNCTION guard_forecast_issuance()`
+
+#### `plants_marketparticipant`
+
+- `marketparticipant_field_sources_chk`: `CHECK ((jsonb_typeof("field_sources") = 'object' AND NOT (jsonb_path_exists("field_sources", 'strict $.keyvalue() ? (!(@.key == "organization_id" || @.key == "name") || @.value.type() != "string" || (@.value != "declared" && @.value != "derived" && @.value != "assumed"))'::jsonpath, '{}', true))))`
+- `marketparticipant_id_tenant_uniq`: `UNIQUE ("id", "tenant_id")`
+- `marketparticipant_name_chk`: `CHECK (("name" IS NULL OR NOT ("name" = '' AND "name" IS NOT NULL)))`
+- `marketparticipant_org_id_chk`: `CHECK (("organization_id" IS NULL OR "organization_id" > 0))`
+- `marketparticipant_revision_chk`: `CHECK ("revision" > 0)`
+- column check (name generated by PostgreSQL): `CHECK ("organization_id" >= 0)`
+- column check (name generated by PostgreSQL): `CHECK ("revision" >= 0)`
 
 #### `plants_methodissue`
 
@@ -962,9 +1085,25 @@ erDiagram
 - column check (name generated by PostgreSQL): `CHECK ("region_revision" >= 0)`
 - column check (name generated by PostgreSQL): `CHECK ("revision" >= 0)`
 
+#### `plants_plantconsumptionsite`
+
+- `plantconsumptionsite_contract_kw_chk`: `CHECK (("contract_power_kw" IS NULL OR ("contract_power_kw" > 0.0 AND "contract_power_kw" < 'Infinity'::float8)))`
+- `plantconsumptionsite_field_sources_chk`: `CHECK ((jsonb_typeof("field_sources") = 'object' AND NOT (jsonb_path_exists("field_sources", 'strict $.keyvalue() ? (!(@.key == "name" || @.key == "contract_power_kw" || @.key == "same_metering_point" || @.key == "subscriber_group" || @.key == "subscriber_group_other" || @.key == "voltage_level" || @.key == "tariff_time_structure" || @.key == "meter_code") || @.value.type() != "string" || (@.value != "declared" && @.value != "derived" && @.value != "assumed"))'::jsonpath, '{}', true))))`
+- `plantconsumptionsite_group_other_chk`: `CHECK (("subscriber_group" = 'other' OR "subscriber_group_other" IS NULL))`
+- `plantconsumptionsite_immutable`: `TRIGGER BEFORE UPDATE FOR EACH ROW EXECUTE FUNCTION refuse_plantconsumptionsite_update()`
+- `plantconsumptionsite_name_chk`: `CHECK (NOT ("name" = ''))`
+- `plantconsumptionsite_position_chk`: `CHECK ("position" >= 1)`
+- `plantconsumptionsite_position_uniq`: `UNIQUE ("regime_row_id", "position")`
+- `plantconsumptionsite_row_plant_fk`: `FOREIGN KEY (regime_row_id, plant_id) REFERENCES plants_plantregimerow (id, plant_id) DEFERRABLE INITIALLY DEFERRED`
+- `plantconsumptionsite_subscriber_group_chk`: `CHECK ("subscriber_group" IN ('residential', 'public_private_services', 'industrial', 'agricultural', 'lighting', 'other'))`
+- `plantconsumptionsite_tariff_time_structure_chk`: `CHECK ("tariff_time_structure" IN ('single_rate', 'time_of_use'))`
+- `plantconsumptionsite_unlicensed_guard`: `TRIGGER BEFORE INSERT FOR EACH ROW EXECUTE FUNCTION guard_plantconsumptionsite_unlicensed()`
+- `plantconsumptionsite_voltage_level_chk`: `CHECK ("voltage_level" IN ('low', 'medium', 'high'))`
+- column check (name generated by PostgreSQL): `CHECK ("position" >= 0)`
+
 #### `plants_plantevent`
 
-- `plantevent_action_chk`: `CHECK ("action" IN ('capacity_changed', 'submission_saved', 'configuration_created', 'plant_renamed', 'observations_imported', 'production_changed', 'epias_connected', 'epias_disconnected', 'calibration_requested', 'calibration_scheduled', 'calibration_completed', 'calibration_activated', 'calibration_automatically_activated', 'calibration_reset', 'calibration_automation_enabled', 'calibration_automation_disabled', 'calibration_automatic_skipped', 'outage_history_rechecked', 'plan_link_started', 'plan_link_reverified', 'plan_link_ended', 'plan_link_revoked', 'plan_basis_confirmed', 'plant_code_proposed', 'plant_code_proposal_withdrawn', 'plant_code_changed', 'plant_code_removed'))`
+- `plantevent_action_chk`: `CHECK ("action" IN ('capacity_changed', 'submission_saved', 'configuration_created', 'plant_renamed', 'observations_imported', 'production_changed', 'epias_connected', 'epias_disconnected', 'calibration_requested', 'calibration_scheduled', 'calibration_completed', 'calibration_activated', 'calibration_automatically_activated', 'calibration_reset', 'calibration_automation_enabled', 'calibration_automation_disabled', 'calibration_automatic_skipped', 'outage_history_rechecked', 'plan_link_started', 'plan_link_reverified', 'plan_link_ended', 'plan_link_revoked', 'plan_basis_confirmed', 'plant_code_proposed', 'plant_code_proposal_withdrawn', 'plant_code_changed', 'plant_code_removed', 'regime_changed', 'regime_evidence_recorded'))`
 
 #### `plants_plantmethodfacts`
 
@@ -984,6 +1123,53 @@ erDiagram
 - `plantproductionplanhour_costs_chk`: `CHECK ((("cost_recorded_at" IS NULL AND "cost_recorded_by_id" IS NULL AND "currency" IS NULL AND "shortfall_cost_per_mwh" IS NULL AND "surplus_cost_per_mwh" IS NULL) OR ("cost_recorded_at" IS NOT NULL AND "currency" IS NOT NULL AND "currency"::text ~ '^[A-Z]{3}$' AND "shortfall_cost_per_mwh" IS NOT NULL AND "shortfall_cost_per_mwh" < 1E+9 AND "surplus_cost_per_mwh" IS NOT NULL AND "surplus_cost_per_mwh" < 1E+9)))`
 - `plantproductionplanhour_energy_chk`: `CHECK (("energy_mwh" >= 0 AND "energy_mwh" < 1E+9))`
 - `plantproductionplanhour_plan_start_uniq`: `UNIQUE ("plan_id", "starts_at")`
+
+#### `plants_plantregime`
+
+- `plantregime_id_plant_uniq`: `UNIQUE ("id", "plant_id")`
+- `plantregime_immutable`: `TRIGGER BEFORE UPDATE FOR EACH ROW EXECUTE FUNCTION refuse_plantregime_update()`
+- `plantregime_origin_chk`: `CHECK ("origin" IN ('workspace', 'platform', 'system'))`
+- `plantregime_revision_chk`: `CHECK ("revision" > 0)`
+- `plantregime_revision_uniq`: `UNIQUE ("plant_id", "revision")`
+- column check (name generated by PostgreSQL): `CHECK ("revision" >= 0)`
+
+#### `plants_plantregimeevidence`
+
+- `plantregimeevidence_immutable`: `TRIGGER BEFORE UPDATE FOR EACH ROW EXECUTE FUNCTION refuse_plantregimeevidence_update()`
+- `plantregimeevidence_kind_chk`: `CHECK ("kind" IN ('epdk_licence', 'call_letter_or_connection', 'acceptance_protocol', 'teias_or_dso_record', 'other'))`
+- `plantregimeevidence_plant_idx`: `INDEX ("plant_id", "checked_at")`
+- `plantregimeevidence_reference_chk`: `CHECK (NOT ("reference" = ''))`
+
+#### `plants_plantregimerow`
+
+- `plantregimerow_aggregator_fields_chk`: `CHECK (("seller" = 'aggregator' OR ("aggregator_code" IS NULL AND "aggregator_name" IS NULL)))`
+- `plantregimerow_commercial_terms_chk`: `CHECK (("seller" IN ('aggregator', 'other') OR ("imbalance_cost_share_pct" IS NULL AND "seller_fee_currency" IS NULL AND "seller_fee_per_mwh" IS NULL)))`
+- `plantregimerow_connection_mw_chk`: `CHECK (("connection_power_mw" IS NULL OR ("connection_power_mw" >= 0.0 AND "connection_power_mw" < 'Infinity'::float8)))`
+- `plantregimerow_day_uniq`: `UNIQUE ("regime_id", "first_day")`
+- `plantregimerow_entry_chk`: `CHECK ("entry" > 0)`
+- `plantregimerow_entry_uniq`: `UNIQUE ("regime_id", "entry")`
+- `plantregimerow_fee_currency_chk`: `CHECK ((("seller_fee_per_mwh" IS NULL AND "seller_fee_currency" IS NULL) OR ("seller_fee_per_mwh" IS NOT NULL AND "seller_fee_currency"::text ~ '^[A-Z]{3}$')))`
+- `plantregimerow_feeds_consumer_chk`: `CHECK (("licence_kind" = 'unlicensed' OR "feeds_consumer_at_connection_point" IS NULL))`
+- `plantregimerow_field_sources_chk`: `CHECK ((jsonb_typeof("field_sources") = 'object' AND NOT (jsonb_path_exists("field_sources", 'strict $.keyvalue() ? (!(@.key == "licence_kind" || @.key == "licence_power_mwe" || @.key == "licence_power_mwm" || @.key == "connection_power_mw" || @.key == "seller" || @.key == "aggregator_name" || @.key == "aggregator_code" || @.key == "seller_other" || @.key == "imbalance_cost_share_pct" || @.key == "seller_fee_per_mwh" || @.key == "seller_fee_currency" || @.key == "scheme" || @.key == "scheme_other" || @.key == "scheme_version" || @.key == "has_scheme_addition" || @.key == "scheme_addition" || @.key == "scheme_ends_on" || @.key == "call_letter_reference" || @.key == "call_letter_date" || @.key == "connection_agreement_date" || @.key == "acceptance_date" || @.key == "purchase_start" || @.key == "grid_level" || @.key == "feeds_consumer_at_connection_point") || @.value.type() != "string" || (@.value != "declared" && @.value != "derived" && @.value != "assumed"))'::jsonpath, '{}', true))))`
+- `plantregimerow_grid_level_chk`: `CHECK ("grid_level" IN ('transmission', 'distribution'))`
+- `plantregimerow_id_plant_uniq`: `UNIQUE ("id", "plant_id")`
+- `plantregimerow_imbalance_share_chk`: `CHECK (("imbalance_cost_share_pct" IS NULL OR ("imbalance_cost_share_pct" >= 0 AND "imbalance_cost_share_pct" <= 100)))`
+- `plantregimerow_immutable`: `TRIGGER BEFORE UPDATE FOR EACH ROW EXECUTE FUNCTION refuse_plantregimerow_update()`
+- `plantregimerow_licence_kind_chk`: `CHECK ("licence_kind" IN ('licensed', 'unlicensed'))`
+- `plantregimerow_licence_mwe_chk`: `CHECK (("licence_power_mwe" IS NULL OR ("licence_power_mwe" > 0.0 AND "licence_power_mwe" < 'Infinity'::float8)))`
+- `plantregimerow_licence_mwm_chk`: `CHECK (("licence_power_mwm" IS NULL OR ("licence_power_mwm" > 0.0 AND "licence_power_mwm" < 'Infinity'::float8)))`
+- `plantregimerow_licensed_dates_chk`: `CHECK (("licence_kind" = 'unlicensed' OR ("acceptance_date" IS NULL AND "call_letter_date" IS NULL AND "call_letter_reference" IS NULL AND "connection_agreement_date" IS NULL AND "purchase_start" IS NULL)))`
+- `plantregimerow_regime_plant_fk`: `FOREIGN KEY (regime_id, plant_id) REFERENCES plants_plantregime (id, plant_id) DEFERRABLE INITIALLY DEFERRED`
+- `plantregimerow_scheme_addition_chk`: `CHECK (("has_scheme_addition" OR "scheme_addition" IS NULL))`
+- `plantregimerow_scheme_chk`: `CHECK ("scheme" IN ('market', 'yekdem', 'yeka', 'unlicensed_purchase', 'other'))`
+- `plantregimerow_scheme_licence_chk`: `CHECK (("scheme" IS NULL OR ("licence_kind" = 'licensed' AND "scheme" IN ('market', 'yekdem', 'yeka', 'other')) OR ("licence_kind" = 'unlicensed' AND "scheme" IN ('unlicensed_purchase', 'other'))))`
+- `plantregimerow_scheme_other_chk`: `CHECK (("scheme" = 'other' OR "scheme_other" IS NULL))`
+- `plantregimerow_seller_chk`: `CHECK ("seller" IN ('self', 'incumbent_supplier', 'aggregator', 'none', 'other'))`
+- `plantregimerow_seller_fee_chk`: `CHECK (("seller_fee_per_mwh" IS NULL OR "seller_fee_per_mwh" >= 0))`
+- `plantregimerow_seller_licence_chk`: `CHECK ((("licence_kind" = 'licensed' AND "seller" IN ('self', 'aggregator', 'other')) OR ("licence_kind" = 'unlicensed' AND "seller" IN ('incumbent_supplier', 'aggregator', 'none', 'other'))))`
+- `plantregimerow_seller_other_chk`: `CHECK (("seller" = 'other' OR "seller_other" IS NULL))`
+- `plantregimerow_unlicensed_power_chk`: `CHECK (("licence_kind" = 'licensed' OR ("licence_power_mwe" IS NULL AND "licence_power_mwm" IS NULL)))`
+- column check (name generated by PostgreSQL): `CHECK ("entry" >= 0)`
 
 #### `plants_plantsubmission`
 

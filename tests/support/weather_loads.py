@@ -270,7 +270,11 @@ class WeatherScenario:
                 saved_actuals(system, day)
         if approved:
             approval = approve_region(
-                self.admin, region.pk, binding.pk if binding else None, self.clock.now
+                self.admin,
+                region.pk,
+                binding.pk if binding else None,
+                self.clock.now,
+                verified_market_code=False,
             )
             if approval.job is not None:
                 approval.job.status = CollectionJobStatus.SUCCEEDED

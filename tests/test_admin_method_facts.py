@@ -82,7 +82,7 @@ def move(system: System, *, reapprove: bool = True) -> None:
     )
     approve_location_change(system.admin, change.pk, expected_revision=system.region.revision)
     if reapprove:
-        approve_region(system.admin, system.region.pk, None, NOW)
+        approve_region(system.admin, system.region.pk, None, NOW, verified_market_code=False)
     system.region.refresh_from_db()
 
 

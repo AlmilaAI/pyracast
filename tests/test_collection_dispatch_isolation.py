@@ -98,7 +98,7 @@ def test_contended_region_does_not_suppress_another_tenants_due_collection(
         capacity_semantics_verified=True,
     )
     validate_binding(system.admin, binding.pk, FakeAdapter(), NOW)
-    approve_region(system.admin, region.pk, binding.pk, NOW)
+    approve_region(system.admin, region.pk, binding.pk, NOW, verified_market_code=False)
     morning = NOW.replace(hour=5, minute=40) + timedelta(days=1)
     acquired, release = Event(), Event()
 

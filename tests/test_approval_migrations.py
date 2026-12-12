@@ -84,7 +84,9 @@ def test_upgrade_keeps_the_live_approval_slot_and_each_historical_location(
     SiteBinding.objects.filter(pk=system.binding.pk).update(timezone="Europe/Berlin")
     old_approval = NOW - timedelta(days=2)
     validate_binding(system.admin, system.binding.pk, FakeAdapter(), old_approval)
-    approve_region(system.admin, region_id, system.binding.pk, old_approval)
+    approve_region(
+        system.admin, region_id, system.binding.pk, old_approval, verified_market_code=False
+    )
 
     correct_location(
         Platform(system.admin),
@@ -102,7 +104,7 @@ def test_upgrade_keeps_the_live_approval_slot_and_each_historical_location(
         capacity_semantics_verified=True,
     )
     validate_binding(system.admin, current.pk, FakeAdapter(), NOW - timedelta(hours=1))
-    first = approve_region(system.admin, region_id, current.pk, NOW).job
+    first = approve_region(system.admin, region_id, current.pk, NOW, verified_market_code=False).job
     assert first is not None
     assert first.binding_id == current.pk
     assert first.endpoint == CollectionEndpoint.FORECASTS
@@ -312,7 +314,9 @@ def test_approval_with_a_provider_retains_all_five_blockers(
         SiteBinding.objects.filter(pk=system.binding.pk).update(**binding_changes)
 
     with pytest.raises(ConflictError) as refusal:
-        approve_region(system.admin, system.region.pk, system.binding.pk, NOW)
+        approve_region(
+            system.admin, system.region.pk, system.binding.pk, NOW, verified_market_code=False
+        )
 
     assert refusal.value.code == ErrorCode.CONFLICT
     assert refusal.value.messages == [message]

@@ -872,6 +872,10 @@ test("a plant the wizard created opens in the page without a question", async ({
     await page.getByLabel("Latitude (°)").fill("37");
     await page.getByLabel("Longitude (°)").fill("31");
     await page.getByRole("button", { name: "Continue", exact: true }).click();
+    await page.getByRole("radio", { name: "Licensed", exact: true }).check();
+    await page
+        .getByRole("radio", { name: "The plant's own company", exact: true })
+        .check();
     await page.getByRole("radio", { name: "Single-axis tracking" }).check();
     await page.getByLabel("Panel capacity (MWp)").fill("5");
     await page.getByLabel("Grid export limit (MW)").fill("4");

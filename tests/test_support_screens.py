@@ -222,7 +222,7 @@ def test_a_visit_cannot_read_another_workspaces_objects(screens: WorkspaceScreen
         visit.user, region.pk, provider_account_id=account.pk, site_id="foreign-site", capacity_kw=1
     )
     validate_binding(visit.user, binding.pk, FakeAdapter(), NOW)
-    approve_region(visit.user, region.pk, binding.pk, NOW)
+    approve_region(visit.user, region.pk, binding.pk, NOW, verified_market_code=False)
     plant = create_plant(
         Member(other),
         foreign.pk,

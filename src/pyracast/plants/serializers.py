@@ -49,6 +49,7 @@ from pyracast.plants.layout import layout_refusal, simple_assumed_mounting
 from pyracast.plants.models import (
     MOST_INVERTER_STATIONS,
     ArrayPlacement,
+    LicenceKind,
     MeasurementBasis,
     MountingType,
     MountKind,
@@ -56,6 +57,7 @@ from pyracast.plants.models import (
     Plant,
     PlantConfiguration,
     ProductionObservation,
+    SellerKind,
     StorageCoupling,
     ThermalClass,
 )
@@ -75,6 +77,14 @@ from pyracast.plants.plan_comparison import (
 )
 from pyracast.plants.plan_financial_scenario import PlanFinancialScenario
 from pyracast.plants.production_changes import PRODUCTION_BATCH_LIMIT, ROW_TIME_INVALID
+from pyracast.plants.regime import InitialRegime
+from pyracast.plants.regime_api import (
+    LICENCE_KIND_REQUIRED,
+    SELLER_REQUIRED,
+    RegimeOutput,
+    serialize_plant_regime,
+    validate_initial_regime_attrs,
+)
 
 
 class AwareDateTime(serializers.DateTimeField):
@@ -180,6 +190,33 @@ class PlantInput(PlantParametersInput):
             data.get("capacities_from"),
             mounting_type=data["mounting_type"],
             inverter_capacity_mw=data.get("inverter_capacity_mw"),
+        )
+
+
+class NewPlantInput(PlantInput):
+    licence_kind = serializers.ChoiceField(
+        choices=LicenceKind.choices,
+        error_messages=dict.fromkeys(("required", "null", "invalid_choice"), LICENCE_KIND_REQUIRED),
+    )
+    seller = serializers.ChoiceField(
+        choices=SellerKind.choices,
+        error_messages=dict.fromkeys(("required", "null", "invalid_choice"), SELLER_REQUIRED),
+    )
+    feeds_consumer_at_connection_point = serializers.BooleanField(
+        required=False, allow_null=True, default=None
+    )
+
+    def validate(self, attrs: dict[str, Any]) -> dict[str, Any]:
+        attrs = super().validate(attrs)
+        validate_initial_regime_attrs(attrs)
+        return attrs
+
+    def initial_regime(self) -> InitialRegime:
+        data = self.validated_data
+        return InitialRegime(
+            licence_kind=data["licence_kind"],
+            seller=data["seller"],
+            feeds_consumer_at_connection_point=data.get("feeds_consumer_at_connection_point"),
         )
 
 
@@ -377,6 +414,7 @@ def _customer_capacity_row(row: Row, current: Row | None, today: Any) -> dict[st
 
 class PlantOutput(serializers.ModelSerializer[Plant]):
     capacity = serializers.SerializerMethodField()
+    regime = serializers.SerializerMethodField()
 
     @extend_schema_field(CapacityOutput)
     def get_capacity(self, plant: Plant) -> dict[str, Any]:
@@ -387,6 +425,10 @@ class PlantOutput(serializers.ModelSerializer[Plant]):
             "revision": revision,
             "rows": [_customer_capacity_row(row, current, today) for row in reversed(rows)],
         }
+
+    @extend_schema_field(RegimeOutput(allow_null=True))
+    def get_regime(self, plant: Plant) -> dict[str, Any] | None:
+        return serialize_plant_regime(plant)
 
     region_id = serializers.IntegerField()
     current_configuration = ConfigurationOutput(allow_null=True)
@@ -435,6 +477,7 @@ class PlantOutput(serializers.ModelSerializer[Plant]):
             "market_code",
             "parameters_revision",
             "capacity",
+            "regime",
             "created_at",
         )
         read_only_fields = fields

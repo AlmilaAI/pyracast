@@ -19,9 +19,11 @@ import {
     FieldErrors,
     formText,
     UnconfirmedTitle,
+    useFieldError,
     useWriteErrorMessage,
 } from "@/ui/form";
 import { Notice } from "@/ui/ui";
+import { useLabel } from "@/ui/vocabulary";
 import { useForgetDeletion } from "@/features/trash/recent-deletion";
 import {
     onboardingSteps,
@@ -79,7 +81,15 @@ function coordinates(data: FormData): Schemas["LocationInput"] {
     };
 }
 
-function declarationInput(data: FormData): Schemas["PlantInput"] {
+type LicenceKind = Schemas["LicenceKindEnum"];
+type SellerKind = Schemas["SellerKindEnum"];
+const licenceKinds: readonly LicenceKind[] = ["licensed", "unlicensed"];
+const sellersByLicence: Record<LicenceKind, readonly SellerKind[]> = {
+    licensed: ["self", "aggregator", "other"],
+    unlicensed: ["incumbent_supplier", "aggregator", "none", "other"],
+};
+
+function declarationInput(data: FormData): Schemas["NewPlantInput"] {
     const eic = formText(data, "eic");
     const capacitiesFrom = formText(data, "capacities_from");
     // Blank required figures go to server validation as omitted fields.
@@ -93,6 +103,8 @@ function declarationInput(data: FormData): Schemas["PlantInput"] {
             formText(data, "export_limit_mw"),
         ) as number,
         production_start: formText(data, "production_start"),
+        licence_kind: formText(data, "licence_kind") as LicenceKind,
+        seller: formText(data, "seller") as SellerKind,
         ...(eic && { eic }),
         ...(capacitiesFrom && { capacities_from: capacitiesFrom }),
     };
@@ -206,7 +218,13 @@ function Wizard({
         const field = focusRequest.field
             ? form.current?.elements.namedItem(focusRequest.field)
             : null;
-        const control = field instanceof RadioNodeList ? field[0] : field;
+        const control =
+            field instanceof RadioNodeList
+                ? (Array.from(field).find(
+                      (item): item is HTMLInputElement =>
+                          item instanceof HTMLInputElement && item.checked,
+                  ) ?? field[0])
+                : field;
         (control instanceof HTMLElement ? control : title.current)?.focus();
     }, [focusRequest]);
     const move = (next: number, focus?: string) => {
@@ -565,6 +583,74 @@ function Wizard({
     );
 }
 
+function OnboardingRegimeFields() {
+    const t = useTranslations("PlantRegime");
+    const label = useLabel();
+    const [licence, setLicence] = useState<LicenceKind | "">("");
+    const [seller, setSeller] = useState<SellerKind | "">("");
+    const licenceError = useFieldError("licence_kind");
+    const sellerError = useFieldError("seller");
+    const allowedSellers = licence ? sellersByLicence[licence] : [];
+    return (
+        <>
+            <fieldset className="mounting-field">
+                <legend>{t("licenceQuestion")}</legend>
+                <div className="mounting-options">
+                    {licenceKinds.map((value) => (
+                        <label key={value} className="check-field">
+                            <input
+                                type="radio"
+                                name="licence_kind"
+                                value={value}
+                                checked={licence === value}
+                                required
+                                onChange={() => {
+                                    setLicence(value);
+                                    if (
+                                        seller &&
+                                        !sellersByLicence[value].includes(
+                                            seller,
+                                        )
+                                    ) {
+                                        setSeller("");
+                                    }
+                                }}
+                            />
+                            {label("LicenceKind", value)}
+                        </label>
+                    ))}
+                </div>
+                {licenceError && (
+                    <span className="field-error">{licenceError}</span>
+                )}
+            </fieldset>
+            {licence && (
+                <fieldset className="mounting-field">
+                    <legend>{t("sellerQuestion")}</legend>
+                    <div className="mounting-options">
+                        {allowedSellers.map((value) => (
+                            <label key={value} className="check-field">
+                                <input
+                                    type="radio"
+                                    name="seller"
+                                    value={value}
+                                    checked={seller === value}
+                                    required
+                                    onChange={() => setSeller(value)}
+                                />
+                                {label("SellerKind", value)}
+                            </label>
+                        ))}
+                    </div>
+                    {sellerError && (
+                        <span className="field-error">{sellerError}</span>
+                    )}
+                </fieldset>
+            )}
+        </>
+    );
+}
+
 function DeclarationFields({ name }: { name?: string }) {
     const t = useTranslations("PlantConfiguration");
     const [values, setValues] = useState<CapacityValues>({
@@ -583,6 +669,7 @@ function DeclarationFields({ name }: { name?: string }) {
                     required
                 />
             )}
+            <OnboardingRegimeFields />
             <MountingField />
             <CapacityValueFields
                 values={values}

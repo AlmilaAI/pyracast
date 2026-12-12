@@ -383,6 +383,8 @@ def site_fields(**changes: object) -> dict[str, object]:
         "export_limit_mw": "1.5",
         "mounting_type": "fixed",
         "production_start": "2025-10-23",
+        "licence_kind": "licensed",
+        "seller": "self",
         **changes,
     }
 

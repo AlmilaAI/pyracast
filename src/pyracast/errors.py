@@ -102,6 +102,9 @@ class ErrorCode(models.TextChoices):
     PLANT_PARAMETERS_CHANGED = "plant_parameters_changed"
     PLANT_CODE_CHANGED = "plant_code_changed"
     CAPACITY_ENTRY_CHANGED = "capacity_entry_changed"
+    REGIME_ENTRY_CHANGED = "regime_entry_changed"
+    PARTICIPANT_CHANGED = "participant_changed"
+    BALANCE_GROUP_OVERLAP = "balance_group_overlap"
     PLANT_EDIT_BLOCKED = "plant_edit_blocked"
 
 
@@ -122,6 +125,16 @@ ENTER_A_VALUE = _("Enter a value.")
 MESSAGES: Mapping[ErrorCode, StrPromise] = {
     ErrorCode.CAPACITY_ENTRY_CHANGED: _(
         "This change was edited while you were editing. Check it and save again."
+    ),
+    ErrorCode.REGIME_ENTRY_CHANGED: _(
+        "This change was edited while you were editing. Check it and save again."
+    ),
+    ErrorCode.PARTICIPANT_CHANGED: _(
+        "The company market registration changed while you were editing. Check it and save again."
+    ),
+    ErrorCode.BALANCE_GROUP_OVERLAP: _(
+        "Another balance group period already covers part of these dates. "
+        "Change the start or end date."
     ),
     ErrorCode.INVALID_REQUEST: _("Check the highlighted values and try again."),
     ErrorCode.BAD_REQUEST: UNEXPECTED,

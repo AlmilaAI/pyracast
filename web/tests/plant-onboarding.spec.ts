@@ -362,6 +362,15 @@ for (const section of ["Forecast", "Settings"] as const) {
         await page
             .getByRole("button", { name: "Continue", exact: true })
             .click();
+        await page
+            .getByRole("radio", { name: "Licensed", exact: true })
+            .check();
+        await page
+            .getByRole("radio", {
+                name: "The plant's own company",
+                exact: true,
+            })
+            .check();
         await page.getByRole("radio", { name: "Single-axis tracking" }).check();
         await page.getByLabel("Panel capacity (MWp)").fill("5");
         await page
@@ -452,6 +461,10 @@ test("plant submission errors preserve the declaration for retry", async ({
     await page.getByLabel("Latitude").fill("37");
     await page.getByLabel("Longitude").fill("31");
     await page.getByRole("button", { name: "Continue", exact: true }).click();
+    await page.getByRole("radio", { name: "Licensed", exact: true }).check();
+    await page
+        .getByRole("radio", { name: "The plant's own company", exact: true })
+        .check();
     await page.getByRole("radio", { name: "Single-axis tracking" }).check();
     await page.getByLabel("Panel capacity (MWp)").fill("5");
     await page.getByLabel("Grid export limit (MW)", { exact: true }).fill("4");
@@ -493,6 +506,10 @@ test("an existing location without a plant offers complete setup", async ({
     await expect(
         page.getByRole("heading", { name: "Finish adding plant" }),
     ).toBeVisible();
+    await page.getByRole("radio", { name: "Licensed", exact: true }).check();
+    await page
+        .getByRole("radio", { name: "The plant's own company", exact: true })
+        .check();
     await page.getByRole("radio", { name: "Single-axis tracking" }).check();
     await page.getByLabel("Panel capacity (MWp)").fill("5");
     await page.getByLabel("Grid export limit (MW)", { exact: true }).fill("4");

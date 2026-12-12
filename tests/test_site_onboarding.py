@@ -45,12 +45,16 @@ def site_values(**updates: Any) -> dict[str, Any]:
         "measurement_basis": "net_export",
         "mounting_type": "fixed",
         "production_start": plant_today(),
+        "licence_kind": "licensed",
+        "seller": "self",
         **updates,
     }
 
 
 def submitted(actor: User, tenant_id: int, **updates: Any) -> Region:
     values = site_values(**updates)
+    values.pop("licence_kind", None)
+    values.pop("seller", None)
     location = {name: values.pop(name) for name in ("latitude", "longitude")}
     capacity = Values(
         values.pop("export_limit_mw"),
@@ -281,8 +285,12 @@ def test_approval_materializes_submission_once_and_preserves_customer_declaratio
         ),
     )
     validate_binding(system.admin, system.binding.pk, FakeAdapter(), NOW)
-    job = approve_region(system.admin, system.region.pk, system.binding.pk, NOW).job
-    repeated_job = approve_region(system.admin, system.region.pk, system.binding.pk, NOW).job
+    job = approve_region(
+        system.admin, system.region.pk, system.binding.pk, NOW, verified_market_code=False
+    ).job
+    repeated_job = approve_region(
+        system.admin, system.region.pk, system.binding.pk, NOW, verified_market_code=False
+    ).job
     assert job is not None
     assert repeated_job is not None
     assert repeated_job.pk == job.pk
@@ -313,7 +321,9 @@ def test_invalid_approval_keeps_submission_and_creates_no_configuration() -> Non
     system = make_system()
     plant = pending_plant(system)
     with pytest.raises(ValidationError, match="Validate the current setup"):
-        approve_region(system.admin, system.region.pk, system.binding.pk, NOW)
+        approve_region(
+            system.admin, system.region.pk, system.binding.pk, NOW, verified_market_code=False
+        )
     plant.refresh_from_db()
     assert plant.current_configuration_id is None
     assert not PlantConfiguration.objects.exists()
@@ -324,7 +334,9 @@ def test_reapproval_rebinds_current_technical_parameters_without_rewriting_histo
     system = make_system()
     plant = pending_plant(system)
     validate_binding(system.admin, system.binding.pk, FakeAdapter(), NOW)
-    approve_region(system.admin, system.region.pk, system.binding.pk, NOW)
+    approve_region(
+        system.admin, system.region.pk, system.binding.pk, NOW, verified_market_code=False
+    )
     plant = revise_plant(
         Member(system.member),
         system.tenant.pk,
@@ -347,7 +359,7 @@ def test_reapproval_rebinds_current_technical_parameters_without_rewriting_histo
         capacity_semantics_verified=True,
     )
     validate_binding(system.admin, replacement.pk, FakeAdapter(), NOW)
-    approve_region(system.admin, system.region.pk, replacement.pk, NOW)
+    approve_region(system.admin, system.region.pk, replacement.pk, NOW, verified_market_code=False)
     plant.refresh_from_db()
     previous.refresh_from_db()
     assert plant.current_configuration is not None
@@ -359,7 +371,7 @@ def test_reapproval_rebinds_current_technical_parameters_without_rewriting_histo
     system.region.refresh_from_db()
     system.region.status = "suspended"
     system.region.save(update_fields=("status",))
-    approve_region(system.admin, system.region.pk, replacement.pk, NOW)
+    approve_region(system.admin, system.region.pk, replacement.pk, NOW, verified_market_code=False)
     assert PlantConfiguration.objects.count() == 3
 
 
@@ -368,7 +380,9 @@ def test_approval_rejects_missing_technical_declaration_atomically() -> None:
     Plant.objects.create(region=system.region, name="Incomplete legacy plant")
     validate_binding(system.admin, system.binding.pk, FakeAdapter(), NOW)
     with raises_code("plant_submission_required"):
-        approve_region(system.admin, system.region.pk, system.binding.pk, NOW)
+        approve_region(
+            system.admin, system.region.pk, system.binding.pk, NOW, verified_market_code=False
+        )
     system.region.refresh_from_db()
     assert system.region.status == "pending"
     assert system.region.approved_binding_id is None

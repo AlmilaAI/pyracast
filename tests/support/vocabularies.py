@@ -84,8 +84,12 @@ from pyracast.plants.models import (
     PlantCapacityArray,
     PlantCapacityRow,
     PlantConfiguration,
+    PlantConsumptionSite,
     PlantEvent,
     PlantProductionPlan,
+    PlantRegime,
+    PlantRegimeEvidence,
+    PlantRegimeRow,
     PlantSubmission,
     ProductionObservation,
     ProductionPlanSource,
@@ -495,6 +499,60 @@ def _plant_capacity_array(monkeypatch: pytest.MonkeyPatch) -> models.Model:
     ).earliest("pk")
 
 
+def _plant_regime(monkeypatch: pytest.MonkeyPatch) -> PlantRegime:
+    system, plant = make_plant(monkeypatch)
+    return PlantRegime.objects.create(
+        plant=plant,
+        revision=1,
+        recorded_at=NOW,
+        actor=system.member,
+        origin="workspace",
+    )
+
+
+def _plant_regime_row(monkeypatch: pytest.MonkeyPatch) -> PlantRegimeRow:
+    regime = _plant_regime(monkeypatch)
+    return PlantRegimeRow.objects.create(
+        regime=regime,
+        plant=regime.plant,
+        entry=1,
+        first_day=NOW.date(),
+        licence_kind="unlicensed",
+        seller="incumbent_supplier",
+        grid_level="distribution",
+        feeds_consumer_at_connection_point=True,
+        field_sources={
+            "licence_kind": "declared",
+            "seller": "declared",
+            "grid_level": "assumed",
+            "feeds_consumer_at_connection_point": "declared",
+        },
+    )
+
+
+def _plant_consumption_site(monkeypatch: pytest.MonkeyPatch) -> PlantConsumptionSite:
+    row = _plant_regime_row(monkeypatch)
+    return PlantConsumptionSite.objects.create(
+        regime_row=row,
+        plant=row.plant,
+        position=1,
+        name="Main Factory",
+        field_sources={"name": "declared"},
+    )
+
+
+def _plant_regime_evidence(monkeypatch: pytest.MonkeyPatch) -> PlantRegimeEvidence:
+    system, plant = make_plant(monkeypatch)
+    return PlantRegimeEvidence.objects.create(
+        plant=plant,
+        kind="epdk_licence",
+        reference="EU-1",
+        note="",
+        checked_by=system.admin,
+        checked_at=NOW,
+    )
+
+
 def _method_issue(monkeypatch: pytest.MonkeyPatch) -> models.Model:
     system, plant = make_plant(monkeypatch)
     return MethodIssue.objects.create(
@@ -706,6 +764,15 @@ STORED_VOCABULARIES = (
     StoredVocabulary(CalibrationRun, "assessment", _calibration_run, published=False),
     StoredVocabulary(PlantEvent, "action", _plant_event),
     StoredVocabulary(PlantCapacity, "origin", _plant_capacity, published=False),
+    StoredVocabulary(PlantRegime, "origin", _plant_regime, published=False),
+    StoredVocabulary(PlantRegimeRow, "licence_kind", _plant_regime_row),
+    StoredVocabulary(PlantRegimeRow, "seller", _plant_regime_row),
+    StoredVocabulary(PlantRegimeRow, "scheme", _plant_regime_row),
+    StoredVocabulary(PlantRegimeRow, "grid_level", _plant_regime_row),
+    StoredVocabulary(PlantConsumptionSite, "subscriber_group", _plant_consumption_site),
+    StoredVocabulary(PlantConsumptionSite, "voltage_level", _plant_consumption_site),
+    StoredVocabulary(PlantConsumptionSite, "tariff_time_structure", _plant_consumption_site),
+    StoredVocabulary(PlantRegimeEvidence, "kind", _plant_regime_evidence, published=False),
     StoredVocabulary(MethodIssue, "version", _method_issue, published=False),
     StoredVocabulary(MethodIssue, "mode", _method_issue, published=False),
     StoredVocabulary(MethodIssue, "origin", _method_issue, published=False),
@@ -1145,6 +1212,22 @@ FREE_TEXT = frozenset(
         ("plants.PlantConfiguration", "timezone"),
         ("plants.PlantProductionPlan", "source_version"),
         ("plants.PlantProductionPlanHour", "currency"),
+        ("plants.PlantRegimeRow", "aggregator_name"),
+        ("plants.PlantRegimeRow", "aggregator_code"),
+        ("plants.PlantRegimeRow", "seller_other"),
+        ("plants.PlantRegimeRow", "seller_fee_currency"),
+        ("plants.PlantRegimeRow", "scheme_other"),
+        ("plants.PlantRegimeRow", "scheme_version"),
+        ("plants.PlantRegimeRow", "scheme_addition"),
+        ("plants.PlantRegimeRow", "call_letter_reference"),
+        ("plants.PlantConsumptionSite", "name"),
+        ("plants.PlantConsumptionSite", "subscriber_group_other"),
+        ("plants.PlantConsumptionSite", "meter_code"),
+        ("plants.PlantRegimeEvidence", "reference"),
+        ("plants.PlantRegimeEvidence", "note"),
+        ("plants.MarketParticipant", "name"),
+        ("plants.BalanceGroupMembership", "group_name"),
+        ("plants.BalanceGroupMembership", "group_code"),
         ("plants.ProductionObservation", "source"),
         ("plants.CalibrationRun", "measurement_selection_policy"),
         ("plants.CalibrationRun", "input_sha256"),

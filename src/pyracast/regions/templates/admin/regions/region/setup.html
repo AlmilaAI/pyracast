@@ -21,7 +21,7 @@
   </dl>
 {% endblock %}
 {% block content %}
-  {% if setup_form.errors or action_form.errors or epias_form.errors or epias_version_form.errors or epias_propose_form.errors or facts_form.errors %}
+  {% if setup_form.errors or action_form.errors or epias_form.errors or epias_version_form.errors or epias_propose_form.errors or facts_form.errors or regime_evidence_form.errors or grid_level_form.errors %}
     <section class="notice notice--error" role="alert" tabindex="-1" data-error-summary aria-labelledby="errors-title">
       <h2 id="errors-title">{% translate "Review the changes" %}</h2>
       {% if setup_form.errors %}
@@ -42,6 +42,8 @@
       {% endif %}
       {% if review_reload %}<p><a href="{% url 'admin:workspace_plant' region.pk %}">{% translate "Reload plant" %}</a></p>{% endif %}
       {% if epias_form.errors or epias_version_form.errors or epias_propose_form.errors %}<p><a href="#production-data-title">{% translate "Check the EPİAŞ identifiers and message below." %}</a></p>{% endif %}
+      {% if regime_evidence_form.errors %}{% include "admin/workspace/form_errors.html" with form=regime_evidence_form %}{% endif %}
+      {% if grid_level_form.errors %}{% include "admin/workspace/form_errors.html" with form=grid_level_form %}{% endif %}
     </section>
   {% endif %}
   {% with decision=review_history.decision %}{% if decision.reason or review_history.resubmitted_at %}
@@ -96,7 +98,7 @@
       <p class="empty">{% translate "No plant has been submitted for this location." %}</p>
     {% endfor %}
     {% include "admin/workspace/capacity_table.html" %}
-    {% if not binding and approvable and can_approve and not stale_review %}
+    {% if not binding and approvable and has_declaration and not stale_review %}
       {% if fixed_panels %}<p class="callout callout--warn" id="fixed-panel-forecast-hint">{% translate "Forecasts are not yet available for fixed panels." %}</p>{% endif %}
       {% if layout_not_forecast_yet %}<p class="callout callout--warn" id="layout-forecast-hint">{% translate "Forecasts are not yet available for this layout." %}</p>{% endif %}
       {% if weather_approval %}
@@ -106,10 +108,117 @@
       <form method="post" class="form-actions">
         {% csrf_token %}
         {% for field in action_form.hidden_fields %}{{ field }}{% endfor %}
-        <button type="submit" name="action" value="approve" class="btn btn--primary"{% if approval_descriptions %} aria-describedby="{{ approval_descriptions }}"{% endif %}>{% translate "Approve plant" %}</button>
+        <button type="submit" name="action" value="approve" class="btn btn--primary"{% if not can_approve %} disabled{% endif %}{% if approval_descriptions %} aria-describedby="{{ approval_descriptions }}"{% endif %}>{% translate "Approve plant" %}</button>
       </form>
+      {% if approval_blockers %}<ul class="plain-list row-meta" id="approve-hint">{% for blocker in approval_blockers %}<li>{{ blocker }}</li>{% endfor %}</ul>{% endif %}
     {% endif %}
   </section>
+
+  {% if plant %}
+  <section class="panel" aria-labelledby="regime-title">
+    <div class="panel-head"><h2 id="regime-title">{% translate "Licence and sales" %}</h2></div>
+    {% if regime_rows %}
+      <ul class="rows">
+        {% for row in regime_rows %}
+          <li class="row row--block">
+            <p><strong>{{ row.licence_kind_label }}</strong> · {{ row.seller_label }} · <span class="row-meta">{% translate "Applies from" %} {{ row.first_day|date:"j F Y" }}</span> <span class="badge">{{ row.state }}</span></p>
+            {% for warning in row.warnings %}
+              <p class="callout callout--warn">{{ warning }}</p>
+            {% endfor %}
+            <dl class="facts">
+              {% if row.licence_kind == "licensed" %}
+                {% if row.licence_power_mwe is not None %}<div><dt>{% translate "Licence electrical power (MWe)" %}</dt><dd>{{ row.licence_power_mwe }}</dd></div>{% endif %}
+                {% if row.licence_power_mwm is not None %}<div><dt>{% translate "Licence mechanical power (MWm)" %}</dt><dd>{{ row.licence_power_mwm }}</dd></div>{% endif %}
+              {% endif %}
+              {% if row.connection_power_mw is not None %}<div><dt>{% translate "Connection power (MW)" %}</dt><dd>{{ row.connection_power_mw }}</dd></div>{% endif %}
+              {% if row.grid_level_label %}<div><dt>{% translate "Grid level" %}</dt><dd>{{ row.grid_level_label }}{% if row.grid_level_assumed %} <span class="badge">{% translate "Assumed" %}</span>{% endif %}</dd></div>{% endif %}
+              {% if row.aggregator_name %}<div><dt>{% translate "Aggregator name" %}</dt><dd>{{ row.aggregator_name }}{% if row.aggregator_code %} ({{ row.aggregator_code }}){% endif %}</dd></div>{% endif %}
+              {% if row.seller_other %}<div><dt>{% translate "Seller details" %}</dt><dd>{{ row.seller_other }}</dd></div>{% endif %}
+              {% if row.imbalance_cost_share_pct is not None %}<div><dt>{% translate "Imbalance cost share" %} (%)</dt><dd>{{ row.imbalance_cost_share_pct }}%</dd></div>{% endif %}
+              {% if row.seller_fee_per_mwh is not None %}<div><dt>{% translate "Fee per MWh" %}</dt><dd>{{ row.seller_fee_per_mwh }} {{ row.seller_fee_currency }}</dd></div>{% endif %}
+              {% if row.scheme_label %}<div><dt>{% translate "Support scheme" %}</dt><dd>{{ row.scheme_label }}{% if row.scheme_other %} · {{ row.scheme_other }}{% endif %}{% if row.scheme_version %} · {{ row.scheme_version }}{% endif %}</dd></div>{% endif %}
+              {% if row.scheme_addition %}<div><dt>{% translate "Scheme addition" %}</dt><dd>{{ row.scheme_addition }}</dd></div>{% endif %}
+              {% if row.scheme_ends_on %}<div><dt>{% translate "Scheme ends on" %}</dt><dd>{{ row.scheme_ends_on|date:"j F Y" }}</dd></div>{% endif %}
+              {% if row.licence_kind == "unlicensed" %}
+                {% if row.call_letter_reference %}<div><dt>{% translate "Call letter reference" %}</dt><dd>{{ row.call_letter_reference }}</dd></div>{% endif %}
+                {% if row.call_letter_date %}<div><dt>{% translate "Call letter date" %}</dt><dd>{{ row.call_letter_date|date:"j F Y" }}</dd></div>{% endif %}
+                {% if row.connection_agreement_date %}<div><dt>{% translate "Connection agreement date" %}</dt><dd>{{ row.connection_agreement_date|date:"j F Y" }}</dd></div>{% endif %}
+                {% if row.acceptance_date %}<div><dt>{% translate "Acceptance date" %}</dt><dd>{{ row.acceptance_date|date:"j F Y" }}</dd></div>{% endif %}
+                {% if row.purchase_start %}<div><dt>{% translate "Purchase start" %}</dt><dd>{{ row.purchase_start|date:"j F Y" }}{% if row.purchase_phase_label %} · {{ row.purchase_phase_label }}{% endif %}</dd></div>{% endif %}
+                <div><dt>{% translate "Feeds a consumer at the same connection point?" %}</dt><dd>{% if row.feeds_consumer_at_connection_point is True %}{% translate "Yes" %}{% elif row.feeds_consumer_at_connection_point is False %}{% translate "No" %}{% else %}{% translate "Not set" %}{% endif %}</dd></div>
+              {% endif %}
+            </dl>
+            {% if row.consumption_sites %}
+              <h4>{% translate "Consumption sites" %}</h4>
+              <ul>
+                {% for csite in row.consumption_sites %}
+                  <li>{{ csite.name }}{% if csite.contract_power_kw is not None %} · {{ csite.contract_power_kw }} kW{% endif %}{% if csite.same_metering_point is True %} · {% translate "Same metering point" %}{% elif csite.same_metering_point is False %} · {% translate "Separate metering point" %}{% endif %}{% if csite.subscriber_group_label %} · {{ csite.subscriber_group_label }}{% endif %}{% if csite.voltage_level_label %} · {{ csite.voltage_level_label }}{% endif %}{% if csite.tariff_time_structure_label %} · {{ csite.tariff_time_structure_label }}{% endif %}</li>
+                {% endfor %}
+              </ul>
+            {% endif %}
+            {% if row.grid_form %}
+              <details class="disclosure">
+                <summary>{% translate "Correct grid level" %}</summary>
+                <form method="post" class="form">
+                  {% csrf_token %}
+                  <input type="hidden" name="action" value="correct_unlicensed_grid_level">
+                  {% for field in row.grid_form.hidden_fields %}{{ field }}{% endfor %}
+                  {% include "admin/workspace/field.html" with field=row.grid_form.grid_level %}
+                  <div class="form-actions"><button type="submit" class="btn btn--quiet">{% translate "Save grid level" %}</button></div>
+                </form>
+              </details>
+            {% endif %}
+          </li>
+        {% endfor %}
+      </ul>
+    {% else %}
+      <p class="empty">{% translate "Not declared yet." %}</p>
+    {% endif %}
+
+    {% if market_participant.revision %}
+      <h3>{% translate "Company market registration and balance group" %}</h3>
+      <dl class="facts">
+        {% if market_participant.name %}<div><dt>{% translate "Company name in EPİAŞ" %}</dt><dd>{{ market_participant.name }}</dd></div>{% endif %}
+        {% if market_participant.organization_id %}<div><dt>{% translate "EPİAŞ organization ID" %}</dt><dd>{{ market_participant.organization_id|unlocalize }}</dd></div>{% endif %}
+      </dl>
+      {% if market_participant.balance_groups %}
+        <ul>
+          {% for group in market_participant.balance_groups %}
+            <li>{{ group.group_name|default:_("Balance group") }}{% if group.group_code %} ({{ group.group_code }}){% endif %} · {{ group.starts_on|date:"j F Y" }}{% if group.ends_before %} – {{ group.ends_before|date:"j F Y" }}{% endif %}{% if group.damping_pct is not None %} · {{ group.damping_pct }}%{% endif %}</li>
+          {% endfor %}
+        </ul>
+      {% endif %}
+    {% endif %}
+
+    <h3>{% translate "Licence and connection evidence" %}</h3>
+    {% if regime_evidences %}
+      <ul class="rows rows--tight">
+        {% for item in regime_evidences %}
+          <li class="row row--block">
+            <p><strong>{{ item.get_kind_display }}</strong> · {{ item.reference }}</p>
+            {% if item.note %}<p class="row-meta">{{ item.note }}</p>{% endif %}
+            <p class="row-meta">{{ item.checked_by.username }} · <time datetime="{{ item.checked_at|date:'c' }}">{{ item.checked_at|date:"j M Y, H:i T" }}</time></p>
+          </li>
+        {% endfor %}
+      </ul>
+    {% else %}
+      <p class="empty">{% translate "No documentary evidence recorded yet." %}</p>
+    {% endif %}
+    <details class="disclosure"{% if regime_evidence_form.errors %} open{% endif %}>
+      <summary>{% translate "Record evidence" %}</summary>
+      <form method="post" class="form">
+        {% csrf_token %}
+        <input type="hidden" name="action" value="record_regime_evidence">
+        <div class="field-grid">
+          {% include "admin/workspace/field.html" with field=regime_evidence_form.kind %}
+          {% include "admin/workspace/field.html" with field=regime_evidence_form.reference %}
+          {% include "admin/workspace/field.html" with field=regime_evidence_form.note wide=True %}
+        </div>
+        <div class="form-actions"><button type="submit" class="btn btn--quiet">{% translate "Save evidence" %}</button></div>
+      </form>
+    </details>
+  </section>
+  {% endif %}
 
   {% if binding and not stale_review %}
   <section class="panel" aria-labelledby="approval-title">

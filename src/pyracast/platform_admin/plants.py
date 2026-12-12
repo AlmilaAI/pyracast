@@ -39,12 +39,15 @@ from pyracast.plants.capacity import (
 from pyracast.plants.layout import simple_assumed_mounting
 from pyracast.plants.models import (
     CONFIGURATION_PARAMETERS,
+    LicenceKind,
     MeasurementBasis,
     MountingType,
     Plant,
+    SellerKind,
 )
 from pyracast.plants.parameters import MOUNTING_REQUIRED, PRODUCTION_START_REQUIRED, declaration
-from pyracast.plants.site_api import SiteInput
+from pyracast.plants.regime_api import LICENCE_KIND_REQUIRED, SELLER_REQUIRED
+from pyracast.plants.site_api import NewSiteInput, SiteInput
 from pyracast.plants.sites import submit_site
 from pyracast.platform_admin.forms import add_refusal, form_data, form_page, submitted
 from pyracast.regions.models import LocationChangeStatus, Region, RegionLocationChangeRequest
@@ -197,6 +200,22 @@ class SiteForm(forms.Form):
                 if field not in self.errors:
                     self.add_error(field, errors)
         return data
+
+
+class NewSiteForm(SiteForm):
+    site_serializer: ClassVar[type[SiteInput]] = NewSiteInput
+    site: NewSiteInput
+
+    licence_kind = forms.ChoiceField(
+        label=gettext_lazy("Licence status"),
+        choices=[("", gettext_lazy("Choose licensed or unlicensed.")), *LicenceKind.choices],
+        error_messages=dict.fromkeys(("required", "invalid_choice"), LICENCE_KIND_REQUIRED),
+    )
+    seller = forms.ChoiceField(
+        label=gettext_lazy("Who sells the electricity?"),
+        choices=[("", gettext_lazy("Choose who sells the electricity.")), *SellerKind.choices],
+        error_messages=dict.fromkeys(("required", "invalid_choice"), SELLER_REQUIRED),
+    )
 
 
 class PlantDetailsForm(SiteForm):
@@ -362,7 +381,7 @@ def save_plant_details(
 @require_http_methods(["GET", "POST"])
 def new_plant(request: HttpRequest, tenant_id: int, *, site: PlatformAdminSite) -> HttpResponse:
     tenant = get_object_or_404(Tenant, pk=tenant_id)
-    form = SiteForm(form_data(request))
+    form = NewSiteForm(form_data(request))
 
     def create() -> HttpResponse:
         try:
@@ -375,6 +394,7 @@ def new_plant(request: HttpRequest, tenant_id: int, *, site: PlatformAdminSite) 
                     tenant.pk,
                     form.site.parameters(),
                     form.site.capacity_values(),
+                    regime=form.site.initial_regime(),
                     **form.site.location(),
                 )
                 if eic := form.site.validated_data.get("eic", ""):

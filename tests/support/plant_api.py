@@ -24,6 +24,8 @@ def setup_plant(
             "mounting_type": "fixed",
             "production_start": production_start or plant_today(),
             "eic": eic,
+            "licence_kind": "licensed",
+            "seller": "self",
         },
         content_type="application/json",
     )

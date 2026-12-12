@@ -16,7 +16,7 @@ from pyracast.notifications.overview import reminder_summaries
 from pyracast.notifications.serializers import ReminderSummaryOutput
 from pyracast.plants.models import Plant
 from pyracast.plants.operations import PlantEditBlock
-from pyracast.plants.serializers import PlantInput, PlantOutput
+from pyracast.plants.serializers import NewPlantInput, PlantInput, PlantOutput
 from pyracast.plants.sites import Site, SiteAttention, site_queryset, sites, submit_site
 from pyracast.regions.models import Region, RegionStatus
 from pyracast.regions.operations import check_new_location
@@ -35,6 +35,10 @@ class SiteLocationInput(RegionInput):
 
 
 class SiteInput(SiteLocationInput, PlantInput):
+    pass
+
+
+class NewSiteInput(SiteInput, NewPlantInput):
     pass
 
 
@@ -88,9 +92,9 @@ class SitesView(GenericAPIView[Region]):
         )
         return self.get_paginated_response(rows.data)
 
-    @extend_schema(request=SiteInput, responses={201: SiteOutput, 400: LOCATION_REFUSAL})
+    @extend_schema(request=NewSiteInput, responses={201: SiteOutput, 400: LOCATION_REFUSAL})
     def post(self, request: Request, tenant_id: int) -> Response:
-        data = SiteInput(data=request.data)
+        data = NewSiteInput(data=request.data)
         data.is_valid(raise_exception=True)
         eic = data.validated_data.get("eic", "")
         access = access_of(request._request)
@@ -100,6 +104,7 @@ class SitesView(GenericAPIView[Region]):
                 tenant_id,
                 data.parameters(),
                 data.capacity_values(),
+                regime=data.initial_regime(),
                 **data.location(),
             )
             if eic:

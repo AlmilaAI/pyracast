@@ -140,7 +140,7 @@ def second_plant(
             capacity_kw=1,
         )
         validate_binding(system.admin, binding.pk, FakeAdapter(), NOW - timedelta(hours=1))
-        approve_region(system.admin, region.pk, binding.pk, NOW)
+        approve_region(system.admin, region.pk, binding.pk, NOW, verified_market_code=False)
         clock.setattr(timezone, "now", lambda: NOW - timedelta(days=100))
         return create_plant(
             Member(system.member),

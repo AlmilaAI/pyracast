@@ -296,7 +296,9 @@ def edited_while_approved_then_back_in_review() -> tuple[System, Plant, SiteBind
         Values(100, 100, mounting_type="fixed", inverter_capacity_mw=100),
     )
     validate_binding(system.admin, system.binding.pk, FakeAdapter(), NOW)
-    approve_region(system.admin, system.region.pk, system.binding.pk, NOW)
+    approve_region(
+        system.admin, system.region.pk, system.binding.pk, NOW, verified_market_code=False
+    )
     customer_edit(system, plant, inverter_capacity_mw=150, measurement_basis="ac_generation")
     replacement = configure_binding(
         system.admin,
@@ -508,6 +510,8 @@ def test_layout_change_after_review_opens_refuses_approval() -> None:
             "production_start": plant_today().isoformat(),
             "dc_capacity_mw": 10.0,
             "export_limit_mw": 8.0,
+            "licence_kind": "licensed",
+            "seller": "self",
         },
         content_type="application/json",
     )

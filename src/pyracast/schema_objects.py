@@ -546,6 +546,47 @@ _MEMBER_ROLE_GUARD = """
             """
 
 
+_CONSUMPTION_SITE_UNLICENSED_GUARD = """
+            BEGIN
+                IF NOT EXISTS (
+                    SELECT 1
+                    FROM plants_plantregimerow AS row
+                    WHERE row.id = NEW.regime_row_id
+                      AND row.licence_kind = 'unlicensed'
+                      AND row.feeds_consumer_at_connection_point IS TRUE
+                ) THEN
+                    RAISE EXCEPTION
+                        'Consumption sites require an unlicensed regime row feeding a consumer'
+                        USING ERRCODE = '23514';
+                END IF;
+                RETURN NEW;
+            END;
+            """
+
+_BALANCE_GROUP_IDENTITY_GUARD = """
+            BEGIN
+                IF TG_OP = 'INSERT' THEN
+                    PERFORM 1
+                    FROM plants_marketparticipant
+                    WHERE id = NEW.participant_id AND tenant_id = NEW.tenant_id
+                    FOR UPDATE;
+                    RETURN NEW;
+                END IF;
+                IF OLD.revoked_at IS NULL
+                   AND OLD.revoked_by_id IS NULL
+                   AND NEW.revoked_at IS NOT NULL
+                   AND NEW.revoked_by_id IS NOT NULL
+                   AND to_jsonb(NEW) - 'revoked_at' - 'revoked_by_id' =
+                       to_jsonb(OLD) - 'revoked_at' - 'revoked_by_id'
+                THEN
+                    RETURN NEW;
+                END IF;
+                RAISE EXCEPTION 'Balance group memberships are immutable once recorded'
+                    USING ERRCODE = '23514';
+            END;
+            """
+
+
 def _immutable(table: str, rows: str, migration: MigrationKey) -> RowTrigger:
     short = table.split("_", 1)[1]
     body = f"""
@@ -1206,6 +1247,58 @@ SCHEMA_OBJECTS: tuple[SchemaObject, ...] = (
         "guard_remindermemberrole_workspace",
         _MEMBER_ROLE_GUARD,
         ("notifications", "0011_recipient_roles"),
+    ),
+    CompositeForeignKey(
+        "plantregimerow_regime_plant_fk",
+        "plants_plantregimerow",
+        ("regime_id", "plant_id"),
+        "plants_plantregime",
+        ("id", "plant_id"),
+        ("plants", "0029_plant_regime"),
+    ),
+    CompositeForeignKey(
+        "plantconsumptionsite_row_plant_fk",
+        "plants_plantconsumptionsite",
+        ("regime_row_id", "plant_id"),
+        "plants_plantregimerow",
+        ("id", "plant_id"),
+        ("plants", "0029_plant_regime"),
+    ),
+    CompositeForeignKey(
+        "balancegroupmembership_participant_tenant_fk",
+        "plants_balancegroupmembership",
+        ("participant_id", "tenant_id"),
+        "plants_marketparticipant",
+        ("id", "tenant_id"),
+        ("plants", "0029_plant_regime"),
+    ),
+    _immutable("plants_plantregime", "Plant regime revisions", ("plants", "0029_plant_regime")),
+    _immutable("plants_plantregimerow", "Plant regime rows", ("plants", "0029_plant_regime")),
+    _immutable(
+        "plants_plantconsumptionsite",
+        "Plant consumption sites",
+        ("plants", "0029_plant_regime"),
+    ),
+    _immutable(
+        "plants_plantregimeevidence",
+        "Plant regime evidence records",
+        ("plants", "0029_plant_regime"),
+    ),
+    RowTrigger(
+        "plantconsumptionsite_unlicensed_guard",
+        "plants_plantconsumptionsite",
+        "BEFORE INSERT",
+        "guard_plantconsumptionsite_unlicensed",
+        _CONSUMPTION_SITE_UNLICENSED_GUARD,
+        ("plants", "0029_plant_regime"),
+    ),
+    RowTrigger(
+        "balancegroupmembership_identity_guard",
+        "plants_balancegroupmembership",
+        "BEFORE INSERT OR UPDATE",
+        "guard_balancegroupmembership_identity",
+        _BALANCE_GROUP_IDENTITY_GUARD,
+        ("plants", "0029_plant_regime"),
     ),
 )
 

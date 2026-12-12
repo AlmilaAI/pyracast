@@ -116,7 +116,7 @@ def verified_schedule(
         capacity_semantics_verified=True,
     )
     validate_binding(system.admin, binding.pk, FakeAdapter(), now)
-    approve_region(system.admin, region.pk, binding.pk, now)
+    approve_region(system.admin, region.pk, binding.pk, now, verified_market_code=False)
     return automatic_mapping(
         system,
         Plant.objects.get(region=region),

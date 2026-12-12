@@ -134,9 +134,12 @@ def test_verified_market_code_approves_without_evidence_while_held_refuses() -> 
         plant=plant_proposed,
         eic="40W0000000000014",
         proposed_by=system_proposed.member,
+        proposed_at=NOW,
+        origin="workspace",
         outcome=LookupOutcome.MATCHED,
         provider_plant_id=10001,
         epias_name="Verified Solar Plant",
+        available_at=NOW,
     )
     client, _ = verified_admin()
     url_proposed = reverse("admin:workspace_plant", args=(system_proposed.region.pk,))
@@ -148,7 +151,7 @@ def test_verified_market_code_approves_without_evidence_while_held_refuses() -> 
     assert Region.objects.get(pk=system_proposed.region.pk).status == RegionStatus.APPROVED
 
     # 2. Connected code -> console approves without evidence.
-    system_connected = admin_system()
+    system_connected = admin_system("connected")
     plant_connected = submitted_plant(system_connected)
     validate_binding(system_connected.admin, system_connected.binding.pk, FakeAdapter(), NOW)
     _declare_regime_via_api(
@@ -175,7 +178,7 @@ def test_verified_market_code_approves_without_evidence_while_held_refuses() -> 
     assert Region.objects.get(pk=system_connected.region.pk).status == RegionStatus.APPROVED
 
     # 3. Held (disconnected) code does NOT count as verified -> blocked without evidence.
-    system_held = admin_system()
+    system_held = admin_system("held")
     plant_held = submitted_plant(system_held)
     validate_binding(system_held.admin, system_held.binding.pk, FakeAdapter(), NOW)
     _declare_regime_via_api(

@@ -56,7 +56,7 @@ def plant(
         capacity_semantics_verified=True,
     )
     validate_binding(system.admin, binding.pk, FakeAdapter(), validated)
-    approve_region(system.admin, region.pk, binding.pk, NOW)
+    approve_region(system.admin, region.pk, binding.pk, NOW, verified_market_code=False)
     return binding
 
 

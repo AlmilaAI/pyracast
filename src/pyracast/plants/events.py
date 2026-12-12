@@ -179,6 +179,17 @@ PLANT_EVENT_DETAILS: Mapping[str, DetailShape] = {
     PlantEventAction.PLANT_CODE_PROPOSAL_WITHDRAWN: PLANT_CODE_PROPOSAL_WITHDRAWN,
     PlantEventAction.PLANT_CODE_CHANGED: PLANT_CODE_CHANGED,
     PlantEventAction.PLANT_CODE_REMOVED: PLANT_CODE_REMOVED,
+    PlantEventAction.REGIME_CHANGED: {
+        "revision": INTEGER,
+        "operation": TEXT,
+        "origin": TEXT,
+        "row_count": INTEGER,
+    },
+    PlantEventAction.REGIME_EVIDENCE_RECORDED: {
+        "evidence_id": INTEGER,
+        "kind": TEXT,
+        "reference": TEXT,
+    },
 }
 
 CONSOLE_PLANT_EVENT_DETAILS: Mapping[str, frozenset[str]] = {
@@ -223,6 +234,8 @@ CONSOLE_PLANT_EVENT_DETAILS: Mapping[str, frozenset[str]] = {
     PlantEventAction.PLANT_CODE_PROPOSAL_WITHDRAWN: frozenset(PLANT_CODE_PROPOSAL_WITHDRAWN),
     PlantEventAction.PLANT_CODE_CHANGED: frozenset(PLANT_CODE_CHANGED),
     PlantEventAction.PLANT_CODE_REMOVED: frozenset(PLANT_CODE_REMOVED),
+    PlantEventAction.REGIME_CHANGED: frozenset({"revision", "operation", "origin", "row_count"}),
+    PlantEventAction.REGIME_EVIDENCE_RECORDED: frozenset({"evidence_id", "kind", "reference"}),
 }
 
 

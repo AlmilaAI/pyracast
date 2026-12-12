@@ -36,6 +36,12 @@ const PlantCode = dynamic(() =>
         sectionUnavailable,
     ),
 );
+const RegimeSection = dynamic(() =>
+    import("./regime-section").then(
+        (module) => module.RegimeSection,
+        sectionUnavailable,
+    ),
+);
 
 export function SettingsSection({
     plant,
@@ -66,6 +72,7 @@ export function SettingsSection({
     const editable = canManage && !region.edit_blocked_reason;
     const labels = {
         configuration: t("technicalDetails"),
+        sales: t("sales"),
         location: t("location"),
         reminders: t("emailReminders"),
     };
@@ -122,6 +129,16 @@ export function SettingsSection({
                             }
                         />
                     </>
+                ) : view === "sales" ? (
+                    <RegimeSection
+                        plant={plant}
+                        scope={scope}
+                        region={region}
+                        timezone={timezone}
+                        editable={editable}
+                        onSaved={onSaved}
+                        onChanged={onChanged}
+                    />
                 ) : view === "location" ? (
                     <RegionSettings
                         region={region}

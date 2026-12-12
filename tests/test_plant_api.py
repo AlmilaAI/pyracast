@@ -106,6 +106,8 @@ def test_settings_save_after_forecast_enrollment_adds_one_capacity_revision() ->
             "measurement_basis": "net_export",
             "mounting_type": "tracking",
             "production_start": "2025-01-01",
+            "licence_kind": "licensed",
+            "seller": "self",
         },
         content_type="application/json",
     )
@@ -170,6 +172,8 @@ def test_new_plant_forecast_reports_unavailable_history_without_rejecting_capaci
             "measurement_basis": "net_export",
             "mounting_type": "fixed",
             "production_start": plant_today(),
+            "licence_kind": "licensed",
+            "seller": "self",
         },
         content_type="application/json",
     )

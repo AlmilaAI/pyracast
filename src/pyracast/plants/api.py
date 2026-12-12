@@ -49,8 +49,11 @@ from pyracast.plants.production_changes import (
     change_production,
     preview_production,
 )
+from pyracast.plants.regime import RegimeConflictError, save_regime, with_latest_regime
+from pyracast.plants.regime_api import RegimeOperationInput
 from pyracast.plants.serializers import (
     CapacityOperationInput,
+    NewPlantInput,
     ObservationImport,
     ObservationImportOutput,
     PerformanceOutput,
@@ -59,7 +62,6 @@ from pyracast.plants.serializers import (
     PlantDaysOutput,
     PlantForecastOutput,
     PlantForecastQuery,
-    PlantInput,
     PlantOutput,
     PlantRevisionInput,
     ProductionCommitInput,
@@ -102,17 +104,17 @@ class PlantsView(ScopedView[Plant]):
     serializer_class = PlantOutput
 
     def get_queryset(self) -> QuerySet[Plant]:
-        return with_latest_capacity(self.plant_queryset())
+        return with_latest_regime(with_latest_capacity(self.plant_queryset()))
 
     @extend_schema(responses=PlantOutput(many=True))
     def get(self, _request: Request, **_kwargs: Any) -> Response:
         page = self.paginate_queryset(self.get_queryset())
         return self.get_paginated_response(PlantOutput(page, many=True).data)
 
-    @extend_schema(request=PlantInput, responses={201: PlantOutput})
+    @extend_schema(request=NewPlantInput, responses={201: PlantOutput})
     def post(self, request: Request, **kwargs: Any) -> Response:
         self.get_queryset()
-        data = PlantInput(data=request.data)
+        data = NewPlantInput(data=request.data)
         data.is_valid(raise_exception=True)
         eic = data.validated_data.get("eic", "")
         access = access_of(request._request)
@@ -123,6 +125,7 @@ class PlantsView(ScopedView[Plant]):
                 kwargs["region_id"],
                 data.parameters(),
                 data.capacity_values(),
+                regime=data.initial_regime(),
             )
             if eic:
                 propose_code(
@@ -172,6 +175,21 @@ class CapacityView(ScopedView[Plant]):
             CapacityConflictError, lambda stale: PlantOutput(stale.current).data
         ):
             plant = save_capacity(*scope, data.validated_data["revision"], data.change())
+        return Response(PlantOutput(plant).data)
+
+
+class RegimeView(ScopedView[Plant]):
+    serializer_class = PlantOutput
+
+    @extend_schema(request=RegimeOperationInput, responses={200: PlantOutput, 409: PlantConflict})
+    def post(self, request: Request, **_kwargs: Any) -> Response:
+        scope = self.scope()
+        data = RegimeOperationInput(data=request.data)
+        data.is_valid(raise_exception=True)
+        with current_on_conflict(
+            RegimeConflictError, lambda stale: PlantOutput(stale.current).data
+        ):
+            plant = save_regime(*scope, data.validated_data["revision"], data.change())
         return Response(PlantOutput(plant).data)
 
 

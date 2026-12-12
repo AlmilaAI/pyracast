@@ -175,6 +175,8 @@ def submit(
             "production_start": start,
             "mounting_type": "fixed",
             "eic": eic,
+            "licence_kind": "licensed",
+            "seller": "self",
         },
         content_type="application/json",
     )
@@ -285,6 +287,20 @@ def plant_review(plant: Plant) -> str:
 
 
 def approve(plant: Plant, client: Client) -> None:
+    from pyracast.plants.models import PlantRegime, PlantRegimeEvidence
+
+    if (
+        PlantRegime.objects.filter(plant=plant).exists()
+        and not PlantRegimeEvidence.objects.filter(plant=plant).exists()
+    ):
+        PlantRegimeEvidence.objects.create(
+            plant=plant,
+            kind="epdk_licence",
+            reference="EIC-TEST",
+            note="",
+            checked_by=User.objects.filter(is_superuser=True).earliest("pk"),
+            checked_at=NOW,
+        )
     response = client.post(plant_review(plant), site_free_approval(plant.region))
     assert response.status_code == 302, response.content
     plant.refresh_from_db()
@@ -474,6 +490,8 @@ def test_console_add_records_the_final_declaration_without_a_directory_read(
             "mounting_type": "fixed",
             "production_start": START.isoformat(),
             "eic": f" {EIC.lower()} ",
+            "licence_kind": "licensed",
+            "seller": "self",
         },
     )
     assert response.status_code == 302, response.content

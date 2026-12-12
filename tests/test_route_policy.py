@@ -334,7 +334,12 @@ def test_operations_document_the_refusals_their_policy_allows() -> None:
     error = {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
     conflicts = [
         {"application/json": {"schema": {"$ref": f"#/components/schemas/{name}"}}}
-        for name in ("IncidentConflict", "PlantCodeConflict", "PlantConflict")
+        for name in (
+            "IncidentConflict",
+            "MarketParticipantConflict",
+            "PlantCodeConflict",
+            "PlantConflict",
+        )
     ]
     candidate_conflict = {
         "application/json": {"schema": {"$ref": "#/components/schemas/OutageCandidateConflict"}}
@@ -363,6 +368,7 @@ def test_operations_document_the_refusals_their_policy_allows() -> None:
     }
     for name in (
         "IncidentConflict",
+        "MarketParticipantConflict",
         "OutageCandidateConflict",
         "PlantCodeConflict",
         "PlantConflict",

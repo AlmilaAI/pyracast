@@ -917,6 +917,10 @@ test("a refused duplicate location offers to open the plant that holds it", asyn
     );
     await openWizard(page);
     await page.getByRole("button", { name: "Continue", exact: true }).click();
+    await page.getByRole("radio", { name: "Licensed", exact: true }).check();
+    await page
+        .getByRole("radio", { name: "The plant's own company", exact: true })
+        .check();
     const mounting = page.getByRole("radio", { name: "Single-axis tracking" });
     await expect(mounting).toBeVisible();
     await mounting.check();
@@ -1052,6 +1056,10 @@ for (const role of ["admin", "viewer"] as const)
     });
 
 async function fillDeclaration(root: Page | Locator) {
+    await root.getByRole("radio", { name: "Licensed", exact: true }).check();
+    await root
+        .getByRole("radio", { name: "The plant's own company", exact: true })
+        .check();
     await root.getByRole("radio", { name: "Single-axis tracking" }).check();
     await root.getByLabel("Panel capacity (MWp)").fill("5");
     await root.getByLabel("Grid export limit (MW)", { exact: true }).fill("4");
@@ -1354,6 +1362,8 @@ const labels = {
         latitude: "Latitude (°)",
         longitude: "Longitude (°)",
         continue: "Continue",
+        licensed: "Licensed",
+        selfSeller: "The plant's own company",
         capacity: "Panel capacity (MWp)",
         submit: "Send for approval",
         mounting: "Single-axis tracking",
@@ -1368,6 +1378,8 @@ const labels = {
         latitude: "Enlem (°)",
         longitude: "Boylam (°)",
         continue: "Devam et",
+        licensed: "Lisanslı",
+        selfSeller: "Santralin kendi şirketi",
         capacity: "Panel kurulu gücü (MWp)",
         submit: "Onaya gönder",
         mounting: "Tek eksenli takip",
@@ -1435,6 +1447,18 @@ for (const language of ["en", "tr"] as const)
                             exact: true,
                         })
                         .click();
+                    await page
+                        .getByRole("radio", {
+                            name: text.licensed,
+                            exact: true,
+                        })
+                        .check();
+                    await page
+                        .getByRole("radio", {
+                            name: text.selfSeller,
+                            exact: true,
+                        })
+                        .check();
                     await page
                         .getByRole("radio", { name: text.mounting })
                         .check();

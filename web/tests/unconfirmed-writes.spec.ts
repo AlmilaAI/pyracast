@@ -1579,6 +1579,15 @@ for (const language of ["en", "tr"] as const)
         await page
             .getByRole("button", { name: "Continue", exact: true })
             .click();
+        await page
+            .getByRole("radio", { name: "Licensed", exact: true })
+            .check();
+        await page
+            .getByRole("radio", {
+                name: "The plant's own company",
+                exact: true,
+            })
+            .check();
         await page.getByRole("radio", { name: "Single-axis tracking" }).check();
         await page.getByLabel("Panel capacity (MWp)").fill("5");
         await page.getByLabel("Grid export limit (MW)").fill("4");

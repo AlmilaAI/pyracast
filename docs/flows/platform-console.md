@@ -30,3 +30,6 @@ platform settings and read records; it lives in `src/pyracast/platform_admin`.
   enabled code again (while no other code's proposal is open) require a current approved configuration. Ordinary
   code changes and withdrawing another code's proposal on an approved plant go through an editing support visit
   ([support-visit](support-visit.md)).
+- The plant review page displays the plant's Licence and sales rows, regulatory warnings, derived 10-year
+  unlicensed purchase phase, consumption sites and workspace market participant details. Platform administrators
+  record documentary regime evidence and correct an unlicensed plant's grid level directly from the review page.
