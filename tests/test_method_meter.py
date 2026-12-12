@@ -653,3 +653,95 @@ def test_editing_a_stop_to_unknown_before_the_slot_restores_its_training_hour(
     expected = [(hour, "outage" if hour == outage_start else "valid") for hour in hours]
     assert [(row.starts_at, row.quality) for row in measured] == expected
     assert [(row.starts_at, row.quality) for row in production.selection.effective] == expected
+
+
+def test_select_plant_meter_fetches_code_run_starts_in_one_query_across_configurations(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+
+    from pyracast.accounts.authorization import Member
+    from pyracast.epias import EpiasPlant
+    from pyracast.plants.models import PlantConfiguration
+    from pyracast.plants.operations import revise_plant
+    from pyracast.plants.parameters import PlantParameters
+    from tests.support.metering import FixtureClient, connect
+    from tests.support.plant_operations import make_plant
+
+    run_one = EpiasPlant(101, "40W0000000000014", "Run One", "Solar")
+    run_two = EpiasPlant(202, "40W000000000123R", "Run Two", "Solar")
+
+    class TwoRunClient(FixtureClient):
+        def list_plants(self, *, deadline: float | None = None) -> tuple[EpiasPlant, ...]:
+            return (run_one, run_two)
+
+    client = TwoRunClient()
+    monkeypatch.setattr(timezone, "now", lambda: SLOT)
+    system, plant = make_plant(monkeypatch, label="t8-meter-queries")
+    connect(plant, system.admin, client, identity=run_one)
+    plant.refresh_from_db()
+    cfg = plant.current_configuration
+    assert cfg is not None
+    start, end = local_day_bounds(DAY, cfg.timezone)
+
+    def count_queries() -> tuple[int, int]:
+        with CaptureQueriesContext(connection) as queries:
+            select_plant_meter(plant, start, end, SLOT)
+        rev_queries = sum(
+            'FROM "metering_epiasconnectionrevision"' in query["sql"]
+            and 'FROM "metering_epiassnapshot"' not in query["sql"]
+            for query in queries.captured_queries
+        )
+        return len(queries.captured_queries), rev_queries
+
+    one_cfg_total, one_cfg_rev = count_queries()
+    assert one_cfg_rev == 1
+
+    # Add four technical revisions sharing the same positive code run.
+    for _ in range(4):
+        plant.refresh_from_db()
+        current = plant.current_configuration
+        assert current is not None
+        params = PlantParameters.of(plant.name, current)
+        revise_plant(
+            Member(system.member),
+            system.tenant.pk,
+            system.region.pk,
+            plant.pk,
+            PlantParameters(
+                name=params.name,
+                production_start=params.production_start - timedelta(days=1),
+                measurement_basis=params.measurement_basis,
+            ),
+            expected_revision=plant.parameters_revision,
+        )
+    assert PlantConfiguration.objects.filter(plant=plant, code_run=1).count() == 5
+
+    five_cfg_total, five_cfg_rev = count_queries()
+    assert five_cfg_rev == 1
+    assert five_cfg_total == one_cfg_total
+
+    # Switch to a second code run and revise again so configurations span two positive runs.
+    connect(plant, system.admin, client, identity=run_two)
+    plant.refresh_from_db()
+    current = plant.current_configuration
+    assert current is not None
+    params = PlantParameters.of(plant.name, current)
+    revise_plant(
+        Member(system.member),
+        system.tenant.pk,
+        system.region.pk,
+        plant.pk,
+        PlantParameters(
+            name=params.name,
+            production_start=params.production_start - timedelta(days=1),
+            measurement_basis=params.measurement_basis,
+        ),
+        expected_revision=plant.parameters_revision,
+    )
+    assert PlantConfiguration.objects.filter(plant=plant).count() == 7
+
+    two_runs_total, two_runs_rev = count_queries()
+    assert two_runs_rev == 1
+    assert two_runs_total == one_cfg_total

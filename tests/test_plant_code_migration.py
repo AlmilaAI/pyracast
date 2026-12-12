@@ -1,13 +1,14 @@
 import json
 from datetime import UTC, date, datetime, timedelta
+from decimal import Decimal
 from importlib import import_module
-from typing import Any
+from typing import Any, cast
 
 import httpx
 import pytest
 from django.apps import apps
 from django.contrib.auth.models import User
-from django.db import connection
+from django.db import connection, transaction
 from django.db.migrations.loader import MigrationLoader
 from django.test import Client
 from django.utils import timezone
@@ -25,7 +26,9 @@ from pyracast.metering.official_schedules import (
     official_schedule_hours,
 )
 from pyracast.orchestration.waiting_steps import WaitingStep, waiting_steps
+from pyracast.plants.calibration_data import build_calibration_dataset
 from pyracast.plants.models import (
+    CalibrationRun,
     MeasurementBasis,
     Plant,
     PlantConfiguration,
@@ -1469,3 +1472,202 @@ def test_classify_counts_distinct_plant_hour_buckets_for_run0_fallback(
     ) == (4, 4, 1)
 
     forward()
+
+
+@pytest.mark.usefixtures("leaf")
+def test_migrated_calibration_preserves_pre_connection_observations_after_code_run_upgrade(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
+    metering_before, _, _ = _find_migrations()
+    clear_migration_rows()
+    hist_apps = migrate_schema(PLANTS_BEFORE, metering_before)
+    try:
+        tenant = hist_apps.get_model("accounts", "Tenant")._default_manager.create(name="CalUp Co")
+        member = hist_apps.get_model("auth", "User")._default_manager.create(username="cal-member")
+        admin = hist_apps.get_model("auth", "User")._default_manager.create(
+            username="cal-admin", is_staff=True, is_superuser=True
+        )
+        region, plant, cfg1 = _seed_plant(hist_apps, tenant, member, 1, eic="")
+        account = hist_apps.get_model("connections", "ProviderAccount")._default_manager.create(
+            provider="fixture", external_account_id="cal-up-acct"
+        )
+        binding = hist_apps.get_model("connections", "SiteBinding")._default_manager.create(
+            region_id=region.pk,
+            provider_account_id=account.pk,
+            region_revision=1,
+            latitude=region.latitude,
+            longitude=region.longitude,
+            timezone=region.timezone,
+            site_id="cal-up-site",
+            capacity_kw=10000.0,
+            dc_capacity_kw=10000.0,
+            losses_percent=0.0,
+        )
+        cfg2 = hist_apps.get_model("plants", "PlantConfiguration")._default_manager.create(
+            plant_id=plant.pk,
+            region_id=region.pk,
+            binding_id=binding.pk,
+            region_revision=1,
+            latitude=region.latitude,
+            longitude=region.longitude,
+            timezone=region.timezone,
+            created_by_id=member.pk,
+            revision=2,
+            production_start=date(2025, 10, 23),
+            measurement_basis=MeasurementBasis.NET_EXPORT,
+            eic=VALID_CODES[0],
+        )
+        hist_apps.get_model("plants", "Plant")._default_manager.filter(pk=plant.pk).update(
+            current_configuration_id=cfg2.pk
+        )
+        capacity = hist_apps.get_model("plants", "PlantCapacity")._default_manager.create(
+            plant_id=plant.pk,
+            revision=1,
+            recorded_at=datetime(2026, 10, 1, 0, 0, tzinfo=UTC),
+            actor_id=member.pk,
+            origin="workspace",
+        )
+        with transaction.atomic():
+            cap_row = hist_apps.get_model("plants", "PlantCapacityRow")._default_manager.create(
+                capacity_id=capacity.pk,
+                entry=1,
+                first_day=date(2025, 10, 23),
+                export_limit_mw=10.0,
+                dc_capacity_mw=10.0,
+                inverter_capacity_mw=10.0,
+                inverter_station_count=None,
+            )
+            hist_apps.get_model("plants", "PlantCapacityArray")._default_manager.create(
+                row_id=cap_row.pk,
+                position=1,
+                dc_share=Decimal("1"),
+                placement="ground",
+                mount="fixed",
+                tilt=30.0,
+                azimuth=180.0,
+            )
+
+        obs_day = date(2026, 11, 2)
+        day_start, day_end = local_day_bounds(obs_day, TIMEZONE.key)
+        h10 = day_start + timedelta(hours=10)
+        h11 = h10 + timedelta(hours=1)
+        h12 = h11 + timedelta(hours=1)
+        h13 = h12 + timedelta(hours=1)
+        h14 = h13 + timedelta(hours=1)
+        cutoff = h14 + timedelta(hours=1)
+        obs_mgr = hist_apps.get_model("plants", "ProductionObservation")._default_manager
+        monkeypatch.setattr(timezone, "now", lambda: cutoff - timedelta(hours=2))
+        obs_earlier = obs_mgr.create(
+            plant_id=plant.pk,
+            configuration_id=cfg1.pk,
+            starts_at=h10,
+            ends_at=h11,
+            energy_mwh=1.5,
+            source="operator",
+            recorded_by_id=member.pk,
+        )
+        monkeypatch.setattr(timezone, "now", lambda: cutoff - timedelta(hours=1))
+        obs_pre1 = obs_mgr.create(
+            plant_id=plant.pk,
+            configuration_id=cfg2.pk,
+            starts_at=h11,
+            ends_at=h12,
+            energy_mwh=2.1,
+            source="operator",
+            recorded_by_id=member.pk,
+        )
+        monkeypatch.setattr(timezone, "now", lambda: cutoff - timedelta(minutes=30))
+        obs_pre2 = obs_mgr.create(
+            plant_id=plant.pk,
+            configuration_id=cfg2.pk,
+            starts_at=h12,
+            ends_at=h13,
+            energy_mwh=2.4,
+            source="operator",
+            recorded_by_id=member.pk,
+        )
+        monkeypatch.setattr(timezone, "now", lambda: cutoff)
+        cal_run = hist_apps.get_model("plants", "CalibrationRun")._default_manager.create(
+            plant_id=plant.pk,
+            capacity_id=capacity.pk,
+            configuration_id=cfg2.pk,
+            binding_id=binding.pk,
+            requested_by_id=member.pk,
+            cutoff_at=cutoff,
+            window_start=obs_day,
+            window_end=obs_day,
+            observation_id_cutoff=obs_pre2.pk,
+            production_snapshot_ids=[],
+            reference_snapshot_ids={},
+            incident_revision_ids=[],
+        )
+        monkeypatch.setattr(timezone, "now", lambda: cutoff + timedelta(hours=1))
+        obs_late = obs_mgr.create(
+            plant_id=plant.pk,
+            configuration_id=cfg2.pk,
+            starts_at=h13,
+            ends_at=h14,
+            energy_mwh=2.9,
+            source="operator",
+            recorded_by_id=member.pk,
+        )
+        monkeypatch.setattr(timezone, "now", lambda: NOW)
+        # First connection lands strictly AFTER the calibration cutoff.
+        conn = hist_apps.get_model("metering", "EpiasConnection")._default_manager.create(
+            plant_id=plant.pk,
+            provider_plant_id=501,
+            eic=VALID_CODES[0],
+            name="CalUp Plant",
+            enabled=True,
+            revision=1,
+            connected_by_id=admin.pk,
+        )
+        hist_apps.get_model("metering", "EpiasConnectionRevision")._default_manager.create(
+            connection_id=conn.pk,
+            revision=1,
+            meter_period_start=1,
+            provider_plant_id=501,
+            eic=VALID_CODES[0],
+            connected_at=cutoff + timedelta(hours=2),
+        )
+
+        # Pre-upgrade selection was strictly configuration-scoped up to cutoff and watermark.
+        before_ids = list(
+            obs_mgr.filter(
+                configuration_id=cfg2.pk,
+                is_current=True,
+                is_reverted=False,
+                created_at__lte=cutoff,
+                ends_at__lte=cutoff,
+                pk__lte=obs_pre2.pk,
+                starts_at__lt=day_end,
+                ends_at__gt=day_start,
+            )
+            .order_by("starts_at", "pk")
+            .values_list("pk", flat=True)
+        )
+        assert before_ids == [obs_pre1.pk, obs_pre2.pk]
+        assert obs_earlier.pk not in before_ids
+        assert obs_late.pk not in before_ids
+
+        forward()
+
+        upgraded_cfg = PlantConfiguration.objects.get(pk=cfg2.pk)
+        upgraded_run = CalibrationRun.objects.select_related("binding", "capacity").get(
+            pk=cal_run.pk
+        )
+        assert upgraded_cfg.code_run == 1
+        assert list(
+            ProductionObservation.objects.filter(pk__in=before_ids).values_list(
+                "code_run", flat=True
+            )
+        ) == [1, 1]
+        assert upgraded_run.code_run is None
+
+        dataset = build_calibration_dataset(upgraded_run, upgraded_cfg)
+        after_entries = cast(list[dict[str, Any]], dataset.manifest["observations"])
+        after_ids = [entry["observation_id"] for entry in after_entries]
+        assert after_ids == before_ids
+    finally:
+        forward()
