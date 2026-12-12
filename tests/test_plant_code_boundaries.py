@@ -91,8 +91,8 @@ from tests.support.metering import connect
 pytestmark = pytest.mark.django_db(transaction=True)
 
 
-@pytest.fixture(autouse=True)
-def _fixed_now(monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.fixture
+def fixed_now(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(timezone, "now", lambda: NOW)
 
 
@@ -945,6 +945,7 @@ def test_metering_operations_boundaries() -> None:
         assert locked_metering_plant(plant.pk) is None
 
 
+@pytest.mark.usefixtures("fixed_now")
 def test_lookup_worker_failure_and_race_boundaries() -> None:
     member, plant, op = _make_approved_plant("LookupBoundary")
     now = timezone.now()
@@ -1388,6 +1389,7 @@ def test_platform_cannot_queue_manual_selection_on_found_or_non_selectable_propo
         assert not EicVerification.objects.filter(lookup=prop).exists()
 
 
+@pytest.mark.usefixtures("fixed_now")
 def test_disconnecting_current_code_preserves_verified_choice_and_review_of_replacement_code() -> (
     None
 ):
@@ -1491,6 +1493,7 @@ def test_disconnecting_current_code_preserves_verified_choice_and_review_of_repl
     assert prop_a.manual_candidates == [{"directory": "realtime", "id": 71, "name": "Solar A"}]
 
 
+@pytest.mark.usefixtures("fixed_now")
 def test_disconnecting_current_code_cancels_queued_verification_of_replacement_code() -> None:
     # Case 1: Disconnect before the worker claims replacement B's queued verification.
     member, plant, op = _make_approved_plant("DisconnectCancelsQueuedB")
@@ -1626,6 +1629,7 @@ def test_disconnecting_current_code_cancels_queued_verification_of_replacement_c
     assert (conn2.enabled, conn2.reconnect_required) == (False, True)
 
 
+@pytest.mark.usefixtures("fixed_now")
 def test_manual_provider_failure_requires_explicit_platform_resolution_after_retry() -> None:
     member, plant, op = _make_approved_plant("ManualProviderRetry")
     now = timezone.now()
@@ -1886,6 +1890,7 @@ def test_connect_epias_without_proposal_id_refuses_when_proposal_is_open() -> No
     )
 
 
+@pytest.mark.usefixtures("fixed_now")
 def test_disconnect_after_queued_verification_preserves_manual_error_on_matched_replacement() -> (
     None
 ):
@@ -2020,6 +2025,7 @@ def test_disconnect_after_queued_verification_preserves_manual_error_on_matched_
     assert verified.proposal.review_reason == "verified_choice"
 
 
+@pytest.mark.usefixtures("fixed_now")
 def test_duplicate_retry_while_manual_error_lookup_is_in_flight_applies_result_once() -> None:
     member, plant, op = _make_approved_plant("DuplicateRetryInFlight")
     propose_code(

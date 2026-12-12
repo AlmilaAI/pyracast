@@ -1,5 +1,6 @@
 import math
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace as dc_replace
 from datetime import date, datetime, timedelta
 from threading import Barrier
 from typing import Any, cast
@@ -25,8 +26,12 @@ from pyracast.metering.models import (
     EpiasSourceKind,
 )
 from pyracast.method_forecasts.plan_replay import verified_plan_replays
+from pyracast.plants import production as production_module
 from pyracast.plants.activation import activate_calibration
 from pyracast.plants.measurements import (
+    MeasurementSelection,
+    ProductionMeasurements,
+    RevertPreviewIndex,
     latest_measurement_day,
     production_identity_current,
     select_measurements,
@@ -34,6 +39,7 @@ from pyracast.plants.measurements import (
     select_production_measurements,
 )
 from pyracast.plants.models import Plant, PlantConfiguration, ProductionObservation
+from pyracast.plants.observations import run_values
 from pyracast.plants.operations import revise_plant
 from pyracast.plants.parameters import PlantParameters
 from pyracast.plants.performance import plant_production_comparison
@@ -1297,12 +1303,53 @@ def test_production_interval_output_reports_revert_effective_for_all_three_outco
         (datetime.fromisoformat(row["starts_at"]), datetime.fromisoformat(row["ends_at"])): row
         for row in after_response.json()["intervals"]
     }
-    assert after_by_slot[(slot10, slot11)]["effective"]["energy_mwh"] == 2.0
-    assert after_by_slot[(slot10, slot11)]["effective"]["source_kind"] == "manual"
-    assert after_by_slot[(slot11, slot12)]["effective"]["energy_mwh"] == 2.5
-    assert after_by_slot[(slot11, slot12)]["effective"]["source_kind"] == "manual"
-    assert after_by_slot[(slot12, slot13)]["effective"]["energy_mwh"] == 3.0
-    assert after_by_slot[(slot12, slot13)]["effective"]["source_kind"] == "realtime_generation"
+
+    def projected_from_history(slot: tuple[datetime, datetime]) -> dict[str, Any]:
+        row = after_by_slot[slot]
+        effective = row["effective"]
+        assert effective is not None
+        return {
+            "starts_at": datetime.fromisoformat(row["starts_at"]),
+            "ends_at": datetime.fromisoformat(row["ends_at"]),
+            "energy_mwh": effective["energy_mwh"],
+            "quality": effective["quality"],
+            "source_kind": "earlier_entered" if effective["source_kind"] == "manual" else "meter",
+            "provisional": effective["provisional"],
+        }
+
+    def projected_from_preview(outcome: dict[str, Any]) -> list[dict[str, Any]]:
+        return [
+            {
+                "starts_at": datetime.fromisoformat(item["starts_at"]),
+                "ends_at": datetime.fromisoformat(item["ends_at"]),
+                "energy_mwh": item["energy_mwh"],
+                "quality": item["quality"],
+                "source_kind": item["source_kind"],
+                "provisional": item["provisional"],
+            }
+            for item in outcome["intervals"]
+        ]
+
+    # Post-write effective intervals match preview bounds, energy, quality, provisional flag
+    # and mapped source category; history-only fields are asserted separately.
+    assert [projected_from_history((slot10, slot11))] == projected_from_preview(revert10)
+    assert [projected_from_history((slot11, slot12))] == projected_from_preview(revert11)
+    assert [projected_from_history((slot12, slot13))] == projected_from_preview(revert12)
+    assert (
+        after_by_slot[(slot10, slot11)]["effective"]["source"],
+        after_by_slot[(slot10, slot11)]["effective"]["source_kind"],
+        after_by_slot[(slot10, slot11)]["effective"]["aggregated"],
+    ) == ("meter", "manual", False)
+    assert (
+        after_by_slot[(slot11, slot12)]["effective"]["source"],
+        after_by_slot[(slot11, slot12)]["effective"]["source_kind"],
+        after_by_slot[(slot11, slot12)]["effective"]["aggregated"],
+    ) == ("meter", "manual", False)
+    assert (
+        after_by_slot[(slot12, slot13)]["effective"]["source"],
+        after_by_slot[(slot12, slot13)]["effective"]["source_kind"],
+        after_by_slot[(slot12, slot13)]["effective"]["aggregated"],
+    ) == ("realtime_generation", "realtime_generation", False)
     assert after_by_slot[(slot13, slot14)]["effective"] is None
     assert after_by_slot[(slot14, slot14_30)]["effective"] is None
 
@@ -1501,13 +1548,26 @@ def test_revert_effective_preserves_actual_bounds_for_half_hour_offset_and_parti
         (datetime.fromisoformat(row["starts_at"]), datetime.fromisoformat(row["ends_at"])): row
         for row in after.json()["intervals"]
     }
-    assert after_by_slot[(h09, h10)]["effective"]["energy_mwh"] == 3.0
-    assert after_by_slot[(h10, h11)]["effective"]["energy_mwh"] == 4.0
-    assert after_by_slot[(h11, h12)]["effective"]["energy_mwh"] == 3.5
-    assert after_by_slot[(h12, h12_30)]["effective"]["energy_mwh"] == 1.25
+
+    def post_write_tuple(slot: tuple[datetime, datetime]) -> tuple[Any, ...]:
+        row = after_by_slot[slot]
+        effective = row["effective"]
+        assert effective is not None
+        return (
+            datetime.fromisoformat(row["starts_at"]),
+            datetime.fromisoformat(row["ends_at"]),
+            effective["energy_mwh"],
+            effective["quality"],
+            "earlier_entered" if effective["source_kind"] == "manual" else "meter",
+            effective["provisional"],
+        )
+
+    assert [post_write_tuple((h09, h10)), post_write_tuple((h10, h11))] == restored((h09_30, h10_30))
+    assert [post_write_tuple((h11, h12))] == restored((h11_30, h12))
+    assert [post_write_tuple((h12, h12_30))] == restored((h12, h13))
+    assert [post_write_tuple((h13, h14))] == restored((h13, h13_30))
     assert after_by_slot[(h12, h12_30)]["effective"]["source_kind"] == "manual"
     assert after_by_slot[(h12_30, h13)]["effective"] is None
-    assert after_by_slot[(h13, h14)]["effective"]["energy_mwh"] == 2.25
     assert after_by_slot[(h13, h14)]["effective"]["source_kind"] == "manual"
     assert after_by_slot[(h14, h14_30)]["effective"] is None
     assert after_by_slot[(h15, h15_30)]["effective"] is None
@@ -1639,6 +1699,162 @@ def test_production_history_31_day_revert_preview_preserves_boundary_and_half_ho
     assert last_outcome is not None
     assert len(last_outcome["intervals"]) == 1
     assert last_outcome["intervals"][0]["energy_mwh"] == pytest.approx(1.0 + 743 * 0.001)
+
+    # Deterministic work-growth check: 8x larger window (3 days -> 24 days) must scale sub-quadratically
+    # rather than O(N^2) or O(N^3) per correction across production_history and RevertPreviewIndex.
+    class _CountedDatetime(datetime):
+        counter: list[int]
+
+        @classmethod
+        def wrap(cls, value: datetime, counter: list[int]) -> "_CountedDatetime":
+            wrapped = cls(
+                value.year,
+                value.month,
+                value.day,
+                value.hour,
+                value.minute,
+                value.second,
+                value.microsecond,
+                value.tzinfo,
+                fold=value.fold,
+            )
+            wrapped.counter = counter
+            return wrapped
+
+        def __lt__(self, other: datetime) -> bool:
+            self.counter[0] += 1
+            return super().__lt__(other)
+
+        def __le__(self, other: datetime) -> bool:
+            self.counter[0] += 1
+            return super().__le__(other)
+
+        def __gt__(self, other: datetime) -> bool:
+            self.counter[0] += 1
+            return super().__gt__(other)
+
+        def __ge__(self, other: datetime) -> bool:
+            self.counter[0] += 1
+            return super().__ge__(other)
+
+        def __eq__(self, other: object) -> bool:
+            if isinstance(other, datetime):
+                self.counter[0] += 1
+            return super().__eq__(other)
+
+        def __ne__(self, other: object) -> bool:
+            if isinstance(other, datetime):
+                self.counter[0] += 1
+            return super().__ne__(other)
+
+        def __hash__(self) -> int:
+            return super().__hash__()
+
+    def counted_history_comparisons(days: int) -> int:
+        counter = [0]
+
+        def wrap_obs(obs: ProductionObservation) -> ProductionObservation:
+            obs.starts_at = _CountedDatetime.wrap(obs.starts_at, counter)
+            obs.ends_at = _CountedDatetime.wrap(obs.ends_at, counter)
+            return obs
+
+        def instrument_selection(
+            p: Plant,
+            cfg: PlantConfiguration | None,
+            start: datetime,
+            end: datetime,
+            cutoff: datetime,
+        ) -> ProductionMeasurements:
+            raw = select_production_measurements(p, cfg, start, end, cutoff)
+            heads = [wrap_obs(row) for row in raw.heads]
+            eligible = tuple(wrap_obs(row) for row in raw.eligible_manual)
+            providers = [
+                dc_replace(
+                    row,
+                    starts_at=_CountedDatetime.wrap(row.starts_at, counter),
+                    ends_at=_CountedDatetime.wrap(row.ends_at, counter),
+                )
+                for row in raw.selection.providers
+            ]
+            effective = [
+                dc_replace(
+                    row,
+                    starts_at=_CountedDatetime.wrap(row.starts_at, counter),
+                    ends_at=_CountedDatetime.wrap(row.ends_at, counter),
+                )
+                for row in raw.selection.effective
+            ]
+            return ProductionMeasurements(
+                heads,
+                MeasurementSelection(effective, providers, raw.selection.snapshot_ids),
+                eligible,
+                raw.incidents,
+            )
+
+        with monkeypatch.context() as scoped:
+            scoped.setattr(
+                production_module, "select_production_measurements", instrument_selection
+            )
+            counted = production_history(
+                plant,
+                start_date=start_day,
+                end_date=start_day + timedelta(days=days - 1),
+                native_intervals=True,
+            )
+            assert len(counted["intervals"]) == days * 24 + 1
+        return counter[0]
+
+    small_work = counted_history_comparisons(3)
+    large_work = counted_history_comparisons(24)
+    # 8x input growth: O(N log N) stays well under 18x; an O(N^2) per-slot scan exceeds 60x.
+    assert large_work / small_work < 18
+
+    def counted_index_and_run_values(hours: int) -> int:
+        counter = [0]
+        obs_rows: list[ProductionObservation] = []
+        for idx in range(hours):
+            slot = range_start + timedelta(hours=idx)
+            slot_end = slot + timedelta(hours=1)
+            obs_rows.append(
+                ProductionObservation(
+                    id=idx + 1,
+                    plant=plant,
+                    configuration=cfg0,
+                    code_run=0,
+                    starts_at=_CountedDatetime.wrap(slot, counter),
+                    ends_at=_CountedDatetime.wrap(slot_end, counter),
+                    energy_mwh=1.0,
+                    quality="valid",
+                    source="operator",
+                    recorded_by=system.member,
+                    is_current=True,
+                    is_reverted=False,
+                )
+            )
+            obs_rows.append(
+                ProductionObservation(
+                    id=hours + idx + 1,
+                    plant=plant,
+                    configuration=cfg1,
+                    code_run=1,
+                    starts_at=_CountedDatetime.wrap(slot, counter),
+                    ends_at=_CountedDatetime.wrap(slot_end, counter),
+                    energy_mwh=5.0,
+                    quality="valid",
+                    source="operator",
+                    recorded_by=system.member,
+                    is_current=True,
+                    is_reverted=False,
+                )
+            )
+        assert len(run_values(obs_rows, 1)) == hours
+        index = RevertPreviewIndex(1, obs_rows, (), ())
+        for row in obs_rows:
+            if row.code_run == 1:
+                assert len(index.overlapping_after_revert(row.id, row.starts_at, row.ends_at)) == 1
+        return counter[0]
+
+    assert counted_index_and_run_values(512) / counted_index_and_run_values(64) < 18
 
 
 def test_direct_undo_refuses_when_settlement_changes_displayed_outcome_and_preserves_replay(

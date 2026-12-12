@@ -7,6 +7,7 @@ from email.message import Message
 from io import BytesIO, StringIO
 from pathlib import Path
 from typing import Any
+from uuid import uuid4
 
 import pytest
 from allauth.mfa.models import Authenticator
@@ -24,7 +25,7 @@ from pyracast.accounts.authorization import Member as WorkspaceMember
 from pyracast.accounts.invitations import compose_invitation, invitation_digest
 from pyracast.accounts.models import Membership, SupportVisit, WorkspaceInvitation
 from pyracast.change_requests.models import ChangeRequest
-from pyracast.change_requests.operations import reject_request
+from pyracast.change_requests.operations import reject_request, submit_production
 from pyracast.connections.models import ProviderAccount, SiteBinding
 from pyracast.connections.secrets import encrypt_secret
 from pyracast.epias import EpiasPlant
@@ -1494,10 +1495,6 @@ def test_revert_effective_carries_only_the_post_undo_value_and_source(
                     assert hidden not in encoded, (surface, hidden)
 
     # A member revert proposal covering slot09 must likewise never expose the stored manual source.
-    from uuid import uuid4
-
-    from pyracast.change_requests.operations import submit_production
-
     proposal = submit_production(
         WorkspaceMember(case.proposer),
         system.tenant.pk,
