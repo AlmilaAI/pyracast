@@ -646,7 +646,7 @@ def test_migrated_tracker_plant_produces_identical_forecasts_outage_caps_and_ema
                 "latitude": 39.0,
                 "longitude": 35.0,
                 "mount_card": "tracker",
-                "production_start": "2025-10-23",
+                "production_start": HISTORY_FROM.isoformat(),
                 "dc_capacity_mw": 130.48,
                 "permitted_power_mw": 100.0,
                 "licence_choice": "licensed",

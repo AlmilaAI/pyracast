@@ -139,7 +139,7 @@ def test_location_change_refusals_answer_their_own_codes() -> None:
         ({"eic": "123"}, "eic"),
         ({"latitude": True}, "latitude"),
         ({"latitude": 52.52, "longitude": 13.405}, "latitude"),
-        ({"mounting_type": "unknown"}, "mounting_type"),
+        ({"mount_card": "unknown"}, "mount_card"),
     ],
 )
 def test_site_input_errors_name_the_rejected_field(updates: dict[str, Any], field: str) -> None:
@@ -148,12 +148,14 @@ def test_site_input_errors_name_the_rejected_field(updates: dict[str, Any], fiel
         "name": "New plant",
         "latitude": 41.5,
         "longitude": 33.5,
+        "mount_card": "ground_fixed",
+        "direction": "south",
         "dc_capacity_mw": 120,
-        "export_limit_mw": 100,
-        "mounting_type": "fixed",
+        "permitted_power_mw": 100,
         "production_start": "2025-10-23",
-        "licence_kind": "licensed",
+        "licence_choice": "licensed",
         "seller": "self",
+        "site_equipment": "none",
     }
     response = post(
         signed_in(system.member), f"/api/tenants/{system.tenant.pk}/sites/", {**site, **updates}
