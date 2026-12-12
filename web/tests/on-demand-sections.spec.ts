@@ -737,7 +737,21 @@ test("the CSV importer loads only when its disclosure opens and keeps its file a
     page,
 }) => {
     await mockPlant(page);
-    const bodies = scriptBodies(page);
+    const startedBeforeOpen: string[] = [];
+    const startedAfterOpen: string[] = [];
+    let opened = false;
+    page.on("request", (request) => {
+        if (request.resourceType() !== "script") return;
+        (opened ? startedAfterOpen : startedBeforeOpen).push(request.url());
+    });
+    const responses: Promise<{ url: string; body: string }>[] = [];
+    page.on("response", (response) => {
+        if (response.request().resourceType() === "script") {
+            const url = response.request().url();
+            responses.push(response.text().then((body) => ({ url, body })));
+        }
+    });
+
     await page.goto("/app/w/1/plants/11/production/");
     const summary = page.getByRole("button", {
         name: "Import CSV",
@@ -745,16 +759,19 @@ test("the CSV importer loads only when its disclosure opens and keeps its file a
     });
     await expect(summary).toBeVisible();
     await expect(page.getByLabel("CSV file", { exact: true })).toHaveCount(0);
-    expect(
-        (await Promise.all(bodies)).some(readingTexts("ProductionImport")),
-    ).toBe(false);
 
+    opened = true;
     await summary.click();
     const input = page.getByLabel("CSV file", { exact: true });
     await expect(input).toBeVisible();
-    expect(
-        (await Promise.all(bodies)).some(readingTexts("ProductionImport")),
-    ).toBe(true);
+    const importerUrls = (await Promise.all(responses))
+        .filter(({ body }) => readingTexts("ProductionImport")(body))
+        .map(({ url }) => url);
+    expect(importerUrls.length).toBeGreaterThan(0);
+    for (const url of importerUrls) {
+        expect(startedBeforeOpen).not.toContain(url);
+        expect(startedAfterOpen).toContain(url);
+    }
 
     await input.setInputFiles({
         name: "meter.csv",
