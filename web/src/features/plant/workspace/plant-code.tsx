@@ -29,8 +29,10 @@ type FocusTarget = "change" | "remove" | "correct";
 type LocalMode =
     | { kind: "idle" }
     | { kind: "changing" }
-    | { kind: "confirmingRemove" }
+    | { kind: "confirmingRemove"; code: string; version: string }
     | { kind: "correcting"; proposalId: number };
+
+const IDLE: LocalMode = { kind: "idle" };
 
 type WriteState =
     | { status: "idle" }
@@ -103,7 +105,7 @@ export function PlantCode({ scope }: { scope: PlantScope }) {
         { poll: shouldPoll(cachedData) ? cadence.live : false },
     );
 
-    const [mode, setMode] = useState<LocalMode>({ kind: "idle" });
+    const [mode, setMode] = useState<LocalMode>(IDLE);
     const [write, setWrite] = useState<WriteState>({ status: "idle" });
     const runningRef = useRef(false);
     const attemptRef = useRef(0);
@@ -127,9 +129,13 @@ export function PlantCode({ scope }: { scope: PlantScope }) {
             : data &&
                 data.connection.state === "connected" &&
                 data.proposal.state === "none" &&
-                (mode.kind === "changing" || mode.kind === "confirmingRemove")
+                (mode.kind === "changing" ||
+                    (mode.kind === "confirmingRemove" &&
+                        data.connection.code === mode.code &&
+                        data.version === mode.version))
               ? mode
-              : { kind: "idle" };
+              : IDLE;
+    if (data && mode !== effectiveMode) setMode(effectiveMode);
 
     const connectionKey = data
         ? connectionSignature(data.connection)
@@ -169,13 +175,13 @@ export function PlantCode({ scope }: { scope: PlantScope }) {
 
     function cancelMode(target: FocusTarget) {
         returnFocusRef.current = target;
-        enterMode({ kind: "idle" });
+        enterMode(IDLE);
     }
 
     async function applyState(next: PlantCodeOutput) {
         await client.cancelQueries({ queryKey: codeQueryKey, exact: true });
         resource.replace(next);
-        setMode({ kind: "idle" });
+        setMode(IDLE);
     }
 
     async function submitOperation(body: PlantCodeOperationInput) {
@@ -482,7 +488,11 @@ export function PlantCode({ scope }: { scope: PlantScope }) {
                             type="button"
                             className="button secondary"
                             onClick={() =>
-                                enterMode({ kind: "confirmingRemove" })
+                                enterMode({
+                                    kind: "confirmingRemove",
+                                    code: connection.code,
+                                    version,
+                                })
                             }
                         >
                             {t("removeCode")}
@@ -516,8 +526,8 @@ export function PlantCode({ scope }: { scope: PlantScope }) {
                                 onClick={() =>
                                     void submitOperation({
                                         operation: "remove",
-                                        code: connection.code,
-                                        expected_version: version,
+                                        code: effectiveMode.code,
+                                        expected_version: effectiveMode.version,
                                     })
                                 }
                             >

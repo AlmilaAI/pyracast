@@ -953,3 +953,116 @@ test("viewer sees read-only market code, read-only visit triggers support strip 
         panel.getByText(TEXT.en.checkingConnected(CODE_B), { exact: true }),
     ).toBeVisible();
 });
+
+test("background refresh from code A to code B closes remove confirmation and requires reopening", async ({
+    page,
+}) => {
+    const t = TEXT.en;
+    const connectedA = codeState("v1", {
+        state: "connected",
+        code: CODE_A,
+        registered_name: NAME_A,
+        revision: 1,
+    });
+    const connectedB = codeState("v2", {
+        state: "connected",
+        code: CODE_B,
+        registered_name: NAME_B,
+        revision: 2,
+    });
+    const connectedBV3 = codeState("v3", {
+        state: "connected",
+        code: CODE_B,
+        registered_name: NAME_B,
+        revision: 2,
+    });
+
+    const mock = await setupAdminSettings(page, {
+        initialState: connectedA,
+        onPost: (body) => {
+            if (body.operation === "remove") {
+                return { status: 200, json: codeState("v4") };
+            }
+            return {
+                status: 400,
+                json: errorBody("invalid_request", "Unexpected"),
+            };
+        },
+    });
+
+    await page.goto(SETTINGS_URL);
+    const panel = page.locator("section").filter({
+        has: page.getByRole("heading", { name: t.panelHeading, exact: true }),
+    });
+    await expect(
+        panel.getByText(t.connected(NAME_A, CODE_A), { exact: true }),
+    ).toBeVisible();
+
+    // Open Remove confirmation for code A (v1).
+    await panel
+        .getByRole("button", { name: t.removeCode, exact: true })
+        .click();
+    await expect(
+        panel.getByText(t.removeConfirm, { exact: true }),
+    ).toBeVisible();
+
+    // A refresh returning the exact same code and version keeps the confirmation open.
+    const getsBeforeSame = mock.getCount();
+    await page.clock.fastForward(3_000);
+    await page.evaluate(() =>
+        window.dispatchEvent(new Event("visibilitychange")),
+    );
+    await expect.poll(() => mock.getCount()).toBeGreaterThan(getsBeforeSame);
+    await expect(
+        panel.getByText(t.removeConfirm, { exact: true }),
+    ).toBeVisible();
+
+    // Another session switches the plant from A to B; refocus refreshes the query.
+    mock.setState(connectedB);
+    await page.clock.fastForward(3_000);
+    await page.evaluate(() =>
+        window.dispatchEvent(new Event("visibilitychange")),
+    );
+    await expect(
+        panel.getByText(t.connected(NAME_B, CODE_B), { exact: true }),
+    ).toBeVisible();
+    await expect(panel.getByText(t.removeConfirm, { exact: true })).toHaveCount(
+        0,
+    );
+    expect(mock.posts).toHaveLength(0);
+
+    // A version-only refresh on B also closes an open Remove confirmation.
+    await panel
+        .getByRole("button", { name: t.removeCode, exact: true })
+        .click();
+    await expect(
+        panel.getByText(t.removeConfirm, { exact: true }),
+    ).toBeVisible();
+    mock.setState(connectedBV3);
+    const getsBeforeVersion = mock.getCount();
+    await page.clock.fastForward(3_000);
+    await page.evaluate(() =>
+        window.dispatchEvent(new Event("visibilitychange")),
+    );
+    await expect.poll(() => mock.getCount()).toBeGreaterThan(getsBeforeVersion);
+    await expect(panel.getByText(t.removeConfirm, { exact: true })).toHaveCount(
+        0,
+    );
+    expect(mock.posts).toHaveLength(0);
+
+    // Opening Remove again captures B and its current version and submits them.
+    await panel
+        .getByRole("button", { name: t.removeCode, exact: true })
+        .click();
+    await expect(
+        panel.getByText(t.removeConfirm, { exact: true }),
+    ).toBeVisible();
+    await panel
+        .getByRole("button", { name: t.removeCode, exact: true })
+        .last()
+        .click();
+    await expect(panel.getByLabel(t.eicLabel)).toBeVisible();
+    expect(mock.posts).toEqual([
+        { operation: "remove", code: CODE_B, expected_version: "v3" },
+    ]);
+});
