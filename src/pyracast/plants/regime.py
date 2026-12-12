@@ -477,6 +477,11 @@ def _inherit_unlicensed_grid_level(
     return GridLevel.DISTRIBUTION, ValueSource.ASSUMED
 
 
+def _check_workspace_seller_other(row: RegimeRow) -> None:
+    if row.seller == SellerKind.OTHER and not row.seller_other:
+        raise DomainError(ErrorCode.INVALID_REQUEST, SELLER_OTHER_REQUIRED, field="seller_other")
+
+
 def _resolve_workspace_row(
     row: RegimeRow,
     latest: Sequence[RegimeRow],
@@ -1208,10 +1213,7 @@ def save_regime(
                 PlantRegimeRow.objects.filter(plant=plant).aggregate(last=Max("entry"))["last"] or 0
             ) + 1
             resolved = _resolve_workspace_row(operation.row, latest_rows, entry=next_entry)
-            if resolved.seller == SellerKind.OTHER and not resolved.seller_other:
-                raise DomainError(
-                    ErrorCode.INVALID_REQUEST, SELLER_OTHER_REQUIRED, field="seller_other"
-                )
+            _check_workspace_seller_other(resolved)
             existing = next((r for r in latest_rows if r.first_day == resolved.first_day), None)
             if (
                 latest is not None
@@ -1244,10 +1246,7 @@ def save_regime(
                     or 0
                 ) + 1
                 resolved = _resolve_workspace_row(operation.row, latest_rows, entry=next_entry)
-                if resolved.seller == SellerKind.OTHER and not resolved.seller_other:
-                    raise DomainError(
-                        ErrorCode.INVALID_REQUEST, SELLER_OTHER_REQUIRED, field="seller_other"
-                    )
+                _check_workspace_seller_other(resolved)
                 existing = next((r for r in latest_rows if r.first_day == resolved.first_day), None)
                 if existing is not None and existing.values == resolved.values:
                     return _hydrated_plant(plant.pk)
@@ -1265,10 +1264,7 @@ def save_regime(
                 resolved = _resolve_workspace_row(
                     operation.row, latest_rows, entry=entry, current=current
                 )
-                if resolved.seller == SellerKind.OTHER and not resolved.seller_other:
-                    raise DomainError(
-                        ErrorCode.INVALID_REQUEST, SELLER_OTHER_REQUIRED, field="seller_other"
-                    )
+                _check_workspace_seller_other(resolved)
                 if current.first_day == resolved.first_day and current.values == resolved.values:
                     return _hydrated_plant(plant.pk)
                 if current != original:

@@ -1095,6 +1095,33 @@ def test_seller_other_required_in_settings_without_blocking_initial_registration
     )
     assert added_later.status_code == 200, added_later.content
 
+    # First-declaration add via regime API (revision=None) also requires seller_other.
+    undeclared_plant = submitted_plant(system)
+    refused_initial_add = client.post(
+        f"/api/tenants/{system.tenant.pk}/regions/{system.region.pk}/plants/{undeclared_plant.pk}/regime/",
+        {
+            "operation": "add",
+            "revision": None,
+            "first_day": day1,
+            "licence_kind": "licensed",
+            "seller": "other",
+        },
+        content_type="application/json",
+    )
+    assert refused_initial_add.status_code == 400, refused_initial_add.content
+    assert "seller_other" in refused_initial_add.json()["fields"]
+
+    # InitialRegime rejects feeds_consumer_at_connection_point on a licensed plant.
+    with pytest.raises(DomainError) as licensed_feeds:
+        check_initial_regime(
+            InitialRegime(
+                licence_kind=LicenceKind.LICENSED,
+                seller=SellerKind.SELF,
+                feeds_consumer_at_connection_point=True,
+            )
+        )
+    assert licensed_feeds.value.field == "feeds_consumer_at_connection_point"
+
 
 def test_unlicensed_purchase_phase_requires_scheme_and_console_formats_date_and_unique_ids() -> (
     None
