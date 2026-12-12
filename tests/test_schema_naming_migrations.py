@@ -644,6 +644,15 @@ def test_upgrade_keeps_every_row_and_builds_the_fresh_catalog(
     assert after.pop("method_forecasts_outageshadowsample") == []
     assert after.pop("plants_plantproductionplan") == []
     assert after.pop("plants_plantproductionplanhour") == []
+    for table in (
+        "balancegroupmembership",
+        "marketparticipant",
+        "plantconsumptionsite",
+        "plantregime",
+        "plantregimeevidence",
+        "plantregimerow",
+    ):
+        assert after.pop(f"plants_{table}") == []
     assert after.pop("hosted_weather_weatherhistorysettings") == [
         {"key": 1, "calls_per_load": 2500, "calls_per_month": 10000}
     ]
