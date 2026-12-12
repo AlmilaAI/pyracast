@@ -5,7 +5,7 @@ import pytest
 from django.contrib.messages import get_messages
 from django.db.models import Model
 from django.test import Client
-from django.urls import reverse
+from django.urls import resolve, reverse
 from django.utils import formats, timezone, translation
 from django.utils.html import escape
 
@@ -23,6 +23,7 @@ from pyracast.plants.models import (
     Plant,
     PlantConfiguration,
     PlantEvent,
+    ProductionObservation,
 )
 from pyracast.platform_admin.records import LIVE_ROWS
 from pyracast.regions.models import AuditEvent, Region, RegionLocationChangeRequest
@@ -528,6 +529,7 @@ VISIT_ACTIVITY = (
 NON_RECORDING_POSTS = {
     ("POST", "sites/location-check"),
     ("POST", "regions/reminders/preview"),
+    ("POST", "regions/plants/production/changes/preview"),
     ("POST", "regions/plants/production/preview"),
 }
 
@@ -579,6 +581,7 @@ def test_successful_checks_and_previews_do_not_record_a_change(
     region = screens.region_path(screens.plant)
     schedule = client.get(region + "reminders/", headers=headers).json()
     start = NOW - timedelta(days=1)
+    observation = ProductionObservation.objects.get(plant=screens.plant, is_current=True)
     operations = (
         (
             screens.base + "sites/location-check/",
@@ -599,6 +602,30 @@ def test_successful_checks_and_previews_do_not_record_a_change(
             200,
         ),
         (
+            screens.plant_path + "production/changes/preview/",
+            {
+                "configuration_id": screens.plant.current_configuration_id,
+                "unit": "MWh",
+                "changes": [
+                    {
+                        "starts_at": observation.starts_at.isoformat(),
+                        "ends_at": observation.ends_at.isoformat(),
+                        "expected_revision_id": observation.pk,
+                        "action": "revert",
+                    },
+                    {
+                        "starts_at": start.isoformat(),
+                        "ends_at": (start + timedelta(hours=1)).isoformat(),
+                        "expected_revision_id": None,
+                        "action": "set",
+                        "energy": 1,
+                        "source": "Meter",
+                    },
+                ],
+            },
+            200,
+        ),
+        (
             screens.plant_path + "production/preview/",
             {
                 "configuration_id": screens.plant.current_configuration_id,
@@ -615,7 +642,13 @@ def test_successful_checks_and_previews_do_not_record_a_change(
             200,
         ),
     )
+    assert {("POST", resource_of(resolve(path).route)) for path, _, _ in operations} == (
+        NON_RECORDING_POSTS
+    )
     for path, payload, expected_status in operations:
         response = client.post(path, payload, content_type="application/json", headers=headers)
         assert response.status_code == expected_status, response.content
         assert not SupportChange.objects.filter(visit=visit).exists()
+    observation.refresh_from_db()
+    assert observation.is_current
+    assert not observation.is_reverted
