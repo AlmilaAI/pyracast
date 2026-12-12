@@ -1809,3 +1809,186 @@ def test_participant_snapshot_reads_revision_and_memberships_from_one_snapshot()
     assert new_id != orig_id
     ids = tuple(group.id for group in snap.balance_groups)
     assert (snap.revision, ids) in {(1, (orig_id,)), (2, (new_id,))}
+
+
+def test_unlicensed_inherited_grid_level_change_conflicts_while_unrelated_edit_passes() -> None:
+    system = make_system()
+    admin_client = Client()
+    admin_client.force_login(system.member)
+    console_client, _ = verified_admin()
+    today = plant_today()
+    jan = (today - timedelta(days=40)).isoformat()
+    mar = (today - timedelta(days=10)).isoformat()
+    may = (today + timedelta(days=10)).isoformat()
+
+    # 1. Platform admin corrects Jan from assumed distribution to declared transmission (rev 1->2).
+    # Workspace add for March submitted at rev 1 must 409 instead of silently storing transmission.
+    plant1 = _make_undeclared_plant(system, "Inherited Grid Conflict Plant")
+    url1 = _regime_url(system.tenant.pk, system.region.pk, plant1.pk)
+    review1 = f"/admin/plants/{system.region.pk}/"
+    r1 = admin_client.post(
+        url1,
+        {
+            "operation": "add",
+            "revision": None,
+            "first_day": jan,
+            "licence_kind": "unlicensed",
+            "seller": "incumbent_supplier",
+        },
+        content_type="application/json",
+    )
+    assert r1.status_code == 200, r1.content
+    assert r1.json()["regime"]["revision"] == 1
+    assert r1.json()["regime"]["rows"][0]["grid_level"] == "distribution"
+    assert r1.json()["regime"]["rows"][0]["field_sources"]["grid_level"] == "assumed"
+
+    grid_change = console_client.post(
+        review1,
+        {
+            "action": "correct_unlicensed_grid_level",
+            "grid_level-expected_revision": "1",
+            "grid_level-entry": "1",
+            "grid_level-grid_level": "transmission",
+        },
+    )
+    assert grid_change.status_code == 302
+
+    march_add = {
+        "operation": "add",
+        "revision": 1,
+        "first_day": mar,
+        "licence_kind": "unlicensed",
+        "seller": "incumbent_supplier",
+        "feeds_consumer_at_connection_point": True,
+        "consumption_sites": [{"name": "Factory"}],
+    }
+    stale_add = admin_client.post(url1, march_add, content_type="application/json")
+    assert stale_add.status_code == 409, stale_add.content
+    assert stale_add.json()["code"] == "regime_entry_changed"
+    assert stale_add.json()["current"]["regime"]["revision"] == 2
+    assert stale_add.json()["current"]["regime"]["rows"][0]["grid_level"] == "transmission"
+
+    # Re-submitting with refreshed rev 2 stores transmission/declared honestly.
+    confirmed_add = admin_client.post(
+        url1, {**march_add, "revision": 2}, content_type="application/json"
+    )
+    assert confirmed_add.status_code == 200, confirmed_add.content
+    mar_row = next(row for row in confirmed_add.json()["regime"]["rows"] if row["first_day"] == mar)
+    assert mar_row["grid_level"] == "transmission"
+    assert mar_row["field_sources"]["grid_level"] == "declared"
+
+    # 2. Same level (distribution) but provenance changed (assumed -> declared) must also 409.
+    site2 = admin_client.post(
+        f"/api/tenants/{system.tenant.pk}/sites/",
+        {
+            "name": "Provenance Conflict Plant",
+            "latitude": 38.7,
+            "longitude": 30.7,
+            "dc_capacity_mw": 2.0,
+            "export_limit_mw": 1.5,
+            "mounting_type": "fixed",
+            "production_start": jan,
+            "licence_kind": "unlicensed",
+            "seller": "incumbent_supplier",
+        },
+        content_type="application/json",
+    )
+    assert site2.status_code == 201, site2.content
+    r2_id = site2.json()["id"]
+    p2_id = site2.json()["plant"]["id"]
+    url2 = _regime_url(system.tenant.pk, r2_id, p2_id)
+    confirm_dist = console_client.post(
+        f"/admin/plants/{r2_id}/",
+        {
+            "action": "correct_unlicensed_grid_level",
+            "grid_level-expected_revision": "1",
+            "grid_level-entry": "1",
+            "grid_level-grid_level": "distribution",
+        },
+    )
+    assert confirm_dist.status_code == 302
+    stale_prov = admin_client.post(url2, march_add, content_type="application/json")
+    assert stale_prov.status_code == 409, stale_prov.content
+    assert stale_prov.json()["code"] == "regime_entry_changed"
+
+    # 3. Unrelated edit on Jan (leaving inherited grid level and provenance unchanged) still passes.
+    site3 = admin_client.post(
+        f"/api/tenants/{system.tenant.pk}/sites/",
+        {
+            "name": "Unrelated Edit Plant",
+            "latitude": 38.6,
+            "longitude": 30.6,
+            "dc_capacity_mw": 2.0,
+            "export_limit_mw": 1.5,
+            "mounting_type": "fixed",
+            "production_start": jan,
+            "licence_kind": "unlicensed",
+            "seller": "incumbent_supplier",
+        },
+        content_type="application/json",
+    )
+    assert site3.status_code == 201, site3.content
+    r3_id = site3.json()["id"]
+    p3_id = site3.json()["plant"]["id"]
+    url3 = _regime_url(system.tenant.pk, r3_id, p3_id)
+    unrelated = admin_client.post(
+        url3,
+        {
+            "operation": "correct",
+            "revision": 1,
+            "entry": 1,
+            "first_day": jan,
+            "licence_kind": "unlicensed",
+            "seller": "incumbent_supplier",
+            "call_letter_reference": "CL-99",
+        },
+        content_type="application/json",
+    )
+    assert unrelated.status_code == 200, unrelated.content
+    allowed_add = admin_client.post(url3, march_add, content_type="application/json")
+    assert allowed_add.status_code == 200, allowed_add.content
+    assert allowed_add.json()["regime"]["revision"] == 3
+
+    # 4. Correct switching a licensed row to unlicensed also conflicts when inherited level changed.
+    licensed_may = admin_client.post(
+        url3,
+        {
+            "operation": "add",
+            "revision": 3,
+            "first_day": may,
+            "licence_kind": "licensed",
+            "seller": "self",
+        },
+        content_type="application/json",
+    )
+    assert licensed_may.status_code == 200, licensed_may.content
+    may_entry = next(
+        row["entry"] for row in licensed_may.json()["regime"]["rows"] if row["first_day"] == may
+    )
+    mar_entry = next(
+        row["entry"] for row in licensed_may.json()["regime"]["rows"] if row["first_day"] == mar
+    )
+    grid_mar = console_client.post(
+        f"/admin/plants/{r3_id}/",
+        {
+            "action": "correct_unlicensed_grid_level",
+            "grid_level-expected_revision": "4",
+            "grid_level-entry": str(mar_entry),
+            "grid_level-grid_level": "transmission",
+        },
+    )
+    assert grid_mar.status_code == 302
+    stale_switch = admin_client.post(
+        url3,
+        {
+            "operation": "correct",
+            "revision": 4,
+            "entry": may_entry,
+            "first_day": may,
+            "licence_kind": "unlicensed",
+            "seller": "none",
+        },
+        content_type="application/json",
+    )
+    assert stale_switch.status_code == 409, stale_switch.content
+    assert stale_switch.json()["code"] == "regime_entry_changed"

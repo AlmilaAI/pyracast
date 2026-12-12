@@ -226,6 +226,9 @@ msgstr "Dağıtım"
 msgid "Document or registry reference"
 msgstr "Belge veya kayıt referansı"
 
+msgid "Domestic parts or other addition"
+msgstr "Yerli katkı veya ek destek"
+
 msgid "Dual-axis tracker"
 msgstr "Çift eksenli takip"
 
@@ -416,6 +419,13 @@ msgstr "Lisans ve satış"
 msgid "Licence and sales changed"
 msgstr "Lisans ve satış bilgileri değişti"
 
+msgid ""
+"Licence and sales details changed while you were editing. Check them and try"
+" again."
+msgstr ""
+"Lisans ve satış bilgileri siz düzenlerken değişti. Kontrol edip yeniden "
+"deneyin."
+
 msgid "Licence and sales saved"
 msgstr "Lisans ve satış bilgileri kaydedildi"
 
@@ -577,9 +587,6 @@ msgstr "Belgeyi kaydet"
 msgid "Save grid level"
 msgstr "Şebeke seviyesini kaydet"
 
-msgid "Scheme addition"
-msgstr "Ek destek"
-
 msgid "Scheme description"
 msgstr "Mekanizma açıklaması"
 
@@ -587,7 +594,7 @@ msgid "Scheme ends on"
 msgstr "Destek bitiş tarihi"
 
 msgid "Scheme version"
-msgstr "Mekanizma sürümü"
+msgstr "Destek dönemi"
 
 msgid "Seller details"
 msgstr "Satıcı açıklaması"

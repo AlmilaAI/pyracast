@@ -255,6 +255,23 @@ def test_regime_api_validation_conflicts_and_delete_edge_cases() -> None:
     r = client.post(url, {"operation": "correct"}, content_type="application/json")
     assert r.status_code == 400
     assert set(r.json()["fields"]) == {"revision", "entry", "first_day", "licence_kind", "seller"}
+    assert (
+        r.json()["fields"]["licence_kind"] == "Choose whether the plant is licensed or unlicensed."
+    )
+    assert r.json()["fields"]["seller"] == "Choose who sells the electricity."
+
+    r_tr = client.post(
+        url,
+        {"operation": "add"},
+        content_type="application/json",
+        headers={"Accept-Language": "tr"},
+    )
+    assert r_tr.status_code == 400
+    assert (
+        r_tr.json()["fields"]["licence_kind"]
+        == "Santralin lisansl\u0131 m\u0131 lisanss\u0131z m\u0131 olduğunu seçin."
+    )
+    assert r_tr.json()["fields"]["seller"] == "Elektriği kimin satt\u0131ğ\u0131n\u0131 seçin."
 
     # Missing regime with explicit revision -> 409 conflict.
     r = client.post(

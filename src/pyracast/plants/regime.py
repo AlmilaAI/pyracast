@@ -1255,6 +1255,12 @@ def save_regime(
                 ) + 1
                 resolved = _resolve_workspace_row(operation.row, latest_rows, entry=next_entry)
                 _check_workspace_seller_other(resolved)
+                if (
+                    operation.row.licence_kind == LicenceKind.UNLICENSED
+                    and _inherit_unlicensed_grid_level(base_rows, operation.row.first_day)
+                    != (resolved.grid_level, resolved.field_sources.get("grid_level"))
+                ):
+                    raise RegimeConflictError(_hydrated_plant(plant.pk))
                 existing = next((r for r in latest_rows if r.first_day == resolved.first_day), None)
                 if existing is not None and existing.values == resolved.values:
                     return _hydrated_plant(plant.pk)
@@ -1276,6 +1282,12 @@ def save_regime(
                 if current.first_day == resolved.first_day and current.values == resolved.values:
                     return _hydrated_plant(plant.pk)
                 if current != original:
+                    raise RegimeConflictError(_hydrated_plant(plant.pk))
+                if (
+                    operation.row.licence_kind == LicenceKind.UNLICENSED
+                    and _inherit_unlicensed_grid_level(base_rows, operation.row.first_day, original)
+                    != (resolved.grid_level, resolved.field_sources.get("grid_level"))
+                ):
                     raise RegimeConflictError(_hydrated_plant(plant.pk))
                 result = [resolved if r.entry == entry else r for r in latest_rows]
                 changed_entry = entry

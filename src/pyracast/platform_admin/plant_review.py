@@ -728,14 +728,8 @@ def _console_regime_row(
         "aggregator_name": row.aggregator_name,
         "aggregator_code": row.aggregator_code,
         "seller_other": row.seller_other,
-        "imbalance_cost_share_pct": (
-            f"{row.imbalance_cost_share_pct:.4f}"
-            if row.imbalance_cost_share_pct is not None
-            else None
-        ),
-        "seller_fee_per_mwh": (
-            f"{row.seller_fee_per_mwh:.6f}" if row.seller_fee_per_mwh is not None else None
-        ),
+        "imbalance_cost_share_pct": row.imbalance_cost_share_pct,
+        "seller_fee_per_mwh": row.seller_fee_per_mwh,
         "seller_fee_currency": row.seller_fee_currency,
         "scheme": row.scheme,
         "scheme_label": str(SchemeKind(row.scheme).label) if row.scheme else None,

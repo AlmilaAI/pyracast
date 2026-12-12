@@ -1429,7 +1429,8 @@ def test_console_propose_offers_the_confirmation_only_for_a_new_mistyped_code() 
         with translation.override(language):
             rendered = client.get(url, headers={"Accept-Language": language}).content.decode()
         assert f">{button_text}</button>" in rendered
-        assert "EF1" not in rendered
+        visible = re.sub(r"<[^>]+>", " ", rendered)
+        assert "EF1" not in visible
     version = plant_code_state(plant).version
 
     refused = client.post(
@@ -2134,8 +2135,8 @@ def test_console_review_renders_every_fingerprint_fact_en_and_tr() -> None:
     assert "Toplay\u0131c\u0131 kodu" in tr_none
     assert "Private tariff" in en_none
     assert "2026-v1" in en_none
-    assert "<dt>Scheme addition</dt>" not in en_none
-    assert "<dt>Ek destek</dt>" not in tr_none
+    assert "<dt>Domestic parts or other addition</dt>" not in en_none
+    assert "<dt>Yerli katk\u0131 veya ek destek</dt>" not in tr_none
 
     res = member_client.post(
         regime_url,
@@ -2159,8 +2160,8 @@ def test_console_review_renders_every_fingerprint_fact_en_and_tr() -> None:
     en_false, tr_false = get_pages()
     assert en_false != en_none
     assert tr_false != tr_none
-    assert "<dt>Scheme addition</dt><dd>No</dd>" in en_false
-    assert "<dt>Ek destek</dt><dd>Hay\u0131r</dd>" in tr_false
+    assert "<dt>Domestic parts or other addition</dt><dd>No</dd>" in en_false
+    assert "<dt>Yerli katk\u0131 veya ek destek</dt><dd>Hay\u0131r</dd>" in tr_false
 
     res = member_client.post(
         regime_url,
@@ -2183,8 +2184,8 @@ def test_console_review_renders_every_fingerprint_fact_en_and_tr() -> None:
     )
     assert res.status_code == 200, res.content
     en_true, tr_true = get_pages()
-    assert "<dt>Scheme addition</dt><dd>Yes · Domestic inverter</dd>" in en_true
-    assert "<dt>Ek destek</dt><dd>Evet · Domestic inverter</dd>" in tr_true
+    assert "<dt>Domestic parts or other addition</dt><dd>Yes · Domestic inverter</dd>" in en_true
+    assert "<dt>Yerli katk\u0131 veya ek destek</dt><dd>Evet · Domestic inverter</dd>" in tr_true
 
     # 2. Unlicensed consumption sites: distinct meter_code and subscriber_group_other show up.
     res = member_client.post(
@@ -2413,3 +2414,133 @@ def test_console_purchase_phase_and_balance_group_periods_en_and_tr() -> None:
     assert "Active DSG · From " in en_anniv
     assert "(Ongoing)" in en_anniv
     assert "(Devam ediyor)" in tr_anniv
+
+
+def test_console_regime_renders_localized_badges_numbers_and_scheme_labels() -> None:
+    system = make_system()
+    member_client = Client()
+    member_client.force_login(system.member)
+    today = plant_today()
+    past_day = (today - timedelta(days=30)).isoformat()
+    current_day = (today - timedelta(days=5)).isoformat()
+    planned_day = (today + timedelta(days=15)).isoformat()
+
+    plant = create_plant(
+        Member(system.member),
+        system.tenant.pk,
+        system.region.pk,
+        PlantParameters(name="Console Text Plant", production_start=today - timedelta(days=30)),
+        Values(20.0, 25.0),
+    )
+    regime_url = (
+        f"/api/tenants/{system.tenant.pk}/regions/{system.region.pk}/plants/{plant.pk}/regime/"
+    )
+    bg_url = f"/api/tenants/{system.tenant.pk}/market-participant/balance-groups/"
+    assert (
+        member_client.post(
+            bg_url,
+            {
+                "operation": "add",
+                "expected_revision": 0,
+                "starts_on": past_day,
+                "group_name": "Localized DSG",
+                "damping_pct": "3.5",
+            },
+            content_type="application/json",
+        ).status_code
+        == 200
+    )
+    assert (
+        member_client.post(
+            regime_url,
+            {
+                "operation": "add",
+                "revision": None,
+                "first_day": past_day,
+                "licence_kind": "licensed",
+                "seller": "self",
+            },
+            content_type="application/json",
+        ).status_code
+        == 200
+    )
+    assert (
+        member_client.post(
+            regime_url,
+            {
+                "operation": "add",
+                "revision": 1,
+                "first_day": current_day,
+                "licence_kind": "licensed",
+                "seller": "aggregator",
+                "aggregator_name": "Anatolia Agg",
+                "imbalance_cost_share_pct": "12.5",
+                "seller_fee_per_mwh": "150",
+                "seller_fee_currency": "TRY",
+                "scheme": "yekdem",
+                "scheme_version": "2026-v1",
+                "has_scheme_addition": True,
+                "scheme_addition": "Domestic panel",
+            },
+            content_type="application/json",
+        ).status_code
+        == 200
+    )
+    assert (
+        member_client.post(
+            regime_url,
+            {
+                "operation": "add",
+                "revision": 2,
+                "first_day": planned_day,
+                "licence_kind": "licensed",
+                "seller": "self",
+            },
+            content_type="application/json",
+        ).status_code
+        == 200
+    )
+
+    admin_client, _ = verified_admin()
+    review_url = f"/admin/plants/{system.region.pk}/"
+    en = html.unescape(
+        admin_client.get(review_url, headers={"Accept-Language": "en"}).content.decode()
+    )
+    tr = html.unescape(
+        admin_client.get(review_url, headers={"Accept-Language": "tr"}).content.decode()
+    )
+
+    # Row state badges in the Licence and sales panel match capacity_table.html.
+    en_panel = en.split('aria-labelledby="regime-title"', 1)[1].split("</section>", 1)[0]
+    tr_panel = tr.split('aria-labelledby="regime-title"', 1)[1].split("</section>", 1)[0]
+    assert '<span class="badge badge--approved">Current</span>' in en_panel
+    assert '<span class="badge">Planned</span>' in en_panel
+    with translation.override("tr"):
+        tr_current = translation.gettext("Current")
+        tr_planned = translation.gettext("Planned")
+    assert f'<span class="badge badge--approved">{tr_current}</span>' in tr_panel
+    assert f'<span class="badge">{tr_planned}</span>' in tr_panel
+    assert (
+        f'<span class="badge badge--approved">{tr_current}</span>'
+        in tr.split('id="capacity-title"', 1)[1].split("</table>", 1)[0]
+    )
+    for raw_state in ("current", "planned", "past"):
+        assert f'<span class="badge">{raw_state}</span>' not in en_panel
+        assert f'<span class="badge">{raw_state}</span>' not in tr_panel
+
+    # Commercial numbers localize without padded zeros.
+    assert "<dd>12.5%</dd>" in en
+    assert "<dd>150 TRY</dd>" in en
+    assert "3.5%" in en
+    assert "<dd>12,5%</dd>" in tr
+    assert "<dd>150 TRY</dd>" in tr
+    assert "3,5%" in tr
+    for padded in ("12.5000", "150.000000", "3.5000", "12,5000", "150,000000", "3,5000"):
+        assert padded not in en
+        assert padded not in tr
+
+    # Scheme labels match the approved table in EN and TR.
+    assert "<dt>Scheme version</dt><dd>2026-v1</dd>" in en
+    assert "<dt>Domestic parts or other addition</dt><dd>Yes · Domestic panel</dd>" in en
+    assert "<dt>Destek dönemi</dt><dd>2026-v1</dd>" in tr
+    assert "<dt>Yerli katk\u0131 veya ek destek</dt><dd>Evet · Domestic panel</dd>" in tr

@@ -157,15 +157,19 @@ class RegimeOperationInput(InputSerializer):
                 raise serializers.ValidationError(errors)
             return attrs
 
-        required = {"first_day", "licence_kind", "seller"}
+        required_messages = {
+            "first_day": ENTER_A_VALUE,
+            "licence_kind": LICENCE_KIND_REQUIRED,
+            "seller": SELLER_REQUIRED,
+        }
         if operation == "correct":
-            required |= {"entry"}
+            required_messages["entry"] = ENTER_A_VALUE
         errors = {}
         if operation == "correct" and attrs.get("revision") is None:
             errors["revision"] = [ENTER_A_VALUE]
-        for name in sorted(required):
+        for name, message in sorted(required_messages.items()):
             if name not in attrs:
-                errors[name] = [ENTER_A_VALUE]
+                errors[name] = [message]
         if errors:
             raise serializers.ValidationError(errors)
         return attrs
