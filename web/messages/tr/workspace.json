@@ -39,7 +39,8 @@
         "exportLimitLabel": "Şebekeye veriş sınırı (MW)",
         "acGeneration": "İnverter çıkışındaki üretim",
         "fixedForecastNotice": "Sabit paneller için henüz tahmin yapılmıyor.",
-        "layoutForecastNotice": "Bu düzen için henüz tahmin yapılmıyor.",
+        "exportLimitSetByPyracast": "Pyracast belirledi. Değişmesi gerekiyorsa Pyracast'e yazın: {contact}",
+        "stationAcClearedHint": "Bu değeri değiştirirseniz istasyonların AC değerleri silinir.",
         "productionStart": "Üretime başlama tarihi",
         "capacityChanged": "Kurulu güç veya veriş sınırı üretime başladıktan sonra değişti",
         "capacityFrom": "Bu değerler şu günden beri geçerli",
@@ -593,22 +594,21 @@
         "sendAgain": "Yeniden gönder"
     },
     "PlantLayout": {
-        "notSetYet": "Henüz belirlenmedi",
+        "notSetYet": "Panel düzeni: henüz belirlenmedi",
+        "layoutForecastNotice": "Bu düzen için henüz tahmin yapılmıyor.",
+        "forecastsNotYetAvailable": "Henüz tahmin yapılmıyor.",
         "details": "Ayrıntılar",
-        "assumedSupportNote": "Varsayılan olarak işaretlenen değerler Pyracast desteği tarafından düzeltilir.",
-        "badge": {
-            "assumed": "(varsayılan)",
-            "derived": "(hesaplanan)"
-        },
-        "panelArrays": "Panel dizileri",
+        "assumedSupportNote": "Varsayılan diye işaretli değerler bizim tahminimizdir. Sizinkiler farklıysa Pyracast'e yazın: {contact}",
+        "assumedBadge": "(varsayılan)",
+        "panelArrays": "Panel grupları",
         "inverterStations": "İnverter istasyonları",
         "storageOnSite": "Sahada depolama",
         "otherGenerationOnSite": "Sahada başka üretim",
-        "declaredInverterCapacity": "Beyan edilen inverter gücü",
-        "arrayNumber": "Dizi {number}",
+        "inverterCapacity": "İnverter gücü",
+        "arrayNumber": "Grup {number}",
         "stationNumber": "İstasyon {number}",
         "placement": {
-            "ground": "Arazi",
+            "ground": "Zemin",
             "roof": "Çatı"
         },
         "mount": {
@@ -617,15 +617,28 @@
             "dual_axis": "Çift eksenli takip",
             "other": "Diğer"
         },
+        "tilt": "eğim {deg}°",
         "direction": {
-            "north": "kuzeye dönük ({deg}°)",
-            "east": "doğuya dönük ({deg}°)",
-            "south": "güneye dönük ({deg}°)",
-            "west": "batıya dönük ({deg}°)",
-            "other": "{deg}° yönüne dönük"
+            "north": "kuzeye dönük",
+            "northeast": "kuzeydoğuya dönük",
+            "east": "doğuya dönük",
+            "southeast": "güneydoğuya dönük",
+            "south": "güneye dönük",
+            "southwest": "güneybatıya dönük",
+            "west": "batıya dönük",
+            "northwest": "kuzeybatıya dönük"
         },
-        "axisDirection": "Eksen yönü",
-        "rowSpacing": "Sıra aralığı (zemin kaplama oranı)",
+        "toward": {
+            "north": "kuzeye",
+            "east": "doğuya",
+            "south": "güneye",
+            "west": "batıya"
+        },
+        "directionOffset": "{facing}, {deg}° {toward}",
+        "axis": "Eksen",
+        "axisNorthSouth": "kuzey-güney",
+        "axisFromNorth": "kuzeyden {deg}°",
+        "groundCoverageRatio": "Zemin kaplama oranı",
         "rotationLimit": "Dönüş sınırı",
         "shadeAvoidance": "Gölge önleme (geri takip)",
         "on": "Açık",

@@ -388,22 +388,26 @@ for (const language of ["en", "tr"] as const) {
 
             // Layout lives directly inside CapacityList with no duplicate separate layout section.
             await expect(
-                capacity.getByText(tr ? "Panel dizileri" : "Panel arrays"),
+                capacity.getByText(tr ? "Panel grupları" : "Arrays", {
+                    exact: true,
+                }),
             ).toBeVisible();
             await expect(
-                page.getByText(tr ? "Panel dizileri" : "Panel arrays"),
+                page.getByText(tr ? "Panel grupları" : "Arrays", {
+                    exact: true,
+                }),
             ).toHaveCount(1);
             await expect(capacity).toContainText(
                 tr ? "Tek eksenli takip" : "Single-axis tracker",
             );
-            await expect(capacity).toContainText(tr ? "Arazi" : "Ground");
+            await expect(capacity).toContainText(tr ? "Zemin" : "Ground");
             await expect(capacity).toContainText(
                 tr ? "(varsayılan)" : "(assumed)",
             );
             await expect(capacity).toContainText(
                 tr
-                    ? "Varsayılan olarak işaretlenen değerler Pyracast desteği tarafından düzeltilir."
-                    : "Values marked assumed are corrected by Pyracast support.",
+                    ? "Varsayılan diye işaretli değerler bizim tahminimizdir. Sizinkiler farklıysa Pyracast'e yazın: info@pyracast.app"
+                    : "Values marked assumed are our estimates. If yours differ, write to Pyracast: info@pyracast.app",
             );
 
             // Single <details> disclosure opened via keyboard holds bracketed technical terms and %/°C.
@@ -416,10 +420,9 @@ for (const language of ["en", "tr"] as const) {
             await page.keyboard.press("Enter");
             await expect(disclosure).toHaveAttribute("open", "");
             await expect(disclosure).toContainText(
-                tr
-                    ? "Sıra aralığı (zemin kaplama oranı)"
-                    : "Row spacing (ground coverage ratio)",
+                tr ? "Zemin kaplama oranı" : "Ground coverage ratio",
             );
+            await expect(disclosure).toContainText(tr ? "%45" : "45%");
             await expect(disclosure).toContainText(
                 tr
                     ? "Gölge önleme (geri takip)"
@@ -516,7 +519,11 @@ for (const language of ["en", "tr"] as const) {
         await page.goto(settingsPath);
         const capacity = sectionByHeading(page, tr ? "Kurulu güç" : "Capacity");
         await expect(
-            capacity.getByText(tr ? "Henüz belirlenmedi" : "Not set yet"),
+            capacity.getByText(
+                tr
+                    ? "Panel düzeni: henüz belirlenmedi"
+                    : "Panel layout: not set yet",
+            ),
         ).toBeVisible();
     });
 }
@@ -577,10 +584,10 @@ for (const language of ["en", "tr"] as const) {
                 tr ? "Teknik bilgiler" : "Technical details",
             );
             await expect(capacity).toContainText("0 MW");
-            await expect(capacity).toContainText(tr ? "Dizi 1" : "Array 1");
-            await expect(capacity).toContainText(tr ? "Dizi 2" : "Array 2");
+            await expect(capacity).toContainText(tr ? "Grup 1" : "Array 1");
+            await expect(capacity).toContainText(tr ? "Grup 2" : "Array 2");
             await expect(capacity).toContainText(tr ? "Çatı" : "Roof");
-            await expect(capacity).toContainText(
+            await expect(capacity).not.toContainText(
                 tr ? "(hesaplanan)" : "(derived)",
             );
             await expect(capacity).toContainText("North roof");
@@ -592,7 +599,7 @@ for (const language of ["en", "tr"] as const) {
                 tr ? "AC bağlı" : "AC-coupled",
             );
             await expect(
-                detailsPanel.getByText(
+                capacity.getByText(
                     tr
                         ? "Bu düzen için henüz tahmin yapılmıyor."
                         : "Forecasts are not yet available for this layout.",

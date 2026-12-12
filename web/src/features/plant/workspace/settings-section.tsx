@@ -27,6 +27,7 @@ import { useCanManageWorkspace } from "@/ui/workspace-access";
 import { RegionSettings } from "../region-settings";
 import { Reminders } from "../reminders";
 import { CapacityList } from "./capacity-list";
+import { stationsHoldAc } from "./capacity-rows";
 import { ParameterConflict } from "./parameter-conflict";
 import { conflictDraft, loadedDraft } from "./parameters-draft";
 
@@ -166,21 +167,16 @@ function conflictPlant(error: unknown, id: number): Plant | null {
         : null;
 }
 
-function forecastNoticeKey(
-    plant: Plant,
-): "fixedForecastNotice" | "layoutForecastNotice" | null {
-    if (!plant.parameters || plant.parameters.forecast_available) return null;
+function showsFixedForecastNotice(plant: Plant): boolean {
+    if (!plant.parameters || plant.parameters.forecast_available) return false;
     const currentRow = plant.capacity.rows.find(
         (row) => row.state === "current",
     );
-    if (
-        currentRow &&
+    return (
+        currentRow !== undefined &&
         currentRow.arrays.length === 1 &&
         currentRow.arrays[0]?.mount === "fixed"
-    ) {
-        return "fixedForecastNotice";
-    }
-    return "layoutForecastNotice";
+    );
 }
 
 function PlantConfiguration({
@@ -220,7 +216,7 @@ function PlantConfiguration({
                     <RecordedDetails
                         plant={plant}
                         parameters={plant.parameters}
-                        forecastNotice={forecastNoticeKey(plant)}
+                        fixedForecastNotice={showsFixedForecastNotice(plant)}
                     />
                 )
             ) : (
@@ -252,7 +248,17 @@ function TechnicalDetails({
     if (!draft.edited && draft.base !== plant.parameters_revision)
         setDraft(loadedDraft(plant, parameters, draft.key + 1));
     const values = draft.values;
-    const forecastNotice = forecastNoticeKey(plant);
+    const fixedForecastNotice = showsFixedForecastNotice(plant);
+    const acTargetRow =
+        plant.capacity.rows.find((row) => row.state === "current") ??
+        plant.capacity.rows[0];
+    const stationAcWarning =
+        acTargetRow !== undefined &&
+        plant.capacity.rows.some(
+            (row) =>
+                row.inverter_capacity_mw === acTargetRow.inverter_capacity_mw &&
+                stationsHoldAc(row),
+        );
     return (
         <ActionForm
             submit={t("saveConfiguration")}
@@ -347,6 +353,11 @@ function TechnicalDetails({
                     defaultValue={format.editableDecimal(
                         values.inverter_capacity_mw,
                     )}
+                    hint={
+                        stationAcWarning
+                            ? labels("stationAcClearedHint")
+                            : undefined
+                    }
                     onChange={(event) => {
                         const control = event.currentTarget;
                         control.setCustomValidity(
@@ -367,13 +378,11 @@ function TechnicalDetails({
                     </option>
                 </Select>
             </div>
-            {forecastNotice &&
-                (draft.values.mounting_type === null ||
-                    forecastNotice === "layoutForecastNotice") && (
-                    <p className="fine field-warning">
-                        {labels(forecastNotice)}
-                    </p>
-                )}
+            {fixedForecastNotice && draft.values.mounting_type === null && (
+                <p className="fine field-warning">
+                    {labels("fixedForecastNotice")}
+                </p>
+            )}
         </ActionForm>
     );
 }
@@ -381,11 +390,11 @@ function TechnicalDetails({
 function RecordedDetails({
     plant,
     parameters,
-    forecastNotice,
+    fixedForecastNotice,
 }: {
     plant: Plant;
     parameters: Configuration;
-    forecastNotice: "fixedForecastNotice" | "layoutForecastNotice" | null;
+    fixedForecastNotice: boolean;
 }) {
     const t = useTranslations("PlantConfiguration");
     const format = useFormat();
@@ -420,8 +429,8 @@ function RecordedDetails({
                     </div>
                 ))}
             </dl>
-            {forecastNotice && (
-                <p className="fine field-warning">{t(forecastNotice)}</p>
+            {fixedForecastNotice && (
+                <p className="fine field-warning">{t("fixedForecastNotice")}</p>
             )}
         </>
     );
