@@ -107,17 +107,18 @@ export function PendingPlantSummary({
                             : "mountCard.ground_fixed",
                     )
                   : layout(`mount.${a.mount}`);
-        if (first.mount === "other") {
-            return first.other_description
-                ? `${onboarding("mountCard.other")}: ${first.other_description}`
-                : onboarding("mountCard.other");
-        }
+        if (first.mount === "other")
+            return `${onboarding("mountCard.other")}${first.other_description ? `: ${first.other_description}` : ""}`;
+        const tiltOf = (a: (typeof arrays)[number], prefix = "") =>
+            withAssumed(
+                `${prefix}${layout("tilt", { deg: format.recorded(a.tilt!) })}`,
+                a.field_sources.tilt,
+            );
         if (isEastWest) {
-            return (
-                <>
-                    {cardOf(first)}
-                    {" · "}
-                    {joinNodes(
+            return joinNodes(
+                [
+                    cardOf(first),
+                    joinNodes(
                         arrays.map((a) => {
                             const side = onboarding(
                                 a.azimuth === 90 || a.position === 1
@@ -125,43 +126,36 @@ export function PendingPlantSummary({
                                     : "westSide",
                             );
                             return a.tilt !== null
-                                ? withAssumed(
-                                      `${side}: ${layout("tilt", { deg: format.recorded(a.tilt) })}`,
-                                      a.field_sources.tilt,
-                                  )
+                                ? tiltOf(a, `${side}: `)
                                 : side;
                         }),
                         ", ",
-                    )}
-                </>
+                    ),
+                ],
+                " · ",
             );
         }
         return joinNodes(
-            arrays.map((a) => {
-                const parts: ReactNode[] = [];
-                if (arrays.length > 1)
-                    parts.push(layout("arrayNumber", { number: a.position }));
-                parts.push(cardOf(a));
-                if (a.tilt !== null)
-                    parts.push(
-                        withAssumed(
-                            layout("tilt", { deg: format.recorded(a.tilt) }),
-                            a.field_sources.tilt,
-                        ),
-                    );
-                if (a.azimuth !== null)
-                    parts.push(
-                        withAssumed(
-                            formatLayoutDirection(
-                                { kind: "facing", azimuth: a.azimuth },
-                                locale,
-                                layout,
+            arrays.map((a) =>
+                joinNodes(
+                    [
+                        arrays.length > 1 &&
+                            layout("arrayNumber", { number: a.position }),
+                        cardOf(a),
+                        a.tilt !== null && tiltOf(a),
+                        a.azimuth !== null &&
+                            withAssumed(
+                                formatLayoutDirection(
+                                    { kind: "facing", azimuth: a.azimuth },
+                                    locale,
+                                    layout,
+                                ),
+                                a.field_sources.azimuth,
                             ),
-                            a.field_sources.azimuth,
-                        ),
-                    );
-                return joinNodes(parts, " · ");
-            }),
+                    ].filter(Boolean),
+                    " · ",
+                ),
+            ),
             "; ",
         );
     };
@@ -192,7 +186,8 @@ export function PendingPlantSummary({
             ),
         ]);
     }
-    if (currentRow) {
+    const rowSources = currentRow?.field_sources;
+    if (currentRow && rowSources) {
         recordRows.push([
             onboarding("dcPowerLabel"),
             formatPower(currentRow.dc_capacity_mw, "p"),
@@ -200,30 +195,27 @@ export function PendingPlantSummary({
         if (currentRow.inverter_capacity_mw !== null) {
             const agreementMw =
                 currentRegime?.connection_power_mw ??
-                (isOwnSite &&
-                currentRow.field_sources.inverter_capacity_mw === "assumed"
+                (isOwnSite && rowSources.inverter_capacity_mw === "assumed"
                     ? currentRow.inverter_capacity_mw
                     : null);
-            if (isOwnSite && agreementMw !== null) {
+            if (isOwnSite && agreementMw !== null)
                 recordRows.push([
                     onboarding("unlicensedPowerQuestion"),
                     formatPower(agreementMw, ""),
                 ]);
-            }
             recordRows.push([
                 layout("inverterCapacity"),
                 withAssumed(
                     formatPower(currentRow.inverter_capacity_mw, " AC"),
-                    currentRow.field_sources.inverter_capacity_mw,
+                    rowSources.inverter_capacity_mw,
                 ),
             ]);
         }
+        const limitDeclared = rowSources.export_limit_mw !== "assumed";
         const limitLabel =
-            currentRow.field_sources.export_limit_mw !== "assumed" &&
-            currentRegime?.licence_kind === "licensed"
+            limitDeclared && isLicensed
                 ? onboarding("licensedPowerQuestion")
-                : currentRow.field_sources.export_limit_mw !== "assumed" &&
-                    isAllGrid
+                : limitDeclared && isAllGrid
                   ? onboarding("unlicensedPowerQuestion")
                   : onboarding("exportLimitLabel");
         recordRows.push([
@@ -232,37 +224,27 @@ export function PendingPlantSummary({
                 currentRow.export_limit_mw === null
                     ? layout("notKnown")
                     : formatPower(currentRow.export_limit_mw, ""),
-                currentRow.field_sources.export_limit_mw,
+                rowSources.export_limit_mw,
             ),
         ]);
-        if (isOwnSite) {
+        if (isOwnSite)
             recordRows.push([
                 onboarding("surplusQuestion"),
                 onboarding(
-                    currentRow.export_limit_mw === 0
-                        ? "surplusOption.no"
-                        : currentRow.export_limit_mw === null
-                          ? "surplusOption.not_sure"
-                          : "surplusOption.yes",
+                    `surplusOption.${currentRow.export_limit_mw === 0 ? "no" : currentRow.export_limit_mw === null ? "not_sure" : "yes"}`,
                 ),
             ]);
-        }
         const storage = currentRow.storage.present;
         const other = currentRow.other_generation.present;
-        if (storage !== null && other !== null) {
+        if (storage !== null && other !== null)
             recordRows.push([
                 onboarding("equipmentLabel"),
                 !storage && !other
                     ? onboarding("equipmentNoneSummary")
                     : onboarding(
-                          storage && other
-                              ? "equipmentOption.both"
-                              : storage
-                                ? "equipmentOption.storage"
-                                : "equipmentOption.other_generation",
+                          `equipmentOption.${storage && other ? "both" : storage ? "storage" : "other_generation"}`,
                       ),
             ]);
-        }
     }
     if (plant.parameters) {
         recordRows.push(
@@ -312,10 +294,7 @@ export function PendingPlantSummary({
     }
 
     const missingItems: Array<
-        readonly [
-            "inverter_capacity" | "export_limit" | "market_code",
-            string,
-        ]
+        readonly ["inverter_capacity" | "export_limit" | "market_code", string]
     > = [];
     if (isOwnSite && currentRow?.inverter_capacity_mw === null)
         missingItems.push(["inverter_capacity", layout("inverterCapacity")]);
@@ -333,29 +312,31 @@ export function PendingPlantSummary({
                 view ? { view } : undefined,
             ),
         );
+    const noticeExportLimit = currentRow
+        ? currentRow.export_limit_mw
+        : undefined;
+    const noticeMount = arrays[0]?.mount ?? null;
 
     return (
         <div className="pending-plant-summary">
             {reasons.length > 0 && (
                 <Notice>
                     {reasons.map((item) => {
-                        const resolved = resolveForecastNotice({
+                        const r = resolveForecastNotice({
                             reason: item,
-                            exportLimitMw: currentRow
-                                ? currentRow.export_limit_mw
-                                : undefined,
-                            mount: currentRow?.arrays[0]?.mount ?? null,
+                            exportLimitMw: noticeExportLimit,
+                            mount: noticeMount,
                             canWrite,
                             context: "registration",
                         });
-                        if (!resolved) return null;
-                        const text =
-                            resolved.namespace === "PlantOnboarding"
-                                ? onboarding(resolved.key)
-                                : config(resolved.key);
+                        if (!r) return null;
                         return (
                             <Fragment key={item}>
-                                <p>{text}</p>
+                                <p>
+                                    {r.namespace === "PlantOnboarding"
+                                        ? onboarding(r.key)
+                                        : config(r.key)}
+                                </p>
                                 {item === "undeclared_array_direction" && (
                                     <p>
                                         <ContactText

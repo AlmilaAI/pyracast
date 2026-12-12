@@ -1134,13 +1134,11 @@ test("Review preview gating, compass-word direction correction, tilt override an
         ),
     ).toBeVisible();
     await expect(
-        page
-            .locator(".pending-plant-summary .review-row")
-            .filter({
-                has: page.locator("dt", {
-                    hasText: /^How is the plant built\?$/,
-                }),
+        page.locator(".pending-plant-summary .review-row").filter({
+            has: page.locator("dt", {
+                hasText: /^How is the plant built\?$/,
             }),
+        }),
     ).toContainText(/facing southAssumed|facing south\s+Assumed/i);
 });
 
@@ -1441,7 +1439,9 @@ test("V1, V3, V7, V8, V11: honest several-directions notice, inline refresh keep
     ).toBeVisible();
     await page
         .locator(".review-notice-row")
-        .filter({ hasText: "No forecasts until we know the grid export limit." })
+        .filter({
+            hasText: "No forecasts until we know the grid export limit.",
+        })
         .getByRole("button", { name: /Change/ })
         .click();
     await expect(page.getByText("Step 4 of 5")).toBeVisible();
@@ -1592,9 +1592,9 @@ test("V2, V5, V6, V8: pending page separates own-site agreement power from assum
             "Market (EIC) code: needed for meter readings; Settings → Technical details",
         ),
     ).toBeVisible();
-    await expect(
-        page.getByText("Forecasts do not wait for them."),
-    ).toHaveCount(0);
+    await expect(page.getByText("Forecasts do not wait for them.")).toHaveCount(
+        0,
+    );
 
     // 3. "Something else" + unknown export limit: V6 shows BOTH refusal notices on Pending page.
     await page.goto("/app/");
@@ -1652,8 +1652,7 @@ test("wizard validation, warnings, east-west share override, preview 400 jump, s
                     "Check the highlighted values.",
                     {
                         fields: {
-                            production_start:
-                                "Choose today or an earlier day.",
+                            production_start: "Choose today or an earlier day.",
                         },
                     },
                 ),
@@ -1782,7 +1781,9 @@ test("wizard validation, warnings, east-west share override, preview 400 jump, s
     await expect(page.getByText(/Other \(Partner Energy\)/)).toBeVisible();
     await expect(page.getByText(/40W0000000000014/)).toBeVisible();
 
-    await page.getByRole("button", { name: /Change.*East side · Tilt/i }).click();
+    await page
+        .getByRole("button", { name: /Change.*East side · Tilt/i })
+        .click();
     await page.locator('input[name="override_tilt"]').fill("95");
     await page.getByRole("button", { name: "Save", exact: true }).click();
     await expect(

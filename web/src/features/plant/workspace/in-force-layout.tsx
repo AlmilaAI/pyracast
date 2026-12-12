@@ -16,27 +16,11 @@ type LayoutStation = components["schemas"]["CapacityStationOutput"];
 type FieldSource = "assumed" | "derived";
 
 function hasAssumedSource(row: CapacityRow): boolean {
-    const maps = [
+    return [
         row.field_sources,
-        ...row.arrays.map((array) => array.field_sources),
-        ...row.stations.map((station) => station.field_sources),
-    ];
-    return maps.some((sources) =>
-        Object.values(sources).some((source) => source === "assumed"),
-    );
-}
-
-function arrayHasDetails(array: LayoutArray): boolean {
-    return (
-        array.axis_azimuth !== null ||
-        array.gcr !== null ||
-        array.max_angle !== null ||
-        array.backtrack !== null ||
-        array.bifacial !== null ||
-        array.bifaciality !== null ||
-        array.gamma_pdc !== null ||
-        array.thermal_class !== null
-    );
+        ...row.arrays.map((a) => a.field_sources),
+        ...row.stations.map((s) => s.field_sources),
+    ].some((sources) => Object.values(sources).includes("assumed"));
 }
 
 export function InForceLayout({
@@ -83,117 +67,142 @@ export function InForceLayout({
         source === "assumed" ? ` ${t("assumedBadge")}` : "";
 
     const arrayLine = (array: LayoutArray): string => {
-        const parts: string[] = [];
+        const s = array.field_sources;
         const multiGroup = row.arrays.length > 1;
-        if (multiGroup)
-            parts.push(t("arrayNumber", { number: array.position }));
         const mountLabel =
             array.mount === "other" && array.other_description
                 ? `${t("mount.other")}: ${array.other_description}`
                 : t(`mount.${array.mount}`);
-        parts.push(`${mountLabel}${badge(array.field_sources.mount)}`);
-        parts.push(
-            `${t(`placement.${array.placement}`)}${badge(array.field_sources.placement)}`,
-        );
         const shareValue = Number(array.dc_share);
-        if (multiGroup && Number.isFinite(shareValue)) {
-            if (Number.isFinite(row.dc_capacity_mw) && row.dc_capacity_mw > 0) {
-                parts.push(
-                    `${format.computed(row.dc_capacity_mw * shareValue)}\u00a0MWp`,
-                );
-            }
-            parts.push(
-                `${format.percent(shareValue, 2)}${badge(array.field_sources.dc_share)}`,
-            );
-        }
-        if (array.tilt !== null) {
-            parts.push(
-                `${t("tilt", { deg: format.recorded(array.tilt) })}${badge(array.field_sources.tilt)}`,
-            );
-        }
-        if (array.azimuth !== null) {
-            parts.push(
-                `${formatLayoutDirection({ kind: "facing", azimuth: array.azimuth }, locale, t)}${badge(array.field_sources.azimuth)}`,
-            );
-        }
-        return parts.join(" · ");
+        const showShare = multiGroup && Number.isFinite(shareValue);
+        return [
+            multiGroup && t("arrayNumber", { number: array.position }),
+            `${mountLabel}${badge(s.mount)}`,
+            `${t(`placement.${array.placement}`)}${badge(s.placement)}`,
+            showShare &&
+                Number.isFinite(row.dc_capacity_mw) &&
+                row.dc_capacity_mw > 0 &&
+                `${format.computed(row.dc_capacity_mw * shareValue)}\u00a0MWp`,
+            showShare && `${format.percent(shareValue, 2)}${badge(s.dc_share)}`,
+            array.tilt !== null &&
+                `${t("tilt", { deg: format.recorded(array.tilt) })}${badge(s.tilt)}`,
+            array.azimuth !== null &&
+                `${formatLayoutDirection({ kind: "facing", azimuth: array.azimuth }, locale, t)}${badge(s.azimuth)}`,
+        ]
+            .filter(Boolean)
+            .join(" · ");
     };
 
-    const stationLine = (station: LayoutStation): string => {
-        const parts: string[] = [
+    const stationLine = (station: LayoutStation): string =>
+        [
             t("stationNumber", { number: station.number }),
-        ];
-        if (station.name) parts.push(station.name);
-        if (station.ac_capacity_mw !== null) {
-            parts.push(
+            station.name,
+            station.ac_capacity_mw !== null &&
                 `${format.recorded(station.ac_capacity_mw)}\u00a0MW AC${badge(station.field_sources.ac_capacity_mw)}`,
+            station.inverter_make,
+        ]
+            .filter(Boolean)
+            .join(" · ");
+
+    const yesNo = (value: boolean) => (value ? t("yes") : t("no"));
+    const equipmentLine = (
+        spec: {
+            present: boolean | null;
+            in_licence: boolean | null;
+            in_market_unit: boolean | null;
+        },
+        extra: Array<string | false | null | undefined>,
+    ): string =>
+        spec.present === null
+            ? t("notKnownAssumedAbsent")
+            : !spec.present
+              ? t("none")
+              : [
+                    t("present"),
+                    ...extra,
+                    spec.in_licence !== null &&
+                        `${t("inLicence")}: ${yesNo(spec.in_licence)}`,
+                    spec.in_market_unit !== null &&
+                        `${t("inMarketUnit")}: ${yesNo(spec.in_market_unit)}`,
+                ]
+                    .filter(Boolean)
+                    .join(" · ");
+
+    const { storage, other_generation: other } = row;
+    const storageText = equipmentLine(storage, [
+        storage.power_mw !== null &&
+            `${t("power")}: ${format.recorded(storage.power_mw)}\u00a0MW`,
+        storage.energy_mwh !== null &&
+            `${t("energy")}: ${format.recorded(storage.energy_mwh)}\u00a0MWh`,
+        storage.coupling !== null && t(`coupling.${storage.coupling}`),
+        storage.charges_from_grid !== null &&
+            `${t("chargesFromGrid")}: ${yesNo(storage.charges_from_grid)}`,
+    ]);
+    const otherGenerationText = equipmentLine(other, [
+        other.kind && `${t("type")}: ${other.kind}`,
+        other.power_mw !== null &&
+            `${t("power")}: ${format.recorded(other.power_mw)}\u00a0MW AC`,
+    ]);
+
+    const arrayDetailRows = (array: LayoutArray): Array<[string, string]> => {
+        const s = array.field_sources;
+        const rows: Array<[string, string]> = [];
+        const add = (label: string, text: string, src?: FieldSource) =>
+            rows.push([label, `${text}${badge(src)}`]);
+        if (array.axis_azimuth !== null)
+            add(
+                t("axis"),
+                formatLayoutDirection(
+                    { kind: "axis", azimuth: array.axis_azimuth },
+                    locale,
+                    t,
+                ),
+                s.axis_azimuth,
             );
-        }
-        if (station.inverter_make) parts.push(station.inverter_make);
-        return parts.join(" · ");
+        if (array.gcr !== null)
+            add(t("groundCoverageRatio"), format.percent(array.gcr, 2), s.gcr);
+        if (array.max_angle !== null)
+            add(
+                t("rotationLimit"),
+                `${format.recorded(array.max_angle)}°`,
+                s.max_angle,
+            );
+        if (array.backtrack !== null)
+            add(
+                t("shadeAvoidance"),
+                array.backtrack ? t("on") : t("off"),
+                s.backtrack,
+            );
+        if (array.bifacial !== null)
+            add(t("bifacial"), yesNo(array.bifacial), s.bifacial);
+        if (array.bifaciality !== null)
+            add(
+                t("bifaciality"),
+                format.recorded(array.bifaciality),
+                s.bifaciality,
+            );
+        if (array.gamma_pdc !== null)
+            add(
+                t("moduleTemperatureCoefficient"),
+                t("percentPerDegreeC", {
+                    value: format.recorded(
+                        Number((array.gamma_pdc * 100).toFixed(6)),
+                    ),
+                }),
+                s.gamma_pdc,
+            );
+        if (array.thermal_class !== null)
+            add(
+                t("mountingVentilation"),
+                t(`ventilation.${array.thermal_class}`),
+                s.thermal_class,
+            );
+        return rows;
     };
 
-    const storageText = (): string => {
-        const { storage } = row;
-        if (storage.present === null) return t("notKnownAssumedAbsent");
-        if (!storage.present) return t("none");
-        const parts: string[] = [t("present")];
-        if (storage.power_mw !== null) {
-            parts.push(
-                `${t("power")}: ${format.recorded(storage.power_mw)}\u00a0MW`,
-            );
-        }
-        if (storage.energy_mwh !== null) {
-            parts.push(
-                `${t("energy")}: ${format.recorded(storage.energy_mwh)}\u00a0MWh`,
-            );
-        }
-        if (storage.coupling !== null) {
-            parts.push(t(`coupling.${storage.coupling}`));
-        }
-        if (storage.charges_from_grid !== null) {
-            parts.push(
-                `${t("chargesFromGrid")}: ${storage.charges_from_grid ? t("yes") : t("no")}`,
-            );
-        }
-        if (storage.in_licence !== null) {
-            parts.push(
-                `${t("inLicence")}: ${storage.in_licence ? t("yes") : t("no")}`,
-            );
-        }
-        if (storage.in_market_unit !== null) {
-            parts.push(
-                `${t("inMarketUnit")}: ${storage.in_market_unit ? t("yes") : t("no")}`,
-            );
-        }
-        return parts.join(" · ");
-    };
-
-    const otherGenerationText = (): string => {
-        const other = row.other_generation;
-        if (other.present === null) return t("notKnownAssumedAbsent");
-        if (!other.present) return t("none");
-        const parts: string[] = [t("present")];
-        if (other.kind) parts.push(`${t("type")}: ${other.kind}`);
-        if (other.power_mw !== null) {
-            parts.push(
-                `${t("power")}: ${format.recorded(other.power_mw)}\u00a0MW AC`,
-            );
-        }
-        if (other.in_licence !== null) {
-            parts.push(
-                `${t("inLicence")}: ${other.in_licence ? t("yes") : t("no")}`,
-            );
-        }
-        if (other.in_market_unit !== null) {
-            parts.push(
-                `${t("inMarketUnit")}: ${other.in_market_unit ? t("yes") : t("no")}`,
-            );
-        }
-        return parts.join(" · ");
-    };
-
-    const arraysWithDetails = row.arrays.filter(arrayHasDetails);
+    const arraysWithDetails = row.arrays
+        .map((array) => [array.position, arrayDetailRows(array)] as const)
+        .filter(([, rows]) => rows.length > 0);
     const assumedNote = hasAssumedSource(row);
 
     return (
@@ -238,21 +247,19 @@ export function InForceLayout({
                 )}
                 <div
                     className={
-                        row.storage.present ? "capacity-layout-wide" : undefined
+                        storage.present ? "capacity-layout-wide" : undefined
                     }
                 >
                     <dt>{t("storageOnSite")}</dt>
-                    <dd>{storageText()}</dd>
+                    <dd>{storageText}</dd>
                 </div>
                 <div
                     className={
-                        row.other_generation.present
-                            ? "capacity-layout-wide"
-                            : undefined
+                        other.present ? "capacity-layout-wide" : undefined
                     }
                 >
                     <dt>{t("otherGenerationOnSite")}</dt>
-                    <dd>{otherGenerationText()}</dd>
+                    <dd>{otherGenerationText}</dd>
                 </div>
             </dl>
 
@@ -260,96 +267,25 @@ export function InForceLayout({
                 <details className="capacity-layout-details">
                     <summary>{t("details")}</summary>
                     <div className="capacity-layout-detail-body">
-                        {arraysWithDetails.map((array) => (
+                        {arraysWithDetails.map(([position, detailRows]) => (
                             <div
-                                key={array.position}
+                                key={position}
                                 className="capacity-layout-detail-array"
                             >
                                 {row.arrays.length > 1 && (
                                     <p className="capacity-layout-sub">
                                         {t("arrayNumber", {
-                                            number: array.position,
+                                            number: position,
                                         })}
                                     </p>
                                 )}
                                 <dl className="capacity-layout-facts">
-                                    {array.axis_azimuth !== null && (
-                                        <div>
-                                            <dt>{t("axis")}</dt>
-                                            <dd>
-                                                {`${formatLayoutDirection({ kind: "axis", azimuth: array.axis_azimuth }, locale, t)}${badge(array.field_sources.axis_azimuth)}`}
-                                            </dd>
+                                    {detailRows.map(([term, value]) => (
+                                        <div key={term}>
+                                            <dt>{term}</dt>
+                                            <dd>{value}</dd>
                                         </div>
-                                    )}
-                                    {array.gcr !== null && (
-                                        <div>
-                                            <dt>{t("groundCoverageRatio")}</dt>
-                                            <dd>
-                                                {`${format.percent(array.gcr, 2)}${badge(array.field_sources.gcr)}`}
-                                            </dd>
-                                        </div>
-                                    )}
-                                    {array.max_angle !== null && (
-                                        <div>
-                                            <dt>{t("rotationLimit")}</dt>
-                                            <dd>
-                                                {`${format.recorded(array.max_angle)}°${badge(array.field_sources.max_angle)}`}
-                                            </dd>
-                                        </div>
-                                    )}
-                                    {array.backtrack !== null && (
-                                        <div>
-                                            <dt>{t("shadeAvoidance")}</dt>
-                                            <dd>
-                                                {`${array.backtrack ? t("on") : t("off")}${badge(array.field_sources.backtrack)}`}
-                                            </dd>
-                                        </div>
-                                    )}
-                                    {array.bifacial !== null && (
-                                        <div>
-                                            <dt>{t("bifacial")}</dt>
-                                            <dd>
-                                                {`${array.bifacial ? t("yes") : t("no")}${badge(array.field_sources.bifacial)}`}
-                                            </dd>
-                                        </div>
-                                    )}
-                                    {array.bifaciality !== null && (
-                                        <div>
-                                            <dt>{t("bifaciality")}</dt>
-                                            <dd>
-                                                {`${format.recorded(array.bifaciality)}${badge(array.field_sources.bifaciality)}`}
-                                            </dd>
-                                        </div>
-                                    )}
-                                    {array.gamma_pdc !== null && (
-                                        <div>
-                                            <dt>
-                                                {t(
-                                                    "moduleTemperatureCoefficient",
-                                                )}
-                                            </dt>
-                                            <dd>
-                                                {`${t("percentPerDegreeC", {
-                                                    value: format.recorded(
-                                                        Number(
-                                                            (
-                                                                array.gamma_pdc *
-                                                                100
-                                                            ).toFixed(6),
-                                                        ),
-                                                    ),
-                                                })}${badge(array.field_sources.gamma_pdc)}`}
-                                            </dd>
-                                        </div>
-                                    )}
-                                    {array.thermal_class !== null && (
-                                        <div>
-                                            <dt>{t("mountingVentilation")}</dt>
-                                            <dd>
-                                                {`${t(`ventilation.${array.thermal_class}`)}${badge(array.field_sources.thermal_class)}`}
-                                            </dd>
-                                        </div>
-                                    )}
+                                    ))}
                                 </dl>
                             </div>
                         ))}

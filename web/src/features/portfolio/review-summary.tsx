@@ -108,12 +108,15 @@ export function ReviewSummary({
     const label = useLabel();
     const [editor, setEditor] = useState<InlineEditor>({ kind: "none" });
     const [lastEditedRow, setLastEditedRow] = useState<string | null>(null);
+    const [focusRow, setFocusRow] = useState<{
+        key: string;
+        seq: number;
+    } | null>(null);
     const directionRowRef = useRef<HTMLDivElement>(null);
     const tiltInputRef = useRef<HTMLInputElement>(null);
     const directionSelectRef = useRef<HTMLSelectElement>(null);
     const shareInputRef = useRef<HTMLInputElement>(null);
     const changeButtonRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
-    const returnFocusRow = useRef<string | null>(null);
 
     const setChangeRef =
         (rowKey: string) => (node: HTMLButtonElement | null) => {
@@ -130,12 +133,10 @@ export function ReviewSummary({
         else if (editor.kind === "direction")
             directionSelectRef.current?.focus();
         else if (editor.kind === "share") shareInputRef.current?.focus();
-        else if (returnFocusRow.current) {
-            const target = returnFocusRow.current;
-            returnFocusRow.current = null;
-            changeButtonRefs.current.get(target)?.focus();
+        else if (focusRow) {
+            changeButtonRefs.current.get(focusRow.key)?.focus();
         }
-    }, [editor.kind, editorPosition]);
+    }, [editor.kind, editorPosition, focusRow]);
 
     const mountTitle = (card: DraftAnswers["mount_card"]): string => {
         if (card === "roof") return t("mountCard.roof");
@@ -210,7 +211,7 @@ export function ReviewSummary({
         });
         const rowKey = `tilt:${position}`;
         setLastEditedRow(rowKey);
-        returnFocusRow.current = rowKey;
+        setFocusRow((prev) => ({ key: rowKey, seq: (prev?.seq ?? 0) + 1 }));
         setEditor({ kind: "none" });
     }
 
@@ -230,7 +231,7 @@ export function ReviewSummary({
         });
         const rowKey = `direction:${position}`;
         setLastEditedRow(rowKey);
-        returnFocusRow.current = rowKey;
+        setFocusRow((prev) => ({ key: rowKey, seq: (prev?.seq ?? 0) + 1 }));
         setEditor({ kind: "none" });
     }
 
@@ -264,12 +265,12 @@ export function ReviewSummary({
             return [firstEntry, secondEntry];
         });
         setLastEditedRow("share");
-        returnFocusRow.current = "share";
+        setFocusRow((prev) => ({ key: "share", seq: (prev?.seq ?? 0) + 1 }));
         setEditor({ kind: "none" });
     }
 
     function cancelEditor(rowKey: string) {
-        returnFocusRow.current = rowKey;
+        setFocusRow((prev) => ({ key: rowKey, seq: (prev?.seq ?? 0) + 1 }));
         setEditor({ kind: "none" });
     }
 

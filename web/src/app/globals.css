@@ -1971,7 +1971,9 @@ details details {
     gap: var(--space-4);
 }
 .onboarding-step-count,
-.review-footer {
+.review-footer,
+.review-inline-edit .field,
+.power-unit-option input[type="radio"] {
     margin: 0;
 }
 .onboarding-step-heading {
@@ -2102,7 +2104,6 @@ details details {
     font-weight: 600;
 }
 .power-unit-option input[type="radio"] {
-    margin: 0;
     accent-color: var(--green-706);
 }
 .input-with-unit {
@@ -2139,28 +2140,22 @@ details details {
 .review-updating {
     opacity: 0.65;
 }
-.review-value-row {
+.review-value-row,
+.review-notice-row {
     display: flex;
     flex-wrap: wrap;
     align-items: baseline;
-    justify-content: space-between;
     gap: var(--space-2);
-    min-width: 0;
 }
-.review-inline-edit .field {
-    margin: 0;
+.review-value-row {
+    justify-content: space-between;
+    min-width: 0;
 }
 .review-inline-edit input,
 .review-inline-edit select {
     max-width: 100%;
     min-width: 0;
     min-height: 44px;
-}
-.review-notice-row {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: baseline;
-    gap: var(--space-2);
 }
 .assumed-badge {
     display: inline-block;

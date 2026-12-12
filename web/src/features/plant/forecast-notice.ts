@@ -33,42 +33,36 @@ export function resolveForecastNotice({
     context: "registration" | "settings";
 }): ForecastNoticeResolution | null {
     if (reason === null) return null;
+    const onb = (
+        key:
+            | "otherMountForecastNotice"
+            | "unknownExportLimitForecastNotice"
+            | "zeroExportLimitForecastNotice",
+    ): ForecastNoticeResolution => ({ namespace: "PlantOnboarding", key });
+    const cfg = (
+        key:
+            | `forecastNotice.${ForecastUnavailableReason}`
+            | "forecastNotice.missing_inverter_capacity_readonly",
+    ): ForecastNoticeResolution => ({ namespace: "PlantConfiguration", key });
     if (
         reason === "unsupported_mounting" &&
         mount === "other" &&
         context === "registration"
-    ) {
-        return {
-            namespace: "PlantOnboarding",
-            key: "otherMountForecastNotice",
-        };
-    }
-    if (reason === "missing_inverter_capacity") {
-        return {
-            namespace: "PlantConfiguration",
-            key: canWrite
+    )
+        return onb("otherMountForecastNotice");
+    if (reason === "missing_inverter_capacity")
+        return cfg(
+            canWrite
                 ? "forecastNotice.missing_inverter_capacity"
                 : "forecastNotice.missing_inverter_capacity_readonly",
-        };
-    }
+        );
     if (reason === "unsupported_export_limit") {
-        if (exportLimitMw === null) {
-            return {
-                namespace: "PlantOnboarding",
-                key: "unknownExportLimitForecastNotice",
-            };
-        }
-        if (exportLimitMw === 0 && context === "registration") {
-            return {
-                namespace: "PlantOnboarding",
-                key: "zeroExportLimitForecastNotice",
-            };
-        }
+        if (exportLimitMw === null)
+            return onb("unknownExportLimitForecastNotice");
+        if (exportLimitMw === 0 && context === "registration")
+            return onb("zeroExportLimitForecastNotice");
     }
-    return {
-        namespace: "PlantConfiguration",
-        key: `forecastNotice.${reason}`,
-    };
+    return cfg(`forecastNotice.${reason}`);
 }
 
 type RefusalRow = components["schemas"]["CapacityRowOutput"];

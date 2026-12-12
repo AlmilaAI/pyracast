@@ -237,7 +237,7 @@ test("browser draft store saves, restores, scopes and clears per device-storage 
     clearAllPlantDrafts(null);
 
     const broken: StorageLike = {
-        get length() {
+        get length(): number {
             throw new Error("blocked");
         },
         key() {
