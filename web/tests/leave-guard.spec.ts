@@ -1,6 +1,7 @@
 import { expect, test, type Page } from "./support/test";
 import { errorBody } from "./support/errors";
 import {
+    accountWith,
     answer as apiAnswer,
     mockApi,
     paged,
@@ -8,6 +9,7 @@ import {
     region,
     reminderApi,
     openReminders,
+    sessionIdentity,
 } from "./support/workspace";
 import {
     activeOutage,
@@ -841,13 +843,46 @@ for (const removed of ["Remove email address 2", "Remove send time 1"])
         expect(await asks(page)).toBe(false);
     });
 
-test("the plant wizard asks while it holds entered figures across its steps until it is closed", async ({
+test("the plant wizard skips the leave prompt when a browser draft is stored and asks when storage is off", async ({
     page,
 }) => {
-    await mockApi(page);
+    const account = await mockApi(page);
+    await page.route("**/api/session/", (route) =>
+        route.fulfill({
+            json: {
+                ...sessionIdentity(account.current),
+                session_tag: "leave-guard-tag",
+            },
+        }),
+    );
     await page.goto("/app/");
     await page.getByRole("button", { name: "Add plant", exact: true }).click();
     expect(await asks(page)).toBe(false);
+    await page.getByLabel("Plant name", { exact: true }).fill("West plant");
+    await page.getByLabel("Latitude (°)").fill("37");
+    await page.getByLabel("Longitude (°)").fill("31");
+    // Draft is saved locally, so leaving or reloading does not ask.
+    expect(await asks(page)).toBe(false);
+    await page.getByRole("button", { name: "Cancel", exact: true }).click();
+    // During a support visit, no draft is kept and leaving asks across steps until closed.
+    await page.route("**/api/session/", (route) =>
+        route.fulfill({
+            json: {
+                ...sessionIdentity(
+                    accountWith({ is_platform_account: true, can_admin: true }),
+                ),
+                support: {
+                    visit_id: 9,
+                    tenant_id: 1,
+                    workspace: "Sunfield Energy",
+                    editing: true,
+                    ends_at: "2099-01-01T00:00:00Z",
+                },
+            },
+        }),
+    );
+    await page.goto("/app/w/1/");
+    await page.getByRole("button", { name: "Add plant", exact: true }).click();
     await page.getByLabel("Plant name", { exact: true }).fill("West plant");
     await page.getByLabel("Latitude (°)").fill("37");
     await page.getByLabel("Longitude (°)").fill("31");
@@ -872,14 +907,20 @@ test("a plant the wizard created opens in the page without a question", async ({
     await page.getByLabel("Latitude (°)").fill("37");
     await page.getByLabel("Longitude (°)").fill("31");
     await page.getByRole("button", { name: "Continue", exact: true }).click();
-    await page.getByRole("radio", { name: "Licensed", exact: true }).check();
+    await page.getByLabel(/On land, sun-tracking/).check();
+    await page.getByRole("button", { name: "Continue", exact: true }).click();
+    await page.getByRole("radio", { name: /^Licensed/ }).check();
     await page
         .getByRole("radio", { name: "The plant's own company", exact: true })
         .check();
-    await page.getByRole("radio", { name: "Single-axis tracking" }).check();
-    await page.getByLabel("Panel capacity (MWp)").fill("5");
-    await page.getByLabel("Grid export limit (MW)").fill("4");
-    await page.getByLabel("Production start date").fill("2025-10-01");
+    await page.getByRole("button", { name: "Continue", exact: true }).click();
+    await page.getByLabel("Total panel power (DC)").fill("5");
+    await page.getByLabel("Enter power (MW)").check();
+    await page.locator('input[name="permitted_power_text"]').fill("4");
+    await page
+        .getByLabel("When did the plant start producing?")
+        .fill("2025-10-01");
+    await page.getByRole("button", { name: "Continue", exact: true }).click();
     await markDocument(page);
     const asked = questions(page);
     sites.arm();

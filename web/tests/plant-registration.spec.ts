@@ -209,38 +209,46 @@ function buildMockPreview(body: PreviewPayload) {
                       ];
                   })();
 
-    let forecast_unavailable_reason: string | null = null;
+    const forecast_unavailable_reasons: string[] = [];
     if (body.mount_card === "other") {
-        forecast_unavailable_reason = "unsupported_mounting";
-    } else if (
+        forecast_unavailable_reasons.push("unsupported_mounting");
+    }
+    if (
         arrays.some(
             (a) =>
                 (a.field_sources as Record<string, "assumed">).azimuth ===
                 "assumed",
         )
     ) {
-        forecast_unavailable_reason = "undeclared_array_direction";
-    } else if (measurement_basis === "net_export") {
+        forecast_unavailable_reasons.push("undeclared_array_direction");
+    }
+    if (measurement_basis === "net_export") {
         if (export_limit_mw === null || export_limit_mw <= 0) {
-            forecast_unavailable_reason = "unsupported_export_limit";
-        } else if (body.site_equipment !== "none") {
-            forecast_unavailable_reason = "unsupported_site_equipment";
+            forecast_unavailable_reasons.push("unsupported_export_limit");
+        }
+        if (body.site_equipment !== "none") {
+            forecast_unavailable_reasons.push("unsupported_site_equipment");
         }
     } else {
         if (inverter_capacity_mw === null || inverter_capacity_mw <= 0) {
-            forecast_unavailable_reason = "missing_inverter_capacity";
-        } else if (
+            forecast_unavailable_reasons.push("missing_inverter_capacity");
+        }
+        if (
             export_limit_mw !== null &&
-            export_limit_mw < inverter_capacity_mw
+            ((inverter_capacity_mw !== null &&
+                export_limit_mw < inverter_capacity_mw) ||
+                (inverter_capacity_mw === null && export_limit_mw <= 0))
         ) {
-            forecast_unavailable_reason = "unsupported_export_limit";
-        } else if (
+            forecast_unavailable_reasons.push("unsupported_export_limit");
+        }
+        if (
             body.site_equipment === "storage" ||
             body.site_equipment === "both"
         ) {
-            forecast_unavailable_reason = "unsupported_site_equipment";
+            forecast_unavailable_reasons.push("unsupported_site_equipment");
         }
     }
+    const forecast_unavailable_reason = forecast_unavailable_reasons[0] ?? null;
 
     const not_known: string[] = [];
     if (isOwnSite && inverter_capacity_mw === null)
@@ -262,6 +270,7 @@ function buildMockPreview(body: PreviewPayload) {
         grid_level,
         grid_level_source,
         forecast_unavailable_reason,
+        forecast_unavailable_reasons,
         not_known,
         warnings: [],
     };
@@ -728,15 +737,31 @@ for (const language of ["en", "tr"] as const) {
             .getByRole("button", { name: tr ? "Devam et" : "Continue" })
             .click();
 
-        // Screen 5: Review — served plant (null reason) shows NO refusal notice, two 50% arrays, Inverter output.
+        // Screen 5: Review — served plant (null reason) shows NO refusal notice, two 50% arrays, Inverter output, kW units, East/West sides.
         await expect(
             page.getByText(
                 tr ? "İnverter çıkışındaki üretim" : "Inverter output",
             ),
         ).toBeVisible();
         await expect(page.locator("main")).not.toContainText(
-            tr ? "henüz tahmin" : "Not forecast yet",
+            tr ? "henüz tahmin" : "No forecast",
         );
+        await expect(
+            page.getByText(tr ? "Doğu tarafı · Eğim" : "East side · Tilt"),
+        ).toBeVisible();
+        await expect(
+            page.getByText(tr ? "Batı tarafı · Eğim" : "West side · Tilt"),
+        ).toBeVisible();
+        await expect(
+            page.getByText(
+                tr
+                    ? "Batarya veya başka üretim yok"
+                    : "No battery or other generation",
+            ),
+        ).toBeVisible();
+        await expect(
+            page.getByText(tr ? "1 Ekim 2025" : "1 October 2025"),
+        ).toBeVisible();
         await expect(
             page.getByText(
                 tr ? "Görevli tedarik şirketi" : "Incumbent supplier",
@@ -900,10 +925,18 @@ for (const language of ["en", "tr"] as const) {
         await expect(
             page.getByText(
                 tr
-                    ? "Henüz tahmin edilmiyor — bu montaj türü henüz modellenmedi. Pyracast açıklamanızı inceleyecektir."
-                    : "Not forecast yet — this mounting is not modelled yet. Pyracast will review your description.",
+                    ? "Bu montaj için henüz tahmin yapılmıyor. Pyracast açıklamanızı okuyacaktır."
+                    : "No forecast for this mounting yet. Pyracast will read your description.",
             ),
         ).toBeVisible();
+        // V1: Review footer does NOT contradict a non-forecast notice.
+        await expect(
+            page.getByText(
+                tr
+                    ? "Pyracast santrali onaylayıp üretim verisini aldığında tahminler başlar."
+                    : "Forecasts start once Pyracast approves the plant and has its production data.",
+            ),
+        ).toHaveCount(0);
         await page
             .getByRole("button", {
                 name: tr ? "Onaya gönder" : "Send for approval",
@@ -912,8 +945,8 @@ for (const language of ["en", "tr"] as const) {
         await expect(
             page.getByText(
                 tr
-                    ? "Henüz tahmin edilmiyor — bu montaj türü henüz modellenmedi. Pyracast açıklamanızı inceleyecektir."
-                    : "Not forecast yet — this mounting is not modelled yet. Pyracast will review your description.",
+                    ? "Bu montaj için henüz tahmin yapılmıyor. Pyracast açıklamanızı okuyacaktır."
+                    : "No forecast for this mounting yet. Pyracast will read your description.",
             ),
         ).toBeVisible();
         await expect(
@@ -981,6 +1014,12 @@ test("Review preview gating, compass-word direction correction, tilt override an
     await page.getByRole("button", { name: "Try again" }).click();
     await expect(send).toBeEnabled();
 
+    // V2: Undeclared direction notice points directly to setting direction below.
+    await expect(
+        page.getByText(
+            "Choose the panel direction below to receive forecasts.",
+        ),
+    ).toBeVisible();
     // Edit assumed direction with 8 compass words (no degree input!) and tilt with degree input.
     await page.getByRole("button", { name: /Change.*tilt/i }).click();
     await page.locator('input[name="override_tilt"]').fill("18");
@@ -992,6 +1031,8 @@ test("Review preview gating, compass-word direction correction, tilt override an
         .locator('select[name="override_direction"]')
         .selectOption("south_east");
     await page.getByRole("button", { name: "Save", exact: true }).click();
+    // V11: Your answers updates to show the corrected direction instead of Several directions.
+    await expect(page.getByText("On a roof · South-east")).toBeVisible();
 
     const lastPreview = calls.previews.at(-1);
     expect(lastPreview?.array_overrides).toEqual([
@@ -1199,7 +1240,9 @@ test("keyboard-only full flow, 320 px reflow, 200 % text resize, 44 px targets a
 
     // Screen 3
     await expect(
-        page.getByRole("heading", { name: "Licence and sales" }),
+        page.getByRole("heading", {
+            name: "Does the plant hold a generation licence?",
+        }),
     ).toBeFocused();
     await checkReflowAndA11y();
     await page
@@ -1208,7 +1251,9 @@ test("keyboard-only full flow, 320 px reflow, 200 % text resize, 44 px targets a
     await page.getByRole("button", { name: "Continue" }).click();
 
     // Screen 4
-    await expect(page.getByRole("heading", { name: "Size" })).toBeFocused();
+    await expect(
+        page.getByRole("heading", { name: "How big is the plant?" }),
+    ).toBeFocused();
     await checkReflowAndA11y();
     await page.getByLabel("Total panel power (DC)").fill("10");
     await page.getByLabel("Enter power (MW)").check();

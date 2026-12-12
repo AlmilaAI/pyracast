@@ -9,14 +9,18 @@ const words = {
         latitude: "Latitude",
         longitude: "Longitude",
         next: "Continue",
-        licensed: "Licensed",
+        roof: /On a roof/,
+        groundFixed: /On land, fixed/,
+        tracker: /On land, sun-tracking/,
+        notSure: /^Not sure$/,
+        south: /^South$/,
+        licensed: /^Licensed/,
         selfSeller: "The plant's own company",
-        fixed: "Fixed",
-        panels: "Panel capacity (MWp)",
-        limit: "Grid export limit (MW)",
-        start: "Production start date",
+        panels: "Total panel power (DC)",
+        enterPowerMw: "Enter power (MW)",
+        start: "When did the plant start producing?",
         submit: "Send for approval",
-        warning: "Export limit exceeds panel capacity. Check both values.",
+        warning: "Permitted power exceeds panel power. Check both values.",
     },
     tr: {
         add: "Santral ekle",
@@ -24,18 +28,26 @@ const words = {
         latitude: "Enlem",
         longitude: "Boylam",
         next: "Devam et",
-        licensed: "Lisanslı",
+        roof: /Çatıda/,
+        groundFixed: /Arazide, sabit/,
+        tracker: /Arazide, güneşi izleyen/,
+        notSure: /^Bilmiyorum$/,
+        south: /^Güney$/,
+        licensed: /^Lisanslı/,
         selfSeller: "Santralin kendi şirketi",
-        fixed: "Sabit",
-        panels: "Panel kurulu gücü (MWp)",
-        limit: "Şebekeye veriş sınırı (MW)",
-        start: "Üretime başlama tarihi",
+        panels: "Panellerin toplam gücü (DC)",
+        enterPowerMw: "Güç girin (MW)",
+        start: "Santral ne zaman üretime başladı?",
         submit: "Onaya gönder",
-        warning: "Veriş sınırı panel gücünü aşıyor. İki değeri kontrol edin.",
+        warning:
+            "Anlaşma veya lisans gücü panel gücünü aşıyor. İki değeri kontrol edin.",
     },
 } as const;
 
-async function declaration(page: Page, language: keyof typeof words = "en") {
+async function startRegistration(
+    page: Page,
+    language: keyof typeof words = "en",
+) {
     const account = await mockApi(page, { empty: true });
     account.current = accountWith({ language_preference: language });
     await page.route("**/api/session/", (route) =>
@@ -70,129 +82,206 @@ async function declaration(page: Page, language: keyof typeof words = "en") {
     await page.getByLabel(new RegExp(`^${labels.longitude}`)).fill("31");
     await page.getByRole("button", { name: labels.next, exact: true }).click();
     return {
+        labels,
         bodies,
         refuse: (fields: Record<string, string>) => (refused = fields),
-        selectRegime: async () => {
+        continueStep: () =>
+            page
+                .getByRole("button", { name: labels.next, exact: true })
+                .click(),
+        chooseMount: async (
+            kind: "fixed_south" | "fixed_not_sure" | "tracker",
+        ) => {
+            if (kind === "tracker") {
+                await page.getByLabel(labels.tracker).check();
+            } else {
+                await page.getByLabel(labels.groundFixed).check();
+                await page
+                    .getByLabel(
+                        kind === "fixed_south" ? labels.south : labels.notSure,
+                    )
+                    .check();
+            }
             await page
-                .getByRole("radio", { name: labels.licensed, exact: true })
-                .check();
+                .getByRole("button", { name: labels.next, exact: true })
+                .click();
+        },
+        chooseLicensedSelf: async () => {
+            await page.getByLabel(labels.licensed).check();
             await page
                 .getByRole("radio", { name: labels.selfSeller, exact: true })
                 .check();
         },
-        fixed: page.getByRole("radio", { name: labels.fixed, exact: true }),
         panels: page.getByLabel(labels.panels, { exact: true }),
-        limit: page.getByLabel(labels.limit, { exact: true }),
+        enterPower: page.getByLabel(labels.enterPowerMw, { exact: true }),
+        permittedInput: page.locator('input[name="permitted_power_text"]'),
         start: page.getByLabel(labels.start, { exact: true }),
         send: page.getByRole("button", { name: labels.submit, exact: true }),
     };
 }
 
-test("mounting starts unselected and fixed panels can be sent with a forecast notice", async ({
+test("mounting starts unselected and fixed panels with unknown direction show a direction notice on review", async ({
     page,
 }) => {
-    const form = await declaration(page);
-    const tracking = page.getByRole("radio", { name: "Single-axis tracking" });
-    const notice = page.getByText(
-        "Forecasts start once Pyracast records the direction your fixed panels face.",
+    const form = await startRegistration(page);
+    const mountRadios = page.locator('input[name="mount_card"]');
+    await expect(mountRadios).toHaveCount(4);
+    for (let i = 0; i < 4; i++) {
+        await expect(mountRadios.nth(i)).not.toBeChecked();
+    }
+    await form.chooseMount("fixed_not_sure");
+    await form.chooseLicensedSelf();
+    await form.continueStep();
+    await form.panels.fill("130.48");
+    await form.enterPower.check();
+    await form.permittedInput.fill("100");
+    await form.start.fill("2025-10-01");
+    await page.route("**/api/tenants/1/sites/preview/", (route) =>
+        route.fulfill({
+            json: {
+                timezone: "Europe/Istanbul",
+                measurement_basis: "net_export",
+                measurement_basis_source: "assumed",
+                arrays: [
+                    {
+                        position: 1,
+                        dc_share: "1.000000",
+                        placement: "ground",
+                        mount: "fixed",
+                        tilt: 30,
+                        azimuth: 180,
+                        axis_azimuth: null,
+                        gcr: null,
+                        max_angle: null,
+                        backtrack: null,
+                        other_description: "",
+                        bifacial: null,
+                        bifaciality: null,
+                        gamma_pdc: -0.0035,
+                        thermal_class: "freestanding",
+                        field_sources: {
+                            tilt: "assumed",
+                            azimuth: "assumed",
+                            gamma_pdc: "assumed",
+                            thermal_class: "assumed",
+                        },
+                    },
+                ],
+                inverter_capacity_mw: null,
+                inverter_capacity_source: null,
+                export_limit_mw: 100,
+                export_limit_source: "declared",
+                seller: "self",
+                seller_source: "declared",
+                grid_level: null,
+                grid_level_source: null,
+                forecast_unavailable_reason: "undeclared_array_direction",
+                forecast_unavailable_reasons: ["undeclared_array_direction"],
+                not_known: ["market_code"],
+                warnings: [],
+            },
+        }),
     );
+    await form.continueStep();
     await expect(
-        page.getByRole("group", { name: "Panel mounting" }).getByRole("radio"),
-    ).toHaveCount(2);
-    await expect(form.fixed).not.toBeChecked();
-    await expect(tracking).not.toBeChecked();
-    await form.fixed.check();
-    await expect(notice).toHaveClass(/\bfield-warning\b/);
-    await expect(notice).toBeVisible();
+        page.getByText(
+            "Choose the panel direction below to receive forecasts.",
+        ),
+    ).toBeVisible();
     await expect(form.send).toBeEnabled();
-    await tracking.check();
-    await expect(notice).toHaveCount(0);
 });
 
-test("production start and a declared change date are sent without a device-day limit", async ({
+test("production start is sent and server refusal routes back to the size step", async ({
     page,
 }) => {
-    const form = await declaration(page);
+    const form = await startRegistration(page);
+    await form.chooseMount("fixed_south");
+    await form.chooseLicensedSelf();
+    await form.continueStep();
     await expect(form.start).toBeVisible();
     await expect(form.start).toHaveValue("");
-    expect(await form.start.getAttribute("max")).toBeNull();
-    await form.selectRegime();
-    await form.fixed.check();
     await form.panels.fill("130.48");
-    await form.limit.fill("100");
+    await form.enterPower.check();
+    await form.permittedInput.fill("100");
     await form.start.fill("2025-10-01");
-    const from = page.getByLabel("These values apply from");
-    await expect(from).toHaveCount(0);
-    await form.send.click();
-    await expect
-        .poll(() => form.bodies)
-        .toEqual([
-            {
-                name: "West plant",
-                latitude: 37,
-                longitude: 31,
-                licence_kind: "licensed",
-                seller: "self",
-                mounting_type: "fixed",
-                dc_capacity_mw: 130.48,
-                export_limit_mw: 100,
-                production_start: "2025-10-01",
-            },
-        ]);
-    await page
-        .getByRole("checkbox", {
-            name: "Capacity or export limit changed after production started",
-        })
-        .check();
-    await expect(from).toHaveAttribute("required", "");
-    await expect(from).toHaveAttribute("min", "2025-10-01");
-    expect(await from.getAttribute("max")).toBeNull();
-    await from.fill("2026-03-08");
+    await form.continueStep();
     form.refuse({ production_start: "Choose today or an earlier day." });
     await form.send.click();
     await expect(form.start).toBeFocused();
     await expect(
         page.getByText("Choose today or an earlier day."),
     ).toBeVisible();
-    expect(form.bodies[1]).toEqual({
-        ...(form.bodies[0] as object),
-        capacities_from: "2026-03-08",
+    expect(form.bodies[0]).toMatchObject({
+        name: "West plant",
+        latitude: 37,
+        longitude: 31,
+        mount_card: "ground_fixed",
+        direction: "south",
+        licence_choice: "licensed",
+        seller: "self",
+        dc_capacity_mw: 130.48,
+        permitted_power_mw: 100,
+        production_start: "2025-10-01",
+        site_equipment: "none",
     });
 });
 
 for (const language of ["en", "tr"] as const) {
-    test(`decimal capacity, missing values and the export limit warning preserve the submitted figures (${language})`, async ({
+    test(`decimal capacity, unknown power and the permitted-power warning preserve the submitted figures (${language})`, async ({
         page,
     }) => {
-        const form = await declaration(page, language);
+        const form = await startRegistration(page, language);
+        await form.chooseMount("fixed_south");
+        await form.chooseLicensedSelf();
+        await form.continueStep();
         await expect(form.panels).toHaveAttribute("inputmode", "decimal");
-        await expect(form.limit).toHaveAttribute("inputmode", "decimal");
         await form.panels.fill(language === "tr" ? "130,48" : "130.48");
-        await form.selectRegime();
-        await form.fixed.check();
+        await page.getByLabel(form.labels.notSure).check();
         await form.start.fill("2025-10-01");
+        await form.continueStep();
         await form.send.click();
         await expect
             .poll(() => form.bodies[0])
-            .toMatchObject({ dc_capacity_mw: 130.48 });
-        expect(form.bodies[0]).not.toHaveProperty("export_limit_mw");
+            .toMatchObject({
+                dc_capacity_mw: 130.48,
+                permitted_power_mw: null,
+            });
+        await page
+            .getByRole("button", {
+                name: language === "tr" ? "Geri" : "Back",
+                exact: true,
+            })
+            .click();
         await form.panels.fill("50");
-        await form.limit.fill("60");
+        await form.enterPower.check();
+        await expect(form.permittedInput).toHaveAttribute(
+            "inputmode",
+            "decimal",
+        );
+        await form.permittedInput.fill("60");
         const warning = page.getByText(words[language].warning, {
             exact: true,
         });
         await expect.soft(warning).toHaveClass(/\bfield-warning\b/);
         await expect(warning).toBeVisible();
+        await form.continueStep();
         await form.send.click();
         await expect
             .poll(() => form.bodies[1])
-            .toMatchObject({ dc_capacity_mw: 50, export_limit_mw: 60 });
-        await form.limit.fill("40");
+            .toMatchObject({ dc_capacity_mw: 50, permitted_power_mw: 60 });
+        await page
+            .getByRole("button", {
+                name: language === "tr" ? "Geri" : "Back",
+                exact: true,
+            })
+            .click();
+        await form.permittedInput.fill("40");
         await expect(warning).toHaveCount(0);
+        await form.continueStep();
         await form.send.click();
         await expect
             .poll(() => form.bodies[2])
-            .toMatchObject({ dc_capacity_mw: 50, export_limit_mw: 40 });
+            .toMatchObject({ dc_capacity_mw: 50, permitted_power_mw: 40 });
     });
 }
 
@@ -220,7 +309,9 @@ const codeTexts = {
 test("the plant code is checked when it is left and its error clears at the keystroke that fixes it", async ({
     page,
 }) => {
-    await declaration(page);
+    const form = await startRegistration(page);
+    await form.chooseMount("tracker");
+    await form.chooseLicensedSelf();
     const texts = codeTexts.en;
     const eic = page.getByLabel(texts.label);
     const length = page.getByText(texts.length, { exact: true });
@@ -264,7 +355,9 @@ test("the plant code is checked when it is left and its error clears at the keys
 test("a plant code of only spaces and invisible characters is emptied when it is left", async ({
     page,
 }) => {
-    await declaration(page);
+    const form = await startRegistration(page);
+    await form.chooseMount("tracker");
+    await form.chooseLicensedSelf();
     const eic = page.getByLabel(codeTexts.en.label);
     await eic.fill(" \u200b\u00a0 ");
     await eic.blur();
@@ -279,44 +372,41 @@ test("a plant code of only spaces and invisible characters is emptied when it is
 test("nothing is sent while the plant code is refused and a code outside 40W is sent with a warning", async ({
     page,
 }) => {
-    const form = await declaration(page);
+    const form = await startRegistration(page);
+    await form.chooseMount("tracker");
+    await form.chooseLicensedSelf();
     const texts = codeTexts.en;
     const eic = page.getByLabel(texts.label);
-    const mistyped = page.getByText(texts.mistyped, { exact: true });
-    await form.selectRegime();
-    await form.fixed.check();
-    await form.panels.fill("50");
-    await form.limit.fill("40");
-    await form.start.fill("2025-10-01");
     await eic.fill("40W0000000000015");
-    await expect(mistyped).toHaveCount(0);
-    await form.send.click();
-    await expect(eic).toBeFocused();
-    await expect(mistyped).toBeVisible();
-    await eic.press("Enter");
-    await expect(mistyped).toBeVisible();
+    await form.continueStep();
+    await expect(eic).toBeVisible();
+    expect(form.bodies).toHaveLength(0);
     await eic.fill("40x000000000001r");
-    await expect(mistyped).toHaveCount(0);
     await eic.blur();
     await expect(page.getByText(texts.outside, { exact: true })).toHaveClass(
         /\bfield-warning\b/,
     );
     await expect(page.getByText(texts.hint, { exact: true })).toHaveCount(0);
+    await form.continueStep();
+    await form.panels.fill("50");
+    await form.enterPower.check();
+    await form.permittedInput.fill("40");
+    await form.start.fill("2025-10-01");
+    await form.continueStep();
     await form.send.click();
     await expect.poll(() => form.bodies.length).toBe(1);
     expect(form.bodies[0]).toMatchObject({ eic: "40X000000000001R" });
     const refusal = "This code looks mistyped. Check each character.";
     form.refuse({ eic: refusal });
-    await eic.fill("40W0000000000014");
     await form.send.click();
     await expect(eic).toBeFocused();
     await expect(page.getByText(refusal, { exact: true })).toBeVisible();
-    expect(form.bodies).toHaveLength(2);
-    expect(form.bodies[1]).toMatchObject({ eic: "40W0000000000014" });
 });
 
 test("the plant code field speaks Turkish", async ({ page }) => {
-    await declaration(page, "tr");
+    const form = await startRegistration(page, "tr");
+    await form.chooseMount("tracker");
+    await form.chooseLicensedSelf();
     const texts = codeTexts.tr;
     const eic = page.getByLabel(texts.label);
     await expect(eic).toHaveAccessibleDescription(texts.hint);
@@ -328,28 +418,3 @@ test("the plant code field speaks Turkish", async ({ page }) => {
     await eic.fill("40X000000000001R");
     await expect(page.getByText(texts.outside, { exact: true })).toBeVisible();
 });
-
-for (const [language, expectedHint] of [
-    [
-        "en",
-        "Forecasts start once Pyracast records the direction your fixed panels face.",
-    ],
-    [
-        "tr",
-        "Sabit panellerinizin baktığı yön Pyracast tarafından kaydedildiğinde tahminler başlar.",
-    ],
-] as const) {
-    test(`choosing fixed mounting during onboarding shows the direction notice (${language})`, async ({
-        page,
-    }) => {
-        const form = await declaration(page, language);
-        const hint = page.getByText(expectedHint, { exact: true });
-        await form.fixed.check();
-        await expect(hint).toHaveClass(/\bfield-warning\b/);
-        await expect(hint).toBeVisible();
-        await expect(
-            page.getByText("Forecasts are not yet available for fixed panels."),
-        ).toHaveCount(0);
-        await expect(form.send).toBeEnabled();
-    });
-}

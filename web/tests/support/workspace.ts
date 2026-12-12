@@ -433,6 +433,7 @@ export async function mockApi(
                 grid_level: isLicensed ? null : "distribution",
                 grid_level_source: isLicensed ? null : "assumed",
                 forecast_unavailable_reason: null,
+                forecast_unavailable_reasons: [],
                 not_known: [],
                 warnings: [],
             });

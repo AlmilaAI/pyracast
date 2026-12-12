@@ -479,13 +479,9 @@ for (const width of [320, 390, 768, 1440]) {
         await page
             .getByRole("button", { name: "Continue", exact: true })
             .click();
-        await page.getByRole("radio", { name: "Fixed" }).check();
-        await page
-            .getByRole("checkbox", {
-                name: "Capacity or export limit changed after production started",
-            })
-            .check();
-        await fits(page, "Plant declaration", audit);
+        await page.getByLabel(/On land, fixed/).check();
+        await page.getByLabel(/^South$/).check();
+        await fits(page, "Plant mount", audit);
         await page.getByRole("button", { name: "Cancel", exact: true }).click();
         await page
             .getByRole("button", { name: /East array|Antalya solar park/ })

@@ -63,16 +63,20 @@ test("a customer manages one plant site through the real API", async ({
         page.getByRole("heading", { name: "Finish adding plant" }),
     ).toBeVisible();
     await page.getByLabel("Plant name").fill("Browser plant");
-    await page.getByLabel("Panel capacity (MWp)").fill("130");
-    await page.getByRole("radio", { name: "Single-axis tracking" }).check();
-    await page
-        .getByLabel("Grid export limit (MW)", { exact: true })
-        .fill("100");
-    await page.getByLabel("Production start date").fill("2025-01-01");
-    await page.getByRole("radio", { name: "Licensed", exact: true }).check();
+    await page.getByLabel(/On land, sun-tracking/).check();
+    await page.getByRole("button", { name: "Continue", exact: true }).click();
+    await page.getByRole("radio", { name: /^Licensed/ }).check();
     await page
         .getByRole("radio", { name: "The plant's own company", exact: true })
         .check();
+    await page.getByRole("button", { name: "Continue", exact: true }).click();
+    await page.getByLabel("Total panel power (DC)").fill("130");
+    await page.getByLabel("Enter power (MW)").check();
+    await page.locator('input[name="permitted_power_text"]').fill("100");
+    await page
+        .getByLabel("When did the plant start producing?")
+        .fill("2025-01-01");
+    await page.getByRole("button", { name: "Continue", exact: true }).click();
     const created = page.waitForResponse(
         (response) =>
             response.request().method() === "POST" &&
