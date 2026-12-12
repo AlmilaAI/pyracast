@@ -22,8 +22,13 @@ from pyracast.method_forecasts.inputs import (
 )
 from pyracast.openmeteo.access import Mode
 from pyracast.plants.capacity import Correct, Row, capacity_rows
-from pyracast.plants.measurements import select_measurements, select_plant_meter
+from pyracast.plants.measurements import (
+    select_measurements,
+    select_plant_meter,
+    select_production_measurements,
+)
 from pyracast.plants.models import (
+    MeasurementBasis,
     MethodIssueOrigin,
     PlantConfiguration,
     ProductionObservation,
@@ -56,6 +61,7 @@ def interval(
     return ProductionObservation.objects.create(
         plant_id=configuration.plant_id,
         configuration=configuration,
+        code_run=configuration.code_run,
         starts_at=start,
         ends_at=start + duration,
         energy_mwh=energy,
@@ -281,6 +287,109 @@ def test_pre_meter_entries_on_an_earlier_configuration_hide_post_connect_provide
         (PAIR_START + 2 * HOUR, 26.0),
     ]
     assert dropped_after_revise == 1
+
+
+def test_active_run_entry_on_older_configuration_does_not_hide_newer_meter_reading(
+    monkeypatch: pytest.MonkeyPatch,
+    method_meter: tuple[System, PlantConfiguration, WeatherSite],
+) -> None:
+    system, initial, site = method_meter
+    interval(initial, PAIR_START + HOUR, 3.0, duration=HOUR)
+    monkeypatch.setattr(timezone, "now", lambda: SLOT - timedelta(minutes=30))
+    plant = revise_plant(
+        Member(system.member),
+        system.tenant.pk,
+        system.region.pk,
+        initial.plant_id,
+        PlantParameters(
+            name=initial.plant.name,
+            production_start=initial.production_start,
+            measurement_basis=MeasurementBasis.AC_GENERATION,
+        ),
+    )
+    ac_config = plant.current_configuration
+    assert ac_config is not None
+    provider = EpiasPlant(2, "40X000000000001R", "Solar plant", "Solar")
+
+    class ProviderClient(FixtureClient):
+        def list_plants(self, *, deadline: float | None = None) -> tuple[EpiasPlant, ...]:
+            return (provider,)
+
+    monkeypatch.setattr(timezone, "now", lambda: SLOT - timedelta(minutes=20))
+    conn = connect(plant, system.admin, ProviderClient(), identity=provider)
+    ac_config.refresh_from_db()
+    assert ac_config.code_run == 1
+
+    monkeypatch.setattr(timezone, "now", lambda: SLOT - timedelta(minutes=15))
+    old_entry = interval(ac_config, PAIR_START, 5.0, duration=HOUR)
+    assert old_entry.code_run == 1
+
+    monkeypatch.setattr(timezone, "now", lambda: SLOT - timedelta(minutes=10))
+    plant = revise_plant(
+        Member(system.member),
+        system.tenant.pk,
+        system.region.pk,
+        initial.plant_id,
+        PlantParameters(
+            name=initial.plant.name,
+            production_start=initial.production_start,
+            measurement_basis=MeasurementBasis.NET_EXPORT,
+        ),
+    )
+    net_config = plant.current_configuration
+    assert net_config is not None
+    assert net_config.code_run == 1
+    assert net_config.measurement_basis == MeasurementBasis.NET_EXPORT
+
+    values: list[str | None] = [None] * 24
+    values[13] = "4"
+    values[14] = "4"
+    snapshot = acquisition((net_config, conn), day=PAIR_START.date(), values=values)
+
+    production = select_production_measurements(
+        plant, net_config, PAIR_START, PAIR_START + 2 * HOUR, SLOT
+    )
+    assert [(row.starts_at, row.energy_mwh) for row in production.selection.effective] == [
+        (PAIR_START, 4.0),
+        (PAIR_START + HOUR, 3.0),
+    ]
+
+    expected_meter = (
+        MeterHour(PAIR_START, 4.0),
+        MeterHour(PAIR_START + HOUR, 3.0),
+    )
+    rows, dropped = select_plant_meter(plant, PAIR_START, PAIR_START + 2 * HOUR, SLOT)
+    assert [(row.starts_at, row.energy_mwh) for row in rows] == [
+        (PAIR_START, 4.0),
+        (PAIR_START + HOUR, 3.0),
+    ]
+    assert dropped == 0
+
+    prepared = prepare(site, SLOT, {}, meter_known_by=SLOT)
+    assert prepared.inputs.meter == expected_meter
+    assert prepared.manifest["meter_snapshot_ids"] == [snapshot.pk]
+
+    site.facts.plant.refresh_from_db()
+    issue_day = prepared.inputs.target_days[0]
+    issue = held_issue(
+        site.facts,
+        day=issue_day,
+        slot=SLOT,
+        origin=MethodIssueOrigin.LIVE,
+        issued_at=SLOT,
+        cutoff_at=SLOT,
+        inputs=prepared.manifest
+        | {
+            "meter_sha256": meter_digest(expected_meter),
+            "meter_snapshot_ids": [snapshot.pk],
+            "target_runs": prepared.target_runs[issue_day.isoformat()],
+        },
+    )
+    assert issue.configuration_id == net_config.pk
+    replay = prepare_recorded_issue(issue)
+    assert replay.inputs.meter == expected_meter
+    assert replay.manifest["meter_snapshot_ids"] == [snapshot.pk]
+    assert recorded_inputs_match(issue, replay)
 
 
 @pytest.mark.parametrize(

@@ -333,7 +333,7 @@ def _select_sources(
 ) -> dict[int, MeasurementSelection]:
     plant_id = configurations[0].plant_id
     manual: dict[int, list[ProductionObservation]] = {row.pk: [] for row in configurations}
-    hiding_manual: list[ProductionObservation] | None = None
+    fallback_manual: list[ProductionObservation] = []
     heads_query = observation_heads(cutoff=cutoff, observation_id_cutoff=observation_id_cutoff)
     if configuration_only:
         for observation in heads_query.filter(
@@ -388,21 +388,22 @@ def _select_sources(
                         ends_at__lte=cutoff,
                     )
                 )
-        # Preserve each pre-meter entry under its original configuration when present so
-        # half-hours from separate configurations never pair or count as dropped twice;
-        # every surviving entry still hides overlapping provider readings across configs.
-        hiding_manual = [
-            observation
-            for observation in run_values(eligible, active_run)
-            if observation.starts_at < end and observation.ends_at > start
-        ]
-        for observation in hiding_manual:
-            target = (
-                observation.configuration_id
-                if observation.configuration_id in manual
-                else active_configs[0].pk
-            )
-            manual[target].append(observation)
+        # Active-run entries stay scoped to their own configuration for pairing and provider
+        # masking; eligible pre-meter fallbacks keep their original configuration for pairing
+        # when present, and also mask overlapping provider readings across configurations.
+        for observation in run_values(eligible, active_run):
+            if not (observation.starts_at < end and observation.ends_at > start):
+                continue
+            if observation.code_run == active_run:
+                manual[observation.configuration_id].append(observation)
+            else:
+                target = (
+                    observation.configuration_id
+                    if observation.configuration_id in manual
+                    else active_configs[0].pk
+                )
+                manual[target].append(observation)
+                fallback_manual.append(observation)
     providers = _provider_selection(
         configurations,
         start,
@@ -425,7 +426,7 @@ def _select_sources(
             manual[row.pk],
             providers[row.pk],
             incidents,
-            hiding_manual=hiding_manual,
+            extra_mask=fallback_manual,
         )
         for row in configurations
     }
@@ -581,7 +582,7 @@ def _combine(
     providers: tuple[list[Measurement], list[int]],
     incidents: tuple[IncidentEvidence, ...],
     *,
-    hiding_manual: Sequence[ProductionObservation] | None = None,
+    extra_mask: Sequence[ProductionObservation] = (),
 ) -> MeasurementSelection:
     provider_rows, selected_ids = providers
     rows = [
@@ -589,7 +590,7 @@ def _combine(
         for r in overlapping_manual
         if r.starts_at >= start and r.ends_at <= end
     ]
-    mask = overlapping_manual if hiding_manual is None else hiding_manual
+    mask = (*overlapping_manual, *extra_mask) if extra_mask else overlapping_manual
     rows.extend(
         row
         for row in provider_rows
