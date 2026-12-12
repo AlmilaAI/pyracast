@@ -94,6 +94,8 @@ test("one plant request saves location and technical details before approval", a
             export_limit_mw: 100,
             production_start: "2025-10-01",
             mounting_type: "fixed",
+            licence_kind: "licensed",
+            seller: "self",
         });
         return route.fallback();
     });
@@ -110,6 +112,10 @@ test("one plant request saves location and technical details before approval", a
         .getByLabel("Grid export limit (MW)", { exact: true })
         .fill("100");
     await page.getByLabel("Production start date").fill("2025-10-01");
+    await page.getByRole("radio", { name: "Licensed", exact: true }).check();
+    await page
+        .getByRole("radio", { name: "The plant's own company", exact: true })
+        .check();
     expect(writes).toBe(0);
     await expect(
         page.getByText("Forecasts are not yet available for fixed panels."),
