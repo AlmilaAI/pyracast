@@ -14,7 +14,12 @@ from rest_framework.negotiation import DefaultContentNegotiation
 from rest_framework.request import Request
 from rest_framework.response import Response
 
-from pyracast.accounts.authorization import WorkspaceAccess, access_of, authorize
+from pyracast.accounts.authorization import (
+    WorkspaceAccess,
+    access_of,
+    authorize,
+    is_workspace_administrator,
+)
 from pyracast.api.errors import current_on_conflict
 from pyracast.change_requests.queries import with_own_pending_requests
 from pyracast.metering.official_schedules import (
@@ -107,9 +112,15 @@ class PlantsView(ScopedView[Plant]):
         return with_latest_regime(with_latest_capacity(self.plant_queryset()))
 
     @extend_schema(responses=PlantOutput(many=True))
-    def get(self, _request: Request, **_kwargs: Any) -> Response:
+    def get(self, request: Request, **_kwargs: Any) -> Response:
         page = self.paginate_queryset(self.get_queryset())
-        return self.get_paginated_response(PlantOutput(page, many=True).data)
+        return self.get_paginated_response(
+            PlantOutput(
+                page,
+                many=True,
+                context={"include_commercial_terms": is_workspace_administrator(request._request)},
+            ).data
+        )
 
     @extend_schema(request=NewPlantInput, responses={201: PlantOutput})
     def post(self, request: Request, **kwargs: Any) -> Response:

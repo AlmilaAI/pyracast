@@ -132,7 +132,10 @@ def test_initial_regime_validation_rejects_unknown_licence_kind() -> None:
             "seller_fee_currency",
         ),
         (_row(scheme=SchemeKind.MARKET, scheme_other="Custom"), "scheme_other"),
-        (_row(has_scheme_addition=False, scheme_addition="Domestic"), "scheme_addition"),
+        (
+            _row(scheme=SchemeKind.YEKDEM, has_scheme_addition=False, scheme_addition="Domestic"),
+            "scheme_addition",
+        ),
         (_row(grid_level="unknown"), "grid_level"),
         (
             _row(
@@ -362,6 +365,7 @@ def test_regime_api_validation_conflicts_and_delete_edge_cases() -> None:
             "first_day": day2,
             "licence_kind": "licensed",
             "seller": "other",
+            "seller_other": "Industrial buyer",
         },
         content_type="application/json",
     )
@@ -392,6 +396,7 @@ def test_regime_api_validation_conflicts_and_delete_edge_cases() -> None:
             "first_day": day2,
             "licence_kind": "licensed",
             "seller": "other",
+            "seller_other": "Industrial buyer",
         },
         content_type="application/json",
     )
@@ -875,3 +880,527 @@ def test_management_commands_reject_incompatible_licence_and_seller(
             licence_kind=LicenceKind.UNLICENSED,
             seller=SellerKind.SELF,
         )
+
+
+def test_scheme_details_are_constrained_in_python_and_postgresql() -> None:
+    from django.db import transaction
+    from psycopg.errors import CheckViolation
+
+    from pyracast.plants.models import PlantRegime, PlantRegimeRow, RegimeOrigin
+
+    for row, field in (
+        (_row(scheme=None, scheme_version="2026"), "scheme_version"),
+        (_row(scheme=None, scheme_ends_on=date(2034, 12, 31)), "scheme_ends_on"),
+        (_row(scheme=None, has_scheme_addition=False), "has_scheme_addition"),
+        (_row(scheme=SchemeKind.MARKET, scheme_version="2026"), "scheme_version"),
+        (_row(scheme=SchemeKind.MARKET, scheme_ends_on=date(2034, 12, 31)), "scheme_ends_on"),
+        (_row(scheme=SchemeKind.MARKET, has_scheme_addition=True), "has_scheme_addition"),
+        (
+            _row(
+                licence_kind=LicenceKind.UNLICENSED,
+                seller=SellerKind.INCUMBENT_SUPPLIER,
+                scheme=SchemeKind.UNLICENSED_PURCHASE,
+                scheme_version="2026",
+            ),
+            "scheme_version",
+        ),
+        (
+            _row(
+                licence_kind=LicenceKind.UNLICENSED,
+                seller=SellerKind.INCUMBENT_SUPPLIER,
+                scheme=SchemeKind.UNLICENSED_PURCHASE,
+                scheme_ends_on=date(2034, 12, 31),
+            ),
+            "scheme_ends_on",
+        ),
+    ):
+        with pytest.raises(DomainError) as exc:
+            check_regime_rows([row], date(2026, 1, 1))
+        assert exc.value.field == field
+
+    system = make_system()
+    plant = submitted_plant(system)
+    from tests.support.domain import NOW
+
+    regime = PlantRegime.objects.create(
+        plant=plant,
+        revision=1,
+        recorded_at=NOW,
+        actor=system.member,
+        origin=RegimeOrigin.WORKSPACE,
+    )
+    bad_rows: list[dict[str, Any]] = [
+        {
+            "licence_kind": LicenceKind.LICENSED,
+            "seller": SellerKind.SELF,
+            "scheme": SchemeKind.MARKET,
+            "scheme_version": "CB7189",
+        },
+        {
+            "licence_kind": LicenceKind.LICENSED,
+            "seller": SellerKind.SELF,
+            "scheme": None,
+            "scheme_ends_on": date(2034, 12, 31),
+        },
+        {
+            "licence_kind": LicenceKind.LICENSED,
+            "seller": SellerKind.SELF,
+            "scheme": SchemeKind.MARKET,
+            "has_scheme_addition": False,
+        },
+        {
+            "licence_kind": LicenceKind.UNLICENSED,
+            "seller": SellerKind.INCUMBENT_SUPPLIER,
+            "scheme": SchemeKind.UNLICENSED_PURCHASE,
+            "scheme_ends_on": date(2034, 12, 31),
+        },
+    ]
+    for idx, attrs in enumerate(bad_rows, start=1):
+        with pytest.raises(IntegrityError) as raised, transaction.atomic():
+            PlantRegimeRow.objects.create(
+                regime=regime,
+                plant=plant,
+                entry=idx,
+                first_day=date(2026, 1, idx),
+                field_sources={"licence_kind": "declared", "seller": "declared"},
+                **attrs,
+            )
+        assert isinstance(raised.value.__cause__, CheckViolation)
+
+
+def test_evidence_kinds_match_confirmed_vocabulary() -> None:
+    assert list(RegimeEvidenceKind.values) == [
+        "epdk_licence",
+        "call_letter_or_connection",
+        "system_usage_agreement",
+        "epias_record",
+        "other",
+    ]
+    system = admin_system("evidence-kinds")
+    plant = submitted_plant(system)
+    _, operator = verified_admin()
+    ev1 = record_regime_evidence(
+        operator,
+        plant.pk,
+        kind="system_usage_agreement",
+        reference="SUA-1",
+    )
+    ev2 = record_regime_evidence(
+        operator,
+        plant.pk,
+        kind="epias_record",
+        reference="EPIAS-1",
+    )
+    assert (ev1.kind, ev2.kind) == ("system_usage_agreement", "epias_record")
+
+
+def test_organization_id_enforces_max_market_id_bound() -> None:
+    from pyracast.epias import MAX_MARKET_ID
+
+    system = make_system()
+    client = Client()
+    client.force_login(system.member)
+    overflow = MAX_MARKET_ID + 1
+    response = client.put(
+        f"/api/tenants/{system.tenant.pk}/market-participant/",
+        {"expected_revision": 0, "organization_id": overflow, "name": "Too Big"},
+        content_type="application/json",
+    )
+    assert response.status_code == 400, response.content
+    assert "organization_id" in response.json()["fields"]
+
+    with pytest.raises(DomainError) as exc:
+        save_participant(
+            Member(system.member),
+            system.tenant.pk,
+            expected_revision=0,
+            organization_id=overflow,
+            name="Too Big",
+        )
+    assert exc.value.field == "organization_id"
+
+
+def test_seller_other_required_in_settings_without_blocking_initial_registration() -> None:
+    system = make_system()
+    client = Client()
+    client.force_login(system.member)
+    today = plant_today()
+    day1 = (today - timedelta(days=20)).isoformat()
+    day2 = (today - timedelta(days=5)).isoformat()
+
+    # Registration allows seller="other" with no seller_other sentence.
+    created = client.post(
+        f"/api/tenants/{system.tenant.pk}/sites/",
+        {
+            "name": "Other seller plant",
+            "latitude": 39.2,
+            "longitude": 32.8,
+            "mounting_type": "fixed",
+            "production_start": day1,
+            "dc_capacity_mw": 10.0,
+            "export_limit_mw": 8.0,
+            "licence_kind": "licensed",
+            "seller": "other",
+        },
+        content_type="application/json",
+    )
+    assert created.status_code == 201, created.content
+    region_id = created.json()["id"]
+    plant_id = created.json()["plant"]["id"]
+    regime_url = f"/api/tenants/{system.tenant.pk}/regions/{region_id}/plants/{plant_id}/regime/"
+
+    # Correcting the row with seller="other" and blank seller_other is refused.
+    refused_correct = client.post(
+        regime_url,
+        {
+            "operation": "correct",
+            "revision": 1,
+            "entry": 1,
+            "first_day": day1,
+            "licence_kind": "licensed",
+            "seller": "other",
+            "seller_other": "   ",
+        },
+        content_type="application/json",
+    )
+    assert refused_correct.status_code == 400, refused_correct.content
+    assert "seller_other" in refused_correct.json()["fields"]
+
+    # Adding a new row with seller="other" and missing seller_other is refused.
+    refused_add = client.post(
+        regime_url,
+        {
+            "operation": "add",
+            "revision": 1,
+            "first_day": day2,
+            "licence_kind": "licensed",
+            "seller": "other",
+        },
+        content_type="application/json",
+    )
+    assert refused_add.status_code == 400, refused_add.content
+    assert "seller_other" in refused_add.json()["fields"]
+
+    # Adding a later dated row with seller="self" is NOT blocked by the untouched initial row.
+    added_later = client.post(
+        regime_url,
+        {
+            "operation": "add",
+            "revision": 1,
+            "first_day": day2,
+            "licence_kind": "licensed",
+            "seller": "self",
+        },
+        content_type="application/json",
+    )
+    assert added_later.status_code == 200, added_later.content
+
+
+def test_unlicensed_purchase_phase_requires_scheme_and_console_formats_date_and_unique_ids() -> (
+    None
+):
+    import re
+
+    from pyracast.plants.regime import unlicensed_purchase_phase
+
+    row_other = _row(
+        licence_kind=LicenceKind.UNLICENSED,
+        seller=SellerKind.INCUMBENT_SUPPLIER,
+        scheme=SchemeKind.OTHER,
+        purchase_start=date(2024, 6, 1),
+    )
+    assert unlicensed_purchase_phase(row_other, date(2026, 1, 1)) is None
+
+    row_none = _row(
+        licence_kind=LicenceKind.UNLICENSED,
+        seller=SellerKind.INCUMBENT_SUPPLIER,
+        scheme=None,
+        purchase_start=date(2024, 6, 1),
+    )
+    assert unlicensed_purchase_phase(row_none, date(2026, 1, 1)) is None
+
+    system = admin_system("console-ids")
+    plant = submitted_plant(system)
+    member_client = Client()
+    member_client.force_login(system.member)
+    today = plant_today()
+    day1 = (today - timedelta(days=20)).isoformat()
+    day2 = (today - timedelta(days=5)).isoformat()
+    url = f"/api/tenants/{system.tenant.pk}/regions/{system.region.pk}/plants/{plant.pk}/regime/"
+    r1 = member_client.post(
+        url,
+        {
+            "operation": "add",
+            "revision": None,
+            "first_day": day1,
+            "licence_kind": "unlicensed",
+            "seller": "incumbent_supplier",
+            "scheme": "unlicensed_purchase",
+            "purchase_start": "2024-06-01",
+        },
+        content_type="application/json",
+    )
+    assert r1.status_code == 200, r1.content
+    r2 = member_client.post(
+        url,
+        {
+            "operation": "add",
+            "revision": 1,
+            "first_day": day2,
+            "licence_kind": "unlicensed",
+            "seller": "none",
+            "scheme": "unlicensed_purchase",
+            "purchase_start": "2024-06-01",
+        },
+        content_type="application/json",
+    )
+    assert r2.status_code == 200, r2.content
+
+    admin_client, _ = verified_admin()
+    html_en = admin_client.get(
+        reverse("admin:workspace_plant", args=(system.region.pk,)),
+        headers={"Accept-Language": "en"},
+    ).content.decode()
+    assert "1 June 2034" in html_en
+    assert "2034-06-01" not in html_en
+
+    ids = re.findall(r'\bid="([^"]+)"', html_en)
+    grid_ids = [item for item in ids if "grid_level" in item]
+    assert len(grid_ids) >= 6
+    assert len(grid_ids) == len(set(grid_ids)), grid_ids
+
+
+def test_regime_entries_never_recycle_deleted_numbers_and_approve_locks_metering_codes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from django.db import connection
+
+    from pyracast.metering.plant_code_models import EIC_LOCK_SPACE, LookupOutcome, PlantCodeProposal
+    from pyracast.plants import approval as plants_approval
+    from pyracast.plants.regime import CorrectRegime
+    from tests.support.admin_setup import form_fields
+
+    system = make_system()
+    plant = submitted_plant(system)
+    today = plant_today()
+    day1 = today - timedelta(days=30)
+    day2 = today - timedelta(days=10)
+    day3 = today - timedelta(days=5)
+
+    save_regime(
+        Member(system.member),
+        system.tenant.pk,
+        system.region.pk,
+        plant.pk,
+        None,
+        AddRegime(_row(first_day=day1, seller=SellerKind.SELF)),
+    )
+    save_regime(
+        Member(system.member),
+        system.tenant.pk,
+        system.region.pk,
+        plant.pk,
+        1,
+        AddRegime(_row(first_day=day2, seller=SellerKind.AGGREGATOR)),
+    )
+    save_regime(
+        Member(system.member),
+        system.tenant.pk,
+        system.region.pk,
+        plant.pk,
+        2,
+        DeleteRegime(entry=2),
+    )
+    after_readd = save_regime(
+        Member(system.member),
+        system.tenant.pk,
+        system.region.pk,
+        plant.pk,
+        3,
+        AddRegime(_row(first_day=day2, seller=SellerKind.AGGREGATOR)),
+    )
+    from pyracast.plants.regime import plant_regime
+
+    loaded = plant_regime(after_readd)
+    assert loaded is not None
+    assert [row.entry for row in loaded[1]] == [1, 3]
+
+    # A stale edit from rev 2 targeting deleted entry=2 must raise RegimeConflictError.
+    with pytest.raises(RegimeConflictError):
+        save_regime(
+            Member(system.member),
+            system.tenant.pk,
+            system.region.pk,
+            plant.pk,
+            2,
+            CorrectRegime(_row(entry=2, first_day=day3, seller=SellerKind.AGGREGATOR)),
+        )
+
+    # Console approve holds the EIC advisory lock before evaluating verified_market_code.
+    admin_sys = admin_system("lock-codes")
+    locked_plant = submitted_plant(admin_sys)
+    from django.utils import timezone
+
+    PlantCodeProposal.objects.create(
+        plant=locked_plant,
+        eic="40W0000000000014",
+        proposed_by=admin_sys.member,
+        proposed_at=timezone.now(),
+        origin="workspace",
+        outcome=LookupOutcome.MATCHED,
+        provider_plant_id=12345,
+        settlement_plant_id=12345,
+        epias_name="Test Plant",
+        available_at=timezone.now(),
+        looked_up_at=timezone.now(),
+    )
+    seen_advisory_locks: list[int] = []
+    real_approve = plants_approval.approve_region
+
+    def spy_approve(*args: Any, **kwargs: Any) -> Any:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT count(*) FROM pg_locks "
+                "WHERE locktype = 'advisory' AND pid = pg_backend_pid() AND classid = %s",
+                [EIC_LOCK_SPACE],
+            )
+            seen_advisory_locks.append(cursor.fetchone()[0])
+        return real_approve(*args, **kwargs)
+
+    from pyracast.forecasts.validation import validate_binding
+    from pyracast.platform_admin import plant_review
+    from tests.support.domain import NOW, FakeAdapter
+
+    validate_binding(admin_sys.admin, admin_sys.binding.pk, FakeAdapter(), NOW)
+    monkeypatch.setattr(plant_review, "approve_region", spy_approve)
+    admin_client, _ = verified_admin()
+    url = reverse("admin:workspace_plant", args=(admin_sys.region.pk,))
+    page = admin_client.get(url)
+    fields = form_fields(page.content, "approve")
+    response = admin_client.post(url, {**fields, "action": "approve"})
+    assert response.status_code == 302, response.content
+    assert seen_advisory_locks == [1]
+
+
+def test_model_hardening_invariants_and_viewer_redacts_commercial_terms() -> None:
+    from django.contrib.auth.models import User
+    from django.contrib.postgres.constraints import ExclusionConstraint
+    from django.db import connection, models, transaction
+    from psycopg.errors import CheckViolation
+
+    from pyracast.accounts.models import Membership, WorkspaceRole
+    from pyracast.plants.models import (
+        MarketParticipant,
+        PlantRegime,
+        PlantRegimeRow,
+        RegimeOrigin,
+    )
+
+    # S11 invariants.
+    assert list(RegimeOrigin.values) == ["workspace", "platform"]
+    assert MarketParticipant._meta.get_field("updated_by").null is False
+    assert MarketParticipant._meta.get_field("updated_by").remote_field.on_delete is models.PROTECT
+    assert BalanceGroupMembership._meta.get_field("recorded_by").null is False
+    assert (
+        BalanceGroupMembership._meta.get_field("recorded_by").remote_field.on_delete
+        is models.PROTECT
+    )
+    excl = next(
+        c
+        for c in BalanceGroupMembership._meta.constraints
+        if c.name == "balancegroupmembership_period_excl"
+    )
+    assert isinstance(excl, ExclusionConstraint)
+    assert excl.expressions[0][0] == "participant"
+
+    # DB rejects NaN fee and whitespace-only text values.
+    system = make_system()
+    plant = submitted_plant(system)
+    from tests.support.domain import NOW
+
+    regime = PlantRegime.objects.create(
+        plant=plant,
+        revision=1,
+        recorded_at=NOW,
+        actor=system.member,
+        origin=RegimeOrigin.WORKSPACE,
+    )
+    with pytest.raises(IntegrityError) as nan_err, transaction.atomic(), connection.cursor() as cur:
+        cur.execute(
+            """
+            INSERT INTO plants_plantregimerow
+                (regime_id, plant_id, entry, first_day, licence_kind, seller,
+                 seller_fee_per_mwh, seller_fee_currency, field_sources)
+            VALUES (%s, %s, 1, '2026-01-01', 'licensed', 'aggregator',
+                    'NaN'::numeric, 'TRY',
+                    '{"licence_kind":"declared","seller":"declared"}'::jsonb)
+            """,
+            [regime.pk, plant.pk],
+        )
+    assert isinstance(nan_err.value.__cause__, CheckViolation)
+
+    with pytest.raises(IntegrityError) as blank_err, transaction.atomic():
+        PlantRegimeRow.objects.create(
+            regime=regime,
+            plant=plant,
+            entry=2,
+            first_day=date(2026, 1, 2),
+            licence_kind=LicenceKind.LICENSED,
+            seller=SellerKind.AGGREGATOR,
+            aggregator_name="   ",
+            field_sources={"licence_kind": "declared", "seller": "declared"},
+        )
+    assert isinstance(blank_err.value.__cause__, CheckViolation)
+
+    # V2 & V4: viewer does not receive commercial terms or warnings on GET /sites/ or GET /plants/.
+    viewer_sys = admin_system("viewer-redaction")
+    viewer_plant = submitted_plant(viewer_sys)
+    admin_client = Client()
+    admin_client.force_login(viewer_sys.member)
+    viewer = User.objects.create_user(username="regime-viewer")
+    Membership.objects.create(user=viewer, tenant=viewer_sys.tenant, role=WorkspaceRole.VIEWER)
+    viewer_client = Client()
+    viewer_client.force_login(viewer)
+
+    today = plant_today()
+    saved = admin_client.post(
+        f"/api/tenants/{viewer_sys.tenant.pk}/regions/{viewer_sys.region.pk}/plants/{viewer_plant.pk}/regime/",
+        {
+            "operation": "add",
+            "revision": None,
+            "first_day": (today - timedelta(days=5)).isoformat(),
+            "licence_kind": "licensed",
+            "licence_power_mwe": 120.0,
+            "seller": "aggregator",
+            "aggregator_name": "Alpha Agg",
+            "imbalance_cost_share_pct": "12.5",
+            "seller_fee_per_mwh": "45.0",
+            "seller_fee_currency": "TRY",
+            "scheme": "yekdem",
+        },
+        content_type="application/json",
+    )
+    assert saved.status_code == 200, saved.content
+
+    for endpoint in (
+        f"/api/tenants/{viewer_sys.tenant.pk}/sites/",
+        f"/api/tenants/{viewer_sys.tenant.pk}/regions/{viewer_sys.region.pk}/plants/",
+    ):
+        admin_data = admin_client.get(endpoint).json()["results"][0]
+        admin_plant = admin_data.get("plant", admin_data)
+        admin_row = admin_plant["regime"]["rows"][0]
+        assert admin_row["imbalance_cost_share_pct"] == "12.5000"
+        assert admin_row["seller_fee_per_mwh"] == "45.000000"
+        assert admin_row["seller_fee_currency"] == "TRY"
+        assert "aggregator_over_100_mw" in admin_row["warnings"]
+
+        viewer_data = viewer_client.get(endpoint).json()["results"][0]
+        viewer_plant = viewer_data.get("plant", viewer_data)
+        viewer_row = viewer_plant["regime"]["rows"][0]
+        assert viewer_row["imbalance_cost_share_pct"] is None
+        assert viewer_row["seller_fee_per_mwh"] is None
+        assert viewer_row["seller_fee_currency"] is None
+        assert "imbalance_cost_share_pct" not in viewer_row["field_sources"]
+        assert "seller_fee_per_mwh" not in viewer_row["field_sources"]
+        assert "seller_fee_currency" not in viewer_row["field_sources"]
+        assert viewer_row["warnings"] == []

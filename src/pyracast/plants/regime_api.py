@@ -6,6 +6,7 @@ from django.utils.translation import gettext_lazy as _
 from rest_framework import serializers
 
 from pyracast.api.serializers import FiniteFloat, InputSerializer
+from pyracast.epias import MAX_MARKET_ID
 from pyracast.errors import ENTER_A_VALUE, UNEXPECTED, DomainError, ErrorCode
 from pyracast.plants.capacity import in_force, local_day, row_state
 from pyracast.plants.models import (
@@ -275,7 +276,14 @@ class RegimeOutput(serializers.Serializer[dict[str, Any]]):
     rows = RegimeRowOutput(many=True)
 
 
-def serialize_plant_regime(plant: Plant) -> dict[str, Any] | None:
+COMMERCIAL_TERM_FIELDS = frozenset(
+    {"imbalance_cost_share_pct", "seller_fee_per_mwh", "seller_fee_currency"}
+)
+
+
+def serialize_plant_regime(
+    plant: Plant, *, include_commercial_terms: bool = True
+) -> dict[str, Any] | None:
     loaded = plant_regime(plant)
     if loaded is None:
         return None
@@ -284,21 +292,35 @@ def serialize_plant_regime(plant: Plant) -> dict[str, Any] | None:
     current = in_force(rows, today)
     balance_groups = (
         plant_balance_groups(plant)
-        if any(row.seller == SellerKind.AGGREGATOR for row in rows)
+        if include_commercial_terms and any(row.seller == SellerKind.AGGREGATOR for row in rows)
         else ()
     )
     serialized: list[dict[str, Any]] = []
     for index, row in enumerate(rows):
         next_day = rows[index + 1].first_day if index + 1 < len(rows) else None
         raw = regime_details(row)
+        if not include_commercial_terms:
+            raw = {
+                **raw,
+                "imbalance_cost_share_pct": None,
+                "seller_fee_per_mwh": None,
+                "seller_fee_currency": None,
+                "field_sources": {
+                    key: value
+                    for key, value in row.field_sources.items()
+                    if key not in COMMERCIAL_TERM_FIELDS
+                },
+            }
         serialized.append(
             {
                 "entry": row.entry,
                 "state": row_state(row, current, today),
                 **raw,
-                "warnings": [
-                    warning.value for warning in regime_warnings(row, next_day, balance_groups)
-                ],
+                "warnings": (
+                    [warning.value for warning in regime_warnings(row, next_day, balance_groups)]
+                    if include_commercial_terms
+                    else []
+                ),
             }
         )
     serialized.reverse()
@@ -361,7 +383,7 @@ def serialize_participant(snapshot: ParticipantSnapshot) -> dict[str, Any]:
 class MarketParticipantInput(InputSerializer):
     expected_revision = serializers.IntegerField(min_value=0)
     organization_id = serializers.IntegerField(
-        min_value=1, required=False, allow_null=True, default=None
+        min_value=1, max_value=MAX_MARKET_ID, required=False, allow_null=True, default=None
     )
     name = serializers.CharField(
         max_length=200, required=False, allow_null=True, allow_blank=True, default=None

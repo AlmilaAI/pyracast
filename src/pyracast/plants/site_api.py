@@ -8,7 +8,7 @@ from rest_framework.generics import GenericAPIView
 from rest_framework.request import Request
 from rest_framework.response import Response
 
-from pyracast.accounts.authorization import access_of
+from pyracast.accounts.authorization import access_of, is_workspace_administrator
 from pyracast.api.schema import LOCATION_REFUSAL
 from pyracast.api.serializers import LocationInput, RegionInput
 from pyracast.metering.plant_codes import propose_code, workspace_code_state
@@ -84,11 +84,16 @@ class SitesView(GenericAPIView[Region]):
         return site_queryset(self.kwargs["tenant_id"])
 
     @extend_schema(responses=SiteOutput(many=True))
-    def get(self, _request: Request, tenant_id: int) -> Response:
+    def get(self, request: Request, tenant_id: int) -> Response:
         page = cast(list[Region], self.paginate_queryset(self.get_queryset()))
         reminders = reminder_summaries(tenant_id, [region.pk for region in page])
         rows = serializers.ListSerializer(
-            sites(page), child=SiteOutput(), context={"reminders": reminders}
+            sites(page),
+            child=SiteOutput(),
+            context={
+                "reminders": reminders,
+                "include_commercial_terms": is_workspace_administrator(request._request),
+            },
         )
         return self.get_paginated_response(rows.data)
 

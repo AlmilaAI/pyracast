@@ -17,9 +17,6 @@ msgstr "AC bağlı"
 msgid "Acceptance date"
 msgstr "Kabul tarihi"
 
-msgid "Acceptance protocol"
-msgstr "Kabul tutanağı"
-
 msgid "Actual (MWh)"
 msgstr "Gerçekleşen (MWh)"
 
@@ -115,6 +112,9 @@ msgstr ""
 msgid "Choose a period that starts on %(date)s or later."
 msgstr "%(date)s veya sonrasında başlayan bir dönem seçin."
 
+msgid "Choose a support scheme before setting a scheme addition."
+msgstr "Ek destek belirtmeden önce bir destek mekanizması seçin."
+
 msgid "Choose a three-letter currency code when a fee per MWh is entered."
 msgstr "MWh başına ücret girildiğinde üç harfli bir para birimi kodu seçin."
 
@@ -192,6 +192,9 @@ msgstr "Beyan edilen"
 msgid "Derived"
 msgstr "Türetilen"
 
+msgid "Describe who sells the electricity."
+msgstr "Elektriği kimin sattığını açıklayın."
+
 msgid ""
 "Deviation requires a verified common metering basis and all three hourly "
 "values."
@@ -226,14 +229,17 @@ msgstr "EIC kodu önerildi"
 msgid "EIC code removed"
 msgstr "EIC kodu silindi"
 
-msgid "EPDK licence"
-msgstr "EPDK lisansı"
+msgid "EPDK generation licence"
+msgstr "EPDK üretim lisansı"
 
 msgid "EPIAS connected"
 msgstr "EPİAŞ bağlandı"
 
 msgid "EPIAS disconnected"
 msgstr "EPİAŞ bağlantısı kesildi"
+
+msgid "EPİAŞ registration record"
+msgstr "EPİAŞ kaydı"
 
 msgid "End"
 msgstr "Bitiş"
@@ -576,11 +582,8 @@ msgstr "Bildirilen plan"
 msgid "Support scheme"
 msgstr "Destek mekanizması"
 
-msgid "System"
-msgstr "Sistem"
-
-msgid "TEİAŞ or distribution company record"
-msgstr "TEİAŞ veya dağıtım şirketi kaydı"
+msgid "System usage agreement"
+msgstr "Sistem kullanım anlaşması"
 
 msgid ""
 "The company market registration changed while you were editing. Check it and"
@@ -609,6 +612,11 @@ msgstr "Güncel değerler kalmayacağı için bu değişiklik silinemez."
 msgid ""
 "This change was edited while you were editing. Check it and save again."
 msgstr "Bu değişiklik siz düzenlerken değişti. Kontrol edip yeniden kaydedin."
+
+msgid "This field applies only to YEKDEM, YEKA or Other schemes."
+msgstr ""
+"Bu alan yalnızca YEKDEM, YEKA veya Diğer destek mekanizmaları için "
+"geçerlidir."
 
 msgid "This field applies only to a licensed plant."
 msgstr "Bu alan yalnızca lisanslı bir santral için geçerlidir."

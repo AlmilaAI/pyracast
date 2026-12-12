@@ -12,6 +12,7 @@ from django.utils.translation import gettext_lazy as _
 from pyracast.accounts.authorization import WorkspaceAccess, authorize_change
 from pyracast.accounts.models import Tenant, WorkspaceRole
 from pyracast.db import violated_constraint
+from pyracast.epias import MAX_MARKET_ID
 from pyracast.errors import ConflictError, DomainError, ErrorCode
 from pyracast.plants.models import (
     BalanceGroupMembership,
@@ -175,7 +176,9 @@ def save_participant(
     name: str | None,
 ) -> ParticipantSnapshot:
     cleaned_name = _clean_text(name)
-    if organization_id is not None and (isinstance(organization_id, bool) or organization_id <= 0):
+    if organization_id is not None and (
+        isinstance(organization_id, bool) or organization_id <= 0 or organization_id > MAX_MARKET_ID
+    ):
         raise DomainError(
             ErrorCode.INVALID_REQUEST, ORGANIZATION_ID_POSITIVE, field="organization_id"
         )

@@ -9,7 +9,7 @@ from typing import Literal, TypedDict
 from django.contrib.auth.models import User
 from django.contrib.postgres.expressions import ArraySubquery
 from django.db import models, transaction
-from django.db.models import F, OuterRef, QuerySet, Subquery, TextField
+from django.db.models import F, Max, OuterRef, QuerySet, Subquery, TextField
 from django.db.models.functions import Cast, JSONObject
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
@@ -67,7 +67,9 @@ LICENSED_SCHEMES = frozenset(
     {SchemeKind.MARKET, SchemeKind.YEKDEM, SchemeKind.YEKA, SchemeKind.OTHER}
 )
 UNLICENSED_SCHEMES = frozenset({SchemeKind.UNLICENSED_PURCHASE, SchemeKind.OTHER})
+SCHEME_DETAIL_SCHEMES = frozenset({SchemeKind.YEKDEM, SchemeKind.YEKA, SchemeKind.OTHER})
 COMMERCIAL_SELLERS = frozenset({SellerKind.AGGREGATOR, SellerKind.OTHER})
+MAX_SELLER_FEE_PER_MWH = Decimal("100000000")
 
 LICENSED_SELLER_ERROR = _(
     "Choose the plant's own company, an aggregator or other for a licensed plant."
@@ -85,10 +87,13 @@ CONSUMPTION_SITES_REQUIRE_FEEDING = _(
 )
 AGGREGATOR_ONLY_FIELD = _("This field applies only when an aggregator sells the electricity.")
 OTHER_SELLER_ONLY_FIELD = _("This field applies only when seller is Other.")
+SELLER_OTHER_REQUIRED = _("Describe who sells the electricity.")
 COMMERCIAL_TERMS_ONLY_FIELD = _(
     "Commercial terms apply only when an aggregator or another third party sells the electricity."
 )
 OTHER_SCHEME_ONLY_FIELD = _("This field applies only when scheme is Other.")
+SCHEME_DETAIL_ONLY_FIELD = _("This field applies only to YEKDEM, YEKA or Other schemes.")
+SCHEME_ADDITION_SCHEME_REQUIRED = _("Choose a support scheme before setting a scheme addition.")
 SCHEME_ADDITION_REQUIRES_FLAG = _("Mark that the plant has a scheme addition before describing it.")
 FEE_CURRENCY_REQUIRED = _("Choose a three-letter currency code when a fee per MWh is entered.")
 FEE_CURRENCY_WITHOUT_FEE = _("Enter a fee per MWh before setting a fee currency.")
@@ -336,7 +341,11 @@ def ten_years_after(purchase_start: date) -> date:
 def unlicensed_purchase_phase(
     row: RegimeRow, today: date
 ) -> tuple[Literal["within", "after"], date] | None:
-    if row.licence_kind != LicenceKind.UNLICENSED or row.purchase_start is None:
+    if (
+        row.licence_kind != LicenceKind.UNLICENSED
+        or row.scheme != SchemeKind.UNLICENSED_PURCHASE
+        or row.purchase_start is None
+    ):
         return None
     ends_on = ten_years_after(row.purchase_start)
     return ("within" if today < ends_on else "after", ends_on)
@@ -640,7 +649,11 @@ def _check_single_row(row: RegimeRow) -> None:
             ErrorCode.INVALID_REQUEST, PERCENT_RANGE, field="imbalance_cost_share_pct"
         )
     if row.seller_fee_per_mwh is not None:
-        if row.seller_fee_per_mwh < Decimal("0"):
+        if (
+            not row.seller_fee_per_mwh.is_finite()
+            or row.seller_fee_per_mwh < Decimal("0")
+            or row.seller_fee_per_mwh >= MAX_SELLER_FEE_PER_MWH
+        ):
             raise DomainError(
                 ErrorCode.INVALID_REQUEST, NONNEGATIVE_NUMBER, field="seller_fee_per_mwh"
             )
@@ -661,6 +674,23 @@ def _check_single_row(row: RegimeRow) -> None:
 
     if row.scheme != SchemeKind.OTHER and row.scheme_other is not None:
         raise DomainError(ErrorCode.INVALID_REQUEST, OTHER_SCHEME_ONLY_FIELD, field="scheme_other")
+    if row.scheme not in SCHEME_DETAIL_SCHEMES:
+        if row.scheme_version is not None:
+            raise DomainError(
+                ErrorCode.INVALID_REQUEST, SCHEME_DETAIL_ONLY_FIELD, field="scheme_version"
+            )
+        if row.scheme_ends_on is not None:
+            raise DomainError(
+                ErrorCode.INVALID_REQUEST, SCHEME_DETAIL_ONLY_FIELD, field="scheme_ends_on"
+            )
+    if (
+        row.scheme is None or row.scheme == SchemeKind.MARKET
+    ) and row.has_scheme_addition is not None:
+        raise DomainError(
+            ErrorCode.INVALID_REQUEST,
+            SCHEME_ADDITION_SCHEME_REQUIRED,
+            field="has_scheme_addition",
+        )
     if row.has_scheme_addition is not True and row.scheme_addition is not None:
         raise DomainError(
             ErrorCode.INVALID_REQUEST, SCHEME_ADDITION_REQUIRES_FLAG, field="scheme_addition"
@@ -1174,8 +1204,14 @@ def save_regime(
         if expected_revision is None:
             if not isinstance(operation, AddRegime):
                 raise DomainError(ErrorCode.INVALID_REQUEST, field="revision")
-            next_entry = max((r.entry for r in latest_rows), default=0) + 1
+            next_entry = (
+                PlantRegimeRow.objects.filter(plant=plant).aggregate(last=Max("entry"))["last"] or 0
+            ) + 1
             resolved = _resolve_workspace_row(operation.row, latest_rows, entry=next_entry)
+            if resolved.seller == SellerKind.OTHER and not resolved.seller_other:
+                raise DomainError(
+                    ErrorCode.INVALID_REQUEST, SELLER_OTHER_REQUIRED, field="seller_other"
+                )
             existing = next((r for r in latest_rows if r.first_day == resolved.first_day), None)
             if (
                 latest is not None
@@ -1203,8 +1239,15 @@ def save_regime(
             base_rows = regime_rows(base_regime)
 
             if isinstance(operation, AddRegime):
-                next_entry = max((r.entry for r in latest_rows), default=0) + 1
+                next_entry = (
+                    PlantRegimeRow.objects.filter(plant=plant).aggregate(last=Max("entry"))["last"]
+                    or 0
+                ) + 1
                 resolved = _resolve_workspace_row(operation.row, latest_rows, entry=next_entry)
+                if resolved.seller == SellerKind.OTHER and not resolved.seller_other:
+                    raise DomainError(
+                        ErrorCode.INVALID_REQUEST, SELLER_OTHER_REQUIRED, field="seller_other"
+                    )
                 existing = next((r for r in latest_rows if r.first_day == resolved.first_day), None)
                 if existing is not None and existing.values == resolved.values:
                     return _hydrated_plant(plant.pk)
@@ -1222,6 +1265,10 @@ def save_regime(
                 resolved = _resolve_workspace_row(
                     operation.row, latest_rows, entry=entry, current=current
                 )
+                if resolved.seller == SellerKind.OTHER and not resolved.seller_other:
+                    raise DomainError(
+                        ErrorCode.INVALID_REQUEST, SELLER_OTHER_REQUIRED, field="seller_other"
+                    )
                 if current.first_day == resolved.first_day and current.values == resolved.values:
                     return _hydrated_plant(plant.pk)
                 if current != original:

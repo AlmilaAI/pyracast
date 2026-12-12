@@ -21,6 +21,7 @@ from pyracast.db import (
     lease_check,
     provenance_check,
 )
+from pyracast.epias import MAX_MARKET_ID
 from pyracast.plants.measurement_policy import MEASUREMENT_POLICY
 from pyracast.regions.models import NAME_MAX_LENGTH, active_region
 
@@ -1006,7 +1007,6 @@ class PlantEvent(models.Model):
 class RegimeOrigin(models.TextChoices):
     WORKSPACE = "workspace", gettext_lazy("Workspace")
     PLATFORM = "platform", gettext_lazy("Platform")
-    SYSTEM = "system", gettext_lazy("System")
 
 
 class ValueSource(models.TextChoices):
@@ -1062,16 +1062,13 @@ class TariffTimeStructure(models.TextChoices):
 
 
 class RegimeEvidenceKind(models.TextChoices):
-    EPDK_LICENCE = "epdk_licence", gettext_lazy("EPDK licence")
+    EPDK_LICENCE = "epdk_licence", gettext_lazy("EPDK generation licence")
     CALL_LETTER_OR_CONNECTION = (
         "call_letter_or_connection",
         gettext_lazy("Call letter or connection agreement"),
     )
-    ACCEPTANCE_PROTOCOL = "acceptance_protocol", gettext_lazy("Acceptance protocol")
-    TEIAS_OR_DSO_RECORD = (
-        "teias_or_dso_record",
-        gettext_lazy("TEİAŞ or distribution company record"),
-    )
+    SYSTEM_USAGE_AGREEMENT = "system_usage_agreement", gettext_lazy("System usage agreement")
+    EPIAS_RECORD = "epias_record", gettext_lazy("EPİAŞ registration record")
     OTHER = "other", gettext_lazy("Other")
 
 
@@ -1204,7 +1201,10 @@ class PlantRegimeRow(models.Model):
             ),
             models.CheckConstraint(
                 condition=Q(seller_fee_per_mwh__isnull=True)
-                | Q(seller_fee_per_mwh__gte=Decimal("0")),
+                | Q(
+                    seller_fee_per_mwh__gte=Decimal("0"),
+                    seller_fee_per_mwh__lt=Decimal("100000000"),
+                ),
                 name="plantregimerow_seller_fee_chk",
             ),
             models.CheckConstraint(
@@ -1297,12 +1297,51 @@ class PlantRegimeRow(models.Model):
                 name="plantregimerow_commercial_terms_chk",
             ),
             models.CheckConstraint(
-                condition=Q(scheme=SchemeKind.OTHER) | Q(scheme_other__isnull=True),
+                condition=Q(scheme__isnull=False, scheme=SchemeKind.OTHER)
+                | Q(scheme_other__isnull=True),
                 name="plantregimerow_scheme_other_chk",
             ),
             models.CheckConstraint(
-                condition=Q(has_scheme_addition=True) | Q(scheme_addition__isnull=True),
+                condition=(
+                    Q(
+                        scheme__isnull=False,
+                        scheme__in=[SchemeKind.YEKDEM, SchemeKind.YEKA, SchemeKind.OTHER],
+                    )
+                    | Q(scheme_version__isnull=True, scheme_ends_on__isnull=True)
+                )
+                & (
+                    Q(
+                        scheme__isnull=False,
+                        scheme__in=[
+                            SchemeKind.YEKDEM,
+                            SchemeKind.YEKA,
+                            SchemeKind.UNLICENSED_PURCHASE,
+                            SchemeKind.OTHER,
+                        ],
+                    )
+                    | Q(has_scheme_addition__isnull=True)
+                ),
+                name="plantregimerow_scheme_details_chk",
+            ),
+            models.CheckConstraint(
+                condition=Q(has_scheme_addition__isnull=False, has_scheme_addition=True)
+                | Q(scheme_addition__isnull=True),
                 name="plantregimerow_scheme_addition_chk",
+            ),
+            models.CheckConstraint(
+                condition=(
+                    (Q(aggregator_name__isnull=True) | ~Q(aggregator_name__regex=r"^\s*$"))
+                    & (Q(aggregator_code__isnull=True) | ~Q(aggregator_code__regex=r"^\s*$"))
+                    & (Q(seller_other__isnull=True) | ~Q(seller_other__regex=r"^\s*$"))
+                    & (Q(scheme_other__isnull=True) | ~Q(scheme_other__regex=r"^\s*$"))
+                    & (Q(scheme_version__isnull=True) | ~Q(scheme_version__regex=r"^\s*$"))
+                    & (Q(scheme_addition__isnull=True) | ~Q(scheme_addition__regex=r"^\s*$"))
+                    & (
+                        Q(call_letter_reference__isnull=True)
+                        | ~Q(call_letter_reference__regex=r"^\s*$")
+                    )
+                ),
+                name="plantregimerow_nonblank_text_chk",
             ),
             field_sources_check(REGIME_ROW_SOURCE_FIELDS),
         )
@@ -1333,7 +1372,9 @@ class PlantConsumptionSite(models.Model):
             models.CheckConstraint(
                 condition=Q(position__gte=1), name="plantconsumptionsite_position_chk"
             ),
-            models.CheckConstraint(condition=~Q(name=""), name="plantconsumptionsite_name_chk"),
+            models.CheckConstraint(
+                condition=~Q(name__regex=r"^\s*$"), name="plantconsumptionsite_name_chk"
+            ),
             models.CheckConstraint(
                 condition=Q(contract_power_kw__isnull=True)
                 | Q(contract_power_kw__gt=0, contract_power_kw__lt=float("inf")),
@@ -1343,9 +1384,17 @@ class PlantConsumptionSite(models.Model):
             choices_check("voltage_level", VoltageLevel),
             choices_check("tariff_time_structure", TariffTimeStructure),
             models.CheckConstraint(
-                condition=Q(subscriber_group=SubscriberGroup.OTHER)
+                condition=Q(subscriber_group__isnull=False, subscriber_group=SubscriberGroup.OTHER)
                 | Q(subscriber_group_other__isnull=True),
                 name="plantconsumptionsite_group_other_chk",
+            ),
+            models.CheckConstraint(
+                condition=(
+                    Q(subscriber_group_other__isnull=True)
+                    | ~Q(subscriber_group_other__regex=r"^\s*$")
+                )
+                & (Q(meter_code__isnull=True) | ~Q(meter_code__regex=r"^\s*$")),
+                name="plantconsumptionsite_nonblank_text_chk",
             ),
             field_sources_check(CONSUMPTION_SITE_SOURCE_FIELDS),
         )
@@ -1368,7 +1417,7 @@ class PlantRegimeEvidence(models.Model):
         constraints = (
             choices_check("kind", RegimeEvidenceKind),
             models.CheckConstraint(
-                condition=~Q(reference=""), name="plantregimeevidence_reference_chk"
+                condition=~Q(reference__regex=r"^\s*$"), name="plantregimeevidence_reference_chk"
             ),
         )
 
@@ -1382,7 +1431,7 @@ class MarketParticipant(models.Model):
     revision = models.PositiveIntegerField(default=1)
     field_sources = models.JSONField(default=dict)
     updated_by = models.ForeignKey(
-        settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL, related_name="+"
+        settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="+"
     )
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -1395,11 +1444,12 @@ class MarketParticipant(models.Model):
                 condition=Q(revision__gt=0), name="marketparticipant_revision_chk"
             ),
             models.CheckConstraint(
-                condition=Q(organization_id__isnull=True) | Q(organization_id__gt=0),
+                condition=Q(organization_id__isnull=True)
+                | Q(organization_id__gte=1, organization_id__lte=MAX_MARKET_ID),
                 name="marketparticipant_org_id_chk",
             ),
             models.CheckConstraint(
-                condition=Q(name__isnull=True) | ~Q(name=""),
+                condition=Q(name__isnull=True) | ~Q(name__regex=r"^\s*$"),
                 name="marketparticipant_name_chk",
             ),
             field_sources_check(PARTICIPANT_SOURCE_FIELDS),
@@ -1418,7 +1468,7 @@ class BalanceGroupMembership(models.Model):
     damping_pct = models.DecimalField(max_digits=7, decimal_places=4, null=True)
     field_sources = models.JSONField(default=dict)
     recorded_by = models.ForeignKey(
-        settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL, related_name="+"
+        settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="+"
     )
     recorded_at = models.DateTimeField(auto_now_add=True)
     revoked_at = models.DateTimeField(null=True)
@@ -1439,6 +1489,11 @@ class BalanceGroupMembership(models.Model):
                 name="balancegroupmembership_damping_pct_chk",
             ),
             models.CheckConstraint(
+                condition=(Q(group_name__isnull=True) | ~Q(group_name__regex=r"^\s*$"))
+                & (Q(group_code__isnull=True) | ~Q(group_code__regex=r"^\s*$")),
+                name="balancegroupmembership_nonblank_text_chk",
+            ),
+            models.CheckConstraint(
                 condition=(Q(revoked_at__isnull=True) & Q(revoked_by__isnull=True))
                 | (Q(revoked_at__isnull=False) & Q(revoked_by__isnull=False)),
                 name="balancegroupmembership_revocation_chk",
@@ -1447,7 +1502,7 @@ class BalanceGroupMembership(models.Model):
                 name="balancegroupmembership_period_excl",
                 condition=Q(revoked_at__isnull=True),
                 expressions=(
-                    ("tenant", RangeOperators.EQUAL),
+                    ("participant", RangeOperators.EQUAL),
                     (
                         DateRange("starts_on", "ends_before", RangeBoundary()),
                         RangeOperators.OVERLAPS,

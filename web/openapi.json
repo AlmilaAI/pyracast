@@ -8,7 +8,9 @@
         "/api/invitations/accept/": {
             "post": {
                 "operationId": "invitations_accept_create",
-                "tags": ["invitations"],
+                "tags": [
+                    "invitations"
+                ],
                 "requestBody": {
                     "content": {
                         "application/json": {
@@ -101,7 +103,9 @@
         "/api/invitations/preview/": {
             "post": {
                 "operationId": "invitations_preview_create",
-                "tags": ["invitations"],
+                "tags": [
+                    "invitations"
+                ],
                 "requestBody": {
                     "content": {
                         "application/json": {
@@ -184,7 +188,9 @@
         "/api/session/": {
             "get": {
                 "operationId": "session_retrieve",
-                "tags": ["session"],
+                "tags": [
+                    "session"
+                ],
                 "responses": {
                     "200": {
                         "content": {
@@ -212,7 +218,9 @@
         "/api/session/language/": {
             "post": {
                 "operationId": "session_language_create",
-                "tags": ["session"],
+                "tags": [
+                    "session"
+                ],
                 "requestBody": {
                     "content": {
                         "application/json": {
@@ -280,7 +288,9 @@
         "/api/session/support/editing/": {
             "post": {
                 "operationId": "session_support_editing_create",
-                "tags": ["session"],
+                "tags": [
+                    "session"
+                ],
                 "requestBody": {
                     "content": {
                         "application/json": {
@@ -363,7 +373,9 @@
         "/api/session/support/end/": {
             "post": {
                 "operationId": "session_support_end_create",
-                "tags": ["session"],
+                "tags": [
+                    "session"
+                ],
                 "security": [
                     {
                         "cookieAuth": []
@@ -430,7 +442,9 @@
                         }
                     }
                 ],
-                "tags": ["tenants"],
+                "tags": [
+                    "tenants"
+                ],
                 "security": [
                     {
                         "cookieAuth": []
@@ -505,7 +519,11 @@
                         "in": "query",
                         "name": "scope",
                         "schema": {
-                            "enum": ["pending", "history", "mine"],
+                            "enum": [
+                                "pending",
+                                "history",
+                                "mine"
+                            ],
                             "type": "string",
                             "default": "pending",
                             "minLength": 1
@@ -521,7 +539,9 @@
                         "required": true
                     }
                 ],
-                "tags": ["tenants"],
+                "tags": [
+                    "tenants"
+                ],
                 "security": [
                     {
                         "cookieAuth": []
@@ -612,7 +632,9 @@
                         "required": true
                     }
                 ],
-                "tags": ["tenants"],
+                "tags": [
+                    "tenants"
+                ],
                 "security": [
                     {
                         "cookieAuth": []
@@ -693,7 +715,9 @@
                         "required": true
                     }
                 ],
-                "tags": ["tenants"],
+                "tags": [
+                    "tenants"
+                ],
                 "requestBody": {
                     "content": {
                         "application/json": {
@@ -804,7 +828,9 @@
                         "required": true
                     }
                 ],
-                "tags": ["tenants"],
+                "tags": [
+                    "tenants"
+                ],
                 "requestBody": {
                     "content": {
                         "application/json": {
@@ -915,7 +941,9 @@
                         "required": true
                     }
                 ],
-                "tags": ["tenants"],
+                "tags": [
+                    "tenants"
+                ],
                 "security": [
                     {
                         "cookieAuth": []
@@ -1006,7 +1034,9 @@
                         "required": true
                     }
                 ],
-                "tags": ["tenants"],
+                "tags": [
+                    "tenants"
+                ],
                 "security": [
                     {
                         "cookieAuth": []
@@ -1089,7 +1119,9 @@
                         "required": true
                     }
                 ],
-                "tags": ["tenants"],
+                "tags": [
+                    "tenants"
+                ],
                 "security": [
                     {
                         "cookieAuth": []
@@ -1162,7 +1194,9 @@
                         "required": true
                     }
                 ],
-                "tags": ["tenants"],
+                "tags": [
+                    "tenants"
+                ],
                 "security": [
                     {
                         "cookieAuth": []
@@ -1223,7 +1257,9 @@
                         "required": true
                     }
                 ],
-                "tags": ["tenants"],
+                "tags": [
+                    "tenants"
+                ],
                 "requestBody": {
                     "content": {
                         "application/json": {
@@ -1324,7 +1360,9 @@
                         "required": true
                     }
                 ],
-                "tags": ["tenants"],
+                "tags": [
+                    "tenants"
+                ],
                 "security": [
                     {
                         "cookieAuth": []
@@ -1398,7 +1436,9 @@
                         "required": true
                     }
                 ],
-                "tags": ["tenants"],
+                "tags": [
+                    "tenants"
+                ],
                 "security": [
                     {
                         "cookieAuth": []
@@ -1481,7 +1521,9 @@
                         "required": true
                     }
                 ],
-                "tags": ["tenants"],
+                "tags": [
+                    "tenants"
+                ],
                 "security": [
                     {
                         "cookieAuth": []
@@ -1542,7 +1584,9 @@
                         "required": true
                     }
                 ],
-                "tags": ["tenants"],
+                "tags": [
+                    "tenants"
+                ],
                 "requestBody": {
                     "content": {
                         "application/json": {
@@ -1645,7 +1689,9 @@
                         "required": true
                     }
                 ],
-                "tags": ["tenants"],
+                "tags": [
+                    "tenants"
+                ],
                 "requestBody": {
                     "content": {
                         "application/json": {
@@ -1748,7 +1794,9 @@
                         "required": true
                     }
                 ],
-                "tags": ["tenants"],
+                "tags": [
+                    "tenants"
+                ],
                 "security": [
                     {
                         "cookieAuth": []
@@ -1819,7 +1867,9 @@
                         "required": true
                     }
                 ],
-                "tags": ["tenants"],
+                "tags": [
+                    "tenants"
+                ],
                 "security": [
                     {
                         "cookieAuth": []
@@ -1893,7 +1943,9 @@
                         "required": true
                     }
                 ],
-                "tags": ["tenants"],
+                "tags": [
+                    "tenants"
+                ],
                 "security": [
                     {
                         "cookieAuth": []
@@ -1976,7 +2028,9 @@
                         "required": true
                     }
                 ],
-                "tags": ["tenants"],
+                "tags": [
+                    "tenants"
+                ],
                 "security": [
                     {
                         "cookieAuth": []
@@ -2055,7 +2109,9 @@
                         "required": true
                     }
                 ],
-                "tags": ["tenants"],
+                "tags": [
+                    "tenants"
+                ],
                 "requestBody": {
                     "content": {
                         "application/json": {
@@ -2184,7 +2240,9 @@
                         "required": true
                     }
                 ],
-                "tags": ["tenants"],
+                "tags": [
+                    "tenants"
+                ],
                 "security": [
                     {
                         "cookieAuth": []
@@ -2284,7 +2342,9 @@
                         "required": true
                     }
                 ],
-                "tags": ["tenants"],
+                "tags": [
+                    "tenants"
+                ],
                 "security": [
                     {
                         "cookieAuth": []
@@ -2363,7 +2423,9 @@
                         "required": true
                     }
                 ],
-                "tags": ["tenants"],
+                "tags": [
+                    "tenants"
+                ],
                 "requestBody": {
                     "content": {
                         "application/json": {
@@ -2482,7 +2544,9 @@
                         "required": true
                     }
                 ],
-                "tags": ["tenants"],
+                "tags": [
+                    "tenants"
+                ],
                 "requestBody": {
                     "content": {
                         "application/json": {
@@ -2611,7 +2675,9 @@
                         "required": true
                     }
                 ],
-                "tags": ["tenants"],
+                "tags": [
+                    "tenants"
+                ],
                 "requestBody": {
                     "content": {
                         "application/json": {
@@ -2740,7 +2806,9 @@
                         "required": true
                     }
                 ],
-                "tags": ["tenants"],
+                "tags": [
+                    "tenants"
+                ],
                 "requestBody": {
                     "content": {
                         "application/json": {
@@ -2879,7 +2947,9 @@
                         "required": true
                     }
                 ],
-                "tags": ["tenants"],
+                "tags": [
+                    "tenants"
+                ],
                 "requestBody": {
                     "content": {
                         "application/json": {
@@ -3008,7 +3078,9 @@
                         "required": true
                     }
                 ],
-                "tags": ["tenants"],
+                "tags": [
+                    "tenants"
+                ],
                 "security": [
                     {
                         "cookieAuth": []
@@ -3095,7 +3167,9 @@
                         "required": true
                     }
                 ],
-                "tags": ["tenants"],
+                "tags": [
+                    "tenants"
+                ],
                 "requestBody": {
                     "content": {
                         "application/json": {
@@ -3224,7 +3298,9 @@
                         "required": true
                     }
                 ],
-                "tags": ["tenants"],
+                "tags": [
+                    "tenants"
+                ],
                 "security": [
                     {
                         "cookieAuth": []
@@ -3335,7 +3411,10 @@
                         "in": "query",
                         "name": "resolution_minutes",
                         "schema": {
-                            "enum": [30, 60],
+                            "enum": [
+                                30,
+                                60
+                            ],
                             "type": "integer",
                             "default": 30
                         },
@@ -3345,7 +3424,10 @@
                         "in": "query",
                         "name": "selection_mode",
                         "schema": {
-                            "enum": ["auto", "best"],
+                            "enum": [
+                                "auto",
+                                "best"
+                            ],
                             "type": "string",
                             "minLength": 1
                         },
@@ -3360,7 +3442,9 @@
                         "required": true
                     }
                 ],
-                "tags": ["tenants"],
+                "tags": [
+                    "tenants"
+                ],
                 "security": [
                     {
                         "cookieAuth": []
@@ -3477,7 +3561,9 @@
                         "required": true
                     }
                 ],
-                "tags": ["tenants"],
+                "tags": [
+                    "tenants"
+                ],
                 "security": [
                     {
                         "cookieAuth": []
@@ -3574,7 +3660,9 @@
                         "required": true
                     }
                 ],
-                "tags": ["tenants"],
+                "tags": [
+                    "tenants"
+                ],
                 "requestBody": {
                     "content": {
                         "application/json": {
@@ -3711,7 +3799,9 @@
                         "required": true
                     }
                 ],
-                "tags": ["tenants"],
+                "tags": [
+                    "tenants"
+                ],
                 "requestBody": {
                     "content": {
                         "application/json": {
@@ -3848,7 +3938,9 @@
                         "required": true
                     }
                 ],
-                "tags": ["tenants"],
+                "tags": [
+                    "tenants"
+                ],
                 "requestBody": {
                     "content": {
                         "application/json": {
@@ -3985,7 +4077,9 @@
                         "required": true
                     }
                 ],
-                "tags": ["tenants"],
+                "tags": [
+                    "tenants"
+                ],
                 "security": [
                     {
                         "cookieAuth": []
@@ -4072,7 +4166,9 @@
                         "required": true
                     }
                 ],
-                "tags": ["tenants"],
+                "tags": [
+                    "tenants"
+                ],
                 "requestBody": {
                     "content": {
                         "application/json": {
@@ -4209,7 +4305,9 @@
                         "required": true
                     }
                 ],
-                "tags": ["tenants"],
+                "tags": [
+                    "tenants"
+                ],
                 "requestBody": {
                     "content": {
                         "application/json": {
@@ -4346,7 +4444,9 @@
                         "required": true
                     }
                 ],
-                "tags": ["tenants"],
+                "tags": [
+                    "tenants"
+                ],
                 "requestBody": {
                     "content": {
                         "application/json": {
@@ -4483,7 +4583,9 @@
                         "required": true
                     }
                 ],
-                "tags": ["tenants"],
+                "tags": [
+                    "tenants"
+                ],
                 "requestBody": {
                     "content": {
                         "application/json": {
@@ -4608,7 +4710,11 @@
                         "in": "query",
                         "name": "plan_mode",
                         "schema": {
-                            "enum": ["live", "historical", "automatic"],
+                            "enum": [
+                                "live",
+                                "historical",
+                                "automatic"
+                            ],
                             "type": "string",
                             "default": "live",
                             "minLength": 1
@@ -4619,7 +4725,10 @@
                         "in": "query",
                         "name": "plan_source",
                         "schema": {
-                            "enum": ["first_kgup", "company"],
+                            "enum": [
+                                "first_kgup",
+                                "company"
+                            ],
                             "type": "string",
                             "minLength": 1
                         },
@@ -4658,7 +4767,9 @@
                         "required": true
                     }
                 ],
-                "tags": ["tenants"],
+                "tags": [
+                    "tenants"
+                ],
                 "security": [
                     {
                         "cookieAuth": []
@@ -4763,7 +4874,11 @@
                         "in": "query",
                         "name": "plan_mode",
                         "schema": {
-                            "enum": ["live", "historical", "automatic"],
+                            "enum": [
+                                "live",
+                                "historical",
+                                "automatic"
+                            ],
                             "type": "string",
                             "default": "live",
                             "minLength": 1
@@ -4774,7 +4889,10 @@
                         "in": "query",
                         "name": "plan_source",
                         "schema": {
-                            "enum": ["first_kgup", "company"],
+                            "enum": [
+                                "first_kgup",
+                                "company"
+                            ],
                             "type": "string",
                             "minLength": 1
                         },
@@ -4813,7 +4931,9 @@
                         "required": true
                     }
                 ],
-                "tags": ["tenants"],
+                "tags": [
+                    "tenants"
+                ],
                 "security": [
                     {
                         "cookieAuth": []
@@ -4942,7 +5062,10 @@
                         "in": "query",
                         "name": "resolution_minutes",
                         "schema": {
-                            "enum": [30, 60],
+                            "enum": [
+                                30,
+                                60
+                            ],
                             "type": "integer",
                             "default": 60
                         },
@@ -4965,7 +5088,9 @@
                         "required": true
                     }
                 ],
-                "tags": ["tenants"],
+                "tags": [
+                    "tenants"
+                ],
                 "security": [
                     {
                         "cookieAuth": []
@@ -5064,7 +5189,9 @@
                         "required": true
                     }
                 ],
-                "tags": ["tenants"],
+                "tags": [
+                    "tenants"
+                ],
                 "requestBody": {
                     "content": {
                         "application/json": {
@@ -5203,7 +5330,9 @@
                         "required": true
                     }
                 ],
-                "tags": ["tenants"],
+                "tags": [
+                    "tenants"
+                ],
                 "security": [
                     {
                         "cookieAuth": []
@@ -5292,7 +5421,9 @@
                         "required": true
                     }
                 ],
-                "tags": ["tenants"],
+                "tags": [
+                    "tenants"
+                ],
                 "requestBody": {
                     "content": {
                         "application/json": {
@@ -5421,7 +5552,9 @@
                         "required": true
                     }
                 ],
-                "tags": ["tenants"],
+                "tags": [
+                    "tenants"
+                ],
                 "requestBody": {
                     "content": {
                         "application/json": {
@@ -5550,7 +5683,9 @@
                         "required": true
                     }
                 ],
-                "tags": ["tenants"],
+                "tags": [
+                    "tenants"
+                ],
                 "requestBody": {
                     "content": {
                         "application/json": {
@@ -5671,7 +5806,9 @@
                         "required": true
                     }
                 ],
-                "tags": ["tenants"],
+                "tags": [
+                    "tenants"
+                ],
                 "security": [
                     {
                         "cookieAuth": []
@@ -5750,7 +5887,9 @@
                         "required": true
                     }
                 ],
-                "tags": ["tenants"],
+                "tags": [
+                    "tenants"
+                ],
                 "requestBody": {
                     "content": {
                         "application/json": {
@@ -5871,7 +6010,9 @@
                         "required": true
                     }
                 ],
-                "tags": ["tenants"],
+                "tags": [
+                    "tenants"
+                ],
                 "requestBody": {
                     "content": {
                         "application/json": {
@@ -5992,7 +6133,9 @@
                         "required": true
                     }
                 ],
-                "tags": ["tenants"],
+                "tags": [
+                    "tenants"
+                ],
                 "security": [
                     {
                         "cookieAuth": []
@@ -6093,7 +6236,9 @@
                         "required": true
                     }
                 ],
-                "tags": ["tenants"],
+                "tags": [
+                    "tenants"
+                ],
                 "requestBody": {
                     "content": {
                         "application/json": {
@@ -6215,7 +6360,9 @@
                         "required": true
                     }
                 ],
-                "tags": ["tenants"],
+                "tags": [
+                    "tenants"
+                ],
                 "security": [
                     {
                         "cookieAuth": []
@@ -6286,7 +6433,9 @@
                         "required": true
                     }
                 ],
-                "tags": ["tenants"],
+                "tags": [
+                    "tenants"
+                ],
                 "requestBody": {
                     "content": {
                         "application/json": {
@@ -6389,7 +6538,9 @@
                         "required": true
                     }
                 ],
-                "tags": ["tenants"],
+                "tags": [
+                    "tenants"
+                ],
                 "requestBody": {
                     "content": {
                         "application/json": {
@@ -6494,7 +6645,9 @@
                         "required": true
                     }
                 ],
-                "tags": ["tenants"],
+                "tags": [
+                    "tenants"
+                ],
                 "security": [
                     {
                         "cookieAuth": []
@@ -6653,7 +6806,11 @@
                         "maxItems": 100
                     }
                 },
-                "required": ["address", "memberships", "role"]
+                "required": [
+                    "address",
+                    "memberships",
+                    "role"
+                ]
             },
             "AddressRoleOutput": {
                 "type": "object",
@@ -6666,7 +6823,10 @@
                         "$ref": "#/components/schemas/RecipientRoleEnum"
                     }
                 },
-                "required": ["address", "role"]
+                "required": [
+                    "address",
+                    "role"
+                ]
             },
             "AffectedDayOutput": {
                 "type": "object",
@@ -6683,7 +6843,11 @@
                         "type": "boolean"
                     }
                 },
-                "required": ["partial", "status", "total_mwh"]
+                "required": [
+                    "partial",
+                    "status",
+                    "total_mwh"
+                ]
             },
             "ApprovalInput": {
                 "type": "object",
@@ -6693,10 +6857,15 @@
                         "maxLength": 100
                     }
                 },
-                "required": ["review_fingerprint"]
+                "required": [
+                    "review_fingerprint"
+                ]
             },
             "ArrayPlacementEnum": {
-                "enum": ["ground", "roof"],
+                "enum": [
+                    "ground",
+                    "roof"
+                ],
                 "type": "string",
                 "description": "* `ground` - Ground\n* `roof` - Roof"
             },
@@ -6740,7 +6909,11 @@
                 "description": "* `available` - available\n* `missing_mapping` - missing_mapping\n* `missing_plan` - missing_plan\n* `not_applicable` - not_applicable"
             },
             "BalanceGroupOperationEnum": {
-                "enum": ["add", "correct", "revoke"],
+                "enum": [
+                    "add",
+                    "correct",
+                    "revoke"
+                ],
                 "type": "string",
                 "description": "* `add` - add\n* `correct` - correct\n* `revoke` - revoke"
             },
@@ -6784,7 +6957,10 @@
                         "nullable": true
                     }
                 },
-                "required": ["expected_revision", "operation"]
+                "required": [
+                    "expected_revision",
+                    "operation"
+                ]
             },
             "BalanceGroupOutput": {
                 "type": "object",
@@ -6816,7 +6992,11 @@
                     "field_sources": {
                         "type": "object",
                         "additionalProperties": {
-                            "enum": ["declared", "derived", "assumed"],
+                            "enum": [
+                                "declared",
+                                "derived",
+                                "assumed"
+                            ],
                             "type": "string",
                             "description": "* `declared` - Declared\n* `derived` - Derived\n* `assumed` - Assumed"
                         }
@@ -6849,12 +7029,18 @@
                 "description": "* `manual` - Manual\n* `realtime_generation` - Real-time generation\n* `settlement_injection` - Settlement injection"
             },
             "BindingHealthEnum": {
-                "enum": ["unknown", "healthy", "error"],
+                "enum": [
+                    "unknown",
+                    "healthy",
+                    "error"
+                ],
                 "type": "string",
                 "description": "* `unknown` - Unknown\n* `healthy` - Healthy\n* `error` - Error"
             },
             "BlankEnum": {
-                "enum": [""]
+                "enum": [
+                    ""
+                ]
             },
             "CapacityArrayOutput": {
                 "type": "object",
@@ -6931,7 +7117,10 @@
                     "field_sources": {
                         "type": "object",
                         "additionalProperties": {
-                            "enum": ["assumed", "derived"],
+                            "enum": [
+                                "assumed",
+                                "derived"
+                            ],
                             "type": "string",
                             "description": "* `assumed` - assumed\n* `derived` - derived"
                         }
@@ -6993,7 +7182,10 @@
                         "description": "Null: not declared. Optional on add; required on correct, where null clears it."
                     }
                 },
-                "required": ["operation", "revision"]
+                "required": [
+                    "operation",
+                    "revision"
+                ]
             },
             "CapacityOtherGenerationOutput": {
                 "type": "object",
@@ -7040,7 +7232,10 @@
                         }
                     }
                 },
-                "required": ["revision", "rows"]
+                "required": [
+                    "revision",
+                    "rows"
+                ]
             },
             "CapacityRowOutput": {
                 "type": "object",
@@ -7094,7 +7289,10 @@
                     "field_sources": {
                         "type": "object",
                         "additionalProperties": {
-                            "enum": ["assumed", "derived"],
+                            "enum": [
+                                "assumed",
+                                "derived"
+                            ],
                             "type": "string",
                             "description": "* `assumed` - assumed\n* `derived` - derived"
                         }
@@ -7135,7 +7333,10 @@
                     "field_sources": {
                         "type": "object",
                         "additionalProperties": {
-                            "enum": ["assumed", "derived"],
+                            "enum": [
+                                "assumed",
+                                "derived"
+                            ],
                             "type": "string",
                             "description": "* `assumed` - assumed\n* `derived` - derived"
                         }
@@ -7201,7 +7402,10 @@
                 ]
             },
             "ChangeRequestKindEnum": {
-                "enum": ["production", "incident"],
+                "enum": [
+                    "production",
+                    "incident"
+                ],
                 "type": "string",
                 "description": "* `production` - Production\n* `incident` - Incident"
             },
@@ -7355,7 +7559,12 @@
                 ]
             },
             "ChangeRequestStatusEnum": {
-                "enum": ["pending", "approved", "rejected", "withdrawn"],
+                "enum": [
+                    "pending",
+                    "approved",
+                    "rejected",
+                    "withdrawn"
+                ],
                 "type": "string",
                 "description": "* `pending` - Pending\n* `approved` - Approved\n* `rejected` - Rejected\n* `withdrawn` - Withdrawn"
             },
@@ -7493,7 +7702,11 @@
                         "type": "string"
                     }
                 },
-                "required": ["code", "id", "state"]
+                "required": [
+                    "code",
+                    "id",
+                    "state"
+                ]
             },
             "CollectionEndpointEnum": {
                 "enum": [
@@ -7602,15 +7815,26 @@
                         "type": "string"
                     }
                 },
-                "required": ["code", "message"]
+                "required": [
+                    "code",
+                    "message"
+                ]
             },
             "DatedRowOperationEnum": {
-                "enum": ["add", "correct", "delete"],
+                "enum": [
+                    "add",
+                    "correct",
+                    "delete"
+                ],
                 "type": "string",
                 "description": "* `add` - add\n* `correct` - correct\n* `delete` - delete"
             },
             "DatedRowStateEnum": {
-                "enum": ["current", "planned", "past"],
+                "enum": [
+                    "current",
+                    "planned",
+                    "past"
+                ],
                 "type": "string",
                 "description": "* `current` - current\n* `planned` - planned\n* `past` - past"
             },
@@ -7689,10 +7913,16 @@
                         "nullable": true
                     }
                 },
-                "required": ["status"]
+                "required": [
+                    "status"
+                ]
             },
             "DaylightStatusEnum": {
-                "enum": ["normal", "polar_day", "polar_night"],
+                "enum": [
+                    "normal",
+                    "polar_day",
+                    "polar_night"
+                ],
                 "type": "string",
                 "description": "* `normal` - normal\n* `polar_day` - polar_day\n* `polar_night` - polar_night"
             },
@@ -7708,7 +7938,10 @@
                         "format": "date-time"
                     }
                 },
-                "required": ["ends_at", "starts_at"]
+                "required": [
+                    "ends_at",
+                    "starts_at"
+                ]
             },
             "DetectionDataStatusEnum": {
                 "enum": [
@@ -7836,7 +8069,10 @@
                         "description": "Reference to the server log."
                     }
                 },
-                "required": ["code", "message"]
+                "required": [
+                    "code",
+                    "message"
+                ]
             },
             "ErrorCode": {
                 "enum": [
@@ -8057,7 +8293,12 @@
                         "nullable": true
                     }
                 },
-                "required": ["affected_mwh", "end", "mwh", "start"]
+                "required": [
+                    "affected_mwh",
+                    "end",
+                    "mwh",
+                    "start"
+                ]
             },
             "ForecastOptionOutput": {
                 "type": "object",
@@ -8075,7 +8316,11 @@
                         "nullable": true
                     }
                 },
-                "required": ["fetched_at", "forecast_id", "slot_at"]
+                "required": [
+                    "fetched_at",
+                    "forecast_id",
+                    "slot_at"
+                ]
             },
             "ForecastSelectionOutput": {
                 "type": "object",
@@ -8106,7 +8351,12 @@
                         }
                     }
                 },
-                "required": ["forecast_id", "mode", "options", "rule"]
+                "required": [
+                    "forecast_id",
+                    "mode",
+                    "options",
+                    "rule"
+                ]
             },
             "FoundPlantCodeProposalOutput": {
                 "type": "object",
@@ -8126,15 +8376,28 @@
                         "type": "string"
                     }
                 },
-                "required": ["code", "id", "registered_name", "state"]
+                "required": [
+                    "code",
+                    "id",
+                    "registered_name",
+                    "state"
+                ]
             },
             "FreshnessEnum": {
-                "enum": ["fresh", "stale", "missing", "archived"],
+                "enum": [
+                    "fresh",
+                    "stale",
+                    "missing",
+                    "archived"
+                ],
                 "type": "string",
                 "description": "* `fresh` - Fresh\n* `stale` - Stale\n* `missing` - Missing\n* `archived` - Archived"
             },
             "GridLevelEnum": {
-                "enum": ["transmission", "distribution"],
+                "enum": [
+                    "transmission",
+                    "distribution"
+                ],
                 "type": "string",
                 "description": "* `transmission` - Transmission\n* `distribution` - Distribution"
             },
@@ -8197,7 +8460,12 @@
                 ]
             },
             "IncidentChangeActionEnum": {
-                "enum": ["create", "update", "resolve", "cancel"],
+                "enum": [
+                    "create",
+                    "update",
+                    "resolve",
+                    "cancel"
+                ],
                 "type": "string",
                 "description": "* `create` - Create\n* `update` - Update\n* `resolve` - Resolve\n* `cancel` - Cancel"
             },
@@ -8264,7 +8532,11 @@
                         "$ref": "#/components/schemas/IncidentListOutput"
                     }
                 },
-                "required": ["code", "current", "message"]
+                "required": [
+                    "code",
+                    "current",
+                    "message"
+                ]
             },
             "IncidentCreate": {
                 "type": "object",
@@ -8313,7 +8585,12 @@
                         "format": "uuid"
                     }
                 },
-                "required": ["effect", "kind", "starts_at", "title"]
+                "required": [
+                    "effect",
+                    "kind",
+                    "starts_at",
+                    "title"
+                ]
             },
             "IncidentInput": {
                 "type": "object",
@@ -8358,10 +8635,21 @@
                         "nullable": true
                     }
                 },
-                "required": ["effect", "kind", "starts_at", "title"]
+                "required": [
+                    "effect",
+                    "kind",
+                    "starts_at",
+                    "title"
+                ]
             },
             "IncidentKindEnum": {
-                "enum": ["inverter", "panels", "grid", "other", "multiple"],
+                "enum": [
+                    "inverter",
+                    "panels",
+                    "grid",
+                    "other",
+                    "multiple"
+                ],
                 "type": "string",
                 "description": "* `inverter` - Inverter\n* `panels` - Panels\n* `grid` - Grid\n* `other` - Other\n* `multiple` - Multiple"
             },
@@ -8641,10 +8929,17 @@
                         "format": "date-time"
                     }
                 },
-                "required": ["action", "idempotency_key"]
+                "required": [
+                    "action",
+                    "idempotency_key"
+                ]
             },
             "IncidentStatusEnum": {
-                "enum": ["active", "resolved", "cancelled"],
+                "enum": [
+                    "active",
+                    "resolved",
+                    "cancelled"
+                ],
                 "type": "string",
                 "description": "* `active` - Active\n* `resolved` - Resolved\n* `cancelled` - Cancelled"
             },
@@ -8713,10 +9008,18 @@
                         "$ref": "#/components/schemas/WorkspaceRoleEnum"
                     }
                 },
-                "required": ["role", "tenant_id"]
+                "required": [
+                    "role",
+                    "tenant_id"
+                ]
             },
             "InvitationDeliveryStatusEnum": {
-                "enum": ["pending", "sent", "failed", "uncertain"],
+                "enum": [
+                    "pending",
+                    "sent",
+                    "failed",
+                    "uncertain"
+                ],
                 "type": "string",
                 "description": "* `pending` - Pending\n* `sent` - Sent\n* `failed` - Failed\n* `uncertain` - Uncertain"
             },
@@ -8729,7 +9032,9 @@
                         "maxLength": 254
                     }
                 },
-                "required": ["email"]
+                "required": [
+                    "email"
+                ]
             },
             "InvitationOutput": {
                 "type": "object",
@@ -8837,7 +9142,9 @@
                         "maxLength": 128
                     }
                 },
-                "required": ["token"]
+                "required": [
+                    "token"
+                ]
             },
             "IssueOutput": {
                 "type": "object",
@@ -8851,10 +9158,16 @@
                         "format": "date-time"
                     }
                 },
-                "required": ["issued_at", "slot_at"]
+                "required": [
+                    "issued_at",
+                    "slot_at"
+                ]
             },
             "LanguageEnum": {
-                "enum": ["en", "tr"],
+                "enum": [
+                    "en",
+                    "tr"
+                ],
                 "type": "string",
                 "description": "* `en` - English\n* `tr` - Türkçe"
             },
@@ -8865,10 +9178,15 @@
                         "$ref": "#/components/schemas/LanguageEnum"
                     }
                 },
-                "required": ["language"]
+                "required": [
+                    "language"
+                ]
             },
             "LicenceKindEnum": {
-                "enum": ["licensed", "unlicensed"],
+                "enum": [
+                    "licensed",
+                    "unlicensed"
+                ],
                 "type": "string",
                 "description": "* `licensed` - Licensed\n* `unlicensed` - Unlicensed"
             },
@@ -8890,7 +9208,12 @@
                         "minimum": 1
                     }
                 },
-                "required": ["code", "registered_name", "revision", "state"]
+                "required": [
+                    "code",
+                    "registered_name",
+                    "revision",
+                    "state"
+                ]
             },
             "LocationChangeInput": {
                 "type": "object",
@@ -8917,7 +9240,11 @@
                         "maxLength": 1000
                     }
                 },
-                "required": ["expected_revision", "latitude", "longitude"]
+                "required": [
+                    "expected_revision",
+                    "latitude",
+                    "longitude"
+                ]
             },
             "LocationChangeOutput": {
                 "type": "object",
@@ -8986,7 +9313,12 @@
                 ]
             },
             "LocationChangeStatusEnum": {
-                "enum": ["pending", "approved", "rejected", "withdrawn"],
+                "enum": [
+                    "pending",
+                    "approved",
+                    "rejected",
+                    "withdrawn"
+                ],
                 "type": "string",
                 "description": "* `pending` - In review\n* `approved` - Approved\n* `rejected` - Rejected\n* `withdrawn` - Withdrawn"
             },
@@ -9006,7 +9338,10 @@
                         "minimum": -180
                     }
                 },
-                "required": ["latitude", "longitude"]
+                "required": [
+                    "latitude",
+                    "longitude"
+                ]
             },
             "LocationRefusal": {
                 "description": "A refusal that can name the plant already at the requested location.",
@@ -9035,7 +9370,10 @@
                         "type": "string"
                     }
                 },
-                "required": ["code", "registered_name"]
+                "required": [
+                    "code",
+                    "registered_name"
+                ]
             },
             "MarketParticipantConflict": {
                 "type": "object",
@@ -9050,7 +9388,11 @@
                         "$ref": "#/components/schemas/MarketParticipantOutput"
                     }
                 },
-                "required": ["code", "current", "message"]
+                "required": [
+                    "code",
+                    "current",
+                    "message"
+                ]
             },
             "MarketParticipantInput": {
                 "type": "object",
@@ -9061,7 +9403,9 @@
                     },
                     "organization_id": {
                         "type": "integer",
+                        "maximum": 9223372036854775807,
                         "minimum": 1,
+                        "format": "int64",
                         "nullable": true
                     },
                     "name": {
@@ -9070,7 +9414,9 @@
                         "maxLength": 200
                     }
                 },
-                "required": ["expected_revision"]
+                "required": [
+                    "expected_revision"
+                ]
             },
             "MarketParticipantOutput": {
                 "type": "object",
@@ -9089,7 +9435,11 @@
                     "field_sources": {
                         "type": "object",
                         "additionalProperties": {
-                            "enum": ["declared", "derived", "assumed"],
+                            "enum": [
+                                "declared",
+                                "derived",
+                                "assumed"
+                            ],
                             "type": "string",
                             "description": "* `declared` - Declared\n* `derived` - Derived\n* `assumed` - Assumed"
                         }
@@ -9110,7 +9460,10 @@
                 ]
             },
             "MeasurementBasisEnum": {
-                "enum": ["net_export", "ac_generation"],
+                "enum": [
+                    "net_export",
+                    "ac_generation"
+                ],
                 "type": "string",
                 "description": "* `net_export` - Energy delivered to the grid\n* `ac_generation` - Inverter output"
             },
@@ -9181,15 +9534,27 @@
                         ]
                     }
                 },
-                "required": ["address", "memberships", "role"]
+                "required": [
+                    "address",
+                    "memberships",
+                    "role"
+                ]
             },
             "MountKindEnum": {
-                "enum": ["fixed", "single_axis", "dual_axis", "other"],
+                "enum": [
+                    "fixed",
+                    "single_axis",
+                    "dual_axis",
+                    "other"
+                ],
                 "type": "string",
                 "description": "* `fixed` - Fixed\n* `single_axis` - Single-axis tracker\n* `dual_axis` - Dual-axis tracker\n* `other` - Other"
             },
             "MountingTypeEnum": {
-                "enum": ["fixed", "tracking"],
+                "enum": [
+                    "fixed",
+                    "tracking"
+                ],
                 "type": "string",
                 "description": "* `fixed` - Fixed\n* `tracking` - Single-axis tracking"
             },
@@ -9208,7 +9573,11 @@
                         "type": "string"
                     }
                 },
-                "required": ["code", "id", "state"]
+                "required": [
+                    "code",
+                    "id",
+                    "state"
+                ]
             },
             "NewPlantInput": {
                 "type": "object",
@@ -9366,7 +9735,9 @@
                         "readOnly": true
                     }
                 },
-                "required": ["state"]
+                "required": [
+                    "state"
+                ]
             },
             "NoPlantCodeProposalOutput": {
                 "type": "object",
@@ -9376,7 +9747,9 @@
                         "readOnly": true
                     }
                 },
-                "required": ["state"]
+                "required": [
+                    "state"
+                ]
             },
             "NotFoundPlantCodeProposalOutput": {
                 "type": "object",
@@ -9393,7 +9766,11 @@
                         "type": "string"
                     }
                 },
-                "required": ["code", "id", "state"]
+                "required": [
+                    "code",
+                    "id",
+                    "state"
+                ]
             },
             "NotificationDeliveryErrorEnum": {
                 "enum": [
@@ -9436,7 +9813,9 @@
                 "description": "* `pending` - Preparing\n* `retry` - Will retry\n* `sending` - Sending\n* `sent` - Sent\n* `failed` - Not sent\n* `uncertain` - Not known whether sent\n* `skipped` - Skipped\n* `cancelled` - Cancelled"
             },
             "NullEnum": {
-                "enum": [null]
+                "enum": [
+                    null
+                ]
             },
             "ObservationImport": {
                 "type": "object",
@@ -9455,7 +9834,11 @@
                         }
                     }
                 },
-                "required": ["configuration_id", "observations", "unit"]
+                "required": [
+                    "configuration_id",
+                    "observations",
+                    "unit"
+                ]
             },
             "ObservationImportOutput": {
                 "type": "object",
@@ -9476,7 +9859,12 @@
                         }
                     }
                 },
-                "required": ["count", "created", "existing", "ids"]
+                "required": [
+                    "count",
+                    "created",
+                    "existing",
+                    "ids"
+                ]
             },
             "ObservationOutput": {
                 "type": "object",
@@ -9543,7 +9931,12 @@
                 ]
             },
             "ObservationQualityEnum": {
-                "enum": ["valid", "outage", "curtailed", "invalid"],
+                "enum": [
+                    "valid",
+                    "outage",
+                    "curtailed",
+                    "invalid"
+                ],
                 "type": "string",
                 "description": "* `valid` - Valid\n* `outage` - Outage\n* `curtailed` - Curtailed\n* `invalid` - Invalid"
             },
@@ -9576,10 +9969,18 @@
                         "maxLength": 200
                     }
                 },
-                "required": ["ends_at", "energy", "source", "starts_at"]
+                "required": [
+                    "ends_at",
+                    "energy",
+                    "source",
+                    "starts_at"
+                ]
             },
             "OriginEnum": {
-                "enum": ["editor", "csv_import"],
+                "enum": [
+                    "editor",
+                    "csv_import"
+                ],
                 "type": "string",
                 "description": "* `editor` - editor\n* `csv_import` - csv_import"
             },
@@ -9813,10 +10214,17 @@
                         "$ref": "#/components/schemas/OutageCandidate"
                     }
                 },
-                "required": ["code", "current", "message"]
+                "required": [
+                    "code",
+                    "current",
+                    "message"
+                ]
             },
             "OutageCandidateKindEnum": {
-                "enum": ["short_stop", "persistent_derating"],
+                "enum": [
+                    "short_stop",
+                    "persistent_derating"
+                ],
                 "type": "string",
                 "description": "* `short_stop` - Short stop\n* `persistent_derating` - Persistent derating"
             },
@@ -9832,7 +10240,10 @@
                         "minimum": 1
                     }
                 },
-                "required": ["expected_revision", "incident_id"]
+                "required": [
+                    "expected_revision",
+                    "incident_id"
+                ]
             },
             "OutageCandidatePage": {
                 "type": "object",
@@ -9899,10 +10310,16 @@
                         "maxLength": 2000
                     }
                 },
-                "required": ["expected_revision"]
+                "required": [
+                    "expected_revision"
+                ]
             },
             "OutageCandidateStatusEnum": {
-                "enum": ["ongoing", "recovered", "stale"],
+                "enum": [
+                    "ongoing",
+                    "recovered",
+                    "stale"
+                ],
                 "type": "string",
                 "description": "* `ongoing` - Ongoing\n* `recovered` - Recovered\n* `stale` - Stale"
             },
@@ -9917,12 +10334,20 @@
                 "description": "* `plant_stopped` - Plant stopped\n* `stations_out` - Inverter stations out\n* `reduced_capacity` - Less panel capacity in service\n* `unknown` - Effect unknown"
             },
             "OutagePriorityEnum": {
-                "enum": ["yellow", "red"],
+                "enum": [
+                    "yellow",
+                    "red"
+                ],
                 "type": "string",
                 "description": "* `yellow` - Yellow\n* `red` - Red"
             },
             "OutageReviewStatusEnum": {
-                "enum": ["pending", "confirmed", "linked", "rejected"],
+                "enum": [
+                    "pending",
+                    "confirmed",
+                    "linked",
+                    "rejected"
+                ],
                 "type": "string",
                 "description": "* `pending` - Pending\n* `confirmed` - Confirmed\n* `linked` - Linked\n* `rejected` - Rejected"
             },
@@ -9962,13 +10387,19 @@
                 ]
             },
             "OutageScenarioStatusEnum": {
-                "enum": ["estimated", "unknown_impact"],
+                "enum": [
+                    "estimated",
+                    "unknown_impact"
+                ],
                 "type": "string",
                 "description": "* `estimated` - estimated\n* `unknown_impact` - unknown_impact"
             },
             "PaginatedChangeRequestSummaryOutputList": {
                 "type": "object",
-                "required": ["count", "results"],
+                "required": [
+                    "count",
+                    "results"
+                ],
                 "properties": {
                     "count": {
                         "type": "integer",
@@ -9996,7 +10427,10 @@
             },
             "PaginatedLocationChangeOutputList": {
                 "type": "object",
-                "required": ["count", "results"],
+                "required": [
+                    "count",
+                    "results"
+                ],
                 "properties": {
                     "count": {
                         "type": "integer",
@@ -10024,7 +10458,10 @@
             },
             "PaginatedPlantOutputList": {
                 "type": "object",
-                "required": ["count", "results"],
+                "required": [
+                    "count",
+                    "results"
+                ],
                 "properties": {
                     "count": {
                         "type": "integer",
@@ -10052,7 +10489,10 @@
             },
             "PaginatedSiteOutputList": {
                 "type": "object",
-                "required": ["count", "results"],
+                "required": [
+                    "count",
+                    "results"
+                ],
                 "properties": {
                     "count": {
                         "type": "integer",
@@ -10080,7 +10520,10 @@
             },
             "PaginatedTenantOutputList": {
                 "type": "object",
-                "required": ["count", "results"],
+                "required": [
+                    "count",
+                    "results"
+                ],
                 "properties": {
                     "count": {
                         "type": "integer",
@@ -10108,7 +10551,10 @@
             },
             "PaginatedTrashedRegionOutputList": {
                 "type": "object",
-                "required": ["count", "results"],
+                "required": [
+                    "count",
+                    "results"
+                ],
                 "properties": {
                     "count": {
                         "type": "integer",
@@ -10236,7 +10682,10 @@
                 "description": "* `forecast_not_available` - Forecast Not Available\n* `no_forecast_at_time` - No Forecast At Time\n* `invalid_forecast_data` - Invalid Forecast Data\n* `incomplete_or_invalid_day` - Incomplete Or Invalid Day\n* `production_not_in_yet` - Production Not In Yet"
             },
             "PerformanceDayStatusEnum": {
-                "enum": ["matched", "missing"],
+                "enum": [
+                    "matched",
+                    "missing"
+                ],
                 "type": "string",
                 "description": "* `matched` - matched\n* `missing` - missing"
             },
@@ -10641,7 +11090,11 @@
                 ]
             },
             "PlanComparisonOutputModeEnum": {
-                "enum": ["live", "historical", "automatic"],
+                "enum": [
+                    "live",
+                    "historical",
+                    "automatic"
+                ],
                 "type": "string",
                 "description": "* `live` - live\n* `historical` - historical\n* `automatic` - automatic"
             },
@@ -10708,7 +11161,10 @@
                 "description": "* `no_matched_hours` - no_matched_hours\n* `missing_costs` - missing_costs\n* `mixed_currencies` - mixed_currencies\n* `unsupported_basis` - unsupported_basis\n* `out_of_range` - out_of_range"
             },
             "PlanFinancialScenarioOutputStatusEnum": {
-                "enum": ["available", "unavailable"],
+                "enum": [
+                    "available",
+                    "unavailable"
+                ],
                 "type": "string",
                 "description": "* `available` - available\n* `unavailable` - unavailable"
             },
@@ -10725,7 +11181,11 @@
                         "$ref": "#/components/schemas/PlantCodeOutput"
                     }
                 },
-                "required": ["code", "current", "message"]
+                "required": [
+                    "code",
+                    "current",
+                    "message"
+                ]
             },
             "PlantCodeConnection": {
                 "oneOf": [
@@ -10764,10 +11224,18 @@
                         "minimum": 1
                     }
                 },
-                "required": ["expected_version", "operation"]
+                "required": [
+                    "expected_version",
+                    "operation"
+                ]
             },
             "PlantCodeOperationInputOperationEnum": {
-                "enum": ["propose", "withdraw", "connect", "remove"],
+                "enum": [
+                    "propose",
+                    "withdraw",
+                    "connect",
+                    "remove"
+                ],
                 "type": "string",
                 "description": "* `propose` - propose\n* `withdraw` - withdraw\n* `connect` - connect\n* `remove` - remove"
             },
@@ -10784,7 +11252,11 @@
                         "type": "string"
                     }
                 },
-                "required": ["connection", "proposal", "version"]
+                "required": [
+                    "connection",
+                    "proposal",
+                    "version"
+                ]
             },
             "PlantCodeProposal": {
                 "oneOf": [
@@ -10832,7 +11304,11 @@
                         "$ref": "#/components/schemas/PlantOutput"
                     }
                 },
-                "required": ["code", "current", "message"]
+                "required": [
+                    "code",
+                    "current",
+                    "message"
+                ]
             },
             "PlantDaysOutput": {
                 "type": "object",
@@ -10873,7 +11349,9 @@
                 ]
             },
             "PlantEditBlockEnum": {
-                "enum": ["suspended"],
+                "enum": [
+                    "suspended"
+                ],
                 "type": "string",
                 "description": "* `suspended` - Suspended"
             },
@@ -11257,10 +11735,17 @@
                         "description": "The parameters_revision the change was made from."
                     }
                 },
-                "required": ["expected_revision", "name", "production_start"]
+                "required": [
+                    "expected_revision",
+                    "name",
+                    "production_start"
+                ]
             },
             "PowerBasisEnum": {
-                "enum": ["ac", "dc"],
+                "enum": [
+                    "ac",
+                    "dc"
+                ],
                 "type": "string",
                 "description": "* `ac` - AC\n* `dc` - DC"
             },
@@ -11305,10 +11790,16 @@
                         }
                     }
                 },
-                "required": ["end", "start"]
+                "required": [
+                    "end",
+                    "start"
+                ]
             },
             "PreparedMessageFormatEnum": {
-                "enum": ["xlsx", "plain"],
+                "enum": [
+                    "xlsx",
+                    "plain"
+                ],
                 "type": "string",
                 "description": "* `xlsx` - Workbook\n* `plain` - Plain text"
             },
@@ -11323,7 +11814,10 @@
                 "description": "* `current` - Current forecast\n* `saved_complete` - Saved complete forecast\n* `saved_partial` - Saved partial forecast\n* `unavailable` - Unavailable"
             },
             "ProductionChangeActionEnum": {
-                "enum": ["set", "revert"],
+                "enum": [
+                    "set",
+                    "revert"
+                ],
                 "type": "string",
                 "description": "* `set` - Set\n* `revert` - Revert"
             },
@@ -11404,7 +11898,11 @@
                         "default": false
                     }
                 },
-                "required": ["changes", "configuration_id", "unit"]
+                "required": [
+                    "changes",
+                    "configuration_id",
+                    "unit"
+                ]
             },
             "ProductionDayOutput": {
                 "type": "object",
@@ -11785,7 +12283,9 @@
                         "maxItems": 366
                     }
                 },
-                "required": ["plans"]
+                "required": [
+                    "plans"
+                ]
             },
             "ProductionPlanHourInput": {
                 "type": "object",
@@ -11817,7 +12317,10 @@
                         "pattern": "^[A-Z]{3}$"
                     }
                 },
-                "required": ["energy_mwh", "starts_at"]
+                "required": [
+                    "energy_mwh",
+                    "starts_at"
+                ]
             },
             "ProductionPlanImportOutput": {
                 "type": "object",
@@ -11873,7 +12376,9 @@
                 ]
             },
             "ProductionPlanSourceEnum": {
-                "enum": ["company"],
+                "enum": [
+                    "company"
+                ],
                 "type": "string",
                 "description": "* `company` - Company plan"
             },
@@ -11899,7 +12404,11 @@
                         }
                     }
                 },
-                "required": ["changes", "preview", "warnings"]
+                "required": [
+                    "changes",
+                    "preview",
+                    "warnings"
+                ]
             },
             "ProductionPreviewRowOutput": {
                 "type": "object",
@@ -11948,10 +12457,17 @@
                         "format": "date-time"
                     }
                 },
-                "required": ["code", "ends_at", "starts_at"]
+                "required": [
+                    "code",
+                    "ends_at",
+                    "starts_at"
+                ]
             },
             "ProductionPreviewWarningOutputCodeEnum": {
-                "enum": ["provider_hour_incomplete", "energy_exceeds_capacity"],
+                "enum": [
+                    "provider_hour_incomplete",
+                    "energy_exceeds_capacity"
+                ],
                 "type": "string",
                 "description": "* `provider_hour_incomplete` - provider_hour_incomplete\n* `energy_exceeds_capacity` - energy_exceeds_capacity"
             },
@@ -12050,7 +12566,10 @@
                         "type": "boolean"
                     }
                 },
-                "required": ["connected", "update_failed"]
+                "required": [
+                    "connected",
+                    "update_failed"
+                ]
             },
             "ProductionValueOutput": {
                 "type": "object",
@@ -12099,7 +12618,11 @@
                         "format": "date-time"
                     }
                 },
-                "required": ["code", "ends_at", "starts_at"]
+                "required": [
+                    "code",
+                    "ends_at",
+                    "starts_at"
+                ]
             },
             "ProviderIntervalOutput": {
                 "type": "object",
@@ -12132,12 +12655,20 @@
                 ]
             },
             "ProvisionalProductionEnum": {
-                "enum": ["none", "some", "all"],
+                "enum": [
+                    "none",
+                    "some",
+                    "all"
+                ],
                 "type": "string",
                 "description": "* `none` - none\n* `some` - some\n* `all` - all"
             },
             "RecipientRoleEnum": {
-                "enum": ["to", "cc", "bcc"],
+                "enum": [
+                    "to",
+                    "cc",
+                    "bcc"
+                ],
                 "type": "string",
                 "description": "* `to` - To\n* `cc` - Cc\n* `bcc` - Bcc"
             },
@@ -12202,7 +12733,9 @@
                         "maxLength": 64
                     }
                 },
-                "required": ["name"]
+                "required": [
+                    "name"
+                ]
             },
             "RegimeConsumptionSiteOutput": {
                 "type": "object",
@@ -12266,7 +12799,11 @@
                     "field_sources": {
                         "type": "object",
                         "additionalProperties": {
-                            "enum": ["declared", "derived", "assumed"],
+                            "enum": [
+                                "declared",
+                                "derived",
+                                "assumed"
+                            ],
                             "type": "string",
                             "description": "* `declared` - Declared\n* `derived` - Derived\n* `assumed` - Assumed"
                         }
@@ -12443,7 +12980,9 @@
                         "maxItems": 50
                     }
                 },
-                "required": ["operation"]
+                "required": [
+                    "operation"
+                ]
             },
             "RegimeOutput": {
                 "type": "object",
@@ -12458,7 +12997,10 @@
                         }
                     }
                 },
-                "required": ["revision", "rows"]
+                "required": [
+                    "revision",
+                    "rows"
+                ]
             },
             "RegimeRowOutput": {
                 "type": "object",
@@ -12598,7 +13140,11 @@
                     "field_sources": {
                         "type": "object",
                         "additionalProperties": {
-                            "enum": ["declared", "derived", "assumed"],
+                            "enum": [
+                                "declared",
+                                "derived",
+                                "assumed"
+                            ],
                             "type": "string",
                             "description": "* `declared` - Declared\n* `derived` - Derived\n* `assumed` - Assumed"
                         }
@@ -12715,7 +13261,12 @@
                 ]
             },
             "RegionStatusEnum": {
-                "enum": ["pending", "approved", "suspended", "rejected"],
+                "enum": [
+                    "pending",
+                    "approved",
+                    "suspended",
+                    "rejected"
+                ],
                 "type": "string",
                 "description": "* `pending` - In review\n* `approved` - Approved\n* `suspended` - Suspended\n* `rejected` - Not approved"
             },
@@ -12727,7 +13278,9 @@
                         "maxLength": 500
                     }
                 },
-                "required": ["reason"]
+                "required": [
+                    "reason"
+                ]
             },
             "ReminderAddressesOutput": {
                 "type": "object",
@@ -12934,7 +13487,10 @@
                 ]
             },
             "ReminderMemberKindEnum": {
-                "enum": ["administrator", "member"],
+                "enum": [
+                    "administrator",
+                    "member"
+                ],
                 "type": "string",
                 "description": "* `administrator` - administrator\n* `member` - member"
             },
@@ -12959,7 +13515,11 @@
                         ]
                     }
                 },
-                "required": ["last_error", "scheduled_for", "status"]
+                "required": [
+                    "last_error",
+                    "scheduled_for",
+                    "status"
+                ]
             },
             "ReminderOutput": {
                 "type": "object",
@@ -13163,10 +13723,17 @@
                         "nullable": true
                     }
                 },
-                "required": ["last_delivery", "state"]
+                "required": [
+                    "last_delivery",
+                    "state"
+                ]
             },
             "RequestOutcomeEnum": {
-                "enum": ["uncertain", "succeeded", "failed"],
+                "enum": [
+                    "uncertain",
+                    "succeeded",
+                    "failed"
+                ],
                 "type": "string",
                 "description": "* `uncertain` - Uncertain\n* `succeeded` - Succeeded\n* `failed` - Failed"
             },
@@ -13182,7 +13749,10 @@
                 "description": "* `forecast` - Forecast\n* `estimated_actuals` - Estimated actuals\n* `validation` - Validation\n* `inspect_settings` - Site settings check\n* `inspect_forecast` - Forecast check"
             },
             "ResolutionMinutesEnum": {
-                "enum": [30, 60],
+                "enum": [
+                    30,
+                    60
+                ],
                 "type": "integer",
                 "description": "* `30` - 30\n* `60` - 60"
             },
@@ -13198,10 +13768,16 @@
                         "format": "date-time"
                     }
                 },
-                "required": ["ends_at", "expected_revision"]
+                "required": [
+                    "ends_at",
+                    "expected_revision"
+                ]
             },
             "RestoreBlockerEnum": {
-                "enum": ["trash_retention_expired", "location_already_exists"],
+                "enum": [
+                    "trash_retention_expired",
+                    "location_already_exists"
+                ],
                 "type": "string",
                 "description": "* `trash_retention_expired` - Trash Retention Expired\n* `location_already_exists` - Location Already Exists"
             },
@@ -13213,7 +13789,9 @@
                         "minimum": 1
                     }
                 },
-                "required": ["expected_revision"]
+                "required": [
+                    "expected_revision"
+                ]
             },
             "RetrospectiveIntervalOutput": {
                 "type": "object",
@@ -13250,7 +13828,10 @@
                         "type": "boolean"
                     }
                 },
-                "required": ["end", "start"]
+                "required": [
+                    "end",
+                    "start"
+                ]
             },
             "RetrospectiveOutput": {
                 "type": "object",
@@ -13303,7 +13884,9 @@
                         "minimum": 1
                     }
                 },
-                "required": ["expected_revision"]
+                "required": [
+                    "expected_revision"
+                ]
             },
             "SavedProductionDayOutput": {
                 "type": "object",
@@ -13364,15 +13947,24 @@
                         "type": "integer"
                     }
                 },
-                "required": ["marked"]
+                "required": [
+                    "marked"
+                ]
             },
             "SelectionModeEnum": {
-                "enum": ["auto", "best", "manual"],
+                "enum": [
+                    "auto",
+                    "best",
+                    "manual"
+                ],
                 "type": "string",
                 "description": "* `auto` - auto\n* `best` - best\n* `manual` - manual"
             },
             "SelectionRuleEnum": {
-                "enum": ["closest_to_production", "latest"],
+                "enum": [
+                    "closest_to_production",
+                    "latest"
+                ],
                 "type": "string",
                 "description": "* `closest_to_production` - closest_to_production\n* `latest` - latest"
             },
@@ -13520,7 +14112,11 @@
                 ]
             },
             "SiteAttentionEnum": {
-                "enum": ["setup_incomplete", "review_rejected", "suspended"],
+                "enum": [
+                    "setup_incomplete",
+                    "review_rejected",
+                    "suspended"
+                ],
                 "type": "string",
                 "description": "* `setup_incomplete` - Setup Incomplete\n* `review_rejected` - Review Rejected\n* `suspended` - Suspended"
             },
@@ -13634,27 +14230,41 @@
                 ]
             },
             "SlotScopeEnum": {
-                "enum": ["daylight", "full_day"],
+                "enum": [
+                    "daylight",
+                    "full_day"
+                ],
                 "type": "string",
                 "description": "* `daylight` - daylight\n* `full_day` - full_day"
             },
             "SnapshotSourceKindEnum": {
-                "enum": ["forecast", "estimated_actuals"],
+                "enum": [
+                    "forecast",
+                    "estimated_actuals"
+                ],
                 "type": "string",
                 "description": "* `forecast` - Forecast\n* `estimated_actuals` - Estimated actuals"
             },
             "SourceEnum": {
-                "enum": ["first_kgup", "company"],
+                "enum": [
+                    "first_kgup",
+                    "company"
+                ],
                 "type": "string",
                 "description": "* `first_kgup` - first_kgup\n* `company` - company"
             },
             "StaleReasonEnum": {
-                "enum": ["collection_overdue"],
+                "enum": [
+                    "collection_overdue"
+                ],
                 "type": "string",
                 "description": "* `collection_overdue` - Collection Overdue"
             },
             "StorageCouplingEnum": {
-                "enum": ["ac", "dc"],
+                "enum": [
+                    "ac",
+                    "dc"
+                ],
                 "type": "string",
                 "description": "* `ac` - AC-coupled\n* `dc` - DC-coupled"
             },
@@ -13677,10 +14287,15 @@
                         "type": "boolean"
                     }
                 },
-                "required": ["editing"]
+                "required": [
+                    "editing"
+                ]
             },
             "TariffTimeStructureEnum": {
-                "enum": ["single_rate", "time_of_use"],
+                "enum": [
+                    "single_rate",
+                    "time_of_use"
+                ],
                 "type": "string",
                 "description": "* `single_rate` - Single-rate\n* `time_of_use` - Three-time"
             },
@@ -13729,7 +14344,11 @@
                 ]
             },
             "ThermalClassEnum": {
-                "enum": ["freestanding", "semi_integrated", "insulated"],
+                "enum": [
+                    "freestanding",
+                    "semi_integrated",
+                    "insulated"
+                ],
                 "type": "string",
                 "description": "* `freestanding` - Freestanding\n* `semi_integrated` - Semi-integrated\n* `insulated` - Insulated"
             },
@@ -13745,7 +14364,10 @@
                         "format": "date-time"
                     }
                 },
-                "required": ["end", "start"]
+                "required": [
+                    "end",
+                    "start"
+                ]
             },
             "TrashedRegionOutput": {
                 "type": "object",
@@ -13807,12 +14429,18 @@
                 ]
             },
             "UnavailableReasonEnum": {
-                "enum": ["configuration_unavailable", "forecast_unavailable"],
+                "enum": [
+                    "configuration_unavailable",
+                    "forecast_unavailable"
+                ],
                 "type": "string",
                 "description": "* `configuration_unavailable` - configuration_unavailable\n* `forecast_unavailable` - forecast_unavailable"
             },
             "UnitEnum": {
-                "enum": ["MWh", "kWh"],
+                "enum": [
+                    "MWh",
+                    "kWh"
+                ],
                 "type": "string",
                 "description": "* `MWh` - MWh\n* `kWh` - kWh"
             },
@@ -13823,15 +14451,25 @@
                         "type": "string"
                     }
                 },
-                "required": ["name"]
+                "required": [
+                    "name"
+                ]
             },
             "ValueSourceEnum": {
-                "enum": ["declared", "derived", "assumed"],
+                "enum": [
+                    "declared",
+                    "derived",
+                    "assumed"
+                ],
                 "type": "string",
                 "description": "* `declared` - Declared\n* `derived` - Derived\n* `assumed` - Assumed"
             },
             "VoltageLevelEnum": {
-                "enum": ["low", "medium", "high"],
+                "enum": [
+                    "low",
+                    "medium",
+                    "high"
+                ],
                 "type": "string",
                 "description": "* `low` - Low voltage\n* `medium` - Medium voltage\n* `high` - High voltage"
             },
@@ -13845,7 +14483,9 @@
                         }
                     }
                 },
-                "required": ["invitations"]
+                "required": [
+                    "invitations"
+                ]
             },
             "WorkspaceMemberOutput": {
                 "type": "object",
@@ -13861,7 +14501,11 @@
                         "$ref": "#/components/schemas/WorkspaceRoleEnum"
                     }
                 },
-                "required": ["email", "id", "role"]
+                "required": [
+                    "email",
+                    "id",
+                    "role"
+                ]
             },
             "WorkspaceMembersOutput": {
                 "type": "object",
@@ -13876,10 +14520,16 @@
                         "type": "integer"
                     }
                 },
-                "required": ["members", "plants_at_recipient_limit"]
+                "required": [
+                    "members",
+                    "plants_at_recipient_limit"
+                ]
             },
             "WorkspaceRoleEnum": {
-                "enum": ["admin", "viewer"],
+                "enum": [
+                    "admin",
+                    "viewer"
+                ],
                 "type": "string",
                 "description": "* `admin` - Administrator\n* `viewer` - Viewer"
             }

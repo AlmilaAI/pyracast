@@ -198,7 +198,6 @@ class Migration(migrations.Migration):
                         choices=[
                             ("workspace", "Workspace"),
                             ("platform", "Platform"),
-                            ("system", "System"),
                         ],
                         max_length=9,
                     ),
@@ -218,10 +217,10 @@ class Migration(migrations.Migration):
                     "kind",
                     models.CharField(
                         choices=[
-                            ("epdk_licence", "EPDK licence"),
+                            ("epdk_licence", "EPDK generation licence"),
                             ("call_letter_or_connection", "Call letter or connection agreement"),
-                            ("acceptance_protocol", "Acceptance protocol"),
-                            ("teias_or_dso_record", "TEİAŞ or distribution company record"),
+                            ("system_usage_agreement", "System usage agreement"),
+                            ("epias_record", "EPİAŞ registration record"),
                             ("other", "Other"),
                         ],
                         max_length=32,
@@ -408,8 +407,7 @@ class Migration(migrations.Migration):
             model_name="balancegroupmembership",
             name="recorded_by",
             field=models.ForeignKey(
-                null=True,
-                on_delete=django.db.models.deletion.SET_NULL,
+                on_delete=django.db.models.deletion.PROTECT,
                 related_name="+",
                 to=settings.AUTH_USER_MODEL,
             ),
@@ -444,8 +442,7 @@ class Migration(migrations.Migration):
             model_name="marketparticipant",
             name="updated_by",
             field=models.ForeignKey(
-                null=True,
-                on_delete=django.db.models.deletion.SET_NULL,
+                on_delete=django.db.models.deletion.PROTECT,
                 related_name="+",
                 to=settings.AUTH_USER_MODEL,
             ),
@@ -537,7 +534,11 @@ class Migration(migrations.Migration):
             model_name="marketparticipant",
             constraint=models.CheckConstraint(
                 condition=models.Q(
-                    ("organization_id__isnull", True), ("organization_id__gt", 0), _connector="OR"
+                    ("organization_id__isnull", True),
+                    models.Q(
+                        ("organization_id__gte", 1), ("organization_id__lte", 9223372036854775807)
+                    ),
+                    _connector="OR",
                 ),
                 name="marketparticipant_org_id_chk",
             ),
@@ -546,7 +547,9 @@ class Migration(migrations.Migration):
             model_name="marketparticipant",
             constraint=models.CheckConstraint(
                 condition=models.Q(
-                    ("name__isnull", True), models.Q(("name", ""), _negated=True), _connector="OR"
+                    ("name__isnull", True),
+                    models.Q(("name__regex", "^\\s*$"), _negated=True),
+                    _connector="OR",
                 ),
                 name="marketparticipant_name_chk",
             ),
@@ -585,6 +588,24 @@ class Migration(migrations.Migration):
             model_name="balancegroupmembership",
             constraint=models.CheckConstraint(
                 condition=models.Q(
+                    models.Q(
+                        ("group_name__isnull", True),
+                        models.Q(("group_name__regex", "^\\s*$"), _negated=True),
+                        _connector="OR",
+                    ),
+                    models.Q(
+                        ("group_code__isnull", True),
+                        models.Q(("group_code__regex", "^\\s*$"), _negated=True),
+                        _connector="OR",
+                    ),
+                ),
+                name="balancegroupmembership_nonblank_text_chk",
+            ),
+        ),
+        migrations.AddConstraint(
+            model_name="balancegroupmembership",
+            constraint=models.CheckConstraint(
+                condition=models.Q(
                     models.Q(("revoked_at__isnull", True), ("revoked_by__isnull", True)),
                     models.Q(("revoked_at__isnull", False), ("revoked_by__isnull", False)),
                     _connector="OR",
@@ -597,7 +618,7 @@ class Migration(migrations.Migration):
             constraint=django.contrib.postgres.constraints.ExclusionConstraint(
                 condition=models.Q(("revoked_at__isnull", True)),
                 expressions=(
-                    ("tenant", "="),
+                    ("participant", "="),
                     (
                         pyracast.plants.models.DateRange(
                             "starts_on",
@@ -637,7 +658,7 @@ class Migration(migrations.Migration):
         migrations.AddConstraint(
             model_name="plantregime",
             constraint=models.CheckConstraint(
-                condition=models.Q(("origin__in", ["workspace", "platform", "system"])),
+                condition=models.Q(("origin__in", ["workspace", "platform"])),
                 name="plantregime_origin_chk",
             ),
         ),
@@ -656,8 +677,8 @@ class Migration(migrations.Migration):
                         [
                             "epdk_licence",
                             "call_letter_or_connection",
-                            "acceptance_protocol",
-                            "teias_or_dso_record",
+                            "system_usage_agreement",
+                            "epias_record",
                             "other",
                         ],
                     )
@@ -668,7 +689,7 @@ class Migration(migrations.Migration):
         migrations.AddConstraint(
             model_name="plantregimeevidence",
             constraint=models.CheckConstraint(
-                condition=models.Q(("reference", ""), _negated=True),
+                condition=models.Q(("reference__regex", "^\\s*$"), _negated=True),
                 name="plantregimeevidence_reference_chk",
             ),
         ),
@@ -782,7 +803,10 @@ class Migration(migrations.Migration):
             constraint=models.CheckConstraint(
                 condition=models.Q(
                     ("seller_fee_per_mwh__isnull", True),
-                    ("seller_fee_per_mwh__gte", Decimal("0")),
+                    models.Q(
+                        ("seller_fee_per_mwh__gte", Decimal("0")),
+                        ("seller_fee_per_mwh__lt", Decimal("100000000")),
+                    ),
                     _connector="OR",
                 ),
                 name="plantregimerow_seller_fee_chk",
@@ -919,7 +943,9 @@ class Migration(migrations.Migration):
             model_name="plantregimerow",
             constraint=models.CheckConstraint(
                 condition=models.Q(
-                    ("scheme", "other"), ("scheme_other__isnull", True), _connector="OR"
+                    models.Q(("scheme", "other"), ("scheme__isnull", False)),
+                    ("scheme_other__isnull", True),
+                    _connector="OR",
                 ),
                 name="plantregimerow_scheme_other_chk",
             ),
@@ -928,11 +954,80 @@ class Migration(migrations.Migration):
             model_name="plantregimerow",
             constraint=models.CheckConstraint(
                 condition=models.Q(
-                    ("has_scheme_addition", True),
+                    models.Q(
+                        models.Q(
+                            ("scheme__in", ["yekdem", "yeka", "other"]),
+                            ("scheme__isnull", False),
+                        ),
+                        models.Q(
+                            ("scheme_ends_on__isnull", True), ("scheme_version__isnull", True)
+                        ),
+                        _connector="OR",
+                    ),
+                    models.Q(
+                        models.Q(
+                            ("scheme__in", ["yekdem", "yeka", "unlicensed_purchase", "other"]),
+                            ("scheme__isnull", False),
+                        ),
+                        ("has_scheme_addition__isnull", True),
+                        _connector="OR",
+                    ),
+                ),
+                name="plantregimerow_scheme_details_chk",
+            ),
+        ),
+        migrations.AddConstraint(
+            model_name="plantregimerow",
+            constraint=models.CheckConstraint(
+                condition=models.Q(
+                    models.Q(("has_scheme_addition", True), ("has_scheme_addition__isnull", False)),
                     ("scheme_addition__isnull", True),
                     _connector="OR",
                 ),
                 name="plantregimerow_scheme_addition_chk",
+            ),
+        ),
+        migrations.AddConstraint(
+            model_name="plantregimerow",
+            constraint=models.CheckConstraint(
+                condition=models.Q(
+                    models.Q(
+                        ("aggregator_name__isnull", True),
+                        models.Q(("aggregator_name__regex", "^\\s*$"), _negated=True),
+                        _connector="OR",
+                    ),
+                    models.Q(
+                        ("aggregator_code__isnull", True),
+                        models.Q(("aggregator_code__regex", "^\\s*$"), _negated=True),
+                        _connector="OR",
+                    ),
+                    models.Q(
+                        ("seller_other__isnull", True),
+                        models.Q(("seller_other__regex", "^\\s*$"), _negated=True),
+                        _connector="OR",
+                    ),
+                    models.Q(
+                        ("scheme_other__isnull", True),
+                        models.Q(("scheme_other__regex", "^\\s*$"), _negated=True),
+                        _connector="OR",
+                    ),
+                    models.Q(
+                        ("scheme_version__isnull", True),
+                        models.Q(("scheme_version__regex", "^\\s*$"), _negated=True),
+                        _connector="OR",
+                    ),
+                    models.Q(
+                        ("scheme_addition__isnull", True),
+                        models.Q(("scheme_addition__regex", "^\\s*$"), _negated=True),
+                        _connector="OR",
+                    ),
+                    models.Q(
+                        ("call_letter_reference__isnull", True),
+                        models.Q(("call_letter_reference__regex", "^\\s*$"), _negated=True),
+                        _connector="OR",
+                    ),
+                ),
+                name="plantregimerow_nonblank_text_chk",
             ),
         ),
         migrations.AddConstraint(
@@ -956,7 +1051,7 @@ class Migration(migrations.Migration):
         migrations.AddConstraint(
             model_name="plantconsumptionsite",
             constraint=models.CheckConstraint(
-                condition=models.Q(("name", ""), _negated=True),
+                condition=models.Q(("name__regex", "^\\s*$"), _negated=True),
                 name="plantconsumptionsite_name_chk",
             ),
         ),
@@ -1008,11 +1103,29 @@ class Migration(migrations.Migration):
             model_name="plantconsumptionsite",
             constraint=models.CheckConstraint(
                 condition=models.Q(
-                    ("subscriber_group", "other"),
+                    models.Q(("subscriber_group", "other"), ("subscriber_group__isnull", False)),
                     ("subscriber_group_other__isnull", True),
                     _connector="OR",
                 ),
                 name="plantconsumptionsite_group_other_chk",
+            ),
+        ),
+        migrations.AddConstraint(
+            model_name="plantconsumptionsite",
+            constraint=models.CheckConstraint(
+                condition=models.Q(
+                    models.Q(
+                        ("subscriber_group_other__isnull", True),
+                        models.Q(("subscriber_group_other__regex", "^\\s*$"), _negated=True),
+                        _connector="OR",
+                    ),
+                    models.Q(
+                        ("meter_code__isnull", True),
+                        models.Q(("meter_code__regex", "^\\s*$"), _negated=True),
+                        _connector="OR",
+                    ),
+                ),
+                name="plantconsumptionsite_nonblank_text_chk",
             ),
         ),
         migrations.AddConstraint(

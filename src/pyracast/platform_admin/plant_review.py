@@ -13,6 +13,7 @@ from django.shortcuts import get_object_or_404, redirect
 from django.template.response import TemplateResponse
 from django.urls import reverse
 from django.utils import timezone
+from django.utils.formats import date_format
 from django.utils.translation import gettext as _
 from django.utils.translation import gettext_lazy
 from django.views.decorators.debug import sensitive_post_parameters, sensitive_variables
@@ -21,7 +22,7 @@ from rest_framework.exceptions import ValidationError as APIValidationError
 
 from pyracast.accounts.authorization import Platform
 from pyracast.connections.contracts import ProviderError
-from pyracast.connections.models import SiteBinding
+from pyracast.connections.models import ProviderAccount, SiteBinding
 from pyracast.connections.setup import SetupOutcome, save_provider_setup
 from pyracast.epias import TIMEZONE
 from pyracast.errors import ConflictError, DomainError, ErrorCode, ForbiddenError
@@ -32,6 +33,7 @@ from pyracast.metering.code_state import AcceptedProposal, FoundProposal, LiveCo
 from pyracast.metering.operations import (
     connect_epias,
     disconnect_epias,
+    lock_metering_codes,
     reconnect_epias,
     retry_eic_lookup,
 )
@@ -411,7 +413,20 @@ def approve(request: HttpRequest, page: PlantPage) -> Notice | None:
         try:
             with transaction.atomic():
                 locked_region = Region.objects.active().select_for_update().get(pk=page.region.pk)
-                locked_plant = Plant.objects.filter(region=locked_region).first()
+                locked_binding = SiteBinding.objects.filter(
+                    region=locked_region, region_revision=locked_region.revision
+                ).first()
+                if locked_binding is not None:
+                    ProviderAccount.objects.select_for_update().get(
+                        pk=locked_binding.provider_account_id
+                    )
+                locked_plant = (
+                    Plant.objects.select_for_update(of=("self",))
+                    .filter(region=locked_region)
+                    .first()
+                )
+                if locked_plant is not None:
+                    lock_metering_codes(locked_plant)
                 verified = _has_verified_market_code(locked_plant)
                 approval = approve_region(
                     _actor(request),
@@ -676,7 +691,7 @@ def _console_regime_row(
     phase_label = ""
     if phase is not None:
         kind, ends_on = phase
-        ends_text = ends_on.isoformat()
+        ends_text = date_format(ends_on, "j F Y")
         phase_label = (
             _("Within 10-year purchase period (until %(date)s)") % {"date": ends_text}
             if kind == "within"
@@ -750,6 +765,7 @@ def _console_regime_row(
         "grid_form": (
             UnlicensedGridLevelForm(
                 prefix="grid_level",
+                auto_id=f"id_grid_level_{row.entry}_%s",
                 initial={
                     "expected_revision": revision,
                     "entry": row.entry,
