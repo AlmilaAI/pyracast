@@ -456,6 +456,10 @@ def _with_declared_sites(sites: Sequence[ConsumptionSiteSpec]) -> tuple[Consumpt
     )
 
 
+def default_unlicensed_grid_level() -> tuple[str, str]:
+    return GridLevel.DISTRIBUTION, ValueSource.ASSUMED
+
+
 def _inherit_unlicensed_grid_level(
     latest: Sequence[RegimeRow], first_day: date, current: RegimeRow | None = None
 ) -> tuple[str, str]:
@@ -474,7 +478,7 @@ def _inherit_unlicensed_grid_level(
             source_row.grid_level or GridLevel.DISTRIBUTION,
             source_row.field_sources.get("grid_level", ValueSource.ASSUMED),
         )
-    return GridLevel.DISTRIBUTION, ValueSource.ASSUMED
+    return default_unlicensed_grid_level()
 
 
 def _check_workspace_seller_other(row: RegimeRow) -> None:
@@ -1139,8 +1143,12 @@ def declare_initial_regime(
     check_initial_regime(initial)
     now = timezone.now()
     today = local_day(now, region.timezone)
-    grid_level = GridLevel.DISTRIBUTION if initial.licence_kind == LicenceKind.UNLICENSED else None
-    grid_source = ValueSource.ASSUMED if grid_level is not None else None
+    if initial.licence_kind == LicenceKind.UNLICENSED:
+        grid_level: str | None
+        grid_source: str | None
+        grid_level, grid_source = default_unlicensed_grid_level()
+    else:
+        grid_level, grid_source = None, None
     row = RegimeRow(
         entry=1,
         first_day=production_start,

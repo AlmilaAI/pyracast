@@ -120,7 +120,7 @@ def _coordinate_input() -> forms.TextInput:
     )
 
 
-class SiteForm(forms.Form):
+class _PlantFormBase(forms.Form):
     name = forms.CharField(label=gettext_lazy("Plant name"))
     latitude = PlantNumberField(
         label=gettext_lazy("Latitude (°)"),
@@ -129,23 +129,6 @@ class SiteForm(forms.Form):
     longitude = PlantNumberField(
         label=gettext_lazy("Longitude (°)"),
         widget=_coordinate_input(),
-    )
-    export_limit_mw = _number(gettext_lazy("Grid export limit (MW)"), error=POSITIVE_CAPACITY)
-    dc_capacity_mw = _number(gettext_lazy("Panel capacity (MWp)"), error=POSITIVE_CAPACITY)
-    production_start = forms.DateField(
-        label=gettext_lazy("Production start date"),
-        widget=_date_input(),
-        error_messages={"required": PRODUCTION_START_REQUIRED},
-    )
-    capacities_from = forms.DateField(
-        label=gettext_lazy("These values apply from (optional)"),
-        required=False,
-        widget=_date_input(),
-    )
-    mounting_type = forms.ChoiceField(
-        label=gettext_lazy("Mounting"),
-        choices=[("", gettext_lazy("Choose the panel mounting.")), *MountingType.choices],
-        error_messages=dict.fromkeys(("required", "invalid_choice"), MOUNTING_REQUIRED),
     )
     eic = forms.CharField(
         label=gettext_lazy("EIC code (optional)"),
@@ -164,14 +147,8 @@ class SiteForm(forms.Form):
         required=False,
         initial=False,
     )
-    site_serializer: ClassVar[type[SiteInput]] = SiteInput
-    site: SiteInput
-
-    def __init__(self, *args: Any, **kwargs: Any) -> None:
-        super().__init__(*args, **kwargs)
-        today = local_day(timezone.now(), ISTANBUL_ZONE).isoformat()
-        for name in ("production_start", "capacities_from"):
-            self.fields[name].widget.attrs["max"] = today
+    site_serializer: ClassVar[type[serializers.Serializer[Any]]]
+    site: Any
 
     @property
     def offers_eic_confirmation(self) -> bool:
@@ -200,6 +177,34 @@ class SiteForm(forms.Form):
                 if field not in self.errors:
                     self.add_error(field, errors)
         return data
+
+
+class SiteForm(_PlantFormBase):
+    export_limit_mw = _number(gettext_lazy("Grid export limit (MW)"), error=POSITIVE_CAPACITY)
+    dc_capacity_mw = _number(gettext_lazy("Panel capacity (MWp)"), error=POSITIVE_CAPACITY)
+    production_start = forms.DateField(
+        label=gettext_lazy("Production start date"),
+        widget=_date_input(),
+        error_messages={"required": PRODUCTION_START_REQUIRED},
+    )
+    capacities_from = forms.DateField(
+        label=gettext_lazy("These values apply from (optional)"),
+        required=False,
+        widget=_date_input(),
+    )
+    mounting_type = forms.ChoiceField(
+        label=gettext_lazy("Mounting"),
+        choices=[("", gettext_lazy("Choose the panel mounting.")), *MountingType.choices],
+        error_messages=dict.fromkeys(("required", "invalid_choice"), MOUNTING_REQUIRED),
+    )
+    site_serializer: ClassVar[type[SiteInput]] = SiteInput
+    site: SiteInput
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        today = local_day(timezone.now(), ISTANBUL_ZONE).isoformat()
+        for name in ("production_start", "capacities_from"):
+            self.fields[name].widget.attrs["max"] = today
 
 
 class NewSiteForm(SiteForm):
