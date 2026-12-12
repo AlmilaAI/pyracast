@@ -993,7 +993,7 @@ test("a suspended plant shows its technical details read-only with the reason", 
     await expect(optional.locator("dt + dd")).toHaveText(["Not set"]);
     const inverter = page.locator("dl div").filter({
         has: page.locator("dt").filter({
-            hasText: /^Declared inverter capacity$/,
+            hasText: /^Inverter capacity$/,
         }),
     });
     await expect(inverter.locator("dt + dd")).toHaveText("Not known");

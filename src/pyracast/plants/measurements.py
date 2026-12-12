@@ -41,7 +41,7 @@ from pyracast.plants.models import (
     PlantConfiguration,
     ProductionObservation,
 )
-from pyracast.plants.observations import observation_heads, run_values
+from pyracast.plants.observations import boundary_overlap_filter, observation_heads, run_values
 from pyracast.provider_readings import decode_provider_hour
 
 
@@ -74,6 +74,8 @@ class MeasurementSelection:
 class ProductionMeasurements:
     heads: list[ProductionObservation]
     selection: MeasurementSelection
+    eligible_manual: tuple[ProductionObservation, ...] = ()
+    incidents: tuple[IncidentEvidence, ...] = ()
 
 
 # A JSON key lookup compares JSON values, so a column on the right-hand side is converted too.
@@ -117,19 +119,31 @@ def _current_meter_snapshots(
     )
 
 
-def _code_run_at(configuration: PlantConfiguration, cutoff: datetime) -> int:
-    if configuration.code_run == 0:
-        return 0
-    started = (
+def _code_run_starts(plant_id: int, runs: Collection[int]) -> dict[int, datetime]:
+    positive = {run for run in runs if run > 0}
+    if not positive:
+        return {}
+    return dict(
         EpiasConnectionRevision.objects.filter(
-            connection__plant_id=configuration.plant_id,
-            code_run_start=configuration.code_run,
+            connection__plant_id=plant_id,
+            code_run_start__in=positive,
         )
-        .order_by("revision")
-        .values_list("connected_at", flat=True)
-        .first()
+        .order_by("code_run_start", "revision")
+        .distinct("code_run_start")
+        .values_list("code_run_start", "connected_at")
     )
-    return 0 if started is not None and started > cutoff else configuration.code_run
+
+
+def _resolved_run(code_run: int, starts: Mapping[int, datetime], cutoff: datetime) -> int:
+    if code_run == 0:
+        return 0
+    started = starts.get(code_run)
+    return 0 if started is not None and started > cutoff else code_run
+
+
+def _code_run_at(configuration: PlantConfiguration, cutoff: datetime) -> int:
+    starts = _code_run_starts(configuration.plant_id, (configuration.code_run,))
+    return _resolved_run(configuration.code_run, starts, cutoff)
 
 
 def _manual_scope(configuration: PlantConfiguration, run: int) -> Q:
@@ -163,6 +177,7 @@ def latest_measurement_day(
         run_heads = heads.filter(
             configuration=configuration,
             code_run=run,
+            is_reverted=False,
             ends_at__lte=cutoff,
             starts_at__lt=OuterRef("ends_at"),
             ends_at__gt=OuterRef("starts_at"),
@@ -219,6 +234,7 @@ def select_measurements(
     *,
     observation_id_cutoff: int | None = None,
     code_run: int | None = None,
+    configuration_only: bool = False,
     production_snapshot_ids: list[int] | None = None,
     incident_revision_ids: list[int] | None = None,
     policy: str = MEASUREMENT_POLICY,
@@ -231,6 +247,7 @@ def select_measurements(
         cutoff,
         observation_id_cutoff=observation_id_cutoff,
         code_run=code_run,
+        configuration_only=configuration_only,
         production_snapshot_ids=production_snapshot_ids,
         incident_revision_ids=incident_revision_ids,
         policy=policy,
@@ -259,21 +276,44 @@ def select_production_measurements(
     eligible_manual = [
         row
         for row in all_heads
-        if row.ends_at <= cutoff
+        if not row.is_reverted
+        and row.ends_at <= cutoff
         and (
             (row.configuration_id == configuration.pk and row.code_run == run)
             or (
                 run > 0
                 and row.code_run == 0
-                and not row.is_reverted
                 and row.configuration.measurement_basis == configuration.measurement_basis
             )
         )
     ]
-    manual = run_values(eligible_manual, run)
+    if run > 0:
+        bounds = boundary_overlap_filter(
+            [row for row in eligible_manual if row.code_run == 0], start, end
+        )
+        if bounds is not None:
+            eligible_manual.extend(
+                observation_heads(cutoff=cutoff).filter(
+                    bounds,
+                    configuration=configuration,
+                    code_run=run,
+                    is_reverted=False,
+                    ends_at__lte=cutoff,
+                )
+            )
+    manual = [
+        row
+        for row in run_values(eligible_manual, run)
+        if row.starts_at < end and row.ends_at > start
+    ]
     providers = _provider_selection([configuration], start, end, cutoff)[configuration.pk]
     incidents = select_incidents(configuration.plant_id, start, end, cutoff)
-    return ProductionMeasurements(run_heads, _combine(start, end, manual, providers, incidents))
+    return ProductionMeasurements(
+        run_heads,
+        _combine(start, end, manual, providers, incidents),
+        tuple(eligible_manual),
+        incidents,
+    )
 
 
 def _select_sources(
@@ -284,45 +324,76 @@ def _select_sources(
     *,
     observation_id_cutoff: int | None = None,
     code_run: int | None = None,
+    configuration_only: bool = False,
     production_snapshot_ids: list[int] | None = None,
     incident_revision_ids: list[int] | None = None,
     policy: str = MEASUREMENT_POLICY,
     marks_outage: Callable[[IncidentEvidence], bool] | None = None,
 ) -> dict[int, MeasurementSelection]:
-    active_run = code_run if code_run is not None else _code_run_at(configurations[-1], cutoff)
-    active_basis = configurations[-1].measurement_basis
-    active_configs = (
-        list(configurations)
-        if code_run is not None
-        else [row for row in configurations if _code_run_at(row, cutoff) == active_run]
-    )
-    active_ids = {row.pk for row in active_configs}
     plant_id = configurations[0].plant_id
     manual: dict[int, list[ProductionObservation]] = {row.pk: [] for row in configurations}
-    scope = Q(configuration_id__in=active_ids, code_run=active_run)
-    if active_run > 0:
-        scope |= Q(
-            plant_id=plant_id,
-            code_run=0,
+    heads_query = observation_heads(cutoff=cutoff, observation_id_cutoff=observation_id_cutoff)
+    if configuration_only:
+        for observation in heads_query.filter(
+            configuration_id__in=manual,
             is_reverted=False,
-            configuration__measurement_basis=active_basis,
-        )
-    eligible = list(
-        observation_heads(cutoff=cutoff, observation_id_cutoff=observation_id_cutoff)
-        .filter(
-            scope,
             starts_at__lt=end,
             ends_at__gt=start,
             ends_at__lte=cutoff,
-        )
-        .order_by("starts_at", "id")
-    )
-    for observation in run_values(eligible, active_run):
-        if observation.code_run == active_run and observation.configuration_id in manual:
+        ).order_by("starts_at", "id"):
             manual[observation.configuration_id].append(observation)
+    else:
+        if code_run is not None:
+            active_run = code_run
+            active_configs = list(configurations)
         else:
-            for row in active_configs:
-                manual[row.pk].append(observation)
+            starts = _code_run_starts(plant_id, {row.code_run for row in configurations})
+            active_run = _resolved_run(configurations[-1].code_run, starts, cutoff)
+            active_configs = [
+                row
+                for row in configurations
+                if _resolved_run(row.code_run, starts, cutoff) == active_run
+            ]
+        active_basis = configurations[-1].measurement_basis
+        active_ids = {row.pk for row in active_configs}
+        scope = Q(configuration_id__in=active_ids, code_run=active_run)
+        if active_run > 0:
+            scope |= Q(
+                plant_id=plant_id,
+                code_run=0,
+                configuration__measurement_basis=active_basis,
+            )
+        eligible = list(
+            heads_query.filter(
+                scope,
+                is_reverted=False,
+                starts_at__lt=end,
+                ends_at__gt=start,
+                ends_at__lte=cutoff,
+            ).order_by("starts_at", "id")
+        )
+        if active_run > 0:
+            bounds = boundary_overlap_filter(
+                [row for row in eligible if row.code_run == 0], start, end
+            )
+            if bounds is not None:
+                eligible.extend(
+                    heads_query.filter(
+                        bounds,
+                        configuration_id__in=active_ids,
+                        code_run=active_run,
+                        is_reverted=False,
+                        ends_at__lte=cutoff,
+                    )
+                )
+        for observation in run_values(eligible, active_run):
+            if not (observation.starts_at < end and observation.ends_at > start):
+                continue
+            if observation.code_run == active_run and observation.configuration_id in manual:
+                manual[observation.configuration_id].append(observation)
+            else:
+                for row in active_configs:
+                    manual[row.pk].append(observation)
     providers = _provider_selection(
         configurations,
         start,
@@ -342,6 +413,35 @@ def _select_sources(
         row.pk: _combine(start, end, manual[row.pk], providers[row.pk], incidents)
         for row in configurations
     }
+
+
+def combine_with_incidents(
+    configuration: PlantConfiguration,
+    start: datetime,
+    end: datetime,
+    cutoff: datetime,
+    manual: list[ProductionObservation],
+    providers: list[Measurement],
+) -> list[Measurement]:
+    incidents = select_incidents(configuration.plant_id, start, end, cutoff)
+    return _combine(start, end, manual, (providers, []), incidents).effective
+
+
+def effective_after_revert(
+    configuration: PlantConfiguration,
+    reverted_id: int,
+    start: datetime,
+    end: datetime,
+    eligible_manual: Sequence[ProductionObservation],
+    providers: list[Measurement],
+    incidents: tuple[IncidentEvidence, ...],
+) -> list[Measurement]:
+    """Effective measurements in `[start, end)` if `reverted_id` were reverted alone."""
+    manual = run_values(
+        [row for row in eligible_manual if row.pk != reverted_id],
+        configuration.code_run,
+    )
+    return _combine(start, end, manual, (providers, []), incidents).effective
 
 
 def _combine(

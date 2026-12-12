@@ -17,6 +17,13 @@ export function capacityEnd(rows: readonly CapacityRow[], row: CapacityRow) {
     return next && endsBefore(next.first_day);
 }
 
+export function stationsHoldAc(row: CapacityRow | undefined): boolean {
+    return (
+        row !== undefined &&
+        row.stations.some((station) => station.ac_capacity_mw !== null)
+    );
+}
+
 const mostStations = 100;
 
 // Blank is not declared (null); undefined is text that is not a whole number from 1 to 100.

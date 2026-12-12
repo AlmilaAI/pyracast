@@ -864,6 +864,7 @@ class ProductionIntervalOutput(serializers.Serializer[dict[str, Any]]):
     previous_configuration_observations = EarlierConfigurationObservationOutput(many=True)
     revision_id = serializers.IntegerField(allow_null=True)
     effective = ProductionValueOutput(allow_null=True)
+    revert_effective = ProductionValueOutput(allow_null=True)
     provider_originals = ProductionProviderOutput(many=True)
     can_edit = serializers.BooleanField()
     can_revert = serializers.BooleanField()

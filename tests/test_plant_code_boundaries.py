@@ -92,6 +92,7 @@ pytestmark = pytest.mark.django_db(transaction=True)
 
 CODE_A = "40W0000000000014"
 CODE_B = "40W000000000123R"
+CODE_C = "40W000000000788C"
 MISTYPED = "40W0000000000015"
 
 
@@ -1064,7 +1065,7 @@ def test_production_review_and_console_form_boundaries() -> None:
         is False
     )
 
-    assert production_review(None, None, now).state == "Not connected"
+    assert production_review(None, now).state == "Not connected"
 
     # Failed automatic proposal & manual_only not_found & manual_error variants.
     prop = PlantCodeProposal.objects.create(
@@ -1076,48 +1077,47 @@ def test_production_review_and_console_form_boundaries() -> None:
         outcome=LookupOutcome.FAILED,
         available_at=now,
     )
-    assert production_review(plant, None, now).recovery[0].action == "epias_retry"
+    assert production_review(plant, now).recovery[0].action == "epias_retry"
 
     prop.manual_only = True
     prop.outcome = LookupOutcome.NOT_FOUND
     prop.save(update_fields=("manual_only", "outcome"))
-    assert production_review(plant, None, now).recovery[0].action == "epias_connect"
+    assert production_review(plant, now).recovery[0].action == "epias_connect"
 
     prop.manual_error = EpiasJobError.PROVIDER_FAILURE
     prop.save(update_fields=("manual_error",))
-    rev_prov = production_review(plant, None, now)
+    rev_prov = production_review(plant, now)
     assert rev_prov.recovery[0].action == "epias_retry"
 
     prop.manual_error = ErrorCode.EPIAS_PLANT_IDENTITY_MISMATCH
     prop.manual_candidates = []
     prop.save(update_fields=("manual_error", "manual_candidates"))
-    rev_mm = production_review(plant, None, now)
+    rev_mm = production_review(plant, now)
     assert rev_mm.recovery[0].action == "epias_connect"
 
     prop.retired_at = now
     prop.resolution = ProposalResolution.SUPERSEDED
     prop.save(update_fields=("retired_at", "resolution"))
 
-    # Connected plant: settlement_candidates review, connection=None detail, active manual check.
+    # Connected plant: settlement_candidates review and active manual check.
     conn = connect(plant, op, identity=EpiasPlant(7, "40X000000000001R", "Solar plant", "Solar"))
     conn.settlement_candidates = [
         {"directory": "settlement", "id": 81, "name": "S1"},
         {"directory": "settlement", "id": 82, "name": "S2"},
     ]
     conn.save(update_fields=("settlement_candidates",))
-    rev_set = production_review(plant, None, now)
+    rev_set = production_review(plant, now)
     assert rev_set.reviews_connection is True
     assert len(rev_set.recovery) == 2
 
     reconnect_epias(plant.pk, access=Platform(op), expected_version=plant_code_state(plant).version)
-    assert production_review(plant, conn, now).can_recheck is False
+    assert production_review(plant, now).can_recheck is False
 
     disconnect_epias(
         plant.pk, access=Platform(op), expected_version=plant_code_state(plant).version
     )
     reconnect_epias(plant.pk, access=Platform(op), expected_version=plant_code_state(plant).version)
-    conn.refresh_from_db()
-    assert production_review(plant, conn, now).can_recheck is False
+    assert production_review(plant, now).can_recheck is False
 
     # Console POST missing hidden proposal_id / code returns 400 form errors.
     admin_client, _ = verified_admin()
@@ -1351,18 +1351,18 @@ def test_platform_cannot_queue_manual_selection_on_found_or_non_selectable_propo
     assert denied_accepted.value.code == ErrorCode.PERMISSION_DENIED
     assert not EicVerification.objects.filter(lookup=prop).exists()
 
-    # Non-selectable states (checking, failed, provider_failure without candidates) raise stale.
+    # Non-selectable states (checking, failed, unnamed) raise stale.
     prop.accepted_by = None
     prop.accepted_at = None
     prop.accepted_origin = ""
     prop.accepted_version = ""
-    for outcome, manual_error in (
-        (LookupOutcome.PENDING, ""),
-        (LookupOutcome.FAILED, ""),
-        (LookupOutcome.NOT_FOUND, EpiasJobError.PROVIDER_FAILURE),
+    for outcome, epias_name in (
+        (LookupOutcome.PENDING, "Solar A"),
+        (LookupOutcome.FAILED, "Solar A"),
+        (LookupOutcome.MATCHED, ""),
     ):
         prop.outcome = outcome
-        prop.manual_error = manual_error
+        prop.epias_name = epias_name
         prop.save(
             update_fields=(
                 "accepted_by",
@@ -1370,7 +1370,7 @@ def test_platform_cannot_queue_manual_selection_on_found_or_non_selectable_propo
                 "accepted_origin",
                 "accepted_version",
                 "outcome",
-                "manual_error",
+                "epias_name",
             )
         )
         with pytest.raises(StalePlantCodeError):
@@ -1487,9 +1487,142 @@ def test_disconnecting_current_code_preserves_verified_choice_and_review_of_repl
     assert prop_a.manual_candidates == [{"directory": "realtime", "id": 71, "name": "Solar A"}]
 
 
-def test_automatic_retry_after_manual_provider_failure_clears_manual_error_on_fresh_result() -> (
-    None
-):
+def test_disconnecting_current_code_cancels_queued_verification_of_replacement_code() -> None:
+    # Case 1: Disconnect before the worker claims replacement B's queued verification.
+    member, plant, op = _make_approved_plant("DisconnectCancelsQueuedB")
+    now = timezone.now()
+    conn_a = connect(plant, op, identity=EpiasPlant(7, "40X000000000001R", "Solar A", "Solar"))
+    EpiasCollectionJob.objects.filter(plant=plant).update(available_at=now + timedelta(hours=1))
+    propose_code(
+        Member(member),
+        plant.region.tenant_id,
+        plant.region.pk,
+        plant.pk,
+        CODE_B,
+        workspace_code_state(plant).version,
+    )
+    prop_b = PlantCodeProposal.objects.open().get(plant=plant)
+    assert reserve(timezone.now(), "look_up_eic") == ("look_up_eic", prop_b.pk)
+    run_eic_lookup(
+        prop_b.pk,
+        client=cast(
+            EpiasClient,
+            _StubEpiasClient(
+                realtime=(
+                    EpiasPlant(71, CODE_B, "Solar B1", "Solar"),
+                    EpiasPlant(72, CODE_B, "Solar B2", "Solar"),
+                )
+            ),
+        ),
+    )
+    assert connect_epias(
+        plant.pk,
+        access=Platform(op),
+        provider_plant_id=71,
+        proposal_id=prop_b.pk,
+        expected_version=plant_code_state(plant).version,
+    )
+    assert EicVerification.objects.filter(lookup=prop_b).exists()
+
+    assert disconnect_epias(
+        plant.pk, access=Platform(op), expected_version=plant_code_state(plant).version
+    )
+    assert not EicVerification.objects.filter(lookup=prop_b).exists()
+    prop_b.refresh_from_db()
+    assert prop_b.outcome == LookupOutcome.AMBIGUOUS
+    assert len(prop_b.candidates) == 2
+    assert prop_b.operator_verified is False
+
+    calls: list[str] = []
+
+    class RecordingClient(_StubEpiasClient):
+        def list_plants(self, *, deadline: float | None = None) -> tuple[EpiasPlant, ...]:
+            calls.append("realtime")
+            return super().list_plants(deadline=deadline)
+
+    assert reserve(timezone.now(), "look_up_eic") is None
+    run_eic_lookup(
+        prop_b.pk,
+        client=cast(
+            EpiasClient,
+            RecordingClient(realtime=(EpiasPlant(71, CODE_B, "Solar B1", "Solar"),)),
+        ),
+    )
+    assert calls == []
+    prop_b.refresh_from_db()
+    assert prop_b.operator_verified is False
+    assert prop_b.provider_plant_id is None
+    conn_a.refresh_from_db()
+    assert (conn_a.enabled, conn_a.reconnect_required) == (False, True)
+
+    # Case 2: Disconnect while B's verification directory request is in flight.
+    member2, plant2, op2 = _make_approved_plant("DisconnectCancelsInFlightB")
+    identity2 = EpiasPlant(8, "40W0000000000014", "Solar A2", "Solar")
+    conn2 = connect(
+        plant2,
+        op2,
+        cast(EpiasClient, _StubEpiasClient(realtime=(identity2,))),
+        identity=identity2,
+    )
+    EpiasCollectionJob.objects.filter(plant=plant2).update(available_at=now + timedelta(hours=1))
+    propose_code(
+        Member(member2),
+        plant2.region.tenant_id,
+        plant2.region.pk,
+        plant2.pk,
+        CODE_C,
+        workspace_code_state(plant2).version,
+    )
+    prop_c = PlantCodeProposal.objects.open().get(plant=plant2)
+    assert reserve(timezone.now(), "look_up_eic") == ("look_up_eic", prop_c.pk)
+    run_eic_lookup(
+        prop_c.pk,
+        client=cast(
+            EpiasClient,
+            _StubEpiasClient(
+                realtime=(
+                    EpiasPlant(81, CODE_C, "Solar C1", "Solar"),
+                    EpiasPlant(82, CODE_C, "Solar C2", "Solar"),
+                )
+            ),
+        ),
+    )
+    assert connect_epias(
+        plant2.pk,
+        access=Platform(op2),
+        provider_plant_id=81,
+        proposal_id=prop_c.pk,
+        expected_version=plant_code_state(plant2).version,
+    )
+
+    class DisconnectInFlightClient(_StubEpiasClient):
+        def list_plants(self, *, deadline: float | None = None) -> tuple[EpiasPlant, ...]:
+            assert disconnect_epias(
+                plant2.pk,
+                access=Platform(op2),
+                expected_version=plant_code_state(plant2).version,
+            )
+            return super().list_plants(deadline=deadline)
+
+    assert reserve(timezone.now(), "look_up_eic") == ("look_up_eic", prop_c.pk)
+    run_eic_lookup(
+        prop_c.pk,
+        client=cast(
+            EpiasClient,
+            DisconnectInFlightClient(realtime=(EpiasPlant(81, CODE_C, "Solar C1", "Solar"),)),
+        ),
+    )
+    assert not EicVerification.objects.filter(lookup=prop_c).exists()
+    prop_c.refresh_from_db()
+    assert prop_c.outcome == LookupOutcome.AMBIGUOUS
+    assert len(prop_c.candidates) == 2
+    assert prop_c.operator_verified is False
+    assert prop_c.provider_plant_id is None
+    conn2.refresh_from_db()
+    assert (conn2.enabled, conn2.reconnect_required) == (False, True)
+
+
+def test_manual_provider_failure_requires_explicit_platform_resolution_after_retry() -> None:
     member, plant, op = _make_approved_plant("ManualProviderRetry")
     now = timezone.now()
     propose_code(
@@ -1518,10 +1651,15 @@ def test_automatic_retry_after_manual_provider_failure_clears_manual_error_on_fr
     )
     prop.refresh_from_db()
     assert prop.manual_error == EpiasJobError.PROVIDER_FAILURE
-    assert production_review(plant, None, now).recovery[0].action == "epias_retry"
+    review_after_failure = production_review(plant, now)
+    assert review_after_failure.state == "EIC verification failed"
+    assert [choice.action for choice in review_after_failure.recovery] == [
+        "epias_retry",
+        "epias_connect",
+    ]
     assert WaitingStep.PLANT_CODE_UNRESOLVED in waiting_steps(now).get(plant.region.pk, ())
 
-    # Retrying queues a fresh lookup without prematurely clearing manual_error or the waiting step.
+    # Retrying queues an automatic lookup without clearing manual_error or the waiting step.
     assert retry_eic_lookup(
         plant.pk,
         access=Platform(op),
@@ -1532,18 +1670,213 @@ def test_automatic_retry_after_manual_provider_failure_clears_manual_error_on_fr
     assert prop.manual_error == EpiasJobError.PROVIDER_FAILURE
     assert WaitingStep.PLANT_CODE_UNRESOLVED in waiting_steps(now).get(plant.region.pk, ())
 
-    # Once the fresh directory lookup succeeds, manual_error clears and the match becomes found.
+    # Automatic lookup matches another ID (99): manual_error stays set so workspace cannot connect.
     assert reserve(timezone.now(), "look_up_eic") == ("look_up_eic", prop.pk)
     run_eic_lookup(
         prop.pk,
         client=cast(
             EpiasClient,
-            _StubEpiasClient(realtime=(EpiasPlant(71, CODE_A, "Recovered Solar", "Solar"),)),
+            _StubEpiasClient(realtime=(EpiasPlant(99, CODE_A, "Different Solar", "Solar"),)),
         ),
     )
     prop.refresh_from_db()
-    assert prop.manual_error == ""
-    assert prop.manual_last_call == ""
-    assert prop.manual_last_call_status == ""
-    assert isinstance(plant_code_state(plant).proposal, FoundProposal)
+    assert prop.manual_error == EpiasJobError.PROVIDER_FAILURE
+    assert prop.provider_plant_id == 99
+    state_after_retry = plant_code_state(plant).proposal
+    assert isinstance(state_after_retry, NeedsReviewProposal)
+    assert state_after_retry.review_reason == "manual_error"
+    assert state_after_retry.realtime_id == 99
+    assert WaitingStep.PLANT_CODE_UNRESOLVED in waiting_steps(now).get(plant.region.pk, ())
+    with pytest.raises(StalePlantCodeError):
+        connect_proposal(
+            Member(member),
+            plant.region.tenant_id,
+            plant.region.pk,
+            plant.pk,
+            prop.pk,
+            workspace_code_state(plant).version,
+        )
+    review_after_retry = production_review(plant, now)
+    assert review_after_retry.state == "EIC verification failed"
+    assert [(choice.action, choice.realtime_id) for choice in review_after_retry.recovery] == [
+        ("epias_retry", None),
+        ("epias_connect", 99),
+        ("epias_connect", None),
+    ]
+
+    # Explicit platform choice verifies ID 99 into verified_choice, then platform confirms Connect.
+    assert connect_epias(
+        plant.pk,
+        access=Platform(op),
+        provider_plant_id=99,
+        proposal_id=prop.pk,
+        expected_version=plant_code_state(plant).version,
+    )
+    assert reserve(timezone.now(), "look_up_eic") == ("look_up_eic", prop.pk)
+    run_eic_lookup(
+        prop.pk,
+        client=cast(
+            EpiasClient,
+            _StubEpiasClient(realtime=(EpiasPlant(99, CODE_A, "Different Solar", "Solar"),)),
+        ),
+    )
+    verified_state = plant_code_state(plant)
+    assert isinstance(verified_state.proposal, NeedsReviewProposal)
+    assert verified_state.proposal.review_reason == "verified_choice"
+    connect_proposal(
+        Platform(op),
+        plant.region.tenant_id,
+        plant.region.pk,
+        plant.pk,
+        prop.pk,
+        verified_state.version,
+    )
+    assert EpiasConnection.objects.get(plant=plant).provider_plant_id == 99
     assert WaitingStep.PLANT_CODE_UNRESOLVED not in waiting_steps(now).get(plant.region.pk, ())
+    EpiasCollectionJob.objects.filter(plant=plant).update(available_at=now + timedelta(hours=1))
+
+    # Direct re-verification after a manual provider failure (without retry) also recovers.
+    member2, plant2, op2 = _make_approved_plant("ManualProviderDirectReverify")
+    propose_code(
+        Member(member2),
+        plant2.region.tenant_id,
+        plant2.region.pk,
+        plant2.pk,
+        CODE_B,
+        workspace_code_state(plant2).version,
+    )
+    prop2 = PlantCodeProposal.objects.open().get(plant=plant2)
+    assert reserve(timezone.now(), "look_up_eic") == ("look_up_eic", prop2.pk)
+    run_eic_lookup(prop2.pk, client=cast(EpiasClient, _StubEpiasClient(realtime=())))
+    assert connect_epias(
+        plant2.pk,
+        access=Platform(op2),
+        provider_plant_id=71,
+        proposal_id=prop2.pk,
+        expected_version=plant_code_state(plant2).version,
+    )
+    assert reserve(timezone.now(), "look_up_eic") == ("look_up_eic", prop2.pk)
+    run_eic_lookup(
+        prop2.pk,
+        client=cast(EpiasClient, _StubEpiasClient(error=EpiasError("down", retryable=False))),
+    )
+    assert connect_epias(
+        plant2.pk,
+        access=Platform(op2),
+        provider_plant_id=71,
+        proposal_id=prop2.pk,
+        expected_version=plant_code_state(plant2).version,
+    )
+    assert reserve(timezone.now(), "look_up_eic") == ("look_up_eic", prop2.pk)
+    run_eic_lookup(
+        prop2.pk,
+        client=cast(
+            EpiasClient,
+            _StubEpiasClient(realtime=(EpiasPlant(71, CODE_B, "Recovered Solar", "Solar"),)),
+        ),
+    )
+    verified2 = plant_code_state(plant2)
+    assert isinstance(verified2.proposal, NeedsReviewProposal)
+    assert verified2.proposal.review_reason == "verified_choice"
+    connect_proposal(
+        Platform(op2),
+        plant2.region.tenant_id,
+        plant2.region.pk,
+        plant2.pk,
+        prop2.pk,
+        verified2.version,
+    )
+    assert EpiasConnection.objects.get(plant=plant2).provider_plant_id == 71
+
+    # A manual_only recheck proposal with provider failure keeps retry-only recovery.
+    prop2_recheck = PlantCodeProposal.objects.create(
+        plant=plant2,
+        eic=CODE_B,
+        proposed_by=op2,
+        proposed_at=now,
+        origin=ActingRole.PLATFORM,
+        manual_only=True,
+        manual_error=EpiasJobError.PROVIDER_FAILURE,
+        available_at=now,
+    )
+    recheck_review = production_review(plant2, now)
+    assert [choice.action for choice in recheck_review.recovery] == ["epias_retry"]
+    assert retry_eic_lookup(
+        plant2.pk,
+        access=Platform(op2),
+        proposal_id=prop2_recheck.pk,
+        expected_version=plant_code_state(plant2).version,
+    )
+    assert EicVerification.objects.get(lookup=prop2_recheck).action == VerificationAction.RECONNECT
+
+
+def test_connect_epias_without_proposal_id_refuses_when_proposal_is_open() -> None:
+    member, plant, op = _make_approved_plant("ConnectWithoutProposalOpen")
+    connect(plant, op, identity=EpiasPlant(7, "40X000000000001R", "Solar plant", "Solar"))
+
+    # An open workspace proposal blocks creating a direct manual_only verification.
+    propose_code(
+        Member(member),
+        plant.region.tenant_id,
+        plant.region.pk,
+        plant.pk,
+        CODE_B,
+        workspace_code_state(plant).version,
+    )
+    workspace_prop = PlantCodeProposal.objects.open().get(plant=plant)
+    state_with_workspace = plant_code_state(plant)
+    with pytest.raises(StalePlantCodeError) as workspace_err:
+        connect_epias(
+            plant.pk,
+            access=Platform(op),
+            provider_plant_id=7,
+            settlement_plant_id=90,
+            expected_version=state_with_workspace.version,
+        )
+    assert workspace_err.value.current == state_with_workspace
+    open_ids = list(
+        PlantCodeProposal.objects.open().filter(plant=plant).values_list("pk", flat=True)
+    )
+    assert open_ids == [workspace_prop.pk]
+    has_verification = EicVerification.objects.filter(lookup__plant=plant).exists()
+    assert not has_verification
+
+    # Withdrawing the proposal lets proposal_id=None queue a manual_only verification,
+    # and a second proposal_id=None call with the new version is refused while it stays open.
+    withdraw_proposal(
+        Member(member),
+        plant.region.tenant_id,
+        plant.region.pk,
+        plant.pk,
+        workspace_prop.pk,
+        workspace_code_state(plant).version,
+    )
+    queued = connect_epias(
+        plant.pk,
+        access=Platform(op),
+        provider_plant_id=7,
+        settlement_plant_id=90,
+        expected_version=plant_code_state(plant).version,
+    )
+    assert queued is True
+    manual_prop = PlantCodeProposal.objects.open().get(plant=plant)
+    verification = EicVerification.objects.get(lookup=manual_prop)
+    state_with_manual = plant_code_state(plant)
+    with pytest.raises(StalePlantCodeError) as manual_err:
+        connect_epias(
+            plant.pk,
+            access=Platform(op),
+            provider_plant_id=7,
+            settlement_plant_id=91,
+            expected_version=state_with_manual.version,
+        )
+    assert manual_err.value.current == state_with_manual
+    still_open = list(
+        PlantCodeProposal.objects.open().filter(plant=plant).values_list("pk", flat=True)
+    )
+    assert still_open == [manual_prop.pk]
+    still_verification = EicVerification.objects.get(lookup=manual_prop)
+    assert (still_verification.pk, still_verification.settlement_plant_id) == (
+        verification.pk,
+        90,
+    )

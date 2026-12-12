@@ -1063,3 +1063,80 @@ def test_recheck_connect_confirmation_shows_retained_settlement_id_used_for_back
     )
     assert realtime_ids == {916}
     assert settlement_ids == {888}
+
+
+def test_recheck_confirmation_plan_and_version_use_the_same_connection_snapshot(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from pyracast.platform_admin import plant_review as plant_review_module
+    from pyracast.platform_admin.production_review import production_review as real_review
+
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
+    _, plant = _console_plant(monkeypatch, approved=True, eic="")
+    client, operator = verified_admin()
+    connection = EpiasConnection.objects.create(
+        plant=plant,
+        provider_plant_id=716,
+        settlement_plant_id=None,
+        eic=CONSOLE_EIC,
+        name=PROVIDER_PLANT.name,
+        connected_by=operator,
+    )
+    EpiasConnectionRevision.objects.create(
+        connection=connection,
+        revision=1,
+        meter_period_start=1,
+        code_run_start=1,
+        provider_plant_id=716,
+        eic=CONSOLE_EIC,
+        connected_at=NOW,
+    )
+    PlantCodeProposal.objects.create(
+        plant=plant,
+        eic=CONSOLE_EIC,
+        proposed_by=operator,
+        proposed_at=NOW,
+        origin="platform",
+        manual_only=True,
+        outcome="matched",
+        provider_plant_id=916,
+        settlement_plant_id=None,
+        epias_name="Renamed Solar",
+        available_at=NOW,
+        looked_up_at=NOW,
+    )
+
+    enriched = False
+
+    def enrich_between_reads(target: Any, moment: datetime) -> Any:
+        nonlocal enriched
+        if not enriched:
+            enriched = True
+            EpiasConnection.objects.filter(pk=connection.pk).update(settlement_plant_id=888)
+        return real_review(target, moment)
+
+    monkeypatch.setattr(plant_review_module, "production_review", enrich_between_reads)
+    url = reverse("admin:workspace_plant", args=(plant.region_id,))
+    page = client.get(url)
+    assert enriched is True
+    html = unescape(page.content.decode())
+    candidate_block = html.split('id="production-candidate-1"', 1)[1].split("</div>", 1)[0]
+    candidate_text = " ".join(strip_tags(candidate_block).split())
+    assert "Real-time · 916" in candidate_text
+    assert "Settlement · 888" in candidate_text
+
+    # An intervening enrichment AFTER page preparation must invalidate the page's version.
+    confirm_fields = form_fields(page.content, "epias_connect_proposal") | {
+        "action": "epias_connect_proposal"
+    }
+    EpiasConnection.objects.filter(pk=connection.pk).update(settlement_plant_id=999)
+    stale_response = client.post(url, confirm_fields)
+    assert stale_response.status_code == 400
+    connection.refresh_from_db()
+    assert (connection.provider_plant_id, connection.settlement_plant_id) == (716, 999)
+
+    # Restore 888 so the version captured from the page matches DB and connects (916, 888).
+    EpiasConnection.objects.filter(pk=connection.pk).update(settlement_plant_id=888)
+    assert client.post(url, confirm_fields).status_code == 302
+    connection.refresh_from_db()
+    assert (connection.provider_plant_id, connection.settlement_plant_id) == (916, 888)

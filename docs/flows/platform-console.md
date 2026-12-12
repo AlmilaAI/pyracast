@@ -26,10 +26,11 @@ platform settings and read records; it lives in `src/pyracast/platform_admin`.
 - Only the platform administrator may confirm a new plant code whose only fault is its check character, because a
   few codes in the official registry fail that check; it waives no other rule and the plant's history records it.
   The console offers that confirmation, retrying failed lookups, disconnecting and removing a held code for any
-  plant, pending or approved; resolving review reasons, choosing ambiguous candidates and checking a held or
-  enabled code again (while no other code's proposal is open) require a current approved configuration. Ordinary
-  code changes and withdrawing another code's proposal on an approved plant go through an editing support visit
-  ([support-visit](support-visit.md)).
+  plant, pending or approved; resolving review reasons, choosing ambiguous candidates, checking a held code again
+  (retiring any open proposal of another code) and checking an enabled code again (blocked while a non-platform
+  proposal of another code is open; an open platform-origin proposal is retired) require a current approved
+  configuration. Ordinary code changes and withdrawing another code's proposal on an approved plant go through an
+  editing support visit ([support-visit](support-visit.md)).
 - The plant review page displays the plant's Licence and sales rows, regulatory warnings, derived 10-year
   unlicensed purchase phase, consumption sites and workspace market participant details. Platform administrators
   record documentary regime evidence and correct an unlicensed plant's grid level directly from the review page.

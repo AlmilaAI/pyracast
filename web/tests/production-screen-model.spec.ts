@@ -41,6 +41,7 @@ function row(day: string, hour: number, fields: Partial<Interval> = {}) {
             provisional: false,
             aggregated: false,
         },
+        revert_effective: null,
         provider_originals: [],
         can_edit: false,
         can_revert: false,
@@ -121,14 +122,12 @@ const events = {
             type: "stage",
             row: editorRow(step),
             action: "set",
-            rows: step.rows ?? [],
         }),
     stageRevert: (step: Step) =>
         apply(step, {
             type: "stage",
             row: editorRow(step),
             action: "revert",
-            rows: step.rows ?? [],
         }),
     editStaged: (step: Step) =>
         onShownRow(step, (rows) => ({
@@ -265,7 +264,6 @@ const staged = apply(
         type: "stage",
         row: dayRows(DAY)[0]!,
         action: "set",
-        rows: dayRows(DAY),
     },
 );
 const sendingStep = apply(
@@ -281,7 +279,6 @@ const failedNine = apply(
         type: "stage",
         row: dayRows(DAY)[1]!,
         action: "set",
-        rows: dayRows(DAY),
     },
 );
 const draftEditing = apply(staged, { type: "open", row: dayRows(DAY)[1]! });
@@ -813,7 +810,6 @@ test("a refusal names its item by key and leaves with that item's next edit or r
             type: "stage",
             row: dayRows(DAY)[1]!,
             action: "set",
-            rows: dayRows(DAY),
         },
         { type: "reason", text: "Meter read on site" },
         { type: "send", rows: dayRows(DAY) },
@@ -842,7 +838,6 @@ test("a refusal names its item by key and leaves with that item's next edit or r
                     type: "stage",
                     row: dayRows(DAY)[0]!,
                     action: "set",
-                    rows: dayRows(DAY),
                 },
             ),
         ),
@@ -1514,7 +1509,7 @@ test("input counts as unsent while a staged proposal is not on its way or lost, 
     });
     const steps: ScreenEvent[] = [
         { type: "change", energy: "0,5" },
-        { type: "stage", row: row(DAY, 8), action: "set", rows: [row(DAY, 8)] },
+        { type: "stage", row: row(DAY, 8), action: "set" },
         { type: "reason", text: "verified" },
     ];
     const staged = steps.reduce(reduceScreen, proposing);

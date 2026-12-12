@@ -353,6 +353,13 @@
         }
       ]
     },
+    "market_participant": {
+      "balance_groups": [],
+      "field_sources": {},
+      "name": null,
+      "organization_id": null,
+      "revision": 0
+    },
     "members": {
       "members": [
         {
@@ -473,6 +480,7 @@
           "previous_configuration_observations": [],
           "proposal_unavailable_reason": null,
           "provider_originals": [],
+          "revert_effective": null,
           "revision_id": null,
           "starts_at": "2026-11-08T21:00:00Z"
         },
@@ -489,6 +497,7 @@
           "previous_configuration_observations": [],
           "proposal_unavailable_reason": null,
           "provider_originals": [],
+          "revert_effective": null,
           "revision_id": null,
           "starts_at": "2026-11-08T22:00:00Z"
         },
@@ -505,6 +514,7 @@
           "previous_configuration_observations": [],
           "proposal_unavailable_reason": null,
           "provider_originals": [],
+          "revert_effective": null,
           "revision_id": null,
           "starts_at": "2026-11-08T23:00:00Z"
         },
@@ -521,6 +531,7 @@
           "previous_configuration_observations": [],
           "proposal_unavailable_reason": null,
           "provider_originals": [],
+          "revert_effective": null,
           "revision_id": null,
           "starts_at": "2026-11-09T00:00:00Z"
         },
@@ -537,6 +548,7 @@
           "previous_configuration_observations": [],
           "proposal_unavailable_reason": null,
           "provider_originals": [],
+          "revert_effective": null,
           "revision_id": null,
           "starts_at": "2026-11-09T01:00:00Z"
         },
@@ -553,6 +565,7 @@
           "previous_configuration_observations": [],
           "proposal_unavailable_reason": null,
           "provider_originals": [],
+          "revert_effective": null,
           "revision_id": null,
           "starts_at": "2026-11-09T02:00:00Z"
         },
@@ -569,6 +582,7 @@
           "previous_configuration_observations": [],
           "proposal_unavailable_reason": null,
           "provider_originals": [],
+          "revert_effective": null,
           "revision_id": null,
           "starts_at": "2026-11-09T03:00:00Z"
         },
@@ -585,6 +599,7 @@
           "previous_configuration_observations": [],
           "proposal_unavailable_reason": null,
           "provider_originals": [],
+          "revert_effective": null,
           "revision_id": null,
           "starts_at": "2026-11-09T04:00:00Z"
         },
@@ -601,6 +616,7 @@
           "previous_configuration_observations": [],
           "proposal_unavailable_reason": null,
           "provider_originals": [],
+          "revert_effective": null,
           "revision_id": null,
           "starts_at": "2026-11-09T05:00:00Z"
         },
@@ -617,6 +633,7 @@
           "previous_configuration_observations": [],
           "proposal_unavailable_reason": null,
           "provider_originals": [],
+          "revert_effective": null,
           "revision_id": null,
           "starts_at": "2026-11-09T06:00:00Z"
         },
@@ -633,6 +650,7 @@
           "previous_configuration_observations": [],
           "proposal_unavailable_reason": null,
           "provider_originals": [],
+          "revert_effective": null,
           "revision_id": null,
           "starts_at": "2026-11-09T07:00:00Z"
         },
@@ -649,6 +667,7 @@
           "previous_configuration_observations": [],
           "proposal_unavailable_reason": null,
           "provider_originals": [],
+          "revert_effective": null,
           "revision_id": null,
           "starts_at": "2026-11-09T08:00:00Z"
         },
@@ -683,6 +702,7 @@
           "previous_configuration_observations": [],
           "proposal_unavailable_reason": null,
           "provider_originals": [],
+          "revert_effective": null,
           "revision_id": 1,
           "starts_at": "2026-11-09T09:00:00Z"
         },
@@ -699,6 +719,7 @@
           "previous_configuration_observations": [],
           "proposal_unavailable_reason": null,
           "provider_originals": [],
+          "revert_effective": null,
           "revision_id": null,
           "starts_at": "2026-11-09T10:00:00Z"
         },
@@ -715,6 +736,7 @@
           "previous_configuration_observations": [],
           "proposal_unavailable_reason": null,
           "provider_originals": [],
+          "revert_effective": null,
           "revision_id": null,
           "starts_at": "2026-11-09T11:00:00Z"
         },
@@ -731,6 +753,7 @@
           "previous_configuration_observations": [],
           "proposal_unavailable_reason": null,
           "provider_originals": [],
+          "revert_effective": null,
           "revision_id": null,
           "starts_at": "2026-11-09T12:00:00Z"
         },
@@ -747,6 +770,7 @@
           "previous_configuration_observations": [],
           "proposal_unavailable_reason": "interval_not_completed",
           "provider_originals": [],
+          "revert_effective": null,
           "revision_id": null,
           "starts_at": "2026-11-09T13:00:00Z"
         },
@@ -763,6 +787,7 @@
           "previous_configuration_observations": [],
           "proposal_unavailable_reason": "interval_not_completed",
           "provider_originals": [],
+          "revert_effective": null,
           "revision_id": null,
           "starts_at": "2026-11-09T14:00:00Z"
         },
@@ -779,6 +804,7 @@
           "previous_configuration_observations": [],
           "proposal_unavailable_reason": "interval_not_completed",
           "provider_originals": [],
+          "revert_effective": null,
           "revision_id": null,
           "starts_at": "2026-11-09T15:00:00Z"
         },
@@ -795,6 +821,7 @@
           "previous_configuration_observations": [],
           "proposal_unavailable_reason": "interval_not_completed",
           "provider_originals": [],
+          "revert_effective": null,
           "revision_id": null,
           "starts_at": "2026-11-09T16:00:00Z"
         },
@@ -811,6 +838,7 @@
           "previous_configuration_observations": [],
           "proposal_unavailable_reason": "interval_not_completed",
           "provider_originals": [],
+          "revert_effective": null,
           "revision_id": null,
           "starts_at": "2026-11-09T17:00:00Z"
         },
@@ -827,6 +855,7 @@
           "previous_configuration_observations": [],
           "proposal_unavailable_reason": "interval_not_completed",
           "provider_originals": [],
+          "revert_effective": null,
           "revision_id": null,
           "starts_at": "2026-11-09T18:00:00Z"
         },
@@ -843,6 +872,7 @@
           "previous_configuration_observations": [],
           "proposal_unavailable_reason": "interval_not_completed",
           "provider_originals": [],
+          "revert_effective": null,
           "revision_id": null,
           "starts_at": "2026-11-09T19:00:00Z"
         },
@@ -859,6 +889,7 @@
           "previous_configuration_observations": [],
           "proposal_unavailable_reason": "interval_not_completed",
           "provider_originals": [],
+          "revert_effective": null,
           "revision_id": null,
           "starts_at": "2026-11-09T20:00:00Z"
         }
@@ -921,7 +952,7 @@
       },
       "reason": "Verified meter reading",
       "region_id": 1,
-      "review_fingerprint": "v1:24951a7574ac64efa59f2fbef9e39c5d3cf98beb6b4b7c81a06aef8e78705a94",
+      "review_fingerprint": "v1:50cf6150801e6059204c3a45d65da85fd765b5a6645164747611217980f97f4b",
       "reviewed_by": null,
       "status": "pending",
       "timezone": "Europe/Istanbul",
@@ -1020,6 +1051,7 @@
               "production_start": "2025-10-23"
             },
             "parameters_revision": 1,
+            "regime": null,
             "region_id": 1
           },
           "reminder": {
@@ -1115,6 +1147,7 @@
               "production_start": "2026-11-09"
             },
             "parameters_revision": 1,
+            "regime": null,
             "region_id": 2
           },
           "reminder": {
@@ -1426,6 +1459,13 @@
         }
       ]
     },
+    "market_participant": {
+      "balance_groups": [],
+      "field_sources": {},
+      "name": null,
+      "organization_id": null,
+      "revision": 0
+    },
     "members": {
       "code": "workspace_admin_required",
       "message": "Only the workspace administrator can do this."
@@ -1592,6 +1632,7 @@
           "previous_configuration_observations": [],
           "proposal_unavailable_reason": null,
           "provider_originals": [],
+          "revert_effective": null,
           "revision_id": null,
           "starts_at": "2026-11-08T21:00:00Z"
         },
@@ -1608,6 +1649,7 @@
           "previous_configuration_observations": [],
           "proposal_unavailable_reason": null,
           "provider_originals": [],
+          "revert_effective": null,
           "revision_id": null,
           "starts_at": "2026-11-08T22:00:00Z"
         },
@@ -1624,6 +1666,7 @@
           "previous_configuration_observations": [],
           "proposal_unavailable_reason": null,
           "provider_originals": [],
+          "revert_effective": null,
           "revision_id": null,
           "starts_at": "2026-11-08T23:00:00Z"
         },
@@ -1640,6 +1683,7 @@
           "previous_configuration_observations": [],
           "proposal_unavailable_reason": null,
           "provider_originals": [],
+          "revert_effective": null,
           "revision_id": null,
           "starts_at": "2026-11-09T00:00:00Z"
         },
@@ -1656,6 +1700,7 @@
           "previous_configuration_observations": [],
           "proposal_unavailable_reason": null,
           "provider_originals": [],
+          "revert_effective": null,
           "revision_id": null,
           "starts_at": "2026-11-09T01:00:00Z"
         },
@@ -1672,6 +1717,7 @@
           "previous_configuration_observations": [],
           "proposal_unavailable_reason": null,
           "provider_originals": [],
+          "revert_effective": null,
           "revision_id": null,
           "starts_at": "2026-11-09T02:00:00Z"
         },
@@ -1688,6 +1734,7 @@
           "previous_configuration_observations": [],
           "proposal_unavailable_reason": null,
           "provider_originals": [],
+          "revert_effective": null,
           "revision_id": null,
           "starts_at": "2026-11-09T03:00:00Z"
         },
@@ -1704,6 +1751,7 @@
           "previous_configuration_observations": [],
           "proposal_unavailable_reason": null,
           "provider_originals": [],
+          "revert_effective": null,
           "revision_id": null,
           "starts_at": "2026-11-09T04:00:00Z"
         },
@@ -1720,6 +1768,7 @@
           "previous_configuration_observations": [],
           "proposal_unavailable_reason": null,
           "provider_originals": [],
+          "revert_effective": null,
           "revision_id": null,
           "starts_at": "2026-11-09T05:00:00Z"
         },
@@ -1736,6 +1785,7 @@
           "previous_configuration_observations": [],
           "proposal_unavailable_reason": null,
           "provider_originals": [],
+          "revert_effective": null,
           "revision_id": null,
           "starts_at": "2026-11-09T06:00:00Z"
         },
@@ -1752,6 +1802,7 @@
           "previous_configuration_observations": [],
           "proposal_unavailable_reason": null,
           "provider_originals": [],
+          "revert_effective": null,
           "revision_id": null,
           "starts_at": "2026-11-09T07:00:00Z"
         },
@@ -1768,6 +1819,7 @@
           "previous_configuration_observations": [],
           "proposal_unavailable_reason": null,
           "provider_originals": [],
+          "revert_effective": null,
           "revision_id": null,
           "starts_at": "2026-11-09T08:00:00Z"
         },
@@ -1802,6 +1854,7 @@
           "previous_configuration_observations": [],
           "proposal_unavailable_reason": null,
           "provider_originals": [],
+          "revert_effective": null,
           "revision_id": 1,
           "starts_at": "2026-11-09T09:00:00Z"
         },
@@ -1818,6 +1871,7 @@
           "previous_configuration_observations": [],
           "proposal_unavailable_reason": null,
           "provider_originals": [],
+          "revert_effective": null,
           "revision_id": null,
           "starts_at": "2026-11-09T10:00:00Z"
         },
@@ -1834,6 +1888,7 @@
           "previous_configuration_observations": [],
           "proposal_unavailable_reason": null,
           "provider_originals": [],
+          "revert_effective": null,
           "revision_id": null,
           "starts_at": "2026-11-09T11:00:00Z"
         },
@@ -1850,6 +1905,7 @@
           "previous_configuration_observations": [],
           "proposal_unavailable_reason": null,
           "provider_originals": [],
+          "revert_effective": null,
           "revision_id": null,
           "starts_at": "2026-11-09T12:00:00Z"
         },
@@ -1866,6 +1922,7 @@
           "previous_configuration_observations": [],
           "proposal_unavailable_reason": "interval_not_completed",
           "provider_originals": [],
+          "revert_effective": null,
           "revision_id": null,
           "starts_at": "2026-11-09T13:00:00Z"
         },
@@ -1882,6 +1939,7 @@
           "previous_configuration_observations": [],
           "proposal_unavailable_reason": "interval_not_completed",
           "provider_originals": [],
+          "revert_effective": null,
           "revision_id": null,
           "starts_at": "2026-11-09T14:00:00Z"
         },
@@ -1898,6 +1956,7 @@
           "previous_configuration_observations": [],
           "proposal_unavailable_reason": "interval_not_completed",
           "provider_originals": [],
+          "revert_effective": null,
           "revision_id": null,
           "starts_at": "2026-11-09T15:00:00Z"
         },
@@ -1914,6 +1973,7 @@
           "previous_configuration_observations": [],
           "proposal_unavailable_reason": "interval_not_completed",
           "provider_originals": [],
+          "revert_effective": null,
           "revision_id": null,
           "starts_at": "2026-11-09T16:00:00Z"
         },
@@ -1930,6 +1990,7 @@
           "previous_configuration_observations": [],
           "proposal_unavailable_reason": "interval_not_completed",
           "provider_originals": [],
+          "revert_effective": null,
           "revision_id": null,
           "starts_at": "2026-11-09T17:00:00Z"
         },
@@ -1946,6 +2007,7 @@
           "previous_configuration_observations": [],
           "proposal_unavailable_reason": "interval_not_completed",
           "provider_originals": [],
+          "revert_effective": null,
           "revision_id": null,
           "starts_at": "2026-11-09T18:00:00Z"
         },
@@ -1962,6 +2024,7 @@
           "previous_configuration_observations": [],
           "proposal_unavailable_reason": "interval_not_completed",
           "provider_originals": [],
+          "revert_effective": null,
           "revision_id": null,
           "starts_at": "2026-11-09T19:00:00Z"
         },
@@ -1978,6 +2041,7 @@
           "previous_configuration_observations": [],
           "proposal_unavailable_reason": "interval_not_completed",
           "provider_originals": [],
+          "revert_effective": null,
           "revision_id": null,
           "starts_at": "2026-11-09T20:00:00Z"
         }
@@ -2139,6 +2203,7 @@
               "production_start": "2025-10-23"
             },
             "parameters_revision": 1,
+            "regime": null,
             "region_id": 1
           },
           "reminder": {
@@ -2234,6 +2299,7 @@
               "production_start": "2026-11-09"
             },
             "parameters_revision": 1,
+            "regime": null,
             "region_id": 2
           },
           "reminder": {

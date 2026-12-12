@@ -1,7 +1,7 @@
 import { ApiError } from "@/lib/api/errors";
-import type { Quality } from "@/lib/production";
+import type { Quality, RevertOutcome } from "@/lib/production";
 import type { components } from "@/lib/schema";
-import { intervalKey, type Interval, type RevertOutcome } from "./model";
+import { intervalKey, type Interval } from "./model";
 
 type ChangeRow = components["schemas"]["ProductionChangeRow"];
 

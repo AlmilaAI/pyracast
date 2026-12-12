@@ -72,6 +72,7 @@ def pin_inputs(
         end,
         cutoff,
         observation_id_cutoff=watermark,
+        code_run=configuration.code_run,
     )
     incidents, exclusions = pin_incidents(configuration.plant_id, start, end, cutoff)
     fingerprint, references = selection_fingerprint(configuration, rows, cutoff, exclusions)

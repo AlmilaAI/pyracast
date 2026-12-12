@@ -29,7 +29,6 @@ from pyracast.forecasts.models import HistoricalReferenceImport
 from pyracast.forecasts.quota import QuotaExceededError, RequestDeferredError
 from pyracast.forecasts.validation import validate_binding
 from pyracast.metering.code_state import AcceptedProposal, FoundProposal, LiveConnection
-from pyracast.metering.models import EpiasConnection
 from pyracast.metering.operations import (
     connect_epias,
     disconnect_epias,
@@ -154,7 +153,6 @@ class PlantPage:
     binding: SiteBinding | None
     plants: QuerySet[Plant]
     plant: Plant | None
-    epias_connection: EpiasConnection | None
     setup_form: ProviderSetupForm
     action_form: BindingActionForm
     epias_form: EpiasConnectionForm
@@ -222,11 +220,6 @@ def _page(request: HttpRequest, region_id: int, action: str | None) -> PlantPage
         "current_configuration", "submission"
     )
     primary_plant = plants.first()
-    connection = (
-        EpiasConnection.objects.filter(plant=primary_plant).first() if primary_plant else None
-    )
-    if connection is not None and primary_plant is not None:
-        connection.plant = primary_plant
     data = form_data(request)
     code_version = plant_code_state(primary_plant).version if primary_plant is not None else ""
     facts = None
@@ -269,7 +262,6 @@ def _page(request: HttpRequest, region_id: int, action: str | None) -> PlantPage
         binding=binding,
         plants=plants,
         plant=primary_plant,
-        epias_connection=connection,
         setup_form=ProviderSetupForm(
             data if action == "configure" else None, initial=_setup_initial(region, binding)
         ),
@@ -864,6 +856,7 @@ def _render(request: HttpRequest, site: PlatformAdminSite, page: PlantPage) -> T
         if approved
         else {}
     )
+    production = production_review(primary_plant, now)
     return TemplateResponse(
         request,
         "admin/regions/region/setup.html",
@@ -923,8 +916,8 @@ def _render(request: HttpRequest, site: PlatformAdminSite, page: PlantPage) -> T
             "epias_form": page.epias_form,
             "epias_version_form": page.epias_version_form,
             "epias_propose_form": page.epias_propose_form,
-            "epias_connection": page.epias_connection,
-            "production": production_review(primary_plant, page.epias_connection, now),
+            "epias_connection": production.connection,
+            "production": production,
             "plant": primary_plant,
             "has_declaration": has_declaration,
             "can_approve": can_approve,

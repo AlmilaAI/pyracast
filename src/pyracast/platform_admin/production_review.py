@@ -31,7 +31,6 @@ from pyracast.metering.plant_codes import (
     NoProposal,
     NotFoundProposal,
     PlantCodeState,
-    allows_manual_selection,
     code_review,
 )
 from pyracast.metering.status import connection_reading_days
@@ -74,6 +73,7 @@ class ProductionReview:
     recheck_blocked_message: str = ""
     can_remove_held: bool = False
     held_code: str = ""
+    connection: EpiasConnection | None = None
 
 
 def _imported_days(plant: Plant) -> int:
@@ -289,16 +289,38 @@ def _needs_review(
             reviews_connection=same_connected,
         )
     if reason == "manual_error":
-        manual_choices = _candidate_choices(proposal)
-        if not manual_choices:
+        candidate_choices = _candidate_choices(proposal)
+        if candidate_choices:
+            manual_choices = candidate_choices
+        elif proposal.manual_only and proposal.manual_error == EpiasJobError.PROVIDER_FAILURE:
+            manual_choices = (Recovery("epias_retry", proposal_id=proposal.id, code=proposal.code),)
+        elif proposal.manual_error == EpiasJobError.PROVIDER_FAILURE:
+            provider_choices = [
+                Recovery("epias_retry", proposal_id=proposal.id, code=proposal.code)
+            ]
+            if proposal.realtime_id is not None:
+                provider_choices.append(
+                    Recovery(
+                        "epias_connect",
+                        proposal_id=proposal.id,
+                        realtime_id=proposal.realtime_id,
+                        settlement_id=proposal.settlement_id,
+                        candidate_name=proposal.registered_name,
+                        directory="realtime",
+                        code=proposal.code,
+                    )
+                )
+            provider_choices.append(
+                Recovery("epias_connect", proposal_id=proposal.id, code=proposal.code)
+            )
+            manual_choices = tuple(provider_choices)
+        else:
             manual_choices = (
-                (Recovery("epias_connect", proposal_id=proposal.id, code=proposal.code),)
-                if allows_manual_selection(proposal)
-                else (Recovery("epias_retry", proposal_id=proposal.id, code=proposal.code),)
+                Recovery("epias_connect", proposal_id=proposal.id, code=proposal.code),
             )
         state = (
             _("EIC matches several plants")
-            if len(manual_choices) > 1
+            if len(candidate_choices) > 1
             else (
                 _("EIC not found")
                 if proposal.manual_error == ErrorCode.EPIAS_PLANT_IDENTITY_MISMATCH
@@ -352,12 +374,11 @@ def _open_proposal_origin(plant: Plant) -> tuple[str, str]:
     return (row[0], row[1]) if row is not None else ("", "")
 
 
-def production_review(
-    plant: Plant | None, connection: EpiasConnection | None, now: datetime
-) -> ProductionReview:
+def production_review(plant: Plant | None, now: datetime) -> ProductionReview:
     if plant is None:
         return ProductionReview(_("Not connected"))
-    code_state, ownership = code_review(plant)
+    reviewed = code_review(plant)
+    code_state, ownership, connection = reviewed.state, reviewed.ownership, reviewed.connection
     approved = plant.current_configuration is not None and configuration_is_current(
         plant.current_configuration
     )
@@ -372,8 +393,7 @@ def production_review(
 
     match code_state.connection:
         case LiveConnection(state="connected") as live:
-            if connection is not None:
-                detail = _connected_detail(connection, now)
+            detail = _connected_detail(cast(EpiasConnection, connection), now)
             shows_connection_status = True
             if live.settlement_candidates and isinstance(code_state.proposal, NoProposal):
                 reviews_connection = True
@@ -459,4 +479,5 @@ def production_review(
         recheck_blocked_message=recheck_blocked_message,
         can_remove_held=can_remove_held,
         held_code=held_code,
+        connection=connection,
     )

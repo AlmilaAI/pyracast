@@ -17,7 +17,26 @@ export function qualityOf(value: string | null | undefined): Quality {
 }
 
 type Interval = components["schemas"]["ProductionIntervalOutput"];
+type ProductionValue = components["schemas"]["ProductionValueOutput"];
 export type ProductionSource = "settlement" | "provisional" | "manual";
+
+export type RevertOutcome =
+    | { kind: "earlier_entered"; energy: number }
+    | { kind: "meter"; energy: number }
+    | { kind: "none" };
+
+export function revertOutcome(
+    value:
+        | (Pick<ProductionValue, "energy_mwh" | "source_kind"> &
+              Partial<ProductionValue>)
+        | null
+        | undefined,
+): RevertOutcome {
+    if (!value) return { kind: "none" };
+    return value.source_kind === "manual"
+        ? { kind: "earlier_entered", energy: value.energy_mwh }
+        : { kind: "meter", energy: value.energy_mwh };
+}
 
 export function productionSource(
     row: Pick<Interval, "observation" | "effective">,

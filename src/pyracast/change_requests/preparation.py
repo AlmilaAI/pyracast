@@ -23,13 +23,18 @@ from pyracast.incidents.models import PlantIncident
 from pyracast.incidents.operations import prepare_incident, prepare_incident_finish
 from pyracast.plants.capacity import capacity_rows, current_capacity
 from pyracast.plants.capacity import details as capacity_details
-from pyracast.plants.measurements import select_measurements, select_provider_measurements
+from pyracast.plants.measurements import (
+    combine_with_incidents,
+    select_measurements,
+    select_provider_measurements,
+)
 from pyracast.plants.models import Plant, PlantCapacity
 from pyracast.plants.parameters import without_negative_zero
 from pyracast.plants.production import slot_value
 from pyracast.plants.production_changes import (
     PreparedChange,
     ProductionChange,
+    effective_manual_after_changes,
     lock_production_configuration,
     prepare_production_changes,
     production_change_warnings,
@@ -180,22 +185,32 @@ def production_context(request: ChangeRequest) -> list[dict[str, Any]]:
     end = last.replace(minute=0, second=0, microsecond=0)
     if end < last:
         end += timedelta(hours=1)
-    effective = select_measurements(request.configuration, start, end, timezone.now())[0]
-    providers = select_provider_measurements(request.configuration, start, end, timezone.now())[0]
+    now = timezone.now()
+    effective = select_measurements(request.configuration, start, end, now)[0]
+    providers = select_provider_measurements(request.configuration, start, end, now)[0]
+    prepared = [
+        PreparedChange(
+            row.starts_at,
+            row.ends_at,
+            row.energy_mwh,
+            row.quality,
+            row.source,
+            row.action == ProductionChangeAction.REVERT,
+            row.expected_head,
+        )
+        for row in items
+    ]
+    manual_after = effective_manual_after_changes(request.configuration, start, end, now, prepared)
     warnings = production_change_warnings(
         request.configuration,
-        [
-            PreparedChange(
-                row.starts_at,
-                row.ends_at,
-                row.energy_mwh,
-                row.quality,
-                row.source,
-                row.action == ProductionChangeAction.REVERT,
-                row.expected_head,
-            )
-            for row in items
-        ],
+        prepared,
+        providers=providers,
+        manual=manual_after,
+    )
+    after_revert = (
+        combine_with_incidents(request.configuration, start, end, now, manual_after, providers)
+        if any(row.reverted for row in prepared)
+        else []
     )
     result = [
         {
@@ -231,7 +246,7 @@ def production_context(request: ChangeRequest) -> list[dict[str, Any]]:
         }
         for row in items
     ]
-    for row in result:
+    for item, row in zip(items, result, strict=True):
         row["proposed"] = (
             {
                 "energy_mwh": row["energy_mwh"],
@@ -242,7 +257,7 @@ def production_context(request: ChangeRequest) -> list[dict[str, Any]]:
                 "aggregated": False,
             }
             if row["action"] == ProductionChangeAction.SET
-            else row["automatic"]
+            else slot_value(after_revert, item.starts_at, item.ends_at)
         )
     return result
 
@@ -275,6 +290,7 @@ def review_context(
                     "ends_at",
                     "current",
                     "automatic",
+                    "proposed",
                     "provider_intervals",
                     "warnings",
                 )

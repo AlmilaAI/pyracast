@@ -20,6 +20,7 @@ from pyracast.change_requests.operations import (
 )
 from pyracast.change_requests.preparation import production_context
 from pyracast.change_requests.queries import request_detail
+from pyracast.errors import ConflictError, ErrorCode
 from pyracast.incidents.operations import save_incident
 from pyracast.irradiance import local_day_bounds
 from pyracast.plants.measurements import select_measurements
@@ -330,7 +331,7 @@ def test_reverting_the_only_manual_half_hour_restores_a_complete_provider_hour(
         assert production_change_warnings(configuration, prepared) == []
 
 
-def test_approved_member_revert_over_pre_meter_entry_produces_the_shown_meter_reading(
+def test_approved_member_revert_over_pre_meter_entry_shows_and_restores_the_pre_meter_entry(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     case = make_request_case(monkeypatch)
@@ -353,33 +354,78 @@ def test_approved_member_revert_over_pre_meter_entry_produces_the_shown_meter_re
     assert configuration is not None
     assert configuration.code_run == 1
 
-    # Meter reports 3 MWh for the hour, then an operator enters a 4 MWh correction.
-    settlement(
-        conn,
-        configuration,
+    # Meter reports 3 MWh on slot10 and slot11 only; slot12 has neither meter nor pre-meter.
+    slot12 = slot11 + timedelta(hours=1)
+    slot13 = slot12 + timedelta(hours=1)
+    from pyracast.metering.models import (
+        EpiasCollectionJob,
+        EpiasJobStatus,
+        EpiasSnapshot,
+        EpiasSourceKind,
+    )
+    from tests.support.provisional_measurements import hourly_readings
+
+    readings = hourly_readings(
+        ["3.0" if hour != 12 else None for hour in range(24)],
         DAY,
-        source_kind="realtime_generation",
-        value=3,
-        identity={"id": conn.provider_plant_id, "eic": conn.eic, "name": conn.name},
+    )
+    job = EpiasCollectionJob.objects.create(
+        plant=case.plant,
+        connection=conn,
+        configuration=configuration,
+        connection_revision=conn.revision,
+        source_kind=EpiasSourceKind.REALTIME_GENERATION,
+        target_date=DAY,
+        provider_plant={"id": conn.provider_plant_id, "eic": conn.eic, "name": conn.name},
+        status=EpiasJobStatus.SUCCEEDED,
+        scheduled_for=NOW + timedelta(minutes=1),
+        available_at=NOW,
+    )
+    EpiasSnapshot.objects.create(
+        job=job,
+        connection=conn,
+        configuration=configuration,
+        attempt=1,
+        source_kind=EpiasSourceKind.REALTIME_GENERATION,
+        target_date=DAY,
+        provider_plant=job.provider_plant,
+        raw_payload={"items": []},
+        readings=readings,
+        content_sha256="m" * 64,
+        collected_at=NOW,
+        available_at=NOW,
     )
     saved = change_production(
         *case.scope(case.system.member),
         configuration_id=configuration.pk,
         unit="MWh",
-        changes=[ProductionChange(slot10, slot11, None, "set", 4.0)],
+        changes=[
+            ProductionChange(slot10, slot11, None, "set", 4.0),
+            ProductionChange(slot11, slot12, None, "set", 5.0),
+            ProductionChange(slot12, slot13, None, "set", 6.0),
+        ],
     )
     request = submit_production(
         *case.scope(case.proposer),
         configuration_id=configuration.pk,
         unit="MWh",
         idempotency_key=uuid4(),
-        reason="Use meter reading",
-        changes=[ProductionChange(slot10, slot11, saved["ids"][0], "revert")],
+        reason="Revert corrections",
+        changes=[
+            ProductionChange(slot10, slot11, saved["ids"][0], "revert"),
+            ProductionChange(slot11, slot12, saved["ids"][1], "revert"),
+            ProductionChange(slot12, slot13, saved["ids"][2], "revert"),
+        ],
     )
     detail = request_detail(Member(case.system.member), case.system.tenant.pk, request.pk)
-    shown = detail["production_items"][0]["proposed"]
-    assert shown["energy_mwh"] == 3.0
-    assert shown["source_kind"] == "realtime_generation"
+    shown10 = detail["production_items"][0]["proposed"]
+    assert shown10["energy_mwh"] == 2.0
+    assert shown10["source_kind"] == "manual"
+    assert detail["production_items"][0]["automatic"]["energy_mwh"] == 3.0
+    shown11 = detail["production_items"][1]["proposed"]
+    assert shown11["energy_mwh"] == 3.0
+    assert shown11["source_kind"] == "realtime_generation"
+    assert detail["production_items"][2]["proposed"] is None
 
     approve_request(
         Member(case.system.member),
@@ -388,10 +434,14 @@ def test_approved_member_revert_over_pre_meter_entry_produces_the_shown_meter_re
         review_fingerprint=detail["review_fingerprint"],
     )
     selected, _ = select_measurements(configuration, start, end, NOW)
-    hour10 = next(row for row in selected if row.starts_at == slot10)
-    assert hour10.energy_mwh == shown["energy_mwh"]
-    assert hour10.snapshot is not None
-    assert hour10.snapshot.source_kind == shown["source_kind"]
+    by_slot = {row.starts_at: row for row in selected}
+    assert by_slot[slot10].energy_mwh == shown10["energy_mwh"]
+    assert by_slot[slot10].snapshot is None
+    assert by_slot[slot11].energy_mwh == shown11["energy_mwh"]
+    slot11_snapshot = by_slot[slot11].snapshot
+    assert slot11_snapshot is not None
+    assert slot11_snapshot.source_kind == shown11["source_kind"]
+    assert slot12 not in by_slot
 
 
 def test_member_request_review_counts_pre_meter_half_hour_coverage(
@@ -405,15 +455,30 @@ def test_member_request_review_counts_pre_meter_half_hour_coverage(
     h12 = start + timedelta(hours=12)
     h12_30 = h12 + timedelta(minutes=30)
     h13 = h12 + timedelta(hours=1)
+    h14 = start + timedelta(hours=14)
+    h14_30 = h14 + timedelta(minutes=30)
+    h15 = h14 + timedelta(hours=1)
+    h15_30 = h15 + timedelta(minutes=30)
+    h16 = h15 + timedelta(hours=1)
+    h17 = start + timedelta(hours=17)
+    h17_30 = h17 + timedelta(minutes=30)
+    h18 = start + timedelta(hours=18)
+    h18_30 = h18 + timedelta(minutes=30)
+    h19 = h18 + timedelta(hours=1)
     configuration = case.plant.current_configuration
     assert configuration is not None
 
-    # Pre-meter entry covers 10:00-10:30.
+    # Pre-meter entries: 10:00-10:30 (eligible), 14:30-15:30 (suppressed by 14:00-15:00),
+    # and 17:30-18:30 (suppressed by 18:00-19:00).
     change_production(
         *case.scope(case.system.member),
         configuration_id=configuration.pk,
         unit="MWh",
-        changes=[ProductionChange(h10, h10_30, None, "set", 1.5)],
+        changes=[
+            ProductionChange(h10, h10_30, None, "set", 1.5),
+            ProductionChange(h14_30, h15_30, None, "set", 1.6),
+            ProductionChange(h17_30, h18_30, None, "set", 1.7),
+        ],
     )
     conn = connect(case.plant, case.system.admin)
     case.plant.refresh_from_db()
@@ -427,6 +492,15 @@ def test_member_request_review_counts_pre_meter_half_hour_coverage(
         source_kind="realtime_generation",
         value=3,
         identity={"id": conn.provider_plant_id, "eic": conn.eic, "name": conn.name},
+    )
+    change_production(
+        *case.scope(case.system.member),
+        configuration_id=configuration.pk,
+        unit="MWh",
+        changes=[
+            ProductionChange(h14, h15, None, "set", 4.0),
+            ProductionChange(h18, h19, None, "set", 4.1),
+        ],
     )
 
     request = submit_production(
@@ -444,6 +518,32 @@ def test_member_request_review_counts_pre_meter_half_hour_coverage(
     assert items[0]["warnings"] == []
     assert items[1]["warnings"] == [
         {"code": "provider_hour_incomplete", "starts_at": h12, "ends_at": h13}
+    ]
+
+    # Start boundary suppression: 15:30-16:00 over suppressed 14:30-15:30 warns on 15:00-16:00.
+    start_req = submit_production(
+        *case.scope(case.proposer),
+        configuration_id=configuration.pk,
+        unit="MWh",
+        idempotency_key=uuid4(),
+        reason="Start boundary half",
+        changes=[ProductionChange(h15_30, h16, None, "set", 2.1)],
+    )
+    assert production_context(start_req)[0]["warnings"] == [
+        {"code": "provider_hour_incomplete", "starts_at": h15, "ends_at": h16}
+    ]
+
+    # End boundary mirror: 17:00-17:30 over suppressed 17:30-18:30 warns on 17:00-18:00.
+    end_req = submit_production(
+        *case.scope(case.proposer),
+        configuration_id=configuration.pk,
+        unit="MWh",
+        idempotency_key=uuid4(),
+        reason="End boundary half",
+        changes=[ProductionChange(h17, h17_30, None, "set", 2.2)],
+    )
+    assert production_context(end_req)[0]["warnings"] == [
+        {"code": "provider_hour_incomplete", "starts_at": h17, "ends_at": h18}
     ]
 
 
@@ -695,3 +795,71 @@ def test_inbox_query_count_does_not_grow_with_items(monkeypatch: pytest.MonkeyPa
         assert len(response.json()["results"]) == 2 * (round_number + 1)
         query_counts.append(len(captured))
     assert query_counts == [query_counts[0]] * 3
+
+
+def test_changing_a_revert_proposed_outcome_invalidates_review_fingerprint(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    case = make_request_case(monkeypatch)
+    start, _ = local_day_bounds(DAY, case.system.binding.timezone)
+    slot10 = start + timedelta(hours=10)
+    slot11 = start + timedelta(hours=11)
+    configuration = case.plant.current_configuration
+    assert configuration is not None
+
+    # Pre-meter run-0 entry is valid; after connecting, an invalid run-1 correction covers it.
+    change_production(
+        *case.scope(case.system.member),
+        configuration_id=configuration.pk,
+        unit="MWh",
+        changes=[ProductionChange(slot10, slot11, None, "set", 2.0, quality="valid")],
+    )
+    connect(case.plant, case.system.admin)
+    case.plant.refresh_from_db()
+    configuration = case.plant.current_configuration
+    assert configuration is not None
+    assert configuration.code_run == 1
+
+    saved = change_production(
+        *case.scope(case.system.member),
+        configuration_id=configuration.pk,
+        unit="MWh",
+        changes=[ProductionChange(slot10, slot11, None, "set", 4.0, quality="invalid")],
+    )
+    request = submit_production(
+        *case.scope(case.proposer),
+        configuration_id=configuration.pk,
+        unit="MWh",
+        idempotency_key=uuid4(),
+        reason="Revert invalid entry",
+        changes=[ProductionChange(slot10, slot11, saved["ids"][0], "revert")],
+    )
+    before = request_detail(Member(case.system.member), case.system.tenant.pk, request.pk)
+    before_item = before["production_items"][0]
+    assert before_item["current"]["quality"] == "invalid"
+    assert before_item["proposed"]["energy_mwh"] == 2.0
+    assert before_item["proposed"]["quality"] == "valid"
+
+    # An incident over the hour leaves the invalid current entry and heads unchanged,
+    # while changing the post-revert proposed quality from valid to outage.
+    save_incident(
+        *case.scope(case.system.member),
+        **{**incident_values(), "starts_at": slot10, "ends_at": slot11},
+    )
+    after = request_detail(Member(case.system.member), case.system.tenant.pk, request.pk)
+    after_item = after["production_items"][0]
+    assert after_item["current"] == before_item["current"]
+    assert after_item["automatic"] == before_item["automatic"]
+    assert after_item["provider_intervals"] == before_item["provider_intervals"]
+    assert after_item["warnings"] == before_item["warnings"]
+    assert after_item["proposed"]["quality"] == "outage"
+    assert after["review_fingerprint"] != before["review_fingerprint"]
+
+    with pytest.raises(ConflictError) as error:
+        approve_request(
+            Member(case.system.member),
+            case.system.tenant.pk,
+            request.pk,
+            review_fingerprint=before["review_fingerprint"],
+        )
+    assert error.value.code == ErrorCode.REVIEW_CONTEXT_CHANGED

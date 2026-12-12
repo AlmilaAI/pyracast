@@ -1006,6 +1006,9 @@ button.capacity-row:hover {
     margin: 0;
     color: var(--muted);
 }
+.capacity-layout-forecast-notice {
+    margin: 0 0 var(--space-2);
+}
 .capacity-layout-group {
     margin-bottom: var(--space-3);
 }
@@ -1727,6 +1730,7 @@ details details {
     gap: var(--space-2);
     min-width: 0;
 }
+.production-proposal-items .fine,
 .production-proposal-items .field-error {
     flex: 1 1 100%;
 }
@@ -1740,6 +1744,10 @@ details details {
     flex-wrap: wrap;
     align-items: end;
     gap: var(--space-2);
+}
+.production-row-editor > .fine {
+    flex: 1 1 100%;
+    margin: 0;
 }
 .production-row-editor .field {
     flex: 1 1 100%;
