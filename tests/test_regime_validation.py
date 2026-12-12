@@ -1431,3 +1431,39 @@ def test_model_hardening_invariants_and_viewer_redacts_commercial_terms() -> Non
         assert "seller_fee_per_mwh" not in viewer_row["field_sources"]
         assert "seller_fee_currency" not in viewer_row["field_sources"]
         assert viewer_row["warnings"] == []
+
+
+def test_db_rejects_zero_seller_fee_with_null_currency() -> None:
+    from django.db import transaction
+    from psycopg.errors import CheckViolation
+
+    from pyracast.plants.models import PlantRegime, PlantRegimeRow, RegimeOrigin
+    from tests.support.domain import NOW
+
+    system = make_system()
+    plant = submitted_plant(system)
+    regime = PlantRegime.objects.create(
+        plant=plant,
+        revision=1,
+        recorded_at=NOW,
+        actor=system.member,
+        origin=RegimeOrigin.WORKSPACE,
+    )
+    with pytest.raises(IntegrityError) as raised, transaction.atomic():
+        PlantRegimeRow.objects.create(
+            regime=regime,
+            plant=plant,
+            entry=1,
+            first_day=date(2026, 1, 1),
+            licence_kind=LicenceKind.LICENSED,
+            seller=SellerKind.AGGREGATOR,
+            seller_fee_per_mwh=Decimal("0"),
+            seller_fee_currency=None,
+            field_sources={
+                "licence_kind": "declared",
+                "seller": "declared",
+                "seller_fee_per_mwh": "declared",
+            },
+        )
+    assert isinstance(raised.value.__cause__, CheckViolation)
+    assert raised.value.__cause__.diag.constraint_name == "plantregimerow_fee_currency_chk"
