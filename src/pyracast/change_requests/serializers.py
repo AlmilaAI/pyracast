@@ -17,6 +17,7 @@ from pyracast.plants.serializers import (
     ProductionChangeRow,
     ProductionChangesInput,
     ProductionValueOutput,
+    RevertOutcomeOutput,
 )
 
 
@@ -93,6 +94,7 @@ class ProductionItemOutput(serializers.Serializer[dict[str, Any]]):
     provider_intervals = ProviderIntervalOutput(many=True)
     warnings = ProductionWarningOutput(many=True)
     proposed = ProductionValueOutput(allow_null=True)
+    revert_effective = RevertOutcomeOutput(allow_null=True, default=None)
     energy_mwh = serializers.FloatField(allow_null=True)
     quality = serializers.ChoiceField(choices=ObservationQuality.choices)
     source = serializers.CharField()  # type: ignore[assignment]

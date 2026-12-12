@@ -1,3 +1,4 @@
+from bisect import bisect_left, bisect_right
 from collections.abc import Sequence
 from datetime import datetime
 from functools import reduce
@@ -25,16 +26,24 @@ def run_values(heads: Sequence[ProductionObservation], run: int) -> list[Product
     live = [row for row in heads if row.code_run == run and not row.is_reverted]
     if run == 0:
         return live
+    ordered = sorted(live, key=lambda row: (row.starts_at, row.pk or 0))
+    starts = [row.starts_at for row in ordered]
+    max_ends: list[datetime] = []
+    for row in ordered:
+        max_ends.append(row.ends_at if not max_ends else max(max_ends[-1], row.ends_at))
     fallback = [
         row
         for row in heads
         if row.code_run == 0
         and not row.is_reverted
         and not any(
-            other.starts_at < row.ends_at and other.ends_at > row.starts_at for other in live
+            ordered[index].ends_at > row.starts_at
+            for index in range(
+                bisect_right(max_ends, row.starts_at), bisect_left(starts, row.ends_at)
+            )
         )
     ]
-    return sorted([*live, *fallback], key=lambda row: (row.starts_at, row.pk or 0))
+    return sorted([*ordered, *fallback], key=lambda row: (row.starts_at, row.pk or 0))
 
 
 def boundary_overlap_filter(

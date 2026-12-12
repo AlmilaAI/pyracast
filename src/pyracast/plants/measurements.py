@@ -1,5 +1,6 @@
 import hashlib
 import json
+from bisect import bisect_left, bisect_right
 from collections import defaultdict
 from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, replace
@@ -415,6 +416,134 @@ def _select_sources(
     }
 
 
+def _apply_incidents(
+    rows: list[Measurement], incidents: tuple[IncidentEvidence, ...]
+) -> list[Measurement]:
+    return [
+        replace(row, quality="outage")
+        if row.quality == "valid"
+        and any(
+            incident.starts_at < row.ends_at
+            and (incident.ends_at is None or incident.ends_at > row.starts_at)
+            for incident in incidents
+        )
+        else row
+        for row in rows
+    ]
+
+
+def _revert_interval(row: Measurement) -> dict[str, Any]:
+    return {
+        "starts_at": row.starts_at,
+        "ends_at": row.ends_at,
+        "energy_mwh": 0.0 if row.energy_mwh == 0 else row.energy_mwh,
+        "quality": row.quality,
+        "source_kind": "earlier_entered" if row.snapshot is None else "meter",
+        "provisional": row.snapshot is not None
+        and row.snapshot.source_kind == "realtime_generation",
+    }
+
+
+def revert_outcome_token(intervals: Sequence[Mapping[str, Any]]) -> str:
+    canonical = [
+        {
+            "starts_at": row["starts_at"].astimezone(UTC).isoformat(),
+            "ends_at": row["ends_at"].astimezone(UTC).isoformat(),
+            "energy_mwh": 0.0 if row["energy_mwh"] == 0 else row["energy_mwh"],
+            "quality": row["quality"],
+            "source_kind": row["source_kind"],
+            "provisional": row["provisional"],
+        }
+        for row in intervals
+    ]
+    encoded = json.dumps(canonical, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    return "v1:" + hashlib.sha256(encoded.encode()).hexdigest()
+
+
+def revert_outcome(rows: Sequence[Measurement]) -> dict[str, Any]:
+    """Customer-safe post-undo outcome with actual restored bounds and a server-derived source."""
+    intervals = [_revert_interval(row) for row in rows]
+    return {"intervals": intervals, "token": revert_outcome_token(intervals)}
+
+
+class RevertPreviewIndex:
+    """Indexed post-undo effective rows for individual reverts within one production selection."""
+
+    def __init__(
+        self,
+        code_run: int,
+        eligible_manual: Sequence[ProductionObservation],
+        providers: Sequence[Measurement],
+        incidents: tuple[IncidentEvidence, ...],
+    ) -> None:
+        self._live = sorted(
+            (row for row in eligible_manual if row.code_run == code_run and not row.is_reverted),
+            key=lambda row: (row.starts_at, row.pk or 0),
+        )
+        self._live_starts = [row.starts_at for row in self._live]
+        self._live_ends = [row.ends_at for row in self._live]
+        self._run0 = (
+            sorted(
+                (row for row in eligible_manual if row.code_run == 0 and not row.is_reverted),
+                key=lambda row: (row.starts_at, row.pk or 0),
+            )
+            if code_run > 0
+            else []
+        )
+        self._run0_starts = [row.starts_at for row in self._run0]
+        self._run0_ends = [row.ends_at for row in self._run0]
+        self._providers = sorted(providers, key=lambda row: (row.starts_at, row.pk or 0))
+        self._provider_starts = [row.starts_at for row in self._providers]
+        self._provider_ends = [row.ends_at for row in self._providers]
+        self._incidents = incidents
+
+    def _live_overlapping(self, start: datetime, end: datetime) -> list[ProductionObservation]:
+        return self._live[
+            bisect_right(self._live_ends, start) : bisect_left(self._live_starts, end)
+        ]
+
+    def _run0_overlapping(self, start: datetime, end: datetime) -> list[ProductionObservation]:
+        return self._run0[
+            bisect_right(self._run0_ends, start) : bisect_left(self._run0_starts, end)
+        ]
+
+    def _providers_overlapping(self, start: datetime, end: datetime) -> list[Measurement]:
+        return self._providers[
+            bisect_right(self._provider_ends, start) : bisect_left(self._provider_starts, end)
+        ]
+
+    def _run0_effective_without(self, row: ProductionObservation, reverted_id: int) -> bool:
+        return all(
+            other.pk == reverted_id
+            for other in self._live_overlapping(row.starts_at, row.ends_at)
+        )
+
+    def overlapping_after_revert(
+        self, reverted_id: int, start: datetime, end: datetime
+    ) -> list[Measurement]:
+        rows = [
+            Measurement(
+                r.starts_at, r.ends_at, r.energy_mwh, r.quality, r.source, r.pk, r.created_at
+            )
+            for r in self._run0_overlapping(start, end)
+            if self._run0_effective_without(r, reverted_id)
+        ]
+        for provider in self._providers_overlapping(start, end):
+            if any(
+                other.pk != reverted_id
+                for other in self._live_overlapping(provider.starts_at, provider.ends_at)
+            ):
+                continue
+            if not any(
+                self._run0_effective_without(other, reverted_id)
+                for other in self._run0_overlapping(provider.starts_at, provider.ends_at)
+            ):
+                rows.append(provider)
+        return _apply_incidents(
+            sorted(rows, key=lambda r: (r.starts_at, r.pk or 0)), self._incidents
+        )
+
+
 def combine_with_incidents(
     configuration: PlantConfiguration,
     start: datetime,
@@ -423,25 +552,12 @@ def combine_with_incidents(
     manual: list[ProductionObservation],
     providers: list[Measurement],
 ) -> list[Measurement]:
-    incidents = select_incidents(configuration.plant_id, start, end, cutoff)
-    return _combine(start, end, manual, (providers, []), incidents).effective
-
-
-def effective_after_revert(
-    configuration: PlantConfiguration,
-    reverted_id: int,
-    start: datetime,
-    end: datetime,
-    eligible_manual: Sequence[ProductionObservation],
-    providers: list[Measurement],
-    incidents: tuple[IncidentEvidence, ...],
-) -> list[Measurement]:
-    """Effective measurements in `[start, end)` if `reverted_id` were reverted alone."""
-    manual = run_values(
-        [row for row in eligible_manual if row.pk != reverted_id],
-        configuration.code_run,
+    window_start = min(
+        [start, *(row.starts_at for row in manual), *(row.starts_at for row in providers)]
     )
-    return _combine(start, end, manual, (providers, []), incidents).effective
+    window_end = max([end, *(row.ends_at for row in manual), *(row.ends_at for row in providers)])
+    incidents = select_incidents(configuration.plant_id, window_start, window_end, cutoff)
+    return _combine(window_start, window_end, manual, (providers, []), incidents).effective
 
 
 def _combine(
@@ -465,17 +581,7 @@ def _combine(
             for manual in overlapping_manual
         )
     )
-    rows = [
-        replace(row, quality="outage")
-        if row.quality == "valid"
-        and any(
-            incident.starts_at < row.ends_at
-            and (incident.ends_at is None or incident.ends_at > row.starts_at)
-            for incident in incidents
-        )
-        else row
-        for row in rows
-    ]
+    rows = _apply_incidents(rows, incidents)
     used = {row.snapshot.pk for row in rows if row.snapshot is not None}
     return MeasurementSelection(
         sorted(rows, key=lambda r: (r.starts_at, r.pk or 0)),

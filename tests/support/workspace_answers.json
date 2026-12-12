@@ -695,7 +695,10 @@
           "previous_configuration_observations": [],
           "proposal_unavailable_reason": null,
           "provider_originals": [],
-          "revert_effective": null,
+          "revert_effective": {
+            "intervals": [],
+            "token": "v1:4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+          },
           "revision_id": 1,
           "starts_at": "2026-11-09T09:00:00Z"
         },
@@ -935,6 +938,7 @@
           },
           "provider_intervals": [],
           "quality": "valid",
+          "revert_effective": null,
           "source": "operator",
           "starts_at": "2026-11-09T12:00:00Z",
           "warnings": []
@@ -945,7 +949,7 @@
       },
       "reason": "Verified meter reading",
       "region_id": 1,
-      "review_fingerprint": "v1:50cf6150801e6059204c3a45d65da85fd765b5a6645164747611217980f97f4b",
+      "review_fingerprint": "v1:24951a7574ac64efa59f2fbef9e39c5d3cf98beb6b4b7c81a06aef8e78705a94",
       "reviewed_by": null,
       "status": "pending",
       "timezone": "Europe/Istanbul",
@@ -1838,7 +1842,10 @@
           "previous_configuration_observations": [],
           "proposal_unavailable_reason": null,
           "provider_originals": [],
-          "revert_effective": null,
+          "revert_effective": {
+            "intervals": [],
+            "token": "v1:4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+          },
           "revision_id": 1,
           "starts_at": "2026-11-09T09:00:00Z"
         },
@@ -2078,6 +2085,7 @@
           },
           "provider_intervals": [],
           "quality": "valid",
+          "revert_effective": null,
           "source": "operator",
           "starts_at": "2026-11-09T12:00:00Z",
           "warnings": []

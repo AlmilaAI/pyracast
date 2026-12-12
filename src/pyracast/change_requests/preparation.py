@@ -25,6 +25,7 @@ from pyracast.plants.capacity import capacity_rows, current_capacity
 from pyracast.plants.capacity import details as capacity_details
 from pyracast.plants.measurements import (
     combine_with_incidents,
+    revert_outcome,
     select_measurements,
     select_provider_measurements,
 )
@@ -174,7 +175,7 @@ def production_context(request: ChangeRequest) -> list[dict[str, Any]]:
     if request.status in DECIDED and request.reviewed_context.get("production_items"):
         items_by_id = {row.pk: row.applied_observation_id for row in request.production_items.all()}
         return [
-            {**row, "applied_observation_id": items_by_id[row["id"]]}
+            {"revert_effective": None, **row, "applied_observation_id": items_by_id[row["id"]]}
             for row in request.reviewed_context["production_items"]
         ]
     items = list(
@@ -247,8 +248,8 @@ def production_context(request: ChangeRequest) -> list[dict[str, Any]]:
         for row in items
     ]
     for item, row in zip(items, result, strict=True):
-        row["proposed"] = (
-            {
+        if row["action"] == ProductionChangeAction.SET:
+            row["proposed"] = {
                 "energy_mwh": row["energy_mwh"],
                 "quality": row["quality"],
                 "source": row["source"],
@@ -256,9 +257,18 @@ def production_context(request: ChangeRequest) -> list[dict[str, Any]]:
                 "provisional": False,
                 "aggregated": False,
             }
-            if row["action"] == ProductionChangeAction.SET
-            else slot_value(after_revert, item.starts_at, item.ends_at)
-        )
+            row["revert_effective"] = None
+        else:
+            overlapping = [
+                value
+                for value in after_revert
+                if value.starts_at < item.ends_at and value.ends_at > item.starts_at
+            ]
+            row["revert_effective"] = revert_outcome(overlapping)
+            exact = slot_value(overlapping, item.starts_at, item.ends_at)
+            if exact is not None and exact["source_kind"] == "manual":
+                exact = {**exact, "source": "earlier_entered"}
+            row["proposed"] = exact
     return result
 
 
@@ -290,11 +300,15 @@ def review_context(
                     "ends_at",
                     "current",
                     "automatic",
-                    "proposed",
                     "provider_intervals",
                     "warnings",
                 )
             }
+            | (
+                {"revert_effective": row["revert_effective"]}
+                if row["action"] == ProductionChangeAction.REVERT
+                else {}
+            )
             for row in production_items
         ]
         overlaps = Q(pk__in=[])

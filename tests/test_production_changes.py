@@ -1155,19 +1155,42 @@ def test_production_interval_output_reports_revert_effective_for_all_three_outco
     # Outcome 1: earlier entered (pre-meter) value applies (both with and without a meter reading).
     revert10 = by_slot[(slot10, slot11)]["revert_effective"]
     assert revert10 is not None
-    assert (revert10["energy_mwh"], revert10["source_kind"]) == (2.0, "manual")
+    assert len(revert10["intervals"]) == 1
+    assert (
+        datetime.fromisoformat(revert10["intervals"][0]["starts_at"]),
+        datetime.fromisoformat(revert10["intervals"][0]["ends_at"]),
+        revert10["intervals"][0]["energy_mwh"],
+        revert10["intervals"][0]["source_kind"],
+    ) == (slot10, slot11, 2.0, "earlier_entered")
     revert11 = by_slot[(slot11, slot12)]["revert_effective"]
     assert revert11 is not None
-    assert (revert11["energy_mwh"], revert11["source_kind"]) == (2.5, "manual")
+    assert len(revert11["intervals"]) == 1
+    assert (
+        datetime.fromisoformat(revert11["intervals"][0]["starts_at"]),
+        datetime.fromisoformat(revert11["intervals"][0]["ends_at"]),
+        revert11["intervals"][0]["energy_mwh"],
+        revert11["intervals"][0]["source_kind"],
+    ) == (slot11, slot12, 2.5, "earlier_entered")
 
     # Outcome 2: meter reading applies when no pre-meter entry exists.
     revert12 = by_slot[(slot12, slot13)]["revert_effective"]
     assert revert12 is not None
-    assert (revert12["energy_mwh"], revert12["source_kind"]) == (3.0, "realtime_generation")
+    assert len(revert12["intervals"]) == 1
+    assert (
+        datetime.fromisoformat(revert12["intervals"][0]["starts_at"]),
+        datetime.fromisoformat(revert12["intervals"][0]["ends_at"]),
+        revert12["intervals"][0]["energy_mwh"],
+        revert12["intervals"][0]["source_kind"],
+        revert12["intervals"][0]["provisional"],
+    ) == (slot12, slot13, 3.0, "meter", True)
 
     # Outcome 3: nothing remains when neither pre-meter nor meter exists, or sibling hides meter.
-    assert by_slot[(slot13, slot14)]["revert_effective"] is None
-    assert by_slot[(slot14, slot14_30)]["revert_effective"] is None
+    revert13 = by_slot[(slot13, slot14)]["revert_effective"]
+    assert revert13 is not None
+    assert revert13["intervals"] == []
+    revert14 = by_slot[(slot14, slot14_30)]["revert_effective"]
+    assert revert14 is not None
+    assert revert14["intervals"] == []
 
     # Applying the reverts makes each interval's effective value match what revert_effective showed.
     write(
@@ -1194,8 +1217,309 @@ def test_production_interval_output_reports_revert_effective_for_all_three_outco
         (datetime.fromisoformat(row["starts_at"]), datetime.fromisoformat(row["ends_at"])): row
         for row in after_response.json()["intervals"]
     }
-    assert after_by_slot[(slot10, slot11)]["effective"] == revert10
-    assert after_by_slot[(slot11, slot12)]["effective"] == revert11
-    assert after_by_slot[(slot12, slot13)]["effective"] == revert12
+    assert after_by_slot[(slot10, slot11)]["effective"]["energy_mwh"] == 2.0
+    assert after_by_slot[(slot10, slot11)]["effective"]["source_kind"] == "manual"
+    assert after_by_slot[(slot11, slot12)]["effective"]["energy_mwh"] == 2.5
+    assert after_by_slot[(slot11, slot12)]["effective"]["source_kind"] == "manual"
+    assert after_by_slot[(slot12, slot13)]["effective"]["energy_mwh"] == 3.0
+    assert after_by_slot[(slot12, slot13)]["effective"]["source_kind"] == "realtime_generation"
     assert after_by_slot[(slot13, slot14)]["effective"] is None
     assert after_by_slot[(slot14, slot14_30)]["effective"] is None
+
+
+def test_revert_effective_preserves_actual_bounds_for_half_hour_offset_and_partial_fallbacks(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
+    system, plant = make_plant(monkeypatch, label="r1-s1-bounds")
+    start, _ = local_day_bounds(DAY, system.binding.timezone)
+    h09 = start + timedelta(hours=9)
+    h09_30 = h09 + timedelta(minutes=30)
+    h10 = start + timedelta(hours=10)
+    h10_30 = h10 + timedelta(minutes=30)
+    h11 = start + timedelta(hours=11)
+    h11_30 = h11 + timedelta(minutes=30)
+    h12 = start + timedelta(hours=12)
+    h12_30 = h12 + timedelta(minutes=30)
+    h13 = start + timedelta(hours=13)
+    h13_30 = h13 + timedelta(minutes=30)
+    h14 = start + timedelta(hours=14)
+    h14_30 = h14 + timedelta(minutes=30)
+    h15 = start + timedelta(hours=15)
+    h15_30 = h15 + timedelta(minutes=30)
+    h16 = start + timedelta(hours=16)
+
+    # Pre-meter run-0 entries: partial half-hour at 12:00-12:30, full hour at 13:00-14:00,
+    # and adjacent half-hour 15:30-16:00 that keeps hiding the 15:00-16:00 meter hour.
+    write(
+        system,
+        plant,
+        [
+            edit(h12, 1.25, minutes=30),
+            edit(h13, 2.25, minutes=60),
+            edit(h15_30, 1.75, minutes=30),
+        ],
+    )
+    conn = connect(plant, system.admin)
+    conn.settlement_plant_id = 77
+    conn.save(update_fields=("settlement_plant_id",))
+    plant.refresh_from_db()
+    cfg = _current_cfg(plant)
+    assert cfg.code_run == 1
+
+    meter_by_hour = {9: "3.0", 10: "4.0", 11: "3.5", 12: "2.5", 14: "5.0", 15: "4.5"}
+    readings = hourly_readings(
+        [meter_by_hour.get(hour) for hour in range(24)],
+        DAY,
+    )
+    job = EpiasCollectionJob.objects.create(
+        plant=plant,
+        connection=conn,
+        configuration=cfg,
+        connection_revision=conn.revision,
+        source_kind=EpiasSourceKind.SETTLEMENT_INJECTION,
+        target_date=DAY,
+        provider_plant={"id": conn.settlement_plant_id, "eic": conn.eic, "name": conn.name},
+        status=EpiasJobStatus.SUCCEEDED,
+        scheduled_for=NOW + timedelta(minutes=1),
+        available_at=NOW,
+    )
+    EpiasSnapshot.objects.create(
+        job=job,
+        connection=conn,
+        configuration=cfg,
+        attempt=1,
+        source_kind=EpiasSourceKind.SETTLEMENT_INJECTION,
+        target_date=DAY,
+        provider_plant=job.provider_plant,
+        raw_payload={"items": []},
+        readings=readings,
+        content_sha256="s" * 64,
+        collected_at=NOW,
+        available_at=NOW,
+    )
+
+    saved = write(
+        system,
+        plant,
+        [
+            edit(h09_30, 0.75, minutes=60),  # offset over 09:00-10:00 and 10:00-11:00
+            edit(h11_30, 0.50, minutes=30),  # half-hour under 11:00-12:00 meter
+            edit(h12, 6.00, minutes=60),  # full hour over 12:00-12:30 pre-meter
+            edit(h13, 0.60, minutes=30),  # half-hour under 13:00-14:00 pre-meter
+            edit(h14, 1.40, minutes=30),  # half-hour with sibling hiding 14:00-15:00
+            edit(h14_30, 1.60, minutes=30),
+            edit(h15, 0.80, minutes=30),  # half-hour beside pre-meter 15:30-16:00
+        ],
+    )["ids"]
+
+    client, base = _production_api(system, plant)
+    response = client.get(
+        base,
+        {
+            "start_date": DAY.isoformat(),
+            "end_date": DAY.isoformat(),
+            "native_intervals": "true",
+        },
+    )
+    assert response.status_code == 200
+    by_slot = {
+        (datetime.fromisoformat(row["starts_at"]), datetime.fromisoformat(row["ends_at"])): row
+        for row in response.json()["intervals"]
+    }
+
+    def restored(slot: tuple[datetime, datetime]) -> list[tuple[Any, ...]]:
+        outcome = by_slot[slot]["revert_effective"]
+        assert outcome is not None
+        return [
+            (
+                datetime.fromisoformat(item["starts_at"]),
+                datetime.fromisoformat(item["ends_at"]),
+                item["energy_mwh"],
+                item["quality"],
+                item["source_kind"],
+                item["provisional"],
+            )
+            for item in outcome["intervals"]
+        ]
+
+    # Offset correction 09:30-10:30 restores both meter hours with their actual bounds.
+    assert restored((h09_30, h10_30)) == [
+        (h09, h10, 3.0, "valid", "meter", False),
+        (h10, h11, 4.0, "valid", "meter", False),
+    ]
+    # Half-hour 11:30-12:00 restores full meter hour 11:00-12:00 without assigning it to the half.
+    assert restored((h11_30, h12)) == [(h11, h12, 3.5, "valid", "meter", False)]
+    # Full hour 12:00-13:00 restores partial pre-meter 12:00-12:30 (which still hides 12-13 meter).
+    assert restored((h12, h13)) == [(h12, h12_30, 1.25, "valid", "earlier_entered", False)]
+    # Half-hour 13:00-13:30 restores full pre-meter 13:00-14:00 with actual bounds.
+    assert restored((h13, h13_30)) == [(h13, h14, 2.25, "valid", "earlier_entered", False)]
+    # Half-hour 14:00-14:30 with live sibling 14:30-15:00 leaves nothing.
+    assert restored((h14, h14_30)) == []
+    # Half-hour 15:00-15:30 beside pre-meter 15:30-16:00 leaves nothing (pre-meter hides 15-16).
+    assert restored((h15, h15_30)) == []
+
+    # Direct removal restores the exact native intervals promised by revert_effective.
+    write(
+        system,
+        plant,
+        [
+            edit(h09_30, revision_id=saved[0], action="revert", minutes=60),
+            edit(h11_30, revision_id=saved[1], action="revert", minutes=30),
+            edit(h12, revision_id=saved[2], action="revert", minutes=60),
+            edit(h13, revision_id=saved[3], action="revert", minutes=30),
+            edit(h14, revision_id=saved[4], action="revert", minutes=30),
+            edit(h15, revision_id=saved[6], action="revert", minutes=30),
+        ],
+    )
+    after = client.get(
+        base,
+        {
+            "start_date": DAY.isoformat(),
+            "end_date": DAY.isoformat(),
+            "native_intervals": "true",
+        },
+    )
+    assert after.status_code == 200
+    after_by_slot = {
+        (datetime.fromisoformat(row["starts_at"]), datetime.fromisoformat(row["ends_at"])): row
+        for row in after.json()["intervals"]
+    }
+    assert after_by_slot[(h09, h10)]["effective"]["energy_mwh"] == 3.0
+    assert after_by_slot[(h10, h11)]["effective"]["energy_mwh"] == 4.0
+    assert after_by_slot[(h11, h12)]["effective"]["energy_mwh"] == 3.5
+    assert after_by_slot[(h12, h12_30)]["effective"]["energy_mwh"] == 1.25
+    assert after_by_slot[(h12, h12_30)]["effective"]["source_kind"] == "manual"
+    assert after_by_slot[(h12_30, h13)]["effective"] is None
+    assert after_by_slot[(h13, h14)]["effective"]["energy_mwh"] == 2.25
+    assert after_by_slot[(h13, h14)]["effective"]["source_kind"] == "manual"
+    assert after_by_slot[(h14, h14_30)]["effective"] is None
+    assert after_by_slot[(h15, h15_30)]["effective"] is None
+    assert after_by_slot[(h15_30, h16)]["effective"]["energy_mwh"] == 1.75
+
+
+def test_production_history_31_day_revert_preview_preserves_boundary_and_half_hour_outcomes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system, plant = make_plant(monkeypatch, label="s7-31-day")
+    now = datetime(2026, 12, 10, 12, 0, tzinfo=timezone.get_current_timezone())
+    monkeypatch.setattr(timezone, "now", lambda: now)
+    cfg0 = _current_cfg(plant)
+    start_day = date(2026, 11, 1)
+    end_day = date(2026, 12, 1)
+    range_start, _ = local_day_bounds(start_day, cfg0.timezone)
+    _, range_end = local_day_bounds(end_day, cfg0.timezone)
+    total_hours = int((range_end - range_start) // timedelta(hours=1))
+    assert total_hours == 744
+
+    # 744 hourly run-0 pre-meter entries across 31 days (except hour 0 is a half-hour fallback).
+    run0_rows = [
+        ProductionObservation(
+            plant=plant,
+            configuration=cfg0,
+            code_run=0,
+            starts_at=range_start + timedelta(hours=h),
+            ends_at=range_start + timedelta(hours=h, minutes=30 if h == 0 else 60),
+            energy_mwh=1.0 + h * 0.001,
+            quality="valid",
+            source="operator",
+            recorded_by=system.member,
+            is_current=True,
+            is_reverted=False,
+        )
+        for h in range(total_hours)
+    ]
+    ProductionObservation.objects.bulk_create(run0_rows)
+
+    connect(plant, system.admin)
+    plant.refresh_from_db()
+    cfg1 = _current_cfg(plant)
+    assert cfg1.code_run == 1
+
+    # 744 current-run corrections covering every hour (hour 1 is split into two half-hours
+    # so reverting either alone still leaves the run-0 hour suppressed).
+    run1_rows: list[ProductionObservation] = []
+    for h in range(total_hours):
+        slot = range_start + timedelta(hours=h)
+        if h == 1:
+            run1_rows.append(
+                ProductionObservation(
+                    plant=plant,
+                    configuration=cfg1,
+                    code_run=1,
+                    starts_at=slot,
+                    ends_at=slot + timedelta(minutes=30),
+                    energy_mwh=2.0,
+                    quality="valid",
+                    source="operator",
+                    recorded_by=system.member,
+                    is_current=True,
+                    is_reverted=False,
+                )
+            )
+            run1_rows.append(
+                ProductionObservation(
+                    plant=plant,
+                    configuration=cfg1,
+                    code_run=1,
+                    starts_at=slot + timedelta(minutes=30),
+                    ends_at=slot + timedelta(hours=1),
+                    energy_mwh=2.5,
+                    quality="valid",
+                    source="operator",
+                    recorded_by=system.member,
+                    is_current=True,
+                    is_reverted=False,
+                )
+            )
+        else:
+            run1_rows.append(
+                ProductionObservation(
+                    plant=plant,
+                    configuration=cfg1,
+                    code_run=1,
+                    starts_at=slot,
+                    ends_at=slot + timedelta(hours=1),
+                    energy_mwh=5.0,
+                    quality="valid",
+                    source="operator",
+                    recorded_by=system.member,
+                    is_current=True,
+                    is_reverted=False,
+                )
+            )
+    ProductionObservation.objects.bulk_create(run1_rows)
+
+    result = production_history(
+        plant, start_date=start_day, end_date=end_day, native_intervals=True
+    )
+    by_slot = {(row["starts_at"], row["ends_at"]): row for row in result["intervals"]}
+    assert len(result["intervals"]) == 745
+
+    # Day 1 hour 0: half-hour pre-meter fallback preserved with its actual 30-min bounds.
+    first_outcome = by_slot[(range_start, range_start + timedelta(hours=1))]["revert_effective"]
+    assert first_outcome is not None
+    assert len(first_outcome["intervals"]) == 1
+    assert (
+        first_outcome["intervals"][0]["starts_at"],
+        first_outcome["intervals"][0]["ends_at"],
+        first_outcome["intervals"][0]["energy_mwh"],
+        first_outcome["intervals"][0]["source_kind"],
+    ) == (range_start, range_start + timedelta(minutes=30), 1.0, "earlier_entered")
+
+    # Day 1 hour 1: each half-hour has a live sibling, so reverting one alone restores nothing.
+    h1 = range_start + timedelta(hours=1)
+    assert by_slot[(h1, h1 + timedelta(minutes=30))]["revert_effective"]["intervals"] == []
+    assert (
+        by_slot[(h1 + timedelta(minutes=30), h1 + timedelta(hours=1))]["revert_effective"][
+            "intervals"
+        ]
+        == []
+    )
+
+    # Day 31 last hour: pre-meter fallback preserved at the end boundary.
+    last_start = range_end - timedelta(hours=1)
+    last_outcome = by_slot[(last_start, range_end)]["revert_effective"]
+    assert last_outcome is not None
+    assert len(last_outcome["intervals"]) == 1
+    assert last_outcome["intervals"][0]["energy_mwh"] == pytest.approx(1.0 + 743 * 0.001)

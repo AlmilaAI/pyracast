@@ -792,6 +792,20 @@ class ProductionValueOutput(serializers.Serializer[dict[str, Any]]):
     aggregated = serializers.BooleanField()
 
 
+class RevertIntervalOutput(serializers.Serializer[dict[str, Any]]):
+    starts_at = serializers.DateTimeField()
+    ends_at = serializers.DateTimeField()
+    energy_mwh = serializers.FloatField()
+    quality = serializers.ChoiceField(choices=ObservationQuality.choices)
+    source_kind = serializers.ChoiceField(choices=("earlier_entered", "meter"))
+    provisional = serializers.BooleanField()
+
+
+class RevertOutcomeOutput(serializers.Serializer[dict[str, Any]]):
+    intervals = RevertIntervalOutput(many=True)
+    token = serializers.CharField()
+
+
 class ProductionProviderOutput(serializers.Serializer[dict[str, Any]]):
     starts_at = serializers.DateTimeField()
     ends_at = serializers.DateTimeField()
@@ -821,7 +835,7 @@ class ProductionIntervalOutput(serializers.Serializer[dict[str, Any]]):
     previous_configuration_observations = EarlierConfigurationObservationOutput(many=True)
     revision_id = serializers.IntegerField(allow_null=True)
     effective = ProductionValueOutput(allow_null=True)
-    revert_effective = ProductionValueOutput(allow_null=True)
+    revert_effective = RevertOutcomeOutput(allow_null=True)
     provider_originals = ProductionProviderOutput(many=True)
     can_edit = serializers.BooleanField()
     can_revert = serializers.BooleanField()

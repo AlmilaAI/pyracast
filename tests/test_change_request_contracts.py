@@ -23,6 +23,12 @@ from pyracast.change_requests.queries import request_detail
 from pyracast.errors import ConflictError, ErrorCode
 from pyracast.incidents.operations import save_incident
 from pyracast.irradiance import local_day_bounds
+from pyracast.metering.models import (
+    EpiasCollectionJob,
+    EpiasJobStatus,
+    EpiasSnapshot,
+    EpiasSourceKind,
+)
 from pyracast.plants.measurements import select_measurements
 from pyracast.plants.production_changes import (
     ProductionChange,
@@ -39,7 +45,7 @@ from tests.support.change_request_boundaries import (
 from tests.support.domain import NOW
 from tests.support.metering import connect
 from tests.support.production_changes import provider
-from tests.support.provisional_measurements import DAY, acquisition
+from tests.support.provisional_measurements import DAY, acquisition, hourly_readings
 from tests.support.settlement_calibration import settlement
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -357,13 +363,6 @@ def test_approved_member_revert_over_pre_meter_entry_shows_and_restores_the_pre_
     # Meter reports 3 MWh on slot10 and slot11 only; slot12 has neither meter nor pre-meter.
     slot12 = slot11 + timedelta(hours=1)
     slot13 = slot12 + timedelta(hours=1)
-    from pyracast.metering.models import (
-        EpiasCollectionJob,
-        EpiasJobStatus,
-        EpiasSnapshot,
-        EpiasSourceKind,
-    )
-    from tests.support.provisional_measurements import hourly_readings
 
     readings = hourly_readings(
         ["3.0" if hour != 12 else None for hour in range(24)],
@@ -863,3 +862,200 @@ def test_changing_a_revert_proposed_outcome_invalidates_review_fingerprint(
             review_fingerprint=before["review_fingerprint"],
         )
     assert error.value.code == ErrorCode.REVIEW_CONTEXT_CHANGED
+
+
+def test_member_revert_inbox_preserves_actual_bounds_for_half_hour_offset_and_partial_fallbacks(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    case = make_request_case(monkeypatch)
+    start, end = local_day_bounds(DAY, case.system.binding.timezone)
+    h09 = start + timedelta(hours=9)
+    h09_30 = h09 + timedelta(minutes=30)
+    h10 = start + timedelta(hours=10)
+    h10_30 = h10 + timedelta(minutes=30)
+    h11 = start + timedelta(hours=11)
+    h11_30 = h11 + timedelta(minutes=30)
+    h12 = start + timedelta(hours=12)
+    h12_30 = h12 + timedelta(minutes=30)
+    h13 = start + timedelta(hours=13)
+    configuration = case.plant.current_configuration
+    assert configuration is not None
+
+    # Pre-meter run-0 half-hour entry at 12:00-12:30 with sensitive free-text source.
+    change_production(
+        *case.scope(case.system.member),
+        configuration_id=configuration.pk,
+        unit="MWh",
+        changes=[
+            ProductionChange(
+                h12, h12_30, None, "set", 1.25, source="EPİAŞ Solcast site 987654"
+            )
+        ],
+    )
+    conn = connect(case.plant, case.system.admin)
+    conn.settlement_plant_id = 77
+    conn.save(update_fields=("settlement_plant_id",))
+    case.plant.refresh_from_db()
+    configuration = case.plant.current_configuration
+    assert configuration is not None
+    assert configuration.code_run == 1
+
+    meter_by_hour = {9: "3.0", 10: "4.0", 11: "3.5", 12: "2.5"}
+    job = EpiasCollectionJob.objects.create(
+        plant=case.plant,
+        connection=conn,
+        configuration=configuration,
+        connection_revision=conn.revision,
+        source_kind=EpiasSourceKind.SETTLEMENT_INJECTION,
+        target_date=DAY,
+        provider_plant={"id": conn.settlement_plant_id, "eic": conn.eic, "name": conn.name},
+        status=EpiasJobStatus.SUCCEEDED,
+        scheduled_for=NOW + timedelta(minutes=1),
+        available_at=NOW,
+    )
+    EpiasSnapshot.objects.create(
+        job=job,
+        connection=conn,
+        configuration=configuration,
+        attempt=1,
+        source_kind=EpiasSourceKind.SETTLEMENT_INJECTION,
+        target_date=DAY,
+        provider_plant=job.provider_plant,
+        raw_payload={"items": []},
+        readings=hourly_readings([meter_by_hour.get(hour) for hour in range(24)], DAY),
+        content_sha256="u" * 64,
+        collected_at=NOW,
+        available_at=NOW,
+    )
+    saved = change_production(
+        *case.scope(case.system.member),
+        configuration_id=configuration.pk,
+        unit="MWh",
+        changes=[
+            ProductionChange(h09_30, h10_30, None, "set", 0.75),
+            ProductionChange(h11_30, h12, None, "set", 0.50),
+            ProductionChange(h12, h13, None, "set", 6.00),
+        ],
+    )["ids"]
+
+    request = submit_production(
+        *case.scope(case.proposer),
+        configuration_id=configuration.pk,
+        unit="MWh",
+        idempotency_key=uuid4(),
+        reason="Restore underlying readings",
+        changes=[
+            ProductionChange(h09_30, h10_30, saved[0], "revert"),
+            ProductionChange(h11_30, h12, saved[1], "revert"),
+            ProductionChange(h12, h13, saved[2], "revert"),
+        ],
+    )
+    detail = request_detail(Member(case.system.member), case.system.tenant.pk, request.pk)
+    items = detail["production_items"]
+    assert len(items) == 3
+
+    def intervals_of(item: dict[str, Any]) -> list[tuple[Any, ...]]:
+        outcome = item["revert_effective"]
+        assert outcome is not None
+        return [
+            (
+                item_row["starts_at"],
+                item_row["ends_at"],
+                item_row["energy_mwh"],
+                item_row["quality"],
+                item_row["source_kind"],
+                item_row["provisional"],
+            )
+            for item_row in outcome["intervals"]
+        ]
+
+    # Offset 09:30-10:30 restores both meter hours; exact-slot proposed stays None.
+    assert items[0]["proposed"] is None
+    assert intervals_of(items[0]) == [
+        (h09, h10, 3.0, "valid", "meter", False),
+        (h10, h11, 4.0, "valid", "meter", False),
+    ]
+    # Half-hour 11:30-12:00 restores 11:00-12:00 meter; exact-slot proposed stays None.
+    assert items[1]["proposed"] is None
+    assert intervals_of(items[1]) == [(h11, h12, 3.5, "valid", "meter", False)]
+    # Full hour 12:00-13:00 restores 12:00-12:30 pre-meter without copying free-text source.
+    assert items[2]["proposed"] is None
+    assert intervals_of(items[2]) == [(h12, h12_30, 1.25, "valid", "earlier_entered", False)]
+    assert "source" not in items[2]["revert_effective"]["intervals"][0]
+
+    # Updating the 11:00-12:00 meter reading invalidates the earlier review_fingerprint even though
+    # the half-hour item's exact-slot proposed stays None.
+    updated_meter = {**meter_by_hour, 11: "4.5"}
+    EpiasSnapshot.objects.create(
+        job=job,
+        connection=conn,
+        configuration=configuration,
+        attempt=2,
+        source_kind=EpiasSourceKind.SETTLEMENT_INJECTION,
+        target_date=DAY,
+        provider_plant=job.provider_plant,
+        raw_payload={"items": []},
+        readings=hourly_readings([updated_meter.get(hour) for hour in range(24)], DAY),
+        content_sha256="v" * 64,
+        collected_at=NOW,
+        available_at=NOW,
+    )
+    with pytest.raises(ConflictError) as stale_err:
+        approve_request(
+            Member(case.system.member),
+            case.system.tenant.pk,
+            request.pk,
+            review_fingerprint=detail["review_fingerprint"],
+        )
+    assert stale_err.value.code == ErrorCode.REVIEW_CONTEXT_CHANGED
+
+    refreshed = request_detail(Member(case.system.member), case.system.tenant.pk, request.pk)
+    assert refreshed["production_items"][1]["proposed"] is None
+    assert intervals_of(refreshed["production_items"][1]) == [(h11, h12, 4.5, "valid", "meter", False)]
+
+    # Approving with the refreshed fingerprint restores the exact promised native intervals.
+    approve_request(
+        Member(case.system.member),
+        case.system.tenant.pk,
+        request.pk,
+        review_fingerprint=refreshed["review_fingerprint"],
+    )
+    selected, _ = select_measurements(configuration, start, end, NOW)
+    selected_bounds = [
+        (row.starts_at, row.ends_at, row.energy_mwh, row.snapshot is None) for row in selected
+    ]
+    assert selected_bounds == [
+        (h09, h10, 3.0, False),
+        (h10, h11, 4.0, False),
+        (h11, h12, 4.5, False),
+        (h12, h12_30, 1.25, True),
+    ]
+
+
+def test_set_only_proposal_review_context_omits_proposed_and_revert_effective(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from pyracast.change_requests.preparation import review_context
+
+    case = make_request_case(monkeypatch)
+    configuration = case.plant.current_configuration
+    assert configuration is not None
+    start, _ = local_day_bounds(DAY, case.system.binding.timezone)
+    request = submit_production(
+        *case.scope(case.proposer),
+        configuration_id=configuration.pk,
+        unit="MWh",
+        idempotency_key=uuid4(),
+        reason="Verified meter reading",
+        changes=[ProductionChange(start, start + timedelta(hours=1), None, "set", 1.234567)],
+    )
+    items = production_context(request)
+    ctx = review_context(request, case.plant, production_items=items)
+    assert set(ctx["items"][0]) == {
+        "starts_at",
+        "ends_at",
+        "current",
+        "automatic",
+        "provider_intervals",
+        "warnings",
+    }
