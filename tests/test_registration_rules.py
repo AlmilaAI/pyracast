@@ -1,0 +1,212 @@
+import json
+from datetime import date
+from typing import Any
+
+import pytest
+from django.contrib.auth.models import User
+from django.test import Client
+
+from pyracast.accounts.models import Membership, Tenant, WorkspaceRole
+from pyracast.forecast_method.method import OPEN_BLEND_V2_MOUNT, OPEN_BLEND_V2_TRACKER
+from pyracast.plants.models import (
+    MountKind,
+    Plant,
+    PlantCapacityRow,
+    PlantRegimeRow,
+)
+from pyracast.regions.models import Region
+
+pytestmark = pytest.mark.django_db(transaction=True)
+
+TODAY = date(2026, 12, 10)
+
+
+def _workspace_admin() -> tuple[Tenant, User, Client]:
+    tenant = Tenant.objects.create(name="Rules Solar")
+    user = User.objects.create(username="rules-admin", email="rules-admin@example.test")
+    Membership.objects.create(tenant=tenant, user=user, role=WorkspaceRole.ADMIN)
+    client = Client()
+    client.force_login(user)
+    return tenant, user, client
+
+
+def _preview_payload(**overrides: Any) -> dict[str, Any]:
+    base: dict[str, Any] = {
+        "name": "South Solar",
+        "latitude": 36.0,
+        "longitude": 30.0,
+        "mount_card": "ground_fixed",
+        "direction": "south",
+        "licence_choice": "licensed",
+        "seller": "self",
+        "dc_capacity_mw": 12.0,
+        "permitted_power_mw": 10.0,
+        "production_start": "2025-10-01",
+        "site_equipment": "none",
+    }
+    base.update(overrides)
+    return base
+
+
+def test_mount_card_rules_and_overrides() -> None:
+    tenant, _, client = _workspace_admin()
+    preview_url = f"/api/tenants/{tenant.pk}/sites/preview/"
+    sites_url = f"/api/tenants/{tenant.pk}/sites/"
+
+    def post_preview(**overrides: Any) -> Any:
+        return client.post(
+            preview_url,
+            json.dumps(_preview_payload(**overrides)),
+            content_type="application/json",
+        )
+
+    # Optimal ground tilt applies only to southern and undeclared directions.
+    for direction in ("south", "south_east", "south_west", "not_sure", "several_directions"):
+        res_36 = post_preview(mount_card="ground_fixed", direction=direction, latitude=36.0)
+        assert res_36.status_code == 200, (direction, res_36.content)
+        body_36 = res_36.json()
+        assert len(body_36["arrays"]) == 1
+        arr = body_36["arrays"][0]
+        assert arr["placement"] == "ground"
+        assert "placement" not in arr["field_sources"]
+        assert arr["mount"] == "fixed"
+        assert arr["tilt"] == 30.0
+        assert arr["field_sources"]["tilt"] == "assumed"
+        if direction in ("not_sure", "several_directions"):
+            assert arr["azimuth"] == 180.0
+            assert arr["field_sources"]["azimuth"] == "assumed"
+            assert body_36["forecast_unavailable_reason"] == "undeclared_array_direction"
+        else:
+            assert "azimuth" not in arr["field_sources"]
+            assert body_36["forecast_unavailable_reason"] is None
+
+        res_42 = post_preview(
+            mount_card="ground_fixed", direction=direction, latitude=42.0, longitude=35.0
+        )
+        assert res_42.status_code == 200, (direction, res_42.content)
+        assert res_42.json()["arrays"][0]["tilt"] == 32.0
+
+    # Non-southern declared directions and east-west on land take assumed tilt 10.0.
+    for direction in ("east", "west", "north_east", "north_west", "north", "east_west"):
+        res = post_preview(mount_card="ground_fixed", direction=direction, latitude=36.0)
+        assert res.status_code == 200, (direction, res.content)
+        arrays = res.json()["arrays"]
+        assert all(a["tilt"] == 10.0 and a["field_sources"]["tilt"] == "assumed" for a in arrays)
+
+    # Roof east-west produces two 50% arrays with semi_integrated ventilation and 10 deg tilt.
+    roof_ew = post_preview(mount_card="roof", direction="east_west", latitude=36.0)
+    assert roof_ew.status_code == 200, roof_ew.content
+    ew_body = roof_ew.json()
+    assert len(ew_body["arrays"]) == 2
+    assert [a["azimuth"] for a in ew_body["arrays"]] == [90.0, 270.0]
+    for arr in ew_body["arrays"]:
+        assert arr["dc_share"] == "0.500000"
+        assert arr["field_sources"]["dc_share"] == "assumed"
+        assert arr["placement"] == "roof"
+        assert "placement" not in arr["field_sources"]
+        assert arr["mount"] == "fixed"
+        assert arr["tilt"] == 10.0
+        assert arr["field_sources"]["tilt"] == "assumed"
+        assert "azimuth" not in arr["field_sources"]
+        assert arr["thermal_class"] == "semi_integrated"
+        assert arr["field_sources"]["thermal_class"] == "assumed"
+        assert arr["gamma_pdc"] == -0.0035
+        assert arr["field_sources"]["gamma_pdc"] == "assumed"
+    assert ew_body["forecast_unavailable_reason"] is None
+
+    # Tracker matches OPEN_BLEND_V2_TRACKER with all tracker parameters assumed and eligible.
+    tracker = post_preview(mount_card="tracker", direction=None)
+    assert tracker.status_code == 200, tracker.content
+    tracker_body = tracker.json()
+    assert len(tracker_body["arrays"]) == 1
+    t_arr = tracker_body["arrays"][0]
+    assert t_arr["mount"] == MountKind.SINGLE_AXIS
+    assert t_arr["placement"] == "ground"
+    assert t_arr["axis_azimuth"] == OPEN_BLEND_V2_MOUNT.axis_azimuth
+    assert t_arr["gcr"] == OPEN_BLEND_V2_MOUNT.gcr
+    assert t_arr["max_angle"] == OPEN_BLEND_V2_MOUNT.max_angle
+    assert t_arr["backtrack"] == OPEN_BLEND_V2_MOUNT.backtrack
+    assert t_arr["gamma_pdc"] == OPEN_BLEND_V2_TRACKER.gamma_pdc
+    assert t_arr["thermal_class"] == "freestanding"
+    for key in (
+        "placement",
+        "axis_azimuth",
+        "gcr",
+        "max_angle",
+        "backtrack",
+        "gamma_pdc",
+        "thermal_class",
+    ):
+        assert t_arr["field_sources"][key] == "assumed"
+    assert tracker_body["forecast_unavailable_reason"] is None
+
+    # Tracker array_overrides are refused with HTTP 400 on array_overrides and write nothing.
+    tracker_override_preview = post_preview(
+        mount_card="tracker",
+        direction=None,
+        array_overrides=[{"position": 1, "max_angle": 60.0}],
+    )
+    assert tracker_override_preview.status_code == 400
+    assert "array_overrides" in tracker_override_preview.json().get("fields", {})
+
+    tracker_override_site = client.post(
+        sites_url,
+        json.dumps(
+            _preview_payload(
+                mount_card="tracker",
+                direction=None,
+                array_overrides=[{"position": 1, "max_angle": 60.0}],
+            )
+        ),
+        content_type="application/json",
+    )
+    assert tracker_override_site.status_code == 400
+    assert "array_overrides" in tracker_override_site.json().get("fields", {})
+    assert not Region.objects.filter(tenant=tenant).exists()
+    assert not Plant.objects.filter(region__tenant=tenant).exists()
+    assert not PlantCapacityRow.objects.filter(capacity__plant__region__tenant=tenant).exists()
+    assert not PlantRegimeRow.objects.filter(regime__plant__region__tenant=tenant).exists()
+
+    # Something else mount writes one MountKind.OTHER array with unsupported_mounting.
+    other = post_preview(
+        mount_card="other",
+        direction=None,
+        mount_other="  Floating bifacial  ",
+    )
+    assert other.status_code == 200, other.content
+    other_body = other.json()
+    assert len(other_body["arrays"]) == 1
+    o_arr = other_body["arrays"][0]
+    assert o_arr["mount"] == MountKind.OTHER
+    assert o_arr["other_description"] == "Floating bifacial"
+    assert o_arr["dc_share"] == "1.000000"
+    assert o_arr["tilt"] is None
+    assert o_arr["azimuth"] is None
+    assert o_arr["gamma_pdc"] is None
+    assert o_arr["thermal_class"] is None
+    assert o_arr["field_sources"] == {"placement": "assumed"}
+    assert other_body["forecast_unavailable_reason"] == "unsupported_mounting"
+
+    # Overriding roof tilt and assumed azimuth clears both assumed marks and restores eligibility.
+    overridden = post_preview(
+        mount_card="roof",
+        direction="not_sure",
+        array_overrides=[{"position": 1, "tilt": 18.0, "azimuth": 135.0}],
+    )
+    assert overridden.status_code == 200, overridden.content
+    ov_body = overridden.json()
+    ov_arr = ov_body["arrays"][0]
+    assert ov_arr["tilt"] == 18.0
+    assert ov_arr["azimuth"] == 135.0
+    assert "tilt" not in ov_arr["field_sources"]
+    assert "azimuth" not in ov_arr["field_sources"]
+    assert ov_body["forecast_unavailable_reason"] is None
+
+    # Invalid fixed/roof override bounds, tracker-only keys, and unknown positions return HTTP 400.
+    for bad_override in (
+        [{"position": 1, "tilt": 95.0}],
+        [{"position": 1, "gcr": 0.5}],
+        [{"position": 9, "tilt": 20.0}],
+    ):
+        refused = post_preview(mount_card="roof", direction="south", array_overrides=bad_override)
+        assert refused.status_code == 400, (bad_override, refused.content)

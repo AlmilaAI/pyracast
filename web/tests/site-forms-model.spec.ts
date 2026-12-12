@@ -226,3 +226,47 @@ test("the portfolio search reads only what a card shows", () => {
     );
     expect(matchesSearch(site, "İSTANBUL", "tr")).toBe(true);
 });
+
+test("five-screen registration steps follow where, mount, licence, size, review and target refused fields", () => {
+    expect(onboardingSteps(false)).toEqual([
+        "where",
+        "mount",
+        "licence",
+        "size",
+        "review",
+    ]);
+    expect(onboardingSteps(true)).toEqual([
+        "mount",
+        "licence",
+        "size",
+        "review",
+    ]);
+    expect(refusalTarget(["latitude"], false)).toEqual({
+        step: 0,
+        field: "latitude",
+    });
+    expect(refusalTarget(["mount_card"], false)).toEqual({
+        step: 1,
+        field: "mount_card",
+    });
+    expect(refusalTarget(["seller_other"], false)).toEqual({
+        step: 2,
+        field: "seller_other",
+    });
+    expect(refusalTarget(["dc_capacity_mw"], false)).toEqual({
+        step: 3,
+        field: "dc_capacity_mw",
+    });
+    expect(refusalTarget(["array_overrides"], false)).toEqual({
+        step: 4,
+        field: "array_overrides",
+    });
+    expect(refusalTarget(["name"], true)).toEqual({
+        step: 0,
+        field: "name",
+    });
+    expect(refusalTarget(["permitted_power_mw"], true)).toEqual({
+        step: 2,
+        field: "permitted_power_mw",
+    });
+});

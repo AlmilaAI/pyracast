@@ -2072,3 +2072,73 @@ def test_console_edit_plant_keeps_undeclared_pending_plant_editable_guard(
     saved = site_free.client.post(url, details(site_free.client, site_free.region, name="Renamed"))
     assert saved.status_code == 302, saved.content
     assert Plant.objects.get(pk=site_free.plant.pk).name == "Renamed"
+
+
+def test_console_add_plant_records_layout_regime_and_equipment(
+    site_free: SiteFree,
+) -> None:
+    from pyracast.plants.capacity import capacity_rows, current_capacity
+    from pyracast.plants.regime import plant_regime
+
+    tenant = Tenant.objects.create(name="Console Registration Co")
+    admin_client, _ = verified_admin()
+    add_url = f"/admin/workspaces/{tenant.pk}/plants/new/"
+
+    missing = admin_client.post(
+        add_url,
+        {
+            "name": "Incomplete Console Plant",
+            "latitude": "39.1",
+            "longitude": "32.1",
+        },
+    )
+    assert missing.status_code == 400
+    assert not Region.objects.filter(tenant=tenant).exists()
+
+    created = admin_client.post(
+        add_url,
+        {
+            "name": "Factory Roof Console",
+            "latitude": "39.2",
+            "longitude": "32.2",
+            "mount_card": "roof",
+            "direction": "east_west",
+            "licence_choice": "unlicensed_own_site",
+            "dc_capacity_mw": "1.5",
+            "permitted_power_mw": "1.2",
+            "surplus_to_grid": "no",
+            "production_start": plant_today().isoformat(),
+            "site_equipment": "storage",
+        },
+    )
+    assert created.status_code == 302, created.content
+    region = Region.objects.get(tenant=tenant)
+    plant = Plant.objects.get(region=region)
+    assert plant.submission.measurement_basis == "ac_generation"
+    rows = capacity_rows(current_capacity(plant.pk))
+    assert len(rows) == 1
+    row = rows[0]
+    assert row.dc_capacity_mw == 1.5
+    assert row.inverter_capacity_mw == 1.2
+    assert row.provenance.get("inverter_capacity_mw") == "assumed"
+    assert row.export_limit_mw == 0.0
+    assert len(row.arrays) == 2
+    assert all(array.placement == "roof" for array in row.arrays)
+    assert row.storage.present is True
+    assert row.other_generation.present is False
+
+    loaded_regime = plant_regime(plant)
+    assert loaded_regime is not None
+    reg_row = loaded_regime[1][0]
+    assert reg_row.licence_kind == "unlicensed"
+    assert reg_row.feeds_consumer_at_connection_point is True
+    assert reg_row.seller == "none"
+    assert reg_row.field_sources["seller"] == "assumed"
+
+    # Existing pre-approval edit page still works cleanly.
+    edit_url = f"/admin/plants/{site_free.region.pk}/details/"
+    saved = site_free.client.post(
+        edit_url, details(site_free.client, site_free.region, name="Still Editable")
+    )
+    assert saved.status_code == 302, saved.content
+    assert Plant.objects.get(pk=site_free.plant.pk).name == "Still Editable"

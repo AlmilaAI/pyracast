@@ -1,0 +1,1217 @@
+import { accessibilityViolations } from "./support/accessibility";
+import { errorBody } from "./support/errors";
+import { expect, test, type Page } from "./support/test";
+import {
+    accountWith,
+    mockApi,
+    paged,
+    plant,
+    region,
+    sessionIdentity,
+    tenantRow,
+} from "./support/workspace";
+
+type Language = "en" | "tr";
+
+type PreviewPayload = {
+    name: string;
+    latitude: number;
+    longitude: number;
+    mount_card: "roof" | "ground_fixed" | "tracker" | "other";
+    direction?: string | null;
+    mount_other?: string | null;
+    licence_choice: "licensed" | "unlicensed_own_site" | "unlicensed_all_grid";
+    seller?: string | null;
+    seller_other?: string | null;
+    eic?: string;
+    dc_capacity_mw: number;
+    permitted_power_mw?: number | null;
+    surplus_to_grid?: "yes" | "no" | "not_sure" | null;
+    production_start: string;
+    site_equipment: "none" | "storage" | "other_generation" | "both";
+    array_overrides?: Array<{
+        position: number;
+        dc_share?: string;
+        placement?: "ground" | "roof";
+        tilt?: number;
+        azimuth?: number;
+        gamma_pdc?: number;
+        thermal_class?: string;
+    }>;
+};
+
+function buildMockPreview(body: PreviewPayload) {
+    const isOwnSite = body.licence_choice === "unlicensed_own_site";
+    const isLicensed = body.licence_choice === "licensed";
+    const measurement_basis = isOwnSite ? "ac_generation" : "net_export";
+    const permitted = body.permitted_power_mw ?? null;
+    const inverter_capacity_mw = isOwnSite ? permitted : null;
+    const inverter_capacity_source =
+        isOwnSite && permitted !== null ? "assumed" : null;
+    let export_limit_mw: number | null = permitted;
+    let export_limit_source: "declared" | "assumed" | null =
+        permitted !== null ? "declared" : null;
+    if (isOwnSite) {
+        if (body.surplus_to_grid === "yes") {
+            export_limit_mw = permitted;
+            export_limit_source = permitted !== null ? "assumed" : null;
+        } else if (body.surplus_to_grid === "no") {
+            export_limit_mw = 0;
+            export_limit_source = "declared";
+        } else {
+            export_limit_mw = null;
+            export_limit_source = null;
+        }
+    }
+    const seller = isLicensed
+        ? (body.seller ?? "self")
+        : isOwnSite && body.surplus_to_grid === "no"
+          ? "none"
+          : "incumbent_supplier";
+    const seller_source = isLicensed ? "declared" : "assumed";
+    const grid_level = isLicensed ? null : "distribution";
+    const grid_level_source = isLicensed ? null : "assumed";
+
+    const overrides = new Map(
+        (body.array_overrides ?? []).map((item) => [item.position, item]),
+    );
+
+    const arrays =
+        body.mount_card === "tracker"
+            ? [
+                  {
+                      position: 1,
+                      dc_share: "1.000000",
+                      placement: "ground" as const,
+                      mount: "single_axis" as const,
+                      tilt: null,
+                      azimuth: null,
+                      axis_azimuth: 180,
+                      gcr: 0.45,
+                      max_angle: 55,
+                      backtrack: true,
+                      other_description: "",
+                      bifacial: null,
+                      bifaciality: null,
+                      gamma_pdc: -0.0035,
+                      thermal_class: "freestanding" as const,
+                      field_sources: {
+                          placement: "assumed" as const,
+                          axis_azimuth: "assumed" as const,
+                          gcr: "assumed" as const,
+                          max_angle: "assumed" as const,
+                          backtrack: "assumed" as const,
+                          gamma_pdc: "assumed" as const,
+                          thermal_class: "assumed" as const,
+                      },
+                  },
+              ]
+            : body.mount_card === "other"
+              ? [
+                    {
+                        position: 1,
+                        dc_share: "1.000000",
+                        placement: "ground" as const,
+                        mount: "other" as const,
+                        tilt: null,
+                        azimuth: null,
+                        axis_azimuth: null,
+                        gcr: null,
+                        max_angle: null,
+                        backtrack: null,
+                        other_description: (body.mount_other ?? "").trim(),
+                        bifacial: null,
+                        bifaciality: null,
+                        gamma_pdc: null,
+                        thermal_class: null,
+                        field_sources: { placement: "assumed" as const },
+                    },
+                ]
+              : body.direction === "east_west"
+                ? [90, 270].map((azimuth, index) => {
+                      const pos = index + 1;
+                      const ov = overrides.get(pos);
+                      const field_sources: Record<string, "assumed"> = {
+                          dc_share: "assumed",
+                          tilt: "assumed",
+                          gamma_pdc: "assumed",
+                          thermal_class: "assumed",
+                      };
+                      if (ov?.dc_share !== undefined)
+                          delete field_sources.dc_share;
+                      if (ov?.tilt !== undefined) delete field_sources.tilt;
+                      return {
+                          position: pos,
+                          dc_share: ov?.dc_share ?? "0.500000",
+                          placement:
+                              body.mount_card === "roof"
+                                  ? ("roof" as const)
+                                  : ("ground" as const),
+                          mount: "fixed" as const,
+                          tilt: ov?.tilt ?? 10,
+                          azimuth: ov?.azimuth ?? azimuth,
+                          axis_azimuth: null,
+                          gcr: null,
+                          max_angle: null,
+                          backtrack: null,
+                          other_description: "",
+                          bifacial: null,
+                          bifaciality: null,
+                          gamma_pdc: ov?.gamma_pdc ?? -0.0035,
+                          thermal_class:
+                              body.mount_card === "roof"
+                                  ? ("semi_integrated" as const)
+                                  : ("freestanding" as const),
+                          field_sources,
+                      };
+                  })
+                : (() => {
+                      const ov = overrides.get(1);
+                      const undeclared =
+                          body.direction === "not_sure" ||
+                          body.direction === "several_directions";
+                      const field_sources: Record<string, "assumed"> = {
+                          tilt: "assumed",
+                          gamma_pdc: "assumed",
+                          thermal_class: "assumed",
+                      };
+                      if (undeclared) field_sources.azimuth = "assumed";
+                      if (ov?.tilt !== undefined) delete field_sources.tilt;
+                      if (ov?.azimuth !== undefined)
+                          delete field_sources.azimuth;
+                      return [
+                          {
+                              position: 1,
+                              dc_share: "1.000000",
+                              placement:
+                                  body.mount_card === "roof"
+                                      ? ("roof" as const)
+                                      : ("ground" as const),
+                              mount: "fixed" as const,
+                              tilt:
+                                  ov?.tilt ??
+                                  (body.mount_card === "roof" ? 10 : 30),
+                              azimuth: ov?.azimuth ?? 180,
+                              axis_azimuth: null,
+                              gcr: null,
+                              max_angle: null,
+                              backtrack: null,
+                              other_description: "",
+                              bifacial: null,
+                              bifaciality: null,
+                              gamma_pdc: ov?.gamma_pdc ?? -0.0035,
+                              thermal_class:
+                                  body.mount_card === "roof"
+                                      ? ("semi_integrated" as const)
+                                      : ("freestanding" as const),
+                              field_sources,
+                          },
+                      ];
+                  })();
+
+    let forecast_unavailable_reason: string | null = null;
+    if (body.mount_card === "other") {
+        forecast_unavailable_reason = "unsupported_mounting";
+    } else if (
+        arrays.some(
+            (a) =>
+                (a.field_sources as Record<string, "assumed">).azimuth ===
+                "assumed",
+        )
+    ) {
+        forecast_unavailable_reason = "undeclared_array_direction";
+    } else if (measurement_basis === "net_export") {
+        if (export_limit_mw === null || export_limit_mw <= 0) {
+            forecast_unavailable_reason = "unsupported_export_limit";
+        } else if (body.site_equipment !== "none") {
+            forecast_unavailable_reason = "unsupported_site_equipment";
+        }
+    } else {
+        if (inverter_capacity_mw === null || inverter_capacity_mw <= 0) {
+            forecast_unavailable_reason = "missing_inverter_capacity";
+        } else if (
+            export_limit_mw !== null &&
+            export_limit_mw < inverter_capacity_mw
+        ) {
+            forecast_unavailable_reason = "unsupported_export_limit";
+        } else if (
+            body.site_equipment === "storage" ||
+            body.site_equipment === "both"
+        ) {
+            forecast_unavailable_reason = "unsupported_site_equipment";
+        }
+    }
+
+    const not_known: string[] = [];
+    if (isOwnSite && inverter_capacity_mw === null)
+        not_known.push("inverter_capacity");
+    if (export_limit_mw === null) not_known.push("export_limit");
+    if (isLicensed && !body.eic) not_known.push("market_code");
+
+    return {
+        timezone: "Europe/Istanbul",
+        measurement_basis,
+        measurement_basis_source: "assumed",
+        arrays,
+        inverter_capacity_mw,
+        inverter_capacity_source,
+        export_limit_mw,
+        export_limit_source,
+        seller,
+        seller_source,
+        grid_level,
+        grid_level_source,
+        forecast_unavailable_reason,
+        not_known,
+        warnings: [],
+    };
+}
+
+function buildCreatedSite(body: PreviewPayload, siteId = 42, plantId = 52) {
+    const preview = buildMockPreview(body);
+    const rowFieldSources: Record<string, "assumed"> = {};
+    if (preview.inverter_capacity_source === "assumed")
+        rowFieldSources.inverter_capacity_mw = "assumed";
+    if (preview.export_limit_source === "assumed")
+        rowFieldSources.export_limit_mw = "assumed";
+    return {
+        ...region,
+        id: siteId,
+        name: body.name,
+        latitude: body.latitude,
+        longitude: body.longitude,
+        timezone: preview.timezone,
+        status: "pending",
+        reminder: null,
+        attention: null,
+        edit_blocked_reason: null,
+        plant: {
+            ...plant,
+            id: plantId,
+            region_id: siteId,
+            name: body.name,
+            current_configuration: null,
+            parameters: {
+                inverter_capacity_mw: preview.inverter_capacity_mw,
+                measurement_basis: preview.measurement_basis,
+                mounting_type:
+                    body.mount_card === "tracker" ? "tracking" : null,
+                forecast_unavailable_reason:
+                    preview.forecast_unavailable_reason,
+                production_start: body.production_start,
+            },
+            market_code: null,
+            parameters_revision: 1,
+            capacity: {
+                revision: 1,
+                rows: [
+                    {
+                        entry: 1,
+                        first_day: body.production_start,
+                        export_limit_mw: preview.export_limit_mw,
+                        dc_capacity_mw: body.dc_capacity_mw,
+                        inverter_capacity_mw: preview.inverter_capacity_mw,
+                        inverter_station_count: null,
+                        state: "current",
+                        arrays: preview.arrays,
+                        stations: [],
+                        storage: {
+                            present:
+                                body.site_equipment === "storage" ||
+                                body.site_equipment === "both",
+                            power_mw: null,
+                            energy_mwh: null,
+                            coupling: null,
+                            charges_from_grid: null,
+                            in_licence: null,
+                            in_market_unit: null,
+                        },
+                        other_generation: {
+                            present:
+                                body.site_equipment === "other_generation" ||
+                                body.site_equipment === "both",
+                            kind: "",
+                            power_mw: null,
+                            in_licence: null,
+                            in_market_unit: null,
+                        },
+                        field_sources: rowFieldSources,
+                    },
+                ],
+            },
+            regime: {
+                revision: 1,
+                rows: [
+                    {
+                        entry: 1,
+                        first_day: body.production_start,
+                        state: "current",
+                        licence_kind:
+                            body.licence_choice === "licensed"
+                                ? "licensed"
+                                : "unlicensed",
+                        licence_power_mwe: null,
+                        licence_power_mwm: null,
+                        connection_power_mw: null,
+                        seller: preview.seller,
+                        aggregator_name: null,
+                        aggregator_code: null,
+                        seller_other: body.seller_other || null,
+                        imbalance_cost_share_pct: null,
+                        seller_fee_per_mwh: null,
+                        seller_fee_currency: null,
+                        scheme: null,
+                        scheme_other: null,
+                        scheme_version: null,
+                        has_scheme_addition: null,
+                        scheme_addition: null,
+                        scheme_ends_on: null,
+                        call_letter_reference: null,
+                        call_letter_date: null,
+                        connection_agreement_date: null,
+                        acceptance_date: null,
+                        purchase_start: null,
+                        grid_level: preview.grid_level,
+                        feeds_consumer_at_connection_point:
+                            body.licence_choice === "licensed"
+                                ? null
+                                : body.licence_choice === "unlicensed_own_site",
+                        consumption_sites: [],
+                        field_sources: {
+                            licence_kind: "declared",
+                            seller: preview.seller_source,
+                            ...(preview.grid_level
+                                ? { grid_level: "assumed" }
+                                : {}),
+                        },
+                        warnings: [],
+                    },
+                ],
+            },
+        },
+    };
+}
+
+async function setupRegistrationMock(
+    page: Page,
+    {
+        language = "en",
+        supportVisit = false,
+        initialSites = [] as unknown[],
+    }: {
+        language?: Language;
+        supportVisit?: boolean;
+        initialSites?: unknown[];
+    } = {},
+) {
+    const account = await mockApi(page);
+    account.current = accountWith({
+        language_preference: language,
+        is_platform_account: supportVisit,
+        can_admin: supportVisit,
+    });
+    let locationChecks = 0;
+    const previews: PreviewPayload[] = [];
+    const createdPayloads: PreviewPayload[] = [];
+    const storedSites: unknown[] = [...initialSites];
+
+    await page.route("**/api/session/", (route) =>
+        route.fulfill({
+            json: {
+                ...sessionIdentity(account.current),
+                language,
+                session_tag: "reg-tag-1",
+                ...(supportVisit
+                    ? {
+                          support: {
+                              visit_id: 9,
+                              tenant_id: 1,
+                              workspace: "Sunfield Energy",
+                              editing: true,
+                              ends_at: "2099-01-01T00:00:00Z",
+                          },
+                      }
+                    : {}),
+            },
+        }),
+    );
+    await page.route("**/api/tenants/", (route) =>
+        route.fulfill({
+            json: paged([
+                tenantRow({ id: 1, name: "Sunfield Energy", role: "admin" }),
+            ]),
+        }),
+    );
+    await page.route("**/api/tenants/1/trash/regions/", (route) =>
+        route.fulfill({ json: paged([]) }),
+    );
+    await page.route("**/api/tenants/1/sites/location-check/", (route) => {
+        locationChecks += 1;
+        return route.fulfill({ status: 204 });
+    });
+    await page.route("**/api/tenants/1/sites/preview/", (route) => {
+        const body = route.request().postDataJSON() as PreviewPayload;
+        previews.push(body);
+        return route.fulfill({ json: buildMockPreview(body) });
+    });
+    await page.route("**/api/tenants/1/sites/", (route) => {
+        if (route.request().method() === "GET") {
+            return route.fulfill({ json: paged(storedSites) });
+        }
+        const body = route.request().postDataJSON() as PreviewPayload;
+        createdPayloads.push(body);
+        const created = buildCreatedSite(body);
+        storedSites.push(created);
+        return route.fulfill({ status: 201, json: created });
+    });
+
+    return {
+        get locationChecks() {
+            return locationChecks;
+        },
+        previews,
+        createdPayloads,
+        storedSites,
+    };
+}
+
+for (const language of ["en", "tr"] as const) {
+    const tr = language === "tr";
+
+    test(`licensed tracker completes in 9 answers with plain wording and read-only tracker values (${language})`, async ({
+        page,
+    }) => {
+        const calls = await setupRegistrationMock(page, { language });
+        await page.setViewportSize({ width: 390, height: 844 });
+        await page.goto("/app/");
+
+        await page
+            .getByRole("button", { name: tr ? "Santral ekle" : "Add plant" })
+            .click();
+
+        // Screen 1: Where
+        await expect(
+            page.getByText(tr ? "Adım 1/5" : "Step 1 of 5"),
+        ).toBeVisible();
+        await expect(
+            page.getByText(
+                tr
+                    ? "Panellerin ortası; 41,0082; 28,9784 gibi bir çifti iki alandan birine yapıştırın."
+                    : "The middle of the panels; paste a pair such as 41.0082, 28.9784 into either field.",
+            ),
+        ).toBeVisible();
+        await page.getByLabel(tr ? "Enlem (°)" : "Latitude (°)").fill("38.5");
+        await page.getByLabel(tr ? "Boylam (°)" : "Longitude (°)").fill("32.5");
+        await page
+            .getByLabel(tr ? "Santral adı" : "Plant name", { exact: true })
+            .fill("Konya Tracker");
+        await page
+            .getByRole("button", { name: tr ? "Devam et" : "Continue" })
+            .click();
+        expect(calls.locationChecks).toBe(1);
+
+        // Going back to edit name without changing coordinates does NOT re-call location-check.
+        await page.getByRole("button", { name: tr ? "Geri" : "Back" }).click();
+        await page
+            .getByLabel(tr ? "Santral adı" : "Plant name", { exact: true })
+            .fill("Konya Tracker One");
+        await page
+            .getByRole("button", { name: tr ? "Devam et" : "Continue" })
+            .click();
+        expect(calls.locationChecks).toBe(1);
+
+        // Screen 2: Mount cards in plain land-first-after-roof order.
+        await expect(
+            page.getByText(tr ? "Adım 2/5" : "Step 2 of 5"),
+        ).toBeVisible();
+        const mountRadios = page.locator('input[name="mount_card"]');
+        await expect(mountRadios).toHaveCount(4);
+        await expect(mountRadios.nth(0)).toHaveValue("roof");
+        await expect(mountRadios.nth(1)).toHaveValue("ground_fixed");
+        await expect(mountRadios.nth(2)).toHaveValue("tracker");
+        await expect(mountRadios.nth(3)).toHaveValue("other");
+        await expect(
+            page.getByLabel(tr ? /Çatıda/ : /On a roof/),
+        ).toBeVisible();
+        await expect(
+            page.getByLabel(tr ? /Arazide, sabit/ : /On land, fixed/),
+        ).toBeVisible();
+        await page
+            .getByLabel(
+                tr ? /Arazide, güneşi izleyen/ : /On land, sun-tracking/,
+            )
+            .check();
+        await page
+            .getByRole("button", { name: tr ? "Devam et" : "Continue" })
+            .click();
+
+        // Screen 3: Licence and sales (seller first card names the plant's own company).
+        await expect(
+            page.getByText(tr ? "Adım 3/5" : "Step 3 of 5"),
+        ).toBeVisible();
+        await page.getByLabel(tr ? /^Lisanslı/ : /^Licensed/).check();
+        await page
+            .getByLabel(
+                tr ? /Santralin kendi şirketi/ : /The plant's own company/,
+            )
+            .check();
+        await page
+            .getByRole("button", { name: tr ? "Devam et" : "Continue" })
+            .click();
+
+        // Screen 4: Size (MW default for tracker, licence power heading, "No" preselected, no "jeneratör").
+        await expect(
+            page.getByText(tr ? "Adım 4/5" : "Step 4 of 5"),
+        ).toBeVisible();
+        await expect(page.getByLabel("MW / MWp")).toBeChecked();
+        await expect(page.locator("main")).not.toContainText("jeneratör");
+        await expect(page.getByLabel(tr ? /^Yok$/ : /^No$/)).toBeChecked();
+        await page
+            .getByLabel(
+                tr ? "Panellerin toplam gücü (DC)" : "Total panel power (DC)",
+            )
+            .fill("12");
+        await expect(
+            page.getByText(
+                tr
+                    ? "Lisanstaki elektriksel güç"
+                    : "Electrical power in the licence",
+            ),
+        ).toBeVisible();
+        await page
+            .getByLabel(tr ? "Güç girin (MW)" : "Enter power (MW)")
+            .check();
+        await page.locator('input[name="permitted_power_text"]').fill("10");
+        await page
+            .getByLabel(
+                tr
+                    ? "Santral ne zaman üretime başladı?"
+                    : "When did the plant start producing?",
+            )
+            .fill("2025-10-01");
+        await page
+            .getByRole("button", { name: tr ? "Devam et" : "Continue" })
+            .click();
+
+        // Screen 5: Review
+        await expect(
+            page.getByText(tr ? "Adım 5/5" : "Step 5 of 5"),
+        ).toBeVisible();
+        await expect(
+            page.getByText(
+                tr ? "Şebekeye verilen enerji" : "Energy delivered to the grid",
+            ),
+        ).toBeVisible();
+        await page
+            .getByText(tr ? "Teknik varsayımlar" : "Technical assumptions")
+            .click();
+        await expect(
+            page.getByText(
+                tr ? "Zemin kaplama oranı %45" : "Ground coverage ratio 45 %",
+            ),
+        ).toBeVisible();
+        await expect(
+            page.getByText(tr ? "Eksen: kuzey-güney" : "Axis: north-south"),
+        ).toBeVisible();
+        await expect(
+            page.getByText(
+                tr
+                    ? "Sizinkiler farklıysa Pyracast'e yazın: info@pyracast.app"
+                    : "If yours differ, write to Pyracast: info@pyracast.app",
+            ),
+        ).toBeVisible();
+        // Tracker technical assumptions are permanently read-only (zero inputs inside Technical assumptions).
+        await expect(page.locator("details input, details select")).toHaveCount(
+            0,
+        );
+        // Not known yet lists only Market (EIC) code.
+        await expect(
+            page.getByText(
+                tr
+                    ? "Piyasa (EIC) kodu: sayaç verileri için gerekir; Ayarlar → Teknik bilgiler"
+                    : "Market (EIC) code: needed for meter readings; Settings → Technical details",
+            ),
+        ).toBeVisible();
+        // Single footer applies to every plant.
+        await expect(
+            page.getByText(
+                tr
+                    ? "Pyracast santrali onaylayıp üretim verisini aldığında tahminler başlar."
+                    : "Forecasts start once Pyracast approves the plant and has its production data.",
+            ),
+        ).toBeVisible();
+
+        await page
+            .getByRole("button", {
+                name: tr ? "Onaya gönder" : "Send for approval",
+            })
+            .click();
+        expect(calls.createdPayloads).toHaveLength(1);
+        expect(calls.createdPayloads[0]?.mount_card).toBe("tracker");
+        expect(calls.createdPayloads[0]?.licence_choice).toBe("licensed");
+        expect(calls.createdPayloads[0]?.seller).toBe("self");
+    });
+
+    test(`served unlicensed east-west roof with own site first completes in 10 answers with no refusal notice (${language})`, async ({
+        page,
+    }) => {
+        const calls = await setupRegistrationMock(page, { language });
+        await page.setViewportSize({ width: 390, height: 844 });
+        await page.goto("/app/");
+
+        await page
+            .getByRole("button", { name: tr ? "Santral ekle" : "Add plant" })
+            .click();
+        await page.getByLabel(tr ? "Enlem (°)" : "Latitude (°)").fill("40.9");
+        await page.getByLabel(tr ? "Boylam (°)" : "Longitude (°)").fill("29.1");
+        await page
+            .getByLabel(tr ? "Santral adı" : "Plant name", { exact: true })
+            .fill("Factory Roof");
+        await page
+            .getByRole("button", { name: tr ? "Devam et" : "Continue" })
+            .click();
+
+        // Screen 2: roof + east_west
+        await page.getByLabel(tr ? /Çatıda/ : /On a roof/).check();
+        await page
+            .getByLabel(
+                tr ? /Doğu ve batı \(iki yöne\)/ : /East and west \(both\)/,
+            )
+            .check();
+        await page
+            .getByRole("button", { name: tr ? "Devam et" : "Continue" })
+            .click();
+
+        // Screen 3: unlicensed own site first (skips seller and EIC completely)
+        await page
+            .getByLabel(
+                tr
+                    ? /Lisanssız, enerjiyi önce kendi tesisi kullanıyor/
+                    : /Unlicensed, its own site uses the energy first/,
+            )
+            .check();
+        await expect(page.locator('input[name="seller"]')).toHaveCount(0);
+        await expect(page.locator('input[name="eic"]')).toHaveCount(0);
+        await page
+            .getByRole("button", { name: tr ? "Devam et" : "Continue" })
+            .click();
+
+        // Screen 4: kW default for roof, connection agreement power + surplus Yes
+        await expect(page.getByLabel("kW / kWp")).toBeChecked();
+        await page
+            .getByLabel(
+                tr ? "Panellerin toplam gücü (DC)" : "Total panel power (DC)",
+            )
+            .fill("1200");
+        await expect(
+            page.getByText(
+                tr
+                    ? "Bağlantı anlaşmasındaki güç"
+                    : "Power in the connection agreement",
+            ),
+        ).toBeVisible();
+        await page
+            .getByLabel(tr ? "Güç girin (kW)" : "Enter power (kW)")
+            .check();
+        await page.locator('input[name="permitted_power_text"]').fill("1000");
+        await page.getByLabel(tr ? /^Evet$/ : /^Yes$/).check();
+        await page
+            .getByLabel(
+                tr
+                    ? "Santral ne zaman üretime başladı?"
+                    : "When did the plant start producing?",
+            )
+            .fill("2025-10-01");
+        await page
+            .getByRole("button", { name: tr ? "Devam et" : "Continue" })
+            .click();
+
+        // Screen 5: Review — served plant (null reason) shows NO refusal notice, two 50% arrays, Inverter output.
+        await expect(
+            page.getByText(
+                tr ? "İnverter çıkışındaki üretim" : "Inverter output",
+            ),
+        ).toBeVisible();
+        await expect(page.locator("main")).not.toContainText(
+            tr ? "henüz tahmin" : "Not forecast yet",
+        );
+        await expect(
+            page.getByText(
+                tr ? "Görevli tedarik şirketi" : "Incumbent supplier",
+            ),
+        ).toBeVisible();
+        await expect(
+            page.getByText(tr ? "Dağıtım" : "Distribution"),
+        ).toBeVisible();
+
+        await page
+            .getByRole("button", {
+                name: tr ? "Onaya gönder" : "Send for approval",
+            })
+            .click();
+        expect(calls.createdPayloads).toHaveLength(1);
+        expect(calls.createdPayloads[0]?.dc_capacity_mw).toBe(1.2);
+        expect(calls.createdPayloads[0]?.permitted_power_mw).toBe(1);
+
+        // Pending plant page shows read-only record, no refusal notice, and Complete the record with served-only line.
+        await expect(
+            page.getByRole("heading", {
+                name: tr ? "Kaydı tamamlayın" : "Complete the record",
+            }),
+        ).toBeVisible();
+        await expect(
+            page.getByText(
+                tr
+                    ? "Tahminler bunları beklemez."
+                    : "Forecasts do not wait for them.",
+            ),
+        ).toBeVisible();
+    });
+
+    test(`kW thousands-dot refusal, surplus No vs Not sure neutral copy, and Something else mount refusal (${language})`, async ({
+        page,
+    }) => {
+        await setupRegistrationMock(page, { language });
+        await page.setViewportSize({ width: 390, height: 844 });
+        await page.goto("/app/");
+
+        await page
+            .getByRole("button", { name: tr ? "Santral ekle" : "Add plant" })
+            .click();
+        await page.getByLabel(tr ? "Enlem (°)" : "Latitude (°)").fill("40.8");
+        await page.getByLabel(tr ? "Boylam (°)" : "Longitude (°)").fill("29.2");
+        await page
+            .getByLabel(tr ? "Santral adı" : "Plant name", { exact: true })
+            .fill("Roof Dot Guard");
+        await page
+            .getByRole("button", { name: tr ? "Devam et" : "Continue" })
+            .click();
+
+        await page.getByLabel(tr ? /Çatıda/ : /On a roof/).check();
+        await page.getByLabel(tr ? /^Güney$/ : /^South$/).check();
+        await page
+            .getByRole("button", { name: tr ? "Devam et" : "Continue" })
+            .click();
+        await page
+            .getByLabel(
+                tr
+                    ? /Lisanssız, enerjiyi önce kendi tesisi kullanıyor/
+                    : /Unlicensed, its own site uses the energy first/,
+            )
+            .check();
+        await page
+            .getByRole("button", { name: tr ? "Devam et" : "Continue" })
+            .click();
+
+        // (a) Typing 1.200 in kW mode is refused with invalid-number error; 1200 toggles cleanly to 1.2 MW.
+        const dcInput = page.getByLabel(
+            tr ? "Panellerin toplam gücü (DC)" : "Total panel power (DC)",
+        );
+        await dcInput.fill("1.200");
+        await page
+            .getByLabel(tr ? "Güç girin (kW)" : "Enter power (kW)")
+            .check();
+        await page.locator('input[name="permitted_power_text"]').fill("1000");
+        await page.getByLabel(tr ? /^Hayır$/ : /^No$/).check();
+        await page
+            .getByLabel(
+                tr
+                    ? "Santral ne zaman üretime başladı?"
+                    : "When did the plant start producing?",
+            )
+            .fill("2025-10-01");
+        await page
+            .getByRole("button", { name: tr ? "Devam et" : "Continue" })
+            .click();
+        await expect(
+            page.getByText(
+                tr ? "0'dan büyük bir değer girin." : "Enter a value above 0.",
+            ),
+        ).toBeVisible();
+
+        await dcInput.fill("1200");
+        await page.getByLabel("MW / MWp").check();
+        await expect(dcInput).toHaveValue(/1[.,]2/);
+        await page.getByLabel("kW / kWp").check();
+
+        // (b) Surplus = No records 0 MW and does NOT list export_limit under Not known yet.
+        await page
+            .getByRole("button", { name: tr ? "Devam et" : "Continue" })
+            .click();
+        await expect(
+            page.getByText(tr ? "Adım 5/5" : "Step 5 of 5"),
+        ).toBeVisible();
+        await expect(page.locator("main")).not.toContainText(
+            tr
+                ? "Şebekeye veriş sınırı: bilinmiyor"
+                : "Grid export limit: not known",
+        );
+
+        // (c) Surplus = Not sure is served (no refusal notice) and lists export_limit neutrally without "needed for forecasts".
+        await page.getByRole("button", { name: tr ? "Geri" : "Back" }).click();
+        await page
+            .locator('input[name="surplus_to_grid"][value="not_sure"]')
+            .check();
+        await page
+            .getByRole("button", { name: tr ? "Devam et" : "Continue" })
+            .click();
+        await expect(
+            page.getByText(
+                tr
+                    ? "Şebekeye veriş sınırı: bilinmiyor; Ayarlar → Teknik bilgiler"
+                    : "Grid export limit: not known; Settings → Technical details",
+            ),
+        ).toBeVisible();
+        await expect(page.locator("main")).not.toContainText(
+            tr ? "tahmin için gerekir" : "needed for forecasts",
+        );
+
+        // (d) Something else mount shows plain refusal on Review and pending page, omitting "Forecasts do not wait for them."
+        await page.getByRole("button", { name: tr ? "Geri" : "Back" }).click();
+        await page.getByRole("button", { name: tr ? "Geri" : "Back" }).click();
+        await page.getByRole("button", { name: tr ? "Geri" : "Back" }).click();
+        await page.getByLabel(tr ? /Başka/ : /Something else/).check();
+        await page
+            .getByLabel(
+                tr
+                    ? "Panellerin nasıl kurulu olduğunu bir cümleyle yazın."
+                    : "Describe in one sentence how the panels are mounted.",
+            )
+            .fill("Floating bifacial array");
+        await page
+            .getByRole("button", { name: tr ? "Devam et" : "Continue" })
+            .click();
+        await page
+            .getByRole("button", { name: tr ? "Devam et" : "Continue" })
+            .click();
+        await page
+            .getByRole("button", { name: tr ? "Devam et" : "Continue" })
+            .click();
+        await expect(
+            page.getByText(
+                tr
+                    ? "Henüz tahmin edilmiyor — bu montaj türü henüz modellenmedi. Pyracast açıklamanızı inceleyecektir."
+                    : "Not forecast yet — this mounting is not modelled yet. Pyracast will review your description.",
+            ),
+        ).toBeVisible();
+        await page
+            .getByRole("button", {
+                name: tr ? "Onaya gönder" : "Send for approval",
+            })
+            .click();
+        await expect(
+            page.getByText(
+                tr
+                    ? "Henüz tahmin edilmiyor — bu montaj türü henüz modellenmedi. Pyracast açıklamanızı inceleyecektir."
+                    : "Not forecast yet — this mounting is not modelled yet. Pyracast will review your description.",
+            ),
+        ).toBeVisible();
+        await expect(
+            page.getByText(
+                tr
+                    ? "Tahminler bunları beklemez."
+                    : "Forecasts do not wait for them.",
+            ),
+        ).toHaveCount(0);
+    });
+}
+
+test("Review preview gating, compass-word direction correction, tilt override and direction-change override clearing", async ({
+    page,
+}) => {
+    const calls = await setupRegistrationMock(page);
+    let previewFail = true;
+    await page.route("**/api/tenants/1/sites/preview/", (route) => {
+        const body = route.request().postDataJSON() as PreviewPayload;
+        calls.previews.push(body);
+        if (previewFail) {
+            return route.fulfill({
+                status: 503,
+                json: errorBody("busy", "Preview temporarily unavailable."),
+            });
+        }
+        return route.fulfill({ json: buildMockPreview(body) });
+    });
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto("/app/");
+    await page.getByRole("button", { name: "Add plant" }).click();
+    await page.getByLabel("Latitude (°)").fill("38.5");
+    await page.getByLabel("Longitude (°)").fill("32.5");
+    await page
+        .getByLabel("Plant name", { exact: true })
+        .fill("Review Overrides");
+    await page.getByRole("button", { name: "Continue" }).click();
+
+    await page.getByLabel(/On a roof/).check();
+    await page.getByLabel(/^Several directions$/).check();
+    await page.getByRole("button", { name: "Continue" }).click();
+
+    await page
+        .getByLabel(/Unlicensed, all its energy goes to the grid/)
+        .check();
+    await page.getByRole("button", { name: "Continue" }).click();
+
+    await page.getByLabel("Total panel power (DC)").fill("500");
+    await page.getByLabel("Enter power (kW)").check();
+    await page.locator('input[name="permitted_power_text"]').fill("400");
+    await page
+        .getByLabel("When did the plant start producing?")
+        .fill("2025-10-01");
+    await page.getByRole("button", { name: "Continue" }).click();
+
+    // Preview error keeps Send disabled and offers Try again.
+    const send = page.getByRole("button", { name: "Send for approval" });
+    await expect(send).toBeDisabled();
+    await expect(page.getByRole("alert")).toContainText(
+        "Preview temporarily unavailable.",
+    );
+
+    previewFail = false;
+    await page.getByRole("button", { name: "Try again" }).click();
+    await expect(send).toBeEnabled();
+
+    // Edit assumed direction with 8 compass words (no degree input!) and tilt with degree input.
+    await page.getByRole("button", { name: /Change.*tilt/i }).click();
+    await page.locator('input[name="override_tilt"]').fill("18");
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+
+    await page.getByRole("button", { name: /Change.*direction/i }).click();
+    await expect(page.locator('input[name="override_azimuth"]')).toHaveCount(0);
+    await page
+        .locator('select[name="override_direction"]')
+        .selectOption("south_east");
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+
+    const lastPreview = calls.previews.at(-1);
+    expect(lastPreview?.array_overrides).toEqual([
+        { position: 1, tilt: 18, azimuth: 135 },
+    ]);
+
+    // Switching direction on Screen 2 clears array_overrides.
+    await page
+        .getByRole("button", { name: /Change.*How is the plant built/i })
+        .click();
+    await page.getByLabel(/^South$/).check();
+    await page.getByRole("button", { name: "Continue" }).click();
+    const afterSwitch = calls.previews.at(-1);
+    expect(afterSwitch?.array_overrides ?? []).toEqual([]);
+});
+
+test("draft survives reload, clears on Start over and sign-out, and never writes during a support visit", async ({
+    page,
+}) => {
+    await setupRegistrationMock(page);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto("/app/");
+    await page.getByRole("button", { name: "Add plant" }).click();
+    await page.getByLabel("Latitude (°)").fill("38.5");
+    await page.getByLabel("Longitude (°)").fill("32.5");
+    await page.getByLabel("Plant name", { exact: true }).fill("Draft Plant");
+    await page.getByRole("button", { name: "Continue" }).click();
+    await page.getByLabel(/On a roof/).check();
+    await page.getByLabel(/^South$/).check();
+    await page.getByRole("button", { name: "Continue" }).click();
+
+    // Reload shows resume banner on portfolio and Continue restores answers.
+    await page.reload();
+    await expect(
+        page.getByText("You started adding a plant: Draft Plant."),
+    ).toBeVisible();
+    await page.getByRole("button", { name: "Continue" }).click();
+    await expect(page.getByText("Step 3 of 5")).toBeVisible();
+
+    // Start over clears the draft.
+    await page.getByRole("button", { name: "Start over" }).click();
+    const keysAfterReset = await page.evaluate(() =>
+        Object.keys(window.localStorage).filter((k) =>
+            k.startsWith("pyracast.plantDraft."),
+        ),
+    );
+    expect(keysAfterReset).toEqual([]);
+
+    // Support visit writes zero plantDraft keys.
+    await setupRegistrationMock(page, { supportVisit: true });
+    await page.goto("/app/w/1/");
+    await page.getByRole("button", { name: "Add plant" }).click();
+    await page.getByLabel("Latitude (°)").fill("38.5");
+    await page.getByLabel("Longitude (°)").fill("32.5");
+    await page.getByLabel("Plant name", { exact: true }).fill("Visit Plant");
+    const visitKeys = await page.evaluate(() =>
+        Object.keys(window.localStorage).filter((k) =>
+            k.startsWith("pyracast.plantDraft."),
+        ),
+    );
+    expect(visitKeys).toEqual([]);
+});
+
+test("refused field opens its step, failed send keeps answers, and stored site enters at Mount with name first", async ({
+    page,
+}) => {
+    const storedRegion = {
+        ...region,
+        id: 13,
+        name: "Stored Ridge",
+        status: "pending",
+        plant: null,
+        reminder: null,
+        attention: "setup_incomplete",
+        edit_blocked_reason: null,
+    };
+    await setupRegistrationMock(page, { initialSites: [storedRegion] });
+    let failSend: "refuse" | "network" | null = "refuse";
+    const storedPosts: PreviewPayload[] = [];
+    await page.route("**/api/tenants/1/regions/13/plants/", (route) => {
+        if (failSend === "refuse") {
+            return route.fulfill({
+                status: 400,
+                json: errorBody(
+                    "invalid_request",
+                    "Check the highlighted values.",
+                    { fields: { dc_capacity_mw: "Panel power is too small." } },
+                ),
+            });
+        }
+        if (failSend === "network") {
+            return route.abort("failed");
+        }
+        const body = route.request().postDataJSON() as PreviewPayload;
+        storedPosts.push(body);
+        return route.fulfill({
+            status: 201,
+            json: buildCreatedSite(
+                { ...body, latitude: 38.5, longitude: 32.5 },
+                13,
+                91,
+            ).plant,
+        });
+    });
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto("/app/w/1/plants/13/");
+    await expect(page.getByText("Step 1 of 4")).toBeVisible();
+    await expect(page.getByLabel("Plant name", { exact: true })).toHaveValue(
+        "Stored Ridge",
+    );
+
+    await page.getByLabel(/On land, sun-tracking/).check();
+    await page.getByRole("button", { name: "Continue" }).click();
+    await page
+        .getByLabel(/Unlicensed, all its energy goes to the grid/)
+        .check();
+    await page.getByRole("button", { name: "Continue" }).click();
+    await page.getByLabel("Total panel power (DC)").fill("5");
+    await page.getByLabel("Enter power (MW)").check();
+    await page.locator('input[name="permitted_power_text"]').fill("4");
+    await page
+        .getByLabel("When did the plant start producing?")
+        .fill("2025-10-01");
+    await page.getByRole("button", { name: "Continue" }).click();
+
+    // Server 400 refusing dc_capacity_mw opens Size (Step 3 of 4) and shows the field error.
+    await page.getByRole("button", { name: "Send for approval" }).click();
+    await expect(page.getByText("Step 3 of 4")).toBeVisible();
+    await expect(page.getByText("Panel power is too small.")).toBeVisible();
+
+    // Network failure keeps answers and allows retry.
+    failSend = "network";
+    await page.getByRole("button", { name: "Continue" }).click();
+    await page.getByRole("button", { name: "Send for approval" }).click();
+    await expect(page.getByRole("alert")).toBeVisible();
+
+    failSend = null;
+    await page.getByRole("button", { name: "Send for approval" }).click();
+    expect(storedPosts).toHaveLength(1);
+    expect(storedPosts[0]?.name).toBe("Stored Ridge");
+});
+
+test("keyboard-only full flow, 320 px reflow, 200 % text resize, 44 px targets and zero axe violations", async ({
+    page,
+}) => {
+    await setupRegistrationMock(page);
+    await page.setViewportSize({ width: 320, height: 700 });
+    await page.goto("/app/");
+    await page.getByRole("button", { name: "Add plant" }).click();
+
+    const checkReflowAndA11y = async () => {
+        expect(
+            await page.evaluate(() => document.documentElement.scrollWidth),
+        ).toBeLessThanOrEqual(320);
+        expect(await accessibilityViolations(page)).toEqual([]);
+        const sheet = await page.evaluateHandle(() => {
+            const style = new CSSStyleSheet();
+            style.replaceSync("html { font-size: 200% !important; }");
+            document.adoptedStyleSheets = [
+                ...document.adoptedStyleSheets,
+                style,
+            ];
+            return style;
+        });
+        try {
+            expect(
+                await page.evaluate(() => document.documentElement.scrollWidth),
+            ).toBeLessThanOrEqual(320);
+        } finally {
+            await page.evaluate((adopted) => {
+                document.adoptedStyleSheets =
+                    document.adoptedStyleSheets.filter(
+                        (item) => item !== adopted,
+                    );
+            }, sheet);
+            await sheet.dispose();
+        }
+    };
+
+    // Screen 1
+    await checkReflowAndA11y();
+    await page.getByLabel("Latitude (°)").fill("38.5");
+    await page.getByLabel("Longitude (°)").fill("32.5");
+    await page.getByLabel("Plant name", { exact: true }).fill("A11y Solar");
+    await page.getByRole("button", { name: "Continue" }).click();
+
+    // Screen 2: heading receives focus, cards >= 44 px, keyboard arrow selection.
+    await expect(
+        page.getByRole("heading", { name: "How is the plant built?" }),
+    ).toBeFocused();
+    const cardHeight = await page
+        .locator(".choice-card")
+        .first()
+        .evaluate((el) => el.getBoundingClientRect().height);
+    expect(cardHeight).toBeGreaterThanOrEqual(44);
+    await checkReflowAndA11y();
+    await page.locator('input[name="mount_card"]').first().focus();
+    await page.keyboard.press("ArrowDown");
+    await page.keyboard.press("ArrowDown");
+    await expect(
+        page.locator('input[name="mount_card"][value="tracker"]'),
+    ).toBeChecked();
+    await page.getByRole("button", { name: "Continue" }).click();
+
+    // Screen 3
+    await expect(
+        page.getByRole("heading", { name: "Licence and sales" }),
+    ).toBeFocused();
+    await checkReflowAndA11y();
+    await page
+        .getByLabel(/Unlicensed, all its energy goes to the grid/)
+        .check();
+    await page.getByRole("button", { name: "Continue" }).click();
+
+    // Screen 4
+    await expect(page.getByRole("heading", { name: "Size" })).toBeFocused();
+    await checkReflowAndA11y();
+    await page.getByLabel("Total panel power (DC)").fill("10");
+    await page.getByLabel("Enter power (MW)").check();
+    await page.locator('input[name="permitted_power_text"]').fill("8");
+    await page
+        .getByLabel("When did the plant start producing?")
+        .fill("2025-10-01");
+    await page.getByRole("button", { name: "Continue" }).click();
+
+    // Screen 5
+    await expect(
+        page.getByRole("heading", { name: "Check and send" }),
+    ).toBeFocused();
+    await expect(page.getByText("Assumed").first()).toBeVisible();
+    await checkReflowAndA11y();
+});

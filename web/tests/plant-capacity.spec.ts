@@ -1599,3 +1599,193 @@ test("read-only technical details use the Turkish inverter wording", async ({
         page.getByText("İnverter gücü", { exact: true }),
     ).toBeVisible();
 });
+
+for (const language of ["en", "tr"] as const) {
+    const tr = language === "tr";
+
+    test(`unknown export limit is editable in CapacityEditor, pending page shows positive-below-AC and role-gated missing-AC notices (${language})`, async ({
+        page,
+    }) => {
+        const unknownRow: Row = {
+            ...current,
+            export_limit_mw: null,
+            inverter_capacity_mw: null,
+        };
+        let currentRows: Row[] = [unknownRow];
+        let currentReason: Schemas["PlantParametersOutput"]["forecast_unavailable_reason"] =
+            "unsupported_export_limit";
+        let currentBasis: Schemas["PlantParametersOutput"]["measurement_basis"] =
+            "net_export";
+        let role: "admin" | "viewer" = "admin";
+        let supportVisitEditing: boolean | undefined;
+
+        const account = await mockApi(page);
+        account.current = accountWith({ language_preference: language });
+        await page.route("**/api/session/", (route) =>
+            route.fulfill({
+                json: {
+                    ...sessionIdentity(account.current),
+                    language,
+                    ...(supportVisitEditing !== undefined
+                        ? {
+                              support: {
+                                  visit_id: 5,
+                                  tenant_id: 1,
+                                  workspace: "Sunfield Energy",
+                                  editing: supportVisitEditing,
+                                  ends_at: "2099-01-01T00:00:00Z",
+                              },
+                          }
+                        : {}),
+                },
+            }),
+        );
+        await page.route("**/api/tenants/", (route) =>
+            route.fulfill({
+                json: paged([
+                    tenantRow({ id: 1, name: "Sunfield Energy", role }),
+                ]),
+            }),
+        );
+        await page.route("**/api/tenants/1/sites/", (route) =>
+            route.fulfill({
+                json: paged([
+                    {
+                        ...region,
+                        status: "pending",
+                        plant: {
+                            ...snapshot(currentRows),
+                            current_configuration: null,
+                            parameters: {
+                                inverter_capacity_mw:
+                                    currentRows[0]?.inverter_capacity_mw ??
+                                    null,
+                                measurement_basis: currentBasis,
+                                mounting_type: "tracking",
+                                forecast_unavailable_reason: currentReason,
+                                production_start: "2025-10-01",
+                            },
+                        },
+                        reminder: null,
+                    },
+                ]),
+            }),
+        );
+
+        const capWrites: Operation[] = [];
+        await page.route("**/plants/21/capacity/", (route) => {
+            const body = route.request().postDataJSON() as Operation;
+            capWrites.push(body);
+            currentRows = [
+                {
+                    ...unknownRow,
+                    export_limit_mw: body.export_limit_mw ?? null,
+                },
+            ];
+            currentReason = null;
+            return route.fulfill({
+                json: {
+                    ...snapshot(currentRows, 4),
+                    current_configuration: null,
+                    parameters: {
+                        inverter_capacity_mw: null,
+                        measurement_basis: currentBasis,
+                        mounting_type: "tracking",
+                        forecast_unavailable_reason: null,
+                        production_start: "2025-10-01",
+                    },
+                },
+            });
+        });
+
+        // (a) Pending page shows Settings guidance for unknown limit (no "tell support"),
+        //     and Settings CapacityEditor allows replacing null with a positive value.
+        await page.goto("/app/w/1/plants/11/");
+        await expect(
+            page.getByText(
+                tr
+                    ? "Şebekeye veriş sınırı Ayarlar → Teknik bilgiler bölümünden girilene kadar henüz tahmin yapılmıyor."
+                    : "Forecasts are not yet available until the grid export limit is entered in Settings → Technical details.",
+            ),
+        ).toBeVisible();
+
+        await page.goto(settings);
+        // (c) Settings tracker labels and mailto link.
+        const details = page.locator("details").first();
+        await details.locator("summary").click();
+        await expect(details).toContainText(
+            tr ? "Zemin kaplama oranı" : "Ground coverage ratio",
+        );
+        await expect(details).toContainText(tr ? "kuzey-güney" : "north-south");
+        await expect(
+            page.locator('a[href="mailto:info@pyracast.app"]'),
+        ).toBeVisible();
+
+        const capacity = page.locator("section").filter({
+            has: page.getByRole("heading", {
+                name: tr ? "Kurulu güç" : "Capacity",
+                exact: true,
+            }),
+        });
+        await capacity.getByRole("button", { name: /MWp/ }).click();
+        const limitInput = capacity.locator('input[name="export_limit_mw"]');
+        await expect(limitInput).toBeVisible();
+        await expect(limitInput).toHaveValue("");
+        await limitInput.fill("2.5");
+        await capacity
+            .getByRole("button", { name: tr ? "Kaydet" : "Save", exact: true })
+            .click();
+        expect(capWrites).toHaveLength(1);
+        expect(capWrites[0]?.export_limit_mw).toBe(2.5);
+
+        // (b) Positive export limit below inverter capacity shows main's unsupported_export_limit notice.
+        currentBasis = "ac_generation";
+        currentRows = [
+            { ...current, export_limit_mw: 1.0, inverter_capacity_mw: 1.2 },
+        ];
+        currentReason = "unsupported_export_limit";
+        await page.goto("/app/w/1/plants/11/");
+        await expect(
+            page.getByText(
+                tr
+                    ? "Bu şebekeye veriş sınırı için henüz tahmin yapılmıyor."
+                    : "Forecasts are not yet available for this export limit.",
+                { exact: true },
+            ),
+        ).toBeVisible();
+
+        // (d) Missing inverter capacity on pending page selects via useWorkspaceCapabilities().write.
+        currentRows = [
+            { ...current, export_limit_mw: null, inverter_capacity_mw: null },
+        ];
+        currentReason = "missing_inverter_capacity";
+        const actionable = tr
+            ? "Bu ölçüm noktasında tahmin almak için inverter gücünü girin."
+            : "Enter the inverter capacity to receive forecasts for this meter point.";
+        const readonly = tr
+            ? "Çalışma alanı yöneticisi inverter gücünü girdiğinde tahminler başlar."
+            : "Forecasts start once the workspace administrator enters the inverter capacity.";
+
+        for (const scenario of [
+            {
+                nextRole: "admin" as const,
+                visitEdit: undefined,
+                want: actionable,
+            },
+            {
+                nextRole: "viewer" as const,
+                visitEdit: undefined,
+                want: readonly,
+            },
+            { nextRole: "admin" as const, visitEdit: false, want: readonly },
+            { nextRole: "admin" as const, visitEdit: true, want: actionable },
+        ]) {
+            role = scenario.nextRole;
+            supportVisitEditing = scenario.visitEdit;
+            await page.goto("/app/w/1/plants/11/");
+            await expect(
+                page.getByText(scenario.want, { exact: true }),
+            ).toBeVisible();
+        }
+    });
+}

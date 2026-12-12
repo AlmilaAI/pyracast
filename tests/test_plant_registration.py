@@ -1,0 +1,922 @@
+import json
+from typing import Any
+
+import pytest
+from django.contrib.auth.models import User
+from django.test import Client
+from django.utils import timezone
+
+from pyracast.accounts.authorization import Member as WorkspaceMember
+from pyracast.accounts.models import Membership, SupportChange, Tenant, WorkspaceRole
+from pyracast.forecast_method.contract import DatedLayout
+from pyracast.forecast_method.method import OPEN_BLEND_V2_TRACKER
+from pyracast.metering.models import PlantCodeProposal
+from pyracast.method_forecasts.inputs import prepare_recorded_issue
+from pyracast.method_forecasts.runtime import deliver_method_issue
+from pyracast.orchestration.delivery_health import delivery_health
+from pyracast.plants.approval import approve_region
+from pyracast.plants.capacity import capacity_rows, current_capacity
+from pyracast.plants.layout import layout_refusal
+from pyracast.plants.models import (
+    MethodIssue,
+    Plant,
+    PlantCapacity,
+    PlantCapacityArray,
+    PlantCapacityRow,
+    PlantMethodFacts,
+    PlantRegime,
+    PlantRegimeEvidence,
+    PlantRegimeRow,
+    PlantSubmission,
+)
+from pyracast.plants.regime import plant_regime
+from pyracast.regions.models import Region
+from pyracast.regions.operations import submit_region
+from tests.support.api import verified_admin
+from tests.support.domain import NOW
+from tests.support.hosted_weather import POINT
+from tests.support.method_issues import HISTORY_FROM, fake_version
+from tests.support.morning import AFTER, HOUR, REFERENCE, TICK, TODAY, TOMORROW, Morning
+from tests.support.morning import morning as morning
+from tests.support.support_visits import editing_on, operator_in_visit, support_headers
+
+pytestmark = pytest.mark.django_db(transaction=True)
+
+
+def _tenant_clients(prefix: str) -> tuple[Tenant, User, Client, User, Client]:
+    tenant = Tenant.objects.create(name=f"{prefix} Energy")
+    admin = User.objects.create(username=f"{prefix}-admin", email=f"{prefix}-admin@example.test")
+    viewer = User.objects.create(username=f"{prefix}-viewer", email=f"{prefix}-viewer@example.test")
+    Membership.objects.create(tenant=tenant, user=admin, role=WorkspaceRole.ADMIN)
+    Membership.objects.create(tenant=tenant, user=viewer, role=WorkspaceRole.VIEWER)
+    admin_client = Client()
+    admin_client.force_login(admin)
+    viewer_client = Client()
+    viewer_client.force_login(viewer)
+    return tenant, admin, admin_client, viewer, viewer_client
+
+
+def _registration_payload(**overrides: Any) -> dict[str, Any]:
+    payload: dict[str, Any] = {
+        "name": "Steppe Solar",
+        "latitude": 38.5,
+        "longitude": 32.5,
+        "mount_card": "tracker",
+        "licence_choice": "licensed",
+        "seller": "self",
+        "dc_capacity_mw": 12.0,
+        "permitted_power_mw": 10.0,
+        "production_start": "2025-10-01",
+        "site_equipment": "none",
+    }
+    payload.update(overrides)
+    return payload
+
+
+def _row_counts(tenant: Tenant) -> dict[str, int]:
+    return {
+        "regions": Region.objects.filter(tenant=tenant).count(),
+        "plants": Plant.objects.filter(region__tenant=tenant).count(),
+        "submissions": PlantSubmission.objects.filter(plant__region__tenant=tenant).count(),
+        "capacities": PlantCapacity.objects.filter(plant__region__tenant=tenant).count(),
+        "capacity_rows": PlantCapacityRow.objects.filter(
+            capacity__plant__region__tenant=tenant
+        ).count(),
+        "arrays": PlantCapacityArray.objects.filter(
+            row__capacity__plant__region__tenant=tenant
+        ).count(),
+        "regimes": PlantRegime.objects.filter(plant__region__tenant=tenant).count(),
+        "regime_rows": PlantRegimeRow.objects.filter(regime__plant__region__tenant=tenant).count(),
+        "code_proposals": PlantCodeProposal.objects.filter(plant__region__tenant=tenant).count(),
+    }
+
+
+def test_registration_is_one_atomic_transaction(monkeypatch: pytest.MonkeyPatch) -> None:
+    tenant, admin, client, _, _ = _tenant_clients("atomic")
+    sites_url = f"/api/tenants/{tenant.pk}/sites/"
+
+    # (a) Valid control payload succeeds and writes every record.
+    ok = client.post(
+        sites_url,
+        json.dumps(_registration_payload(name="Control Tracker", latitude=38.1, longitude=32.1)),
+        content_type="application/json",
+    )
+    assert ok.status_code == 201, ok.content
+    assert _row_counts(tenant) == {
+        "regions": 1,
+        "plants": 1,
+        "submissions": 1,
+        "capacities": 1,
+        "capacity_rows": 1,
+        "arrays": 1,
+        "regimes": 1,
+        "regime_rows": 1,
+        "code_proposals": 0,
+    }
+    baseline_counts = _row_counts(tenant)
+
+    # (b) Refused variants return HTTP 400 on the exact refused field key and write zero rows.
+    refused_cases: list[tuple[dict[str, Any], str]] = [
+        ({"seller": "incumbent_supplier"}, "seller"),
+        ({"seller": "other", "seller_other": "   "}, "seller_other"),
+        (
+            {
+                "licence_choice": "unlicensed_all_grid",
+                "seller": "incumbent_supplier",
+            },
+            "seller",
+        ),
+        (
+            {
+                "licence_choice": "unlicensed_own_site",
+                "seller": None,
+                "surplus_to_grid": "yes",
+                "eic": "48W0000000001234",
+            },
+            "eic",
+        ),
+        ({"permitted_power_mw": 0}, "permitted_power_mw"),
+    ]
+    for index, (overrides, expected_field) in enumerate(refused_cases, start=1):
+        res = client.post(
+            sites_url,
+            json.dumps(
+                _registration_payload(
+                    name=f"Refused {index}",
+                    latitude=38.2 + index * 0.05,
+                    longitude=32.2,
+                    **overrides,
+                )
+            ),
+            content_type="application/json",
+        )
+        assert res.status_code == 400, (expected_field, res.content)
+        fields = res.json().get("fields", {})
+        assert expected_field in fields, (expected_field, res.json())
+        assert _row_counts(tenant) == baseline_counts
+
+    # (c) Failure inside declare_initial_regime rolls back region, plant, submission and capacity.
+    reached = False
+
+    def boom(*args: Any, **kwargs: Any) -> Any:
+        nonlocal reached
+        reached = True
+        raise RuntimeError("injected regime failure")
+
+    monkeypatch.setattr("pyracast.plants.operations.declare_initial_regime", boom)
+    crash_client = Client(raise_request_exception=False)
+    crash_client.force_login(admin)
+    crashed = crash_client.post(
+        sites_url,
+        json.dumps(_registration_payload(name="Rollback Site", latitude=39.4, longitude=33.4)),
+        content_type="application/json",
+    )
+    assert crashed.status_code == 500
+    assert reached is True
+    assert _row_counts(tenant) == baseline_counts
+    monkeypatch.undo()
+
+    # Repeat (a), (b) and (c) on a stored site without a plant: POST /regions/{id}/plants/.
+    stored_region = submit_region(
+        WorkspaceMember(admin), tenant.pk, name="Stored Site", latitude=39.8, longitude=33.8
+    )
+    plants_url = f"/api/tenants/{tenant.pk}/regions/{stored_region.pk}/plants/"
+    before_stored = _row_counts(tenant)
+
+    def stored_payload(**overrides: Any) -> dict[str, Any]:
+        payload = _registration_payload(**overrides)
+        payload.pop("latitude", None)
+        payload.pop("longitude", None)
+        return payload
+
+    for overrides, expected_field in refused_cases:
+        res = client.post(
+            plants_url,
+            json.dumps(stored_payload(**overrides)),
+            content_type="application/json",
+        )
+        assert res.status_code == 400, (expected_field, res.content)
+        assert expected_field in res.json().get("fields", {}), (expected_field, res.json())
+        assert _row_counts(tenant) == before_stored
+
+    reached = False
+    monkeypatch.setattr("pyracast.plants.operations.declare_initial_regime", boom)
+    crashed_stored = crash_client.post(
+        plants_url,
+        json.dumps(stored_payload(name="Rollback Stored")),
+        content_type="application/json",
+    )
+    assert crashed_stored.status_code == 500
+    assert reached is True
+    assert _row_counts(tenant) == before_stored
+    monkeypatch.undo()
+
+    ok_stored = client.post(
+        plants_url,
+        json.dumps(stored_payload(name="Stored Plant Complete")),
+        content_type="application/json",
+    )
+    assert ok_stored.status_code == 201, ok_stored.content
+    assert ok_stored.json()["region_id"] == stored_region.pk
+    assert ok_stored.json()["parameters"]["measurement_basis"] == "net_export"
+    assert _row_counts(tenant)["plants"] == before_stored["plants"] + 1
+    assert _row_counts(tenant)["regime_rows"] == before_stored["regime_rows"] + 1
+
+
+def test_registered_tracker_matches_method_serving_and_outputs(morning: Morning) -> None:
+    tenant, _, client, _, _ = _tenant_clients("tracker-parity")
+    sites_url = f"/api/tenants/{tenant.pk}/sites/"
+    # Register a licensed tracker with the same initial capacities & location as morning.plant.
+    res = client.post(
+        sites_url,
+        json.dumps(
+            _registration_payload(
+                name="Registered Tracker",
+                latitude=POINT.latitude,
+                longitude=POINT.longitude,
+                dc_capacity_mw=100.0,
+                permitted_power_mw=76.0,
+                production_start=HISTORY_FROM.isoformat(),
+                site_equipment="none",
+            )
+        ),
+        content_type="application/json",
+    )
+    assert res.status_code == 201, res.content
+    site_body = res.json()
+    params = site_body["plant"]["parameters"]
+    assert params["measurement_basis"] == "net_export"
+    assert params["forecast_unavailable_reason"] is None
+    assert "forecast_available" not in params
+
+    region = Region.objects.get(pk=site_body["id"])
+    plant = Plant.objects.get(region=region)
+    read_back = client.get(f"/api/tenants/{tenant.pk}/regions/{region.pk}/plants/").json()[
+        "results"
+    ][0]
+    assert read_back["parameters"]["measurement_basis"] == "net_export"
+    assert read_back["parameters"]["forecast_unavailable_reason"] is None
+    assert "forecast_available" not in read_back["parameters"]
+
+    rows = capacity_rows(current_capacity(plant.pk))
+    assert layout_refusal(rows, "net_export") is None
+
+    # Approve and enroll the newly registered tracker alongside morning.plant.
+    PlantRegimeEvidence.objects.create(
+        plant=plant,
+        kind="epdk_licence",
+        reference="EU-PARITY-1",
+        note="",
+        checked_by=morning.system.admin,
+        checked_at=REFERENCE - HOUR,
+    )
+    approve_region(
+        morning.system.admin,
+        region.pk,
+        None,
+        REFERENCE - HOUR,
+        verified_market_code=False,
+    )
+    plant.refresh_from_db()
+    PlantMethodFacts.objects.create(
+        latitude=POINT.latitude,
+        longitude=POINT.longitude,
+        plant=plant,
+        revision=1,
+        altitude_m=morning.facts.altitude_m,
+        history_from=HISTORY_FROM,
+        recorded_at=REFERENCE - HOUR,
+        actor=morning.system.admin,
+        reason="Match baseline tracker facts",
+    )
+
+    morning.now = REFERENCE - HOUR
+    morning.hold_previous()
+    fake_version(morning.monkeypatch)
+    morning.cycle(REFERENCE + TICK, deliver=False)
+    for job in (morning.job(),):
+        deliver_method_issue(job.pk)
+    from pyracast.method_forecasts.models import MethodSlotJob
+
+    registered_job = MethodSlotJob.objects.get(plant=plant, slot_at=REFERENCE)
+    deliver_method_issue(registered_job.pk)
+
+    registered_issues = list(MethodIssue.objects.filter(plant=plant).order_by("target_date"))
+    assert [(row.target_date, row.version, row.status) for row in registered_issues] == [
+        (TODAY, "open-blend-v2", "issued"),
+        (TOMORROW, "open-blend-v2", "issued"),
+        (AFTER, "open-blend-v2", "issued"),
+    ]
+    prepared = prepare_recorded_issue(registered_issues[1])
+    assert prepared.inputs.plant.layouts_by_date == (
+        DatedLayout(HISTORY_FROM, (OPEN_BLEND_V2_TRACKER,)),
+    )
+
+
+def test_registration_power_surplus_basis_seller_and_equipment_matrix(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
+    tenant, _, client, _, _ = _tenant_clients("matrix")
+    preview_url = f"/api/tenants/{tenant.pk}/sites/preview/"
+    sites_url = f"/api/tenants/{tenant.pk}/sites/"
+
+    # All licence/power/surplus combinations on a declared-direction roof plant.
+    matrix: list[dict[str, Any]] = [
+        {
+            "licence_choice": "licensed",
+            "seller": "self",
+            "permitted_power_mw": 5.0,
+            "surplus_to_grid": None,
+            "basis": "net_export",
+            "ac": None,
+            "ac_assumed": False,
+            "limit": 5.0,
+            "limit_assumed": False,
+            "consumer": None,
+            "stored_seller": "self",
+            "seller_source": "declared",
+            "not_known": ["market_code"],
+        },
+        {
+            "licence_choice": "licensed",
+            "seller": "self",
+            "permitted_power_mw": None,
+            "surplus_to_grid": None,
+            "basis": "net_export",
+            "ac": None,
+            "ac_assumed": False,
+            "limit": None,
+            "limit_assumed": False,
+            "consumer": None,
+            "stored_seller": "self",
+            "seller_source": "declared",
+            "not_known": ["export_limit", "market_code"],
+        },
+        {
+            "licence_choice": "unlicensed_all_grid",
+            "seller": None,
+            "permitted_power_mw": 5.0,
+            "surplus_to_grid": None,
+            "basis": "net_export",
+            "ac": None,
+            "ac_assumed": False,
+            "limit": 5.0,
+            "limit_assumed": False,
+            "consumer": False,
+            "stored_seller": "incumbent_supplier",
+            "seller_source": "assumed",
+            "not_known": [],
+        },
+        {
+            "licence_choice": "unlicensed_all_grid",
+            "seller": None,
+            "permitted_power_mw": None,
+            "surplus_to_grid": None,
+            "basis": "net_export",
+            "ac": None,
+            "ac_assumed": False,
+            "limit": None,
+            "limit_assumed": False,
+            "consumer": False,
+            "stored_seller": "incumbent_supplier",
+            "seller_source": "assumed",
+            "not_known": ["export_limit"],
+        },
+        {
+            "licence_choice": "unlicensed_own_site",
+            "seller": None,
+            "permitted_power_mw": 2.0,
+            "surplus_to_grid": "yes",
+            "basis": "ac_generation",
+            "ac": 2.0,
+            "ac_assumed": True,
+            "limit": 2.0,
+            "limit_assumed": True,
+            "consumer": True,
+            "stored_seller": "incumbent_supplier",
+            "seller_source": "assumed",
+            "not_known": [],
+        },
+        {
+            "licence_choice": "unlicensed_own_site",
+            "seller": None,
+            "permitted_power_mw": 2.0,
+            "surplus_to_grid": "no",
+            "basis": "ac_generation",
+            "ac": 2.0,
+            "ac_assumed": True,
+            "limit": 0.0,
+            "limit_assumed": False,
+            "consumer": True,
+            "stored_seller": "none",
+            "seller_source": "assumed",
+            "not_known": [],
+        },
+        {
+            "licence_choice": "unlicensed_own_site",
+            "seller": None,
+            "permitted_power_mw": 2.0,
+            "surplus_to_grid": "not_sure",
+            "basis": "ac_generation",
+            "ac": 2.0,
+            "ac_assumed": True,
+            "limit": None,
+            "limit_assumed": False,
+            "consumer": True,
+            "stored_seller": "incumbent_supplier",
+            "seller_source": "assumed",
+            "not_known": ["export_limit"],
+        },
+        {
+            "licence_choice": "unlicensed_own_site",
+            "seller": None,
+            "permitted_power_mw": None,
+            "surplus_to_grid": "yes",
+            "basis": "ac_generation",
+            "ac": None,
+            "ac_assumed": False,
+            "limit": None,
+            "limit_assumed": False,
+            "consumer": True,
+            "stored_seller": "incumbent_supplier",
+            "seller_source": "assumed",
+            "not_known": ["inverter_capacity", "export_limit"],
+        },
+        {
+            "licence_choice": "unlicensed_own_site",
+            "seller": None,
+            "permitted_power_mw": None,
+            "surplus_to_grid": "no",
+            "basis": "ac_generation",
+            "ac": None,
+            "ac_assumed": False,
+            "limit": 0.0,
+            "limit_assumed": False,
+            "consumer": True,
+            "stored_seller": "none",
+            "seller_source": "assumed",
+            "not_known": ["inverter_capacity"],
+        },
+        {
+            "licence_choice": "unlicensed_own_site",
+            "seller": None,
+            "permitted_power_mw": None,
+            "surplus_to_grid": "not_sure",
+            "basis": "ac_generation",
+            "ac": None,
+            "ac_assumed": False,
+            "limit": None,
+            "limit_assumed": False,
+            "consumer": True,
+            "stored_seller": "incumbent_supplier",
+            "seller_source": "assumed",
+            "not_known": ["inverter_capacity", "export_limit"],
+        },
+    ]
+
+    for idx, case in enumerate(matrix, start=1):
+        payload = _registration_payload(
+            name=f"Matrix {idx}",
+            latitude=37.0 + idx * 0.05,
+            longitude=31.0,
+            mount_card="roof",
+            direction="south",
+            licence_choice=case["licence_choice"],
+            seller=case["seller"],
+            dc_capacity_mw=6.0,
+            permitted_power_mw=case["permitted_power_mw"],
+            surplus_to_grid=case["surplus_to_grid"],
+            site_equipment="none",
+        )
+        preview = client.post(preview_url, json.dumps(payload), content_type="application/json")
+        assert preview.status_code == 200, (idx, preview.content)
+        p_body = preview.json()
+        assert "forecast_available" not in p_body
+        assert p_body["measurement_basis"] == case["basis"]
+        assert p_body["measurement_basis_source"] == "assumed"
+        assert p_body["inverter_capacity_mw"] == case["ac"]
+        assert p_body["export_limit_mw"] == case["limit"]
+        assert p_body["seller"] == case["stored_seller"]
+        assert p_body["seller_source"] == case["seller_source"]
+        assert sorted(p_body["not_known"]) == sorted(case["not_known"])
+
+        created = client.post(sites_url, json.dumps(payload), content_type="application/json")
+        assert created.status_code == 201, (idx, created.content)
+        site_body = created.json()
+        plant_params = site_body["plant"]["parameters"]
+        assert "forecast_available" not in plant_params
+        assert plant_params["measurement_basis"] == case["basis"]
+
+        plant = Plant.objects.get(region_id=site_body["id"])
+        rows = capacity_rows(current_capacity(plant.pk))
+        expected_refusal = layout_refusal(rows, case["basis"])
+        expected_reason = expected_refusal.value if expected_refusal is not None else None
+        assert p_body["forecast_unavailable_reason"] == expected_reason
+        assert plant_params["forecast_unavailable_reason"] == expected_reason
+
+        row = rows[0]
+        assert row.inverter_capacity_mw == case["ac"]
+        assert (row.provenance.get("inverter_capacity_mw") == "assumed") is case["ac_assumed"]
+        assert row.export_limit_mw == case["limit"]
+        assert (row.provenance.get("export_limit_mw") == "assumed") is case["limit_assumed"]
+
+        regime = plant_regime(plant)
+        assert regime is not None
+        reg_row = regime[1][0]
+        assert reg_row.feeds_consumer_at_connection_point is case["consumer"]
+        assert reg_row.seller == case["stored_seller"]
+        assert reg_row.field_sources["seller"] == case["seller_source"]
+
+    # (e) permitted_power_mw = 0 is always refused on permitted_power_mw.
+    zero_refused = client.post(
+        sites_url,
+        json.dumps(
+            _registration_payload(
+                name="Zero Power",
+                latitude=38.9,
+                longitude=31.9,
+                permitted_power_mw=0,
+            )
+        ),
+        content_type="application/json",
+    )
+    assert zero_refused.status_code == 400
+    assert "permitted_power_mw" in zero_refused.json().get("fields", {})
+
+    # (f) unlicensed payload passing seller is refused on seller.
+    seller_refused = client.post(
+        sites_url,
+        json.dumps(
+            _registration_payload(
+                name="Unlicensed Seller",
+                latitude=38.95,
+                longitude=31.95,
+                licence_choice="unlicensed_all_grid",
+                seller="incumbent_supplier",
+            )
+        ),
+        content_type="application/json",
+    )
+    assert seller_refused.status_code == 400
+    assert "seller" in seller_refused.json().get("fields", {})
+
+    # (g) All four site_equipment values on both net_export and ac_generation.
+    equipment_expectations = (
+        ("none", False, False, None, None),
+        (
+            "storage",
+            True,
+            False,
+            "unsupported_site_equipment",
+            "unsupported_site_equipment",
+        ),
+        (
+            "other_generation",
+            False,
+            True,
+            "unsupported_site_equipment",
+            None,
+        ),
+        (
+            "both",
+            True,
+            True,
+            "unsupported_site_equipment",
+            "unsupported_site_equipment",
+        ),
+    )
+    for idx, (equip, exp_storage, exp_other, net_reason, ac_reason) in enumerate(
+        equipment_expectations, start=1
+    ):
+        net_res = client.post(
+            sites_url,
+            json.dumps(
+                _registration_payload(
+                    name=f"Equip Net {equip}",
+                    latitude=39.0 + idx * 0.05,
+                    longitude=34.0,
+                    mount_card="tracker",
+                    licence_choice="licensed",
+                    seller="self",
+                    site_equipment=equip,
+                )
+            ),
+            content_type="application/json",
+        )
+        assert net_res.status_code == 201, net_res.content
+        net_plant = Plant.objects.get(region_id=net_res.json()["id"])
+        net_rows = capacity_rows(current_capacity(net_plant.pk))
+        assert net_rows[0].storage.present is exp_storage
+        assert net_rows[0].other_generation.present is exp_other
+        net_expected = layout_refusal(net_rows, "net_export")
+        assert net_res.json()["plant"]["parameters"]["forecast_unavailable_reason"] == (
+            net_expected.value if net_expected is not None else None
+        )
+        assert net_res.json()["plant"]["parameters"]["forecast_unavailable_reason"] == net_reason
+
+        ac_res = client.post(
+            sites_url,
+            json.dumps(
+                _registration_payload(
+                    name=f"Equip AC {equip}",
+                    latitude=39.0 + idx * 0.05,
+                    longitude=34.5,
+                    mount_card="roof",
+                    direction="south",
+                    licence_choice="unlicensed_own_site",
+                    seller=None,
+                    permitted_power_mw=2.0,
+                    surplus_to_grid="yes",
+                    site_equipment=equip,
+                )
+            ),
+            content_type="application/json",
+        )
+        assert ac_res.status_code == 201, ac_res.content
+        ac_plant = Plant.objects.get(region_id=ac_res.json()["id"])
+        ac_rows = capacity_rows(current_capacity(ac_plant.pk))
+        assert ac_rows[0].storage.present is exp_storage
+        assert ac_rows[0].other_generation.present is exp_other
+        ac_expected = layout_refusal(ac_rows, "ac_generation")
+        assert ac_res.json()["plant"]["parameters"]["forecast_unavailable_reason"] == (
+            ac_expected.value if ac_expected is not None else None
+        )
+        assert ac_res.json()["plant"]["parameters"]["forecast_unavailable_reason"] == ac_reason
+
+    # (h) Licensed seller = "other" stores seller_other.
+    other_seller = client.post(
+        sites_url,
+        json.dumps(
+            _registration_payload(
+                name="Other Seller Plant",
+                latitude=39.5,
+                longitude=34.8,
+                seller="other",
+                seller_other="Regional bilateral buyer",
+            )
+        ),
+        content_type="application/json",
+    )
+    assert other_seller.status_code == 201, other_seller.content
+    os_plant = Plant.objects.get(region_id=other_seller.json()["id"])
+    os_regime = plant_regime(os_plant)
+    assert os_regime is not None
+    assert os_regime[1][0].seller == "other"
+    assert os_regime[1][0].seller_other == "Regional bilateral buyer"
+
+    # (i) "Something else" mount: pending refusal first, then approved in plants_not_forecast_yet.
+    other_mount = client.post(
+        sites_url,
+        json.dumps(
+            _registration_payload(
+                name="Floating Test Plant",
+                latitude=39.6,
+                longitude=34.9,
+                mount_card="other",
+                mount_other="Floating bifacial pontoons",
+            )
+        ),
+        content_type="application/json",
+    )
+    assert other_mount.status_code == 201, other_mount.content
+    om_body = other_mount.json()
+    om_plant = Plant.objects.get(region_id=om_body["id"])
+    om_rows = capacity_rows(current_capacity(om_plant.pk))
+    assert om_rows[0].arrays[0].other_description == "Floating bifacial pontoons"
+    assert om_body["plant"]["parameters"]["forecast_unavailable_reason"] == "unsupported_mounting"
+
+    admin_client, operator = verified_admin()
+    PlantRegimeEvidence.objects.create(
+        plant=om_plant,
+        kind="epdk_licence",
+        reference="EU-OTHER-1",
+        note="",
+        checked_by=operator,
+        checked_at=NOW,
+    )
+    approve_region(operator, om_body["id"], None, NOW, verified_market_code=False)
+    report = delivery_health(NOW)
+    assert report.counts["plants_not_forecast_yet"] >= 1
+    listing = admin_client.get("/admin/plants/", {"issue": "plants_not_forecast_yet"})
+    assert listing.status_code == 200
+    assert "Floating Test Plant" in listing.content.decode()
+    assert "Floating bifacial pontoons" in listing.content.decode()
+
+
+def test_preview_policy_isolation_and_no_submission_throttle() -> None:
+    tenant_a, _, admin_a, _, viewer_a = _tenant_clients("preview-a")
+    tenant_b, _, admin_b, _, _ = _tenant_clients("preview-b")
+    preview_url = f"/api/tenants/{tenant_a.pk}/sites/preview/"
+    sites_url = f"/api/tenants/{tenant_a.pk}/sites/"
+    payload = _registration_payload(name="Preview Check", latitude=38.4, longitude=32.4)
+
+    # (a) Cross-workspace user gets 403 membership_required on preview and send.
+    for url in (preview_url, sites_url):
+        res = admin_b.post(url, json.dumps(payload), content_type="application/json")
+        assert (res.status_code, res.json()["code"]) == (403, "membership_required")
+
+    # (b) Workspace viewer gets 200 on preview and 403 workspace_admin_required on send.
+    viewer_preview = viewer_a.post(
+        preview_url, json.dumps(payload), content_type="application/json"
+    )
+    assert viewer_preview.status_code == 200, viewer_preview.content
+    viewer_send = viewer_a.post(sites_url, json.dumps(payload), content_type="application/json")
+    assert (viewer_send.status_code, viewer_send.json()["code"]) == (
+        403,
+        "workspace_admin_required",
+    )
+
+    # (c) Platform admin outside visit -> 403; visit read-only -> 403 support_read_only;
+    #     visit editing on -> 200 preview (0 SupportChange) and 201 send.
+    outside_admin_client, _ = verified_admin()
+    outside = outside_admin_client.post(
+        preview_url, json.dumps(payload), content_type="application/json"
+    )
+    assert (outside.status_code, outside.json()["code"]) == (403, "membership_required")
+
+    visit_client, visit = operator_in_visit(tenant_a)
+    headers = support_headers(visit_client, visit)
+    for url in (preview_url, sites_url):
+        ro = visit_client.post(
+            url, json.dumps(payload), content_type="application/json", headers=headers
+        )
+        assert (ro.status_code, ro.json()["code"]) == (403, "support_read_only")
+
+    editing_on(visit_client, visit)
+    before_changes = SupportChange.objects.filter(visit=visit).count()
+    ed_preview = visit_client.post(
+        preview_url, json.dumps(payload), content_type="application/json", headers=headers
+    )
+    assert ed_preview.status_code == 200, ed_preview.content
+    assert SupportChange.objects.filter(visit=visit).count() == before_changes
+
+    ed_send = visit_client.post(
+        sites_url,
+        json.dumps(_registration_payload(name="Support Created", latitude=38.6, longitude=32.6)),
+        content_type="application/json",
+        headers=headers,
+    )
+    assert ed_send.status_code == 201, ed_send.content
+
+    # (d) 35 consecutive preview calls do not hit the 30/hour submission throttle.
+    for _ in range(35):
+        r = admin_a.post(preview_url, json.dumps(payload), content_type="application/json")
+        assert r.status_code == 200
+
+    # (e) Preview JSON contains field_sources, measurement_basis, forecast_unavailable_reason
+    #     and zero "provenance" or internal weather/method names.
+    text = viewer_preview.content.decode()
+    body = viewer_preview.json()
+    assert "field_sources" in body["arrays"][0]
+    assert "measurement_basis" in body
+    assert "forecast_unavailable_reason" in body
+    assert "forecast_available" not in body
+    assert "provenance" not in text
+    for forbidden in ("open_blend", "open-blend", "solcast", "ecmwf", "icon_global", "gfs"):
+        assert forbidden not in text.lower()
+    assert tenant_b.pk != tenant_a.pk
+
+
+def test_unknown_export_limit_completed_in_settings_clears_refusal() -> None:
+    tenant, _, client, _, _ = _tenant_clients("settings-limit")
+    sites_url = f"/api/tenants/{tenant.pk}/sites/"
+
+    # (a) Licensed tracker registered with permitted_power_mw=None -> unsupported_export_limit;
+    #     completing with positive export_limit_mw=2.0 in Settings clears refusal.
+    created = client.post(
+        sites_url,
+        json.dumps(
+            _registration_payload(
+                name="Unknown Limit Tracker",
+                latitude=38.3,
+                longitude=32.3,
+                permitted_power_mw=None,
+            )
+        ),
+        content_type="application/json",
+    )
+    assert created.status_code == 201, created.content
+    site_body = created.json()
+    plant_id = site_body["plant"]["id"]
+    region_id = site_body["id"]
+    assert (
+        site_body["plant"]["parameters"]["forecast_unavailable_reason"]
+        == "unsupported_export_limit"
+    )
+    assert "forecast_available" not in site_body["plant"]["parameters"]
+
+    cap_url = f"/api/tenants/{tenant.pk}/regions/{region_id}/plants/{plant_id}/capacity/"
+    corrected = client.post(
+        cap_url,
+        json.dumps(
+            {
+                "operation": "correct",
+                "revision": 1,
+                "entry": 1,
+                "first_day": "2025-10-01",
+                "dc_capacity_mw": 12.0,
+                "export_limit_mw": 2.0,
+                "inverter_station_count": None,
+            }
+        ),
+        content_type="application/json",
+    )
+    assert corrected.status_code == 200, corrected.content
+    c_body = corrected.json()
+    assert c_body["parameters"]["forecast_unavailable_reason"] is None
+    assert "forecast_available" not in c_body["parameters"]
+    assert c_body["capacity"]["rows"][0]["export_limit_mw"] == 2.0
+    assert "export_limit_mw" not in c_body["capacity"]["rows"][0]["field_sources"]
+
+    # Refuses setting export_limit_mw back to 0 or None from workspace.
+    for bad_limit in (0, None):
+        refused = client.post(
+            cap_url,
+            json.dumps(
+                {
+                    "operation": "correct",
+                    "revision": 2,
+                    "entry": 1,
+                    "first_day": "2025-10-01",
+                    "dc_capacity_mw": 12.0,
+                    "export_limit_mw": bad_limit,
+                    "inverter_station_count": None,
+                }
+            ),
+            content_type="application/json",
+        )
+        assert refused.status_code == 400, (bad_limit, refused.content)
+
+    # (b) Correcting assumed export_limit_mw or inverter_capacity_mw drops that key from provenance.
+    own_site = client.post(
+        sites_url,
+        json.dumps(
+            _registration_payload(
+                name="Own Site Roof",
+                latitude=38.35,
+                longitude=32.35,
+                mount_card="roof",
+                direction="south",
+                licence_choice="unlicensed_own_site",
+                seller=None,
+                dc_capacity_mw=1.5,
+                permitted_power_mw=1.2,
+                surplus_to_grid="yes",
+                site_equipment="none",
+            )
+        ),
+        content_type="application/json",
+    )
+    assert own_site.status_code == 201, own_site.content
+    os_body = own_site.json()
+    os_plant_id = os_body["plant"]["id"]
+    os_region_id = os_body["id"]
+    assert os_body["plant"]["parameters"]["forecast_unavailable_reason"] is None
+    row0 = os_body["plant"]["capacity"]["rows"][0]
+    assert row0["export_limit_mw"] == 1.2
+    assert row0["inverter_capacity_mw"] == 1.2
+    assert row0["field_sources"]["export_limit_mw"] == "assumed"
+    assert row0["field_sources"]["inverter_capacity_mw"] == "assumed"
+
+    os_cap_url = f"/api/tenants/{tenant.pk}/regions/{os_region_id}/plants/{os_plant_id}/capacity/"
+    lowered = client.post(
+        os_cap_url,
+        json.dumps(
+            {
+                "operation": "correct",
+                "revision": 1,
+                "entry": 1,
+                "first_day": "2025-10-01",
+                "dc_capacity_mw": 1.5,
+                "export_limit_mw": 1.0,
+                "inverter_station_count": None,
+            }
+        ),
+        content_type="application/json",
+    )
+    assert lowered.status_code == 200, lowered.content
+    l_body = lowered.json()
+    assert l_body["parameters"]["forecast_unavailable_reason"] == "unsupported_export_limit"
+    assert "export_limit_mw" not in l_body["capacity"]["rows"][0]["field_sources"]
+    assert l_body["capacity"]["rows"][0]["field_sources"]["inverter_capacity_mw"] == "assumed"
+
+    os_plant_url = f"/api/tenants/{tenant.pk}/regions/{os_region_id}/plants/{os_plant_id}/"
+    ac_updated = client.put(
+        os_plant_url,
+        json.dumps(
+            {
+                "name": "Own Site Roof",
+                "production_start": "2025-10-01",
+                "measurement_basis": "ac_generation",
+                "inverter_capacity_mw": 1.1,
+                "expected_revision": l_body["parameters_revision"],
+            }
+        ),
+        content_type="application/json",
+    )
+    assert ac_updated.status_code == 200, ac_updated.content
+    a_body = ac_updated.json()
+    assert a_body["capacity"]["rows"][0]["inverter_capacity_mw"] == 1.1
+    assert "inverter_capacity_mw" not in a_body["capacity"]["rows"][0]["field_sources"]
+    assert "export_limit_mw" not in a_body["capacity"]["rows"][0]["field_sources"]
