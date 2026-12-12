@@ -2067,6 +2067,7 @@ export interface components {
         };
         MarketParticipantInput: {
             expected_revision: number;
+            /** Format: int64 */
             organization_id?: number | null;
             name?: string | null;
         };

@@ -788,9 +788,16 @@ for (const [language, copy] of [
         await expect(
             page.getByText("Choose who sells the electricity."),
         ).toBeVisible();
-        await expect(
-            page.getByRole("radio", { name: copy.selfSeller, exact: true }),
-        ).toBeFocused();
+        const sellerRadio = page.getByRole("radio", {
+            name: copy.selfSeller,
+            exact: true,
+        });
+        await expect(sellerRadio).toBeFocused();
+        const describedId = await sellerRadio.getAttribute("aria-describedby");
+        expect(describedId).toBeTruthy();
+        await expect(page.locator(`#${describedId}`)).toHaveText(
+            "Choose who sells the electricity.",
+        );
 
         await page.getByRole("button", { name: copy.submit }).click();
         await expect.poll(() => submitted.length).toBe(2);

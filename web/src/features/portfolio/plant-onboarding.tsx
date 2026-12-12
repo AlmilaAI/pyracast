@@ -1,6 +1,6 @@
 "use client";
 import { useTranslations } from "next-intl";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import type { Site } from "@/lib/api";
 import { api } from "@/lib/api/client";
 import { ApiError, displayMessage } from "@/lib/api/errors";
@@ -586,14 +586,21 @@ function Wizard({
 function OnboardingRegimeFields() {
     const t = useTranslations("PlantRegime");
     const label = useLabel();
+    const licenceId = useId();
+    const sellerId = useId();
     const [licence, setLicence] = useState<LicenceKind | "">("");
     const [seller, setSeller] = useState<SellerKind | "">("");
     const licenceError = useFieldError("licence_kind");
     const sellerError = useFieldError("seller");
+    const licenceErrorId = licenceError ? `${licenceId}-error` : undefined;
+    const sellerErrorId = sellerError ? `${sellerId}-error` : undefined;
     const allowedSellers = licence ? sellersByLicence[licence] : [];
     return (
         <>
-            <fieldset className="mounting-field">
+            <fieldset
+                className="mounting-field"
+                aria-describedby={licenceErrorId}
+            >
                 <legend>{t("licenceQuestion")}</legend>
                 <div className="mounting-options">
                     {licenceKinds.map((value) => (
@@ -604,6 +611,7 @@ function OnboardingRegimeFields() {
                                 value={value}
                                 checked={licence === value}
                                 required
+                                aria-describedby={licenceErrorId}
                                 onChange={() => {
                                     setLicence(value);
                                     if (
@@ -621,11 +629,16 @@ function OnboardingRegimeFields() {
                     ))}
                 </div>
                 {licenceError && (
-                    <span className="field-error">{licenceError}</span>
+                    <span className="field-error" id={licenceErrorId}>
+                        {licenceError}
+                    </span>
                 )}
             </fieldset>
             {licence && (
-                <fieldset className="mounting-field">
+                <fieldset
+                    className="mounting-field"
+                    aria-describedby={sellerErrorId}
+                >
                     <legend>{t("sellerQuestion")}</legend>
                     <div className="mounting-options">
                         {allowedSellers.map((value) => (
@@ -636,6 +649,7 @@ function OnboardingRegimeFields() {
                                     value={value}
                                     checked={seller === value}
                                     required
+                                    aria-describedby={sellerErrorId}
                                     onChange={() => setSeller(value)}
                                 />
                                 {label("SellerKind", value)}
@@ -643,7 +657,9 @@ function OnboardingRegimeFields() {
                         ))}
                     </div>
                     {sellerError && (
-                        <span className="field-error">{sellerError}</span>
+                        <span className="field-error" id={sellerErrorId}>
+                            {sellerError}
+                        </span>
                     )}
                 </fieldset>
             )}

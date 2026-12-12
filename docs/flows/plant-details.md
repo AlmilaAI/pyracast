@@ -45,14 +45,16 @@ How technical details, dated capacity and location change (`src/pyracast/plants/
   consumption sites form a dated list saved whole as an immutable `PlantRegime` revision with `declared`,
   `derived` or `assumed` provenance per field.
 - Workspace administrators manage dated rows via `POST /plants/{id}/regime/`; all roles read them under
-  Settings **Licence and sales**. Existing plants stay undeclared until saved.
+  Settings **Licence and sales**, with commercial terms and management warnings redacted for workspace viewers.
+  Existing plants stay undeclared until saved.
 - Unlicensed grid level defaults to `distribution` (`assumed`) and only platform administrators may change it
   on the console. Unlicensed plants ask whether the plant feeds a consumer at its connection point and allow
   consumption sites only when yes; licensed plants store neither sites nor unlicensed dates.
-- The 10-year unlicensed purchase phase derives from `purchase_start`; regulatory warnings compute on read
-  without blocking saves.
+- The 10-year unlicensed purchase phase derives from `purchase_start` when the scheme is `unlicensed_purchase`;
+  regulatory warnings compute on read without blocking saves.
 - Each workspace holds one `MarketParticipant` and non-overlapping dated `BalanceGroupMembership` periods on
-  the Members page. A workspace spanning two companies is a later change.
+  the Members page, summarized under Settings **Licence and sales** for licensed plants. A workspace spanning
+  two companies is a later change.
 
 ## Location
 - A move needs platform approval and returns the plant to review, so forecasts stop until it is approved

@@ -482,15 +482,17 @@ test("unlicensed plant shows Assumed badge, derived 10-year phase, consumption s
     // Connection power 0 renders as 0, not "Not set"; unknown contract power renders "Not set".
     await expect(page.getByText("0 MW")).toBeVisible();
     await expect(page.getByText("Not set").first()).toBeVisible();
-    // Viewer sees participant summary read-only with NO Edit link and NO regime edit buttons.
-    await expect(page.getByText("Factory Solar Co")).toBeVisible();
+    // Unlicensed plant omits the workspace participant card (V6) and viewer sees no edit buttons.
+    await expect(page.getByText("Factory Solar Co")).toHaveCount(0);
     await expect(
         page.getByRole("link", { name: "Edit", exact: true }),
     ).toHaveCount(0);
     await expect(
         page.getByRole("button", { name: "Add dated change" }),
     ).toHaveCount(0);
-    await expect(page.getByRole("button", { name: "Correct" })).toHaveCount(0);
+    await expect(
+        page.getByRole("button", { name: "Fix this entry" }),
+    ).toHaveCount(0);
 
     // After 10-year purchase period still displays "Unlicensed surplus purchase" + "After 10-year purchase period".
     const postTenRow: MockRegimeRow = {
@@ -507,6 +509,17 @@ test("unlicensed plant shows Assumed badge, derived 10-year phase, consumption s
         page.getByText("Lisanssız ihtiyaç fazlası alımı"),
     ).toBeVisible();
     await expect(page.getByText("10 yıllık alım dönemi sonrası")).toBeVisible();
+    await expect(
+        page.getByRole("link", { name: "Düzenle", exact: true }),
+    ).toHaveCount(0);
+
+    // Licensed Turkish plant shows participant card with Edit link to #market-participant.
+    await setupWorkspace(page, {
+        language: "tr",
+        role: "admin",
+        regime: { revision: 1, rows: [licensedRow] },
+    });
+    await page.goto(SALES_URL);
     await expect(
         page.getByRole("link", { name: "Düzenle", exact: true }),
     ).toHaveAttribute("href", "/app/w/1/members/#market-participant");
@@ -713,7 +726,7 @@ test("warnings survive technical details save, participant handles loading/error
         }),
     );
     await page.goto(SALES_URL);
-    await page.getByRole("button", { name: "Correct" }).first().click();
+    await page.getByRole("button", { name: "Fix this entry" }).first().click();
     await page.getByRole("button", { name: "Save licence and sales" }).click();
     await expect(
         page.getByText("Editing is off. Turn it on, then try again."),
@@ -758,4 +771,432 @@ test("Licence and sales passes axe, 320px reflow, 200% text scaling and keyboard
     // Escape or Cancel returns focus cleanly.
     await page.getByRole("button", { name: "Cancel" }).click();
     await expect(addBtn).toBeFocused();
+});
+
+test("editor enforces locale decimals, currency select, scheme gating, required seller_other and 409 conflict reload", async ({
+    page,
+}) => {
+    const decimalRow: MockRegimeRow = {
+        ...licensedRow,
+        imbalance_cost_share_pct: "4.9000",
+        seller_fee_per_mwh: "0.000000",
+        seller_fee_currency: "TRY",
+    };
+    await setupWorkspace(page, {
+        language: "tr",
+        role: "admin",
+        regime: { revision: 1, rows: [decimalRow] },
+    });
+    const posted: Record<string, unknown>[] = [];
+    let attempt = 0;
+    await page.route("**/plants/21/regime/", (route) => {
+        const body = route.request().postDataJSON() as Record<string, unknown>;
+        posted.push(body);
+        attempt++;
+        if (attempt === 1) {
+            return route.fulfill({
+                status: 409,
+                json: {
+                    code: "regime_entry_changed",
+                    message:
+                        "Bu değişiklik siz düzenlerken değişti. Kontrol edip yeniden kaydedin.",
+                    current: {
+                        ...plant,
+                        regime: {
+                            revision: 2,
+                            rows: [{ ...decimalRow, connection_power_mw: 135 }],
+                        },
+                    },
+                },
+            });
+        }
+        return route.fulfill({
+            json: {
+                ...plant,
+                regime: {
+                    revision: 3,
+                    rows: [
+                        {
+                            ...decimalRow,
+                            connection_power_mw: 135,
+                            warnings: ["aggregator_over_100_mw"],
+                        },
+                    ],
+                },
+            },
+        });
+    });
+
+    await page.goto(SALES_URL);
+    await page
+        .getByRole("button", { name: "Bu kaydı düzelt", exact: true })
+        .click();
+
+    // R2/V7: locale shortest decimals (4,9 and 0) and currency select.
+    await expect(page.getByLabel("Dengesizlik maliyeti payı (%)")).toHaveValue(
+        "4,9",
+    );
+    await expect(page.getByLabel("MWh başına ücret")).toHaveValue("0");
+    const currency = page.getByRole("combobox", { name: "Para birimi" });
+    await expect(currency).toHaveValue("TRY");
+    await expect(currency.locator("option")).toHaveText(["TRY", "EUR", "USD"]);
+
+    // S2/V1: scheme_version, scheme_ends_on and has_scheme_addition hidden under market.
+    await page
+        .getByLabel("Satış veya destek mekanizması")
+        .selectOption("market");
+    await expect(page.getByLabel("Mekanizma sürümü veya tarife")).toHaveCount(
+        0,
+    );
+    await expect(page.getByLabel("Destek bitiş tarihi")).toHaveCount(0);
+    await expect(
+        page.getByLabel("Yerli katkı veya ek destek var mı?"),
+    ).toHaveCount(0);
+    await page
+        .getByLabel("Satış veya destek mekanizması")
+        .selectOption("yekdem");
+    await expect(page.getByLabel("Mekanizma sürümü veya tarife")).toBeVisible();
+    await expect(page.getByLabel("Destek bitiş tarihi")).toBeVisible();
+    await expect(
+        page.getByLabel("Yerli katkı veya ek destek var mı?"),
+    ).toBeVisible();
+
+    // S5/S6: seller=other with blank seller_other blocked client-side in focused FormAlert.
+    await page.getByRole("radio", { name: "Diğer", exact: true }).check();
+    await page
+        .getByRole("button", { name: "Lisans ve satış bilgilerini kaydet" })
+        .click();
+    const alert = page.locator("main").getByRole("alert");
+    await expect(alert).toBeFocused();
+    await expect(alert).toContainText("Elektriği satan (diğer)");
+    expect(posted).toHaveLength(0);
+
+    // S1/R4: 409 reloads row with updated connection_power_mw=135 and lists ChangedFields.
+    await page.getByRole("radio", { name: "Toplayıcı", exact: true }).check();
+    await page
+        .getByRole("button", { name: "Lisans ve satış bilgilerini kaydet" })
+        .click();
+    await expect(alert).toBeFocused();
+    await expect(alert).toContainText("120");
+    await expect(alert).toContainText("135");
+    await expect(page.getByLabel("Bağlantı gücü (MW)")).toHaveValue("135");
+
+    // Retry submits revision 2 with reloaded connection_power_mw 135 (no silent overwrite)
+    // and announces warning receipt.
+    await page
+        .getByRole("button", { name: "Lisans ve satış bilgilerini kaydet" })
+        .click();
+    await expect.poll(() => posted.length).toBe(2);
+    expect(posted[1]).toMatchObject({
+        revision: 2,
+        connection_power_mw: 135,
+    });
+    await expect(page.locator(".capacity-receipt")).toContainText(
+        "Kaydedildi. Aşağıdaki uyarıları inceleyin.",
+    );
+
+    // S6 leave guard + S1 deleted-row 409: dirty editor guards navigation and disables save when deleted.
+    await page.route("**/plants/21/regime/", (route) =>
+        route.fulfill({
+            status: 409,
+            json: {
+                code: "regime_entry_changed",
+                message:
+                    "Bu değişiklik siz düzenlerken değişti. Kontrol edip yeniden kaydedin.",
+                current: {
+                    ...plant,
+                    regime: {
+                        revision: 4,
+                        rows: [{ ...decimalRow, entry: 99 }],
+                    },
+                },
+            },
+        }),
+    );
+    await page
+        .getByRole("button", { name: "Bu kaydı düzelt", exact: true })
+        .click();
+    const asksBefore = await page.evaluate(() => {
+        const ev = new Event("beforeunload", { cancelable: true });
+        window.dispatchEvent(ev);
+        return ev.defaultPrevented;
+    });
+    expect(asksBefore).toBe(false);
+    await page.getByLabel("Bağlantı gücü (MW)").fill("140");
+    const asksAfter = await page.evaluate(() => {
+        const ev = new Event("beforeunload", { cancelable: true });
+        window.dispatchEvent(ev);
+        return ev.defaultPrevented;
+    });
+    expect(asksAfter).toBe(true);
+    await page
+        .getByRole("button", { name: "Lisans ve satış bilgilerini kaydet" })
+        .click();
+    await expect(
+        page.getByRole("button", {
+            name: "Lisans ve satış bilgilerini kaydet",
+        }),
+    ).toBeDisabled();
+    await page.getByRole("button", { name: "Vazgeç", exact: true }).click();
+});
+
+test("unlicensed defaults, consumer auto-open, Derived tag, phase gating, viewer redaction and participant card visibility", async ({
+    page,
+}) => {
+    // V2, V4, V6: viewer on undeclared plant sees viewer copy and no participant card.
+    await setupWorkspace(page, {
+        language: "en",
+        role: "viewer",
+        regime: null,
+    });
+    await page.goto(SALES_URL);
+    await expect(page.getByText(/An administrator records/)).toBeVisible();
+    await expect(
+        page.getByRole("heading", {
+            name: "Company market registration and balance group",
+        }),
+    ).toHaveCount(0);
+
+    // V2, V4, V6, R3, V11: viewer on licensed aggregator hides commercial terms & warnings, shows participant read-only with Damping label.
+    await setupWorkspace(page, {
+        language: "en",
+        role: "viewer",
+        regime: {
+            revision: 1,
+            rows: [
+                {
+                    ...licensedRow,
+                    imbalance_cost_share_pct: "12.5000",
+                    seller_fee_per_mwh: "45.000000",
+                    seller_fee_currency: "TRY",
+                    warnings: ["aggregator_over_100_mw"],
+                },
+            ],
+        },
+        participant: {
+            revision: 1,
+            organization_id: 9001,
+            name: "Sunfield Energy AS",
+            field_sources: { organization_id: "declared", name: "declared" },
+            balance_groups: [
+                {
+                    id: 1,
+                    starts_on: "2026-01-01",
+                    ends_before: null,
+                    group_name: "Anatolia DSG",
+                    group_code: "DSG-1",
+                    damping_pct: "4.9000",
+                    field_sources: { starts_on: "declared" },
+                    warnings: [],
+                },
+            ],
+        },
+    });
+    await page.goto(SALES_URL);
+    await expect(page.getByText("Sunfield Energy AS")).toBeVisible();
+    await expect(page.getByText("Damping 4.9%")).toBeVisible();
+    await expect(page.getByText("Imbalance cost share (%)")).toHaveCount(0);
+    await expect(page.getByText("Fee per MWh")).toHaveCount(0);
+    await expect(page.getByText(/45 TRY\/MWh/)).toHaveCount(0);
+    await expect(page.getByText(/more than 100 MW/)).toHaveCount(0);
+    await expect(
+        page.getByRole("link", { name: "Edit", exact: true }),
+    ).toHaveCount(0);
+
+    // Admin on licensed plant: Edit link has no underline and warnings have no role="status".
+    await setupWorkspace(page, {
+        language: "en",
+        role: "admin",
+        regime: { revision: 1, rows: [licensedRow] },
+    });
+    await page.goto(SALES_URL);
+    const editLink = page.getByRole("link", { name: "Edit", exact: true });
+    await expect(editLink).toHaveCSS("text-decoration-line", "none");
+    await expect(page.locator(".notice.warning")).toHaveCount(2);
+    await expect(page.locator('.notice.warning[role="status"]')).toHaveCount(0);
+
+    // Unlicensed admin: no participant card, Derived badge, noun labels, unit-free Contract power, scheme=other hides phase.
+    await setupWorkspace(page, {
+        language: "en",
+        role: "admin",
+        regime: {
+            revision: 1,
+            rows: [
+                {
+                    ...unlicensedRow,
+                    grid_level: "transmission",
+                    field_sources: {
+                        ...unlicensedRow.field_sources,
+                        grid_level: "declared",
+                    },
+                },
+            ],
+        },
+    });
+    const postedUnlicensed: Record<string, unknown>[] = [];
+    await page.route("**/plants/21/regime/", (route) => {
+        postedUnlicensed.push(route.request().postDataJSON());
+        return route.fulfill({
+            json: {
+                ...plant,
+                regime: {
+                    revision: 2,
+                    rows: [
+                        {
+                            ...unlicensedRow,
+                            scheme: "other",
+                            scheme_other: "Custom",
+                        },
+                    ],
+                },
+            },
+        });
+    });
+    await page.goto(SALES_URL);
+    await expect(
+        page.getByRole("heading", {
+            name: "Company market registration and balance group",
+        }),
+    ).toHaveCount(0);
+    await expect(page.getByText("Derived", { exact: true })).toBeVisible();
+    await expect(page.getByText("Contract power: 2,500 kW")).toBeVisible();
+    await expect(
+        page.getByText("Licence status", { exact: true }),
+    ).toBeVisible();
+
+    // V3, V5, V9, S7: Add dated change -> Unlicensed inherits transmission, prefills unlicensed_purchase, seller=none opens site row, blank auto-opened row saves cleanly as [].
+    await page.getByRole("button", { name: "Add dated change" }).click();
+    await page.getByRole("radio", { name: "Unlicensed", exact: true }).check();
+    await expect(page.getByLabel("Sales or support scheme")).toHaveValue(
+        "unlicensed_purchase",
+    );
+    await expect(
+        page.locator(".field-static").getByText("Transmission"),
+    ).toBeVisible();
+    await expect(
+        page.getByRole("radio", { name: "Not known", exact: true }),
+    ).toBeVisible();
+    await page
+        .getByRole("radio", { name: "Nobody — all used on site", exact: true })
+        .check();
+    await expect(page.getByLabel("Site name")).toBeVisible();
+    await page.getByRole("button", { name: "Save licence and sales" }).click();
+    await expect.poll(() => postedUnlicensed.length).toBe(1);
+    expect(postedUnlicensed[0]).toMatchObject({
+        licence_kind: "unlicensed",
+        seller: "none",
+        scheme: "unlicensed_purchase",
+        feeds_consumer_at_connection_point: true,
+        consumption_sites: [],
+    });
+    // S7: scheme=other hides 10-year purchase period even though purchase_start is populated.
+    await expect(page.getByText("Within 10-year purchase period")).toHaveCount(
+        0,
+    );
+});
+
+test("market participant rejects unsafe organization ID, formats damping and closes replaced period on 409", async ({
+    page,
+}) => {
+    await setupWorkspace(page, {
+        language: "tr",
+        role: "admin",
+        participant: {
+            revision: 1,
+            organization_id: 1234,
+            name: "Sunfield AS",
+            field_sources: { organization_id: "declared", name: "declared" },
+            balance_groups: [
+                {
+                    id: 10,
+                    starts_on: "2026-01-01",
+                    ends_before: null,
+                    group_name: "Anatolia DSG",
+                    group_code: "DSG-1",
+                    damping_pct: "4.9000",
+                    field_sources: { starts_on: "declared" },
+                    warnings: [],
+                },
+            ],
+        },
+    });
+    await page.route("**/api/tenants/1/members/", (route) =>
+        route.fulfill({ json: { members: [] } }),
+    );
+    await page.route("**/api/tenants/1/invitations/", (route) =>
+        route.fulfill({ json: { invitations: [] } }),
+    );
+    let puts = 0;
+    await page.route("**/api/tenants/1/market-participant/", (route) => {
+        if (route.request().method() === "PUT") {
+            puts++;
+            return route.fulfill({ status: 200, json: emptyParticipant });
+        }
+        return route.fallback();
+    });
+    await page.route(
+        "**/api/tenants/1/market-participant/balance-groups/",
+        (route) =>
+            route.fulfill({
+                status: 409,
+                json: {
+                    code: "participant_changed",
+                    message:
+                        "Şirket piyasa kaydı siz düzenlerken değişti. Kontrol edip yeniden kaydedin.",
+                    current: {
+                        revision: 2,
+                        organization_id: 1234,
+                        name: "Sunfield AS",
+                        field_sources: {
+                            organization_id: "declared",
+                            name: "declared",
+                        },
+                        balance_groups: [
+                            {
+                                id: 11,
+                                starts_on: "2026-01-01",
+                                ends_before: null,
+                                group_name: "Replaced DSG",
+                                group_code: "DSG-2",
+                                damping_pct: "5.2500",
+                                field_sources: { starts_on: "declared" },
+                                warnings: [],
+                            },
+                        ],
+                    },
+                },
+            }),
+    );
+
+    await page.goto(`${MEMBERS_URL}#market-participant`);
+    await expect(page.getByText("Sönümleme %4,9")).toBeVisible();
+
+    // S4: unsafe integer > MAX_SAFE_INTEGER rejected client-side.
+    await page
+        .getByLabel("Piyasa organizasyon numarası")
+        .fill("9007199254740993");
+    await page.getByRole("button", { name: "Şirket kaydını kaydet" }).click();
+    await expect(page.locator("main").getByRole("alert")).toBeFocused();
+    await expect(
+        page.getByLabel("Piyasa organizasyon numarası"),
+    ).toHaveAttribute("aria-invalid", "true");
+    expect(puts).toBe(0);
+
+    // R2/V7/V8 + S1: open period with "Bu dönemi düzelt", see "4,9", 409 with replaced membership_id closes stale form.
+    await page
+        .getByRole("button", { name: "Bu dönemi düzelt", exact: true })
+        .click();
+    await expect(
+        page.getByLabel("Sönümleme oranı (%) (isteğe bağlı)"),
+    ).toHaveValue("4,9");
+    await page.getByRole("button", { name: "Grup dönemini kaydet" }).click();
+    await expect(page.getByText("Replaced DSG")).toBeVisible();
+    await expect(
+        page.getByLabel("Sönümleme oranı (%) (isteğe bağlı)"),
+    ).toHaveCount(0);
+    await expect(
+        page.locator("main").getByRole("alert").filter({
+            hasText: "Şirket piyasa kaydı siz düzenlerken değişti.",
+        }),
+    ).toBeFocused();
 });

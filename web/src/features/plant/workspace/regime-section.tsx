@@ -1,24 +1,40 @@
 "use client";
 import { useTranslations } from "next-intl";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import type { Plant, PlantScope, Site } from "@/lib/api";
 import { api } from "@/lib/api/client";
-import { ApiError, DisplayError, liftedInPlace } from "@/lib/api/errors";
+import {
+    ApiError,
+    DisplayError,
+    UnconfirmedError,
+    liftedInPlace,
+} from "@/lib/api/errors";
 import { useApiQuery } from "@/lib/api/query";
 import { plantDay } from "@/lib/format/time";
 import { useFormat } from "@/lib/format/use-format";
+import {
+    submission,
+    useLeaveGuard,
+    useSubmissionGuard,
+    type Submission,
+} from "@/lib/leave-guard";
 import { routes } from "@/lib/routes";
 import type { components } from "@/lib/schema";
 import { decimalValue } from "@/features/portfolio/capacity-value-fields";
 import { ConfirmAction } from "@/ui/action";
 import { AppLink } from "@/ui/app-link";
+import { ChangedFields, type FieldChange } from "@/ui/changed-fields";
 import {
     Field,
     FieldErrors,
+    FormAlert,
     Select,
     WriteFailure,
+    fieldEntries,
+    useErrorTitle,
     useFieldError,
     useWriteErrorMessage,
+    type FieldEntry,
 } from "@/ui/form";
 import { Resource } from "@/ui/resource";
 import { Notice, Tag } from "@/ui/ui";
@@ -49,7 +65,16 @@ const schemesByLicence: Record<LicenceKind, readonly SchemeKind[]> = {
     licensed: ["market", "yekdem", "yeka", "other"],
     unlicensed: ["unlicensed_purchase", "other"],
 };
+const schemeDetailSchemes = new Set<SchemeKind>(["yekdem", "yeka", "other"]);
+const unlicensedDateFields = [
+    ["call_letter_date", "callLetterDate"],
+    ["connection_agreement_date", "connectionAgreementDate"],
+    ["acceptance_date", "acceptanceDate"],
+    ["purchase_start", "purchaseStart"],
+] as const;
+
 const gridLevels: readonly GridLevel[] = ["transmission", "distribution"];
+const currencies = ["TRY", "EUR", "USD"] as const;
 const subscriberGroups: readonly SubscriberGroup[] = [
     "industrial",
     "public_private_services",
@@ -68,6 +93,7 @@ type TriState = "" | "yes" | "no";
 
 type SiteDraft = {
     key: number;
+    auto?: boolean;
     name: string;
     contract_power_kw: string;
     same_metering_point: TriState;
@@ -78,32 +104,34 @@ type SiteDraft = {
     meter_code: string;
 };
 
-type RegimeDraft = {
+type RegimeTextKey =
+    | "first_day"
+    | "licence_power_mwe"
+    | "licence_power_mwm"
+    | "connection_power_mw"
+    | "aggregator_name"
+    | "aggregator_code"
+    | "seller_other"
+    | "imbalance_cost_share_pct"
+    | "seller_fee_per_mwh"
+    | "seller_fee_currency"
+    | "scheme_other"
+    | "scheme_version"
+    | "scheme_addition"
+    | "scheme_ends_on"
+    | "call_letter_reference"
+    | "call_letter_date"
+    | "connection_agreement_date"
+    | "acceptance_date"
+    | "purchase_start";
+
+type RegimeDraft = Record<RegimeTextKey, string> & {
     mode: "add" | "correct";
     entry?: number;
-    first_day: string;
     licence_kind: LicenceKind | "";
-    licence_power_mwe: string;
-    licence_power_mwm: string;
-    connection_power_mw: string;
     seller: SellerKind | "";
-    aggregator_name: string;
-    aggregator_code: string;
-    seller_other: string;
-    imbalance_cost_share_pct: string;
-    seller_fee_per_mwh: string;
-    seller_fee_currency: string;
     scheme: SchemeKind | "";
-    scheme_other: string;
-    scheme_version: string;
     has_scheme_addition: TriState;
-    scheme_addition: string;
-    scheme_ends_on: string;
-    call_letter_reference: string;
-    call_letter_date: string;
-    connection_agreement_date: string;
-    acceptance_date: string;
-    purchase_start: string;
     grid_level: GridLevel | "";
     unlicensed_grid_level: GridLevel | null;
     unlicensed_grid_assumed: boolean;
@@ -111,21 +139,34 @@ type RegimeDraft = {
     consumption_sites: SiteDraft[];
 };
 
+type EditorAlert = {
+    error: unknown;
+    fields: Record<string, string>;
+    entries: FieldEntry[];
+    changes: FieldChange[];
+    seq: number;
+};
+
+type DecimalFmt = (value: number | null | undefined) => string;
+
 function tenYearsAfter(day: string): string {
     const [year = 0, month = 1, date = 1] = day.split("-").map(Number);
-    const targetYear = year + 10;
-    const isLeap =
-        (targetYear % 4 === 0 && targetYear % 100 !== 0) ||
-        targetYear % 400 === 0;
-    const clampedDay = month === 2 && date === 29 && !isLeap ? 28 : date;
-    return `${String(targetYear).padStart(4, "0")}-${String(month).padStart(2, "0")}-${String(clampedDay).padStart(2, "0")}`;
+    const y = year + 10;
+    const leap = (y % 4 === 0 && y % 100 !== 0) || y % 400 === 0;
+    const d = month === 2 && date === 29 && !leap ? 28 : date;
+    return `${String(y).padStart(4, "0")}-${String(month).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
 }
 
 function purchasePhase(
     row: RegimeRow,
     today: string,
 ): { key: "withinTenYears" | "afterTenYears"; endsOn: string } | null {
-    if (row.licence_kind !== "unlicensed" || !row.purchase_start) return null;
+    if (
+        row.licence_kind !== "unlicensed" ||
+        row.scheme !== "unlicensed_purchase" ||
+        !row.purchase_start
+    )
+        return null;
     const endsOn = tenYearsAfter(row.purchase_start);
     return {
         key: today < endsOn ? "withinTenYears" : "afterTenYears",
@@ -138,28 +179,33 @@ function canDeleteRegimeRow(
     row: RegimeRow,
     today: string,
 ): boolean {
-    if (rows.length <= 1) return false;
-    return rows.some(
-        (candidate) =>
-            candidate.entry !== row.entry && candidate.first_day <= today,
+    return (
+        rows.length > 1 &&
+        rows.some(
+            (candidate) =>
+                candidate.entry !== row.entry && candidate.first_day <= today,
+        )
     );
 }
 
-function toTriState(value: boolean | null | undefined): TriState {
-    if (value === true) return "yes";
-    if (value === false) return "no";
-    return "";
-}
+const toTri = (value: boolean | null | undefined): TriState =>
+    value === true ? "yes" : value === false ? "no" : "";
 
-function fromTriState(value: TriState): boolean | null {
-    if (value === "yes") return true;
-    if (value === "no") return false;
-    return null;
-}
+const fromTri = (value: TriState): boolean | null =>
+    value === "yes" ? true : value === "no" ? false : null;
 
-function emptySiteDraft(key: number): SiteDraft {
+const optionalText = (value: string): string | null => value.trim() || null;
+
+const fmtInput = (
+    fmt: DecimalFmt,
+    value: string | number | null | undefined,
+): string =>
+    value == null ? "" : fmt(typeof value === "number" ? value : Number(value));
+
+function emptySiteDraft(key: number, auto = false): SiteDraft {
     return {
         key,
+        auto,
         name: "",
         contract_power_kw: "",
         same_metering_point: "",
@@ -171,15 +217,28 @@ function emptySiteDraft(key: number): SiteDraft {
     };
 }
 
-function draftFromSite(site: ConsumptionSiteOutput, key: number): SiteDraft {
+const isBlankSite = (site: SiteDraft): boolean =>
+    !(
+        site.name.trim() ||
+        site.contract_power_kw.trim() ||
+        site.same_metering_point ||
+        site.subscriber_group ||
+        site.subscriber_group_other.trim() ||
+        site.voltage_level ||
+        site.tariff_time_structure ||
+        site.meter_code.trim()
+    );
+
+function draftFromSite(
+    site: ConsumptionSiteOutput,
+    key: number,
+    fmt: DecimalFmt,
+): SiteDraft {
     return {
         key,
         name: site.name,
-        contract_power_kw:
-            site.contract_power_kw === null
-                ? ""
-                : String(site.contract_power_kw),
-        same_metering_point: toTriState(site.same_metering_point),
+        contract_power_kw: fmtInput(fmt, site.contract_power_kw),
+        same_metering_point: toTri(site.same_metering_point),
         subscriber_group: site.subscriber_group ?? "",
         subscriber_group_other: site.subscriber_group_other ?? "",
         voltage_level: site.voltage_level ?? "",
@@ -188,69 +247,74 @@ function draftFromSite(site: ConsumptionSiteOutput, key: number): SiteDraft {
     };
 }
 
+const blankTexts: Record<RegimeTextKey, string> = {
+    first_day: "",
+    licence_power_mwe: "",
+    licence_power_mwm: "",
+    connection_power_mw: "",
+    aggregator_name: "",
+    aggregator_code: "",
+    seller_other: "",
+    imbalance_cost_share_pct: "",
+    seller_fee_per_mwh: "",
+    seller_fee_currency: "TRY",
+    scheme_other: "",
+    scheme_version: "",
+    scheme_addition: "",
+    scheme_ends_on: "",
+    call_letter_reference: "",
+    call_letter_date: "",
+    connection_agreement_date: "",
+    acceptance_date: "",
+    purchase_start: "",
+};
+
 function newDraft(plant: Plant, timezone: string): RegimeDraft {
-    const firstDay =
-        plant.regime === null
-            ? (plant.parameters?.production_start ?? plantDay(timezone))
-            : plantDay(timezone);
+    const existingUnlicensed = plant.regime?.rows.find(
+        (row) => row.licence_kind === "unlicensed",
+    );
     return {
+        ...blankTexts,
         mode: "add",
-        first_day: firstDay,
+        first_day:
+            plant.regime === null
+                ? (plant.parameters?.production_start ?? plantDay(timezone))
+                : plantDay(timezone),
         licence_kind: "",
-        licence_power_mwe: "",
-        licence_power_mwm: "",
-        connection_power_mw: "",
         seller: "",
-        aggregator_name: "",
-        aggregator_code: "",
-        seller_other: "",
-        imbalance_cost_share_pct: "",
-        seller_fee_per_mwh: "",
-        seller_fee_currency: "TRY",
         scheme: "",
-        scheme_other: "",
-        scheme_version: "",
         has_scheme_addition: "",
-        scheme_addition: "",
-        scheme_ends_on: "",
-        call_letter_reference: "",
-        call_letter_date: "",
-        connection_agreement_date: "",
-        acceptance_date: "",
-        purchase_start: "",
         grid_level: "",
-        unlicensed_grid_level: "distribution",
-        unlicensed_grid_assumed: true,
+        unlicensed_grid_level: existingUnlicensed?.grid_level ?? "distribution",
+        unlicensed_grid_assumed: existingUnlicensed
+            ? existingUnlicensed.field_sources.grid_level === "assumed"
+            : true,
         feeds_consumer_at_connection_point: "",
         consumption_sites: [],
     };
 }
 
-function draftFromRow(row: RegimeRow): RegimeDraft {
+function draftFromRow(row: RegimeRow, fmt: DecimalFmt): RegimeDraft {
+    const unlicensed = row.licence_kind === "unlicensed";
     return {
         mode: "correct",
         entry: row.entry,
         first_day: row.first_day,
         licence_kind: row.licence_kind,
-        licence_power_mwe:
-            row.licence_power_mwe === null ? "" : String(row.licence_power_mwe),
-        licence_power_mwm:
-            row.licence_power_mwm === null ? "" : String(row.licence_power_mwm),
-        connection_power_mw:
-            row.connection_power_mw === null
-                ? ""
-                : String(row.connection_power_mw),
+        licence_power_mwe: fmtInput(fmt, row.licence_power_mwe),
+        licence_power_mwm: fmtInput(fmt, row.licence_power_mwm),
+        connection_power_mw: fmtInput(fmt, row.connection_power_mw),
         seller: row.seller,
         aggregator_name: row.aggregator_name ?? "",
         aggregator_code: row.aggregator_code ?? "",
         seller_other: row.seller_other ?? "",
-        imbalance_cost_share_pct: row.imbalance_cost_share_pct ?? "",
-        seller_fee_per_mwh: row.seller_fee_per_mwh ?? "",
+        imbalance_cost_share_pct: fmtInput(fmt, row.imbalance_cost_share_pct),
+        seller_fee_per_mwh: fmtInput(fmt, row.seller_fee_per_mwh),
         seller_fee_currency: row.seller_fee_currency ?? "TRY",
         scheme: row.scheme ?? "",
         scheme_other: row.scheme_other ?? "",
         scheme_version: row.scheme_version ?? "",
-        has_scheme_addition: toTriState(row.has_scheme_addition),
+        has_scheme_addition: toTri(row.has_scheme_addition),
         scheme_addition: row.scheme_addition ?? "",
         scheme_ends_on: row.scheme_ends_on ?? "",
         call_letter_reference: row.call_letter_reference ?? "",
@@ -258,21 +322,18 @@ function draftFromRow(row: RegimeRow): RegimeDraft {
         connection_agreement_date: row.connection_agreement_date ?? "",
         acceptance_date: row.acceptance_date ?? "",
         purchase_start: row.purchase_start ?? "",
-        grid_level:
-            row.licence_kind === "licensed" ? (row.grid_level ?? "") : "",
-        unlicensed_grid_level:
-            row.licence_kind === "unlicensed"
-                ? (row.grid_level ?? "distribution")
-                : "distribution",
-        unlicensed_grid_assumed:
-            row.licence_kind === "unlicensed"
-                ? row.field_sources.grid_level === "assumed"
-                : true,
-        feeds_consumer_at_connection_point: toTriState(
+        grid_level: unlicensed ? "" : (row.grid_level ?? ""),
+        unlicensed_grid_level: unlicensed
+            ? (row.grid_level ?? "distribution")
+            : "distribution",
+        unlicensed_grid_assumed: unlicensed
+            ? row.field_sources.grid_level === "assumed"
+            : true,
+        feeds_consumer_at_connection_point: toTri(
             row.feeds_consumer_at_connection_point,
         ),
-        consumption_sites: row.consumption_sites.map((site, index) =>
-            draftFromSite(site, index + 1),
+        consumption_sites: row.consumption_sites.map((site, i) =>
+            draftFromSite(site, i + 1, fmt),
         ),
     };
 }
@@ -282,31 +343,13 @@ function conflictPlant(error: unknown, id: number): Plant | null {
         return null;
     const current = (error.body as { current?: Partial<Plant> } | null)
         ?.current;
-    return current && typeof current === "object" && current.id === id
-        ? (current as Plant)
-        : null;
+    return current?.id === id ? (current as Plant) : null;
 }
 
-function optionalText(value: string): string | null {
-    const trimmed = value.trim();
-    return trimmed === "" ? null : trimmed;
-}
-
-function optionalNumber(value: string, invalidMessage: string): number | null {
-    const parsed = decimalValue(value);
-    if (Number.isNaN(parsed)) throw new DisplayError(invalidMessage);
-    return parsed === undefined ? null : parsed;
-}
-
-function optionalDecimalString(
-    value: string,
-    invalidMessage: string,
-): string | null {
-    const trimmed = value.trim().replace(",", ".");
-    if (trimmed === "") return null;
-    if (!/^-?\d+(?:\.\d+)?$/.test(trimmed))
-        throw new DisplayError(invalidMessage);
-    return trimmed;
+function focusControl(form: HTMLFormElement | null, name: string) {
+    const field = form?.elements.namedItem(name);
+    const control = field instanceof RadioNodeList ? field[0] : field;
+    if (control instanceof HTMLElement) control.focus();
 }
 
 export function RegimeSection({
@@ -328,46 +371,55 @@ export function RegimeSection({
 }) {
     const t = useTranslations("PlantRegime");
     const common = useTranslations("Common");
+    const format = useFormat();
     const label = useLabel();
     const canManage = useCanManageWorkspace();
     const blocked = canManage ? region.edit_blocked_reason : null;
     const today = plantDay(timezone);
     const panel = useRef<HTMLElement>(null);
-    const [draft, setDraft] = useState<RegimeDraft | null>(null);
+    const [editing, setEditing] = useState<{
+        draft: RegimeDraft;
+        row: RegimeRow | null;
+    } | null>(null);
     const [focusTarget, setFocusTarget] = useState<{
         id: string;
         seq: number;
     } | null>(null);
-    const [receipt, setReceipt] = useState<"saved" | "deleted">();
+    const [receipt, setReceipt] = useState<
+        "saved" | "savedWithWarnings" | "deleted"
+    >();
     const [deletingEntry, setDeletingEntry] = useState<number | null>(null);
-    const [deleteBusy, setDeleteBusy] = useState(false);
+    const [deleteSub, setDeleteSub] = useState<Submission | null>(null);
     const [deleteError, setDeleteError] = useState<unknown>(null);
 
-    const activeDraft = editable ? draft : null;
+    const activeEdit = editable ? editing : null;
+    useSubmissionGuard(deleteSub);
+    useLeaveGuard(
+        !deleteSub &&
+            (deletingEntry !== null || deleteError instanceof UnconfirmedError),
+    );
 
     useEffect(() => {
-        if (activeDraft || !focusTarget) return;
-        const target =
+        if (activeEdit || !focusTarget) return;
+        (
             panel.current?.querySelector<HTMLElement>(
                 `[data-regime-focus="${focusTarget.id}"]`,
             ) ??
             panel.current?.querySelector<HTMLElement>(
                 '[data-regime-focus="add"]',
-            );
-        target?.focus();
-    }, [activeDraft, focusTarget]);
+            )
+        )?.focus();
+    }, [activeEdit, focusTarget]);
 
-    function closeEditor(target: string) {
-        setDraft(null);
-        setFocusTarget((current) => ({
-            id: target,
-            seq: (current?.seq ?? 0) + 1,
-        }));
-    }
+    const closeEditor = (target: string) => {
+        setEditing(null);
+        setFocusTarget((c) => ({ id: target, seq: (c?.seq ?? 0) + 1 }));
+    };
 
     async function confirmDelete(row: RegimeRow) {
-        if (!plant.regime || deleteBusy) return;
-        setDeleteBusy(true);
+        if (!plant.regime || deleteSub) return;
+        const own = submission();
+        setDeleteSub(own);
         setDeleteError(null);
         try {
             const saved = await api.post(regimePath, {
@@ -378,35 +430,36 @@ export function RegimeSection({
                     entry: row.entry,
                 },
             });
+            own.confirm();
             onSaved(saved);
             setDeletingEntry(null);
             setReceipt("deleted");
-            setFocusTarget((current) => ({
-                id: "add",
-                seq: (current?.seq ?? 0) + 1,
-            }));
+            setFocusTarget((c) => ({ id: "add", seq: (c?.seq ?? 0) + 1 }));
             void onChanged();
         } catch (error) {
             if (liftedInPlace(error)) return;
             const current = conflictPlant(error, plant.id);
             if (current) {
                 onSaved(current);
+                if (!current.regime?.rows.some((r) => r.entry === row.entry))
+                    setDeletingEntry(null);
                 void onChanged();
             }
             setDeleteError(error);
         } finally {
-            setDeleteBusy(false);
+            setDeleteSub(null);
         }
     }
 
     const rows = plant.regime?.rows ?? [];
+    const hasLicensedRow = rows.some((row) => row.licence_kind === "licensed");
 
     return (
         <>
             <section className="panel" ref={panel}>
                 <div className="section-heading">
                     <h2>{t("title")}</h2>
-                    {editable && !activeDraft && rows.length > 0 && (
+                    {editable && !activeEdit && rows.length > 0 && (
                         <button
                             type="button"
                             className="button secondary"
@@ -414,7 +467,10 @@ export function RegimeSection({
                             onClick={() => {
                                 setReceipt(undefined);
                                 setDeleteError(null);
-                                setDraft(newDraft(plant, timezone));
+                                setEditing({
+                                    draft: newDraft(plant, timezone),
+                                    row: null,
+                                });
                             }}
                         >
                             {t("addChange")}
@@ -425,27 +481,33 @@ export function RegimeSection({
                 <div className="capacity-receipt" role="status">
                     {receipt === "saved"
                         ? common("saved")
-                        : receipt === "deleted"
-                          ? t("deleted")
+                        : receipt
+                          ? t(receipt)
                           : ""}
                 </div>
                 {deleteError !== null && <WriteFailure error={deleteError} />}
-                {activeDraft ? (
+                {activeEdit ? (
                     <RegimeEditor
-                        initial={activeDraft}
-                        plant={plant}
+                        initial={activeEdit.draft}
+                        initialRow={activeEdit.row}
+                        initialRevision={plant.regime?.revision ?? null}
+                        plantId={plant.id}
                         scope={scope}
                         onCancel={() =>
                             closeEditor(
-                                activeDraft.mode === "correct" &&
-                                    activeDraft.entry !== undefined
-                                    ? `edit-${activeDraft.entry}`
+                                activeEdit.draft.mode === "correct" &&
+                                    activeEdit.draft.entry !== undefined
+                                    ? `edit-${activeEdit.draft.entry}`
                                     : "add",
                             )
                         }
                         onSaved={(saved) => {
                             onSaved(saved);
-                            setReceipt("saved");
+                            const warned =
+                                saved.regime?.rows.some(
+                                    (r) => r.warnings.length > 0,
+                                ) ?? false;
+                            setReceipt(warned ? "savedWithWarnings" : "saved");
                             closeEditor("add");
                             void onChanged();
                         }}
@@ -457,7 +519,13 @@ export function RegimeSection({
                 ) : plant.regime === null ? (
                     <div>
                         <p>{t("notDeclared")}</p>
-                        <p className="fine">{t("notDeclaredHelp")}</p>
+                        <p className="fine">
+                            {t(
+                                editable
+                                    ? "notDeclaredHelp"
+                                    : "notDeclaredViewer",
+                            )}
+                        </p>
                         {editable && (
                             <button
                                 type="button"
@@ -465,7 +533,10 @@ export function RegimeSection({
                                 data-regime-focus="add"
                                 onClick={() => {
                                     setReceipt(undefined);
-                                    setDraft(newDraft(plant, timezone));
+                                    setEditing({
+                                        draft: newDraft(plant, timezone),
+                                        row: null,
+                                    });
                                 }}
                             >
                                 {t("addFirst")}
@@ -482,11 +553,17 @@ export function RegimeSection({
                                 editable={editable}
                                 canDelete={canDeleteRegimeRow(rows, row, today)}
                                 confirmingDelete={deletingEntry === row.entry}
-                                deleteBusy={deleteBusy}
+                                deleteBusy={deleteSub !== null}
                                 onEdit={() => {
                                     setReceipt(undefined);
                                     setDeleteError(null);
-                                    setDraft(draftFromRow(row));
+                                    setEditing({
+                                        draft: draftFromRow(
+                                            row,
+                                            format.editableDecimal,
+                                        ),
+                                        row,
+                                    });
                                 }}
                                 onAskDelete={() => {
                                     setDeleteError(null);
@@ -499,8 +576,105 @@ export function RegimeSection({
                     </div>
                 )}
             </section>
-            <ParticipantSummaryPanel tenantId={scope.tenant_id} />
+            {hasLicensedRow && (
+                <ParticipantSummaryPanel tenantId={scope.tenant_id} />
+            )}
         </>
+    );
+}
+
+function Fact({
+    label,
+    children,
+    className,
+}: {
+    label: string;
+    children: ReactNode;
+    className?: string;
+}) {
+    return (
+        <div>
+            <dt>{label}</dt>
+            <dd className={className}>{children}</dd>
+        </div>
+    );
+}
+
+function ChoiceSelect<T extends string>({
+    label,
+    name,
+    value,
+    empty,
+    options,
+    onChange,
+}: {
+    label: string;
+    name: string;
+    value: T | "";
+    empty?: string;
+    options: readonly (readonly [T, string])[];
+    onChange: (next: T | "") => void;
+}) {
+    return (
+        <Select
+            label={label}
+            name={name}
+            value={value}
+            onChange={(e) => onChange(e.currentTarget.value as T | "")}
+        >
+            {empty !== undefined && <option value="">{empty}</option>}
+            {options.map(([val, text]) => (
+                <option key={val} value={val}>
+                    {text}
+                </option>
+            ))}
+        </Select>
+    );
+}
+
+function RadioGroup<T extends string>({
+    name,
+    legend,
+    value,
+    options,
+    required = false,
+    onChange,
+}: {
+    name: string;
+    legend: string;
+    value: T | "";
+    options: readonly (readonly [T, string])[];
+    required?: boolean;
+    onChange: (next: T) => void;
+}) {
+    const id = useId();
+    const error = useFieldError(name);
+    const errorId = error ? `${id}-error` : undefined;
+    return (
+        <fieldset className="mounting-field" aria-describedby={errorId}>
+            <legend>{legend}</legend>
+            <div className="mounting-options">
+                {options.map(([val, text]) => (
+                    <label key={val || "unset"} className="check-field">
+                        <input
+                            type="radio"
+                            name={name}
+                            value={val}
+                            checked={value === val}
+                            required={required}
+                            aria-describedby={errorId}
+                            onChange={() => onChange(val)}
+                        />
+                        {text}
+                    </label>
+                ))}
+            </div>
+            {error && (
+                <span className="field-error" id={errorId}>
+                    {error}
+                </span>
+            )}
+        </fieldset>
     );
 }
 
@@ -530,33 +704,20 @@ function RegimeRowCard({
     const t = useTranslations("PlantRegime");
     const format = useFormat();
     const label = useLabel();
+    const canManage = useCanManageWorkspace();
     const phase = purchasePhase(row, today);
-    const tone =
-        row.state === "current"
-            ? "success"
-            : row.state === "planned"
-              ? "neutral"
-              : "neutral";
 
     return (
         <article className="capacity-layout">
             <div className="section-heading">
                 <div className="capacity-period">
                     <strong>
-                        {row.state === "planned"
-                            ? t("from", {
-                                  date: format.longDay(row.first_day),
-                              })
-                            : t("since", {
-                                  date: format.longDay(row.first_day),
-                              })}
+                        {t(row.state === "planned" ? "from" : "since", {
+                            date: format.longDay(row.first_day),
+                        })}
                     </strong>
-                    <Tag tone={tone}>
-                        {row.state === "current"
-                            ? t("current")
-                            : row.state === "planned"
-                              ? t("planned")
-                              : t("past")}
+                    <Tag tone={row.state === "current" ? "success" : "neutral"}>
+                        {t(row.state)}
                     </Tag>
                 </div>
                 {editable && !confirmingDelete && (
@@ -594,195 +755,135 @@ function RegimeRowCard({
                     <p>{t("confirmDelete")}</p>
                 </ConfirmAction>
             )}
-            {row.warnings.map((warning) => (
-                <Notice key={warning}>{label("RegimeWarning", warning)}</Notice>
-            ))}
+            {canManage &&
+                row.warnings.map((warning) => (
+                    <div key={warning} className="notice warning">
+                        {label("RegimeWarning", warning)}
+                    </div>
+                ))}
             <dl className="capacity-layout-facts">
-                <div>
-                    <dt>{t("licenceQuestion")}</dt>
-                    <dd>{label("LicenceKind", row.licence_kind)}</dd>
-                </div>
-                <div>
-                    <dt>{t("sellerQuestion")}</dt>
-                    <dd>
-                        {label("SellerKind", row.seller)}
-                        {row.aggregator_name ? ` — ${row.aggregator_name}` : ""}
-                        {row.aggregator_code ? ` (${row.aggregator_code})` : ""}
-                        {row.seller_other ? ` — ${row.seller_other}` : ""}
-                    </dd>
-                </div>
+                <Fact label={t("licenceLabel")}>
+                    {label("LicenceKind", row.licence_kind)}
+                </Fact>
+                <Fact label={t("sellerLabel")}>
+                    {label("SellerKind", row.seller)}
+                    {row.aggregator_name ? ` — ${row.aggregator_name}` : ""}
+                    {row.aggregator_code ? ` (${row.aggregator_code})` : ""}
+                    {row.seller_other ? ` — ${row.seller_other}` : ""}
+                </Fact>
                 {row.licence_kind === "licensed" &&
                     row.licence_power_mwe !== null && (
-                        <div>
-                            <dt>{t("licencePowerMwe")}</dt>
-                            <dd>
-                                {t("mwe", {
-                                    value: format.recorded(
-                                        row.licence_power_mwe,
-                                    ),
-                                })}
-                            </dd>
-                        </div>
+                        <Fact label={t("licencePowerMwe")}>
+                            {t("mwe", {
+                                value: format.recorded(row.licence_power_mwe),
+                            })}
+                        </Fact>
                     )}
                 {row.licence_kind === "licensed" &&
                     row.licence_power_mwm !== null && (
-                        <div>
-                            <dt>{t("licencePowerMwm")}</dt>
-                            <dd>
-                                {t("mwm", {
-                                    value: format.recorded(
-                                        row.licence_power_mwm,
-                                    ),
-                                })}
-                            </dd>
-                        </div>
-                    )}
-                <div>
-                    <dt>{t("connectionPowerMw")}</dt>
-                    <dd>
-                        {row.connection_power_mw !== null
-                            ? t("mw", {
-                                  value: format.recorded(
-                                      row.connection_power_mw,
-                                  ),
-                              })
-                            : t("notSet")}
-                    </dd>
-                </div>
-                {row.imbalance_cost_share_pct !== null && (
-                    <div>
-                        <dt>{t("imbalanceShare")}</dt>
-                        <dd>
-                            {t("percent", {
-                                value: format.recorded(
-                                    Number(row.imbalance_cost_share_pct),
-                                ),
+                        <Fact label={t("licencePowerMwm")}>
+                            {t("mwm", {
+                                value: format.recorded(row.licence_power_mwm),
                             })}
-                        </dd>
-                    </div>
+                        </Fact>
+                    )}
+                <Fact label={t("connectionPowerMw")}>
+                    {row.connection_power_mw !== null
+                        ? t("mw", {
+                              value: format.recorded(row.connection_power_mw),
+                          })
+                        : t("notSet")}
+                </Fact>
+                {canManage && row.imbalance_cost_share_pct !== null && (
+                    <Fact label={t("imbalanceShare")}>
+                        {t("percent", {
+                            value: format.recorded(
+                                Number(row.imbalance_cost_share_pct),
+                            ),
+                        })}
+                    </Fact>
                 )}
-                {row.seller_fee_per_mwh !== null && row.seller_fee_currency && (
-                    <div>
-                        <dt>{t("feePerMwh")}</dt>
-                        <dd>
+                {canManage &&
+                    row.seller_fee_per_mwh !== null &&
+                    row.seller_fee_currency && (
+                        <Fact label={t("feePerMwh")}>
                             {t("feeWithCurrency", {
                                 value: format.recorded(
                                     Number(row.seller_fee_per_mwh),
                                 ),
                                 currency: row.seller_fee_currency,
                             })}
-                        </dd>
-                    </div>
-                )}
+                        </Fact>
+                    )}
                 {row.scheme && (
-                    <div>
-                        <dt>{t("scheme")}</dt>
-                        <dd>
-                            {label("SchemeKind", row.scheme)}
-                            {row.scheme_other ? ` — ${row.scheme_other}` : ""}
-                            {row.scheme_version
-                                ? ` (${row.scheme_version})`
-                                : ""}
-                        </dd>
-                    </div>
+                    <Fact label={t("scheme")}>
+                        {label("SchemeKind", row.scheme)}
+                        {row.scheme_other ? ` — ${row.scheme_other}` : ""}
+                        {row.scheme_version ? ` (${row.scheme_version})` : ""}
+                    </Fact>
                 )}
                 {row.has_scheme_addition !== null && (
-                    <div>
-                        <dt>{t("hasSchemeAddition")}</dt>
-                        <dd>
-                            {row.has_scheme_addition ? t("yes") : t("no")}
-                            {row.scheme_addition
-                                ? ` — ${row.scheme_addition}`
-                                : ""}
-                        </dd>
-                    </div>
+                    <Fact label={t("additionLabel")}>
+                        {t(row.has_scheme_addition ? "yes" : "no")}
+                        {row.scheme_addition ? ` — ${row.scheme_addition}` : ""}
+                    </Fact>
                 )}
                 {row.scheme_ends_on && (
-                    <div>
-                        <dt>{t("schemeEndsOn")}</dt>
-                        <dd>{format.longDay(row.scheme_ends_on)}</dd>
-                    </div>
+                    <Fact label={t("schemeEndsOn")}>
+                        {format.longDay(row.scheme_ends_on)}
+                    </Fact>
                 )}
-                <div>
-                    <dt>{t("gridLevel")}</dt>
-                    <dd className="capacity-period">
-                        <span>
-                            {row.grid_level
-                                ? label("GridLevel", row.grid_level)
-                                : t("notSet")}
-                        </span>
-                        {row.field_sources.grid_level === "assumed" && (
-                            <Tag tone="neutral">
-                                {label("ValueSource", "assumed")}
-                            </Tag>
-                        )}
-                    </dd>
-                </div>
+                <Fact label={t("gridLevel")} className="capacity-period">
+                    <span>
+                        {row.grid_level
+                            ? label("GridLevel", row.grid_level)
+                            : t("notSet")}
+                    </span>
+                    {row.field_sources.grid_level === "assumed" && (
+                        <Tag tone="neutral">
+                            {label("ValueSource", "assumed")}
+                        </Tag>
+                    )}
+                </Fact>
                 {row.licence_kind === "unlicensed" && (
                     <>
                         {row.call_letter_reference && (
-                            <div>
-                                <dt>{t("callLetterReference")}</dt>
-                                <dd>{row.call_letter_reference}</dd>
-                            </div>
+                            <Fact label={t("callLetterReference")}>
+                                {row.call_letter_reference}
+                            </Fact>
                         )}
-                        {row.call_letter_date && (
-                            <div>
-                                <dt>{t("callLetterDate")}</dt>
-                                <dd>{format.longDay(row.call_letter_date)}</dd>
-                            </div>
-                        )}
-                        {row.connection_agreement_date && (
-                            <div>
-                                <dt>{t("connectionAgreementDate")}</dt>
-                                <dd>
-                                    {format.longDay(
-                                        row.connection_agreement_date,
-                                    )}
-                                </dd>
-                            </div>
-                        )}
-                        {row.acceptance_date && (
-                            <div>
-                                <dt>{t("acceptanceDate")}</dt>
-                                <dd>{format.longDay(row.acceptance_date)}</dd>
-                            </div>
-                        )}
-                        {row.purchase_start && (
-                            <div>
-                                <dt>{t("purchaseStart")}</dt>
-                                <dd>{format.longDay(row.purchase_start)}</dd>
-                            </div>
+                        {unlicensedDateFields.map(([key, msg]) =>
+                            row[key] ? (
+                                <Fact key={key} label={t(msg)}>
+                                    {format.longDay(row[key])}
+                                </Fact>
+                            ) : null,
                         )}
                         {phase && (
-                            <div>
-                                <dt>{t("purchasePeriod")}</dt>
-                                <dd>
-                                    {phase.key === "withinTenYears"
-                                        ? t("withinTenYears", {
-                                              date: format.longDay(
-                                                  phase.endsOn,
-                                              ),
-                                          })
-                                        : t("afterTenYears", {
-                                              date: format.longDay(
-                                                  phase.endsOn,
-                                              ),
-                                          })}
-                                </dd>
-                            </div>
+                            <Fact
+                                label={t("purchasePeriod")}
+                                className="capacity-period"
+                            >
+                                <span>
+                                    {t(phase.key, {
+                                        date: format.longDay(phase.endsOn),
+                                    })}
+                                </span>
+                                <Tag tone="neutral">
+                                    {label("ValueSource", "derived")}
+                                </Tag>
+                            </Fact>
                         )}
-                        <div>
-                            <dt>{t("feedsConsumer")}</dt>
-                            <dd>
-                                {row.feeds_consumer_at_connection_point === true
-                                    ? t("yes")
+                        <Fact label={t("feedsConsumerLabel")}>
+                            {t(
+                                row.feeds_consumer_at_connection_point === true
+                                    ? "yes"
                                     : row.feeds_consumer_at_connection_point ===
                                         false
-                                      ? t("no")
-                                      : t("notSet")}
-                            </dd>
-                        </div>
+                                      ? "no"
+                                      : "notKnown",
+                            )}
+                        </Fact>
                     </>
                 )}
             </dl>
@@ -793,75 +894,40 @@ function RegimeRowCard({
                             {t("consumersHeading")}
                         </p>
                         <ul className="capacity-layout-list">
-                            {row.consumption_sites.map((site) => (
-                                <li key={site.position}>
-                                    <strong>{site.name}</strong>
-                                    {" · "}
-                                    <span>
-                                        {t("contractPowerKw")}:{" "}
-                                        {site.contract_power_kw !== null
+                            {row.consumption_sites.map((site) => {
+                                const parts = [
+                                    `${t("contractPowerLabel")}: ${
+                                        site.contract_power_kw !== null
                                             ? t("kw", {
                                                   value: format.recorded(
                                                       site.contract_power_kw,
                                                   ),
                                               })
-                                            : t("notSet")}
-                                    </span>
-                                    {site.same_metering_point !== null && (
-                                        <>
-                                            {" · "}
-                                            <span>
-                                                {t("sameMeteringPoint")}{" "}
-                                                {site.same_metering_point
-                                                    ? t("yes")
-                                                    : t("no")}
-                                            </span>
-                                        </>
-                                    )}
-                                    {site.subscriber_group && (
-                                        <>
-                                            {" · "}
-                                            <span>
-                                                {label(
-                                                    "SubscriberGroup",
-                                                    site.subscriber_group,
-                                                )}
-                                                {site.subscriber_group_other
-                                                    ? ` (${site.subscriber_group_other})`
-                                                    : ""}
-                                            </span>
-                                        </>
-                                    )}
-                                    {site.voltage_level && (
-                                        <>
-                                            {" · "}
-                                            <span>
-                                                {label(
-                                                    "VoltageLevel",
-                                                    site.voltage_level,
-                                                )}
-                                            </span>
-                                        </>
-                                    )}
-                                    {site.tariff_time_structure && (
-                                        <>
-                                            {" · "}
-                                            <span>
-                                                {label(
-                                                    "TariffTimeStructure",
-                                                    site.tariff_time_structure,
-                                                )}
-                                            </span>
-                                        </>
-                                    )}
-                                    {site.meter_code && (
-                                        <>
-                                            {" · "}
-                                            <span>{site.meter_code}</span>
-                                        </>
-                                    )}
-                                </li>
-                            ))}
+                                            : t("notSet")
+                                    }`,
+                                    site.same_metering_point !== null &&
+                                        `${t("sameMeteringLabel")}: ${t(site.same_metering_point ? "yes" : "no")}`,
+                                    site.subscriber_group &&
+                                        `${label("SubscriberGroup", site.subscriber_group)}${site.subscriber_group_other ? ` (${site.subscriber_group_other})` : ""}`,
+                                    site.voltage_level &&
+                                        label(
+                                            "VoltageLevel",
+                                            site.voltage_level,
+                                        ),
+                                    site.tariff_time_structure &&
+                                        label(
+                                            "TariffTimeStructure",
+                                            site.tariff_time_structure,
+                                        ),
+                                    site.meter_code,
+                                ].filter(Boolean);
+                                return (
+                                    <li key={site.position}>
+                                        <strong>{site.name}</strong>
+                                        {` · ${parts.join(" · ")}`}
+                                    </li>
+                                );
+                            })}
                         </ul>
                     </div>
                 )}
@@ -871,14 +937,18 @@ function RegimeRowCard({
 
 function RegimeEditor({
     initial,
-    plant,
+    initialRow,
+    initialRevision,
+    plantId,
     scope,
     onCancel,
     onSaved,
     onConflict,
 }: {
     initial: RegimeDraft;
-    plant: Plant;
+    initialRow: RegimeRow | null;
+    initialRevision: number | null;
+    plantId: number;
     scope: PlantScope;
     onCancel: () => void;
     onSaved: (plant: Plant) => void;
@@ -886,52 +956,83 @@ function RegimeEditor({
 }) {
     const t = useTranslations("PlantRegime");
     const common = useTranslations("Common");
+    const format = useFormat();
     const label = useLabel();
     const writeErrorMessage = useWriteErrorMessage();
+    const errorTitle = useErrorTitle();
+
     const [form, setForm] = useState<RegimeDraft>(initial);
-    const [saving, setSaving] = useState(false);
-    const [error, setError] = useState<unknown>(null);
-    const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
+    const [shownRevision, setShownRevision] = useState<number | null>(
+        initialRevision,
+    );
+    const [baseRow, setBaseRow] = useState<RegimeRow | null>(initialRow);
+    const [dirty, setDirty] = useState(false);
+    const [deletedConflict, setDeletedConflict] = useState(false);
+    const [savingSub, setSavingSub] = useState<Submission | null>(null);
+    const [alert, setAlert] = useState<EditorAlert | null>(null);
+
     const nextSiteKey = useRef(initial.consumption_sites.length + 1);
+    const alertSeq = useRef(0);
     const editorRef = useRef<HTMLDivElement>(null);
+    const formRef = useRef<HTMLFormElement>(null);
+    const alertRef = useRef<HTMLDivElement>(null);
+
+    const saving = savingSub !== null;
+    useSubmissionGuard(savingSub);
+    useLeaveGuard(
+        !saving && (dirty || alert?.error instanceof UnconfirmedError),
+    );
+
+    useEffect(() => {
+        if (alert) alertRef.current?.focus();
+    }, [alert]);
 
     useEffect(() => {
         const node = editorRef.current;
         if (!node) return;
-        function handleKeyDown(event: KeyboardEvent) {
+        const onKeyDown = (event: KeyboardEvent) => {
             if (event.key === "Escape" && !saving) {
                 event.preventDefault();
                 onCancel();
             }
-        }
-        node.addEventListener("keydown", handleKeyDown);
-        return () => node.removeEventListener("keydown", handleKeyDown);
+        };
+        node.addEventListener("keydown", onKeyDown);
+        return () => node.removeEventListener("keydown", onKeyDown);
     }, [saving, onCancel]);
 
     function update<K extends keyof RegimeDraft>(
         key: K,
         value: RegimeDraft[K],
     ) {
-        setForm((current) => ({ ...current, [key]: value }));
+        setDirty(true);
+        setForm((c) => ({ ...c, [key]: value }));
     }
 
     function selectLicence(next: LicenceKind) {
-        setForm((current) => {
-            const validSeller =
-                current.seller &&
-                sellersByLicence[next].includes(current.seller)
-                    ? current.seller
+        setDirty(true);
+        setForm((c) => {
+            const seller =
+                c.seller && sellersByLicence[next].includes(c.seller)
+                    ? c.seller
                     : "";
-            const validScheme =
-                current.scheme &&
-                schemesByLicence[next].includes(current.scheme)
-                    ? current.scheme
-                    : "";
+            const scheme: SchemeKind | "" =
+                c.scheme && schemesByLicence[next].includes(c.scheme)
+                    ? c.scheme
+                    : next === "unlicensed"
+                      ? "unlicensed_purchase"
+                      : "";
+            const details = scheme !== "" && schemeDetailSchemes.has(scheme);
+            const addition = scheme !== "" && scheme !== "market";
             return {
-                ...current,
+                ...c,
                 licence_kind: next,
-                seller: validSeller,
-                scheme: validScheme,
+                seller,
+                scheme,
+                ...(scheme !== "other" ? { scheme_other: "" } : {}),
+                ...(!details ? { scheme_version: "", scheme_ends_on: "" } : {}),
+                ...(!addition
+                    ? { has_scheme_addition: "", scheme_addition: "" }
+                    : {}),
                 ...(next === "unlicensed"
                     ? {
                           licence_power_mwe: "",
@@ -951,61 +1052,230 @@ function RegimeEditor({
         });
     }
 
+    function selectSeller(next: SellerKind) {
+        setDirty(true);
+        setForm((c) => {
+            const autoFeed =
+                c.licence_kind === "unlicensed" &&
+                next === "none" &&
+                c.feeds_consumer_at_connection_point === "";
+            return {
+                ...c,
+                seller: next,
+                ...(autoFeed
+                    ? {
+                          feeds_consumer_at_connection_point: "yes" as const,
+                          consumption_sites:
+                              c.consumption_sites.length === 0
+                                  ? [
+                                        emptySiteDraft(
+                                            nextSiteKey.current++,
+                                            true,
+                                        ),
+                                    ]
+                                  : c.consumption_sites,
+                      }
+                    : {}),
+            };
+        });
+    }
+
+    function selectScheme(next: SchemeKind | "") {
+        setDirty(true);
+        setForm((c) => ({
+            ...c,
+            scheme: next,
+            ...(next !== "other" ? { scheme_other: "" } : {}),
+            ...(!next || !schemeDetailSchemes.has(next)
+                ? { scheme_version: "", scheme_ends_on: "" }
+                : {}),
+            ...(!next || next === "market"
+                ? { has_scheme_addition: "", scheme_addition: "" }
+                : {}),
+        }));
+    }
+
+    function selectFeedsConsumer(next: TriState) {
+        setDirty(true);
+        setForm((c) => ({
+            ...c,
+            feeds_consumer_at_connection_point: next,
+            consumption_sites:
+                next === "yes" && c.consumption_sites.length === 0
+                    ? [emptySiteDraft(nextSiteKey.current++, true)]
+                    : c.consumption_sites,
+        }));
+    }
+
     function updateSite(index: number, patch: Partial<Omit<SiteDraft, "key">>) {
-        setForm((current) => ({
-            ...current,
-            consumption_sites: current.consumption_sites.map((site, i) =>
-                i === index ? { ...site, ...patch } : site,
+        setDirty(true);
+        setForm((c) => ({
+            ...c,
+            consumption_sites: c.consumption_sites.map((site, i) =>
+                i === index ? { ...site, ...patch, auto: false } : site,
             ),
         }));
     }
 
-    function addSite() {
-        const key = nextSiteKey.current++;
-        setForm((current) => ({
-            ...current,
-            consumption_sites: [
-                ...current.consumption_sites,
-                emptySiteDraft(key),
+    function diffRows(prev: RegimeRow, next: RegimeRow): FieldChange[] {
+        const unset = t("notSet");
+        const day = (v: string | null) => (v ? format.longDay(v) : unset);
+        const num = (v: number | null) =>
+            v === null ? unset : format.recorded(v);
+        const dec = (v: string | null) =>
+            v === null ? unset : format.recorded(Number(v));
+        const tri = (v: boolean | null) =>
+            t(v === true ? "yes" : v === false ? "no" : "notKnown");
+        const entries: [string, string, (r: RegimeRow) => string][] = [
+            ["first_day", t("appliesFrom"), (r) => format.longDay(r.first_day)],
+            [
+                "licence_kind",
+                t("licenceLabel"),
+                (r) => label("LicenceKind", r.licence_kind),
             ],
-        }));
-    }
-
-    function removeSite(index: number) {
-        setForm((current) => ({
-            ...current,
-            consumption_sites: current.consumption_sites.filter(
-                (_, i) => i !== index,
-            ),
-        }));
+            ["seller", t("sellerLabel"), (r) => label("SellerKind", r.seller)],
+            [
+                "aggregator_name",
+                t("aggregatorName"),
+                (r) => r.aggregator_name ?? unset,
+            ],
+            [
+                "aggregator_code",
+                t("aggregatorCode"),
+                (r) => r.aggregator_code ?? unset,
+            ],
+            ["seller_other", t("sellerOther"), (r) => r.seller_other ?? unset],
+            [
+                "imbalance_cost_share_pct",
+                t("imbalanceShare"),
+                (r) => dec(r.imbalance_cost_share_pct),
+            ],
+            [
+                "seller_fee_per_mwh",
+                t("feePerMwh"),
+                (r) => dec(r.seller_fee_per_mwh),
+            ],
+            [
+                "seller_fee_currency",
+                t("currency"),
+                (r) => r.seller_fee_currency ?? unset,
+            ],
+            [
+                "licence_power_mwe",
+                t("licencePowerMwe"),
+                (r) => num(r.licence_power_mwe),
+            ],
+            [
+                "licence_power_mwm",
+                t("licencePowerMwm"),
+                (r) => num(r.licence_power_mwm),
+            ],
+            [
+                "connection_power_mw",
+                t("connectionPowerMw"),
+                (r) => num(r.connection_power_mw),
+            ],
+            [
+                "scheme",
+                t("scheme"),
+                (r) => (r.scheme ? label("SchemeKind", r.scheme) : unset),
+            ],
+            [
+                "scheme_version",
+                t("schemeVersion"),
+                (r) => r.scheme_version ?? unset,
+            ],
+            ["scheme_ends_on", t("schemeEndsOn"), (r) => day(r.scheme_ends_on)],
+            [
+                "grid_level",
+                t("gridLevel"),
+                (r) =>
+                    r.grid_level ? label("GridLevel", r.grid_level) : unset,
+            ],
+            [
+                "feeds_consumer_at_connection_point",
+                t("feedsConsumerLabel"),
+                (r) => tri(r.feeds_consumer_at_connection_point),
+            ],
+            [
+                "consumption_sites",
+                t("consumersHeading"),
+                (r) => String(r.consumption_sites.length),
+            ],
+        ];
+        return entries.flatMap(([field, fieldLabel, read]) => {
+            const before = read(prev);
+            const after = read(next);
+            return before === after
+                ? []
+                : [{ field, label: fieldLabel, before, after }];
+        });
     }
 
     async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
         event.preventDefault();
-        if (saving) return;
-        setSaving(true);
-        setError(null);
-        setFieldErrors({});
-        try {
-            const fee = optionalDecimalString(
-                form.seller_fee_per_mwh,
-                t("invalidNumber"),
-            );
-            const hasCommercial =
-                form.seller === "aggregator" || form.seller === "other";
-            const feedsConsumer =
-                form.licence_kind === "unlicensed"
-                    ? fromTriState(form.feeds_consumer_at_connection_point)
-                    : null;
-            const sites =
-                form.licence_kind === "unlicensed" && feedsConsumer === true
-                    ? form.consumption_sites.map((site) => ({
+        if (saving || deletedConflict) return;
+        setAlert(null);
+
+        const fieldIssues: [string, string][] = [];
+        const parseNum = (value: string, field: string): number | null => {
+            const parsed = decimalValue(value);
+            if (Number.isNaN(parsed)) {
+                fieldIssues.push([field, t("invalidNumber")]);
+                return null;
+            }
+            return parsed ?? null;
+        };
+        const parseDec = (value: string, field: string): string | null => {
+            const trimmed = value.trim().replace(",", ".");
+            if (trimmed === "") return null;
+            if (!/^-?\d+(?:\.\d+)?$/.test(trimmed)) {
+                fieldIssues.push([field, t("invalidNumber")]);
+                return null;
+            }
+            return trimmed;
+        };
+
+        if (form.seller === "other" && !optionalText(form.seller_other)) {
+            fieldIssues.push(["seller_other", t("sellerOtherRequired")]);
+        }
+        const unlicensed = form.licence_kind === "unlicensed";
+        const licensed = form.licence_kind === "licensed";
+        const hasCommercial =
+            form.seller === "aggregator" || form.seller === "other";
+        const fee = hasCommercial
+            ? parseDec(form.seller_fee_per_mwh, "seller_fee_per_mwh")
+            : null;
+        const share = hasCommercial
+            ? parseDec(
+                  form.imbalance_cost_share_pct,
+                  "imbalance_cost_share_pct",
+              )
+            : null;
+        const mwe = licensed
+            ? parseNum(form.licence_power_mwe, "licence_power_mwe")
+            : null;
+        const mwm = licensed
+            ? parseNum(form.licence_power_mwm, "licence_power_mwm")
+            : null;
+        const connMw = parseNum(
+            form.connection_power_mw,
+            "connection_power_mw",
+        );
+        const feedsConsumer = unlicensed
+            ? fromTri(form.feeds_consumer_at_connection_point)
+            : null;
+        const sites =
+            unlicensed && feedsConsumer === true
+                ? form.consumption_sites
+                      .filter((site) => !(site.auto && isBlankSite(site)))
+                      .map((site, i) => ({
                           name: site.name.trim(),
-                          contract_power_kw: optionalNumber(
+                          contract_power_kw: parseNum(
                               site.contract_power_kw,
-                              t("invalidNumber"),
+                              `consumption_sites.${i}.contract_power_kw`,
                           ),
-                          same_metering_point: fromTriState(
+                          same_metering_point: fromTri(
                               site.same_metering_point,
                           ),
                           subscriber_group: site.subscriber_group || null,
@@ -1018,113 +1288,123 @@ function RegimeEditor({
                               site.tariff_time_structure || null,
                           meter_code: optionalText(site.meter_code),
                       }))
-                    : [];
+                : [];
 
-            const body: Schemas["RegimeOperationInput"] = {
-                operation: form.mode,
-                revision: plant.regime?.revision ?? null,
-                ...(form.mode === "correct" && form.entry !== undefined
-                    ? { entry: form.entry }
-                    : {}),
-                first_day: form.first_day,
-                ...(form.licence_kind
-                    ? { licence_kind: form.licence_kind }
-                    : {}),
-                licence_power_mwe:
-                    form.licence_kind === "licensed"
-                        ? optionalNumber(
-                              form.licence_power_mwe,
-                              t("invalidNumber"),
-                          )
-                        : null,
-                licence_power_mwm:
-                    form.licence_kind === "licensed"
-                        ? optionalNumber(
-                              form.licence_power_mwm,
-                              t("invalidNumber"),
-                          )
-                        : null,
-                connection_power_mw: optionalNumber(
-                    form.connection_power_mw,
-                    t("invalidNumber"),
-                ),
-                ...(form.seller ? { seller: form.seller } : {}),
-                aggregator_name:
-                    form.seller === "aggregator"
-                        ? optionalText(form.aggregator_name)
-                        : null,
-                aggregator_code:
-                    form.seller === "aggregator"
-                        ? optionalText(form.aggregator_code)
-                        : null,
-                seller_other:
-                    form.seller === "other"
-                        ? optionalText(form.seller_other)
-                        : null,
-                imbalance_cost_share_pct: hasCommercial
-                    ? optionalDecimalString(
-                          form.imbalance_cost_share_pct,
-                          t("invalidNumber"),
-                      )
-                    : null,
-                seller_fee_per_mwh: hasCommercial ? fee : null,
-                seller_fee_currency:
-                    hasCommercial && fee !== null
-                        ? (optionalText(form.seller_fee_currency) ?? "TRY")
-                        : null,
-                scheme: form.scheme || null,
-                scheme_other:
-                    form.scheme === "other"
-                        ? optionalText(form.scheme_other)
-                        : null,
-                scheme_version: optionalText(form.scheme_version),
-                has_scheme_addition: fromTriState(form.has_scheme_addition),
-                scheme_addition:
-                    form.has_scheme_addition === "yes"
-                        ? optionalText(form.scheme_addition)
-                        : null,
-                scheme_ends_on: optionalText(form.scheme_ends_on),
-                call_letter_reference:
-                    form.licence_kind === "unlicensed"
-                        ? optionalText(form.call_letter_reference)
-                        : null,
-                call_letter_date:
-                    form.licence_kind === "unlicensed"
-                        ? optionalText(form.call_letter_date)
-                        : null,
-                connection_agreement_date:
-                    form.licence_kind === "unlicensed"
-                        ? optionalText(form.connection_agreement_date)
-                        : null,
-                acceptance_date:
-                    form.licence_kind === "unlicensed"
-                        ? optionalText(form.acceptance_date)
-                        : null,
-                purchase_start:
-                    form.licence_kind === "unlicensed"
-                        ? optionalText(form.purchase_start)
-                        : null,
-                grid_level:
-                    form.licence_kind === "licensed"
-                        ? form.grid_level || null
-                        : null,
-                feeds_consumer_at_connection_point: feedsConsumer,
-                consumption_sites: sites,
-            };
-
-            const saved = await api.post(regimePath, {
-                path: scope,
-                body,
+        if (fieldIssues.length > 0) {
+            const fields = Object.fromEntries(fieldIssues);
+            setAlert({
+                error: new DisplayError(""),
+                fields,
+                entries: fieldEntries(formRef.current, fields),
+                changes: [],
+                seq: ++alertSeq.current,
             });
+            return;
+        }
+
+        const allowDetails =
+            form.scheme !== "" && schemeDetailSchemes.has(form.scheme);
+        const allowAddition = form.scheme !== "" && form.scheme !== "market";
+        const unlText = (key: RegimeTextKey) =>
+            unlicensed ? optionalText(form[key]) : null;
+
+        const body: Schemas["RegimeOperationInput"] = {
+            operation: form.mode,
+            revision: shownRevision,
+            ...(form.mode === "correct" && form.entry !== undefined
+                ? { entry: form.entry }
+                : {}),
+            first_day: form.first_day,
+            ...(form.licence_kind ? { licence_kind: form.licence_kind } : {}),
+            licence_power_mwe: mwe,
+            licence_power_mwm: mwm,
+            connection_power_mw: connMw,
+            ...(form.seller ? { seller: form.seller } : {}),
+            aggregator_name:
+                form.seller === "aggregator"
+                    ? optionalText(form.aggregator_name)
+                    : null,
+            aggregator_code:
+                form.seller === "aggregator"
+                    ? optionalText(form.aggregator_code)
+                    : null,
+            seller_other:
+                form.seller === "other"
+                    ? optionalText(form.seller_other)
+                    : null,
+            imbalance_cost_share_pct: share,
+            seller_fee_per_mwh: fee,
+            seller_fee_currency:
+                hasCommercial && fee !== null
+                    ? (optionalText(form.seller_fee_currency) ?? "TRY")
+                    : null,
+            scheme: form.scheme || null,
+            scheme_other:
+                form.scheme === "other"
+                    ? optionalText(form.scheme_other)
+                    : null,
+            scheme_version: allowDetails
+                ? optionalText(form.scheme_version)
+                : null,
+            has_scheme_addition: allowAddition
+                ? fromTri(form.has_scheme_addition)
+                : null,
+            scheme_addition:
+                allowAddition && form.has_scheme_addition === "yes"
+                    ? optionalText(form.scheme_addition)
+                    : null,
+            scheme_ends_on: allowDetails
+                ? optionalText(form.scheme_ends_on)
+                : null,
+            call_letter_reference: unlText("call_letter_reference"),
+            call_letter_date: unlText("call_letter_date"),
+            connection_agreement_date: unlText("connection_agreement_date"),
+            acceptance_date: unlText("acceptance_date"),
+            purchase_start: unlText("purchase_start"),
+            grid_level: licensed ? form.grid_level || null : null,
+            feeds_consumer_at_connection_point: feedsConsumer,
+            consumption_sites: sites,
+        };
+
+        const own = submission();
+        setSavingSub(own);
+        try {
+            const saved = await api.post(regimePath, { path: scope, body });
+            own.confirm();
             onSaved(saved);
         } catch (caught) {
             if (liftedInPlace(caught)) return;
-            const current = conflictPlant(caught, plant.id);
-            if (current) onConflict(current);
-            if (caught instanceof ApiError) setFieldErrors(caught.fields);
-            setError(caught);
+            const current = conflictPlant(caught, plantId);
+            let changes: FieldChange[] = [];
+            if (current) {
+                onConflict(current);
+                setShownRevision(current.regime?.revision ?? null);
+                if (form.mode === "correct" && form.entry !== undefined) {
+                    const serverRow = current.regime?.rows.find(
+                        (row) => row.entry === form.entry,
+                    );
+                    if (!serverRow) {
+                        setDeletedConflict(true);
+                    } else {
+                        if (baseRow) changes = diffRows(baseRow, serverRow);
+                        setBaseRow(serverRow);
+                        setForm(
+                            draftFromRow(serverRow, format.editableDecimal),
+                        );
+                        setDirty(false);
+                    }
+                }
+            }
+            const fields = caught instanceof ApiError ? caught.fields : {};
+            setAlert({
+                error: caught,
+                fields,
+                entries: fieldEntries(formRef.current, fields),
+                changes,
+                seq: ++alertSeq.current,
+            });
         } finally {
-            setSaving(false);
+            setSavingSub(null);
         }
     }
 
@@ -1136,341 +1416,245 @@ function RegimeEditor({
         : [];
     const showCommercial =
         form.seller === "aggregator" || form.seller === "other";
+    const showSchemeDetails =
+        form.scheme !== "" && schemeDetailSchemes.has(form.scheme);
+    const showSchemeAddition = form.scheme !== "" && form.scheme !== "market";
+    const currencyOptions =
+        form.seller_fee_currency &&
+        !(currencies as readonly string[]).includes(form.seller_fee_currency)
+            ? [...currencies, form.seller_fee_currency]
+            : currencies;
+    const yesNo = [
+        ["yes", t("yes")],
+        ["no", t("no")],
+    ] as const;
+
+    const text = (
+        key: RegimeTextKey,
+        labelText: string,
+        extra?: {
+            type?: string;
+            maxLength?: number;
+            inputMode?: "decimal" | "numeric";
+            required?: boolean;
+        },
+    ) => (
+        <Field
+            key={key}
+            label={labelText}
+            name={key}
+            value={form[key]}
+            onChange={(e) => update(key, e.currentTarget.value)}
+            {...extra}
+        />
+    );
+
+    const siteText = (
+        i: number,
+        key:
+            | "name"
+            | "contract_power_kw"
+            | "subscriber_group_other"
+            | "meter_code",
+        labelText: string,
+        extra?: {
+            maxLength?: number;
+            inputMode?: "decimal";
+            required?: boolean;
+        },
+    ) => (
+        <Field
+            label={labelText}
+            name={`consumption_sites.${i}.${key}`}
+            value={form.consumption_sites[i]![key]}
+            onChange={(e) => updateSite(i, { [key]: e.currentTarget.value })}
+            {...extra}
+        />
+    );
 
     return (
         <div className="capacity-editor" ref={editorRef}>
-            <form onSubmit={(event) => void handleSubmit(event)} noValidate>
-                <FieldErrors value={fieldErrors}>
+            <form
+                ref={formRef}
+                onSubmit={(event) => void handleSubmit(event)}
+                noValidate
+            >
+                {alert && (
+                    <FormAlert
+                        alertRef={alertRef}
+                        title={errorTitle(alert.error, common("saveFailed"))}
+                        message={writeErrorMessage(alert.error)}
+                        entries={alert.entries}
+                        onSelect={(name) => focusControl(formRef.current, name)}
+                    >
+                        {alert.changes.length > 0 && (
+                            <ChangedFields changes={alert.changes} />
+                        )}
+                    </FormAlert>
+                )}
+                <FieldErrors value={alert?.fields ?? {}}>
                     <fieldset disabled={saving}>
                         <div className="form-grid">
-                            <Field
-                                label={t("appliesFrom")}
-                                name="first_day"
-                                type="date"
+                            {text("first_day", t("appliesFrom"), {
+                                type: "date",
+                                required: true,
+                            })}
+                            <RadioGroup
+                                name="licence_kind"
+                                legend={t("licenceQuestion")}
+                                value={form.licence_kind}
                                 required
-                                value={form.first_day}
-                                onChange={(e) =>
-                                    update("first_day", e.currentTarget.value)
-                                }
-                            />
-                            <RadioGroupError name="licence_kind">
-                                {(err) => (
-                                    <fieldset className="mounting-field">
-                                        <legend>{t("licenceQuestion")}</legend>
-                                        <div className="mounting-options">
-                                            {licenceKinds.map((value) => (
-                                                <label
-                                                    key={value}
-                                                    className="check-field"
-                                                >
-                                                    <input
-                                                        type="radio"
-                                                        name="licence_kind"
-                                                        value={value}
-                                                        checked={
-                                                            form.licence_kind ===
-                                                            value
-                                                        }
-                                                        required
-                                                        onChange={() =>
-                                                            selectLicence(value)
-                                                        }
-                                                    />
-                                                    {label(
-                                                        "LicenceKind",
-                                                        value,
-                                                    )}
-                                                </label>
-                                            ))}
-                                        </div>
-                                        {err && (
-                                            <span className="field-error">
-                                                {err}
-                                            </span>
-                                        )}
-                                    </fieldset>
+                                options={licenceKinds.map(
+                                    (v) =>
+                                        [v, label("LicenceKind", v)] as const,
                                 )}
-                            </RadioGroupError>
+                                onChange={selectLicence}
+                            />
                             {form.licence_kind && (
-                                <RadioGroupError name="seller">
-                                    {(err) => (
-                                        <fieldset className="mounting-field">
-                                            <legend>
-                                                {t("sellerQuestion")}
-                                            </legend>
-                                            <div className="mounting-options">
-                                                {allowedSellers.map((value) => (
-                                                    <label
-                                                        key={value}
-                                                        className="check-field"
-                                                    >
-                                                        <input
-                                                            type="radio"
-                                                            name="seller"
-                                                            value={value}
-                                                            checked={
-                                                                form.seller ===
-                                                                value
-                                                            }
-                                                            required
-                                                            onChange={() =>
-                                                                update(
-                                                                    "seller",
-                                                                    value,
-                                                                )
-                                                            }
-                                                        />
-                                                        {label(
-                                                            "SellerKind",
-                                                            value,
-                                                        )}
-                                                    </label>
-                                                ))}
-                                            </div>
-                                            {err && (
-                                                <span className="field-error">
-                                                    {err}
-                                                </span>
-                                            )}
-                                        </fieldset>
+                                <RadioGroup
+                                    name="seller"
+                                    legend={t("sellerQuestion")}
+                                    value={form.seller}
+                                    required
+                                    options={allowedSellers.map(
+                                        (v) =>
+                                            [
+                                                v,
+                                                label("SellerKind", v),
+                                            ] as const,
                                     )}
-                                </RadioGroupError>
+                                    onChange={selectSeller}
+                                />
                             )}
                             {form.seller === "aggregator" && (
                                 <>
-                                    <Field
-                                        label={t("aggregatorName")}
-                                        name="aggregator_name"
-                                        maxLength={200}
-                                        value={form.aggregator_name}
-                                        onChange={(e) =>
-                                            update(
-                                                "aggregator_name",
-                                                e.currentTarget.value,
-                                            )
-                                        }
-                                    />
-                                    <Field
-                                        label={t("aggregatorCode")}
-                                        name="aggregator_code"
-                                        maxLength={64}
-                                        value={form.aggregator_code}
-                                        onChange={(e) =>
-                                            update(
-                                                "aggregator_code",
-                                                e.currentTarget.value,
-                                            )
-                                        }
-                                    />
+                                    {text(
+                                        "aggregator_name",
+                                        t("aggregatorName"),
+                                        { maxLength: 200 },
+                                    )}
+                                    {text(
+                                        "aggregator_code",
+                                        t("aggregatorCode"),
+                                        { maxLength: 64 },
+                                    )}
                                 </>
                             )}
-                            {form.seller === "other" && (
-                                <Field
-                                    label={t("sellerOther")}
-                                    name="seller_other"
-                                    maxLength={200}
-                                    value={form.seller_other}
-                                    onChange={(e) =>
-                                        update(
-                                            "seller_other",
-                                            e.currentTarget.value,
-                                        )
-                                    }
-                                />
-                            )}
+                            {form.seller === "other" &&
+                                text("seller_other", t("sellerOther"), {
+                                    maxLength: 200,
+                                    required: true,
+                                })}
                             {showCommercial && (
                                 <>
-                                    <Field
-                                        label={t("imbalanceShare")}
-                                        name="imbalance_cost_share_pct"
-                                        inputMode="decimal"
-                                        value={form.imbalance_cost_share_pct}
-                                        onChange={(e) =>
-                                            update(
-                                                "imbalance_cost_share_pct",
-                                                e.currentTarget.value,
-                                            )
-                                        }
-                                    />
-                                    <Field
-                                        label={t("feePerMwh")}
-                                        name="seller_fee_per_mwh"
-                                        inputMode="decimal"
-                                        value={form.seller_fee_per_mwh}
-                                        onChange={(e) =>
-                                            update(
-                                                "seller_fee_per_mwh",
-                                                e.currentTarget.value,
-                                            )
-                                        }
-                                    />
-                                    <Field
+                                    {text(
+                                        "imbalance_cost_share_pct",
+                                        t("imbalanceShare"),
+                                        { inputMode: "decimal" },
+                                    )}
+                                    {text(
+                                        "seller_fee_per_mwh",
+                                        t("feePerMwh"),
+                                        { inputMode: "decimal" },
+                                    )}
+                                    <ChoiceSelect
                                         label={t("currency")}
                                         name="seller_fee_currency"
-                                        maxLength={3}
                                         value={form.seller_fee_currency}
-                                        onChange={(e) =>
-                                            update(
-                                                "seller_fee_currency",
-                                                e.currentTarget.value.toUpperCase(),
-                                            )
+                                        options={currencyOptions.map(
+                                            (c) => [c, c] as const,
+                                        )}
+                                        onChange={(v) =>
+                                            update("seller_fee_currency", v)
                                         }
                                     />
                                 </>
                             )}
                             {form.licence_kind === "licensed" && (
                                 <>
-                                    <Field
-                                        label={t("licencePowerMwe")}
-                                        name="licence_power_mwe"
-                                        inputMode="decimal"
-                                        value={form.licence_power_mwe}
-                                        onChange={(e) =>
-                                            update(
-                                                "licence_power_mwe",
-                                                e.currentTarget.value,
-                                            )
-                                        }
-                                    />
-                                    <Field
-                                        label={t("licencePowerMwm")}
-                                        name="licence_power_mwm"
-                                        inputMode="decimal"
-                                        value={form.licence_power_mwm}
-                                        onChange={(e) =>
-                                            update(
-                                                "licence_power_mwm",
-                                                e.currentTarget.value,
-                                            )
-                                        }
-                                    />
+                                    {text(
+                                        "licence_power_mwe",
+                                        t("licencePowerMwe"),
+                                        { inputMode: "decimal" },
+                                    )}
+                                    {text(
+                                        "licence_power_mwm",
+                                        t("licencePowerMwm"),
+                                        { inputMode: "decimal" },
+                                    )}
                                 </>
                             )}
-                            {form.licence_kind && (
-                                <Field
-                                    label={t("connectionPowerMw")}
-                                    name="connection_power_mw"
-                                    inputMode="decimal"
-                                    value={form.connection_power_mw}
-                                    onChange={(e) =>
-                                        update(
-                                            "connection_power_mw",
-                                            e.currentTarget.value,
-                                        )
-                                    }
-                                />
-                            )}
+                            {form.licence_kind &&
+                                text(
+                                    "connection_power_mw",
+                                    t("connectionPowerMw"),
+                                    { inputMode: "decimal" },
+                                )}
                             {form.licence_kind && (
                                 <>
-                                    <Select
+                                    <ChoiceSelect
                                         label={t("scheme")}
                                         name="scheme"
                                         value={form.scheme}
-                                        onChange={(e) =>
-                                            update(
-                                                "scheme",
-                                                e.currentTarget.value as
-                                                    SchemeKind | "",
-                                            )
-                                        }
-                                    >
-                                        <option value="">{t("choose")}</option>
-                                        {allowedSchemes.map((value) => (
-                                            <option key={value} value={value}>
-                                                {label("SchemeKind", value)}
-                                            </option>
-                                        ))}
-                                    </Select>
-                                    {form.scheme === "other" && (
-                                        <Field
-                                            label={t("schemeOther")}
-                                            name="scheme_other"
-                                            maxLength={200}
-                                            value={form.scheme_other}
-                                            onChange={(e) =>
-                                                update(
-                                                    "scheme_other",
-                                                    e.currentTarget.value,
-                                                )
+                                        empty={t("notSet")}
+                                        options={allowedSchemes.map(
+                                            (v) =>
+                                                [
+                                                    v,
+                                                    label("SchemeKind", v),
+                                                ] as const,
+                                        )}
+                                        onChange={selectScheme}
+                                    />
+                                    {form.scheme === "other" &&
+                                        text("scheme_other", t("schemeOther"), {
+                                            maxLength: 200,
+                                        })}
+                                    {showSchemeDetails &&
+                                        text(
+                                            "scheme_version",
+                                            t("schemeVersion"),
+                                            { maxLength: 64 },
+                                        )}
+                                    {showSchemeAddition && (
+                                        <ChoiceSelect
+                                            label={t("hasSchemeAddition")}
+                                            name="has_scheme_addition"
+                                            value={form.has_scheme_addition}
+                                            empty={t("notKnown")}
+                                            options={yesNo}
+                                            onChange={(v) =>
+                                                update("has_scheme_addition", v)
                                             }
                                         />
                                     )}
-                                    <Field
-                                        label={t("schemeVersion")}
-                                        name="scheme_version"
-                                        maxLength={64}
-                                        value={form.scheme_version}
-                                        onChange={(e) =>
-                                            update(
-                                                "scheme_version",
-                                                e.currentTarget.value,
-                                            )
-                                        }
-                                    />
-                                    <Select
-                                        label={t("hasSchemeAddition")}
-                                        name="has_scheme_addition"
-                                        value={form.has_scheme_addition}
-                                        onChange={(e) =>
-                                            update(
-                                                "has_scheme_addition",
-                                                e.currentTarget
-                                                    .value as TriState,
-                                            )
-                                        }
-                                    >
-                                        <option value="">{t("notSet")}</option>
-                                        <option value="yes">{t("yes")}</option>
-                                        <option value="no">{t("no")}</option>
-                                    </Select>
-                                    {form.has_scheme_addition === "yes" && (
-                                        <Field
-                                            label={t("schemeAddition")}
-                                            name="scheme_addition"
-                                            maxLength={200}
-                                            value={form.scheme_addition}
-                                            onChange={(e) =>
-                                                update(
-                                                    "scheme_addition",
-                                                    e.currentTarget.value,
-                                                )
-                                            }
-                                        />
-                                    )}
-                                    <Field
-                                        label={t("schemeEndsOn")}
-                                        name="scheme_ends_on"
-                                        type="date"
-                                        value={form.scheme_ends_on}
-                                        onChange={(e) =>
-                                            update(
-                                                "scheme_ends_on",
-                                                e.currentTarget.value,
-                                            )
-                                        }
-                                    />
+                                    {showSchemeAddition &&
+                                        form.has_scheme_addition === "yes" &&
+                                        text(
+                                            "scheme_addition",
+                                            t("schemeAddition"),
+                                            { maxLength: 200 },
+                                        )}
+                                    {showSchemeDetails &&
+                                        text(
+                                            "scheme_ends_on",
+                                            t("schemeEndsOn"),
+                                            { type: "date" },
+                                        )}
                                 </>
                             )}
                             {form.licence_kind === "licensed" && (
-                                <Select
+                                <ChoiceSelect
                                     label={t("gridLevel")}
                                     name="grid_level"
                                     value={form.grid_level}
-                                    onChange={(e) =>
-                                        update(
-                                            "grid_level",
-                                            e.currentTarget.value as
-                                                GridLevel | "",
-                                        )
-                                    }
-                                >
-                                    <option value="">{t("notSet")}</option>
-                                    {gridLevels.map((value) => (
-                                        <option key={value} value={value}>
-                                            {label("GridLevel", value)}
-                                        </option>
-                                    ))}
-                                </Select>
+                                    empty={t("notSet")}
+                                    options={gridLevels.map(
+                                        (v) =>
+                                            [v, label("GridLevel", v)] as const,
+                                    )}
+                                    onChange={(v) => update("grid_level", v)}
+                                />
                             )}
                             {form.licence_kind === "unlicensed" && (
                                 <>
@@ -1499,111 +1683,26 @@ function RegimeEditor({
                                             {t("gridLevelUnlicensedNote")}
                                         </span>
                                     </div>
-                                    <Field
-                                        label={t("callLetterReference")}
-                                        name="call_letter_reference"
-                                        maxLength={120}
-                                        value={form.call_letter_reference}
-                                        onChange={(e) =>
-                                            update(
-                                                "call_letter_reference",
-                                                e.currentTarget.value,
-                                            )
+                                    {text(
+                                        "call_letter_reference",
+                                        t("callLetterReference"),
+                                        { maxLength: 120 },
+                                    )}
+                                    {unlicensedDateFields.map(([key, msg]) =>
+                                        text(key, t(msg), { type: "date" }),
+                                    )}
+                                    <RadioGroup
+                                        name="feeds_consumer_at_connection_point"
+                                        legend={t("feedsConsumer")}
+                                        value={
+                                            form.feeds_consumer_at_connection_point
                                         }
+                                        options={[
+                                            ["", t("notKnown")],
+                                            ...yesNo,
+                                        ]}
+                                        onChange={selectFeedsConsumer}
                                     />
-                                    <Field
-                                        label={t("callLetterDate")}
-                                        name="call_letter_date"
-                                        type="date"
-                                        value={form.call_letter_date}
-                                        onChange={(e) =>
-                                            update(
-                                                "call_letter_date",
-                                                e.currentTarget.value,
-                                            )
-                                        }
-                                    />
-                                    <Field
-                                        label={t("connectionAgreementDate")}
-                                        name="connection_agreement_date"
-                                        type="date"
-                                        value={form.connection_agreement_date}
-                                        onChange={(e) =>
-                                            update(
-                                                "connection_agreement_date",
-                                                e.currentTarget.value,
-                                            )
-                                        }
-                                    />
-                                    <Field
-                                        label={t("acceptanceDate")}
-                                        name="acceptance_date"
-                                        type="date"
-                                        value={form.acceptance_date}
-                                        onChange={(e) =>
-                                            update(
-                                                "acceptance_date",
-                                                e.currentTarget.value,
-                                            )
-                                        }
-                                    />
-                                    <Field
-                                        label={t("purchaseStart")}
-                                        name="purchase_start"
-                                        type="date"
-                                        value={form.purchase_start}
-                                        onChange={(e) =>
-                                            update(
-                                                "purchase_start",
-                                                e.currentTarget.value,
-                                            )
-                                        }
-                                    />
-                                    <RadioGroupError name="feeds_consumer_at_connection_point">
-                                        {(err) => (
-                                            <fieldset className="mounting-field">
-                                                <legend>
-                                                    {t("feedsConsumer")}
-                                                </legend>
-                                                <div className="mounting-options">
-                                                    {(
-                                                        [
-                                                            ["", t("notSet")],
-                                                            ["yes", t("yes")],
-                                                            ["no", t("no")],
-                                                        ] as const
-                                                    ).map(([val, text]) => (
-                                                        <label
-                                                            key={val || "unset"}
-                                                            className="check-field"
-                                                        >
-                                                            <input
-                                                                type="radio"
-                                                                name="feeds_consumer_at_connection_point"
-                                                                value={val}
-                                                                checked={
-                                                                    form.feeds_consumer_at_connection_point ===
-                                                                    val
-                                                                }
-                                                                onChange={() =>
-                                                                    update(
-                                                                        "feeds_consumer_at_connection_point",
-                                                                        val,
-                                                                    )
-                                                                }
-                                                            />
-                                                            {text}
-                                                        </label>
-                                                    ))}
-                                                </div>
-                                                {err && (
-                                                    <span className="field-error">
-                                                        {err}
-                                                    </span>
-                                                )}
-                                            </fieldset>
-                                        )}
-                                    </RadioGroupError>
                                 </>
                             )}
                         </div>
@@ -1616,246 +1715,168 @@ function RegimeEditor({
                                         <button
                                             type="button"
                                             className="button secondary"
-                                            onClick={addSite}
+                                            onClick={() => {
+                                                setDirty(true);
+                                                const key =
+                                                    nextSiteKey.current++;
+                                                setForm((c) => ({
+                                                    ...c,
+                                                    consumption_sites: [
+                                                        ...c.consumption_sites,
+                                                        emptySiteDraft(key),
+                                                    ],
+                                                }));
+                                            }}
                                         >
                                             {t("addConsumptionSite")}
                                         </button>
                                     </div>
-                                    {form.consumption_sites.map(
-                                        (site, index) => (
-                                            <div
-                                                key={site.key}
-                                                className="capacity-layout"
-                                            >
-                                                <div className="form-grid">
-                                                    <Field
-                                                        label={t("siteName")}
-                                                        name={`consumption_sites.${index}.name`}
-                                                        maxLength={120}
-                                                        required
-                                                        value={site.name}
-                                                        onChange={(e) =>
-                                                            updateSite(index, {
-                                                                name: e
-                                                                    .currentTarget
-                                                                    .value,
-                                                            })
-                                                        }
-                                                    />
-                                                    <Field
-                                                        label={t(
-                                                            "contractPowerKw",
-                                                        )}
-                                                        name={`consumption_sites.${index}.contract_power_kw`}
-                                                        inputMode="decimal"
-                                                        value={
-                                                            site.contract_power_kw
-                                                        }
-                                                        onChange={(e) =>
-                                                            updateSite(index, {
-                                                                contract_power_kw:
-                                                                    e
-                                                                        .currentTarget
-                                                                        .value,
-                                                            })
-                                                        }
-                                                    />
-                                                    <Select
-                                                        label={t(
-                                                            "sameMeteringPoint",
-                                                        )}
-                                                        name={`consumption_sites.${index}.same_metering_point`}
-                                                        value={
-                                                            site.same_metering_point
-                                                        }
-                                                        onChange={(e) =>
-                                                            updateSite(index, {
-                                                                same_metering_point:
-                                                                    e
-                                                                        .currentTarget
-                                                                        .value as TriState,
-                                                            })
-                                                        }
-                                                    >
-                                                        <option value="">
-                                                            {t("notSet")}
-                                                        </option>
-                                                        <option value="yes">
-                                                            {t("yes")}
-                                                        </option>
-                                                        <option value="no">
-                                                            {t("no")}
-                                                        </option>
-                                                    </Select>
-                                                    <Select
-                                                        label={t(
-                                                            "subscriberGroup",
-                                                        )}
-                                                        name={`consumption_sites.${index}.subscriber_group`}
-                                                        value={
-                                                            site.subscriber_group
-                                                        }
-                                                        onChange={(e) =>
-                                                            updateSite(index, {
-                                                                subscriber_group:
-                                                                    e
-                                                                        .currentTarget
-                                                                        .value as
-                                                                        | SubscriberGroup
-                                                                        | "",
-                                                            })
-                                                        }
-                                                    >
-                                                        <option value="">
-                                                            {t("notSet")}
-                                                        </option>
-                                                        {subscriberGroups.map(
-                                                            (value) => (
-                                                                <option
-                                                                    key={value}
-                                                                    value={
-                                                                        value
-                                                                    }
-                                                                >
-                                                                    {label(
-                                                                        "SubscriberGroup",
-                                                                        value,
-                                                                    )}
-                                                                </option>
-                                                            ),
-                                                        )}
-                                                    </Select>
-                                                    {site.subscriber_group ===
-                                                        "other" && (
-                                                        <Field
-                                                            label={t(
-                                                                "subscriberGroupOther",
-                                                            )}
-                                                            name={`consumption_sites.${index}.subscriber_group_other`}
-                                                            maxLength={120}
-                                                            value={
-                                                                site.subscriber_group_other
-                                                            }
-                                                            onChange={(e) =>
-                                                                updateSite(
-                                                                    index,
-                                                                    {
-                                                                        subscriber_group_other:
-                                                                            e
-                                                                                .currentTarget
-                                                                                .value,
-                                                                    },
-                                                                )
-                                                            }
-                                                        />
+                                    {form.consumption_sites.map((site, i) => (
+                                        <div
+                                            key={site.key}
+                                            className="capacity-layout"
+                                        >
+                                            <div className="form-grid">
+                                                {siteText(
+                                                    i,
+                                                    "name",
+                                                    t("siteName"),
+                                                    {
+                                                        maxLength: 120,
+                                                        required: true,
+                                                    },
+                                                )}
+                                                {siteText(
+                                                    i,
+                                                    "contract_power_kw",
+                                                    t("contractPowerKw"),
+                                                    { inputMode: "decimal" },
+                                                )}
+                                                <ChoiceSelect
+                                                    label={t(
+                                                        "sameMeteringPoint",
                                                     )}
-                                                    <Select
-                                                        label={t(
-                                                            "voltageLevel",
-                                                        )}
-                                                        name={`consumption_sites.${index}.voltage_level`}
-                                                        value={
-                                                            site.voltage_level
-                                                        }
-                                                        onChange={(e) =>
-                                                            updateSite(index, {
-                                                                voltage_level: e
-                                                                    .currentTarget
-                                                                    .value as
-                                                                    | VoltageLevel
-                                                                    | "",
-                                                            })
-                                                        }
-                                                    >
-                                                        <option value="">
-                                                            {t("notSet")}
-                                                        </option>
-                                                        {voltageLevels.map(
-                                                            (value) => (
-                                                                <option
-                                                                    key={value}
-                                                                    value={
-                                                                        value
-                                                                    }
-                                                                >
-                                                                    {label(
-                                                                        "VoltageLevel",
-                                                                        value,
-                                                                    )}
-                                                                </option>
-                                                            ),
-                                                        )}
-                                                    </Select>
-                                                    <Select
-                                                        label={t(
-                                                            "tariffTimeStructure",
-                                                        )}
-                                                        name={`consumption_sites.${index}.tariff_time_structure`}
-                                                        value={
-                                                            site.tariff_time_structure
-                                                        }
-                                                        onChange={(e) =>
-                                                            updateSite(index, {
-                                                                tariff_time_structure:
-                                                                    e
-                                                                        .currentTarget
-                                                                        .value as
-                                                                        | TariffTimeStructure
-                                                                        | "",
-                                                            })
-                                                        }
-                                                    >
-                                                        <option value="">
-                                                            {t("notSet")}
-                                                        </option>
-                                                        {tariffStructures.map(
-                                                            (value) => (
-                                                                <option
-                                                                    key={value}
-                                                                    value={
-                                                                        value
-                                                                    }
-                                                                >
-                                                                    {label(
-                                                                        "TariffTimeStructure",
-                                                                        value,
-                                                                    )}
-                                                                </option>
-                                                            ),
-                                                        )}
-                                                    </Select>
-                                                    <Field
-                                                        label={t("meterCode")}
-                                                        name={`consumption_sites.${index}.meter_code`}
-                                                        maxLength={64}
-                                                        value={site.meter_code}
-                                                        onChange={(e) =>
-                                                            updateSite(index, {
-                                                                meter_code:
-                                                                    e
-                                                                        .currentTarget
-                                                                        .value,
-                                                            })
-                                                        }
-                                                    />
-                                                </div>
-                                                <button
-                                                    type="button"
-                                                    className="button secondary"
-                                                    onClick={() =>
-                                                        removeSite(index)
+                                                    name={`consumption_sites.${i}.same_metering_point`}
+                                                    value={
+                                                        site.same_metering_point
                                                     }
-                                                >
-                                                    {t("removeConsumptionSite")}
-                                                </button>
+                                                    empty={t("notKnown")}
+                                                    options={yesNo}
+                                                    onChange={(v) =>
+                                                        updateSite(i, {
+                                                            same_metering_point:
+                                                                v,
+                                                        })
+                                                    }
+                                                />
+                                                <ChoiceSelect
+                                                    label={t("subscriberGroup")}
+                                                    name={`consumption_sites.${i}.subscriber_group`}
+                                                    value={
+                                                        site.subscriber_group
+                                                    }
+                                                    empty={t("notSet")}
+                                                    options={subscriberGroups.map(
+                                                        (v) =>
+                                                            [
+                                                                v,
+                                                                label(
+                                                                    "SubscriberGroup",
+                                                                    v,
+                                                                ),
+                                                            ] as const,
+                                                    )}
+                                                    onChange={(v) =>
+                                                        updateSite(i, {
+                                                            subscriber_group: v,
+                                                        })
+                                                    }
+                                                />
+                                                {site.subscriber_group ===
+                                                    "other" &&
+                                                    siteText(
+                                                        i,
+                                                        "subscriber_group_other",
+                                                        t(
+                                                            "subscriberGroupOther",
+                                                        ),
+                                                        { maxLength: 120 },
+                                                    )}
+                                                <ChoiceSelect
+                                                    label={t("voltageLevel")}
+                                                    name={`consumption_sites.${i}.voltage_level`}
+                                                    value={site.voltage_level}
+                                                    empty={t("notSet")}
+                                                    options={voltageLevels.map(
+                                                        (v) =>
+                                                            [
+                                                                v,
+                                                                label(
+                                                                    "VoltageLevel",
+                                                                    v,
+                                                                ),
+                                                            ] as const,
+                                                    )}
+                                                    onChange={(v) =>
+                                                        updateSite(i, {
+                                                            voltage_level: v,
+                                                        })
+                                                    }
+                                                />
+                                                <ChoiceSelect
+                                                    label={t(
+                                                        "tariffTimeStructure",
+                                                    )}
+                                                    name={`consumption_sites.${i}.tariff_time_structure`}
+                                                    value={
+                                                        site.tariff_time_structure
+                                                    }
+                                                    empty={t("notSet")}
+                                                    options={tariffStructures.map(
+                                                        (v) =>
+                                                            [
+                                                                v,
+                                                                label(
+                                                                    "TariffTimeStructure",
+                                                                    v,
+                                                                ),
+                                                            ] as const,
+                                                    )}
+                                                    onChange={(v) =>
+                                                        updateSite(i, {
+                                                            tariff_time_structure:
+                                                                v,
+                                                        })
+                                                    }
+                                                />
+                                                {siteText(
+                                                    i,
+                                                    "meter_code",
+                                                    t("meterCode"),
+                                                    { maxLength: 64 },
+                                                )}
                                             </div>
-                                        ),
-                                    )}
+                                            <button
+                                                type="button"
+                                                className="button secondary"
+                                                onClick={() => {
+                                                    setDirty(true);
+                                                    setForm((c) => ({
+                                                        ...c,
+                                                        consumption_sites:
+                                                            c.consumption_sites.filter(
+                                                                (_, idx) =>
+                                                                    idx !== i,
+                                                            ),
+                                                    }));
+                                                }}
+                                            >
+                                                {t("removeConsumptionSite")}
+                                            </button>
+                                        </div>
+                                    ))}
                                 </div>
                             )}
-                        {error !== null && (
-                            <Notice error>{writeErrorMessage(error)}</Notice>
-                        )}
                         <div className="form-footer">
                             <button
                                 type="button"
@@ -1864,7 +1885,11 @@ function RegimeEditor({
                             >
                                 {t("cancel")}
                             </button>
-                            <button type="submit" className="button">
+                            <button
+                                type="submit"
+                                className="button"
+                                disabled={deletedConflict}
+                            >
                                 {saving ? common("saving") : t("save")}
                             </button>
                         </div>
@@ -1873,17 +1898,6 @@ function RegimeEditor({
             </form>
         </div>
     );
-}
-
-function RadioGroupError({
-    name,
-    children,
-}: {
-    name: string;
-    children: (error: string | undefined) => React.ReactNode;
-}) {
-    const error = useFieldError(name);
-    return <>{children(error)}</>;
 }
 
 function ParticipantSummaryPanel({ tenantId }: { tenantId: number }) {
@@ -1915,18 +1929,14 @@ function ParticipantSummaryPanel({ tenantId }: { tenantId: number }) {
                 {(data: MarketParticipant) => (
                     <>
                         <dl className="capacity-layout-facts">
-                            <div>
-                                <dt>{t("organizationId")}</dt>
-                                <dd>
-                                    {data.organization_id !== null
-                                        ? String(data.organization_id)
-                                        : t("notSet")}
-                                </dd>
-                            </div>
-                            <div>
-                                <dt>{t("companyName")}</dt>
-                                <dd>{data.name ?? t("notSet")}</dd>
-                            </div>
+                            <Fact label={t("organizationId")}>
+                                {data.organization_id !== null
+                                    ? String(data.organization_id)
+                                    : t("notSet")}
+                            </Fact>
+                            <Fact label={t("companyName")}>
+                                {data.name ?? t("notSet")}
+                            </Fact>
                         </dl>
                         {data.balance_groups.length > 0 && (
                             <div className="capacity-layout-group">
@@ -1959,7 +1969,7 @@ function ParticipantSummaryPanel({ tenantId }: { tenantId: number }) {
                                                 ? ` (${bg.group_code})`
                                                 : ""}
                                             {bg.damping_pct !== null
-                                                ? ` · ${t("percent", { value: format.recorded(Number(bg.damping_pct)) })}`
+                                                ? ` · ${t("dampingValue", { value: format.recorded(Number(bg.damping_pct)) })}`
                                                 : ""}
                                         </li>
                                     ))}

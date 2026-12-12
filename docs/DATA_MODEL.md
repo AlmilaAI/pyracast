@@ -1090,7 +1090,7 @@ erDiagram
 
 - `plantconsumptionsite_contract_kw_chk`: `CHECK (("contract_power_kw" IS NULL OR ("contract_power_kw" > 0.0 AND "contract_power_kw" < 'Infinity'::float8)))`
 - `plantconsumptionsite_field_sources_chk`: `CHECK ((jsonb_typeof("field_sources") = 'object' AND NOT (jsonb_path_exists("field_sources", 'strict $.keyvalue() ? (!(@.key == "name" || @.key == "contract_power_kw" || @.key == "same_metering_point" || @.key == "subscriber_group" || @.key == "subscriber_group_other" || @.key == "voltage_level" || @.key == "tariff_time_structure" || @.key == "meter_code") || @.value.type() != "string" || (@.value != "declared" && @.value != "derived" && @.value != "assumed"))'::jsonpath, '{}', true))))`
-- `plantconsumptionsite_group_other_chk`: `CHECK (("subscriber_group" = 'other' OR "subscriber_group_other" IS NULL))`
+- `plantconsumptionsite_group_other_chk`: `CHECK ((("subscriber_group" = 'other' AND "subscriber_group" IS NOT NULL) OR "subscriber_group_other" IS NULL))`
 - `plantconsumptionsite_immutable`: `TRIGGER BEFORE UPDATE FOR EACH ROW EXECUTE FUNCTION refuse_plantconsumptionsite_update()`
 - `plantconsumptionsite_name_chk`: `CHECK (NOT ("name"::text ~  E'^\\s*$'))`
 - `plantconsumptionsite_nonblank_text_chk`: `CHECK ((("subscriber_group_other" IS NULL OR NOT ("subscriber_group_other"::text ~  E'^\\s*$' AND "subscriber_group_other" IS NOT NULL)) AND ("meter_code" IS NULL OR NOT ("meter_code"::text ~  E'^\\s*$' AND "meter_code" IS NOT NULL))))`
@@ -1163,11 +1163,11 @@ erDiagram
 - `plantregimerow_licensed_dates_chk`: `CHECK (("licence_kind" = 'unlicensed' OR ("acceptance_date" IS NULL AND "call_letter_date" IS NULL AND "call_letter_reference" IS NULL AND "connection_agreement_date" IS NULL AND "purchase_start" IS NULL)))`
 - `plantregimerow_nonblank_text_chk`: `CHECK ((("aggregator_name" IS NULL OR NOT ("aggregator_name"::text ~  E'^\\s*$' AND "aggregator_name" IS NOT NULL)) AND ("aggregator_code" IS NULL OR NOT ("aggregator_code"::text ~  E'^\\s*$' AND "aggregator_code" IS NOT NULL)) AND ("seller_other" IS NULL OR NOT ("seller_other"::text ~  E'^\\s*$' AND "seller_other" IS NOT NULL)) AND ("scheme_other" IS NULL OR NOT ("scheme_other"::text ~  E'^\\s*$' AND "scheme_other" IS NOT NULL)) AND ("scheme_version" IS NULL OR NOT ("scheme_version"::text ~  E'^\\s*$' AND "scheme_version" IS NOT NULL)) AND ("scheme_addition" IS NULL OR NOT ("scheme_addition"::text ~  E'^\\s*$' AND "scheme_addition" IS NOT NULL)) AND ("call_letter_reference" IS NULL OR NOT ("call_letter_reference"::text ~  E'^\\s*$' AND "call_letter_reference" IS NOT NULL))))`
 - `plantregimerow_regime_plant_fk`: `FOREIGN KEY (regime_id, plant_id) REFERENCES plants_plantregime (id, plant_id) DEFERRABLE INITIALLY DEFERRED`
-- `plantregimerow_scheme_addition_chk`: `CHECK (("has_scheme_addition" OR "scheme_addition" IS NULL))`
+- `plantregimerow_scheme_addition_chk`: `CHECK ((("has_scheme_addition" AND "has_scheme_addition" IS NOT NULL) OR "scheme_addition" IS NULL))`
 - `plantregimerow_scheme_chk`: `CHECK ("scheme" IN ('market', 'yekdem', 'yeka', 'unlicensed_purchase', 'other'))`
-- `plantregimerow_scheme_details_chk`: `CHECK ((("scheme" IN ('yekdem', 'yeka', 'other') OR ("scheme_ends_on" IS NULL AND "scheme_version" IS NULL)) AND (("scheme" IS NOT NULL AND NOT ("scheme" = 'market' AND "scheme" IS NOT NULL)) OR "has_scheme_addition" IS NULL)))`
+- `plantregimerow_scheme_details_chk`: `CHECK (((("scheme" IN ('yekdem', 'yeka', 'other') AND "scheme" IS NOT NULL) OR ("scheme_ends_on" IS NULL AND "scheme_version" IS NULL)) AND (("scheme" IN ('yekdem', 'yeka', 'unlicensed_purchase', 'other') AND "scheme" IS NOT NULL) OR "has_scheme_addition" IS NULL)))`
 - `plantregimerow_scheme_licence_chk`: `CHECK (("scheme" IS NULL OR ("licence_kind" = 'licensed' AND "scheme" IN ('market', 'yekdem', 'yeka', 'other')) OR ("licence_kind" = 'unlicensed' AND "scheme" IN ('unlicensed_purchase', 'other'))))`
-- `plantregimerow_scheme_other_chk`: `CHECK (("scheme" = 'other' OR "scheme_other" IS NULL))`
+- `plantregimerow_scheme_other_chk`: `CHECK ((("scheme" = 'other' AND "scheme" IS NOT NULL) OR "scheme_other" IS NULL))`
 - `plantregimerow_seller_chk`: `CHECK ("seller" IN ('self', 'incumbent_supplier', 'aggregator', 'none', 'other'))`
 - `plantregimerow_seller_fee_chk`: `CHECK (("seller_fee_per_mwh" IS NULL OR ("seller_fee_per_mwh" >= 0 AND "seller_fee_per_mwh" < 100000000)))`
 - `plantregimerow_seller_licence_chk`: `CHECK ((("licence_kind" = 'licensed' AND "seller" IN ('self', 'aggregator', 'other')) OR ("licence_kind" = 'unlicensed' AND "seller" IN ('incumbent_supplier', 'aggregator', 'none', 'other'))))`

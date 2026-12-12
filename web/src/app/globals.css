@@ -457,6 +457,7 @@ main#main {
     font-weight: 600;
     line-height: 1.4;
     text-align: center;
+    text-decoration: none;
     white-space: normal;
     transition:
         background 0.15s,
@@ -1084,6 +1085,11 @@ button.capacity-row:hover {
     border-color: var(--red-165);
     background: var(--red-29);
     color: var(--red-639);
+}
+.notice.warning {
+    border-color: var(--amber-220);
+    background: var(--amber-65);
+    color: var(--amber-755);
 }
 .narrow {
     max-width: 620px;
