@@ -641,7 +641,7 @@ for (const language of ["en", "tr"] as const) {
             page.getByText(
                 tr
                     ? "Her °C için üretim %0,35 düşer"
-                    : "Output falls 0.35 % per °C",
+                    : "Output falls 0.35% per °C",
             ),
         ).toBeVisible();
         // Tracker technical assumptions are permanently read-only (zero inputs inside Technical assumptions).
@@ -998,7 +998,7 @@ for (const language of ["en", "tr"] as const) {
         await expect(
             page.getByText(
                 tr
-                    ? "Bu montaj için henüz tahmin yapılmıyor. Pyracast açıklamanızı okuyacaktır."
+                    ? "Bu kurulum şekli için henüz tahmin yapılmıyor. Pyracast açıklamanızı okuyacaktır."
                     : "No forecast for this mounting yet. Pyracast will read your description.",
             ),
         ).toBeVisible();
@@ -1018,7 +1018,7 @@ for (const language of ["en", "tr"] as const) {
         await expect(
             page.getByText(
                 tr
-                    ? "Bu montaj için henüz tahmin yapılmıyor. Pyracast açıklamanızı okuyacaktır."
+                    ? "Bu kurulum şekli için henüz tahmin yapılmıyor. Pyracast açıklamanızı okuyacaktır."
                     : "No forecast for this mounting yet. Pyracast will read your description.",
             ),
         ).toBeVisible();
@@ -1087,20 +1087,17 @@ test("Review preview gating, compass-word direction correction, tilt override an
     await page.getByRole("button", { name: "Try again" }).click();
     await expect(send).toBeEnabled();
 
-    // V2: Several-directions notice asks for main direction or send as-is, and Set direction focuses the select.
+    // V1/V2: Several-directions notice asks for main direction or explains waiting for Pyracast, and Set direction focuses the select.
     await expect(
         page.getByText(
-            "This plant faces several directions. Choose the main direction below to receive forecasts now, or send as-is and Pyracast will record the layout.",
+            "This plant faces several directions. Choose the main direction below to receive forecasts now. If you send as-is, forecasts wait until you write to Pyracast with the direction.",
         ),
     ).toBeVisible();
     await page.getByRole("button", { name: "Set direction" }).click();
     await expect(
         page.locator('select[name="override_direction"]'),
     ).toBeFocused();
-    await page
-        .getByRole("button", { name: "Cancel", exact: true })
-        .last()
-        .click();
+    await page.getByRole("button", { name: "Cancel: Direction" }).click();
 
     // Edit assumed direction with 8 compass words (no degree input!) and tilt with degree input.
     await page.getByRole("button", { name: /Change.*tilt/i }).click();
@@ -1136,7 +1133,15 @@ test("Review preview gating, compass-word direction correction, tilt override an
             "Write to Pyracast (info@pyracast.app) with the direction your panels face.",
         ),
     ).toBeVisible();
-    await expect(page.getByText(/facing south \(assumed\)/i)).toBeVisible();
+    await expect(
+        page
+            .locator(".pending-plant-summary .review-row")
+            .filter({
+                has: page.locator("dt", {
+                    hasText: /^How is the plant built\?$/,
+                }),
+            }),
+    ).toContainText(/facing southAssumed|facing south\s+Assumed/i);
 });
 
 test("draft survives reload, clears on Start over and sign-out, and never writes during a support visit", async ({
@@ -1369,4 +1374,262 @@ test("keyboard-only full flow, 320 px reflow, 200 % text resize, 44 px targets a
     ).toBeFocused();
     await expect(page.getByText("Assumed").first()).toBeVisible();
     await checkReflowAndA11y();
+});
+
+test("V1, V3, V7, V8, V11: honest several-directions notice, inline refresh keeps details open and restores focus, export-limit review link, capitalised direction and distinct editor cancel", async ({
+    page,
+}) => {
+    const calls = await setupRegistrationMock(page);
+    let delayNextPreview = false;
+    let failNextPreview = false;
+    let releasePreview!: () => void;
+    let previewHeld!: () => void;
+    await page.route("**/api/tenants/1/sites/preview/", async (route) => {
+        const body = route.request().postDataJSON() as PreviewPayload;
+        calls.previews.push(body);
+        if (delayNextPreview) {
+            delayNextPreview = false;
+            const gate = new Promise<void>((resolve) => {
+                releasePreview = resolve;
+            });
+            previewHeld();
+            await gate;
+        }
+        if (failNextPreview) {
+            failNextPreview = false;
+            return route.fulfill({
+                status: 503,
+                json: errorBody("busy", "Temporary preview error."),
+            });
+        }
+        return route.fulfill({ json: buildMockPreview(body) });
+    });
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto("/app/");
+    await page.getByRole("button", { name: "Add plant" }).click();
+    await page.getByLabel("Latitude (°)").fill("38.5");
+    await page.getByLabel("Longitude (°)").fill("32.5");
+    await page.getByLabel("Plant name", { exact: true }).fill("Review Polish");
+    await page.getByRole("button", { name: "Continue" }).click();
+
+    await page.getByLabel(/On a roof/).check();
+    await page.getByLabel(/^Several directions$/).check();
+    await page.getByRole("button", { name: "Continue" }).click();
+    await page
+        .getByLabel(/Unlicensed, all its energy goes to the grid/)
+        .check();
+    await page.getByRole("button", { name: "Continue" }).click();
+
+    await page.getByLabel("Total panel power (DC)").fill("500");
+    await page.getByLabel("Not sure").check();
+    await page
+        .getByLabel("When did the plant start producing?")
+        .fill("2025-10-01");
+    await page.getByRole("button", { name: "Continue" }).click();
+
+    // V1: honest notice explaining forecasts wait until you write to Pyracast.
+    await expect(
+        page.getByText(
+            "This plant faces several directions. Choose the main direction below to receive forecasts now. If you send as-is, forecasts wait until you write to Pyracast with the direction.",
+        ),
+    ).toBeVisible();
+
+    // V7: unknown export limit on Review links straight to Step 4 field without sending user to Settings.
+    await expect(
+        page.getByText("No forecasts until we know the grid export limit."),
+    ).toBeVisible();
+    await page
+        .locator(".review-notice-row")
+        .filter({ hasText: "No forecasts until we know the grid export limit." })
+        .getByRole("button", { name: /Change/ })
+        .click();
+    await expect(page.getByText("Step 4 of 5")).toBeVisible();
+    await expect(
+        page.locator('input[name="permitted_power_mode"]:checked'),
+    ).toBeFocused();
+    await page.getByLabel("Enter power (kW)").check();
+    await page.locator('input[name="permitted_power_text"]').fill("400");
+    await page.getByRole("button", { name: "Continue" }).click();
+
+    // V8: Direction value is capitalised ("South"), not lowercase "facing south".
+    const directionRow = page
+        .locator(".review-row")
+        .filter({ has: page.locator("dt", { hasText: /^Direction$/ }) });
+    await expect(directionRow).toContainText("South");
+    await expect(directionRow).not.toContainText("facing south");
+
+    // V11: inline editor Cancel button has a distinct accessible name including the field.
+    const tiltChange = page.getByRole("button", { name: "Change: Tilt" });
+    await tiltChange.click();
+    const cancelTilt = page.getByRole("button", { name: "Cancel: Tilt" });
+    await expect(cancelTilt).toBeVisible();
+    await cancelTilt.click();
+    await expect(tiltChange).toBeFocused();
+
+    // V3: saving tilt while preview reloads keeps "What we assumed" and open Technical assumptions mounted,
+    // shows "Updating…", returns focus to Change: Tilt, and shows inline error next to the row on failure.
+    const details = page.locator("details.review-technical-details");
+    await details.locator("summary").click();
+    await expect(details).toHaveAttribute("open", "");
+
+    const heldPromise = new Promise<void>((resolve) => {
+        previewHeld = resolve;
+    });
+    delayNextPreview = true;
+    await tiltChange.click();
+    await page.locator('input[name="override_tilt"]').fill("15");
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await heldPromise;
+    await expect(page.getByText("Updating…")).toBeVisible();
+    await expect(details).toHaveAttribute("open", "");
+    await expect(tiltChange).toBeFocused();
+    await expect(
+        page.getByRole("button", { name: "Send for approval" }),
+    ).toBeDisabled();
+    releasePreview();
+    await expect(page.getByText("Updating…")).toHaveCount(0);
+    await expect(details).toHaveAttribute("open", "");
+
+    failNextPreview = true;
+    await tiltChange.click();
+    await page.locator('input[name="override_tilt"]').fill("20");
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    const tiltRow = page
+        .locator(".review-row")
+        .filter({ has: page.locator("dt", { hasText: /^Tilt$/ }) });
+    await expect(tiltRow.getByRole("alert")).toContainText(
+        "Temporary preview error.",
+    );
+    await tiltRow.getByRole("button", { name: "Try again" }).click();
+    await expect(tiltRow.getByRole("alert")).toHaveCount(0);
+    await expect(
+        page.getByRole("button", { name: "Send for approval" }),
+    ).toBeEnabled();
+});
+
+test("V2, V5, V6, V8: pending page separates own-site agreement power from assumed inverter capacity, marks Meter point Assumed, lists missing facts, and shows all refusal reasons", async ({
+    page,
+}) => {
+    await setupRegistrationMock(page);
+    await page.setViewportSize({ width: 1280, height: 844 });
+
+    // 1. Unlicensed own-site plant: V2 + V8 badge consistency on Pending page.
+    await page.goto("/app/");
+    await page.getByRole("button", { name: "Add plant" }).click();
+    await page.getByLabel("Latitude (°)").fill("40.9");
+    await page.getByLabel("Longitude (°)").fill("29.1");
+    await page.getByLabel("Plant name", { exact: true }).fill("Own Site Badge");
+    await page.getByRole("button", { name: "Continue" }).click();
+    await page.getByLabel(/On a roof/).check();
+    await page.getByLabel(/^South$/).check();
+    await page.getByRole("button", { name: "Continue" }).click();
+    await page
+        .getByLabel(/Unlicensed, its own site uses the energy first/)
+        .check();
+    await page.getByRole("button", { name: "Continue" }).click();
+    await page.getByLabel("Total panel power (DC)").fill("1200");
+    await page.getByLabel("Enter power (kW)").check();
+    await page
+        .getByLabel("Power in the connection agreement (kW)")
+        .fill("1000");
+    await page.getByLabel(/^Yes$/).check();
+    await page
+        .getByLabel("When did the plant start producing?")
+        .fill("2025-10-01");
+    await page.getByRole("button", { name: "Continue" }).click();
+    await page.getByRole("button", { name: "Send for approval" }).click();
+
+    const agreementRow = page.locator(".review-row").filter({
+        has: page.locator("dt", {
+            hasText: /^Power in the connection agreement$/,
+        }),
+    });
+    await expect(agreementRow).toContainText("1,000\u00a0kW");
+    await expect(agreementRow).not.toContainText("AC");
+    await expect(agreementRow.locator(".assumed-badge")).toHaveCount(0);
+
+    const inverterRow = page.locator(".review-row").filter({
+        has: page.locator("dt", { hasText: /^Inverter capacity$/ }),
+    });
+    await expect(inverterRow).toContainText("1,000\u00a0kW AC");
+    await expect(inverterRow.locator(".assumed-badge")).toHaveText("Assumed");
+
+    const meterRow = page.locator(".review-row").filter({
+        has: page.locator("dt", { hasText: /^Meter point$/ }),
+    });
+    await expect(meterRow).toContainText("Inverter output");
+    await expect(meterRow.locator(".assumed-badge")).toHaveText("Assumed");
+
+    // V8: no inline "(assumed)" text on PendingPlantSummary; uses .assumed-badge everywhere.
+    await expect(page.locator(".pending-plant-summary")).not.toContainText(
+        "(assumed)",
+    );
+
+    // 2. Licensed plant without EIC: V5 lists missing Market (EIC) code with link and omits "Forecasts do not wait for them."
+    await page.goto("/app/");
+    await page.getByRole("button", { name: "Add plant" }).click();
+    await page.getByLabel("Latitude (°)").fill("39.1");
+    await page.getByLabel("Longitude (°)").fill("33.1");
+    await page.getByLabel("Plant name", { exact: true }).fill("Licensed NoEIC");
+    await page.getByRole("button", { name: "Continue" }).click();
+    await page.getByLabel(/On land, sun-tracking/).check();
+    await page.getByRole("button", { name: "Continue" }).click();
+    await page.getByLabel(/^Licensed/).check();
+    await page.getByLabel(/The plant's own company/).check();
+    await page.getByRole("button", { name: "Continue" }).click();
+    await page.getByLabel("Total panel power (DC)").fill("10");
+    await page.getByLabel("Enter power (MW)").check();
+    await page.getByLabel("Electrical power in the licence (MW)").fill("8");
+    await page
+        .getByLabel("When did the plant start producing?")
+        .fill("2025-10-01");
+    await page.getByRole("button", { name: "Continue" }).click();
+    await page.getByRole("button", { name: "Send for approval" }).click();
+
+    await expect(
+        page.getByText(
+            "Market (EIC) code: needed for meter readings; Settings → Technical details",
+        ),
+    ).toBeVisible();
+    await expect(
+        page.getByText("Forecasts do not wait for them."),
+    ).toHaveCount(0);
+
+    // 3. "Something else" + unknown export limit: V6 shows BOTH refusal notices on Pending page.
+    await page.goto("/app/");
+    await page.getByRole("button", { name: "Add plant" }).click();
+    await page.getByLabel("Latitude (°)").fill("37.4");
+    await page.getByLabel("Longitude (°)").fill("30.4");
+    await page
+        .getByLabel("Plant name", { exact: true })
+        .fill("Other And Unknown Limit");
+    await page.getByRole("button", { name: "Continue" }).click();
+    await page.getByLabel(/Something else/).check();
+    await page
+        .getByLabel("Describe in one sentence how the panels are mounted.")
+        .fill("Dual-axis pole");
+    await page.getByRole("button", { name: "Continue" }).click();
+    await page
+        .getByLabel(/Unlicensed, all its energy goes to the grid/)
+        .check();
+    await page.getByRole("button", { name: "Continue" }).click();
+    await page.getByLabel("Total panel power (DC)").fill("5");
+    await page.getByLabel("Not sure").check();
+    await page
+        .getByLabel("When did the plant start producing?")
+        .fill("2025-10-01");
+    await page.getByRole("button", { name: "Continue" }).click();
+    await page.getByRole("button", { name: "Send for approval" }).click();
+
+    await expect(
+        page.getByText(
+            "No forecast for this mounting yet. Pyracast will read your description.",
+        ),
+    ).toBeVisible();
+    await expect(
+        page.getByText(
+            "Forecasts are not yet available until the grid export limit is entered in Settings → Technical details.",
+        ),
+    ).toBeVisible();
 });

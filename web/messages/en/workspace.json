@@ -116,6 +116,7 @@
         "warningDcHigh": "Panel power is over 1,000 MWp. Check the unit and value.",
         "warningPermittedAbovePanels": "Permitted power exceeds panel power. Check both values.",
         "loadingReview": "Preparing summary…",
+        "updatingReview": "Updating…",
         "previewFailed": "The summary could not be loaded.",
         "tryAgain": "Try again",
         "yourAnswers": "Your answers",
@@ -126,6 +127,7 @@
         "notKnownYet": "Not known yet",
         "change": "Change",
         "changeSubject": "Change: {subject}",
+        "cancelSubject": "Cancel: {subject}",
         "tiltLabel": "Tilt",
         "directionLabel": "Direction",
         "eastSide": "East side",
@@ -138,7 +140,7 @@
         "trackerGcr": "Ground coverage ratio {percent} %",
         "trackerAxisNorthSouth": "Axis: north-south",
         "trackerAxisFromNorth": "Axis: {deg}° from north",
-        "heatLoss": "Output falls {value} % per °C",
+        "heatLoss": "Output falls {value}% per °C",
         "airFlowLabel": "Air flow behind panels",
         "airFlow": {
             "freestanding": "Open frame",
@@ -146,9 +148,10 @@
             "insulated": "Flush or insulated"
         },
         "trackerWriteToPyracast": "If yours differ, write to Pyracast: {contact}",
-        "setDirectionNotice": "Choose the panel direction below to receive forecasts.",
-        "setMainDirectionNotice": "This plant faces several directions. Choose the main direction below to receive forecasts now, or send as-is and Pyracast will record the layout.",
+        "setDirectionNotice": "Choose the panel direction below to receive forecasts. If you send as-is, forecasts wait until you write to Pyracast with the direction.",
+        "setMainDirectionNotice": "This plant faces several directions. Choose the main direction below to receive forecasts now. If you send as-is, forecasts wait until you write to Pyracast with the direction.",
         "setDirectionAction": "Set direction",
+        "unknownExportLimitReviewNotice": "No forecasts until we know the grid export limit.",
         "notKnown": {
             "inverter_capacity": "Inverter power (AC): not known; Settings → Technical details",
             "export_limit": "Grid export limit: not known; Settings → Technical details",

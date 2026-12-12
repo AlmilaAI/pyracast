@@ -116,6 +116,7 @@
         "warningDcHigh": "Panel gücü 1.000 MWp'nin üzerinde. Birimi ve değeri kontrol edin.",
         "warningPermittedAbovePanels": "Anlaşma veya lisans gücü panel gücünü aşıyor. İki değeri kontrol edin.",
         "loadingReview": "Özet hazırlanıyor…",
+        "updatingReview": "Güncelleniyor…",
         "previewFailed": "Özet yüklenemedi.",
         "tryAgain": "Tekrar dene",
         "yourAnswers": "Yanıtlarınız",
@@ -126,6 +127,7 @@
         "notKnownYet": "Henüz bilinmeyenler",
         "change": "Değiştir",
         "changeSubject": "Değiştir: {subject}",
+        "cancelSubject": "Vazgeç: {subject}",
         "tiltLabel": "Eğim",
         "directionLabel": "Yön",
         "eastSide": "Doğu tarafı",
@@ -146,15 +148,16 @@
             "insulated": "Yapışık veya yalıtımlı"
         },
         "trackerWriteToPyracast": "Sizinkiler farklıysa Pyracast'e yazın: {contact}",
-        "setDirectionNotice": "Tahmin almak için aşağıda panellerin baktığı yönü seçin.",
-        "setMainDirectionNotice": "Bu santral birkaç yöne bakıyor. Şimdi tahmin almak için aşağıda ana yönü seçin veya olduğu gibi gönderin; düzeni Pyracast kaydeder.",
+        "setDirectionNotice": "Tahmin almak için aşağıda panellerin baktığı yönü seçin. Olduğu gibi gönderirseniz, yönü Pyracast'e yazana kadar tahminler bekler.",
+        "setMainDirectionNotice": "Bu santral birkaç yöne bakıyor. Şimdi tahmin almak için aşağıda ana yönü seçin. Olduğu gibi gönderirseniz, yönü Pyracast'e yazana kadar tahminler bekler.",
         "setDirectionAction": "Yönü seçin",
+        "unknownExportLimitReviewNotice": "Şebekeye veriş sınırı bilinmeden tahmin yapılamaz.",
         "notKnown": {
             "inverter_capacity": "İnverter gücü (AC): bilinmiyor; Ayarlar → Teknik bilgiler",
             "export_limit": "Şebekeye veriş sınırı: bilinmiyor; Ayarlar → Teknik bilgiler",
             "market_code": "Piyasa (EIC) kodu: sayaç verileri için gerekir; Ayarlar → Teknik bilgiler"
         },
-        "otherMountForecastNotice": "Bu montaj için henüz tahmin yapılmıyor. Pyracast açıklamanızı okuyacaktır.",
+        "otherMountForecastNotice": "Bu kurulum şekli için henüz tahmin yapılmıyor. Pyracast açıklamanızı okuyacaktır.",
         "unknownExportLimitForecastNotice": "Şebekeye veriş sınırı Ayarlar → Teknik bilgiler bölümünden girilene kadar henüz tahmin yapılmıyor.",
         "zeroExportLimitForecastNotice": "Şebekeye fazla enerji verilmediğinde henüz tahmin yapılmıyor.",
         "reviewFooter": "Pyracast santrali onaylayıp üretim verisini aldığında tahminler başlar."

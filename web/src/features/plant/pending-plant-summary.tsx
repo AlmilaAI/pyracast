@@ -1,7 +1,8 @@
 "use client";
 import { useLocale, useTranslations } from "next-intl";
-import type { ReactNode } from "react";
+import { Fragment, type ReactNode } from "react";
 import type { Plant, PlantScope, Site } from "@/lib/api";
+import { useApiQuery } from "@/lib/api/query";
 import { useFormat } from "@/lib/format/use-format";
 import { useNavigate } from "@/lib/leave-guard";
 import { contactEmail } from "@/lib/public-metadata";
@@ -11,7 +12,10 @@ import { useLabel } from "@/ui/vocabulary";
 import { useWorkspaceCapabilities } from "@/ui/workspace-access";
 import { plantPowerUnit } from "@/features/portfolio/power-unit-memory";
 import { ContactText } from "./contact-text";
-import { resolveForecastNotice } from "./forecast-notice";
+import {
+    pendingRefusalReasons,
+    resolveForecastNotice,
+} from "./forecast-notice";
 import { formatLayoutDirection } from "./workspace/layout-direction";
 
 export function PendingPlantSummary({
@@ -40,18 +44,24 @@ export function PendingPlantSummary({
         plant.regime?.rows.find((row) => row.state === "current") ??
         plant.regime?.rows[0];
     const reason = plant.parameters?.forecast_unavailable_reason ?? null;
-    const resolvedNotice = resolveForecastNotice({
+    const reasons = pendingRefusalReasons(
         reason,
-        exportLimitMw: currentRow ? currentRow.export_limit_mw : undefined,
-        mount: currentRow?.arrays[0]?.mount ?? null,
-        canWrite,
-        context: "registration",
-    });
-    const noticeText = resolvedNotice
-        ? resolvedNotice.namespace === "PlantOnboarding"
-            ? onboarding(resolvedNotice.key)
-            : config(resolvedNotice.key)
-        : null;
+        currentRow,
+        plant.parameters?.measurement_basis,
+    );
+    const isLicensed = currentRegime?.licence_kind === "licensed";
+    const plantCode = useApiQuery(
+        "/api/tenants/{tenant_id}/regions/{region_id}/plants/{plant_id}/code/",
+        { path: scope },
+        { enabled: canManage && isLicensed && !plant.market_code },
+    );
+    const missingMarketCode = Boolean(
+        isLicensed &&
+        !plant.market_code &&
+        (!plantCode.data ||
+            (plantCode.data.connection.state === "none" &&
+                plantCode.data.proposal.state === "none")),
+    );
 
     const unit = plantPowerUnit(
         plant.id,
@@ -61,8 +71,6 @@ export function PendingPlantSummary({
         const value = unit === "kW" ? Number((mw * 1000).toPrecision(12)) : mw;
         return `${format.recorded(value)}\u00a0${unit}${suffix}`;
     };
-    const mark = (source: string | undefined) =>
-        source === "assumed" ? ` ${layout("assumedBadge")}` : "";
     const withAssumed = (value: ReactNode, source: string | undefined) => (
         <>
             {value}
@@ -78,7 +86,15 @@ export function PendingPlantSummary({
         arrays[0]?.mount === "fixed" &&
         arrays[1]?.mount === "fixed";
 
-    const mountDescription = () => {
+    const joinNodes = (items: ReactNode[], sep: string) =>
+        items.map((item, idx) => (
+            <Fragment key={idx}>
+                {idx > 0 && sep}
+                {item}
+            </Fragment>
+        ));
+
+    const mountDescription = (): ReactNode => {
         const first = arrays[0];
         if (!first) return layout("notSetYet");
         const cardOf = (a: (typeof arrays)[number]) =>
@@ -97,40 +113,57 @@ export function PendingPlantSummary({
                 : onboarding("mountCard.other");
         }
         if (isEastWest) {
-            const sides = arrays.map((a) => {
-                const side = onboarding(
-                    a.azimuth === 90 || a.position === 1
-                        ? "eastSide"
-                        : "westSide",
-                );
-                return a.tilt !== null
-                    ? `${side}: ${layout("tilt", { deg: format.recorded(a.tilt) })}${mark(a.field_sources.tilt)}`
-                    : side;
-            });
-            return `${cardOf(first)} · ${sides.join(", ")}`;
+            return (
+                <>
+                    {cardOf(first)}
+                    {" · "}
+                    {joinNodes(
+                        arrays.map((a) => {
+                            const side = onboarding(
+                                a.azimuth === 90 || a.position === 1
+                                    ? "eastSide"
+                                    : "westSide",
+                            );
+                            return a.tilt !== null
+                                ? withAssumed(
+                                      `${side}: ${layout("tilt", { deg: format.recorded(a.tilt) })}`,
+                                      a.field_sources.tilt,
+                                  )
+                                : side;
+                        }),
+                        ", ",
+                    )}
+                </>
+            );
         }
-        return arrays
-            .map((a) =>
-                [
-                    arrays.length > 1
-                        ? layout("arrayNumber", { number: a.position })
-                        : "",
-                    cardOf(a),
-                    a.tilt !== null
-                        ? `${layout("tilt", { deg: format.recorded(a.tilt) })}${mark(a.field_sources.tilt)}`
-                        : "",
-                    a.azimuth !== null
-                        ? `${formatLayoutDirection(
-                              { kind: "facing", azimuth: a.azimuth },
-                              locale,
-                              layout,
-                          )}${mark(a.field_sources.azimuth)}`
-                        : "",
-                ]
-                    .filter(Boolean)
-                    .join(" · "),
-            )
-            .join("; ");
+        return joinNodes(
+            arrays.map((a) => {
+                const parts: ReactNode[] = [];
+                if (arrays.length > 1)
+                    parts.push(layout("arrayNumber", { number: a.position }));
+                parts.push(cardOf(a));
+                if (a.tilt !== null)
+                    parts.push(
+                        withAssumed(
+                            layout("tilt", { deg: format.recorded(a.tilt) }),
+                            a.field_sources.tilt,
+                        ),
+                    );
+                if (a.azimuth !== null)
+                    parts.push(
+                        withAssumed(
+                            formatLayoutDirection(
+                                { kind: "facing", azimuth: a.azimuth },
+                                locale,
+                                layout,
+                            ),
+                            a.field_sources.azimuth,
+                        ),
+                    );
+                return joinNodes(parts, " · ");
+            }),
+            "; ",
+        );
     };
 
     const isOwnSite =
@@ -165,10 +198,20 @@ export function PendingPlantSummary({
             formatPower(currentRow.dc_capacity_mw, "p"),
         ]);
         if (currentRow.inverter_capacity_mw !== null) {
+            const agreementMw =
+                currentRegime?.connection_power_mw ??
+                (isOwnSite &&
+                currentRow.field_sources.inverter_capacity_mw === "assumed"
+                    ? currentRow.inverter_capacity_mw
+                    : null);
+            if (isOwnSite && agreementMw !== null) {
+                recordRows.push([
+                    onboarding("unlicensedPowerQuestion"),
+                    formatPower(agreementMw, ""),
+                ]);
+            }
             recordRows.push([
-                isOwnSite
-                    ? onboarding("unlicensedPowerQuestion")
-                    : layout("inverterCapacity"),
+                layout("inverterCapacity"),
                 withAssumed(
                     formatPower(currentRow.inverter_capacity_mw, " AC"),
                     currentRow.field_sources.inverter_capacity_mw,
@@ -225,10 +268,15 @@ export function PendingPlantSummary({
         recordRows.push(
             [
                 config("measurementPoint"),
-                config(
-                    plant.parameters.measurement_basis === "ac_generation"
-                        ? "acGeneration"
-                        : "netExport",
+                withAssumed(
+                    config(
+                        plant.parameters.measurement_basis === "ac_generation"
+                            ? "acGeneration"
+                            : "netExport",
+                    ),
+                    plant.parameters_revision === 1 && currentRegime
+                        ? "assumed"
+                        : undefined,
                 ),
             ],
             [
@@ -263,6 +311,19 @@ export function PendingPlantSummary({
         );
     }
 
+    const missingItems: Array<
+        readonly [
+            "inverter_capacity" | "export_limit" | "market_code",
+            string,
+        ]
+    > = [];
+    if (isOwnSite && currentRow?.inverter_capacity_mw === null)
+        missingItems.push(["inverter_capacity", layout("inverterCapacity")]);
+    if (currentRow && currentRow.export_limit_mw === null)
+        missingItems.push(["export_limit", onboarding("exportLimitLabel")]);
+    if (missingMarketCode)
+        missingItems.push(["market_code", onboarding("marketCodeLabel")]);
+
     const openSettings = (view?: "sales") =>
         navigate(
             routes.plant(
@@ -275,18 +336,38 @@ export function PendingPlantSummary({
 
     return (
         <div className="pending-plant-summary">
-            {noticeText && (
+            {reasons.length > 0 && (
                 <Notice>
-                    <p>{noticeText}</p>
-                    {reason === "undeclared_array_direction" && (
-                        <p>
-                            <ContactText
-                                text={t("directionSupportAction", {
-                                    contact: contactEmail,
-                                })}
-                            />
-                        </p>
-                    )}
+                    {reasons.map((item) => {
+                        const resolved = resolveForecastNotice({
+                            reason: item,
+                            exportLimitMw: currentRow
+                                ? currentRow.export_limit_mw
+                                : undefined,
+                            mount: currentRow?.arrays[0]?.mount ?? null,
+                            canWrite,
+                            context: "registration",
+                        });
+                        if (!resolved) return null;
+                        const text =
+                            resolved.namespace === "PlantOnboarding"
+                                ? onboarding(resolved.key)
+                                : config(resolved.key);
+                        return (
+                            <Fragment key={item}>
+                                <p>{text}</p>
+                                {item === "undeclared_array_direction" && (
+                                    <p>
+                                        <ContactText
+                                            text={t("directionSupportAction", {
+                                                contact: contactEmail,
+                                            })}
+                                        />
+                                    </p>
+                                )}
+                            </Fragment>
+                        );
+                    })}
                 </Notice>
             )}
 
@@ -306,7 +387,33 @@ export function PendingPlantSummary({
                 <section className="panel">
                     <h2>{t("completeRecordTitle")}</h2>
                     <p>{t("completeRecordBody")}</p>
-                    {reason === null && <p>{t("forecastsDoNotWait")}</p>}
+                    {reasons.length === 0 && !missingMarketCode && (
+                        <p>{t("forecastsDoNotWait")}</p>
+                    )}
+                    {missingItems.length > 0 && (
+                        <ul className="review-not-known-list">
+                            {missingItems.map(([key, subject]) => (
+                                <li key={key}>
+                                    <span className="review-value-row">
+                                        <span>
+                                            {onboarding(`notKnown.${key}`)}
+                                        </span>
+                                        <button
+                                            type="button"
+                                            className="text-button"
+                                            aria-label={onboarding(
+                                                "changeSubject",
+                                                { subject },
+                                            )}
+                                            onClick={() => openSettings()}
+                                        >
+                                            {onboarding("change")}
+                                        </button>
+                                    </span>
+                                </li>
+                            ))}
+                        </ul>
+                    )}
                     <div className="button-group">
                         <button
                             type="button"

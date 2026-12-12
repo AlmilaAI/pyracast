@@ -344,6 +344,9 @@ function Wizard({
               }
             | { kind: "error"; error: unknown };
     } | null>(null);
+    const [lastPreview, setLastPreview] = useState<
+        Schemas["RegistrationPreviewOutput"] | null
+    >(null);
     const [previewAttempt, setPreviewAttempt] = useState(0);
     const [returnToReview, setReturnToReview] = useState(false);
     const [clearedSnapshot, setClearedSnapshot] = useState<{
@@ -456,11 +459,15 @@ function Wizard({
             errorAlert.current?.focus();
     }, [status, existing]);
 
-    const move = useCallback((next: number, field?: string) => {
-        setStep(next);
-        setLocalErrors({});
-        setFocusRequest((prev) => ({ field, seq: (prev?.seq ?? 0) + 1 }));
-    }, []);
+    const move = useCallback(
+        (next: number, field?: string) => {
+            if (steps[next] !== "review") setLastPreview(null);
+            setStep(next);
+            setLocalErrors({});
+            setFocusRequest((prev) => ({ field, seq: (prev?.seq ?? 0) + 1 }));
+        },
+        [steps],
+    );
 
     const refuse = useCallback(
         (error: unknown, stage: "check" | "save") => {
@@ -519,6 +526,7 @@ function Wizard({
             })
             .then((data) => {
                 if (!open.current || previewSeq.current !== seq) return;
+                setLastPreview(data);
                 setPreviewResult({
                     key: previewKey,
                     outcome: { kind: "ready", data },
@@ -531,6 +539,7 @@ function Wizard({
                     Object.keys(error.fields).length > 0
                 ) {
                     setPreviewResult(null);
+                    setLastPreview(null);
                     refuse(error, "check");
                     return;
                 }
@@ -551,8 +560,15 @@ function Wizard({
                         key: previewKey,
                         data: previewResult.outcome.data,
                     }
-                  : { kind: "error", error: previewResult.outcome.error }
-              : { kind: "loading" };
+                  : {
+                        kind: "error",
+                        error: previewResult.outcome.error,
+                        ...(lastPreview ? { previous: lastPreview } : {}),
+                    }
+              : {
+                    kind: "loading",
+                    ...(lastPreview ? { previous: lastPreview } : {}),
+                };
 
     const checking = status.kind === "checking";
     const saving = status.kind === "saving";
@@ -691,6 +707,7 @@ function Wizard({
         setStatus({ kind: "idle" });
         setOffer({ kind: "none" });
         setPreviewResult(null);
+        setLastPreview(null);
         setReturnToReview(false);
         setCoordResetKey((key) => key + 1);
         setEicResetKey((key) => key + 1);

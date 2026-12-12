@@ -10,7 +10,6 @@ export type ChoiceCardOption<T extends string> = {
 export function ChoiceCards<T extends string>({
     name,
     legend,
-    hint,
     options,
     value,
     onChange,
@@ -20,7 +19,6 @@ export function ChoiceCards<T extends string>({
 }: {
     name: string;
     legend: string;
-    hint?: string;
     options: readonly ChoiceCardOption<T>[];
     value: T | "";
     onChange: (next: T) => void;
@@ -29,20 +27,12 @@ export function ChoiceCards<T extends string>({
     hideLegend?: boolean;
 }) {
     const id = useId();
-    const describedBy =
-        [hint && `${id}-hint`, error && `${id}-error`]
-            .filter(Boolean)
-            .join(" ") || undefined;
+    const describedBy = error ? `${id}-error` : undefined;
     return (
         <fieldset className="choice-cards" aria-describedby={describedBy}>
             <legend className={hideLegend ? "sr-only" : undefined}>
                 {legend}
             </legend>
-            {hint && (
-                <p className="field-hint" id={`${id}-hint`}>
-                    {hint}
-                </p>
-            )}
             <div
                 className={
                     columns === 2

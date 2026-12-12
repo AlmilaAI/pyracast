@@ -1,5 +1,5 @@
 "use client";
-import { useLocale, useTranslations } from "next-intl";
+import { useTranslations } from "next-intl";
 import { Fragment, useEffect, useRef, useState } from "react";
 import { displayMessage } from "@/lib/api/errors";
 import { useFormat } from "@/lib/format/use-format";
@@ -12,7 +12,6 @@ import {
     resolveForecastNotice,
     type ForecastUnavailableReason,
 } from "@/features/plant/forecast-notice";
-import { formatLayoutDirection } from "@/features/plant/layout-direction";
 import { decimalValue } from "./decimal";
 import type {
     DraftAnswers,
@@ -26,8 +25,8 @@ type PreviewArray = components["schemas"]["CapacityArrayOutput"];
 
 export type PreviewState =
     | { kind: "idle" }
-    | { kind: "loading" }
-    | { kind: "error"; error: unknown }
+    | { kind: "loading"; previous?: PreviewOutput }
+    | { kind: "error"; error: unknown; previous?: PreviewOutput }
     | { kind: "ready"; key: string; data: PreviewOutput };
 
 type CompassWord =
@@ -105,14 +104,22 @@ export function ReviewSummary({
     const t = useTranslations("PlantOnboarding");
     const config = useTranslations("PlantConfiguration");
     const layout = useTranslations("PlantLayout");
-    const locale = useLocale();
     const format = useFormat();
     const label = useLabel();
     const [editor, setEditor] = useState<InlineEditor>({ kind: "none" });
+    const [lastEditedRow, setLastEditedRow] = useState<string | null>(null);
     const directionRowRef = useRef<HTMLDivElement>(null);
     const tiltInputRef = useRef<HTMLInputElement>(null);
     const directionSelectRef = useRef<HTMLSelectElement>(null);
     const shareInputRef = useRef<HTMLInputElement>(null);
+    const changeButtonRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
+    const returnFocusRow = useRef<string | null>(null);
+
+    const setChangeRef =
+        (rowKey: string) => (node: HTMLButtonElement | null) => {
+            if (node) changeButtonRefs.current.set(rowKey, node);
+            else changeButtonRefs.current.delete(rowKey);
+        };
 
     const editorPosition =
         editor.kind === "tilt" || editor.kind === "direction"
@@ -123,6 +130,11 @@ export function ReviewSummary({
         else if (editor.kind === "direction")
             directionSelectRef.current?.focus();
         else if (editor.kind === "share") shareInputRef.current?.focus();
+        else if (returnFocusRow.current) {
+            const target = returnFocusRow.current;
+            returnFocusRow.current = null;
+            changeButtonRefs.current.get(target)?.focus();
+        }
     }, [editor.kind, editorPosition]);
 
     const mountTitle = (card: DraftAnswers["mount_card"]): string => {
@@ -196,6 +208,9 @@ export function ReviewSummary({
                 updated,
             ];
         });
+        const rowKey = `tilt:${position}`;
+        setLastEditedRow(rowKey);
+        returnFocusRow.current = rowKey;
         setEditor({ kind: "none" });
     }
 
@@ -213,6 +228,9 @@ export function ReviewSummary({
                 updated,
             ];
         });
+        const rowKey = `direction:${position}`;
+        setLastEditedRow(rowKey);
+        returnFocusRow.current = rowKey;
         setEditor({ kind: "none" });
     }
 
@@ -245,6 +263,13 @@ export function ReviewSummary({
             };
             return [firstEntry, secondEntry];
         });
+        setLastEditedRow("share");
+        returnFocusRow.current = "share";
+        setEditor({ kind: "none" });
+    }
+
+    function cancelEditor(rowKey: string) {
+        returnFocusRow.current = rowKey;
         setEditor({ kind: "none" });
     }
 
@@ -267,6 +292,32 @@ export function ReviewSummary({
             ? t("licensedPowerQuestion")
             : t("unlicensedPowerQuestion");
 
+    const shownData =
+        preview.kind === "ready"
+            ? preview.data
+            : preview.kind === "loading" || preview.kind === "error"
+              ? preview.previous
+              : undefined;
+    const isRefreshing = preview.kind === "loading" && Boolean(shownData);
+    const refreshError =
+        preview.kind === "error" && Boolean(shownData) ? preview.error : null;
+
+    const renderInlineRefreshError = (rowKey: string) =>
+        refreshError && lastEditedRow === rowKey ? (
+            <div className="review-error">
+                <Notice error>
+                    {displayMessage(refreshError, t("previewFailed"))}
+                </Notice>
+                <button
+                    type="button"
+                    className="button secondary"
+                    onClick={onRetryPreview}
+                >
+                    {t("tryAgain")}
+                </button>
+            </div>
+        ) : null;
+
     const answeredDirection = (): string => {
         if (
             answers.mount_card !== "roof" &&
@@ -275,12 +326,12 @@ export function ReviewSummary({
             return "";
         }
         if (
-            preview.kind === "ready" &&
-            preview.data.arrays.length === 1 &&
+            shownData &&
+            shownData.arrays.length === 1 &&
             (answers.direction === "not_sure" ||
                 answers.direction === "several_directions")
         ) {
-            const single = preview.data.arrays[0];
+            const single = shownData.arrays[0];
             if (
                 single &&
                 single.azimuth !== null &&
@@ -332,6 +383,30 @@ export function ReviewSummary({
                                         {t("setDirectionAction")}
                                     </button>
                                 )}
+                            </p>
+                        );
+                    }
+                    if (
+                        reason === "unsupported_export_limit" &&
+                        data.export_limit_mw === null
+                    ) {
+                        return (
+                            <p key={reason} className="review-notice-row">
+                                <span>
+                                    {t("unknownExportLimitReviewNotice")}
+                                </span>
+                                <button
+                                    type="button"
+                                    className="text-button"
+                                    aria-label={t("changeSubject", {
+                                        subject: powerQuestionLabel,
+                                    })}
+                                    onClick={() =>
+                                        onEditStep("size", "permitted_power_mw")
+                                    }
+                                >
+                                    {t("change")}
+                                </button>
                             </p>
                         );
                     }
@@ -515,10 +590,17 @@ export function ReviewSummary({
                                                     <button
                                                         type="button"
                                                         className="text-button"
+                                                        aria-label={t(
+                                                            "cancelSubject",
+                                                            {
+                                                                subject:
+                                                                    tiltSubject,
+                                                            },
+                                                        )}
                                                         onClick={() =>
-                                                            setEditor({
-                                                                kind: "none",
-                                                            })
+                                                            cancelEditor(
+                                                                `tilt:${array.position}`,
+                                                            )
                                                         }
                                                     >
                                                         {t("cancel")}
@@ -534,42 +616,52 @@ export function ReviewSummary({
                                                 )}
                                             </div>
                                         ) : (
-                                            <span className="review-value-row">
-                                                <span>
-                                                    {format.recorded(
-                                                        array.tilt,
-                                                    )}
-                                                    °{" "}
-                                                    {tiltAssumed && (
-                                                        <AssumedBadge
-                                                            label={t("assumed")}
-                                                        />
-                                                    )}
+                                            <>
+                                                <span className="review-value-row">
+                                                    <span>
+                                                        {format.recorded(
+                                                            array.tilt,
+                                                        )}
+                                                        °{" "}
+                                                        {tiltAssumed && (
+                                                            <AssumedBadge
+                                                                label={t(
+                                                                    "assumed",
+                                                                )}
+                                                            />
+                                                        )}
+                                                    </span>
+                                                    <button
+                                                        ref={setChangeRef(
+                                                            `tilt:${array.position}`,
+                                                        )}
+                                                        type="button"
+                                                        className="text-button"
+                                                        aria-label={t(
+                                                            "changeSubject",
+                                                            {
+                                                                subject:
+                                                                    tiltSubject,
+                                                            },
+                                                        )}
+                                                        onClick={() =>
+                                                            setEditor({
+                                                                kind: "tilt",
+                                                                position:
+                                                                    array.position,
+                                                                text: String(
+                                                                    array.tilt,
+                                                                ),
+                                                            })
+                                                        }
+                                                    >
+                                                        {t("change")}
+                                                    </button>
                                                 </span>
-                                                <button
-                                                    type="button"
-                                                    className="text-button"
-                                                    aria-label={t(
-                                                        "changeSubject",
-                                                        {
-                                                            subject:
-                                                                tiltSubject,
-                                                        },
-                                                    )}
-                                                    onClick={() =>
-                                                        setEditor({
-                                                            kind: "tilt",
-                                                            position:
-                                                                array.position,
-                                                            text: String(
-                                                                array.tilt,
-                                                            ),
-                                                        })
-                                                    }
-                                                >
-                                                    {t("change")}
-                                                </button>
-                                            </span>
+                                                {renderInlineRefreshError(
+                                                    `tilt:${array.position}`,
+                                                )}
+                                            </>
                                         )}
                                     </dd>
                                 </div>
@@ -632,10 +724,17 @@ export function ReviewSummary({
                                                     <button
                                                         type="button"
                                                         className="text-button"
+                                                        aria-label={t(
+                                                            "cancelSubject",
+                                                            {
+                                                                subject:
+                                                                    dirSubject,
+                                                            },
+                                                        )}
                                                         onClick={() =>
-                                                            setEditor({
-                                                                kind: "none",
-                                                            })
+                                                            cancelEditor(
+                                                                `direction:${array.position}`,
+                                                            )
                                                         }
                                                     >
                                                         {t("cancel")}
@@ -643,46 +742,51 @@ export function ReviewSummary({
                                                 </div>
                                             </div>
                                         ) : (
-                                            <span className="review-value-row">
-                                                <span>
-                                                    {formatLayoutDirection(
-                                                        {
-                                                            kind: "facing",
-                                                            azimuth:
-                                                                array.azimuth!,
-                                                        },
-                                                        locale,
-                                                        layout,
-                                                    )}{" "}
-                                                    {azimuthAssumed && (
-                                                        <AssumedBadge
-                                                            label={t("assumed")}
-                                                        />
-                                                    )}
+                                            <>
+                                                <span className="review-value-row">
+                                                    <span>
+                                                        {t(
+                                                            `directionOption.${azimuthToCompassWord(array.azimuth)}`,
+                                                        )}{" "}
+                                                        {azimuthAssumed && (
+                                                            <AssumedBadge
+                                                                label={t(
+                                                                    "assumed",
+                                                                )}
+                                                            />
+                                                        )}
+                                                    </span>
+                                                    <button
+                                                        ref={setChangeRef(
+                                                            `direction:${array.position}`,
+                                                        )}
+                                                        type="button"
+                                                        className="text-button"
+                                                        aria-label={t(
+                                                            "changeSubject",
+                                                            {
+                                                                subject:
+                                                                    dirSubject,
+                                                            },
+                                                        )}
+                                                        onClick={() =>
+                                                            setEditor({
+                                                                kind: "direction",
+                                                                position:
+                                                                    array.position,
+                                                                word: azimuthToCompassWord(
+                                                                    array.azimuth,
+                                                                ),
+                                                            })
+                                                        }
+                                                    >
+                                                        {t("change")}
+                                                    </button>
                                                 </span>
-                                                <button
-                                                    type="button"
-                                                    className="text-button"
-                                                    aria-label={t(
-                                                        "changeSubject",
-                                                        {
-                                                            subject: dirSubject,
-                                                        },
-                                                    )}
-                                                    onClick={() =>
-                                                        setEditor({
-                                                            kind: "direction",
-                                                            position:
-                                                                array.position,
-                                                            word: azimuthToCompassWord(
-                                                                array.azimuth,
-                                                            ),
-                                                        })
-                                                    }
-                                                >
-                                                    {t("change")}
-                                                </button>
-                                            </span>
+                                                {renderInlineRefreshError(
+                                                    `direction:${array.position}`,
+                                                )}
+                                            </>
                                         )}
                                     </dd>
                                 </div>
@@ -738,8 +842,12 @@ export function ReviewSummary({
                                         <button
                                             type="button"
                                             className="text-button"
+                                            aria-label={t("cancelSubject", {
+                                                subject:
+                                                    t("eastWestShareLabel"),
+                                            })}
                                             onClick={() =>
-                                                setEditor({ kind: "none" })
+                                                cancelEditor("share")
                                             }
                                         >
                                             {t("cancel")}
@@ -755,46 +863,52 @@ export function ReviewSummary({
                                     )}
                                 </div>
                             ) : (
-                                <span className="review-value-row">
-                                    <span>
-                                        {format.percent(
-                                            Number(arrays[0].dc_share),
-                                            2,
-                                        )}{" "}
-                                        /{" "}
-                                        {format.percent(
-                                            Number(arrays[1].dc_share),
-                                            2,
-                                        )}{" "}
-                                        {arrays[0].field_sources.dc_share ===
-                                            "assumed" && (
-                                            <AssumedBadge
-                                                label={t("assumed")}
-                                            />
-                                        )}
-                                    </span>
-                                    <button
-                                        type="button"
-                                        className="text-button"
-                                        aria-label={t("changeSubject", {
-                                            subject: t("eastWestShareLabel"),
-                                        })}
-                                        onClick={() =>
-                                            setEditor({
-                                                kind: "share",
-                                                firstPercent: String(
-                                                    Math.round(
-                                                        Number(
-                                                            arrays[0]!.dc_share,
-                                                        ) * 100,
+                                <>
+                                    <span className="review-value-row">
+                                        <span>
+                                            {format.percent(
+                                                Number(arrays[0].dc_share),
+                                                2,
+                                            )}{" "}
+                                            /{" "}
+                                            {format.percent(
+                                                Number(arrays[1].dc_share),
+                                                2,
+                                            )}{" "}
+                                            {arrays[0].field_sources
+                                                .dc_share === "assumed" && (
+                                                <AssumedBadge
+                                                    label={t("assumed")}
+                                                />
+                                            )}
+                                        </span>
+                                        <button
+                                            ref={setChangeRef("share")}
+                                            type="button"
+                                            className="text-button"
+                                            aria-label={t("changeSubject", {
+                                                subject:
+                                                    t("eastWestShareLabel"),
+                                            })}
+                                            onClick={() =>
+                                                setEditor({
+                                                    kind: "share",
+                                                    firstPercent: String(
+                                                        Math.round(
+                                                            Number(
+                                                                arrays[0]!
+                                                                    .dc_share,
+                                                            ) * 100,
+                                                        ),
                                                     ),
-                                                ),
-                                            })
-                                        }
-                                    >
-                                        {t("change")}
-                                    </button>
-                                </span>
+                                                })
+                                            }
+                                        >
+                                            {t("change")}
+                                        </button>
+                                    </span>
+                                    {renderInlineRefreshError("share")}
+                                </>
                             )}
                         </dd>
                     </div>
@@ -936,10 +1050,10 @@ export function ReviewSummary({
 
     return (
         <div className="review-summary">
-            {preview.kind === "loading" && (
+            {preview.kind === "loading" && !shownData && (
                 <p role="status">{t("loadingReview")}</p>
             )}
-            {preview.kind === "error" && (
+            {preview.kind === "error" && (!shownData || !lastEditedRow) && (
                 <div className="review-error">
                     <Notice error>
                         {displayMessage(preview.error, t("previewFailed"))}
@@ -954,10 +1068,10 @@ export function ReviewSummary({
                 </div>
             )}
 
-            {preview.kind === "ready" && (
+            {shownData && (
                 <>
-                    {renderNotices(preview.data)}
-                    {preview.data.warnings.map((warning) => (
+                    {renderNotices(shownData)}
+                    {shownData.warnings.map((warning) => (
                         <Notice key={warning}>{warningLine(warning)}</Notice>
                     ))}
                 </>
@@ -991,12 +1105,24 @@ export function ReviewSummary({
                 </dl>
             </section>
 
-            {preview.kind === "ready" && (
+            {shownData && (
                 <>
-                    <section className="review-block">
+                    <section
+                        className={
+                            isRefreshing
+                                ? "review-block review-updating"
+                                : "review-block"
+                        }
+                        aria-busy={isRefreshing || undefined}
+                    >
                         <h3>{t("whatWeAssumed")}</h3>
+                        {isRefreshing && (
+                            <p className="fine" role="status">
+                                {t("updatingReview")}
+                            </p>
+                        )}
                         <dl className="review-grid">
-                            {assumedRows(preview.data).map(([term, value]) => (
+                            {assumedRows(shownData).map(([term, value]) => (
                                 <div key={term} className="review-row">
                                     <dt>{term}</dt>
                                     <dd>
@@ -1007,17 +1133,17 @@ export function ReviewSummary({
                             ))}
                             {(answers.mount_card === "roof" ||
                                 answers.mount_card === "ground_fixed") &&
-                                renderFixedAssumptions(preview.data.arrays)}
+                                renderFixedAssumptions(shownData.arrays)}
                         </dl>
-                        {preview.data.arrays[0] &&
-                            renderTechnicalAssumptions(preview.data.arrays[0])}
+                        {shownData.arrays[0] &&
+                            renderTechnicalAssumptions(shownData.arrays[0])}
                     </section>
 
-                    {preview.data.not_known.length > 0 && (
+                    {shownData.not_known.length > 0 && (
                         <section className="review-block">
                             <h3>{t("notKnownYet")}</h3>
                             <ul className="review-not-known-list">
-                                {preview.data.not_known.map((item) => (
+                                {shownData.not_known.map((item) => (
                                     <li key={item}>
                                         {item === "market_code" ? (
                                             <span className="review-value-row">
@@ -1055,7 +1181,7 @@ export function ReviewSummary({
                         </section>
                     )}
 
-                    {preview.data.forecast_unavailable_reason === null && (
+                    {shownData.forecast_unavailable_reason === null && (
                         <p className="fine review-footer">
                             {t("reviewFooter")}
                         </p>
