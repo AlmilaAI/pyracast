@@ -1354,6 +1354,24 @@ CASES: Mapping[tuple[str, str], IsolationCase] = {
             "body:/changes/*/expected_revision_id": REVISION_CHANGED,
         },
     ),
+    (PLANT + "production/changes/preview/", "POST"): write(
+        {
+            **PLANT_SLOTS,
+            "body:/configuration_id": lambda objects: objects.configuration_id,
+            "body:/changes/*/expected_revision_id": lambda objects: objects.observation.pk,
+        },
+        body(
+            lambda pair, values: {
+                "configuration_id": values["body:/configuration_id"],
+                "unit": "MWh",
+                "changes": _production_changes(pair, values),
+            }
+        ),
+        by_input={
+            "body:/configuration_id": NOT_FOUND,
+            "body:/changes/*/expected_revision_id": REVISION_CHANGED,
+        },
+    ),
     (PLANT + "production/preview/", "POST"): write(
         {**PLANT_SLOTS, "body:/configuration_id": lambda objects: objects.configuration_id},
         body(
@@ -1533,6 +1551,13 @@ NOT_REFERENCES: Mapping[tuple[str, str, str], str] = {
                 "/changes/*/expected_revert_token": VERSION,
             }
             | {"/changes/*/source": TEXT, "/file_name": FILE, "/file_sha256": FILE}
+        ),
+    ),
+    **_noted(
+        PLANT + "production/changes/preview/",
+        "POST",
+        _body(
+            {"/changes/*/starts_at": TIME, "/changes/*/ends_at": TIME} | {"/changes/*/source": TEXT}
         ),
     ),
     **_noted(

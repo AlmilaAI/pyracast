@@ -502,7 +502,7 @@ class ObservationImportOutput(serializers.Serializer[dict[str, Any]]):
     ids = serializers.ListField(child=serializers.IntegerField())
 
 
-class ProductionChangeRow(InputSerializer):
+class ProductionChangePreviewRow(InputSerializer):
     starts_at = AwareDateTime()
     ends_at = AwareDateTime()
     expected_revision_id = serializers.IntegerField(min_value=1, allow_null=True)
@@ -512,17 +512,32 @@ class ProductionChangeRow(InputSerializer):
         choices=ObservationQuality.choices, default=ObservationQuality.VALID
     )
     source = serializers.CharField(max_length=200, default="operator")  # type: ignore[assignment]
+
+    def validate(self, attrs: dict[str, Any]) -> dict[str, Any]:
+        if attrs["action"] == ProductionChangeAction.SET and "energy" not in attrs:
+            raise serializers.ValidationError({"energy": ENTER_A_VALUE})
+        return attrs
+
+
+class ProductionChangeRow(ProductionChangePreviewRow):
     expected_revert_token = serializers.CharField(max_length=100, required=False, allow_blank=False)
 
     def validate(self, attrs: dict[str, Any]) -> dict[str, Any]:
+        attrs = super().validate(attrs)
         if attrs["action"] == ProductionChangeAction.SET:
-            if "energy" not in attrs:
-                raise serializers.ValidationError({"energy": ENTER_A_VALUE})
             if "expected_revert_token" in attrs:
                 raise serializers.ValidationError({"expected_revert_token": [UNEXPECTED]})
         elif "expected_revert_token" not in attrs:
             raise serializers.ValidationError({"expected_revert_token": [UNEXPECTED]})
         return attrs
+
+
+class ProductionChangesPreviewInput(InputSerializer):
+    configuration_id = serializers.IntegerField(min_value=1)
+    unit = serializers.ChoiceField(choices=("MWh", "kWh"))
+    changes: Any = serializers.ListSerializer(
+        child=ProductionChangePreviewRow(), allow_empty=False, max_length=PRODUCTION_BATCH_LIMIT
+    )
 
 
 class ProductionChangesInput(InputSerializer):
@@ -810,6 +825,16 @@ class RevertIntervalOutput(serializers.Serializer[dict[str, Any]]):
 class RevertOutcomeOutput(serializers.Serializer[dict[str, Any]]):
     intervals = RevertIntervalOutput(many=True)
     token = serializers.CharField()
+
+
+class ProductionChangePreviewOutput(serializers.Serializer[dict[str, Any]]):
+    starts_at = serializers.DateTimeField()
+    ends_at = serializers.DateTimeField()
+    revert_effective = RevertOutcomeOutput(allow_null=True)
+
+
+class ProductionChangesPreviewOutput(serializers.Serializer[dict[str, Any]]):
+    changes = ProductionChangePreviewOutput(many=True)
 
 
 class ProductionProviderOutput(serializers.Serializer[dict[str, Any]]):

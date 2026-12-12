@@ -25,8 +25,11 @@ Measured production and its CSV files: `src/pyracast/plants/` owns the values, `
   reading or missing.
 - A change names the revision it was made from; any other current revision refuses the whole batch. Removing an
   entered value also names its displayed post-undo outcome token (`expected_revert_token`), refusing the batch
-  if the underlying post-undo effective outcome changed while preserving replay of an already-applied write. A
-  retry of an applied batch answers as the first call did, and a batch mixing applied and new changes is refused.
+  if the underlying post-undo effective outcome changed while preserving replay of an already-applied direct
+  write. Multi-row batches that include removals preview their combined post-undo outcomes and tokens from one
+  snapshot before submission. A retry of an applied direct batch answers as the first call did, and a batch
+  mixing applied and new changes is refused; new member change requests require each submitted revision to stay
+  current and removable while exact proposal retries return the original request by idempotency key.
 - Mean power above `pyracast.plants.production_changes.PLAUSIBLE_CAPACITY_FACTOR` times the power ceiling
   needs confirming.
 - CSV import previews from one snapshot without row locks, then commits the revisions it returned through the

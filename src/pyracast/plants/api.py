@@ -48,6 +48,7 @@ from pyracast.plants.production_changes import (
     ProductionChange,
     change_production,
     preview_production,
+    preview_production_changes,
 )
 from pyracast.plants.serializers import (
     CapacityOperationInput,
@@ -62,6 +63,8 @@ from pyracast.plants.serializers import (
     PlantInput,
     PlantOutput,
     PlantRevisionInput,
+    ProductionChangesPreviewInput,
+    ProductionChangesPreviewOutput,
     ProductionCommitInput,
     ProductionHistoryOutput,
     ProductionPreviewOutput,
@@ -210,6 +213,22 @@ class ProductionChangesView(ScopedView[Plant]):
             confirm_implausible=values["confirm_implausible"],
         )
         return Response(result)
+
+
+class ProductionChangesPreviewView(ScopedView[Plant]):
+    @extend_schema(request=ProductionChangesPreviewInput, responses=ProductionChangesPreviewOutput)
+    def post(self, request: Request, **_kwargs: Any) -> Response:
+        scope = self.scope()
+        data = ProductionChangesPreviewInput(data=request.data)
+        data.is_valid(raise_exception=True)
+        values = data.validated_data
+        result = preview_production_changes(
+            *scope,
+            configuration_id=values["configuration_id"],
+            unit=values["unit"],
+            changes=[ProductionChange(**row) for row in values["changes"]],
+        )
+        return Response(ProductionChangesPreviewOutput(result).data)
 
 
 class ProductionPreviewView(ScopedView[Plant]):

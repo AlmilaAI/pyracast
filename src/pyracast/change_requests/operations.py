@@ -161,7 +161,7 @@ def submit_production(
     if previous is not None:
         return previous
     configuration = lock_production_configuration(tenant_id, region_id, plant_id, configuration_id)
-    prepared = prepare_production_changes(configuration, unit, changes)
+    prepared = prepare_production_changes(configuration, unit, changes, allow_replay=False)
     verify_revert_outcomes(configuration, prepared, changes)
     request = _create(
         authority,

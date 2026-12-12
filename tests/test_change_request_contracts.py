@@ -18,7 +18,7 @@ from pyracast.change_requests.operations import (
     submit_production,
     withdraw_request,
 )
-from pyracast.change_requests.preparation import production_context
+from pyracast.change_requests.preparation import production_context, review_context
 from pyracast.change_requests.queries import request_detail
 from pyracast.errors import ConflictError, ErrorCode
 from pyracast.incidents.operations import save_incident
@@ -1079,8 +1079,6 @@ def test_member_revert_inbox_preserves_actual_bounds_for_half_hour_offset_and_pa
 def test_set_only_proposal_review_context_omits_proposed_and_revert_effective(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from pyracast.change_requests.preparation import review_context
-
     case = make_request_case(monkeypatch)
     configuration = case.plant.current_configuration
     assert configuration is not None
@@ -1188,7 +1186,8 @@ def test_member_revert_proposal_refuses_when_settlement_changes_displayed_outcom
     assert by_slot[(h14_30, h15)]["revert_effective"]["intervals"] == []
 
     # Submitting both sibling half-hour reverts together with their single-interval empty tokens is
-    # refused because the submitted batch restores the 5.0 MWh meter hour instead of empty.
+    # refused because removing both restores the 5.0 MWh meter hour; batch preview supplies the
+    # combined outcome tokens (tested separately below).
     batch_mismatch = member_client.post(
         req_url,
         {
@@ -1318,3 +1317,597 @@ def test_member_revert_proposal_refuses_when_settlement_changes_displayed_outcom
     replayed = member_client.post(req_url, fresh_body, content_type="application/json")
     assert replayed.status_code == 201, replayed.content
     assert replayed.json()["id"] == created.json()["id"]
+
+
+def test_batch_revert_preview_enables_sibling_removals_meter_update_check_and_adjacent_set(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    case = make_request_case(monkeypatch)
+    start, _ = local_day_bounds(DAY, case.system.binding.timezone)
+    h14 = start + timedelta(hours=14)
+    h14_30 = h14 + timedelta(minutes=30)
+    h15 = start + timedelta(hours=15)
+    h16 = start + timedelta(hours=16)
+    h16_30 = h16 + timedelta(minutes=30)
+    h17 = start + timedelta(hours=17)
+
+    conn = connect(case.plant, case.system.admin)
+    conn.settlement_plant_id = 77
+    conn.save(update_fields=("settlement_plant_id",))
+    case.plant.refresh_from_db()
+    cfg = case.plant.current_configuration
+    assert cfg is not None
+
+    realtime_job = EpiasCollectionJob.objects.create(
+        plant=case.plant,
+        connection=conn,
+        configuration=cfg,
+        connection_revision=conn.revision,
+        source_kind=EpiasSourceKind.REALTIME_GENERATION,
+        target_date=DAY,
+        provider_plant={"id": conn.provider_plant_id, "eic": conn.eic, "name": conn.name},
+        status=EpiasJobStatus.SUCCEEDED,
+        scheduled_for=NOW + timedelta(minutes=1),
+        available_at=NOW,
+    )
+    EpiasSnapshot.objects.create(
+        job=realtime_job,
+        connection=conn,
+        configuration=cfg,
+        attempt=1,
+        source_kind=EpiasSourceKind.REALTIME_GENERATION,
+        target_date=DAY,
+        provider_plant=realtime_job.provider_plant,
+        raw_payload={"items": []},
+        readings=hourly_readings(
+            ["5.0" if h in (14, 16) else None for h in range(24)],
+            DAY,
+        ),
+        content_sha256="1" * 64,
+        collected_at=NOW,
+        available_at=NOW,
+    )
+    saved = change_production(
+        *case.scope(case.system.member),
+        configuration_id=cfg.pk,
+        unit="MWh",
+        changes=[
+            ProductionChange(h14, h14_30, None, "set", 1.5),
+            ProductionChange(h14_30, h15, None, "set", 1.7),
+            ProductionChange(h16, h16_30, None, "set", 1.2),
+        ],
+    )["ids"]
+
+    member_client = Client()
+    member_client.force_login(case.proposer)
+    preview_url = (
+        f"/api/tenants/{case.system.tenant.pk}/regions/{case.system.region.pk}"
+        f"/plants/{case.plant.pk}/production/changes/preview/"
+    )
+    req_url = (
+        f"/api/tenants/{case.system.tenant.pk}/regions/{case.system.region.pk}"
+        f"/plants/{case.plant.pk}/change-requests/production/"
+    )
+
+    # Previewing both sibling half-hour removals returns the restored 14:00-15:00 5.0 MWh meter hour.
+    pair_preview = member_client.post(
+        preview_url,
+        {
+            "configuration_id": cfg.pk,
+            "unit": "MWh",
+            "changes": [
+                {
+                    "starts_at": h14.isoformat(),
+                    "ends_at": h14_30.isoformat(),
+                    "expected_revision_id": saved[0],
+                    "action": "revert",
+                },
+                {
+                    "starts_at": h14_30.isoformat(),
+                    "ends_at": h15.isoformat(),
+                    "expected_revision_id": saved[1],
+                    "action": "revert",
+                },
+            ],
+        },
+        content_type="application/json",
+    )
+    assert pair_preview.status_code == 200, pair_preview.content
+    preview_items = pair_preview.json()["changes"]
+    assert len(preview_items) == 2
+    for row in preview_items:
+        assert row["revert_effective"]["intervals"] == [
+            {
+                "starts_at": h14.isoformat().replace("+00:00", "Z"),
+                "ends_at": h15.isoformat().replace("+00:00", "Z"),
+                "energy_mwh": 5.0,
+                "quality": "valid",
+                "source_kind": "meter",
+                "provisional": True,
+            }
+        ]
+    prov5_tokens = [row["revert_effective"]["token"] for row in preview_items]
+    assert prov5_tokens[0] == prov5_tokens[1]
+
+    # A settlement update (5.0 -> 6.0 MWh) between batch preview and submission refuses the old tokens.
+    settlement_job = EpiasCollectionJob.objects.create(
+        plant=case.plant,
+        connection=conn,
+        configuration=cfg,
+        connection_revision=conn.revision,
+        source_kind=EpiasSourceKind.SETTLEMENT_INJECTION,
+        target_date=DAY,
+        provider_plant={"id": conn.settlement_plant_id, "eic": conn.eic, "name": conn.name},
+        status=EpiasJobStatus.SUCCEEDED,
+        scheduled_for=NOW + timedelta(minutes=1),
+        available_at=NOW,
+    )
+    EpiasSnapshot.objects.create(
+        job=settlement_job,
+        connection=conn,
+        configuration=cfg,
+        attempt=1,
+        source_kind=EpiasSourceKind.SETTLEMENT_INJECTION,
+        target_date=DAY,
+        provider_plant=settlement_job.provider_plant,
+        raw_payload={"items": []},
+        readings=hourly_readings(["6.0" if h == 14 else None for h in range(24)], DAY),
+        content_sha256="2" * 64,
+        collected_at=NOW,
+        available_at=NOW,
+    )
+    stale = member_client.post(
+        req_url,
+        {
+            "configuration_id": cfg.pk,
+            "unit": "MWh",
+            "idempotency_key": str(uuid4()),
+            "reason": "Remove both halves",
+            "changes": [
+                {
+                    "starts_at": h14.isoformat(),
+                    "ends_at": h14_30.isoformat(),
+                    "expected_revision_id": saved[0],
+                    "action": "revert",
+                    "expected_revert_token": prov5_tokens[0],
+                },
+                {
+                    "starts_at": h14_30.isoformat(),
+                    "ends_at": h15.isoformat(),
+                    "expected_revision_id": saved[1],
+                    "action": "revert",
+                    "expected_revert_token": prov5_tokens[1],
+                },
+            ],
+        },
+        content_type="application/json",
+    )
+    assert stale.status_code == 409, stale.content
+    assert stale.json()["code"] == "production_revision_changed"
+    assert not ChangeRequest.objects.exists()
+
+    # Re-previewing yields the settled 6.0 MWh tokens; submission and approval restore 6.0 MWh.
+    refreshed_preview = member_client.post(
+        preview_url,
+        {
+            "configuration_id": cfg.pk,
+            "unit": "MWh",
+            "changes": [
+                {
+                    "starts_at": h14.isoformat(),
+                    "ends_at": h14_30.isoformat(),
+                    "expected_revision_id": saved[0],
+                    "action": "revert",
+                },
+                {
+                    "starts_at": h14_30.isoformat(),
+                    "ends_at": h15.isoformat(),
+                    "expected_revision_id": saved[1],
+                    "action": "revert",
+                },
+            ],
+        },
+        content_type="application/json",
+    )
+    assert refreshed_preview.status_code == 200, refreshed_preview.content
+    sett6_tokens = [
+        row["revert_effective"]["token"] for row in refreshed_preview.json()["changes"]
+    ]
+    assert sett6_tokens[0] == sett6_tokens[1] != prov5_tokens[0]
+    created_pair = member_client.post(
+        req_url,
+        {
+            "configuration_id": cfg.pk,
+            "unit": "MWh",
+            "idempotency_key": str(uuid4()),
+            "reason": "Remove both halves",
+            "changes": [
+                {
+                    "starts_at": h14.isoformat(),
+                    "ends_at": h14_30.isoformat(),
+                    "expected_revision_id": saved[0],
+                    "action": "revert",
+                    "expected_revert_token": sett6_tokens[0],
+                },
+                {
+                    "starts_at": h14_30.isoformat(),
+                    "ends_at": h15.isoformat(),
+                    "expected_revision_id": saved[1],
+                    "action": "revert",
+                    "expected_revert_token": sett6_tokens[1],
+                },
+            ],
+        },
+        content_type="application/json",
+    )
+    assert created_pair.status_code == 201, created_pair.content
+    pair_detail = request_detail(
+        Member(case.system.member), case.system.tenant.pk, created_pair.json()["id"]
+    )
+    for item in pair_detail["production_items"]:
+        assert item["revert_effective"]["intervals"] == [
+            {
+                "starts_at": h14,
+                "ends_at": h15,
+                "energy_mwh": 6.0,
+                "quality": "valid",
+                "source_kind": "meter",
+                "provisional": False,
+            }
+        ]
+    approve_request(
+        Member(case.system.member),
+        case.system.tenant.pk,
+        created_pair.json()["id"],
+        review_fingerprint=pair_detail["review_fingerprint"],
+    )
+    restored_14, _ = select_measurements(cfg, h14, h15, NOW)
+    assert [(r.starts_at, r.ends_at, r.energy_mwh, r.snapshot is not None) for r in restored_14] == [
+        (h14, h15, 6.0, True)
+    ]
+
+    # A revert beside a new set in the same meter hour previews as empty and submits cleanly.
+    mixed_preview = member_client.post(
+        preview_url,
+        {
+            "configuration_id": cfg.pk,
+            "unit": "MWh",
+            "changes": [
+                {
+                    "starts_at": h16.isoformat(),
+                    "ends_at": h16_30.isoformat(),
+                    "expected_revision_id": saved[2],
+                    "action": "revert",
+                },
+                {
+                    "starts_at": h16_30.isoformat(),
+                    "ends_at": h17.isoformat(),
+                    "expected_revision_id": None,
+                    "action": "set",
+                    "energy": 2.0,
+                },
+            ],
+        },
+        content_type="application/json",
+    )
+    assert mixed_preview.status_code == 200, mixed_preview.content
+    mixed_items = mixed_preview.json()["changes"]
+    assert mixed_items[0]["revert_effective"]["intervals"] == []
+    assert mixed_items[1]["revert_effective"] is None
+    created_mixed = member_client.post(
+        req_url,
+        {
+            "configuration_id": cfg.pk,
+            "unit": "MWh",
+            "idempotency_key": str(uuid4()),
+            "reason": "Move correction to second half",
+            "changes": [
+                {
+                    "starts_at": h16.isoformat(),
+                    "ends_at": h16_30.isoformat(),
+                    "expected_revision_id": saved[2],
+                    "action": "revert",
+                    "expected_revert_token": mixed_items[0]["revert_effective"]["token"],
+                },
+                {
+                    "starts_at": h16_30.isoformat(),
+                    "ends_at": h17.isoformat(),
+                    "expected_revision_id": None,
+                    "action": "set",
+                    "energy": 2.0,
+                },
+            ],
+        },
+        content_type="application/json",
+    )
+    assert created_mixed.status_code == 201, created_mixed.content
+    mixed_detail = request_detail(
+        Member(case.system.member), case.system.tenant.pk, created_mixed.json()["id"]
+    )
+    assert mixed_detail["production_items"][0]["revert_effective"]["intervals"] == []
+    assert mixed_detail["production_items"][1]["proposed"]["energy_mwh"] == 2.0
+    approve_request(
+        Member(case.system.member),
+        case.system.tenant.pk,
+        created_mixed.json()["id"],
+        review_fingerprint=mixed_detail["review_fingerprint"],
+    )
+    restored_16, _ = select_measurements(cfg, h16, h17, NOW)
+    assert [(r.starts_at, r.ends_at, r.energy_mwh, r.snapshot is None) for r in restored_16] == [
+        (h16_30, h17, 2.0, True)
+    ]
+
+
+def test_intervening_admin_removal_refuses_new_revert_proposal_while_retry_replays(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    case = make_request_case(monkeypatch)
+    start, _ = local_day_bounds(DAY, case.system.binding.timezone)
+    h10 = start + timedelta(hours=10)
+    h11 = start + timedelta(hours=11)
+    h12 = start + timedelta(hours=12)
+    h13 = start + timedelta(hours=13)
+    cfg = case.plant.current_configuration
+    assert cfg is not None
+
+    saved = change_production(
+        *case.scope(case.system.member),
+        configuration_id=cfg.pk,
+        unit="MWh",
+        changes=[
+            ProductionChange(h10, h11, None, "set", 4.0),
+            ProductionChange(h12, h13, None, "set", 5.0),
+        ],
+    )["ids"]
+    token_h10 = revert_token(case.plant, h10)
+    token_h12 = revert_token(case.plant, h12)
+
+    # Admin removes h10 before the member submits their first proposal.
+    admin_removal = change_production(
+        *case.scope(case.system.member),
+        configuration_id=cfg.pk,
+        unit="MWh",
+        changes=[
+            ProductionChange(
+                h10, h11, saved[0], "revert", expected_revert_token=token_h10
+            )
+        ],
+    )["ids"][0]
+
+    member_client = Client()
+    member_client.force_login(case.proposer)
+    req_url = (
+        f"/api/tenants/{case.system.tenant.pk}/regions/{case.system.region.pk}"
+        f"/plants/{case.plant.pk}/change-requests/production/"
+    )
+    stale_first = member_client.post(
+        req_url,
+        {
+            "configuration_id": cfg.pk,
+            "unit": "MWh",
+            "idempotency_key": str(uuid4()),
+            "reason": "Remove h10",
+            "changes": [
+                {
+                    "starts_at": h10.isoformat(),
+                    "ends_at": h11.isoformat(),
+                    "expected_revision_id": saved[0],
+                    "action": "revert",
+                    "expected_revert_token": token_h10,
+                }
+            ],
+        },
+        content_type="application/json",
+    )
+    assert stale_first.status_code == 409, stale_first.content
+    assert stale_first.json()["code"] == "production_revision_changed"
+    assert not ChangeRequest.objects.exists()
+
+    # Targeting an already-reverted revision directly is also refused without creating a request.
+    already_reverted = member_client.post(
+        req_url,
+        {
+            "configuration_id": cfg.pk,
+            "unit": "MWh",
+            "idempotency_key": str(uuid4()),
+            "reason": "Remove already removed h10",
+            "changes": [
+                {
+                    "starts_at": h10.isoformat(),
+                    "ends_at": h11.isoformat(),
+                    "expected_revision_id": admin_removal,
+                    "action": "revert",
+                    "expected_revert_token": token_h10,
+                }
+            ],
+        },
+        content_type="application/json",
+    )
+    assert already_reverted.status_code == 400, already_reverted.content
+    assert not ChangeRequest.objects.exists()
+
+    # A genuine retry of a created proposal still returns the original request via idempotency key.
+    retry_key = str(uuid4())
+    valid_body = {
+        "configuration_id": cfg.pk,
+        "unit": "MWh",
+        "idempotency_key": retry_key,
+        "reason": "Remove h12",
+        "changes": [
+            {
+                "starts_at": h12.isoformat(),
+                "ends_at": h13.isoformat(),
+                "expected_revision_id": saved[1],
+                "action": "revert",
+                "expected_revert_token": token_h12,
+            }
+        ],
+    }
+    created = member_client.post(req_url, valid_body, content_type="application/json")
+    assert created.status_code == 201, created.content
+    change_production(
+        *case.scope(case.system.member),
+        configuration_id=cfg.pk,
+        unit="MWh",
+        changes=[
+            ProductionChange(
+                h12, h13, saved[1], "revert", expected_revert_token=token_h12
+            )
+        ],
+    )
+    replayed = member_client.post(req_url, valid_body, content_type="application/json")
+    assert replayed.status_code == 201, replayed.content
+    assert replayed.json()["id"] == created.json()["id"]
+    assert ChangeRequest.objects.count() == 1
+
+
+def test_hourly_revert_over_mixed_quality_pre_meter_half_hours_preserves_both_intervals(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    case = make_request_case(monkeypatch)
+    start, _ = local_day_bounds(DAY, case.system.binding.timezone)
+    h12 = start + timedelta(hours=12)
+    h12_30 = h12 + timedelta(minutes=30)
+    h13 = start + timedelta(hours=13)
+    cfg0 = case.plant.current_configuration
+    assert cfg0 is not None
+
+    change_production(
+        *case.scope(case.system.member),
+        configuration_id=cfg0.pk,
+        unit="MWh",
+        changes=[
+            ProductionChange(h12, h12_30, None, "set", 1.0, quality="valid"),
+            ProductionChange(h12_30, h13, None, "set", 1.5, quality="curtailed"),
+        ],
+    )
+    connect(case.plant, case.system.admin)
+    case.plant.refresh_from_db()
+    cfg1 = case.plant.current_configuration
+    assert cfg1 is not None
+
+    rev_hour = change_production(
+        *case.scope(case.system.member),
+        configuration_id=cfg1.pk,
+        unit="MWh",
+        changes=[ProductionChange(h12, h13, None, "set", 4.0)],
+    )["ids"][0]
+    request = submit_production(
+        *case.scope(case.proposer),
+        configuration_id=cfg1.pk,
+        unit="MWh",
+        idempotency_key=uuid4(),
+        reason="Restore pre-meter half hours",
+        changes=[
+            ProductionChange(
+                h12,
+                h13,
+                rev_hour,
+                "revert",
+                expected_revert_token=revert_token(case.plant, h12),
+            )
+        ],
+    )
+    detail = request_detail(Member(case.system.member), case.system.tenant.pk, request.pk)
+    item = detail["production_items"][0]
+    assert item["proposed"]["quality"] == "mixed"
+    assert item["revert_effective"]["intervals"] == [
+        {
+            "starts_at": h12,
+            "ends_at": h12_30,
+            "energy_mwh": 1.0,
+            "quality": "valid",
+            "source_kind": "earlier_entered",
+            "provisional": False,
+        },
+        {
+            "starts_at": h12_30,
+            "ends_at": h13,
+            "energy_mwh": 1.5,
+            "quality": "curtailed",
+            "source_kind": "earlier_entered",
+            "provisional": False,
+        },
+    ]
+    approve_request(
+        Member(case.system.member),
+        case.system.tenant.pk,
+        request.pk,
+        review_fingerprint=detail["review_fingerprint"],
+    )
+    restored, _ = select_measurements(cfg1, h12, h13, NOW)
+    assert [(r.starts_at, r.ends_at, r.energy_mwh, r.quality) for r in restored] == [
+        (h12, h12_30, 1.0, "valid"),
+        (h12_30, h13, 1.5, "curtailed"),
+    ]
+
+
+@pytest.mark.parametrize("decision", ["approved", "rejected"])
+def test_decided_requests_in_pre_release_format_return_null_revert_effective_and_frozen_proposed(
+    monkeypatch: pytest.MonkeyPatch,
+    decision: str,
+) -> None:
+    case = make_request_case(monkeypatch)
+    start, _ = local_day_bounds(DAY, case.system.binding.timezone)
+    h10 = start + timedelta(hours=10)
+    h11 = start + timedelta(hours=11)
+    cfg = case.plant.current_configuration
+    assert cfg is not None
+
+    rev = change_production(
+        *case.scope(case.system.member),
+        configuration_id=cfg.pk,
+        unit="MWh",
+        changes=[ProductionChange(h10, h11, None, "set", 4.0)],
+    )["ids"][0]
+    request = submit_production(
+        *case.scope(case.proposer),
+        configuration_id=cfg.pk,
+        unit="MWh",
+        idempotency_key=uuid4(),
+        reason="Pre-release decision",
+        changes=[
+            ProductionChange(
+                h10, h11, rev, "revert", expected_revert_token=revert_token(case.plant, h10)
+            )
+        ],
+    )
+    detail = request_detail(Member(case.system.member), case.system.tenant.pk, request.pk)
+    if decision == "approved":
+        approve_request(
+            Member(case.system.member),
+            case.system.tenant.pk,
+            request.pk,
+            review_fingerprint=detail["review_fingerprint"],
+        )
+    else:
+        reject_request(
+            Member(case.system.member),
+            case.system.tenant.pk,
+            request.pk,
+            reason="Keep entered value",
+        )
+    request.refresh_from_db()
+    # Rewrite stored reviewed_context to main's pre-release format: no revert_effective key,
+    # with a frozen 3.0 MWh meter reading saved in proposed.
+    legacy_item = dict(request.reviewed_context["production_items"][0])
+    legacy_item.pop("revert_effective", None)
+    legacy_item["proposed"] = {
+        "energy_mwh": 3.0,
+        "quality": "valid",
+        "source": "epias_settlement",
+        "source_kind": "settlement_injection",
+        "provisional": False,
+        "aggregated": False,
+    }
+    request.reviewed_context = {**request.reviewed_context, "production_items": [legacy_item]}
+    request.save(update_fields=("reviewed_context",))
+
+    client = Client()
+    client.force_login(case.system.member)
+    response = client.get(f"/api/tenants/{case.system.tenant.pk}/change-requests/{request.pk}/")
+    assert response.status_code == 200, response.content
+    item = response.json()["production_items"][0]
+    assert item["revert_effective"] is None
+    assert item["proposed"]["energy_mwh"] == 3.0
+    assert item["proposed"]["source_kind"] == "settlement_injection"
