@@ -333,6 +333,7 @@ def _select_sources(
 ) -> dict[int, MeasurementSelection]:
     plant_id = configurations[0].plant_id
     manual: dict[int, list[ProductionObservation]] = {row.pk: [] for row in configurations}
+    fallback_manual: list[ProductionObservation] = []
     heads_query = observation_heads(cutoff=cutoff, observation_id_cutoff=observation_id_cutoff)
     if configuration_only:
         for observation in heads_query.filter(
@@ -387,14 +388,22 @@ def _select_sources(
                         ends_at__lte=cutoff,
                     )
                 )
+        # Active-run entries stay scoped to their own configuration for pairing and provider
+        # masking; eligible pre-meter fallbacks keep their original configuration for pairing
+        # when present, and also mask overlapping provider readings across configurations.
         for observation in run_values(eligible, active_run):
             if not (observation.starts_at < end and observation.ends_at > start):
                 continue
-            if observation.code_run == active_run and observation.configuration_id in manual:
+            if observation.code_run == active_run:
                 manual[observation.configuration_id].append(observation)
             else:
-                for row in active_configs:
-                    manual[row.pk].append(observation)
+                target = (
+                    observation.configuration_id
+                    if observation.configuration_id in manual
+                    else active_configs[0].pk
+                )
+                manual[target].append(observation)
+                fallback_manual.append(observation)
     providers = _provider_selection(
         configurations,
         start,
@@ -411,7 +420,14 @@ def _select_sources(
     if marks_outage is not None:
         incidents = tuple(row for row in incidents if marks_outage(row))
     return {
-        row.pk: _combine(start, end, manual[row.pk], providers[row.pk], incidents)
+        row.pk: _combine(
+            start,
+            end,
+            manual[row.pk],
+            providers[row.pk],
+            incidents,
+            extra_mask=fallback_manual,
+        )
         for row in configurations
     }
 
@@ -565,6 +581,8 @@ def _combine(
     overlapping_manual: list[ProductionObservation],
     providers: tuple[list[Measurement], list[int]],
     incidents: tuple[IncidentEvidence, ...],
+    *,
+    extra_mask: Sequence[ProductionObservation] = (),
 ) -> MeasurementSelection:
     provider_rows, selected_ids = providers
     rows = [
@@ -572,12 +590,12 @@ def _combine(
         for r in overlapping_manual
         if r.starts_at >= start and r.ends_at <= end
     ]
+    mask = (*overlapping_manual, *extra_mask) if extra_mask else overlapping_manual
     rows.extend(
         row
         for row in provider_rows
         if not any(
-            manual.starts_at < row.ends_at and manual.ends_at > row.starts_at
-            for manual in overlapping_manual
+            manual.starts_at < row.ends_at and manual.ends_at > row.starts_at for manual in mask
         )
     )
     rows = _apply_incidents(rows, incidents)

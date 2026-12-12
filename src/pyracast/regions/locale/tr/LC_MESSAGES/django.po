@@ -2804,8 +2804,8 @@ msgstr "İlerleme yenilenmiyor."
 msgid "Progress is updating again."
 msgstr "İlerleme yeniden güncelleniyor."
 
-msgid "Propose code (EF1)"
-msgstr "Kodu öner (EF1)"
+msgid "Propose code"
+msgstr "Kodu öner"
 
 msgid "Protect the console with a passkey."
 msgstr "Konsolu bir geçiş anahtarıyla koruyun."

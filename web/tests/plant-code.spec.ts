@@ -88,7 +88,8 @@ const TEXT = {
         acceptedPending: "Connects once the plant is approved.",
         acceptedApproved: "Connects shortly.",
         held: `Pyracast stopped this code's connection. To connect it again, write to Pyracast: ${CONTACT}`,
-        removeConfirm: "Removing the code stops new production data.",
+        removeConfirm:
+            "Removing the code stops production data from the meter. Meter readings collected so far also leave Production and Comparison.",
         conflict: "The EIC code details changed. Check them before continuing.",
     },
     tr: {
@@ -124,7 +125,8 @@ const TEXT = {
         acceptedPending: "Santral onaylanınca bağlanır.",
         acceptedApproved: "Bağlantı birazdan açılır.",
         held: `Bu kodun bağlantısını Pyracast durdurdu. Yeniden bağlamak için Pyracast'e yazın: ${CONTACT}`,
-        removeConfirm: "Kod silinince yeni üretim verisi gelmez.",
+        removeConfirm:
+            "Kod silinince sayaçtan üretim verisi gelmez. Şimdiye kadar gelen sayaç değerleri de Üretim ve Karşılaştırma ekranlarından kalkar.",
         conflict:
             "EIC kodu bilgileri değişti. Devam etmeden önce kontrol edin.",
     },
@@ -952,4 +954,164 @@ test("viewer sees read-only market code, read-only visit triggers support strip 
     await expect(
         panel.getByText(TEXT.en.checkingConnected(CODE_B), { exact: true }),
     ).toBeVisible();
+});
+
+test("background refresh from code A to code B closes remove confirmation and requires reopening", async ({
+    page,
+}) => {
+    const t = TEXT.en;
+    const connectedA = codeState("v1", {
+        state: "connected",
+        code: CODE_A,
+        registered_name: NAME_A,
+        revision: 1,
+    });
+    const connectedB = codeState("v2", {
+        state: "connected",
+        code: CODE_B,
+        registered_name: NAME_B,
+        revision: 2,
+    });
+    const connectedBV3 = codeState("v3", {
+        state: "connected",
+        code: CODE_B,
+        registered_name: NAME_B,
+        revision: 2,
+    });
+
+    const mock = await setupAdminSettings(page, {
+        initialState: connectedA,
+        onPost: (body) => {
+            if (body.operation === "remove") {
+                return { status: 200, json: codeState("v4") };
+            }
+            return {
+                status: 400,
+                json: errorBody("invalid_request", "Unexpected"),
+            };
+        },
+    });
+
+    await page.goto(SETTINGS_URL);
+    const panel = page.locator("section").filter({
+        has: page.getByRole("heading", { name: t.panelHeading, exact: true }),
+    });
+    await expect(
+        panel.getByText(t.connected(NAME_A, CODE_A), { exact: true }),
+    ).toBeVisible();
+
+    const removeButton = panel.getByRole("button", {
+        name: t.removeCode,
+        exact: true,
+    });
+    const confirmText = panel.getByText(t.removeConfirm, { exact: true });
+    // TanStack Query refetches stale queries on window visibilitychange.
+    async function refresh() {
+        const before = mock.getCount();
+        await page.clock.fastForward(3_000);
+        await page.evaluate(() =>
+            window.dispatchEvent(new Event("visibilitychange")),
+        );
+        await expect.poll(() => mock.getCount()).toBeGreaterThan(before);
+    }
+
+    await removeButton.click();
+    await expect(confirmText).toBeFocused();
+
+    await refresh();
+    await expect(confirmText).toBeVisible();
+    await expect(confirmText).toBeFocused();
+
+    mock.setState(connectedB);
+    await refresh();
+    await expect(
+        panel.getByText(t.connected(NAME_B, CODE_B), { exact: true }),
+    ).toBeVisible();
+    await expect(confirmText).toHaveCount(0);
+    await expect(removeButton).toBeFocused();
+    expect(mock.posts).toHaveLength(0);
+
+    await removeButton.click();
+    await expect(confirmText).toBeVisible();
+    const cancelButton = panel.getByRole("button", {
+        name: t.cancel,
+        exact: true,
+    });
+    await cancelButton.focus();
+    await expect(cancelButton).toBeFocused();
+    mock.setState(connectedBV3);
+    await refresh();
+    await expect(confirmText).toHaveCount(0);
+    await expect(removeButton).toBeFocused();
+    expect(mock.posts).toHaveLength(0);
+
+    await removeButton.click();
+    await expect(confirmText).toBeVisible();
+    await removeButton.last().click();
+    await expect(panel.getByLabel(t.eicLabel)).toBeVisible();
+    expect(mock.posts).toEqual([
+        { operation: "remove", code: CODE_B, expected_version: "v3" },
+    ]);
+});
+
+test("background refresh restores panel focus only when dismissed remove confirmation held focus", async ({
+    page,
+}) => {
+    const t = TEXT.en;
+    const connectedA = codeState("v1", {
+        state: "connected",
+        code: CODE_A,
+        registered_name: NAME_A,
+        revision: 1,
+    });
+    const connectedB = codeState("v2", {
+        state: "connected",
+        code: CODE_B,
+        registered_name: NAME_B,
+        revision: 2,
+    });
+    const mock = await setupAdminSettings(page, {
+        initialState: connectedA,
+    });
+
+    await page.goto(SETTINGS_URL);
+    const panel = page.locator("section").filter({
+        has: page.getByRole("heading", { name: t.panelHeading, exact: true }),
+    });
+    const removeButton = panel.getByRole("button", {
+        name: t.removeCode,
+        exact: true,
+    });
+    const confirmText = panel.getByText(t.removeConfirm, { exact: true });
+    const outsideButton = page.getByRole("button", {
+        name: t.saveDetails,
+        exact: true,
+    });
+    await expect(removeButton).toBeVisible();
+    // TanStack Query refetches stale queries on window visibilitychange.
+    async function refresh() {
+        const before = mock.getCount();
+        await page.clock.fastForward(3_000);
+        await page.evaluate(() =>
+            window.dispatchEvent(new Event("visibilitychange")),
+        );
+        await expect.poll(() => mock.getCount()).toBeGreaterThan(before);
+    }
+
+    await removeButton.click();
+    await expect(confirmText).toBeFocused();
+    await outsideButton.focus();
+    await expect(outsideButton).toBeFocused();
+
+    mock.setState(connectedB);
+    await refresh();
+    await expect(confirmText).toHaveCount(0);
+    await expect(outsideButton).toBeFocused();
+
+    await removeButton.click();
+    await expect(confirmText).toBeFocused();
+    mock.setState(codeState("v3"));
+    await refresh();
+    await expect(confirmText).toHaveCount(0);
+    await expect(panel.getByLabel(t.eicLabel)).toBeFocused();
 });

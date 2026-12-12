@@ -29,8 +29,10 @@ type FocusTarget = "change" | "remove" | "correct";
 type LocalMode =
     | { kind: "idle" }
     | { kind: "changing" }
-    | { kind: "confirmingRemove" }
+    | { kind: "confirmingRemove"; code: string; version: string }
     | { kind: "correcting"; proposalId: number };
+
+const IDLE: LocalMode = { kind: "idle" };
 
 type WriteState =
     | { status: "idle" }
@@ -41,6 +43,8 @@ type WriteState =
           fields: Record<string, string>;
           attempt: number;
       };
+
+const WRITE_IDLE: WriteState = { status: "idle" };
 
 const CODE_PATH =
     "/api/tenants/{tenant_id}/regions/{region_id}/plants/{plant_id}/code/" as const;
@@ -103,18 +107,14 @@ export function PlantCode({ scope }: { scope: PlantScope }) {
         { poll: shouldPoll(cachedData) ? cadence.live : false },
     );
 
-    const [mode, setMode] = useState<LocalMode>({ kind: "idle" });
-    const [write, setWrite] = useState<WriteState>({ status: "idle" });
+    const [mode, setMode] = useState<LocalMode>(IDLE);
+    const [write, setWrite] = useState<WriteState>(WRITE_IDLE);
     const runningRef = useRef(false);
     const attemptRef = useRef(0);
     const prevConnectionRef = useRef<string | undefined>(undefined);
     const returnFocusRef = useRef<FocusTarget | null>(null);
-    const focusRefs = useRef<Record<FocusTarget, HTMLButtonElement | null>>({
-        change: null,
-        remove: null,
-        correct: null,
-    });
-    const confirmTextRef = useRef<HTMLParagraphElement>(null);
+    const confirmFocusedRef = useRef(false);
+    const panelRef = useRef<HTMLElement>(null);
     const codeInputRef = useRef<HTMLInputElement>(null);
 
     const data = resource.data;
@@ -127,9 +127,13 @@ export function PlantCode({ scope }: { scope: PlantScope }) {
             : data &&
                 data.connection.state === "connected" &&
                 data.proposal.state === "none" &&
-                (mode.kind === "changing" || mode.kind === "confirmingRemove")
+                (mode.kind === "changing" ||
+                    (mode.kind === "confirmingRemove" &&
+                        data.connection.code === mode.code &&
+                        data.version === mode.version))
               ? mode
-              : { kind: "idle" };
+              : IDLE;
+    if (data && mode !== effectiveMode) setMode(effectiveMode);
 
     const connectionKey = data
         ? connectionSignature(data.connection)
@@ -148,34 +152,49 @@ export function PlantCode({ scope }: { scope: PlantScope }) {
     }, [client, connectionKey, owner, scope]);
 
     useEffect(() => {
+        const panel = panelRef.current;
+        const hadConfirmFocus = confirmFocusedRef.current;
+        confirmFocusedRef.current = false;
+        if (!panel) return;
+        const find = (selector: string) =>
+            panel.querySelector<HTMLElement>(selector);
         if (effectiveMode.kind === "confirmingRemove") {
-            confirmTextRef.current?.focus();
+            find('[data-focus="confirm"]')?.focus();
         } else if (
             effectiveMode.kind === "changing" ||
             effectiveMode.kind === "correcting"
         ) {
             codeInputRef.current?.focus();
-        } else if (returnFocusRef.current) {
+        } else {
             const target = returnFocusRef.current;
             returnFocusRef.current = null;
-            focusRefs.current[target]?.focus();
+            if (
+                target ||
+                (hadConfirmFocus && document.activeElement === document.body)
+            ) {
+                (
+                    find(`[data-focus="${target ?? "remove"}"]`) ??
+                    find(":is(button,input):enabled") ??
+                    find("h2")
+                )?.focus();
+            }
         }
     }, [effectiveMode.kind]);
 
     function enterMode(next: LocalMode) {
         setMode(next);
-        setWrite({ status: "idle" });
+        setWrite(WRITE_IDLE);
     }
 
     function cancelMode(target: FocusTarget) {
         returnFocusRef.current = target;
-        enterMode({ kind: "idle" });
+        enterMode(IDLE);
     }
 
     async function applyState(next: PlantCodeOutput) {
         await client.cancelQueries({ queryKey: codeQueryKey, exact: true });
         resource.replace(next);
-        setMode({ kind: "idle" });
+        setMode(IDLE);
     }
 
     async function submitOperation(body: PlantCodeOperationInput) {
@@ -184,24 +203,20 @@ export function PlantCode({ scope }: { scope: PlantScope }) {
         setWrite({ status: "submitting" });
         try {
             await applyState(await api.post(CODE_PATH, { path: scope, body }));
-            setWrite({ status: "idle" });
+            setWrite(WRITE_IDLE);
         } catch (error) {
             const current = conflictState(error);
-            if (current) {
-                await applyState(current);
-                setWrite({
-                    status: "error",
-                    error,
-                    fields: {},
-                    attempt: ++attemptRef.current,
-                });
-            } else if (liftedInPlace(error)) {
-                setWrite({ status: "idle" });
+            if (current) await applyState(current);
+            if (!current && liftedInPlace(error)) {
+                setWrite(WRITE_IDLE);
             } else {
                 setWrite({
                     status: "error",
                     error,
-                    fields: error instanceof ApiError ? error.fields : {},
+                    fields:
+                        !current && error instanceof ApiError
+                            ? error.fields
+                            : {},
                     attempt: ++attemptRef.current,
                 });
             }
@@ -348,9 +363,7 @@ export function PlantCode({ scope }: { scope: PlantScope }) {
                             )}
                             <div className="button-group">
                                 <button
-                                    ref={(node) => {
-                                        focusRefs.current.correct = node;
-                                    }}
+                                    data-focus="correct"
                                     type="button"
                                     className="button"
                                     disabled={submitting}
@@ -466,9 +479,7 @@ export function PlantCode({ scope }: { scope: PlantScope }) {
                 {effectiveMode.kind === "idle" && (
                     <div className="button-group">
                         <button
-                            ref={(node) => {
-                                focusRefs.current.change = node;
-                            }}
+                            data-focus="change"
                             type="button"
                             className="button secondary"
                             onClick={() => enterMode({ kind: "changing" })}
@@ -476,13 +487,15 @@ export function PlantCode({ scope }: { scope: PlantScope }) {
                             {t("changeCode")}
                         </button>
                         <button
-                            ref={(node) => {
-                                focusRefs.current.remove = node;
-                            }}
+                            data-focus="remove"
                             type="button"
                             className="button secondary"
                             onClick={() =>
-                                enterMode({ kind: "confirmingRemove" })
+                                enterMode({
+                                    kind: "confirmingRemove",
+                                    code: connection.code,
+                                    version,
+                                })
                             }
                         >
                             {t("removeCode")}
@@ -496,8 +509,15 @@ export function PlantCode({ scope }: { scope: PlantScope }) {
                         className={`notice ${styles.confirm}`}
                         role="region"
                         aria-label={t("removeConfirmLabel")}
+                        onFocus={() => {
+                            confirmFocusedRef.current = true;
+                        }}
+                        onBlur={(event) => {
+                            if (document.activeElement !== event.target)
+                                confirmFocusedRef.current = false;
+                        }}
                     >
-                        <p ref={confirmTextRef} tabIndex={-1}>
+                        <p data-focus="confirm" tabIndex={-1}>
                             {t("removeConfirm")}
                         </p>
                         <div className="button-group">
@@ -516,8 +536,8 @@ export function PlantCode({ scope }: { scope: PlantScope }) {
                                 onClick={() =>
                                     void submitOperation({
                                         operation: "remove",
-                                        code: connection.code,
-                                        expected_version: version,
+                                        code: effectiveMode.code,
+                                        expected_version: effectiveMode.version,
                                     })
                                 }
                             >
@@ -538,19 +558,16 @@ export function PlantCode({ scope }: { scope: PlantScope }) {
             (state.proposal.state === "none" &&
                 (state.connection.state !== "connected" ||
                     effectiveMode.kind === "changing"));
-        const errorText =
-            write.status === "error" ? writeErrorMessage(write.error) : null;
-        const fieldCodeError =
-            write.status === "error" ? write.fields.code : undefined;
+        const error = write.status === "error" ? write : null;
+        const errorText = error ? writeErrorMessage(error.error) : null;
         const showAlert =
-            write.status === "error" &&
-            !(showingForm && fieldCodeError && fieldCodeError === errorText);
+            error !== null && !(showingForm && error.fields.code === errorText);
 
         return (
             <>
-                {showAlert && write.status === "error" && (
-                    <Notice key={write.attempt} error focus>
-                        <UnconfirmedTitle error={write.error} />
+                {showAlert && (
+                    <Notice key={error.attempt} error focus>
+                        <UnconfirmedTitle error={error.error} />
                         <p className={styles.noticeText}>{errorText}</p>
                     </Notice>
                 )}
@@ -560,8 +577,8 @@ export function PlantCode({ scope }: { scope: PlantScope }) {
     }
 
     return (
-        <section className={`panel ${styles.panel}`}>
-            <h2>{t("title")}</h2>
+        <section ref={panelRef} className={`panel ${styles.panel}`}>
+            <h2 tabIndex={-1}>{t("title")}</h2>
             <Resource resource={resource} loading={t("loading")}>
                 {renderBody}
             </Resource>
