@@ -117,6 +117,7 @@ export function ProductionHistory({
         setSaid((said) => ({ text, count: said.count + 1 }));
     // Saves whose reload of these rows is still running; no export is built from rows being reloaded.
     const [reloads, setReloads] = useState(0);
+    const [importOpened, setImportOpened] = useState(false);
     const editButtons = useRef(new Map<string, HTMLButtonElement>());
     const pendingFocus = useRef<string | null>(null);
     const summaryRef = useRef<HTMLDivElement>(null);
@@ -629,16 +630,24 @@ export function ProductionHistory({
                 />
             )}
             {canManage && configuration && (
-                <details className="production-import" id="production-import">
+                <details
+                    className="production-import"
+                    id="production-import"
+                    onToggle={(event) => {
+                        if (event.currentTarget.open) setImportOpened(true);
+                    }}
+                >
                     <summary role="button" aria-label={t("import_csv")}>
                         {t("import_csv")}
                     </summary>
-                    <ProductionImport
-                        scope={scope}
-                        configuration={configuration}
-                        timezone={timezone}
-                        onChanged={() => void reloadAfterSave()}
-                    />
+                    {importOpened && (
+                        <ProductionImport
+                            scope={scope}
+                            configuration={configuration}
+                            timezone={timezone}
+                            onChanged={() => void reloadAfterSave()}
+                        />
+                    )}
                 </details>
             )}
         </section>

@@ -732,3 +732,51 @@ test("a catalogue that cannot be loaded offers a retry that loads the page again
         page.getByRole("heading", { name: "Plants", exact: true }),
     ).toBeVisible();
 });
+
+test("the CSV importer loads only when its disclosure opens and keeps its file and preview across collapse", async ({
+    page,
+}) => {
+    await mockPlant(page);
+    const bodies = scriptBodies(page);
+    await page.goto("/app/w/1/plants/11/production/");
+    const summary = page.getByRole("button", {
+        name: "Import CSV",
+        exact: true,
+    });
+    await expect(summary).toBeVisible();
+    await expect(page.getByLabel("CSV file", { exact: true })).toHaveCount(0);
+    expect(
+        (await Promise.all(bodies)).some(readingTexts("ProductionImport")),
+    ).toBe(false);
+
+    await summary.click();
+    const input = page.getByLabel("CSV file", { exact: true });
+    await expect(input).toBeVisible();
+    expect(
+        (await Promise.all(bodies)).some(readingTexts("ProductionImport")),
+    ).toBe(true);
+
+    await input.setInputFiles({
+        name: "meter.csv",
+        mimeType: "text/csv",
+        buffer: Buffer.from(
+            "starts_at,ends_at,energy_kwh,quality,source\n2026-11-09T08:00:00+03:00,2026-11-09T09:00:00+03:00,250,valid,meter",
+        ),
+    });
+    await expect(page.getByText(/^meter\.csv · 1 row read/)).toBeVisible();
+    await page.getByRole("button", { name: "Preview", exact: true }).click();
+    const confirm = page.getByRole("button", {
+        name: "Import 1 value",
+        exact: true,
+    });
+    await expect(confirm).toBeVisible();
+
+    const afterOpen = scriptRequests(page);
+    await summary.click();
+    await expect(input).toBeHidden();
+    await summary.click();
+    await expect(input).toBeVisible();
+    await expect(page.getByText(/^meter\.csv · 1 row read/)).toBeVisible();
+    await expect(confirm).toBeVisible();
+    expect(afterOpen).toEqual([]);
+});
