@@ -195,6 +195,7 @@ CUSTOMER_FIELDS = {
     "export_limit_source",
     "field_sources",
     "forecast_unavailable_reason",
+    "forecast_unavailable_reasons",
     "gamma_pdc",
     "gcr",
     "grid_level",

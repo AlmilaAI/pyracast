@@ -1888,24 +1888,20 @@ def test_unlicensed_inherited_grid_level_change_conflicts_while_unrelated_edit_p
     assert mar_row["field_sources"]["grid_level"] == "declared"
 
     # 2. Same level (distribution) but provenance changed (assumed -> declared) must also 409.
-    site2 = admin_client.post(
-        f"/api/tenants/{system.tenant.pk}/sites/",
-        {
-            "name": "Provenance Conflict Plant",
-            "latitude": 38.7,
-            "longitude": 30.7,
-            "dc_capacity_mw": 2.0,
-            "export_limit_mw": 1.5,
-            "mounting_type": "fixed",
-            "production_start": jan,
-            "licence_kind": "unlicensed",
-            "seller": "incumbent_supplier",
-        },
-        content_type="application/json",
+    site2 = _create_site(
+        admin_client,
+        system.tenant.pk,
+        name="Provenance Conflict Plant",
+        latitude=38.7,
+        longitude=30.7,
+        dc_capacity_mw=2.0,
+        permitted_power_mw=1.5,
+        production_start=jan,
+        licence_kind="unlicensed",
+        seller="incumbent_supplier",
     )
-    assert site2.status_code == 201, site2.content
-    r2_id = site2.json()["id"]
-    p2_id = site2.json()["plant"]["id"]
+    r2_id = site2["id"]
+    p2_id = site2["plant"]["id"]
     url2 = _regime_url(system.tenant.pk, r2_id, p2_id)
     confirm_dist = console_client.post(
         f"/admin/plants/{r2_id}/",
@@ -1922,24 +1918,20 @@ def test_unlicensed_inherited_grid_level_change_conflicts_while_unrelated_edit_p
     assert stale_prov.json()["code"] == "regime_entry_changed"
 
     # 3. Unrelated edit on Jan (leaving inherited grid level and provenance unchanged) still passes.
-    site3 = admin_client.post(
-        f"/api/tenants/{system.tenant.pk}/sites/",
-        {
-            "name": "Unrelated Edit Plant",
-            "latitude": 38.6,
-            "longitude": 30.6,
-            "dc_capacity_mw": 2.0,
-            "export_limit_mw": 1.5,
-            "mounting_type": "fixed",
-            "production_start": jan,
-            "licence_kind": "unlicensed",
-            "seller": "incumbent_supplier",
-        },
-        content_type="application/json",
+    site3 = _create_site(
+        admin_client,
+        system.tenant.pk,
+        name="Unrelated Edit Plant",
+        latitude=38.6,
+        longitude=30.6,
+        dc_capacity_mw=2.0,
+        permitted_power_mw=1.5,
+        production_start=jan,
+        licence_kind="unlicensed",
+        seller="incumbent_supplier",
     )
-    assert site3.status_code == 201, site3.content
-    r3_id = site3.json()["id"]
-    p3_id = site3.json()["plant"]["id"]
+    r3_id = site3["id"]
+    p3_id = site3["plant"]["id"]
     url3 = _regime_url(system.tenant.pk, r3_id, p3_id)
     unrelated = admin_client.post(
         url3,
