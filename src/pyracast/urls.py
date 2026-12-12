@@ -28,7 +28,7 @@ from pyracast.api.workspaces import (
     WorkspaceMemberView,
 )
 from pyracast.plants.participant_api import BalanceGroupMembershipView, MarketParticipantView
-from pyracast.plants.site_api import SiteLocationCheckView, SitesView
+from pyracast.plants.site_api import SiteLocationCheckView, SitePreviewView, SitesView
 from pyracast.platform_admin.site import site
 
 handler400 = error_pages.bad_request
@@ -81,6 +81,7 @@ urlpatterns = [
     path("api/invitations/preview/", InvitationPreviewView.as_view()),
     path("api/tenants/<int:tenant_id>/sites/", SitesView.as_view()),
     path("api/tenants/<int:tenant_id>/sites/location-check/", SiteLocationCheckView.as_view()),
+    path("api/tenants/<int:tenant_id>/sites/preview/", SitePreviewView.as_view()),
     path("api/tenants/<int:tenant_id>/trash/regions/", TrashedRegionsView.as_view()),
     path("api/tenants/<int:tenant_id>/regions/<int:region_id>/", RegionView.as_view()),
     path(

@@ -101,12 +101,14 @@ def test_the_plant_form_answers_a_refused_name_or_eic_with_its_own_sentence(
     system = make_system(approved=True)
     values: dict[str, object] = {
         "name": "Plant",
+        "mount_card": "ground_fixed",
+        "direction": "south",
         "dc_capacity_mw": 10,
-        "export_limit_mw": 10,
-        "mounting_type": "fixed",
+        "permitted_power_mw": 10,
         "production_start": "2025-10-23",
-        "licence_kind": "licensed",
+        "licence_choice": "licensed",
         "seller": "self",
+        "site_equipment": "none",
     }
     path = f"/api/tenants/{system.tenant.pk}/regions/{system.region.pk}/plants/"
     if form == "site":
@@ -422,12 +424,14 @@ def test_a_missing_number_in_the_plant_form_asks_for_a_value(
     system = make_system(approved=True)
     values: dict[str, object] = {
         "name": "Plant",
+        "mount_card": "ground_fixed",
+        "direction": "south",
         "dc_capacity_mw": 10,
-        "export_limit_mw": 10,
+        "permitted_power_mw": 10,
         "production_start": "2025-10-23",
-        "mounting_type": "fixed",
-        "licence_kind": "licensed",
+        "licence_choice": "licensed",
         "seller": "self",
+        "site_equipment": "none",
     }
     path = f"/api/tenants/{system.tenant.pk}/regions/{system.region.pk}/plants/"
     if form == "site":

@@ -1,7 +1,7 @@
-from typing import Any, TypedDict, cast
+from typing import Any, cast
 
-from django.db import transaction
 from django.db.models import QuerySet
+from django.utils import timezone
 from drf_spectacular.utils import extend_schema, extend_schema_field
 from rest_framework import serializers
 from rest_framework.generics import GenericAPIView
@@ -14,17 +14,21 @@ from pyracast.api.serializers import LocationInput, RegionInput
 from pyracast.metering.plant_codes import propose_code, workspace_code_state
 from pyracast.notifications.overview import reminder_summaries
 from pyracast.notifications.serializers import ReminderSummaryOutput
+from pyracast.plants.capacity import local_day
 from pyracast.plants.models import Plant
 from pyracast.plants.operations import PlantEditBlock
-from pyracast.plants.serializers import NewPlantInput, PlantInput, PlantOutput
-from pyracast.plants.sites import Site, SiteAttention, site_queryset, sites, submit_site
+from pyracast.plants.registration import Coordinates, register_plant
+from pyracast.plants.registration_rules import BuiltRegistration, build_registration
+from pyracast.plants.serializers import (
+    PlantInput,
+    PlantOutput,
+    PlantRegistrationInput,
+    RegistrationPreviewOutput,
+    serialize_registration_preview,
+)
+from pyracast.plants.sites import Site, SiteAttention, site_queryset, sites
 from pyracast.regions.models import Region, RegionStatus
-from pyracast.regions.operations import check_new_location
-
-
-class Coordinates(TypedDict):
-    latitude: float
-    longitude: float
+from pyracast.regions.operations import canonical_coordinate, check_new_location, validate_location
 
 
 class SiteLocationInput(RegionInput):
@@ -38,7 +42,11 @@ class SiteInput(SiteLocationInput, PlantInput):
     pass
 
 
-class NewSiteInput(SiteInput, NewPlantInput):
+class SiteRegistrationInput(SiteLocationInput, PlantRegistrationInput):
+    pass
+
+
+class SitePreviewInput(SiteRegistrationInput):
     pass
 
 
@@ -97,34 +105,50 @@ class SitesView(GenericAPIView[Region]):
         )
         return self.get_paginated_response(rows.data)
 
-    @extend_schema(request=NewSiteInput, responses={201: SiteOutput, 400: LOCATION_REFUSAL})
+    @extend_schema(
+        request=SiteRegistrationInput, responses={201: SiteOutput, 400: LOCATION_REFUSAL}
+    )
     def post(self, request: Request, tenant_id: int) -> Response:
-        data = NewSiteInput(data=request.data)
+        data = SiteRegistrationInput(data=request.data)
         data.is_valid(raise_exception=True)
-        eic = data.validated_data.get("eic", "")
         access = access_of(request._request)
-        with transaction.atomic():
-            region = submit_site(
-                access,
-                tenant_id,
-                data.parameters(),
-                data.capacity_values(),
-                regime=data.initial_regime(),
-                **data.location(),
-            )
-            if eic:
-                plant = Plant.objects.get(region=region)
+
+        def propose_eic(plant: Plant, built: BuiltRegistration) -> None:
+            if built.eic:
                 propose_code(
                     access,
                     tenant_id,
-                    region.pk,
+                    plant.region_id,
                     plant.pk,
-                    eic,
+                    built.eic,
                     workspace_code_state(plant).version,
                     from_creation=True,
                     field="eic",
                 )
+
+        plant = register_plant(
+            access,
+            tenant_id,
+            data.registration_answers(),
+            location=data.location(),
+            on_plant_created=propose_eic,
+        )
+        region = site_queryset(tenant_id).get(pk=plant.region_id)
         return Response(SiteOutput(sites([region])[0]).data, status=201)
+
+
+class SitePreviewView(GenericAPIView[Region]):
+    @extend_schema(request=SitePreviewInput, responses={200: RegistrationPreviewOutput})
+    def post(self, request: Request, tenant_id: int) -> Response:
+        del tenant_id
+        data = SitePreviewInput(data=request.data)
+        data.is_valid(raise_exception=True)
+        location = data.location()
+        tz_name = validate_location(**location)
+        today = local_day(timezone.now(), tz_name)
+        latitude = canonical_coordinate(location["latitude"])
+        built = build_registration(data.registration_answers(), latitude=latitude, today=today)
+        return Response(serialize_registration_preview(built, timezone_name=tz_name), status=200)
 
 
 class SiteLocationCheckView(GenericAPIView[Region]):

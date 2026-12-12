@@ -20,7 +20,7 @@ from pyracast.plants.capacity import Values
 from pyracast.plants.models import Plant, PlantConfiguration, PlantSubmission
 from pyracast.plants.operations import create_plant, revise_plant
 from pyracast.plants.parameters import PlantParameters
-from pyracast.plants.sites import site_queryset, sites, submit_site
+from pyracast.plants.sites import site_queryset, sites
 from pyracast.regions.models import Region, RegionLocationChangeRequest
 from pyracast.regions.operations import (
     configure_binding,
@@ -30,6 +30,7 @@ from pyracast.regions.operations import (
 from pyracast.trash import purge_expired, restore_region, trash_region
 from tests.support.domain import NOW, FakeAdapter, System, declared_start, make_system, plant_today
 from tests.support.errors import raises_code
+from tests.support.sites import submit_site
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -39,22 +40,31 @@ def site_values(**updates: Any) -> dict[str, Any]:
         "name": "New plant",
         "latitude": 41.1234561,
         "longitude": 30.1234561,
+        "mount_card": "ground_fixed",
+        "direction": "south",
+        "dc_capacity_mw": 120,
+        "permitted_power_mw": 100,
+        "production_start": plant_today(),
+        "licence_choice": "licensed",
+        "seller": "self",
+        "site_equipment": "none",
+        **updates,
+    }
+
+
+def submitted(actor: User, tenant_id: int, **updates: Any) -> Region:
+    values: dict[str, Any] = {
+        "name": "New plant",
+        "latitude": 41.1234561,
+        "longitude": 30.1234561,
         "dc_capacity_mw": 120,
         "inverter_capacity_mw": None,
         "export_limit_mw": 100,
         "measurement_basis": "net_export",
         "mounting_type": "fixed",
         "production_start": plant_today(),
-        "licence_kind": "licensed",
-        "seller": "self",
         **updates,
     }
-
-
-def submitted(actor: User, tenant_id: int, **updates: Any) -> Region:
-    values = site_values(**updates)
-    values.pop("licence_kind", None)
-    values.pop("seller", None)
     location = {name: values.pop(name) for name in ("latitude", "longitude")}
     capacity = Values(
         values.pop("export_limit_mw"),
@@ -137,7 +147,7 @@ def test_site_declaration_records_capacity_from_the_plant_local_day(
     client.force_login(system.member)
     response = client.post(
         f"/api/tenants/{system.tenant.pk}/sites/",
-        site_values(dc_capacity_mw=50, export_limit_mw=40),
+        site_values(dc_capacity_mw=50, permitted_power_mw=40),
         content_type="application/json",
     )
     assert response.status_code == 201, response.content
@@ -159,7 +169,7 @@ def test_site_declaration_records_capacity_from_the_plant_local_day(
                         "dc_share": "1.000000",
                         "placement": "ground",
                         "mount": "fixed",
-                        "tilt": 30.0,
+                        "tilt": 32.0,
                         "azimuth": 180.0,
                         "axis_azimuth": None,
                         "gcr": None,
@@ -171,9 +181,7 @@ def test_site_declaration_records_capacity_from_the_plant_local_day(
                         "gamma_pdc": -0.0035,
                         "thermal_class": "freestanding",
                         "field_sources": {
-                            "azimuth": "assumed",
                             "gamma_pdc": "assumed",
-                            "placement": "assumed",
                             "thermal_class": "assumed",
                             "tilt": "assumed",
                         },
@@ -181,7 +189,7 @@ def test_site_declaration_records_capacity_from_the_plant_local_day(
                 ],
                 "stations": [],
                 "storage": {
-                    "present": None,
+                    "present": False,
                     "power_mw": None,
                     "energy_mwh": None,
                     "coupling": None,
@@ -190,7 +198,7 @@ def test_site_declaration_records_capacity_from_the_plant_local_day(
                     "in_market_unit": None,
                 },
                 "other_generation": {
-                    "present": None,
+                    "present": False,
                     "kind": "",
                     "power_mw": None,
                     "in_licence": None,
@@ -211,8 +219,8 @@ def test_site_declaration_records_capacity_from_the_plant_local_day(
 @pytest.mark.parametrize(
     ("field", "message"),
     [
-        ("capacities_from", "Choose today or an earlier day."),
-        ("export_limit_mw", "Enter a value above 0."),
+        ("production_start", "Choose today or an earlier day."),
+        ("permitted_power_mw", "Enter a value above 0."),
     ],
 )
 def test_site_declarations_require_a_current_capacity_pair(
@@ -223,10 +231,7 @@ def test_site_declarations_require_a_current_capacity_pair(
     client = Client()
     client.force_login(system.member)
     values = site_values()
-    if field == "capacities_from":
-        values[field] = "2026-12-11"
-    else:
-        del values[field]
+    values[field] = "2026-12-11" if field == "production_start" else 0
     response = client.post(
         f"/api/tenants/{system.tenant.pk}/sites/",
         values,
@@ -241,7 +246,7 @@ def test_site_api_rejects_invalid_values_and_cross_tenant_access_atomically() ->
     client = Client()
     client.force_login(system.member)
     base = f"/api/tenants/{system.tenant.pk}/sites/"
-    for updates in ({"dc_capacity_mw": 0}, {"mounting_type": "unknown"}, {"secret": "unaccepted"}):
+    for updates in ({"dc_capacity_mw": 0}, {"mount_card": "unknown"}, {"secret": "unaccepted"}):
         response = client.post(base, site_values(**updates), content_type="application/json")
         assert response.status_code == 400
     assert Region.objects.count() == 1
@@ -499,46 +504,45 @@ def test_site_creation_requires_regime_answers_and_accepts_optional_feeds_consum
         "name": "Regime Site",
         "latitude": 40.5,
         "longitude": 31.5,
+        "mount_card": "ground_fixed",
+        "direction": "south",
         "dc_capacity_mw": 10.0,
-        "export_limit_mw": 8.0,
-        "measurement_basis": "net_export",
-        "mounting_type": "fixed",
+        "permitted_power_mw": 8.0,
         "production_start": plant_today().isoformat(),
+        "site_equipment": "none",
     }
 
     missing = client.post(base, payload, content_type="application/json")
     assert missing.status_code == 400
-    assert "licence_kind" in missing.json()["fields"]
-    assert "seller" in missing.json()["fields"]
+    assert "licence_choice" in missing.json()["fields"]
 
     mismatched = client.post(
         base,
-        {**payload, "licence_kind": "unlicensed", "seller": "self"},
+        {**payload, "licence_choice": "unlicensed_all_grid", "seller": "self"},
         content_type="application/json",
     )
     assert mismatched.status_code == 400
     assert "seller" in mismatched.json()["fields"]
 
-    licensed_with_consumer = client.post(
+    licensed_with_surplus = client.post(
         base,
         {
             **payload,
-            "licence_kind": "licensed",
+            "licence_choice": "licensed",
             "seller": "self",
-            "feeds_consumer_at_connection_point": True,
+            "surplus_to_grid": "yes",
         },
         content_type="application/json",
     )
-    assert licensed_with_consumer.status_code == 400
-    assert "feeds_consumer_at_connection_point" in licensed_with_consumer.json()["fields"]
+    assert licensed_with_surplus.status_code == 400
+    assert "surplus_to_grid" in licensed_with_surplus.json()["fields"]
 
     created = client.post(
         base,
         {
             **payload,
-            "licence_kind": "unlicensed",
-            "seller": "incumbent_supplier",
-            "feeds_consumer_at_connection_point": True,
+            "licence_choice": "unlicensed_own_site",
+            "surplus_to_grid": "yes",
         },
         content_type="application/json",
     )

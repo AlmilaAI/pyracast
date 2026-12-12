@@ -19,13 +19,14 @@ def setup_plant(
         base,
         {
             "name": "PV",
+            "mount_card": "tracker",
             "dc_capacity_mw": 1,
-            "export_limit_mw": 1,
-            "mounting_type": "fixed",
+            "permitted_power_mw": 1,
             "production_start": production_start or plant_today(),
             "eic": eic,
-            "licence_kind": "licensed",
+            "licence_choice": "licensed",
             "seller": "self",
+            "site_equipment": "none",
         },
         content_type="application/json",
     )

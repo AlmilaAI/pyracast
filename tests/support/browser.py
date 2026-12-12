@@ -41,7 +41,6 @@ from pyracast.plants.models import (
     PlantMethodFacts,
 )
 from pyracast.plants.parameters import PlantParameters
-from pyracast.plants.sites import submit_site
 from pyracast.plants.transfer import transfer_model
 from pyracast.providers import FixtureProvider
 from pyracast.regions.models import Region, RegionLocationChangeRequest
@@ -52,6 +51,7 @@ from tests.support.jobs import collect
 from tests.support.method_issues import enrol_capacity
 from tests.support.notifications import freeze, store
 from tests.support.plant_operations import publish_snapshot, snapshot_for
+from tests.support.sites import submit_site
 
 ROOT = Path(__file__).resolve().parents[2]
 PASSWORD = "browser-test-" + "x" * 40

@@ -110,6 +110,11 @@ def _prepare_workspace_operation(
         )["last"]
         row = operation.row
         if not row.arrays:
+            provenance = (
+                {k: v for k, v in inherited.provenance.items() if k != "export_limit_mw"}
+                if limit != inherited.export_limit_mw
+                else dict(inherited.provenance)
+            )
             row = replace(
                 row,
                 entry=highest + 1,
@@ -120,7 +125,7 @@ def _prepare_workspace_operation(
                 ),
                 storage=inherited.storage,
                 other_generation=inherited.other_generation,
-                provenance=inherited.provenance,
+                provenance=provenance,
             )
         else:
             row = replace(
@@ -145,6 +150,11 @@ def _prepare_workspace_operation(
                     ErrorCode.INVALID_REQUEST, POSITIVE_CAPACITY, field="export_limit_mw"
                 )
             if not operation.row.arrays:
+                provenance = (
+                    {k: v for k, v in target.provenance.items() if k != "export_limit_mw"}
+                    if limit != target.export_limit_mw
+                    else dict(target.provenance)
+                )
                 row = replace(
                     operation.row,
                     inverter_capacity_mw=target.inverter_capacity_mw,
@@ -156,7 +166,7 @@ def _prepare_workspace_operation(
                     ),
                     storage=target.storage,
                     other_generation=target.other_generation,
-                    provenance=target.provenance,
+                    provenance=provenance,
                 )
                 return Correct(row)
             return Correct(
@@ -314,6 +324,9 @@ def revise_plant_declaration(
                         row,
                         inverter_capacity_mw=new_ac,
                         stations=reconcile_station_ac(row.stations, new_ac),
+                        provenance={
+                            k: v for k, v in row.provenance.items() if k != "inverter_capacity_mw"
+                        },
                     )
                     if row.inverter_capacity_mw == previous_ac
                     else row

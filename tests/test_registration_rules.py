@@ -210,3 +210,156 @@ def test_mount_card_rules_and_overrides() -> None:
     ):
         refused = post_preview(mount_card="roof", direction="south", array_overrides=bad_override)
         assert refused.status_code == 400, (bad_override, refused.content)
+
+
+def test_pure_registration_rules_and_edge_validations() -> None:
+    from dataclasses import replace
+    from decimal import Decimal
+
+    from django.contrib.auth.models import User
+
+    from pyracast.accounts.authorization import Member
+    from pyracast.errors import DomainError
+    from pyracast.plants.capacity import Values
+    from pyracast.plants.models import ArrayPlacement, ThermalClass
+    from pyracast.plants.registration import register_plant
+    from pyracast.plants.registration_rules import (
+        ArrayOverride,
+        MountCard,
+        PanelDirection,
+        RegistrationAnswers,
+        RegistrationLicenceChoice,
+        RegistrationWarning,
+        SiteEquipmentChoice,
+        apply_array_overrides,
+        build_registration,
+        equipment_presence,
+        optimal_ground_tilt,
+        prefill_ground_fixed,
+        prefill_other,
+        prefill_roof,
+        prefill_tracker,
+    )
+
+    assert optimal_ground_tilt(36.0) == 30.0
+    assert optimal_ground_tilt(42.0) == 32.0
+    with pytest.raises(DomainError):
+        optimal_ground_tilt(-5.0)
+    with pytest.raises(DomainError):
+        optimal_ground_tilt(95.0)
+
+    assert equipment_presence(SiteEquipmentChoice.NONE) == (False, False)
+    assert equipment_presence(SiteEquipmentChoice.STORAGE) == (True, False)
+    assert equipment_presence(SiteEquipmentChoice.OTHER_GENERATION) == (False, True)
+    assert equipment_presence(SiteEquipmentChoice.BOTH) == (True, True)
+    with pytest.raises(DomainError):
+        equipment_presence("unknown")
+
+    with pytest.raises(DomainError):
+        prefill_roof("invalid", 38.0)
+    with pytest.raises(DomainError):
+        prefill_ground_fixed("invalid", 38.0)
+    with pytest.raises(DomainError):
+        prefill_other("   ")
+
+    roof_ew = prefill_roof(PanelDirection.EAST_WEST, 38.0)
+    assert len(roof_ew) == 2
+    adjusted = apply_array_overrides(
+        roof_ew,
+        [
+            ArrayOverride(
+                position=1,
+                dc_share=Decimal("0.600000"),
+                placement=ArrayPlacement.GROUND,
+                tilt=15.0,
+                azimuth=100.0,
+                gamma_pdc=-0.004,
+                thermal_class=ThermalClass.INSULATED,
+            ),
+            ArrayOverride(position=2, dc_share=Decimal("0.400000")),
+        ],
+    )
+    assert adjusted[0].dc_share == Decimal("0.600000")
+    assert adjusted[0].placement == ArrayPlacement.GROUND
+    assert adjusted[0].thermal_class == ThermalClass.INSULATED
+    assert adjusted[0].provenance == {}
+
+    # Override error branches
+    for bad in (
+        [ArrayOverride(position=1, dc_share=Decimal("0.700000"))],
+        [ArrayOverride(position=1, dc_share=Decimal("0.000000"))],
+        [ArrayOverride(position=1, placement="floating")],
+        [ArrayOverride(position=1, tilt=-1.0)],
+        [ArrayOverride(position=1, azimuth=360.0)],
+        [ArrayOverride(position=1, gamma_pdc=0.0)],
+        [ArrayOverride(position=1, thermal_class="unknown")],
+        [ArrayOverride(position=1, tilt=10.0), ArrayOverride(position=1, tilt=12.0)],
+    ):
+        with pytest.raises(DomainError):
+            apply_array_overrides(roof_ew, bad)
+
+    with pytest.raises(DomainError):
+        apply_array_overrides(prefill_tracker(38.0), [ArrayOverride(position=1, tilt=15.0)])
+
+    base_answers = RegistrationAnswers(
+        name="Test",
+        mount_card=MountCard.TRACKER,
+        licence_choice=RegistrationLicenceChoice.LICENSED,
+        seller="self",
+        dc_capacity_mw=1200.0,
+        permitted_power_mw=1300.0,
+        production_start=date(2025, 10, 1),
+        site_equipment=SiteEquipmentChoice.NONE,
+    )
+    built = build_registration(base_answers, latitude=38.0, today=TODAY)
+    assert RegistrationWarning.DC_CAPACITY_HIGH in built.warnings
+    assert RegistrationWarning.EXPORT_LIMIT_ABOVE_PANELS in built.warnings
+
+    # Cross-field refusal checks
+    invalid_variants: list[dict[str, Any]] = [
+        dict(mount_card="bogus"),
+        dict(licence_choice="bogus"),
+        dict(dc_capacity_mw=0.0),
+        dict(permitted_power_mw=0.0),
+        dict(production_start=date(2027, 1, 1)),
+        dict(mount_card=MountCard.ROOF, direction=None),
+        dict(mount_card=MountCard.ROOF, direction=PanelDirection.SOUTH, mount_other="extra"),
+        dict(mount_card=MountCard.TRACKER, direction=PanelDirection.SOUTH),
+        dict(mount_card=MountCard.TRACKER, mount_other="extra"),
+        dict(
+            mount_card=MountCard.TRACKER,
+            array_overrides=(ArrayOverride(position=1, tilt=10.0),),
+        ),
+        dict(mount_card=MountCard.OTHER, direction=PanelDirection.SOUTH, mount_other="x"),
+        dict(
+            mount_card=MountCard.OTHER,
+            mount_other="x",
+            array_overrides=(ArrayOverride(position=1, tilt=10.0),),
+        ),
+        dict(surplus_to_grid="yes"),
+        dict(seller="self", seller_other="unexpected"),
+        dict(
+            licence_choice=RegistrationLicenceChoice.UNLICENSED_ALL_GRID,
+            seller=None,
+            seller_other="nope",
+        ),
+        dict(
+            licence_choice=RegistrationLicenceChoice.UNLICENSED_ALL_GRID,
+            seller=None,
+            surplus_to_grid="yes",
+        ),
+        dict(
+            licence_choice=RegistrationLicenceChoice.UNLICENSED_OWN_SITE,
+            seller=None,
+            surplus_to_grid=None,
+        ),
+    ]
+    for changes in invalid_variants:
+        with pytest.raises(DomainError):
+            build_registration(replace(base_answers, **changes), latitude=38.0, today=TODAY)
+
+    # Empty arrays rejected by Values and register_plant enforces location XOR region_id.
+    with pytest.raises(DomainError):
+        Values(export_limit_mw=1.0, dc_capacity_mw=2.0, mounting_type=None, arrays=())
+    with pytest.raises(ValueError, match="Specify exactly one"):
+        register_plant(Member(User(pk=1)), 1, base_answers)

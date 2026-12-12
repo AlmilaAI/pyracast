@@ -21,8 +21,8 @@ from pyracast.plants.approval import approve_region
 from pyracast.plants.capacity import Values
 from pyracast.plants.models import Plant
 from pyracast.plants.parameters import PlantParameters
-from pyracast.plants.sites import submit_site
 from tests.support.domain import FakeAdapter, System, plant_today, seed_binding
+from tests.support.sites import submit_site
 
 _DEFAULT_UNIT = OfficialScheduleUnitInput(31, 843, "40W000000000843U")
 

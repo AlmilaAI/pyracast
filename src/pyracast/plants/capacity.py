@@ -217,15 +217,24 @@ def sync_stations(
 
 @dataclass(frozen=True)
 class Values:
-    export_limit_mw: float
+    export_limit_mw: float | None
     dc_capacity_mw: float
     first_day: date | None = None
-    mounting_type: str = MountingType.FIXED
+    mounting_type: str | None = MountingType.FIXED
     inverter_capacity_mw: float | None = None
+    arrays: tuple[CapacityArray, ...] | None = None
+    storage_present: bool | None = None
+    other_generation_present: bool | None = None
+    row_provenance: Mapping[str, str] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
-        if self.mounting_type not in MountingType.values:
-            raise DomainError(ErrorCode.INVALID_REQUEST, MOUNTING_REQUIRED, field="mounting_type")
+        if self.arrays is None:
+            if self.mounting_type not in MountingType.values:
+                raise DomainError(
+                    ErrorCode.INVALID_REQUEST, MOUNTING_REQUIRED, field="mounting_type"
+                )
+        elif not self.arrays:
+            raise DomainError(ErrorCode.INVALID_REQUEST, ARRAY_SHARES_SUM, field="arrays")
         inverter = self.inverter_capacity_mw
         if inverter is not None and (
             isinstance(inverter, bool)
@@ -236,7 +245,10 @@ class Values:
             raise DomainError(
                 ErrorCode.INVALID_REQUEST, CAPACITY_REFUSED, field="inverter_capacity_mw"
             )
+        object.__setattr__(self, "export_limit_mw", without_negative_zero(self.export_limit_mw))
+        object.__setattr__(self, "dc_capacity_mw", without_negative_zero(self.dc_capacity_mw))
         object.__setattr__(self, "inverter_capacity_mw", without_negative_zero(inverter))
+        object.__setattr__(self, "row_provenance", dict(sorted(self.row_provenance.items())))
 
 
 @dataclass(frozen=True)
@@ -1025,12 +1037,19 @@ def declare_capacity(
 ) -> None:
     now = timezone.now()
     today = local_day(now, region.timezone)
-    if (
-        isinstance(values.export_limit_mw, bool)
-        or not isfinite(values.export_limit_mw)
-        or values.export_limit_mw <= 0
-    ):
-        raise DomainError(ErrorCode.INVALID_REQUEST, POSITIVE_CAPACITY, field="export_limit_mw")
+    if values.arrays is None:
+        if (
+            values.export_limit_mw is None
+            or isinstance(values.export_limit_mw, bool)
+            or not isfinite(values.export_limit_mw)
+            or values.export_limit_mw <= 0
+        ):
+            raise DomainError(ErrorCode.INVALID_REQUEST, POSITIVE_CAPACITY, field="export_limit_mw")
+        if values.mounting_type is None:
+            raise DomainError(ErrorCode.INVALID_REQUEST, MOUNTING_REQUIRED, field="mounting_type")
+        arrays: tuple[CapacityArray, ...] = (assumed_array_for_mounting(values.mounting_type),)
+    else:
+        arrays = values.arrays
     rows = [
         Row(
             entry=1,
@@ -1038,7 +1057,10 @@ def declare_capacity(
             export_limit_mw=values.export_limit_mw,
             dc_capacity_mw=values.dc_capacity_mw,
             inverter_capacity_mw=values.inverter_capacity_mw,
-            arrays=(assumed_array_for_mounting(values.mounting_type),),
+            arrays=arrays,
+            storage=StorageSpec(present=values.storage_present),
+            other_generation=OtherGenerationSpec(present=values.other_generation_present),
+            provenance=dict(values.row_provenance),
         )
     ]
     check_rows(rows, today, production_start, day_field="capacities_from")

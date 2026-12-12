@@ -15,10 +15,10 @@ from pyracast.plants.approval import declaration_fingerprint
 from pyracast.plants.capacity import Values
 from pyracast.plants.models import MountingType, Plant
 from pyracast.plants.parameters import PlantParameters
-from pyracast.plants.sites import submit_site
 from pyracast.regions.models import Region
 from tests.support.api import verified_admin
 from tests.support.domain import plant_today
+from tests.support.sites import submit_site
 
 if TYPE_CHECKING:
     from django.test.client import _MonkeyPatchedWSGIResponse

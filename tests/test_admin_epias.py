@@ -55,12 +55,12 @@ from pyracast.plants.production_changes import (
     change_production,
     import_observations,
 )
-from pyracast.plants.sites import submit_site
 from tests.support.admin_setup import admin_system, form_fields, submitted_plant
 from tests.support.api import verified_admin
 from tests.support.domain import NOW, System, make_system
 from tests.support.metering import PROVIDER_PLANT, FixtureClient
 from tests.support.plant_operations import make_plant, saved_actuals
+from tests.support.sites import submit_site
 
 pytestmark = pytest.mark.django_db(transaction=True)
 

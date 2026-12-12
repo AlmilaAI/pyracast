@@ -307,6 +307,15 @@ SPECTACULAR_SETTINGS = {
         "TariffTimeStructureEnum": "pyracast.plants.models.TariffTimeStructure",
         "ValueSourceEnum": "pyracast.plants.models.ValueSource",
         "RegimeWarningEnum": "pyracast.plants.regime.RegimeWarning",
+        "MountCardEnum": "pyracast.plants.registration_rules.MountCard",
+        "PanelDirectionEnum": "pyracast.plants.registration_rules.PanelDirection",
+        "RegistrationLicenceChoiceEnum": (
+            "pyracast.plants.registration_rules.RegistrationLicenceChoice"
+        ),
+        "SurplusToGridEnum": "pyracast.plants.registration_rules.SurplusToGrid",
+        "SiteEquipmentChoiceEnum": "pyracast.plants.registration_rules.SiteEquipmentChoice",
+        "RegistrationNotKnownEnum": "pyracast.plants.registration_rules.RegistrationNotKnown",
+        "RegistrationWarningEnum": "pyracast.plants.registration_rules.RegistrationWarning",
         "DatedRowOperationEnum": ["add", "correct", "delete"],
         "DatedRowStateEnum": ["current", "planned", "past"],
         "BalanceGroupOperationEnum": ["add", "correct", "revoke"],

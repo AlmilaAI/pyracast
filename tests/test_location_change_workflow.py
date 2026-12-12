@@ -20,7 +20,6 @@ from pyracast.accounts.models import Membership, Tenant, WorkspaceRole
 from pyracast.errors import DomainError
 from pyracast.plants.capacity import Values
 from pyracast.plants.parameters import PlantParameters
-from pyracast.plants.sites import submit_site
 from pyracast.regions import operations
 from pyracast.regions.models import (
     AuditEvent,
@@ -33,6 +32,7 @@ from pyracast.regions.review import set_review_status
 from tests.support.api import verified_admin
 from tests.support.domain import System, make_system, plant_today, seed_binding
 from tests.support.errors import raises_code
+from tests.support.sites import submit_site
 
 pytestmark = pytest.mark.django_db(transaction=True)
 

@@ -547,6 +547,7 @@ VISIT_ACTIVITY = (
 )
 NON_RECORDING_POSTS = {
     ("POST", "sites/location-check"),
+    ("POST", "sites/preview"),
     ("POST", "regions/reminders/preview"),
     ("POST", "regions/plants/production/changes/preview"),
     ("POST", "regions/plants/production/preview"),
@@ -606,6 +607,22 @@ def test_successful_checks_and_previews_do_not_record_a_change(
             screens.base + "sites/location-check/",
             {"latitude": 41.2, "longitude": 29},
             204,
+        ),
+        (
+            screens.base + "sites/preview/",
+            {
+                "name": "Preview Plant",
+                "latitude": 41.2,
+                "longitude": 29.0,
+                "mount_card": "tracker",
+                "licence_choice": "licensed",
+                "seller": "self",
+                "dc_capacity_mw": 10.0,
+                "permitted_power_mw": 8.0,
+                "production_start": "2026-10-01",
+                "site_equipment": "none",
+            },
+            200,
         ),
         (
             region + "reminders/preview/",

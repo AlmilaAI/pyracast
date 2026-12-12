@@ -36,19 +36,28 @@ def _site_payload(
     production_start: str | None = None,
     **extra: Any,
 ) -> dict[str, Any]:
-    return {
+    consumer = extra.pop("feeds_consumer_at_connection_point", None)
+    payload: dict[str, Any] = {
         "name": name,
         "latitude": latitude,
         "longitude": longitude,
+        "mount_card": "ground_fixed",
+        "direction": "south",
         "dc_capacity_mw": 12.0,
-        "export_limit_mw": 10.0,
-        "measurement_basis": "net_export",
-        "mounting_type": "fixed",
+        "permitted_power_mw": 10.0,
         "production_start": production_start or plant_today().isoformat(),
-        "licence_kind": licence_kind,
-        "seller": seller,
-        **extra,
+        "site_equipment": "none",
     }
+    if licence_kind == "licensed":
+        payload["licence_choice"] = "licensed"
+        payload["seller"] = seller
+    elif consumer:
+        payload["licence_choice"] = "unlicensed_own_site"
+        payload["surplus_to_grid"] = "no" if seller == "none" else "yes"
+    else:
+        payload["licence_choice"] = "unlicensed_all_grid"
+    payload.update(extra)
+    return payload
 
 
 def _client_for(user: User) -> Client:
@@ -1144,7 +1153,7 @@ def test_non_blocking_regulatory_warnings_appear_across_every_plant_output() -> 
         unlic_url,
         {
             "operation": "correct",
-            "revision": 1,
+            "revision": no_purchase.json()["regime"]["revision"],
             "entry": 1,
             "first_day": day.isoformat(),
             "licence_kind": "unlicensed",
@@ -1160,7 +1169,7 @@ def test_non_blocking_regulatory_warnings_appear_across_every_plant_output() -> 
         unlic_url,
         {
             "operation": "correct",
-            "revision": 2,
+            "revision": within_ten.json()["regime"]["revision"],
             "entry": 1,
             "first_day": day.isoformat(),
             "licence_kind": "unlicensed",
@@ -1210,12 +1219,14 @@ def test_non_blocking_regulatory_warnings_appear_across_every_plant_output() -> 
         f"/api/tenants/{system.tenant.pk}/regions/{extra_region.pk}/plants/",
         {
             "name": "Direct Plant",
+            "mount_card": "ground_fixed",
+            "direction": "south",
             "dc_capacity_mw": 10.0,
-            "export_limit_mw": 8.0,
-            "mounting_type": "fixed",
+            "permitted_power_mw": 8.0,
             "production_start": day.isoformat(),
-            "licence_kind": "licensed",
+            "licence_choice": "licensed",
             "seller": "aggregator",
+            "site_equipment": "none",
         },
         content_type="application/json",
     )
@@ -1259,7 +1270,6 @@ def test_non_blocking_regulatory_warnings_appear_across_every_plant_output() -> 
         plant_detail,
         {
             "name": "Big Licensed Agg Renamed",
-            "mounting_type": "fixed",
             "production_start": day.isoformat(),
             "expected_revision": 1,
         },

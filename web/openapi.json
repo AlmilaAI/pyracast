@@ -2368,7 +2368,7 @@
                     "content": {
                         "application/json": {
                             "schema": {
-                                "$ref": "#/components/schemas/NewPlantInput"
+                                "$ref": "#/components/schemas/PlantRegistrationInput"
                             }
                         }
                     },
@@ -6410,7 +6410,7 @@
                     "content": {
                         "application/json": {
                             "schema": {
-                                "$ref": "#/components/schemas/NewSiteInput"
+                                "$ref": "#/components/schemas/SiteRegistrationInput"
                             }
                         }
                     },
@@ -6570,6 +6570,99 @@
                     },
                     "429": {
                         "description": "Too many requests; Retry-After gives the seconds to wait.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "default": {
+                        "description": "API failure.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/api/tenants/{tenant_id}/sites/preview/": {
+            "post": {
+                "operationId": "tenants_sites_preview_create",
+                "parameters": [
+                    {
+                        "in": "path",
+                        "name": "tenant_id",
+                        "schema": {
+                            "type": "integer"
+                        },
+                        "required": true
+                    }
+                ],
+                "tags": ["tenants"],
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/SitePreviewInput"
+                            }
+                        }
+                    },
+                    "required": true
+                },
+                "security": [
+                    {
+                        "cookieAuth": []
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/RegistrationPreviewOutput"
+                                }
+                            }
+                        },
+                        "description": ""
+                    },
+                    "400": {
+                        "description": "The request input was refused.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Sign-in is required.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Access was refused.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "415": {
+                        "description": "Send the request as JSON.",
                         "content": {
                             "application/json": {
                                 "schema": {
@@ -6813,6 +6906,43 @@
                     }
                 },
                 "required": ["review_fingerprint"]
+            },
+            "ArrayOverrideInput": {
+                "type": "object",
+                "properties": {
+                    "position": {
+                        "type": "integer",
+                        "minimum": 1
+                    },
+                    "dc_share": {
+                        "type": "string",
+                        "format": "decimal",
+                        "pattern": "^-?\\d{0,1}(?:\\.\\d{0,6})?$"
+                    },
+                    "placement": {
+                        "$ref": "#/components/schemas/ArrayPlacementEnum"
+                    },
+                    "tilt": {
+                        "type": "number",
+                        "format": "double",
+                        "maximum": 90,
+                        "minimum": 0
+                    },
+                    "azimuth": {
+                        "type": "number",
+                        "format": "double",
+                        "maximum": 360,
+                        "minimum": 0
+                    },
+                    "gamma_pdc": {
+                        "type": "number",
+                        "format": "double"
+                    },
+                    "thermal_class": {
+                        "$ref": "#/components/schemas/ThermalClassEnum"
+                    }
+                },
+                "required": ["position"]
             },
             "ArrayPlacementEnum": {
                 "enum": ["ground", "roof"],
@@ -9315,6 +9445,11 @@
                 },
                 "required": ["address", "memberships", "role"]
             },
+            "MountCardEnum": {
+                "enum": ["roof", "ground_fixed", "tracker", "other"],
+                "type": "string",
+                "description": "* `roof` - On a roof\n* `ground_fixed` - On land, fixed\n* `tracker` - On land, sun-tracking\n* `other` - Something else"
+            },
             "MountKindEnum": {
                 "enum": ["fixed", "single_axis", "dual_axis", "other"],
                 "type": "string",
@@ -9341,154 +9476,6 @@
                     }
                 },
                 "required": ["code", "id", "state"]
-            },
-            "NewPlantInput": {
-                "type": "object",
-                "properties": {
-                    "name": {
-                        "type": "string",
-                        "maxLength": 200
-                    },
-                    "inverter_capacity_mw": {
-                        "type": "number",
-                        "format": "double",
-                        "minimum": 0,
-                        "nullable": true
-                    },
-                    "measurement_basis": {
-                        "allOf": [
-                            {
-                                "$ref": "#/components/schemas/MeasurementBasisEnum"
-                            }
-                        ],
-                        "default": "net_export"
-                    },
-                    "mounting_type": {
-                        "$ref": "#/components/schemas/MountingTypeEnum"
-                    },
-                    "production_start": {
-                        "type": "string",
-                        "format": "date"
-                    },
-                    "eic": {
-                        "type": "string",
-                        "description": "16 characters once spaces and invisible characters are removed; letters are upper-cased."
-                    },
-                    "dc_capacity_mw": {
-                        "type": "number",
-                        "format": "double",
-                        "minimum": 0
-                    },
-                    "export_limit_mw": {
-                        "type": "number",
-                        "format": "double",
-                        "minimum": 0
-                    },
-                    "capacities_from": {
-                        "type": "string",
-                        "format": "date"
-                    },
-                    "licence_kind": {
-                        "$ref": "#/components/schemas/LicenceKindEnum"
-                    },
-                    "seller": {
-                        "$ref": "#/components/schemas/SellerKindEnum"
-                    },
-                    "feeds_consumer_at_connection_point": {
-                        "type": "boolean",
-                        "nullable": true
-                    }
-                },
-                "required": [
-                    "dc_capacity_mw",
-                    "export_limit_mw",
-                    "licence_kind",
-                    "mounting_type",
-                    "name",
-                    "production_start",
-                    "seller"
-                ]
-            },
-            "NewSiteInput": {
-                "type": "object",
-                "properties": {
-                    "latitude": {
-                        "type": "number",
-                        "format": "double",
-                        "maximum": 90,
-                        "minimum": -90
-                    },
-                    "longitude": {
-                        "type": "number",
-                        "format": "double",
-                        "maximum": 180,
-                        "minimum": -180
-                    },
-                    "name": {
-                        "type": "string",
-                        "maxLength": 200
-                    },
-                    "inverter_capacity_mw": {
-                        "type": "number",
-                        "format": "double",
-                        "minimum": 0,
-                        "nullable": true
-                    },
-                    "measurement_basis": {
-                        "allOf": [
-                            {
-                                "$ref": "#/components/schemas/MeasurementBasisEnum"
-                            }
-                        ],
-                        "default": "net_export"
-                    },
-                    "mounting_type": {
-                        "$ref": "#/components/schemas/MountingTypeEnum"
-                    },
-                    "production_start": {
-                        "type": "string",
-                        "format": "date"
-                    },
-                    "eic": {
-                        "type": "string",
-                        "description": "16 characters once spaces and invisible characters are removed; letters are upper-cased."
-                    },
-                    "dc_capacity_mw": {
-                        "type": "number",
-                        "format": "double",
-                        "minimum": 0
-                    },
-                    "export_limit_mw": {
-                        "type": "number",
-                        "format": "double",
-                        "minimum": 0
-                    },
-                    "capacities_from": {
-                        "type": "string",
-                        "format": "date"
-                    },
-                    "licence_kind": {
-                        "$ref": "#/components/schemas/LicenceKindEnum"
-                    },
-                    "seller": {
-                        "$ref": "#/components/schemas/SellerKindEnum"
-                    },
-                    "feeds_consumer_at_connection_point": {
-                        "type": "boolean",
-                        "nullable": true
-                    }
-                },
-                "required": [
-                    "dc_capacity_mw",
-                    "export_limit_mw",
-                    "latitude",
-                    "licence_kind",
-                    "longitude",
-                    "mounting_type",
-                    "name",
-                    "production_start",
-                    "seller"
-                ]
             },
             "NoPlantCodeConnectionOutput": {
                 "type": "object",
@@ -10265,6 +10252,23 @@
                         }
                     }
                 }
+            },
+            "PanelDirectionEnum": {
+                "enum": [
+                    "south",
+                    "south_east",
+                    "south_west",
+                    "east",
+                    "west",
+                    "north_east",
+                    "north_west",
+                    "north",
+                    "east_west",
+                    "several_directions",
+                    "not_sure"
+                ],
+                "type": "string",
+                "description": "* `south` - South\n* `south_east` - South-east\n* `south_west` - South-west\n* `east` - East\n* `west` - West\n* `north_east` - North-east\n* `north_west` - North-west\n* `north` - North\n* `east_west` - East and west (both)\n* `several_directions` - Several directions\n* `not_sure` - Not sure"
             },
             "PerformanceDay": {
                 "type": "object",
@@ -11316,6 +11320,102 @@
                     "measurement_basis",
                     "mounting_type",
                     "production_start"
+                ]
+            },
+            "PlantRegistrationInput": {
+                "type": "object",
+                "properties": {
+                    "name": {
+                        "type": "string",
+                        "maxLength": 200
+                    },
+                    "mount_card": {
+                        "$ref": "#/components/schemas/MountCardEnum"
+                    },
+                    "direction": {
+                        "nullable": true,
+                        "oneOf": [
+                            {
+                                "$ref": "#/components/schemas/PanelDirectionEnum"
+                            },
+                            {
+                                "$ref": "#/components/schemas/NullEnum"
+                            }
+                        ]
+                    },
+                    "mount_other": {
+                        "type": "string",
+                        "nullable": true,
+                        "default": "",
+                        "maxLength": 300
+                    },
+                    "licence_choice": {
+                        "$ref": "#/components/schemas/RegistrationLicenceChoiceEnum"
+                    },
+                    "seller": {
+                        "nullable": true,
+                        "oneOf": [
+                            {
+                                "$ref": "#/components/schemas/SellerKindEnum"
+                            },
+                            {
+                                "$ref": "#/components/schemas/NullEnum"
+                            }
+                        ]
+                    },
+                    "seller_other": {
+                        "type": "string",
+                        "nullable": true,
+                        "default": "",
+                        "maxLength": 300
+                    },
+                    "eic": {
+                        "type": "string",
+                        "description": "16 characters once spaces and invisible characters are removed; letters are upper-cased."
+                    },
+                    "dc_capacity_mw": {
+                        "type": "number",
+                        "format": "double",
+                        "minimum": 0
+                    },
+                    "permitted_power_mw": {
+                        "type": "number",
+                        "format": "double",
+                        "minimum": 0,
+                        "nullable": true
+                    },
+                    "surplus_to_grid": {
+                        "nullable": true,
+                        "oneOf": [
+                            {
+                                "$ref": "#/components/schemas/SurplusToGridEnum"
+                            },
+                            {
+                                "$ref": "#/components/schemas/NullEnum"
+                            }
+                        ]
+                    },
+                    "production_start": {
+                        "type": "string",
+                        "format": "date"
+                    },
+                    "site_equipment": {
+                        "$ref": "#/components/schemas/SiteEquipmentChoiceEnum"
+                    },
+                    "array_overrides": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/ArrayOverrideInput"
+                        }
+                    }
+                },
+                "required": [
+                    "dc_capacity_mw",
+                    "licence_choice",
+                    "mount_card",
+                    "name",
+                    "production_start",
+                    "site_equipment"
                 ]
             },
             "PlantResultConfigurationOutput": {
@@ -12969,6 +13069,145 @@
                 "type": "string",
                 "description": "* `pending` - In review\n* `approved` - Approved\n* `suspended` - Suspended\n* `rejected` - Not approved"
             },
+            "RegistrationLicenceChoiceEnum": {
+                "enum": [
+                    "licensed",
+                    "unlicensed_own_site",
+                    "unlicensed_all_grid"
+                ],
+                "type": "string",
+                "description": "* `licensed` - Licensed\n* `unlicensed_own_site` - Unlicensed, its own site uses the energy first\n* `unlicensed_all_grid` - Unlicensed, all its energy goes to the grid"
+            },
+            "RegistrationNotKnownEnum": {
+                "enum": ["export_limit", "inverter_capacity", "market_code"],
+                "type": "string",
+                "description": "* `export_limit` - Grid export limit\n* `inverter_capacity` - Inverter power (AC)\n* `market_code` - Market (EIC) code"
+            },
+            "RegistrationPreviewOutput": {
+                "type": "object",
+                "properties": {
+                    "timezone": {
+                        "type": "string"
+                    },
+                    "measurement_basis": {
+                        "$ref": "#/components/schemas/MeasurementBasisEnum"
+                    },
+                    "measurement_basis_source": {
+                        "$ref": "#/components/schemas/ValueSourceEnum"
+                    },
+                    "arrays": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/CapacityArrayOutput"
+                        }
+                    },
+                    "inverter_capacity_mw": {
+                        "type": "number",
+                        "format": "double",
+                        "nullable": true
+                    },
+                    "inverter_capacity_source": {
+                        "nullable": true,
+                        "oneOf": [
+                            {
+                                "$ref": "#/components/schemas/ValueSourceEnum"
+                            },
+                            {
+                                "$ref": "#/components/schemas/NullEnum"
+                            }
+                        ]
+                    },
+                    "export_limit_mw": {
+                        "type": "number",
+                        "format": "double",
+                        "nullable": true
+                    },
+                    "export_limit_source": {
+                        "nullable": true,
+                        "oneOf": [
+                            {
+                                "$ref": "#/components/schemas/ValueSourceEnum"
+                            },
+                            {
+                                "$ref": "#/components/schemas/NullEnum"
+                            }
+                        ]
+                    },
+                    "seller": {
+                        "$ref": "#/components/schemas/SellerKindEnum"
+                    },
+                    "seller_source": {
+                        "$ref": "#/components/schemas/ValueSourceEnum"
+                    },
+                    "grid_level": {
+                        "nullable": true,
+                        "oneOf": [
+                            {
+                                "$ref": "#/components/schemas/GridLevelEnum"
+                            },
+                            {
+                                "$ref": "#/components/schemas/NullEnum"
+                            }
+                        ]
+                    },
+                    "grid_level_source": {
+                        "nullable": true,
+                        "oneOf": [
+                            {
+                                "$ref": "#/components/schemas/ValueSourceEnum"
+                            },
+                            {
+                                "$ref": "#/components/schemas/NullEnum"
+                            }
+                        ]
+                    },
+                    "forecast_unavailable_reason": {
+                        "nullable": true,
+                        "oneOf": [
+                            {
+                                "$ref": "#/components/schemas/ForecastUnavailableReasonEnum"
+                            },
+                            {
+                                "$ref": "#/components/schemas/NullEnum"
+                            }
+                        ]
+                    },
+                    "not_known": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/RegistrationNotKnownEnum"
+                        }
+                    },
+                    "warnings": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/RegistrationWarningEnum"
+                        }
+                    }
+                },
+                "required": [
+                    "arrays",
+                    "export_limit_mw",
+                    "export_limit_source",
+                    "forecast_unavailable_reason",
+                    "grid_level",
+                    "grid_level_source",
+                    "inverter_capacity_mw",
+                    "inverter_capacity_source",
+                    "measurement_basis",
+                    "measurement_basis_source",
+                    "not_known",
+                    "seller",
+                    "seller_source",
+                    "timezone",
+                    "warnings"
+                ]
+            },
+            "RegistrationWarningEnum": {
+                "enum": ["dc_capacity_high", "export_limit_above_panels"],
+                "type": "string",
+                "description": "* `dc_capacity_high` - Panel power is over 1,000 MWp.\n* `export_limit_above_panels` - Permitted power exceeds panel power."
+            },
             "RejectionInput": {
                 "type": "object",
                 "properties": {
@@ -13823,6 +14062,11 @@
                 "type": "string",
                 "description": "* `setup_incomplete` - Setup Incomplete\n* `review_rejected` - Review Rejected\n* `suspended` - Suspended"
             },
+            "SiteEquipmentChoiceEnum": {
+                "enum": ["none", "storage", "other_generation", "both"],
+                "type": "string",
+                "description": "* `none` - No\n* `storage` - A battery\n* `other_generation` - Other generation\n* `both` - Both"
+            },
             "SiteOutput": {
                 "type": "object",
                 "properties": {
@@ -13932,6 +14176,226 @@
                     "timezone"
                 ]
             },
+            "SitePreviewInput": {
+                "type": "object",
+                "properties": {
+                    "latitude": {
+                        "type": "number",
+                        "format": "double",
+                        "maximum": 90,
+                        "minimum": -90
+                    },
+                    "longitude": {
+                        "type": "number",
+                        "format": "double",
+                        "maximum": 180,
+                        "minimum": -180
+                    },
+                    "name": {
+                        "type": "string",
+                        "maxLength": 200
+                    },
+                    "mount_card": {
+                        "$ref": "#/components/schemas/MountCardEnum"
+                    },
+                    "direction": {
+                        "nullable": true,
+                        "oneOf": [
+                            {
+                                "$ref": "#/components/schemas/PanelDirectionEnum"
+                            },
+                            {
+                                "$ref": "#/components/schemas/NullEnum"
+                            }
+                        ]
+                    },
+                    "mount_other": {
+                        "type": "string",
+                        "nullable": true,
+                        "default": "",
+                        "maxLength": 300
+                    },
+                    "licence_choice": {
+                        "$ref": "#/components/schemas/RegistrationLicenceChoiceEnum"
+                    },
+                    "seller": {
+                        "nullable": true,
+                        "oneOf": [
+                            {
+                                "$ref": "#/components/schemas/SellerKindEnum"
+                            },
+                            {
+                                "$ref": "#/components/schemas/NullEnum"
+                            }
+                        ]
+                    },
+                    "seller_other": {
+                        "type": "string",
+                        "nullable": true,
+                        "default": "",
+                        "maxLength": 300
+                    },
+                    "eic": {
+                        "type": "string",
+                        "description": "16 characters once spaces and invisible characters are removed; letters are upper-cased."
+                    },
+                    "dc_capacity_mw": {
+                        "type": "number",
+                        "format": "double",
+                        "minimum": 0
+                    },
+                    "permitted_power_mw": {
+                        "type": "number",
+                        "format": "double",
+                        "minimum": 0,
+                        "nullable": true
+                    },
+                    "surplus_to_grid": {
+                        "nullable": true,
+                        "oneOf": [
+                            {
+                                "$ref": "#/components/schemas/SurplusToGridEnum"
+                            },
+                            {
+                                "$ref": "#/components/schemas/NullEnum"
+                            }
+                        ]
+                    },
+                    "production_start": {
+                        "type": "string",
+                        "format": "date"
+                    },
+                    "site_equipment": {
+                        "$ref": "#/components/schemas/SiteEquipmentChoiceEnum"
+                    },
+                    "array_overrides": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/ArrayOverrideInput"
+                        }
+                    }
+                },
+                "required": [
+                    "dc_capacity_mw",
+                    "latitude",
+                    "licence_choice",
+                    "longitude",
+                    "mount_card",
+                    "name",
+                    "production_start",
+                    "site_equipment"
+                ]
+            },
+            "SiteRegistrationInput": {
+                "type": "object",
+                "properties": {
+                    "latitude": {
+                        "type": "number",
+                        "format": "double",
+                        "maximum": 90,
+                        "minimum": -90
+                    },
+                    "longitude": {
+                        "type": "number",
+                        "format": "double",
+                        "maximum": 180,
+                        "minimum": -180
+                    },
+                    "name": {
+                        "type": "string",
+                        "maxLength": 200
+                    },
+                    "mount_card": {
+                        "$ref": "#/components/schemas/MountCardEnum"
+                    },
+                    "direction": {
+                        "nullable": true,
+                        "oneOf": [
+                            {
+                                "$ref": "#/components/schemas/PanelDirectionEnum"
+                            },
+                            {
+                                "$ref": "#/components/schemas/NullEnum"
+                            }
+                        ]
+                    },
+                    "mount_other": {
+                        "type": "string",
+                        "nullable": true,
+                        "default": "",
+                        "maxLength": 300
+                    },
+                    "licence_choice": {
+                        "$ref": "#/components/schemas/RegistrationLicenceChoiceEnum"
+                    },
+                    "seller": {
+                        "nullable": true,
+                        "oneOf": [
+                            {
+                                "$ref": "#/components/schemas/SellerKindEnum"
+                            },
+                            {
+                                "$ref": "#/components/schemas/NullEnum"
+                            }
+                        ]
+                    },
+                    "seller_other": {
+                        "type": "string",
+                        "nullable": true,
+                        "default": "",
+                        "maxLength": 300
+                    },
+                    "eic": {
+                        "type": "string",
+                        "description": "16 characters once spaces and invisible characters are removed; letters are upper-cased."
+                    },
+                    "dc_capacity_mw": {
+                        "type": "number",
+                        "format": "double",
+                        "minimum": 0
+                    },
+                    "permitted_power_mw": {
+                        "type": "number",
+                        "format": "double",
+                        "minimum": 0,
+                        "nullable": true
+                    },
+                    "surplus_to_grid": {
+                        "nullable": true,
+                        "oneOf": [
+                            {
+                                "$ref": "#/components/schemas/SurplusToGridEnum"
+                            },
+                            {
+                                "$ref": "#/components/schemas/NullEnum"
+                            }
+                        ]
+                    },
+                    "production_start": {
+                        "type": "string",
+                        "format": "date"
+                    },
+                    "site_equipment": {
+                        "$ref": "#/components/schemas/SiteEquipmentChoiceEnum"
+                    },
+                    "array_overrides": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/ArrayOverrideInput"
+                        }
+                    }
+                },
+                "required": [
+                    "dc_capacity_mw",
+                    "latitude",
+                    "licence_choice",
+                    "longitude",
+                    "mount_card",
+                    "name",
+                    "production_start",
+                    "site_equipment"
+                ]
+            },
             "SlotScopeEnum": {
                 "enum": ["daylight", "full_day"],
                 "type": "string",
@@ -13982,6 +14446,11 @@
                     }
                 },
                 "required": ["editing"]
+            },
+            "SurplusToGridEnum": {
+                "enum": ["yes", "no", "not_sure"],
+                "type": "string",
+                "description": "* `yes` - Yes\n* `no` - No\n* `not_sure` - Not sure"
             },
             "TariffTimeStructureEnum": {
                 "enum": ["single_rate", "time_of_use"],

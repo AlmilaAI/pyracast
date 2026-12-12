@@ -44,12 +44,12 @@ from pyracast.plants.operations import create_plant, revise_plant
 from pyracast.plants.parameters import PlantParameters
 from pyracast.plants.serializers import PlantInput, PlantParametersInput, PlantRevisionInput
 from pyracast.plants.site_api import SiteInput
-from pyracast.plants.sites import submit_site
 from pyracast.platform_admin.read_models import recent_activity_context
 from pyracast.regions.models import AuditEvent, Region
 from pyracast.regions.operations import configure_binding
 from tests.support.concurrency import behind_open_transaction
 from tests.support.domain import NOW, FakeAdapter, System, declared_start, make_system, plant_today
+from tests.support.sites import submit_site
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -65,14 +65,17 @@ VALUES: dict[str, Any] = {
 }
 CAPACITY = Values(100, 130, date(2025, 11, 1), mounting_type="fixed", inverter_capacity_mw=130)
 SITE: dict[str, Any] = {
-    **VALUES,
-    "dc_capacity_mw": 130,
-    "export_limit_mw": 100,
     "name": "New plant",
     "latitude": 41.5,
     "longitude": 33.5,
-    "licence_kind": "licensed",
+    "mount_card": "ground_fixed",
+    "direction": "south",
+    "licence_choice": "licensed",
     "seller": "self",
+    "dc_capacity_mw": 130,
+    "permitted_power_mw": 100,
+    "production_start": START,
+    "site_equipment": "none",
 }
 INF, NAN = float("inf"), float("nan")
 
@@ -843,7 +846,7 @@ def test_a_site_submission_failing_after_its_location_records_no_creation_event(
     def refuse(*_arguments: object, **_keywords: object) -> None:
         raise DomainError(ErrorCode.LOCATION_ALREADY_HAS_PLANT)
 
-    monkeypatch.setattr("pyracast.plants.sites.create_plant", refuse)
+    monkeypatch.setattr("tests.support.sites.create_plant", refuse)
     with pytest.raises(DomainError):
         submit_site(
             Member(system.member),
@@ -873,13 +876,13 @@ def test_customer_onboarding_and_put_write_assumed_layout_and_propagate_ac() -> 
             "name": "Onboarded site",
             "latitude": 41.2,
             "longitude": 33.2,
-            "mounting_type": "tracking",
-            "inverter_capacity_mw": 100.0,
+            "mount_card": "tracker",
             "production_start": START.isoformat(),
             "dc_capacity_mw": 120.0,
-            "export_limit_mw": 90.0,
-            "licence_kind": "licensed",
+            "permitted_power_mw": 90.0,
+            "licence_choice": "licensed",
             "seller": "self",
+            "site_equipment": "none",
         },
         content_type="application/json",
     )
@@ -893,13 +896,13 @@ def test_customer_onboarding_and_put_write_assumed_layout_and_propagate_ac() -> 
         f"/api/tenants/{system.tenant.pk}/regions/{system.region.pk}/plants/",
         {
             "name": "Onboarded plant",
-            "mounting_type": "fixed",
-            "inverter_capacity_mw": 100.0,
+            "mount_card": "tracker",
             "production_start": START.isoformat(),
             "dc_capacity_mw": 120.0,
-            "export_limit_mw": 90.0,
-            "licence_kind": "licensed",
+            "permitted_power_mw": 90.0,
+            "licence_choice": "licensed",
             "seller": "self",
+            "site_equipment": "none",
         },
         content_type="application/json",
     )
@@ -925,7 +928,7 @@ def test_customer_onboarding_and_put_write_assumed_layout_and_propagate_ac() -> 
         plant_url,
         {
             "name": "Onboarded plant",
-            "mounting_type": "tracking",
+            "mounting_type": "fixed",
             "inverter_capacity_mw": 110.0,
             "production_start": START.isoformat(),
             "measurement_basis": "net_export",
@@ -935,16 +938,14 @@ def test_customer_onboarding_and_put_write_assumed_layout_and_propagate_ac() -> 
     )
     assert updated.status_code == 200, updated.content
     body = updated.json()
-    assert body["parameters"]["mounting_type"] == "tracking"
+    assert body["parameters"]["mounting_type"] == "fixed"
     assert body["parameters"]["inverter_capacity_mw"] == 110.0
-    assert body["parameters"]["forecast_unavailable_reason"] is None
+    assert body["parameters"]["forecast_unavailable_reason"] == "undeclared_array_direction"
     # Both past/current and planned rows received propagated mount and AC.
     rows = body["capacity"]["rows"]
     assert len(rows) == 2
     assert all(row["inverter_capacity_mw"] == 110.0 for row in rows)
-    assert all(
-        len(row["arrays"]) == 1 and row["arrays"][0]["mount"] == "single_axis" for row in rows
-    )
+    assert all(len(row["arrays"]) == 1 and row["arrays"][0]["mount"] == "fixed" for row in rows)
 
 
 def test_customer_put_and_capacity_never_clobber_declared_layout(

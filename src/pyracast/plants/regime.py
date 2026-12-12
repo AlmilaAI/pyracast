@@ -141,7 +141,9 @@ def _clean_text(value: str | None) -> str | None:
 class InitialRegime:
     licence_kind: str
     seller: str
+    seller_other: str | None = None
     feeds_consumer_at_connection_point: bool | None = None
+    seller_source: str = ValueSource.DECLARED
 
 
 @dataclass(frozen=True)
@@ -404,10 +406,15 @@ def build_site_sources(site: ConsumptionSiteSpec) -> dict[str, str]:
     return sources
 
 
-def build_row_sources(row: RegimeRow, *, grid_level_source: str | None = None) -> dict[str, str]:
+def build_row_sources(
+    row: RegimeRow,
+    *,
+    grid_level_source: str | None = None,
+    seller_source: str | None = None,
+) -> dict[str, str]:
     sources: dict[str, str] = {
         "licence_kind": ValueSource.DECLARED,
-        "seller": ValueSource.DECLARED,
+        "seller": seller_source or ValueSource.DECLARED,
     }
     for attr in (
         "licence_power_mwe",
@@ -591,6 +598,11 @@ def check_initial_regime(initial: InitialRegime) -> None:
     else:
         if initial.seller not in UNLICENSED_SELLERS:
             raise DomainError(ErrorCode.INVALID_REQUEST, UNLICENSED_SELLER_ERROR, field="seller")
+    cleaned_other = _clean_text(initial.seller_other)
+    if initial.seller == SellerKind.OTHER and not cleaned_other:
+        raise DomainError(ErrorCode.INVALID_REQUEST, SELLER_OTHER_REQUIRED, field="seller_other")
+    if initial.seller != SellerKind.OTHER and cleaned_other is not None:
+        raise DomainError(ErrorCode.INVALID_REQUEST, OTHER_SELLER_ONLY_FIELD, field="seller_other")
 
 
 def _check_single_row(row: RegimeRow) -> None:
@@ -1154,6 +1166,7 @@ def declare_initial_regime(
         first_day=production_start,
         licence_kind=initial.licence_kind,
         seller=initial.seller,
+        seller_other=initial.seller_other,
         grid_level=grid_level,
         feeds_consumer_at_connection_point=initial.feeds_consumer_at_connection_point,
     )
@@ -1162,9 +1175,12 @@ def declare_initial_regime(
         first_day=row.first_day,
         licence_kind=row.licence_kind,
         seller=row.seller,
+        seller_other=row.seller_other,
         grid_level=row.grid_level,
         feeds_consumer_at_connection_point=row.feeds_consumer_at_connection_point,
-        field_sources=build_row_sources(row, grid_level_source=grid_source),
+        field_sources=build_row_sources(
+            row, grid_level_source=grid_source, seller_source=initial.seller_source
+        ),
     )
     check_regime_rows([row], today)
     return record_regime(

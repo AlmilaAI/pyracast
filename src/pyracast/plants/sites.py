@@ -1,17 +1,14 @@
 from collections.abc import Sequence
 from dataclasses import dataclass
 
-from django.db import models, transaction
+from django.db import models
 from django.db.models import QuerySet
 
-from pyracast.accounts.authorization import WorkspaceAccess
-from pyracast.plants.capacity import Values, with_latest_capacity
+from pyracast.plants.capacity import with_latest_capacity
 from pyracast.plants.models import Plant
-from pyracast.plants.operations import PlantEditBlock, create_plant, plant_edit_block
-from pyracast.plants.parameters import PlantParameters
-from pyracast.plants.regime import InitialRegime, with_latest_regime
+from pyracast.plants.operations import PlantEditBlock, plant_edit_block
+from pyracast.plants.regime import with_latest_regime
 from pyracast.regions.models import Region, RegionStatus
-from pyracast.regions.operations import submit_region
 from pyracast.regions.review import with_review_outcome
 
 
@@ -54,25 +51,3 @@ def sites(regions: Sequence[Region]) -> list[Site]:
     ):
         plants.setdefault(plant.region_id, plant)
     return [Site(region, plants.get(region.pk)) for region in regions]
-
-
-def submit_site(
-    access: WorkspaceAccess,
-    tenant_id: int,
-    parameters: PlantParameters,
-    capacity: Values,
-    *,
-    latitude: float,
-    longitude: float,
-    regime: InitialRegime | None = None,
-) -> Region:
-    with transaction.atomic():
-        region = submit_region(
-            access,
-            tenant_id,
-            name=parameters.name,
-            latitude=latitude,
-            longitude=longitude,
-        )
-        create_plant(access, tenant_id, region.pk, parameters, capacity, regime=regime)
-        return site_queryset(tenant_id).get(pk=region.pk)

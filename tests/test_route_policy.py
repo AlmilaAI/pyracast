@@ -90,6 +90,7 @@ POLICIES: dict[str, dict[str, tuple[str, str | None]]] = {
     TENANT + "market-participant/balance-groups/": {"POST": (ADMIN, None)},
     TENANT + "sites/": {"GET": (MEMBER, None), "POST": (ADMIN, SUBMISSION)},
     TENANT + "sites/location-check/": {"POST": (ADMIN, SUBMISSION)},
+    TENANT + "sites/preview/": {"POST": (MEMBER, None)},
     TENANT + "trash/regions/": {"GET": (ADMIN, None)},
     REGION: {"DELETE": (ADMIN, None)},
     REGION + "location-change-requests/": {
@@ -169,6 +170,7 @@ ANSWERS: dict[str, dict[str, tuple[int, str | None]]] = {
     TENANT + "market-participant/balance-groups/": {"POST": INVALID},
     TENANT + "sites/": {"GET": OK, "POST": INVALID},
     TENANT + "sites/location-check/": {"POST": INVALID},
+    TENANT + "sites/preview/": {"POST": INVALID},
     TENANT + "trash/regions/": {"GET": OK},
     REGION: {"DELETE": NO_CONTENT},
     REGION + "location-change-requests/": {"GET": OK, "POST": INVALID},

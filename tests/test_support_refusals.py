@@ -197,6 +197,7 @@ def test_a_visit_refuses_writes_while_editing_is_off_without_changing_customer_d
         ("POST", tenant_url + f"regions/{screens.trash.pk}/restore/", {}),
         ("POST", region_url + "resubmit/", {"expected_revision": plant.region.revision}),
         ("POST", tenant_url + "sites/location-check/", {"latitude": 41.2, "longitude": 29}),
+        ("POST", tenant_url + "sites/preview/", {**location, "dc_capacity_mw": 10}),
         ("POST", tenant_url + "sites/", {**location, "dc_capacity_mw": 10}),
     )
     personal = {
