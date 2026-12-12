@@ -196,7 +196,7 @@ export function Portfolio() {
                     />
                 </Suspense>
             )}
-            {creating && rows.length === 0 ? (
+            {(creating || Boolean(savedDraft)) && rows.length === 0 ? (
                 <>
                     <RefreshFailed resource={sites} />
                     {canManage && (

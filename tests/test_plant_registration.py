@@ -920,3 +920,37 @@ def test_unknown_export_limit_completed_in_settings_clears_refusal() -> None:
     assert a_body["capacity"]["rows"][0]["inverter_capacity_mw"] == 1.1
     assert "inverter_capacity_mw" not in a_body["capacity"]["rows"][0]["field_sources"]
     assert "export_limit_mw" not in a_body["capacity"]["rows"][0]["field_sources"]
+
+
+@pytest.mark.django_db
+def test_register_plant_succeeds_without_post_create_callback() -> None:
+    from datetime import date
+
+    from pyracast.plants.models import SellerKind
+    from pyracast.plants.registration import register_plant
+    from pyracast.plants.registration_rules import (
+        MountCard,
+        RegistrationAnswers,
+        RegistrationLicenceChoice,
+        SiteEquipmentChoice,
+    )
+
+    tenant, user, _, _, _ = _tenant_clients("direct")
+    access = WorkspaceMember(user=user)
+    plant = register_plant(
+        access,
+        tenant.pk,
+        RegistrationAnswers(
+            name="Direct Register",
+            mount_card=MountCard.TRACKER,
+            licence_choice=RegistrationLicenceChoice.LICENSED,
+            seller=SellerKind.SELF,
+            dc_capacity_mw=10.0,
+            permitted_power_mw=8.0,
+            production_start=date(2025, 10, 1),
+            site_equipment=SiteEquipmentChoice.NONE,
+        ),
+        location={"latitude": 37.5, "longitude": 32.5},
+    )
+    assert plant.name == "Direct Register"
+    assert plant.region.name == "Direct Register"
