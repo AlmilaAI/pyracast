@@ -439,7 +439,7 @@ binding = SiteBinding.objects.create(
     site_id='synthetic', capacity_kw=1000, dc_capacity_kw=1000, capacity_semantics_verified=True,
     settings_verification_reference='fixture-development-only')
 validate_binding(actor, binding.pk, FixtureProvider(), timezone.now())
-job = approve_region(actor, region.pk, binding.pk, timezone.now()).job
+job = approve_region(actor, region.pk, binding.pk, timezone.now(), verified_market_code=False).job
 broker = make_broker()
 try:
     COLLECTION.make_actor(broker).send(job.pk)
