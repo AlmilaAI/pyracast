@@ -44,7 +44,7 @@ from tests.support.change_request_boundaries import (
 )
 from tests.support.domain import NOW
 from tests.support.metering import connect
-from tests.support.production_changes import provider
+from tests.support.production_changes import provider, revert_token
 from tests.support.provisional_measurements import DAY, acquisition, hourly_readings
 from tests.support.settlement_calibration import settlement
 
@@ -411,9 +411,27 @@ def test_approved_member_revert_over_pre_meter_entry_shows_and_restores_the_pre_
         idempotency_key=uuid4(),
         reason="Revert corrections",
         changes=[
-            ProductionChange(slot10, slot11, saved["ids"][0], "revert"),
-            ProductionChange(slot11, slot12, saved["ids"][1], "revert"),
-            ProductionChange(slot12, slot13, saved["ids"][2], "revert"),
+            ProductionChange(
+                slot10,
+                slot11,
+                saved["ids"][0],
+                "revert",
+                expected_revert_token=revert_token(case.plant, slot10),
+            ),
+            ProductionChange(
+                slot11,
+                slot12,
+                saved["ids"][1],
+                "revert",
+                expected_revert_token=revert_token(case.plant, slot11),
+            ),
+            ProductionChange(
+                slot12,
+                slot13,
+                saved["ids"][2],
+                "revert",
+                expected_revert_token=revert_token(case.plant, slot12),
+            ),
         ],
     )
     detail = request_detail(Member(case.system.member), case.system.tenant.pk, request.pk)
@@ -831,7 +849,15 @@ def test_changing_a_revert_proposed_outcome_invalidates_review_fingerprint(
         unit="MWh",
         idempotency_key=uuid4(),
         reason="Revert invalid entry",
-        changes=[ProductionChange(slot10, slot11, saved["ids"][0], "revert")],
+        changes=[
+            ProductionChange(
+                slot10,
+                slot11,
+                saved["ids"][0],
+                "revert",
+                expected_revert_token=revert_token(case.plant, slot10),
+            )
+        ],
     )
     before = request_detail(Member(case.system.member), case.system.tenant.pk, request.pk)
     before_item = before["production_items"][0]
@@ -945,9 +971,27 @@ def test_member_revert_inbox_preserves_actual_bounds_for_half_hour_offset_and_pa
         idempotency_key=uuid4(),
         reason="Restore underlying readings",
         changes=[
-            ProductionChange(h09_30, h10_30, saved[0], "revert"),
-            ProductionChange(h11_30, h12, saved[1], "revert"),
-            ProductionChange(h12, h13, saved[2], "revert"),
+            ProductionChange(
+                h09_30,
+                h10_30,
+                saved[0],
+                "revert",
+                expected_revert_token=revert_token(case.plant, h09_30),
+            ),
+            ProductionChange(
+                h11_30,
+                h12,
+                saved[1],
+                "revert",
+                expected_revert_token=revert_token(case.plant, h11_30, minutes=30),
+            ),
+            ProductionChange(
+                h12,
+                h13,
+                saved[2],
+                "revert",
+                expected_revert_token=revert_token(case.plant, h12),
+            ),
         ],
     )
     detail = request_detail(Member(case.system.member), case.system.tenant.pk, request.pk)
@@ -1059,3 +1103,218 @@ def test_set_only_proposal_review_context_omits_proposed_and_revert_effective(
         "provider_intervals",
         "warnings",
     }
+
+
+def test_member_revert_proposal_refuses_when_settlement_changes_displayed_outcome(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    case = make_request_case(monkeypatch)
+    start, _ = local_day_bounds(DAY, case.system.binding.timezone)
+    h10 = start + timedelta(hours=10)
+    h11 = start + timedelta(hours=11)
+    h14 = start + timedelta(hours=14)
+    h14_30 = h14 + timedelta(minutes=30)
+    h15 = start + timedelta(hours=15)
+
+    conn = connect(case.plant, case.system.admin)
+    conn.settlement_plant_id = 77
+    conn.save(update_fields=("settlement_plant_id",))
+    case.plant.refresh_from_db()
+    cfg = case.plant.current_configuration
+    assert cfg is not None
+
+    realtime_job = EpiasCollectionJob.objects.create(
+        plant=case.plant,
+        connection=conn,
+        configuration=cfg,
+        connection_revision=conn.revision,
+        source_kind=EpiasSourceKind.REALTIME_GENERATION,
+        target_date=DAY,
+        provider_plant={"id": conn.provider_plant_id, "eic": conn.eic, "name": conn.name},
+        status=EpiasJobStatus.SUCCEEDED,
+        scheduled_for=NOW + timedelta(minutes=1),
+        available_at=NOW,
+    )
+    EpiasSnapshot.objects.create(
+        job=realtime_job,
+        connection=conn,
+        configuration=cfg,
+        attempt=1,
+        source_kind=EpiasSourceKind.REALTIME_GENERATION,
+        target_date=DAY,
+        provider_plant=realtime_job.provider_plant,
+        raw_payload={"items": []},
+        readings=hourly_readings(
+            ["3.0" if h == 10 else ("5.0" if h == 14 else None) for h in range(24)], DAY
+        ),
+        content_sha256="d" * 64,
+        collected_at=NOW,
+        available_at=NOW,
+    )
+    saved = change_production(
+        *case.scope(case.system.member),
+        configuration_id=cfg.pk,
+        unit="MWh",
+        changes=[
+            ProductionChange(h10, h11, None, "set", 5.0),
+            ProductionChange(h14, h14_30, None, "set", 1.5),
+            ProductionChange(h14_30, h15, None, "set", 1.7),
+        ],
+    )["ids"]
+
+    member_client = Client()
+    member_client.force_login(case.proposer)
+    prod_url = (
+        f"/api/tenants/{case.system.tenant.pk}/regions/{case.system.region.pk}"
+        f"/plants/{case.plant.pk}/production/"
+    )
+    req_url = (
+        f"/api/tenants/{case.system.tenant.pk}/regions/{case.system.region.pk}"
+        f"/plants/{case.plant.pk}/change-requests/production/"
+    )
+    preview = member_client.get(
+        prod_url,
+        {"start_date": DAY.isoformat(), "end_date": DAY.isoformat(), "native_intervals": "true"},
+    )
+    assert preview.status_code == 200
+    by_slot = {
+        (datetime.fromisoformat(row["starts_at"]), datetime.fromisoformat(row["ends_at"])): row
+        for row in preview.json()["intervals"]
+    }
+    token_prov3 = by_slot[(h10, h11)]["revert_effective"]["token"]
+    token_h14 = by_slot[(h14, h14_30)]["revert_effective"]["token"]
+    token_h14_30 = by_slot[(h14_30, h15)]["revert_effective"]["token"]
+    assert by_slot[(h14, h14_30)]["revert_effective"]["intervals"] == []
+    assert by_slot[(h14_30, h15)]["revert_effective"]["intervals"] == []
+
+    # Submitting both sibling half-hour reverts together with their single-interval empty tokens is
+    # refused because the submitted batch restores the 5.0 MWh meter hour instead of empty.
+    batch_mismatch = member_client.post(
+        req_url,
+        {
+            "configuration_id": cfg.pk,
+            "unit": "MWh",
+            "idempotency_key": str(uuid4()),
+            "reason": "Remove both halves",
+            "changes": [
+                {
+                    "starts_at": h14.isoformat(),
+                    "ends_at": h14_30.isoformat(),
+                    "expected_revision_id": saved[1],
+                    "action": "revert",
+                    "expected_revert_token": token_h14,
+                },
+                {
+                    "starts_at": h14_30.isoformat(),
+                    "ends_at": h15.isoformat(),
+                    "expected_revision_id": saved[2],
+                    "action": "revert",
+                    "expected_revert_token": token_h14_30,
+                },
+            ],
+        },
+        content_type="application/json",
+    )
+    assert batch_mismatch.status_code == 409, batch_mismatch.content
+    assert batch_mismatch.json()["code"] == "production_revision_changed"
+
+    # Settlement supplies 4.0 MWh for 10:00-11:00 between preview and submit.
+    settlement_job = EpiasCollectionJob.objects.create(
+        plant=case.plant,
+        connection=conn,
+        configuration=cfg,
+        connection_revision=conn.revision,
+        source_kind=EpiasSourceKind.SETTLEMENT_INJECTION,
+        target_date=DAY,
+        provider_plant={"id": conn.settlement_plant_id, "eic": conn.eic, "name": conn.name},
+        status=EpiasJobStatus.SUCCEEDED,
+        scheduled_for=NOW + timedelta(minutes=1),
+        available_at=NOW,
+    )
+    EpiasSnapshot.objects.create(
+        job=settlement_job,
+        connection=conn,
+        configuration=cfg,
+        attempt=1,
+        source_kind=EpiasSourceKind.SETTLEMENT_INJECTION,
+        target_date=DAY,
+        provider_plant=settlement_job.provider_plant,
+        raw_payload={"items": []},
+        readings=hourly_readings(["4.0" if h == 10 else None for h in range(24)], DAY),
+        content_sha256="e" * 64,
+        collected_at=NOW,
+        available_at=NOW,
+    )
+
+    stale = member_client.post(
+        req_url,
+        {
+            "configuration_id": cfg.pk,
+            "unit": "MWh",
+            "idempotency_key": str(uuid4()),
+            "reason": "Restore meter reading",
+            "changes": [
+                {
+                    "starts_at": h10.isoformat(),
+                    "ends_at": h11.isoformat(),
+                    "expected_revision_id": saved[0],
+                    "action": "revert",
+                    "expected_revert_token": token_prov3,
+                }
+            ],
+        },
+        content_type="application/json",
+    )
+    assert stale.status_code == 409, stale.content
+    assert stale.json()["code"] == "production_revision_changed"
+    assert not ChangeRequest.objects.exists()
+
+    # Reloading gives the 4.0 MWh settlement token; submission succeeds and idempotent replay holds.
+    refreshed = member_client.get(
+        prod_url,
+        {"start_date": DAY.isoformat(), "end_date": DAY.isoformat(), "native_intervals": "true"},
+    )
+    row10 = next(
+        row
+        for row in refreshed.json()["intervals"]
+        if datetime.fromisoformat(row["starts_at"]) == h10
+    )
+    token_sett4 = row10["revert_effective"]["token"]
+    assert token_sett4 != token_prov3
+
+    replay_key = str(uuid4())
+    fresh_body = {
+        "configuration_id": cfg.pk,
+        "unit": "MWh",
+        "idempotency_key": replay_key,
+        "reason": "Restore settlement reading",
+        "changes": [
+            {
+                "starts_at": h10.isoformat(),
+                "ends_at": h11.isoformat(),
+                "expected_revision_id": saved[0],
+                "action": "revert",
+                "expected_revert_token": token_sett4,
+            }
+        ],
+    }
+    created = member_client.post(req_url, fresh_body, content_type="application/json")
+    assert created.status_code == 201, created.content
+
+    EpiasSnapshot.objects.create(
+        job=settlement_job,
+        connection=conn,
+        configuration=cfg,
+        attempt=2,
+        source_kind=EpiasSourceKind.SETTLEMENT_INJECTION,
+        target_date=DAY,
+        provider_plant=settlement_job.provider_plant,
+        raw_payload={"items": []},
+        readings=hourly_readings(["4.5" if h == 10 else None for h in range(24)], DAY),
+        content_sha256="f" * 64,
+        collected_at=NOW,
+        available_at=NOW,
+    )
+    replayed = member_client.post(req_url, fresh_body, content_type="application/json")
+    assert replayed.status_code == 201, replayed.content
+    assert replayed.json()["id"] == created.json()["id"]

@@ -50,7 +50,7 @@ from tests.support.errors import raises_code
 from tests.support.incident_calibration import incident
 from tests.support.metering import PROVIDER_PLANT, FixtureClient, connect, disconnect
 from tests.support.plant_operations import make_plant, ready_run, saved_actuals
-from tests.support.production_changes import edit, provider, write
+from tests.support.production_changes import edit, provider, revert_token, write
 from tests.support.provisional_measurements import DAY, acquisition, hourly_readings
 from tests.support.settlement_calibration import settlement
 
@@ -86,7 +86,18 @@ def test_correction_survives_imports_and_revert_uses_latest_provider(
     unchanged = write(system, plant, [edit(slot, 4, revision_id=second)])
     assert unchanged["created"] == 0
     assert unchanged["ids"] == [second]
-    reverted = write(system, plant, [edit(slot, revision_id=second, action="revert")])["ids"][0]
+    reverted = write(
+        system,
+        plant,
+        [
+            edit(
+                slot,
+                revision_id=second,
+                action="revert",
+                expected_revert_token=revert_token(plant, slot),
+            )
+        ],
+    )["ids"][0]
     repeated = write(system, plant, [edit(slot, revision_id=reverted, action="revert")])
     assert repeated["created"] == 0
     assert repeated["ids"] == [reverted]
@@ -116,7 +127,18 @@ def test_as_of_correction_and_revert_preserve_old_measurements(
     monkeypatch.setattr(timezone, "now", lambda: NOW + timedelta(minutes=1))
     second = write(system, plant, [edit(start, 3, revision_id=first)])["ids"][0]
     monkeypatch.setattr(timezone, "now", lambda: NOW + timedelta(minutes=2))
-    write(system, plant, [edit(start, revision_id=second, action="revert")])
+    write(
+        system,
+        plant,
+        [
+            edit(
+                start,
+                revision_id=second,
+                action="revert",
+                expected_revert_token=revert_token(plant, start),
+            )
+        ],
+    )
     assert select_measurements(config, start, end, NOW)[0][0].energy_mwh == 2
     assert select_measurements(config, start, end, NOW + timedelta(minutes=1))[0][0].energy_mwh == 3
     assert select_measurements(config, start, end, NOW + timedelta(minutes=2))[0] == []
@@ -833,8 +855,18 @@ def test_reverting_a_correction_over_a_pre_meter_entry_restores_the_pre_meter_en
         system,
         plant,
         [
-            edit(slot10, revision_id=saved[0], action="revert"),
-            edit(slot11, revision_id=saved[1], action="revert"),
+            edit(
+                slot10,
+                revision_id=saved[0],
+                action="revert",
+                expected_revert_token=row10["revert_effective"]["token"],
+            ),
+            edit(
+                slot11,
+                revision_id=saved[1],
+                action="revert",
+                expected_revert_token=row11["revert_effective"]["token"],
+            ),
         ],
     )
     after = production_history(plant, start_date=DAY, end_date=DAY)
@@ -873,7 +905,18 @@ def test_reverting_a_correction_over_a_pre_meter_entry_restores_the_pre_meter_en
     watermark_before = ProductionObservation.objects.latest("pk").pk
     assert latest_measurement_day(cfg, day_end, NOW, watermark_before) == other_day
     rev_id = write(system, plant, [edit(other_slot, 5.0)])["ids"][0]
-    write(system, plant, [edit(other_slot, revision_id=rev_id, action="revert")])
+    write(
+        system,
+        plant,
+        [
+            edit(
+                other_slot,
+                revision_id=rev_id,
+                action="revert",
+                expected_revert_token=revert_token(plant, other_slot),
+            )
+        ],
+    )
     watermark_after = ProductionObservation.objects.latest("pk").pk
     assert latest_measurement_day(cfg, day_end, NOW, watermark_after) == other_day
 
@@ -980,7 +1023,18 @@ def test_preview_warns_when_boundary_active_correction_suppresses_straddling_pre
         plant,
         [edit(h10, 4.0), edit(h15, 4.1), edit(h17, 4.2)],
     )["ids"][2]
-    write(system, plant, [edit(h17, revision_id=rev_id, action="revert")])
+    write(
+        system,
+        plant,
+        [
+            edit(
+                h17,
+                revision_id=rev_id,
+                action="revert",
+                expected_revert_token=revert_token(plant, h17),
+            )
+        ],
+    )
 
     # Start boundary: previewing 11:30-12:00 warns because 10:00-11:00 suppresses 10:30-11:30.
     preview_start = preview_production(
@@ -1197,11 +1251,37 @@ def test_production_interval_output_reports_revert_effective_for_all_three_outco
         system,
         plant,
         [
-            edit(slot10, revision_id=saved[0], action="revert"),
-            edit(slot11, revision_id=saved[1], action="revert"),
-            edit(slot12, revision_id=saved[2], action="revert"),
-            edit(slot13, revision_id=saved[3], action="revert"),
-            edit(slot14, revision_id=saved[4], action="revert", minutes=30),
+            edit(
+                slot10,
+                revision_id=saved[0],
+                action="revert",
+                expected_revert_token=revert10["token"],
+            ),
+            edit(
+                slot11,
+                revision_id=saved[1],
+                action="revert",
+                expected_revert_token=revert11["token"],
+            ),
+            edit(
+                slot12,
+                revision_id=saved[2],
+                action="revert",
+                expected_revert_token=revert12["token"],
+            ),
+            edit(
+                slot13,
+                revision_id=saved[3],
+                action="revert",
+                expected_revert_token=revert13["token"],
+            ),
+            edit(
+                slot14,
+                revision_id=saved[4],
+                action="revert",
+                minutes=30,
+                expected_revert_token=revert14["token"],
+            ),
         ],
     )
     after_response = client.get(
@@ -1364,12 +1444,48 @@ def test_revert_effective_preserves_actual_bounds_for_half_hour_offset_and_parti
         system,
         plant,
         [
-            edit(h09_30, revision_id=saved[0], action="revert", minutes=60),
-            edit(h11_30, revision_id=saved[1], action="revert", minutes=30),
-            edit(h12, revision_id=saved[2], action="revert", minutes=60),
-            edit(h13, revision_id=saved[3], action="revert", minutes=30),
-            edit(h14, revision_id=saved[4], action="revert", minutes=30),
-            edit(h15, revision_id=saved[6], action="revert", minutes=30),
+            edit(
+                h09_30,
+                revision_id=saved[0],
+                action="revert",
+                minutes=60,
+                expected_revert_token=by_slot[(h09_30, h10_30)]["revert_effective"]["token"],
+            ),
+            edit(
+                h11_30,
+                revision_id=saved[1],
+                action="revert",
+                minutes=30,
+                expected_revert_token=by_slot[(h11_30, h12)]["revert_effective"]["token"],
+            ),
+            edit(
+                h12,
+                revision_id=saved[2],
+                action="revert",
+                minutes=60,
+                expected_revert_token=by_slot[(h12, h13)]["revert_effective"]["token"],
+            ),
+            edit(
+                h13,
+                revision_id=saved[3],
+                action="revert",
+                minutes=30,
+                expected_revert_token=by_slot[(h13, h13_30)]["revert_effective"]["token"],
+            ),
+            edit(
+                h14,
+                revision_id=saved[4],
+                action="revert",
+                minutes=30,
+                expected_revert_token=by_slot[(h14, h14_30)]["revert_effective"]["token"],
+            ),
+            edit(
+                h15,
+                revision_id=saved[6],
+                action="revert",
+                minutes=30,
+                expected_revert_token=by_slot[(h15, h15_30)]["revert_effective"]["token"],
+            ),
         ],
     )
     after = client.get(
@@ -1523,3 +1639,203 @@ def test_production_history_31_day_revert_preview_preserves_boundary_and_half_ho
     assert last_outcome is not None
     assert len(last_outcome["intervals"]) == 1
     assert last_outcome["intervals"][0]["energy_mwh"] == pytest.approx(1.0 + 743 * 0.001)
+
+
+def test_direct_undo_refuses_when_settlement_changes_displayed_outcome_and_preserves_replay(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
+    system, plant = make_plant(monkeypatch, label="s3-direct-undo")
+    start, _ = local_day_bounds(DAY, system.binding.timezone)
+    h10 = start + timedelta(hours=10)
+    h11 = start + timedelta(hours=11)
+
+    conn = connect(plant, system.admin)
+    conn.settlement_plant_id = 77
+    conn.save(update_fields=("settlement_plant_id",))
+    plant.refresh_from_db()
+    cfg = _current_cfg(plant)
+
+    realtime_job = EpiasCollectionJob.objects.create(
+        plant=plant,
+        connection=conn,
+        configuration=cfg,
+        connection_revision=conn.revision,
+        source_kind=EpiasSourceKind.REALTIME_GENERATION,
+        target_date=DAY,
+        provider_plant={"id": conn.provider_plant_id, "eic": conn.eic, "name": conn.name},
+        status=EpiasJobStatus.SUCCEEDED,
+        scheduled_for=NOW + timedelta(minutes=1),
+        available_at=NOW,
+    )
+    EpiasSnapshot.objects.create(
+        job=realtime_job,
+        connection=conn,
+        configuration=cfg,
+        attempt=1,
+        source_kind=EpiasSourceKind.REALTIME_GENERATION,
+        target_date=DAY,
+        provider_plant=realtime_job.provider_plant,
+        raw_payload={"items": []},
+        readings=hourly_readings(["3.0" if h == 10 else None for h in range(24)], DAY),
+        content_sha256="a" * 64,
+        collected_at=NOW,
+        available_at=NOW,
+    )
+    rev = write(system, plant, [edit(h10, 5.0)])["ids"][0]
+
+    client, base = _production_api(system, plant)
+    preview = client.get(
+        base,
+        {"start_date": DAY.isoformat(), "end_date": DAY.isoformat(), "native_intervals": "true"},
+    )
+    assert preview.status_code == 200
+    row10 = next(
+        row
+        for row in preview.json()["intervals"]
+        if datetime.fromisoformat(row["starts_at"]) == h10
+    )
+    assert row10["revert_effective"]["intervals"][0]["energy_mwh"] == 3.0
+    assert row10["revert_effective"]["intervals"][0]["provisional"] is True
+    token_prov3 = row10["revert_effective"]["token"]
+
+    # Settlement supplies 4.0 MWh for 10:00-11:00 while the correction revision stays the same.
+    settlement_job = EpiasCollectionJob.objects.create(
+        plant=plant,
+        connection=conn,
+        configuration=cfg,
+        connection_revision=conn.revision,
+        source_kind=EpiasSourceKind.SETTLEMENT_INJECTION,
+        target_date=DAY,
+        provider_plant={"id": conn.settlement_plant_id, "eic": conn.eic, "name": conn.name},
+        status=EpiasJobStatus.SUCCEEDED,
+        scheduled_for=NOW + timedelta(minutes=1),
+        available_at=NOW,
+    )
+    EpiasSnapshot.objects.create(
+        job=settlement_job,
+        connection=conn,
+        configuration=cfg,
+        attempt=1,
+        source_kind=EpiasSourceKind.SETTLEMENT_INJECTION,
+        target_date=DAY,
+        provider_plant=settlement_job.provider_plant,
+        raw_payload={"items": []},
+        readings=hourly_readings(["4.0" if h == 10 else None for h in range(24)], DAY),
+        content_sha256="b" * 64,
+        collected_at=NOW,
+        available_at=NOW,
+    )
+
+    # Submitting with the stale provisional 3 MWh token is refused and writes nothing.
+    stale_payload = {
+        "configuration_id": cfg.pk,
+        "unit": "MWh",
+        "changes": [
+            {
+                "starts_at": h10.isoformat(),
+                "ends_at": h11.isoformat(),
+                "expected_revision_id": rev,
+                "action": "revert",
+                "expected_revert_token": token_prov3,
+            }
+        ],
+    }
+    stale = client.post(base + "changes/", stale_payload, content_type="application/json")
+    assert stale.status_code == 409, stale.content
+    assert stale.json()["code"] == "production_revision_changed"
+    assert ProductionObservation.objects.get(pk=rev).is_current is True
+
+    # Reloading shows settlement 4.0 MWh and a fresh token; confirming succeeds.
+    refreshed = client.get(
+        base,
+        {"start_date": DAY.isoformat(), "end_date": DAY.isoformat(), "native_intervals": "true"},
+    )
+    row10_after = next(
+        row
+        for row in refreshed.json()["intervals"]
+        if datetime.fromisoformat(row["starts_at"]) == h10
+    )
+    assert row10_after["revert_effective"]["intervals"][0]["energy_mwh"] == 4.0
+    assert row10_after["revert_effective"]["intervals"][0]["provisional"] is False
+    token_sett4 = row10_after["revert_effective"]["token"]
+    assert token_sett4 != token_prov3
+
+    fresh_payload = {
+        "configuration_id": cfg.pk,
+        "unit": "MWh",
+        "changes": [
+            {
+                "starts_at": h10.isoformat(),
+                "ends_at": h11.isoformat(),
+                "expected_revision_id": rev,
+                "action": "revert",
+                "expected_revert_token": token_sett4,
+            }
+        ],
+    }
+    applied = client.post(base + "changes/", fresh_payload, content_type="application/json")
+    assert applied.status_code == 200, applied.content
+    assert select_measurements(cfg, h10, h11, NOW)[0][0].energy_mwh == 4.0
+
+    # Another settlement reading arriving after the write must not break replay of the applied undo.
+    EpiasSnapshot.objects.create(
+        job=settlement_job,
+        connection=conn,
+        configuration=cfg,
+        attempt=2,
+        source_kind=EpiasSourceKind.SETTLEMENT_INJECTION,
+        target_date=DAY,
+        provider_plant=settlement_job.provider_plant,
+        raw_payload={"items": []},
+        readings=hourly_readings(["4.5" if h == 10 else None for h in range(24)], DAY),
+        content_sha256="c" * 64,
+        collected_at=NOW,
+        available_at=NOW,
+    )
+    replayed = client.post(base + "changes/", fresh_payload, content_type="application/json")
+    assert replayed.status_code == 200, replayed.content
+    assert replayed.json() == applied.json()
+    assert ProductionObservation.objects.filter(plant=plant).count() == 2
+
+    # Missing token on revert and unexpected token on set are rejected at the HTTP boundary.
+    missing_token = client.post(
+        base + "changes/",
+        {
+            "configuration_id": cfg.pk,
+            "unit": "MWh",
+            "changes": [
+                {
+                    "starts_at": h10.isoformat(),
+                    "ends_at": h11.isoformat(),
+                    "expected_revision_id": rev,
+                    "action": "revert",
+                }
+            ],
+        },
+        content_type="application/json",
+    )
+    assert missing_token.status_code == 400
+    extra_token = client.post(
+        base + "changes/",
+        {
+            "configuration_id": cfg.pk,
+            "unit": "MWh",
+            "changes": [
+                {
+                    "starts_at": h10.isoformat(),
+                    "ends_at": h11.isoformat(),
+                    "expected_revision_id": applied.json()["ids"][0],
+                    "action": "set",
+                    "energy": 5.5,
+                    "expected_revert_token": token_sett4,
+                }
+            ],
+        },
+        content_type="application/json",
+    )
+    assert extra_token.status_code == 400
+    # Python boundary also refuses a writing revert without expected_revert_token.
+    rev2 = write(system, plant, [edit(h10, 6.0, revision_id=applied.json()["ids"][0])])["ids"][0]
+    with pytest.raises(ValidationError):
+        write(system, plant, [edit(h10, revision_id=rev2, action="revert")])

@@ -512,10 +512,16 @@ class ProductionChangeRow(InputSerializer):
         choices=ObservationQuality.choices, default=ObservationQuality.VALID
     )
     source = serializers.CharField(max_length=200, default="operator")  # type: ignore[assignment]
+    expected_revert_token = serializers.CharField(max_length=100, required=False, allow_blank=False)
 
     def validate(self, attrs: dict[str, Any]) -> dict[str, Any]:
-        if attrs["action"] == ProductionChangeAction.SET and "energy" not in attrs:
-            raise serializers.ValidationError({"energy": ENTER_A_VALUE})
+        if attrs["action"] == ProductionChangeAction.SET:
+            if "energy" not in attrs:
+                raise serializers.ValidationError({"energy": ENTER_A_VALUE})
+            if "expected_revert_token" in attrs:
+                raise serializers.ValidationError({"expected_revert_token": [UNEXPECTED]})
+        elif "expected_revert_token" not in attrs:
+            raise serializers.ValidationError({"expected_revert_token": [UNEXPECTED]})
         return attrs
 
 

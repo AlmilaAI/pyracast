@@ -63,7 +63,14 @@ def digest(value: object) -> str:
     return hashlib.sha256(encoded.encode()).hexdigest()
 
 
-def production_changes(request: ChangeRequest) -> list[ProductionChange]:
+def production_changes(
+    request: ChangeRequest, reviewed_items: list[dict[str, Any]] | None = None
+) -> list[ProductionChange]:
+    tokens = {
+        row["id"]: row["revert_effective"]["token"]
+        for row in (reviewed_items or ())
+        if row.get("revert_effective") is not None
+    }
     return [
         ProductionChange(
             row.starts_at,
@@ -73,6 +80,7 @@ def production_changes(request: ChangeRequest) -> list[ProductionChange]:
             row.energy_mwh,
             row.quality,
             row.source,
+            expected_revert_token=tokens.get(row.pk),
         )
         for row in request.production_items.order_by("starts_at", "pk")
     ]

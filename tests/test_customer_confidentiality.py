@@ -228,6 +228,7 @@ CUSTOMER_FIELDS = {
     "expected_member_set",
     "expected_revision",
     "expected_revision_id",
+    "expected_revert_token",
     "expected_version",
     "expires_at",
     "export_limit_mw",
@@ -1505,7 +1506,15 @@ def test_revert_effective_carries_only_the_post_undo_value_and_source(
         unit="MWh",
         idempotency_key=uuid4(),
         reason="Restore earlier value",
-        changes=[ProductionChange(slot09, slot10, saved_revisions[0], "revert")],
+        changes=[
+            ProductionChange(
+                slot09,
+                slot10,
+                saved_revisions[0],
+                "revert",
+                expected_revert_token=by_slot[(slot09, slot10)]["token"],
+            )
+        ],
     )
     inbox_path = f"/api/tenants/{system.tenant.pk}/change-requests/{proposal.pk}/"
     for role, user in (("admin", system.member), ("viewer", case.proposer)):

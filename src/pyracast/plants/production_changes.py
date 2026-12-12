@@ -24,6 +24,8 @@ from pyracast.plants.events import record_plant_event
 from pyracast.plants.forecasting import power_ceiling_mw
 from pyracast.plants.measurements import (
     Measurement,
+    combine_with_incidents,
+    revert_outcome,
     select_measurements,
     select_provider_measurements,
 )
@@ -84,6 +86,7 @@ class ProductionChange:
     energy: float = 0
     quality: str = ObservationQuality.VALID
     source: str = "operator"
+    expected_revert_token: str | None = None
 
 
 @dataclass(frozen=True)
@@ -358,6 +361,36 @@ def _audit(
     }
 
 
+def verify_revert_outcomes(
+    configuration: PlantConfiguration,
+    prepared: list[PreparedChange],
+    changes: list[ProductionChange],
+) -> None:
+    """Confirm each writing revert matches the current post-undo outcome for the submitted batch."""
+    reverts = [
+        (change, row)
+        for change, row in zip(changes, prepared, strict=True)
+        if row.reverted and row.writes
+    ]
+    if not reverts:
+        return
+    now = timezone.now()
+    start, end = _hour_span(prepared)
+    manual_after = effective_manual_after_changes(configuration, start, end, now, prepared)
+    providers = select_provider_measurements(configuration, start, end, now)[0]
+    effective_after = combine_with_incidents(configuration, start, end, now, manual_after, providers)
+    for change, row in reverts:
+        if change.expected_revert_token is None:
+            raise ValidationError(UNEXPECTED)
+        overlapping = [
+            value
+            for value in effective_after
+            if value.starts_at < row.ends_at and value.ends_at > row.starts_at
+        ]
+        if change.expected_revert_token != revert_outcome(overlapping)["token"]:
+            raise ConflictError(ErrorCode.PRODUCTION_REVISION_CHANGED)
+
+
 def change_production(
     access: WorkspaceAccess,
     tenant_id: int,
@@ -378,6 +411,7 @@ def change_production(
             tenant_id, region_id, plant_id, configuration_id
         )
         prepared = prepare_production_changes(configuration, unit, changes)
+        verify_revert_outcomes(configuration, prepared, changes)
         writes = [row for row in prepared if row.writes]
         if not confirm_implausible and capacity_warnings(configuration, writes):
             raise DomainError(ErrorCode.PRODUCTION_IMPLAUSIBLE, field="changes")
