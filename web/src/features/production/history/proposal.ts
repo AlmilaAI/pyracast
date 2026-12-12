@@ -1,5 +1,5 @@
 import { ApiError } from "@/lib/api/errors";
-import type { Quality, RevertOutcome } from "@/lib/production";
+import type { Quality } from "@/lib/production";
 import type { components } from "@/lib/schema";
 import { intervalKey, type Interval } from "./model";
 
@@ -12,7 +12,7 @@ export type StagedChange = {
     expectedRevision: number | null;
 } & (
     | { action: "set"; energy: number; quality: Quality }
-    | { action: "revert"; outcome: RevertOutcome }
+    | { action: "revert"; revertEffective: Interval["revert_effective"] }
 );
 
 export type Refusal = { key: string; message: string };
@@ -54,7 +54,7 @@ export function unstageChange(items: readonly StagedChange[], key: string) {
     return items.filter((item) => item.key !== key);
 }
 
-// A staged change that can no longer be sent: its interval left the day, cannot be staged any more or has a newer revision.
+// A staged change that can no longer be sent: its interval left the day, cannot be staged any more, has a newer revision, or its post-undo outcome changed.
 export function changedSinceStaged(
     items: readonly StagedChange[],
     rows: readonly Interval[],
@@ -67,7 +67,10 @@ export function changedSinceStaged(
                 return (
                     !row ||
                     !canStage(row, item.action) ||
-                    row.revision_id !== item.expectedRevision
+                    row.revision_id !== item.expectedRevision ||
+                    (item.action === "revert" &&
+                        (row.revert_effective?.token ?? null) !==
+                            (item.revertEffective?.token ?? null))
                 );
             })
             .map((item) => item.key),
@@ -83,7 +86,13 @@ export function proposalChanges(items: readonly StagedChange[]): ChangeRow[] {
         action: item.action,
         ...(item.action === "set"
             ? { energy: item.energy, quality: item.quality, source: "operator" }
-            : { quality: "valid", source: "operator" }),
+            : {
+                  quality: "valid",
+                  source: "operator",
+                  ...(item.revertEffective?.token !== undefined && {
+                      expected_revert_token: item.revertEffective.token,
+                  }),
+              }),
     }));
 }
 

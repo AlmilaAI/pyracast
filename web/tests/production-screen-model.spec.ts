@@ -1010,6 +1010,7 @@ test("rows of a day reconcile the editor by the viewer's access", () => {
         quality: "valid",
         opened: { energy: "2", quality: "valid" },
         expectedRevision: null,
+        revertEffective: null,
     };
     const closed: Editor = { status: "closed" };
     const rows = [row(DAY, 8)];
@@ -1168,10 +1169,24 @@ test("an answer to a repeat decides the write whose answer was lost unless it is
 });
 
 test("a revert whose answer was lost can be sent again after the rows show it applied", () => {
+    const initialOutcome = {
+        intervals: [
+            {
+                starts_at: adminRows(DAY)[1]!.starts_at,
+                ends_at: adminRows(DAY)[1]!.ends_at,
+                energy_mwh: 2,
+                quality: "valid" as const,
+                source_kind: "meter" as const,
+                provisional: false,
+            },
+        ],
+        token: "v1:meter-2",
+    };
     const rows = adminRows(DAY).map((row) => ({
         ...row,
         revision_id: 3,
         can_revert: true,
+        revert_effective: initialOutcome,
     }));
     const opened = apply(
         { screen: initialScreen(DAY, "direct"), rows },
@@ -1183,6 +1198,7 @@ test("a revert whose answer was lost can be sent again after the rows show it ap
         ...row,
         revision_id: 4,
         can_revert: false,
+        revert_effective: null,
     }));
     const again = apply(
         {
@@ -1198,7 +1214,11 @@ test("a revert whose answer was lost can be sent again after the rows show it ap
     expect(again.screen.editor).toMatchObject({
         status: "saving",
         expectedRevision: 3,
-        write: { action: "revert" },
+        revertEffective: initialOutcome,
+        write: {
+            action: "revert",
+            change: { expected_revert_token: "v1:meter-2" },
+        },
     });
     const fresh = apply(
         { screen: initialScreen(DAY, "direct"), rows: reverted },
@@ -1206,6 +1226,86 @@ test("a revert whose answer was lost can be sent again after the rows show it ap
         { type: "save", row: reverted[1]!, action: "revert" },
     );
     expect(fresh.screen.editor.status).toBe("editing");
+});
+
+test("reloading after a revert refusal refreshes the displayed post-undo outcome and token", () => {
+    const firstRow = adminRows(DAY)[1]!;
+    const before = {
+        intervals: [
+            {
+                starts_at: firstRow.starts_at,
+                ends_at: firstRow.ends_at,
+                energy_mwh: 2,
+                quality: "valid" as const,
+                source_kind: "meter" as const,
+                provisional: true,
+            },
+        ],
+        token: "v1:provisional-2",
+    };
+    const after = {
+        intervals: [
+            {
+                starts_at: firstRow.starts_at,
+                ends_at: firstRow.ends_at,
+                energy_mwh: 3,
+                quality: "valid" as const,
+                source_kind: "meter" as const,
+                provisional: false,
+            },
+        ],
+        token: "v1:settlement-3",
+    };
+    const rowsBefore = adminRows(DAY).map((row) => ({
+        ...row,
+        revision_id: 3,
+        can_revert: true,
+        revert_effective: before,
+    }));
+    const refused = apply(
+        { screen: initialScreen(DAY, "direct"), rows: rowsBefore },
+        { type: "open", row: rowsBefore[1]! },
+        { type: "save", row: rowsBefore[1]!, action: "revert" },
+        {
+            type: "saveFailed",
+            error: new ApiError("Production changed.", { status: 409 }),
+            implausible: false,
+        },
+    );
+    const rowsAfter = rowsBefore.map((row) => ({
+        ...row,
+        revert_effective: after,
+    }));
+    const reloaded = apply(refused, { type: "reload" });
+    const read: Step = {
+        rows: rowsAfter,
+        screen: reduceScreen(reloaded.screen, {
+            type: "rowsLoaded",
+            day: DAY,
+            history: history(rowsAfter),
+        }),
+    };
+    expect(read.screen.editor).toMatchObject({
+        status: "editing",
+        reloaded: true,
+        expectedRevision: 3,
+        revertEffective: after,
+    });
+    const confirmed = apply(read, {
+        type: "save",
+        row: rowsAfter[1]!,
+        action: "revert",
+    });
+    expect(confirmed.screen.editor).toMatchObject({
+        status: "saving",
+        write: {
+            action: "revert",
+            change: {
+                expected_revision_id: 3,
+                expected_revert_token: "v1:settlement-3",
+            },
+        },
+    });
 });
 
 const lostSet = (revision: number) => {

@@ -188,7 +188,12 @@
         "save_value": "Save {energy} MWh ({quality})",
         "remove_correction_interval": "Remove entered value for {interval}",
         "revert_earlier_entered": "When removed, the value entered earlier applies: {value}.",
+        "revert_earlier_entered_interval": "When removed, the value entered earlier for {interval} applies: {value}.",
         "revert_meter": "When removed, the meter reading applies: {value}.",
+        "revert_meter_interval": "When removed, the meter reading for {interval} applies: {value}.",
+        "revert_multiple": "When removed, these values apply: {items}.",
+        "revert_item_earlier_entered": "{interval} (entered earlier: {value})",
+        "revert_item_meter": "{interval} (meter reading: {value})",
         "revert_none": "When removed, no value remains for this interval.",
         "settlement_title": "Settlement (UEVM)",
         "file": "actual-production"

@@ -94,38 +94,104 @@ test("intervals match by instant, not by their offset spelling", () => {
     ).toBe(false);
 });
 
-test("revertOutcome classifies the post-undo value as earlier entered, meter reading, or none", () => {
+test("revertOutcome classifies exact, bounded, multiple and empty post-undo outcomes", () => {
+    const hour = {
+        starts_at: "2026-11-09T08:00:00Z",
+        ends_at: "2026-11-09T09:00:00Z",
+    };
+    const halfHour = {
+        starts_at: "2026-11-09T10:00:00Z",
+        ends_at: "2026-11-09T10:30:00Z",
+    };
+    const offsetHour = {
+        starts_at: "2026-11-09T09:30:00Z",
+        ends_at: "2026-11-09T10:30:00Z",
+    };
     expect(
-        revertOutcome({
-            energy_mwh: 2,
-            quality: "valid",
-            source: "operator",
-            source_kind: "manual",
-            provisional: false,
-            aggregated: false,
-        }),
+        revertOutcome(
+            {
+                intervals: [
+                    {
+                        starts_at: "2026-11-09T11:00:00+03:00",
+                        ends_at: "2026-11-09T12:00:00+03:00",
+                        energy_mwh: 2,
+                        quality: "valid",
+                        source_kind: "earlier_entered",
+                        provisional: false,
+                    },
+                ],
+                token: "v1:earlier",
+            },
+            hour,
+        ),
     ).toEqual({ kind: "earlier_entered", energy: 2 });
     expect(
-        revertOutcome({
-            energy_mwh: 3,
-            quality: "valid",
-            source: "epias",
-            source_kind: "settlement_injection",
-            provisional: false,
-            aggregated: false,
-        }),
+        revertOutcome(
+            {
+                intervals: [
+                    {
+                        ...hour,
+                        energy_mwh: 3,
+                        quality: "valid",
+                        source_kind: "meter",
+                        provisional: false,
+                    },
+                ],
+                token: "v1:meter",
+            },
+            hour,
+        ),
     ).toEqual({ kind: "meter", energy: 3 });
+    const widerMeter = {
+        starts_at: "2026-11-09T10:00:00Z",
+        ends_at: "2026-11-09T11:00:00Z",
+        energy_mwh: 3.5,
+        quality: "valid" as const,
+        source_kind: "meter" as const,
+        provisional: true,
+    };
     expect(
-        revertOutcome({
-            energy_mwh: 3.5,
-            quality: "valid",
-            source: "epias",
-            source_kind: "realtime_generation",
-            provisional: true,
-            aggregated: false,
-        }),
-    ).toEqual({ kind: "meter", energy: 3.5 });
-    expect(revertOutcome(null)).toEqual({ kind: "none" });
+        revertOutcome({ intervals: [widerMeter], token: "v1:wider" }, halfHour),
+    ).toEqual({ kind: "bounded", entry: widerMeter });
+    const partialEarlier = {
+        starts_at: "2026-11-09T08:00:00Z",
+        ends_at: "2026-11-09T08:30:00Z",
+        energy_mwh: 1.25,
+        quality: "valid" as const,
+        source_kind: "earlier_entered" as const,
+        provisional: false,
+    };
+    expect(
+        revertOutcome(
+            { intervals: [partialEarlier], token: "v1:partial" },
+            hour,
+        ),
+    ).toEqual({ kind: "bounded", entry: partialEarlier });
+    const twoMeters = [
+        {
+            starts_at: "2026-11-09T09:00:00Z",
+            ends_at: "2026-11-09T10:00:00Z",
+            energy_mwh: 3,
+            quality: "valid" as const,
+            source_kind: "meter" as const,
+            provisional: false,
+        },
+        {
+            starts_at: "2026-11-09T10:00:00Z",
+            ends_at: "2026-11-09T11:00:00Z",
+            energy_mwh: 4,
+            quality: "valid" as const,
+            source_kind: "meter" as const,
+            provisional: false,
+        },
+    ];
+    expect(
+        revertOutcome({ intervals: twoMeters, token: "v1:two" }, offsetHour),
+    ).toEqual({ kind: "multiple", entries: twoMeters });
+    expect(revertOutcome({ intervals: [], token: "v1:empty" }, hour)).toEqual({
+        kind: "none",
+    });
+    expect(revertOutcome(null, hour)).toEqual({ kind: "none" });
 });
 
 test("only an implausible-value refusal offers to save anyway", () => {

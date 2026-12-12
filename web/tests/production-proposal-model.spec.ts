@@ -64,7 +64,11 @@ test("a staged change becomes a change row of one request", () => {
     expect(
         proposalChanges([
             staged(8, { expectedRevision: 4, energy: 0.75, quality: "outage" }),
-            staged(9, { action: "revert", expectedRevision: 5 }),
+            staged(9, {
+                action: "revert",
+                expectedRevision: 5,
+                revertEffective: { intervals: [], token: "v1:empty" },
+            }),
         ]),
     ).toEqual([
         {
@@ -83,6 +87,7 @@ test("a staged change becomes a change row of one request", () => {
             action: "revert",
             quality: "valid",
             source: "operator",
+            expected_revert_token: "v1:empty",
         },
     ]);
 });
@@ -91,26 +96,53 @@ test("a staged change whose interval moved on since staging is named", () => {
     const items = [
         staged(8),
         staged(9, { expectedRevision: 3 }),
-        staged(10, { action: "revert", expectedRevision: 6 }),
+        staged(10, {
+            action: "revert",
+            expectedRevision: 6,
+            revertEffective: { intervals: [], token: "v1:empty" },
+        }),
         staged(11),
         staged(12),
+        staged(13, {
+            action: "revert",
+            expectedRevision: 8,
+            revertEffective: { intervals: [], token: "v1:before" },
+        }),
     ];
     const rows = [
         row(8),
         row(9, { revision_id: 4 }),
         row(10, { revision_id: 6, can_propose_revert: false }),
         row(11, { can_propose: false }),
+        row(13, {
+            revision_id: 8,
+            can_propose_revert: true,
+            revert_effective: { intervals: [], token: "v1:after" },
+        }),
     ];
     expect([...changedSinceStaged(items, rows)]).toEqual([
         items[1]!.key,
         items[2]!.key,
         items[3]!.key,
         items[4]!.key,
+        items[5]!.key,
     ]);
     expect(
         changedSinceStaged(
-            [staged(10, { action: "revert", expectedRevision: 6 })],
-            [row(10, { revision_id: 6, can_propose_revert: true })],
+            [
+                staged(10, {
+                    action: "revert",
+                    expectedRevision: 6,
+                    revertEffective: { intervals: [], token: "v1:same" },
+                }),
+            ],
+            [
+                row(10, {
+                    revision_id: 6,
+                    can_propose_revert: true,
+                    revert_effective: { intervals: [], token: "v1:same" },
+                }),
+            ],
         ).size,
     ).toBe(0);
 });

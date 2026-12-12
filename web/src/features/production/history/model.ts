@@ -20,6 +20,7 @@ export type Draft = {
     // The values the editor opened with, never a refreshed row.
     opened: { energy: string; quality: Quality };
     expectedRevision: number | null;
+    revertEffective: Interval["revert_effective"];
     attempt?: Write;
 };
 

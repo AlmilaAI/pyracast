@@ -7,6 +7,7 @@ import { ApiError, UnconfirmedError } from "@/lib/api/errors";
 import type { Vocabulary } from "@/lib/vocabulary";
 import { useFormat } from "@/lib/format/use-format";
 import { serverTrim, useAttempt } from "@/lib/idempotency";
+import { revertOutcome } from "@/lib/production";
 import { ControlField, UnconfirmedNotice, WriteFailure } from "@/ui/form";
 import { useRevertOutcomeText } from "@/ui/revert-outcome";
 import { Notice } from "@/ui/ui";
@@ -49,7 +50,7 @@ export function ProposalDraft({
     controls: Controls;
     // The rows of the shown day.
     rows: Interval[] | undefined;
-    intervalLabel: (item: StagedChange) => string;
+    intervalLabel: (bounds: Pick<Interval, "starts_at" | "ends_at">) => string;
     // Applies an event to the screen and returns the next state, or null when the event is refused.
     request: (event: ScreenEvent) => Screen | null;
     onEvent: (event: ScreenEvent) => void;
@@ -164,7 +165,13 @@ export function ProposalDraft({
                             </span>
                             {item.action === "revert" && (
                                 <span className="fine">
-                                    {revertText(item.outcome)}
+                                    {revertText(
+                                        revertOutcome(
+                                            item.revertEffective,
+                                            item,
+                                        ),
+                                        intervalLabel,
+                                    )}
                                 </span>
                             )}
                             {controls.stale.has(item.key) && (

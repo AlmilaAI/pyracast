@@ -186,13 +186,22 @@ export function ProductionHistory({
     const hasValues = rows.some((row) => row.effective != null);
     const time = format.intervals(
         history?.timezone ?? timezone,
-        rows.flatMap((row) =>
-            [
+        [
+            ...rows.flatMap((row) => [
                 row,
                 ...row.provider_originals,
                 ...row.previous_configuration_observations,
-            ].map((bounds) => [bounds.starts_at, bounds.ends_at] as const),
-        ),
+                ...(row.revert_effective?.intervals ?? []),
+            ]),
+            ...(editor.status !== "closed"
+                ? (editor.revertEffective?.intervals ?? [])
+                : []),
+            ...(draft?.items.flatMap<Bounds>((item) =>
+                item.action === "revert"
+                    ? [item, ...(item.revertEffective?.intervals ?? [])]
+                    : [item],
+            ) ?? []),
+        ].map((bounds) => [bounds.starts_at, bounds.ends_at] as const),
     );
     const intervalLabel = (row: Bounds) =>
         `${time(row.starts_at)}–${time(row.ends_at)}`;
@@ -535,7 +544,7 @@ export function ProductionHistory({
                                     <IntervalEditor
                                         row={row}
                                         editor={editor}
-                                        interval={intervalLabel(row)}
+                                        intervalLabel={intervalLabel}
                                         canManage={canManage}
                                         staged={staged.has(intervalKey(row))}
                                         saving={saving}

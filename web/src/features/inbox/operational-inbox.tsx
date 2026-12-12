@@ -9,7 +9,11 @@ import { serverTrim, useAttempt } from "@/lib/idempotency";
 import { MISSING } from "@/lib/format/number";
 import { isPartial, type Effect } from "@/lib/outages";
 import { useFormat } from "@/lib/format/use-format";
-import { qualityOf, revertOutcome } from "@/lib/production";
+import {
+    qualityOf,
+    revertOutcome,
+    type RevertInterval,
+} from "@/lib/production";
 import type { components } from "@/lib/schema";
 import {
     ActionForm,
@@ -670,6 +674,16 @@ function ProductionProposal({
     const revertText = useRevertOutcomeText();
     const ValueHeading = Heading === "h3" ? "h4" : "h5";
     const evidenceTime = (value: string) => format.zonedTime(value, timezone);
+    const time = format.intervals(
+        timezone,
+        [
+            row,
+            ...(row.provider_intervals ?? []),
+            ...(row.revert_effective?.intervals ?? []),
+        ].map((bounds) => [bounds.starts_at, bounds.ends_at] as const),
+    );
+    const intervalLabel = (bounds: { starts_at: string; ends_at: string }) =>
+        `${time(bounds.starts_at)}–${time(bounds.ends_at)}`;
     return (
         <section className="proposal-comparison">
             <Heading>
@@ -680,7 +694,10 @@ function ProductionProposal({
                 <>
                     <p>{t("revert")}</p>
                     <p className="fine">
-                        {revertText(revertOutcome(row.proposed))}
+                        {revertText(
+                            revertOutcome(row.revert_effective, row),
+                            intervalLabel,
+                        )}
                     </p>
                 </>
             )}
@@ -693,7 +710,17 @@ function ProductionProposal({
                 </div>
                 <div>
                     <ValueHeading>{t("proposed")}</ValueHeading>
-                    <ReadingValue value={row.proposed} />
+                    {row.proposed ? (
+                        <ReadingValue value={row.proposed} />
+                    ) : row.action === "revert" &&
+                      row.revert_effective?.intervals.length ? (
+                        <RevertReadings
+                            intervals={row.revert_effective.intervals}
+                            intervalLabel={intervalLabel}
+                        />
+                    ) : (
+                        <ReadingValue value={null} />
+                    )}
                 </div>
             </div>
             <p className="fine">
@@ -735,6 +762,37 @@ function ProductionProposal({
                 </details>
             )}
         </section>
+    );
+}
+
+function RevertReadings({
+    intervals,
+    intervalLabel,
+}: {
+    intervals: readonly RevertInterval[];
+    intervalLabel: (bounds: { starts_at: string; ends_at: string }) => string;
+}) {
+    const t = useTranslations("ChangeRequests");
+    const format = useFormat();
+    const label = useLabel();
+    return (
+        <>
+            {intervals.map((entry) => (
+                <div key={`${entry.starts_at}:${entry.ends_at}`}>
+                    <p className="fine">{intervalLabel(entry)}</p>
+                    <p className="proposal-energy">
+                        {format.recordedQuantity(entry.energy_mwh, "MWh")}
+                    </p>
+                    <p>
+                        {label("ObservationQuality", qualityOf(entry.quality))}{" "}
+                        ·{" "}
+                        {entry.source_kind === "earlier_entered"
+                            ? t("manual")
+                            : t("provider")}
+                    </p>
+                </div>
+            ))}
+        </>
     );
 }
 

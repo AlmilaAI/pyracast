@@ -2861,6 +2861,7 @@ export interface components {
             quality?: components["schemas"]["ObservationQualityEnum"];
             /** @default operator */
             source?: string;
+            expected_revert_token?: string;
         };
         ProductionCommitInput: {
             configuration_id: number;
@@ -2928,7 +2929,7 @@ export interface components {
             revision_id: number | null;
             effective: components["schemas"]["ProductionValueOutput"] | null;
             revert_effective:
-                components["schemas"]["ProductionValueOutput"] | null;
+                components["schemas"]["RevertOutcomeOutput"] | null;
             provider_originals: components["schemas"]["ProductionProviderOutput"][];
             can_edit: boolean;
             can_revert: boolean;
@@ -2956,6 +2957,8 @@ export interface components {
             provider_intervals: components["schemas"]["ProviderIntervalOutput"][];
             warnings: components["schemas"]["ProductionWarningOutput"][];
             proposed: components["schemas"]["ProductionValueOutput"] | null;
+            revert_effective?:
+                components["schemas"]["RevertOutcomeOutput"] | null;
             /** Format: double */
             energy_mwh: number | null;
             quality: components["schemas"]["ObservationQualityEnum"];
@@ -3312,6 +3315,21 @@ export interface components {
             daylight?: components["schemas"]["DaylightOutput"];
             intervals?: components["schemas"]["RetrospectiveIntervalOutput"][];
         };
+        RevertIntervalOutput: {
+            /** Format: date-time */
+            starts_at: string;
+            /** Format: date-time */
+            ends_at: string;
+            /** Format: double */
+            energy_mwh: number;
+            quality: components["schemas"]["ObservationQualityEnum"];
+            source_kind: components["schemas"]["SourceKindEnum"];
+            provisional: boolean;
+        };
+        RevertOutcomeOutput: {
+            intervals: components["schemas"]["RevertIntervalOutput"][];
+            token: string;
+        };
         RevisionInput: {
             expected_revision: number;
         };
@@ -3458,6 +3476,12 @@ export interface components {
          * @enum {string}
          */
         SourceEnum: "first_kgup" | "company";
+        /**
+         * @description * `earlier_entered` - earlier_entered
+         *     * `meter` - meter
+         * @enum {string}
+         */
+        SourceKindEnum: "earlier_entered" | "meter";
         /**
          * @description * `collection_overdue` - Collection Overdue
          * @enum {string}

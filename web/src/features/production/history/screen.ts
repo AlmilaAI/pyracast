@@ -1,7 +1,7 @@
 import { UnconfirmedError } from "@/lib/api/errors";
 import { outstandingAfter, serverTrim } from "@/lib/idempotency";
 import type { Quality } from "@/lib/production";
-import { qualityOf, revertOutcome } from "@/lib/production";
+import { qualityOf } from "@/lib/production";
 import {
     energyValue,
     intervalKey,
@@ -131,13 +131,15 @@ function away(screen: Screen) {
 }
 
 function withAttempt(draft: Draft, attempt: Write | null | undefined): Draft {
-    const { key, energy, quality, opened, expectedRevision } = draft;
+    const { key, energy, quality, opened, expectedRevision, revertEffective } =
+        draft;
     return {
         key,
         energy,
         quality,
         opened,
         expectedRevision,
+        revertEffective,
         ...(attempt && { attempt }),
     };
 }
@@ -168,6 +170,7 @@ function writeFor(
         expected_revision_id: editor.expectedRevision,
         action,
     };
+    const expectedRevertToken = editor.revertEffective?.token;
     return {
         payload,
         action,
@@ -181,7 +184,14 @@ function writeFor(
                       quality: editor.quality,
                       source: "operator",
                   }
-                : { ...bounds, quality: "valid", source: "operator" },
+                : {
+                      ...bounds,
+                      quality: "valid",
+                      source: "operator",
+                      ...(expectedRevertToken !== undefined && {
+                          expected_revert_token: expectedRevertToken,
+                      }),
+                  },
     };
 }
 
@@ -227,6 +237,7 @@ function opened(row: Interval, item: StagedChange | undefined): Draft {
         ...values,
         opened: values,
         expectedRevision: row.revision_id,
+        revertEffective: row.revert_effective,
     };
 }
 
@@ -336,6 +347,7 @@ export function reconcileEditor(
     return {
         ...values(editor),
         expectedRevision: row.revision_id,
+        revertEffective: row.revert_effective,
         status: "editing",
         reloaded: true,
     };
@@ -411,7 +423,7 @@ export function reduceScreen(screen: Screen, event: ScreenEvent): Screen {
                     : {
                           ...bounds,
                           action: "revert",
-                          outcome: revertOutcome(event.row.revert_effective),
+                          revertEffective: open.revertEffective,
                       };
             const base = draft ?? {
                 day: screen.day,

@@ -332,29 +332,22 @@ test("a member's staged revert shows the post-undo value and source in the edito
             end: string,
             id: number,
             revert_effective: {
-                energy_mwh: number;
-                source_kind: string;
-            } | null,
+                intervals: {
+                    starts_at: string;
+                    ends_at: string;
+                    energy_mwh: number;
+                    quality: "valid";
+                    source_kind: "earlier_entered" | "meter";
+                    provisional: boolean;
+                }[];
+                token: string;
+            },
             originals: [string, string, number][],
         ): Parameters<typeof nativeProductionHistory>[2][number] => ({
             starts_at: at(start),
             ends_at: at(end),
             effective: reading,
-            revert_effective: revert_effective
-                ? {
-                      energy_mwh: revert_effective.energy_mwh,
-                      quality: "valid",
-                      source:
-                          revert_effective.source_kind === "manual"
-                              ? "operator"
-                              : "epias",
-                      source_kind: revert_effective.source_kind,
-                      provisional:
-                          revert_effective.source_kind ===
-                          "realtime_generation",
-                      aggregated: false,
-                  }
-                : null,
+            revert_effective,
             can_edit: false,
             can_propose: true,
             can_propose_revert: true,
@@ -390,17 +383,47 @@ test("a member's staged revert shows the post-undo value and source in the edito
                     "08:00",
                     "09:00",
                     4,
-                    { energy_mwh: 2, source_kind: "manual" },
+                    {
+                        intervals: [
+                            {
+                                starts_at: at("08:00"),
+                                ends_at: at("09:00"),
+                                energy_mwh: 2,
+                                quality: "valid",
+                                source_kind: "earlier_entered",
+                                provisional: false,
+                            },
+                        ],
+                        token: "v1:earlier-2",
+                    },
                     [["08:00", "09:00", 3]],
                 ),
                 entered(
                     "09:00",
                     "10:00",
                     5,
-                    { energy_mwh: 3, source_kind: "settlement_injection" },
+                    {
+                        intervals: [
+                            {
+                                starts_at: at("09:00"),
+                                ends_at: at("10:00"),
+                                energy_mwh: 3,
+                                quality: "valid",
+                                source_kind: "meter",
+                                provisional: false,
+                            },
+                        ],
+                        token: "v1:meter-3",
+                    },
                     [["09:00", "10:00", 3]],
                 ),
-                entered("10:00", "11:00", 6, null, []),
+                entered(
+                    "10:00",
+                    "11:00",
+                    6,
+                    { intervals: [], token: "v1:empty" },
+                    [],
+                ),
             ]),
         });
     });
@@ -451,9 +474,21 @@ test("a member's staged revert shows the post-undo value and source in the edito
     await expect(page.getByText(/^Sent for approval\./)).toBeVisible();
     expect(submissions[0]).toMatchObject({
         changes: [
-            { action: "revert", expected_revision_id: 4 },
-            { action: "revert", expected_revision_id: 5 },
-            { action: "revert", expected_revision_id: 6 },
+            {
+                action: "revert",
+                expected_revision_id: 4,
+                expected_revert_token: "v1:earlier-2",
+            },
+            {
+                action: "revert",
+                expected_revision_id: 5,
+                expected_revert_token: "v1:meter-3",
+            },
+            {
+                action: "revert",
+                expected_revision_id: 6,
+                expected_revert_token: "v1:empty",
+            },
         ],
     });
 });
@@ -758,10 +793,33 @@ test("mobile admin reviews current context, refreshes a conflict and approves ex
     ).toBeVisible();
 });
 
-for (const [label, replacement, lines, absent] of [
+for (const [
+    label,
+    starts_at,
+    ends_at,
+    replacement,
+    revert_effective,
+    lines,
+    absent,
+] of [
     [
         "earlier entered value",
+        "2026-11-09T05:00:00Z",
+        "2026-11-09T06:00:00Z",
         { ...reading, energy_mwh: 2, source_kind: "manual" },
+        {
+            intervals: [
+                {
+                    starts_at: "2026-11-09T05:00:00Z",
+                    ends_at: "2026-11-09T06:00:00Z",
+                    energy_mwh: 2,
+                    quality: "valid",
+                    source_kind: "earlier_entered",
+                    provisional: false,
+                },
+            ],
+            token: "v1:earlier-2",
+        },
         [
             "Remove entered value",
             "When removed, the value entered earlier applies: 2\u00a0MWh.",
@@ -770,7 +828,22 @@ for (const [label, replacement, lines, absent] of [
     ],
     [
         "the meter reading",
+        "2026-11-09T05:00:00Z",
+        "2026-11-09T06:00:00Z",
         { ...reading, energy_mwh: 0, source_kind: "settlement_injection" },
+        {
+            intervals: [
+                {
+                    starts_at: "2026-11-09T05:00:00Z",
+                    ends_at: "2026-11-09T06:00:00Z",
+                    energy_mwh: 0,
+                    quality: "valid",
+                    source_kind: "meter",
+                    provisional: false,
+                },
+            ],
+            token: "v1:meter-0",
+        },
         [
             "Remove entered value",
             "When removed, the meter reading applies: 0\u00a0MWh.",
@@ -779,12 +852,103 @@ for (const [label, replacement, lines, absent] of [
     ],
     [
         "no value",
+        "2026-11-09T05:00:00Z",
+        "2026-11-09T06:00:00Z",
         null,
+        { intervals: [], token: "v1:empty" },
         [
             "Remove entered value",
             "When removed, no value remains for this interval.",
         ],
         [/Use meter reading/, /applies:/],
+    ],
+    [
+        "wider meter reading for a half-hour correction",
+        "2026-11-09T07:00:00Z",
+        "2026-11-09T07:30:00Z",
+        null,
+        {
+            intervals: [
+                {
+                    starts_at: "2026-11-09T07:00:00Z",
+                    ends_at: "2026-11-09T08:00:00Z",
+                    energy_mwh: 3,
+                    quality: "valid",
+                    source_kind: "meter",
+                    provisional: false,
+                },
+            ],
+            token: "v1:wider-meter-3",
+        },
+        [
+            "Remove entered value",
+            "When removed, the meter reading for 10:00–11:00 applies: 3\u00a0MWh.",
+            "10:00–11:00",
+            "3\u00a0MWh",
+        ],
+        ["No value", "When removed, no value remains for this interval."],
+    ],
+    [
+        "multiple meter readings for an offset correction",
+        "2026-11-09T06:30:00Z",
+        "2026-11-09T07:30:00Z",
+        null,
+        {
+            intervals: [
+                {
+                    starts_at: "2026-11-09T06:00:00Z",
+                    ends_at: "2026-11-09T07:00:00Z",
+                    energy_mwh: 3,
+                    quality: "valid",
+                    source_kind: "meter",
+                    provisional: false,
+                },
+                {
+                    starts_at: "2026-11-09T07:00:00Z",
+                    ends_at: "2026-11-09T08:00:00Z",
+                    energy_mwh: 4,
+                    quality: "valid",
+                    source_kind: "meter",
+                    provisional: false,
+                },
+            ],
+            token: "v1:offset-two",
+        },
+        [
+            "Remove entered value",
+            "When removed, these values apply: 09:00–10:00 (meter reading: 3\u00a0MWh); 10:00–11:00 (meter reading: 4\u00a0MWh).",
+            "09:00–10:00",
+            "3\u00a0MWh",
+            "10:00–11:00",
+            "4\u00a0MWh",
+        ],
+        ["No value", "When removed, no value remains for this interval."],
+    ],
+    [
+        "partial earlier entered value",
+        "2026-11-09T08:00:00Z",
+        "2026-11-09T09:00:00Z",
+        null,
+        {
+            intervals: [
+                {
+                    starts_at: "2026-11-09T08:00:00Z",
+                    ends_at: "2026-11-09T08:30:00Z",
+                    energy_mwh: 1.5,
+                    quality: "valid",
+                    source_kind: "earlier_entered",
+                    provisional: false,
+                },
+            ],
+            token: "v1:partial-earlier",
+        },
+        [
+            "Remove entered value",
+            "When removed, the value entered earlier for 11:00–11:30 applies: 1.5\u00a0MWh.",
+            "11:00–11:30",
+            "1.5\u00a0MWh",
+        ],
+        ["No value", "When removed, no value remains for this interval."],
     ],
 ] as const)
     test(`a revert in the inbox says what the interval will hold: ${label}`, async ({
@@ -796,9 +960,12 @@ for (const [label, replacement, lines, absent] of [
             production_items: [
                 {
                     ...proposal().production_items[0],
+                    starts_at,
+                    ends_at,
                     action: "revert",
                     expected_revision_id: 4,
                     proposed: replacement,
+                    revert_effective,
                     energy_mwh: null,
                 },
             ],
@@ -850,7 +1017,7 @@ test("Turkish inbox shows all three post-undo outcomes for a member revert propo
     const base = proposal().production_items[0]!;
     const item = {
         ...proposal(),
-        item_count: 3,
+        item_count: 4,
         production_items: [
             {
                 ...base,
@@ -860,6 +1027,19 @@ test("Turkish inbox shows all three post-undo outcomes for a member revert propo
                 action: "revert",
                 expected_revision_id: 4,
                 proposed: { ...reading, energy_mwh: 2, source_kind: "manual" },
+                revert_effective: {
+                    intervals: [
+                        {
+                            starts_at: "2026-11-09T05:00:00Z",
+                            ends_at: "2026-11-09T06:00:00Z",
+                            energy_mwh: 2,
+                            quality: "valid",
+                            source_kind: "earlier_entered",
+                            provisional: false,
+                        },
+                    ],
+                    token: "v1:earlier-2",
+                },
                 energy_mwh: null,
             },
             {
@@ -874,6 +1054,19 @@ test("Turkish inbox shows all three post-undo outcomes for a member revert propo
                     energy_mwh: 3,
                     source_kind: "settlement_injection",
                 },
+                revert_effective: {
+                    intervals: [
+                        {
+                            starts_at: "2026-11-09T06:00:00Z",
+                            ends_at: "2026-11-09T07:00:00Z",
+                            energy_mwh: 3,
+                            quality: "valid",
+                            source_kind: "meter",
+                            provisional: false,
+                        },
+                    ],
+                    token: "v1:meter-3",
+                },
                 energy_mwh: null,
             },
             {
@@ -884,6 +1077,38 @@ test("Turkish inbox shows all three post-undo outcomes for a member revert propo
                 action: "revert",
                 expected_revision_id: 6,
                 proposed: null,
+                revert_effective: { intervals: [], token: "v1:empty" },
+                energy_mwh: null,
+            },
+            {
+                ...base,
+                id: 4,
+                starts_at: "2026-11-09T10:30:00Z",
+                ends_at: "2026-11-09T11:30:00Z",
+                action: "revert",
+                expected_revision_id: 7,
+                proposed: null,
+                revert_effective: {
+                    intervals: [
+                        {
+                            starts_at: "2026-11-09T10:00:00Z",
+                            ends_at: "2026-11-09T11:00:00Z",
+                            energy_mwh: 1,
+                            quality: "valid",
+                            source_kind: "meter",
+                            provisional: false,
+                        },
+                        {
+                            starts_at: "2026-11-09T11:00:00Z",
+                            ends_at: "2026-11-09T12:00:00Z",
+                            energy_mwh: 2,
+                            quality: "valid",
+                            source_kind: "meter",
+                            provisional: false,
+                        },
+                    ],
+                    token: "v1:tr-offset",
+                },
                 energy_mwh: null,
             },
         ],
@@ -912,7 +1137,7 @@ test("Turkish inbox shows all three post-undo outcomes for a member revert propo
         .getByRole("button", { name: "Ayrıntıları incele", exact: true })
         .click();
     const comparisons = page.locator(".inbox-detail .proposal-comparison");
-    await expect(comparisons).toHaveCount(3);
+    await expect(comparisons).toHaveCount(4);
     await expect(
         comparisons
             .nth(0)
@@ -935,6 +1160,17 @@ test("Turkish inbox shows all three post-undo outcomes for a member revert propo
                 exact: true,
             }),
     ).toBeVisible();
+    await expect(
+        comparisons
+            .nth(3)
+            .getByText(
+                "Kaldırılınca şu değerler geçerli olur: 13:00–14:00 (sayaç değeri: 1\u00a0MWh); 14:00–15:00 (sayaç değeri: 2\u00a0MWh).",
+                { exact: true },
+            ),
+    ).toBeVisible();
+    await expect(
+        comparisons.nth(3).getByText("Değer yok", { exact: true }),
+    ).toHaveCount(0);
     await expect(page.getByText(/Sayaç değerini kullan/)).toHaveCount(0);
 });
 
@@ -3228,4 +3464,131 @@ test("an editor closes when a link shows a day whose read fails, and refresh rea
         page.getByRole("button", { name: "Edit 08:00" }),
     ).toBeEnabled();
     await expect(editor).toHaveCount(0);
+});
+
+test("a staged revert is marked stale when settlement changes the post-undo outcome before submission", async ({
+    page,
+}) => {
+    await member(page);
+    let settled = false;
+    const submissions: Record<string, unknown>[] = [];
+    await page.route("**/api/**/production/?*", (route) => {
+        const date = new URL(route.request().url()).searchParams.get(
+            "start_date",
+        )!;
+        const at = (clock: string) => `${date}T${clock}:00+03:00`;
+        const meterEnergy = settled ? 3 : 2;
+        return route.fulfill({
+            json: nativeProductionHistory(date, "Europe/Istanbul", [
+                {
+                    starts_at: at("08:00"),
+                    ends_at: at("09:00"),
+                    effective: reading,
+                    revert_effective: {
+                        intervals: [
+                            {
+                                starts_at: at("08:00"),
+                                ends_at: at("09:00"),
+                                energy_mwh: meterEnergy,
+                                quality: "valid",
+                                source_kind: "meter",
+                                provisional: !settled,
+                            },
+                        ],
+                        token: settled ? "v1:settled-3" : "v1:provisional-2",
+                    },
+                    can_edit: false,
+                    can_propose: true,
+                    can_propose_revert: true,
+                    revision_id: 4,
+                },
+            ]),
+        });
+    });
+    await page.route("**/change-requests/production/", (route) => {
+        const body = route.request().postDataJSON();
+        submissions.push(body);
+        if (body.changes[0].expected_revert_token !== "v1:settled-3")
+            return route.fulfill({
+                status: 409,
+                json: errorBody(
+                    "production_revision_changed",
+                    "Production changed. Reload the current values before saving.",
+                ),
+            });
+        return route.fulfill({ status: 201, json: proposal() });
+    });
+    await openPlant(page, "Production");
+    await page.getByRole("button", { name: "Edit 08:00–09:00" }).click();
+    await page
+        .getByRole("button", {
+            name: "Remove entered value for 08:00–09:00",
+            exact: true,
+        })
+        .click();
+    await expect(
+        draft(page).getByText(
+            "When removed, the meter reading applies: 2\u00a0MWh.",
+            { exact: true },
+        ),
+    ).toBeVisible();
+    settled = true;
+    await draft(page)
+        .getByLabel("Reason for correction")
+        .fill("Restore meter value");
+    await draft(page)
+        .getByRole("button", { name: "Send for approval", exact: true })
+        .click();
+    await expect(
+        draft(page).getByText(
+            "This interval changed after you added it. Edit or remove it.",
+            { exact: true },
+        ),
+    ).toBeVisible();
+    await draft(page)
+        .getByRole("button", {
+            name: "Edit the correction for 08:00–09:00",
+            exact: true,
+        })
+        .click();
+    await expect(
+        page.getByText("When removed, the meter reading applies: 3\u00a0MWh.", {
+            exact: true,
+        }),
+    ).toBeVisible();
+    await page
+        .getByRole("button", {
+            name: "Remove entered value for 08:00–09:00",
+            exact: true,
+        })
+        .click();
+    await expect(
+        draft(page).getByText(
+            "When removed, the meter reading applies: 3\u00a0MWh.",
+            { exact: true },
+        ),
+    ).toBeVisible();
+    await draft(page)
+        .getByRole("button", { name: "Send for approval", exact: true })
+        .click();
+    await expect(page.getByText(/^Sent for approval\./)).toBeVisible();
+    expect(submissions).toHaveLength(2);
+    expect(submissions[0]).toMatchObject({
+        changes: [
+            {
+                action: "revert",
+                expected_revision_id: 4,
+                expected_revert_token: "v1:provisional-2",
+            },
+        ],
+    });
+    expect(submissions[1]).toMatchObject({
+        changes: [
+            {
+                action: "revert",
+                expected_revision_id: 4,
+                expected_revert_token: "v1:settled-3",
+            },
+        ],
+    });
 });

@@ -10678,6 +10678,10 @@
                         "type": "string",
                         "default": "operator",
                         "maxLength": 200
+                    },
+                    "expected_revert_token": {
+                        "type": "string",
+                        "maxLength": 100
                     }
                 },
                 "required": [
@@ -10928,7 +10932,7 @@
                     "revert_effective": {
                         "allOf": [
                             {
-                                "$ref": "#/components/schemas/ProductionValueOutput"
+                                "$ref": "#/components/schemas/RevertOutcomeOutput"
                             }
                         ],
                         "nullable": true
@@ -11050,6 +11054,14 @@
                         "allOf": [
                             {
                                 "$ref": "#/components/schemas/ProductionValueOutput"
+                            }
+                        ],
+                        "nullable": true
+                    },
+                    "revert_effective": {
+                        "allOf": [
+                            {
+                                "$ref": "#/components/schemas/RevertOutcomeOutput"
                             }
                         ],
                         "nullable": true
@@ -12099,6 +12111,55 @@
                     }
                 }
             },
+            "RevertIntervalOutput": {
+                "type": "object",
+                "properties": {
+                    "starts_at": {
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    "ends_at": {
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    "energy_mwh": {
+                        "type": "number",
+                        "format": "double"
+                    },
+                    "quality": {
+                        "$ref": "#/components/schemas/ObservationQualityEnum"
+                    },
+                    "source_kind": {
+                        "$ref": "#/components/schemas/SourceKindEnum"
+                    },
+                    "provisional": {
+                        "type": "boolean"
+                    }
+                },
+                "required": [
+                    "ends_at",
+                    "energy_mwh",
+                    "provisional",
+                    "quality",
+                    "source_kind",
+                    "starts_at"
+                ]
+            },
+            "RevertOutcomeOutput": {
+                "type": "object",
+                "properties": {
+                    "intervals": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/RevertIntervalOutput"
+                        }
+                    },
+                    "token": {
+                        "type": "string"
+                    }
+                },
+                "required": ["intervals", "token"]
+            },
             "RevisionInput": {
                 "type": "object",
                 "properties": {
@@ -12498,6 +12559,11 @@
                 "enum": ["first_kgup", "company"],
                 "type": "string",
                 "description": "* `first_kgup` - first_kgup\n* `company` - company"
+            },
+            "SourceKindEnum": {
+                "enum": ["earlier_entered", "meter"],
+                "type": "string",
+                "description": "* `earlier_entered` - earlier_entered\n* `meter` - meter"
             },
             "StaleReasonEnum": {
                 "enum": ["collection_overdue"],
