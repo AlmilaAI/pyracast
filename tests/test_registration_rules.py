@@ -9,6 +9,7 @@ from django.test import Client
 from pyracast.accounts.models import Membership, Tenant, WorkspaceRole
 from pyracast.forecast_method.method import OPEN_BLEND_V2_MOUNT, OPEN_BLEND_V2_TRACKER
 from pyracast.plants.models import (
+    MethodIssueStatus,
     MountKind,
     Plant,
     PlantCapacityRow,
@@ -314,6 +315,75 @@ def test_pure_registration_rules_and_edge_validations() -> None:
     built = build_registration(base_answers, latitude=38.0, today=TODAY)
     assert RegistrationWarning.DC_CAPACITY_HIGH in built.warnings
     assert RegistrationWarning.EXPORT_LIMIT_ABOVE_PANELS in built.warnings
+    assert built.forecast_unavailable_reasons == ()
+
+    multi_refusal = build_registration(
+        RegistrationAnswers(
+            name="Unknown Roof",
+            mount_card=MountCard.ROOF,
+            direction=PanelDirection.NOT_SURE,
+            licence_choice=RegistrationLicenceChoice.UNLICENSED_OWN_SITE,
+            dc_capacity_mw=1.2,
+            permitted_power_mw=None,
+            surplus_to_grid="yes",
+            production_start=date(2025, 10, 1),
+            site_equipment=SiteEquipmentChoice.STORAGE,
+        ),
+        latitude=38.0,
+        today=TODAY,
+    )
+    assert multi_refusal.forecast_unavailable_reason == MethodIssueStatus.UNDECLARED_ARRAY_DIRECTION
+    assert multi_refusal.forecast_unavailable_reasons == (
+        MethodIssueStatus.UNDECLARED_ARRAY_DIRECTION,
+        MethodIssueStatus.MISSING_INVERTER_CAPACITY,
+        MethodIssueStatus.UNSUPPORTED_SITE_EQUIPMENT,
+    )
+
+    net_multi = build_registration(
+        RegistrationAnswers(
+            name="Other Net",
+            mount_card=MountCard.OTHER,
+            mount_other="Floating array",
+            licence_choice=RegistrationLicenceChoice.LICENSED,
+            seller="self",
+            dc_capacity_mw=5.0,
+            permitted_power_mw=None,
+            production_start=date(2025, 10, 1),
+            site_equipment=SiteEquipmentChoice.BOTH,
+        ),
+        latitude=38.0,
+        today=TODAY,
+    )
+    assert net_multi.forecast_unavailable_reasons == (
+        MethodIssueStatus.UNSUPPORTED_MOUNTING,
+        MethodIssueStatus.UNSUPPORTED_EXPORT_LIMIT,
+        MethodIssueStatus.UNSUPPORTED_SITE_EQUIPMENT,
+    )
+
+    ac_zero = build_registration(
+        RegistrationAnswers(
+            name="Zero Export Roof",
+            mount_card=MountCard.ROOF,
+            direction=PanelDirection.NOT_SURE,
+            licence_choice=RegistrationLicenceChoice.UNLICENSED_OWN_SITE,
+            dc_capacity_mw=1.2,
+            permitted_power_mw=None,
+            surplus_to_grid="no",
+            production_start=date(2025, 10, 1),
+            site_equipment=SiteEquipmentChoice.NONE,
+        ),
+        latitude=38.0,
+        today=TODAY,
+    )
+    assert ac_zero.forecast_unavailable_reasons == (
+        MethodIssueStatus.UNDECLARED_ARRAY_DIRECTION,
+        MethodIssueStatus.MISSING_INVERTER_CAPACITY,
+        MethodIssueStatus.UNSUPPORTED_EXPORT_LIMIT,
+    )
+
+    from pyracast.plants.layout import layout_all_refusals
+
+    assert layout_all_refusals((), "net_export") == ()
 
     # Cross-field refusal checks
     invalid_variants: list[dict[str, Any]] = [

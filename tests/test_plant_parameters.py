@@ -49,7 +49,6 @@ from pyracast.regions.models import AuditEvent, Region
 from pyracast.regions.operations import configure_binding
 from tests.support.concurrency import behind_open_transaction
 from tests.support.domain import NOW, FakeAdapter, System, declared_start, make_system, plant_today
-from tests.support.sites import submit_site
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -840,21 +839,39 @@ def test_a_site_submission_records_one_creation_event_the_console_lists() -> Non
 def test_a_site_submission_failing_after_its_location_records_no_creation_event(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    from pyracast.plants import operations as plant_operations
+    from pyracast.plants.registration import register_plant
+    from pyracast.plants.registration_rules import (
+        MountCard,
+        PanelDirection,
+        RegistrationAnswers,
+        RegistrationLicenceChoice,
+        SiteEquipmentChoice,
+    )
+
     system = make_system()
     events = AuditEvent.objects.count()
 
     def refuse(*_arguments: object, **_keywords: object) -> None:
         raise DomainError(ErrorCode.LOCATION_ALREADY_HAS_PLANT)
 
-    monkeypatch.setattr("tests.support.sites.create_plant", refuse)
+    monkeypatch.setattr(plant_operations, "create_plant", refuse)
     with pytest.raises(DomainError):
-        submit_site(
+        register_plant(
             Member(system.member),
             system.tenant.pk,
-            PlantParameters(**PARAM_VALUES),
-            CAPACITY,
-            latitude=41.5,
-            longitude=33.5,
+            RegistrationAnswers(
+                name="Rolled Back Solar",
+                mount_card=MountCard.GROUND_FIXED,
+                direction=PanelDirection.SOUTH,
+                licence_choice=RegistrationLicenceChoice.LICENSED,
+                seller="self",
+                dc_capacity_mw=130.0,
+                permitted_power_mw=100.0,
+                production_start=START,
+                site_equipment=SiteEquipmentChoice.NONE,
+            ),
+            location={"latitude": 41.5, "longitude": 33.5},
         )
     assert AuditEvent.objects.count() == events
     assert Region.objects.count() == 1

@@ -22,7 +22,6 @@ from pyracast.accounts.authorization import Platform, require_platform_admin
 from pyracast.accounts.models import Tenant
 from pyracast.eic import EicRefusal, RefusedEic, check_eic, normalize_eic
 from pyracast.errors import ConflictError, DomainError, ErrorCode
-from pyracast.metering.plant_codes import plant_code_state, propose_code
 from pyracast.method_forecasts.capacity_save import revise_pending_declaration
 from pyracast.method_forecasts.operator import ALTITUDE_REQUIRED, FORECAST_DETAILS_CHANGED
 from pyracast.plants.capacity import (
@@ -45,17 +44,21 @@ from pyracast.plants.models import (
     SellerKind,
 )
 from pyracast.plants.parameters import MOUNTING_REQUIRED, PRODUCTION_START_REQUIRED, declaration
+from pyracast.plants.regime import LICENSED_SELLERS
 from pyracast.plants.registration import register_plant
 from pyracast.plants.registration_rules import (
     CHOOSE_ONE,
-    BuiltRegistration,
     MountCard,
     PanelDirection,
     RegistrationLicenceChoice,
     SiteEquipmentChoice,
     SurplusToGrid,
 )
-from pyracast.plants.site_api import SiteInput, SiteRegistrationInput
+from pyracast.plants.site_api import (
+    SiteInput,
+    SiteRegistrationInput,
+    propose_registration_eic,
+)
 from pyracast.platform_admin.forms import add_refusal, form_data, form_page, submitted
 from pyracast.regions.models import LocationChangeStatus, Region, RegionLocationChangeRequest
 from pyracast.regions.operations import canonical_coordinate, correct_location, validate_location
@@ -240,9 +243,16 @@ class NewSiteForm(_PlantFormBase):
         error_messages=dict.fromkeys(("required", "invalid_choice"), CHOOSE_ONE),
     )
     seller = forms.ChoiceField(
-        label=gettext_lazy("Who sells the energy it gives to the grid? (licensed only)"),
+        label=gettext_lazy("Who sells the energy it gives to the grid?"),
         required=False,
-        choices=[("", gettext_lazy("Not applicable")), *SellerKind.choices],
+        choices=[
+            ("", gettext_lazy("Not applicable")),
+            *(
+                (kind, SellerKind(kind).label)
+                for kind in ("self", "aggregator", "other")
+                if kind in LICENSED_SELLERS
+            ),
+        ],
     )
     seller_other = forms.CharField(
         label=gettext_lazy("Describe in one sentence who sells the energy."),
@@ -453,29 +463,17 @@ def new_plant(request: HttpRequest, tenant_id: int, *, site: PlatformAdminSite) 
                     pk=cast(User, request.user).pk
                 )
                 access = Platform(actor)
-
-                def propose_eic(plant: Plant, built: BuiltRegistration) -> None:
-                    if built.eic:
-                        propose_code(
-                            access,
-                            tenant.pk,
-                            plant.region_id,
-                            plant.pk,
-                            built.eic,
-                            plant_code_state(plant).version,
-                            confirmed_as_registered=form.cleaned_data[
-                                "eic_confirmed_as_registered"
-                            ],
-                            from_creation=True,
-                            field="eic",
-                        )
-
                 plant = register_plant(
                     access,
                     tenant.pk,
                     form.site.registration_answers(),
                     location=form.site.location(),
-                    on_plant_created=propose_eic,
+                    on_plant_created=propose_registration_eic(
+                        access,
+                        tenant.pk,
+                        confirmed_as_registered=form.cleaned_data["eic_confirmed_as_registered"],
+                        platform=True,
+                    ),
                 )
                 region = plant.region
         except Tenant.DoesNotExist as missing:

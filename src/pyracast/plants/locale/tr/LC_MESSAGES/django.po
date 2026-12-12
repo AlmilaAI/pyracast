@@ -820,8 +820,8 @@ msgstr "Santral ne zaman üretime başladı?"
 msgid "Which way do the panels face?"
 msgstr "Paneller hangi yöne bakıyor?"
 
-msgid "Who sells the energy it gives to the grid? (licensed only)"
-msgstr "Şebekeye verdiği enerjiyi kim satıyor? (yalnızca lisanslı)"
+msgid "Who sells the energy it gives to the grid?"
+msgstr "Şebekeye verdiği enerjiyi kim satıyor?"
 
 msgid "Within 10-year purchase period (until %(date)s)"
 msgstr "10 yıllık alım dönemi içinde (%(date)s tarihine kadar)"

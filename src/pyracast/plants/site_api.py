@@ -1,3 +1,4 @@
+from collections.abc import Callable
 from typing import Any, cast
 
 from django.db.models import QuerySet
@@ -8,10 +9,14 @@ from rest_framework.generics import GenericAPIView
 from rest_framework.request import Request
 from rest_framework.response import Response
 
-from pyracast.accounts.authorization import access_of, is_workspace_administrator
+from pyracast.accounts.authorization import (
+    WorkspaceAccess,
+    access_of,
+    is_workspace_administrator,
+)
 from pyracast.api.schema import LOCATION_REFUSAL
 from pyracast.api.serializers import LocationInput, RegionInput
-from pyracast.metering.plant_codes import propose_code, workspace_code_state
+from pyracast.metering.plant_codes import plant_code_state, propose_code, workspace_code_state
 from pyracast.notifications.overview import reminder_summaries
 from pyracast.notifications.serializers import ReminderSummaryOutput
 from pyracast.plants.capacity import local_day
@@ -29,6 +34,36 @@ from pyracast.plants.serializers import (
 from pyracast.plants.sites import Site, SiteAttention, site_queryset, sites
 from pyracast.regions.models import Region, RegionStatus
 from pyracast.regions.operations import canonical_coordinate, check_new_location, validate_location
+
+
+def propose_registration_eic(
+    access: WorkspaceAccess,
+    tenant_id: int,
+    *,
+    confirmed_as_registered: bool = False,
+    platform: bool = False,
+) -> Callable[[Plant, BuiltRegistration], None]:
+    """Build the post-create callback that proposes an optional EIC in the same transaction."""
+
+    def propose(plant: Plant, built: BuiltRegistration) -> None:
+        if not built.eic:
+            return
+        version = (
+            plant_code_state(plant).version if platform else workspace_code_state(plant).version
+        )
+        propose_code(
+            access,
+            tenant_id,
+            plant.region_id,
+            plant.pk,
+            built.eic,
+            version,
+            confirmed_as_registered=confirmed_as_registered,
+            from_creation=True,
+            field="eic",
+        )
+
+    return propose
 
 
 class SiteLocationInput(RegionInput):
@@ -112,26 +147,12 @@ class SitesView(GenericAPIView[Region]):
         data = SiteRegistrationInput(data=request.data)
         data.is_valid(raise_exception=True)
         access = access_of(request._request)
-
-        def propose_eic(plant: Plant, built: BuiltRegistration) -> None:
-            if built.eic:
-                propose_code(
-                    access,
-                    tenant_id,
-                    plant.region_id,
-                    plant.pk,
-                    built.eic,
-                    workspace_code_state(plant).version,
-                    from_creation=True,
-                    field="eic",
-                )
-
         plant = register_plant(
             access,
             tenant_id,
             data.registration_answers(),
             location=data.location(),
-            on_plant_created=propose_eic,
+            on_plant_created=propose_registration_eic(access, tenant_id),
         )
         region = site_queryset(tenant_id).get(pk=plant.region_id)
         return Response(SiteOutput(sites([region])[0]).data, status=201)

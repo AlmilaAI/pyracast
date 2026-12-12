@@ -20,7 +20,7 @@ from pyracast.plants.capacity import (
     Row,
     StorageSpec,
 )
-from pyracast.plants.layout import LAYOUT_REFUSALS, layout_refusal
+from pyracast.plants.layout import LAYOUT_REFUSALS, layout_all_refusals, layout_refusal
 from pyracast.plants.models import (
     ArrayPlacement,
     LicenceKind,
@@ -193,6 +193,7 @@ class BuiltRegistration:
     grid_level_source: str | None = None
     eic: str = ""
     forecast_unavailable_reason: MethodIssueStatus | None = None
+    forecast_unavailable_reasons: tuple[MethodIssueStatus, ...] = ()
     not_known: tuple[RegistrationNotKnown, ...] = ()
     warnings: tuple[RegistrationWarning, ...] = ()
 
@@ -358,21 +359,26 @@ def apply_array_overrides(
                 ErrorCode.INVALID_REQUEST, OVERRIDES_NOT_ALLOWED, field="array_overrides"
             )
         provenance = dict(current.provenance)
-        updates: dict[str, object] = {}
+        dc_share = current.dc_share
+        placement = current.placement
+        tilt = current.tilt
+        azimuth = current.azimuth
+        gamma_pdc = current.gamma_pdc
+        thermal_class = current.thermal_class
         if override.dc_share is not None:
             share = Decimal(override.dc_share).quantize(SHARE_QUANTUM)
             if not (Decimal("0") < share <= SHARE_ONE):
                 raise DomainError(
                     ErrorCode.INVALID_REQUEST, ARRAY_SHARES_SUM, field="array_overrides"
                 )
-            updates["dc_share"] = share
+            dc_share = share
             provenance.pop("dc_share", None)
         if override.placement is not None:
             if override.placement not in ArrayPlacement.values:
                 raise DomainError(
                     ErrorCode.INVALID_REQUEST, OVERRIDE_FIELD_INVALID, field="array_overrides"
                 )
-            updates["placement"] = override.placement
+            placement = override.placement
             provenance.pop("placement", None)
         if override.tilt is not None:
             if (
@@ -383,7 +389,7 @@ def apply_array_overrides(
                 raise DomainError(
                     ErrorCode.INVALID_REQUEST, OVERRIDE_FIELD_INVALID, field="array_overrides"
                 )
-            updates["tilt"] = float(override.tilt)
+            tilt = float(override.tilt)
             provenance.pop("tilt", None)
         if override.azimuth is not None:
             if (
@@ -394,7 +400,7 @@ def apply_array_overrides(
                 raise DomainError(
                     ErrorCode.INVALID_REQUEST, OVERRIDE_FIELD_INVALID, field="array_overrides"
                 )
-            updates["azimuth"] = float(override.azimuth)
+            azimuth = float(override.azimuth)
             provenance.pop("azimuth", None)
         if override.gamma_pdc is not None:
             if (
@@ -405,16 +411,25 @@ def apply_array_overrides(
                 raise DomainError(
                     ErrorCode.INVALID_REQUEST, OVERRIDE_FIELD_INVALID, field="array_overrides"
                 )
-            updates["gamma_pdc"] = float(override.gamma_pdc)
+            gamma_pdc = float(override.gamma_pdc)
             provenance.pop("gamma_pdc", None)
         if override.thermal_class is not None:
             if override.thermal_class not in ThermalClass.values:
                 raise DomainError(
                     ErrorCode.INVALID_REQUEST, OVERRIDE_FIELD_INVALID, field="array_overrides"
                 )
-            updates["thermal_class"] = override.thermal_class
+            thermal_class = override.thermal_class
             provenance.pop("thermal_class", None)
-        result[override.position - 1] = replace(current, provenance=provenance, **updates)  # type: ignore[arg-type]
+        result[override.position - 1] = replace(
+            current,
+            dc_share=dc_share,
+            placement=placement,
+            tilt=tilt,
+            azimuth=azimuth,
+            gamma_pdc=gamma_pdc,
+            thermal_class=thermal_class,
+            provenance=provenance,
+        )
 
     if sum((a.dc_share for a in result), Decimal(0)) != SHARE_ONE:
         raise DomainError(ErrorCode.INVALID_REQUEST, ARRAY_SHARES_SUM, field="array_overrides")
@@ -589,6 +604,7 @@ def build_registration(
     )
     refused = layout_refusal([candidate_row], measurement_basis)
     forecast_unavailable_reason = refused if refused in LAYOUT_REFUSALS else None
+    forecast_unavailable_reasons = layout_all_refusals([candidate_row], measurement_basis)
 
     not_known: list[RegistrationNotKnown] = []
     if (
@@ -628,6 +644,7 @@ def build_registration(
         grid_level_source=grid_level_source,
         eic=cleaned_eic,
         forecast_unavailable_reason=forecast_unavailable_reason,
+        forecast_unavailable_reasons=forecast_unavailable_reasons,
         not_known=tuple(not_known),
         warnings=tuple(warnings),
     )

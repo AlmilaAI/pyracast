@@ -6,9 +6,9 @@ from django.utils import timezone
 
 from pyracast.accounts.authorization import WorkspaceAccess, authorize_change
 from pyracast.accounts.models import WorkspaceRole
+from pyracast.plants import operations
 from pyracast.plants.capacity import Values, local_day
 from pyracast.plants.models import Plant
-from pyracast.plants.operations import create_plant
 from pyracast.plants.parameters import PlantParameters
 from pyracast.plants.regime import InitialRegime
 from pyracast.plants.registration_rules import (
@@ -55,7 +55,7 @@ def register_plant(
             raise ValueError("Specify exactly one of location or region_id.")
         today = local_day(timezone.now(), region.timezone)
         built = build_registration(registration, latitude=region.latitude, today=today)
-        plant = create_plant(
+        plant = operations.create_plant(
             access,
             tenant_id,
             region.pk,

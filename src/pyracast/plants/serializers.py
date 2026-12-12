@@ -514,6 +514,9 @@ class RegistrationPreviewOutput(serializers.Serializer[dict[str, Any]]):
     forecast_unavailable_reason = serializers.ChoiceField(
         choices=ForecastUnavailableReason.choices, allow_null=True
     )
+    forecast_unavailable_reasons = serializers.ListField(
+        child=serializers.ChoiceField(choices=ForecastUnavailableReason.choices)
+    )
     not_known = serializers.ListField(
         child=serializers.ChoiceField(choices=RegistrationNotKnown.choices)
     )
@@ -563,6 +566,9 @@ def serialize_registration_preview(
             if built.forecast_unavailable_reason is not None
             else None
         ),
+        "forecast_unavailable_reasons": [
+            reason.value for reason in built.forecast_unavailable_reasons
+        ],
         "not_known": [item.value for item in built.not_known],
         "warnings": [item.value for item in built.warnings],
     }

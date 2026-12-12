@@ -3622,6 +3622,7 @@ export interface components {
                       | components["schemas"]["NullEnum"]
                   )
                 | null;
+            forecast_unavailable_reasons: components["schemas"]["ForecastUnavailableReasonEnum"][];
             not_known: components["schemas"]["RegistrationNotKnownEnum"][];
             warnings: components["schemas"]["RegistrationWarningEnum"][];
         };

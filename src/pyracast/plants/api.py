@@ -25,7 +25,6 @@ from pyracast.metering.official_schedules import (
     official_schedule_configured,
     official_schedule_hours,
 )
-from pyracast.metering.plant_codes import propose_code, workspace_code_state
 from pyracast.method_forecasts.capacity_save import (
     UNSET,
     revise_plant_declaration,
@@ -57,7 +56,6 @@ from pyracast.plants.production_changes import (
 from pyracast.plants.regime import RegimeConflictError, save_regime, with_latest_regime
 from pyracast.plants.regime_api import RegimeOperationInput
 from pyracast.plants.registration import register_plant
-from pyracast.plants.registration_rules import BuiltRegistration
 from pyracast.plants.serializers import (
     CapacityOperationInput,
     ObservationImport,
@@ -78,6 +76,7 @@ from pyracast.plants.serializers import (
     ProductionPreviewOutput,
     ProductionQuery,
 )
+from pyracast.plants.site_api import propose_registration_eic
 from pyracast.regions.models import Region
 
 OFFICIAL_PLAN_READ = OfficialPlanRead(official_schedule_configured, official_schedule_hours)
@@ -132,26 +131,12 @@ class PlantsView(ScopedView[Plant]):
         data = PlantRegistrationInput(data=request.data)
         data.is_valid(raise_exception=True)
         access = access_of(request._request)
-
-        def propose_eic(plant: Plant, built: BuiltRegistration) -> None:
-            if built.eic:
-                propose_code(
-                    access,
-                    kwargs["tenant_id"],
-                    kwargs["region_id"],
-                    plant.pk,
-                    built.eic,
-                    workspace_code_state(plant).version,
-                    from_creation=True,
-                    field="eic",
-                )
-
         plant = register_plant(
             access,
             kwargs["tenant_id"],
             data.registration_answers(),
             region_id=kwargs["region_id"],
-            on_plant_created=propose_eic,
+            on_plant_created=propose_registration_eic(access, kwargs["tenant_id"]),
         )
         return Response(PlantOutput(plant).data, status=201)
 

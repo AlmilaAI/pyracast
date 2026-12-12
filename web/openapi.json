@@ -13172,6 +13172,12 @@
                             }
                         ]
                     },
+                    "forecast_unavailable_reasons": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/ForecastUnavailableReasonEnum"
+                        }
+                    },
                     "not_known": {
                         "type": "array",
                         "items": {
@@ -13190,6 +13196,7 @@
                     "export_limit_mw",
                     "export_limit_source",
                     "forecast_unavailable_reason",
+                    "forecast_unavailable_reasons",
                     "grid_level",
                     "grid_level_source",
                     "inverter_capacity_mw",

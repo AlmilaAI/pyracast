@@ -2059,6 +2059,14 @@ def test_console_add_plant_requires_regime_answers_and_edit_keeps_undeclared_edi
         "site_equipment": "none",
     }
 
+    # Seller choices offer only licensed sellers with the customer question label.
+    add_page = admin_client.get(add_url)
+    assert add_page.status_code == 200
+    seller_field = add_page.context["form"].fields["seller"]
+    assert seller_field.label == "Who sells the energy it gives to the grid?"
+    seller_values = [value for value, _label in seller_field.choices]
+    assert seller_values == ["", "self", "aggregator", "other"]
+
     # Missing licence_choice and seller refused with 400.
     missing = admin_client.post(add_url, base_form)
     assert missing.status_code == 400
