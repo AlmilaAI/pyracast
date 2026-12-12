@@ -21,6 +21,7 @@ from pyracast.plants.availability import (
 )
 from pyracast.plants.measurements import (
     Measurement,
+    effective_after_revert,
     select_production_measurements,
 )
 from pyracast.plants.models import Plant, PlantConfiguration, ProductionObservation
@@ -359,6 +360,27 @@ def production_history(
                 else None
             )
             edit_reason = "workspace_readonly" if not may_edit else technical_reason
+            can_revert = edit_reason is None and exact is not None
+            can_propose_revert = may_propose and technical_reason is None and exact is not None
+            revert_effective = (
+                slot_value(
+                    effective_after_revert(
+                        configuration,
+                        exact.pk,
+                        cursor,
+                        end,
+                        selected.eligible_manual,
+                        originals,
+                        selected.incidents,
+                    ),
+                    cursor,
+                    end,
+                )
+                if configuration is not None
+                and exact is not None
+                and (can_revert or can_propose_revert)
+                else None
+            )
             available = interval_is_covered(native, cursor, end) and end <= now
             intervals.append(
                 {
@@ -372,14 +394,13 @@ def production_history(
                     ],
                     "revision_id": head.pk if head else None,
                     "effective": slot_value(effective, cursor, end),
+                    "revert_effective": revert_effective,
                     "provider_originals": [_provider(row) for row in originals],
                     "can_edit": edit_reason is None,
                     "can_propose": may_propose and technical_reason is None,
-                    "can_propose_revert": may_propose
-                    and technical_reason is None
-                    and exact is not None,
+                    "can_propose_revert": can_propose_revert,
                     "proposal_unavailable_reason": technical_reason,
-                    "can_revert": edit_reason is None and exact is not None,
+                    "can_revert": can_revert,
                     "edit_unavailable_reason": edit_reason,
                 }
             )

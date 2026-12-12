@@ -74,6 +74,8 @@ class MeasurementSelection:
 class ProductionMeasurements:
     heads: list[ProductionObservation]
     selection: MeasurementSelection
+    eligible_manual: tuple[ProductionObservation, ...] = ()
+    incidents: tuple[IncidentEvidence, ...] = ()
 
 
 # A JSON key lookup compares JSON values, so a column on the right-hand side is converted too.
@@ -306,7 +308,12 @@ def select_production_measurements(
     ]
     providers = _provider_selection([configuration], start, end, cutoff)[configuration.pk]
     incidents = select_incidents(configuration.plant_id, start, end, cutoff)
-    return ProductionMeasurements(run_heads, _combine(start, end, manual, providers, incidents))
+    return ProductionMeasurements(
+        run_heads,
+        _combine(start, end, manual, providers, incidents),
+        tuple(eligible_manual),
+        incidents,
+    )
 
 
 def _select_sources(
@@ -417,6 +424,23 @@ def combine_with_incidents(
     providers: list[Measurement],
 ) -> list[Measurement]:
     incidents = select_incidents(configuration.plant_id, start, end, cutoff)
+    return _combine(start, end, manual, (providers, []), incidents).effective
+
+
+def effective_after_revert(
+    configuration: PlantConfiguration,
+    reverted_id: int,
+    start: datetime,
+    end: datetime,
+    eligible_manual: Sequence[ProductionObservation],
+    providers: list[Measurement],
+    incidents: tuple[IncidentEvidence, ...],
+) -> list[Measurement]:
+    """Effective measurements in `[start, end)` if `reverted_id` were reverted alone."""
+    manual = run_values(
+        [row for row in eligible_manual if row.pk != reverted_id],
+        configuration.code_run,
+    )
     return _combine(start, end, manual, (providers, []), incidents).effective
 
 

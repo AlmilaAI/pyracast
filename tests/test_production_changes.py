@@ -1036,3 +1036,166 @@ def test_preview_warns_when_boundary_active_correction_suppresses_straddling_pre
     assert [row.starts_at for row in narrow_selected] == [h11_30]
     narrow_prod = select_production_measurements(plant, cfg, h11, h12, NOW)
     assert [row.starts_at for row in narrow_prod.selection.effective] == [h11_30]
+
+
+def test_straddling_active_and_pre_meter_entries_do_not_duplicate_boundary_heads(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from pyracast.plants.production_changes import effective_manual_after_changes
+
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
+    system, plant = make_plant(monkeypatch, label="t5-straddle-dedup")
+    start, _ = local_day_bounds(DAY, system.binding.timezone)
+    h10_30 = start + timedelta(hours=10, minutes=30)
+    h11 = start + timedelta(hours=11)
+    h12 = start + timedelta(hours=12)
+    h14 = start + timedelta(hours=14)
+    h14_30 = start + timedelta(hours=14, minutes=30)
+    h15 = start + timedelta(hours=15)
+
+    # Pre-meter run-0 entries straddling 11:00 (start) and 15:00 (end).
+    write(system, plant, [edit(h10_30, 1.5), edit(h14_30, 1.6)])
+    connect(plant, system.admin)
+    plant.refresh_from_db()
+    cfg = _current_cfg(plant)
+
+    # Active-run entries at the exact same straddling intervals must not be fetched twice.
+    saved = write(system, plant, [edit(h10_30, 4.0), edit(h14_30, 4.1)])["ids"]
+    after_start = effective_manual_after_changes(cfg, h11, h12, NOW, [])
+    assert [row.pk for row in after_start] == [saved[0]]
+    after_end = effective_manual_after_changes(cfg, h14, h15, NOW, [])
+    assert [row.pk for row in after_end] == [saved[1]]
+
+
+def test_production_interval_output_reports_revert_effective_for_all_three_outcomes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
+    system, plant = make_plant(monkeypatch, label="s1-revert-output")
+    start, _ = local_day_bounds(DAY, system.binding.timezone)
+    slot09 = start + timedelta(hours=9)
+    slot10 = start + timedelta(hours=10)
+    slot11 = start + timedelta(hours=11)
+    slot12 = start + timedelta(hours=12)
+    slot13 = start + timedelta(hours=13)
+    slot14 = start + timedelta(hours=14)
+    slot14_30 = slot14 + timedelta(minutes=30)
+
+    # Pre-meter run-0 entries on slot10 (will also have meter) and slot11 (no meter).
+    write(system, plant, [edit(slot10, 2.0), edit(slot11, 2.5)])
+    conn = connect(plant, system.admin)
+    plant.refresh_from_db()
+    cfg = _current_cfg(plant)
+    assert cfg.code_run == 1
+
+    # Meter readings on slot09, slot10, slot12 and slot14 (missing on slot11 and slot13).
+    readings = hourly_readings(
+        ["3.0" if hour not in (11, 13) else None for hour in range(24)],
+        DAY,
+    )
+    job = EpiasCollectionJob.objects.create(
+        plant=plant,
+        connection=conn,
+        configuration=cfg,
+        connection_revision=conn.revision,
+        source_kind=EpiasSourceKind.REALTIME_GENERATION,
+        target_date=DAY,
+        provider_plant={"id": conn.provider_plant_id, "eic": conn.eic, "name": conn.name},
+        status=EpiasJobStatus.SUCCEEDED,
+        scheduled_for=NOW + timedelta(minutes=1),
+        available_at=NOW,
+    )
+    EpiasSnapshot.objects.create(
+        job=job,
+        connection=conn,
+        configuration=cfg,
+        attempt=1,
+        source_kind=EpiasSourceKind.REALTIME_GENERATION,
+        target_date=DAY,
+        provider_plant=job.provider_plant,
+        raw_payload={"items": []},
+        readings=readings,
+        content_sha256="r" * 64,
+        collected_at=NOW,
+        available_at=NOW,
+    )
+
+    saved = write(
+        system,
+        plant,
+        [
+            edit(slot10, 4.0),
+            edit(slot11, 4.5),
+            edit(slot12, 5.0),
+            edit(slot13, 5.5),
+            edit(slot14, 1.4, minutes=30),
+            edit(slot14_30, 1.6, minutes=30),
+        ],
+    )["ids"]
+
+    client, base = _production_api(system, plant)
+    response = client.get(
+        base,
+        {
+            "start_date": DAY.isoformat(),
+            "end_date": DAY.isoformat(),
+            "native_intervals": "true",
+        },
+    )
+    assert response.status_code == 200
+    by_slot = {
+        (datetime.fromisoformat(row["starts_at"]), datetime.fromisoformat(row["ends_at"])): row
+        for row in response.json()["intervals"]
+    }
+
+    # Un-edited meter interval cannot be reverted and reports revert_effective = None.
+    assert by_slot[(slot09, slot10)]["can_revert"] is False
+    assert by_slot[(slot09, slot10)]["revert_effective"] is None
+
+    # Outcome 1: earlier entered (pre-meter) value applies (both with and without a meter reading).
+    revert10 = by_slot[(slot10, slot11)]["revert_effective"]
+    assert revert10 is not None
+    assert (revert10["energy_mwh"], revert10["source_kind"]) == (2.0, "manual")
+    revert11 = by_slot[(slot11, slot12)]["revert_effective"]
+    assert revert11 is not None
+    assert (revert11["energy_mwh"], revert11["source_kind"]) == (2.5, "manual")
+
+    # Outcome 2: meter reading applies when no pre-meter entry exists.
+    revert12 = by_slot[(slot12, slot13)]["revert_effective"]
+    assert revert12 is not None
+    assert (revert12["energy_mwh"], revert12["source_kind"]) == (3.0, "realtime_generation")
+
+    # Outcome 3: nothing remains when neither pre-meter nor meter exists, or sibling hides meter.
+    assert by_slot[(slot13, slot14)]["revert_effective"] is None
+    assert by_slot[(slot14, slot14_30)]["revert_effective"] is None
+
+    # Applying the reverts makes each interval's effective value match what revert_effective showed.
+    write(
+        system,
+        plant,
+        [
+            edit(slot10, revision_id=saved[0], action="revert"),
+            edit(slot11, revision_id=saved[1], action="revert"),
+            edit(slot12, revision_id=saved[2], action="revert"),
+            edit(slot13, revision_id=saved[3], action="revert"),
+            edit(slot14, revision_id=saved[4], action="revert", minutes=30),
+        ],
+    )
+    after_response = client.get(
+        base,
+        {
+            "start_date": DAY.isoformat(),
+            "end_date": DAY.isoformat(),
+            "native_intervals": "true",
+        },
+    )
+    assert after_response.status_code == 200
+    after_by_slot = {
+        (datetime.fromisoformat(row["starts_at"]), datetime.fromisoformat(row["ends_at"])): row
+        for row in after_response.json()["intervals"]
+    }
+    assert after_by_slot[(slot10, slot11)]["effective"] == revert10
+    assert after_by_slot[(slot11, slot12)]["effective"] == revert11
+    assert after_by_slot[(slot12, slot13)]["effective"] == revert12
+    assert after_by_slot[(slot13, slot14)]["effective"] is None
+    assert after_by_slot[(slot14, slot14_30)]["effective"] is None

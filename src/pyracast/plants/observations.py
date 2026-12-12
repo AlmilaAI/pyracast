@@ -48,7 +48,7 @@ def boundary_overlap_filter(
     min_start = min(row.starts_at for row in run0_rows)
     max_end = max(row.ends_at for row in run0_rows)
     if min_start < start:
-        parts.append(Q(starts_at__lt=start, ends_at__gt=min_start))
+        parts.append(Q(ends_at__lte=start, ends_at__gt=min_start))
     if max_end > end:
-        parts.append(Q(starts_at__lt=max_end, ends_at__gt=end))
+        parts.append(Q(starts_at__gte=end, starts_at__lt=max_end))
     return reduce(or_, parts) if parts else None

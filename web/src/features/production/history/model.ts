@@ -108,24 +108,6 @@ export function sameInterval(a: Bounds, b: Bounds) {
     );
 }
 
-export type RevertOutcome =
-    { kind: "restore"; energy: number } | { kind: "remove" } | { kind: "none" };
-
-export function revertOutcome(
-    row: Pick<Interval, "starts_at" | "ends_at" | "provider_originals">,
-    rows: readonly Pick<Interval, "observation">[],
-): RevertOutcome {
-    const [only, ...others] = row.provider_originals;
-    if (!only) return { kind: "none" };
-    return !others.length &&
-        sameInterval(only, row) &&
-        rows.filter(
-            ({ observation }) => observation && overlaps(observation, only),
-        ).length < 2
-        ? { kind: "restore", energy: only.energy_mwh }
-        : { kind: "remove" };
-}
-
 export function saveFailure(error: unknown) {
     return {
         error: (error as Error).message,

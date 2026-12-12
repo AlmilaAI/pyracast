@@ -10925,6 +10925,14 @@
                         ],
                         "nullable": true
                     },
+                    "revert_effective": {
+                        "allOf": [
+                            {
+                                "$ref": "#/components/schemas/ProductionValueOutput"
+                            }
+                        ],
+                        "nullable": true
+                    },
                     "provider_originals": {
                         "type": "array",
                         "items": {
@@ -10969,6 +10977,7 @@
                     "previous_configuration_observations",
                     "proposal_unavailable_reason",
                     "provider_originals",
+                    "revert_effective",
                     "revision_id",
                     "starts_at"
                 ]

@@ -203,6 +203,7 @@ const interval = (
                       provisional: source_kind === "realtime_generation",
                       aggregated: false,
                   },
+        revert_effective: null,
         provider_originals: [
             {
                 starts_at,

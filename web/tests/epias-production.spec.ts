@@ -41,6 +41,7 @@ async function productionApi(page: Page, viewer = false) {
         conflict: false,
         implausible: false,
         earlier: new Map<number, Record<string, unknown>[]>(),
+        preMeter: new Map<number, number>(),
         connected: true,
         updateFailed: false,
         total: undefined as number | null | undefined,
@@ -62,6 +63,27 @@ async function productionApi(page: Page, viewer = false) {
                 Date.parse(starts_at) + 3600000,
             ).toISOString();
             const observation = saved.get(hour);
+            const preMeter = state.preMeter.get(hour);
+            const fallback =
+                preMeter !== undefined
+                    ? {
+                          energy_mwh: preMeter,
+                          quality: "valid",
+                          source: "operator",
+                          source_kind: "manual",
+                          provisional: false,
+                          aggregated: false,
+                      }
+                    : energy === null
+                      ? null
+                      : {
+                            energy_mwh: energy,
+                            quality: "valid",
+                            source: "epias",
+                            source_kind: "settlement_injection",
+                            provisional: false,
+                            aggregated: false,
+                        };
             return {
                 starts_at,
                 ends_at,
@@ -79,18 +101,12 @@ async function productionApi(page: Page, viewer = false) {
                           energy_mwh: observation.energy,
                           quality: observation.quality,
                           source: observation.source,
-                          source_kind: null,
+                          source_kind: "manual",
                           provisional: false,
+                          aggregated: false,
                       }
-                    : energy === null
-                      ? null
-                      : {
-                            energy_mwh: energy,
-                            quality: "valid",
-                            source: "epias",
-                            source_kind: "settlement_injection",
-                            provisional: false,
-                        },
+                    : fallback,
+                revert_effective: observation ? fallback : null,
                 provider_originals:
                     energy === null
                         ? []
@@ -380,12 +396,22 @@ test("edits survive provider refresh and revert explicitly restores the latest p
         .getByRole("button", { name: "Edit 08:00–09:00", exact: true })
         .click();
     const restore = page.getByRole("button", {
-        name: "Use meter reading (3 MWh) for 08:00–09:00",
+        name: "Remove entered value for 08:00–09:00",
         exact: true,
     });
-    await expect(restore).toHaveText("Use meter reading (3 MWh)");
+    await expect(restore).toHaveText("Remove entered value");
+    await expect(restore).toHaveAccessibleDescription(
+        "When removed, the meter reading applies: 3\u00a0MWh.",
+    );
     await expect(
-        page.getByText("This interval will have no value.", { exact: true }),
+        page.getByText("When removed, the meter reading applies: 3\u00a0MWh.", {
+            exact: true,
+        }),
+    ).toBeVisible();
+    await expect(
+        page.getByText("When removed, no value remains for this interval.", {
+            exact: true,
+        }),
     ).toHaveCount(0);
     await restore.click();
     await expect(row(page, "08:00–09:00").getByRole("cell").first()).toHaveText(
@@ -580,19 +606,18 @@ test("manual-only days distinguish absent production from a measured all-zero da
     await page
         .getByRole("button", { name: "Edit 08:00–09:00", exact: true })
         .click();
-    await expect(
-        page.getByRole("button", { name: /Use meter reading/ }),
-    ).toHaveCount(0);
     const remove = page.getByRole("button", {
         name: "Remove entered value for 08:00–09:00",
         exact: true,
     });
     await expect(remove).toHaveText("Remove entered value");
     await expect(remove).toHaveAccessibleDescription(
-        "This interval will have no value.",
+        "When removed, no value remains for this interval.",
     );
     await expect(
-        page.getByText("This interval will have no value.", { exact: true }),
+        page.getByText("When removed, no value remains for this interval.", {
+            exact: true,
+        }),
     ).toBeVisible();
     await remove.click();
     await expect(
@@ -1189,6 +1214,7 @@ test("native timeline preserves half-hour and offset-hour corrections with their
                 source: "meter",
             },
             effective: value(energy),
+            revert_effective: null,
             provider_originals,
             previous_configuration_observations: [],
             can_edit: true,
@@ -1200,6 +1226,7 @@ test("native timeline preserves half-hour and offset-hour corrections with their
             revision_id: null,
             observation: null,
             effective: null,
+            revert_effective: null,
             provider_originals: [],
             previous_configuration_observations: [],
             can_edit: true,
@@ -1219,6 +1246,7 @@ test("native timeline preserves half-hour and offset-hour corrections with their
                         revision_id: null,
                         observation: null,
                         effective: value(1, "settlement_injection"),
+                        revert_effective: null,
                         provider_originals: [provider("07:00", "08:00", 1, 1)],
                         previous_configuration_observations: [],
                         can_edit: true,
@@ -1267,19 +1295,16 @@ test("native timeline preserves half-hour and offset-hour corrections with their
         });
         await expect(remove).toHaveText("Remove entered value");
         await expect(remove).toHaveAccessibleDescription(
-            "The entered value is removed.",
+            "When removed, no value remains for this interval.",
         );
         await expect(
-            page.getByText("The entered value is removed.", { exact: true }),
+            page.getByText(
+                "When removed, no value remains for this interval.",
+                {
+                    exact: true,
+                },
+            ),
         ).toBeVisible();
-        await expect(
-            page.getByRole("button", { name: /Use meter reading/ }),
-        ).toHaveCount(0);
-        await expect(
-            page.getByText("This interval will have no value.", {
-                exact: true,
-            }),
-        ).toHaveCount(0);
         await page.getByRole("button", { name: "Cancel", exact: true }).click();
     }
     await page
@@ -1713,6 +1738,7 @@ test("Turkish production at 320px keeps native corrections, decimal commas and i
                             energy_mwh: 0.5,
                             aggregated: false,
                         },
+                        revert_effective: null,
                         can_edit: true,
                         can_revert: true,
                         previous_configuration_observations: [],
@@ -1804,3 +1830,136 @@ test("Turkish production at 320px keeps native corrections, decimal commas and i
         fullPage: true,
     });
 });
+
+for (const language of ["en", "tr"] as const)
+    test(`direct undo shows earlier entered, meter reading, or empty outcome in ${language} and applies it`, async ({
+        page,
+    }) => {
+        const state = await productionApi(page);
+        state.preMeter.set(8, 2);
+        state.provider[8] = 3;
+        state.provider[9] = 3;
+        state.provider[10] = null;
+        for (const [index, [hour, energy]] of (
+            [
+                [8, 4],
+                [9, 4.5],
+                [10, 5],
+            ] as const
+        ).entries()) {
+            const id = index + 1;
+            state.heads.set(hour, id);
+            state.saved.set(hour, {
+                id,
+                energy,
+                quality: "valid",
+                source: "operator",
+            });
+        }
+        if (language === "tr") {
+            state.account.current = accountWith({ language_preference: "tr" });
+            await page.route("**/api/session/", (route) =>
+                route.fulfill({
+                    json: {
+                        ...sessionIdentity(state.account.current),
+                        language: "tr",
+                    },
+                }),
+            );
+            await page.goto("/app/");
+            await page
+                .getByRole("button", {
+                    name: /East array|Antalya solar park/,
+                })
+                .click();
+            await page
+                .getByRole("button", { name: "Üretim", exact: true })
+                .click();
+            await expect(
+                page.getByRole("heading", { name: "Gerçekleşen üretim" }),
+            ).toBeVisible();
+        } else {
+            await openProduction(page);
+        }
+        const cases =
+            language === "tr"
+                ? ([
+                      [
+                          "08:00–09:00",
+                          "Kaldırılınca daha önce girilen değer geçerli olur: 2\u00a0MWh.",
+                          "2 Girilen",
+                      ],
+                      [
+                          "09:00–10:00",
+                          "Kaldırılınca sayaç değeri geçerli olur: 3\u00a0MWh.",
+                          "3 UEVM",
+                      ],
+                      [
+                          "10:00–11:00",
+                          "Kaldırılınca bu aralık için değer kalmaz.",
+                          "—",
+                      ],
+                  ] as const)
+                : ([
+                      [
+                          "08:00–09:00",
+                          "When removed, the value entered earlier applies: 2\u00a0MWh.",
+                          "2 Entered",
+                      ],
+                      [
+                          "09:00–10:00",
+                          "When removed, the meter reading applies: 3\u00a0MWh.",
+                          "3 UEVM",
+                      ],
+                      [
+                          "10:00–11:00",
+                          "When removed, no value remains for this interval.",
+                          "—",
+                      ],
+                  ] as const);
+        for (const [interval, consequence, afterCell] of cases) {
+            const editName =
+                language === "tr"
+                    ? `${interval} aralığını düzenle`
+                    : `Edit ${interval}`;
+            const removeName =
+                language === "tr"
+                    ? `${interval} aralığında girilen değeri kaldır`
+                    : `Remove entered value for ${interval}`;
+            const removeLabel =
+                language === "tr"
+                    ? "Girilen değeri kaldır"
+                    : "Remove entered value";
+            await page
+                .getByRole("button", { name: editName, exact: true })
+                .click();
+            const button = page.getByRole("button", {
+                name: removeName,
+                exact: true,
+            });
+            await expect(button).toHaveText(removeLabel);
+            await expect(button).toHaveAccessibleDescription(consequence);
+            await expect(
+                page.getByText(consequence, { exact: true }),
+            ).toBeVisible();
+            await button.click();
+            const productionTable = page.getByRole("table", {
+                name:
+                    language === "tr"
+                        ? /Gerçekleşen üretim değerleri/
+                        : /Actual production values/,
+            });
+            await expect(
+                productionTable
+                    .getByRole("row")
+                    .filter({
+                        has: page.getByRole("rowheader", {
+                            name: interval,
+                            exact: true,
+                        }),
+                    })
+                    .getByRole("cell")
+                    .first(),
+            ).toContainText(afterCell);
+        }
+    });

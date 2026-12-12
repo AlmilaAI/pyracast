@@ -2927,6 +2927,8 @@ export interface components {
             previous_configuration_observations: components["schemas"]["EarlierConfigurationObservationOutput"][];
             revision_id: number | null;
             effective: components["schemas"]["ProductionValueOutput"] | null;
+            revert_effective:
+                components["schemas"]["ProductionValueOutput"] | null;
             provider_originals: components["schemas"]["ProductionProviderOutput"][];
             can_edit: boolean;
             can_revert: boolean;

@@ -353,15 +353,46 @@ def test_approved_member_revert_over_pre_meter_entry_shows_and_restores_the_pre_
     assert configuration is not None
     assert configuration.code_run == 1
 
-    # Meter reports 3 MWh for the hour, then an operator enters corrections on slot10 and slot11.
+    # Meter reports 3 MWh on slot10 and slot11 only; slot12 has neither meter nor pre-meter.
     slot12 = slot11 + timedelta(hours=1)
-    settlement(
-        conn,
-        configuration,
+    slot13 = slot12 + timedelta(hours=1)
+    from pyracast.metering.models import (
+        EpiasCollectionJob,
+        EpiasJobStatus,
+        EpiasSnapshot,
+        EpiasSourceKind,
+    )
+    from tests.support.provisional_measurements import hourly_readings
+
+    readings = hourly_readings(
+        ["3.0" if hour != 12 else None for hour in range(24)],
         DAY,
-        source_kind="realtime_generation",
-        value=3,
-        identity={"id": conn.provider_plant_id, "eic": conn.eic, "name": conn.name},
+    )
+    job = EpiasCollectionJob.objects.create(
+        plant=case.plant,
+        connection=conn,
+        configuration=configuration,
+        connection_revision=conn.revision,
+        source_kind=EpiasSourceKind.REALTIME_GENERATION,
+        target_date=DAY,
+        provider_plant={"id": conn.provider_plant_id, "eic": conn.eic, "name": conn.name},
+        status=EpiasJobStatus.SUCCEEDED,
+        scheduled_for=NOW + timedelta(minutes=1),
+        available_at=NOW,
+    )
+    EpiasSnapshot.objects.create(
+        job=job,
+        connection=conn,
+        configuration=configuration,
+        attempt=1,
+        source_kind=EpiasSourceKind.REALTIME_GENERATION,
+        target_date=DAY,
+        provider_plant=job.provider_plant,
+        raw_payload={"items": []},
+        readings=readings,
+        content_sha256="m" * 64,
+        collected_at=NOW,
+        available_at=NOW,
     )
     saved = change_production(
         *case.scope(case.system.member),
@@ -370,6 +401,7 @@ def test_approved_member_revert_over_pre_meter_entry_shows_and_restores_the_pre_
         changes=[
             ProductionChange(slot10, slot11, None, "set", 4.0),
             ProductionChange(slot11, slot12, None, "set", 5.0),
+            ProductionChange(slot12, slot13, None, "set", 6.0),
         ],
     )
     request = submit_production(
@@ -381,6 +413,7 @@ def test_approved_member_revert_over_pre_meter_entry_shows_and_restores_the_pre_
         changes=[
             ProductionChange(slot10, slot11, saved["ids"][0], "revert"),
             ProductionChange(slot11, slot12, saved["ids"][1], "revert"),
+            ProductionChange(slot12, slot13, saved["ids"][2], "revert"),
         ],
     )
     detail = request_detail(Member(case.system.member), case.system.tenant.pk, request.pk)
@@ -391,6 +424,7 @@ def test_approved_member_revert_over_pre_meter_entry_shows_and_restores_the_pre_
     shown11 = detail["production_items"][1]["proposed"]
     assert shown11["energy_mwh"] == 3.0
     assert shown11["source_kind"] == "realtime_generation"
+    assert detail["production_items"][2]["proposed"] is None
 
     approve_request(
         Member(case.system.member),
@@ -406,6 +440,7 @@ def test_approved_member_revert_over_pre_meter_entry_shows_and_restores_the_pre_
     slot11_snapshot = by_slot[slot11].snapshot
     assert slot11_snapshot is not None
     assert slot11_snapshot.source_kind == shown11["source_kind"]
+    assert slot12 not in by_slot
 
 
 def test_member_request_review_counts_pre_meter_half_hour_coverage(
