@@ -1,4 +1,5 @@
 "use client";
+import dynamic from "next/dynamic";
 import { useTranslations } from "next-intl";
 import { useEffect, useRef, useState } from "react";
 import type { PlantScope } from "@/lib/api";
@@ -6,6 +7,7 @@ import { api } from "@/lib/api/client";
 import { UnconfirmedError } from "@/lib/api/errors";
 import { cadence, useApiQuery } from "@/lib/api/query";
 import { productionExport } from "@/lib/exports";
+import { sectionUnavailable } from "@/lib/on-demand";
 import { qualityOf } from "@/lib/production";
 import { plantDay } from "@/lib/format/time";
 import { useFormat } from "@/lib/format/use-format";
@@ -50,7 +52,13 @@ import {
     type ScreenEvent,
 } from "./history/screen";
 import { ProductionSourceDetails } from "./history/source-details";
-import { ProductionImport } from "./production-import";
+
+const ProductionImport = dynamic(() =>
+    import("./production-import").then(
+        (module) => module.ProductionImport,
+        sectionUnavailable,
+    ),
+);
 
 type Bounds = Pick<Interval, "starts_at" | "ends_at">;
 
