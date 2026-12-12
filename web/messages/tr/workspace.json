@@ -86,7 +86,7 @@
         "acceptedPending": "Santral onaylanınca bağlanır.",
         "acceptedApproved": "Bağlantı birazdan açılır.",
         "held": "Bu kodun bağlantısını Pyracast durdurdu. Yeniden bağlamak için Pyracast'e yazın: {contact}",
-        "removeConfirm": "Kod silinince yeni üretim verisi gelmez.",
+        "removeConfirm": "Kod silinince sayaçtan üretim verisi gelmez. Şimdiye kadar gelen sayaç değerleri de Üretim ve Karşılaştırma ekranlarından kalkar.",
         "removeConfirmLabel": "EIC kodunu silmeyi onayla"
     },
     "PlantWorkspace": {

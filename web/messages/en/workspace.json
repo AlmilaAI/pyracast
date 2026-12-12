@@ -86,7 +86,7 @@
         "acceptedPending": "Connects once the plant is approved.",
         "acceptedApproved": "Connects shortly.",
         "held": "Pyracast stopped this code's connection. To connect it again, write to Pyracast: {contact}",
-        "removeConfirm": "Removing the code stops new production data.",
+        "removeConfirm": "Removing the code stops production data from the meter. Meter readings collected so far also leave Production and Comparison.",
         "removeConfirmLabel": "Confirm removing EIC code"
     },
     "PlantWorkspace": {

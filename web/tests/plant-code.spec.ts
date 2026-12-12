@@ -88,7 +88,8 @@ const TEXT = {
         acceptedPending: "Connects once the plant is approved.",
         acceptedApproved: "Connects shortly.",
         held: `Pyracast stopped this code's connection. To connect it again, write to Pyracast: ${CONTACT}`,
-        removeConfirm: "Removing the code stops new production data.",
+        removeConfirm:
+            "Removing the code stops production data from the meter. Meter readings collected so far also leave Production and Comparison.",
         conflict: "The EIC code details changed. Check them before continuing.",
     },
     tr: {
@@ -124,7 +125,8 @@ const TEXT = {
         acceptedPending: "Santral onaylanınca bağlanır.",
         acceptedApproved: "Bağlantı birazdan açılır.",
         held: `Bu kodun bağlantısını Pyracast durdurdu. Yeniden bağlamak için Pyracast'e yazın: ${CONTACT}`,
-        removeConfirm: "Kod silinince yeni üretim verisi gelmez.",
+        removeConfirm:
+            "Kod silinince sayaçtan üretim verisi gelmez. Şimdiye kadar gelen sayaç değerleri de Üretim ve Karşılaştırma ekranlarından kalkar.",
         conflict:
             "EIC kodu bilgileri değişti. Devam etmeden önce kontrol edin.",
     },
