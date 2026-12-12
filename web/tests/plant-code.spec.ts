@@ -998,71 +998,118 @@ test("background refresh from code A to code B closes remove confirmation and re
         panel.getByText(t.connected(NAME_A, CODE_A), { exact: true }),
     ).toBeVisible();
 
-    // Open Remove confirmation for code A (v1).
-    await panel
-        .getByRole("button", { name: t.removeCode, exact: true })
-        .click();
-    await expect(
-        panel.getByText(t.removeConfirm, { exact: true }),
-    ).toBeVisible();
+    const removeButton = panel.getByRole("button", {
+        name: t.removeCode,
+        exact: true,
+    });
+    const confirmText = panel.getByText(t.removeConfirm, { exact: true });
+    // TanStack Query refetches stale queries on window visibilitychange.
+    async function refresh() {
+        const before = mock.getCount();
+        await page.clock.fastForward(3_000);
+        await page.evaluate(() =>
+            window.dispatchEvent(new Event("visibilitychange")),
+        );
+        await expect.poll(() => mock.getCount()).toBeGreaterThan(before);
+    }
 
-    // A refresh returning the exact same code and version keeps the confirmation open.
-    const getsBeforeSame = mock.getCount();
-    await page.clock.fastForward(3_000);
-    await page.evaluate(() =>
-        window.dispatchEvent(new Event("visibilitychange")),
-    );
-    await expect.poll(() => mock.getCount()).toBeGreaterThan(getsBeforeSame);
-    await expect(
-        panel.getByText(t.removeConfirm, { exact: true }),
-    ).toBeVisible();
+    await removeButton.click();
+    await expect(confirmText).toBeFocused();
 
-    // Another session switches the plant from A to B; refocus refreshes the query.
+    await refresh();
+    await expect(confirmText).toBeVisible();
+    await expect(confirmText).toBeFocused();
+
     mock.setState(connectedB);
-    await page.clock.fastForward(3_000);
-    await page.evaluate(() =>
-        window.dispatchEvent(new Event("visibilitychange")),
-    );
+    await refresh();
     await expect(
         panel.getByText(t.connected(NAME_B, CODE_B), { exact: true }),
     ).toBeVisible();
-    await expect(panel.getByText(t.removeConfirm, { exact: true })).toHaveCount(
-        0,
-    );
+    await expect(confirmText).toHaveCount(0);
+    await expect(removeButton).toBeFocused();
     expect(mock.posts).toHaveLength(0);
 
-    // A version-only refresh on B also closes an open Remove confirmation.
-    await panel
-        .getByRole("button", { name: t.removeCode, exact: true })
-        .click();
-    await expect(
-        panel.getByText(t.removeConfirm, { exact: true }),
-    ).toBeVisible();
+    await removeButton.click();
+    await expect(confirmText).toBeVisible();
+    const cancelButton = panel.getByRole("button", {
+        name: t.cancel,
+        exact: true,
+    });
+    await cancelButton.focus();
+    await expect(cancelButton).toBeFocused();
     mock.setState(connectedBV3);
-    const getsBeforeVersion = mock.getCount();
-    await page.clock.fastForward(3_000);
-    await page.evaluate(() =>
-        window.dispatchEvent(new Event("visibilitychange")),
-    );
-    await expect.poll(() => mock.getCount()).toBeGreaterThan(getsBeforeVersion);
-    await expect(panel.getByText(t.removeConfirm, { exact: true })).toHaveCount(
-        0,
-    );
+    await refresh();
+    await expect(confirmText).toHaveCount(0);
+    await expect(removeButton).toBeFocused();
     expect(mock.posts).toHaveLength(0);
 
-    // Opening Remove again captures B and its current version and submits them.
-    await panel
-        .getByRole("button", { name: t.removeCode, exact: true })
-        .click();
-    await expect(
-        panel.getByText(t.removeConfirm, { exact: true }),
-    ).toBeVisible();
-    await panel
-        .getByRole("button", { name: t.removeCode, exact: true })
-        .last()
-        .click();
+    await removeButton.click();
+    await expect(confirmText).toBeVisible();
+    await removeButton.last().click();
     await expect(panel.getByLabel(t.eicLabel)).toBeVisible();
     expect(mock.posts).toEqual([
         { operation: "remove", code: CODE_B, expected_version: "v3" },
     ]);
+});
+
+test("background refresh restores panel focus only when dismissed remove confirmation held focus", async ({
+    page,
+}) => {
+    const t = TEXT.en;
+    const connectedA = codeState("v1", {
+        state: "connected",
+        code: CODE_A,
+        registered_name: NAME_A,
+        revision: 1,
+    });
+    const connectedB = codeState("v2", {
+        state: "connected",
+        code: CODE_B,
+        registered_name: NAME_B,
+        revision: 2,
+    });
+    const mock = await setupAdminSettings(page, {
+        initialState: connectedA,
+    });
+
+    await page.goto(SETTINGS_URL);
+    const panel = page.locator("section").filter({
+        has: page.getByRole("heading", { name: t.panelHeading, exact: true }),
+    });
+    const removeButton = panel.getByRole("button", {
+        name: t.removeCode,
+        exact: true,
+    });
+    const confirmText = panel.getByText(t.removeConfirm, { exact: true });
+    const outsideButton = page.getByRole("button", {
+        name: t.saveDetails,
+        exact: true,
+    });
+    await expect(removeButton).toBeVisible();
+    // TanStack Query refetches stale queries on window visibilitychange.
+    async function refresh() {
+        const before = mock.getCount();
+        await page.clock.fastForward(3_000);
+        await page.evaluate(() =>
+            window.dispatchEvent(new Event("visibilitychange")),
+        );
+        await expect.poll(() => mock.getCount()).toBeGreaterThan(before);
+    }
+
+    await removeButton.click();
+    await expect(confirmText).toBeFocused();
+    await outsideButton.focus();
+    await expect(outsideButton).toBeFocused();
+
+    mock.setState(connectedB);
+    await refresh();
+    await expect(confirmText).toHaveCount(0);
+    await expect(outsideButton).toBeFocused();
+
+    await removeButton.click();
+    await expect(confirmText).toBeFocused();
+    mock.setState(codeState("v3"));
+    await refresh();
+    await expect(confirmText).toHaveCount(0);
+    await expect(panel.getByLabel(t.eicLabel)).toBeFocused();
 });

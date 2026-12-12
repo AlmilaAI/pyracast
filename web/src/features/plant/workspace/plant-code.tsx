@@ -44,6 +44,8 @@ type WriteState =
           attempt: number;
       };
 
+const WRITE_IDLE: WriteState = { status: "idle" };
+
 const CODE_PATH =
     "/api/tenants/{tenant_id}/regions/{region_id}/plants/{plant_id}/code/" as const;
 
@@ -106,11 +108,14 @@ export function PlantCode({ scope }: { scope: PlantScope }) {
     );
 
     const [mode, setMode] = useState<LocalMode>(IDLE);
-    const [write, setWrite] = useState<WriteState>({ status: "idle" });
+    const [write, setWrite] = useState<WriteState>(WRITE_IDLE);
     const runningRef = useRef(false);
     const attemptRef = useRef(0);
     const prevConnectionRef = useRef<string | undefined>(undefined);
     const returnFocusRef = useRef<FocusTarget | null>(null);
+    const confirmFocusedRef = useRef(false);
+    const panelRef = useRef<HTMLElement>(null);
+    const headingRef = useRef<HTMLHeadingElement>(null);
     const focusRefs = useRef<Record<FocusTarget, HTMLButtonElement | null>>({
         change: null,
         remove: null,
@@ -154,6 +159,8 @@ export function PlantCode({ scope }: { scope: PlantScope }) {
     }, [client, connectionKey, owner, scope]);
 
     useEffect(() => {
+        const hadConfirmFocus = confirmFocusedRef.current;
+        confirmFocusedRef.current = false;
         if (effectiveMode.kind === "confirmingRemove") {
             confirmTextRef.current?.focus();
         } else if (
@@ -161,22 +168,38 @@ export function PlantCode({ scope }: { scope: PlantScope }) {
             effectiveMode.kind === "correcting"
         ) {
             codeInputRef.current?.focus();
-        } else if (returnFocusRef.current) {
+        } else {
             const target = returnFocusRef.current;
             returnFocusRef.current = null;
-            focusRefs.current[target]?.focus();
+            if (
+                target ||
+                (hadConfirmFocus && document.activeElement === document.body)
+            ) {
+                (
+                    focusRefs.current[target ?? "remove"] ??
+                    panelRef.current?.querySelector<HTMLElement>(
+                        ":is(button,input):enabled",
+                    ) ??
+                    headingRef.current
+                )?.focus();
+            }
         }
     }, [effectiveMode.kind]);
 
     function enterMode(next: LocalMode) {
         setMode(next);
-        setWrite({ status: "idle" });
+        setWrite(WRITE_IDLE);
     }
 
     function cancelMode(target: FocusTarget) {
         returnFocusRef.current = target;
         enterMode(IDLE);
     }
+
+    const refFor =
+        (target: FocusTarget) => (node: HTMLButtonElement | null) => {
+            focusRefs.current[target] = node;
+        };
 
     async function applyState(next: PlantCodeOutput) {
         await client.cancelQueries({ queryKey: codeQueryKey, exact: true });
@@ -190,24 +213,20 @@ export function PlantCode({ scope }: { scope: PlantScope }) {
         setWrite({ status: "submitting" });
         try {
             await applyState(await api.post(CODE_PATH, { path: scope, body }));
-            setWrite({ status: "idle" });
+            setWrite(WRITE_IDLE);
         } catch (error) {
             const current = conflictState(error);
-            if (current) {
-                await applyState(current);
-                setWrite({
-                    status: "error",
-                    error,
-                    fields: {},
-                    attempt: ++attemptRef.current,
-                });
-            } else if (liftedInPlace(error)) {
-                setWrite({ status: "idle" });
+            if (current) await applyState(current);
+            if (!current && liftedInPlace(error)) {
+                setWrite(WRITE_IDLE);
             } else {
                 setWrite({
                     status: "error",
                     error,
-                    fields: error instanceof ApiError ? error.fields : {},
+                    fields:
+                        !current && error instanceof ApiError
+                            ? error.fields
+                            : {},
                     attempt: ++attemptRef.current,
                 });
             }
@@ -354,9 +373,7 @@ export function PlantCode({ scope }: { scope: PlantScope }) {
                             )}
                             <div className="button-group">
                                 <button
-                                    ref={(node) => {
-                                        focusRefs.current.correct = node;
-                                    }}
+                                    ref={refFor("correct")}
                                     type="button"
                                     className="button"
                                     disabled={submitting}
@@ -472,9 +489,7 @@ export function PlantCode({ scope }: { scope: PlantScope }) {
                 {effectiveMode.kind === "idle" && (
                     <div className="button-group">
                         <button
-                            ref={(node) => {
-                                focusRefs.current.change = node;
-                            }}
+                            ref={refFor("change")}
                             type="button"
                             className="button secondary"
                             onClick={() => enterMode({ kind: "changing" })}
@@ -482,9 +497,7 @@ export function PlantCode({ scope }: { scope: PlantScope }) {
                             {t("changeCode")}
                         </button>
                         <button
-                            ref={(node) => {
-                                focusRefs.current.remove = node;
-                            }}
+                            ref={refFor("remove")}
                             type="button"
                             className="button secondary"
                             onClick={() =>
@@ -506,6 +519,13 @@ export function PlantCode({ scope }: { scope: PlantScope }) {
                         className={`notice ${styles.confirm}`}
                         role="region"
                         aria-label={t("removeConfirmLabel")}
+                        onFocus={() => {
+                            confirmFocusedRef.current = true;
+                        }}
+                        onBlur={(event) => {
+                            if (document.activeElement !== event.target)
+                                confirmFocusedRef.current = false;
+                        }}
                     >
                         <p ref={confirmTextRef} tabIndex={-1}>
                             {t("removeConfirm")}
@@ -570,8 +590,10 @@ export function PlantCode({ scope }: { scope: PlantScope }) {
     }
 
     return (
-        <section className={`panel ${styles.panel}`}>
-            <h2>{t("title")}</h2>
+        <section ref={panelRef} className={`panel ${styles.panel}`}>
+            <h2 ref={headingRef} tabIndex={-1}>
+                {t("title")}
+            </h2>
             <Resource resource={resource} loading={t("loading")}>
                 {renderBody}
             </Resource>
