@@ -427,6 +427,64 @@ test("a member's staged revert shows the post-undo value and source in the edito
             ]),
         });
     });
+    await page.route("**/production/changes/preview/", (route) => {
+        const body = route.request().postDataJSON() as {
+            changes: { starts_at: string; ends_at: string; action: string }[];
+        };
+        return route.fulfill({
+            json: {
+                changes: body.changes.map((change) => {
+                    if (change.action !== "revert")
+                        return {
+                            starts_at: change.starts_at,
+                            ends_at: change.ends_at,
+                            revert_effective: null,
+                        };
+                    if (change.starts_at.includes("T08:00:00"))
+                        return {
+                            starts_at: change.starts_at,
+                            ends_at: change.ends_at,
+                            revert_effective: {
+                                intervals: [
+                                    {
+                                        starts_at: change.starts_at,
+                                        ends_at: change.ends_at,
+                                        energy_mwh: 2,
+                                        quality: "valid",
+                                        source_kind: "earlier_entered",
+                                        provisional: false,
+                                    },
+                                ],
+                                token: "v1:earlier-2",
+                            },
+                        };
+                    if (change.starts_at.includes("T09:00:00"))
+                        return {
+                            starts_at: change.starts_at,
+                            ends_at: change.ends_at,
+                            revert_effective: {
+                                intervals: [
+                                    {
+                                        starts_at: change.starts_at,
+                                        ends_at: change.ends_at,
+                                        energy_mwh: 3,
+                                        quality: "valid",
+                                        source_kind: "meter",
+                                        provisional: false,
+                                    },
+                                ],
+                                token: "v1:meter-3",
+                            },
+                        };
+                    return {
+                        starts_at: change.starts_at,
+                        ends_at: change.ends_at,
+                        revert_effective: { intervals: [], token: "v1:empty" },
+                    };
+                }),
+            },
+        });
+    });
     await page.route("**/change-requests/production/", (route) => {
         submissions.push(route.request().postDataJSON());
         return route.fulfill({ status: 201, json: proposal() });
@@ -2403,6 +2461,23 @@ test("a member stages several intervals of one day and sends them as one request
             ]),
         });
     });
+    await page.route("**/production/changes/preview/", (route) => {
+        const body = route.request().postDataJSON() as {
+            changes: { starts_at: string; ends_at: string; action: string }[];
+        };
+        return route.fulfill({
+            json: {
+                changes: body.changes.map((change) => ({
+                    starts_at: change.starts_at,
+                    ends_at: change.ends_at,
+                    revert_effective:
+                        change.action === "revert"
+                            ? { intervals: [], token: "v1:empty" }
+                            : null,
+                })),
+            },
+        });
+    });
     await page.route("**/change-requests/production/", (route) => {
         submissions.push(route.request().postDataJSON());
         return route.fulfill({ status: 201, json: proposal() });
@@ -3592,3 +3667,364 @@ test("a staged revert is marked stale when settlement changes the post-undo outc
         ],
     });
 });
+
+test("staging both half-hour removals under one meter hour previews the restored hour and refreshes on meter update", async ({
+    page,
+}) => {
+    await member(page);
+    let meterEnergy = 5;
+    let meterToken = "v1:meter-5";
+    const previewBodies: Record<string, unknown>[] = [];
+    const submissions: Record<string, unknown>[] = [];
+    await page.route("**/api/**/production/?*", (route) => {
+        const date = new URL(route.request().url()).searchParams.get(
+            "start_date",
+        )!;
+        const at = (clock: string) => `${date}T${clock}:00+03:00`;
+        const half = (start: string, end: string, id: number) => ({
+            starts_at: at(start),
+            ends_at: at(end),
+            effective: reading,
+            revert_effective: { intervals: [], token: "v1:empty" },
+            can_edit: false,
+            can_propose: true,
+            can_propose_revert: true,
+            revision_id: id,
+            observation: {
+                id,
+                configuration_id: 31,
+                starts_at: at(start),
+                ends_at: at(end),
+                energy_mwh: 1.5,
+                quality: "valid" as const,
+                source: "operator",
+                created_at: `${date}T16:00:00Z`,
+                supersedes_id: null,
+                is_reverted: false,
+            },
+        });
+        return route.fulfill({
+            json: nativeProductionHistory(date, "Europe/Istanbul", [
+                half("14:00", "14:30", 41),
+                half("14:30", "15:00", 42),
+            ]),
+        });
+    });
+    await page.route("**/production/changes/preview/", (route) => {
+        const body = route.request().postDataJSON() as {
+            changes: { starts_at: string; ends_at: string }[];
+        };
+        previewBodies.push(body);
+        const day = body.changes[0]!.starts_at.slice(0, 10);
+        const restored = {
+            intervals: [
+                {
+                    starts_at: `${day}T14:00:00+03:00`,
+                    ends_at: `${day}T15:00:00+03:00`,
+                    energy_mwh: meterEnergy,
+                    quality: "valid",
+                    source_kind: "meter",
+                    provisional: meterEnergy === 5,
+                },
+            ],
+            token: meterToken,
+        };
+        return route.fulfill({
+            json: {
+                changes: body.changes.map((change) => ({
+                    starts_at: change.starts_at,
+                    ends_at: change.ends_at,
+                    revert_effective: restored,
+                })),
+            },
+        });
+    });
+    await page.route("**/change-requests/production/", (route) => {
+        const body = route.request().postDataJSON() as {
+            changes: { expected_revert_token?: string }[];
+        };
+        submissions.push(body);
+        if (
+            body.changes.some(
+                (change) => change.expected_revert_token !== meterToken,
+            )
+        )
+            return route.fulfill({
+                status: 409,
+                json: errorBody(
+                    "production_revision_changed",
+                    "Production changed. Reload the current values before saving.",
+                ),
+            });
+        return route.fulfill({ status: 201, json: proposal() });
+    });
+
+    await openPlant(page, "Production");
+    await page.getByRole("button", { name: "Edit 14:00–14:30" }).click();
+    await page
+        .getByRole("button", {
+            name: "Remove entered value for 14:00–14:30",
+            exact: true,
+        })
+        .click();
+    await expect(
+        draft(page).getByText(
+            "When removed, no value remains for this interval.",
+            { exact: true },
+        ),
+    ).toBeVisible();
+
+    await page.getByRole("button", { name: "Edit 14:30–15:00" }).click();
+    await page
+        .getByRole("button", {
+            name: "Remove entered value for 14:30–15:00",
+            exact: true,
+        })
+        .click();
+    await expect(
+        draft(page).getByText(
+            "When removed, the meter reading for 14:00–15:00 applies: 5\u00a0MWh.",
+            { exact: true },
+        ),
+    ).toHaveCount(2);
+    expect(previewBodies).toHaveLength(1);
+
+    // Settlement updates the meter hour to 6 MWh between batch preview and submission.
+    meterEnergy = 6;
+    meterToken = "v1:meter-6";
+    await draft(page)
+        .getByLabel("Reason for correction")
+        .fill("Restore meter hour");
+    await draft(page)
+        .getByRole("button", { name: "Send for approval", exact: true })
+        .click();
+    await expect(
+        draft(page).getByText(
+            "When removed, the meter reading for 14:00–15:00 applies: 6\u00a0MWh.",
+            { exact: true },
+        ),
+    ).toHaveCount(2);
+    await draft(page)
+        .getByRole("button", { name: "Send for approval", exact: true })
+        .click();
+    await expect(page.getByText(/^Sent for approval\./)).toBeVisible();
+    expect(submissions).toHaveLength(2);
+    expect(submissions[0]).toMatchObject({
+        changes: [
+            { expected_revision_id: 41, expected_revert_token: "v1:meter-5" },
+            { expected_revision_id: 42, expected_revert_token: "v1:meter-5" },
+        ],
+    });
+    expect(submissions[1]).toMatchObject({
+        changes: [
+            { expected_revision_id: 41, expected_revert_token: "v1:meter-6" },
+            { expected_revision_id: 42, expected_revert_token: "v1:meter-6" },
+        ],
+    });
+});
+
+test("inbox renders an hourly undo restoring two half hours with mixed qualities and allows approval", async ({
+    page,
+}) => {
+    await mockApi(page);
+    let item = {
+        ...proposal(),
+        production_items: [
+            {
+                ...proposal().production_items[0],
+                action: "revert",
+                starts_at: "2026-11-09T09:00:00Z",
+                ends_at: "2026-11-09T10:00:00Z",
+                energy_mwh: null,
+                proposed: {
+                    energy_mwh: 2.5,
+                    quality: "mixed",
+                    source: "earlier_entered",
+                    source_kind: "manual",
+                    provisional: false,
+                    aggregated: true,
+                },
+                revert_effective: {
+                    intervals: [
+                        {
+                            starts_at: "2026-11-09T09:00:00Z",
+                            ends_at: "2026-11-09T09:30:00Z",
+                            energy_mwh: 1,
+                            quality: "valid",
+                            source_kind: "earlier_entered",
+                            provisional: false,
+                        },
+                        {
+                            starts_at: "2026-11-09T09:30:00Z",
+                            ends_at: "2026-11-09T10:00:00Z",
+                            energy_mwh: 1.5,
+                            quality: "curtailed",
+                            source_kind: "earlier_entered",
+                            provisional: false,
+                        },
+                    ],
+                    token: "v1:mixed-halves",
+                },
+            },
+        ],
+    };
+    await page.route("**/api/tenants/", (route) =>
+        route.fulfill({
+            json: paged([
+                {
+                    id: 1,
+                    name: "Workspace",
+                    role: "admin",
+                    pending_review_count: item.status === "pending" ? 1 : 0,
+                    unread_outcome_count: 0,
+                },
+            ]),
+        }),
+    );
+    await page.route("**/change-requests/?*", (route) => {
+        const scope = new URL(route.request().url()).searchParams.get("scope");
+        return route.fulfill({
+            json: paged(
+                scope === "pending" && item.status !== "pending" ? [] : [item],
+            ),
+        });
+    });
+    await page.route("**/change-requests/1/", (route) =>
+        route.fulfill({ json: item }),
+    );
+    await page.route("**/change-requests/1/approve/", (route) => {
+        item = { ...item, status: "approved", can_review: false };
+        return route.fulfill({ json: item });
+    });
+
+    await page.goto("/app/w/1/inbox/");
+    await page
+        .getByRole("button", { name: "Review details", exact: true })
+        .click();
+    const detail = page.locator(".inbox-detail");
+    await expect(
+        detail.getByText(
+            "When removed, these values apply: 12:00–12:30 (entered earlier: 1\u00a0MWh); 12:30–13:00 (entered earlier: 1.5\u00a0MWh).",
+            { exact: true },
+        ),
+    ).toBeVisible();
+    const proposed = detail.locator(".proposal-values > div").nth(1);
+    await expect(
+        proposed.getByText("12:00–12:30", { exact: true }),
+    ).toBeVisible();
+    await expect(
+        proposed.getByText("12:30–13:00", { exact: true }),
+    ).toBeVisible();
+    await expect(
+        proposed.getByText("Normal · Entered", { exact: true }),
+    ).toBeVisible();
+    await expect(
+        proposed.getByText("Production curtailed · Entered", { exact: true }),
+    ).toBeVisible();
+    await detail.getByRole("button", { name: "Approve", exact: true }).click();
+    await expect(page.getByText("Approved", { exact: true })).toBeVisible();
+});
+
+for (const status of ["approved", "rejected"] as const)
+    test(`inbox renders a pre-release ${status} revert decision without contradicting frozen proposed values`, async ({
+        page,
+    }) => {
+        await mockApi(page);
+        const decided = {
+            ...proposal(),
+            status,
+            can_review: false,
+            reviewed_by: { name: "Admin User" },
+            closed_at: "2026-11-09T11:00:00Z",
+            decision_reason: status === "rejected" ? "Keep manual reading" : "",
+            item_count: 2,
+            production_items: [
+                {
+                    ...proposal().production_items[0],
+                    id: 101,
+                    action: "revert",
+                    starts_at: "2026-11-09T05:00:00Z",
+                    ends_at: "2026-11-09T06:00:00Z",
+                    energy_mwh: null,
+                    proposed: {
+                        energy_mwh: 3,
+                        quality: "valid",
+                        source: "epias_settlement",
+                        source_kind: "settlement_injection",
+                        provisional: false,
+                        aggregated: false,
+                    },
+                    revert_effective: null,
+                },
+                {
+                    ...proposal().production_items[0],
+                    id: 102,
+                    action: "revert",
+                    starts_at: "2026-11-09T06:00:00Z",
+                    ends_at: "2026-11-09T06:30:00Z",
+                    energy_mwh: null,
+                    proposed: null,
+                    revert_effective: null,
+                },
+            ],
+        };
+        await page.route("**/api/tenants/", (route) =>
+            route.fulfill({
+                json: paged([
+                    {
+                        id: 1,
+                        name: "Workspace",
+                        role: "admin",
+                        pending_review_count: 0,
+                        unread_outcome_count: 0,
+                    },
+                ]),
+            }),
+        );
+        await page.route("**/change-requests/?*", (route) => {
+            const scope = new URL(route.request().url()).searchParams.get(
+                "scope",
+            );
+            return route.fulfill({
+                json: paged(scope === "history" ? [decided] : []),
+            });
+        });
+        await page.route("**/change-requests/1/", (route) =>
+            route.fulfill({ json: decided }),
+        );
+
+        await page.goto("/app/w/1/inbox/");
+        await page
+            .getByRole("button", { name: "History", exact: true })
+            .click();
+        await page
+            .getByRole("button", { name: "Review details", exact: true })
+            .click();
+        const cards = page.locator(".inbox-detail .proposal-comparison");
+        await expect(cards).toHaveCount(2);
+
+        // Card 1: frozen proposed meter reading establishes the outcome.
+        await expect(
+            cards
+                .nth(0)
+                .getByText(
+                    "When removed, the meter reading applies: 3\u00a0MWh.",
+                    { exact: true },
+                ),
+        ).toBeVisible();
+        await expect(
+            cards.nth(0).locator(".proposal-energy").filter({ hasText: "3" }),
+        ).toBeVisible();
+        await expect(
+            cards
+                .nth(0)
+                .getByText("When removed, no value remains for this interval."),
+        ).toHaveCount(0);
+
+        // Card 2: null proposed without revert_effective cannot establish an empty outcome,
+        // so the consequence sentence is omitted rather than claiming no value remains.
+        await expect(
+            cards.nth(1).getByText("Remove entered value", { exact: true }),
+        ).toBeVisible();
+        await expect(cards.nth(1).getByText(/^When removed,/)).toHaveCount(0);
+    });

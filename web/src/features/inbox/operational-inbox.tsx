@@ -684,6 +684,19 @@ function ProductionProposal({
     );
     const intervalLabel = (bounds: { starts_at: string; ends_at: string }) =>
         `${time(bounds.starts_at)}–${time(bounds.ends_at)}`;
+    const outcome =
+        row.action === "revert"
+            ? revertOutcome(row.revert_effective, row, row.proposed)
+            : null;
+    const singleExactRevert =
+        row.action === "revert" &&
+        row.revert_effective?.intervals.length === 1 &&
+        Date.parse(row.revert_effective.intervals[0]!.starts_at) ===
+            Date.parse(row.starts_at) &&
+        Date.parse(row.revert_effective.intervals[0]!.ends_at) ===
+            Date.parse(row.ends_at)
+            ? row.revert_effective.intervals[0]!
+            : null;
     return (
         <section className="proposal-comparison">
             <Heading>
@@ -693,12 +706,11 @@ function ProductionProposal({
             {row.action === "revert" && (
                 <>
                     <p>{t("revert")}</p>
-                    <p className="fine">
-                        {revertText(
-                            revertOutcome(row.revert_effective, row),
-                            intervalLabel,
-                        )}
-                    </p>
+                    {outcome && (
+                        <p className="fine">
+                            {revertText(outcome, intervalLabel)}
+                        </p>
+                    )}
                 </>
             )}
             <div className="proposal-values">
@@ -710,16 +722,29 @@ function ProductionProposal({
                 </div>
                 <div>
                     <ValueHeading>{t("proposed")}</ValueHeading>
-                    {row.proposed ? (
-                        <ReadingValue value={row.proposed} />
-                    ) : row.action === "revert" &&
-                      row.revert_effective?.intervals.length ? (
-                        <RevertReadings
-                            intervals={row.revert_effective.intervals}
-                            intervalLabel={intervalLabel}
-                        />
+                    {row.action === "revert" && row.revert_effective ? (
+                        singleExactRevert ? (
+                            <ReadingValue
+                                value={{
+                                    energy_mwh: singleExactRevert.energy_mwh,
+                                    quality: singleExactRevert.quality,
+                                    source_kind:
+                                        singleExactRevert.source_kind ===
+                                        "earlier_entered"
+                                            ? "manual"
+                                            : "settlement_injection",
+                                }}
+                            />
+                        ) : row.revert_effective.intervals.length > 0 ? (
+                            <RevertReadings
+                                intervals={row.revert_effective.intervals}
+                                intervalLabel={intervalLabel}
+                            />
+                        ) : (
+                            <ReadingValue value={null} />
+                        )
                     ) : (
-                        <ReadingValue value={null} />
+                        <ReadingValue value={row.proposed} />
                     )}
                 </div>
             </div>
@@ -796,8 +821,13 @@ function RevertReadings({
     );
 }
 
-function ReadingValue({ value }: { value: Reading | null }) {
+function ReadingValue({
+    value,
+}: {
+    value: Pick<Reading, "energy_mwh" | "quality" | "source_kind"> | null;
+}) {
     const t = useTranslations("ChangeRequests");
+    const words = useTranslations("CsvFile.words");
     const format = useFormat();
     const label = useLabel();
     return value ? (
@@ -806,8 +836,13 @@ function ReadingValue({ value }: { value: Reading | null }) {
                 {format.recordedQuantity(value.energy_mwh, "MWh")}
             </p>
             <p>
-                {label("ObservationQuality", qualityOf(value.quality))} ·{" "}
-                {value.source_kind === "manual" ? t("manual") : t("provider")}
+                {value.quality === "mixed"
+                    ? words("mixed")
+                    : label(
+                          "ObservationQuality",
+                          qualityOf(value.quality),
+                      )}{" "}
+                · {value.source_kind === "manual" ? t("manual") : t("provider")}
             </p>
         </>
     ) : (

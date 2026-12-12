@@ -545,6 +545,8 @@
         "removeStaged": "Remove",
         "removeStagedInterval": "Remove the correction for {interval}",
         "stagedChanged": "This interval changed after you added it. Edit or remove it.",
+        "checkingOutcome": "Checking combined outcome…",
+        "retryPreview": "Try again",
         "sending": "Sending…",
         "discardDraft": "Discard change request",
         "discarded": "Change request discarded.",

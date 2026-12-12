@@ -33,6 +33,7 @@ import {
     type Write,
 } from "./history/model";
 import { ProposalDraft } from "./history/proposal-draft";
+import { effectiveRevertFor } from "./history/proposal";
 import { ProductionTable } from "./history/production-table";
 import {
     canAct,
@@ -198,7 +199,14 @@ export function ProductionHistory({
                 : []),
             ...(draft?.items.flatMap<Bounds>((item) =>
                 item.action === "revert"
-                    ? [item, ...(item.revertEffective?.intervals ?? [])]
+                    ? [
+                          item,
+                          ...(effectiveRevertFor(
+                              item,
+                              draft.items,
+                              draft.batchPreview,
+                          )?.intervals ?? []),
+                      ]
                     : [item],
             ) ?? []),
         ].map((bounds) => [bounds.starts_at, bounds.ends_at] as const),

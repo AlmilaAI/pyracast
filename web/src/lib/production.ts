@@ -31,8 +31,20 @@ export type RevertOutcome =
 export function revertOutcome(
     value: RevertOutcomeValue | null | undefined,
     bounds: Pick<Interval, "starts_at" | "ends_at">,
-): RevertOutcome {
-    const intervals = value?.intervals ?? [];
+    fallback?: Pick<
+        NonNullable<Interval["effective"]>,
+        "energy_mwh" | "source_kind" | "aggregated"
+    > | null,
+): RevertOutcome | null {
+    if (value == null) {
+        if (fallback && !fallback.aggregated) {
+            return fallback.source_kind === "manual"
+                ? { kind: "earlier_entered", energy: fallback.energy_mwh }
+                : { kind: "meter", energy: fallback.energy_mwh };
+        }
+        return null;
+    }
+    const intervals = value.intervals;
     if (intervals.length === 0) return { kind: "none" };
     if (intervals.length === 1) {
         const [entry] = intervals;

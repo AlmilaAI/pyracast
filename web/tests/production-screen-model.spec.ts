@@ -901,6 +901,7 @@ test("a staged change keeps the revision its editor opened on", () => {
         day: DAY,
         reason: "",
         send: { status: "idle" },
+        batchPreview: { status: "idle" },
         items: [
             {
                 key: EIGHT,
@@ -1625,4 +1626,90 @@ test("input counts as unsent while a staged proposal is not on its way or lost, 
         });
     expect(unsentInput(failed(lostAnswer()))).toBe(false);
     expect(unsentInput(failed(new ApiError("Refused.")))).toBe(true);
+});
+
+test("staging multiple items with a removal gates send on batch preview until ready or unstaged to one", () => {
+    const first = row(DAY, 14, {
+        starts_at: `${DAY}T14:00:00Z`,
+        ends_at: `${DAY}T14:30:00Z`,
+        revision_id: 11,
+        can_propose_revert: true,
+        revert_effective: { intervals: [], token: "v1:empty" },
+    });
+    const second = row(DAY, 14, {
+        starts_at: `${DAY}T14:30:00Z`,
+        ends_at: `${DAY}T15:00:00Z`,
+        revision_id: 12,
+        can_propose_revert: true,
+        revert_effective: { intervals: [], token: "v1:empty" },
+    });
+    const rows = [first, second];
+    const oneStaged = [
+        { type: "open", row: first } as const,
+        { type: "stage", row: first, action: "revert" } as const,
+    ].reduce(reduceScreen, initialScreen(DAY, "propose"));
+    expect(oneStaged.draft?.batchPreview).toEqual({ status: "idle" });
+    expect(controls(oneStaged, rows).send).toBe(true);
+
+    const bothStaged = [
+        { type: "open", row: second } as const,
+        { type: "stage", row: second, action: "revert" } as const,
+    ].reduce(reduceScreen, oneStaged);
+    expect(bothStaged.draft?.batchPreview.status).toBe("loading");
+    expect(controls(bothStaged, rows).send).toBe(false);
+    const sig =
+        bothStaged.draft?.batchPreview.status === "loading"
+            ? bothStaged.draft.batchPreview.signature
+            : "";
+
+    // Stale preview response for an older signature is ignored.
+    const ignored = reduceScreen(bothStaged, {
+        type: "previewLoaded",
+        signature: "stale-signature",
+        outcomes: {},
+    });
+    expect(ignored).toBe(bothStaged);
+
+    const restored = {
+        intervals: [
+            {
+                starts_at: `${DAY}T14:00:00Z`,
+                ends_at: `${DAY}T15:00:00Z`,
+                energy_mwh: 5,
+                quality: "valid" as const,
+                source_kind: "meter" as const,
+                provisional: false,
+            },
+        ],
+        token: "v1:meter-5",
+    };
+    const ready = reduceScreen(bothStaged, {
+        type: "previewLoaded",
+        signature: sig,
+        outcomes: {
+            [intervalKey(first)]: restored,
+            [intervalKey(second)]: restored,
+        },
+    });
+    expect(ready.draft?.batchPreview.status).toBe("ready");
+    expect(controls(ready, rows).send).toBe(true);
+
+    const reloading = reduceScreen(ready, { type: "reloadPreview" });
+    expect(reloading.draft?.batchPreview.status).toBe("loading");
+    expect(controls(reloading, rows).send).toBe(false);
+
+    const failed = reduceScreen(reloading, {
+        type: "previewFailed",
+        signature: sig,
+        error: new ApiError("Changed."),
+    });
+    expect(failed.draft?.batchPreview.status).toBe("failed");
+    expect(controls(failed, rows).send).toBe(false);
+
+    const backToOne = reduceScreen(failed, {
+        type: "remove",
+        key: intervalKey(second),
+    });
+    expect(backToOne.draft?.batchPreview).toEqual({ status: "idle" });
+    expect(controls(backToOne, rows).send).toBe(true);
 });

@@ -544,6 +544,8 @@
         "removeStaged": "Kaldır",
         "removeStagedInterval": "{interval} aralığındaki düzeltmeyi kaldır",
         "stagedChanged": "Bu aralık siz ekledikten sonra değişti. Düzenleyin veya kaldırın.",
+        "checkingOutcome": "Birlikte geçerli olacak değer kontrol ediliyor…",
+        "retryPreview": "Tekrar dene",
         "sending": "Gönderiliyor…",
         "discardDraft": "Değişiklik talebinden vazgeç",
         "discarded": "Değişiklik talebinden vazgeçildi.",

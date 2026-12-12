@@ -111,14 +111,16 @@ export function IntervalEditor({
                         aria-label={t("remove_correction_interval", {
                             interval,
                         })}
-                        aria-describedby={consequenceId}
+                        aria-describedby={outcome ? consequenceId : undefined}
                         onClick={() => onSave("revert")}
                     >
                         {t("remove_correction")}
                     </button>
-                    <p className="fine" id={consequenceId}>
-                        {revertText(outcome, intervalLabel)}
-                    </p>
+                    {outcome && (
+                        <p className="fine" id={consequenceId}>
+                            {revertText(outcome, intervalLabel)}
+                        </p>
+                    )}
                 </>
             )}
             {editor.attempt && (

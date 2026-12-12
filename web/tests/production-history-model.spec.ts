@@ -191,7 +191,35 @@ test("revertOutcome classifies exact, bounded, multiple and empty post-undo outc
     expect(revertOutcome({ intervals: [], token: "v1:empty" }, hour)).toEqual({
         kind: "none",
     });
-    expect(revertOutcome(null, hour)).toEqual({ kind: "none" });
+    expect(revertOutcome(null, hour)).toBeNull();
+    expect(
+        revertOutcome(null, hour, {
+            energy_mwh: 3,
+            source_kind: "settlement_injection",
+            aggregated: false,
+        }),
+    ).toEqual({ kind: "meter", energy: 3 });
+    expect(
+        revertOutcome(null, hour, {
+            energy_mwh: 0,
+            source_kind: "settlement_injection",
+            aggregated: false,
+        }),
+    ).toEqual({ kind: "meter", energy: 0 });
+    expect(
+        revertOutcome(null, hour, {
+            energy_mwh: 2,
+            source_kind: "manual",
+            aggregated: false,
+        }),
+    ).toEqual({ kind: "earlier_entered", energy: 2 });
+    expect(
+        revertOutcome(null, hour, {
+            energy_mwh: 2.5,
+            source_kind: "manual",
+            aggregated: true,
+        }),
+    ).toBeNull();
 });
 
 test("only an implausible-value refusal offers to save anyway", () => {

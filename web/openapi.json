@@ -5125,6 +5125,125 @@
                 }
             }
         },
+        "/api/tenants/{tenant_id}/regions/{region_id}/plants/{plant_id}/production/changes/preview/": {
+            "post": {
+                "operationId": "tenants_regions_plants_production_changes_preview_create",
+                "parameters": [
+                    {
+                        "in": "path",
+                        "name": "plant_id",
+                        "schema": {
+                            "type": "integer"
+                        },
+                        "required": true
+                    },
+                    {
+                        "in": "path",
+                        "name": "region_id",
+                        "schema": {
+                            "type": "integer"
+                        },
+                        "required": true
+                    },
+                    {
+                        "in": "path",
+                        "name": "tenant_id",
+                        "schema": {
+                            "type": "integer"
+                        },
+                        "required": true
+                    }
+                ],
+                "tags": ["tenants"],
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/ProductionChangesPreviewInput"
+                            }
+                        }
+                    },
+                    "required": true
+                },
+                "security": [
+                    {
+                        "cookieAuth": []
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ProductionChangesPreviewOutput"
+                                }
+                            }
+                        },
+                        "description": ""
+                    },
+                    "400": {
+                        "description": "The request input was refused.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Sign-in is required.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Access was refused.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "The addressed item or page does not exist.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "415": {
+                        "description": "Send the request as JSON.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "default": {
+                        "description": "API failure.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
         "/api/tenants/{tenant_id}/regions/{region_id}/plants/{plant_id}/production/preview/": {
             "post": {
                 "operationId": "tenants_regions_plants_production_preview_create",
@@ -10642,6 +10761,73 @@
                 "type": "string",
                 "description": "* `set` - Set\n* `revert` - Revert"
             },
+            "ProductionChangePreviewOutput": {
+                "type": "object",
+                "properties": {
+                    "starts_at": {
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    "ends_at": {
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    "revert_effective": {
+                        "allOf": [
+                            {
+                                "$ref": "#/components/schemas/RevertOutcomeOutput"
+                            }
+                        ],
+                        "nullable": true
+                    }
+                },
+                "required": ["ends_at", "revert_effective", "starts_at"]
+            },
+            "ProductionChangePreviewRow": {
+                "type": "object",
+                "properties": {
+                    "starts_at": {
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    "ends_at": {
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    "expected_revision_id": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "nullable": true
+                    },
+                    "action": {
+                        "$ref": "#/components/schemas/ProductionChangeActionEnum"
+                    },
+                    "energy": {
+                        "type": "number",
+                        "format": "double",
+                        "minimum": 0
+                    },
+                    "quality": {
+                        "allOf": [
+                            {
+                                "$ref": "#/components/schemas/ObservationQualityEnum"
+                            }
+                        ],
+                        "default": "valid"
+                    },
+                    "source": {
+                        "type": "string",
+                        "default": "operator",
+                        "maxLength": 200
+                    }
+                },
+                "required": [
+                    "action",
+                    "ends_at",
+                    "expected_revision_id",
+                    "starts_at"
+                ]
+            },
             "ProductionChangeRow": {
                 "type": "object",
                 "properties": {
@@ -10690,6 +10876,37 @@
                     "expected_revision_id",
                     "starts_at"
                 ]
+            },
+            "ProductionChangesPreviewInput": {
+                "type": "object",
+                "properties": {
+                    "configuration_id": {
+                        "type": "integer",
+                        "minimum": 1
+                    },
+                    "unit": {
+                        "$ref": "#/components/schemas/UnitEnum"
+                    },
+                    "changes": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/ProductionChangePreviewRow"
+                        }
+                    }
+                },
+                "required": ["changes", "configuration_id", "unit"]
+            },
+            "ProductionChangesPreviewOutput": {
+                "type": "object",
+                "properties": {
+                    "changes": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/ProductionChangePreviewOutput"
+                        }
+                    }
+                },
+                "required": ["changes"]
             },
             "ProductionCommitInput": {
                 "type": "object",
