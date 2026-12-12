@@ -1219,7 +1219,7 @@ def test_backfill_code_runs_refuses_ambiguous_configuration_revisions() -> None:
         meter_period_start=3,
         code_run_start=3,
     )
-    migration = importlib.import_module("pyracast.plants.migrations.0028_plant_code_run")
+    migration = importlib.import_module("pyracast.plants.migrations.0029_plant_code_run")
     with (
         db_connection.schema_editor() as schema_editor,
         pytest.raises(ValueError, match="refused_config_multiple_code_runs=1"),

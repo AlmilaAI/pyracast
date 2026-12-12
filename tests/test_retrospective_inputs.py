@@ -27,7 +27,7 @@ def weather_site(monkeypatch: pytest.MonkeyPatch) -> WeatherSite:
     system, plant = neutral_plant(monkeypatch)
     facts = enroll(system, plant, monkeypatch)
     site = PlantFacts(Site(39, 35, 1000), system.region.timezone, (), ())
-    return WeatherSite(site, facts, capacity_of(facts.plant), RUN_SLOT, Mode.PAID)
+    return WeatherSite(site, facts, capacity_of(facts.plant), RUN_SLOT, Mode.PAID, "net_export")
 
 
 def test_live_inputs_use_both_days_without_retrospective_metadata(

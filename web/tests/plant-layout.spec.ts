@@ -89,7 +89,13 @@ type LayoutPlant = {
         inverter_capacity_mw: number | null;
         measurement_basis: "net_export" | "ac_generation";
         mounting_type: "fixed" | "tracking" | null;
-        forecast_available: boolean;
+        forecast_unavailable_reason:
+            | "unsupported_mounting"
+            | "undeclared_array_direction"
+            | "unsupported_export_limit"
+            | "missing_inverter_capacity"
+            | "unsupported_site_equipment"
+            | null;
         production_start: string;
         eic: string;
     };
@@ -229,12 +235,12 @@ const multiFaceStations: LayoutStation[] = [
 function makePlant({
     rows,
     mountingType,
-    forecastAvailable,
+    forecastUnavailableReason = null,
     inverterCapacityMw = null,
 }: {
     rows: LayoutRow[];
     mountingType: "fixed" | "tracking" | null;
-    forecastAvailable: boolean;
+    forecastUnavailableReason?: LayoutPlant["parameters"]["forecast_unavailable_reason"];
     inverterCapacityMw?: number | null;
 }): LayoutPlant {
     return {
@@ -254,7 +260,7 @@ function makePlant({
             inverter_capacity_mw: inverterCapacityMw,
             measurement_basis: "net_export",
             mounting_type: mountingType,
-            forecast_available: forecastAvailable,
+            forecast_unavailable_reason: forecastUnavailableReason,
             production_start: "2025-10-01",
             eic: "48W0000000001234",
         },
@@ -350,7 +356,7 @@ for (const language of ["en", "tr"] as const) {
                 plantData: makePlant({
                     rows: [trackerRow],
                     mountingType: "tracking",
-                    forecastAvailable: true,
+                    forecastUnavailableReason: null,
                 }),
                 role,
                 language,
@@ -484,7 +490,7 @@ for (const language of ["en", "tr"] as const) {
             plantData: makePlant({
                 rows: [fixedRow],
                 mountingType: "fixed",
-                forecastAvailable: false,
+                forecastUnavailableReason: "undeclared_array_direction",
                 inverterCapacityMw: 10,
             }),
             role: "viewer",
@@ -494,8 +500,8 @@ for (const language of ["en", "tr"] as const) {
         await expect(
             page.getByText(
                 tr
-                    ? "Sabit paneller için henüz tahmin yapılmıyor."
-                    : "Forecasts are not yet available for fixed panels.",
+                    ? "Sabit panellerinizin baktığı yön Pyracast tarafından kaydedildiğinde tahminler başlar."
+                    : "Forecasts start once Pyracast records the direction your fixed panels face.",
                 { exact: true },
             ),
         ).toBeVisible();
@@ -510,7 +516,7 @@ for (const language of ["en", "tr"] as const) {
             plantData: makePlant({
                 rows: [plannedOnlyRow],
                 mountingType: "fixed",
-                forecastAvailable: false,
+                forecastUnavailableReason: "undeclared_array_direction",
                 inverterCapacityMw: 10,
             }),
             role: "viewer",
@@ -566,7 +572,7 @@ for (const language of ["en", "tr"] as const) {
                 plantData: makePlant({
                     rows: [zeroExportRow],
                     mountingType: null,
-                    forecastAvailable: false,
+                    forecastUnavailableReason: "unsupported_export_limit",
                     inverterCapacityMw: 2.5,
                 }),
                 role,
@@ -601,8 +607,8 @@ for (const language of ["en", "tr"] as const) {
             await expect(
                 capacity.getByText(
                     tr
-                        ? "Bu düzen için henüz tahmin yapılmıyor."
-                        : "Forecasts are not yet available for this layout.",
+                        ? "Bu şebekeye veriş sınırı için henüz tahmin yapılmıyor."
+                        : "Forecasts are not yet available for this export limit.",
                     { exact: true },
                 ),
             ).toBeVisible();
@@ -678,7 +684,7 @@ for (const language of ["en", "tr"] as const) {
         const plantData = makePlant({
             rows: [unknownLimitRow],
             mountingType: null,
-            forecastAvailable: false,
+            forecastUnavailableReason: "unsupported_export_limit",
             inverterCapacityMw: 2.5,
         });
         await mockLayoutSettings(page, { plantData, role: "admin", language });
@@ -828,7 +834,7 @@ test("CapacityEditor shows console-set 0 MW read-only and refuses clearing or ze
     const zeroPlant = makePlant({
         rows: [zeroRow],
         mountingType: null,
-        forecastAvailable: false,
+        forecastUnavailableReason: "unsupported_export_limit",
         inverterCapacityMw: 2.5,
     });
     await mockLayoutSettings(page, { plantData: zeroPlant, role: "admin" });
@@ -872,7 +878,7 @@ test("CapacityEditor shows console-set 0 MW read-only and refuses clearing or ze
         plantData: makePlant({
             rows: [positiveRow],
             mountingType: "tracking",
-            forecastAvailable: true,
+            forecastUnavailableReason: null,
         }),
         role: "admin",
     });
@@ -898,3 +904,330 @@ test("CapacityEditor shows console-set 0 MW read-only and refuses clearing or ze
     await expect(limitInput.and(page.locator(":invalid"))).toHaveCount(1);
     expect(positiveWrites).toHaveLength(0);
 });
+
+type ForecastUnavailableReason =
+    | "unsupported_mounting"
+    | "undeclared_array_direction"
+    | "unsupported_export_limit"
+    | "missing_inverter_capacity"
+    | "unsupported_site_equipment"
+    | null;
+
+async function mockForecastNoticeSettings(
+    page: Page,
+    {
+        reason,
+        rows,
+        measurementBasis = "net_export",
+        role = "admin",
+        language = "en",
+        suspended = false,
+        supportVisitEditing,
+    }: {
+        reason: ForecastUnavailableReason;
+        rows: LayoutRow[];
+        measurementBasis?: "net_export" | "ac_generation";
+        role?: "admin" | "viewer";
+        language?: "en" | "tr";
+        suspended?: boolean;
+        supportVisitEditing?: boolean;
+    },
+) {
+    await page.unrouteAll({ behavior: "ignoreErrors" });
+    const account = await mockApi(page);
+    const isSupportVisit = supportVisitEditing !== undefined;
+    account.current = accountWith({
+        language_preference: language,
+        ...(isSupportVisit
+            ? { is_platform_account: true, can_admin: true }
+            : {}),
+    });
+    const support = isSupportVisit
+        ? {
+              visit_id: 71,
+              tenant_id: 1,
+              workspace: "Sunfield Energy",
+              ends_at: "2026-11-10T12:30:00Z",
+              editing: supportVisitEditing,
+          }
+        : undefined;
+    await page.route("**/api/session/", (route) =>
+        route.fulfill({
+            json: {
+                ...sessionIdentity(account.current),
+                language,
+                ...(support ? { support } : {}),
+            },
+        }),
+    );
+    await page.route("**/api/tenants/", (route) =>
+        route.fulfill({
+            json: paged([
+                tenantRow({
+                    id: 1,
+                    name: "Sunfield Energy",
+                    role: isSupportVisit ? "admin" : role,
+                }),
+            ]),
+        }),
+    );
+    const plantPayload = {
+        id: plant.id,
+        name: plant.name,
+        region_id: plant.region_id,
+        created_at: plant.created_at,
+        current_configuration: {
+            id: 31,
+            revision: 1,
+            created_at: plant.created_at,
+            measurement_basis: measurementBasis,
+            production_start: "2025-10-01",
+            eic: "48W0000000001234",
+        },
+        parameters: {
+            inverter_capacity_mw: rows[0]?.inverter_capacity_mw ?? null,
+            measurement_basis: measurementBasis,
+            mounting_type:
+                rows[0]?.arrays.length === 1 &&
+                rows[0]?.arrays[0]?.mount === "fixed"
+                    ? "fixed"
+                    : rows[0]?.arrays.length === 1 &&
+                        rows[0]?.arrays[0]?.mount === "single_axis"
+                      ? "tracking"
+                      : null,
+            forecast_unavailable_reason: reason,
+            production_start: "2025-10-01",
+            eic: "48W0000000001234",
+        },
+        capacity: {
+            revision: 3,
+            rows,
+        },
+        parameters_revision: 1,
+    };
+    const sitePayload = {
+        ...region,
+        status: suspended ? "suspended" : region.status,
+        edit_blocked_reason: suspended ? "suspended" : null,
+        plant: plantPayload,
+        reminder: null,
+    };
+    await page.route("**/api/tenants/1/sites/", (route) =>
+        route.fulfill({ json: paged([sitePayload]) }),
+    );
+}
+
+const declaredRoofRow: LayoutRow = {
+    entry: 1,
+    first_day: "2025-10-01",
+    export_limit_mw: 12,
+    dc_capacity_mw: 14,
+    inverter_capacity_mw: 12,
+    inverter_station_count: null,
+    state: "current",
+    arrays: multiFaceArrays,
+    stations: [],
+    storage: emptyStorage,
+    other_generation: emptyOtherGeneration,
+    field_sources: {},
+};
+
+const forecastReasonCopy = {
+    en: {
+        unsupported_mounting:
+            "Forecasts are not yet available for this panel mounting.",
+        undeclared_array_direction:
+            "Forecasts start once Pyracast records the direction your fixed panels face.",
+        unsupported_export_limit:
+            "Forecasts are not yet available for this export limit.",
+        missing_inverter_capacity:
+            "Enter the inverter capacity to receive forecasts for this meter point.",
+        missing_inverter_capacity_readonly:
+            "Forecasts start once the workspace administrator enters the inverter capacity.",
+        unsupported_site_equipment:
+            "Forecasts are not yet available while storage or other generation shares this meter.",
+        assumedAbsent: "Not known (assumed absent)",
+    },
+    tr: {
+        unsupported_mounting: "Bu panel montajı için henüz tahmin yapılmıyor.",
+        undeclared_array_direction:
+            "Sabit panellerinizin baktığı yön Pyracast tarafından kaydedildiğinde tahminler başlar.",
+        unsupported_export_limit:
+            "Bu şebekeye veriş sınırı için henüz tahmin yapılmıyor.",
+        missing_inverter_capacity:
+            "Bu ölçüm noktasında tahmin almak için inverter gücünü girin.",
+        missing_inverter_capacity_readonly:
+            "Çalışma alanı yöneticisi inverter gücünü girdiğinde tahminler başlar.",
+        unsupported_site_equipment:
+            "Bu ölçüm noktasında depolama veya başka üretim bulunurken henüz tahmin yapılmıyor.",
+        assumedAbsent: "Bilinmiyor (yok varsayılır)",
+    },
+} as const;
+
+for (const language of ["en", "tr"] as const) {
+    test(`declared fixed roof shows no unavailability notice and marks null equipment as assumed absent (${language})`, async ({
+        page,
+    }) => {
+        await mockForecastNoticeSettings(page, {
+            reason: null,
+            rows: [declaredRoofRow],
+            role: "admin",
+            language,
+        });
+        await page.goto(settingsPath);
+        const copy = forecastReasonCopy[language];
+        await expect(
+            page.getByText("Forecasts are not yet available for fixed panels."),
+        ).toHaveCount(0);
+        await expect(page.getByText(copy.unsupported_mounting)).toHaveCount(0);
+        await expect(
+            page.getByText(copy.undeclared_array_direction),
+        ).toHaveCount(0);
+        await expect(
+            page.getByText(copy.assumedAbsent, { exact: true }),
+        ).toHaveCount(2);
+    });
+}
+
+for (const language of ["en", "tr"] as const) {
+    test(`every forecast_unavailable_reason shows its named plain notice (${language})`, async ({
+        page,
+    }) => {
+        const copy = forecastReasonCopy[language];
+        const reasons: Exclude<ForecastUnavailableReason, null>[] = [
+            "unsupported_mounting",
+            "undeclared_array_direction",
+            "unsupported_export_limit",
+            "missing_inverter_capacity",
+            "unsupported_site_equipment",
+        ];
+        for (const reason of reasons) {
+            await mockForecastNoticeSettings(page, {
+                reason,
+                rows: [
+                    {
+                        ...declaredRoofRow,
+                        inverter_capacity_mw:
+                            reason === "missing_inverter_capacity" ? null : 12,
+                    },
+                ],
+                measurementBasis:
+                    reason === "missing_inverter_capacity"
+                        ? "ac_generation"
+                        : "net_export",
+                role: "admin",
+                language,
+            });
+            await page.goto(settingsPath);
+            const capacity = sectionByHeading(
+                page,
+                language === "tr" ? "Kurulu güç" : "Capacity",
+            );
+            const detailsPanel = sectionByHeading(
+                page,
+                language === "tr" ? "Teknik bilgiler" : "Technical details",
+            );
+            const layout = capacity.locator(".capacity-layout");
+            const notice = layout.getByText(copy[reason], { exact: true });
+            await expect(notice).toBeVisible();
+            await expect(
+                detailsPanel.getByText(copy[reason], { exact: true }),
+            ).toHaveCount(0);
+            const heading = layout.locator(".capacity-layout-heading");
+            const noticeBeforeHeading = await notice.evaluate(
+                (noticeNode, headingNode) =>
+                    Boolean(
+                        headingNode &&
+                        noticeNode.compareDocumentPosition(headingNode) &
+                            Node.DOCUMENT_POSITION_FOLLOWING,
+                    ),
+                await heading.elementHandle(),
+            );
+            expect(noticeBeforeHeading).toBe(true);
+            await expect(
+                page.getByText(
+                    "Forecasts are not yet available for fixed panels.",
+                ),
+            ).toHaveCount(0);
+        }
+    });
+}
+
+for (const language of ["en", "tr"] as const) {
+    test(`missing inverter capacity wording follows role on active, suspended, member and support views (${language})`, async ({
+        page,
+    }) => {
+        const copy = forecastReasonCopy[language];
+        const missingAcRow: LayoutRow = {
+            ...declaredRoofRow,
+            inverter_capacity_mw: null,
+        };
+        const cases: {
+            label: string;
+            role: "admin" | "viewer";
+            suspended: boolean;
+            supportVisitEditing?: boolean;
+            expected: string;
+            forbidden: string;
+        }[] = [
+            {
+                label: "workspace admin on active plant",
+                role: "admin",
+                suspended: false,
+                expected: copy.missing_inverter_capacity,
+                forbidden: copy.missing_inverter_capacity_readonly,
+            },
+            {
+                label: "workspace admin on suspended plant",
+                role: "admin",
+                suspended: true,
+                expected: copy.missing_inverter_capacity,
+                forbidden: copy.missing_inverter_capacity_readonly,
+            },
+            {
+                label: "workspace member",
+                role: "viewer",
+                suspended: false,
+                expected: copy.missing_inverter_capacity_readonly,
+                forbidden: copy.missing_inverter_capacity,
+            },
+            {
+                label: "read-only support visit",
+                role: "admin",
+                suspended: false,
+                supportVisitEditing: false,
+                expected: copy.missing_inverter_capacity_readonly,
+                forbidden: copy.missing_inverter_capacity,
+            },
+            {
+                label: "active-editing support visit",
+                role: "admin",
+                suspended: false,
+                supportVisitEditing: true,
+                expected: copy.missing_inverter_capacity,
+                forbidden: copy.missing_inverter_capacity_readonly,
+            },
+        ];
+
+        for (const scenario of cases) {
+            await mockForecastNoticeSettings(page, {
+                reason: "missing_inverter_capacity",
+                rows: [missingAcRow],
+                measurementBasis: "ac_generation",
+                role: scenario.role,
+                language,
+                suspended: scenario.suspended,
+                supportVisitEditing: scenario.supportVisitEditing,
+            });
+            await page.goto(settingsPath);
+            await expect(
+                page.getByText(scenario.expected, { exact: true }),
+                scenario.label,
+            ).toBeVisible();
+            await expect(
+                page.getByText(scenario.forbidden, { exact: true }),
+                scenario.label,
+            ).toHaveCount(0);
+        }
+    });
+}

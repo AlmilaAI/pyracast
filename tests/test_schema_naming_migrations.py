@@ -556,8 +556,10 @@ def test_upgrade_keeps_every_row_and_builds_the_fresh_catalog(
     ]
     for row in after["plants_plant"]:
         del row["calibration_preparation_due_at"]
-        assert row.pop("last_background_served_at") is None
-    assert all(row.pop("parameters_revision") == 1 for row in after["plants_plant"])
+        last_background_served_at = row.pop("last_background_served_at")
+        assert last_background_served_at is None
+        parameters_revision = row.pop("parameters_revision")
+        assert parameters_revision == 1
     assert after["regions_region"]
     assert all(row["purge_started_at"] is None for row in after["regions_region"])
     assert [
@@ -566,35 +568,44 @@ def test_upgrade_keeps_every_row_and_builds_the_fresh_catalog(
     for row in after["regions_region"]:
         del row["purge_started_at"]
         del row["purge_warning_sent_at"]
-        assert row.pop("purge_not_before") is None
-    assert all(
-        row.pop("purge_plant_ids") is row.pop("purge_bindings") is None
-        for row in after["regions_region"]
-    )
+        purge_not_before = row.pop("purge_not_before")
+        assert purge_not_before is None
+        purge_plant_ids = row.pop("purge_plant_ids")
+        purge_bindings = row.pop("purge_bindings")
+        assert purge_plant_ids is purge_bindings is None
     assert all(row["updated_at"] == row["created_at"] for row in after["plants_plantsubmission"])
     for row in after["plants_plantsubmission"]:
         del row["updated_at"]
+        base_configuration_id = row.pop("base_configuration_id")
+        assert base_configuration_id is None
     assert after["connections_provideraccount"]
     for row in after["connections_provideraccount"]:
-        assert row.pop("revalidation_due_at") is None
+        revalidation_due_at = row.pop("revalidation_due_at")
+        assert revalidation_due_at is None
         key = row["encrypted_api_key"]
-        assert row.pop("api_key_fingerprint") == (
+        api_key_fingerprint = row.pop("api_key_fingerprint")
+        assert api_key_fingerprint == (
             api_key_fingerprints(decrypt_api_key(key))[0] if key else None
         )
-    assert all(row.pop("base_configuration_id") is None for row in after["plants_plantsubmission"])
     assert after["plants_calibrationrun"]
     assert all(row["available_at"] is None for row in after["plants_calibrationrun"])
     for row in after["plants_calibrationrun"]:
         del row["available_at"]
     assert after["incidents_plantincident"]
-    assert all(row.pop("idempotency_key") is None for row in after["incidents_plantincident"])
-    assert after.pop("accounts_supportvisit") == []
-    assert after.pop("forecasts_restorehold") == []
-    assert after.pop("accounts_supportread") == []
-    assert after.pop("accounts_supportediting") == []
-    assert after.pop("accounts_supportchange") == []
-    assert after.pop("notifications_outboundmail") == []
-    assert after.pop("notifications_remindermemberrole") == []
+    for row in after["incidents_plantincident"]:
+        idempotency_key = row.pop("idempotency_key")
+        assert idempotency_key is None
+    for table in (
+        "accounts_supportvisit",
+        "forecasts_restorehold",
+        "accounts_supportread",
+        "accounts_supportediting",
+        "accounts_supportchange",
+        "notifications_outboundmail",
+        "notifications_remindermemberrole",
+    ):
+        rows = after.pop(table)
+        assert rows == [], table
     [facts] = after.pop("plants_plantmethodfacts")
     assert (facts["plant_id"], facts["revision"], facts["actor_id"]) == (
         plant_id,
@@ -630,29 +641,35 @@ def test_upgrade_keeps_every_row_and_builds_the_fresh_catalog(
         plant_id: "fixed",
         before["plants_plantsubmission"][0]["plant_id"]: "fixed",
     }
-    assert after.pop("plants_plantcapacitystation") == []
-    assert after.pop("plants_methodissue") == []
-    assert after.pop("method_forecasts_methodslotjob") == []
-    assert after.pop("method_forecasts_methodcheck") == []
-    assert after.pop("method_forecasts_retrospectiveunit") == []
-    assert after.pop("method_forecasts_retrospectiverequest") == []
-    assert after.pop("plants_publishedseries") == []
-    assert after.pop("incidents_outagecandidate") == []
-    assert after.pop("incidents_outagecandidateevidence") == []
-    assert after.pop("incidents_outagedetectionscan") == []
-    assert after.pop("incidents_outagereferencedecision") == []
-    assert after.pop("method_forecasts_outageshadowsample") == []
-    assert after.pop("plants_plantproductionplan") == []
-    assert after.pop("plants_plantproductionplanhour") == []
-    assert after.pop("hosted_weather_weatherhistorysettings") == [
+    for table in (
+        "plants_plantcapacitystation",
+        "plants_methodissue",
+        "method_forecasts_methodslotjob",
+        "method_forecasts_methodcheck",
+        "method_forecasts_retrospectiveunit",
+        "method_forecasts_retrospectiverequest",
+        "plants_publishedseries",
+        "incidents_outagecandidate",
+        "incidents_outagecandidateevidence",
+        "incidents_outagedetectionscan",
+        "incidents_outagereferencedecision",
+        "method_forecasts_outageshadowsample",
+        "plants_plantproductionplan",
+        "plants_plantproductionplanhour",
+    ):
+        rows = after.pop(table)
+        assert rows == [], table
+    weather_history_settings = after.pop("hosted_weather_weatherhistorysettings")
+    assert weather_history_settings == [
         {"key": 1, "calls_per_load": 2500, "calls_per_month": 10000}
     ]
-    assert after.pop("hosted_weather_weatherhistoryhold") == [
-        {"key": 1, "access_refused": False, "until": None}
-    ]
+    weather_history_hold = after.pop("hosted_weather_weatherhistoryhold")
+    assert weather_history_hold == [{"key": 1, "access_refused": False, "until": None}]
     for table in ("weatherhistoryallowance", "weatherhistoryload", "hostedrunrecheck"):
-        assert after.pop(f"hosted_weather_{table}") == []
-    assert after.pop("metering_marketaccount") == [
+        rows = after.pop(f"hosted_weather_{table}")
+        assert rows == [], table
+    market_accounts = after.pop("metering_marketaccount")
+    assert market_accounts == [
         {
             "id": 1,
             "kind": "",
@@ -665,17 +682,20 @@ def test_upgrade_keeps_every_row_and_builds_the_fresh_catalog(
             "last_call_status": "",
         }
     ]
-    plant_code_proposals = after.pop("metering_plantcodeproposal")
-    assert plant_code_proposals == []
-    assert after.pop("metering_eicverification") == []
-    assert after.pop("metering_officialschedulehour") == []
-    assert after.pop("metering_officialschedulebasis") == []
-    assert after.pop("metering_schedulediscoveryjob") == []
-    assert after.pop("metering_officialschedulejob") == []
-    assert after.pop("metering_officialschedulemapping") == []
-    assert after.pop("metering_officialschedulesnapshot") == []
-    assert after.pop("metering_officialscheduleunit") == []
-    assert [after.pop(table) for table in RECIPIENT_TABLES] == [[], [], []]
+    for table in (
+        "metering_plantcodeproposal",
+        "metering_eicverification",
+        "metering_officialschedulehour",
+        "metering_officialschedulebasis",
+        "metering_schedulediscoveryjob",
+        "metering_officialschedulejob",
+        "metering_officialschedulemapping",
+        "metering_officialschedulesnapshot",
+        "metering_officialscheduleunit",
+        *RECIPIENT_TABLES,
+    ):
+        rows = after.pop(table)
+        assert rows == [], table
     revisions = after.pop("metering_epiasconnectionrevision")
     assert [
         (row["connection_id"], row["revision"], row["provider_plant_id"], row["eic"])
@@ -688,13 +708,15 @@ def test_upgrade_keeps_every_row_and_builds_the_fresh_catalog(
         del row["weather_payload"], row["weather_error"]
     for table in ("incidents_plantincident", "change_requests_incidentchange"):
         for row in after[table]:
-            assert (row.pop("effect"), row.pop("stations_out")) == ("unknown", [])
+            effect = row.pop("effect")
+            stations_out = row.pop("stations_out")
+            assert (effect, stations_out) == ("unknown", [])
     for row in after["incidents_incidentrevision"]:
-        assert row["snapshot"].pop("declared_dc_mw") == 130
-        assert (row["snapshot"].pop("effect"), row["snapshot"].pop("stations_out")) == (
-            "unknown",
-            [],
-        )
+        declared_dc = row["snapshot"].pop("declared_dc_mw")
+        assert declared_dc == 130
+        effect = row["snapshot"].pop("effect")
+        stations_out = row["snapshot"].pop("stations_out")
+        assert (effect, stations_out) == ("unknown", [])
     for row in after["plants_calibrationrun"]:
         capacity_id = row.pop("capacity_id")
         code_run = row.pop("code_run")
@@ -703,17 +725,18 @@ def test_upgrade_keeps_every_row_and_builds_the_fresh_catalog(
     expected = renamed(before)
     for table in ("incidents_plantincident", "change_requests_incidentchange"):
         for row in expected[table]:
-            assert (row.pop("available_inverter_mw"), row.pop("available_export_mw")) == (
-                None,
-                None,
-            )
+            available_inverter = row.pop("available_inverter_mw")
+            available_export = row.pop("available_export_mw")
+            assert (available_inverter, available_export) == (None, None)
     for table, dropped_columns in DROPPED_DECLARATION_COLUMNS.items():
         for row in expected[table]:
-            assert (row.pop("export_limit_mw"), row.pop("dc_capacity_mw")) == pairs[
-                row["plant_id"]
-            ][1:]
-            assert row.pop("inverter_capacity_mw") == inverter_capacities[row["plant_id"]]
-            assert row.pop("mounting_type") == array_mounts[row["plant_id"]]
+            export_limit = row.pop("export_limit_mw")
+            dc_capacity = row.pop("dc_capacity_mw")
+            assert (export_limit, dc_capacity) == pairs[row["plant_id"]][1:]
+            inverter_capacity = row.pop("inverter_capacity_mw")
+            assert inverter_capacity == inverter_capacities[row["plant_id"]]
+            mounting_type = row.pop("mounting_type")
+            assert mounting_type == array_mounts[row["plant_id"]]
             for column in dropped_columns:
                 del row[column]
             row["production_start"] = pairs[row["plant_id"]][0]

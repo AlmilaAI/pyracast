@@ -286,7 +286,7 @@ def _day_ahead(
             issued_at__lte=now,
         )
         .select_related("configuration", "facts", "capacity", "plant")
-        .prefetch_related("capacity__rows")
+        .prefetch_related("capacity__rows__arrays", "capacity__rows__stations")
         .order_by("target_date", "-slot_at", "-issued_at", "-pk")
     )
     selected: dict[date, ScopedMethodIssue] = {}

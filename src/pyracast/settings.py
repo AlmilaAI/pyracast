@@ -330,6 +330,7 @@ SPECTACULAR_SETTINGS = {
             "forecast_unavailable",
         ],
         "DayUnavailableReasonEnum": "pyracast.plants.serializers.DayUnavailableReason",
+        "ForecastUnavailableReasonEnum": "pyracast.plants.serializers.ForecastUnavailableReason",
         "SelectionModeEnum": "pyracast.forecasts.selection.SELECTION_MODES",
         "SelectionRuleEnum": "pyracast.forecasts.selection.SELECTION_RULES",
     },

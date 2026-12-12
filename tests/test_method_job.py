@@ -38,7 +38,6 @@ from tests.support.method_issues import (
     weather_transport,
 )
 from tests.support.morning import hold_run, weather
-from tests.support.plant_operations import set_plant_mounting
 
 if TYPE_CHECKING:
     from pyracast.forecast_method.contract import DayStatus, MethodInput, MethodOutput
@@ -56,7 +55,7 @@ def test_each_target_day_keeps_its_capped_intervals_and_input_runs(
 ) -> None:
     from pyracast.forecast_method.contract import Member
     from pyracast.method_forecasts.runtime import deliver_method_issue
-    from pyracast.plants.models import ForecastSeries, MethodIssue
+    from pyracast.plants.models import METHOD_SERIES, ForecastSeries, MethodIssue
 
     system, plant = neutral_plant(monkeypatch)
     facts = enroll(system, plant, monkeypatch)
@@ -66,7 +65,7 @@ def test_each_target_day_keeps_its_capped_intervals_and_input_runs(
     job = pending_slot(plant)
     deliver_method_issue(job.pk)
     saved = list(MethodIssue.objects.filter(plant=plant).order_by("target_date"))
-    assert ForecastSeries.values == ["solcast", VERSION]
+    assert ForecastSeries.values == ["solcast", *(series.value for series in METHOD_SERIES)]
     assert len(inputs) == 2
     assert len(saved) == 3
     for offset, (row, limit) in enumerate(zip(saved, (70, 70, 76), strict=True)):
@@ -535,14 +534,26 @@ def test_issue_rows_refuse_invalid_status_mode_version_or_missing_payloads(
 def test_a_slot_failure_saves_the_reason_for_every_target_day(
     monkeypatch: pytest.MonkeyPatch, failure: str
 ) -> None:
+    from dataclasses import replace
+    from decimal import Decimal
+
     from pyracast.method_forecasts.runtime import deliver_method_issue
+    from pyracast.plants.capacity import (
+        CapacityArray,
+        capacity_rows,
+        latest_capacity,
+        record_capacity,
+    )
     from pyracast.plants.models import (
+        ArrayPlacement,
+        CapacityOrigin,
         MethodIssue,
-        MountingType,
+        MountKind,
         PlantCapacity,
         PlantCapacityArray,
         PlantCapacityRow,
         PlantCapacityStation,
+        ThermalClass,
     )
     from tests.support.method_issues import enrol_capacity
 
@@ -556,7 +567,23 @@ def test_a_slot_failure_saves_the_reason_for_every_target_day(
     if failure == "no_configuration":
         configuration.update(created_at=SLOT + timedelta(seconds=1))
     elif failure == "unsupported_mounting":
-        set_plant_mounting(plant, MountingType.FIXED)
+        latest = latest_capacity(plant.pk)
+        assert latest is not None
+        dual = CapacityArray(
+            dc_share=Decimal("1.000000"),
+            placement=ArrayPlacement.GROUND,
+            mount=MountKind.DUAL_AXIS,
+            gamma_pdc=-0.0035,
+            thermal_class=ThermalClass.FREESTANDING,
+        )
+        record_capacity(
+            plant,
+            tuple(replace(row, arrays=(dual,)) for row in capacity_rows(latest)),
+            actor=latest.actor,
+            origin=CapacityOrigin.SYSTEM,
+            revision=latest.revision + 1,
+            recorded_at=latest.recorded_at,
+        )
     elif failure == "facts_incomplete":
         PlantCapacityArray.objects.filter(row__capacity__plant=plant).delete()
         PlantCapacityStation.objects.filter(row__capacity__plant=plant).delete()

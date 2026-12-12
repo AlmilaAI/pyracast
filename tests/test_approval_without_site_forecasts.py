@@ -379,6 +379,10 @@ def test_move_excludes_the_old_location_from_upcoming_forecasts(
                     [] if expected else [system.region.pk]
                 )
 
+    if reader == "missing_alert":
+        # Before any live paid issue at the new location, the plant is warming up (not alarming).
+        assert list(regions_missing_tomorrow(REMINDER_TICK)) == []
+        issue(facts, FORECAST_DAY, MORNING - DAY, 15)
     assert_current_issue(None)
     new_issue = issue(facts, tomorrow, MORNING + timedelta(minutes=5), 30, reference=MORNING)
     assert new_issue.configuration_id != old_upcoming.configuration_id
@@ -503,6 +507,8 @@ def test_site_free_plant_has_a_missing_forecast_alert_and_schedule_link(
     _approve_ob4_plant(site_free, monkeypatch)
     facts = _forecast_facts(site_free.plant, site_free.operator)
     monkeypatch.setattr(timezone, "now", lambda: REMINDER_TICK)
+    assert list(regions_missing_tomorrow(REMINDER_TICK)) == []
+    issue(facts, FORECAST_DAY, MORNING - DAY, 20)
     assert list(regions_missing_tomorrow(REMINDER_TICK)) == [site_free.region.pk]
     issue(facts, FORECAST_DAY + DAY, MORNING, 25, mode="free")
     assert list(regions_missing_tomorrow(REMINDER_TICK)) == [site_free.region.pk]

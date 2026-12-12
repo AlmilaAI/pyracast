@@ -1668,6 +1668,20 @@ export interface components {
             forecast_id: number | null;
             options: components["schemas"]["ForecastOptionOutput"][];
         };
+        /**
+         * @description * `unsupported_mounting` - Unsupported mounting
+         *     * `undeclared_array_direction` - Array direction not declared
+         *     * `unsupported_export_limit` - Unsupported export limit
+         *     * `missing_inverter_capacity` - Inverter capacity not known
+         *     * `unsupported_site_equipment` - Unsupported site equipment
+         * @enum {string}
+         */
+        ForecastUnavailableReasonEnum:
+            | "unsupported_mounting"
+            | "undeclared_array_direction"
+            | "unsupported_export_limit"
+            | "missing_inverter_capacity"
+            | "unsupported_site_equipment";
         FoundPlantCodeProposalOutput: {
             /**
              * @description discriminator enum property added by openapi-typescript
@@ -2789,7 +2803,12 @@ export interface components {
                       | components["schemas"]["NullEnum"]
                   )
                 | null;
-            forecast_available: boolean;
+            forecast_unavailable_reason:
+                | (
+                      | components["schemas"]["ForecastUnavailableReasonEnum"]
+                      | components["schemas"]["NullEnum"]
+                  )
+                | null;
             /** Format: date */
             production_start: string;
         };

@@ -13,8 +13,7 @@
       <dt>{% translate "Latest forecast" %}</dt>
       <dd>
         {% if plant_summary.latest_issue_at %}<time datetime="{{ plant_summary.latest_issue_at|date:'c' }}">{{ plant_summary.latest_issue_at|date:"j M Y, H:i T" }}</time>{% else %}<span class="muted">{% translate "No forecast yet." %}</span>{% endif %}
-        {% if fixed_forecasts_unavailable %}<p class="callout callout--warn">{% translate "Forecasts are not yet available for fixed panels." %}</p>
-        {% elif layout_forecasts_unavailable %}<p class="callout callout--warn">{% translate "Forecasts are not yet available for this layout." %}</p>
+        {% if layout_forecasts_unavailable %}<p class="callout callout--warn">{{ layout_refusal_reason }}</p>
         {% elif forecast_details_missing %}<p class="callout callout--warn">{% translate "Forecast details missing." %}</p>{% endif %}
       </dd>
     </div>
@@ -97,8 +96,7 @@
     {% endfor %}
     {% include "admin/workspace/capacity_table.html" %}
     {% if not binding and approvable and can_approve and not stale_review %}
-      {% if fixed_panels %}<p class="callout callout--warn" id="fixed-panel-forecast-hint">{% translate "Forecasts are not yet available for fixed panels." %}</p>{% endif %}
-      {% if layout_not_forecast_yet %}<p class="callout callout--warn" id="layout-forecast-hint">{% translate "Forecasts are not yet available for this layout." %}</p>{% endif %}
+      {% if layout_refusal_reason %}<p class="callout callout--warn" id="layout-forecast-hint">{{ layout_refusal_reason }}</p>{% endif %}
       {% if weather_approval %}
         <p class="row-meta" id="weather-approval-estimate">{{ weather_approval.notice }}{% if weather_approval.limit %} {{ weather_approval.limit }}{% endif %}</p>
       {% endif %}
@@ -120,8 +118,7 @@
         <li id="weather-approval-estimate">{{ weather_approval.notice }}{% if weather_approval.limit %} {{ weather_approval.limit }}{% endif %}</li>
       {% endif %}
     </ul>
-    {% if approvable and fixed_panels %}<p class="callout callout--warn" id="fixed-panel-forecast-hint">{% translate "Forecasts are not yet available for fixed panels." %}</p>{% endif %}
-    {% if approvable and layout_not_forecast_yet %}<p class="callout callout--warn" id="layout-forecast-hint">{% translate "Forecasts are not yet available for this layout." %}</p>{% endif %}
+    {% if approvable and layout_refusal_reason %}<p class="callout callout--warn" id="layout-forecast-hint">{{ layout_refusal_reason }}</p>{% endif %}
     {% if approvable and production.eic %}{% include "admin/regions/region/production_state.html" with approval_summary=True %}{% endif %}
       <form method="post" class="form-actions">
         {% csrf_token %}

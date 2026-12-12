@@ -109,6 +109,7 @@ def archived(monkeypatch: pytest.MonkeyPatch) -> Archived:
         capacity_of(facts.plant),
         LIVE_SLOT,
         Mode.PAID,
+        "net_export",
     )
     prepared = prepare(site, LIVE_SLOT, {}, target_days=(TARGET,))
     assert tuple(hour.start for hour in prepared.inputs.meter) == training

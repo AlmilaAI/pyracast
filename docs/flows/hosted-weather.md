@@ -14,8 +14,9 @@ stores runs. Units and missing values are in [IRRADIANCE.md](../IRRADIANCE.md).
   cell (`src/pyracast/hosted_weather/points.py`) share them, and a move out of the cell needs new history.
 
 ## History loads
-- Approving a tracking plant in a supported time zone opens a history load, which runs in the shared
-  background slot ([background-processing.md](background-processing.md)).
+- Approving a plant admitted by `pyracast.plants.layout.layout_refusal` in a supported time zone opens a
+  history load, which runs in the shared background slot
+  ([background-processing.md](background-processing.md)); no weather history is bought for a refused layout.
 - A load covers only days of the past year on or after the plant's production start, first capacity day and
   history date, and only days with production evidence: weather nothing can be trained on is not bought. A
   meter day counts once the meter period holds its complete readings, whatever became of the job, or while

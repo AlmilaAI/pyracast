@@ -1197,7 +1197,7 @@ SCHEMA_OBJECTS: tuple[SchemaObject, ...] = (
         "guard_productionobservation_revision",
         _OBSERVATION_GUARD,
         ("plants", "0003_lease_check_and_observation_trigger"),
-        (BodyRevision(_OBSERVATION_GUARD_BEFORE_CODE_RUN, ("plants", "0028_plant_code_run")),),
+        (BodyRevision(_OBSERVATION_GUARD_BEFORE_CODE_RUN, ("plants", "0029_plant_code_run")),),
     ),
     RowTrigger(
         "remindermemberrole_workspace_guard",

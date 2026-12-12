@@ -175,6 +175,7 @@ def test_live_input_export_ignores_retrospective_rows_without_live_inputs(
         capacity_of(facts.plant),
         SLOT,
         Mode.PAID,
+        "net_export",
     )
     prepared = prepare(site, NOW, {})
     held_issue(

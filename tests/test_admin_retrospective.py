@@ -62,10 +62,12 @@ REASONS = {
     "facts_incomplete": ("Plant details missing", "Santral bilgisi eksik"),
     "no_configuration": ("No technical details", "Teknik bilgi yok"),
     "unsupported_mounting": ("Mounting type not supported", "Montaj türü desteklenmiyor"),
+    "undeclared_array_direction": ("Array direction not declared", "Dizi yönü beyan edilmedi"),
     "unsupported_export_limit": (
         "Export limit not supported",
         "Şebekeye veriş s\u0131n\u0131r\u0131 desteklenmiyor",
     ),
+    "missing_inverter_capacity": ("Inverter capacity not known", "İnverter gücü bilinmiyor"),
     "unsupported_site_equipment": (
         "Storage or other generation on site not supported",
         "Sahada depolama veya başka üretim desteklenmiyor",

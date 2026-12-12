@@ -10,11 +10,13 @@ from django.utils.formats import date_format, localize
 from django.utils.translation import gettext, gettext_lazy
 
 from pyracast.errors import DomainError, ErrorCode
+from pyracast.forecast_method.contract import DatedFacts
 from pyracast.incidents.evidence import IncidentEvidence
 from pyracast.incidents.models import PARTIAL_EFFECTS
 from pyracast.irradiance import local_day_bounds
 from pyracast.plants.capacity import Row, covering, first_difference, local_day
 from pyracast.plants.incident_policy import hides_detection_hours
+from pyracast.plants.layout import method_cap_mw
 
 if TYPE_CHECKING:
     from django_stubs_ext import StrOrPromise
@@ -105,6 +107,25 @@ def capacity_in_service(
         if not isfinite(dc_mw) or dc_mw <= 0:
             raise CapacityInServiceError(day)
         facts.append(DatedInService(day, dc_mw, row.export_limit_mw))
+    return tuple(
+        next(run) for _, run in groupby(facts, key=lambda fact: (fact.dc_mw, fact.export_limit_mw))
+    )
+
+
+def dated_facts_in_service(
+    rows: Sequence[Row],
+    outages: Sequence[PartialOutage],
+    zone: str,
+    measurement_basis: str,
+) -> tuple[DatedFacts, ...]:
+    """One method fact per change of panels in service or active method power cap."""
+    facts = []
+    for day in change_days(rows, outages, zone):
+        row = covering(rows, day)
+        dc_mw = dc_in_service_on(day, row, outages, zone)
+        if not isfinite(dc_mw) or dc_mw <= 0:
+            raise CapacityInServiceError(day)
+        facts.append(DatedFacts(day, dc_mw, method_cap_mw(row, measurement_basis)))
     return tuple(
         next(run) for _, run in groupby(facts, key=lambda fact: (fact.dc_mw, fact.export_limit_mw))
     )

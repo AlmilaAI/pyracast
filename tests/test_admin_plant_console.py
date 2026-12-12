@@ -363,7 +363,7 @@ def test_fixed_panels_show_forecast_availability_before_approval(with_site: bool
     client, _ = verified_admin()
     page = client.get(f"/admin/plants/{system.region.pk}/")
 
-    notice = b"Forecasts are not yet available for fixed panels."
+    notice = b"Fixed array direction is assumed. Declare the direction the panels face."
     button = b'value="approve"'
     assert notice in page.content
     assert page.content.index(notice) < page.content.index(button)
@@ -607,13 +607,13 @@ def test_a_database_failure_while_building_the_approval_page_returns_an_error(
     [
         (
             "fixed",
-            b"Forecasts are not yet available for fixed panels.",
+            b"Fixed array direction is assumed. Declare the direction the panels face.",
             b"Forecast details missing.",
         ),
         (
             "tracking",
             b"Forecast details missing.",
-            b"Forecasts are not yet available for fixed panels.",
+            b"Fixed array direction is assumed. Declare the direction the panels face.",
         ),
     ],
 )
@@ -1615,3 +1615,139 @@ def test_old_configuration_event_labels_survive_field_removal(
         tr_body = tr_page.content.decode()
         assert "Montaj" in tr_body
         assert "İnverter gücü (MW AC)" in tr_body
+
+
+def test_console_shows_named_refusal_reasons_instead_of_fixed_panel_notice() -> None:
+    from decimal import Decimal
+
+    from pyracast.plants.capacity import CapacityArray, Row, StorageSpec, record_capacity
+    from pyracast.plants.models import (
+        ArrayPlacement,
+        CapacityOrigin,
+        MeasurementBasis,
+        MountKind,
+        PlantConfiguration,
+        StorageCoupling,
+        ThermalClass,
+    )
+
+    admin_client, admin = verified_admin()
+
+    # 1. Pre-approval assumed-direction fixed plant shows named direction refusal.
+    pending_system = make_system(approved=False)
+    create_plant(
+        Member(pending_system.member),
+        pending_system.tenant.pk,
+        pending_system.region.pk,
+        PlantParameters(production_start=plant_today(), name="Pending fixed roof"),
+        Values(80, 100, mounting_type="fixed"),
+    )
+    en_pending = admin_client.get(f"/admin/plants/{pending_system.region.pk}/").content.decode()
+    assert 'id="layout-forecast-hint"' in en_pending
+    assert "Fixed array direction is assumed. Declare the direction the panels face." in en_pending
+    assert "Forecasts are not yet available for fixed panels." not in en_pending
+    assert "fixed-panel-forecast-hint" not in en_pending
+
+    tr_pending = admin_client.get(
+        f"/admin/plants/{pending_system.region.pk}/", headers={"Accept-Language": "tr"}
+    ).content.decode()
+    assert (
+        "Sabit dizi yönü varsay\u0131lan. Panellerin bakt\u0131ğ\u0131 yönü beyan edin."
+        in tr_pending
+    )
+
+    # 2. Approved declared fixed roof: no refusal warning, assumed absent shown, API reason null.
+    system = make_system(approved=True, label="approved")
+    plant = create_plant(
+        Member(system.member),
+        system.tenant.pk,
+        system.region.pk,
+        PlantParameters(production_start=plant_today(), name="Declared fixed roof"),
+        Values(80, 100, mounting_type="fixed"),
+    )
+    declared_fixed = (
+        CapacityArray(
+            dc_share=Decimal("1.000000"),
+            placement=ArrayPlacement.ROOF,
+            mount=MountKind.FIXED,
+            tilt=15.0,
+            azimuth=180.0,
+            gamma_pdc=-0.0035,
+            thermal_class=ThermalClass.SEMI_INTEGRATED,
+        ),
+    )
+    record_capacity(
+        plant,
+        (Row(1, plant_today(), 80.0, 100.0, arrays=declared_fixed),),
+        actor=admin,
+        origin=CapacityOrigin.PLATFORM,
+        recorded_at=timezone.now(),
+        revision=2,
+    )
+    en_approved = admin_client.get(f"/admin/plants/{system.region.pk}/").content.decode()
+    assert "Forecast details missing." in en_approved
+    assert "Forecasts are not yet available for fixed panels." not in en_approved
+    assert "Fixed array direction is assumed." not in en_approved
+    assert "Not known (assumed absent)" in en_approved
+
+    tr_approved = admin_client.get(
+        f"/admin/plants/{system.region.pk}/", headers={"Accept-Language": "tr"}
+    ).content.decode()
+    assert "Bilinmiyor (yok varsay\u0131l\u0131r)" in tr_approved
+
+    member_client = Client()
+    member_client.force_login(system.member)
+    sites_data = member_client.get(f"/api/tenants/{system.tenant.pk}/sites/").json()
+    params = sites_data["results"][0]["plant"]["parameters"]
+    assert "forecast_available" not in params
+    assert params["forecast_unavailable_reason"] is None
+
+    # 3. Missing inverter capacity on ac_generation shows named reason on console and customer API.
+    assert plant.current_configuration_id is not None
+    PlantConfiguration.objects.filter(pk=plant.current_configuration_id).update(
+        measurement_basis=MeasurementBasis.AC_GENERATION
+    )
+    en_missing_ac = admin_client.get(f"/admin/plants/{system.region.pk}/").content.decode()
+    assert "Inverter capacity is not known for this inverter-output meter." in en_missing_ac
+    tr_missing_ac = admin_client.get(
+        f"/admin/plants/{system.region.pk}/", headers={"Accept-Language": "tr"}
+    ).content.decode()
+    assert (
+        "Bu inverter ç\u0131k\u0131ş\u0131 ölçümü için inverter gücü bilinmiyor." in tr_missing_ac
+    )
+    params = member_client.get(f"/api/tenants/{system.tenant.pk}/sites/").json()["results"][0][
+        "plant"
+    ]["parameters"]
+    assert params["forecast_unavailable_reason"] == "missing_inverter_capacity"
+
+    # 4. Storage behind net-export meter shows named reason on console and customer API.
+    PlantConfiguration.objects.filter(pk=plant.current_configuration_id).update(
+        measurement_basis=MeasurementBasis.NET_EXPORT
+    )
+    record_capacity(
+        plant,
+        (
+            Row(
+                1,
+                plant_today(),
+                80.0,
+                100.0,
+                arrays=declared_fixed,
+                storage=StorageSpec(present=True, coupling=StorageCoupling.AC),
+            ),
+        ),
+        actor=admin,
+        origin=CapacityOrigin.PLATFORM,
+        recorded_at=timezone.now(),
+        revision=3,
+    )
+    en_storage = admin_client.get(f"/admin/plants/{system.region.pk}/").content.decode()
+    assert "Storage is behind the measured meter." in en_storage
+    tr_storage = admin_client.get(
+        f"/admin/plants/{system.region.pk}/", headers={"Accept-Language": "tr"}
+    ).content.decode()
+    assert "Ölçülen sayac\u0131n arkas\u0131nda depolama bulunuyor." in tr_storage
+    params = member_client.get(f"/api/tenants/{system.tenant.pk}/sites/").json()["results"][0][
+        "plant"
+    ]["parameters"]
+    assert params["forecast_unavailable_reason"] == "unsupported_site_equipment"

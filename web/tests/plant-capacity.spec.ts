@@ -70,7 +70,7 @@ function snapshot(rows: Row[] = [current, past], revision = 3) {
             inverter_capacity_mw: 4,
             measurement_basis: "net_export",
             mounting_type: "tracking",
-            forecast_available: true,
+            forecast_unavailable_reason: null,
             production_start: "2025-10-01",
         },
         market_code: {

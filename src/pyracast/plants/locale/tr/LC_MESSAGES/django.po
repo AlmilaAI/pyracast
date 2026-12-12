@@ -17,6 +17,9 @@ msgstr "AC bağlı"
 msgid "Actual (MWh)"
 msgstr "Gerçekleşen (MWh)"
 
+msgid "Array direction not declared"
+msgstr "Dizi yönü beyan edilmedi"
+
 msgid "Array shares must sum to 1."
 msgstr "Dizi paylarının toplamı 1 olmalıdır."
 
@@ -87,6 +90,9 @@ msgstr "Elle kesildi"
 msgid "Dual-axis tracker"
 msgstr "Çift eksenli takip"
 
+msgid "Dual-axis tracker is not modelled yet."
+msgstr "Çift eksenli takip henüz modellenmiyor."
+
 msgid "EIC code changed"
 msgstr "EIC kodu değişti"
 
@@ -141,6 +147,9 @@ msgstr "Teslimat günü içinde bir saat başı girin."
 msgid "Estimated cost reduction"
 msgstr "Tahmini maliyet azalması"
 
+msgid "Export limit is below declared inverter capacity."
+msgstr "Şebekeye veriş sınırı beyan edilen inverter gücünün altında."
+
 msgid "Export limit not supported"
 msgstr "Şebekeye veriş sınırı desteklenmiyor"
 
@@ -152,6 +161,10 @@ msgstr "İlk KGÜP (MWh)"
 
 msgid "First KGÜP simulation"
 msgstr "İlk KGÜP simülasyonu"
+
+msgid ""
+"Fixed array direction is assumed. Declare the direction the panels face."
+msgstr "Sabit dizi yönü varsayılan. Panellerin baktığı yönü beyan edin."
 
 msgid "Forecast publication time"
 msgstr "Tahmin yayın zamanı"
@@ -177,11 +190,23 @@ msgstr "Karşılaştırılan saat"
 msgid "Insulated"
 msgstr "Yalıtımlı"
 
+msgid "Inverter capacity is not known for this inverter-output meter."
+msgstr "Bu inverter çıkışı ölçümü için inverter gücü bilinmiyor."
+
+msgid "Inverter capacity not known"
+msgstr "İnverter gücü bilinmiyor"
+
+msgid "Mounting type not supported."
+msgstr "Montaj türü desteklenmiyor."
+
 msgid "Observations imported"
 msgstr "Gözlemler içe aktarıldı"
 
 msgid "Other"
 msgstr "Diğer"
+
+msgid "Other generation shares the net-export meter."
+msgstr "Şebekeye veriş sayacını paylaşan başka üretim bulunuyor."
 
 msgid "Outage history rechecked"
 msgstr "Kesinti geçmişi yeniden kontrol edildi"
@@ -266,6 +291,9 @@ msgstr "Başlangıç"
 
 msgid "Station numbers must match the inverter station count."
 msgstr "İstasyon numaraları inverter istasyonu sayısıyla eşleşmelidir."
+
+msgid "Storage is behind the measured meter."
+msgstr "Ölçülen sayacın arkasında depolama bulunuyor."
 
 msgid "Storage or other generation on site not supported"
 msgstr "Sahada depolama veya başka üretim desteklenmiyor"

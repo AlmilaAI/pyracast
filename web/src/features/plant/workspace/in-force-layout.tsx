@@ -9,6 +9,23 @@ import { formatLayoutDirection } from "./layout-direction";
 type LayoutArray = components["schemas"]["CapacityArrayOutput"];
 type LayoutStation = components["schemas"]["CapacityStationOutput"];
 type FieldSource = "assumed" | "derived";
+type ForecastUnavailableReason = NonNullable<
+    components["schemas"]["PlantParametersOutput"]["forecast_unavailable_reason"]
+>;
+type ForecastNoticeKey =
+    | `forecastNotice.${ForecastUnavailableReason}`
+    | "forecastNotice.missing_inverter_capacity_readonly";
+
+function forecastNoticeKey(
+    reason: ForecastUnavailableReason | null,
+    canEnterInverterCapacity: boolean,
+): ForecastNoticeKey | null {
+    if (reason === null) return null;
+    if (reason === "missing_inverter_capacity" && !canEnterInverterCapacity) {
+        return "forecastNotice.missing_inverter_capacity_readonly";
+    }
+    return `forecastNotice.${reason}`;
+}
 
 function hasAssumedSource(row: CapacityRow): boolean {
     const maps = [
@@ -36,21 +53,28 @@ function arrayHasDetails(array: LayoutArray): boolean {
 
 export function InForceLayout({
     row,
-    forecastAvailable,
+    forecastUnavailableReason,
+    canEnterInverterCapacity,
 }: {
     row: CapacityRow | undefined;
-    forecastAvailable: boolean;
+    forecastUnavailableReason: ForecastUnavailableReason | null;
+    canEnterInverterCapacity: boolean;
 }) {
     const t = useTranslations("PlantLayout");
+    const config = useTranslations("PlantConfiguration");
     const locale = useLocale();
     const format = useFormat();
+    const forecastNotice = forecastNoticeKey(
+        forecastUnavailableReason,
+        canEnterInverterCapacity,
+    );
 
     if (!row) {
         return (
             <div className="capacity-layout">
-                {!forecastAvailable && (
+                {forecastNotice && (
                     <p className="fine field-warning capacity-layout-forecast-notice">
-                        {t("forecastsNotYetAvailable")}
+                        {config(forecastNotice)}
                     </p>
                 )}
                 <p className="capacity-layout-empty">{t("notSetYet")}</p>
@@ -114,7 +138,7 @@ export function InForceLayout({
 
     const storageText = (): string => {
         const { storage } = row;
-        if (storage.present === null) return t("notKnown");
+        if (storage.present === null) return t("notKnownAssumedAbsent");
         if (!storage.present) return t("none");
         const parts: string[] = [t("present")];
         if (storage.power_mw !== null) {
@@ -150,7 +174,7 @@ export function InForceLayout({
 
     const otherGenerationText = (): string => {
         const other = row.other_generation;
-        if (other.present === null) return t("notKnown");
+        if (other.present === null) return t("notKnownAssumedAbsent");
         if (!other.present) return t("none");
         const parts: string[] = [t("present")];
         if (other.kind) parts.push(`${t("type")}: ${other.kind}`);
@@ -174,14 +198,12 @@ export function InForceLayout({
 
     const arraysWithDetails = row.arrays.filter(arrayHasDetails);
     const assumedNote = hasAssumedSource(row);
-    const singleFixed =
-        row.arrays.length === 1 && row.arrays[0]?.mount === "fixed";
 
     return (
         <div className="capacity-layout">
-            {!forecastAvailable && !singleFixed && (
+            {forecastNotice && (
                 <p className="fine field-warning capacity-layout-forecast-notice">
-                    {t("layoutForecastNotice")}
+                    {config(forecastNotice)}
                 </p>
             )}
             <div className="capacity-layout-group">

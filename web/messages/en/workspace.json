@@ -38,7 +38,14 @@
         "inverterCapacityLabel": "Inverter capacity (MW AC, optional)",
         "exportLimitLabel": "Grid export limit (MW)",
         "acGeneration": "Inverter output",
-        "fixedForecastNotice": "Forecasts are not yet available for fixed panels.",
+        "forecastNotice": {
+            "unsupported_mounting": "Forecasts are not yet available for this panel mounting.",
+            "undeclared_array_direction": "Forecasts start once Pyracast records the direction your fixed panels face.",
+            "unsupported_export_limit": "Forecasts are not yet available for this export limit.",
+            "missing_inverter_capacity": "Enter the inverter capacity to receive forecasts for this meter point.",
+            "missing_inverter_capacity_readonly": "Forecasts start once the workspace administrator enters the inverter capacity.",
+            "unsupported_site_equipment": "Forecasts are not yet available while storage or other generation shares this meter."
+        },
         "exportLimitSetByPyracast": "Set by Pyracast. If it should change, write to Pyracast: {contact}",
         "stationAcClearedHint": "Saving a different value clears the stations' AC values.",
         "productionStart": "Production start date",
@@ -597,8 +604,6 @@
     },
     "PlantLayout": {
         "notSetYet": "Panel layout: not set yet",
-        "layoutForecastNotice": "Forecasts are not yet available for this layout.",
-        "forecastsNotYetAvailable": "Forecasts are not yet available.",
         "details": "Details",
         "assumedSupportNote": "Values marked assumed are our estimates. If yours differ, write to Pyracast: {contact}",
         "assumedBadge": "(assumed)",
@@ -658,6 +663,7 @@
         "present": "Present",
         "none": "None",
         "notKnown": "Not known",
+        "notKnownAssumedAbsent": "Not known (assumed absent)",
         "yes": "Yes",
         "no": "No",
         "power": "Power",

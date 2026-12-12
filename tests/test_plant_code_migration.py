@@ -47,7 +47,7 @@ from tests.support.migrations import (
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
-PLANTS_BEFORE = ("plants", "0027_capacity_layout")
+PLANTS_BEFORE = ("plants", "0028_open_blend_v3_and_layout_refusals")
 VALID_CODES = (
     "40W0000000000014",
     "40W000000000123R",
