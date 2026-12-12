@@ -10,6 +10,7 @@ from rest_framework.request import Request
 from rest_framework.response import Response
 
 from pyracast.accounts.authorization import (
+    Platform,
     WorkspaceAccess,
     access_of,
     is_workspace_administrator,
@@ -41,7 +42,6 @@ def propose_registration_eic(
     tenant_id: int,
     *,
     confirmed_as_registered: bool = False,
-    platform: bool = False,
 ) -> Callable[[Plant, BuiltRegistration], None]:
     """Build the post-create callback that proposes an optional EIC in the same transaction."""
 
@@ -49,7 +49,9 @@ def propose_registration_eic(
         if not built.eic:
             return
         version = (
-            plant_code_state(plant).version if platform else workspace_code_state(plant).version
+            plant_code_state(plant).version
+            if isinstance(access, Platform)
+            else workspace_code_state(plant).version
         )
         propose_code(
             access,

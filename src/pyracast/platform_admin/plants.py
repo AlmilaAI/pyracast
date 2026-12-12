@@ -472,7 +472,6 @@ def new_plant(request: HttpRequest, tenant_id: int, *, site: PlatformAdminSite) 
                         access,
                         tenant.pk,
                         confirmed_as_registered=form.cleaned_data["eic_confirmed_as_registered"],
-                        platform=True,
                     ),
                 )
                 region = plant.region
