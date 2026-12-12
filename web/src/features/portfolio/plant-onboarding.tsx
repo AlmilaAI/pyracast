@@ -1224,6 +1224,7 @@ function Wizard({
                                 <ChoiceCards
                                     name="mount_card"
                                     legend={t("mountQuestion")}
+                                    hideLegend
                                     value={answers.mount_card}
                                     onChange={changeMountCard}
                                     error={fieldErrors.mount_card}

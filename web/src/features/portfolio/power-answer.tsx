@@ -161,7 +161,7 @@ export function PowerAnswer({
                     <span className="choice-card-title">{enterLabel}</span>
                 </label>
                 {mode === "enter" && (
-                    <div className="power-answer-input">
+                    <div className="field power-answer-input">
                         <div className="input-with-unit">
                             <input
                                 id={`${id}-value`}

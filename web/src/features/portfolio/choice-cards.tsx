@@ -16,6 +16,7 @@ export function ChoiceCards<T extends string>({
     onChange,
     error,
     columns = 1,
+    hideLegend = false,
 }: {
     name: string;
     legend: string;
@@ -25,6 +26,7 @@ export function ChoiceCards<T extends string>({
     onChange: (next: T) => void;
     error?: string;
     columns?: 1 | 2;
+    hideLegend?: boolean;
 }) {
     const id = useId();
     const describedBy =
@@ -33,7 +35,9 @@ export function ChoiceCards<T extends string>({
             .join(" ") || undefined;
     return (
         <fieldset className="choice-cards" aria-describedby={describedBy}>
-            <legend>{legend}</legend>
+            <legend className={hideLegend ? "sr-only" : undefined}>
+                {legend}
+            </legend>
             {hint && (
                 <p className="field-hint" id={`${id}-hint`}>
                     {hint}

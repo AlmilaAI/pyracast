@@ -64,7 +64,9 @@ export function PendingPlantSummary({
                         ? `${layout("mount.other")}: ${array.other_description}`
                         : layout(`mount.${array.mount}`),
                 );
-                parts.push(layout(`placement.${array.placement}`));
+                if (array.mount !== "other") {
+                    parts.push(layout(`placement.${array.placement}`));
+                }
                 if (array.tilt !== null) {
                     parts.push(
                         layout("tilt", { deg: format.recorded(array.tilt) }),
