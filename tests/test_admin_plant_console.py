@@ -1417,6 +1417,11 @@ def test_console_propose_offers_the_confirmation_only_for_a_new_mistyped_code() 
     )
     client, operator = verified_admin()
     url = f"/admin/plants/{system.region.pk}/"
+    for language, button_text in (("en", "Propose code"), ("tr", "Kodu öner")):
+        with translation.override(language):
+            rendered = client.get(url, headers={"Accept-Language": language}).content.decode()
+        assert f">{button_text}</button>" in rendered
+        assert "EF1" not in rendered
     version = plant_code_state(plant).version
 
     refused = client.post(

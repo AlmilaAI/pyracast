@@ -95,9 +95,7 @@ test("an MFA administrator reviews plants and operations on desktop and mobile u
     await expect(
         production.getByText("Not connected", { exact: true }),
     ).toBeVisible();
-    await expect(production.getByRole("button")).toHaveText([
-        "Propose code (EF1)",
-    ]);
+    await expect(production.getByRole("button")).toHaveText(["Propose code"]);
     await expect(page.getByLabel("EPİAŞ plant ID")).toHaveCount(0);
     await checkPage(page, testInfo, "admin-plant-desktop");
 
@@ -263,9 +261,7 @@ test("an MFA administrator reviews plants and operations on desktop and mobile u
     await expect(
         production.getByText("Not connected", { exact: true }),
     ).toBeVisible();
-    await expect(production.getByRole("button")).toHaveText([
-        "Propose code (EF1)",
-    ]);
+    await expect(production.getByRole("button")).toHaveText(["Propose code"]);
     await expect(
         page.getByRole("region", {
             name: "EPİAŞ production connection",
