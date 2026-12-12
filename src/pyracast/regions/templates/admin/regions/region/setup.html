@@ -130,12 +130,15 @@
               {% endif %}
               {% if row.connection_power_mw is not None %}<div><dt>{% translate "Connection power (MW)" %}</dt><dd>{{ row.connection_power_mw }}</dd></div>{% endif %}
               {% if row.grid_level_label %}<div><dt>{% translate "Grid level" %}</dt><dd>{{ row.grid_level_label }}{% if row.grid_level_assumed %} <span class="badge">{% translate "Assumed" %}</span>{% endif %}</dd></div>{% endif %}
-              {% if row.aggregator_name %}<div><dt>{% translate "Aggregator name" %}</dt><dd>{{ row.aggregator_name }}{% if row.aggregator_code %} ({{ row.aggregator_code }}){% endif %}</dd></div>{% endif %}
+              {% if row.aggregator_name %}<div><dt>{% translate "Aggregator name" %}</dt><dd>{{ row.aggregator_name }}</dd></div>{% endif %}
+              {% if row.aggregator_code %}<div><dt>{% translate "Aggregator code" %}</dt><dd>{{ row.aggregator_code }}</dd></div>{% endif %}
               {% if row.seller_other %}<div><dt>{% translate "Seller details" %}</dt><dd>{{ row.seller_other }}</dd></div>{% endif %}
               {% if row.imbalance_cost_share_pct is not None %}<div><dt>{% translate "Imbalance cost share" %} (%)</dt><dd>{{ row.imbalance_cost_share_pct }}%</dd></div>{% endif %}
               {% if row.seller_fee_per_mwh is not None %}<div><dt>{% translate "Fee per MWh" %}</dt><dd>{{ row.seller_fee_per_mwh }} {{ row.seller_fee_currency }}</dd></div>{% endif %}
-              {% if row.scheme_label %}<div><dt>{% translate "Support scheme" %}</dt><dd>{{ row.scheme_label }}{% if row.scheme_other %} · {{ row.scheme_other }}{% endif %}{% if row.scheme_version %} · {{ row.scheme_version }}{% endif %}</dd></div>{% endif %}
-              {% if row.scheme_addition %}<div><dt>{% translate "Scheme addition" %}</dt><dd>{{ row.scheme_addition }}</dd></div>{% endif %}
+              {% if row.scheme_label %}<div><dt>{% translate "Support scheme" %}</dt><dd>{{ row.scheme_label }}</dd></div>{% endif %}
+              {% if row.scheme_other %}<div><dt>{% translate "Scheme description" %}</dt><dd>{{ row.scheme_other }}</dd></div>{% endif %}
+              {% if row.scheme_version %}<div><dt>{% translate "Scheme version" %}</dt><dd>{{ row.scheme_version }}</dd></div>{% endif %}
+              {% if row.has_scheme_addition is not None %}<div><dt>{% translate "Scheme addition" %}</dt><dd>{% if row.has_scheme_addition %}{% translate "Yes" %}{% if row.scheme_addition %} · {{ row.scheme_addition }}{% endif %}{% else %}{% translate "No" %}{% endif %}</dd></div>{% endif %}
               {% if row.scheme_ends_on %}<div><dt>{% translate "Scheme ends on" %}</dt><dd>{{ row.scheme_ends_on|date:"j F Y" }}</dd></div>{% endif %}
               {% if row.licence_kind == "unlicensed" %}
                 {% if row.call_letter_reference %}<div><dt>{% translate "Call letter reference" %}</dt><dd>{{ row.call_letter_reference }}</dd></div>{% endif %}
@@ -150,7 +153,7 @@
               <h4>{% translate "Consumption sites" %}</h4>
               <ul>
                 {% for csite in row.consumption_sites %}
-                  <li>{{ csite.name }}{% if csite.contract_power_kw is not None %} · {{ csite.contract_power_kw }} kW{% endif %}{% if csite.same_metering_point is True %} · {% translate "Same metering point" %}{% elif csite.same_metering_point is False %} · {% translate "Separate metering point" %}{% endif %}{% if csite.subscriber_group_label %} · {{ csite.subscriber_group_label }}{% endif %}{% if csite.voltage_level_label %} · {{ csite.voltage_level_label }}{% endif %}{% if csite.tariff_time_structure_label %} · {{ csite.tariff_time_structure_label }}{% endif %}</li>
+                  <li>{{ csite.name }}{% if csite.contract_power_kw is not None %} · {{ csite.contract_power_kw }} kW{% endif %}{% if csite.same_metering_point is True %} · {% translate "Same metering point" %}{% elif csite.same_metering_point is False %} · {% translate "Separate metering point" %}{% endif %}{% if csite.subscriber_group_label %} · {{ csite.subscriber_group_label }}{% endif %}{% if csite.subscriber_group_other %} ({{ csite.subscriber_group_other }}){% endif %}{% if csite.voltage_level_label %} · {{ csite.voltage_level_label }}{% endif %}{% if csite.tariff_time_structure_label %} · {{ csite.tariff_time_structure_label }}{% endif %}{% if csite.meter_code %} · {% translate "Meter code" %}: {{ csite.meter_code }}{% endif %}</li>
                 {% endfor %}
               </ul>
             {% endif %}
@@ -179,10 +182,10 @@
         {% if market_participant.name %}<div><dt>{% translate "Company name in EPİAŞ" %}</dt><dd>{{ market_participant.name }}</dd></div>{% endif %}
         {% if market_participant.organization_id %}<div><dt>{% translate "EPİAŞ organization ID" %}</dt><dd>{{ market_participant.organization_id|unlocalize }}</dd></div>{% endif %}
       </dl>
-      {% if market_participant.balance_groups %}
+      {% if market_participant_groups %}
         <ul>
-          {% for group in market_participant.balance_groups %}
-            <li>{{ group.group_name|default:_("Balance group") }}{% if group.group_code %} ({{ group.group_code }}){% endif %} · {{ group.starts_on|date:"j F Y" }}{% if group.ends_before %} – {{ group.ends_before|date:"j F Y" }}{% endif %}{% if group.damping_pct is not None %} · {{ group.damping_pct }}%{% endif %}</li>
+          {% for group in market_participant_groups %}
+            <li>{{ group.group_name|default:_("Balance group") }}{% if group.group_code %} ({{ group.group_code }}){% endif %} · {{ group.period_label }}{% if group.damping_pct is not None %} · {{ group.damping_pct }}%{% endif %}</li>
           {% endfor %}
         </ul>
       {% endif %}

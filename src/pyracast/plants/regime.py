@@ -58,6 +58,7 @@ from pyracast.regions.models import Region, RegionStatus
 PCT_QUANTUM = Decimal("0.0001")
 FEE_QUANTUM = Decimal("0.000001")
 MAX_CONSUMPTION_SITES = 50
+MAX_PURCHASE_START_YEAR = date.max.year - 10
 
 LICENSED_SELLERS = frozenset({SellerKind.SELF, SellerKind.AGGREGATOR, SellerKind.OTHER})
 UNLICENSED_SELLERS = frozenset(
@@ -104,6 +105,7 @@ SITE_NAME_REQUIRED = _("Enter a name for the consumption site.")
 OTHER_GROUP_ONLY_FIELD = _("This field applies only when subscriber group is Other.")
 EVIDENCE_REFERENCE_REQUIRED = _("Enter the document or registry reference you checked.")
 UNLICENSED_ROW_REQUIRED = _("Only an unlicensed regime row can have its grid level corrected.")
+PURCHASE_START_TOO_LATE = _("Choose a purchase period start date in 9989 or earlier.")
 
 
 class RegimeWarning(models.TextChoices):
@@ -332,21 +334,23 @@ class RegimeConflictError(ConflictError):
 
 
 def ten_years_after(purchase_start: date) -> date:
-    try:
-        return purchase_start.replace(year=purchase_start.year + 10)
-    except ValueError:
-        return date(purchase_start.year + 10, 2, 28)
+    target_year = purchase_start.year + 10
+    if purchase_start.month == 2 and purchase_start.day == 29:
+        return date(target_year, 2, 28)
+    return date(target_year, purchase_start.month, purchase_start.day)
 
 
 def unlicensed_purchase_phase(
     row: RegimeRow, today: date
-) -> tuple[Literal["within", "after"], date] | None:
+) -> tuple[Literal["before", "within", "after"], date] | None:
     if (
         row.licence_kind != LicenceKind.UNLICENSED
         or row.scheme != SchemeKind.UNLICENSED_PURCHASE
         or row.purchase_start is None
     ):
         return None
+    if today < row.purchase_start:
+        return ("before", row.purchase_start)
     ends_on = ten_years_after(row.purchase_start)
     return ("within" if today < ends_on else "after", ends_on)
 
@@ -624,6 +628,10 @@ def _check_single_row(row: RegimeRow) -> None:
                 ErrorCode.INVALID_REQUEST,
                 CONSUMPTION_SITES_REQUIRE_FEEDING,
                 field="consumption_sites",
+            )
+        if row.purchase_start is not None and row.purchase_start.year > MAX_PURCHASE_START_YEAR:
+            raise DomainError(
+                ErrorCode.INVALID_REQUEST, PURCHASE_START_TOO_LATE, field="purchase_start"
             )
 
     _check_positive_float(row.licence_power_mwe, "licence_power_mwe")

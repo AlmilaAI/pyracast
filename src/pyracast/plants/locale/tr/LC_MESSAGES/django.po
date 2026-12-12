@@ -26,6 +26,9 @@ msgstr "10 yıllık alım dönemi sonrası (%(date)s tarihinde bitti)"
 msgid "Aggregator"
 msgstr "Toplayıcı"
 
+msgid "Aggregator code"
+msgstr "Toplayıcı kodu"
+
 msgid "Aggregator name"
 msgstr "Toplayıcı adı"
 
@@ -73,6 +76,9 @@ msgstr "Dengeden sorumlu grup"
 msgid "Balance group updated"
 msgstr "Dengeden sorumlu grup güncellendi"
 
+msgid "Before 10-year purchase period (starts %(date)s)"
+msgstr "10 yıllık alım dönemi öncesi (%(date)s tarihinde başlar)"
+
 msgid "Calibration activated"
 msgstr "Kalibrasyon etkinleştirildi"
 
@@ -114,6 +120,9 @@ msgstr ""
 
 msgid "Choose a period that starts on %(date)s or later."
 msgstr "%(date)s veya sonrasında başlayan bir dönem seçin."
+
+msgid "Choose a purchase period start date in 9989 or earlier."
+msgstr "9989 veya daha önceki bir alım dönemi başlangıç tarihi seçin."
 
 msgid "Choose a support scheme before setting a scheme addition."
 msgstr "Ek destek belirtmeden önce bir destek mekanizması seçin."
@@ -338,6 +347,9 @@ msgstr "Tahmin saati"
 msgid "Freestanding"
 msgstr "Açık raf"
 
+msgid "From %(date)s (Ongoing)"
+msgstr "%(date)s tarihinden itibaren (Devam ediyor)"
+
 msgid "Grid level"
 msgstr "Şebeke seviyesi"
 
@@ -436,6 +448,9 @@ msgstr "Piyasa"
 
 msgid "Medium voltage"
 msgstr "Orta gerilim"
+
+msgid "Meter code"
+msgstr "Sayaç kodu"
 
 msgid "Mounting type not supported."
 msgstr "Montaj türü desteklenmiyor."
@@ -565,8 +580,14 @@ msgstr "Şebeke seviyesini kaydet"
 msgid "Scheme addition"
 msgstr "Ek destek"
 
+msgid "Scheme description"
+msgstr "Mekanizma açıklaması"
+
 msgid "Scheme ends on"
 msgstr "Destek bitiş tarihi"
+
+msgid "Scheme version"
+msgstr "Mekanizma sürümü"
 
 msgid "Seller details"
 msgstr "Satıcı açıklaması"
@@ -591,6 +612,9 @@ msgstr "Tek zamanlı"
 
 msgid "Start"
 msgstr "Başlangıç"
+
+msgid "Starts %(date)s"
+msgstr "%(date)s tarihinde başlar"
 
 msgid "Station numbers must match the inverter station count."
 msgstr "İstasyon numaraları inverter istasyonu sayısıyla eşleşmelidir."

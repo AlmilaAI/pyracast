@@ -1467,3 +1467,93 @@ def test_db_rejects_zero_seller_fee_with_null_currency() -> None:
         )
     assert isinstance(raised.value.__cause__, CheckViolation)
     assert raised.value.__cause__.diag.constraint_name == "plantregimerow_fee_currency_chk"
+
+
+def test_purchase_start_year_bound_and_phase_boundaries() -> None:
+    from pyracast.plants.regime import unlicensed_purchase_phase
+
+    # Phase boundaries: day before start -> before, start -> within, tenth anniversary -> after.
+    row = _row(
+        licence_kind=LicenceKind.UNLICENSED,
+        seller=SellerKind.INCUMBENT_SUPPLIER,
+        scheme=SchemeKind.UNLICENSED_PURCHASE,
+        purchase_start=date(2026, 6, 1),
+    )
+    assert unlicensed_purchase_phase(row, date(2026, 5, 31)) == ("before", date(2026, 6, 1))
+    assert unlicensed_purchase_phase(row, date(2026, 6, 1)) == ("within", date(2036, 6, 1))
+    assert unlicensed_purchase_phase(row, date(2036, 5, 31)) == ("within", date(2036, 6, 1))
+    assert unlicensed_purchase_phase(row, date(2036, 6, 1)) == ("after", date(2036, 6, 1))
+
+    # Last supported purchase_start year (9989) saves and renders cleanly; 9990 is refused in EN/TR.
+    assert ten_years_after(date(9989, 12, 31)) == date(9999, 12, 31)
+    system = make_system()
+    plant = submitted_plant(system)
+    client = Client()
+    client.force_login(system.member)
+    day = (plant_today() - timedelta(days=1)).isoformat()
+    url = f"/api/tenants/{system.tenant.pk}/regions/{system.region.pk}/plants/{plant.pk}/regime/"
+
+    too_late_en = client.post(
+        url,
+        {
+            "operation": "add",
+            "revision": None,
+            "first_day": day,
+            "licence_kind": "unlicensed",
+            "seller": "aggregator",
+            "scheme": "unlicensed_purchase",
+            "purchase_start": "9990-01-01",
+        },
+        content_type="application/json",
+        headers={"Accept-Language": "en"},
+    )
+    assert too_late_en.status_code == 400
+    assert "purchase_start" in too_late_en.json()["fields"]
+    assert "9989" in too_late_en.json()["fields"]["purchase_start"]
+
+    too_late_tr = client.post(
+        url,
+        {
+            "operation": "add",
+            "revision": None,
+            "first_day": day,
+            "licence_kind": "unlicensed",
+            "seller": "aggregator",
+            "scheme": "unlicensed_purchase",
+            "purchase_start": "9990-01-01",
+        },
+        content_type="application/json",
+        headers={"Accept-Language": "tr"},
+    )
+    assert too_late_tr.status_code == 400
+    assert "9989" in too_late_tr.json()["fields"]["purchase_start"]
+    assert (
+        too_late_tr.json()["fields"]["purchase_start"]
+        != too_late_en.json()["fields"]["purchase_start"]
+    )
+
+    max_ok = client.post(
+        url,
+        {
+            "operation": "add",
+            "revision": None,
+            "first_day": day,
+            "licence_kind": "unlicensed",
+            "seller": "aggregator",
+            "scheme": "unlicensed_purchase",
+            "purchase_start": "9989-12-31",
+        },
+        content_type="application/json",
+    )
+    assert max_ok.status_code == 200, max_ok.content
+    plants_read = client.get(f"/api/tenants/{system.tenant.pk}/regions/{system.region.pk}/plants/")
+    assert plants_read.status_code == 200
+    assert (
+        "aggregator_before_ten_years"
+        in plants_read.json()["results"][0]["regime"]["rows"][0]["warnings"]
+    )
+
+    admin_client, _ = verified_admin()
+    console_read = admin_client.get(f"/admin/plants/{system.region.pk}/")
+    assert console_read.status_code == 200
+    assert "31 December 9989" in console_read.content.decode()
