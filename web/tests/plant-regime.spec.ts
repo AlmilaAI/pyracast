@@ -323,6 +323,86 @@ async function setupWorkspace(
     };
 }
 
+async function assertDoubledEditorLayout(page: Page) {
+    const doubled = await page.evaluate(() => {
+        const editor = document.querySelector(".capacity-editor");
+        if (!editor)
+            return {
+                missing: true,
+                ratios: [] as number[],
+                problems: ["missing editor"],
+            };
+        const sampleSelectors = [
+            "label",
+            "legend",
+            "input",
+            "select",
+            "button",
+        ] as const;
+        const samples = sampleSelectors.map((sel) => {
+            const el = Array.from(
+                editor.querySelectorAll<HTMLElement>(sel),
+            ).find((node) => {
+                const rect = node.getBoundingClientRect();
+                return rect.width > 0 && rect.height > 0;
+            });
+            return el
+                ? { sel, el, before: parseFloat(getComputedStyle(el).fontSize) }
+                : null;
+        });
+        const all = Array.from(
+            document.body.querySelectorAll<HTMLElement>("*"),
+        );
+        const sizes = all.map((el) =>
+            parseFloat(getComputedStyle(el).fontSize),
+        );
+        document.documentElement.style.fontSize = "200%";
+        all.forEach((el, idx) => {
+            const px = sizes[idx]!;
+            if (Number.isFinite(px) && px > 0)
+                el.style.fontSize = `${px * 2}px`;
+        });
+        const ratios = samples.map((sample) =>
+            sample
+                ? parseFloat(getComputedStyle(sample.el).fontSize) /
+                  sample.before
+                : 0,
+        );
+        const problems: string[] = [];
+        if (document.documentElement.scrollWidth > window.innerWidth) {
+            problems.push(
+                `document scrollWidth ${document.documentElement.scrollWidth} > ${window.innerWidth}`,
+            );
+        }
+        for (const el of editor.querySelectorAll<HTMLElement>(
+            "input, select, button, label, legend",
+        )) {
+            const rect = el.getBoundingClientRect();
+            if (rect.width === 0 && rect.height === 0) continue;
+            if (rect.right > window.innerWidth + 1) {
+                problems.push(
+                    `${el.tagName} (${el.getAttribute("name") ?? el.textContent?.trim().slice(0, 20)}) right=${rect.right} > ${window.innerWidth}`,
+                );
+            }
+            if (
+                (el.tagName === "BUTTON" ||
+                    el.tagName === "LEGEND" ||
+                    el.tagName === "LABEL") &&
+                el.scrollWidth > el.clientWidth + 1
+            ) {
+                problems.push(
+                    `${el.tagName} (${el.textContent?.trim().slice(0, 20)}) clipped ${el.scrollWidth} > ${el.clientWidth}`,
+                );
+            }
+        }
+        return { missing: samples.some((s) => s === null), ratios, problems };
+    });
+    expect(doubled.missing).toBe(false);
+    for (const ratio of doubled.ratios)
+        expect(ratio).toBeGreaterThanOrEqual(1.99);
+    expect(doubled.problems).toEqual([]);
+}
+
 for (const [language, copy] of [
     [
         "en",
@@ -739,9 +819,10 @@ test("members page handles participant 409 conflict reload and balance-group sav
         .click();
     await expect(
         page.getByText(
-            "This plant's imbalance is carried by the aggregator, not by your company's balance group.",
+            "During this period a plant in this workspace sells through an aggregator. That plant's imbalance is carried by the aggregator, not by this balance group. Check the plant's Licence and sales.",
         ),
     ).toBeVisible();
+    await expect(page.getByText(/This plant's imbalance/)).toHaveCount(0);
 });
 
 test("read-only support visit surfaces 403 on Settings regime save", async ({
@@ -813,6 +894,16 @@ test("Licence and sales passes axe, 320px reflow, 200% text scaling and keyboard
     expect(overflow).toBe(false);
     expect(await accessibilityViolations(page)).toEqual([]);
 
+    // Restore Add -> Enter -> Cancel -> focus-on-Add check beside the populated-editor scenarios.
+    const addBtn = page.getByRole("button", { name: "Add dated change" });
+    await addBtn.focus();
+    await expect(addBtn).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(page.getByLabel("Applies from")).toBeVisible();
+    expect(await accessibilityViolations(page)).toEqual([]);
+    await page.getByRole("button", { name: "Cancel", exact: true }).click();
+    await expect(addBtn).toBeFocused();
+
     // Keyboard open populated unlicensed consumer editor.
     const editBtn = page.getByRole("button", { name: "Fix this entry" });
     await editBtn.focus();
@@ -823,41 +914,8 @@ test("Licence and sales passes axe, 320px reflow, 200% text scaling and keyboard
     await expect(page.getByLabel("Meter code")).toBeVisible();
     expect(await accessibilityViolations(page)).toEqual([]);
 
-    // 200% text scale at 320px keeps zero overflow or clipped controls.
-    await page.evaluate(() => {
-        document.documentElement.style.fontSize = "200%";
-    });
-    const layoutIssues = await page.evaluate(() => {
-        const problems: string[] = [];
-        if (document.documentElement.scrollWidth > window.innerWidth) {
-            problems.push(
-                `document scrollWidth ${document.documentElement.scrollWidth} > ${window.innerWidth}`,
-            );
-        }
-        const editor = document.querySelector(".capacity-editor");
-        if (!editor) return ["missing editor"];
-        for (const el of editor.querySelectorAll<HTMLElement>(
-            "input, select, button, label, legend",
-        )) {
-            const rect = el.getBoundingClientRect();
-            if (rect.width === 0 && rect.height === 0) continue;
-            if (rect.right > window.innerWidth + 1) {
-                problems.push(
-                    `${el.tagName} (${el.getAttribute("name") ?? el.textContent?.trim().slice(0, 20)}) right=${rect.right} > ${window.innerWidth}`,
-                );
-            }
-            if (
-                (el.tagName === "BUTTON" || el.tagName === "LEGEND") &&
-                el.scrollWidth > el.clientWidth + 1
-            ) {
-                problems.push(
-                    `${el.tagName} (${el.textContent?.trim().slice(0, 20)}) clipped ${el.scrollWidth} > ${el.clientWidth}`,
-                );
-            }
-        }
-        return problems;
-    });
-    expect(layoutIssues).toEqual([]);
+    // 200% text scale at 320px truly doubles controls/labels with zero overflow or clipped controls.
+    await assertDoubledEditorLayout(page);
 
     // Keyboard traversal reaches conditional consumer-site controls and Save.
     const reached = new Set<string>();
@@ -956,9 +1014,7 @@ test("editor enforces locale decimals, currency select, scheme gating, required 
     await page
         .getByLabel("Satış veya destek mekanizması")
         .selectOption("market");
-    await expect(page.getByLabel("Mekanizma sürümü veya tarife")).toHaveCount(
-        0,
-    );
+    await expect(page.getByLabel("Destek dönemi")).toHaveCount(0);
     await expect(page.getByLabel("Destek bitiş tarihi")).toHaveCount(0);
     await expect(
         page.getByLabel("Yerli katkı veya ek destek var mı?"),
@@ -966,7 +1022,7 @@ test("editor enforces locale decimals, currency select, scheme gating, required 
     await page
         .getByLabel("Satış veya destek mekanizması")
         .selectOption("yekdem");
-    await expect(page.getByLabel("Mekanizma sürümü veya tarife")).toBeVisible();
+    await expect(page.getByLabel("Destek dönemi")).toBeVisible();
     await expect(page.getByLabel("Destek bitiş tarihi")).toBeVisible();
     await expect(
         page.getByLabel("Yerli katkı veya ek destek var mı?"),
@@ -1323,19 +1379,26 @@ test("market participant rejects non-positive organization ID, carries 64-bit ID
 
     // Non-positive organization ID rejected client-side.
     await page.getByLabel("Piyasa organizasyon numarası").fill("0");
-    await page.getByRole("button", { name: "Şirket kaydını kaydet" }).click();
+    await page
+        .getByRole("button", { name: "Şirket bilgilerini kaydet" })
+        .click();
     await expect(page.locator("main").getByRole("alert")).toBeFocused();
     await expect(
         page.getByLabel("Piyasa organizasyon numarası"),
     ).toHaveAttribute("aria-invalid", "true");
     expect(putBodies).toHaveLength(0);
+    await expect(
+        page.getByRole("button", { name: "Değişikliklerden vazgeç" }),
+    ).toBeVisible();
 
     // Organization ID above Number.MAX_SAFE_INTEGER round-trips intact when editing company name.
     await page
         .getByLabel("Piyasa organizasyon numarası")
         .fill("9007199254740993");
     await page.getByLabel("Kayıtlı şirket adı").fill("Sunfield Energy AS");
-    await page.getByRole("button", { name: "Şirket kaydını kaydet" }).click();
+    await page
+        .getByRole("button", { name: "Şirket bilgilerini kaydet" })
+        .click();
     await expect.poll(() => putBodies.length).toBe(1);
     expect(putBodies[0]).toEqual({
         expected_revision: 1,
@@ -1629,6 +1692,28 @@ test("suspended region shows edit-blocked notice and hides regime edit controls"
         page.getByRole("button", { name: "Fix this entry" }),
     ).toHaveCount(0);
     await expect(page.locator(".notice").first()).toBeVisible();
+});
+
+test("suspended undeclared plant shows administrator help text and hides Add button", async ({
+    page,
+}) => {
+    await setupWorkspace(page, {
+        language: "en",
+        role: "admin",
+        regime: null,
+        editBlockedReason: "suspended",
+    });
+    await page.goto(SALES_URL);
+    await expect(page.locator(".notice").first()).toBeVisible();
+    await expect(
+        page.getByText(
+            "Record your plant's licence status, who sells its electricity and its support terms. Forecasts do not wait for this.",
+        ),
+    ).toBeVisible();
+    await expect(page.getByText(/An administrator records/)).toHaveCount(0);
+    await expect(
+        page.getByRole("button", { name: "Add licence and sales" }),
+    ).toHaveCount(0);
 });
 
 test("unlicensed editor edits consumption sites, tri-state consumer presence, Escape cancel, validation focus, 409 diff, and latestPlant revision", async ({
@@ -1931,11 +2016,11 @@ test("licensed editor covers radio error focus, decimal validation, custom curre
     await expect(page.getByLabel("Scheme description")).toHaveCount(0);
     await page.getByLabel("Sales or support scheme").selectOption("other");
     await page.getByLabel("Scheme description").fill("Bilateral");
-    await page.getByLabel("Scheme version or tariff").fill("v2");
+    await page.getByLabel("Scheme version").fill("v2");
     await page
-        .getByLabel("Additional domestic or local contribution?")
+        .getByLabel("Domestic parts or other addition")
         .selectOption("yes");
-    await page.getByLabel("Contribution detail").fill("Local inverter");
+    await page.getByLabel("Addition details").fill("Local inverter");
     await page.getByLabel("Scheme end date").fill("2032-12-31");
     await page.getByLabel("Grid connection level").selectOption("distribution");
 
@@ -2072,7 +2157,7 @@ test("market participant covers identity save, period editing, damping validatio
                 });
             }
             if (bgStep === 2) {
-                // Real conflict 1: unrelated participant change left membership id 10 intact and immutable.
+                // Real conflict 1: concurrent edit added Delta DSG while leaving membership id 10 intact.
                 const current: MockParticipant = {
                     revision: 5,
                     organization_id: "4455",
@@ -2081,7 +2166,19 @@ test("market participant covers identity save, period editing, damping validatio
                         organization_id: "declared",
                         name: "declared",
                     },
-                    balance_groups: [initialGroup],
+                    balance_groups: [
+                        initialGroup,
+                        {
+                            id: 20,
+                            starts_on: "2026-10-01",
+                            ends_before: null,
+                            group_name: "Delta DSG",
+                            group_code: null,
+                            damping_pct: null,
+                            field_sources: { starts_on: "declared" },
+                            warnings: [],
+                        },
+                    ],
                 };
                 state.setParticipant(current);
                 return route.fulfill({
@@ -2094,7 +2191,11 @@ test("market participant covers identity save, period editing, damping validatio
                 });
             }
             if (bgStep === 3) {
-                // Correction succeeds by revoking id 10 and inserting replacement id 11.
+                // Correction succeeds by revoking id 10 and inserting replacement id 11 from submitted fields.
+                const submittedDamping =
+                    typeof body.damping_pct === "string"
+                        ? `${Number(body.damping_pct).toFixed(4)}`
+                        : null;
                 const saved: MockParticipant = {
                     revision: 6,
                     organization_id: "4455",
@@ -2105,12 +2206,17 @@ test("market participant covers identity save, period editing, damping validatio
                     },
                     balance_groups: [
                         {
-                            ...initialGroup,
                             id: 11,
-                            ends_before: "2026-09-01",
-                            group_name: "Gamma DSG",
-                            group_code: "DSG-G",
-                            damping_pct: "4.5000",
+                            starts_on: String(body.starts_on),
+                            ends_before:
+                                (body.ends_before as string | null) ?? null,
+                            group_name:
+                                (body.group_name as string | null) ?? null,
+                            group_code:
+                                (body.group_code as string | null) ?? null,
+                            damping_pct: submittedDamping,
+                            field_sources: { starts_on: "declared" },
+                            warnings: [],
                         },
                         {
                             id: 20,
@@ -2235,7 +2341,7 @@ test("market participant covers identity save, period editing, damping validatio
                 state.setParticipant(afterRevoke);
                 return route.fulfill({ json: afterRevoke });
             }
-            // Revoke 409 where id 20 was already removed elsewhere.
+            // Revoke of an already-revoked membership returns idempotent 200 with the current snapshot.
             const alreadyGone: MockParticipant = {
                 revision: 10,
                 organization_id: "4455",
@@ -2247,14 +2353,7 @@ test("market participant covers identity save, period editing, damping validatio
                 balance_groups: [],
             };
             state.setParticipant(alreadyGone);
-            return route.fulfill({
-                status: 409,
-                json: {
-                    code: "participant_changed",
-                    message: "Period was already removed.",
-                    current: alreadyGone,
-                },
-            });
+            return route.fulfill({ json: alreadyGone });
         },
     );
 
@@ -2336,11 +2435,17 @@ test("market participant covers identity save, period editing, damping validatio
         .getByRole("button", { name: "Save balance group period" })
         .click();
     await expect(section.getByText("Delta DSG")).toBeVisible();
-    await expect(section.getByText("Gamma DSG")).toBeVisible();
+    await expect(section.getByText(/Alpha DSG/)).toBeVisible();
+    await expect(section.getByText("Damping 4.5%")).toBeVisible();
     expect(bgRequests[2]).toMatchObject({
         operation: "correct",
         expected_revision: 5,
         membership_id: 10,
+        starts_on: "2026-01-01",
+        ends_before: "2026-06-01",
+        group_name: "Alpha DSG",
+        group_code: "DSG-A",
+        damping_pct: "4.5",
     });
 
     // Editing replacement id 11 gets 409 when replaced by id 12 -> closes stale draft and shows id 12.
@@ -2407,9 +2512,9 @@ test("market participant covers identity save, period editing, damping validatio
     await deltaItem
         .getByRole("button", { name: "Remove", exact: true })
         .click();
-    await expect(section.getByRole("alert")).toContainText(
-        "Period was already removed.",
-    );
+    await expect(
+        section.getByText("Balance group period removed."),
+    ).toBeVisible();
     await expect(
         section.getByText("No balance group periods recorded."),
     ).toBeVisible();
@@ -2975,43 +3080,10 @@ test("320px and 200% text resize keep populated licensed commercial editor uncli
     await page.keyboard.press("Enter");
     await expect(page.getByLabel("Aggregator name")).toBeVisible();
     await expect(page.getByLabel("Fee per MWh")).toBeVisible();
-    await expect(page.getByLabel("Contribution detail")).toBeVisible();
+    await expect(page.getByLabel("Addition details")).toBeVisible();
     expect(await accessibilityViolations(page)).toEqual([]);
 
-    await page.evaluate(() => {
-        document.documentElement.style.fontSize = "200%";
-    });
-    const layoutIssues = await page.evaluate(() => {
-        const problems: string[] = [];
-        if (document.documentElement.scrollWidth > window.innerWidth) {
-            problems.push(
-                `document scrollWidth ${document.documentElement.scrollWidth} > ${window.innerWidth}`,
-            );
-        }
-        const editor = document.querySelector(".capacity-editor");
-        if (!editor) return ["missing editor"];
-        for (const el of editor.querySelectorAll<HTMLElement>(
-            "input, select, button, label, legend",
-        )) {
-            const rect = el.getBoundingClientRect();
-            if (rect.width === 0 && rect.height === 0) continue;
-            if (rect.right > window.innerWidth + 1) {
-                problems.push(
-                    `${el.tagName} (${el.getAttribute("name") ?? el.textContent?.trim().slice(0, 20)}) right=${rect.right} > ${window.innerWidth}`,
-                );
-            }
-            if (
-                (el.tagName === "BUTTON" || el.tagName === "LEGEND") &&
-                el.scrollWidth > el.clientWidth + 1
-            ) {
-                problems.push(
-                    `${el.tagName} (${el.textContent?.trim().slice(0, 20)}) clipped ${el.scrollWidth} > ${el.clientWidth}`,
-                );
-            }
-        }
-        return problems;
-    });
-    expect(layoutIssues).toEqual([]);
+    await assertDoubledEditorLayout(page);
 
     const reached = new Set<string>();
     const firstInput = page.getByLabel("Applies from");
@@ -3033,4 +3105,141 @@ test("320px and 200% text resize keep populated licensed commercial editor uncli
 
     await page.keyboard.press("Escape");
     await expect(editBtn).toBeFocused();
+});
+
+test("poll removing an entry clears its open delete confirmation and disarms leave guard", async ({
+    page,
+}) => {
+    await page.clock.install({ time: new Date("2026-06-01T09:00:00Z") });
+    const plannedRow: MockRegimeRow = {
+        ...licensedRow,
+        entry: 2,
+        first_day: "2026-08-01",
+        state: "planned",
+        warnings: [],
+    };
+    const currentRow: MockRegimeRow = {
+        ...unlicensedRow,
+        entry: 1,
+        first_day: "2026-01-01",
+        state: "current",
+    };
+    const state = await setupWorkspace(page, {
+        language: "en",
+        role: "admin",
+        regime: { revision: 1, rows: [plannedRow, currentRow] },
+    });
+    const dialogs: string[] = [];
+    page.on("dialog", (dialog) => {
+        dialogs.push(dialog.type());
+        void dialog.dismiss();
+    });
+
+    await page.goto(SALES_URL);
+    const plannedCard = page.locator("article.capacity-layout").first();
+    await plannedCard
+        .getByRole("button", { name: "Delete", exact: true })
+        .click();
+    await expect(page.getByText("Delete this dated entry?")).toBeVisible();
+    const armedBeforePoll = await page.evaluate(() => {
+        const ev = new Event("beforeunload", { cancelable: true });
+        window.dispatchEvent(ev);
+        return ev.defaultPrevented;
+    });
+    expect(armedBeforePoll).toBe(true);
+
+    state.setPlant({
+        ...state.getPlant(),
+        regime: { revision: 2, rows: [currentRow] },
+    });
+    const refreshed = page.waitForResponse("**/api/tenants/1/sites/");
+    await page.clock.fastForward(120_000);
+    await refreshed;
+
+    await expect(page.getByText("Delete this dated entry?")).toHaveCount(0);
+    const armedAfterPoll = await page.evaluate(() => {
+        const ev = new Event("beforeunload", { cancelable: true });
+        window.dispatchEvent(ev);
+        return ev.defaultPrevented;
+    });
+    expect(armedAfterPoll).toBe(false);
+
+    await page
+        .getByRole("button", { name: "Technical details", exact: true })
+        .click();
+    await expect(page.getByLabel("Plant name", { exact: true })).toBeVisible();
+    expect(dialogs).toEqual([]);
+});
+
+test("Turkish period labels and Members balance group overlap warning use approved copy", async ({
+    page,
+}) => {
+    const pastRow: MockRegimeRow = {
+        ...unlicensedRow,
+        entry: 1,
+        first_day: "2025-01-01",
+        state: "past",
+    };
+    const currentRow: MockRegimeRow = {
+        ...licensedRow,
+        entry: 2,
+        first_day: "2026-01-01",
+        state: "current",
+    };
+    const plannedRow: MockRegimeRow = {
+        ...licensedRow,
+        entry: 3,
+        first_day: "2027-01-01",
+        state: "planned",
+        warnings: [],
+    };
+    await setupWorkspace(page, {
+        language: "tr",
+        role: "admin",
+        regime: { revision: 3, rows: [plannedRow, currentRow, pastRow] },
+        participant: {
+            revision: 1,
+            organization_id: "1234",
+            name: "Güneş Enerji AŞ",
+            field_sources: { organization_id: "declared", name: "declared" },
+            balance_groups: [
+                {
+                    id: 11,
+                    starts_on: "2026-01-01",
+                    ends_before: null,
+                    group_name: "Anadolu DSG",
+                    group_code: null,
+                    damping_pct: null,
+                    field_sources: { starts_on: "declared" },
+                    warnings: ["aggregator_with_balance_group"],
+                },
+            ],
+        },
+    });
+    await page.route("**/api/tenants/1/members/", (route) =>
+        route.fulfill({ json: { members: [] } }),
+    );
+    await page.route("**/api/tenants/1/invitations/", (route) =>
+        route.fulfill({ json: { invitations: [] } }),
+    );
+
+    await page.goto(SALES_URL);
+    await expect(
+        page.getByText("1 Ocak 2025 tarihinden itibaren", { exact: true }),
+    ).toBeVisible();
+    await expect(
+        page.getByText("1 Ocak 2026 tarihinden itibaren", { exact: true }),
+    ).toBeVisible();
+    await expect(
+        page.getByText("1 Ocak 2027 tarihinde başlar", { exact: true }),
+    ).toBeVisible();
+    await expect(page.getByText(/tarihinden beri/)).toHaveCount(0);
+
+    await page.goto(`${MEMBERS_URL}#market-participant`);
+    await expect(
+        page.getByText(
+            "Bu dönemde çalışma alanındaki bir santral elektriğini toplayıcı üzerinden satıyor. O santralin dengesizliğini bu dengeden sorumlu grup değil, toplayıcı üstlenir. Santralin Lisans ve satış bilgilerini kontrol edin.",
+        ),
+    ).toBeVisible();
+    await expect(page.getByText(/Bu santralin dengesizliği/)).toHaveCount(0);
 });

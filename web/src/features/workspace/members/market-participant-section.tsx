@@ -31,7 +31,6 @@ import {
 } from "@/ui/form";
 import { Resource } from "@/ui/resource";
 import { Notice } from "@/ui/ui";
-import { useLabel } from "@/ui/vocabulary";
 import { useCanManageWorkspace } from "@/ui/workspace-access";
 import { balanceGroupPeriodLabel } from "../balance-group-period";
 
@@ -144,7 +143,6 @@ function ParticipantBody({
     const common = useTranslations("Common");
     const canManage = useCanManageWorkspace();
     const format = useFormat();
-    const label = useLabel();
     const refresh = useRefresh();
     const writeErrorMessage = useWriteErrorMessage();
     const errorTitle = useErrorTitle();
@@ -804,14 +802,13 @@ function ParticipantBody({
                                         <p>{t("confirmRevoke")}</p>
                                     </ConfirmAction>
                                 )}
-                                {bg.warnings.map((warning) => (
-                                    <div
-                                        key={warning}
-                                        className="notice warning"
-                                    >
-                                        {label("RegimeWarning", warning)}
+                                {bg.warnings.includes(
+                                    "aggregator_with_balance_group",
+                                ) && (
+                                    <div className="notice warning">
+                                        {t("aggregatorOverlapWarning")}
                                     </div>
-                                ))}
+                                )}
                             </li>
                         ))}
                     </ul>

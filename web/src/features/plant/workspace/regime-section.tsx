@@ -423,11 +423,19 @@ export function RegimeSection({
     const [deleteSub, setDeleteSub] = useState<Submission | null>(null);
     const [deleteError, setDeleteError] = useState<unknown>(null);
 
+    const rows = plant.regime?.rows ?? [];
     const activeEdit = editable ? editing : null;
+    const activeDelete =
+        editable &&
+        deleting !== null &&
+        rows.some((row) => row.entry === deleting.entry)
+            ? deleting
+            : null;
+    if (!deleteSub && deleting !== null && !activeDelete) setDeleting(null);
     useSubmissionGuard(deleteSub);
     useLeaveGuard(
         !deleteSub &&
-            (deleting !== null || deleteError instanceof UnconfirmedError),
+            (activeDelete !== null || deleteError instanceof UnconfirmedError),
     );
 
     useEffect(() => {
@@ -448,7 +456,7 @@ export function RegimeSection({
     };
 
     async function confirmDelete() {
-        if (!deleting || deleteSub) return;
+        if (!activeDelete || deleteSub) return;
         const own = submission();
         setDeleteSub(own);
         setDeleteError(null);
@@ -457,8 +465,8 @@ export function RegimeSection({
                 path: scope,
                 body: {
                     operation: "delete",
-                    revision: deleting.revision,
-                    entry: deleting.entry,
+                    revision: activeDelete.revision,
+                    entry: activeDelete.entry,
                 },
             });
             own.confirm();
@@ -481,7 +489,6 @@ export function RegimeSection({
         }
     }
 
-    const rows = plant.regime?.rows ?? [];
     const hasLicensedRow = rows.some((row) => row.licence_kind === "licensed");
 
     return (
@@ -552,7 +559,7 @@ export function RegimeSection({
                         <p>{t("notDeclared")}</p>
                         <p className="fine">
                             {t(
-                                editable
+                                canManage
                                     ? "notDeclaredHelp"
                                     : "notDeclaredViewer",
                             )}
@@ -583,7 +590,9 @@ export function RegimeSection({
                                 today={today}
                                 editable={editable}
                                 canDelete={canDeleteRegimeRow(rows, row, today)}
-                                confirmingDelete={deleting?.entry === row.entry}
+                                confirmingDelete={
+                                    activeDelete?.entry === row.entry
+                                }
                                 deleteBusy={deleteSub !== null}
                                 onEdit={() => {
                                     setReceipt(undefined);
