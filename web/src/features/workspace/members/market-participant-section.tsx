@@ -137,18 +137,14 @@ function ParticipantBody({
 
     const [identity, setIdentity] = useState(() => ({
         base: data.revision,
-        organization_id:
-            data.organization_id === null ? "" : String(data.organization_id),
+        organization_id: data.organization_id ?? "",
         name: data.name ?? "",
         dirty: false,
     }));
     if (identity.base !== data.revision) {
         setIdentity({
             base: data.revision,
-            organization_id:
-                data.organization_id === null
-                    ? ""
-                    : String(data.organization_id),
+            organization_id: data.organization_id ?? "",
             name: data.name ?? "",
             dirty: false,
         });
@@ -216,14 +212,8 @@ function ParticipantBody({
             changes.push({
                 field: "organization_id",
                 label: t("organizationId"),
-                before:
-                    prev.organization_id === null
-                        ? t("notSet")
-                        : String(prev.organization_id),
-                after:
-                    next.organization_id === null
-                        ? t("notSet")
-                        : String(next.organization_id),
+                before: prev.organization_id ?? t("notSet"),
+                after: next.organization_id ?? t("notSet"),
             });
         }
         if (prev.name !== next.name) {
@@ -309,10 +299,9 @@ function ParticipantBody({
         setIdentityAlert(null);
         setIdentitySaved(false);
         const rawOrg = identity.organization_id.trim();
-        let orgId: number | null = null;
+        let orgId: string | null = null;
         if (rawOrg !== "") {
-            const parsed = Number(rawOrg);
-            if (!/^[1-9]\d*$/.test(rawOrg) || !Number.isSafeInteger(parsed)) {
+            if (!/^[1-9]\d*$/.test(rawOrg)) {
                 const message = t("invalidOrganizationId");
                 setIdentityAlert(
                     makeAlert(
@@ -323,7 +312,7 @@ function ParticipantBody({
                 );
                 return;
             }
-            orgId = parsed;
+            orgId = rawOrg;
         }
         const own = submission();
         setIdentitySub(own);
@@ -563,11 +552,7 @@ function ParticipantBody({
                 <dl className="capacity-layout-facts">
                     <div>
                         <dt>{t("organizationId")}</dt>
-                        <dd>
-                            {data.organization_id !== null
-                                ? String(data.organization_id)
-                                : t("notSet")}
-                        </dd>
+                        <dd>{data.organization_id ?? t("notSet")}</dd>
                     </div>
                     <div>
                         <dt>{t("companyName")}</dt>

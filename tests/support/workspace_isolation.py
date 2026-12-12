@@ -1101,7 +1101,7 @@ CASES: Mapping[tuple[str, str], IsolationCase] = {
         Outcome(
             200,
             shows=lambda body: body["organization_id"],
-            of=lambda objects: objects.participant.organization_id,
+            of=lambda objects: str(objects.participant.organization_id),
         ),
     ),
     (TENANT + "market-participant/", "PUT"): write(
@@ -1111,7 +1111,7 @@ CASES: Mapping[tuple[str, str], IsolationCase] = {
                 "expected_revision": MarketParticipant.objects.get(
                     tenant_id=pair.b.tenant_id
                 ).revision,
-                "organization_id": 9202,
+                "organization_id": "9202",
                 "name": "Updated Workspace Energy Co",
             }
         ),

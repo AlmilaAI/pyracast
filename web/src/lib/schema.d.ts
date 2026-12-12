@@ -2097,13 +2097,12 @@ export interface components {
         };
         MarketParticipantInput: {
             expected_revision: number;
-            /** Format: int64 */
-            organization_id?: number | null;
+            organization_id?: string | null;
             name?: string | null;
         };
         MarketParticipantOutput: {
             revision: number;
-            organization_id: number | null;
+            organization_id: string | null;
             name: string | null;
             field_sources: {
                 [key: string]: "declared" | "derived" | "assumed";

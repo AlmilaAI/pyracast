@@ -1930,9 +1930,7 @@ function ParticipantSummaryPanel({ tenantId }: { tenantId: number }) {
                     <>
                         <dl className="capacity-layout-facts">
                             <Fact label={t("organizationId")}>
-                                {data.organization_id !== null
-                                    ? String(data.organization_id)
-                                    : t("notSet")}
+                                {data.organization_id ?? t("notSet")}
                             </Fact>
                             <Fact label={t("companyName")}>
                                 {data.name ?? t("notSet")}

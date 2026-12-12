@@ -323,7 +323,7 @@ def test_three_plant_archetypes_round_trip_with_null_zero_false_and_provenance()
 
     saved_participant = client.put(
         _participant_url(system.tenant.pk),
-        {"expected_revision": 0, "organization_id": 4242, "name": "Anatolia Power AS"},
+        {"expected_revision": 0, "organization_id": "4242", "name": "Anatolia Power AS"},
         content_type="application/json",
     )
     assert saved_participant.status_code == 200, saved_participant.content
@@ -632,7 +632,7 @@ def test_unchanged_regime_and_participant_saves_create_no_revision_or_event() ->
 
     # 5. Identical PUT /market-participant/.
     p_url = _participant_url(system.tenant.pk)
-    put_body = {"expected_revision": 0, "organization_id": 555, "name": "Noop Co"}
+    put_body = {"expected_revision": 0, "organization_id": "555", "name": "Noop Co"}
     p1 = client.put(p_url, put_body, content_type="application/json")
     assert p1.status_code == 200, p1.content
     assert p1.json()["revision"] == 1

@@ -74,7 +74,7 @@ type MockRegimeRow = {
 
 type MockParticipant = {
     revision: number;
-    organization_id: number | null;
+    organization_id: string | null;
     name: string | null;
     field_sources: Record<string, "declared" | "derived" | "assumed">;
     balance_groups: {
@@ -473,7 +473,7 @@ test("unlicensed plant shows Assumed badge, derived 10-year phase, consumption s
         regime: { revision: 1, rows: [unlicensedRow] },
         participant: {
             revision: 1,
-            organization_id: 9001,
+            organization_id: "9001",
             name: "Factory Solar Co",
             field_sources: { organization_id: "declared", name: "declared" },
             balance_groups: [],
@@ -564,7 +564,7 @@ test("participant card recovers from 503 error and warnings survive technical de
             return route.fulfill({
                 json: {
                     revision: 1,
-                    organization_id: 1234,
+                    organization_id: "1234",
                     name: "Sunfield Energy AS",
                     field_sources: {
                         organization_id: "declared",
@@ -644,7 +644,7 @@ test("members page handles participant 409 conflict reload and balance-group sav
         regime: { revision: 1, rows: [licensedRow] },
         participant: {
             revision: 1,
-            organization_id: 1234,
+            organization_id: "1234",
             name: "Sunfield Energy AS",
             field_sources: {
                 organization_id: "declared",
@@ -669,7 +669,7 @@ test("members page handles participant 409 conflict reload and balance-group sav
                         "The company market registration changed while you were editing. Check it and save again.",
                     current: {
                         revision: 2,
-                        organization_id: 5678,
+                        organization_id: "5678",
                         name: "Updated Co",
                         field_sources: {
                             organization_id: "declared",
@@ -688,7 +688,7 @@ test("members page handles participant 409 conflict reload and balance-group sav
             route.fulfill({
                 json: {
                     revision: 3,
-                    organization_id: 5678,
+                    organization_id: "5678",
                     name: "Updated Co",
                     field_sources: {
                         organization_id: "declared",
@@ -1013,7 +1013,7 @@ test("viewer on licensed aggregator redacts commercial terms and warnings with r
         },
         participant: {
             revision: 1,
-            organization_id: 9001,
+            organization_id: "9007199254740993",
             name: "Sunfield Energy AS",
             field_sources: { organization_id: "declared", name: "declared" },
             balance_groups: [
@@ -1031,6 +1031,7 @@ test("viewer on licensed aggregator redacts commercial terms and warnings with r
         },
     });
     await page.goto(SALES_URL);
+    await expect(page.getByText("9007199254740993")).toBeVisible();
     await expect(page.getByText("Sunfield Energy AS")).toBeVisible();
     await expect(page.getByText("Damping 4.9%")).toBeVisible();
     await expect(page.getByText("Imbalance cost share (%)")).toHaveCount(0);
@@ -1139,7 +1140,7 @@ test("unlicensed admin defaults, consumer auto-open, Derived tag, and scheme=oth
     );
 });
 
-test("market participant rejects unsafe organization ID, formats damping and closes replaced period on 409", async ({
+test("market participant rejects non-positive organization ID, carries 64-bit IDs as text, formats damping and closes replaced period on 409", async ({
     page,
 }) => {
     await setupWorkspace(page, {
@@ -1147,7 +1148,7 @@ test("market participant rejects unsafe organization ID, formats damping and clo
         role: "admin",
         participant: {
             revision: 1,
-            organization_id: 1234,
+            organization_id: "9007199254740993",
             name: "Sunfield AS",
             field_sources: { organization_id: "declared", name: "declared" },
             balance_groups: [
@@ -1170,11 +1171,38 @@ test("market participant rejects unsafe organization ID, formats damping and clo
     await page.route("**/api/tenants/1/invitations/", (route) =>
         route.fulfill({ json: { invitations: [] } }),
     );
-    let puts = 0;
+    const putBodies: Record<string, unknown>[] = [];
     await page.route("**/api/tenants/1/market-participant/", (route) => {
         if (route.request().method() === "PUT") {
-            puts++;
-            return route.fulfill({ status: 200, json: emptyParticipant });
+            const body = route.request().postDataJSON() as Record<
+                string,
+                unknown
+            >;
+            putBodies.push(body);
+            return route.fulfill({
+                status: 200,
+                json: {
+                    revision: 2,
+                    organization_id: body.organization_id,
+                    name: body.name,
+                    field_sources: {
+                        organization_id: "declared",
+                        name: "declared",
+                    },
+                    balance_groups: [
+                        {
+                            id: 10,
+                            starts_on: "2026-01-01",
+                            ends_before: null,
+                            group_name: "Anatolia DSG",
+                            group_code: "DSG-1",
+                            damping_pct: "4.9000",
+                            field_sources: { starts_on: "declared" },
+                            warnings: [],
+                        },
+                    ],
+                },
+            });
         }
         return route.fallback();
     });
@@ -1188,9 +1216,9 @@ test("market participant rejects unsafe organization ID, formats damping and clo
                     message:
                         "Şirket piyasa kaydı siz düzenlerken değişti. Kontrol edip yeniden kaydedin.",
                     current: {
-                        revision: 2,
-                        organization_id: 1234,
-                        name: "Sunfield AS",
+                        revision: 3,
+                        organization_id: "9007199254740993",
+                        name: "Sunfield Energy AS",
                         field_sources: {
                             organization_id: "declared",
                             name: "declared",
@@ -1214,17 +1242,34 @@ test("market participant rejects unsafe organization ID, formats damping and clo
 
     await page.goto(`${MEMBERS_URL}#market-participant`);
     await expect(page.getByText("Sönümleme %4,9")).toBeVisible();
+    await expect(page.getByLabel("Piyasa organizasyon numarası")).toHaveValue(
+        "9007199254740993",
+    );
 
-    // S4: unsafe integer > MAX_SAFE_INTEGER rejected client-side.
-    await page
-        .getByLabel("Piyasa organizasyon numarası")
-        .fill("9007199254740993");
+    // Non-positive organization ID rejected client-side.
+    await page.getByLabel("Piyasa organizasyon numarası").fill("0");
     await page.getByRole("button", { name: "Şirket kaydını kaydet" }).click();
     await expect(page.locator("main").getByRole("alert")).toBeFocused();
     await expect(
         page.getByLabel("Piyasa organizasyon numarası"),
     ).toHaveAttribute("aria-invalid", "true");
-    expect(puts).toBe(0);
+    expect(putBodies).toHaveLength(0);
+
+    // Organization ID above Number.MAX_SAFE_INTEGER round-trips intact when editing company name.
+    await page
+        .getByLabel("Piyasa organizasyon numarası")
+        .fill("9007199254740993");
+    await page.getByLabel("Kayıtlı şirket adı").fill("Sunfield Energy AS");
+    await page.getByRole("button", { name: "Şirket kaydını kaydet" }).click();
+    await expect.poll(() => putBodies.length).toBe(1);
+    expect(putBodies[0]).toEqual({
+        expected_revision: 1,
+        organization_id: "9007199254740993",
+        name: "Sunfield Energy AS",
+    });
+    await expect(page.getByLabel("Piyasa organizasyon numarası")).toHaveValue(
+        "9007199254740993",
+    );
 
     // R2/V7/V8 + S1: open period with "Bu dönemi düzelt", see "4,9", 409 with replaced membership_id closes stale form.
     await page
@@ -1296,7 +1341,7 @@ test("dated regime history supports deletion, conflict/error handling, and plann
         regime: { revision: 2, rows: [plannedRow, currentRow, pastRow] },
         participant: {
             revision: 1,
-            organization_id: 5511,
+            organization_id: "5511",
             name: "Horizon Solar AS",
             field_sources: { organization_id: "declared", name: "declared" },
             balance_groups: [
@@ -1877,7 +1922,7 @@ test("market participant covers identity save, period editing, damping validatio
         if (putStep === 1) {
             const current: MockParticipant = {
                 revision: 2,
-                organization_id: 7788,
+                organization_id: "7788",
                 name: "Server Co",
                 field_sources: {
                     organization_id: "declared",
@@ -1921,7 +1966,7 @@ test("market participant covers identity save, period editing, damping validatio
         }
         const saved: MockParticipant = {
             revision: 4,
-            organization_id: 4455,
+            organization_id: "4455",
             name: "Solar Ops AS",
             field_sources: { organization_id: "declared", name: "declared" },
             balance_groups: [initialGroup],
@@ -1958,7 +2003,7 @@ test("market participant covers identity save, period editing, damping validatio
                 };
                 const current: MockParticipant = {
                     revision: 5,
-                    organization_id: 4455,
+                    organization_id: "4455",
                     name: "Solar Ops AS",
                     field_sources: {
                         organization_id: "declared",
@@ -1987,7 +2032,7 @@ test("market participant covers identity save, period editing, damping validatio
                 };
                 const current: MockParticipant = {
                     revision: 6,
-                    organization_id: 4455,
+                    organization_id: "4455",
                     name: "Solar Ops AS",
                     field_sources: {
                         organization_id: "declared",
@@ -2008,7 +2053,7 @@ test("market participant covers identity save, period editing, damping validatio
             if (bgStep === 4) {
                 const saved: MockParticipant = {
                     revision: 7,
-                    organization_id: 4455,
+                    organization_id: "4455",
                     name: "Solar Ops AS",
                     field_sources: {
                         organization_id: "declared",
@@ -2041,7 +2086,7 @@ test("market participant covers identity save, period editing, damping validatio
                 // Revoke 409 while id 10 still exists.
                 const current: MockParticipant = {
                     revision: 8,
-                    organization_id: 4455,
+                    organization_id: "4455",
                     name: "Solar Ops AS",
                     field_sources: {
                         organization_id: "declared",
@@ -2081,7 +2126,7 @@ test("market participant covers identity save, period editing, damping validatio
                 // Revoke 200 success removing id 10.
                 const afterRevoke: MockParticipant = {
                     revision: 9,
-                    organization_id: 4455,
+                    organization_id: "4455",
                     name: "Solar Ops AS",
                     field_sources: {
                         organization_id: "declared",
@@ -2106,7 +2151,7 @@ test("market participant covers identity save, period editing, damping validatio
             // Revoke 409 where id 20 was already removed elsewhere.
             const alreadyGone: MockParticipant = {
                 revision: 10,
-                organization_id: 4455,
+                organization_id: "4455",
                 name: "Solar Ops AS",
                 field_sources: {
                     organization_id: "declared",
@@ -2277,7 +2322,7 @@ test("read-only support visit lifts 403 on market participant identity, period s
         language: "en",
         participant: {
             revision: 1,
-            organization_id: 100,
+            organization_id: "100",
             name: "Visit Co",
             field_sources: { organization_id: "declared", name: "declared" },
             balance_groups: [initialGroup],

@@ -635,7 +635,7 @@ def test_participant_and_balance_group_validation_conflicts_and_overlap(
     # Save with organization_id only (name=None) covers _participant_sources False branch.
     saved = client.put(
         part_url,
-        {"expected_revision": 0, "organization_id": 100, "name": None},
+        {"expected_revision": 0, "organization_id": "100", "name": None},
         content_type="application/json",
     )
     assert saved.status_code == 200
@@ -645,7 +645,7 @@ def test_participant_and_balance_group_validation_conflicts_and_overlap(
     # Update existing participant (revision 1 -> 2).
     updated = client.put(
         part_url,
-        {"expected_revision": 1, "organization_id": 100, "name": "Sunfield AS"},
+        {"expected_revision": 1, "organization_id": "100", "name": "Sunfield AS"},
         content_type="application/json",
     )
     assert updated.status_code == 200
@@ -654,7 +654,7 @@ def test_participant_and_balance_group_validation_conflicts_and_overlap(
     # Stale expected_revision on PUT -> 409 with current.
     stale_put = client.put(
         part_url,
-        {"expected_revision": 1, "organization_id": 200, "name": "Other Co"},
+        {"expected_revision": 1, "organization_id": "200", "name": "Other Co"},
         content_type="application/json",
     )
     assert stale_put.status_code == 409
@@ -1003,7 +1003,7 @@ def test_organization_id_enforces_max_market_id_bound() -> None:
     overflow = MAX_MARKET_ID + 1
     response = client.put(
         f"/api/tenants/{system.tenant.pk}/market-participant/",
-        {"expected_revision": 0, "organization_id": overflow, "name": "Too Big"},
+        {"expected_revision": 0, "organization_id": str(overflow), "name": "Too Big"},
         content_type="application/json",
     )
     assert response.status_code == 400, response.content
@@ -1018,6 +1018,56 @@ def test_organization_id_enforces_max_market_id_bound() -> None:
             name="Too Big",
         )
     assert exc.value.field == "organization_id"
+
+
+def test_organization_id_round_trips_above_js_safe_integer_as_decimal_text() -> None:
+    from pyracast.epias import MAX_MARKET_ID
+
+    system = make_system()
+    client = Client()
+    client.force_login(system.member)
+    url = f"/api/tenants/{system.tenant.pk}/market-participant/"
+    large_id = "9007199254740993"
+
+    saved = client.put(
+        url,
+        {"expected_revision": 0, "organization_id": large_id, "name": "Large ID Co"},
+        content_type="application/json",
+    )
+    assert saved.status_code == 200, saved.content
+    assert saved.json()["organization_id"] == large_id
+    assert isinstance(saved.json()["organization_id"], str)
+
+    loaded = client.get(url)
+    assert loaded.status_code == 200
+    assert loaded.json()["organization_id"] == large_id
+    assert isinstance(loaded.json()["organization_id"], str)
+
+    # Max 64-bit positive ID accepted as text; blank clears to null; bad text/numbers refused.
+    max_saved = client.put(
+        url,
+        {"expected_revision": 1, "organization_id": str(MAX_MARKET_ID), "name": "Max ID Co"},
+        content_type="application/json",
+    )
+    assert max_saved.status_code == 200, max_saved.content
+    assert max_saved.json()["organization_id"] == str(MAX_MARKET_ID)
+
+    cleared = client.put(
+        url,
+        {"expected_revision": 2, "organization_id": "   ", "name": "Cleared ID Co"},
+        content_type="application/json",
+    )
+    assert cleared.status_code == 200, cleared.content
+    assert cleared.json()["organization_id"] is None
+
+    for bad_value in ("0", "00123", "-5", "abc", str(MAX_MARKET_ID + 1), 1234, True):
+        bad = client.put(
+            url,
+            {"expected_revision": 3, "organization_id": bad_value, "name": "Bad ID"},
+            content_type="application/json",
+        )
+        assert bad.status_code == 400, (bad_value, bad.content)
+        assert "organization_id" in bad.json()["fields"]
 
 
 def test_seller_other_required_in_settings_without_blocking_initial_registration() -> None:

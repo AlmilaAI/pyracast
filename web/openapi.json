@@ -9190,10 +9190,7 @@
                         "minimum": 0
                     },
                     "organization_id": {
-                        "type": "integer",
-                        "maximum": 9223372036854775807,
-                        "minimum": 1,
-                        "format": "int64",
+                        "type": "string",
                         "nullable": true
                     },
                     "name": {
@@ -9211,7 +9208,7 @@
                         "type": "integer"
                     },
                     "organization_id": {
-                        "type": "integer",
+                        "type": "string",
                         "nullable": true
                     },
                     "name": {

@@ -20,7 +20,7 @@ from pyracast.plants.models import (
     ValueSource,
     VoltageLevel,
 )
-from pyracast.plants.participant import ParticipantSnapshot
+from pyracast.plants.participant import ORGANIZATION_ID_POSITIVE, ParticipantSnapshot
 from pyracast.plants.regime import (
     MAX_CONSUMPTION_SITES,
     AddRegime,
@@ -342,7 +342,7 @@ class BalanceGroupOutput(serializers.Serializer[dict[str, Any]]):
 
 class MarketParticipantOutput(serializers.Serializer[dict[str, Any]]):
     revision = serializers.IntegerField()
-    organization_id = serializers.IntegerField(allow_null=True)
+    organization_id = serializers.CharField(allow_null=True)
     name = serializers.CharField(allow_null=True)
     field_sources = serializers.DictField(
         child=serializers.ChoiceField(choices=ValueSource.choices)
@@ -359,7 +359,9 @@ class MarketParticipantConflict(serializers.Serializer[dict[str, Any]]):
 def serialize_participant(snapshot: ParticipantSnapshot) -> dict[str, Any]:
     return {
         "revision": snapshot.revision,
-        "organization_id": snapshot.organization_id,
+        "organization_id": (
+            str(snapshot.organization_id) if snapshot.organization_id is not None else None
+        ),
         "name": snapshot.name,
         "field_sources": dict(snapshot.field_sources),
         "balance_groups": [
@@ -380,14 +382,34 @@ def serialize_participant(snapshot: ParticipantSnapshot) -> dict[str, Any]:
     }
 
 
+class StrictTextField(serializers.CharField):
+    def to_internal_value(self, data: Any) -> str:
+        if not isinstance(data, str):
+            raise serializers.ValidationError(ORGANIZATION_ID_POSITIVE)
+        return super().to_internal_value(data)
+
+
 class MarketParticipantInput(InputSerializer):
     expected_revision = serializers.IntegerField(min_value=0)
-    organization_id = serializers.IntegerField(
-        min_value=1, max_value=MAX_MARKET_ID, required=False, allow_null=True, default=None
+    organization_id = StrictTextField(
+        required=False, allow_null=True, allow_blank=True, default=None
     )
     name = serializers.CharField(
         max_length=200, required=False, allow_null=True, allow_blank=True, default=None
     )
+
+    def validate_organization_id(self, value: str | None) -> int | None:
+        if not value:
+            return None
+        if (
+            not value.isascii()
+            or not value.isdigit()
+            or value.startswith("0")
+            or len(value) > 19
+            or int(value) > MAX_MARKET_ID
+        ):
+            raise serializers.ValidationError(ORGANIZATION_ID_POSITIVE)
+        return int(value)
 
 
 class BalanceGroupOperationInput(InputSerializer):
