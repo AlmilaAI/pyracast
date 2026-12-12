@@ -508,10 +508,12 @@ for (const language of ["en", "tr"] as const) {
         await page
             .getByRole("button", { name: tr ? "Devam et" : "Continue" })
             .click();
-        expect(calls.locationChecks).toBe(1);
+        await expect.poll(() => calls.locationChecks).toBe(1);
 
         // Going back to edit name without changing coordinates does NOT re-call location-check.
-        await page.getByRole("button", { name: tr ? "Geri" : "Back" }).click();
+        await page
+            .getByRole("button", { name: tr ? "Geri" : "Back", exact: true })
+            .click();
         await page
             .getByLabel(tr ? "Santral adı" : "Plant name", { exact: true })
             .fill("Konya Tracker One");
@@ -812,7 +814,7 @@ for (const language of ["en", "tr"] as const) {
             .getByLabel(tr ? "Güç girin (kW)" : "Enter power (kW)")
             .check();
         await page.locator('input[name="permitted_power_text"]').fill("1000");
-        await page.getByLabel(tr ? /^Hayır$/ : /^No$/).check();
+        await page.locator('input[name="surplus_to_grid"][value="no"]').check();
         await page
             .getByLabel(
                 tr
@@ -848,7 +850,9 @@ for (const language of ["en", "tr"] as const) {
         );
 
         // (c) Surplus = Not sure is served (no refusal notice) and lists export_limit neutrally without "needed for forecasts".
-        await page.getByRole("button", { name: tr ? "Geri" : "Back" }).click();
+        await page
+            .getByRole("button", { name: tr ? "Geri" : "Back", exact: true })
+            .click();
         await page
             .locator('input[name="surplus_to_grid"][value="not_sure"]')
             .check();
@@ -867,9 +871,15 @@ for (const language of ["en", "tr"] as const) {
         );
 
         // (d) Something else mount shows plain refusal on Review and pending page, omitting "Forecasts do not wait for them."
-        await page.getByRole("button", { name: tr ? "Geri" : "Back" }).click();
-        await page.getByRole("button", { name: tr ? "Geri" : "Back" }).click();
-        await page.getByRole("button", { name: tr ? "Geri" : "Back" }).click();
+        await page
+            .getByRole("button", { name: tr ? "Geri" : "Back", exact: true })
+            .click();
+        await page
+            .getByRole("button", { name: tr ? "Geri" : "Back", exact: true })
+            .click();
+        await page
+            .getByRole("button", { name: tr ? "Geri" : "Back", exact: true })
+            .click();
         await page.getByLabel(tr ? /Başka/ : /Something else/).check();
         await page
             .getByLabel(
@@ -963,7 +973,7 @@ test("Review preview gating, compass-word direction correction, tilt override an
     // Preview error keeps Send disabled and offers Try again.
     const send = page.getByRole("button", { name: "Send for approval" });
     await expect(send).toBeDisabled();
-    await expect(page.getByRole("alert")).toContainText(
+    await expect(page.locator("main").getByRole("alert")).toContainText(
         "Preview temporarily unavailable.",
     );
 
@@ -1117,7 +1127,7 @@ test("refused field opens its step, failed send keeps answers, and stored site e
     failSend = "network";
     await page.getByRole("button", { name: "Continue" }).click();
     await page.getByRole("button", { name: "Send for approval" }).click();
-    await expect(page.getByRole("alert")).toBeVisible();
+    await expect(page.locator("main").getByRole("alert")).toBeVisible();
 
     failSend = null;
     await page.getByRole("button", { name: "Send for approval" }).click();

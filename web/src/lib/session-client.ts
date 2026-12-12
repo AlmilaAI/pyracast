@@ -87,6 +87,7 @@ let adopted: { mark: Mark; session: Session } | undefined;
 let confirming: Promise<Tag> | undefined;
 let signingOut = false;
 let clearTabInvitation = () => {};
+let clearPlantDrafts = () => {};
 let forgetSupportData = () => {};
 let savedStore: Promise<SavedStore> | undefined;
 let savedWork: Promise<unknown> = Promise.resolve();
@@ -124,6 +125,7 @@ export function useSessionState() {
 function stopSupportVisit(end: SupportEnd) {
     if (state.supportEnd === "ended" || state.supportEnd === end) return;
     state = { ...state, supportEnd: end };
+    clearPlantDrafts();
     forgetSupportData();
 }
 
@@ -243,6 +245,10 @@ export function confirmIdleSession() {
 // The tab's pending invitation lives in a feature module, which this store cannot import.
 export function clearInvitationWith(clear: () => void) {
     clearTabInvitation = clear;
+}
+
+export function clearDraftsWith(clear: () => void) {
+    clearPlantDrafts = clear;
 }
 
 function readShownOwner(): ShownOwner | undefined {
@@ -646,9 +652,19 @@ async function adoptHandedOver(
 }
 
 // A request asked after the deadline ends the visit even before the timer runs.
+const maxTimeoutMs = 2_147_483_647;
+
 function bindSupportVisit(visit: SupportVisit) {
     const endsAt = Date.parse(visit.ends_at);
-    window.setTimeout(endSupportVisit, Math.max(0, endsAt - Date.now()));
+    const schedule = () => {
+        const remaining = endsAt - Date.now();
+        if (remaining <= 0) {
+            endSupportVisit();
+            return;
+        }
+        window.setTimeout(schedule, Math.min(remaining, maxTimeoutMs));
+    };
+    schedule();
     return {
         id: visit.visit_id,
         stopped: () => {
@@ -673,6 +689,7 @@ function applySession(session: Session, sentAt?: number) {
                 : undefined;
         setSupportVisit(supportVisit && bindSupportVisit(supportVisit));
         if (ended?.clearInvitation) clearTabInvitation();
+        if (ended) clearPlantDrafts();
         state = {
             ...state,
             session,
@@ -681,6 +698,7 @@ function applySession(session: Session, sentAt?: number) {
             changed: ended?.notice === "changed",
         };
     } else {
+        if (owner !== documentOwner) clearPlantDrafts();
         state = {
             ...state,
             session,
@@ -838,6 +856,7 @@ export async function signOut({ keepInvitation = false } = {}) {
     }
     signingOut = true;
     try {
+        clearPlantDrafts();
         if (shown) await endSavedSession(leaving);
         const ended = await authRequest(signOutPath, "DELETE");
         if (!signedOutBy(ended))

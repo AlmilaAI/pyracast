@@ -399,14 +399,12 @@ function CapacityEditor({
         row ??
         capacityOn(plant.capacity.rows, day) ??
         plant.capacity.rows.at(-1);
-    const lockedExportLimit =
-        exportSource !== undefined &&
-        (exportSource.export_limit_mw === null ||
-            exportSource.export_limit_mw === 0);
-    const exportLimitReadOnly = lockedExportLimit
-        ? exportSource.export_limit_mw === null
-            ? t("notKnown")
-            : `${format.recorded(0)}\u00a0MW`
+    const lockedZeroExportLimit =
+        exportSource !== undefined && exportSource.export_limit_mw === 0;
+    const unknownExportLimit =
+        exportSource !== undefined && exportSource.export_limit_mw === null;
+    const exportLimitReadOnly = lockedZeroExportLimit
+        ? `${format.recorded(0)}\u00a0MW`
         : undefined;
     const values = {
         dc_capacity_mw:
@@ -433,14 +431,18 @@ function CapacityEditor({
 
     function operation(data: FormData): Operation {
         const count = stationCount(formText(data, "inverter_station_count"));
+        const rawExportLimit = formText(data, "export_limit_mw");
+        const parsedExportLimit = decimalValue(rawExportLimit);
         return {
             operation: row ? "correct" : "add",
             revision,
             ...(row && { entry: row.entry }),
             first_day: formText(data, "first_day"),
-            export_limit_mw: lockedExportLimit
-                ? exportSource.export_limit_mw
-                : decimalValue(formText(data, "export_limit_mw")),
+            export_limit_mw: lockedZeroExportLimit
+                ? 0
+                : unknownExportLimit && parsedExportLimit === undefined
+                  ? null
+                  : parsedExportLimit,
             dc_capacity_mw: decimalValue(formText(data, "dc_capacity_mw")),
             inverter_station_count: count ?? null,
         };
@@ -710,7 +712,10 @@ function CapacityEditor({
                             exportFirst
                             values={values}
                             exportLimitReadOnly={exportLimitReadOnly}
-                            requirePositiveExportLimit={!lockedExportLimit}
+                            requirePositiveExportLimit={
+                                !lockedZeroExportLimit && !unknownExportLimit
+                            }
+                            exportLimitUnknown={unknownExportLimit}
                             onChange={(field, value) =>
                                 setDraft({
                                     ...draft,

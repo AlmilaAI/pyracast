@@ -6,9 +6,17 @@ import { useFormat } from "@/lib/format/use-format";
 import { useNavigate } from "@/lib/leave-guard";
 import { routes } from "@/lib/routes";
 import type { components } from "@/lib/schema";
+import { useSessionState } from "@/lib/session-client";
+import { useKeptFiguresPreference } from "@/features/saved/saved-figures";
 import { PlantIcon } from "./plant-icon";
 import { PlantOnboarding } from "./plant-onboarding";
 import { matchesSearch, siteName } from "./portfolio-search";
+import {
+    clearDraft,
+    readDraft,
+    type DraftPolicy,
+    type DraftScope,
+} from "./registration-draft";
 import { Field, Select } from "@/ui/form";
 import { usePageTitle } from "@/ui/page-title";
 import { Empty, Notice, RefreshFailed } from "@/ui/ui";
@@ -59,6 +67,7 @@ function ForecastEmailLine({
 
 export function Portfolio() {
     const t = useTranslations("Dashboard");
+    const onboarding = useTranslations("PlantOnboarding");
     const locale = useLocale();
     const format = useFormat();
     const label = useLabel();
@@ -66,10 +75,32 @@ export function Portfolio() {
     const refresh = useRefresh();
     const { tenant } = useWorkspace();
     usePageTitle(`${t("plants")} · ${tenant.name}`);
-    const { manage: canManage } = useWorkspaceCapabilities();
+    const { manage: canManage, keep } = useWorkspaceCapabilities();
+    const { session, supportVisit } = useSessionState();
+    const keptPref = useKeptFiguresPreference();
     const [creating, setCreating] = useState(false);
+    const [draftVersion, setDraftVersion] = useState(0);
     const [search, setSearch] = useState("");
     const [status, setStatus] = useState("all");
+    const draftPolicy: DraftPolicy = {
+        isPlatformAccount: Boolean(session?.user?.is_platform_account),
+        supportVisit: Boolean(supportVisit) || !keep,
+        deviceStorageOff: keptPref !== undefined && !keptPref.kept,
+    };
+    const draftScope: DraftScope | null = session?.user
+        ? { userId: session.user.id, tenantId: tenant.id }
+        : null;
+    const savedDraft =
+        canManage &&
+        !creating &&
+        draftScope &&
+        session?.session_tag &&
+        draftVersion >= 0
+            ? readDraft(draftScope, {
+                  sessionTag: session.session_tag,
+                  policy: draftPolicy,
+              })
+            : null;
     const sites = useApiList(
         "/api/tenants/{tenant_id}/sites/",
         { path: { tenant_id: tenant.id } },
@@ -109,10 +140,43 @@ export function Portfolio() {
                 )}
             </div>
             <DeletedNotice tenant={tenant.id} />
+            {savedDraft && (
+                <Notice>
+                    <p>
+                        {savedDraft.answers.name.trim()
+                            ? onboarding("draftBannerNamed", {
+                                  name: savedDraft.answers.name.trim(),
+                              })
+                            : onboarding("draftBannerUnnamed")}
+                    </p>
+                    <div className="button-group">
+                        <button
+                            type="button"
+                            className="button"
+                            onClick={() => setCreating(true)}
+                        >
+                            {onboarding("continue")}
+                        </button>
+                        <button
+                            type="button"
+                            className="button secondary"
+                            onClick={() => {
+                                if (draftScope) clearDraft(draftScope);
+                                setDraftVersion((n) => n + 1);
+                            }}
+                        >
+                            {onboarding("startOver")}
+                        </button>
+                    </div>
+                </Notice>
+            )}
             {canManage && creating && (
                 <PlantOnboarding
                     tenant={tenant.id}
-                    onCancel={() => setCreating(false)}
+                    onCancel={() => {
+                        setCreating(false);
+                        setDraftVersion((n) => n + 1);
+                    }}
                     onOpen={open}
                     onCreated={(site) =>
                         void (async () => {

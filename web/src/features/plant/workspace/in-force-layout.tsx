@@ -1,30 +1,35 @@
 "use client";
 import { useLocale, useTranslations } from "next-intl";
+import { Fragment } from "react";
 import { useFormat } from "@/lib/format/use-format";
 import { contactEmail } from "@/lib/public-metadata";
 import type { components } from "@/lib/schema";
+import {
+    resolveForecastNotice,
+    type ForecastUnavailableReason,
+} from "../forecast-notice";
 import type { CapacityRow } from "./capacity-rows";
 import { formatLayoutDirection } from "./layout-direction";
 
 type LayoutArray = components["schemas"]["CapacityArrayOutput"];
 type LayoutStation = components["schemas"]["CapacityStationOutput"];
 type FieldSource = "assumed" | "derived";
-type ForecastUnavailableReason = NonNullable<
-    components["schemas"]["PlantParametersOutput"]["forecast_unavailable_reason"]
->;
-type ForecastNoticeKey =
-    | `forecastNotice.${ForecastUnavailableReason}`
-    | "forecastNotice.missing_inverter_capacity_readonly";
 
-function forecastNoticeKey(
-    reason: ForecastUnavailableReason | null,
-    canEnterInverterCapacity: boolean,
-): ForecastNoticeKey | null {
-    if (reason === null) return null;
-    if (reason === "missing_inverter_capacity" && !canEnterInverterCapacity) {
-        return "forecastNotice.missing_inverter_capacity_readonly";
-    }
-    return `forecastNotice.${reason}`;
+function ContactText({ text }: { text: string }) {
+    const parts = text.split(contactEmail);
+    if (parts.length < 2) return <>{text}</>;
+    return (
+        <>
+            {parts.map((part, index) => (
+                <Fragment key={index}>
+                    {index > 0 && (
+                        <a href={`mailto:${contactEmail}`}>{contactEmail}</a>
+                    )}
+                    {part}
+                </Fragment>
+            ))}
+        </>
+    );
 }
 
 function hasAssumedSource(row: CapacityRow): boolean {
@@ -62,19 +67,28 @@ export function InForceLayout({
 }) {
     const t = useTranslations("PlantLayout");
     const config = useTranslations("PlantConfiguration");
+    const onboarding = useTranslations("PlantOnboarding");
     const locale = useLocale();
     const format = useFormat();
-    const forecastNotice = forecastNoticeKey(
-        forecastUnavailableReason,
-        canEnterInverterCapacity,
-    );
+    const resolvedNotice = resolveForecastNotice({
+        reason: forecastUnavailableReason,
+        exportLimitMw: row?.export_limit_mw ?? null,
+        mount: row?.arrays[0]?.mount ?? null,
+        canWrite: canEnterInverterCapacity,
+        context: "settings",
+    });
+    const forecastNoticeText = resolvedNotice
+        ? resolvedNotice.namespace === "PlantOnboarding"
+            ? onboarding(resolvedNotice.key)
+            : config(resolvedNotice.key)
+        : null;
 
     if (!row) {
         return (
             <div className="capacity-layout">
-                {forecastNotice && (
-                    <p className="fine field-warning capacity-layout-forecast-notice">
-                        {config(forecastNotice)}
+                {forecastNoticeText && (
+                    <p className="field-warning capacity-layout-forecast-notice">
+                        {forecastNoticeText}
                     </p>
                 )}
                 <p className="capacity-layout-empty">{t("notSetYet")}</p>
@@ -201,9 +215,9 @@ export function InForceLayout({
 
     return (
         <div className="capacity-layout">
-            {forecastNotice && (
-                <p className="fine field-warning capacity-layout-forecast-notice">
-                    {config(forecastNotice)}
+            {forecastNoticeText && (
+                <p className="field-warning capacity-layout-forecast-notice">
+                    {forecastNoticeText}
                 </p>
             )}
             <div className="capacity-layout-group">
@@ -362,7 +376,11 @@ export function InForceLayout({
 
             {assumedNote && (
                 <p className="fine capacity-layout-note">
-                    {t("assumedSupportNote", { contact: contactEmail })}
+                    <ContactText
+                        text={t("assumedSupportNote", {
+                            contact: contactEmail,
+                        })}
+                    />
                 </p>
             )}
         </div>

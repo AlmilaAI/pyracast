@@ -17,6 +17,7 @@ import { reloadAfter, reloadPage } from "@/lib/on-demand";
 import { routes } from "@/lib/routes";
 import { browserErrors } from "@/i18n/browser";
 import {
+    clearDraftsWith,
     clearInvitationWith,
     confirmIdleSession,
     forgetSupportDataWith,
@@ -42,6 +43,7 @@ import { Brand } from "@/ui/brand";
 import { useErrorMessage } from "@/ui/form";
 import { LiveRegion } from "@/ui/live-region";
 import { clearWorkspaceInvitation } from "@/features/workspace/workspace-invitation";
+import { clearAllPlantDrafts } from "@/features/portfolio/registration-draft";
 import { openProviderLanding } from "@/features/auth/provider-return";
 import { useLanguageHandoff } from "./language-handoff";
 import { SessionLanguage, useSessionLanguage } from "./session-language";
@@ -52,6 +54,7 @@ if (typeof window !== "undefined") {
     startSavedCopy();
 }
 clearInvitationWith(clearWorkspaceInvitation);
+clearDraftsWith(clearAllPlantDrafts);
 
 export function AppRoot({ children }: { children: ReactNode }) {
     const [client] = useState(createQueryClient);

@@ -100,11 +100,13 @@ export function EicField({
     name = "eic",
     required = false,
     inputRef,
+    onValueChange,
 }: {
     initial?: string;
     name?: string;
     required?: boolean;
     inputRef?: RefObject<HTMLInputElement | null>;
+    onValueChange?: (value: string) => void;
 }) {
     const t = useTranslations("PlantConfiguration");
     const [field, setField] = useState({ value: initial, checked: false });
@@ -144,12 +146,14 @@ export function EicField({
                     ? { message: refusal, status: "invalid" }
                     : undefined
             }
-            onChange={(event) =>
+            onChange={(event) => {
+                const next = upperCaseAscii(event.currentTarget.value);
                 setField({
                     ...field,
-                    value: upperCaseAscii(event.currentTarget.value),
-                })
-            }
+                    value: next,
+                });
+                onValueChange?.(next);
+            }}
             onBlur={(event) => {
                 const next = event.relatedTarget;
                 // A send reports the code itself (onInvalid); showing it here first would move the button from under the pointer.
@@ -161,6 +165,7 @@ export function EicField({
                     value: entered,
                     checked: field.checked || (entered !== "" && !sending),
                 });
+                onValueChange?.(entered);
             }}
             onInvalid={() =>
                 setField((current) =>

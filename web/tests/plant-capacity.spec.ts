@@ -1711,7 +1711,7 @@ for (const language of ["en", "tr"] as const) {
 
         await page.goto(settings);
         // (c) Settings tracker labels and mailto link.
-        const details = page.locator("details").first();
+        const details = page.locator("main details").first();
         await details.locator("summary").click();
         await expect(details).toContainText(
             tr ? "Zemin kaplama oranı" : "Ground coverage ratio",

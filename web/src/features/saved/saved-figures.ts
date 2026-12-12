@@ -14,6 +14,7 @@ import {
     type Session,
 } from "@/lib/session-client";
 import { useWorkspaceCapabilities } from "@/ui/workspace-access";
+import { clearUserPlantDrafts } from "@/features/portfolio/registration-draft";
 
 type ShownPlant = {
     tenant: number;
@@ -264,6 +265,7 @@ export function useKeptFiguresPreference() {
         const committed = await commitToStore((store, limit) =>
             store.setKept(person, kept, limit),
         );
+        if (committed && !kept) clearUserPlantDrafts(person);
         setPreference((known) =>
             known?.user !== person
                 ? known

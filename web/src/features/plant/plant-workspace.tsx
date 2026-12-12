@@ -23,6 +23,7 @@ import { ExportPlant } from "@/ui/export-plant";
 import { usePageTitle } from "@/ui/page-title";
 import { StatusTag } from "@/ui/vocabulary";
 import { useWorkspaceCapabilities } from "@/ui/workspace-access";
+import { PendingPlantSummary } from "./pending-plant-summary";
 import { ReviewNotice } from "./review-notice";
 import { ShownDays } from "./shown-days";
 import { ForecastSection } from "./workspace/forecast-section";
@@ -156,7 +157,13 @@ export function PlantWorkspace({
             <ShownDays value={setComparisonDays}>
                 <Suspense fallback={<p role="status">{t("loadingSection")}</p>}>
                     {tab === "forecast" ? (
-                        awaitsFirstApproval ? null : (
+                        awaitsFirstApproval ? (
+                            <PendingPlantSummary
+                                plant={currentPlant}
+                                region={region}
+                                scope={scope}
+                            />
+                        ) : (
                             <ForecastSection
                                 scope={scope}
                                 timezone={timezone}

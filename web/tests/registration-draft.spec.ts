@@ -10,7 +10,6 @@ import {
     type DraftPolicy,
     type DraftScope,
     type StorageLike,
-    // @ts-expect-error registration-draft.ts lands in Commit 4
 } from "../src/features/portfolio/registration-draft";
 
 class MemoryStorage implements StorageLike {

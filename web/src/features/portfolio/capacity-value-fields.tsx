@@ -20,10 +20,12 @@ export type CapacityValues = {
 function PositiveExportLimitField({
     value,
     hint,
+    allowEmpty = false,
     onChange,
 }: {
     value: string;
     hint?: string;
+    allowEmpty?: boolean;
     onChange: (value: string) => void;
 }) {
     const t = useTranslations("PlantConfiguration");
@@ -31,9 +33,11 @@ function PositiveExportLimitField({
     const [blocked, setBlocked] = useState(false);
     const parsed = decimalValue(value);
     const refusal =
-        parsed === undefined || Number.isNaN(parsed) || parsed <= 0
-            ? t("positiveExportLimit")
-            : "";
+        allowEmpty && parsed === undefined
+            ? ""
+            : parsed === undefined || Number.isNaN(parsed) || parsed <= 0
+              ? t("positiveExportLimit")
+              : "";
     useLayoutEffect(() => input.current?.setCustomValidity(refusal), [refusal]);
     return (
         <Field
@@ -43,7 +47,7 @@ function PositiveExportLimitField({
             inputMode="decimal"
             value={value}
             hint={hint}
-            warningHint
+            warningHint={!allowEmpty || Boolean(hint && parsed !== undefined)}
             feedback={
                 blocked && refusal
                     ? { message: refusal, status: "invalid" }
@@ -61,12 +65,14 @@ export function CapacityValueFields({
     exportFirst = false,
     exportLimitReadOnly,
     requirePositiveExportLimit = false,
+    exportLimitUnknown = false,
 }: {
     values: CapacityValues;
     onChange: (field: keyof CapacityValues, value: string) => void;
     exportFirst?: boolean;
     exportLimitReadOnly?: string;
     requirePositiveExportLimit?: boolean;
+    exportLimitUnknown?: boolean;
 }) {
     const t = useTranslations("PlantConfiguration");
     const panels = decimalValue(values.dc_capacity_mw);
@@ -75,6 +81,9 @@ export function CapacityValueFields({
         panels !== undefined && limit !== undefined && limit > panels
             ? t("limitAbovePanels")
             : undefined;
+    const exportHint =
+        limitAboveHint ??
+        (exportLimitUnknown ? t("exportLimitUnknownHint") : undefined);
     const fields = exportFirst
         ? (["export_limit_mw", "dc_capacity_mw"] as const)
         : (["dc_capacity_mw", "export_limit_mw"] as const);
@@ -92,12 +101,16 @@ export function CapacityValueFields({
                 </div>
             );
         }
-        if (field === "export_limit_mw" && requirePositiveExportLimit) {
+        if (
+            field === "export_limit_mw" &&
+            (requirePositiveExportLimit || exportLimitUnknown)
+        ) {
             return (
                 <PositiveExportLimitField
                     key={field}
                     value={values.export_limit_mw}
-                    hint={limitAboveHint}
+                    hint={exportHint}
+                    allowEmpty={exportLimitUnknown}
                     onChange={(value) => onChange(field, value)}
                 />
             );
