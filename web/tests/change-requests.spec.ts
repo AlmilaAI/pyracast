@@ -6,6 +6,7 @@ import trWorkspace from "../messages/tr/workspace.json";
 import { test, expect, type Page } from "./support/test";
 import { accessibilityViolations } from "./support/accessibility";
 import {
+    accountWith,
     answer,
     mockApi,
     paged,
@@ -316,7 +317,7 @@ test("member submits a native production correction, sent again after a refusal 
     expect(direct).toEqual([]);
 });
 
-test("a member's staged revert names the meter reading only where one covers the interval exactly, and otherwise says the entered value is removed", async ({
+test("a member's staged revert shows the post-undo value and source in the editor and proposal draft", async ({
     page,
 }) => {
     await member(page);
@@ -330,11 +331,23 @@ test("a member's staged revert names the meter reading only where one covers the
             start: string,
             end: string,
             id: number,
+            revert_effective: {
+                intervals: {
+                    starts_at: string;
+                    ends_at: string;
+                    energy_mwh: number;
+                    quality: "valid";
+                    source_kind: "earlier_entered" | "meter";
+                    provisional: boolean;
+                }[];
+                token: string;
+            },
             originals: [string, string, number][],
         ): Parameters<typeof nativeProductionHistory>[2][number] => ({
             starts_at: at(start),
             ends_at: at(end),
             effective: reading,
+            revert_effective,
             can_edit: false,
             can_propose: true,
             can_propose_revert: true,
@@ -344,7 +357,7 @@ test("a member's staged revert names the meter reading only where one covers the
                 configuration_id: 31,
                 starts_at: at(start),
                 ends_at: at(end),
-                energy_mwh: 1,
+                energy_mwh: 4,
                 quality: "valid",
                 source: "meter",
                 created_at: `${date}T12:00:00Z`,
@@ -366,15 +379,110 @@ test("a member's staged revert names the meter reading only where one covers the
         });
         return route.fulfill({
             json: nativeProductionHistory(date, "Europe/Istanbul", [
-                entered("08:00", "09:00", 4, [["08:00", "09:00", 2]]),
-                entered("09:00", "09:30", 5, [["09:00", "10:00", 3]]),
-                entered("09:30", "10:00", 6, [["09:00", "10:00", 3]]),
-                entered("10:30", "11:30", 7, [
-                    ["10:00", "11:00", 4],
-                    ["11:00", "12:00", 5],
-                ]),
-                entered("12:00", "12:30", 8, []),
+                entered(
+                    "08:00",
+                    "09:00",
+                    4,
+                    {
+                        intervals: [
+                            {
+                                starts_at: at("08:00"),
+                                ends_at: at("09:00"),
+                                energy_mwh: 2,
+                                quality: "valid",
+                                source_kind: "earlier_entered",
+                                provisional: false,
+                            },
+                        ],
+                        token: "v1:earlier-2",
+                    },
+                    [["08:00", "09:00", 3]],
+                ),
+                entered(
+                    "09:00",
+                    "10:00",
+                    5,
+                    {
+                        intervals: [
+                            {
+                                starts_at: at("09:00"),
+                                ends_at: at("10:00"),
+                                energy_mwh: 3,
+                                quality: "valid",
+                                source_kind: "meter",
+                                provisional: false,
+                            },
+                        ],
+                        token: "v1:meter-3",
+                    },
+                    [["09:00", "10:00", 3]],
+                ),
+                entered(
+                    "10:00",
+                    "11:00",
+                    6,
+                    { intervals: [], token: "v1:empty" },
+                    [],
+                ),
             ]),
+        });
+    });
+    await page.route("**/production/changes/preview/", (route) => {
+        const body = route.request().postDataJSON() as {
+            changes: { starts_at: string; ends_at: string; action: string }[];
+        };
+        return route.fulfill({
+            json: {
+                changes: body.changes.map((change) => {
+                    if (change.action !== "revert")
+                        return {
+                            starts_at: change.starts_at,
+                            ends_at: change.ends_at,
+                            revert_effective: null,
+                        };
+                    if (change.starts_at.includes("T08:00:00"))
+                        return {
+                            starts_at: change.starts_at,
+                            ends_at: change.ends_at,
+                            revert_effective: {
+                                intervals: [
+                                    {
+                                        starts_at: change.starts_at,
+                                        ends_at: change.ends_at,
+                                        energy_mwh: 2,
+                                        quality: "valid",
+                                        source_kind: "earlier_entered",
+                                        provisional: false,
+                                    },
+                                ],
+                                token: "v1:earlier-2",
+                            },
+                        };
+                    if (change.starts_at.includes("T09:00:00"))
+                        return {
+                            starts_at: change.starts_at,
+                            ends_at: change.ends_at,
+                            revert_effective: {
+                                intervals: [
+                                    {
+                                        starts_at: change.starts_at,
+                                        ends_at: change.ends_at,
+                                        energy_mwh: 3,
+                                        quality: "valid",
+                                        source_kind: "meter",
+                                        provisional: false,
+                                    },
+                                ],
+                                token: "v1:meter-3",
+                            },
+                        };
+                    return {
+                        starts_at: change.starts_at,
+                        ends_at: change.ends_at,
+                        revert_effective: { intervals: [], token: "v1:empty" },
+                    };
+                }),
+            },
         });
     });
     await page.route("**/change-requests/production/", (route) => {
@@ -385,51 +493,38 @@ test("a member's staged revert names the meter reading only where one covers the
     const outcomes = [
         [
             "08:00–09:00",
-            "Use meter reading (2 MWh)",
-            "Use meter reading (2 MWh) for 08:00–09:00",
-            null,
+            "When removed, the value entered earlier applies: 2\u00a0MWh.",
         ],
-        [
-            "09:00–09:30",
-            "Remove entered value",
-            "Remove entered value for 09:00–09:30",
-            "The entered value is removed.",
-        ],
-        [
-            "10:30–11:30",
-            "Remove entered value",
-            "Remove entered value for 10:30–11:30",
-            "The entered value is removed.",
-        ],
-        [
-            "12:00–12:30",
-            "Remove entered value",
-            "Remove entered value for 12:00–12:30",
-            "This interval will have no value.",
-        ],
+        ["09:00–10:00", "When removed, the meter reading applies: 3\u00a0MWh."],
+        ["10:00–11:00", "When removed, no value remains for this interval."],
     ] as const;
-    for (const [interval, action, name, consequence] of outcomes) {
+    for (const [interval, consequence] of outcomes) {
         await page
             .getByRole("button", { name: `Edit ${interval}`, exact: true })
             .click();
         const revert = page
             .locator(".production-row-editor")
-            .getByRole("button", { name, exact: true });
-        await expect(revert).toHaveText(action);
-        if (consequence) {
-            await expect(revert).toHaveAccessibleDescription(consequence);
-            await expect(
-                page.getByText(consequence, { exact: true }),
-            ).toBeVisible();
-        } else await expect(revert).not.toHaveAttribute("aria-describedby");
+            .getByRole("button", {
+                name: `Remove entered value for ${interval}`,
+                exact: true,
+            });
+        await expect(revert).toHaveText("Remove entered value");
+        await expect(revert).toHaveAccessibleDescription(consequence);
+        await expect(
+            page.getByText(consequence, { exact: true }),
+        ).toBeVisible();
         await revert.click();
     }
     const items = draft(page).getByRole("listitem");
-    await expect(items).toHaveCount(4);
-    for (const [index, [interval, action]] of outcomes.entries())
+    await expect(items).toHaveCount(3);
+    for (const [index, [interval, consequence]] of outcomes.entries()) {
         await expect(items.nth(index).locator("span").first()).toHaveText(
-            `${interval} ${action}`,
+            `${interval} Remove entered value`,
         );
+        await expect(
+            items.nth(index).getByText(consequence, { exact: true }),
+        ).toBeVisible();
+    }
     await draft(page).getByLabel("Reason for correction").fill("Checked meter");
     await draft(page)
         .getByRole("button", { name: "Send for approval", exact: true })
@@ -437,10 +532,21 @@ test("a member's staged revert names the meter reading only where one covers the
     await expect(page.getByText(/^Sent for approval\./)).toBeVisible();
     expect(submissions[0]).toMatchObject({
         changes: [
-            { action: "revert", expected_revision_id: 4 },
-            { action: "revert", expected_revision_id: 5 },
-            { action: "revert", expected_revision_id: 7 },
-            { action: "revert", expected_revision_id: 8 },
+            {
+                action: "revert",
+                expected_revision_id: 4,
+                expected_revert_token: "v1:earlier-2",
+            },
+            {
+                action: "revert",
+                expected_revision_id: 5,
+                expected_revert_token: "v1:meter-3",
+            },
+            {
+                action: "revert",
+                expected_revision_id: 6,
+                expected_revert_token: "v1:empty",
+            },
         ],
     });
 });
@@ -745,19 +851,165 @@ test("mobile admin reviews current context, refreshes a conflict and approves ex
     ).toBeVisible();
 });
 
-for (const [replacement, lines, absent] of [
+for (const [
+    label,
+    starts_at,
+    ends_at,
+    replacement,
+    revert_effective,
+    lines,
+    absent,
+] of [
     [
-        { ...reading, energy_mwh: 0, source_kind: "settlement_injection" },
-        ["Use meter reading (0 MWh)"],
-        ["Remove entered value", "The interval will have no value."],
+        "earlier entered value",
+        "2026-11-09T05:00:00Z",
+        "2026-11-09T06:00:00Z",
+        { ...reading, energy_mwh: 2, source_kind: "manual" },
+        {
+            intervals: [
+                {
+                    starts_at: "2026-11-09T05:00:00Z",
+                    ends_at: "2026-11-09T06:00:00Z",
+                    energy_mwh: 2,
+                    quality: "valid",
+                    source_kind: "earlier_entered",
+                    provisional: false,
+                },
+            ],
+            token: "v1:earlier-2",
+        },
+        [
+            "Remove entered value",
+            "When removed, the value entered earlier applies: 2\u00a0MWh.",
+        ],
+        [/Use meter reading/, /meter reading applies/],
     ],
     [
+        "the meter reading",
+        "2026-11-09T05:00:00Z",
+        "2026-11-09T06:00:00Z",
+        { ...reading, energy_mwh: 0, source_kind: "settlement_injection" },
+        {
+            intervals: [
+                {
+                    starts_at: "2026-11-09T05:00:00Z",
+                    ends_at: "2026-11-09T06:00:00Z",
+                    energy_mwh: 0,
+                    quality: "valid",
+                    source_kind: "meter",
+                    provisional: false,
+                },
+            ],
+            token: "v1:meter-0",
+        },
+        [
+            "Remove entered value",
+            "When removed, the meter reading applies: 0\u00a0MWh.",
+        ],
+        [/Use meter reading/, /value entered earlier/],
+    ],
+    [
+        "no value",
+        "2026-11-09T05:00:00Z",
+        "2026-11-09T06:00:00Z",
         null,
-        ["Remove entered value", "The interval will have no value."],
-        [/Use meter reading/],
+        { intervals: [], token: "v1:empty" },
+        [
+            "Remove entered value",
+            "When removed, no value remains for this interval.",
+        ],
+        [/Use meter reading/, /applies:/],
+    ],
+    [
+        "wider meter reading for a half-hour correction",
+        "2026-11-09T07:00:00Z",
+        "2026-11-09T07:30:00Z",
+        null,
+        {
+            intervals: [
+                {
+                    starts_at: "2026-11-09T07:00:00Z",
+                    ends_at: "2026-11-09T08:00:00Z",
+                    energy_mwh: 3,
+                    quality: "valid",
+                    source_kind: "meter",
+                    provisional: false,
+                },
+            ],
+            token: "v1:wider-meter-3",
+        },
+        [
+            "Remove entered value",
+            "When removed, the meter reading for 10:00–11:00 applies: 3\u00a0MWh.",
+            "10:00–11:00",
+            "3\u00a0MWh",
+        ],
+        ["No value", "When removed, no value remains for this interval."],
+    ],
+    [
+        "multiple meter readings for an offset correction",
+        "2026-11-09T06:30:00Z",
+        "2026-11-09T07:30:00Z",
+        null,
+        {
+            intervals: [
+                {
+                    starts_at: "2026-11-09T06:00:00Z",
+                    ends_at: "2026-11-09T07:00:00Z",
+                    energy_mwh: 3,
+                    quality: "valid",
+                    source_kind: "meter",
+                    provisional: false,
+                },
+                {
+                    starts_at: "2026-11-09T07:00:00Z",
+                    ends_at: "2026-11-09T08:00:00Z",
+                    energy_mwh: 4,
+                    quality: "valid",
+                    source_kind: "meter",
+                    provisional: false,
+                },
+            ],
+            token: "v1:offset-two",
+        },
+        [
+            "Remove entered value",
+            "When removed, these values apply: 09:00–10:00 (meter reading: 3\u00a0MWh); 10:00–11:00 (meter reading: 4\u00a0MWh).",
+            "09:00–10:00",
+            "3\u00a0MWh",
+            "10:00–11:00",
+            "4\u00a0MWh",
+        ],
+        ["No value", "When removed, no value remains for this interval."],
+    ],
+    [
+        "partial earlier entered value",
+        "2026-11-09T08:00:00Z",
+        "2026-11-09T09:00:00Z",
+        null,
+        {
+            intervals: [
+                {
+                    starts_at: "2026-11-09T08:00:00Z",
+                    ends_at: "2026-11-09T08:30:00Z",
+                    energy_mwh: 1.5,
+                    quality: "valid",
+                    source_kind: "earlier_entered",
+                    provisional: false,
+                },
+            ],
+            token: "v1:partial-earlier",
+        },
+        [
+            "Remove entered value",
+            "When removed, the value entered earlier for 11:00–11:30 applies: 1.5\u00a0MWh.",
+            "11:00–11:30",
+            "1.5\u00a0MWh",
+        ],
+        ["No value", "When removed, no value remains for this interval."],
     ],
 ] as const)
-    test(`a revert in the inbox says what the interval will hold: ${replacement ? "the meter reading" : "no value"}`, async ({
+    test(`a revert in the inbox says what the interval will hold: ${label}`, async ({
         page,
     }) => {
         await mockApi(page);
@@ -766,9 +1018,12 @@ for (const [replacement, lines, absent] of [
             production_items: [
                 {
                     ...proposal().production_items[0],
+                    starts_at,
+                    ends_at,
                     action: "revert",
                     expected_revision_id: 4,
                     proposed: replacement,
+                    revert_effective,
                     energy_mwh: null,
                 },
             ],
@@ -806,6 +1061,176 @@ for (const [replacement, lines, absent] of [
                     : row.getByText(line),
             ).toHaveCount(0);
     });
+
+test("Turkish inbox shows all three post-undo outcomes for a member revert proposal", async ({
+    page,
+}) => {
+    const account = await mockApi(page);
+    account.current = accountWith({ language_preference: "tr" });
+    await page.route("**/api/session/", (route) =>
+        route.fulfill({
+            json: { ...sessionIdentity(account.current), language: "tr" },
+        }),
+    );
+    const base = proposal().production_items[0]!;
+    const item = {
+        ...proposal(),
+        item_count: 4,
+        production_items: [
+            {
+                ...base,
+                id: 1,
+                starts_at: "2026-11-09T05:00:00Z",
+                ends_at: "2026-11-09T06:00:00Z",
+                action: "revert",
+                expected_revision_id: 4,
+                proposed: { ...reading, energy_mwh: 2, source_kind: "manual" },
+                revert_effective: {
+                    intervals: [
+                        {
+                            starts_at: "2026-11-09T05:00:00Z",
+                            ends_at: "2026-11-09T06:00:00Z",
+                            energy_mwh: 2,
+                            quality: "valid",
+                            source_kind: "earlier_entered",
+                            provisional: false,
+                        },
+                    ],
+                    token: "v1:earlier-2",
+                },
+                energy_mwh: null,
+            },
+            {
+                ...base,
+                id: 2,
+                starts_at: "2026-11-09T06:00:00Z",
+                ends_at: "2026-11-09T07:00:00Z",
+                action: "revert",
+                expected_revision_id: 5,
+                proposed: {
+                    ...reading,
+                    energy_mwh: 3,
+                    source_kind: "settlement_injection",
+                },
+                revert_effective: {
+                    intervals: [
+                        {
+                            starts_at: "2026-11-09T06:00:00Z",
+                            ends_at: "2026-11-09T07:00:00Z",
+                            energy_mwh: 3,
+                            quality: "valid",
+                            source_kind: "meter",
+                            provisional: false,
+                        },
+                    ],
+                    token: "v1:meter-3",
+                },
+                energy_mwh: null,
+            },
+            {
+                ...base,
+                id: 3,
+                starts_at: "2026-11-09T07:00:00Z",
+                ends_at: "2026-11-09T08:00:00Z",
+                action: "revert",
+                expected_revision_id: 6,
+                proposed: null,
+                revert_effective: { intervals: [], token: "v1:empty" },
+                energy_mwh: null,
+            },
+            {
+                ...base,
+                id: 4,
+                starts_at: "2026-11-09T10:30:00Z",
+                ends_at: "2026-11-09T11:30:00Z",
+                action: "revert",
+                expected_revision_id: 7,
+                proposed: null,
+                revert_effective: {
+                    intervals: [
+                        {
+                            starts_at: "2026-11-09T10:00:00Z",
+                            ends_at: "2026-11-09T11:00:00Z",
+                            energy_mwh: 1,
+                            quality: "valid",
+                            source_kind: "meter",
+                            provisional: false,
+                        },
+                        {
+                            starts_at: "2026-11-09T11:00:00Z",
+                            ends_at: "2026-11-09T12:00:00Z",
+                            energy_mwh: 2,
+                            quality: "valid",
+                            source_kind: "meter",
+                            provisional: false,
+                        },
+                    ],
+                    token: "v1:tr-offset",
+                },
+                energy_mwh: null,
+            },
+        ],
+    };
+    await page.route("**/api/tenants/", (route) =>
+        route.fulfill({
+            json: paged([
+                {
+                    id: 1,
+                    name: "Workspace",
+                    role: "admin",
+                    pending_review_count: 1,
+                    unread_outcome_count: 0,
+                },
+            ]),
+        }),
+    );
+    await page.route("**/change-requests/?*", (route) =>
+        route.fulfill({ json: paged([item]) }),
+    );
+    await page.route("**/change-requests/1/", (route) =>
+        route.fulfill({ json: item }),
+    );
+    await page.goto("/app/w/1/inbox/");
+    await page
+        .getByRole("button", { name: "Ayrıntıları incele", exact: true })
+        .click();
+    const comparisons = page.locator(".inbox-detail .proposal-comparison");
+    await expect(comparisons).toHaveCount(4);
+    await expect(
+        comparisons
+            .nth(0)
+            .getByText(
+                "Kaldırılınca daha önce girilen değer geçerli olur: 2\u00a0MWh.",
+                { exact: true },
+            ),
+    ).toBeVisible();
+    await expect(
+        comparisons
+            .nth(1)
+            .getByText("Kaldırılınca sayaç değeri geçerli olur: 3\u00a0MWh.", {
+                exact: true,
+            }),
+    ).toBeVisible();
+    await expect(
+        comparisons
+            .nth(2)
+            .getByText("Kaldırılınca bu aralık için değer kalmaz.", {
+                exact: true,
+            }),
+    ).toBeVisible();
+    await expect(
+        comparisons
+            .nth(3)
+            .getByText(
+                "Kaldırılınca şu değerler geçerli olur: 13:00–14:00 (sayaç değeri: 1\u00a0MWh); 14:00–15:00 (sayaç değeri: 2\u00a0MWh).",
+                { exact: true },
+            ),
+    ).toBeVisible();
+    await expect(
+        comparisons.nth(3).getByText("Değer yok", { exact: true }),
+    ).toHaveCount(0);
+    await expect(page.getByText(/Sayaç değerini kullan/)).toHaveCount(0);
+});
 
 test("Turkish member can withdraw and an opened outcome is marked read at 320px", async ({
     page,
@@ -2036,6 +2461,23 @@ test("a member stages several intervals of one day and sends them as one request
             ]),
         });
     });
+    await page.route("**/production/changes/preview/", (route) => {
+        const body = route.request().postDataJSON() as {
+            changes: { starts_at: string; ends_at: string; action: string }[];
+        };
+        return route.fulfill({
+            json: {
+                changes: body.changes.map((change) => ({
+                    starts_at: change.starts_at,
+                    ends_at: change.ends_at,
+                    revert_effective:
+                        change.action === "revert"
+                            ? { intervals: [], token: "v1:empty" }
+                            : null,
+                })),
+            },
+        });
+    });
     await page.route("**/change-requests/production/", (route) => {
         submissions.push(route.request().postDataJSON());
         return route.fulfill({ status: 201, json: proposal() });
@@ -3098,3 +3540,491 @@ test("an editor closes when a link shows a day whose read fails, and refresh rea
     ).toBeEnabled();
     await expect(editor).toHaveCount(0);
 });
+
+test("a staged revert is marked stale when settlement changes the post-undo outcome before submission", async ({
+    page,
+}) => {
+    await member(page);
+    let settled = false;
+    const submissions: Record<string, unknown>[] = [];
+    await page.route("**/api/**/production/?*", (route) => {
+        const date = new URL(route.request().url()).searchParams.get(
+            "start_date",
+        )!;
+        const at = (clock: string) => `${date}T${clock}:00+03:00`;
+        const meterEnergy = settled ? 3 : 2;
+        return route.fulfill({
+            json: nativeProductionHistory(date, "Europe/Istanbul", [
+                {
+                    starts_at: at("08:00"),
+                    ends_at: at("09:00"),
+                    effective: reading,
+                    revert_effective: {
+                        intervals: [
+                            {
+                                starts_at: at("08:00"),
+                                ends_at: at("09:00"),
+                                energy_mwh: meterEnergy,
+                                quality: "valid",
+                                source_kind: "meter",
+                                provisional: !settled,
+                            },
+                        ],
+                        token: settled ? "v1:settled-3" : "v1:provisional-2",
+                    },
+                    can_edit: false,
+                    can_propose: true,
+                    can_propose_revert: true,
+                    revision_id: 4,
+                },
+            ]),
+        });
+    });
+    await page.route("**/change-requests/production/", (route) => {
+        const body = route.request().postDataJSON();
+        submissions.push(body);
+        if (body.changes[0].expected_revert_token !== "v1:settled-3")
+            return route.fulfill({
+                status: 409,
+                json: errorBody(
+                    "production_revision_changed",
+                    "Production changed. Reload the current values before saving.",
+                ),
+            });
+        return route.fulfill({ status: 201, json: proposal() });
+    });
+    await openPlant(page, "Production");
+    await page.getByRole("button", { name: "Edit 08:00–09:00" }).click();
+    await page
+        .getByRole("button", {
+            name: "Remove entered value for 08:00–09:00",
+            exact: true,
+        })
+        .click();
+    await expect(
+        draft(page).getByText(
+            "When removed, the meter reading applies: 2\u00a0MWh.",
+            { exact: true },
+        ),
+    ).toBeVisible();
+    settled = true;
+    await draft(page)
+        .getByLabel("Reason for correction")
+        .fill("Restore meter value");
+    await draft(page)
+        .getByRole("button", { name: "Send for approval", exact: true })
+        .click();
+    await expect(
+        draft(page).getByText(
+            "This interval changed after you added it. Edit or remove it.",
+            { exact: true },
+        ),
+    ).toBeVisible();
+    await draft(page)
+        .getByRole("button", {
+            name: "Edit the correction for 08:00–09:00",
+            exact: true,
+        })
+        .click();
+    await expect(
+        page.getByText("When removed, the meter reading applies: 3\u00a0MWh.", {
+            exact: true,
+        }),
+    ).toBeVisible();
+    await page
+        .getByRole("button", {
+            name: "Remove entered value for 08:00–09:00",
+            exact: true,
+        })
+        .click();
+    await expect(
+        draft(page).getByText(
+            "When removed, the meter reading applies: 3\u00a0MWh.",
+            { exact: true },
+        ),
+    ).toBeVisible();
+    await draft(page)
+        .getByRole("button", { name: "Send for approval", exact: true })
+        .click();
+    await expect(page.getByText(/^Sent for approval\./)).toBeVisible();
+    expect(submissions).toHaveLength(2);
+    expect(submissions[0]).toMatchObject({
+        changes: [
+            {
+                action: "revert",
+                expected_revision_id: 4,
+                expected_revert_token: "v1:provisional-2",
+            },
+        ],
+    });
+    expect(submissions[1]).toMatchObject({
+        changes: [
+            {
+                action: "revert",
+                expected_revision_id: 4,
+                expected_revert_token: "v1:settled-3",
+            },
+        ],
+    });
+});
+
+test("staging both half-hour removals under one meter hour previews the restored hour and refreshes on meter update", async ({
+    page,
+}) => {
+    await member(page);
+    let meterEnergy = 5;
+    let meterToken = "v1:meter-5";
+    const previewBodies: Record<string, unknown>[] = [];
+    const submissions: Record<string, unknown>[] = [];
+    await page.route("**/api/**/production/?*", (route) => {
+        const date = new URL(route.request().url()).searchParams.get(
+            "start_date",
+        )!;
+        const at = (clock: string) => `${date}T${clock}:00+03:00`;
+        const half = (start: string, end: string, id: number) => ({
+            starts_at: at(start),
+            ends_at: at(end),
+            effective: reading,
+            revert_effective: { intervals: [], token: "v1:empty" },
+            can_edit: false,
+            can_propose: true,
+            can_propose_revert: true,
+            revision_id: id,
+            observation: {
+                id,
+                configuration_id: 31,
+                starts_at: at(start),
+                ends_at: at(end),
+                energy_mwh: 1.5,
+                quality: "valid" as const,
+                source: "operator",
+                created_at: `${date}T16:00:00Z`,
+                supersedes_id: null,
+                is_reverted: false,
+            },
+        });
+        return route.fulfill({
+            json: nativeProductionHistory(date, "Europe/Istanbul", [
+                half("14:00", "14:30", 41),
+                half("14:30", "15:00", 42),
+            ]),
+        });
+    });
+    await page.route("**/production/changes/preview/", (route) => {
+        const body = route.request().postDataJSON() as {
+            changes: { starts_at: string; ends_at: string }[];
+        };
+        previewBodies.push(body);
+        const day = body.changes[0]!.starts_at.slice(0, 10);
+        const restored = {
+            intervals: [
+                {
+                    starts_at: `${day}T14:00:00+03:00`,
+                    ends_at: `${day}T15:00:00+03:00`,
+                    energy_mwh: meterEnergy,
+                    quality: "valid",
+                    source_kind: "meter",
+                    provisional: meterEnergy === 5,
+                },
+            ],
+            token: meterToken,
+        };
+        return route.fulfill({
+            json: {
+                changes: body.changes.map((change) => ({
+                    starts_at: change.starts_at,
+                    ends_at: change.ends_at,
+                    revert_effective: restored,
+                })),
+            },
+        });
+    });
+    await page.route("**/change-requests/production/", (route) => {
+        const body = route.request().postDataJSON() as {
+            changes: { expected_revert_token?: string }[];
+        };
+        submissions.push(body);
+        if (
+            body.changes.some(
+                (change) => change.expected_revert_token !== meterToken,
+            )
+        )
+            return route.fulfill({
+                status: 409,
+                json: errorBody(
+                    "production_revision_changed",
+                    "Production changed. Reload the current values before saving.",
+                ),
+            });
+        return route.fulfill({ status: 201, json: proposal() });
+    });
+
+    await openPlant(page, "Production");
+    await page.getByRole("button", { name: "Edit 14:00–14:30" }).click();
+    await page
+        .getByRole("button", {
+            name: "Remove entered value for 14:00–14:30",
+            exact: true,
+        })
+        .click();
+    await expect(
+        draft(page).getByText(
+            "When removed, no value remains for this interval.",
+            { exact: true },
+        ),
+    ).toBeVisible();
+
+    await page.getByRole("button", { name: "Edit 14:30–15:00" }).click();
+    await page
+        .getByRole("button", {
+            name: "Remove entered value for 14:30–15:00",
+            exact: true,
+        })
+        .click();
+    await expect(
+        draft(page).getByText(
+            "When removed, the meter reading for 14:00–15:00 applies: 5\u00a0MWh.",
+            { exact: true },
+        ),
+    ).toHaveCount(2);
+    expect(previewBodies).toHaveLength(1);
+
+    // Settlement updates the meter hour to 6 MWh between batch preview and submission.
+    meterEnergy = 6;
+    meterToken = "v1:meter-6";
+    await draft(page)
+        .getByLabel("Reason for correction")
+        .fill("Restore meter hour");
+    await draft(page)
+        .getByRole("button", { name: "Send for approval", exact: true })
+        .click();
+    await expect(
+        draft(page).getByText(
+            "When removed, the meter reading for 14:00–15:00 applies: 6\u00a0MWh.",
+            { exact: true },
+        ),
+    ).toHaveCount(2);
+    await draft(page)
+        .getByRole("button", { name: "Send for approval", exact: true })
+        .click();
+    await expect(page.getByText(/^Sent for approval\./)).toBeVisible();
+    expect(submissions).toHaveLength(2);
+    expect(submissions[0]).toMatchObject({
+        changes: [
+            { expected_revision_id: 41, expected_revert_token: "v1:meter-5" },
+            { expected_revision_id: 42, expected_revert_token: "v1:meter-5" },
+        ],
+    });
+    expect(submissions[1]).toMatchObject({
+        changes: [
+            { expected_revision_id: 41, expected_revert_token: "v1:meter-6" },
+            { expected_revision_id: 42, expected_revert_token: "v1:meter-6" },
+        ],
+    });
+});
+
+test("inbox renders an hourly undo restoring two half hours with mixed qualities and allows approval", async ({
+    page,
+}) => {
+    await mockApi(page);
+    let item = {
+        ...proposal(),
+        production_items: [
+            {
+                ...proposal().production_items[0],
+                action: "revert",
+                starts_at: "2026-11-09T09:00:00Z",
+                ends_at: "2026-11-09T10:00:00Z",
+                energy_mwh: null,
+                proposed: {
+                    energy_mwh: 2.5,
+                    quality: "mixed",
+                    source: "earlier_entered",
+                    source_kind: "manual",
+                    provisional: false,
+                    aggregated: true,
+                },
+                revert_effective: {
+                    intervals: [
+                        {
+                            starts_at: "2026-11-09T09:00:00Z",
+                            ends_at: "2026-11-09T09:30:00Z",
+                            energy_mwh: 1,
+                            quality: "valid",
+                            source_kind: "earlier_entered",
+                            provisional: false,
+                        },
+                        {
+                            starts_at: "2026-11-09T09:30:00Z",
+                            ends_at: "2026-11-09T10:00:00Z",
+                            energy_mwh: 1.5,
+                            quality: "curtailed",
+                            source_kind: "earlier_entered",
+                            provisional: false,
+                        },
+                    ],
+                    token: "v1:mixed-halves",
+                },
+            },
+        ],
+    };
+    await page.route("**/api/tenants/", (route) =>
+        route.fulfill({
+            json: paged([
+                {
+                    id: 1,
+                    name: "Workspace",
+                    role: "admin",
+                    pending_review_count: item.status === "pending" ? 1 : 0,
+                    unread_outcome_count: 0,
+                },
+            ]),
+        }),
+    );
+    await page.route("**/change-requests/?*", (route) => {
+        const scope = new URL(route.request().url()).searchParams.get("scope");
+        return route.fulfill({
+            json: paged(
+                scope === "pending" && item.status !== "pending" ? [] : [item],
+            ),
+        });
+    });
+    await page.route("**/change-requests/1/", (route) =>
+        route.fulfill({ json: item }),
+    );
+    await page.route("**/change-requests/1/approve/", (route) => {
+        item = { ...item, status: "approved", can_review: false };
+        return route.fulfill({ json: item });
+    });
+
+    await page.goto("/app/w/1/inbox/");
+    await page
+        .getByRole("button", { name: "Review details", exact: true })
+        .click();
+    const detail = page.locator(".inbox-detail");
+    await expect(
+        detail.getByText(
+            "When removed, these values apply: 12:00–12:30 (entered earlier: 1\u00a0MWh); 12:30–13:00 (entered earlier: 1.5\u00a0MWh).",
+            { exact: true },
+        ),
+    ).toBeVisible();
+    const proposed = detail.locator(".proposal-values > div").nth(1);
+    await expect(
+        proposed.getByText("12:00–12:30", { exact: true }),
+    ).toBeVisible();
+    await expect(
+        proposed.getByText("12:30–13:00", { exact: true }),
+    ).toBeVisible();
+    await expect(
+        proposed.getByText("Normal · Entered", { exact: true }),
+    ).toBeVisible();
+    await expect(
+        proposed.getByText("Production curtailed · Entered", { exact: true }),
+    ).toBeVisible();
+    await detail.getByRole("button", { name: "Approve", exact: true }).click();
+    await expect(page.getByText("Approved", { exact: true })).toBeVisible();
+});
+
+for (const status of ["approved", "rejected"] as const)
+    test(`inbox renders a pre-release ${status} revert decision without contradicting frozen proposed values`, async ({
+        page,
+    }) => {
+        await mockApi(page);
+        const decided = {
+            ...proposal(),
+            status,
+            can_review: false,
+            reviewed_by: { name: "Admin User" },
+            closed_at: "2026-11-09T11:00:00Z",
+            decision_reason: status === "rejected" ? "Keep manual reading" : "",
+            item_count: 2,
+            production_items: [
+                {
+                    ...proposal().production_items[0],
+                    id: 101,
+                    action: "revert",
+                    starts_at: "2026-11-09T05:00:00Z",
+                    ends_at: "2026-11-09T06:00:00Z",
+                    energy_mwh: null,
+                    proposed: {
+                        energy_mwh: 3,
+                        quality: "valid",
+                        source: "epias_settlement",
+                        source_kind: "settlement_injection",
+                        provisional: false,
+                        aggregated: false,
+                    },
+                    revert_effective: null,
+                },
+                {
+                    ...proposal().production_items[0],
+                    id: 102,
+                    action: "revert",
+                    starts_at: "2026-11-09T06:00:00Z",
+                    ends_at: "2026-11-09T06:30:00Z",
+                    energy_mwh: null,
+                    proposed: null,
+                    revert_effective: null,
+                },
+            ],
+        };
+        await page.route("**/api/tenants/", (route) =>
+            route.fulfill({
+                json: paged([
+                    {
+                        id: 1,
+                        name: "Workspace",
+                        role: "admin",
+                        pending_review_count: 0,
+                        unread_outcome_count: 0,
+                    },
+                ]),
+            }),
+        );
+        await page.route("**/change-requests/?*", (route) => {
+            const scope = new URL(route.request().url()).searchParams.get(
+                "scope",
+            );
+            return route.fulfill({
+                json: paged(scope === "history" ? [decided] : []),
+            });
+        });
+        await page.route("**/change-requests/1/", (route) =>
+            route.fulfill({ json: decided }),
+        );
+
+        await page.goto("/app/w/1/inbox/");
+        await page
+            .getByRole("button", { name: "History", exact: true })
+            .click();
+        await page
+            .getByRole("button", { name: "Review details", exact: true })
+            .click();
+        const cards = page.locator(".inbox-detail .proposal-comparison");
+        await expect(cards).toHaveCount(2);
+
+        // Card 1: frozen proposed meter reading establishes the outcome.
+        await expect(
+            cards
+                .nth(0)
+                .getByText(
+                    "When removed, the meter reading applies: 3\u00a0MWh.",
+                    { exact: true },
+                ),
+        ).toBeVisible();
+        await expect(
+            cards.nth(0).locator(".proposal-energy").filter({ hasText: "3" }),
+        ).toBeVisible();
+        await expect(
+            cards
+                .nth(0)
+                .getByText("When removed, no value remains for this interval."),
+        ).toHaveCount(0);
+
+        // Card 2: null proposed without revert_effective cannot establish an empty outcome,
+        // so the consequence sentence is omitted rather than claiming no value remains.
+        await expect(
+            cards.nth(1).getByText("Remove entered value", { exact: true }),
+        ).toBeVisible();
+        await expect(cards.nth(1).getByText(/^When removed,/)).toHaveCount(0);
+    });

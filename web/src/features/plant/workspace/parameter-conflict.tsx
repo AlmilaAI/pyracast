@@ -8,7 +8,6 @@ import type { Conflict, ValueField, Values } from "./parameters-draft";
 const LABELS = {
     name: "plantName",
     production_start: "productionStart",
-    eic: "eicCode",
     inverter_capacity_mw: "inverterCapacityLabel",
     measurement_basis: "measurementPoint",
     mounting_type: "mountingType",
@@ -36,7 +35,6 @@ export function ParameterConflict({ conflict }: { conflict: Conflict }) {
                 : fields(CHOICES[values.mounting_type]);
         if (field === "production_start")
             return format.day(values.production_start);
-        if (field === "eic") return values.eic || MISSING;
         return format.recorded(values.inverter_capacity_mw);
     };
     if (conflict.changed.length === 0) return null;

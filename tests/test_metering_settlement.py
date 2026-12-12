@@ -240,7 +240,9 @@ def test_existing_connections_resolve_eic_outside_locks_with_daily_bound_and_rev
             if outcome == "failure":
                 raise EpiasError("request_failed")
             if outcome == "revision_changed":
-                EpiasConnection.objects.filter(pk=linked.pk).update(revision=2, eic="changed-eic")
+                EpiasConnection.objects.filter(pk=linked.pk).update(
+                    revision=2, eic="40W000000000123R"
+                )
             return () if outcome == "missing" else (SETTLEMENT,)
 
     monkeypatch.setattr("pyracast.metering.settlement_directory.get_epias_client", Resolver)
@@ -377,7 +379,7 @@ def test_changed_pinned_identity_cannot_publish(
 
     def fetch(plant: EpiasPlant, day: date) -> EpiasDay:
         if changed == "eic":
-            EpiasConnection.objects.filter(pk=linked.pk).update(eic="different")
+            EpiasConnection.objects.filter(pk=linked.pk).update(eic="40W000000000123R")
         elif changed == "source_id":
             EpiasConnection.objects.filter(pk=linked.pk).update(settlement_plant_id=2)
         else:

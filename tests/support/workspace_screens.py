@@ -107,6 +107,7 @@ class WorkspaceScreens:
             REGION + "location-change-requests/": (paths["location"],),
             REGION + "plants/": (self.region_path(self.plant) + "plants/",),
             REGION + "reminders/": (paths["email"], paths["hidden_email"]),
+            PLANT + "code/": (plant + "code/",),
             PLANT + "days/": (plant + "days/",),
             PLANT + "forecast/": (paths["forecast"],),
             PLANT + "outage-candidates/": (paths["candidates"],),
@@ -233,7 +234,11 @@ def workspace_screens(monkeypatch: pytest.MonkeyPatch, *, label: str = "") -> Wo
         recorded_by=system.member,
     )
     EpiasConnection.objects.create(
-        plant=plant, provider_plant_id=781, name="EPİAŞ", connected_by=system.admin
+        plant=plant,
+        provider_plant_id=781,
+        eic=f"40W{plant.pk:012d}A",
+        name="EPİAŞ",
+        connected_by=system.admin,
     )
     location = RegionLocationChangeRequest.objects.create(
         region=system.region,

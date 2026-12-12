@@ -8,7 +8,7 @@ from django.utils import translation
 
 from pyracast import eic
 from pyracast.eic import AcceptedEic, EicCheck, EicRefusal, RefusedEic, check_eic, check_eic_format
-from pyracast.plants.parameters import EIC_REFUSALS
+from pyracast.metering.plant_codes import EIC_REFUSALS
 
 ROOT = Path(__file__).resolve().parents[1]
 PUBLISHED = frozenset(

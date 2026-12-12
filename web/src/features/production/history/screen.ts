@@ -5,7 +5,6 @@ import { qualityOf } from "@/lib/production";
 import {
     energyValue,
     intervalKey,
-    revertOutcome,
     type Draft,
     type Editor,
     type History,
@@ -13,13 +12,18 @@ import {
     type Write,
 } from "./model";
 import {
+    batchPreviewSignature,
     canStage,
     changedSinceStaged,
+    initialBatchPreview,
+    needsBatchPreview,
     stageChange,
     unstageChange,
+    type BatchPreview,
     type FieldRefusals,
     type ProposalSend,
     type Refusal,
+    type RevertEffective,
     type StagedChange,
 } from "./proposal";
 
@@ -31,6 +35,7 @@ export type Proposal = {
     items: StagedChange[];
     reason: string;
     send: ProposalSend;
+    batchPreview: BatchPreview;
 };
 
 // The one state of the production history screen; every control is derived from it and the shown day's rows.
@@ -50,7 +55,6 @@ export type ScreenEvent =
           type: "stage";
           row: Interval;
           action: "set" | "revert";
-          rows: readonly Interval[];
       }
     | { type: "remove"; key: string }
     | { type: "discard" }
@@ -74,6 +78,13 @@ export type ScreenEvent =
     | { type: "saveFailed"; error: unknown; implausible: boolean }
     | { type: "reload" }
     | { type: "reloadFailed"; key: string; error: unknown }
+    | {
+          type: "previewLoaded";
+          signature: string;
+          outcomes: Readonly<Record<string, RevertEffective>>;
+      }
+    | { type: "previewFailed"; signature: string; error: unknown }
+    | { type: "reloadPreview" }
     | { type: "dayShown"; day: string }
     | { type: "rowsLoaded"; day: string; history: History }
     | { type: "accessChanged"; access: Access }
@@ -96,6 +107,11 @@ export type Controls = {
 
 const CLOSED: Editor = { status: "closed" };
 const IDLE: ProposalSend = { status: "idle" };
+const PREVIEW_IDLE: BatchPreview = { status: "idle" };
+
+function nextAttempt(preview: BatchPreview) {
+    return preview.status === "loading" ? preview.attempt + 1 : 1;
+}
 
 export function initialScreen(day: string, access: Access): Screen {
     return { day, access, fullDay: false, editor: CLOSED, draft: null };
@@ -133,13 +149,15 @@ function away(screen: Screen) {
 }
 
 function withAttempt(draft: Draft, attempt: Write | null | undefined): Draft {
-    const { key, energy, quality, opened, expectedRevision } = draft;
+    const { key, energy, quality, opened, expectedRevision, revertEffective } =
+        draft;
     return {
         key,
         energy,
         quality,
         opened,
         expectedRevision,
+        revertEffective,
         ...(attempt && { attempt }),
     };
 }
@@ -170,6 +188,7 @@ function writeFor(
         expected_revision_id: editor.expectedRevision,
         action,
     };
+    const expectedRevertToken = editor.revertEffective?.token;
     return {
         payload,
         action,
@@ -183,7 +202,14 @@ function writeFor(
                       quality: editor.quality,
                       source: "operator",
                   }
-                : { ...bounds, quality: "valid", source: "operator" },
+                : {
+                      ...bounds,
+                      quality: "valid",
+                      source: "operator",
+                      ...(expectedRevertToken !== undefined && {
+                          expected_revert_token: expectedRevertToken,
+                      }),
+                  },
     };
 }
 
@@ -229,6 +255,7 @@ function opened(row: Interval, item: StagedChange | undefined): Draft {
         ...values,
         opened: values,
         expectedRevision: row.revision_id,
+        revertEffective: row.revert_effective,
     };
 }
 
@@ -338,6 +365,7 @@ export function reconcileEditor(
     return {
         ...values(editor),
         expectedRevision: row.revision_id,
+        revertEffective: row.revert_effective,
         status: "editing",
         reloaded: true,
     };
@@ -413,21 +441,27 @@ export function reduceScreen(screen: Screen, event: ScreenEvent): Screen {
                     : {
                           ...bounds,
                           action: "revert",
-                          outcome: revertOutcome(event.row, event.rows),
+                          revertEffective: open.revertEffective,
                       };
             const base = draft ?? {
                 day: screen.day,
                 items: [],
                 reason: "",
                 send: IDLE,
+                batchPreview: PREVIEW_IDLE,
             };
+            const items = stageChange(base.items, change);
             return {
                 ...screen,
                 editor: CLOSED,
                 draft: {
                     ...base,
-                    items: stageChange(base.items, change),
+                    items,
                     send: forget(base.send, open.key),
+                    batchPreview: initialBatchPreview(
+                        items,
+                        nextAttempt(base.batchPreview),
+                    ),
                 },
             };
         }
@@ -438,7 +472,15 @@ export function reduceScreen(screen: Screen, event: ScreenEvent): Screen {
             return {
                 ...screen,
                 draft: items.length
-                    ? { ...draft, items, send: forget(draft.send, event.key) }
+                    ? {
+                          ...draft,
+                          items,
+                          send: forget(draft.send, event.key),
+                          batchPreview: initialBatchPreview(
+                              items,
+                              nextAttempt(draft.batchPreview),
+                          ),
+                      }
                     : null,
             };
         }
@@ -594,6 +636,58 @@ export function reduceScreen(screen: Screen, event: ScreenEvent): Screen {
                     },
                 },
             };
+        case "previewLoaded": {
+            if (
+                !draft ||
+                draft.batchPreview.status !== "loading" ||
+                draft.batchPreview.signature !== event.signature
+            )
+                return screen;
+            return {
+                ...screen,
+                draft: {
+                    ...draft,
+                    batchPreview: {
+                        status: "ready",
+                        signature: event.signature,
+                        outcomes: event.outcomes,
+                    },
+                },
+            };
+        }
+        case "previewFailed": {
+            if (
+                !draft ||
+                draft.batchPreview.status !== "loading" ||
+                draft.batchPreview.signature !== event.signature
+            )
+                return screen;
+            return {
+                ...screen,
+                draft: {
+                    ...draft,
+                    batchPreview: {
+                        status: "failed",
+                        signature: event.signature,
+                        error: event.error,
+                    },
+                },
+            };
+        }
+        case "reloadPreview": {
+            if (!draft || sending(screen) || !needsBatchPreview(draft.items))
+                return screen;
+            return {
+                ...screen,
+                draft: {
+                    ...draft,
+                    batchPreview: initialBatchPreview(
+                        draft.items,
+                        nextAttempt(draft.batchPreview),
+                    ),
+                },
+            };
+        }
         case "dayShown":
             if (event.day === screen.day) return screen;
             return {
@@ -646,6 +740,12 @@ export function controls(
             : [],
     );
     const open = draft !== null && !busy;
+    const previewReady =
+        draft === null ||
+        !needsBatchPreview(draft.items) ||
+        (draft.batchPreview.status === "ready" &&
+            draft.batchPreview.signature ===
+                batchPreviewSignature(draft.items));
     return {
         dayNav: !locked(editor) && !draft,
         fullDay: closed,
@@ -662,6 +762,6 @@ export function controls(
         remove: open,
         discard: open && !locked(editor),
         reason: open,
-        send: open && shown !== null && closed && !held.size,
+        send: open && shown !== null && closed && !held.size && previewReady,
     };
 }

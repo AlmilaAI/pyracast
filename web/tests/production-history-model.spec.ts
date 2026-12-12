@@ -1,11 +1,11 @@
 import { expect, test } from "@playwright/test";
 import { ApiError } from "../src/lib/api/errors";
+import { revertOutcome } from "../src/lib/production";
 import {
     daylightRows,
     energyValue,
     intervalKey,
     mostFrequentReason,
-    revertOutcome,
     sameInterval,
     saveFailure,
     shiftDay,
@@ -35,6 +35,7 @@ function row(hour: number, fields: Partial<Interval> = {}): Interval {
         previous_configuration_observations: [],
         revision_id: hour,
         effective: null,
+        revert_effective: null,
         provider_originals: [],
         can_edit: true,
         can_revert: false,
@@ -93,55 +94,132 @@ test("intervals match by instant, not by their offset spelling", () => {
     ).toBe(false);
 });
 
-test("removing an entry names the meter reading only when that reading covers it exactly and no other entry overlaps the reading", () => {
-    const entry = (starts_at: string, ends_at: string) => ({
-        id: 1,
-        configuration_id: 31,
-        starts_at,
-        ends_at,
-        energy_mwh: 1,
-        quality: "valid" as const,
-        source: "meter",
-        created_at: "2026-11-09T12:00:00Z",
-        supersedes_id: null,
-        is_reverted: false,
-    });
-    const hour = provider("2026-11-09T08:00:00Z", "2026-11-09T09:00:00Z", 3);
-    const exact = row(8, {
-        observation: entry(hour.starts_at, hour.ends_at),
-        provider_originals: [hour],
-    });
-    expect(revertOutcome(exact, [exact, row(9)])).toEqual({
-        kind: "restore",
-        energy: 3,
-    });
-    const offset = row(9, {
-        starts_at: "2026-11-09T08:30:00Z",
-        ends_at: "2026-11-09T09:30:00Z",
-        observation: entry("2026-11-09T08:30:00Z", "2026-11-09T09:30:00Z"),
-    });
-    expect(revertOutcome(exact, [exact, offset])).toEqual({ kind: "remove" });
-    const half = (start: string, end: string) =>
-        row(8, {
-            starts_at: start,
-            ends_at: end,
-            observation: entry(start, end),
-            provider_originals: [hour],
-        });
-    const first = half("2026-11-09T08:00:00Z", "2026-11-09T08:30:00Z");
-    const second = half("2026-11-09T08:30:00Z", "2026-11-09T09:00:00Z");
-    expect(revertOutcome(first, [first, second])).toEqual({ kind: "remove" });
-    const spanning = row(8, {
-        starts_at: "2026-11-09T08:30:00Z",
-        ends_at: "2026-11-09T09:30:00Z",
-        observation: entry("2026-11-09T08:30:00Z", "2026-11-09T09:30:00Z"),
-        provider_originals: [
+test("revertOutcome classifies exact, bounded, multiple and empty post-undo outcomes", () => {
+    const hour = {
+        starts_at: "2026-11-09T08:00:00Z",
+        ends_at: "2026-11-09T09:00:00Z",
+    };
+    const halfHour = {
+        starts_at: "2026-11-09T10:00:00Z",
+        ends_at: "2026-11-09T10:30:00Z",
+    };
+    const offsetHour = {
+        starts_at: "2026-11-09T09:30:00Z",
+        ends_at: "2026-11-09T10:30:00Z",
+    };
+    expect(
+        revertOutcome(
+            {
+                intervals: [
+                    {
+                        starts_at: "2026-11-09T11:00:00+03:00",
+                        ends_at: "2026-11-09T12:00:00+03:00",
+                        energy_mwh: 2,
+                        quality: "valid",
+                        source_kind: "earlier_entered",
+                        provisional: false,
+                    },
+                ],
+                token: "v1:earlier",
+            },
             hour,
-            provider("2026-11-09T09:00:00Z", "2026-11-09T10:00:00Z", 4),
-        ],
+        ),
+    ).toEqual({ kind: "earlier_entered", energy: 2 });
+    expect(
+        revertOutcome(
+            {
+                intervals: [
+                    {
+                        ...hour,
+                        energy_mwh: 3,
+                        quality: "valid",
+                        source_kind: "meter",
+                        provisional: false,
+                    },
+                ],
+                token: "v1:meter",
+            },
+            hour,
+        ),
+    ).toEqual({ kind: "meter", energy: 3 });
+    const widerMeter = {
+        starts_at: "2026-11-09T10:00:00Z",
+        ends_at: "2026-11-09T11:00:00Z",
+        energy_mwh: 3.5,
+        quality: "valid" as const,
+        source_kind: "meter" as const,
+        provisional: true,
+    };
+    expect(
+        revertOutcome({ intervals: [widerMeter], token: "v1:wider" }, halfHour),
+    ).toEqual({ kind: "bounded", entry: widerMeter });
+    const partialEarlier = {
+        starts_at: "2026-11-09T08:00:00Z",
+        ends_at: "2026-11-09T08:30:00Z",
+        energy_mwh: 1.25,
+        quality: "valid" as const,
+        source_kind: "earlier_entered" as const,
+        provisional: false,
+    };
+    expect(
+        revertOutcome(
+            { intervals: [partialEarlier], token: "v1:partial" },
+            hour,
+        ),
+    ).toEqual({ kind: "bounded", entry: partialEarlier });
+    const twoMeters = [
+        {
+            starts_at: "2026-11-09T09:00:00Z",
+            ends_at: "2026-11-09T10:00:00Z",
+            energy_mwh: 3,
+            quality: "valid" as const,
+            source_kind: "meter" as const,
+            provisional: false,
+        },
+        {
+            starts_at: "2026-11-09T10:00:00Z",
+            ends_at: "2026-11-09T11:00:00Z",
+            energy_mwh: 4,
+            quality: "valid" as const,
+            source_kind: "meter" as const,
+            provisional: false,
+        },
+    ];
+    expect(
+        revertOutcome({ intervals: twoMeters, token: "v1:two" }, offsetHour),
+    ).toEqual({ kind: "multiple", entries: twoMeters });
+    expect(revertOutcome({ intervals: [], token: "v1:empty" }, hour)).toEqual({
+        kind: "none",
     });
-    expect(revertOutcome(spanning, [spanning])).toEqual({ kind: "remove" });
-    expect(revertOutcome(row(8), [row(8)])).toEqual({ kind: "none" });
+    expect(revertOutcome(null, hour)).toBeNull();
+    expect(
+        revertOutcome(null, hour, {
+            energy_mwh: 3,
+            source_kind: "settlement_injection",
+            aggregated: false,
+        }),
+    ).toEqual({ kind: "meter", energy: 3 });
+    expect(
+        revertOutcome(null, hour, {
+            energy_mwh: 0,
+            source_kind: "settlement_injection",
+            aggregated: false,
+        }),
+    ).toEqual({ kind: "meter", energy: 0 });
+    expect(
+        revertOutcome(null, hour, {
+            energy_mwh: 2,
+            source_kind: "manual",
+            aggregated: false,
+        }),
+    ).toEqual({ kind: "earlier_entered", energy: 2 });
+    expect(
+        revertOutcome(null, hour, {
+            energy_mwh: 2.5,
+            source_kind: "manual",
+            aggregated: true,
+        }),
+    ).toBeNull();
 });
 
 test("only an implausible-value refusal offers to save anyway", () => {

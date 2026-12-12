@@ -155,7 +155,7 @@ def test_current_meter_scope_controls_scan_status_without_hiding_old_candidates(
 
     connection.revision += 1
     connection.provider_plant_id += 1
-    connection.eic = "CORRECTED"
+    connection.eic = "40X000000000002P"
     record_identity(monkeypatch, connection, NOW + HOUR)
     with django_assert_max_num_queries(14) as queries:
         after = client.get(path).json()

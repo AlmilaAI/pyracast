@@ -20,7 +20,11 @@ pytestmark = pytest.mark.django_db(transaction=True)
 
 @pytest.mark.parametrize(
     ("identity", "expected"),
-    [(None, {"id": 77, "eic": "EIC", "name": "Plant"}), ({}, {}), ({"id": 7}, {"id": 7})],
+    [
+        (None, {"id": 77, "eic": "40X000000000001R", "name": "Plant"}),
+        ({}, {}),
+        ({"id": 7}, {"id": 7}),
+    ],
 )
 def test_settlement_fixture_preserves_explicit_provider_identity(
     monkeypatch: pytest.MonkeyPatch,

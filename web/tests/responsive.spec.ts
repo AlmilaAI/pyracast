@@ -192,6 +192,7 @@ async function setup(page: Page) {
                         observation,
                         previous_configuration_observations: [],
                         revision_id: observation?.id ?? null,
+                        revert_effective: null,
                         provider_originals: provider ? [provider] : [],
                         effective:
                             observation || provider

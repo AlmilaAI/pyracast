@@ -54,7 +54,7 @@ def _prepared_outage(system: System, day: date) -> dict[str, Any]:
     return scenario
 
 
-def test_outage_keeps_zero_power_after_rename_and_eic_edit(
+def test_outage_keeps_zero_power_after_rename_and_parameter_edit(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     system, plant = make_plant(monkeypatch)
@@ -67,9 +67,8 @@ def test_outage_keeps_zero_power_after_rename_and_eic_edit(
     edited = revise_plant(
         *scope,
         PlantParameters(
-            production_start=declared_start(plant),
+            production_start=declared_start(plant) - timedelta(days=1),
             name="Renamed",
-            eic="40X000000000002P",
         ),
     )
     assert edited.current_configuration_id != declared

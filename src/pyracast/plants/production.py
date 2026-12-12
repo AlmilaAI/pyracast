@@ -1,3 +1,4 @@
+from bisect import bisect_left, bisect_right
 from collections import defaultdict
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
@@ -21,6 +22,8 @@ from pyracast.plants.availability import (
 )
 from pyracast.plants.measurements import (
     Measurement,
+    RevertPreviewIndex,
+    revert_outcome,
     select_production_measurements,
 )
 from pyracast.plants.models import Plant, PlantConfiguration, ProductionObservation
@@ -294,6 +297,34 @@ def production_history(
     encoded = {row["id"]: row for row in ObservationOutput(observations, many=True).data}
     earlier = _earlier_configuration_heads(heads, configuration)
     providers, effective = selected.selection.providers, selected.selection.effective
+    revert_index = (
+        RevertPreviewIndex(
+            configuration.code_run, selected.eligible_manual, providers, selected.incidents
+        )
+        if configuration is not None
+        else None
+    )
+    scoped_observations = [
+        row
+        for row in observations
+        if not native_intervals or row.configuration_id == plant.current_configuration_id
+    ]
+    scoped_starts = [row.starts_at for row in scoped_observations]
+    scoped_ends = [row.ends_at for row in scoped_observations]
+    exact_by_bounds: dict[tuple[datetime, datetime], ProductionObservation] = {}
+    for row in scoped_observations:
+        exact_by_bounds.setdefault((row.starts_at, row.ends_at), row)
+    head_by_bounds: dict[tuple[datetime, datetime], ProductionObservation] = {}
+    for row in heads:
+        head_by_bounds.setdefault((row.starts_at, row.ends_at), row)
+    other_config_heads = (
+        [row for row in heads if row.configuration_id != plant.current_configuration_id]
+        if native_intervals
+        else []
+    )
+    effective_starts = [row.starts_at for row in effective]
+    provider_starts = [row.starts_at for row in providers]
+    provider_ends = [row.ends_at for row in providers]
     current = configuration is not None and configuration_is_current(configuration)
     may_edit = authority is None or authority.administrator
     may_propose = authority is not None and not authority.administrator
@@ -305,7 +336,13 @@ def production_history(
         with stored_data("plant", plant.pk, day, "production"):
             native = reference_intervals(configuration, day, now) if configuration else ()
         cursor, day_end = local_day_bounds(day, zone)
-        day_rows = [row for row in effective if row.starts_at >= cursor and row.ends_at <= day_end]
+        day_rows = [
+            row
+            for row in effective[
+                bisect_left(effective_starts, cursor) : bisect_left(effective_starts, day_end)
+            ]
+            if row.ends_at <= day_end
+        ]
         complete = _coverage(day_rows, cursor, day_end)
         required = daylight.windows or ((cursor, day_end),)
         total = _total(day_rows, required)
@@ -316,26 +353,19 @@ def production_history(
                 cursor < finish and end > begin for begin, finish in daylight.windows
             ):
                 continue
-            overlaps = [
-                row
-                for row in observations
-                if row.starts_at < end
-                and row.ends_at > cursor
-                and (not native_intervals or row.configuration_id == plant.current_configuration_id)
+            overlaps = scoped_observations[
+                bisect_right(scoped_ends, cursor) : bisect_left(scoped_starts, end)
             ]
-            exact = next(
-                (row for row in overlaps if row.starts_at == cursor and row.ends_at == end), None
-            )
-            head = next(
-                (row for row in heads if row.starts_at == cursor and row.ends_at == end), None
-            )
-            originals = [row for row in providers if row.starts_at < end and row.ends_at > cursor]
-            previous_configuration = native_intervals and any(
-                row.configuration_id != plant.current_configuration_id
-                and row.starts_at < end
+            exact = exact_by_bounds.get((cursor, end))
+            head = head_by_bounds.get((cursor, end))
+            originals = providers[
+                bisect_right(provider_ends, cursor) : bisect_left(provider_starts, end)
+            ]
+            previous_configuration = bool(other_config_heads) and any(
+                row.starts_at < end
                 and row.ends_at > cursor
                 and (not row.is_reverted or (row.starts_at == cursor and row.ends_at == end))
-                for row in heads
+                for row in other_config_heads
             )
             aligned = end - cursor in {timedelta(minutes=30), timedelta(minutes=60)} and all(
                 stamp.astimezone(ZoneInfo(zone)).minute in {0, 30}
@@ -359,6 +389,15 @@ def production_history(
                 else None
             )
             edit_reason = "workspace_readonly" if not may_edit else technical_reason
+            can_revert = edit_reason is None and exact is not None
+            can_propose_revert = may_propose and technical_reason is None and exact is not None
+            revert_effective = (
+                revert_outcome(revert_index.overlapping_after_revert(exact.pk, cursor, end))
+                if (can_revert or can_propose_revert)
+                and revert_index is not None
+                and exact is not None
+                else None
+            )
             available = interval_is_covered(native, cursor, end) and end <= now
             intervals.append(
                 {
@@ -371,15 +410,14 @@ def production_history(
                         if row.starts_at < end and row.ends_at > cursor
                     ],
                     "revision_id": head.pk if head else None,
-                    "effective": slot_value(effective, cursor, end),
+                    "effective": slot_value(day_rows, cursor, end),
+                    "revert_effective": revert_effective,
                     "provider_originals": [_provider(row) for row in originals],
                     "can_edit": edit_reason is None,
                     "can_propose": may_propose and technical_reason is None,
-                    "can_propose_revert": may_propose
-                    and technical_reason is None
-                    and exact is not None,
+                    "can_propose_revert": can_propose_revert,
                     "proposal_unavailable_reason": technical_reason,
-                    "can_revert": edit_reason is None and exact is not None,
+                    "can_revert": can_revert,
                     "edit_unavailable_reason": edit_reason,
                 }
             )

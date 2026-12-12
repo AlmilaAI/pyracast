@@ -1,9 +1,21 @@
 import { ApiError } from "@/lib/api/errors";
 import type { Quality } from "@/lib/production";
 import type { components } from "@/lib/schema";
-import { intervalKey, type Interval, type RevertOutcome } from "./model";
+import { intervalKey, sameInterval, type Interval } from "./model";
 
 type ChangeRow = components["schemas"]["ProductionChangeRow"];
+type PreviewRow = components["schemas"]["ProductionChangePreviewRow"];
+export type RevertEffective = Interval["revert_effective"];
+
+export type BatchPreview =
+    | { status: "idle" }
+    | { status: "loading"; signature: string; attempt: number }
+    | {
+          status: "ready";
+          signature: string;
+          outcomes: Readonly<Record<string, RevertEffective>>;
+      }
+    | { status: "failed"; signature: string; error: unknown };
 
 export type StagedChange = {
     key: string;
@@ -12,7 +24,7 @@ export type StagedChange = {
     expectedRevision: number | null;
 } & (
     | { action: "set"; energy: number; quality: Quality }
-    | { action: "revert"; outcome: RevertOutcome }
+    | { action: "revert"; revertEffective: Interval["revert_effective"] }
 );
 
 export type Refusal = { key: string; message: string };
@@ -54,7 +66,7 @@ export function unstageChange(items: readonly StagedChange[], key: string) {
     return items.filter((item) => item.key !== key);
 }
 
-// A staged change that can no longer be sent: its interval left the day, cannot be staged any more or has a newer revision.
+// A staged change that can no longer be sent: its interval left the day, cannot be staged any more, has a newer revision, or its post-undo outcome changed.
 export function changedSinceStaged(
     items: readonly StagedChange[],
     rows: readonly Interval[],
@@ -67,15 +79,81 @@ export function changedSinceStaged(
                 return (
                     !row ||
                     !canStage(row, item.action) ||
-                    row.revision_id !== item.expectedRevision
+                    row.revision_id !== item.expectedRevision ||
+                    (item.action === "revert" &&
+                        (row.revert_effective?.token ?? null) !==
+                            (item.revertEffective?.token ?? null))
                 );
             })
             .map((item) => item.key),
     );
 }
 
-// An edit on this screen is the operator's value; a revert ignores quality and source.
-export function proposalChanges(items: readonly StagedChange[]): ChangeRow[] {
+// Multiple staged changes that include a removal can interact over shared meter hours or
+// earlier entries, so their combined post-undo outcomes come from the server batch preview.
+export function needsBatchPreview(items: readonly StagedChange[]) {
+    return items.length > 1 && items.some((item) => item.action === "revert");
+}
+
+export function batchPreviewSignature(items: readonly StagedChange[]) {
+    return JSON.stringify(
+        items.map((item) =>
+            item.action === "set"
+                ? [
+                      item.key,
+                      item.expectedRevision,
+                      item.action,
+                      item.energy,
+                      item.quality,
+                  ]
+                : [item.key, item.expectedRevision, item.action],
+        ),
+    );
+}
+
+export function initialBatchPreview(
+    items: readonly StagedChange[],
+    attempt = 1,
+): BatchPreview {
+    return needsBatchPreview(items)
+        ? {
+              status: "loading",
+              signature: batchPreviewSignature(items),
+              attempt,
+          }
+        : { status: "idle" };
+}
+
+export function effectiveRevertFor(
+    item: Extract<StagedChange, { action: "revert" }>,
+    items: readonly StagedChange[],
+    preview: BatchPreview,
+): RevertEffective {
+    if (!needsBatchPreview(items)) return item.revertEffective;
+    return preview.status === "ready" &&
+        preview.signature === batchPreviewSignature(items)
+        ? (preview.outcomes[item.key] ?? null)
+        : null;
+}
+
+export function batchPreviewOutcomes(
+    items: readonly StagedChange[],
+    response: readonly {
+        starts_at: string;
+        ends_at: string;
+        revert_effective: RevertEffective;
+    }[],
+): Record<string, RevertEffective> {
+    const outcomes: Record<string, RevertEffective> = {};
+    for (const item of items) {
+        if (item.action !== "revert") continue;
+        const matched = response.find((entry) => sameInterval(entry, item));
+        outcomes[item.key] = matched?.revert_effective ?? null;
+    }
+    return outcomes;
+}
+
+export function previewChanges(items: readonly StagedChange[]): PreviewRow[] {
     return items.map((item) => ({
         starts_at: item.starts_at,
         ends_at: item.ends_at,
@@ -85,6 +163,37 @@ export function proposalChanges(items: readonly StagedChange[]): ChangeRow[] {
             ? { energy: item.energy, quality: item.quality, source: "operator" }
             : { quality: "valid", source: "operator" }),
     }));
+}
+
+// An edit on this screen is the operator's value; a revert ignores quality and source.
+export function proposalChanges(
+    items: readonly StagedChange[],
+    preview: BatchPreview = { status: "idle" },
+): ChangeRow[] {
+    return items.map((item) => {
+        if (item.action === "set")
+            return {
+                starts_at: item.starts_at,
+                ends_at: item.ends_at,
+                expected_revision_id: item.expectedRevision,
+                action: "set",
+                energy: item.energy,
+                quality: item.quality,
+                source: "operator",
+            };
+        const effective = effectiveRevertFor(item, items, preview);
+        return {
+            starts_at: item.starts_at,
+            ends_at: item.ends_at,
+            expected_revision_id: item.expectedRevision,
+            action: "revert",
+            quality: "valid",
+            source: "operator",
+            ...(effective?.token !== undefined && {
+                expected_revert_token: effective.token,
+            }),
+        };
+    });
 }
 
 // The API names a refused item by its position in the sent list, as "changes.<index>.<field>".

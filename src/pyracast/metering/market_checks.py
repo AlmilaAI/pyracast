@@ -495,9 +495,8 @@ def shape_only_reads(
     """Resolution calls not already exercised by the link's own read, using its own identities."""
     organizations = tuple(sorted({unit.organization_id for unit in mapping_units(mapping)}))
     shape = " (shape only)"
-    if connection.eic and EpiasCall.PLANT_LIST not in exercised:
-        eic = connection.eic
-        plant_list = session.call(lambda client: client.pms_plant_id(eic, day), linked)
+    if EpiasCall.PLANT_LIST not in exercised:
+        plant_list = session.call(lambda client: client.pms_plant_id(connection.eic, day), linked)
         lines += attempt_lines(plant_list, EpiasCall.PLANT_LIST, suffix=shape)
         if (pms_id := plant_list.value) is not None:
             units_by_plant = session.call(

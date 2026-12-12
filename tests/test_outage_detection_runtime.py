@@ -717,10 +717,14 @@ def test_four_month_old_history_collected_for_current_epias_identity_is_eligible
         coverage_end=end,
     )
     connection = EpiasConnection.objects.create(
-        plant=plant, provider_plant_id=2, eic="EIC", name="PV site", connected_by=system.member
+        plant=plant,
+        provider_plant_id=2,
+        eic="40X000000000001R",
+        name="PV site",
+        connected_by=system.member,
     )
     record_identity(monkeypatch, connection, NOW)
-    provider = {"id": 2, "eic": "EIC", "name": "PV site"}
+    provider = {"id": 2, "eic": "40X000000000001R", "name": "PV site"}
     meter_job = EpiasCollectionJob.objects.create(
         plant=plant,
         connection=connection,
@@ -781,7 +785,7 @@ def test_four_month_old_history_collected_for_current_epias_identity_is_eligible
     changed_at = NOW + DAY
     connection.revision += 1
     connection.provider_plant_id = 3
-    connection.eic = "OTHER"
+    connection.eic = "40X000000000002P"
     record_identity(monkeypatch, connection, changed_at)
     rebound = _claim(scan.pk, changed_at)
     assert rebound is not None

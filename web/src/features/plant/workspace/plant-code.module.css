@@ -1,0 +1,20 @@
+.panel :is(p, button) {
+    max-width: 100%;
+    overflow-wrap: anywhere;
+}
+
+.line {
+    color: var(--ink);
+}
+
+.confirm {
+    margin: var(--space-4) 0 0;
+}
+
+.confirm p {
+    color: var(--ink);
+}
+
+.noticeText {
+    margin-bottom: 0;
+}

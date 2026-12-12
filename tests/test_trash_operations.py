@@ -614,8 +614,14 @@ def test_the_recycle_bin_disconnects_the_meter_in_the_name_of_the_person_who_tra
         "bin",
     )
     meter = EpiasConnection.objects.get(plant=plant)
-    assert (meter.enabled, meter.reconnect_required, meter.disconnected_by_id) == (
+    assert (
+        meter.enabled,
+        meter.reconnect_required,
+        meter.disconnect_cause,
+        meter.disconnected_by_id,
+    ) == (
         False,
-        not declared,
+        False,
+        "bin",
         None,
     )

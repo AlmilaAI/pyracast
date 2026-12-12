@@ -36,6 +36,7 @@ from tests.support.concurrency import paused_in
 from tests.support.domain import NOW, System
 from tests.support.epias import PASSWORD, TICKET, USERNAME
 from tests.support.errors import raises_code
+from tests.support.meter_periods import Meter
 from tests.support.metering import NEXT_NIGHT, PROVIDER_PLANT, connect, connected
 from tests.support.plant_operations import make_plant, snapshot_for
 from tests.support.trash_operations import (
@@ -212,7 +213,10 @@ def test_a_failing_connection_does_not_stop_other_connections_or_publication(
     bounded: bool,
 ) -> None:
     system, _, failing = connected(monkeypatch)
-    healthy = connect(sibling_plant(system), system.admin)
+    other_meter = Meter(realtime=8, code="40X0000000000002")
+    healthy = connect(
+        sibling_plant(system), system.admin, other_meter, identity=other_meter.identity
+    )
     EpiasCollectionJob.objects.filter(connection=healthy).update(background=False)
     monkeypatch.setattr(timezone, "now", lambda: moment)
     original = metering_scheduler.enqueue_connection

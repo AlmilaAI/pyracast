@@ -6,8 +6,11 @@ from typing import TYPE_CHECKING, TypedDict
 
 from django.db.models import Exists, OuterRef, Q, QuerySet
 
-from pyracast.metering.lookup import unresolved_plant_codes
-from pyracast.metering.models import EicLookup, OfficialScheduleMapping, ScheduleDiscoveryJob
+from pyracast.metering.models import (
+    OfficialScheduleMapping,
+    PlantCodeProposal,
+    ScheduleDiscoveryJob,
+)
 from pyracast.metering.official_schedule_scheduler import schedule_plants
 from pyracast.metering.official_schedule_status import schedule_steps
 from pyracast.method_forecasts.outage_runtime import awaiting_reference, reference_evidence_exists
@@ -44,14 +47,14 @@ def plan_linked_plants() -> QuerySet[Plant]:
 
 
 def _candidates() -> QuerySet[WithAnnotations[Plant, _Candidate]]:
-    unresolved = EicLookup.objects.current().filter(plant_id=OuterRef("pk"))
+    unresolved = PlantCodeProposal.objects.open().needs_review().filter(plant_id=OuterRef("pk"))
     return (
         Plant.objects.active()
         .filter(region__status=RegionStatus.APPROVED)
         .annotate(
             in_plan_scope=Exists(plan_linked_plants().filter(pk=OuterRef("pk"))),
             outage_unverified=Exists(awaiting_reference().filter(pk=OuterRef("pk"))),
-            code_unresolved=Exists(unresolved_plant_codes(unresolved)),
+            code_unresolved=Exists(unresolved),
         )
         .filter(Q(in_plan_scope=True) | Q(outage_unverified=True) | Q(code_unresolved=True))
         .select_related("current_configuration__binding")

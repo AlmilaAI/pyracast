@@ -7,18 +7,19 @@ from django.utils import timezone
 
 from pyracast.accounts.authorization import Member
 from pyracast.background.clock import Clock
-from pyracast.epias import AUTH_URL, EpiasClient, EpiasError
+from pyracast.epias import AUTH_URL, EpiasClient, EpiasError, EpiasPlant
 from pyracast.metering import market_admission, official_schedules
+from pyracast.metering.code_state import plant_code_state
 from pyracast.metering.jobs import claim_epias_job, run_epias_job
-from pyracast.metering.lookup import run_eic_lookup, seed_eic_lookups
+from pyracast.metering.lookup import run_eic_lookup
 from pyracast.metering.market_admission import reserve
 from pyracast.metering.market_priority import DISCOVERY, PLAN
 from pyracast.metering.models import (
-    EicLookup,
     EpiasCollectionJob,
     MarketAccount,
     OfficialScheduleJob,
     OfficialScheduleMapping,
+    PlantCodeProposal,
     ScheduleDiscoveryJob,
 )
 from pyracast.metering.official_schedule_discovery import (
@@ -27,11 +28,12 @@ from pyracast.metering.official_schedule_discovery import (
 )
 from pyracast.metering.official_schedule_runtime import run_official_schedule_job
 from pyracast.metering.official_schedules import configure_official_schedule
+from pyracast.metering.plant_codes import propose_code
 from pyracast.trash import RETENTION, purge_expired, trash_region
 from tests.support.concurrency import paused_in
 from tests.support.domain import NOW
 from tests.support.epias import PASSWORD, TICKET, USERNAME
-from tests.support.metering import connect
+from tests.support.metering import FixtureClient, connect
 from tests.support.official_schedule_jobs import MIDNIGHT, TODAY, UNIT, JobProvider, manual_mapping
 from tests.support.plant_operations import make_plant
 from tests.support.trash_operations import sibling_plant
@@ -106,7 +108,22 @@ def test_a_schedule_job_observes_its_own_pause_on_dispatch_and_worker_delivery(
 def test_repeated_throttling_bounds_all_market_requests(
     monkeypatch: pytest.MonkeyPatch, header: str | None, seconds: int
 ) -> None:
-    system, plant = make_plant(monkeypatch, eic="40W0000000008310")
+    system, plant = make_plant(monkeypatch)
+    connected_plant = EpiasPlant(22, "40W0000000008310", "Throttled solar plant", "Solar")
+
+    class PlantDirectory(FixtureClient):
+        def list_plants(self, *, deadline: float | None = None) -> tuple[EpiasPlant, ...]:
+            return (connected_plant,)
+
+    connect(plant, system.admin, PlantDirectory(), identity=connected_plant)
+    propose_code(
+        Member(system.member),
+        system.tenant.pk,
+        system.region.pk,
+        plant.pk,
+        code="40W0000000000014",
+        expected_version=plant_code_state(plant).version,
+    )
     monkeypatch.setattr(official_schedules, "get_epias_client", JobProvider)
     mapping = manual_mapping(system, plant)
     current = MIDNIGHT + timedelta(hours=1)
@@ -161,8 +178,7 @@ def test_repeated_throttling_bounds_all_market_requests(
         )
         enqueue_discovery(current)
         discovery = ScheduleDiscoveryJob.objects.get(connection_revision__connection=feed)
-        seed_eic_lookups()
-        lookup = EicLookup.objects.get(plant=plant)
+        lookup = PlantCodeProposal.objects.open().get(plant=plant)
 
         for _ in range(2):
             deadline = current + timedelta(seconds=seconds)

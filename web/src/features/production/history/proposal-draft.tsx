@@ -1,18 +1,24 @@
 "use client";
 import { useTranslations } from "next-intl";
-import { useEffect, useId, useRef } from "react";
+import { useEffect, useEffectEvent, useId, useRef } from "react";
 import type { PlantScope } from "@/lib/api";
 import { api } from "@/lib/api/client";
 import { ApiError, UnconfirmedError } from "@/lib/api/errors";
 import type { Vocabulary } from "@/lib/vocabulary";
 import { useFormat } from "@/lib/format/use-format";
 import { serverTrim, useAttempt } from "@/lib/idempotency";
+import { revertOutcome } from "@/lib/production";
 import { ControlField, UnconfirmedNotice, WriteFailure } from "@/ui/form";
+import { useRevertOutcomeText } from "@/ui/revert-outcome";
 import { Notice } from "@/ui/ui";
 import { useLabel } from "@/ui/vocabulary";
 import type { Interval } from "./model";
 import {
+    batchPreviewOutcomes,
+    effectiveRevertFor,
     fieldRefusals,
+    needsBatchPreview,
+    previewChanges,
     proposalChanges,
     refusals,
     type StagedChange,
@@ -48,7 +54,7 @@ export function ProposalDraft({
     controls: Controls;
     // The rows of the shown day.
     rows: Interval[] | undefined;
-    intervalLabel: (item: StagedChange) => string;
+    intervalLabel: (bounds: Pick<Interval, "starts_at" | "ends_at">) => string;
     // Applies an event to the screen and returns the next state, or null when the event is refused.
     request: (event: ScreenEvent) => Screen | null;
     onEvent: (event: ScreenEvent) => void;
@@ -64,16 +70,69 @@ export function ProposalDraft({
     const format = useFormat();
     const draftDay = format.day(draft.day);
     const label = useLabel();
+    const revertText = useRevertOutcomeText();
     const attempt = useAttempt<ProposalBody>();
     const headingId = useId();
     const heldId = useId();
     const heading = useRef<HTMLHeadingElement>(null);
     const reasonRef = useRef<HTMLTextAreaElement>(null);
     const running = useRef(false);
-    const { items, send } = draft;
+    const { items, send, batchPreview } = draft;
     const count = items.length;
     const sending = send.status === "sending";
     const held = controls.held.size > 0;
+    const previewSignature =
+        batchPreview.status === "loading" ? batchPreview.signature : null;
+    const previewAttempt =
+        batchPreview.status === "loading" ? batchPreview.attempt : 0;
+    const requestPreview = useEffectEvent((signature: string) => {
+        const snapshot = items;
+        return api
+            .post(
+                "/api/tenants/{tenant_id}/regions/{region_id}/plants/{plant_id}/production/changes/preview/",
+                {
+                    path: scope,
+                    body: {
+                        configuration_id: configuration,
+                        unit: "MWh",
+                        changes: previewChanges(snapshot),
+                    },
+                },
+            )
+            .then((result) => ({
+                signature,
+                outcomes: batchPreviewOutcomes(snapshot, result.changes),
+            }));
+    });
+    const finishPreview = useEffectEvent(
+        (
+            signature: string,
+            outcomes: ReturnType<typeof batchPreviewOutcomes>,
+        ) => onEvent({ type: "previewLoaded", signature, outcomes }),
+    );
+    const failPreview = useEffectEvent((signature: string, error: unknown) => {
+        onEvent({ type: "previewFailed", signature, error });
+        if (
+            error instanceof ApiError &&
+            (error.status === 400 || error.status === 409) &&
+            error.code !== "session_changed"
+        )
+            void onReload().catch(() => undefined);
+    });
+    useEffect(() => {
+        if (previewSignature === null || controls.away) return;
+        let active = true;
+        void requestPreview(previewSignature)
+            .then(({ signature, outcomes }) => {
+                if (active) finishPreview(signature, outcomes);
+            })
+            .catch((error: unknown) => {
+                if (active) failPreview(previewSignature, error);
+            });
+        return () => {
+            active = false;
+        };
+    }, [previewSignature, previewAttempt, controls.away, configuration]);
     const refused = (item: StagedChange) =>
         send.status === "failed"
             ? send.refusals.find((refusal) => refusal.key === item.key)
@@ -88,10 +147,14 @@ export function ProposalDraft({
         if (send.status === "reason_missing") reasonRef.current?.focus();
     }, [send]);
 
-    const bodyOf = ({ items, reason }: Proposal): ProposalBody => ({
+    const bodyOf = ({
+        items,
+        reason,
+        batchPreview,
+    }: Proposal): ProposalBody => ({
         configuration_id: configuration,
         unit: "MWh",
-        changes: proposalChanges(items),
+        changes: proposalChanges(items, batchPreview),
         reason: serverTrim(reason),
     });
 
@@ -128,6 +191,13 @@ export function ProposalDraft({
                     error.code !== "session_changed")
             )
                 void onReload().catch(() => undefined);
+            if (
+                error instanceof ApiError &&
+                error.status === 409 &&
+                error.code === "production_revision_changed" &&
+                needsBatchPreview(sent.items)
+            )
+                onEvent({ type: "reloadPreview" });
         } finally {
             running.current = false;
         }
@@ -152,20 +222,26 @@ export function ProposalDraft({
                 {items.map((item) => {
                     const interval = intervalLabel(item);
                     const refusal = refused(item);
+                    const outcome =
+                        item.action === "revert"
+                            ? revertOutcome(
+                                  effectiveRevertFor(item, items, batchPreview),
+                                  item,
+                              )
+                            : null;
                     return (
                         <li key={item.key}>
                             <span>
                                 <strong>{interval}</strong>{" "}
                                 {item.action === "set"
                                     ? `${format.recordedQuantity(item.energy, "MWh")} · ${label("ObservationQuality", item.quality)}`
-                                    : item.outcome.kind === "restore"
-                                      ? t("stagedProviderReading", {
-                                            energy: format.recorded(
-                                                item.outcome.energy,
-                                            ),
-                                        })
-                                      : history("remove_correction")}
+                                    : history("remove_correction")}
                             </span>
+                            {item.action === "revert" && outcome && (
+                                <span className="fine">
+                                    {revertText(outcome, intervalLabel)}
+                                </span>
+                            )}
                             {controls.stale.has(item.key) && (
                                 <span className="field-error">
                                     {controls.held.has(item.key)
@@ -234,6 +310,28 @@ export function ProposalDraft({
                         />
                     )}
                 </ControlField>
+                {batchPreview.status === "loading" && (
+                    <p className="fine" role="status">
+                        {t("checkingOutcome")}
+                    </p>
+                )}
+                {batchPreview.status === "failed" && (
+                    <div>
+                        {send.status !== "failed" && (
+                            <WriteFailure error={batchPreview.error} />
+                        )}
+                        <button
+                            className="button secondary"
+                            type="button"
+                            onClick={() => {
+                                onEvent({ type: "reloadPreview" });
+                                void onReload().catch(() => undefined);
+                            }}
+                        >
+                            {t("retryPreview")}
+                        </button>
+                    </div>
+                )}
                 {send.status === "failed" &&
                     !(send.error instanceof UnconfirmedError) && (
                         <WriteFailure error={send.error}>

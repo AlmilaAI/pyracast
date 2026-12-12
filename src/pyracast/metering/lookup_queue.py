@@ -3,7 +3,7 @@ from datetime import datetime
 from django.db.models import Q
 from django.db.models.functions import Coalesce
 
-from pyracast.metering.lookup_models import EicLookup, LookupOutcome
+from pyracast.metering.plant_code_models import LookupOutcome, PlantCodeProposal
 from pyracast.plants.models import active_plant
 
 
@@ -18,7 +18,7 @@ def lookup_candidate(now: datetime) -> tuple[datetime, int] | None:
         Q(verification__lease_token__isnull=True) | Q(verification__lease_expires_at__lte=now)
     )
     return (
-        EicLookup.objects.current()
+        PlantCodeProposal.objects.open()
         .filter(automatic | manual, active_plant("plant__"))
         .annotate(due_at=Coalesce("verification__available_at", "available_at"))
         .order_by("due_at", "pk")

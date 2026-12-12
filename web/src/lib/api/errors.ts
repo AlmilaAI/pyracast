@@ -152,6 +152,7 @@ const ERROR_CODES: Record<ErrorCode, true> = {
     calibration_not_activatable: true,
     review_reason_required: true,
     plant_parameters_changed: true,
+    plant_code_changed: true,
     capacity_entry_changed: true,
     plant_edit_blocked: true,
 };

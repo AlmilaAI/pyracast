@@ -15,7 +15,7 @@ from django.db.models import Manager, Model, QuerySet
 from pyracast.accounts.models import Membership, Tenant
 from pyracast.connections.models import ProviderAccount, SiteBinding
 from pyracast.metering.models import EpiasCollectionJob, EpiasConnection
-from pyracast.plants.models import Plant, PlantConfiguration, PlantSubmission
+from pyracast.plants.models import Plant, PlantConfiguration, PlantEvent, PlantSubmission
 from pyracast.regions.models import Region
 from tests.support.domain import NOW, System
 
@@ -119,6 +119,18 @@ def legacy_epias_job(
         eic="40X0000000000002",
         name="Plant",
         connected_by_id=system.admin.pk,
+    )
+    historical_create(
+        apps,
+        PlantEvent,
+        plant_id=plant_id,
+        actor_id=system.admin.pk,
+        action="epias_connected",
+        details={
+            "revision": 1,
+            "provider_plant_id": connection.provider_plant_id,
+            "eic": connection.eic,
+        },
     )
     return historical_create(
         apps,

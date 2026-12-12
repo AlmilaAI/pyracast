@@ -3,22 +3,23 @@
 How technical details, dated capacity and location change (`src/pyracast/plants/`, `src/pyracast/regions/`).
 
 ## Technical details
-- A change appends an immutable configuration revision holding meter point, production start and EIC code; a
+- A change appends an immutable configuration revision holding meter point and production start; a
   save read at an older revision is refused, a name-only change appends none, and a suspended plant refuses
   every edit.
 - Mounting and inverter AC capacity live on each dated capacity row rather than on the configuration. While a
   plant still holds a single assumed fixed or tracking array across its rows, workspace administrators can
   switch between fixed and tracking and update total AC from Technical details; once a platform administrator
   declares a layout on the console, Technical details omits the mounting radio and refuses mounting overrides
-  while keeping name, meter point, production start, EIC and AC editable.
+  while keeping name, meter point, production start and AC editable.
 - While the location awaits approval, edits wait in the plant's submission and apply at approval.
 - A new configuration starts uncalibrated and supersedes open calibration runs and the previous
   configuration's meter jobs ([calibration](calibration.md)).
-- A new plant code must pass the code's own rules (characters, length, shape, check character) in the web
-  field and again on the server (`src/pyracast/eic.py`), so a mistyped code never reaches the EPİAŞ lookup.
-  A blank or unchanged code is not checked, nor a submitted one at approval, so a stored code never blocks
-  a save. A code not starting with 40W draws only a warning, since no evidence shows that every Turkish
-  plant code does.
+- The plant's EPİAŞ EIC code is not a technical detail: workspace administrators manage it in the Settings EIC
+  code panel, separate from technical details saves ([epias-collection](epias-collection.md)). A proposed code
+  must pass the code's own rules (characters, length, shape, check character) in the web field and again on the
+  server (`src/pyracast/eic.py`), so a mistyped code never reaches the EPİAŞ lookup; a code previously connected
+  on that plant skips the check-character refusal when proposed again. A code not starting with 40W draws only a
+  warning, since no evidence shows that every Turkish plant code does.
 
 ## Capacity and layout
 - Panel capacity, export limit (positive, `0` for zero grid export, or `None` when not known), declared

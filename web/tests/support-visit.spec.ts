@@ -376,24 +376,30 @@ async function serveWorkspaceScreens(page: Page) {
                                       proposal_unavailable_reason:
                                           "pending_request_limit",
                                   }
-                                : last === "outage-candidates"
-                                  ? snapshot.candidates
-                                  : last === "location-change-requests"
-                                    ? snapshot.location
-                                    : last === "change-requests"
-                                      ? url.searchParams.get("scope") ===
-                                        "history"
-                                          ? snapshot.history
-                                          : snapshot.pending
-                                      : rows.at(-2) === "change-requests"
-                                        ? {
-                                              ...(last ===
-                                              String(snapshot.decided.id)
-                                                  ? snapshot.decided
-                                                  : snapshot.proposal),
-                                              unread: true,
-                                          }
-                                        : undefined;
+                                : last === "code"
+                                  ? {
+                                        version: "v1",
+                                        connection: { state: "none" },
+                                        proposal: { state: "none" },
+                                    }
+                                  : last === "outage-candidates"
+                                    ? snapshot.candidates
+                                    : last === "location-change-requests"
+                                      ? snapshot.location
+                                      : last === "change-requests"
+                                        ? url.searchParams.get("scope") ===
+                                          "history"
+                                            ? snapshot.history
+                                            : snapshot.pending
+                                        : rows.at(-2) === "change-requests"
+                                          ? {
+                                                ...(last ===
+                                                String(snapshot.decided.id)
+                                                    ? snapshot.decided
+                                                    : snapshot.proposal),
+                                                unread: true,
+                                            }
+                                          : undefined;
         if (json === undefined || route.request().method() !== "GET")
             await route.fallback();
         else await route.fulfill({ json });
@@ -491,8 +497,7 @@ const parityScreens: ParityScreen[] = [
         name: "Technical details",
         path: `${site}settings/`,
         ready: (language) =>
-            (language === "en" ? enWorkspace : trWorkspace).PlantConfiguration
-                .inverterCapacityLabel,
+            (language === "en" ? enWorkspace : trWorkspace).PlantCode.checkCode,
     },
     {
         name: "Location",

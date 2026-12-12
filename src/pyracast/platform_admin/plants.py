@@ -22,6 +22,7 @@ from pyracast.accounts.authorization import Platform, require_platform_admin
 from pyracast.accounts.models import Tenant
 from pyracast.eic import EicRefusal, RefusedEic, check_eic, normalize_eic
 from pyracast.errors import ConflictError, DomainError, ErrorCode
+from pyracast.metering.plant_codes import plant_code_state, propose_code
 from pyracast.method_forecasts.capacity_save import revise_pending_declaration
 from pyracast.method_forecasts.operator import ALTITUDE_REQUIRED, FORECAST_DETAILS_CHANGED
 from pyracast.plants.capacity import (
@@ -218,6 +219,8 @@ class PlantDetailsForm(SiteForm):
         self._custom_layout = bool(kwargs.pop("custom_layout", False))
         self._preserved_export_limit = bool(kwargs.pop("preserved_export_limit", False))
         super().__init__(*args, **kwargs)
+        self.fields.pop("eic", None)
+        self.fields.pop("eic_confirmed_as_registered", None)
         day = self.fields["capacities_from"]
         day.required = True
         day.label = gettext_lazy("These values apply from")
@@ -344,7 +347,6 @@ def save_plant_details(
             site.parameters(),
             capacity,
             row,
-            eic_confirmed_as_registered=form.cleaned_data["eic_confirmed_as_registered"],
         )
         if location_changed:
             correct_location(
@@ -374,8 +376,20 @@ def new_plant(request: HttpRequest, tenant_id: int, *, site: PlatformAdminSite) 
                     form.site.parameters(),
                     form.site.capacity_values(),
                     **form.site.location(),
-                    eic_confirmed_as_registered=form.cleaned_data["eic_confirmed_as_registered"],
                 )
+                if eic := form.site.validated_data.get("eic", ""):
+                    plant = Plant.objects.get(region=region)
+                    propose_code(
+                        Platform(actor),
+                        tenant.pk,
+                        region.pk,
+                        plant.pk,
+                        eic,
+                        plant_code_state(plant).version,
+                        confirmed_as_registered=form.cleaned_data["eic_confirmed_as_registered"],
+                        from_creation=True,
+                        field="eic",
+                    )
         except Tenant.DoesNotExist as missing:
             raise Http404 from missing
         messages.success(

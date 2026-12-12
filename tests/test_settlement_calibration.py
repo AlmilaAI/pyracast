@@ -6,7 +6,7 @@ import pytest
 from pyracast.accounts.authorization import Platform
 from pyracast.errors import DomainError
 from pyracast.irradiance import local_day_bounds
-from pyracast.metering.models import EpiasConnection
+from pyracast.metering.models import EpiasConnection, EpiasConnectionRevision
 from pyracast.plants import training
 from pyracast.plants.activation import activate_calibration
 from pyracast.plants.measurements import (
@@ -35,7 +35,7 @@ def test_istanbul_snapshots_cover_a_london_local_day(monkeypatch: pytest.MonkeyP
         plant=plant,
         provider_plant_id=2,
         settlement_plant_id=77,
-        eic="EIC",
+        eic="40X000000000001R",
         name="Plant",
         connected_by=system.member,
     )
@@ -63,7 +63,7 @@ def test_selection_keeps_quality_override_and_excludes_stale_identity(
         plant=plant,
         provider_plant_id=2,
         settlement_plant_id=77,
-        eic="EIC",
+        eic="40X000000000001R",
         name="Plant",
         connected_by=system.member,
     )
@@ -102,7 +102,7 @@ def test_selection_keeps_quality_override_and_excludes_stale_identity(
     revised, ids = select_measurements(config, start, end, NOW)
     assert ids == [changed.pk]
     assert selection_fingerprint(config, revised, NOW)[0] != first
-    connection.eic = "OTHER"
+    connection.eic = "40X000000000002P"
     connection.save()
     assert select_measurements(config, start, end, NOW)[1] == []
     assert later.pk != changed.pk
@@ -118,9 +118,18 @@ def test_settlement_only_automatically_prepares_and_pins_revision(
         plant=plant,
         provider_plant_id=2,
         settlement_plant_id=77,
-        eic="EIC",
+        eic="40X000000000001R",
         name="Plant",
         connected_by=system.member,
+    )
+    EpiasConnectionRevision.objects.create(
+        connection=connection,
+        revision=1,
+        meter_period_start=1,
+        code_run_start=1,
+        provider_plant_id=connection.provider_plant_id,
+        eic=connection.eic,
+        connected_at=NOW,
     )
     snapshots = []
     for offset in range(7):
@@ -159,9 +168,18 @@ def test_changed_settlement_identity_cannot_publish_or_activate(
         plant=plant,
         provider_plant_id=2,
         settlement_plant_id=77,
-        eic="EIC",
+        eic="40X000000000001R",
         name="Plant",
         connected_by=system.member,
+    )
+    EpiasConnectionRevision.objects.create(
+        connection=connection,
+        revision=1,
+        meter_period_start=1,
+        code_run_start=1,
+        provider_plant_id=connection.provider_plant_id,
+        eic=connection.eic,
+        connected_at=NOW,
     )
     for offset in range(7):
         day = date(2026, 11, 1) + timedelta(days=offset)
@@ -173,7 +191,7 @@ def test_changed_settlement_identity_cannot_publish_or_activate(
 
     def change_identity(*args: Any, **kwargs: Any) -> FitResult:
         result = original_fit(*args, **kwargs)
-        connection.eic = "OTHER"
+        connection.eic = "40X000000000002P"
         connection.save()
         return result
 
@@ -181,7 +199,7 @@ def test_changed_settlement_identity_cannot_publish_or_activate(
     assert not training.run_calibration(run.pk, NOW)
     run.refresh_from_db()
     assert run.status == "superseded"
-    connection.eic = "EIC"
+    connection.eic = "40X000000000001R"
     connection.save()
     monkeypatch.setattr(training, "fit_calibration", original_fit)
     ready = prepare_calibration(plant.pk)
@@ -189,7 +207,7 @@ def test_changed_settlement_identity_cannot_publish_or_activate(
     assert training.run_calibration(ready.pk, NOW + timedelta(seconds=10))
     ready.refresh_from_db()
     assert ready.status == "ready"
-    connection.eic = "OTHER"
+    connection.eic = "40X000000000002P"
     connection.save()
     with pytest.raises(DomainError) as refusal:
         activate_calibration(
@@ -217,7 +235,7 @@ def test_partial_latest_settlement_preserves_missing_and_rejects_invalid_rows(
         plant=plant,
         provider_plant_id=2,
         settlement_plant_id=77,
-        eic="EIC",
+        eic="40X000000000001R",
         name="Plant",
         connected_by=system.member,
     )
@@ -264,9 +282,18 @@ def test_identity_guard_handles_missing_or_disconnected_source(
     connection = EpiasConnection.objects.create(
         plant=plant,
         provider_plant_id=2,
-        eic="EIC",
+        eic="40X000000000001R",
         name="Plant",
         connected_by=system.member,
+    )
+    EpiasConnectionRevision.objects.create(
+        connection=connection,
+        revision=1,
+        meter_period_start=1,
+        code_run_start=1,
+        provider_plant_id=connection.provider_plant_id,
+        eic=connection.eic,
+        connected_at=NOW,
     )
     assert not production_identity_current(run)
     connection.settlement_plant_id = 77
@@ -276,6 +303,10 @@ def test_identity_guard_handles_missing_or_disconnected_source(
     snapshot = settlement(connection, config, date(2026, 11, 1))
     run.production_snapshot_ids = [snapshot.pk]
     assert production_identity_current(run)
+    # Renumbering settlement id under the same code keeps calibration evidence current (Ruling 1).
     connection.settlement_plant_id = 78
+    connection.save()
+    assert production_identity_current(run)
+    connection.eic = "40X000000000002P"
     connection.save()
     assert not production_identity_current(run)

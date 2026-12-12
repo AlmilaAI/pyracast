@@ -124,12 +124,11 @@ def take_phase(cycle: DispatchCycle, name: str) -> PhaseOutcome:
 
 
 def meter(system: System, plant: Plant, *, settlement: bool = False) -> EpiasConnection:
-    assert PROVIDER_PLANT.eic is not None
     return EpiasConnection.objects.create(
         plant=plant,
         provider_plant_id=PROVIDER_PLANT.id,
         settlement_plant_id=7001 if settlement else None,
-        eic=PROVIDER_PLANT.eic,
+        eic=f"40W{plant.pk:012d}A",
         name=PROVIDER_PLANT.name,
         connected_by=system.admin,
     )
@@ -884,6 +883,7 @@ def test_only_actionable_or_admitted_first_kgup_work_has_priority_over_weather(
             connection=linked,
             revision=linked.revision,
             meter_period_start=linked.revision,
+            code_run_start=linked.revision,
             provider_plant_id=linked.provider_plant_id,
             eic=linked.eic,
             connected_at=NOW,

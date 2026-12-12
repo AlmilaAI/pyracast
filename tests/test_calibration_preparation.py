@@ -12,6 +12,7 @@ from pyracast.accounts.authorization import Member, Platform
 from pyracast.forecasts.history import HISTORY_SELECTION_POLICY
 from pyracast.forecasts.models import ForecastSnapshot, HistoricalReferenceImport
 from pyracast.irradiance import local_day_bounds
+from pyracast.metering.models import EpiasConnection
 from pyracast.plants import measurements, training
 from pyracast.plants.activation import activate_calibration, reset_calibration
 from pyracast.plants.calibration_data import build_calibration_dataset
@@ -25,13 +26,15 @@ from pyracast.plants.models import (
     ProductionObservation,
 )
 from pyracast.plants.numerics import POLICY_VERSION, FitResult
-from pyracast.plants.operations import request_calibration
+from pyracast.plants.operations import request_calibration, revise_plant
+from pyracast.plants.parameters import PlantParameters
 from pyracast.plants.preparation import prepare_calibration
 from pyracast.plants.production_changes import ObservationInput, import_observations
 from pyracast.regions.models import Region
 from tests.support.calibration_preparation import add_days
 from tests.support.domain import NOW, System
 from tests.support.invariants import stored_again
+from tests.support.metering import connect
 from tests.support.plant_operations import add_capacity_row, make_plant, ready_run, request_run
 from tests.support.plant_training import actual_snapshot_for
 
@@ -583,3 +586,131 @@ def test_a_calibration_after_a_station_count_fits_every_day_before_the_count(
     run.refresh_from_db()
     assert run.status == "ready"
     assert run.result["included_day_dates"] == [f"2026-11-{day:02d}" for day in range(1, 8)]
+
+
+def test_queued_calibration_preserves_manual_observation_scope_across_first_connect(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system, plant = make_plant(monkeypatch)
+    cfg1 = plant.current_configuration
+    assert cfg1 is not None
+    assert cfg1.code_run == 0
+
+    # Record an eligible matching-basis observation on cfg1 before a physical edit.
+    old_day = date(2026, 11, 4)
+    actual_snapshot_for(system, old_day)
+    old_start, _ = local_day_bounds(old_day, system.binding.timezone)
+    obs_old_id = import_observations(
+        Member(system.member),
+        system.tenant.pk,
+        system.region.pk,
+        plant.pk,
+        configuration_id=cfg1.pk,
+        unit="MWh",
+        observations=[
+            ObservationInput(old_start + timedelta(hours=12), old_start + timedelta(hours=13), 26)
+        ],
+    )["ids"][0]
+    CalibrationRun.objects.filter(plant=plant).delete()
+
+    # Technical change creates cfg2 (still code_run == 0, same measurement_basis).
+    base_params = PlantParameters.of(plant.name, cfg1)
+    revise_plant(
+        Member(system.member),
+        system.tenant.pk,
+        system.region.pk,
+        plant.pk,
+        PlantParameters(
+            name=base_params.name,
+            production_start=base_params.production_start - timedelta(days=1),
+            measurement_basis=base_params.measurement_basis,
+        ),
+        expected_revision=plant.parameters_revision,
+    )
+    plant.refresh_from_db()
+    cfg2 = plant.current_configuration
+    assert cfg2 is not None
+    assert cfg2.pk != cfg1.pk
+    assert cfg2.code_run == 0
+
+    # Add observations on cfg2 around old_day so watermark > obs_old_id.
+    add_days(system, plant, 1, 3)
+    CalibrationRun.objects.filter(plant=plant).delete()
+    add_days(system, plant, 5, 3)
+    run = CalibrationRun.objects.get(plant=plant, status="pending")
+    assert run.observation_id_cutoff is not None
+    assert obs_old_id < run.observation_id_cutoff
+
+    before_entries = cast(
+        list[dict[str, Any]], build_calibration_dataset(run, cfg2).manifest["observations"]
+    )
+    before_ids = [entry["observation_id"] for entry in before_entries]
+    assert obs_old_id not in before_ids
+
+    # First Connect mutates cfg2.code_run in place from 0 to 1 (even at the same timestamp NOW).
+    connect(plant, system.admin)
+    cfg2.refresh_from_db()
+    assert cfg2.code_run == 1
+
+    after_entries = cast(
+        list[dict[str, Any]], build_calibration_dataset(run, cfg2).manifest["observations"]
+    )
+    after_ids = [entry["observation_id"] for entry in after_entries]
+    assert after_ids == before_ids
+    assert obs_old_id not in after_ids
+
+    # Historical reads strictly before connected_at also resolve code_run == 0.
+    plant2_system, plant2 = make_plant(monkeypatch, label="s6-cutoff")
+    p2_cfg1 = plant2.current_configuration
+    assert p2_cfg1 is not None
+    actual_snapshot_for(plant2_system, old_day)
+    p2_old_id = import_observations(
+        Member(plant2_system.member),
+        plant2_system.tenant.pk,
+        plant2_system.region.pk,
+        plant2.pk,
+        configuration_id=p2_cfg1.pk,
+        unit="MWh",
+        observations=[
+            ObservationInput(old_start + timedelta(hours=12), old_start + timedelta(hours=13), 26)
+        ],
+    )["ids"][0]
+    CalibrationRun.objects.filter(plant=plant2).delete()
+    p2_base = PlantParameters.of(plant2.name, p2_cfg1)
+    revise_plant(
+        Member(plant2_system.member),
+        plant2_system.tenant.pk,
+        plant2_system.region.pk,
+        plant2.pk,
+        PlantParameters(
+            name=p2_base.name,
+            production_start=p2_base.production_start - timedelta(days=1),
+            measurement_basis=p2_base.measurement_basis,
+        ),
+        expected_revision=plant2.parameters_revision,
+    )
+    plant2.refresh_from_db()
+    p2_cfg2 = plant2.current_configuration
+    assert p2_cfg2 is not None
+    add_days(plant2_system, plant2, 1, 3)
+    p2_watermark = ProductionObservation.objects.filter(plant=plant2).latest("pk").pk
+    assert p2_old_id < p2_watermark
+    start, _ = local_day_bounds(date(2026, 11, 1), plant2_system.binding.timezone)
+    _, end = local_day_bounds(date(2026, 11, 7), plant2_system.binding.timezone)
+    p2_before, _ = measurements.select_measurements(p2_cfg2, start, end, NOW)
+    assert p2_old_id not in [row.pk for row in p2_before]
+
+    monkeypatch.setattr(timezone, "now", lambda: NOW + timedelta(seconds=1))
+    EpiasConnection.objects.filter(plant=plant).update(enabled=False, reconnect_required=False)
+    connect(plant2, plant2_system.admin)
+    p2_cfg2.refresh_from_db()
+    assert p2_cfg2.code_run == 1
+
+    p2_after, _ = measurements.select_measurements(p2_cfg2, start, end, NOW)
+    assert [row.pk for row in p2_after] == [row.pk for row in p2_before]
+    assert measurements.latest_measurement_day(
+        p2_cfg2,
+        local_day_bounds(date(2026, 11, 5), plant2_system.binding.timezone)[0],
+        NOW,
+        p2_watermark,
+    ) == date(2026, 11, 3)

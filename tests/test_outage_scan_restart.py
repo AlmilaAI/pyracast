@@ -729,7 +729,7 @@ def test_a_rescan_leaves_an_earlier_meters_candidates_alone(
     kept = model_to_dict(earlier_meter)
     connection.revision += 1
     connection.provider_plant_id += 1
-    connection.eic = "CORRECTED"
+    connection.eic = "40X000000000002P"
     record_identity(monkeypatch, connection, at(replaced, 12))
     clock(monkeypatch, MORNING)
     OutageReferenceDecision.objects.create(

@@ -261,7 +261,9 @@ function mountingWord(
 }
 
 export function plantExport(
-    plant: PlantRef,
+    plant: PlantRef & {
+        market_code?: Schemas["PlantOutput"]["market_code"];
+    },
     location: Pick<Schemas["RegionOutput"], "latitude" | "longitude">,
     settings: Schemas["PlantParametersOutput"] | null,
     capacity: Schemas["CapacityOutput"],
@@ -287,7 +289,7 @@ export function plantExport(
             ["meter_point", () => settings && word(settings.measurement_basis)],
             ["mounting", () => mountingWord(settings, current)],
             ["production_start", () => settings?.production_start ?? null],
-            ["eic", () => settings?.eic || null],
+            ["eic", () => plant.market_code?.code || null],
         ],
         [null],
     );

@@ -11,6 +11,7 @@ from pyracast.accounts.authorization import Platform
 from pyracast.background.clock import Clock
 from pyracast.background.deadlines import ACTORS
 from pyracast.epias import EpiasError
+from pyracast.metering.code_state import plant_code_state
 from pyracast.metering.models import (
     EpiasConnectionRevision,
     EpiasJobStatus,
@@ -19,6 +20,7 @@ from pyracast.metering.models import (
     OfficialScheduleMapping,
     OfficialScheduleSnapshot,
     OfficialScheduleSource,
+    PlantCodeProposal,
     ScheduleDiscoveryJob,
 )
 from pyracast.metering.official_schedules import (
@@ -28,6 +30,7 @@ from pyracast.metering.official_schedules import (
     revoke_official_schedule,
 )
 from pyracast.metering.operations import reconnect_epias
+from pyracast.metering.plant_codes import connect_proposal
 from pyracast.plants.models import PlantEvent
 from tests.support.plan_link import (
     DISCOVERY,
@@ -200,8 +203,7 @@ def test_a_collector_holding_the_market_permit_blocks_the_reverification(
             assert reconnect_epias(
                 world.plant.pk,
                 access=Platform(world.operator),
-                parameters_revision=world.plant.parameters_revision,
-                connection_revision=world.connection().revision,
+                expected_version=plant_code_state(world.plant).version,
             )
             world.step_phase()
             account.refresh_from_db()
@@ -283,11 +285,19 @@ def test_a_collector_whose_permit_lapsed_cannot_publish_after_its_link_is_checke
             assert reconnect_epias(
                 world.plant.pk,
                 access=Platform(world.operator),
-                parameters_revision=world.plant.parameters_revision,
-                connection_revision=world.connection().revision,
+                expected_version=plant_code_state(world.plant).version,
             )
             world.clock.at(market_time(RECONNECT_DAY) + ACTORS[PLAN].lease + timedelta(minutes=1))
             world.run(LOOKUP)
+            proposal = PlantCodeProposal.objects.open().get(plant=world.plant)
+            connect_proposal(
+                Platform(world.operator),
+                world.system.tenant.pk,
+                world.system.region.pk,
+                world.plant.pk,
+                proposal_id=proposal.pk,
+                expected_version=plant_code_state(world.plant).version,
+            )
             world.discover()
             assert (
                 OfficialScheduleMapping.objects.values_list(

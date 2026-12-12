@@ -20,7 +20,9 @@ def settlement(
 ) -> EpiasSnapshot:
     start, end = local_day_bounds(day, configuration.timezone)
     stamp = end + timedelta(hours=2, minutes=minute)
-    identity = identity if identity is not None else {"id": 77, "eic": "EIC", "name": "Plant"}
+    identity = (
+        identity if identity is not None else {"id": 77, "eic": connection.eic, "name": "Plant"}
+    )
     job = EpiasCollectionJob.objects.create(
         plant_id=connection.plant_id,
         connection=connection,

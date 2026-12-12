@@ -118,12 +118,18 @@ class PlantEventAction(models.TextChoices):
         "plan_basis_confirmed",
         gettext_lazy("What the plan measures was confirmed"),
     )
+    PLANT_CODE_PROPOSED = "plant_code_proposed", gettext_lazy("EIC code proposed")
+    PLANT_CODE_PROPOSAL_WITHDRAWN = (
+        "plant_code_proposal_withdrawn",
+        gettext_lazy("EIC code proposal withdrawn"),
+    )
+    PLANT_CODE_CHANGED = "plant_code_changed", gettext_lazy("EIC code changed")
+    PLANT_CODE_REMOVED = "plant_code_removed", gettext_lazy("EIC code removed")
 
 
 CONFIGURATION_PARAMETERS = (
     "measurement_basis",
     "production_start",
-    "eic",
 )
 # PlantConfiguration fields a configuration event compares, in model field order.
 COMPARED_CONFIGURATION_FIELDS = (
@@ -511,7 +517,6 @@ class PlantSubmission(models.Model):
         max_length=20, choices=MeasurementBasis, default=MeasurementBasis.NET_EXPORT
     )
     production_start = models.DateField(gettext_lazy("Production start date"))
-    eic = models.CharField(gettext_lazy("EIC code"), max_length=16, blank=True)
     submitted_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
     # The configuration current when the submission was saved. The submission awaits
     # approval while it is still the plant's current one (none before a first approval).
@@ -540,7 +545,9 @@ class PlantConfiguration(models.Model):
     longitude = models.FloatField(gettext_lazy("Longitude"))
     timezone = models.CharField(gettext_lazy("Time zone"), max_length=100)
     production_start = models.DateField(gettext_lazy("Production start date"))
+    # System-written record: the code this configuration's figures are measured under.
     eic = models.CharField(gettext_lazy("EIC code"), max_length=16, blank=True)
+    code_run = models.PositiveIntegerField(default=0)
     measurement_basis = models.CharField(
         gettext_lazy("Meter point"),
         max_length=20,
@@ -567,6 +574,10 @@ class PlantConfiguration(models.Model):
                 condition=Q(longitude__gte=-180, longitude__lte=180), name="%(class)s_longitude_chk"
             ),
             choices_check("measurement_basis", MeasurementBasis),
+            models.CheckConstraint(
+                condition=Q(code_run=0) | ~Q(eic=""),
+                name="%(class)s_code_run_chk",
+            ),
         )
 
     def __str__(self) -> str:
@@ -576,6 +587,7 @@ class PlantConfiguration(models.Model):
 class ProductionObservation(models.Model):
     plant = models.ForeignKey(Plant, on_delete=models.PROTECT)
     configuration = models.ForeignKey(PlantConfiguration, on_delete=models.PROTECT)
+    code_run = models.PositiveIntegerField(default=0)
     starts_at = models.DateTimeField()
     ends_at = models.DateTimeField()
     energy_mwh = models.FloatField()
@@ -594,9 +606,9 @@ class ProductionObservation(models.Model):
     class Meta:
         constraints = (
             models.UniqueConstraint(
-                fields=("plant", "starts_at", "ends_at"),
+                fields=("plant", "code_run", "starts_at", "ends_at"),
                 condition=Q(is_current=True),
-                name="%(class)s_plant_starts_at_ends_at_uniq",
+                name="%(class)s_plant_run_interval_uniq",
             ),
             models.CheckConstraint(
                 condition=Q(ends_at=F("starts_at") + timedelta(minutes=30))
@@ -613,6 +625,7 @@ class ProductionObservation(models.Model):
                 condition=Q(is_current=True, is_reverted=False),
                 expressions=(
                     ("plant", RangeOperators.EQUAL),
+                    ("code_run", RangeOperators.EQUAL),
                     (TsTzRange("starts_at", "ends_at", RangeBoundary()), RangeOperators.OVERLAPS),
                 ),
             ),
@@ -708,6 +721,7 @@ class CalibrationRun(models.Model):
     window_start = models.DateField()
     window_end = models.DateField()
     cutoff_at = models.DateTimeField()
+    code_run = models.PositiveIntegerField(null=True)
     observation_id_cutoff = models.PositiveBigIntegerField(null=True)
     production_snapshot_ids = models.JSONField(default=list)
     measurement_selection_policy = models.CharField(max_length=80, default=MEASUREMENT_POLICY)

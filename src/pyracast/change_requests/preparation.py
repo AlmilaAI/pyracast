@@ -23,13 +23,19 @@ from pyracast.incidents.models import PlantIncident
 from pyracast.incidents.operations import prepare_incident, prepare_incident_finish
 from pyracast.plants.capacity import capacity_rows, current_capacity
 from pyracast.plants.capacity import details as capacity_details
-from pyracast.plants.measurements import select_measurements, select_provider_measurements
+from pyracast.plants.measurements import (
+    combine_with_incidents,
+    revert_outcome,
+    select_measurements,
+    select_provider_measurements,
+)
 from pyracast.plants.models import Plant, PlantCapacity
 from pyracast.plants.parameters import without_negative_zero
 from pyracast.plants.production import slot_value
 from pyracast.plants.production_changes import (
     PreparedChange,
     ProductionChange,
+    effective_manual_after_changes,
     lock_production_configuration,
     prepare_production_changes,
     production_change_warnings,
@@ -57,7 +63,14 @@ def digest(value: object) -> str:
     return hashlib.sha256(encoded.encode()).hexdigest()
 
 
-def production_changes(request: ChangeRequest) -> list[ProductionChange]:
+def production_changes(
+    request: ChangeRequest, reviewed_items: list[dict[str, Any]] | None = None
+) -> list[ProductionChange]:
+    tokens = {
+        row["id"]: row["revert_effective"]["token"]
+        for row in (reviewed_items or ())
+        if row.get("revert_effective") is not None
+    }
     return [
         ProductionChange(
             row.starts_at,
@@ -67,6 +80,7 @@ def production_changes(request: ChangeRequest) -> list[ProductionChange]:
             row.energy_mwh,
             row.quality,
             row.source,
+            expected_revert_token=tokens.get(row.pk),
         )
         for row in request.production_items.order_by("starts_at", "pk")
     ]
@@ -169,7 +183,7 @@ def production_context(request: ChangeRequest) -> list[dict[str, Any]]:
     if request.status in DECIDED and request.reviewed_context.get("production_items"):
         items_by_id = {row.pk: row.applied_observation_id for row in request.production_items.all()}
         return [
-            {**row, "applied_observation_id": items_by_id[row["id"]]}
+            {"revert_effective": None, **row, "applied_observation_id": items_by_id[row["id"]]}
             for row in request.reviewed_context["production_items"]
         ]
     items = list(
@@ -180,22 +194,32 @@ def production_context(request: ChangeRequest) -> list[dict[str, Any]]:
     end = last.replace(minute=0, second=0, microsecond=0)
     if end < last:
         end += timedelta(hours=1)
-    effective = select_measurements(request.configuration, start, end, timezone.now())[0]
-    providers = select_provider_measurements(request.configuration, start, end, timezone.now())[0]
+    now = timezone.now()
+    effective = select_measurements(request.configuration, start, end, now)[0]
+    providers = select_provider_measurements(request.configuration, start, end, now)[0]
+    prepared = [
+        PreparedChange(
+            row.starts_at,
+            row.ends_at,
+            row.energy_mwh,
+            row.quality,
+            row.source,
+            row.action == ProductionChangeAction.REVERT,
+            row.expected_head,
+        )
+        for row in items
+    ]
+    manual_after = effective_manual_after_changes(request.configuration, start, end, now, prepared)
     warnings = production_change_warnings(
         request.configuration,
-        [
-            PreparedChange(
-                row.starts_at,
-                row.ends_at,
-                row.energy_mwh,
-                row.quality,
-                row.source,
-                row.action == ProductionChangeAction.REVERT,
-                row.expected_head,
-            )
-            for row in items
-        ],
+        prepared,
+        providers=providers,
+        manual=manual_after,
+    )
+    after_revert = (
+        combine_with_incidents(request.configuration, start, end, now, manual_after, providers)
+        if any(row.reverted for row in prepared)
+        else []
     )
     result = [
         {
@@ -231,9 +255,9 @@ def production_context(request: ChangeRequest) -> list[dict[str, Any]]:
         }
         for row in items
     ]
-    for row in result:
-        row["proposed"] = (
-            {
+    for item, row in zip(items, result, strict=True):
+        if row["action"] == ProductionChangeAction.SET:
+            row["proposed"] = {
                 "energy_mwh": row["energy_mwh"],
                 "quality": row["quality"],
                 "source": row["source"],
@@ -241,9 +265,18 @@ def production_context(request: ChangeRequest) -> list[dict[str, Any]]:
                 "provisional": False,
                 "aggregated": False,
             }
-            if row["action"] == ProductionChangeAction.SET
-            else row["automatic"]
-        )
+            row["revert_effective"] = None
+        else:
+            overlapping = [
+                value
+                for value in after_revert
+                if value.starts_at < item.ends_at and value.ends_at > item.starts_at
+            ]
+            row["revert_effective"] = revert_outcome(overlapping)
+            exact = slot_value(overlapping, item.starts_at, item.ends_at)
+            if exact is not None and exact["source_kind"] == "manual":
+                exact = {**exact, "source": "earlier_entered"}
+            row["proposed"] = exact
     return result
 
 
@@ -279,6 +312,11 @@ def review_context(
                     "warnings",
                 )
             }
+            | (
+                {"revert_effective": row["revert_effective"]}
+                if row["action"] == ProductionChangeAction.REVERT
+                else {}
+            )
             for row in production_items
         ]
         overlaps = Q(pk__in=[])

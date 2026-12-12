@@ -134,10 +134,17 @@ def prepare_calibration(plant_id: int, now: datetime | None = None) -> Calibrati
         if capacity is None:
             return None
         day_start, _ = local_day_bounds(today, configuration.timezone)
+        manual_scope = Q(configuration=configuration, code_run=configuration.code_run)
+        if configuration.code_run > 0:
+            manual_scope |= Q(
+                plant=plant,
+                code_run=0,
+                configuration__measurement_basis=configuration.measurement_basis,
+            )
         latest = (
             ProductionObservation.objects.filter(
+                manual_scope,
                 plant=plant,
-                configuration=configuration,
                 created_at__lte=moment,
                 ends_at__lte=day_start,
             )
@@ -145,9 +152,7 @@ def prepare_calibration(plant_id: int, now: datetime | None = None) -> Calibrati
             .first()
         )
         watermark = latest.pk if latest else 0
-        end_day = latest_measurement_day(
-            configuration, day_start, moment, watermark, settlement_of_current_period=True
-        )
+        end_day = latest_measurement_day(configuration, day_start, moment, watermark)
         if end_day is None:
             return None
         first_day = max(capacity.first_day, end_day - timedelta(days=AUTOMATIC_POOL_DAYS - 1))
@@ -161,7 +166,6 @@ def prepare_calibration(plant_id: int, now: datetime | None = None) -> Calibrati
             end,
             moment,
             observation_id_cutoff=watermark,
-            settlement_of_current_period=True,
         )
         days = _matched_days(configuration, rows, moment, capacity)
         if not days:

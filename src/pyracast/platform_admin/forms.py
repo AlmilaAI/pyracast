@@ -23,7 +23,7 @@ from pyracast.connections.models import (
     SiteBinding,
 )
 from pyracast.connections.setup import BindingSpec, ExistingAccount, NewAccount
-from pyracast.eic import EIC_PATTERN
+from pyracast.eic import EicRefusal, RefusedEic, check_eic, normalize_eic
 from pyracast.epias import MAX_MARKET_ID
 from pyracast.errors import ConflictError, DomainError, ErrorCode
 from pyracast.method_forecasts.weather_history_operations import HISTORY_MAX_MONTHLY_CALLS
@@ -156,30 +156,47 @@ def form_page(
     )
 
 
-class EpiasRevisionForm(forms.Form):
-    parameters_revision = forms.IntegerField(min_value=1, widget=forms.HiddenInput)
-    connection_revision = forms.IntegerField(min_value=1, required=False, widget=forms.HiddenInput)
+class EpiasVersionForm(forms.Form):
+    expected_version = forms.CharField(max_length=64, widget=forms.HiddenInput)
+    proposal_id = forms.IntegerField(min_value=1, required=False, widget=forms.HiddenInput)
     settlement_plant_id = forms.IntegerField(
         min_value=1, max_value=MAX_MARKET_ID, required=False, widget=forms.HiddenInput
     )
+    code = forms.CharField(max_length=16, required=False, widget=forms.HiddenInput)
 
 
-class EpiasConnectionForm(EpiasRevisionForm):
+class EpiasConnectionForm(EpiasVersionForm):
     provider_plant_id = forms.IntegerField(
         min_value=1, max_value=MAX_MARKET_ID, label=gettext_lazy("EPİAŞ plant ID")
     )
-    expected_eic = forms.RegexField(
-        rf"^(?ai:{EIC_PATTERN})$",
-        min_length=16,
-        max_length=16,
-        strip=True,
-        label="EIC",
-        widget=forms.HiddenInput,
-        error_messages={"invalid": gettext_lazy("Use exactly 16 letters, digits or hyphens.")},
+
+
+class EpiasProposeForm(forms.Form):
+    expected_version = forms.CharField(max_length=64, widget=forms.HiddenInput)
+    eic = forms.CharField(
+        label=gettext_lazy("EIC code"),
+        required=True,
+        widget=forms.TextInput(
+            attrs={
+                "autocapitalize": "characters",
+                "autocorrect": "off",
+                "spellcheck": "false",
+                "autocomplete": "off",
+            }
+        ),
+    )
+    eic_confirmed_as_registered = forms.BooleanField(
+        label=gettext_lazy("This code is exactly as registered with EPİAŞ"),
+        required=False,
+        initial=False,
     )
 
-    def clean_expected_eic(self) -> str:
-        return str(self.cleaned_data["expected_eic"]).upper()
+    @property
+    def offers_eic_confirmation(self) -> bool:
+        if not self.is_bound:
+            return False
+        entered = normalize_eic(self.data.get(self.add_prefix("eic"), ""))
+        return check_eic(entered) == RefusedEic(EicRefusal.MISTYPED)
 
 
 BINDING_FIELDS = tuple(field.name for field in fields(BindingSpec))

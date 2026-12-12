@@ -10,6 +10,7 @@ from zoneinfo import ZoneInfo
 from django.contrib.auth.models import User
 from django.core.exceptions import ValidationError
 from django.db import transaction
+from django.db.models import Q
 from django.utils import timezone
 from django.utils.translation import gettext, gettext_lazy
 
@@ -23,6 +24,8 @@ from pyracast.plants.events import record_plant_event
 from pyracast.plants.forecasting import power_ceiling_mw
 from pyracast.plants.measurements import (
     Measurement,
+    combine_with_incidents,
+    revert_outcome,
     select_measurements,
     select_provider_measurements,
 )
@@ -34,7 +37,7 @@ from pyracast.plants.models import (
     ProductionObservation,
 )
 from pyracast.plants.numerics import PowerInterval
-from pyracast.plants.observations import observation_heads
+from pyracast.plants.observations import boundary_overlap_filter, observation_heads, run_values
 from pyracast.plants.operations import configuration_is_current
 from pyracast.plants.preparation import request_preparation
 from pyracast.regions.models import Region
@@ -83,6 +86,7 @@ class ProductionChange:
     energy: float = 0
     quality: str = ObservationQuality.VALID
     source: str = "operator"
+    expected_revert_token: str | None = None
 
 
 @dataclass(frozen=True)
@@ -198,10 +202,11 @@ def prepare_production_changes(
     changes: list[ProductionChange],
     *,
     capture_revisions: bool = False,
+    allow_replay: bool = True,
 ) -> list[PreparedChange]:
-    """Validate a batch against the current heads. A change whose token was already superseded
-    by the identical value it asks for is a replay of an applied change, not a conflict; a batch
-    is replayed whole or not at all."""
+    """Validate a batch against the current heads. When `allow_replay` holds, a change whose
+    token was already superseded by the identical value it asks for is a replay of an applied
+    change, not a conflict; a batch is replayed whole or not at all."""
     validate_batch(unit, len(changes))
     if any(change.action not in {"set", "revert"} for change in changes):
         raise ValidationError(UNEXPECTED)
@@ -227,11 +232,24 @@ def prepare_production_changes(
     heads = list(
         ProductionObservation.objects.filter(
             plant_id=configuration.plant_id,
+            code_run=configuration.code_run,
             is_current=True,
             starts_at__lt=max(end for _, end in spans),
             ends_at__gt=spans[0][0],
         ).order_by("starts_at")
     )
+    run0_heads: dict[tuple[datetime, datetime], int] = {}
+    if configuration.code_run > 0 and not capture_revisions:
+        run0_heads = {
+            (row.starts_at, row.ends_at): row.pk
+            for row in ProductionObservation.objects.filter(
+                plant_id=configuration.plant_id,
+                code_run=0,
+                is_current=True,
+                starts_at__lt=max(end for _, end in spans),
+                ends_at__gt=spans[0][0],
+            )
+        }
     indexed = {(row.starts_at, row.ends_at): row for row in heads}
     live = [row for row in heads if not row.is_reverted]
     live_starts, live_ends = [row.starts_at for row in live], [row.ends_at for row in live]
@@ -239,10 +257,22 @@ def prepare_production_changes(
     for change, (start, end, value, quality, source) in zip(changes, normalized, strict=True):
         previous = indexed.get((start, end))
         replayed = False
+        if (
+            not capture_revisions
+            and change.expected_revision_id is not None
+            and run0_heads.get((start, end)) == change.expected_revision_id
+        ):
+            raise ValidationError(
+                gettext(
+                    "This value was saved with earlier technical details and cannot be changed."
+                )
+            )
         if not capture_revisions and (previous.pk if previous else None) != (
             change.expected_revision_id
         ):
-            if not _replays(change, previous, configuration, (value, quality, source)):
+            if not allow_replay or not _replays(
+                change, previous, configuration, (value, quality, source)
+            ):
                 raise ConflictError(ErrorCode.PRODUCTION_REVISION_CHANGED)
             replayed = True
         if previous is not None and previous.configuration_id != configuration.pk:
@@ -251,7 +281,9 @@ def prepare_production_changes(
                     "This value was saved with earlier technical details and cannot be changed."
                 )
             )
-        if change.action == "revert" and previous is None:
+        if change.action == "revert" and (
+            previous is None or (not allow_replay and previous.is_reverted)
+        ):
             raise ValidationError(gettext("There is no entered value to remove."))
         overlapping = live[bisect_right(live_ends, start) : bisect_left(live_starts, end)]
         if any(row is not previous for row in overlapping):
@@ -303,6 +335,7 @@ def _commit(
         ProductionObservation(
             plant_id=configuration.plant_id,
             configuration=configuration,
+            code_run=configuration.code_run,
             starts_at=row.starts_at,
             ends_at=row.ends_at,
             energy_mwh=row.energy_mwh,
@@ -333,6 +366,81 @@ def _audit(
     }
 
 
+def batch_revert_outcomes(
+    configuration: PlantConfiguration,
+    prepared: list[PreparedChange],
+) -> dict[tuple[datetime, datetime], dict[str, Any]]:
+    """Post-undo outcome for every writing revert under the whole submitted batch."""
+    reverts = [row for row in prepared if row.reverted and row.writes]
+    if not reverts:
+        return {}
+    now = timezone.now()
+    start, end = _hour_span(prepared)
+    manual_after = effective_manual_after_changes(configuration, start, end, now, prepared)
+    providers = select_provider_measurements(configuration, start, end, now)[0]
+    effective_after = combine_with_incidents(
+        configuration, start, end, now, manual_after, providers
+    )
+    return {
+        (row.starts_at, row.ends_at): revert_outcome(
+            [
+                value
+                for value in effective_after
+                if value.starts_at < row.ends_at and value.ends_at > row.starts_at
+            ]
+        )
+        for row in reverts
+    }
+
+
+def verify_revert_outcomes(
+    configuration: PlantConfiguration,
+    prepared: list[PreparedChange],
+    changes: list[ProductionChange],
+) -> None:
+    """Confirm each writing revert matches the current post-undo outcome for the submitted batch."""
+    outcomes = batch_revert_outcomes(configuration, prepared)
+    for change, row in zip(changes, prepared, strict=True):
+        if not (row.reverted and row.writes):
+            continue
+        if change.expected_revert_token is None:
+            raise ValidationError(UNEXPECTED)
+        if change.expected_revert_token != outcomes[(row.starts_at, row.ends_at)]["token"]:
+            raise ConflictError(ErrorCode.PRODUCTION_REVISION_CHANGED)
+
+
+def preview_production_changes(
+    access: WorkspaceAccess,
+    tenant_id: int,
+    region_id: int,
+    plant_id: int,
+    *,
+    configuration_id: int,
+    unit: str,
+    changes: list[ProductionChange],
+) -> dict[str, Any]:
+    """Read-only batch preview: computes post-undo outcomes and tokens for the whole batch."""
+    with read_snapshot():
+        authorize(access, tenant_id)
+        configuration = lock_production_configuration(
+            tenant_id, region_id, plant_id, configuration_id, lock=False
+        )
+        prepared = prepare_production_changes(configuration, unit, changes, allow_replay=False)
+        outcomes = batch_revert_outcomes(configuration, prepared)
+        return {
+            "changes": [
+                {
+                    "starts_at": row.starts_at,
+                    "ends_at": row.ends_at,
+                    "revert_effective": outcomes[(row.starts_at, row.ends_at)]
+                    if row.reverted
+                    else None,
+                }
+                for row in prepared
+            ]
+        }
+
+
 def change_production(
     access: WorkspaceAccess,
     tenant_id: int,
@@ -353,6 +461,7 @@ def change_production(
             tenant_id, region_id, plant_id, configuration_id
         )
         prepared = prepare_production_changes(configuration, unit, changes)
+        verify_revert_outcomes(configuration, prepared, changes)
         writes = [row for row in prepared if row.writes]
         if not confirm_implausible and capacity_warnings(configuration, writes):
             raise DomainError(ErrorCode.PRODUCTION_IMPLAUSIBLE, field="changes")
@@ -389,26 +498,88 @@ def _hour_span(rows: list[PreparedChange]) -> tuple[datetime, datetime]:
     return start, end + timedelta(hours=1) if end < last else end
 
 
-def production_change_warnings(
-    configuration: PlantConfiguration, prepared: list[PreparedChange]
-) -> list[dict[str, Any]]:
-    start, end = _hour_span(prepared)
-    providers = select_provider_measurements(configuration, start, end, timezone.now())[0]
+def effective_manual_after_changes(
+    configuration: PlantConfiguration,
+    start: datetime,
+    end: datetime,
+    now: datetime,
+    prepared: list[PreparedChange],
+) -> list[ProductionObservation]:
     replaced = {row.previous.pk for row in prepared if row.previous is not None}
-    active = observation_heads(cutoff=timezone.now()).filter(
-        configuration=configuration,
-        is_reverted=False,
-        starts_at__lt=end,
-        ends_at__gt=start,
+    scope = Q(configuration=configuration, code_run=configuration.code_run)
+    if configuration.code_run > 0:
+        scope |= Q(
+            plant_id=configuration.plant_id,
+            code_run=0,
+            configuration__measurement_basis=configuration.measurement_basis,
+        )
+    heads = observation_heads(cutoff=now)
+    existing = [
+        row
+        for row in heads.filter(
+            scope,
+            is_reverted=False,
+            starts_at__lt=end,
+            ends_at__gt=start,
+            ends_at__lte=now,
+        )
+        if row.pk not in replaced
+    ]
+    boundary_active: list[ProductionObservation] = []
+    if configuration.code_run > 0:
+        bounds = boundary_overlap_filter([row for row in existing if row.code_run == 0], start, end)
+        if bounds is not None:
+            boundary_active = list(
+                heads.filter(
+                    bounds,
+                    configuration=configuration,
+                    code_run=configuration.code_run,
+                    is_reverted=False,
+                    ends_at__lte=now,
+                )
+            )
+    pending = [
+        ProductionObservation(
+            code_run=configuration.code_run,
+            starts_at=row.starts_at,
+            ends_at=row.ends_at,
+            energy_mwh=row.energy_mwh,
+            quality=row.quality,
+            source=row.source,
+            is_reverted=False,
+            created_at=now,
+        )
+        for row in prepared
+        if not row.reverted
+    ]
+    effective = run_values([*existing, *boundary_active, *pending], configuration.code_run)
+    return [row for row in effective if row.starts_at < end and row.ends_at > start]
+
+
+def production_change_warnings(
+    configuration: PlantConfiguration,
+    prepared: list[PreparedChange],
+    *,
+    providers: list[Measurement] | None = None,
+    manual: list[ProductionObservation] | None = None,
+) -> list[dict[str, Any]]:
+    now = timezone.now()
+    start, end = _hour_span(prepared)
+    provider_rows = (
+        providers
+        if providers is not None
+        else select_provider_measurements(configuration, start, end, now)[0]
     )
-    manual_spans = sorted(
-        [(row.starts_at, row.ends_at) for row in active if row.pk not in replaced]
-        + [(row.starts_at, row.ends_at) for row in prepared if not row.reverted]
+    effective = (
+        manual
+        if manual is not None
+        else effective_manual_after_changes(configuration, start, end, now, prepared)
     )
+    manual_spans = sorted((row.starts_at, row.ends_at) for row in effective)
     changed = sorted((row.starts_at, row.ends_at) for row in prepared)
     return [
         {"code": "provider_hour_incomplete", "starts_at": row.starts_at, "ends_at": row.ends_at}
-        for row in providers
+        for row in provider_rows
         if _overlaps(changed, row.starts_at, row.ends_at)
         and _overlaps(manual_spans, row.starts_at, row.ends_at)
         and not _covers(manual_spans, row.starts_at, row.ends_at)
@@ -542,7 +713,11 @@ def import_observations(
         for item in observations:
             start, end, value, quality, source = normalize_observation(item, unit, zone, now)
             overlap = ProductionObservation.objects.filter(
-                plant=plant, starts_at__lt=end, ends_at__gt=start, is_current=True
+                plant=plant,
+                code_run=configuration.code_run,
+                starts_at__lt=end,
+                ends_at__gt=start,
+                is_current=True,
             ).first()
             if overlap is not None:
                 if (
@@ -567,6 +742,7 @@ def import_observations(
             saved = ProductionObservation.objects.create(
                 plant=plant,
                 configuration=configuration,
+                code_run=configuration.code_run,
                 starts_at=start,
                 ends_at=end,
                 energy_mwh=value,

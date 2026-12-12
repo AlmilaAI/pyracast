@@ -19,20 +19,30 @@ from pyracast.accounts.authorization import (
 )
 from pyracast.epias import TIMEZONE, EpiasClient, EpiasDay, EpiasPlant, EpiasReading
 from pyracast.errors import DomainError, ErrorCode
+from pyracast.metering.code_state import plant_code_state
 from pyracast.metering.jobs import Fetcher, run_epias_job
-from pyracast.metering.lookup import current_eic_lookup, run_eic_lookup
+from pyracast.metering.lookup import run_eic_lookup
 from pyracast.metering.market_admission import reserve
-from pyracast.metering.models import EpiasCollectionJob, EpiasConnection
+from pyracast.metering.models import (
+    EicVerification,
+    EpiasCollectionJob,
+    EpiasConnection,
+    LookupOutcome,
+    PlantCodeProposal,
+    ProposalOrigin,
+    ProposalResolution,
+)
 from pyracast.metering.operations import (
     VerifiedMeter,
-    _write_connection,
     connect_epias,
     disconnect_epias,
     lock_metering_codes,
     locked_connection,
     locked_metering_plant,
+    locked_open_proposal,
     metering_configuration_is_current,
 )
+from pyracast.metering.plant_codes import _connect_proposal, connect_proposal
 from pyracast.metering.scheduler import enqueue_connection
 from pyracast.plants.models import Plant
 from tests.support.domain import NOW, System
@@ -104,28 +114,50 @@ def connect(
         if locked is None or not metering_configuration_is_current(locked):
             raise DomainError(ErrorCode.CONFIGURATION_UNAVAILABLE)
         lock_metering_codes(locked, meter.eic)
-        _write_connection(
+        existing = locked_connection(locked)
+        now = timezone.now()
+        open_proposal = locked_open_proposal(locked)
+        if open_proposal is not None:
+            EicVerification.objects.filter(lookup=open_proposal).delete()
+            open_proposal.retired_at = now
+            open_proposal.resolution = ProposalResolution.REPLACED
+            open_proposal.lease_token = None
+            open_proposal.lease_expires_at = None
+            open_proposal.save(
+                update_fields=("retired_at", "resolution", "lease_token", "lease_expires_at")
+            )
+        proposal = PlantCodeProposal.objects.create(
+            plant=locked,
+            eic=meter.eic,
+            origin=ProposalOrigin.PLATFORM,
+            proposed_by=actor,
+            proposed_at=now,
+            outcome=LookupOutcome.MATCHED,
+            provider_plant_id=meter.provider_plant_id,
+            settlement_plant_id=meter.settlement_plant_id,
+            epias_name=meter.name or "Solar plant",
+            available_at=now,
+            looked_up_at=now,
+        )
+        state = plant_code_state(locked)
+        _connect_proposal(
             locked,
-            locked_connection(locked),
-            meter,
+            existing,
+            proposal,
             ActedBy(actor, ActingRole.PLATFORM),
-            replace=True,
+            accepted_version=state.version,
         )
     return EpiasConnection.objects.get(plant=plant)
 
 
 def disconnect(plant: Plant, actor: User) -> bool:
     require_platform_admin(actor)
-    revision = (
-        EpiasConnection.objects.filter(plant=plant).values_list("revision", flat=True).first()
-    )
-    if revision is None:
+    if not EpiasConnection.objects.filter(plant=plant).exists():
         return False
     return disconnect_epias(
         plant.pk,
         access=Platform(actor),
-        parameters_revision=plant.parameters_revision,
-        connection_revision=revision,
+        expected_version=plant_code_state(plant).version,
     )
 
 
@@ -137,18 +169,54 @@ def verify_queued_meter(
     provider_plant_id: int = PROVIDER_PLANT.id,
 ) -> None:
     assert PROVIDER_PLANT.eic is not None
+    open_proposal = PlantCodeProposal.objects.open().filter(plant=plant).first()
+    if (
+        open_proposal is not None
+        and open_proposal.outcome == LookupOutcome.PENDING
+        and not open_proposal.manual_only
+    ):
+        open_proposal.outcome = LookupOutcome.NOT_FOUND
+        open_proposal.looked_up_at = timezone.now()
+        open_proposal.save(update_fields=("outcome", "looked_up_at"))
+    state = plant_code_state(plant)
     connect_epias(
         plant.pk,
         access=Platform(actor),
-        parameters_revision=plant.parameters_revision,
-        connection_revision=None,
-        expected_eic=PROVIDER_PLANT.eic,
+        proposal_id=open_proposal.pk if open_proposal is not None else None,
+        expected_version=state.version,
         provider_plant_id=provider_plant_id,
     )
-    lookup = current_eic_lookup(plant)
-    assert lookup is not None
-    assert reserve(timezone.now(), "look_up_eic") == ("look_up_eic", lookup.pk)
-    run_eic_lookup(lookup.pk, client=cast(EpiasClient, client))
+    proposal = PlantCodeProposal.objects.open().filter(plant=plant).first()
+    assert proposal is not None
+    assert reserve(timezone.now(), "look_up_eic") == ("look_up_eic", proposal.pk)
+    run_eic_lookup(proposal.pk, client=cast(EpiasClient, client))
+    proposal.refresh_from_db()
+    if (
+        proposal.retired_at is None
+        and proposal.operator_verified
+        and proposal.manual_error == ""
+        and proposal.outcome == LookupOutcome.MATCHED
+        and proposal.provider_plant_id == provider_plant_id
+        and User.objects.filter(
+            pk=actor.pk, is_active=True, is_staff=True, is_superuser=True
+        ).exists()
+        and Plant.objects.filter(
+            pk=plant.pk,
+            region__deleted_at__isnull=True,
+            region__status="approved",
+            current_configuration__isnull=False,
+        ).exists()
+    ):
+        plant.refresh_from_db()
+        next_state = plant_code_state(plant)
+        connect_proposal(
+            Platform(actor),
+            plant.region.tenant_id,
+            plant.region_id,
+            plant.pk,
+            proposal_id=proposal.pk,
+            expected_version=next_state.version,
+        )
 
 
 def unconnected(

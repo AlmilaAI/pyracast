@@ -20,7 +20,7 @@ from pyracast.plants.production_changes import (
 )
 from tests.support.domain import declared_start
 from tests.support.plant_operations import make_plant
-from tests.support.production_changes import edit, provider, write
+from tests.support.production_changes import edit, provider, revert_token, write
 from tests.support.provisional_measurements import DAY, acquisition
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -154,7 +154,18 @@ def test_native_earlier_configuration_correction_is_shown_apart_and_reentry_afte
     system, plant = make_plant(monkeypatch)
     start, _ = local_day_bounds(DAY, system.binding.timezone)
     first = write(system, plant, [edit(start, 2)])["ids"][0]
-    tombstone = write(system, plant, [edit(start, revision_id=first, action="revert")])["ids"][0]
+    tombstone = write(
+        system,
+        plant,
+        [
+            edit(
+                start,
+                revision_id=first,
+                action="revert",
+                expected_revert_token=revert_token(plant, start),
+            )
+        ],
+    )["ids"][0]
     restored = write(system, plant, [edit(start, 3, revision_id=tombstone)])["ids"][0]
     assert ProductionObservation.objects.get(pk=restored).supersedes_id == tombstone
     revise_plant(
@@ -313,6 +324,17 @@ def test_legacy_import_reads_only_live_head_and_rejects_withdrawal_cleanly(
     assert legacy(3)["ids"] == [replacement]
     with pytest.raises(ValidationError, match="overlap in time"):
         legacy(2)
-    write(system, plant, [edit(start, revision_id=replacement, action="revert")])
+    write(
+        system,
+        plant,
+        [
+            edit(
+                start,
+                revision_id=replacement,
+                action="revert",
+                expected_revert_token=revert_token(plant, start),
+            )
+        ],
+    )
     with pytest.raises(ValidationError, match="overlap in time"):
         legacy(3)

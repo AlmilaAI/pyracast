@@ -1,11 +1,9 @@
-from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import date
 from typing import TYPE_CHECKING, NoReturn, Self
 
 from django.utils.translation import gettext_lazy as _
 
-from pyracast.eic import AcceptedEic, EicRefusal, check_eic_format, normalize_eic
 from pyracast.errors import DomainError, ErrorCode
 from pyracast.plants.models import (
     CONFIGURATION_PARAMETERS,
@@ -22,27 +20,10 @@ if TYPE_CHECKING:
 CAPACITY_REFUSED = _("Enter a number greater than zero.")
 MOUNTING_REQUIRED = _("Choose the panel mounting.")
 PRODUCTION_START_REQUIRED = _("Choose the production start date.")
-EIC_MISTYPED = _("This code looks mistyped. Check each character.")
-EIC_REFUSALS: Mapping[EicRefusal, StrOrPromise] = {
-    EicRefusal.LENGTH: _("Enter 16 characters."),
-    EicRefusal.CHARACTERS: _("Use only letters A-Z, digits or hyphens."),
-    EicRefusal.SHAPE: EIC_MISTYPED,
-    EicRefusal.MISTYPED: EIC_MISTYPED,
-}
 
 
 def _refuse(field: str, message: StrOrPromise) -> NoReturn:
     raise DomainError(ErrorCode.INVALID_REQUEST, message, field=field)
-
-
-def require_eic_format(value: str) -> str:
-    if not normalize_eic(value):
-        return ""
-    match check_eic_format(value):
-        case AcceptedEic(code=code):
-            return code
-        case refused:
-            _refuse("eic", EIC_REFUSALS[refused.reason])
 
 
 def without_negative_zero[T](value: T) -> T | float:
@@ -57,14 +38,12 @@ def without_negative_zero[T](value: T) -> T | float:
 class PlantParameters:
     name: str
     production_start: date
-    eic: str = ""
     measurement_basis: str = MeasurementBasis.NET_EXPORT
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "name", require_name(self.name))
         if self.measurement_basis not in MeasurementBasis.values:
             _refuse("measurement_basis", _("Choose a meter point."))
-        object.__setattr__(self, "eic", require_eic_format(self.eic))
 
     def declared(self) -> dict[str, object]:
         return {field: getattr(self, field) for field in CONFIGURATION_PARAMETERS}

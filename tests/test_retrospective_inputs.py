@@ -87,7 +87,7 @@ def test_retrospective_meter_uses_the_request_vintage_and_stops_before_the_slot_
         plant=plant,
         provider_plant_id=2,
         settlement_plant_id=77,
-        eic="EIC",
+        eic="40X000000000001R",
         name="Plant",
         connected_by=member,
     )
@@ -154,7 +154,7 @@ def test_live_and_past_day_training_keep_meter_under_an_outage_of_unknown_capaci
         plant=plant,
         provider_plant_id=2,
         settlement_plant_id=77,
-        eic="EIC",
+        eic="40X000000000001R",
         name="Plant",
         connected_by=member,
     )

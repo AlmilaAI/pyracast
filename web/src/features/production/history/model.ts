@@ -20,6 +20,7 @@ export type Draft = {
     // The values the editor opened with, never a refreshed row.
     opened: { energy: string; quality: Quality };
     expectedRevision: number | null;
+    revertEffective: Interval["revert_effective"];
     attempt?: Write;
 };
 
@@ -106,24 +107,6 @@ export function sameInterval(a: Bounds, b: Bounds) {
         Date.parse(a.starts_at) === Date.parse(b.starts_at) &&
         Date.parse(a.ends_at) === Date.parse(b.ends_at)
     );
-}
-
-export type RevertOutcome =
-    { kind: "restore"; energy: number } | { kind: "remove" } | { kind: "none" };
-
-export function revertOutcome(
-    row: Pick<Interval, "starts_at" | "ends_at" | "provider_originals">,
-    rows: readonly Pick<Interval, "observation">[],
-): RevertOutcome {
-    const [only, ...others] = row.provider_originals;
-    if (!only) return { kind: "none" };
-    return !others.length &&
-        sameInterval(only, row) &&
-        rows.filter(
-            ({ observation }) => observation && overlaps(observation, only),
-        ).length < 2
-        ? { kind: "restore", energy: only.energy_mwh }
-        : { kind: "remove" };
 }
 
 export function saveFailure(error: unknown) {

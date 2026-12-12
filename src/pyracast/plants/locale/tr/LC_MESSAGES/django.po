@@ -93,6 +93,18 @@ msgstr "Çift eksenli takip"
 msgid "Dual-axis tracker is not modelled yet."
 msgstr "Çift eksenli takip henüz modellenmiyor."
 
+msgid "EIC code changed"
+msgstr "EIC kodu değişti"
+
+msgid "EIC code proposal withdrawn"
+msgstr "EIC kodu önerisi geri alındı"
+
+msgid "EIC code proposed"
+msgstr "EIC kodu önerildi"
+
+msgid "EIC code removed"
+msgstr "EIC kodu silindi"
+
 msgid "EPIAS connected"
 msgstr "EPİAŞ bağlandı"
 

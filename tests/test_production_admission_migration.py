@@ -13,7 +13,7 @@ from pyracast.metering.models import (
     ScheduleDiscoveryJob,
 )
 from pyracast.metering.official_schedule_models import OfficialScheduleMapping
-from pyracast.plants.models import PlantConfiguration, PlantSubmission
+from pyracast.plants.models import PlantConfiguration
 from tests.support.domain import NOW
 from tests.support.metering import connected
 from tests.support.migrations import historical_rows, migrate, migrate_schema, table_columns
@@ -73,7 +73,7 @@ def test_refused_production_admission_preserves_every_table(
             pk=sibling.current_configuration_id
         ).update(eic="invalid")
     if case == "pending_submission":
-        historical_rows(schema, PlantSubmission).create(
+        schema.get_app_config("plants").get_model("PlantSubmission")._default_manager.create(
             plant_id=sibling.pk,
             base_configuration_id=sibling.current_configuration_id,
             submitted_by_id=system.member.pk,

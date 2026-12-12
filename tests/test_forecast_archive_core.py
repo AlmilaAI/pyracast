@@ -125,7 +125,7 @@ def test_new_acquisition_uses_identity_known_then_and_preserves_older_issuance(
     connection = EpiasConnection.objects.create(
         plant=plant,
         provider_plant_id=2,
-        eic="EIC",
+        eic="40X000000000001R",
         name="Plant",
         connected_by=system.member,
     )
@@ -141,6 +141,7 @@ def test_new_acquisition_uses_identity_known_then_and_preserves_older_issuance(
     assert frozen.calibration_id == run.pk
     original = deepcopy(frozen.payloads)
     moment = NOW + timedelta(minutes=1)
+    connection.eic = "40X000000000002P"
     connection.provider_plant_id = 3
     connection.revision += 1
     record_identity(monkeypatch, connection, moment)

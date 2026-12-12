@@ -30,12 +30,14 @@
   <legend>{% translate "Technical details" %}</legend>
   <div class="field-grid">
     {% if form.mounting_type %}{% include "admin/workspace/field.html" with field=form.mounting_type %}{% endif %}
+    {% if form.eic %}
     {% include "admin/workspace/field.html" with field=form.eic %}
     {% if form.offers_eic_confirmation %}
     <div class="field field--check field--wide">
       {{ form.eic_confirmed_as_registered }}
       {{ form.eic_confirmed_as_registered.label_tag }}
     </div>
+    {% endif %}
     {% endif %}
     {% if form.inverter_capacity_mw %}{% include "admin/workspace/field.html" with field=form.inverter_capacity_mw %}{% endif %}
     {% if form.measurement_basis %}{% include "admin/workspace/field.html" with field=form.measurement_basis %}{% endif %}
